@@ -63,9 +63,12 @@ void* lua_alloc(void* ud, void* ptr, std::size_t osize, std::size_t nsize) {
 void interrupt(lua_State* L, int gc) {
     if (gc >= 0) return;
     auto& h = host_of(L);
-    if (!h.budget.armed() || (++h.interrupt_counter & 255u) != 0) return;
+    if (!h.budget.armed()) return;
+    // Once tripped, raise at every interrupt: the script's own pcall may catch one error, but the
+    // next loop iteration or call raises again until the error leaves the script.
+    if (!h.budget.tripped && (++h.interrupt_counter & 255u) != 0) return;
     if (h.budget.expired()) {
-        h.budget.limit = 0; // disarm: the error unwinds through this call
+        h.budget.tripped = true; // stays armed: disarming here let `pcall` swallow the timeout
         lua_rawcheckstack(L, 1);
         luaL_error(L, "script exceeded its time budget of %.0f ms", h.options.call_budget_seconds * 1000.0);
     }

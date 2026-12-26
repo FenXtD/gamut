@@ -199,6 +199,31 @@ TEST_CASE("script budget: time the thread is blocked or descheduled is not charg
     CHECK(both.error().message.find("time budget") != std::string::npos);
 }
 
+TEST_CASE("script budget: pcall inside the script cannot swallow the timeout") {
+    // The interrupt used to disarm the budget before raising, so a script that caught the error
+    // with pcall ran on unbounded: `while true do pcall(spin) end` hung the game.
+    script::HostOptions o;
+    o.call_budget_seconds = 0.05;
+    auto host = script::ScriptHost::create(o);
+    REQUIRE(host.ok());
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = (*host)->eval("while true do pcall(function() while true do end end) end");
+    const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("time budget") != std::string::npos);
+    CHECK(took < 2.0);
+    // xpcall with a handler and nested pcalls are stopped the same way.
+    auto x = (*host)->eval("local n = 0 while true do xpcall(function() while true do end end, function(e) n += 1 return e end) end");
+    REQUIRE_FALSE(x.ok());
+    CHECK(x.error().message.find("time budget") != std::string::npos);
+    auto nested = (*host)->eval("while true do pcall(pcall, function() while true do end end) end");
+    REQUIRE_FALSE(nested.ok());
+    // The next call gets a fresh budget.
+    auto ok = (*host)->eval("local s = 0 for i = 1, 1000 do s += i end return s");
+    REQUIRE_MESSAGE(ok.ok(), (ok.ok() ? std::string() : ok.error().message));
+    CHECK(ok->as_number() == 500500.0);
+}
+
 TEST_CASE("script api: Luau definitions declare every global, member and Entity method (ADR-0434)") {
     auto api = script::describe_api();
     REQUIRE(api.ok());

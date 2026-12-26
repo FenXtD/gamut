@@ -96,12 +96,16 @@ struct CallBudget {
     double cpu_ref{-1};    // thread CPU clock at the first long-call check; < 0 = not read yet
     double pre_charge{0};  // seconds charged before cpu_ref
     double cpu_credit{0};  // thread CPU time inside pauses after cpu_ref
+    // Set when the budget ran out. Sticky until the outermost call ends, so a script's own pcall
+    // cannot catch the timeout and carry on: every later interrupt raises again.
+    bool tripped{false};
 
     [[nodiscard]] bool armed() const noexcept { return limit > 0; }
     void arm(double seconds) noexcept { *this = CallBudget{seconds > 0 ? seconds : 0, now_seconds()}; }
     // Called from the interrupt callback; true when the call has used up its budget.
     [[nodiscard]] bool expired() noexcept {
         if (!armed()) return false;
+        if (tripped) return true;
         const double elapsed = now_seconds() - start - wall_credit;
         const double first_read = limit * 0.125;
         if (cpu_ref < 0) {

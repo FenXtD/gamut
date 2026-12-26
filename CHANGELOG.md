@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: a script could escape its time budget by wrapping a long loop in `pcall` or `xpcall`, which swallowed the timeout error and disarmed the limit. The budget now stays tripped until the engine call returns, so every protected call re-raises it.
 - CI: the attribution history job only reports now (weekly and on demand, read-only token); it no longer rewrites history or force-pushes branches and tags.
 - Studio: pasted objects whose name a sibling already has are numbered like Duplicate's copies (Crate_01 → Crate_02) (ADR-1264).
 - Studio: Ctrl+L (View > Lock / Unlock Selected) locks the selection so viewport clicks and box select pass through it, or unlocks it again (ADR-1263).
