@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <optional>
 #include <thread>
@@ -7322,6 +7323,31 @@ TEST_CASE("studio curve editor: several keys are selected, moved, deleted and pa
     h.ed->set_curve_snap(true);
     CHECK(h.ed->curve_snap());
     h.frames(2);
+
+    // Snap steps of your own (ADR-1308); nonsense falls back to the grid.
+    CHECK(h.ed->curve_snap_step() == std::pair{0.0f, 0.0f});
+    h.ed->set_curve_snap_step(0.125f, 0.5f);
+    CHECK(h.ed->curve_snap_step() == std::pair{0.125f, 0.5f});
+    h.frames(1); // the step fields draw
+    h.ed->set_curve_snap_step(-1.0f, std::numeric_limits<float>::infinity());
+    CHECK(h.ed->curve_snap_step() == std::pair{0.0f, 0.0f});
+
+    // Modes for several keys at once, one undo step each.
+    REQUIRE(keys().size() == 6);
+    REQUIRE(h.ed->curve_set_keys_interp(0, {1, 2, 3}, gameplay::CurveInterp::Constant).ok());
+    for (std::size_t i : {1, 2, 3}) CHECK(keys()[i].interp == gameplay::CurveInterp::Constant);
+    CHECK(keys()[0].interp != gameplay::CurveInterp::Constant);
+    REQUIRE(h.ed->undo_curve());
+    CHECK(keys()[2].interp != gameplay::CurveInterp::Constant);
+    REQUIRE(h.ed->curve_set_keys_tangent(0, {1, 2}, gameplay::CurveTangent::Broken).ok());
+    CHECK(keys()[1].tangent == gameplay::CurveTangent::Broken);
+    CHECK(keys()[2].tangent == gameplay::CurveTangent::Broken);
+    CHECK(std::isfinite(keys()[1].in_slope));
+    CHECK_FALSE(h.ed->curve_set_keys_tangent(0, {}, gameplay::CurveTangent::Flat).ok());
+    CHECK_FALSE(h.ed->curve_set_keys_interp(9, {0}, gameplay::CurveInterp::Linear).ok());
+    h.ed->curve_select_keys({1, 2, 3});
+    h.frames(2); // the several-key fields draw
+    CHECK(h.ed->curve_selected_keys() == std::vector<std::size_t>{1, 2, 3});
 }
 
 TEST_CASE("studio code font: JetBrains Mono installs and is monospace (ADR-1160)") {

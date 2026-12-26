@@ -3060,6 +3060,14 @@ public:
     Result<std::vector<std::size_t>> curve_paste_keys(std::size_t channel, float time);
     [[nodiscard]] bool curve_snap() const noexcept { return cv_snap_; }
     void set_curve_snap(bool on) noexcept { cv_snap_ = on; }
+    // Snap steps (ADR-1308); 0 snaps to the grid lines drawn at the current zoom. Negative or
+    // non-finite steps count as 0.
+    [[nodiscard]] std::pair<float, float> curve_snap_step() const noexcept { return {cv_snap_time_, cv_snap_value_}; }
+    void set_curve_snap_step(float time, float value) noexcept;
+    // Sets the segment mode or tangent of several keys as one undo step (ADR-1308). Tangent
+    // changes keep each key's current slopes, as the key field does.
+    Status curve_set_keys_interp(std::size_t channel, const std::vector<std::size_t>& keys, gameplay::CurveInterp interp);
+    Status curve_set_keys_tangent(std::size_t channel, const std::vector<std::size_t>& keys, gameplay::CurveTangent tangent);
     // Opens a result: scripts and shaders in the Script Editor (or code editor) at the match,
     // assets in the Assets panel.
     Status open_find_result(const text_search::Match& m);
@@ -3733,6 +3741,7 @@ private:
     std::vector<gameplay::CurveKey> cv_drag_from_; // the channel's keys when a group drag began
     std::optional<math::Vec2> cv_box_;           // box selection start (screen) while dragging
     bool cv_snap_{false}, cv_toggle_on_release_{false};
+    float cv_snap_time_{0}, cv_snap_value_{0}; // 0: the visible grid (ADR-1308)
     std::optional<float> cv_hover_t_;            // curve time under the mouse last frame
     void cv_checkpoint();
     void draw_curve_editor();

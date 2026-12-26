@@ -371,6 +371,43 @@ Status Editor::curve_move_keys(std::size_t channel, const std::vector<std::size_
     return {};
 }
 
+void Editor::set_curve_snap_step(float time, float value) noexcept {
+    cv_snap_time_ = std::isfinite(time) && time > 0 ? time : 0.0f;
+    cv_snap_value_ = std::isfinite(value) && value > 0 ? value : 0.0f;
+}
+
+Status Editor::curve_set_keys_interp(std::size_t channel, const std::vector<std::size_t>& keys, CurveInterp interp) {
+    if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
+    if (static_cast<unsigned>(interp) > static_cast<unsigned>(CurveInterp::Cubic)) return make_error(ErrorCode::InvalidArgument, "unknown segment mode");
+    CurveChannel& ch = cv_curve_->channels[channel];
+    const std::vector<std::size_t> sel = clean_keys(keys, ch.keys.size());
+    if (sel.empty()) return make_error(ErrorCode::InvalidArgument, "no keys to change");
+    if (std::ranges::all_of(sel, [&](std::size_t i) { return ch.keys[i].interp == interp; })) return {};
+    cv_checkpoint();
+    for (std::size_t i : sel) ch.keys[i].interp = interp;
+    return {};
+}
+
+Status Editor::curve_set_keys_tangent(std::size_t channel, const std::vector<std::size_t>& keys, CurveTangent tangent) {
+    if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
+    if (static_cast<unsigned>(tangent) > static_cast<unsigned>(CurveTangent::Broken)) return make_error(ErrorCode::InvalidArgument, "unknown tangent mode");
+    CurveChannel& ch = cv_curve_->channels[channel];
+    const std::vector<std::size_t> sel = clean_keys(keys, ch.keys.size());
+    if (sel.empty()) return make_error(ErrorCode::InvalidArgument, "no keys to change");
+    if (std::ranges::all_of(sel, [&](std::size_t i) { return ch.keys[i].tangent == tangent; })) return {};
+    cv_checkpoint();
+    // Slopes come from the curve before any key changes, so the order of the loop does not matter.
+    std::vector<gameplay::CurveSlopes> slopes;
+    for (std::size_t i : sel) slopes.push_back(ch.slopes(i));
+    for (std::size_t n = 0; n < sel.size(); ++n) {
+        CurveKey& k = ch.keys[sel[n]];
+        k.tangent = tangent;
+        k.in_slope = slopes[n].in;
+        k.out_slope = tangent == CurveTangent::User ? 0.5f * (slopes[n].in + slopes[n].out) : slopes[n].out;
+    }
+    return {};
+}
+
 Status Editor::curve_remove_keys(std::size_t channel, const std::vector<std::size_t>& keys) {
     if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
     auto& list = cv_curve_->channels[channel].keys;
@@ -590,7 +627,19 @@ void Editor::draw_curve_editor() {
     kit::tooltip("Fit the view to the keys (F)");
     ImGui::SameLine();
     ImGui::Checkbox("Snap", &cv_snap_);
-    kit::tooltip("Dragged keys land on the grid lines");
+    kit::tooltip("Dragged keys land on the grid lines, or on the steps set here");
+    if (cv_snap_) {
+        float st = cv_snap_time_, sv = cv_snap_value_;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(60);
+        bool edit = ImGui::DragFloat("##snap_t", &st, 0.01f, 0.0f, 1e6f, st > 0 ? "t %.3g" : "t grid");
+        kit::tooltip("Time step; 0 follows the grid lines");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(60);
+        edit |= ImGui::DragFloat("##snap_v", &sv, 0.01f, 0.0f, 1e6f, sv > 0 ? "v %.3g" : "v grid");
+        kit::tooltip("Value step; 0 follows the grid lines");
+        if (edit) set_curve_snap_step(st, sv);
+    }
 
     // Canvas.
     const float bottom = ImGui::GetFrameHeightWithSpacing() * 2.6f;
@@ -664,6 +713,8 @@ void Editor::draw_curve_editor() {
         dl->AddText(ImVec2(p0.x + 3, vy(v) - 14), label, std::format("{:g}", zero ? 0.0f : v).c_str());
     }
     const float tstep = nice_step(70.0f / sx);
+    const float snap_t = cv_snap_time_ > 0 ? cv_snap_time_ : tstep;
+    const float snap_v = cv_snap_value_ > 0 ? cv_snap_value_ : vstep;
     for (float t = std::ceil(cv_t0_ / tstep) * tstep; t <= cv_t1_; t += tstep) {
         const bool zero = std::abs(t) < tstep * 0.01f;
         dl->AddLine(ImVec2(tx(t), p0.y), ImVec2(tx(t), p1.y), zero ? axis : grid);
@@ -806,7 +857,7 @@ void Editor::draw_curve_editor() {
             // The whole selection moves by the dragged key's offset and keeps its order.
             const CurveKey& from = cv_drag_from_[cv_drag_->key];
             float t = xt(mouse.x), v = yv(mouse.y);
-            if (cv_snap_) t = snap_to(t, tstep), v = snap_to(v, vstep);
+            if (cv_snap_) t = snap_to(t, snap_t), v = snap_to(v, snap_v);
             const auto [lo, hi] = group_time_range(cv_drag_from_, cv_sel_, 1e-4f * (cv_t1_ - cv_t0_));
             const float dt = io.KeyCtrl ? 0.0f : std::clamp(t - from.time, std::min(lo, 0.0f), std::max(hi, 0.0f));
             const float dv = io.KeyShift ? 0.0f : v - from.value;
@@ -817,8 +868,8 @@ void Editor::draw_curve_editor() {
         } else if (cv_drag_->started) {
             CurveKey& k = ch.keys[cv_drag_->key];
             if (cv_drag_->handle == 0) {
-                float t = cv_snap_ ? snap_to(xt(mouse.x), tstep) : xt(mouse.x);
-                const float v = io.KeyShift ? k.value : (cv_snap_ ? snap_to(yv(mouse.y), vstep) : yv(mouse.y)); // Shift: time only
+                float t = cv_snap_ ? snap_to(xt(mouse.x), snap_t) : xt(mouse.x);
+                const float v = io.KeyShift ? k.value : (cv_snap_ ? snap_to(yv(mouse.y), snap_v) : yv(mouse.y)); // Shift: time only
                 // Keys keep their order while dragged: stop just short of the neighbours.
                 const float gap = 1e-4f * (cv_t1_ - cv_t0_);
                 if (cv_drag_->key > 0) t = std::max(t, ch.keys[cv_drag_->key - 1].time + gap);
@@ -906,7 +957,44 @@ void Editor::draw_curve_editor() {
 
     // Selected key: exact numbers and modes.
     if (!ImGui::IsAnyItemActive()) cv_field_edit_ = false;
-    if (cv_key_ && *cv_key_ < ch.keys.size()) {
+    if (cv_key_ && *cv_key_ < ch.keys.size() && cv_sel_.size() > 1) {
+        // Several keys: Time and Value move them all by the primary key's change, the modes apply
+        // to every one (ADR-1308).
+        const CurveKey& pk = ch.keys[*cv_key_];
+        float t = pk.time, v = pk.value;
+        ImGui::SetNextItemWidth(90);
+        const bool mt = ImGui::DragFloat("Time", &t, 0.01f, 0, 0, "%.4g");
+        kit::tooltip("Moves every selected key by the same amount");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90);
+        const bool mv = ImGui::DragFloat("Value", &v, 0.01f, 0, 0, "%.4g");
+        kit::tooltip("Moves every selected key by the same amount");
+        if ((mt || mv) && std::isfinite(t) && std::isfinite(v)) {
+            const auto [lo, hi] = group_time_range(ch.keys, cv_sel_, 2 * kSameTime);
+            const float dt = std::clamp(t - pk.time, std::min(lo, 0.0f), std::max(hi, 0.0f)), dv = v - pk.value;
+            bool finite = true;
+            for (std::size_t i : cv_sel_) finite &= std::isfinite(ch.keys[i].time + dt) && std::isfinite(ch.keys[i].value + dv);
+            if (finite && (dt != 0 || dv != 0)) {
+                if (!cv_field_edit_) cv_checkpoint(); // one undo step per field drag
+                cv_field_edit_ = true;
+                for (std::size_t i : cv_sel_) ch.keys[i].time += dt, ch.keys[i].value += dv;
+            }
+        }
+        ImGui::SameLine();
+        const bool same_interp = std::ranges::all_of(cv_sel_, [&](std::size_t i) { return ch.keys[i].interp == pk.interp; });
+        const bool same_tangent = std::ranges::all_of(cv_sel_, [&](std::size_t i) { return ch.keys[i].tangent == pk.tangent; });
+        int interp = same_interp ? static_cast<int>(pk.interp) : -1, tangent = same_tangent ? static_cast<int>(pk.tangent) : -1;
+        ImGui::SetNextItemWidth(96);
+        if (ImGui::Combo("Segment", &interp, kInterpLabels, 3) && interp >= 0)
+            if (auto st = curve_set_keys_interp(cv_channel_, cv_sel_, static_cast<CurveInterp>(interp)); !st) notify(st.error().message, true);
+        kit::tooltip(same_interp ? "How the curve goes from each selected key to the next" : "The selected keys use different modes");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(90);
+        if (ImGui::Combo("Tangent", &tangent, kTangentLabels, 4) && tangent >= 0)
+            if (auto st = curve_set_keys_tangent(cv_channel_, cv_sel_, static_cast<CurveTangent>(tangent)); !st) notify(st.error().message, true);
+        ImGui::SameLine();
+        ImGui::TextColored(tk::kTextMuted, "%zu keys", cv_sel_.size());
+    } else if (cv_key_ && *cv_key_ < ch.keys.size()) {
         CurveKey k = ch.keys[*cv_key_];
         bool changed = false;
         ImGui::SetNextItemWidth(90);
