@@ -6660,6 +6660,37 @@ TEST_CASE("studio find in files: search the project, open a match, replace in al
     CHECK_FALSE(h.ed->run_find_in_files().ok());
     CHECK_FALSE(f.error.empty());
     h.frames(1);
+
+    // The panel searches on a worker thread (ADR-1307): the result arrives on a later frame,
+    // a bad pattern still ends as the panel's error, and a cancelled search never lands.
+    f.regex = false;
+    f.match_case = false;
+    f.whole_word = false;
+    f.query = "velocity";
+    REQUIRE(h.ed->run_find_in_files().ok());
+    const std::size_t expect = f.report->matches.size();
+    REQUIRE(expect > 0);
+    f.report.reset();
+    REQUIRE(h.ed->start_find_in_files().ok());
+    CHECK(h.ed->find_in_files_running());
+    h.frames(1); // the panel draws "Searching..."
+    if (h.ed->find_in_files_running()) CHECK(h.ed->wait_for_find_in_files());
+    CHECK_FALSE(h.ed->find_in_files_running());
+    CHECK_FALSE(h.ed->wait_for_find_in_files());
+    REQUIRE(f.report);
+    CHECK(f.report->matches.size() == expect);
+    CHECK(f.error.empty());
+    f.query = "never_in_any_file_xyz";
+    REQUIRE(h.ed->start_find_in_files().ok());
+    h.ed->cancel_find_in_files();
+    CHECK_FALSE(h.ed->find_in_files_running());
+    h.frames(2);
+    CHECK(f.report->matches.size() == expect); // the cancelled search did not replace the results
+    f.regex = true;
+    f.query = "(";
+    REQUIRE(h.ed->start_find_in_files().ok());
+    (void)h.ed->wait_for_find_in_files();
+    CHECK_FALSE(f.error.empty());
 }
 
 TEST_CASE("studio asset audit: sizes, unused assets and selecting them (ADR-1145)") {

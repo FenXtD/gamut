@@ -2891,6 +2891,14 @@ public:
     [[nodiscard]] FindInFilesState& find_in_files() noexcept { return find_; }
     // Runs the search with the panel's options. Errors for an invalid pattern or no project.
     Status run_find_in_files();
+    // The same search on a worker thread (ADR-1307); the panel takes the result when it is done.
+    // A new search, or cancel_find_in_files, abandons a running one (it only reads files, so it
+    // finishes unseen). wait_for_find_in_files blocks until a running search is in; false when
+    // none was running.
+    Status start_find_in_files();
+    void cancel_find_in_files();
+    [[nodiscard]] bool find_in_files_running() const noexcept { return find_future_.valid(); }
+    bool wait_for_find_in_files();
     // Replaces every match of the panel's query with its replacement and searches again. Skips
     // the open scene while it has unsaved changes and scripts with unsaved edits in the Script
     // Editor (listed in `skipped`); open scripts without edits follow the file.
@@ -3739,6 +3747,10 @@ private:
     void draw_asset_audit();
     FindInFilesState find_;
     void draw_find_in_files();
+    std::future<Result<text_search::Report>> find_future_;
+    std::vector<std::future<Result<text_search::Report>>> abandoned_finds_;
+    std::chrono::steady_clock::time_point find_started_{};
+    void poll_find_in_files();
     bool show_script_editor_{false};
     std::shared_ptr<platform::GpuCapture> gpu_capture_;
     bool load_renderdoc_{false};

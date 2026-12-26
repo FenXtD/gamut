@@ -154,6 +154,8 @@ Editor::~Editor() {
     if (bundle_future_.valid()) bundle_future_.wait();
     if (bake_future_.valid()) bake_future_.wait(); // the bake uses workers()
     for (auto& f : abandoned_bakes_) f.wait();     // cancelled bakes too (ADR-1217)
+    if (find_future_.valid()) find_future_.wait();  // Find in Files (ADR-1307)
+    for (auto& f : abandoned_finds_) f.wait();
     stop_editor_clients();
     if (play_server_) play_server_->shutdown(sim_.time().time); // tell joined players we are gone
     play_server_.reset();

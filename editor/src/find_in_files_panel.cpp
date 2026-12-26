@@ -11,6 +11,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <string>
 #include <vector>
@@ -54,6 +55,7 @@ void Editor::open_find_in_files(std::string_view query) {
 }
 
 Status Editor::run_find_in_files() {
+    cancel_find_in_files();
     find_.error.clear();
     if (!project_) {
         find_.report.reset();
@@ -68,6 +70,46 @@ Status Editor::run_find_in_files() {
     }
     find_.report = std::move(*report);
     return {};
+}
+
+Status Editor::start_find_in_files() {
+    cancel_find_in_files();
+    find_.error.clear();
+    if (!project_) {
+        find_.report.reset();
+        find_.error = "Open a project to search its files.";
+        return make_error(ErrorCode::InvalidArgument, "no project open");
+    }
+    find_started_ = std::chrono::steady_clock::now();
+    find_future_ = std::async(std::launch::async, [root = project_->root(), opts = options_from(find_)] {
+        return text_search::find_in_files(root, opts);
+    });
+    return {};
+}
+
+void Editor::cancel_find_in_files() {
+    if (find_future_.valid()) abandoned_finds_.push_back(std::move(find_future_)); // read-only: let it finish unseen
+    find_future_ = {};
+}
+
+void Editor::poll_find_in_files() {
+    std::erase_if(abandoned_finds_, [](auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    if (!find_future_.valid() || find_future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    auto report = find_future_.get();
+    find_future_ = {};
+    if (!report) {
+        find_.report.reset();
+        find_.error = report.error().message;
+        return;
+    }
+    find_.report = std::move(*report);
+}
+
+bool Editor::wait_for_find_in_files() {
+    if (!find_future_.valid()) return false;
+    find_future_.wait();
+    poll_find_in_files();
+    return true;
 }
 
 Result<text_search::ReplaceReport> Editor::replace_in_project(std::vector<std::string>* skipped) {
@@ -169,7 +211,8 @@ void Editor::draw_find_in_files() {
                                        ImGuiInputTextFlags_EnterReturnsTrue);
     kit::tooltip("Only these files (comma separated); empty searches every text file");
 
-    if (search && !f.query.empty()) (void)run_find_in_files();
+    if (search && !f.query.empty()) (void)start_find_in_files();
+    poll_find_in_files();
 
     if (f.confirm_replace) {
         ImGui::OpenPopup("Replace in files?");
@@ -201,6 +244,13 @@ void Editor::draw_find_in_files() {
     }
 
     ImGui::Separator();
+    if (find_in_files_running()) {
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - find_started_).count();
+        ImGui::TextDisabled("Searching... %.1f s", secs);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Cancel##find")) cancel_find_in_files();
+        kit::tooltip("Stop waiting for this search; the results shown are from the last one that finished");
+    }
     if (!f.error.empty()) {
         ImGui::TextColored(ui::tokens::kDanger, "%s", f.error.c_str());
     } else if (f.report) {

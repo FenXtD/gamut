@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: Find in Files searches on a worker thread, showing the elapsed time and a Cancel button, so a long search no longer freezes Studio (ADR-1307).
 - Fixed: an exception thrown inside a job, `parallel_for` body or task-graph task no longer hangs the waiter, aborts a worker thread or unwinds memory other jobs still use. `JobSystem::wait`, `parallel_for` and `TaskGraph::run` rethrow the first exception after every job of the group has finished (ADR-1306).
 - Security: Asset Store downloads no longer pass account tokens (Sketchfab) on the curl command line, where other local users could read them; tokens, the `.vpak` signing key and remote-compute credentials are written owner-only from the moment the file exists instead of being narrowed afterwards (ADR-1305).
 - Security: snapshot packets with deltas larger than any real position or rotation change, or a tenth varint byte carrying more than bit 63, are now rejected. A hostile server can no longer trigger signed overflow in the client's snapshot decoder (ADR-1299).
