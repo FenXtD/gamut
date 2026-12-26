@@ -13202,3 +13202,13 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 **Decision:** When Snap is on, the toolbar has a time step and a value step; 0 (the default) keeps the grid behaviour, and negative or non-finite values count as 0. With more than one key selected, the Time and Value fields move every selected key by the primary key's change, clamped so no key passes an unselected one, as one undo step per field drag. The Segment and Tangent combos apply to every selected key, and show an empty choice when the keys differ. `curve_set_keys_interp` and `curve_set_keys_tangent` do the same from code. A tangent change keeps each key's current slopes, as the single-key field does.
 
 **Consequences:** Snap steps live only for the Studio session; they are not saved to the project. The In, Out and Slope numbers are still typed for one key at a time.
+
+### ADR-1309: Timers and effects by hand in the Inspector
+
+**Status:** Accepted
+
+**Context:** The Inspector showed an entity's running timers and active effects but could not change them. To check how a poison or a cooldown plays out, you had to write a script that started it.
+
+**Decision:** Each timer row has Pause or Resume and a stop button, and a row under the list starts or restarts a timer (event name, seconds, repeat) through `gameplay::start_timer`, as `timer.start` does. Each effect row has a remove button. When the entity has attributes, an Apply Effect section builds an `EffectSpec` (attribute or tag only, operation, magnitude, duration, period, granted tag, stacking, max stacks) and applies it through `gameplay::apply_effect`. Apply is disabled until the effect changes an attribute or grants a tag. The drafts live in one Studio-wide slot, since there is one Inspector.
+
+**Consequences:** Effects can be tried out while the game is playing, with the same stacking and expiry rules as scripted ones. An effect applied in edit mode is saved with the scene like any other component data. The drafts are not saved between sessions.

@@ -2606,6 +2606,25 @@ TEST_CASE("studio inspector: inventories, timers and attributes are shown and it
     h.frames(3); // all three sections draw
     CHECK(w.get<gameplay::TimersComponent>(e));
     CHECK(gameplay::item_count(h.ed->edit_scene(), e, "Key") == 2);
+
+    // Paused timers, stacked and tag-only effects draw with their buttons (ADR-1309).
+    REQUIRE(gameplay::pause_timer(h.ed->edit_scene(), e, "tick", true));
+    w.add<gameplay::AttributeSetComponent>(e, gameplay::AttributeSetComponent{"health = 100 [0..100]"});
+    auto& at = w.add<gameplay::AttributesComponent>(e);
+    auto parsed = gameplay::parse_attributes("health = 100 [0..100]");
+    REQUIRE(parsed);
+    at.attributes = *parsed;
+    gameplay::EffectSpec poison{.name = "poison", .attribute = "health", .magnitude = -1, .duration = 5, .period = 1,
+                                .stacking = gameplay::Stacking::Stack, .max_stacks = 3};
+    const auto id = gameplay::apply_effect(h.ed->edit_scene(), e, poison);
+    (void)gameplay::apply_effect(h.ed->edit_scene(), e, poison);
+    (void)gameplay::apply_effect(h.ed->edit_scene(), e, gameplay::EffectSpec{.name = "stunned", .duration = -1, .grant_tag = "stunned"});
+    h.frames(3);
+    REQUIRE(w.get<gameplay::AttributesComponent>(e));
+    CHECK(w.get<gameplay::AttributesComponent>(e)->effects.size() == 2); // poison stacked
+    CHECK(gameplay::remove_effect(h.ed->edit_scene(), e, id));
+    CHECK(gameplay::stop_timer(h.ed->edit_scene(), e, "tick"));
+    h.frames(2);
 }
 
 TEST_CASE("studio bake lighting: Assets > Bake Lighting bakes off the UI thread and is one undo step") {

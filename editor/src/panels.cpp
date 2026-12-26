@@ -38,6 +38,19 @@ using namespace scene;
 namespace sfs = std::filesystem;
 
 namespace {
+
+// Drafts for the Inspector's "Start Timer" and "Apply Effect" rows (ADR-1309). Studio has one
+// Inspector, so one draft of each is enough.
+struct GameplayDrafts {
+    std::string timer_name{"timer"};
+    float timer_seconds{1.0f};
+    bool timer_repeat{false};
+    gameplay::EffectSpec effect{.name = "effect", .magnitude = 1.0f, .duration = 5.0f};
+};
+GameplayDrafts& gameplay_drafts() {
+    static GameplayDrafts d;
+    return d;
+}
 constexpr const char* kEntityPayload = "GAMUT_ENTITY";
 constexpr const char* kAssetPayload = "GAMUT_ASSET";
 constexpr const char* kViewportWindow = "Viewport";
@@ -2620,10 +2633,39 @@ bool Editor::inspect_components(Entity e) {
         }
     }
     if (auto* tm = w.get<gameplay::TimersComponent>(e); tm && removable(ecs::component_id<gameplay::TimersComponent>(), "Timers", remove_timers)) {
-        if (tm->timers.empty()) ImGui::TextDisabled("No timers running. Scripts start them with timer.start.");
-        for (const auto& t : tm->timers)
+        if (tm->timers.empty()) ImGui::TextDisabled("No timers running. Scripts start them with timer.start, or start one here.");
+        // Pause, resume and stop by hand (ADR-1309); the names are copied because stopping
+        // erases from the list.
+        std::string stop, toggle;
+        bool pause_to = false;
+        for (std::size_t i = 0; i < tm->timers.size(); ++i) {
+            const auto& t = tm->timers[i];
+            ImGui::PushID(static_cast<int>(i));
             ImGui::BulletText("%s  %.2f s%s%s", t.name.c_str(), static_cast<double>(t.remaining),
                               t.repeat ? std::format("  every {:.2f} s", t.interval).c_str() : "", t.paused ? "  (paused)" : "");
+            ImGui::SameLine();
+            if (ImGui::SmallButton(t.paused ? "Resume" : "Pause")) toggle = t.name, pause_to = !t.paused;
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) stop = t.name;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop this timer without firing it");
+            ImGui::PopID();
+        }
+        if (!toggle.empty()) changed |= gameplay::pause_timer(s, e, toggle, pause_to);
+        if (!stop.empty()) changed |= gameplay::stop_timer(s, e, stop);
+        auto& d = gameplay_drafts();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.4f);
+        ImGui::InputTextWithHint("##timer_name", "Event name", &d.timer_name);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(70);
+        ImGui::DragFloat("##timer_s", &d.timer_seconds, 0.05f, 0.0f, 86400.0f, "%.2f s");
+        ImGui::SameLine();
+        ImGui::Checkbox("Repeat##timer", &d.timer_repeat);
+        ImGui::SameLine();
+        if (kit::icon_text_button("Start", kit::Icon::Play, false, !d.timer_name.empty() && std::isfinite(d.timer_seconds))) {
+            gameplay::start_timer(s, e, d.timer_name, std::max(d.timer_seconds, 0.0f), d.timer_repeat);
+            changed = true;
+        }
+        kit::tooltip("Starts (or restarts) a timer that fires this event from the entity, as timer.start does");
     }
     if (auto* at = w.get<gameplay::AttributesComponent>(e); at && removable(ecs::component_id<gameplay::AttributesComponent>(), "Attributes", remove_attrs)) {
         if (at->attributes.empty()) ImGui::TextDisabled("Filled in from the Attribute Set when the game runs.");
@@ -2632,10 +2674,53 @@ bool Editor::inspect_components(Entity e) {
                 ImGui::BulletText("%s  %g  (base %g)", a.name.c_str(), static_cast<double>(a.value), static_cast<double>(a.base));
             else ImGui::BulletText("%s  %g", a.name.c_str(), static_cast<double>(a.value));
         }
-        for (const auto& fx : at->effects)
-            ImGui::TextDisabled("  effect %s on %s%s", fx.spec.name.empty() ? "(unnamed)" : fx.spec.name.c_str(),
-                                fx.spec.attribute.c_str(),
+        std::uint64_t drop_fx = 0;
+        for (const auto& fx : at->effects) {
+            ImGui::PushID(static_cast<int>(fx.id));
+            ImGui::TextDisabled("  effect %s on %s%s%s", fx.spec.name.empty() ? "(unnamed)" : fx.spec.name.c_str(),
+                                fx.spec.attribute.empty() ? "(tag only)" : fx.spec.attribute.c_str(),
+                                fx.stacks > 1 ? std::format(" x{}", fx.stacks).c_str() : "",
                                 fx.spec.duration >= 0 ? std::format(", {:.1f} s left", fx.remaining).c_str() : "");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) drop_fx = fx.id;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this effect");
+            ImGui::PopID();
+        }
+        if (drop_fx != 0) changed |= gameplay::remove_effect(s, e, drop_fx);
+        // Apply an effect by hand (ADR-1309), to try out a buff or damage while playing.
+        if (!at->attributes.empty() && ImGui::TreeNodeEx("Apply Effect", ImGuiTreeNodeFlags_SpanAvailWidth)) {
+            auto& fx = gameplay_drafts().effect;
+            ImGui::InputText(kit::prop("Name"), &fx.name);
+            if (ImGui::BeginCombo(kit::prop("Attribute"), fx.attribute.empty() ? "(tag only)" : fx.attribute.c_str())) {
+                if (ImGui::Selectable("(tag only)", fx.attribute.empty())) fx.attribute.clear();
+                for (const auto& a : at->attributes)
+                    if (ImGui::Selectable(a.name.c_str(), fx.attribute == a.name)) fx.attribute = a.name;
+                ImGui::EndCombo();
+            }
+            int op = static_cast<int>(fx.op);
+            if (ImGui::Combo(kit::prop("Operation"), &op, "Add\0Multiply\0Override\0")) fx.op = static_cast<gameplay::ModifierOp>(op);
+            ImGui::DragFloat(kit::prop("Magnitude"), &fx.magnitude, 0.05f);
+            ImGui::DragFloat(kit::prop("Duration"), &fx.duration, 0.05f, -1.0f, 86400.0f, "%.2f s");
+            kit::tooltip("0 changes the base value once; -1 lasts until removed");
+            ImGui::DragFloat(kit::prop("Period"), &fx.period, 0.05f, 0.0f, 3600.0f, "%.2f s");
+            kit::tooltip("Above 0, applies the magnitude to the base value every period (damage over time, regeneration)");
+            ImGui::InputText(kit::prop("Grants Tag"), &fx.grant_tag);
+            int stacking = static_cast<int>(fx.stacking);
+            if (ImGui::Combo(kit::prop("Stacking"), &stacking, "Refresh\0Stack\0Independent\0"))
+                fx.stacking = static_cast<gameplay::Stacking>(stacking);
+            int max_stacks = static_cast<int>(fx.max_stacks);
+            if (ImGui::DragInt(kit::prop("Max Stacks"), &max_stacks, 0.1f, 1, 1000)) fx.max_stacks = static_cast<std::uint32_t>(std::max(max_stacks, 1));
+            const bool valid = std::isfinite(fx.magnitude) && std::isfinite(fx.duration) && std::isfinite(fx.period) &&
+                               (!fx.attribute.empty() || !fx.grant_tag.empty());
+            if (kit::icon_text_button("Apply", kit::Icon::Check, false, valid)) {
+                gameplay::EffectSpec spec = fx;
+                if (spec.duration < 0) spec.duration = -1.0f;
+                (void)gameplay::apply_effect(s, e, spec);
+                changed = true;
+            }
+            if (!valid) kit::tooltip("Pick an attribute or a tag to grant");
+            ImGui::TreePop();
+        }
     }
     if (remove_inv) {
         w.remove<gameplay::InventoryComponent>(e);

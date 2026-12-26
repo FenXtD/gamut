@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Inspector: start, pause and stop timers, and apply or remove attribute effects, by hand (ADR-1309).
 - Curve Editor: choose the snap step for time and value, and with several keys selected the Time, Value, Segment and Tangent fields change them all (ADR-1308).
 - Studio: Find in Files searches on a worker thread, showing the elapsed time and a Cancel button, so a long search no longer freezes Studio (ADR-1307).
 - Fixed: an exception thrown inside a job, `parallel_for` body or task-graph task no longer hangs the waiter, aborts a worker thread or unwinds memory other jobs still use. `JobSystem::wait`, `parallel_for` and `TaskGraph::run` rethrow the first exception after every job of the group has finished (ADR-1306).
