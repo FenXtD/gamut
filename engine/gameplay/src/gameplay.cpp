@@ -10,6 +10,7 @@
 #include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <mutex>
 #include <cmath>
 
@@ -231,20 +232,27 @@ void Simulation::run_phase(scene::Scene& scene, Phase phase, const FrameTime& t)
                 profiler::ScopedZone zone(r.system->zone ? r.system->zone : "system");
                 r.system->fn(scene, r.time);
             }
+            scene.world().flush(); // queued structural changes land before the next batch (ADR-1265)
             continue;
         }
         // Parallel batch (ADR-0305): every member but the first on a worker, the first here.
         const std::uint64_t version = scene.world().structural_version();
         const std::size_t alive = scene.world().alive_count();
+        // Each member records onto its own buffer, applied in schedule order after the batch, so
+        // the result does not depend on which worker finished first (ADR-1265).
+        std::vector<std::unique_ptr<ecs::Commands>> queued(runs.size());
+        for (auto& q : queued) q = std::make_unique<ecs::Commands>();
         jobs::Counter counter;
         for (std::size_t k = 1; k < runs.size(); ++k)
             jobs->submit(
-                [&scene, r = runs[k]] {
+                [&scene, r = runs[k], buffer = queued[k].get()] {
+                    const ecs::World::CommandScope scope(scene.world(), *buffer);
                     profiler::ScopedZone zone(r.system->zone ? r.system->zone : "system");
                     r.system->fn(scene, r.time);
                 },
                 &counter);
         {
+            const ecs::World::CommandScope scope(scene.world(), *queued[0]);
             profiler::ScopedZone zone(runs[0].system->zone ? runs[0].system->zone : "system");
             runs[0].system->fn(scene, runs[0].time);
         }
@@ -255,6 +263,8 @@ void Simulation::run_phase(scene::Scene& scene, Phase phase, const FrameTime& t)
             for (const Run& r : runs) names += (names.empty() ? "" : ", ") + r.system->name;
             runtime_diagnostics_.push_back("parallel systems made structural changes (use Commands): " + names);
         }
+        for (auto& q : queued) q->apply(scene.world());
+        scene.world().flush();
     }
 }
 

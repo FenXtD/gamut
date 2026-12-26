@@ -12591,3 +12591,12 @@ All of them work in world space through each object's parent, and are also in th
 
 **Consequences:** Copy-paste and Duplicate now name copies the same way. Pasted objects still keep their world placement and are not offset.
 
+### ADR-1265: System command buffers are applied after every batch
+
+**Status:** Accepted
+
+**Context:** ADR-0305 told parallel systems to queue structural changes on `ecs::Commands`, but nothing ever applied `World::commands()`: `World::flush()` had no callers in the engine, so queued spawns and destroys were silently dropped. The buffer was also a plain vector, so two parallel systems recording at once raced, and even with a lock the applied order would depend on worker timing, which breaks lockstep and replay determinism.
+
+**Decision:** `Commands` recording takes a mutex and the type is non-copyable. `World::CommandScope` routes `World::commands()` on the calling thread, for one world, to a given buffer; scopes nest and restore the previous routing. The scheduler gives each member of a parallel batch its own buffer through a scope, and after the batch (and after the structural-change check) applies them in schedule order, then flushes the world's own buffer. Batches that run on one thread flush the world's buffer when they finish. Hosts that drive a `World` without a `Simulation` call `flush()` themselves.
+
+**Consequences:** Structural changes queued from systems now happen, and the next batch sees them. A parallel batch gives the same entities in the same order whether it ran on workers or in sequence. Applying a buffer still must not happen during iteration; the scheduler only applies between batches.

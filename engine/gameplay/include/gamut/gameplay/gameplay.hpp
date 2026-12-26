@@ -244,8 +244,9 @@ struct SystemOptions {
     // any shared key ("Transform", "physics", "audio"); "*" means everything. Two systems
     // conflict when one writes a key the other reads or writes. A parallel system must not
     // make structural changes (create or destroy entities, add or remove components, set
-    // resources); queue them on Commands instead. Systems without `parallel` run alone, in
-    // order, exactly as before.
+    // resources); queue them on scene.world().commands() instead. Each parallel member gets its
+    // own buffer; they are applied in schedule order after the batch, and the world's buffer is
+    // flushed after every batch (ADR-1265). Systems without `parallel` run alone, in order.
     bool parallel{false};
     std::vector<std::string> reads;
     std::vector<std::string> writes;

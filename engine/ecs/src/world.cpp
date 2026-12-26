@@ -140,13 +140,13 @@ Entity Archetype::swap_remove(std::uint32_t row) {
 // ---- commands --------------------------------------------------------------------------------
 
 void Commands::destroy(Entity e) {
-    ops_.push_back([e](World& w) {
+    push([e](World& w) {
         if (w.alive(e)) w.destroy(e);
     });
 }
 
 void Commands::spawn(std::function<void(World&, Entity)> init) {
-    ops_.push_back([init = std::move(init)](World& w) {
+    push([init = std::move(init)](World& w) {
         const Entity e = w.create();
         init(w, e);
     });
@@ -154,11 +154,36 @@ void Commands::spawn(std::function<void(World&, Entity)> init) {
 
 void Commands::apply(World& world) {
     // Ops may enqueue further ops; drain until stable.
-    while (!ops_.empty()) {
+    for (;;) {
         std::vector<std::function<void(World&)>> batch;
-        batch.swap(ops_);
+        {
+            std::lock_guard lock(mutex_);
+            if (ops_.empty()) return;
+            batch.swap(ops_);
+        }
         for (auto& op : batch) op(world);
     }
+}
+
+namespace {
+// The buffer World::commands() returns on this thread for `world` (ADR-1265).
+thread_local const World* tl_scope_world = nullptr;
+thread_local Commands* tl_scope_buffer = nullptr;
+} // namespace
+
+World::CommandScope::CommandScope(World& world, Commands& buffer) noexcept
+    : prev_world_(tl_scope_world), prev_buffer_(tl_scope_buffer) {
+    tl_scope_world = &world;
+    tl_scope_buffer = &buffer;
+}
+
+World::CommandScope::~CommandScope() {
+    tl_scope_world = prev_world_;
+    tl_scope_buffer = prev_buffer_;
+}
+
+Commands& World::commands() noexcept {
+    return tl_scope_world == this && tl_scope_buffer ? *tl_scope_buffer : commands_;
 }
 
 // ---- world -----------------------------------------------------------------------------------

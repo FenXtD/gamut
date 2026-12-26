@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: structural changes queued on `World::commands()` were never applied, so spawns and destroys recorded by systems were silently dropped. The scheduler now applies them after every batch; parallel systems each get their own buffer, applied in schedule order so results match a sequential run, and recording is thread-safe (ADR-1265).
 - Fixed: a script could escape its time budget by wrapping a long loop in `pcall` or `xpcall`, which swallowed the timeout error and disarmed the limit. The budget now stays tripped until the engine call returns, so every protected call re-raises it.
 - CI: the attribution history job only reports now (weekly and on demand, read-only token); it no longer rewrites history or force-pushes branches and tags.
 - Studio: pasted objects whose name a sibling already has are numbered like Duplicate's copies (Crate_01 → Crate_02) (ADR-1264).

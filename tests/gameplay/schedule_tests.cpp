@@ -415,6 +415,74 @@ TEST_CASE("structural changes inside a parallel batch are reported") {
     CHECK(d.front().find("spawner") != std::string::npos);
 }
 
+TEST_CASE("commands queued by systems are applied after each batch, in schedule order (ADR-1265)") {
+    // Each parallel member spawns tagged entities through World::commands(); the spawns land
+    // after the batch, member by member in schedule order, whatever the worker timing was.
+    const auto run = [](jobs::JobSystem* js) {
+        Simulation sim;
+        sim.jobs = js;
+        const auto spawner = [](float tag) {
+            return [tag](Scene& sc, const FrameTime&) {
+                for (int i = 0; i < 200; ++i)
+                    sc.world().commands().spawn([tag, i](ecs::World& w, ecs::Entity e) {
+                        w.add<ParA>(e, ParA{tag * 1000.0f + static_cast<float>(i)});
+                    });
+            };
+        };
+        sim.add_system("first", Phase::Update, spawner(1), par({}, {"ParA.first"}));
+        sim.add_system("second", Phase::Update, spawner(2), par({}, {"ParA.second"}));
+        std::size_t seen_by_later = 0;
+        sim.add_system("count", Phase::Update, [&](Scene& sc, const FrameTime&) {
+            sc.world().each<ParA>([&](ParA&) { ++seen_by_later; });
+        });
+        // A serial system's queued destroy is applied before the next phase runs.
+        sim.add_system("cull", Phase::Update, [](Scene& sc, const FrameTime&) {
+            sc.world().each<ParA>([&](ecs::Entity e, ParA& a) {
+                if (a.v >= 2000.0f && a.v < 2100.0f) sc.world().commands().destroy(e);
+            });
+        });
+        std::size_t seen_post = 0;
+        sim.add_system("post", Phase::PostUpdate, [&](Scene& sc, const FrameTime&) {
+            sc.world().each<ParA>([&](ParA&) { ++seen_post; });
+        });
+        Scene s;
+        sim.tick(s, 1.0f / 60.0f);
+        std::vector<float> order;
+        s.world().each<ParA>([&](ParA& a) { order.push_back(a.v); });
+        CHECK(seen_by_later == 400);
+        CHECK(seen_post == 300);
+        CHECK(s.world().commands().empty());
+        for (const auto& d : sim.schedule_diagnostics()) CHECK_MESSAGE(d.find("structural changes") == std::string::npos, d);
+        return order;
+    };
+    jobs::JobSystem js(2);
+    const auto seq = run(nullptr);
+    REQUIRE(seq.size() == 300);
+    for (int k = 0; k < 5; ++k) CHECK(run(&js) == seq);
+}
+
+TEST_CASE("commands: recording from many threads at once is safe and a scope routes this thread only") {
+    ecs::World w;
+    ecs::Commands own;
+    {
+        const ecs::World::CommandScope scope(w, own);
+        CHECK(&w.commands() == &own);
+        std::thread other([&] { CHECK(&w.commands() != &own); });
+        other.join();
+        ecs::World w2;
+        CHECK(&w2.commands() != &own); // routing is per world
+    }
+    CHECK(&w.commands() != &own);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t)
+        threads.emplace_back([&] {
+            for (int i = 0; i < 500; ++i) w.commands().spawn([](ecs::World&, ecs::Entity) {});
+        });
+    for (auto& th : threads) th.join();
+    w.flush();
+    CHECK(w.alive_count() == 2000);
+}
+
 // ---- fixed-step interpolation (ADR-0432) ----
 
 namespace {

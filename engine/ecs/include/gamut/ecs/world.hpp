@@ -234,9 +234,14 @@ private:
 
 class World;
 
-// Records structural changes for deferred application (e.g. from inside a query).
+// Records structural changes for deferred application (e.g. from inside a query). Recording is
+// thread-safe (ADR-1265): parallel systems may queue onto the same buffer, although the scheduler
+// gives each one its own (World::CommandScope) so the applied order stays deterministic.
 class Commands {
 public:
+    Commands() = default;
+    Commands(const Commands&) = delete;
+    Commands& operator=(const Commands&) = delete;
     void destroy(Entity e);
     template <typename T>
     void add(Entity e, T value);
@@ -245,11 +250,21 @@ public:
     // Creates an entity at flush time and calls `init` with it.
     void spawn(std::function<void(World&, Entity)> init);
     // Arbitrary deferred structural work.
-    void run(std::function<void(World&)> fn) { ops_.push_back(std::move(fn)); }
+    void run(std::function<void(World&)> fn) { push(std::move(fn)); }
+    // Applies the queued work in the order it was recorded. Must not run during iteration or
+    // while systems that record onto this buffer are running.
     void apply(World& world);
-    [[nodiscard]] bool empty() const noexcept { return ops_.empty(); }
+    [[nodiscard]] bool empty() const noexcept {
+        std::lock_guard lock(mutex_);
+        return ops_.empty();
+    }
 
 private:
+    void push(std::function<void(World&)> op) {
+        std::lock_guard lock(mutex_);
+        ops_.push_back(std::move(op));
+    }
+    mutable std::mutex mutex_;
     std::vector<std::function<void(World&)>> ops_;
 };
 
@@ -365,8 +380,25 @@ public:
     [[nodiscard]] const std::vector<Archetype*>& match(const QueryDesc& desc);
     [[nodiscard]] const std::vector<std::unique_ptr<Archetype>>& archetypes() const noexcept { return archetypes_; }
 
+    // Applies the world's own command buffer. The gameplay scheduler calls it after every batch
+    // of systems (ADR-1265); call it yourself when driving a World without a Simulation.
     void flush() { commands_.apply(*this); }
-    [[nodiscard]] Commands& commands() noexcept { return commands_; }
+    // The command buffer for the calling thread: the one a CommandScope installed for this world
+    // (the scheduler does this for each parallel system), otherwise the world's own.
+    [[nodiscard]] Commands& commands() noexcept;
+    // Routes this thread's commands() for `world` to `buffer` while alive (ADR-1265). Scopes nest;
+    // the previous routing comes back on destruction.
+    class CommandScope {
+    public:
+        CommandScope(World& world, Commands& buffer) noexcept;
+        ~CommandScope();
+        CommandScope(const CommandScope&) = delete;
+        CommandScope& operator=(const CommandScope&) = delete;
+
+    private:
+        const World* prev_world_;
+        Commands* prev_buffer_;
+    };
     [[nodiscard]] bool iterating() const noexcept { return iterating_.load(std::memory_order_relaxed) > 0; }
 
     // World-global singletons ("resources"), owned by the world.
@@ -437,13 +469,13 @@ private:
 
 template <typename T>
 void Commands::add(Entity e, T value) {
-    ops_.push_back([e, v = std::move(value)](World& w) mutable {
+    push([e, v = std::move(value)](World& w) mutable {
         if (w.alive(e)) w.add<T>(e, std::move(v));
     });
 }
 template <typename T>
 void Commands::remove(Entity e) {
-    ops_.push_back([e](World& w) {
+    push([e](World& w) {
         if (w.alive(e)) w.remove<T>(e);
     });
 }
