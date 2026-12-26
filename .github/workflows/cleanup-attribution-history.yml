@@ -1,71 +1,40 @@
-name: Attribution history cleanup
+name: Attribution history report
+
+# Report-only: checks every reachable commit and tag message for prohibited AI-tool attribution
+# trailers and fails when it finds one. It never rewrites history or force-pushes; CONTRIBUTING.md
+# forbids rewriting published history. New commits are blocked by `Commit attribution`
+# (commit-attribution.yml); this job catches anything older. If it fails, the maintainer decides
+# whether and how to clean up (tools/lint/strip_ai_attribution.py is the message filter).
 
 on:
-  push:
-    branches: ["**"]
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: attribution-history-cleanup-${{ github.sha }}
-  cancel-in-progress: false
+  group: attribution-history-report
+  cancel-in-progress: true
 
 jobs:
-  cleanup:
-    runs-on: macos-latest
-    timeout-minutes: 45
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Check and clean all reachable commit and tag messages
+      - name: Check all reachable commit and tag messages
         shell: bash
-        env:
-          EXPECTED_HEAD: ${{ github.sha }}
         run: |
           set -euo pipefail
-
-          # Check every reachable branch and tag, including older history.
+          git fetch --force --tags origin
           if python3 tools/lint/check_commit_attribution.py --range=--all; then
             echo "No prohibited attribution trailers found."
-            exit 0
+          else
+            echo "::error::Prohibited attribution trailers found in history (listed above). History is not rewritten automatically."
+            exit 1
           fi
-
-          stripper="$GITHUB_WORKSPACE/tools/lint/strip_ai_attribution.py"
-          test -f "$stripper"
-
-          # Keep the pre-rewrite branch tips as force-with-lease expectations.
-          branch_refs="$RUNNER_TEMP/remote-branches.tsv"
-          git for-each-ref --format='%(refname) %(objectname)' refs/remotes/origin \
-            | grep -v 'refs/remotes/origin/HEAD ' > "$branch_refs"
-
-          FILTER_BRANCH_SQUELCH_WARNING=1 git filter-branch --force \
-            --index-filter 'git rm --cached --ignore-unmatch .github/history-cleanup.trigger' \
-            --msg-filter "python3 '$stripper'" \
-            --tag-name-filter cat -- --all
-
-          while IFS= read -r ref; do
-            test -z "$ref" || git update-ref -d "$ref"
-          done < <(git for-each-ref --format='%(refname)' refs/original)
-
-          git reset --hard HEAD
-          test ! -e .github/history-cleanup.trigger
-          python3 tools/lint/check_commit_attribution.py --range=--all
-
-          # Update every branch, protecting each ref against concurrent pushes.
-          while read -r remote_ref expected_sha; do
-            branch_name="${remote_ref#refs/remotes/origin/}"
-            rewritten_sha="$(git rev-parse "$remote_ref")"
-            if [[ "$rewritten_sha" != "$expected_sha" ]]; then
-              git push --force-with-lease="refs/heads/$branch_name:$expected_sha" \
-                origin "$rewritten_sha:refs/heads/$branch_name"
-            fi
-          done < "$branch_refs"
-
-          # Annotated release tags are rewritten by --tag-name-filter above.
-          git push --force origin --tags
-          git fetch --force --prune --tags origin
-          python3 tools/lint/check_commit_attribution.py --range=--all

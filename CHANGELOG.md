@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- CI: the attribution history job only reports now (weekly and on demand, read-only token); it no longer rewrites history or force-pushes branches and tags.
 - Studio: pasted objects whose name a sibling already has are numbered like Duplicate's copies (Crate_01 → Crate_02) (ADR-1264).
 - Studio: Ctrl+L (View > Lock / Unlock Selected) locks the selection so viewport clicks and box select pass through it, or unlocks it again (ADR-1263).
 - Studio: "Show Asset in Assets" in the Hierarchy context menu and command palette reveals an object's prefab, model, sprite, script or sound in the Assets panel. It clears filters that hide the asset and scrolls to it (ADR-1262).
