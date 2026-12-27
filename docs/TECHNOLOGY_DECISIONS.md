@@ -14200,3 +14200,13 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** Area lights stop leaking through geometry in real time. The shadow is a point light's, from the centre, so a large panel's shadow is too hard and contact-hardening penumbras would need PCSS over the rectangle. A shadowed area light uses six atlas tiles where a spot uses one, so it competes harder for the tile budget. Hair keeps ignoring area light shadows. Existing scenes with area lights gain shadows because `shadows` was already on by default; untick it to restore the old look.
 
+### ADR-1368: Trigger Show and Hide reach decals, fog volumes, lines, trails and audio sources
+
+**Status:** Accepted
+
+**Context:** Trigger Show and Hide (ADR-0394, ADR-1055) switched meshes, sprites, lights, 2D lights, particle emitters and 3D text under the target. A secret room revealed by a trigger kept its decals, fog, laser beams and humming machinery hidden or audible regardless, and `entity:set_visible` raised an error on those components.
+
+**Decision:** `set_visible_tree` also sets `DecalComponent::visible`, `FogVolumeComponent::visible`, `LineRendererComponent::enabled` and `TrailRendererComponent::enabled`. Audio sources stop on Hide and, when `play_on_start` is set and they are not already playing, restart from the beginning on Show. `entity:set_visible` and `entity:visible` accept the four visual components after the existing ones (audio keeps its own `play` and `stop`). Test: `behaviours: Hide and Show switch decals, fog volumes, lines, trails and audio sources` walks the player into a Hide trigger and checks every component, then shows each from a script.
+
+**Consequences:** One trigger hides or reveals a whole set dressing. A shown audio source restarts rather than resuming where it stopped. Show and Hide still do not save their state in checkpoints or replicate.
+

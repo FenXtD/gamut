@@ -1174,8 +1174,12 @@ void light_flickers(ScriptHost::Impl& h, Scene& s, float dt, bool active) {
 // transparent) and lights their intensity, so a Flashlight or LightFlicker on them carries on.
 // Particle emitters and 3D text follow too (ADR-1055): Hide stops emission and clears the live
 // particles at once, Show starts emission again (a fresh cycle, so its burst plays).
+// ADR-1368: decals, fog volumes, line and trail renderers follow as well, and audio sources stop
+// on Hide and play again from the start on Show when they play on start (a hidden radio falls
+// silent, a revealed one plays).
 void set_visible_tree(Scene& s, Entity root, bool visible) {
     std::vector<Entity> todo{root};
+    audio::AudioEngine* const sound = audio::engine_of(s);
     for (std::size_t i = 0; i < todo.size() && i < 4096; ++i) {
         const Entity e = todo[i];
         if (auto* m = s.world().get<scene::MeshRendererComponent>(e)) m->visible = visible;
@@ -1186,6 +1190,14 @@ void set_visible_tree(Scene& s, Entity root, bool visible) {
         if (auto* pe = s.world().get<particles::ParticleEmitterComponent>(e)) {
             if (pe->emitting != visible) (void)particles::reset(s, e);
             pe->emitting = visible;
+        }
+        if (auto* d = s.world().get<gameplay::DecalComponent>(e)) d->visible = visible;
+        if (auto* fv = s.world().get<gameplay::FogVolumeComponent>(e)) fv->visible = visible;
+        if (auto* lr = s.world().get<gameplay::LineRendererComponent>(e)) lr->enabled = visible;
+        if (auto* tr = s.world().get<gameplay::TrailRendererComponent>(e)) tr->enabled = visible;
+        if (const auto* as = s.world().get<audio::AudioSourceComponent>(e); as && sound) {
+            if (!visible) sound->stop(e);
+            else if (as->play_on_start && !sound->is_playing(e)) (void)sound->play(s, e);
         }
         for (const Entity c : s.children(e)) todo.push_back(c);
     }

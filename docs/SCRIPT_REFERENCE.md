@@ -208,7 +208,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 
 ### Rendering and particles
 
-- `entity:set_visible(visible)`: the UiCanvas, UiRect, MeshRenderer, Sprite or Light of the entity, in that order.
+- `entity:set_visible(visible)`: the UiCanvas, UiRect, MeshRenderer, Sprite, Light, Light2D, TextRender, ParticleEmitter (hiding stops emission), Decal, FogVolume, LineRenderer or TrailRenderer of the entity, the first it has in that order (ADR-1055, ADR-1368).
 - `entity:visible() -> boolean`
 - `entity:set_material(path?)`: the MeshRenderer's `.vmat` (nil uses the mesh's own).
 - `entity:material() -> string?`

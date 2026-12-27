@@ -1377,6 +1377,52 @@ return { before, fire:visible() }
     CHECK(g.scene.world().get<particles::ParticleEmitterComponent>(fire)->emitting);
 }
 
+TEST_CASE("behaviours: Hide and Show switch decals, fog volumes, lines, trails and audio sources (ADR-1368)") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {60, 1});
+    g.player_2d({0, 0.6f});
+    const Entity shrine = g.sprite("Shrine", {12, 0.5f});
+    const Entity mark = g.scene.create("Mark", shrine);
+    g.scene.world().add<gameplay::DecalComponent>(mark);
+    const Entity mist = g.scene.create("Mist", shrine);
+    g.scene.world().add<gameplay::FogVolumeComponent>(mist);
+    const Entity beam = g.scene.create("Beam", shrine);
+    g.scene.world().add<gameplay::LineRendererComponent>(beam);
+    const Entity streak = g.scene.create("Streak", shrine);
+    g.scene.world().add<gameplay::TrailRendererComponent>(streak);
+    const Entity hum = g.scene.create("Hum", shrine);
+    auto& src = g.scene.world().add<audio::AudioSourceComponent>(hum);
+    src.clip = "audio/missing_hum.wav"; // no file: playing fails quietly, the switch still works
+    const Entity zone = g.sprite("Zone", {3, 0.5f});
+    auto& tr = g.scene.world().add<TriggerComponent>(zone);
+    tr.action = TriggerAction::Hide;
+    tr.target = "Shrine";
+    tr.once = true;
+    g.run(10);
+    CHECK(g.scene.world().get<gameplay::DecalComponent>(mark)->visible);
+    g.input.set_key("D", true);
+    for (int i = 0; i < 80 && g.scene.world().get<gameplay::DecalComponent>(mark)->visible; ++i) g.run(1);
+    g.input.set_key("D", false);
+    CHECK_FALSE(g.scene.world().get<gameplay::DecalComponent>(mark)->visible);
+    CHECK_FALSE(g.scene.world().get<gameplay::FogVolumeComponent>(mist)->visible);
+    CHECK_FALSE(g.scene.world().get<gameplay::LineRendererComponent>(beam)->enabled);
+    CHECK_FALSE(g.scene.world().get<gameplay::TrailRendererComponent>(streak)->enabled);
+    if (auto* a = audio::engine_of(g.scene)) CHECK_FALSE(a->is_playing(hum));
+    // Scripts switch them one entity at a time.
+    auto r = g.host->eval(R"lua(
+local out = {}
+for _, name in ipairs({ "Mark", "Mist", "Beam", "Streak" }) do
+    local e = scene.find(name)
+    e:set_visible(true)
+    table.insert(out, e:visible())
+end
+return out
+)lua", &g.scene);
+    REQUIRE(r.ok());
+    CHECK(json::stringify(*r, false) == "[true,true,true,true]");
+    CHECK(g.scene.world().get<gameplay::TrailRendererComponent>(streak)->enabled);
+}
+
 TEST_CASE("behaviours: visual scripts hurt, heal, score and win through ready-made Behaviour event nodes") {
     Game g(false);
     // On Start: hurt myself by 2. On Damaged: add the damage to the score. On Healed: win.

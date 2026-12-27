@@ -158,7 +158,8 @@ int entity_text(lua_State* L) {
 
 // entity:set_visible(bool): the UiCanvas when the entity is a canvas root, else its UiRect, else
 // its MeshRenderer, else its Sprite, else its Light or Light2D (`enabled`, ADR-0394), else its
-// TextRender, else its ParticleEmitter (hiding stops emission and clears live particles, ADR-1055).
+// TextRender, else its ParticleEmitter (hiding stops emission and clears live particles, ADR-1055),
+// else its Decal, FogVolume, LineRenderer or TrailRenderer (ADR-1368).
 int entity_set_visible(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
@@ -173,7 +174,11 @@ int entity_set_visible(lua_State* L) {
     else if (auto* pe = s.world().get<particles::ParticleEmitterComponent>(e)) {
         if (pe->emitting != v) (void)particles::reset(s, e);
         pe->emitting = v;
-    } else luaL_error(L, "entity has no UiRect, UiCanvas, MeshRenderer, Sprite, Light, Light2D, TextRender or ParticleEmitter component");
+    } else if (auto* d = s.world().get<gameplay::DecalComponent>(e)) d->visible = v;
+    else if (auto* fv = s.world().get<gameplay::FogVolumeComponent>(e)) fv->visible = v;
+    else if (auto* lr = s.world().get<gameplay::LineRendererComponent>(e)) lr->enabled = v;
+    else if (auto* trl = s.world().get<gameplay::TrailRendererComponent>(e)) trl->enabled = v;
+    else luaL_error(L, "entity has no UiRect, UiCanvas, MeshRenderer, Sprite, Light, Light2D, TextRender, ParticleEmitter, Decal, FogVolume, LineRenderer or TrailRenderer component");
     return 0;
 }
 
@@ -188,6 +193,10 @@ int entity_visible(lua_State* L) {
     else if (const auto* l2 = s.world().get<gameplay::Light2DComponent>(e)) lua_pushboolean(L, l2->enabled);
     else if (const auto* tr = s.world().get<gameplay::TextRenderComponent>(e)) lua_pushboolean(L, tr->visible);
     else if (const auto* pe = s.world().get<particles::ParticleEmitterComponent>(e)) lua_pushboolean(L, pe->emitting);
+    else if (const auto* d = s.world().get<gameplay::DecalComponent>(e)) lua_pushboolean(L, d->visible);
+    else if (const auto* fv = s.world().get<gameplay::FogVolumeComponent>(e)) lua_pushboolean(L, fv->visible);
+    else if (const auto* lr = s.world().get<gameplay::LineRendererComponent>(e)) lua_pushboolean(L, lr->enabled);
+    else if (const auto* trl = s.world().get<gameplay::TrailRendererComponent>(e)) lua_pushboolean(L, trl->enabled);
     else lua_pushnil(L);
     return 1;
 }
