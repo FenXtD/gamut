@@ -2,7 +2,7 @@ name: Commit attribution
 
 on:
   push:
-    branches: [main]
+    branches: [main, systems-excellence, 'prerelease/**']
   pull_request:
 
 permissions:
@@ -19,17 +19,17 @@ jobs:
       - name: Reject AI-tool and coding-agent attribution trailers
         shell: bash
         env:
-          EVENT_NAME: \${{ github.event_name }}
-          PUSH_BEFORE: \${{ github.event.before }}
-          PR_BASE: \${{ github.event.pull_request.base.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 tools/lint/check_commit_attribution.py --range "\${PR_BASE}..HEAD"
+            python3 tools/lint/check_commit_attribution.py --range "${PR_BASE}..HEAD"
           elif [[ "$PUSH_BEFORE" =~ ^0+$ ]]; then
             git log -1 --format=%B HEAD > "$RUNNER_TEMP/commit-message.txt"
             python3 tools/lint/check_commit_attribution.py --message-file "$RUNNER_TEMP/commit-message.txt"
-          elif ! git cat-file -e "\${PUSH_BEFORE}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD; then
+          elif ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$PUSH_BEFORE" HEAD; then
             python3 tools/lint/check_commit_attribution.py --range=--all
           else
-            python3 tools/lint/check_commit_attribution.py --range "\${PUSH_BEFORE}..HEAD"
+            python3 tools/lint/check_commit_attribution.py --range "${PUSH_BEFORE}..HEAD"
           fi
