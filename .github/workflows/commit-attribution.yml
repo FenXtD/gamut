@@ -25,6 +25,10 @@ jobs:
         run: |
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             python3 tools/lint/check_commit_attribution.py --range "${PR_BASE}..HEAD"
+          elif [[ "$PUSH_BEFORE" =~ ^0+$ ]] && git rev-parse -q --verify origin/main >/dev/null && \
+               [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+            # A new branch: check every commit it adds on top of main, not just its tip.
+            python3 tools/lint/check_commit_attribution.py --range "origin/main..HEAD"
           elif [[ "$PUSH_BEFORE" =~ ^0+$ ]]; then
             git log -1 --format=%B HEAD > "$RUNNER_TEMP/commit-message.txt"
             python3 tools/lint/check_commit_attribution.py --message-file "$RUNNER_TEMP/commit-message.txt"
