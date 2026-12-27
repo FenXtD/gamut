@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Heightmap terrain (ADR-0063). A `.vterrain` asset stores a square grid of normalized heights
-// and per-sample splat weights for four material layers; a Terrain component places it in the
+// and per-sample splat weights for up to 16 material layers; a Terrain component places it in the
 // scene with a world size, layer textures and collision settings.
 //
 // The terrain is split into chunks of kChunkQuads x kChunkQuads quads. Each chunk is one mesh
@@ -16,14 +16,17 @@
 // ignored (use `size`).
 //
 // .vterrain (binary, little endian):
-//   "VTRN"  u32 version (1 .. 4)  u32 resolution  u32 flags (version 3+: 1 = foliage, 2 = holes,
-//                                                          version 4: 4 = species channels)
+//   "VTRN"  u32 version (1 .. 5)  u32 resolution  u32 flags (version 3+: 1 = foliage, 2 = holes,
+//                                                          version 4+: 4 = species channels,
+//                                                          version 5: 8 = layers 4..15)
 //   u16 heights[resolution^2]      normalized height * 65535, row-major
 //   u32 splat[resolution^2]        RGBA8 layer weights, layer 0 in the lowest byte
 //   u8  foliage[resolution^2]      version 2, or 3 with flag 1: foliage density 0..255 (ADR-0409)
 //   u8  holes[resolution^2]        version 3 with flag 2: 1 = hole sample (ADR-0411)
 //   u32 channel bits               version 4 with flag 4: bit k set = species channel k + 1 follows
 //   u8  channel[resolution^2]      one per set bit, ascending: per-species density (ADR-0955)
+//   u32 groups                     version 5 with flag 8: extra splat groups, 1 .. 3 (ADR-1286)
+//   u32 splat_extra[groups][resolution^2]  RGBA8 weights of layers 4g+4 .. 4g+7
 //   u64 FNV-1a 64 of every preceding byte
 #pragma once
 
@@ -49,13 +52,19 @@ namespace gamut::terrain {
 
 inline constexpr std::string_view kTerrainExtension = ".vterrain";
 // 2 adds the foliage density mask (ADR-0409), 3 the hole mask and section flags (ADR-0411);
-// 4 the per-species foliage density channels (ADR-0955); every file is written with the lowest
-// version that holds its data.
-inline constexpr std::uint32_t kTerrainVersion = 4;
+// 4 the per-species foliage density channels (ADR-0955), 5 paint layers 4..15 (ADR-1286); every
+// file is written with the lowest version that holds its data.
+inline constexpr std::uint32_t kTerrainVersion = 5;
 inline constexpr std::uint32_t kChunkQuads = 32;      // quads per chunk side
 inline constexpr std::uint32_t kMinResolution = 33;   // samples per side: 2^n + 1, 33 .. 4097
 inline constexpr std::uint32_t kMaxResolution = 4097;
+// Paint layers per RGBA8 splat group, and the layers of the first group (`Heightfield::splat`,
+// the vertex colours and the OpenGL ES terrain shader, which shows these four only).
 inline constexpr std::uint32_t kLayerCount = 4;
+// Paint layers in all (ADR-1286): four splat groups of four.
+inline constexpr std::uint32_t kMaxLayers = 16;
+inline constexpr std::uint32_t kSplatGroups = kMaxLayers / kLayerCount;
+using LayerWeights = std::array<float, kMaxLayers>;
 // Per-species foliage density channels besides the shared mask (ADR-0955). Channel 0 is the
 // shared `Heightfield::foliage` mask every Foliage layer follows by default; channels 1..8 are
 // owned by the Foliage layers whose `density_channel` names them, so grass, ferns and trees can
@@ -70,6 +79,10 @@ struct Heightfield {
     std::uint32_t resolution{0};
     std::vector<float> heights;          // normalized 0..1, resolution^2, row-major (z rows)
     std::vector<std::uint32_t> splat;    // RGBA8 weights per sample (layer 0 = lowest byte)
+    // Layers 4..15 (ADR-1286): splat_extra[g] holds layers 4g+4 .. 4g+7 like `splat`; empty =
+    // zero weight everywhere. The bytes of all groups at a sample sum to 255 (all zero reads as
+    // layer 0). A group is allocated by the first weight written to one of its layers.
+    std::array<std::vector<std::uint32_t>, kSplatGroups - 1> splat_extra;
     // Foliage density per sample, 0..255 (ADR-0409), painted with the Plant and Clear brushes.
     // Empty means full density everywhere; the first foliage stroke fills it with 255.
     std::vector<std::uint8_t> foliage;
@@ -92,8 +105,22 @@ struct Heightfield {
     [[nodiscard]] float height(std::int32_t x, std::int32_t z) const noexcept; // clamped to the grid
     // Bilinear height at normalized coordinates (u along x, v along z, 0..1, clamped).
     [[nodiscard]] float sample(float u, float v) const noexcept;
-    // Bilinear layer weights at normalized coordinates, normalized to sum to 1.
+    // Bilinear weights of layers 0..3 at normalized coordinates, as fractions of all layers
+    // (they sum to 1 when no layer above 3 is painted there).
     [[nodiscard]] math::Vec4 weights(float u, float v) const noexcept;
+    // Splat groups in use: 1 + the highest allocated extra group (ADR-1286).
+    [[nodiscard]] std::uint32_t splat_groups() const noexcept;
+    [[nodiscard]] bool has_splat_group(std::uint32_t group) const noexcept;
+    // The RGBA8 word of `group` at sample index i (0 for an unallocated group).
+    [[nodiscard]] std::uint32_t splat_word(std::uint32_t group, std::size_t i) const noexcept;
+    // All layer weights of sample i, summing to 1.
+    [[nodiscard]] LayerWeights sample_weights(std::size_t i) const noexcept;
+    // Packs normalized weights into sample i (negative and non-finite count as 0, all zero =
+    // layer 0), allocating extra groups only when a layer in them gets weight. True if changed.
+    bool set_sample_weights(std::size_t i, const LayerWeights& w);
+    // Bilinear weight of one layer (0..15) at normalized coordinates, a fraction of all layers.
+    [[nodiscard]] float layer_weight(float u, float v, std::uint32_t layer) const noexcept;
+    [[nodiscard]] LayerWeights layer_weights(float u, float v) const noexcept;
     // Bilinear foliage density (0..1) at normalized coordinates; 1 without a mask.
     [[nodiscard]] float foliage_density(float u, float v) const noexcept;
     [[nodiscard]] bool has_foliage_mask() const noexcept { return !foliage.empty() && foliage.size() == heights.size(); }
@@ -124,6 +151,10 @@ struct Heightfield {
 // Packs four weights (0..1, normalized) into a splat sample and back.
 [[nodiscard]] std::uint32_t pack_weights(math::Vec4 w) noexcept;
 [[nodiscard]] math::Vec4 unpack_weights(std::uint32_t packed) noexcept;
+// Sixteen weights into one RGBA8 word per group, the bytes summing to exactly 255 (ADR-1286);
+// with weight in layers 0..3 only the first word equals pack_weights().
+[[nodiscard]] std::array<std::uint32_t, kSplatGroups> pack_layer_weights(const LayerWeights& w) noexcept;
+[[nodiscard]] LayerWeights unpack_layer_weights(const std::array<std::uint32_t, kSplatGroups>& words) noexcept;
 
 // A flat heightfield at `height` painted entirely with layer 0. Fails for invalid resolutions.
 [[nodiscard]] Result<Heightfield> make_flat(std::uint32_t resolution, float height = 0.0f);
@@ -233,6 +264,17 @@ void auto_paint(Heightfield& hf, math::Vec3 size, const AutoPaintSettings& setti
 
 // ---- component -----------------------------------------------------------------------------
 
+// One paint layer's material beyond the first four (ADR-1286); the same settings as the
+// layerN_* fields of TerrainComponent.
+struct TerrainLayer {
+    Uuid texture;
+    math::Color tint{1, 1, 1, 1};
+    float tiling{64};
+    Uuid normal;
+    bool projection{false};
+    bool hex{false};
+};
+
 struct TerrainComponent {
     Uuid data;                         // .vterrain asset
     math::Vec3 size{256, 40, 256};     // x/z extent and the height of a normalized 1.0 (m)
@@ -259,6 +301,13 @@ struct TerrainComponent {
     // projection only on cliff-projected layers); suits ground without a direction (grass, dirt,
     // sand, gravel), not textures whose features must keep their orientation (ripples, planks).
     bool layer0_hex{false}, layer1_hex{false}, layer2_hex{false}, layer3_hex{false};
+    // Layers 4..15 (ADR-1286), serialized as layer4_texture .. layer15_hex. They show on the
+    // Vulkan, Metal and D3D12 renderers; OpenGL ES draws layers 0..3 only.
+    std::array<TerrainLayer, kMaxLayers - kLayerCount> extra_layers{default_extra_layers()};
+    // Side of the texture arrays the layer textures are drawn into (ADR-1286), 256..2048: larger
+    // keeps more detail of large layer textures; each layer costs size^2 * 5.3 bytes (albedo
+    // and normal arrays with mips).
+    std::uint32_t layer_texture_size{1024};
     float projection_sharpness{4.0f}; // 1 soft .. 64 hard blend between projections
     float normal_strength{1.0f};       // scales layer normal maps and the height-map bump (0 = flat)
     float roughness{0.9f};
@@ -274,6 +323,8 @@ struct TerrainComponent {
     [[nodiscard]] const Uuid& layer_normal(std::uint32_t i) const noexcept;
     [[nodiscard]] bool layer_projection(std::uint32_t i) const noexcept;
     [[nodiscard]] bool layer_hex(std::uint32_t i) const noexcept;
+    // Tints that tell the extra layers apart before they get textures.
+    [[nodiscard]] static std::array<TerrainLayer, kMaxLayers - kLayerCount> default_extra_layers() noexcept;
 };
 
 // What the terrain surface shader needs from a TerrainComponent and the textures that resolved
@@ -285,6 +336,13 @@ struct TerrainShading {
 // `textured[i]` / `normal_mapped[i]`: layer i's texture / normal map resolved and is bound.
 [[nodiscard]] TerrainShading terrain_shading(const TerrainComponent& t, const std::array<bool, kLayerCount>& textured,
                                              const std::array<bool, kLayerCount>& normal_mapped) noexcept;
+
+// The layer table of the texture-array terrain shader (ADR-1286), a 16 x 2 RGBA image: texel
+// (i, 0) = layer i tint rgb and frequency (as in TerrainShading::params), texel (i, 1) = 1/0 flags
+// for normal map, cliff projection and hex tiling. Index row * 16 + layer.
+[[nodiscard]] std::array<math::Vec4, 2 * kMaxLayers> terrain_layer_table(const TerrainComponent& t,
+                                                                        const std::array<bool, kMaxLayers>& textured,
+                                                                        const std::array<bool, kMaxLayers>& normal_mapped) noexcept;
 
 // Registers "Terrain" and "Foliage". Idempotent.
 void register_components();
@@ -304,14 +362,15 @@ void register_components();
 // True when local (x, z) lies over a hole (ADR-0411).
 [[nodiscard]] bool local_hole(const Heightfield& hf, math::Vec3 size, float x, float z) noexcept;
 
-// Surface shader (pbr.frag `surface()` function) that blends the four layers: material texture
-// slots base colour, metal-rough, normal and emissive carry the layer 0..3 textures, shader
-// parameter i is (layer tint rgb, frequency or 0 for an untextured layer), vertex colours carry
-// the splat weights; see terrain_shading() for the rest.
-// With `layer_normal_maps` (the default) the shader declares the four layer normal maps as its
-// surface shader textures (slots 0..3, ADR-1276); without, it declares none (OpenGL ES).
+// Surface shader (pbr.frag `surface()` function) of the built-in terrain. With
+// `texture_arrays` (the default, ADR-1286) it blends up to 16 paint layers, four per pixel: slot
+// 0 the splat weight array (RGBA8, one layer per splat group, a texel per sample), slots 1 and 2
+// the layer texture and normal map arrays, slot 3 the 16 x 2 layer table (terrain_layer_table).
+// Without (OpenGL ES) it blends layers 0..3 from the vertex colours, the material texture slots
+// base colour, metal-rough, normal and emissive carry their textures, shader parameter i is
+// TerrainShading::params[i] and material.params.x its bits (hex tiling only; no normal maps).
 [[nodiscard]] std::string_view terrain_surface_code() noexcept;
-[[nodiscard]] std::string_view terrain_surface_code(bool layer_normal_maps) noexcept;
+[[nodiscard]] std::string_view terrain_surface_code(bool texture_arrays) noexcept;
 
 // ---- runtime -------------------------------------------------------------------------------
 
@@ -375,7 +434,8 @@ struct TerrainSample {
     scene::Entity entity;
     float height{0};
     math::Vec3 normal{0, 1, 0};
-    math::Vec4 weights{1, 0, 0, 0};
+    math::Vec4 weights{1, 0, 0, 0}; // layers 0..3 as fractions of all layers
+    LayerWeights layer_weights{1.0f}; // all 16 layers (ADR-1286)
 };
 [[nodiscard]] std::optional<TerrainSample> sample_at(scene::Scene& scene, scene::Entity entity, float x, float z);
 [[nodiscard]] std::optional<TerrainSample> sample_at(scene::Scene& scene, float x, float z);
@@ -514,7 +574,7 @@ struct Brush {
     float radius{6.0f};     // metres (terrain local space)
     float strength{0.5f};   // 0..1
     float falloff{0.5f};    // fraction of the radius that fades out (0 = hard edge)
-    std::uint32_t layer{0}; // Paint
+    std::uint32_t layer{0}; // Paint: 0..kMaxLayers-1 (ADR-1286)
     std::uint32_t channel{0}; // Plant and Clear: foliage density channel (0 = shared, ADR-0955)
     float target{0.5f};     // Flatten: normalized height
     float scale{8.0f};      // Noise: feature size (metres)
@@ -544,6 +604,9 @@ struct HeightfieldRegion {
     std::vector<std::uint8_t> holes;   // empty when the field has no hole mask
     // Species channels (ADR-0955), each empty when the field has no mask for it.
     std::array<std::vector<std::uint8_t>, kFoliageChannels> foliage_channels;
+    // Paint layers 4..15 (ADR-1286), each group empty when the field has none; pasting a
+    // missing group writes zero weight.
+    std::array<std::vector<std::uint32_t>, kSplatGroups - 1> splat_extra;
 };
 [[nodiscard]] HeightfieldRegion copy_region(const Heightfield& hf, SampleRect rect);
 // Writes a region back and touch()es it. Regions that do not fit the field are ignored.

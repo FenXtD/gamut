@@ -1365,6 +1365,62 @@ void CommandBuffer::upload_texture(TextureHandle texture, std::span<const std::u
     device_->stats_.upload_bytes += size;
 }
 
+void CommandBuffer::upload_texture_region(TextureHandle texture, std::span<const std::uint8_t> pixels, std::uint32_t x,
+                                          std::uint32_t y, std::uint32_t w, std::uint32_t h, std::uint32_t mip, std::uint32_t layer) {
+    if (device_->impl_->gl) {
+        GAMUT_LOG_ERROR("rhi", "upload_texture_region is not available on OpenGL ES");
+        return;
+    }
+    auto* entry = device_->impl_->textures.get(texture);
+    if (!entry) {
+        GAMUT_LOG_ERROR("rhi", "upload_texture_region: invalid handle");
+        return;
+    }
+    const TextureDesc& desc = entry->desc;
+    const std::uint32_t bpp = bytes_per_pixel(desc.format);
+    const bool flat = desc.type == TextureType::Tex2D || desc.type == TextureType::Tex2DArray;
+    const std::uint32_t mw = std::max(1u, desc.width >> mip), mh = std::max(1u, desc.height >> mip);
+    if (!flat || bpp == 0 || mip >= std::max(1u, desc.mip_levels) || layer >= std::max(1u, desc.depth_or_layers) || w == 0 || h == 0 ||
+        x >= mw || y >= mh || w > mw - x || h > mh - y || pixels.size() < static_cast<std::size_t>(w) * h * bpp) {
+        GAMUT_LOG_ERROR("rhi", "upload_texture_region '{}': invalid region {}x{} at {},{} (mip {}, layer {})", desc.name, w, h, x, y, mip,
+                        layer);
+        return;
+    }
+    auto* dev = static_cast<SDL_GPUDevice*>(device_->device_);
+    const auto size = static_cast<std::uint32_t>(static_cast<std::size_t>(w) * h * bpp);
+    SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
+    SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(dev, &ti);
+    if (!tb) {
+        GAMUT_LOG_ERROR("rhi", "upload_texture_region '{}': {}", desc.name, SDL_GetError());
+        return;
+    }
+    void* mapped = SDL_MapGPUTransferBuffer(dev, tb, false);
+    if (!mapped) {
+        GAMUT_LOG_ERROR("rhi", "upload_texture_region '{}': map failed: {}", desc.name, SDL_GetError());
+        SDL_ReleaseGPUTransferBuffer(dev, tb);
+        return;
+    }
+    std::memcpy(mapped, pixels.data(), size);
+    SDL_UnmapGPUTransferBuffer(dev, tb);
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(static_cast<SDL_GPUCommandBuffer*>(cmd_));
+    SDL_GPUTextureTransferInfo src{};
+    src.transfer_buffer = tb;
+    SDL_GPUTextureRegion dst{};
+    dst.texture = entry->tex;
+    dst.mip_level = mip;
+    dst.layer = layer;
+    dst.x = x;
+    dst.y = y;
+    dst.w = w;
+    dst.h = h;
+    dst.d = 1;
+    SDL_UploadToGPUTexture(cp, &src, &dst, false);
+    SDL_EndGPUCopyPass(cp);
+    SDL_ReleaseGPUTransferBuffer(dev, tb);
+    device_->stats_.uploads++;
+    device_->stats_.upload_bytes += size;
+}
+
 void CommandBuffer::generate_mipmaps(TextureHandle texture) {
     if (auto* gl = device_->impl_->gl.get()) return gl->generate_mipmaps(texture);
     if (auto* e = device_->impl_->textures.get(texture); e && e->desc.mip_levels > 1)

@@ -27,7 +27,8 @@ int terrain_height(lua_State* L) {
     return 1;
 }
 
-// terrain.sample(x, z, entity?) -> {entity, height, normal, weights = {w0, w1, w2, w3}} or nil.
+// terrain.sample(x, z, entity?) -> {entity, height, normal, weights = {w0, w1, w2, w3},
+// layers = {w0, ..., w15}} or nil. Weights are fractions of all 16 paint layers (ADR-1286).
 int terrain_sample(lua_State* L) {
     auto& s = scene_of(L);
     const auto x = static_cast<float>(luaL_checknumber(L, 1)), z = static_cast<float>(luaL_checknumber(L, 2));
@@ -37,7 +38,7 @@ int terrain_sample(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
-    lua_createtable(L, 0, 4);
+    lua_createtable(L, 0, 5);
     push_entity(L, r->entity);
     lua_setfield(L, -2, "entity");
     lua_pushnumber(L, r->height);
@@ -50,6 +51,12 @@ int terrain_sample(lua_State* L) {
         lua_rawseti(L, -2, i + 1);
     }
     lua_setfield(L, -2, "weights");
+    lua_createtable(L, static_cast<int>(terrain::kMaxLayers), 0);
+    for (std::uint32_t i = 0; i < terrain::kMaxLayers; ++i) {
+        lua_pushnumber(L, r->layer_weights[i]);
+        lua_rawseti(L, -2, static_cast<int>(i) + 1);
+    }
+    lua_setfield(L, -2, "layers");
     return 1;
 }
 
@@ -137,8 +144,8 @@ int terrain_brush(lua_State* L) {
         b.falloff = std::clamp(opt_field_number(L, 3, "falloff", b.falloff), 0.0f, 1.0f);
         amount = opt_field_number(L, 3, "amount", amount);
         const float layer = opt_field_number(L, 3, "layer", 0.0f);
-        if (layer < 0.0f || layer >= static_cast<float>(terrain::kLayerCount))
-            luaL_error(L, "terrain.brush: layer must be 0..%d", static_cast<int>(terrain::kLayerCount) - 1);
+        if (layer < 0.0f || layer >= static_cast<float>(terrain::kMaxLayers))
+            luaL_error(L, "terrain.brush: layer must be 0..%d", static_cast<int>(terrain::kMaxLayers) - 1);
         b.layer = static_cast<std::uint32_t>(layer);
         const float channel = opt_field_number(L, 3, "channel", 0.0f);
         if (!(channel >= 0.0f && channel <= static_cast<float>(terrain::kFoliageChannels)) || channel != std::floor(channel))

@@ -229,7 +229,7 @@ TEST_CASE("gpu: terrain layer normal maps tilt the shading and follow the terrai
     system.add_data(data, hf);
     runtime::GpuAssetCache cache(*gpu().ctx, p.db.get());
     REQUIRE(cache.terrain_shader().ok());
-    REQUIRE(cache.terrain_normal_maps());
+    REQUIRE(cache.terrain_texture_arrays());
     const render::Camera3D cam = render::Camera3D::look_at({0, 14, 0.01f}, {0, 0, 0});
     constexpr std::uint32_t W = 64, H = 48;
     // Mean brightness of the middle of the view for a normal map, terrain yaw and sun yaw.
@@ -410,8 +410,94 @@ TEST_CASE("surface shaders with four textures stay within 16 fragment samplers (
         CHECK(compiled->counts.samplers <= 16);
         CHECK(render::surface_textures_keep_ssr(n) == (n <= 2));
     }
-    // The terrain shader with layer normal maps is one of them.
+    // The 16-layer texture-array terrain shader is one of them (ADR-1286); the OpenGL ES variant
+    // uses the built-in material slots only.
     const auto terrain_shader = runtime::compile_surface_shader(terrain::terrain_surface_code(true), "terrain", false);
-    REQUIRE(terrain_shader.ok());
+    REQUIRE_MESSAGE(terrain_shader.ok(), terrain_shader.error().message);
     CHECK(terrain_shader->counts.samplers <= 16);
+    const auto legacy = runtime::compile_surface_shader(terrain::terrain_surface_code(false), "terrain_es", false);
+    REQUIRE_MESSAGE(legacy.ok(), legacy.error().message);
+    const auto decl = render::parse_surface_declarations(terrain::terrain_surface_code(true));
+    REQUIRE(decl.ok());
+    REQUIRE(decl.textures.size() == 4);
+    CHECK(decl.textures[0].array);
+    CHECK(decl.textures[1].array);
+    CHECK(decl.textures[2].array);
+    CHECK_FALSE(decl.textures[3].array);
+    CHECK(render::parse_surface_declarations(terrain::terrain_surface_code(false)).textures.empty());
+}
+
+// ADR-1286: layers 4..15 render through the texture-array shader; strokes re-upload only what
+// changed, and unused texture sets are released.
+TEST_CASE("gpu: terrain paint layers past 3 render with their tint and texture and follow strokes (ADR-1286)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    if (gpu().ctx->device().capabilities().backend == rhi::Backend::GLES) return; // ES draws layers 0..3
+    Project p = make_project();
+    const Uuid red = add_texture(p, "red.png", solid(16, 220, 30, 30), true);
+    open_db(p);
+    const auto hf = flat_field();
+    // Left half (x < 32) layer 9, right half layer 14; the middle column keeps layer 0.
+    for (std::uint32_t z = 0; z < hf->resolution; ++z)
+        for (std::uint32_t x = 0; x < hf->resolution; ++x) {
+            terrain::LayerWeights w{};
+            w[x < 30 ? 9 : x > 34 ? 14 : 0] = 1.0f;
+            (void)hf->set_sample_weights(hf->index(x, z), w);
+        }
+    hf->touch_all();
+    CHECK(hf->splat_groups() == 4);
+    const Uuid data = Uuid::generate();
+    terrain::TerrainSystem system;
+    system.add_data(data, hf);
+    runtime::GpuAssetCache cache(*gpu().ctx, p.db.get());
+    REQUIRE(cache.terrain_shader().ok());
+    REQUIRE(cache.terrain_texture_arrays());
+    const render::Camera3D cam = render::Camera3D::look_at({0, 30, 0.01f}, {0, 0, 0});
+    constexpr std::uint32_t W = 64, H = 48;
+    Scene s;
+    add_sun(s, 0);
+    const Entity e = s.create("Terrain");
+    terrain::TerrainComponent c;
+    c.data = data;
+    c.size = {40, 4, 40};
+    c.layer0_tint = {0.8f, 0.8f, 0.8f, 1};
+    c.extra_layers[9 - 4].texture = red;          // layer 9: textured red
+    c.extra_layers[9 - 4].tint = {1, 1, 1, 1};
+    c.extra_layers[14 - 4].tint = {0.1f, 0.2f, 0.9f, 1}; // layer 14: plain blue
+    c.layer_texture_size = 256;
+    c.collision = false;
+    s.world().add<terrain::TerrainComponent>(e, c);
+    s.update_transforms();
+    system.update(s);
+    const auto px = render_frame(s, cache, cam, W, H, "terrain_layers_16");
+    const auto rgb = [&](const std::vector<std::uint8_t>& im, std::uint32_t x, std::uint32_t y) {
+        const std::size_t i = (std::size_t{y} * W + x) * 4;
+        return math::Vec3{float(im[i]), float(im[i + 1]), float(im[i + 2])};
+    };
+    // The camera looks down -y with +x to the right of the image (look_at from above, z up the image).
+    const math::Vec3 left = rgb(px, 18, 24), right = rgb(px, 46, 24);
+    MESSAGE("layer 9 " << left.x << "," << left.y << "," << left.z << "  layer 14 " << right.x << "," << right.y << "," << right.z);
+    const bool left_red = left.x > left.y * 2 && left.x > left.z * 2, right_red = right.x > right.y * 2 && right.x > right.z * 2;
+    // tone mapping lifts a plain blue towards white: compare the channels by a margin
+    const bool left_blue = left.z > left.x + 60, right_blue = right.z > right.x + 60;
+    CHECK(((left_red && right_blue) || (left_blue && right_red))); // either mirror of the view
+    CHECK(cache.terrain_texture_sets() == 1);
+
+    // A stroke of layer 2 (untextured, its default tint) over the blue half: only its chunks re-upload.
+    terrain::Brush paint{.mode = terrain::BrushMode::Paint, .radius = 6, .strength = 1.0f, .layer = 2};
+    const float bx = left_blue ? -12.0f : 12.0f;
+    for (int i = 0; i < 20; ++i) (void)terrain::apply_brush(*hf, c.size, paint, bx, 0, 0.25f);
+    system.update(s);
+    const auto px2 = render_frame(s, cache, cam, W, H, "terrain_layers_16_stroke");
+    const math::Vec3 blue_before = left_blue ? left : right, after = left_blue ? rgb(px2, 18, 24) : rgb(px2, 46, 24);
+    MESSAGE("after the stroke " << after.x << "," << after.y << "," << after.z);
+    CHECK(after.x > blue_before.x + 60); // layer 2's sand tint replaced the blue
+    const math::Vec3 red_after = left_blue ? rgb(px2, 46, 24) : rgb(px2, 18, 24);
+    CHECK(red_after.x > red_after.z * 2); // the other half is untouched
+
+    // Unused sets are released after their grace period.
+    Scene empty;
+    auto sr = render::SceneRenderer::create(*gpu().ctx);
+    REQUIRE(sr.ok());
+    for (int i = 0; i < 700; ++i) (void)runtime::extract_scene(empty, cache, **sr, {}, &cam);
+    CHECK(cache.terrain_texture_sets() == 0);
 }

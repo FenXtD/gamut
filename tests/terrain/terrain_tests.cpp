@@ -376,7 +376,7 @@ TEST_CASE("terrain: brushes raise, lower, smooth, flatten and paint inside their
     for (int i = 0; i < 40; ++i) (void)apply_brush(hf, size, paint, -20, -20, 0.25f);
     CHECK(unpack_weights(hf.splat[hf.index(12, 12)]).z > 0.95f);
     CHECK(unpack_weights(hf.splat[hf.index(32, 32)]).x == doctest::Approx(1.0f));
-    CHECK(apply_brush(hf, size, {.mode = BrushMode::Paint, .layer = 7}, 0, 0, 1.0f).empty());
+    CHECK(apply_brush(hf, size, {.mode = BrushMode::Paint, .layer = kMaxLayers}, 0, 0, 1.0f).empty());
 
     // Degenerate input changes nothing.
     CHECK(apply_brush(hf, size, raise, 500, 0, 1.0f).empty());
@@ -1427,4 +1427,115 @@ TEST_CASE("terrain: the stamp brush adds its shape once, rotated, and digs with 
     float low = 1.0f;
     for (float h : h4.heights) low = std::min(low, h);
     CHECK((0.5f - low) * 32.0f == doctest::Approx(8.0f).epsilon(0.05));
+}
+
+// ADR-1286: 16 paint layers in four splat groups, painted, sampled, undone and saved (v5).
+TEST_CASE("terrain: sixteen paint layers pack, paint, sample, undo and save as version 5 (ADR-1286)") {
+    // Packing: bytes sum to 255 across all groups; layers 0..3 alone match pack_weights.
+    LayerWeights w{};
+    w[0] = 0.2f, w[5] = 0.3f, w[15] = 0.5f;
+    const auto words = pack_layer_weights(w);
+    std::uint32_t sum = 0;
+    for (std::uint32_t word : words)
+        for (int c = 0; c < 4; ++c) sum += (word >> (8 * c)) & 0xFFu;
+    CHECK(sum == 255u);
+    const LayerWeights back = unpack_layer_weights(words);
+    CHECK(back[5] == doctest::Approx(0.3f).epsilon(0.01));
+    CHECK(back[15] == doctest::Approx(0.5f).epsilon(0.01));
+    LayerWeights legacy{};
+    legacy[0] = 0.1f, legacy[1] = 0.6f, legacy[3] = 0.3f;
+    const auto lw = pack_layer_weights(legacy);
+    CHECK(lw[0] == pack_weights({0.1f, 0.6f, 0.0f, 0.3f}));
+    CHECK((lw[1] | lw[2] | lw[3]) == 0u);
+    CHECK(pack_layer_weights(LayerWeights{})[0] == 255u); // nothing painted reads as layer 0
+    LayerWeights nan{};
+    nan[3] = NAN, nan[9] = -1.0f;
+    CHECK(pack_layer_weights(nan)[0] == 255u);
+
+    const math::Vec3 size{64, 16, 64};
+    auto made = make_flat(65, 0.5f);
+    REQUIRE(made.ok());
+    Heightfield hf = std::move(*made);
+    hf.touch_all();
+    CHECK(hf.splat_groups() == 1);
+    CHECK(serialize(hf)[4] == 1); // plain fields keep the oldest version
+
+    // Undo region copied before the first stroke on layer 9 (group 2 does not exist yet).
+    const HeightfieldRegion before = copy_region(hf, {0, 0, 64, 64});
+    CHECK(before.splat_extra[1].empty());
+    Brush paint{.mode = BrushMode::Paint, .radius = 4, .strength = 1.0f, .layer = 9};
+    for (int i = 0; i < 20; ++i) (void)apply_brush(hf, size, paint, 0, 0, 0.25f);
+    CHECK(hf.splat_groups() == 3);
+    CHECK(hf.has_splat_group(2));
+    CHECK_FALSE(hf.has_splat_group(1)); // groups are allocated on demand
+    const std::size_t centre = hf.index(32, 32), corner = hf.index(2, 2);
+    CHECK(hf.sample_weights(centre)[9] > 0.95f);
+    CHECK(hf.sample_weights(corner)[0] == doctest::Approx(1.0f));
+    CHECK(hf.layer_weight(0.5f, 0.5f, 9) > 0.95f);
+    CHECK(hf.layer_weights(0.5f, 0.5f)[9] > 0.95f);
+    CHECK(hf.weights(0.5f, 0.5f).x < 0.05f); // layers 0..3 are fractions of all layers
+    CHECK(hf.layer_weight(0.03f, 0.03f, 9) == doctest::Approx(0.0f));
+    CHECK(hf.layer_weight(NAN, 0.5f, 9) == 0.0f);
+    CHECK(hf.layer_weight(0.5f, 0.5f, kMaxLayers) == 0.0f);
+
+    // Paint layer 2 back over part of it: the extra group drains, the sum stays whole.
+    Brush back2{.mode = BrushMode::Paint, .radius = 2, .strength = 1.0f, .layer = 2};
+    for (int i = 0; i < 20; ++i) (void)apply_brush(hf, size, back2, 0, 0, 0.25f);
+    CHECK(hf.sample_weights(centre)[2] > 0.95f);
+    CHECK(hf.sample_weights(centre)[9] < 0.05f);
+
+    // Save and load: version 5, every group back exactly.
+    const auto bytes = serialize(hf);
+    CHECK(bytes[4] == 5);
+    auto loaded = deserialize(bytes);
+    REQUIRE(loaded.ok());
+    CHECK((loaded->splat_extra == hf.splat_extra)); // the empty group 1 stays empty
+    CHECK((loaded->splat == hf.splat));
+    // Corruption: a bad group count, a truncated group, a v4 file claiming the flag.
+    auto bad = bytes;
+    const std::size_t at = bytes.size() - 8 - 4 * 2 * hf.heights.size() - 4;
+    REQUIRE(bad[at] == 2);
+    bad[at] = 9;
+    CHECK_FALSE(deserialize(bad).ok());
+    bad[at] = 0;
+    CHECK_FALSE(deserialize(bad).ok());
+    CHECK_FALSE(deserialize(std::span(bytes).first(bytes.size() - 5)).ok());
+    bad = bytes;
+    bad[4] = 4;
+    CHECK_FALSE(deserialize(bad).ok());
+
+    // Undo: pasting the region from before the strokes clears the groups it lacked.
+    paste_region(hf, before);
+    CHECK(hf.sample_weights(centre)[0] == doctest::Approx(1.0f));
+    CHECK(hf.sample_weights(centre)[9] == 0.0f);
+    // A region with the groups restores them.
+    paste_region(hf, copy_region(*loaded, {0, 0, 64, 64}));
+    CHECK((hf.splat_extra[1] == loaded->splat_extra[1]));
+
+    // Auto paint resets to layers 0..3; saving rejects a mis-sized group.
+    auto_paint(hf, size, {});
+    CHECK(hf.splat_groups() == 1);
+    hf.splat_extra[0].assign(3, 0u);
+    CHECK(hf.splat_groups() == 1); // a mis-sized group is ignored when reading
+    const auto dir = std::filesystem::temp_directory_path() / "gamut_terrain_v5";
+    std::filesystem::create_directories(dir);
+    CHECK_FALSE(save_file(dir / "bad.vterrain", hf).ok());
+    hf.splat_extra[0].clear();
+    REQUIRE(save_file(dir / "v5.vterrain", *loaded).ok());
+    auto file = load_file(dir / "v5.vterrain");
+    REQUIRE(file.ok());
+    CHECK((file->splat_extra == loaded->splat_extra));
+    std::filesystem::remove_all(dir);
+
+    // Foliage follows a layer past 3.
+    FoliageComponent f;
+    f.layer = 9;
+    f.density = 1.0f;
+    f.min_weight = 0.5f;
+    const float spacing = foliage_spacing(size, f);
+    std::size_t on9 = 0;
+    for (std::uint32_t cz = 0; cz < 2; ++cz)
+        for (std::uint32_t cx = 0; cx < 2; ++cx) on9 += scatter_chunk(*loaded, size, f, spacing, cx, cz).size();
+    CHECK(on9 > 0u);
+    CHECK(on9 < 64u * 64u / 4);
 }

@@ -77,7 +77,7 @@ Result<Entity> Editor::add_foliage(Entity terrain_entity, std::int32_t layer) {
     const Entity e = s.create("Foliage", terrain_entity);
     auto& w = s.world();
     terrain::FoliageComponent f;
-    f.layer = std::clamp<std::int32_t>(layer, -1, static_cast<std::int32_t>(terrain::kLayerCount) - 1);
+    f.layer = std::clamp<std::int32_t>(layer, -1, static_cast<std::int32_t>(terrain::kMaxLayers) - 1);
     // The default species is a procedural grass tuft (ADR-0969), so a first scatter reads as a
     // meadow; swap in any mesh from the species palette.
     f.density = 1.5f;
@@ -120,7 +120,7 @@ Result<Entity> Editor::add_tree_foliage(Entity terrain_entity, std::int32_t laye
     const Entity e = s.create("Tree Foliage", terrain_entity);
     auto& w = s.world();
     terrain::FoliageComponent f;
-    f.layer = std::clamp<std::int32_t>(layer, -1, static_cast<std::int32_t>(terrain::kLayerCount) - 1);
+    f.layer = std::clamp<std::int32_t>(layer, -1, static_cast<std::int32_t>(terrain::kMaxLayers) - 1);
     f.density = 0.01f; // about one tree per 100 square metres before the weight and density masks
     f.min_scale = 0.7f;
     f.max_scale = 1.15f;
@@ -299,6 +299,7 @@ bool Editor::begin_terrain_stroke(Entity t, math::Vec3 world_point, bool invert)
     terrain_stroke_.original.resolution = data->resolution;
     terrain_stroke_.original.heights = data->heights;
     terrain_stroke_.original.splat = data->splat;
+    terrain_stroke_.original.splat_extra = data->splat_extra;
     terrain_stroke_.original.foliage = data->foliage;
     terrain_stroke_.original.foliage_channels = data->foliage_channels;
     terrain_stroke_.original.holes = data->holes;
@@ -649,8 +650,13 @@ void Editor::draw_terrain_tools() {
         ImGui::TextDisabled("Ctrl-click the terrain to pick the target.");
     }
     if (terrain_brush_.mode == terrain::BrushMode::Paint) {
-        static constexpr const char* kLayers[] = {"Layer 0 (grass)", "Layer 1 (rock)", "Layer 2 (sand)", "Layer 3 (snow)"};
-        int layer = static_cast<int>(std::min(terrain_brush_.layer, terrain::kLayerCount - 1));
+        // 16 paint layers (ADR-1286); 4..15 show on Vulkan, Metal and D3D12 (OpenGL ES draws 0..3).
+        static constexpr const char* kLayers[] = {"Layer 0 (grass)", "Layer 1 (rock)", "Layer 2 (sand)", "Layer 3 (snow)",
+                                                  "Layer 4",         "Layer 5",        "Layer 6",        "Layer 7",
+                                                  "Layer 8",         "Layer 9",        "Layer 10",       "Layer 11",
+                                                  "Layer 12",        "Layer 13",       "Layer 14",       "Layer 15"};
+        static_assert(std::size(kLayers) == terrain::kMaxLayers);
+        int layer = static_cast<int>(std::min(terrain_brush_.layer, terrain::kMaxLayers - 1));
         if (ImGui::Combo("Layer", &layer, kLayers, static_cast<int>(std::size(kLayers))))
             terrain_brush_.layer = static_cast<std::uint32_t>(layer);
     }
@@ -787,12 +793,12 @@ void Editor::draw_terrain_tools() {
     ImGui::Combo("##heightmap_format", &terrain_heightmap_export_format_, kExportNames, 6);
     ImGui::Separator();
     if (ImGui::Button("Add Foliage")) {
-        const auto layer = static_cast<std::int32_t>(std::min(terrain_brush_.layer, terrain::kLayerCount - 1));
+        const auto layer = static_cast<std::int32_t>(std::min(terrain_brush_.layer, terrain::kMaxLayers - 1));
         if (auto e = add_foliage(t, layer); !e) notify("add foliage failed: " + e.error().message, true);
     }
     ImGui::SameLine();
     if (ImGui::Button("Add Tree Foliage")) {
-        const auto layer = static_cast<std::int32_t>(std::min(terrain_brush_.layer, terrain::kLayerCount - 1));
+        const auto layer = static_cast<std::int32_t>(std::min(terrain_brush_.layer, terrain::kMaxLayers - 1));
         if (auto e = add_tree_foliage(t, layer); !e) notify("add tree foliage failed: " + e.error().message, true);
     }
     ImGui::SetItemTooltip("A procedural branched tree as a species, with impostors past 60 m");

@@ -378,8 +378,6 @@ SampleRect apply_brush(Heightfield& hf, math::Vec3 size, const Brush& brush, flo
                               static_cast<std::size_t>(ix - source.rect.x0)];
     };
     const float height_scale = size.y > 1e-6f ? 1.0f / size.y : 0.0f;
-    const math::Vec4 onehot{brush.layer == 0 ? 1.0f : 0.0f, brush.layer == 1 ? 1.0f : 0.0f, brush.layer == 2 ? 1.0f : 0.0f,
-                            brush.layer == 3 ? 1.0f : 0.0f};
     const bool foliage_mode = brush.mode == BrushMode::Plant || brush.mode == BrushMode::Clear;
     // Plant and Clear write one density channel: the shared mask or a species' own (ADR-0955).
     std::vector<std::uint8_t>* density_mask = nullptr;
@@ -443,19 +441,19 @@ SampleRect apply_brush(Heightfield& hf, math::Vec3 size, const Brush& brush, flo
                 break;
             }
             case BrushMode::Paint: {
-                if (brush.layer >= kLayerCount) break;
+                if (brush.layer >= kMaxLayers) break;
                 const float k = std::clamp(strength * amount * w * 4.0f, 0.0f, 1.0f);
-                const math::Vec4 cur = unpack_weights(hf.splat[i]);
-                math::Vec4 next;
-                for (int l = 0; l < 4; ++l) next[l] = cur[l] + (onehot[l] - cur[l]) * k;
-                std::uint32_t packed = pack_weights(next);
+                const LayerWeights cur = hf.sample_weights(i);
+                const auto blend = [&](float t) {
+                    LayerWeights next{};
+                    for (std::uint32_t l = 0; l < kMaxLayers; ++l) next[l] = cur[l] + ((l == brush.layer ? 1.0f : 0.0f) - cur[l]) * t;
+                    return next;
+                };
+                const auto before = pack_layer_weights(cur);
+                auto packed = pack_layer_weights(blend(k));
                 // Quantization can stall a slow stroke: always move at least one step.
-                if (packed == hf.splat[i] && k > 0.0f && cur[static_cast<int>(brush.layer)] < 1.0f) {
-                    for (int l = 0; l < 4; ++l) next[l] = cur[l] + (onehot[l] - cur[l]) * std::max(k, 2.0f / 255.0f);
-                    packed = pack_weights(next);
-                }
-                did = packed != hf.splat[i];
-                hf.splat[i] = packed;
+                if (packed == before && k > 0.0f && cur[brush.layer] < 1.0f) packed = pack_layer_weights(blend(std::max(k, 2.0f / 255.0f)));
+                did = hf.set_sample_weights(i, unpack_layer_weights(packed));
                 break;
             }
             case BrushMode::Plant:
@@ -547,6 +545,14 @@ HeightfieldRegion copy_region(const Heightfield& hf, SampleRect rect) {
             if (mask) out.foliage.push_back(hf.foliage[i]);
             if (holes) out.holes.push_back(hf.holes[i]);
         }
+    for (std::uint32_t g = 1; g < kSplatGroups; ++g) {
+        if (!hf.has_splat_group(g)) continue;
+        std::vector<std::uint32_t>& dst = out.splat_extra[g - 1];
+        dst.reserve(out.rect.count());
+        for (std::int32_t z = out.rect.z0; z <= out.rect.z1; ++z)
+            for (std::int32_t x = out.rect.x0; x <= out.rect.x1; ++x)
+                dst.push_back(hf.splat_word(g, hf.index(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))));
+    }
     for (std::uint32_t c = 1; c <= kFoliageChannels; ++c) {
         if (!hf.has_foliage_mask(c)) continue;
         const std::vector<std::uint8_t>& src = hf.foliage_channels[c - 1];
@@ -579,6 +585,17 @@ void paste_region(Heightfield& hf, const HeightfieldRegion& region) {
             if (hf.has_foliage_mask()) hf.foliage[i] = mask ? region.foliage[k] : 255u;
             if (hf.has_holes()) hf.holes[i] = holes ? region.holes[k] : 0u;
         }
+    for (std::uint32_t g = 1; g < kSplatGroups; ++g) {
+        const std::vector<std::uint32_t>& src = region.splat_extra[g - 1];
+        const bool has = src.size() == r.count();
+        if (!has && !hf.has_splat_group(g)) continue;
+        std::vector<std::uint32_t>& dst = hf.splat_extra[g - 1];
+        if (dst.size() != hf.heights.size()) dst.assign(hf.heights.size(), 0u);
+        std::size_t j = 0;
+        for (std::int32_t z = r.z0; z <= r.z1; ++z)
+            for (std::int32_t x = r.x0; x <= r.x1; ++x, ++j)
+                dst[hf.index(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))] = has ? src[j] : 0u;
+    }
     // Species channels follow the shared mask's rule: a channel the region lacks was copied before
     // its first stroke, so it reads back as full density (ADR-0955).
     for (std::uint32_t c = 1; c <= kFoliageChannels; ++c) {
@@ -719,7 +736,8 @@ std::optional<TerrainSample> sample_at(scene::Scene& scene, scene::Entity entity
     out.entity = entity;
     out.height = *h;
     const float u = local.x / size.x + 0.5f, v = local.z / size.z + 0.5f;
-    out.weights = hf.weights(u, v);
+    out.layer_weights = hf.layer_weights(u, v);
+    out.weights = {out.layer_weights[0], out.layer_weights[1], out.layer_weights[2], out.layer_weights[3]};
     const math::Vec3 n = local_normal(hf, size, local.x, local.z);
     out.normal = math::normalize((m * math::Vec4(n, 0.0f)).xyz());
     return out;

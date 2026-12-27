@@ -2296,6 +2296,10 @@ function M:update()
     for i = 1, 20 do terrain.brush(20, 20, { mode = "flatten", radius = 4, height = 7, falloff = 0 }) end
     assert(math.abs(terrain.height(20, 20) - 7) < 0.1, "flatten " .. tostring(terrain.height(20, 20)))
     for i = 1, 10 do terrain.brush(20, 20, { mode = "paint", layer = 1, radius = 4 }) end
+    for i = 1, 10 do terrain.brush(-20, 8, { mode = "paint", layer = 9, radius = 4 }) end -- ADR-1286
+    local painted = terrain.sample(-20, 8)
+    assert(#painted.layers == 16 and painted.layers[10] > 0.9, "layer 9 " .. tostring(painted.layers[10]))
+    assert(painted.weights[1] < 0.1, "layers 0..3 are fractions of all 16")
     for i = 1, 4 do terrain.brush(-20, -20, { mode = "clear", radius = 5 }) end -- a clearing (ADR-0409)
     assert(terrain.brush(-20, 20, { mode = "hole", radius = 3, falloff = 0 }) > 0, "cave mouth") -- ADR-0411
     assert(terrain.height(-20, 20) == nil, "no ground in a hole")
@@ -2317,7 +2321,7 @@ function M:update()
     assert(math.abs(top - (base + 3)) < 0.4, "stamped hill " .. tostring(top - base))
     assert(not pcall(terrain.brush, 0, 0, { mode = "stamp", shape = "castle" }), "unknown stamp shape")
     assert(not pcall(terrain.brush, 0, 0, { mode = "flatten" }), "flatten needs height")
-    assert(not pcall(terrain.brush, 0, 0, { layer = 4 }), "bad layer")
+    assert(not pcall(terrain.brush, 0, 0, { layer = 16 }), "bad layer")
     assert(not pcall(terrain.brush, 0, 0, { radius = 0 }), "bad radius")
     assert(not pcall(terrain.brush, 0, 0, { entity = self.entity }), "needs a Terrain")
     self.entity.name = "dug"

@@ -135,7 +135,7 @@ std::vector<math::Mat4> scatter_chunk(const Heightfield& hf, math::Vec3 size, co
     const float max_scale = std::max(finite_or(f.max_scale, min_scale), min_scale);
     const float align = std::clamp(finite_or(f.align_to_normal, 0.0f), 0.0f, 1.0f);
     const float offset = finite_or(f.offset, 0.0f);
-    const std::int32_t layer = std::clamp(f.layer, -1, static_cast<std::int32_t>(kLayerCount) - 1);
+    const std::int32_t layer = std::clamp(f.layer, -1, static_cast<std::int32_t>(kMaxLayers) - 1);
     const float min_dist = saturate(finite_or(f.min_distance, 0.0f)) * spacing;
     const float clumping = saturate(finite_or(f.clumping, 0.0f));
     const float clump_size = std::max(finite_or(f.clump_size, 8.0f), 0.01f);
@@ -182,7 +182,7 @@ std::vector<math::Mat4> scatter_chunk(const Heightfield& hf, math::Vec3 size, co
                 density *= 1.0f - clumping + clumping * saturate((clump_noise(f.seed, x, z, clump_size) - 0.5f) * 3.0f + 0.5f);
             float threshold = density;
             if (layer >= 0) {
-                const float w = hf.weights(u, v)[layer];
+                const float w = hf.layer_weight(u, v, static_cast<std::uint32_t>(layer));
                 threshold = w * density;
                 if (w < min_weight || keep >= threshold) continue;
             } else if (keep >= density) {

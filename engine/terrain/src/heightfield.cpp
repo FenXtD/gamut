@@ -92,8 +92,103 @@ float Heightfield::sample(float u, float v) const noexcept {
     return std::lerp(std::lerp(height(x0, z0), height(x0 + 1, z0), tx), std::lerp(height(x0, z0 + 1), height(x0 + 1, z0 + 1), tx), tz);
 }
 
+bool Heightfield::has_splat_group(std::uint32_t group) const noexcept {
+    if (group == 0) return !splat.empty() && splat.size() == heights.size();
+    return group < kSplatGroups && !splat_extra[group - 1].empty() && splat_extra[group - 1].size() == heights.size();
+}
+
+std::uint32_t Heightfield::splat_groups() const noexcept {
+    for (std::uint32_t g = kSplatGroups - 1; g >= 1; --g)
+        if (has_splat_group(g)) return g + 1;
+    return 1;
+}
+
+std::uint32_t Heightfield::splat_word(std::uint32_t group, std::size_t i) const noexcept {
+    if (group == 0) return i < splat.size() ? splat[i] : 255u;
+    return has_splat_group(group) && i < heights.size() ? splat_extra[group - 1][i] : 0u;
+}
+
+LayerWeights Heightfield::sample_weights(std::size_t i) const noexcept {
+    std::array<std::uint32_t, kSplatGroups> words{};
+    for (std::uint32_t g = 0; g < kSplatGroups; ++g) words[g] = splat_word(g, i);
+    return unpack_layer_weights(words);
+}
+
+bool Heightfield::set_sample_weights(std::size_t i, const LayerWeights& w) {
+    if (i >= heights.size() || splat.size() != heights.size()) return false;
+    const std::array<std::uint32_t, kSplatGroups> words = pack_layer_weights(w);
+    bool changed = splat[i] != words[0];
+    splat[i] = words[0];
+    for (std::uint32_t g = 1; g < kSplatGroups; ++g) {
+        if (!has_splat_group(g)) {
+            if (words[g] == 0) continue;
+            splat_extra[g - 1].assign(heights.size(), 0u);
+        }
+        std::uint32_t& cell = splat_extra[g - 1][i];
+        changed |= cell != words[g];
+        cell = words[g];
+    }
+    return changed;
+}
+
+namespace {
+// Weight of one layer at sample i as a fraction of all layers (layer 0 when nothing is painted).
+float corner_weight(const Heightfield& hf, std::size_t i, std::uint32_t layer) noexcept {
+    std::uint32_t sum = 0, mine = 0;
+    const std::uint32_t groups = hf.splat_groups();
+    for (std::uint32_t g = 0; g < groups; ++g) {
+        const std::uint32_t word = hf.splat_word(g, i);
+        for (std::uint32_t c = 0; c < kLayerCount; ++c) {
+            const std::uint32_t b = (word >> (8 * c)) & 0xFFu;
+            sum += b;
+            if (g * kLayerCount + c == layer) mine = b;
+        }
+    }
+    if (sum == 0) return layer == 0 ? 1.0f : 0.0f;
+    return static_cast<float>(mine) / static_cast<float>(sum);
+}
+} // namespace
+
+float Heightfield::layer_weight(float u, float v, std::uint32_t layer) const noexcept {
+    if (resolution == 0 || layer >= kMaxLayers || !std::isfinite(u) || !std::isfinite(v)) return layer == 0 ? 1.0f : 0.0f;
+    const auto last = static_cast<float>(resolution - 1);
+    const float x = std::clamp(u, 0.0f, 1.0f) * last, z = std::clamp(v, 0.0f, 1.0f) * last;
+    const auto lim = static_cast<std::int32_t>(resolution) - 1;
+    const auto x0 = std::min(static_cast<std::int32_t>(std::floor(x)), lim), z0 = std::min(static_cast<std::int32_t>(std::floor(z)), lim);
+    const auto x1 = std::min(x0 + 1, lim), z1 = std::min(z0 + 1, lim);
+    const float tx = x - static_cast<float>(x0), tz = z - static_cast<float>(z0);
+    const auto w = [&](std::int32_t sx, std::int32_t sz) {
+        return corner_weight(*this, index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz)), layer);
+    };
+    return std::lerp(std::lerp(w(x0, z0), w(x1, z0), tx), std::lerp(w(x0, z1), w(x1, z1), tx), tz);
+}
+
+LayerWeights Heightfield::layer_weights(float u, float v) const noexcept {
+    LayerWeights out{};
+    if (resolution == 0 || !std::isfinite(u) || !std::isfinite(v)) {
+        out[0] = 1.0f;
+        return out;
+    }
+    const auto last = static_cast<float>(resolution - 1);
+    const float x = std::clamp(u, 0.0f, 1.0f) * last, z = std::clamp(v, 0.0f, 1.0f) * last;
+    const auto lim = static_cast<std::int32_t>(resolution) - 1;
+    const auto x0 = std::min(static_cast<std::int32_t>(std::floor(x)), lim), z0 = std::min(static_cast<std::int32_t>(std::floor(z)), lim);
+    const auto x1 = std::min(x0 + 1, lim), z1 = std::min(z0 + 1, lim);
+    const float tx = x - static_cast<float>(x0), tz = z - static_cast<float>(z0);
+    const auto at = [&](std::int32_t sx, std::int32_t sz) {
+        return sample_weights(index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz)));
+    };
+    const LayerWeights a = at(x0, z0), b = at(x1, z0), c = at(x0, z1), d = at(x1, z1);
+    for (std::uint32_t l = 0; l < kMaxLayers; ++l) out[l] = std::lerp(std::lerp(a[l], b[l], tx), std::lerp(c[l], d[l], tx), tz);
+    return out;
+}
+
 math::Vec4 Heightfield::weights(float u, float v) const noexcept {
     if (resolution == 0) return {1, 0, 0, 0};
+    if (splat_groups() > 1) {
+        const LayerWeights w = layer_weights(u, v);
+        return {w[0], w[1], w[2], w[3]};
+    }
     const auto last = static_cast<float>(resolution - 1);
     const float x = std::clamp(u, 0.0f, 1.0f) * last, z = std::clamp(v, 0.0f, 1.0f) * last;
     const auto lim = static_cast<std::int32_t>(resolution) - 1;
@@ -219,6 +314,49 @@ math::Vec4 unpack_weights(std::uint32_t p) noexcept {
     return sum > 0 ? w * (1.0f / sum) : math::Vec4{1, 0, 0, 0};
 }
 
+std::array<std::uint32_t, kSplatGroups> pack_layer_weights(const LayerWeights& in) noexcept {
+    LayerWeights w{};
+    float sum = 0.0f;
+    for (std::uint32_t i = 0; i < kMaxLayers; ++i) {
+        w[i] = std::isfinite(in[i]) ? std::max(0.0f, in[i]) : 0.0f;
+        sum += w[i];
+    }
+    std::array<std::uint32_t, kSplatGroups> out{};
+    if (!(sum > 1e-6f) || !std::isfinite(sum)) {
+        out[0] = 255u;
+        return out;
+    }
+    std::array<int, kMaxLayers> bytes{};
+    int total = 0;
+    std::uint32_t largest = 0;
+    for (std::uint32_t i = 0; i < kMaxLayers; ++i) {
+        bytes[i] = static_cast<int>(std::lround(w[i] / sum * 255.0f));
+        total += bytes[i];
+        if (bytes[i] > bytes[largest]) largest = i;
+    }
+    // Keep the sum at exactly 255 (the same rule as pack_weights): fix the largest layer.
+    bytes[largest] = std::clamp(bytes[largest] + (255 - total), 0, 255);
+    for (std::uint32_t i = 0; i < kMaxLayers; ++i)
+        out[i / kLayerCount] |= static_cast<std::uint32_t>(bytes[i]) << (8 * (i % kLayerCount));
+    return out;
+}
+
+LayerWeights unpack_layer_weights(const std::array<std::uint32_t, kSplatGroups>& words) noexcept {
+    LayerWeights w{};
+    float sum = 0.0f;
+    for (std::uint32_t i = 0; i < kMaxLayers; ++i) {
+        w[i] = static_cast<float>((words[i / kLayerCount] >> (8 * (i % kLayerCount))) & 0xFFu);
+        sum += w[i];
+    }
+    if (sum <= 0.0f) {
+        w = {};
+        w[0] = 1.0f;
+        return w;
+    }
+    for (float& x : w) x /= sum;
+    return w;
+}
+
 Result<Heightfield> make_flat(std::uint32_t resolution, float height) {
     if (!valid_resolution(resolution))
         return make_error(ErrorCode::InvalidArgument,
@@ -241,12 +379,14 @@ std::vector<std::uint8_t> serialize(const Heightfield& hf) {
     for (std::uint32_t c = 1; c <= kFoliageChannels; ++c)
         if (hf.has_foliage_mask(c)) channels |= 1u << (c - 1);
     const auto channel_count = static_cast<std::size_t>(std::popcount(channels));
-    out.reserve(kHeaderBytes + n * (6 + (mask ? 1 : 0) + (holes ? 1 : 0) + channel_count) + (channels ? 4 : 0) + 8);
+    const std::uint32_t extra = hf.splat_groups() - 1; // splat groups past the first (ADR-1286)
+    out.reserve(kHeaderBytes + n * (6 + (mask ? 1 : 0) + (holes ? 1 : 0) + channel_count + 4 * std::size_t{extra}) + (channels ? 4 : 0) +
+                (extra ? 4 : 0) + 8);
     out.insert(out.end(), kMagic, kMagic + 4);
     // The lowest version that holds the data, so older readers still open what they can.
-    put_u32(out, channels ? 4u : holes ? 3u : mask ? 2u : 1u);
+    put_u32(out, extra ? 5u : channels ? 4u : holes ? 3u : mask ? 2u : 1u);
     put_u32(out, hf.resolution);
-    put_u32(out, channels || holes ? (mask ? 1u : 0u) | (holes ? 2u : 0u) | (channels ? 4u : 0u) : 0u);
+    put_u32(out, extra || channels || holes ? (mask ? 1u : 0u) | (holes ? 2u : 0u) | (channels ? 4u : 0u) | (extra ? 8u : 0u) : 0u);
     for (const float h : hf.heights) {
         const float c = std::isfinite(h) ? std::clamp(h, 0.0f, 1.0f) : 0.0f;
         put_u16(out, static_cast<std::uint16_t>(std::lround(c * 65535.0f)));
@@ -259,6 +399,11 @@ std::vector<std::uint8_t> serialize(const Heightfield& hf) {
         put_u32(out, channels);
         for (std::uint32_t c = 1; c <= kFoliageChannels; ++c)
             if (channels & (1u << (c - 1))) out.insert(out.end(), hf.foliage_channels[c - 1].begin(), hf.foliage_channels[c - 1].end());
+    }
+    if (extra) {
+        put_u32(out, extra);
+        for (std::uint32_t g = 1; g <= extra; ++g)
+            for (std::size_t i = 0; i < n; ++i) put_u32(out, hf.splat_word(g, i));
     }
     put_u64(out, fnv1a64(std::span<const std::uint8_t>(out)));
     return out;
@@ -273,8 +418,9 @@ Result<Heightfield> deserialize(std::span<const std::uint8_t> bytes) {
     if (!valid_resolution(res)) return bad(std::format("invalid resolution {}", res));
     const std::size_t n = static_cast<std::size_t>(res) * res;
     const std::uint32_t flags = version >= 3 ? get_u32(bytes.data() + 12) : version == 2 ? 1u : 0u;
-    if (flags & ~(version >= 4 ? 7u : 3u)) return bad(std::format("unknown section flags {:#x}", flags));
+    if (flags & ~(version >= 5 ? 15u : version >= 4 ? 7u : 3u)) return bad(std::format("unknown section flags {:#x}", flags));
     const bool has_mask = (flags & 1u) != 0, has_holes = (flags & 2u) != 0, has_channels = (flags & 4u) != 0;
+    const bool has_extra = (flags & 8u) != 0;
     const std::size_t base = kHeaderBytes + n * (6 + (has_mask ? 1 : 0) + (has_holes ? 1 : 0));
     std::uint32_t channels = 0;
     if (has_channels) {
@@ -282,7 +428,14 @@ Result<Heightfield> deserialize(std::span<const std::uint8_t> bytes) {
         channels = get_u32(bytes.data() + base);
         if (channels == 0 || channels >> kFoliageChannels) return bad(std::format("invalid species channel bits {:#x}", channels));
     }
-    const std::size_t expected = base + (has_channels ? 4 + n * static_cast<std::size_t>(std::popcount(channels)) : 0) + 8;
+    const std::size_t extra_at = base + (has_channels ? 4 + n * static_cast<std::size_t>(std::popcount(channels)) : 0);
+    std::uint32_t extra = 0;
+    if (has_extra) {
+        if (bytes.size() < extra_at + 4 + 8) return bad("file too small for its paint layers");
+        extra = get_u32(bytes.data() + extra_at);
+        if (extra == 0 || extra >= kSplatGroups) return bad(std::format("invalid splat group count {}", extra));
+    }
+    const std::size_t expected = extra_at + (has_extra ? 4 + n * 4 * std::size_t{extra} : 0) + 8;
     if (bytes.size() != expected) return bad(std::format("size {} does not match resolution {} ({} bytes expected)", bytes.size(), res, expected));
     const std::uint64_t stored = get_u64(bytes.data() + expected - 8);
     if (stored != fnv1a64(bytes.subspan(0, expected - 8))) return bad("checksum mismatch (file is corrupt)");
@@ -310,19 +463,30 @@ Result<Heightfield> deserialize(std::span<const std::uint8_t> bytes) {
                 p += n;
             }
     }
+    if (has_extra) {
+        p += 4;
+        for (std::uint32_t g = 1; g <= extra; ++g) {
+            std::vector<std::uint32_t>& dst = hf.splat_extra[g - 1];
+            dst.resize(n);
+            for (std::size_t i = 0; i < n; ++i, p += 4) dst[i] = get_u32(p);
+            // A group the file holds only to reach a later one stays unallocated.
+            if (std::all_of(dst.begin(), dst.end(), [](std::uint32_t v) { return v == 0; })) dst.clear();
+        }
+    }
     hf.touch_all();
     return hf;
 }
 
 Result<Heightfield> load_file(const std::filesystem::path& path) {
-    auto bytes = fs::read_binary(path, 16ull * kMaxResolution * kMaxResolution + 64);
+    auto bytes = fs::read_binary(path, 32ull * kMaxResolution * kMaxResolution + 64);
     if (!bytes) return std::move(bytes).error();
     return deserialize(*bytes);
 }
 
 Status save_file(const std::filesystem::path& path, const Heightfield& hf) {
     if (!valid_resolution(hf.resolution) || hf.heights.size() != static_cast<std::size_t>(hf.resolution) * hf.resolution ||
-        hf.splat.size() != hf.heights.size())
+        hf.splat.size() != hf.heights.size() ||
+        std::any_of(hf.splat_extra.begin(), hf.splat_extra.end(), [&](const auto& g) { return !g.empty() && g.size() != hf.heights.size(); }))
         return make_error(ErrorCode::InvalidArgument, "terrain: heightfield is not valid");
     const std::vector<std::uint8_t> bytes = serialize(hf);
     return fs::write_atomic(path, bytes);
@@ -355,6 +519,7 @@ void generate(Heightfield& hf, const GenerateSettings& s) {
 
 void auto_paint(Heightfield& hf, math::Vec3 size, const AutoPaintSettings& s) {
     if (hf.resolution == 0) return;
+    for (auto& g : hf.splat_extra) g.clear(); // every sample gets layers 0..3 only
     const float cos_start = std::cos(math::radians(s.slope_start)), cos_end = std::cos(math::radians(s.slope_end));
     for (std::uint32_t z = 0; z < hf.resolution; ++z)
         for (std::uint32_t x = 0; x < hf.resolution; ++x) {

@@ -415,6 +415,10 @@ public:
                        bool discard = false);
     void upload_texture(TextureHandle texture, std::span<const std::uint8_t> pixels, std::uint32_t mip = 0,
                         std::uint32_t layer = 0);
+    // A w x h rectangle at (x, y) of one mip and layer of an uncompressed 2D or array texture,
+    // rows tightly packed (ADR-1286). Not on OpenGL ES.
+    void upload_texture_region(TextureHandle texture, std::span<const std::uint8_t> pixels, std::uint32_t x, std::uint32_t y,
+                               std::uint32_t w, std::uint32_t h, std::uint32_t mip = 0, std::uint32_t layer = 0);
     void generate_mipmaps(TextureHandle texture);
     // Swapchain texture for this frame (invalid handle when minimized / unavailable).
     [[nodiscard]] TextureHandle acquire_swapchain(platform::Window& window, std::uint32_t& width, std::uint32_t& height);

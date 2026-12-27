@@ -2720,7 +2720,7 @@ bool Editor::inspect_components(Entity e) {
             for (const auto& f : schema->fields) {
                 if (!flat && is_control(f)) ++n_controls;
                 else if (!flat && f.advanced) ++n_advanced;
-                else draw_field(f);
+                else if (flat || f.section.empty()) draw_field(f);
             }
             const auto fold = [&](const char* title, std::size_t n, const char* tip, auto pick) {
                 if (n == 0) return;
@@ -2739,6 +2739,19 @@ bool Editor::inspect_components(Entity e) {
                 ImGui::TreePop();
             };
             fold("Controls", n_controls, "Which input actions drive this component (Project Settings > Input)", is_control);
+            // Sectioned fields (ADR-1286), one fold per section in first-use order.
+            if (!flat) {
+                std::vector<std::string_view> sections;
+                for (const auto& f : schema->fields)
+                    if (!f.section.empty() && !f.advanced && !is_control(f) &&
+                        std::find(sections.begin(), sections.end(), f.section) == sections.end())
+                        sections.push_back(f.section);
+                for (const std::string_view sec : sections) {
+                    const auto in = [&](const scene::FieldInfo& f) { return f.section == sec && !f.advanced && !is_control(f); };
+                    const auto n = static_cast<std::size_t>(std::count_if(schema->fields.begin(), schema->fields.end(), in));
+                    fold(std::string(sec).c_str(), n, "", in);
+                }
+            }
             fold("Advanced", n_advanced, "Fine tuning; the defaults suit most games",
                  [&](const scene::FieldInfo& f) { return f.advanced && !is_control(f); });
             // Behaviour tree fields get a shortcut into the Behaviour Tree Editor.

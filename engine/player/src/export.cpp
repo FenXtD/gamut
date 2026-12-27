@@ -447,7 +447,7 @@ Result<ExportReport> export_game(const ExportOptions& o) {
             if (!t || t->kind != assets::AssetKind::Terrain)
                 errors.push_back(std::format("{}: entity '{}' uses missing terrain data {}", rel, entity_label(scene, e),
                                              c.data.to_string()));
-            for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i)
+            for (std::uint32_t i = 0; i < terrain::kMaxLayers; ++i)
                 for (const bool normal : {false, true}) { // layer normal maps: ADR-1276
                     const Uuid& tex = normal ? c.layer_normal(i) : c.layer_texture(i);
                     if (tex.is_nil()) continue;

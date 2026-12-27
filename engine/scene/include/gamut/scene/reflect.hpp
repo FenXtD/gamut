@@ -13,6 +13,7 @@
 #include "gamut/core/math.hpp"
 #include "gamut/ecs/world.hpp"
 
+#include <array>
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace gamut::scene {
@@ -80,6 +82,9 @@ struct FieldOptions {
     const char* tooltip{nullptr};
     const char* hint{nullptr};    // "bitmask16", "texture", "audio", "model", "degrees", "color_hdr"...
     bool advanced{false};         // fine tuning: the Inspector folds it under "Advanced" (Studio 3)
+    // The Inspector draws fields with a section in one closed fold per section, after the rest
+    // (ADR-1286); flat in Expert mode and while filtering.
+    const char* section{nullptr};
 };
 
 struct FieldInfo {
@@ -88,6 +93,7 @@ struct FieldInfo {
     std::string tooltip;
     std::string hint;
     bool advanced{false}; // FieldOptions::advanced
+    std::string section;  // FieldOptions::section
     FieldKind kind{FieldKind::Float};
     std::size_t offset{0};
     std::size_t size{0}; // bytes of the underlying value (Int/UInt/Enum)
@@ -137,6 +143,13 @@ std::size_t member_offset(M T::*member) {
     return static_cast<std::size_t>(reinterpret_cast<const std::uint8_t*>(&(probe.*member)) -
                                     reinterpret_cast<const std::uint8_t*>(&probe));
 }
+// Offset of member `element` of element `index` of an array member (ADR-1286).
+template <typename T, typename A, typename E, typename M>
+std::size_t array_element_offset(A T::*array, std::size_t index, M E::*element) {
+    static const T probe{};
+    return static_cast<std::size_t>(reinterpret_cast<const std::uint8_t*>(&((probe.*array)[index].*element)) -
+                                    reinterpret_cast<const std::uint8_t*>(&probe));
+}
 template <typename M>
 constexpr FieldKind kind_of() {
     if constexpr (std::is_same_v<M, bool>) return FieldKind::Bool;
@@ -173,6 +186,20 @@ public:
         schema_.fields.push_back(std::move(f));
         return *this;
     }
+    // A member of one element of a std::array member, as its own field (ADR-1286): numbered
+    // layer settings and the like.
+    template <typename A, typename E, typename M>
+    Schema& array_field(A T::*array, std::size_t index, M E::*element, std::string name, FieldOptions o = {}) {
+        static_assert(!std::is_enum_v<M>, "enum members of array elements are not supported");
+        static_assert(std::is_same_v<std::remove_cvref_t<decltype(std::declval<A&>()[0])>, E>, "element type mismatch");
+        if (index >= std::tuple_size_v<A>) return *this; // out of range: not registered
+        FieldInfo f = make(std::move(name), o);
+        f.kind = detail::kind_of<M>();
+        f.offset = detail::array_element_offset(array, index, element);
+        f.size = sizeof(M);
+        schema_.fields.push_back(std::move(f));
+        return *this;
+    }
     template <typename E>
     Schema& enumeration(E T::*member, std::string name, std::initializer_list<const char*> names, FieldOptions o = {}) {
         static_assert(std::is_enum_v<E>, "enumeration() requires an enum member");
@@ -194,6 +221,7 @@ private:
         if (o.tooltip) f.tooltip = o.tooltip;
         if (o.hint) f.hint = o.hint;
         f.advanced = o.advanced;
+        if (o.section) f.section = o.section;
         f.min = o.min;
         f.max = o.max;
         f.speed = o.speed;

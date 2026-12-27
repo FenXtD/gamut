@@ -4,6 +4,7 @@
 // - instantiate_model() (from gamut/assets/instantiate.hpp) turns a cooked model into entities.
 // - extract_scene() feeds a scene's cameras, lights, meshes and sprites to the renderers.
 #pragma once
+#include <array>
 #include <cstdlib>
 #include "gamut/animation/animation.hpp"
 #include "gamut/animation/crowd.hpp"
@@ -28,6 +29,10 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+namespace gamut::terrain {
+struct Heightfield;
+}
 
 namespace gamut::runtime {
 
@@ -270,8 +275,23 @@ public:
     void evict_shaders();
     // The built-in terrain surface shader (terrain::terrain_surface_code()), compiled on first use.
     [[nodiscard]] Result<rhi::ShaderHandle> terrain_shader();
-    // Whether terrain_shader() declares the four layer normal maps (not on OpenGL ES, ADR-1276).
-    [[nodiscard]] bool terrain_normal_maps() const noexcept { return terrain_normal_maps_; }
+    // Whether terrain_shader() is the 16-layer texture-array variant (not on OpenGL ES, ADR-1286).
+    [[nodiscard]] bool terrain_texture_arrays() const noexcept { return terrain_arrays_; }
+    // The texture-array terrain shader's four textures for one terrain (ADR-1286), cached by
+    // `key` (the entity): the splat weight array of `data` (re-uploaded per dirty chunk), the
+    // layer texture and normal map arrays drawn from `albedo` / `normals` (invalid = none;
+    // arrays stop at the last valid layer) at `layer_size` pixels, and the layer `table`
+    // (terrain::terrain_layer_table). Missing pieces fall back to the context's defaults.
+    struct TerrainTextures {
+        rhi::TextureHandle weights, albedo, normals, table;
+    };
+    [[nodiscard]] TerrainTextures terrain_textures(std::uint64_t key, const std::shared_ptr<terrain::Heightfield>& data,
+                                                   const std::array<rhi::TextureHandle, 16>& albedo,
+                                                   const std::array<rhi::TextureHandle, 16>& normals, std::uint32_t layer_size,
+                                                   const std::array<math::Vec4, 32>& table);
+    // Called once per extract_scene: terrain texture sets unused for many calls are released.
+    void retire_terrain_textures();
+    [[nodiscard]] std::size_t terrain_texture_sets() const noexcept { return terrain_gpu_.size(); }
     [[nodiscard]] rhi::TextureHandle flat_normal() const noexcept;
     // The built-in eye surface shader (eye_surface_code(), ADR-0412), compiled on first use.
     [[nodiscard]] Result<rhi::ShaderHandle> eye_shader();
@@ -471,7 +491,21 @@ private:
     bool install_compiled_shaders(); // pump(): true when a shader arrived
     void install_shader(const Uuid& uuid, const std::string& path, const std::string& code, Result<SurfaceShaderProgram> program);
     std::optional<Result<rhi::ShaderHandle>> terrain_shader_;
-    bool terrain_normal_maps_{false};
+    bool terrain_arrays_{false};
+    struct TerrainGpu {
+        std::weak_ptr<terrain::Heightfield> data;
+        const terrain::Heightfield* data_ptr{nullptr};
+        std::uint32_t resolution{0}, groups{0};
+        std::vector<std::uint64_t> revisions; // chunk revisions the weights were uploaded at
+        rhi::TextureHandle weights, albedo, normals, table;
+        std::array<rhi::TextureHandle, 16> albedo_src{}, normal_src{};
+        std::uint32_t albedo_layers{0}, normal_layers{0}, layer_size{0};
+        std::array<math::Vec4, 32> table_data{};
+        std::uint64_t used{0};
+    };
+    std::unordered_map<std::uint64_t, TerrainGpu> terrain_gpu_;
+    std::uint64_t terrain_epoch_{0};
+    void destroy_terrain_gpu(TerrainGpu& g);
     std::optional<Result<SurfaceShaderObjects>> impostor_shader_; // ADR-0956, compiled on first use
     std::unordered_map<std::uint64_t, Impostor> impostors_;
     std::uint32_t impostor_bakes_{0};

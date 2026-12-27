@@ -2,7 +2,9 @@
 #include "gamut/runtime/scene_rendering.hpp"
 #include "gamut/core/jobs.hpp"
 #include "groom_rendering.hpp"
+#include "gamut/render/image.hpp"
 #include "gamut/render/skinning.hpp"
+#include "gamut/render/texture_array.hpp"
 #include "gamut/animation/body_shape.hpp"
 #include "gamut/assets/correctives.hpp"
 #include "gamut/render/reflection_capture.hpp"
@@ -221,6 +223,8 @@ void GpuAssetCache::clear() {
     evict_shaders();
     if (terrain_shader_ && *terrain_shader_) ctx_->device().destroy(**terrain_shader_);
     terrain_shader_.reset();
+    for (auto& [key, tg] : terrain_gpu_) destroy_terrain_gpu(tg);
+    terrain_gpu_.clear();
     if (eye_shader_ && *eye_shader_) ctx_->device().destroy(**eye_shader_);
     eye_shader_.reset();
     for (auto& [key, imp] : impostors_) {
@@ -1265,16 +1269,175 @@ Result<rhi::ShaderHandle> GpuAssetCache::surface_shader(const Uuid& uuid) {
 
 Result<rhi::ShaderHandle> GpuAssetCache::terrain_shader() {
     if (!terrain_shader_) {
-        // Layer normal maps need four surface shader textures; OpenGL ES has one (ADR-1276).
-        const bool normal_maps = ctx_->device().capabilities().backend != rhi::Backend::GLES;
-        terrain_shader_ = create_surface_fragment(ctx_->device(), terrain::terrain_surface_code(normal_maps), "terrain");
-        terrain_normal_maps_ = normal_maps;
+        // The 16-layer variant samples texture arrays, which OpenGL ES surface shaders lack (ADR-1286).
+        const bool arrays = ctx_->device().capabilities().backend != rhi::Backend::GLES;
+        terrain_shader_ = create_surface_fragment(ctx_->device(), terrain::terrain_surface_code(arrays), "terrain");
+        terrain_arrays_ = arrays;
         if (!*terrain_shader_) GAMUT_LOG_ERROR("assets", "built-in terrain shader: {}", terrain_shader_->error().message);
     }
     return *terrain_shader_;
 }
 
 rhi::TextureHandle GpuAssetCache::flat_normal() const noexcept { return ctx_->flat_normal(); }
+
+void GpuAssetCache::destroy_terrain_gpu(TerrainGpu& g) {
+    auto& dev = ctx_->device();
+    for (rhi::TextureHandle* t : {&g.weights, &g.albedo, &g.normals, &g.table}) {
+        if (*t) dev.destroy(*t);
+        *t = {};
+    }
+}
+
+void GpuAssetCache::retire_terrain_textures() {
+    ++terrain_epoch_;
+    // A few hundred extracts (several seconds) of grace so views that skip a terrain for a
+    // while, or alternate between scenes, do not rebuild its arrays.
+    constexpr std::uint64_t kGrace = 600;
+    for (auto it = terrain_gpu_.begin(); it != terrain_gpu_.end();) {
+        if (terrain_epoch_ - it->second.used > kGrace || it->second.data.expired()) {
+            destroy_terrain_gpu(it->second);
+            it = terrain_gpu_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+namespace {
+// Group `g` of the splat weights over samples [x0, x0 + w) x [z0, z0 + h) as RGBA8 bytes.
+std::vector<std::uint8_t> splat_rect(const terrain::Heightfield& hf, std::uint32_t g, std::uint32_t x0, std::uint32_t z0,
+                                     std::uint32_t w, std::uint32_t h) {
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(w) * h * 4);
+    std::size_t k = 0;
+    for (std::uint32_t z = z0; z < z0 + h; ++z)
+        for (std::uint32_t x = x0; x < x0 + w; ++x) {
+            const std::uint32_t word = hf.splat_word(g, hf.index(x, z));
+            for (std::uint32_t c = 0; c < 4; ++c) out[k++] = static_cast<std::uint8_t>((word >> (8 * c)) & 0xFFu);
+        }
+    return out;
+}
+} // namespace
+
+GpuAssetCache::TerrainTextures GpuAssetCache::terrain_textures(std::uint64_t key, const std::shared_ptr<terrain::Heightfield>& data,
+                                                               const std::array<rhi::TextureHandle, 16>& albedo,
+                                                               const std::array<rhi::TextureHandle, 16>& normals,
+                                                               std::uint32_t layer_size, const std::array<math::Vec4, 32>& table) {
+    auto& dev = ctx_->device();
+    TerrainGpu& g = terrain_gpu_[key];
+    g.used = terrain_epoch_;
+    TerrainTextures out{ctx_->black_array(), ctx_->white_array(), ctx_->flat_normal_array(), ctx_->white()};
+
+    // Splat weights: one RGBA8 layer per group of four paint layers, a texel per sample.
+    if (data && !data->empty()) {
+        const terrain::Heightfield& hf = *data;
+        const std::uint32_t n = hf.resolution, groups = hf.splat_groups();
+        const bool remake = !g.weights || g.data_ptr != &hf || g.data.expired() || g.resolution != n || g.groups != groups ||
+                            g.revisions.size() != hf.chunk_revisions.size();
+        if (remake) {
+            if (g.weights) dev.destroy(g.weights);
+            rhi::TextureDesc d;
+            d.name = "terrain weights";
+            d.type = rhi::TextureType::Tex2DArray;
+            d.format = rhi::Format::RGBA8_UNORM;
+            d.width = d.height = n;
+            d.depth_or_layers = groups;
+            auto made = dev.create_texture(d);
+            g.weights = made ? *made : rhi::TextureHandle{};
+            g.data = data;
+            g.data_ptr = &hf;
+            g.resolution = n;
+            g.groups = groups;
+            g.revisions.assign(hf.chunk_revisions.size(), ~0ull);
+            if (!made) GAMUT_LOG_ERROR("assets", "terrain weights ({}x{}x{}): {}", n, n, groups, made.error().message);
+        }
+        if (g.weights) {
+            // The bounding box of the chunks whose revision moved, uploaded once per group.
+            const std::uint32_t cps = hf.chunks_per_side();
+            std::uint32_t x0 = n, z0 = n, x1 = 0, z1 = 0;
+            for (std::size_t c = 0; c < g.revisions.size(); ++c) {
+                if (g.revisions[c] == hf.chunk_revisions[c]) continue;
+                const auto cx = static_cast<std::uint32_t>(c % cps), cz = static_cast<std::uint32_t>(c / cps);
+                x0 = std::min(x0, cx * terrain::kChunkQuads);
+                z0 = std::min(z0, cz * terrain::kChunkQuads);
+                x1 = std::max(x1, std::min(n - 1, (cx + 1) * terrain::kChunkQuads));
+                z1 = std::max(z1, std::min(n - 1, (cz + 1) * terrain::kChunkQuads));
+                g.revisions[c] = hf.chunk_revisions[c];
+            }
+            if (cps == 0 && remake) x0 = z0 = 0, x1 = z1 = n - 1;
+            if (x0 <= x1 && z0 <= z1) {
+                auto cmd = dev.begin_commands();
+                for (std::uint32_t grp = 0; grp < groups; ++grp)
+                    cmd.upload_texture_region(g.weights, splat_rect(hf, grp, x0, z0, x1 - x0 + 1, z1 - z0 + 1), x0, z0, x1 - x0 + 1,
+                                              z1 - z0 + 1, 0, grp);
+                cmd.submit();
+            }
+            out.weights = g.weights;
+        }
+    }
+
+    // Layer arrays: as many layers as the last valid source needs; redrawn per changed layer.
+    const auto update_array = [&](rhi::TextureHandle& arr, std::array<rhi::TextureHandle, 16>& have, std::uint32_t& have_layers,
+                                  const std::array<rhi::TextureHandle, 16>& want, bool srgb, math::Color fill, const char* name) {
+        std::uint32_t layers = 0;
+        for (std::uint32_t i = 0; i < 16; ++i)
+            if (want[i]) layers = i + 1;
+        if (layers == 0) {
+            if (arr) dev.destroy(arr);
+            arr = {};
+            have = {};
+            have_layers = 0;
+            return;
+        }
+        if (!arr || have_layers != layers || g.layer_size != layer_size) {
+            if (arr) dev.destroy(arr);
+            std::array<render::TextureArrayLayer, 16> src{};
+            for (std::uint32_t i = 0; i < layers; ++i) src[i] = {want[i], fill};
+            auto made = render::build_texture_array(*ctx_, std::span(src.data(), layers), layer_size, srgb, name);
+            arr = made ? *made : rhi::TextureHandle{};
+            if (!made) GAMUT_LOG_ERROR("assets", "{}: {}", name, made.error().message);
+            have = want;
+            have_layers = layers;
+            return;
+        }
+        for (std::uint32_t i = 0; i < layers; ++i)
+            if (have[i] != want[i]) {
+                if (auto st = render::update_texture_array_layer(*ctx_, arr, i, {want[i], fill}); !st)
+                    GAMUT_LOG_ERROR("assets", "{} layer {}: {}", name, i, st.error().message);
+                have[i] = want[i];
+            }
+    };
+    update_array(g.albedo, g.albedo_src, g.albedo_layers, albedo, true, {1, 1, 1, 1}, "terrain layers");
+    update_array(g.normals, g.normal_src, g.normal_layers, normals, false, {0.5f, 0.5f, 1.0f, 1.0f}, "terrain normals");
+    g.layer_size = layer_size;
+    if (g.albedo) out.albedo = g.albedo;
+    if (g.normals) out.normals = g.normals;
+
+    // Layer table: 16 x 2 RGBA16F, re-uploaded when it changes.
+    if (!g.table || g.table_data != table) {
+        if (!g.table) {
+            rhi::TextureDesc d;
+            d.name = "terrain layer table";
+            d.format = rhi::Format::RGBA16_FLOAT;
+            d.width = 16;
+            d.height = 2;
+            if (auto made = dev.create_texture(d)) g.table = *made;
+        }
+        if (g.table) {
+            std::vector<std::uint8_t> px(16 * 2 * 8);
+            for (std::size_t i = 0; i < table.size(); ++i)
+                for (int c = 0; c < 4; ++c) {
+                    const std::uint16_t h = render::float_to_half(table[i][c]);
+                    std::memcpy(px.data() + i * 8 + static_cast<std::size_t>(c) * 2, &h, 2);
+                }
+            auto cmd = dev.begin_commands();
+            cmd.upload_texture(g.table, px);
+            cmd.submit();
+            g.table_data = table;
+        }
+    }
+    if (g.table) out.table = g.table;
+    return out;
+}
 
 Result<rhi::ShaderHandle> GpuAssetCache::eye_shader() {
     if (!eye_shader_) {
@@ -2689,8 +2852,6 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             m.roughness = std::clamp(t.roughness, 0.0f, 1.0f);
             m.cast_shadows = t.cast_shadows;
             if (auto sh = assets.terrain_shader(); sh) m.surface_shader = *sh;
-            rhi::TextureHandle* slots[terrain::kLayerCount] = {&m.base_color_texture, &m.metallic_roughness_texture,
-                                                              &m.normal_texture, &m.emissive_texture};
             const auto resolve = [&](const Uuid& tex, rhi::TextureHandle& out) {
                 if (tex.is_nil()) return false;
                 if (auto h = assets.texture(tex); h) {
@@ -2703,21 +2864,33 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
                 }
                 return false;
             };
-            std::array<bool, terrain::kLayerCount> textured{}, normal_mapped{};
-            const bool normal_maps = m.surface_shader && assets.terrain_normal_maps();
-            if (normal_maps) {
-                // Layer normal maps (ADR-1276) take the surface shader's four texture slots.
-                m.shader_texture_count = terrain::kLayerCount;
-                for (auto& n : m.shader_textures) n = assets.flat_normal();
+            if (m.surface_shader && assets.terrain_texture_arrays()) {
+                // Terrain material v2 (ADR-1286): 16 layers through texture arrays.
+                std::array<bool, terrain::kMaxLayers> textured{}, normal_mapped{};
+                std::array<rhi::TextureHandle, terrain::kMaxLayers> albedo{}, normals{};
+                for (std::uint32_t i = 0; i < terrain::kMaxLayers; ++i) {
+                    textured[i] = resolve(t.layer_texture(i), albedo[i]);
+                    if (textured[i]) normal_mapped[i] = resolve(t.layer_normal(i), normals[i]);
+                }
+                const auto table = terrain::terrain_layer_table(t, textured, normal_mapped);
+                const std::uint32_t size = std::clamp(t.layer_texture_size, 256u, 2048u);
+                const auto tex = assets.terrain_textures(entity.bits(), rt.data, albedo, normals, size, table);
+                m.shader_texture_count = 4;
+                m.shader_texture_arrays = 0b0111;
+                m.shader_textures[0] = tex.weights;
+                m.shader_textures[1] = tex.albedo;
+                m.shader_textures[2] = tex.normals;
+                m.shader_textures[3] = tex.table;
+            } else {
+                rhi::TextureHandle* slots[terrain::kLayerCount] = {&m.base_color_texture, &m.metallic_roughness_texture,
+                                                                  &m.normal_texture, &m.emissive_texture};
+                std::array<bool, terrain::kLayerCount> textured{}, normal_mapped{};
+                for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) textured[i] = resolve(t.layer_texture(i), *slots[i]);
+                const terrain::TerrainShading shading = terrain::terrain_shading(t, textured, normal_mapped);
+                for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) m.shader_params[i] = shading.params[i];
+                // The terrain never uses metallic: its slot carries the layer bits (terrain_surface_code).
+                m.metallic = static_cast<float>(shading.bits);
             }
-            for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) {
-                textured[i] = resolve(t.layer_texture(i), *slots[i]);
-                if (normal_maps && textured[i]) normal_mapped[i] = resolve(t.layer_normal(i), m.shader_textures[i]);
-            }
-            const terrain::TerrainShading shading = terrain::terrain_shading(t, textured, normal_mapped);
-            for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) m.shader_params[i] = shading.params[i];
-            // The terrain never uses metallic: its slot carries the layer bits (terrain_surface_code).
-            m.metallic = static_cast<float>(shading.bits);
             m.triplanar_sharpness = std::isfinite(t.projection_sharpness) ? std::clamp(t.projection_sharpness, 1.0f, 64.0f) : 4.0f;
             m.normal_scale = std::isfinite(t.normal_strength) ? std::clamp(t.normal_strength, 0.0f, 4.0f) : 1.0f;
             // Scale is ignored (the component's size sets the extent): normalized axes.
@@ -2731,6 +2904,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
                 ++stats.terrain_chunks;
             }
         });
+    assets.retire_terrain_textures();
     // Foliage entities draw their MeshRenderer once per scattered instance. The copies live in a
     // retained instance group per entity and mesh (ADR-0164), rebuilt only when the scatter, the
     // terrain transform, the mesh or the material change; each frame the renderer keeps the

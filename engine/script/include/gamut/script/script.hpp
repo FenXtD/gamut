@@ -66,7 +66,7 @@
 // tilemaps; the same entity methods drive NavAgent2D entities (x and y of the point).
 //
 // Terrain API (Terrain entities resolved by a TerrainSystem): `terrain.height(x, z, entity?)`,
-// `terrain.sample(x, z, entity?) -> {entity, height, normal, weights}` and
+// `terrain.sample(x, z, entity?) -> {entity, height, normal, weights, layers}` (16 layers, ADR-1286) and
 // `terrain.raycast(origin, dir, max?) -> {entity, point, normal, distance}`; nil off the terrain.
 // `terrain.brush(x, z, {mode, radius, strength, falloff, amount, depth, height, layer, entity})
 // -> changed samples` sculpts or paints a private run-time copy; `terrain.reset(entity?)` drops it (ADR-0406).

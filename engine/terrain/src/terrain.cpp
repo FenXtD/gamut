@@ -24,7 +24,8 @@ const Uuid& TerrainComponent::layer_texture(std::uint32_t i) const noexcept {
     case 0: return layer0_texture;
     case 1: return layer1_texture;
     case 2: return layer2_texture;
-    default: return layer3_texture;
+    case 3: return layer3_texture;
+    default: return extra_layers[std::min(i, kMaxLayers - 1) - kLayerCount].texture;
     }
 }
 const math::Color& TerrainComponent::layer_tint(std::uint32_t i) const noexcept {
@@ -32,7 +33,8 @@ const math::Color& TerrainComponent::layer_tint(std::uint32_t i) const noexcept 
     case 0: return layer0_tint;
     case 1: return layer1_tint;
     case 2: return layer2_tint;
-    default: return layer3_tint;
+    case 3: return layer3_tint;
+    default: return extra_layers[std::min(i, kMaxLayers - 1) - kLayerCount].tint;
     }
 }
 float TerrainComponent::layer_tiling(std::uint32_t i) const noexcept {
@@ -40,7 +42,8 @@ float TerrainComponent::layer_tiling(std::uint32_t i) const noexcept {
     case 0: return layer0_tiling;
     case 1: return layer1_tiling;
     case 2: return layer2_tiling;
-    default: return layer3_tiling;
+    case 3: return layer3_tiling;
+    default: return extra_layers[std::min(i, kMaxLayers - 1) - kLayerCount].tiling;
     }
 }
 
@@ -49,7 +52,8 @@ const Uuid& TerrainComponent::layer_normal(std::uint32_t i) const noexcept {
     case 0: return layer0_normal;
     case 1: return layer1_normal;
     case 2: return layer2_normal;
-    default: return layer3_normal;
+    case 3: return layer3_normal;
+    default: return extra_layers[std::min(i, kMaxLayers - 1) - kLayerCount].normal;
     }
 }
 bool TerrainComponent::layer_projection(std::uint32_t i) const noexcept {
@@ -57,7 +61,8 @@ bool TerrainComponent::layer_projection(std::uint32_t i) const noexcept {
     case 0: return layer0_projection;
     case 1: return layer1_projection;
     case 2: return layer2_projection;
-    default: return layer3_projection;
+    case 3: return layer3_projection;
+    default: return extra_layers[std::min(i, kMaxLayers - 1) - kLayerCount].projection;
     }
 }
 bool TerrainComponent::layer_hex(std::uint32_t i) const noexcept {
@@ -65,21 +70,53 @@ bool TerrainComponent::layer_hex(std::uint32_t i) const noexcept {
     case 0: return layer0_hex;
     case 1: return layer1_hex;
     case 2: return layer2_hex;
-    default: return layer3_hex;
+    case 3: return layer3_hex;
+    default: return extra_layers[std::min(i, kMaxLayers - 1) - kLayerCount].hex;
     }
+}
+
+std::array<TerrainLayer, kMaxLayers - kLayerCount> TerrainComponent::default_extra_layers() noexcept {
+    // dirt, moss, gravel, mud, dry grass, forest floor, cobbles, clay, ash, ice, basalt, shell sand
+    static constexpr float kTints[kMaxLayers - kLayerCount][3] = {
+        {0.36f, 0.27f, 0.18f}, {0.25f, 0.35f, 0.15f}, {0.50f, 0.48f, 0.45f}, {0.25f, 0.20f, 0.15f},
+        {0.55f, 0.50f, 0.30f}, {0.30f, 0.22f, 0.12f}, {0.45f, 0.43f, 0.42f}, {0.60f, 0.40f, 0.28f},
+        {0.20f, 0.20f, 0.21f}, {0.75f, 0.85f, 0.95f}, {0.15f, 0.12f, 0.11f}, {0.85f, 0.78f, 0.65f}};
+    std::array<TerrainLayer, kMaxLayers - kLayerCount> out{};
+    for (std::size_t i = 0; i < out.size(); ++i) out[i].tint = {kTints[i][0], kTints[i][1], kTints[i][2], 1};
+    return out;
+}
+
+namespace {
+// Repeats across the terrain (> 0), minus repeats per metre of a cliff-projected layer (< 0), or
+// 0 for an untextured layer.
+float layer_frequency(const TerrainComponent& t, std::uint32_t i, bool textured) noexcept {
+    if (!textured) return 0.0f;
+    const float width = std::isfinite(t.size.x) && t.size.x > 0.0f ? t.size.x : 1.0f;
+    const float tiling = std::isfinite(t.layer_tiling(i)) ? std::max(t.layer_tiling(i), 1e-3f) : 1.0f;
+    // Projected layers repeat per metre (a world-space projection has no terrain uvs).
+    return t.layer_projection(i) ? -tiling / width : tiling;
+}
+} // namespace
+
+std::array<math::Vec4, 2 * kMaxLayers> terrain_layer_table(const TerrainComponent& t, const std::array<bool, kMaxLayers>& textured,
+                                                          const std::array<bool, kMaxLayers>& normal_mapped) noexcept {
+    std::array<math::Vec4, 2 * kMaxLayers> out{};
+    for (std::uint32_t i = 0; i < kMaxLayers; ++i) {
+        const math::Color& tint = t.layer_tint(i);
+        out[i] = {tint.r, tint.g, tint.b, layer_frequency(t, i, textured[i])};
+        if (textured[i])
+            out[kMaxLayers + i] = {normal_mapped[i] ? 1.0f : 0.0f, t.layer_projection(i) ? 1.0f : 0.0f, t.layer_hex(i) ? 1.0f : 0.0f, 0.0f};
+    }
+    return out;
 }
 
 TerrainShading terrain_shading(const TerrainComponent& t, const std::array<bool, kLayerCount>& textured,
                                const std::array<bool, kLayerCount>& normal_mapped) noexcept {
     TerrainShading out;
-    const float width = std::isfinite(t.size.x) && t.size.x > 0.0f ? t.size.x : 1.0f;
     for (std::uint32_t i = 0; i < kLayerCount; ++i) {
         const math::Color& tint = t.layer_tint(i);
-        float f = 0.0f;
+        const float f = layer_frequency(t, i, textured[i]);
         if (textured[i]) {
-            const float tiling = std::isfinite(t.layer_tiling(i)) ? std::max(t.layer_tiling(i), 1e-3f) : 1.0f;
-            // Projected layers repeat per metre (a world-space projection has no terrain uvs).
-            f = t.layer_projection(i) ? -tiling / width : tiling;
             if (normal_mapped[i]) out.bits |= 1u << i;
             if (t.layer_projection(i)) out.bits |= 16u << i;
             if (t.layer_hex(i)) out.bits |= 256u << i;
@@ -131,7 +168,30 @@ void register_components() {
             .field(&TerrainComponent::layer3_projection, "layer3_projection",
                    {.label = "Layer 3 Cliff Projection", .tooltip = "Project along the world axes so steep slopes do not stretch"})
             .field(&TerrainComponent::layer3_hex, "layer3_hex",
-                   {.label = "Layer 3 Hex Tiling", .tooltip = "Hide the repeat grid with randomly turned copies (3 fetches)"})
+                   {.label = "Layer 3 Hex Tiling", .tooltip = "Hide the repeat grid with randomly turned copies (3 fetches)"});
+        // Layers 4..15 (ADR-1286), folded four to a section.
+        static constexpr const char* kSections[] = {"Layers 4-7", "Layers 8-11", "Layers 12-15"};
+        for (std::uint32_t i = kLayerCount; i < kMaxLayers; ++i) {
+            const std::size_t k = i - kLayerCount;
+            const char* section = kSections[k / kLayerCount];
+            const std::string n = "layer" + std::to_string(i), l = "Layer " + std::to_string(i);
+            const auto& L = &TerrainComponent::extra_layers;
+            b.array_field(L, k, &TerrainLayer::texture, n + "_texture", {.label = (l + " Texture").c_str(), .hint = "texture", .section = section})
+                .array_field(L, k, &TerrainLayer::tint, n + "_tint", {.label = (l + " Tint").c_str(), .section = section})
+                .array_field(L, k, &TerrainLayer::tiling, n + "_tiling",
+                             {.min = 0.01f, .max = 4096, .speed = 0.5f, .label = (l + " Tiling").c_str(), .section = section})
+                .array_field(L, k, &TerrainLayer::normal, n + "_normal",
+                             {.label = (l + " Normal Map").c_str(), .tooltip = "Tangent-space normal map tiled like the layer texture",
+                              .hint = "texture", .section = section})
+                .array_field(L, k, &TerrainLayer::projection, n + "_projection",
+                             {.label = (l + " Cliff Projection").c_str(),
+                              .tooltip = "Project along the world axes so steep slopes do not stretch", .section = section})
+                .array_field(L, k, &TerrainLayer::hex, n + "_hex",
+                             {.label = (l + " Hex Tiling").c_str(), .tooltip = "Hide the repeat grid with randomly turned copies (3 fetches)",
+                              .section = section});
+        }
+        b.field(&TerrainComponent::layer_texture_size, "layer_texture_size",
+                {.min = 256, .max = 2048, .tooltip = "Side of the texture arrays the layer textures are drawn into (pixels)", .advanced = true})
             .field(&TerrainComponent::projection_sharpness, "projection_sharpness",
                    {.min = 1, .max = 64, .speed = 0.1f, .tooltip = "Blend sharpness between cliff projections"})
             .field(&TerrainComponent::normal_strength, "normal_strength",
@@ -148,7 +208,7 @@ void register_components() {
             [fields](TerrainComponent& c, const json::Value& v) -> Status { return fields->load(&c, v); });
 
         scene::Schema<FoliageComponent> f("Foliage", "3D");
-        f.field(&FoliageComponent::layer, "layer", {.min = -1, .max = 3, .tooltip = "Splat layer that drives density (-1: everywhere)"})
+        f.field(&FoliageComponent::layer, "layer", {.min = -1, .max = 15, .tooltip = "Splat layer that drives density (-1: everywhere)"})
             .field(&FoliageComponent::min_weight, "min_weight", {.min = 0, .max = 1, .speed = 0.01f})
             .field(&FoliageComponent::density, "density", {.min = 0, .max = 100, .speed = 0.01f, .tooltip = "Candidate points per square metre"})
             .field(&FoliageComponent::min_scale, "min_scale", {.min = 0, .max = 100, .speed = 0.01f})
@@ -355,10 +415,12 @@ Result<std::shared_ptr<const scene::ProceduralMesh>> build_chunk(const Heightfie
 namespace {
 // Shared by both variants of the terrain surface (ADR-0123, ADR-1276).
 constexpr std::string_view kTerrainSurfaceBody = R"glsl(
-// Built-in terrain surface (engine/terrain): blends four layers by the splat weights stored in
-// the vertex colours. params[i] = layer i tint (rgb) and frequency (w): > 0 repeats across the
-// whole terrain along the mesh uvs, < 0 minus the repeats per metre of a cliff-projected layer
-// (ADR-1276), 0 = untextured.
+// Built-in terrain surface (engine/terrain). Each pixel blends up to four paint layers: the
+// variant prefix (terrain_surface_code) supplies terrain_select (which layers and their
+// weights), terrain_layer_params (tint rgb and frequency w: > 0 repeats across the whole
+// terrain along the mesh uvs, < 0 minus the repeats per metre of a cliff-projected layer,
+// ADR-1276, 0 = untextured), terrain_layer_bits (1 normal map, 2 hex tiling) and the albedo
+// and normal fetches.
 //
 // Layer texture alpha is an optional height map (ADR-0123): 1 everywhere (an opaque texture)
 // reproduces the plain weighted blend exactly. Lower alpha marks crevices, which
@@ -370,18 +432,13 @@ constexpr std::string_view kTerrainSurfaceBody = R"glsl(
 // The bump depth is 4 cm times the material normal scale (TerrainComponent normal_strength;
 // roughness keeps its meaning as the base roughness).
 //
-// Layer materials (ADR-1276). material.params.x (the metallic slot, which a terrain never uses)
-// holds per-layer bits: 1 << i the layer has a normal map (custom texture slot i, tangent space,
-// +x along u, +y along v), 16 << i the layer is cliff-projected (world-space triplanar: flat
-// ground keeps the top projection, steep slopes take the side projections instead of
-// stretching), 256 << i the layer is hex-tiled (Heitz and Neyret 2018 / Mikkelsen 2022: three
+// Layer materials (ADR-1276). Normal maps are tangent space, +x along u, +y along v.
+// Cliff-projected layers use world-space triplanar mapping (flat ground keeps the top
+// projection, steep slopes take the side projections instead of stretching). Hex-tiled layers use (Heitz and Neyret 2018 / Mikkelsen 2022: three
 // randomly rotated and shifted copies of the texture on a triangle grid, blended with
 // sharpened, luminance-weighted barycentrics, so no repeat grid shows). material.mapping.y is
 // the projection blend sharpness. Normals use cotangent frames from screen derivatives
 // (Schüler 2013), so terrains need no tangents and rotated terrains shade correctly.
-vec3 terrain_encode_srgb(vec3 c) {
-    return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-}
 // Texture-space plane: uv and its screen derivatives, world position derivatives for the frame.
 struct TerrainPlane { vec2 uv, dx, dy; };
 // Hex tiling of a plane: the three triangle-grid vertices around the pixel, each with its own
@@ -422,28 +479,25 @@ vec3 terrain_hex_weights(vec3 w, vec3 lum) {
 }
 // Layer colour (rgb tint-multiplied, a height) and tangent-space normal (xy along the plane's
 // uv axes) of one plane, optionally hex-tiled.
-void terrain_plane_sample(sampler2D t, int layer, TerrainPlane p, vec3 tint, bool hex, bool normal_map,
+void terrain_plane_sample(int layer, TerrainPlane p, vec3 tint, bool hex, bool normal_map,
                           out vec4 color, out vec3 tn) {
     float bias = exp2(lighting.camera_forward.w);
     vec2 dx = p.dx * bias, dy = p.dy * bias;
     tn = vec3(0.0, 0.0, 1.0);
     if (!hex) {
-        color = textureGrad(t, p.uv, dx, dy);
-#ifdef TERRAIN_NORMAL_MAPS
+        color = terrain_albedo_fetch(layer, p.uv, dx, dy);
         if (normal_map) tn = terrain_normal_fetch(layer, p.uv, dx, dy);
-#endif
     } else {
         TerrainHex h = terrain_hex(p.uv);
         vec4 c[3];
         vec3 lum;
         for (int k = 0; k < 3; ++k) {
             vec2 uv = terrain_rotate(p.uv, h.cs[k]) + h.off[k];
-            c[k] = textureGrad(t, uv, terrain_rotate(dx, h.cs[k]), terrain_rotate(dy, h.cs[k]));
+            c[k] = terrain_albedo_fetch(layer, uv, terrain_rotate(dx, h.cs[k]), terrain_rotate(dy, h.cs[k]));
             lum[k] = dot(c[k].rgb, vec3(0.2126, 0.7152, 0.0722));
         }
         vec3 w = terrain_hex_weights(h.w, lum);
         color = w.x * c[0] + w.y * c[1] + w.z * c[2];
-#ifdef TERRAIN_NORMAL_MAPS
         if (normal_map) {
             vec3 n = vec3(0.0);
             for (int k = 0; k < 3; ++k) {
@@ -456,7 +510,6 @@ void terrain_plane_sample(sampler2D t, int layer, TerrainPlane p, vec3 tint, boo
             }
             tn = normalize(n);
         }
-#endif
     }
     color.rgb *= tint;
 }
@@ -477,20 +530,20 @@ vec3 terrain_perturb(vec3 N, vec3 dpx, vec3 dpy, vec2 duvx, vec2 duvy, vec3 tn, 
     return l > 1e-20 ? n * inversesqrt(l) : N;
 }
 // One layer: colour (rgb), height (a) and world shading normal.
-void terrain_layer(sampler2D t, int layer, vec4 p, vec2 mesh_uv, vec2 muv_dx, vec2 muv_dy, vec3 wp, vec3 wp_dx,
+void terrain_layer(int layer, vec4 p, vec2 mesh_uv, vec2 muv_dx, vec2 muv_dy, vec3 wp, vec3 wp_dx,
                    vec3 wp_dy, vec3 N, uint bits, out vec4 color, out vec3 normal) {
     normal = N;
     if (p.w == 0.0) {
         color = vec4(p.rgb, 1.0);
         return;
     }
-    bool has_normal = (bits & (1u << uint(layer))) != 0u;
-    bool hex = (bits & (256u << uint(layer))) != 0u;
+    bool has_normal = (bits & 1u) != 0u;
+    bool hex = (bits & 2u) != 0u;
     float strength = material.params.z;
     vec3 tn;
     if (p.w > 0.0) {
         TerrainPlane pl = TerrainPlane(mesh_uv * p.w, muv_dx * p.w, muv_dy * p.w);
-        terrain_plane_sample(t, layer, pl, p.rgb, hex, has_normal, color, tn);
+        terrain_plane_sample(layer, pl, p.rgb, hex, has_normal, color, tn);
         if (has_normal) normal = terrain_perturb(N, wp_dx, wp_dy, pl.dx, pl.dy, tn, strength);
         return;
     }
@@ -518,21 +571,21 @@ void terrain_layer(sampler2D t, int layer, vec4 p, vec2 mesh_uv, vec2 muv_dx, ve
     vec4 c;
     if (w.y > 0.0) {
         TerrainPlane pl = TerrainPlane(wp.xz * f, wp_dx.xz * f, wp_dy.xz * f);
-        terrain_plane_sample(t, layer, pl, p.rgb, hex, has_normal, c, tn);
+        terrain_plane_sample(layer, pl, p.rgb, hex, has_normal, c, tn);
         color += w.y * c;
         nsum += w.y * (has_normal ? terrain_perturb(N, wp_dx, wp_dy, pl.dx, pl.dy, tn, strength) : N);
     }
     if (w.x > 0.0) {
         TerrainPlane pl = TerrainPlane(vec2(-wp.z * sx, -wp.y) * f, vec2(-wp_dx.z * sx, -wp_dx.y) * f,
                                        vec2(-wp_dy.z * sx, -wp_dy.y) * f);
-        terrain_plane_sample(t, layer, pl, p.rgb, false, has_normal, c, tn);
+        terrain_plane_sample(layer, pl, p.rgb, false, has_normal, c, tn);
         color += w.x * c;
         nsum += w.x * (has_normal ? terrain_perturb(N, wp_dx, wp_dy, pl.dx, pl.dy, tn, strength) : N);
     }
     if (w.z > 0.0) {
         TerrainPlane pl = TerrainPlane(vec2(wp.x * sz, -wp.y) * f, vec2(wp_dx.x * sz, -wp_dx.y) * f,
                                        vec2(wp_dy.x * sz, -wp_dy.y) * f);
-        terrain_plane_sample(t, layer, pl, p.rgb, false, has_normal, c, tn);
+        terrain_plane_sample(layer, pl, p.rgb, false, has_normal, c, tn);
         color += w.z * c;
         nsum += w.z * (has_normal ? terrain_perturb(N, wp_dx, wp_dy, pl.dx, pl.dy, tn, strength) : N);
     }
@@ -540,9 +593,9 @@ void terrain_layer(sampler2D t, int layer, vec4 p, vec2 mesh_uv, vec2 muv_dx, ve
     normal = l > 1e-20 ? nsum * inversesqrt(l) : N;
 }
 void surface(SurfaceInput i, inout Surface s) {
-    vec4 w = vec4(clamp(terrain_encode_srgb(i.vertex_color.rgb), 0.0, 1.0), i.vertex_color.a);
-    w /= max(w.x + w.y + w.z + w.w, 1e-4);
-    uint bits = uint(max(material.params.x, 0.0) + 0.5);
+    ivec4 id;
+    vec4 w;
+    terrain_select(i, id, w);
     // gradients are taken here, in uniform control flow, and passed into the branches below
     vec2 dx = dFdx(i.mesh_uv), dy = dFdy(i.mesh_uv);
     vec3 sx = dFdx(i.world_position), sy = dFdy(i.world_position);
@@ -550,10 +603,14 @@ void surface(SurfaceInput i, inout Surface s) {
     vec4 l0 = vec4(0.0), l1 = vec4(0.0), l2 = vec4(0.0), l3 = vec4(0.0);
     vec3 n0 = N, n1 = N, n2 = N, n3 = N;
     vec3 wp = i.world_position;
-    if (w.x > 0.002) terrain_layer(u_base_color, 0, i.params[0], i.mesh_uv, dx, dy, wp, sx, sy, N, bits, l0, n0);
-    if (w.y > 0.002) terrain_layer(u_metal_rough, 1, i.params[1], i.mesh_uv, dx, dy, wp, sx, sy, N, bits, l1, n1);
-    if (w.z > 0.002) terrain_layer(u_normal_map, 2, i.params[2], i.mesh_uv, dx, dy, wp, sx, sy, N, bits, l2, n2);
-    if (w.w > 0.002) terrain_layer(u_emissive, 3, i.params[3], i.mesh_uv, dx, dy, wp, sx, sy, N, bits, l3, n3);
+    if (w.x > 0.002)
+        terrain_layer(id.x, terrain_layer_params(i, id.x), i.mesh_uv, dx, dy, wp, sx, sy, N, terrain_layer_bits(id.x), l0, n0);
+    if (w.y > 0.002)
+        terrain_layer(id.y, terrain_layer_params(i, id.y), i.mesh_uv, dx, dy, wp, sx, sy, N, terrain_layer_bits(id.y), l1, n1);
+    if (w.z > 0.002)
+        terrain_layer(id.z, terrain_layer_params(i, id.z), i.mesh_uv, dx, dy, wp, sx, sy, N, terrain_layer_bits(id.z), l2, n2);
+    if (w.w > 0.002)
+        terrain_layer(id.w, terrain_layer_params(i, id.w), i.mesh_uv, dx, dy, wp, sx, sy, N, terrain_layer_bits(id.w), l3, n3);
     vec4 h = vec4(l0.a, l1.a, l2.a, l3.a);
     // height blend: exp2(k (h - hmax)) is 1 for every layer when the heights are equal
     float hmax = max(max(w.x > 0.002 ? h.x : 0.0, w.y > 0.002 ? h.y : 0.0),
@@ -562,13 +619,11 @@ void surface(SurfaceInput i, inout Surface s) {
     hw /= max(hw.x + hw.y + hw.z + hw.w, 1e-4);
     vec3 c = hw.x * l0.rgb + hw.y * l1.rgb + hw.z * l2.rgb + hw.w * l3.rgb;
     float height = dot(hw, h);
-    // Normal-mapped layers blend their shading normals; the height bump goes on top.
-    vec3 Nm = N;
-    if ((bits & 15u) != 0u) {
-        vec3 nb = hw.x * n0 + hw.y * n1 + hw.z * n2 + hw.w * n3;
-        float nl = dot(nb, nb);
-        Nm = nl > 1e-20 ? nb * inversesqrt(nl) : N;
-    }
+    // Normal-mapped layers blend their shading normals (layers without one give N); the height
+    // bump goes on top.
+    vec3 nb = hw.x * n0 + hw.y * n1 + hw.z * n2 + hw.w * n3;
+    float nl = dot(nb, nb);
+    vec3 Nm = nl > 1e-20 ? nb * inversesqrt(nl) : N;
     // bump from the blended height (world metres), surface gradient form
     float amp = 0.04 * material.params.z;
     float hx = dFdx(height) * amp, hy = dFdy(height) * amp;
@@ -587,28 +642,92 @@ void surface(SurfaceInput i, inout Surface s) {
     s.occlusion = 1.0 - 0.6 * cavity * cavity;
 }
 )glsl";
-// Per-layer normal maps take the four surface shader texture slots (ADR-1276).
-constexpr std::string_view kTerrainNormalMaps = R"glsl(
-uniform sampler2D terrain_normal0 : hint_normal;
-uniform sampler2D terrain_normal1 : hint_normal;
-uniform sampler2D terrain_normal2 : hint_normal;
-uniform sampler2D terrain_normal3 : hint_normal;
-#define TERRAIN_NORMAL_MAPS 1
+// OpenGL ES (no texture arrays in surface shaders there): layers 0..3 from the vertex colours,
+// textures in the four built-in material slots, layer data in the material (TerrainShading).
+constexpr std::string_view kTerrainLegacy = R"glsl(
+vec3 terrain_encode_srgb(vec3 c) {
+    return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+vec4 terrain_albedo_fetch(int layer, vec2 uv, vec2 dx, vec2 dy) {
+    return layer == 0   ? textureGrad(u_base_color, uv, dx, dy)
+           : layer == 1 ? textureGrad(u_metal_rough, uv, dx, dy)
+           : layer == 2 ? textureGrad(u_normal_map, uv, dx, dy)
+                        : textureGrad(u_emissive, uv, dx, dy);
+}
+vec3 terrain_normal_fetch(int layer, vec2 uv, vec2 dx, vec2 dy) { return vec3(0.0, 0.0, 1.0); }
+vec4 terrain_layer_params(SurfaceInput i, int layer) { return i.params[layer]; }
+uint terrain_layer_bits(int layer) {
+    uint bits = uint(max(material.params.x, 0.0) + 0.5);
+    return ((bits >> uint(8 + layer)) & 1u) * 2u;
+}
+void terrain_select(SurfaceInput i, out ivec4 id, out vec4 w) {
+    w = vec4(clamp(terrain_encode_srgb(i.vertex_color.rgb), 0.0, 1.0), i.vertex_color.a);
+    w /= max(w.x + w.y + w.z + w.w, 1e-4);
+    id = ivec4(0, 1, 2, 3);
+}
+)glsl";
+// Terrain material v2 (ADR-1286): 16 paint layers. Slot 0 holds the splat weights (one RGBA8
+// layer per group of four paint layers, a texel per height sample), slots 1 and 2 the layer
+// textures and normal maps as texture arrays, slot 3 the layer table (terrain_layer_table).
+// Each pixel keeps its four heaviest layers.
+constexpr std::string_view kTerrainArrays = R"glsl(
+uniform sampler2DArray terrain_weights;
+uniform sampler2DArray terrain_albedo;
+uniform sampler2DArray terrain_normals : hint_normal;
+uniform sampler2D terrain_layers;
+vec4 terrain_albedo_fetch(int layer, vec2 uv, vec2 dx, vec2 dy) {
+    return textureGrad(terrain_albedo, vec3(uv, float(layer)), dx, dy);
+}
 vec3 terrain_normal_fetch(int layer, vec2 uv, vec2 dx, vec2 dy) {
-    vec4 t = layer == 0   ? textureGrad(terrain_normal0, uv, dx, dy)
-             : layer == 1 ? textureGrad(terrain_normal1, uv, dx, dy)
-             : layer == 2 ? textureGrad(terrain_normal2, uv, dx, dy)
-                          : textureGrad(terrain_normal3, uv, dx, dy);
-    return normalize(t.xyz * 2.0 - 1.0);
+    return normalize(textureGrad(terrain_normals, vec3(uv, float(layer)), dx, dy).xyz * 2.0 - 1.0);
+}
+vec4 terrain_layer_params(SurfaceInput i, int layer) { return texelFetch(terrain_layers, ivec2(layer, 0), 0); }
+uint terrain_layer_bits(int layer) {
+    vec4 f = texelFetch(terrain_layers, ivec2(layer, 1), 0);
+    return (f.x > 0.5 ? 1u : 0u) | (f.z > 0.5 ? 2u : 0u);
+}
+void terrain_select(SurfaceInput i, out ivec4 id, out vec4 w) {
+    ivec3 size = textureSize(terrain_weights, 0);
+    vec2 n = vec2(max(size.xy, ivec2(1)));
+    // texel centres: sample (x, z) sits at uv (x, z) / (n - 1)
+    vec2 uv = (clamp(i.mesh_uv, 0.0, 1.0) * (n - 1.0) + 0.5) / n;
+    float lw[16];
+    float sum = 0.0;
+    for (int g = 0; g < 4; ++g) {
+        vec4 t = g < size.z ? textureLod(terrain_weights, vec3(uv, float(g)), 0.0) : vec4(0.0);
+        lw[4 * g] = t.x;
+        lw[4 * g + 1] = t.y;
+        lw[4 * g + 2] = t.z;
+        lw[4 * g + 3] = t.w;
+        sum += t.x + t.y + t.z + t.w;
+    }
+    if (sum < 1e-4) lw[0] = 1.0;
+    // the four heaviest layers, renormalised
+    w = vec4(0.0);
+    id = ivec4(0);
+    for (int k = 0; k < 4; ++k) {
+        int best = 0;
+        float bw = -1.0;
+        for (int l = 0; l < 16; ++l)
+            if (lw[l] > bw) {
+                bw = lw[l];
+                best = l;
+            }
+        id[k] = best;
+        w[k] = max(bw, 0.0);
+        lw[best] = -1.0;
+    }
+    w /= max(w.x + w.y + w.z + w.w, 1e-4);
 }
 )glsl";
 } // namespace
 
 std::string_view terrain_surface_code() noexcept { return terrain_surface_code(true); }
 
-std::string_view terrain_surface_code(bool layer_normal_maps) noexcept {
-    static const std::string with_normals = std::string(kTerrainNormalMaps) + std::string(kTerrainSurfaceBody);
-    return layer_normal_maps ? std::string_view(with_normals) : kTerrainSurfaceBody;
+std::string_view terrain_surface_code(bool texture_arrays) noexcept {
+    static const std::string arrays = std::string(kTerrainArrays) + std::string(kTerrainSurfaceBody);
+    static const std::string legacy = std::string(kTerrainLegacy) + std::string(kTerrainSurfaceBody);
+    return texture_arrays ? std::string_view(arrays) : std::string_view(legacy);
 }
 
 // ---- runtime -------------------------------------------------------------------------------
