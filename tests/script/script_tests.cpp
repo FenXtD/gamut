@@ -1586,6 +1586,19 @@ return { audio.lowpass("Sfx"), audio.reverb_send("Ambient"), audio.reverb_decay(
     CHECK(fx.value()[std::size_t{3}].as_number() == doctest::Approx(0.0));
     CHECK((*a)->reverb_damping() == doctest::Approx(0.8f));
     CHECK(fx.value()[std::size_t{4}].as_number() == doctest::Approx(0.8));
+    { // Convolution reverb (ADR-1297): any clip is an impulse response.
+        auto ir = host->eval(R"lua(
+local ok = audio.set_reverb_impulse("tone.wav")
+local cur = audio.reverb_impulse()
+local bad, err = audio.set_reverb_impulse("nope.wav")
+local still = audio.reverb_impulse()
+audio.set_reverb_impulse("")
+return { ok, cur, bad, type(err), still, audio.reverb_impulse() }
+)lua", &s);
+        REQUIRE(ir.ok());
+        CHECK(json::stringify(*ir, false) == R"([true,"tone.wav",false,"string","tone.wav",""])");
+        CHECK((*a)->reverb_impulse().empty());
+    }
     // Microphone (ADR-0393): a null-device engine refuses to open one, the state stays inert, and
     // samples fed by the host go through the detector with the script's settings.
     {

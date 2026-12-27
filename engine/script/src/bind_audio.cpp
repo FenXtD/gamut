@@ -151,6 +151,33 @@ int audio_reverb_damping(lua_State* L) {
     return 1;
 }
 
+// audio.set_reverb_impulse(clip) -> boolean, error?: convolution reverb with an impulse response
+// clip ("" = the algorithmic reverb again, ADR-1297).
+int audio_set_reverb_impulse(lua_State* L) {
+    const char* clip = luaL_checkstring(L, 1);
+    auto* a = audio_of(L);
+    if (!a) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "no audio");
+        return 2;
+    }
+    if (auto st = a->set_reverb_impulse(clip); !st) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, st.error().message.c_str());
+        return 2;
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+// audio.reverb_impulse() -> string: the impulse clip, "" for the algorithmic reverb.
+int audio_reverb_impulse(lua_State* L) {
+    auto* a = audio_of(L);
+    const std::string clip = a ? a->reverb_impulse() : std::string{};
+    lua_pushlstring(L, clip.data(), clip.size());
+    return 1;
+}
+
 int audio_available(lua_State* L) {
     lua_pushboolean(L, audio_of(L) != nullptr);
     return 1;

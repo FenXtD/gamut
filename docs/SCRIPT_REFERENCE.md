@@ -376,6 +376,8 @@ Buses are `"Master"`, `"Music"`, `"Sfx"`, `"Ui"`, `"Ambient"` and `"Voice"`. Wit
 - `audio.reverb_decay() -> number`
 - `audio.set_reverb_damping(amount)`: 0..1 high-frequency absorption of the tail.
 - `audio.reverb_damping() -> number`
+- `audio.set_reverb_impulse(clip) -> boolean, string?`: convolution reverb with an impulse response clip (mono or stereo, at most 10 s at 96 kHz), scaled to the algorithmic reverb's loudness; `""` goes back to the algorithmic reverb. A failed load returns false and the reason and keeps the current reverb.
+- `audio.reverb_impulse() -> string`: the impulse clip, `""` for the algorithmic reverb.
 - `audio.set_ducking(target, trigger?, {depth, attack, release, lookahead}?)`: turns `target` down while `trigger` plays; a nil trigger removes it. `lookahead` (seconds, up to 0.25) holds back sounds started on `trigger` so the ducking begins first (ADR-1234).
 - `audio.ducking(target) -> {trigger, depth, attack, release, gain}?`
 - `audio.define_snapshot(name, {[bus] = {volume?, lowpass?, reverb_send?}})`: defines or replaces a mix snapshot (ADR-1238); `volume` multiplies the bus (0..4), `lowpass` filters it at least that much (Hz), `reverb_send` sends at least that much. The project mix can define them too.

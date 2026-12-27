@@ -112,3 +112,17 @@ TEST_CASE("audio mix: snapshots round-trip, validate and are defined by apply_mi
     CHECK((*e)->snapshot_names() == std::vector<std::string>{"empty", "pause"});
     CHECK(audio::capture_mix(**e).snapshots == back->snapshots);
 }
+
+TEST_CASE("audio mix: the reverb impulse round-trips and rejects a non-string (ADR-1297)") {
+    audio::Mix m;
+    m.reverb_impulse = "sfx/hall_ir.wav";
+    const json::Value v = audio::mix_to_json(m);
+    CHECK(v["reverb"]["impulse"].as_string_or("") == "sfx/hall_ir.wav");
+    auto back = audio::mix_from_json(v);
+    REQUIRE(back.ok());
+    CHECK(back->reverb_impulse == "sfx/hall_ir.wav");
+    CHECK(audio::mix_from_json(audio::mix_to_json(audio::Mix{}))->reverb_impulse.empty());
+    auto bad = json::parse(R"({"reverb": {"impulse": 3}})");
+    REQUIRE(bad.ok());
+    CHECK_FALSE(audio::mix_from_json(*bad).ok());
+}

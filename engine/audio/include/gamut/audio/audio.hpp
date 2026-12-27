@@ -113,6 +113,10 @@ struct ReverbZoneComponent {
     float wet{0.35f};      // reverb send for the Sfx, Ambient and Voice buses, [0, 1]
     float lowpass{0.0f};   // Hz on the same buses, 0 = none
     std::int32_t priority{0};
+    // Impulse response clip (ADR-1297): while the listener is at least half inside (weight >= 0.5)
+    // the shared reverb convolves with it instead of running the algorithmic one (decay and damping
+    // then do not apply; wet and lowpass still do). Empty = the algorithmic reverb.
+    std::string impulse;
     friend bool operator==(const ReverbZoneComponent&, const ReverbZoneComponent&) = default;
 };
 
@@ -295,6 +299,19 @@ public:
     // 1 dark. Reset by stop_all like the other effects.
     void set_reverb_damping(float damping);
     [[nodiscard]] float reverb_damping() const;
+    // Convolution reverb (ADR-1297): the shared reverb convolves with a recorded or generated impulse
+    // response instead of running the algorithmic one, crossfading over 50 ms. The clip (.wav, .flac,
+    // ...; mono or stereo, at most 10 s at 96 kHz) is decoded to stereo at the engine rate and scaled to
+    // the algorithmic reverb's impulse energy, so the same send sounds about as loud. A zone with an
+    // `impulse` overrides it while the listener is mostly inside. Empty = back to the algorithmic
+    // reverb. stop_all clears it like the other effects.
+    Status set_reverb_impulse(std::string_view clip);
+    // The same from samples at `rate` (resampled linearly to the engine rate); `right` empty = mono.
+    Status set_reverb_impulse(std::span<const float> left, std::span<const float> right, std::uint32_t rate);
+    void clear_reverb_impulse();
+    [[nodiscard]] std::string reverb_impulse() const; // the clip, empty for samples or none
+    // True once the audio thread runs a convolution (any zone or user impulse), false for the algorithmic reverb.
+    [[nodiscard]] bool reverb_convolving() const noexcept;
 
     // Ducks bus `target` while `d.trigger` plays (see DuckSettings); `d.enabled` false removes it.
     // Master cannot be ducked or trigger, and a bus cannot duck itself (ignored). Like the low-pass and

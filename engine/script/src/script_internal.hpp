@@ -1028,6 +1028,8 @@ int audio_reverb_send(lua_State* L);
 int audio_set_reverb_decay(lua_State* L);
 int audio_reverb_decay(lua_State* L);
 int audio_set_reverb_damping(lua_State* L);
+int audio_set_reverb_impulse(lua_State* L);
+int audio_reverb_impulse(lua_State* L);
 int audio_reverb_damping(lua_State* L);
 int audio_set_ducking(lua_State* L);
 int audio_ducking(lua_State* L);

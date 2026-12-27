@@ -4,6 +4,7 @@
 
 #include "acoustics.hpp"
 #include "reverb.hpp"
+#include "convolver.hpp"
 #include "binaural.hpp"
 #include "voice_fx.hpp"
 #include "gamut/gameplay/queries.hpp"
@@ -17,12 +18,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -98,6 +101,7 @@ void register_components() {
             .field(&ReverbZoneComponent::wet, "wet", {.min = 0, .max = 1, .speed = 0.005f, .tooltip = "Reverb send of the Sfx, Ambient and Voice buses"})
             .field(&ReverbZoneComponent::lowpass, "lowpass", {.min = 0, .max = 24000, .speed = 10, .tooltip = "Hz, 0 = none"})
             .field(&ReverbZoneComponent::priority, "priority", {.min = -1000, .max = 1000})
+            .field(&ReverbZoneComponent::impulse, "impulse", {.tooltip = "Impulse response clip for a convolution reverb while the listener is mostly inside (empty = the algorithmic reverb)", .hint = "audio"})
             .commit();
     });
 }
@@ -313,9 +317,79 @@ constexpr float kDefaultDamping = 0.25f;
 
 // miniaudio node wrapping the shared reverb. `base` must stay the first member: miniaudio treats
 // the node pointer as an ma_node_base.
+//
+// Convolution (ADR-1297): the node runs either the algorithmic reverb (`active` null) or a
+// convolver, and crossfades over kSwapFrames when the impulse changes. The main thread hands a
+// prepared Convolver over under `swap_mutex`; the audio thread only ever try_locks it (never
+// blocks), takes `pending` and gives back the one it finished fading out in `retired`, which the
+// main thread frees. Nothing is allocated or freed on the audio thread.
 struct ReverbNode {
     ma_node_base base{};
     detail::Reverb dsp;
+    static constexpr std::uint32_t kSwapFrames = 2400; // 50 ms at 48 kHz
+    static constexpr std::uint32_t kChunk = 1024;
+    std::mutex swap_mutex;
+    std::unique_ptr<detail::Convolver> pending; // guarded by swap_mutex
+    bool has_pending{false};                    // guarded by swap_mutex; pending may be null (algorithmic)
+    std::array<std::unique_ptr<detail::Convolver>, 4> retired; // guarded by swap_mutex
+    // Audio thread only.
+    std::unique_ptr<detail::Convolver> active, previous;
+    bool fading{false};
+    std::uint32_t fade_done{0};
+    std::vector<float> scratch; // kChunk * channels, sized at init
+    std::atomic<bool> convolving{false}; // what the audio thread runs now (for tests and the Studio)
+
+    void take_pending() noexcept {
+        std::unique_lock lock(swap_mutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
+        if (fading && fade_done >= kSwapFrames) { // hand the faded-out one back
+            for (auto& slot : retired)
+                if (!slot) {
+                    slot = std::move(previous);
+                    fading = false;
+                    break;
+                }
+        }
+        if (!has_pending || fading) return; // one crossfade at a time
+        previous = std::move(active);
+        active = std::move(pending);
+        has_pending = false;
+        fading = true;
+        fade_done = 0;
+        if (!active) dsp.clear(); // the algorithmic reverb comes back from silence
+        convolving.store(active != nullptr, std::memory_order_relaxed);
+    }
+
+    void run(detail::Convolver* c, const float* in, float* out, std::uint32_t frames, std::uint32_t ch) noexcept {
+        if (c) c->process(in, out, frames, ch);
+        else dsp.process(in, out, frames, ch);
+    }
+
+    void process(const float* in, float* out, std::uint32_t frames, std::uint32_t ch) noexcept {
+        take_pending();
+        for (std::uint32_t done = 0; done < frames;) {
+            const std::uint32_t n = std::min(frames - done, kChunk);
+            const float* src = in ? in + static_cast<std::size_t>(done) * ch : nullptr;
+            float* dst = out + static_cast<std::size_t>(done) * ch;
+            const bool mixing = fading && fade_done < kSwapFrames && scratch.size() >= static_cast<std::size_t>(n) * ch;
+            if (mixing) run(previous.get(), src, scratch.data(), n, ch); // before dst: src may alias it
+            run(active.get(), src, dst, n, ch);
+            if (mixing) {
+                for (std::uint32_t f = 0; f < n; ++f) {
+                    const float t = std::min(1.0f, static_cast<float>(fade_done + f) / kSwapFrames);
+                    const float gi = std::sin(t * 1.5707963f), go = std::cos(t * 1.5707963f); // equal power
+                    for (std::uint32_t c = 0; c < ch; ++c) {
+                        const std::size_t i = static_cast<std::size_t>(f) * ch + c;
+                        dst[i] = dst[i] * gi + scratch[i] * go;
+                    }
+                }
+                fade_done += n;
+            } else if (fading) {
+                fade_done = kSwapFrames;
+            }
+            done += n;
+        }
+    }
 };
 
 void reverb_process(ma_node* node, const float** in, ma_uint32* in_count, float** out, ma_uint32* out_count) {
@@ -323,12 +397,17 @@ void reverb_process(ma_node* node, const float** in, ma_uint32* in_count, float*
     const ma_uint32 frames = *out_count; // same rate in and out: miniaudio passes equal counts
     if (in_count != nullptr) *in_count = frames;
     const float* src = in != nullptr ? in[0] : nullptr;
-    n->dsp.process(src, out[0], frames, ma_node_get_output_channels(node, 0));
+    n->process(src, out[0], frames, ma_node_get_output_channels(node, 0));
 }
 
 // Continuous processing keeps the tail ringing after every send has gone quiet; null input is
 // silence.
 ma_node_vtable kReverbVtable{reverb_process, nullptr, 1, 1, MA_NODE_FLAG_CONTINUOUS_PROCESSING | MA_NODE_FLAG_ALLOW_NULL_INPUT};
+
+// Impulse responses are scaled to this mean energy per channel: the algorithmic reverb's
+// impulse energy at its default decay (0.7) and damping, so swapping one for the other keeps
+// roughly the same loudness at the same send (ADR-1297).
+constexpr double kImpulseEnergy = 0.17;
 
 struct AudioEngine::Impl {
     EngineOptions options;
@@ -395,7 +474,20 @@ struct AudioEngine::Impl {
         float applied_decay{0.7f}, applied_damping{kDefaultDamping};
         std::uint32_t rays{0}, occluded{0};
         std::uint64_t cursor{0}; // round-robin position (entity bits) for the ray budget
+        std::string zone_impulse; // impulse of the dominant zone (ADR-1297), empty = none
     } ac;
+
+    // Convolution reverb (ADR-1297). `impulse` is the user's (set_reverb_impulse), `running` what
+    // was last handed to the reverb node (a zone's impulse wins while the listener is mostly in it).
+    struct Impulse {
+        std::vector<float> left, right;
+    };
+    std::string impulse;
+    std::shared_ptr<const Impulse> impulse_samples; // set_reverb_impulse(samples)
+    std::string running{};
+    const Impulse* running_samples{nullptr};
+    std::unordered_map<std::string, std::shared_ptr<const Impulse>> impulse_cache;
+    std::unordered_set<std::string> impulse_failed;
     std::vector<gameplay::SegmentHit> hits; // scratch
 
     std::unordered_map<std::string, std::unique_ptr<ma_sound>> preloaded; // holds cached clip data
@@ -670,6 +762,7 @@ struct AudioEngine::Impl {
         const ma_uint32 ch = ma_engine_get_channels(&engine);
         const ma_uint32 rate = ma_engine_get_sample_rate(&engine);
         if (reverb_node.dsp.init(rate)) {
+            reverb_node.scratch.assign(static_cast<std::size_t>(ReverbNode::kChunk) * ch, 0.0f);
             reverb_node.dsp.set_decay(decay);
             reverb_node.dsp.set_damping(damping);
             ma_node_config nc = ma_node_config_init();
@@ -849,9 +942,109 @@ struct AudioEngine::Impl {
 
     void reset_acoustics() {
         ac.zone = {};
+        ac.zone_impulse.clear();
         ac.zone_w = 0.0f;
         ac.underwater = 0.0f;
         refresh_effects();
+    }
+
+    // Decodes `clip` to stereo at the engine rate and scales it to kImpulseEnergy.
+    Result<std::shared_ptr<const Impulse>> load_impulse(std::string_view clip) {
+        if (auto it = impulse_cache.find(std::string(clip)); it != impulse_cache.end()) return it->second;
+        auto path = resolve(clip);
+        if (!path) return path.error();
+        const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 2, ma_engine_get_sample_rate(&engine));
+        ma_decoder decoder;
+#if defined(_WIN32)
+        const ma_result r = ma_decoder_init_vfs_w(reinterpret_cast<ma_vfs*>(&vfs), path->wstring().c_str(), &config, &decoder);
+#else
+        const ma_result r = ma_decoder_init_vfs(reinterpret_cast<ma_vfs*>(&vfs), path->string().c_str(), &config, &decoder);
+#endif
+        if (r != MA_SUCCESS)
+            return make_error(ErrorCode::IoError, "cannot open impulse '" + std::string(clip) + "': " + ma_result_description(r));
+        auto imp = std::make_shared<Impulse>();
+        std::vector<float> chunk(4096 * 2);
+        Status status{};
+        for (;;) {
+            ma_uint64 got = 0;
+            const ma_result rr = ma_decoder_read_pcm_frames(&decoder, chunk.data(), 4096, &got);
+            for (ma_uint64 f = 0; f < got; ++f) {
+                imp->left.push_back(chunk[2 * f]);
+                imp->right.push_back(chunk[2 * f + 1]);
+            }
+            if (imp->left.size() > detail::Convolver::kMaxLength) {
+                status = make_error(ErrorCode::LimitExceeded, "impulse '" + std::string(clip) + "' is longer than 10 s at 96 kHz");
+                break;
+            }
+            if (rr == MA_AT_END || got == 0) break;
+            if (rr != MA_SUCCESS) {
+                status = make_error(ErrorCode::ParseError, "cannot decode impulse '" + std::string(clip) + "': " + ma_result_description(rr));
+                break;
+            }
+        }
+        ma_decoder_uninit(&decoder);
+        if (!status.ok()) return std::move(status).error();
+        if (auto st = normalise_impulse(*imp); !st) return st.error();
+        impulse_cache.emplace(std::string(clip), imp);
+        return std::shared_ptr<const Impulse>(imp);
+    }
+
+    static Status normalise_impulse(Impulse& imp) {
+        double e = 0.0;
+        for (std::size_t i = 0; i < imp.left.size(); ++i) {
+            if (!std::isfinite(imp.left[i]) || !std::isfinite(imp.right[i]))
+                return make_error(ErrorCode::InvalidArgument, "impulse contains non-finite samples");
+            e += 0.5 * (double(imp.left[i]) * imp.left[i] + double(imp.right[i]) * imp.right[i]);
+        }
+        if (imp.left.empty() || !(e > 1e-12)) return make_error(ErrorCode::InvalidArgument, "impulse is silent");
+        const auto k = static_cast<float>(std::sqrt(kImpulseEnergy / e));
+        for (std::size_t i = 0; i < imp.left.size(); ++i) {
+            imp.left[i] *= k;
+            imp.right[i] *= k;
+        }
+        return {};
+    }
+
+    // Hands `imp` (null = the algorithmic reverb) to the audio thread.
+    void submit_impulse(const Impulse* imp) {
+        if (!reverb_ok) return;
+        std::unique_ptr<detail::Convolver> c;
+        if (imp) {
+            c = std::make_unique<detail::Convolver>();
+            if (!c->prepare(imp->left, imp->right)) c.reset();
+        }
+        std::unique_ptr<detail::Convolver> dropped;
+        {
+            const std::lock_guard lock(reverb_node.swap_mutex);
+            dropped = std::move(reverb_node.pending); // a newer change replaces one not yet taken
+            reverb_node.pending = std::move(c);
+            reverb_node.has_pending = true;
+        }
+    }
+
+    // Frees convolvers the audio thread has finished with, and switches to the impulse that should
+    // run now: the dominant zone's while the listener is at least half in it, else the user's.
+    void update_impulse() {
+        std::array<std::unique_ptr<detail::Convolver>, 4> freed;
+        {
+            const std::lock_guard lock(reverb_node.swap_mutex);
+            freed = std::move(reverb_node.retired);
+        }
+        const bool zone = !ac.zone_impulse.empty() && ac.zone_w >= 0.5f;
+        const std::string& want = zone ? ac.zone_impulse : impulse;
+        const Impulse* samples = !zone && impulse.empty() ? impulse_samples.get() : nullptr;
+        if (want == running && samples == running_samples) return;
+        running = want;
+        running_samples = samples;
+        if (samples) return submit_impulse(samples);
+        if (want.empty()) return submit_impulse(nullptr);
+        auto imp = load_impulse(want);
+        if (!imp) {
+            ++load_errors;
+            if (impulse_failed.insert(want).second) GAMUT_LOG_WARN("audio", "{}", imp.error().message);
+            return submit_impulse(nullptr);
+        }
+        submit_impulse(imp->get());
     }
 
     void update_zones(scene::Scene& s, math::Vec3 listener, float dt) {
@@ -891,12 +1084,14 @@ struct AudioEngine::Impl {
                 ac.zone_log_lp += (zl - ac.zone_log_lp) * k;
             }
             ac.zone = best;
+            ac.zone_impulse = best_z->impulse;
         }
         const float target = best_z ? best_w : 0.0f;
         ac.zone_w += (target - ac.zone_w) * k;
         if (target == 0.0f && ac.zone_w < 1e-3f) {
             ac.zone_w = 0.0f;
             ac.zone = {};
+            ac.zone_impulse.clear();
         }
         if (std::abs(target - ac.zone_w) < 1e-4f) ac.zone_w = target;
 
@@ -1221,6 +1416,7 @@ struct AudioEngine::Impl {
         dt = std::isfinite(dt) ? std::clamp(dt, 0.0f, 1.0f) : 0.0f;
         update_occlusion(s, listener_e, listener, dt);
         update_zones(s, listener, dt);
+        update_impulse();
         update_snapshots(dt);
         refresh_effects();
         update_ducking(dt);
@@ -1320,6 +1516,7 @@ void AudioEngine::stop_all() {
     set_reverb_decay(0.7f);
     set_reverb_damping(kDefaultDamping);
     impl_->reset_acoustics();
+    clear_reverb_impulse(); // an effect like the others (ADR-1297)
     impl_->snaps.clear(); // snapshots stop at once; their definitions stay (ADR-1238)
     if (impl_->combine_snapshots()) impl_->refresh_effects();
     for (std::size_t i = 0; i < kBusCount; ++i) { // ducking is an effect too: rules cleared, gain lifted
@@ -1643,6 +1840,51 @@ void AudioEngine::set_reverb_damping(float damping) {
     impl_->refresh_effects();
 }
 float AudioEngine::reverb_damping() const { return impl_->damping; }
+
+Status AudioEngine::set_reverb_impulse(std::string_view clip) {
+    if (!clip.empty()) {
+        auto imp = impl_->load_impulse(clip);
+        if (!imp) return imp.error();
+    }
+    impl_->impulse = std::string(clip);
+    impl_->impulse_samples.reset();
+    impl_->update_impulse();
+    return {};
+}
+
+Status AudioEngine::set_reverb_impulse(std::span<const float> left, std::span<const float> right, std::uint32_t rate) {
+    if (right.empty()) right = left;
+    if (left.empty() || left.size() != right.size() || rate == 0)
+        return make_error(ErrorCode::InvalidArgument, "reverb impulse: left and right need the same non-zero length and a rate");
+    const std::uint32_t out_rate = sample_rate();
+    const double step = static_cast<double>(rate) / out_rate;
+    const auto frames = static_cast<std::size_t>(std::ceil(static_cast<double>(left.size()) / step));
+    if (frames > detail::Convolver::kMaxLength) return make_error(ErrorCode::LimitExceeded, "reverb impulse is longer than 10 s at 96 kHz");
+    auto imp = std::make_shared<Impl::Impulse>();
+    imp->left.resize(frames);
+    imp->right.resize(frames);
+    for (std::size_t i = 0; i < frames; ++i) { // linear resampling to the engine rate
+        const double t = static_cast<double>(i) * step;
+        const auto a = std::min(static_cast<std::size_t>(t), left.size() - 1), b = std::min(a + 1, left.size() - 1);
+        const auto w = static_cast<float>(t - static_cast<double>(a));
+        imp->left[i] = left[a] + (left[b] - left[a]) * w;
+        imp->right[i] = right[a] + (right[b] - right[a]) * w;
+    }
+    if (auto st = Impl::normalise_impulse(*imp); !st) return st;
+    impl_->impulse.clear();
+    impl_->impulse_samples = std::move(imp);
+    impl_->update_impulse();
+    return {};
+}
+
+void AudioEngine::clear_reverb_impulse() {
+    impl_->impulse.clear();
+    impl_->impulse_samples.reset();
+    impl_->update_impulse();
+}
+
+std::string AudioEngine::reverb_impulse() const { return impl_->impulse; }
+bool AudioEngine::reverb_convolving() const noexcept { return impl_->reverb_node.convolving.load(std::memory_order_relaxed); }
 
 std::size_t AudioEngine::render(float* out, std::size_t frames) {
     if (impl_->device || !out || frames == 0) return 0;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/audio/mix.hpp"
+#include "gamut/core/log.hpp"
 
 #include <cctype>
 #include <cmath>
@@ -37,6 +38,7 @@ Mix capture_mix(const AudioEngine& e) {
     }
     m.reverb_decay = e.reverb_decay();
     m.reverb_damping = e.reverb_damping();
+    m.reverb_impulse = e.reverb_impulse();
     for (const std::string& n : e.snapshot_names())
         if (auto snap = e.snapshot(n)) m.snapshots.emplace(n, *snap);
     return m;
@@ -56,6 +58,9 @@ void apply_mix(AudioEngine& e, const Mix& m) {
     }
     e.set_reverb_decay(m.reverb_decay);
     e.set_reverb_damping(m.reverb_damping);
+    if (m.reverb_impulse.empty()) e.clear_reverb_impulse();
+    else if (auto st = e.set_reverb_impulse(m.reverb_impulse); !st)
+        GAMUT_LOG_WARN("audio", "mix reverb impulse: {}", st.error().message);
     for (const auto& [name, snap] : m.snapshots) e.define_snapshot(name, snap);
 }
 
@@ -83,10 +88,11 @@ Value mix_to_json(const Mix& m) {
     }
     Value v = Value::object();
     if (!buses.as_object().empty()) v.set("buses", std::move(buses));
-    if (m.reverb_decay != def.reverb_decay || m.reverb_damping != def.reverb_damping) {
+    if (m.reverb_decay != def.reverb_decay || m.reverb_damping != def.reverb_damping || !m.reverb_impulse.empty()) {
         Value r = Value::object();
         r.set("decay", m.reverb_decay);
         r.set("damping", m.reverb_damping);
+        if (!m.reverb_impulse.empty()) r.set("impulse", m.reverb_impulse);
         v.set("reverb", std::move(r));
     }
     if (!m.snapshots.empty()) {
@@ -148,6 +154,10 @@ Result<Mix> mix_from_json(const Value& v) {
         if (!r->is_object()) return bad("reverb must be an object");
         m.reverb_decay = (*r)["decay"].as_float(m.reverb_decay);
         m.reverb_damping = (*r)["damping"].as_float(m.reverb_damping);
+        if (const Value* imp = r->find("impulse")) {
+            if (!imp->is_string()) return bad("reverb.impulse must be a clip path");
+            m.reverb_impulse = imp->as_string();
+        }
         if (!finite_in(m.reverb_decay, 0.0f, 0.95f) || !finite_in(m.reverb_damping, 0.0f, 1.0f))
             return bad("reverb: decay 0..0.95, damping 0..1");
     }

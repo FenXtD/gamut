@@ -408,3 +408,38 @@ TEST_CASE("acoustics: components serialize") {
     REQUIRE(s->load(&src_back, s->save(&src)).ok());
     CHECK(src_back == src);
 }
+
+TEST_CASE("acoustics: a reverb zone with an impulse convolves while the listener is mostly inside (ADR-1297)") {
+    Rig r("zone_impulse");
+    std::vector<float> ir(4800);
+    for (std::size_t i = 0; i < ir.size(); ++i) ir[i] = std::exp(-static_cast<float>(i) / 800.0f) * ((i * 7919u) % 13u < 6u ? 1.0f : -1.0f);
+    REQUIRE(audio::write_wav(r.dir / "room.wav", ir.data(), ir.size(), 1, 48000).ok());
+    const auto hall = r.scene.create("Hall");
+    auto& z = r.scene.world().add<audio::ReverbZoneComponent>(hall);
+    z.size = {10, 6, 10};
+    z.fade = 2.0f;
+    z.impulse = "room.wav";
+    auto at = [&](math::Vec3 p) { r.scene.world().get<scene::Transform>(r.listener)->position = p; };
+    at({50, 0, 0});
+    (void)r.settle_and_measure(30);
+    CHECK_FALSE(r.a->reverb_convolving());
+    at({0, 0, 0});
+    (void)r.settle_and_measure(120);
+    CHECK(r.a->acoustics().zone == hall);
+    CHECK(r.a->reverb_convolving());
+    // 1.5 m outside: weight 0.25, below half: the algorithmic reverb again.
+    at({6.5f, 0, 0});
+    (void)r.settle_and_measure(120);
+    CHECK(r.a->acoustics().zone_weight < 0.5f);
+    CHECK_FALSE(r.a->reverb_convolving());
+    // A zone pointing at a missing clip counts a load error and keeps the algorithmic reverb.
+    z.impulse = "nope.wav";
+    at({0, 0, 0});
+    (void)r.settle_and_measure(60);
+    CHECK_FALSE(r.a->reverb_convolving());
+    // The user's impulse runs outside every zone.
+    REQUIRE(r.a->set_reverb_impulse("room.wav").ok());
+    at({50, 0, 0});
+    (void)r.settle_and_measure(120);
+    CHECK(r.a->reverb_convolving());
+}

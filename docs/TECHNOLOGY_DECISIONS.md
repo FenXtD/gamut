@@ -12993,3 +12993,34 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** (1) Floor 0 without the normalisation: sharper, but the lower mean weight slowed the response (thin-lock `converged_mae` 22.0 to 25.5 at half resolution). (2) Floor 0 normalised: edge error 24.1 but still-camera `flicker_p99` 27.3 to 29.5 (fence) and 7.95 to 8.87 (specular). (3) Floors 0.1 and 0.2 unnormalised and 0.1 normalised: smaller gains on the same curve. 0.05 normalised was chosen as the balance.
 - **Evidence:** `gamut_artifact_gpu_tests` "gpu artifacts: thin fence coverage, shimmer and stair-stepping" records `perspective_spatial_legacy` on temporal-upscale configurations and checks the edge error is lower. Lavapipe Low@0.5: fence `edge_mae` 27.3 to 24.8, `coverage_ratio` 0.604 to 0.624, PSNR 18.1 to 18.9 dB, SSIM 0.828 to 0.852; fine texture `detail_ratio_near` 0.298 to 0.348; specular `edge_mae` 9.63 to 8.53; thin-lock `converged_mae` 22.0 to 20.9; moving-object `static_mae` 19.8 to 18.8; dynamic resolution at 0.7 (High) 17.2 to 16.7. Native TAA is unaffected.
 - **Consequences:** Still-camera shimmer percentiles rise slightly while the means stay put: fence `flicker_p99` 27.3 to 29.0 (`flicker_mean` 5.94 to 5.95), specular 7.95 to 8.53, thin-lock `lock_excess_f3` 23.3 to 24.1. The trail behind moving objects at half resolution barely moves (37.0 to 36.8): it is this resolving limit plus the uncovered pixels' short history, listed in docs/RENDERING_ARTIFACTS.md.
+
+### ADR-1297: Zero-latency convolution reverb
+
+- **Status:** Accepted
+- **Context:** The shared reverb was only algorithmic (Freeverb, ADR-0273). Real rooms, churches, caves and car interiors cannot be reproduced from a decay and a damping value, and sound designers ship measured or rendered impulse responses for exactly that.
+- **Decision:** The reverb node can run a convolver instead of the algorithmic reverb, crossfading over 50 ms with equal-power gains when the impulse changes.
+  - Partitioning: non-uniform with zero latency (Gardner 1995). The first 64 taps run as a direct-form FIR. Three uniformly partitioned overlap-save tiers (blocks of 64, 512 and 4096 samples) each start at their own block size, so each tier's one-block delay lines up exactly with the taps before it.
+  - Stereo: left and right share one complex FFT per block. The kernel is \(h_L + i\,h_R\), so the real part of the inverse transform is the left output and the imaginary part the right.
+  - Loudness: clips are decoded to stereo at the engine rate and scaled to the algorithmic reverb's impulse energy at its default settings (0.17 per channel, measured), so the same send sounds about as loud.
+  - Thread safety: the main thread prepares a convolver and hands it over under a mutex that the audio thread only try-locks. The audio thread hands back the one it has faded out, and the main thread frees it, so nothing is allocated or freed on the audio thread.
+  - Where it is used: `AudioEngine::set_reverb_impulse` (clip or samples), the `impulse` field of `ReverbZone` (while the zone's weight is at least 0.5), the saved mix (`reverb.impulse`), the Studio Mixer, and `audio.set_reverb_impulse` and `audio.reverb_impulse` in script API 1.4.
+- **Alternatives:**
+  1. Uniform partitioning only: either the block size adds latency or a long impulse costs too much per sample.
+  2. A third-party convolver (for example FFTConvolver): another dependency for about 200 lines.
+  3. Separate left and right FFTs: twice the transforms for the same result.
+- **Evidence:**
+  - `gamut_audio_tests` "convolver: partitioned convolution equals direct convolution at zero latency across every tier (ADR-1297)": impulses of 1 to 9000 taps and random block sizes of 1 to 700 frames match a double-precision direct convolution within \(2 \times 10^{-5}\) of the peak.
+  - An impulse returns the impulse response from sample 0.
+  - The FFT matches a DFT.
+  - Speed: 10 s of audio through a 3 s stereo impulse at 48 kHz took 4170 ms in the Debug test build. A standalone -O2 build took 203 ms, with the worst 10 ms block at 1.35 ms, on the 2-core sandbox.
+  - "audio: the reverb convolves with an impulse file or samples and crossfades back (ADR-1297)" uses an impulse with one echo at 250 ms:
+    - 120 to 200 ms after a blip: \(1.2 \times 10^{-8}\) RMS with the convolution against 0.092 for the algorithmic reverb.
+    - The echo window measured 0.146 RMS against 0.146 predicted.
+    - A 24 kHz impulse lands at the same time, errors keep the running impulse, and stop_all clears it.
+  - "acoustics: a reverb zone with an impulse convolves while the listener is mostly inside (ADR-1297)".
+  - Mix JSON round trip, and the script test "script: audio one-shots, entity sources and bus control" with the extended 1.4 API snapshot.
+- **Consequences:**
+  - Decay and damping do not apply to an impulse.
+  - The 4096 tier's work lands in one audio block rather than being spread over its 4096 samples.
+  - Impulses are limited to 10 s at 96 kHz.
+  - Generated room responses and several zones ringing at once are still to come.

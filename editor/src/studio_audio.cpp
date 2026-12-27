@@ -154,6 +154,18 @@ void Editor::draw_audio_mixer() {
     float decay = a->reverb_decay(), damping = a->reverb_damping();
     if (ImGui::SliderFloat(kit::prop("Decay"), &decay, 0.0f, 0.95f)) a->set_reverb_decay(decay);
     if (ImGui::SliderFloat(kit::prop("Damping"), &damping, 0.0f, 1.0f)) a->set_reverb_damping(damping);
+    {
+        // ADR-1297: an impulse response clip turns the shared reverb into a convolution reverb.
+        static char ir[256] = {};
+        if (!ImGui::IsAnyItemActive()) {
+            const std::string cur = a->reverb_impulse();
+            std::snprintf(ir, sizeof(ir), "%s", cur.c_str());
+        }
+        if (ImGui::InputText(kit::prop("Impulse"), ir, sizeof(ir), ImGuiInputTextFlags_EnterReturnsTrue))
+            if (auto ir_st = a->set_reverb_impulse(ir); !ir_st) notify("reverb impulse: " + ir_st.error().message, true);
+        ImGui::SetItemTooltip("Impulse response clip (.wav, .flac, ...): the reverb convolves with it instead of running "
+                              "the algorithmic one. Empty = algorithmic. Decay and damping then do not apply.");
+    }
     kit::end_props();
     if (!ac.zone.is_null()) {
         const Name* zn = active_scene().world().get<Name>(ac.zone);

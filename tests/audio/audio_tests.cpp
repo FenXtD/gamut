@@ -959,3 +959,68 @@ TEST_CASE("audio: mix snapshots fade bus changes in and out on top of the mix (A
     std::error_code ec;
     sfs::remove_all(dir, ec);
 }
+
+TEST_CASE("audio: the reverb convolves with an impulse file or samples and crossfades back (ADR-1297)") {
+    const auto dir = temp_dir("convolution");
+    write_tone(dir / "blip.wav", 0.05f, 0.5f, 440.0f);
+    // A single echo 250 ms late: the convolution's tail is silent until then, unlike the
+    // algorithmic reverb, which rings at once.
+    std::vector<float> echo(48000 / 4 + 1, 0.0f);
+    echo.back() = 0.8f;
+    REQUIRE(audio::write_wav(dir / "echo.wav", echo.data(), echo.size(), 1, 48000).ok());
+    std::vector<float> silent(100, 0.0f);
+    REQUIRE(audio::write_wav(dir / "silent.wav", silent.data(), silent.size(), 1, 48000).ok());
+    auto a = make_engine(dir);
+    a->set_bus_reverb_send(audio::Bus::Sfx, 1.0f);
+    CHECK_FALSE(a->reverb_convolving());
+    // Windows after the blip starts: 120..200 ms (dry over, echo not yet) and 250..300 ms (echo).
+    auto measure = [&]() {
+        (void)mix(*a, 48000); // the crossfade and any old tail
+        REQUIRE(a->play_one_shot("blip.wav").ok());
+        (void)mix(*a, 5760);
+        const float gap = mix(*a, 3840).rms();
+        (void)mix(*a, 2400);
+        const float late = mix(*a, 2400).rms();
+        return std::pair{gap, late};
+    };
+    const auto [algo_gap, algo_late] = measure();
+    REQUIRE(a->set_reverb_impulse("echo.wav").ok());
+    CHECK(a->reverb_impulse() == "echo.wav");
+    const auto [conv_gap, conv_late] = measure();
+    CHECK(a->reverb_convolving());
+    MESSAGE("120-200 ms after a blip: algorithmic " << algo_gap << ", convolution " << conv_gap << "; 250-300 ms: convolution " << conv_late);
+    CHECK(algo_gap > 0.01f);
+    CHECK(conv_gap < 1e-4f);
+    // The echo carries the blip at the normalised impulse energy (0.17): sqrt(0.17) x the blip's
+    // RMS (0.5 / sqrt 2) over its 50 ms, spread over the 50 ms window.
+    CHECK(conv_late == doctest::Approx(std::sqrt(0.17f) * 0.5f / std::sqrt(2.0f)).epsilon(0.1));
+
+    // Samples at another rate: a 24 kHz impulse with the echo at sample 6000 lands at 250 ms too.
+    std::vector<float> half(6001, 0.0f);
+    half.back() = 1.0f;
+    REQUIRE(a->set_reverb_impulse(half, {}, 24000).ok());
+    CHECK(a->reverb_impulse().empty());
+    const auto [s_gap, s_late] = measure();
+    CHECK(s_gap < 1e-4f);
+    CHECK(s_late > 0.5f * conv_late);
+
+    // Errors leave the running impulse alone.
+    CHECK_FALSE(a->set_reverb_impulse("missing.wav").ok());
+    CHECK_FALSE(a->set_reverb_impulse("silent.wav").ok());
+    CHECK_FALSE(a->set_reverb_impulse(std::vector<float>(4, 0.0f), {}, 48000).ok());
+    CHECK_FALSE(a->set_reverb_impulse(half, std::vector<float>(3, 0.0f), 48000).ok());
+    CHECK(a->reverb_convolving());
+
+    // Empty goes back to the algorithmic reverb; stop_all also clears an impulse.
+    REQUIRE(a->set_reverb_impulse("").ok());
+    const auto [back_gap, back_late] = measure();
+    CHECK_FALSE(a->reverb_convolving());
+    CHECK(back_gap > 0.5f * algo_gap);
+    REQUIRE(a->set_reverb_impulse("echo.wav").ok());
+    (void)mix(*a, 4800);
+    CHECK(a->reverb_convolving());
+    a->stop_all();
+    (void)mix(*a, 4800);
+    CHECK_FALSE(a->reverb_convolving());
+    CHECK(a->reverb_impulse().empty());
+}

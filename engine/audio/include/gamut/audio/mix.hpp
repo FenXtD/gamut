@@ -25,6 +25,7 @@ struct Mix {
     std::array<BusMix, kBusCount> buses{};
     float reverb_decay{0.7f};
     float reverb_damping{0.25f};
+    std::string reverb_impulse; // ADR-1297: clip for the convolution reverb, empty = algorithmic
     // ADR-1238: named snapshots the game starts and stops (AudioEngine::start_snapshot).
     std::map<std::string, MixSnapshot, std::less<>> snapshots;
 };
@@ -33,7 +34,7 @@ struct Mix {
 // Sets every bus and defines the mix's snapshots (others the engine has are left defined).
 void apply_mix(AudioEngine& engine, const Mix& mix);
 // {"buses": {"music": {"volume": 0.8, "duck": {"trigger": "voice", "depth": 0.5}}, ...},
-//  "reverb": {"decay": 0.7, "damping": 0.25},
+//  "reverb": {"decay": 0.7, "damping": 0.25, "impulse": "sfx/hall_ir.wav"},
 //  "snapshots": {"pause": {"music": {"volume": 0.5, "lowpass": 900}, "sfx": {"volume": 0}}}}. Only values that differ from the defaults are
 // written; missing keys read as defaults, so an empty object is the default mix.
 [[nodiscard]] json::Value mix_to_json(const Mix& mix);

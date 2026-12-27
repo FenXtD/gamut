@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Audio: zero-latency convolution reverb. Impulse response clips can be set on the engine, on reverb zones, in the saved mix, in the Studio Mixer and from Luau (`audio.set_reverb_impulse`) (ADR-1297).
 - Fixed: temporal upscaling keeps more fine detail: each frame counts by how close its jittered sample lands to the output pixel, so fences, fine textures and highlight edges at half resolution no longer settle towards grey (`RenderSettings::taa_upscale_spatial_weight`, ADR-1296).
 - Scripting: `terrain.paint_detail` and `terrain.set_paint_detail` read and change terrain paint detail at run time (ADR-1295).
 - Terrain: chunks with holes keep their levels of detail. Coarse cells split into crack-free quadtree cells around the cut (ADR-1294).
