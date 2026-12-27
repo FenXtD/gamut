@@ -680,14 +680,21 @@ TEST_CASE("script: checkpoints keep a vehicle's input, gear, engine speed and wh
     REQUIRE(std::abs(w.vehicle_state(car).speed) < 1.0f);
     REQUIRE(host->restore(s, "drive").ok());
     const Entity r = s.find_by_name("Car");
+    // The restored drive state, read before any step: sync() rebuilds the vehicle from the
+    // restored components. Comparing after a step instead measured one tick of clutch and tyre
+    // slip (up to 17 % on a spinning wheel in optimized builds), not the checkpoint.
+    w.sync(s, 1.0f / 60.0f);
+    const physics::VehicleState rs = w.vehicle_state(r);
+    REQUIRE(rs.valid);
+    CHECK(rs.gear == saved.gear);
+    CHECK(rs.engine_rpm == doctest::Approx(saved.engine_rpm).epsilon(0.01));
+    REQUIRE(rs.wheels.size() == 4);
+    for (std::size_t i = 0; i < 4; ++i) CHECK(rs.wheels[i].rpm == doctest::Approx(saved.wheels[i].rpm).epsilon(0.01));
     sim.tick(s, 1.0f / 60.0f);
     const physics::VehicleState st = w.vehicle_state(r);
     REQUIRE(st.valid);
     CHECK(st.gear == saved.gear);
-    CHECK(st.engine_rpm == doctest::Approx(saved.engine_rpm).epsilon(0.15));
     CHECK(st.speed == doctest::Approx(saved.speed).epsilon(0.05));
-    REQUIRE(st.wheels.size() == 4);
-    for (std::size_t i = 0; i < 4; ++i) CHECK(st.wheels[i].rpm == doctest::Approx(saved.wheels[i].rpm).epsilon(0.1));
     CHECK(w.vehicle_input(r).forward == doctest::Approx(0.8f));
     CHECK(w.vehicle_input(r).steer == doctest::Approx(0.2f));
     CHECK(w.vehicle_input(r).brake == 0.0f);
