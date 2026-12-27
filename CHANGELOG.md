@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] - 2026-12-27
+
 - Docs: the technology catalog places the experimental `embody` module under Gamut Motion System (ADR-1304, ADR-1311).
 - Docs: the README lists the Gamut technologies by name and links the technology catalog; RenderFlow, Worldstream and Compute Fabric are marked provisional (ADR-1304).
 - Fixed: cloth self-collision now treats a sheet the same way everywhere: pairs two grid steps apart always collide, where float rounding used to decide pair by pair (and differently on Apple silicon) whether they were skipped as rest neighbours (ADR-1313).
@@ -1076,6 +1078,8 @@ No Gamut version has been released yet. The first tagged release will be 0.2.0 (
 - Monocypher 4.0.2 → 4.0.3, which fixes a timing leak in Ed25519 signatures (used to sign `.vpak` packs).
 - Untrusted-input hardening for glTF, archives, project files and network packets is described in SECURITY.md and docs/THIRD_PARTY_AND_LICENSES.md (cgltf advisories are mitigated, not fixed upstream).
 
-[Unreleased]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.2...main
+[Unreleased]: https://github.com/FenXtD/gamut/compare/v0.3.0-rc.1...main
+[0.3.0-rc.1]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.3...v0.3.0-rc.1
+[0.2.0-rc.3]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.2...v0.2.0-rc.3
 [0.2.0-rc.2]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.1...v0.2.0-rc.2
 [0.2.0-rc.1]: https://github.com/FenXtD/gamut/commits/v0.2.0-rc.1

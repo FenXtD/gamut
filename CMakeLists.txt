@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.24)
-project(Gamut VERSION 0.2.0 DESCRIPTION "Independent cross-platform game engine" LANGUAGES C CXX)
+project(Gamut VERSION 0.3.0 DESCRIPTION "Independent cross-platform game engine" LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
