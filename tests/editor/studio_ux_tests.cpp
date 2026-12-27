@@ -74,11 +74,11 @@ struct Studio {
         ed->set_viewport_size_override(320, 180);
         return true;
     }
-    void frames(int n) {
+    void frames(int n, float dt = 1.0f / 60.0f) {
         auto& dev = gpu().ctx->device();
         for (int i = 0; i < n; ++i) {
-            ui->new_frame(1.0f / 60.0f, {static_cast<float>(W), static_cast<float>(H)});
-            ed->frame(1.0f / 60.0f);
+            ui->new_frame(dt, {static_cast<float>(W), static_cast<float>(H)});
+            ed->frame(dt);
             auto cmd = dev.begin_commands();
             REQUIRE(ed->render(cmd).ok());
             REQUIRE(ui->prepare(cmd).ok());
@@ -5223,6 +5223,50 @@ TEST_CASE("studio prefab mode: open a prefab on its own, save it, and go back to
     REQUIRE(ed.open_prefab(*asset).ok());
     REQUIRE(ed.close_prefab(true).ok());
     CHECK_FALSE(ed.editing_prefab());
+}
+
+TEST_CASE("studio prefab mode: autosave keeps protecting the scene set aside for the prefab (ADR-1277)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "StageAuto", "StageAuto", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    ed.set_autosave_interval(0.5f);
+    const std::string scene = ed.scene_path();
+    const auto copy = ed.autosave_path(scene);
+    const scene::Entity lamp = ed.create_entity(editor::Primitive::Cube);
+    ed.rename(lamp, "Lamp");
+    const auto asset = ed.create_prefab(lamp);
+    REQUIRE(asset);
+    REQUIRE(ed.dirty());
+    h.frames(3, 0.25f);
+    REQUIRE(std::filesystem::exists(copy)); // the scene's edits are autosaved
+
+    // The prefab has no edits: the scene's copy must stay (it used to be deleted as "stale").
+    REQUIRE(ed.open_prefab(*asset).ok());
+    REQUIRE_FALSE(ed.dirty());
+    h.frames(3, 0.25f);
+    CHECK(std::filesystem::exists(copy));
+    const auto data = fs::read_text(copy);
+    REQUIRE(data);
+    CHECK(data->find("Lamp") != std::string::npos);
+
+    // Prefab edits do not replace the scene's copy with the prefab stage.
+    (void)ed.create_entity(editor::Primitive::Sphere, ed.prefab_stage_root());
+    REQUIRE(ed.dirty());
+    h.frames(3, 0.25f);
+    CHECK(std::filesystem::exists(copy));
+    CHECK_FALSE(std::filesystem::exists(ed.autosave_path(ed.scene_path())));
+
+    // Back in the scene, the copy still matches it and is kept until the scene is saved.
+    REQUIRE(ed.close_prefab(false).ok());
+    h.frames(3, 0.25f);
+    CHECK(std::filesystem::exists(copy));
+    REQUIRE(ed.save_scene().ok());
+    h.frames(1);
+    CHECK_FALSE(std::filesystem::exists(copy));
 }
 
 TEST_CASE("studio: quit asks about every unsaved document, including the scene set aside for a prefab (ADR-1266)") {

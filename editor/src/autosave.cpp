@@ -25,15 +25,32 @@ fs::Path Editor::autosave_path(std::string_view scene_path) const {
     return project_->root() / ".gamut" / "autosave" / key;
 }
 
+// The scene autosave protects: the one being edited or, while a prefab is open, the scene set
+// aside for it (ADR-1277). The prefab stage itself has no recovery copy; its edits are saved
+// into the prefab asset with Save.
+namespace {
+struct AutosaveTarget {
+    const scene::Scene* scene;
+    const std::string* path;
+    const UndoStack* undo;
+};
+} // namespace
+
+#define GAMUT_AUTOSAVE_TARGET()                                                                                   \
+    (prefab_stage_ ? AutosaveTarget{prefab_stage_->scene.get(), &prefab_stage_->scene_path, &prefab_stage_->undo} \
+                   : AutosaveTarget{scene_.get(), &scene_path_, &undo_})
+
 Status Editor::autosave_now() {
     if (!project_ || !scene_) return make_error(ErrorCode::InvalidArgument, "no project open");
-    const fs::Path path = autosave_path(scene_path_);
+    const AutosaveTarget t = GAMUT_AUTOSAVE_TARGET();
+    if (!t.scene) return make_error(ErrorCode::InvalidArgument, "no scene open");
+    const fs::Path path = autosave_path(*t.path);
     std::error_code ec;
     sfs::create_directories(path.parent_path(), ec);
-    GAMUT_TRY_STATUS(scene_->save_file(path));
-    autosaved_revision_ = undo_.revision();
+    GAMUT_TRY_STATUS(t.scene->save_file(path));
+    autosaved_revision_ = t.undo->revision();
     autosave_written_ = true;
-    autosave_scene_ = scene_path_;
+    autosave_scene_ = *t.path;
     autosave_timer_ = 0;
     return {};
 }
@@ -41,10 +58,10 @@ Status Editor::autosave_now() {
 std::string Editor::save_for_fatal_error(std::string_view reason) {
     GAMUT_LOG_ERROR("editor", "{}", reason);
     std::string summary = "no unsaved edits";
-    if (project_ && scene_ && dirty()) {
+    if (project_ && scene_ && GAMUT_AUTOSAVE_TARGET().undo->dirty()) {
         if (auto st = autosave_now(); st.ok())
             summary = std::format("unsaved edits were autosaved to {}; reopen the scene to recover them",
-                                  autosave_path(scene_path_).string());
+                                  autosave_path(autosave_scene_).string());
         else
             summary = "autosave failed: " + st.error().message;
     }
@@ -61,7 +78,8 @@ void Editor::remove_autosave(std::string_view scene_path) {
 
 void Editor::update_autosave(float dt) {
     if (!project_ || !scene_ || safe_mode_) return; // never overwrite the copy a normal start offers
-    if (!dirty()) {
+    const AutosaveTarget t = GAMUT_AUTOSAVE_TARGET();
+    if (!t.undo->dirty()) {
         // Saved, or every edit undone: the copy is stale.
         if (autosave_written_) {
             remove_autosave(autosave_scene_);
@@ -72,12 +90,14 @@ void Editor::update_autosave(float dt) {
     }
     if (autosave_seconds_ <= 0 || sequence_previewing() || animation_previewing()) return; // previewed poses are not authored edits
     autosave_timer_ += dt;
-    if (autosave_timer_ < autosave_seconds_ || (autosave_written_ && autosaved_revision_ == undo_.revision())) return;
+    if (autosave_timer_ < autosave_seconds_ ||
+        (autosave_written_ && autosave_scene_ == *t.path && autosaved_revision_ == t.undo->revision()))
+        return;
     if (auto st = autosave_now(); !st.ok()) {
         autosave_timer_ = 0; // retry after another interval
         notify("autosave failed: " + st.error().message, true);
     } else {
-        GAMUT_LOG_INFO("editor", "autosaved {}", scene_path_.empty() ? std::string("untitled scene") : scene_path_);
+        GAMUT_LOG_INFO("editor", "autosaved {}", t.path->empty() ? std::string("untitled scene") : *t.path);
     }
 }
 
@@ -156,3 +176,4 @@ void Editor::draw_recovery_modal() {
 }
 
 } // namespace gamut::editor
+#undef GAMUT_AUTOSAVE_TARGET

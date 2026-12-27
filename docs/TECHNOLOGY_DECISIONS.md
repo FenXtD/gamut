@@ -12757,3 +12757,14 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - A surface shader with four textures used 18 fragment samplers (12 built-in, 4 declared, 2 for screen-space reflections), past SDL_GPU's 16 per stage; on Vulkan binding them crashed. Shaders declaring three or four textures now also give up the reflection inputs (`surface_texture_freed_samplers`, `surface_textures_keep_ssr`), so terrain, like any such shader, has no screen-space reflections; one or two keep them.
 
 **Consequences:** Terrains can show rock faces on cliffs, detail from normal maps and open ground without a visible grid, with each cost paid only by the layers that ask for it: a projected layer fetches up to three times where slopes blend, a hex-tiled layer three times (and three more with a normal map), only for pixels where the layer's weight is above 0.2 %. Old scenes load with every new field off and look exactly as before. Limits: hex tiling applies only to the top projection of a projected layer; the projection blends by the interpolated vertex normal (a chunk's coarse LOD changes where the blend falls); the projection is in world space, so a terrain moved at run time slides its projected layers; normal maps need the layer texture (an untextured layer has no uvs); no layer normal maps on OpenGL ES. Backed by `gpu_terrain_material_tests.cpp` (lavapipe).
+
+### ADR-1277: Autosave protects the scene set aside in prefab mode
+
+**Status:** Accepted
+
+**Context:** Opening a prefab moves the scene, its path and its undo stack into the prefab stage and makes the prefab the edited document. Autosave kept reading the edited document. With no prefab edits it treated the scene's copy as stale and deleted it, and with prefab edits it wrote the stage under the prefab's path, which nothing offers to recover. A crash in prefab mode lost the scene's unsaved edits.
+
+**Decision:** Autosave and the fatal-error save target the scene set aside while a prefab is open: its scene, path and undo revision. The prefab stage gets no recovery copy, because its edits are written into the prefab asset with Save.
+
+**Consequences:** Unsaved scene edits survive a crash in prefab mode. Unsaved prefab-stage edits are still lost on a crash, as noted in KNOWN_LIMITATIONS.
+
