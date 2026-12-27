@@ -1113,6 +1113,14 @@ Result<render::Material> GpuAssetCache::material(const Uuid& uuid) {
                     m.shader_texture_count = static_cast<std::uint8_t>(decl->textures.size());
                     for (const render::SurfaceTextureDecl& t : decl->textures) {
                         rhi::TextureHandle& out = m.shader_textures[t.slot];
+                        if (t.array) {
+                            // Texture arrays come from engine systems (ADR-1282); assets show the default.
+                            m.shader_texture_arrays |= static_cast<std::uint8_t>(1u << t.slot);
+                            out = t.fallback == render::SurfaceTextureDefault::Black    ? ctx_->black_array()
+                                  : t.fallback == render::SurfaceTextureDefault::Normal ? ctx_->flat_normal_array()
+                                                                                        : ctx_->white_array();
+                            continue;
+                        }
                         out = t.fallback == render::SurfaceTextureDefault::Black    ? ctx_->black()
                               : t.fallback == render::SurfaceTextureDefault::Normal ? ctx_->flat_normal()
                                                                                     : ctx_->white();

@@ -6,6 +6,7 @@
 #include "gamut/core/jobs.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/render/image.hpp"
+#include "gamut/render/texture_array.hpp"
 #include "gamut/runtime/hot_reload.hpp"
 #include "gamut/runtime/scene_rendering.hpp"
 #include "gamut/runtime/surface_shader.hpp"
@@ -621,5 +622,86 @@ TEST_CASE("gpu: pipelines are pre-warmed for submitted draws that are still out 
         MESSAGE("prewarm " << prewarm << ": frame away " << away << " ms, first frame in view " << towards << " ms");
         dev.destroy(target);
     }
+    cache.clear();
+}
+
+// ADR-1282: sampler2DArray slots. Assets get a one-layer default array; engine systems bind
+// arrays built on the GPU from separate textures (each layer filtered from the nearest mip,
+// missing ones cleared to a fill colour) and can redraw single layers.
+TEST_CASE("gpu: surface shader texture arrays are declared, defaulted, built and sampled per layer (ADR-1282)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    const auto d = render::parse_surface_declarations("uniform sampler2D flat;\n"
+                                                      "uniform sampler2DArray layers : hint_default_black;\n"
+                                                      "void surface(SurfaceInput i, inout Surface s) {}\n");
+    REQUIRE(d.ok());
+    REQUIRE(d.textures.size() == 2);
+    CHECK_FALSE(d.textures[0].array);
+    CHECK(d.textures[1].array);
+    CHECK(d.textures[1].slot == 1);
+    CHECK(d.textures[1].fallback == render::SurfaceTextureDefault::Black);
+
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    ShaderScene s;
+    s.write_shader("uniform sampler2DArray layers;\n"
+                   "void surface(SurfaceInput i, inout Surface s) {\n"
+                   "    s.base_color = texture(layers, vec3(i.mesh_uv, i.params[0].x)).rgb;\n}\n");
+    runtime::GpuAssetCache cache(ctx, s.db.get());
+    auto mat = cache.material(s.material);
+    REQUIRE(mat.ok());
+    REQUIRE(mat->surface_shader);
+    CHECK(mat->shader_texture_arrays == 1);
+    CHECK(mat->shader_textures[0] == ctx.white_array());
+    CHECK(is_white(centre(s, cache))); // default array, layer index clamped to its one layer
+
+    const auto solid_tex = [&](std::uint32_t size, std::uint32_t rgba) {
+        auto t = ctx.create_texture(render::make_checker(size, 1, rgba, rgba), {true, true, "solid"});
+        REQUIRE(t.ok());
+        return t.value();
+    };
+    const rhi::TextureHandle red = solid_tex(64, 0xff0000ffu), blue = solid_tex(512, 0xffff0000u);
+    const render::TextureArrayLayer layers[] = {{red, {}}, {{}, {0, 1, 0, 1}}, {blue, {}}};
+    auto arr = render::build_texture_array(ctx, layers, 128, true, "test_layers");
+    REQUIRE_MESSAGE(arr.ok(), arr.error().message);
+    const rhi::TextureDesc* ad = dev.describe(*arr);
+    REQUIRE(ad);
+    CHECK(ad->depth_or_layers == 3);
+    CHECK(ad->mip_levels == 8);
+    CHECK_FALSE(render::build_texture_array(ctx, {}, 128, true, "empty").ok());
+    CHECK_FALSE(render::update_texture_array_layer(ctx, red, 0, {}).ok()); // not an array
+    CHECK_FALSE(render::update_texture_array_layer(ctx, *arr, 3, {}).ok());
+
+    s.scene.world().remove<MeshRendererComponent>(s.plane);
+    const render::GpuMesh* plane = cache.primitive("plane");
+    REQUIRE(plane);
+    const auto layer_pixel = [&](float layer) {
+        auto sr = render::SceneRenderer::create(ctx);
+        REQUIRE(sr.ok());
+        constexpr std::uint32_t W = 64, H = 64;
+        auto target = test::make_target(W, H);
+        (void)runtime::extract_scene(s.scene, cache, **sr, {}); // camera only
+        render::Material m = *mat;
+        m.shader_textures[0] = *arr;
+        m.shader_params[0] = {layer, 0, 0, 0};
+        (*sr)->submit(*plane, m, s.scene.world_matrix(s.plane));
+        auto cmd = dev.begin_commands();
+        REQUIRE((*sr)->render(cmd, target, W, H, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        auto px = dev.read_texture(target);
+        REQUIRE(px.ok());
+        dev.destroy(target);
+        return pixel(*px, W, W / 2, H / 2);
+    };
+    const auto is_red = [](std::uint32_t p) { return channel(p, 0) > 200 && channel(p, 1) < 40 && channel(p, 2) < 40; };
+    const auto is_green = [](std::uint32_t p) { return channel(p, 1) > 200 && channel(p, 0) < 40 && channel(p, 2) < 40; };
+    CHECK(is_red(layer_pixel(0)));
+    CHECK(is_green(layer_pixel(1))); // no texture: the fill colour
+    CHECK(is_blue(layer_pixel(2)));  // 512 px source drawn from its 128 px mip
+    REQUIRE(render::update_texture_array_layer(ctx, *arr, 1, {red, {}}).ok());
+    CHECK(is_red(layer_pixel(1)));
+    CHECK(is_blue(layer_pixel(2))); // other layers untouched
+    dev.destroy(*arr);
+    dev.destroy(red);
+    dev.destroy(blue);
     cache.clear();
 }

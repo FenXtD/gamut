@@ -123,7 +123,7 @@ std::vector<std::pair<std::size_t, std::size_t>> lines_of(const std::string& tex
 }
 
 const std::regex& declaration_regex() {
-    static const std::regex re(R"(^\s*uniform\s+(float|vec2|vec3|vec4|sampler2D)\s+([A-Za-z_]\w*)\s*)"
+    static const std::regex re(R"(^\s*uniform\s+(float|vec2|vec3|vec4|sampler2DArray|sampler2D)\s+([A-Za-z_]\w*)\s*)"
                                R"((?::\s*([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*)?(?:=\s*([^;]*?))?\s*;\s*$)");
     return re;
 }
@@ -151,8 +151,8 @@ std::string rewrite_declarations(std::string_view code, Stage stage, std::size_t
             }
         for (const SurfaceTextureDecl& t : d.textures)
             if (t.line == line)
-                text = std::format("layout(set = {}, binding = {}) uniform sampler2D {};", stage == Stage::Fragment ? 2 : 0,
-                                   (stage == Stage::Fragment ? 12 : 0) + t.slot, t.name);
+                text = std::format("layout(set = {}, binding = {}) uniform {} {};", stage == Stage::Fragment ? 2 : 0,
+                                   (stage == Stage::Fragment ? 12 : 0) + t.slot, t.array ? "sampler2DArray" : "sampler2D", t.name);
         result += text;
         if (i + 1 < lines.size()) result += '\n';
     }
@@ -217,10 +217,11 @@ SurfaceDeclarations parse_surface_declarations(std::string_view code) {
             fail(no, std::format("'{}' is declared twice", name));
             continue;
         }
-        if (type == "sampler2D") {
+        if (type == "sampler2D" || type == "sampler2DArray") {
             SurfaceTextureDecl t;
             t.name = name;
             t.line = no;
+            t.array = type == "sampler2DArray";
             if (!value.empty()) fail(no, std::format("texture '{}' cannot have a value (use hint_default_black or hint_normal)", name));
             if (hint == "hint_default_black") t.fallback = SurfaceTextureDefault::Black;
             else if (hint == "hint_normal") t.fallback = SurfaceTextureDefault::Normal;

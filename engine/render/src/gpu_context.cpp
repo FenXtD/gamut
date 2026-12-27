@@ -46,6 +46,31 @@ Result<std::unique_ptr<GpuContext>> GpuContext::create(rhi::Device& device) {
     }
 
     {
+        // One-layer 1x1 arrays: sampler2DArray slots with nothing bound (ADR-1282).
+        struct {
+            rhi::TextureHandle* out;
+            std::uint32_t rgba;
+            bool srgb;
+            const char* name;
+        } arrays[] = {{&ctx->white_array_, 0xFFFFFFFFu, true, "default_white_array"},
+                      {&ctx->black_array_, 0xFF000000u, true, "default_black_array"},
+                      {&ctx->flat_normal_array_, 0xFFFF8080u, false, "default_flat_normal_array"}};
+        auto cmd = device.begin_commands();
+        for (auto& a : arrays) {
+            rhi::TextureDesc ad;
+            ad.name = a.name;
+            ad.type = rhi::TextureType::Tex2DArray;
+            ad.format = a.srgb ? rhi::Format::RGBA8_SRGB : rhi::Format::RGBA8_UNORM;
+            auto t = device.create_texture(ad);
+            if (!t) return std::move(t).error();
+            *a.out = t.value();
+            std::uint8_t px[4];
+            std::memcpy(px, &a.rgba, 4);
+            cmd.upload_texture(*a.out, px, 0, 0);
+        }
+        cmd.submit();
+    }
+    {
         // 1x1 black cubemap bound wherever a scene has no environment map.
         rhi::TextureDesc cd;
         cd.name = "default_black_cube";
@@ -92,7 +117,8 @@ Result<std::unique_ptr<GpuContext>> GpuContext::create(rhi::Device& device) {
 
 GpuContext::~GpuContext() {
     for (auto& [name, s] : shaders_) device_.destroy(s);
-    for (auto t : {white_, black_, flat_normal_, soft_particle_, black_cube_, no_light_direction_})
+    for (auto t : {white_, black_, flat_normal_, soft_particle_, black_cube_, no_light_direction_, white_array_, black_array_,
+                   flat_normal_array_})
         if (t) device_.destroy(t);
     for (auto s : {linear_repeat_, linear_clamp_, nearest_clamp_, nearest_repeat_, shadow_})
         if (s) device_.destroy(s);

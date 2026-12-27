@@ -130,7 +130,7 @@ void pack_material(const Material& m, SceneRenderer::MaterialSignature& sig) noe
              (m.vertex_alpha_coverage_mask ? 16u : 0u) | (m.shadow_only ? 32u : 0u) | (m.triplanar ? 64u : 0u) | (m.triplanar_object ? 128u : 0u) |
              (std::uint32_t{static_cast<std::uint8_t>(m.blend)} << 8) | (static_cast<std::uint32_t>(m.shader_texture_count) << 16) |
              (m.reflection_only ? 1u << 24 : 0u) | (m.main_only ? 1u << 25 : 0u) | (m.hair ? 1u << 26 : 0u) |
-             (m.surface_never_discards ? 1u << 27 : 0u);
+             (m.surface_never_discards ? 1u << 27 : 0u) | (std::uint32_t{m.shader_texture_arrays & 15u} << 28);
     w[n++] = m.surface_shader.index;
     w[n++] = m.surface_shader.generation;
     const auto stage = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(m.vertex_stage));
@@ -178,6 +178,7 @@ bool same_material(const Material& a, const Material& b) noexcept {
            a.nearest_filter == b.nearest_filter && a.surface_shader == b.surface_shader && a.surface_never_discards == b.surface_never_discards &&
            a.vertex_stage == b.vertex_stage &&
            a.shader_texture_count == b.shader_texture_count && a.shader_textures == b.shader_textures &&
+           a.shader_texture_arrays == b.shader_texture_arrays &&
            std::equal(a.shader_params.begin(), a.shader_params.end(), b.shader_params.begin(),
                       [](const Vec4& x, const Vec4& y) { return x.x == y.x && x.y == y.y && x.z == y.z && x.w == y.w; }) &&
            a.vertex_alpha_coverage_mask == b.vertex_alpha_coverage_mask && a.coverage_response == b.coverage_response &&
@@ -427,7 +428,9 @@ bool shadow_alpha_tested(const Material& m) noexcept { return m.alpha_cutoff > 0
 bool same_vertex_stage(const Material& a, const Material& b) noexcept {
     if (a.vertex_stage != b.vertex_stage) return false;
     if (!a.vertex_stage) return true;
-    if (a.shader_texture_count != b.shader_texture_count || a.shader_textures != b.shader_textures) return false;
+    if (a.shader_texture_count != b.shader_texture_count || a.shader_textures != b.shader_textures ||
+        a.shader_texture_arrays != b.shader_texture_arrays)
+        return false;
     return std::equal(a.shader_params.begin(), a.shader_params.end(), b.shader_params.begin(),
                       [](const Vec4& x, const Vec4& y) { return x.x == y.x && x.y == y.y && x.z == y.z && x.w == y.w; });
 }
@@ -5716,7 +5719,9 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         if (m.shader_texture_count == 0) return;
         const rhi::SamplerHandle smp = m.nearest_filter ? ctx_.nearest_repeat() : linear;
         for (std::uint32_t i = 0; i < m.shader_texture_count; ++i) {
-            const rhi::TextureHandle t = m.shader_textures[i] ? m.shader_textures[i] : ctx_.white();
+            const rhi::TextureHandle t = m.shader_textures[i]                     ? m.shader_textures[i]
+                                         : (m.shader_texture_arrays >> i) & 1u ? ctx_.white_array()
+                                                                               : ctx_.white();
             if (fragment) pass.bind_texture(rhi::ShaderStage::Fragment, 12 + i, t, smp);
             if (m.vertex_stage) pass.bind_texture(rhi::ShaderStage::Vertex, i, t, smp);
         }

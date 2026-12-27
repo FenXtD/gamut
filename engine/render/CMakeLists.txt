@@ -47,6 +47,7 @@ gamut_add_module(render
         src/scene_renderer.cpp
         src/sprite_batch.cpp
         src/surface_shader.cpp
+        src/texture_array.cpp
         ${_pbr_cpp}
         ${_vertex_cpp}
         generated/builtin_shaders.cpp

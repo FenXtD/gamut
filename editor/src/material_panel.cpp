@@ -553,6 +553,10 @@ void Editor::draw_material_editor() {
             }
             if (!decl->params.empty()) inherit_button(F::ShaderParams);
             for (const render::SurfaceTextureDecl& d : decl->textures) {
+                if (d.array) { // bound by engine systems only (ADR-1282)
+                    ImGui::TextDisabled("%s: texture array (default; set by the engine)", d.name.c_str());
+                    continue;
+                }
                 Uuid& ref = m.shader_textures[d.slot];
                 ImGui::PushID(100 + d.slot);
                 const assets::AssetRecord* t = ref.is_nil() ? nullptr : db_->find(ref);

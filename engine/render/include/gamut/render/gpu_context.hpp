@@ -65,6 +65,10 @@ public:
     [[nodiscard]] rhi::TextureHandle white() const noexcept { return white_; }
     [[nodiscard]] rhi::TextureHandle black() const noexcept { return black_; }
     [[nodiscard]] rhi::TextureHandle flat_normal() const noexcept { return flat_normal_; }
+    // 1x1, one-layer 2D arrays (ADR-1282): the defaults of sampler2DArray surface texture slots.
+    [[nodiscard]] rhi::TextureHandle white_array() const noexcept { return white_array_; }
+    [[nodiscard]] rhi::TextureHandle black_array() const noexcept { return black_array_; }
+    [[nodiscard]] rhi::TextureHandle flat_normal_array() const noexcept { return flat_normal_array_; }
     // 4x4 RGBA8 (128, 128, 128, 0): a directional lightmap texel with no direction (ADR-0130).
     [[nodiscard]] rhi::TextureHandle no_light_direction() const noexcept { return no_light_direction_; }
     // 1x1 black cubemap (no environment map).
@@ -133,6 +137,7 @@ private:
     explicit GpuContext(rhi::Device& d) : device_(d) {}
     rhi::Device& device_;
     rhi::TextureHandle white_, black_, flat_normal_, soft_particle_, black_cube_, no_light_direction_;
+    rhi::TextureHandle white_array_, black_array_, flat_normal_array_;
     std::array<rhi::TextureHandle, 3> builtin_particles_{};
     rhi::SamplerHandle linear_repeat_, linear_clamp_, nearest_clamp_, nearest_repeat_, shadow_;
     std::array<rhi::SamplerHandle, 5> material_samplers_{}; // 1x, 2x, 4x, 8x, 16x
