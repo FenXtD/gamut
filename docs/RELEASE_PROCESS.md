@@ -21,7 +21,7 @@ How Gamut versions are numbered, what a release contains, and the exact steps to
 
 ## What a release contains
 
-Per platform (linux-x86_64, windows-x86_64, macos-arm64), built as RelWithDebInfo (optimised, `NDEBUG`, with debug information) after the full test suite passes on that runner:
+Per platform (linux-x86_64, windows-x86_64, macos-arm64), built as RelWithDebInfo (optimised, `NDEBUG`, with debug information) after the test suite passes on that runner (the GPU and editor suites are skipped there when CI already passed them on the same commit; see Cutting a release, step 5):
 
 | Archive | Contents |
 |---|---|
@@ -34,14 +34,26 @@ Symbol archives are what turn crash-report frames into function names (`tools/cr
 
 ## Cutting a release
 
-1. On an up-to-date `main` with a green Gamut CI run: choose the version (see Versions above).
-2. Set `project(Gamut VERSION X.Y.Z ...)` in CMakeLists.txt; move the Unreleased entries in CHANGELOG.md under `## [X.Y.Z] - <today>`, add a new empty `## [Unreleased]`, update the link references at the bottom.
-3. Check locally: `python3 tools/release/release.py check --tag vX.Y.Z`, `python3 tools/deps/gamut_deps.py check`, and read docs/KNOWN_LIMITATIONS.md for anything the notes must mention.
-4. Commit (`chore(release): Gamut X.Y.Z`), push to `main`, wait for CI.
-5. Tag and push: `git tag -a vX.Y.Z -m "Gamut X.Y.Z" && git push origin vX.Y.Z`.
-6. The release workflow checks the tag again, runs shader/dependency/advisory gates, builds and tests on Linux, Windows and macOS, packages each platform, smoke-runs the packaged CLI (`version`, `new`, `check`), and creates a draft GitHub release with all archives, the SBOM and checksums.
-7. The maintainer downloads at least one archive per platform, verifies `sha256sum -c SHA256SUMS.txt`, starts the editor from the archive, and publishes the draft.
-8. Afterwards: record in the release notes what was verified and on which machines.
+Three commands (ADR-1312):
+
+```sh
+python3 tools/release/release.py prepare 0.3.0     # or 0.3.0-rc.1
+git commit -am "chore(release): Gamut 0.3.0" && git push origin main
+# wait until Gamut CI on that commit is green, then:
+git tag -a v0.3.0 -m "Gamut 0.3.0" && git push origin v0.3.0
+```
+
+1. On an up-to-date `main`: choose the version (see Versions above) and read docs/KNOWN_LIMITATIONS.md for anything the notes must mention.
+2. `release.py prepare X.Y.Z` sets `project(Gamut VERSION ...)` in CMakeLists.txt, turns the Unreleased entries into `## [X.Y.Z] - <today, UTC>` under a new empty `## [Unreleased]`, updates the compare links at the bottom of CHANGELOG.md and runs `release.py check`. It refuses (and changes nothing) when the Unreleased section is empty, the version already has a section or the version is not SemVer. It never commits, tags or pushes.
+3. Commit (`chore(release): Gamut X.Y.Z`), push to `main`, wait for Gamut CI on that commit.
+4. Tag and push the tag.
+5. The release workflow checks the tag again and runs the shader, dependency and advisory gates. It builds on Linux, Windows and macOS while the web player builds (they no longer wait for it), packages each platform and smoke-runs the packaged CLI (`version`, `new`, `check`). It drafts the GitHub release.
+   - **Tests on the release build:** when a green Gamut CI or pre-release run exists for the tagged commit, those runs have already passed the GPU, editor and Studio suites on the same three runners, so the release build runs every other suite (`ctest -LE gpu`) instead of the whole hour again.
+   - **No green run found:** for example, the tag was pushed before CI finished. The full suite runs, as before.
+   - **Forcing the full suite:** set the repository variable `RELEASE_FULL_TESTS=1`.
+   - **Limitation:** in the short path the GPU suites ran on CI's Release and Debug builds, not on the RelWithDebInfo binaries that are packaged.
+6. The maintainer downloads at least one archive per platform, verifies `sha256sum -c SHA256SUMS.txt`, starts the editor from the archive, and publishes the draft.
+7. Afterwards: record in the release notes what was verified and on which machines.
 
 Dry run: Actions → "Gamut release" → Run workflow with a tag name builds and packages without creating a release (an unreleased version only warns in the check job); the archives are attached to the run as artifacts.
 
@@ -49,7 +61,7 @@ Dry run: Actions → "Gamut release" → Run workflow with a tag name builds and
 
 `.github/workflows/prerelease.yml` (ADR-1303) gives testers packaged builds of work that is not on `main` yet. `ci.yml` and `release.yml` are not involved.
 
-- **When it runs:** on every push to `systems-excellence` or a `prerelease/**` branch, or by hand (Actions → "Gamut pre-release"; untick publish for a build-only run).
+- **When it runs:** by hand from `main` (Actions → "Gamut pre-release" → Run workflow; untick publish for a build-only run), or on a push to a `prerelease/**` branch. Until 2026-12-27 it also ran on every push to `systems-excellence`, which has since been merged into `main` (ADR-1312).
 - **Version:** `python3 tools/release/release.py prerelease --run <N>` gives `<next minor>-pre.<YYYYMMDD>.<run>`, for example `0.3.0-pre.20261227.4`. This is a SemVer pre-release of the next minor, so it sorts before 0.3.0 and after every 0.2.x.
 - **Tag:** `pre-<version>`. It never starts with `v`, so `release.yml` does not run.
 - **Sanitizers:** the same ASan+UBSan and TSan runs as `ci.yml`. Publishing waits for them.

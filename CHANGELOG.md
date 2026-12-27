@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Build and release: CI runs the GPU, editor and Studio suites as parallel shards on every runner core; a release of a commit that already passed CI skips re-running those suites; release builds no longer wait for the web player; `tools/release/release.py prepare X.Y.Z` does the version and changelog edits of a release; all side branches were merged into `main`, where all work now happens (ADR-1312).
 - Added (experimental): the `embody` module makes powered ragdolls stand, balance against pushes, step, fall with protective reactions, tire and limp, for humans and four-legged creatures, with no bone-name rules. A 70 kg humanoid survives 70-80 N s chest pushes where a plain powered ragdoll cannot stand; C++ only for now (docs/EMBODIMENT.md, ADR-1311).
 - Added: per-bone control of powered ragdolls: `PhysicsWorld::ragdoll_bones`, `set_ragdoll_bone_drive` (target offset, stiffness, strength, gravity compensation) and `add_ragdoll_joint_torque`; feet lie along their toe joint and get a heel (`RagdollBone::behind`) (ADR-1310).
 - Inspector: start, pause and stop timers, and apply or remove attribute effects, by hand (ADR-1309).

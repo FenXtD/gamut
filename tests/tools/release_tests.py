@@ -91,6 +91,30 @@ class VersionTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, "no '## \\[0.3.0\\]"):
             release.check("v0.3.0", root)
 
+    def test_prepare_dates_unreleased_and_sets_version(self):
+        root = fake_root(self.tmp, version="0.3.0", changelog=CHANGELOG.replace(
+            "[Unreleased]: https://example.invalid", f"[Unreleased]: {release.REPO_URL}/compare/v0.3.0...main"))
+        self.assertEqual(release.prepare("0.4.0-rc.1", "2027-01-02", root), "v0.4.0-rc.1")
+        self.assertEqual(release.cmake_version(root), "0.4.0")
+        self.assertEqual(release.changelog_section("0.4.0-rc.1", root), ("2027-01-02", "### Added\n- next thing"))
+        self.assertEqual(release.changelog_section("Unreleased", root)[1], "")
+        log = (root / "CHANGELOG.md").read_text()
+        self.assertIn(f"[Unreleased]: {release.REPO_URL}/compare/v0.4.0-rc.1...main", log)
+        self.assertIn(f"[0.4.0-rc.1]: {release.REPO_URL}/compare/v0.3.0...v0.4.0-rc.1", log)
+        self.assertEqual(release.check("v0.4.0-rc.1", root), "0.4.0-rc.1")
+
+    def test_prepare_refuses_and_changes_nothing(self):
+        root = fake_root(self.tmp)
+        before = ((root / "CHANGELOG.md").read_text(), (root / "CMakeLists.txt").read_text())
+        for version, date in (("0.3.0", "2027-01-02"), ("nope", "2027-01-02"), ("0.4.0", "02-01-2027")):
+            with self.assertRaises(release.ReleaseError):
+                release.prepare(version, date, root)
+        (self.tmp / "e").mkdir()
+        empty = fake_root(self.tmp / "e", changelog=CHANGELOG.replace("### Added\n- next thing\n", ""))
+        with self.assertRaises(release.ReleaseError):
+            release.prepare("0.4.0", "2027-01-02", empty)
+        self.assertEqual(before, ((root / "CHANGELOG.md").read_text(), (root / "CMakeLists.txt").read_text()))
+
     def test_prerelease_tag_uses_core_version(self):
         root = fake_root(self.tmp, changelog=CHANGELOG.replace("## [0.3.0] - 2026-12-01", "## [0.3.0-rc.1] - 2026-12-01"))
         self.assertEqual(release.check("v0.3.0-rc.1", root), "0.3.0-rc.1")

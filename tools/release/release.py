@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Gamut release helper (docs/RELEASE_PROCESS.md). Standard library only.
 
+  release.py prepare 0.3.0                 set CMake VERSION, date the [Unreleased] CHANGELOG section as
+                                           [0.3.0], update the compare links, then print the commit,
+                                           tag and push commands (ADR-1312; pushes nothing itself)
   release.py check --tag v0.3.0            tag, CMake project VERSION and CHANGELOG agree
   release.py notes 0.3.0                   print that version's CHANGELOG section
   release.py prerelease --run 42           print the pre-release version of a branch build,
@@ -163,6 +166,54 @@ def check(tag: str, root: Path = ROOT) -> str:
     if not body:
         raise ReleaseError(f"CHANGELOG.md section [{version}] is empty")
     return version
+
+
+def prepare(version: str, date: str, root: Path = ROOT) -> str:
+    """Turns the [Unreleased] CHANGELOG section into `## [version] - date` (with a new empty
+    [Unreleased] above it), sets project(Gamut VERSION <x.y.z>) and updates the compare links.
+    Returns the tag. Changes nothing when any check fails."""
+    m = SEMVER.match(version)
+    if not m:
+        raise ReleaseError(f"'{version}' is not a semantic version")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        raise ReleaseError(f"date must be YYYY-MM-DD, got '{date}'")
+    core = ".".join(m.groups()[:3])
+    log_path, cmake_path = root / "CHANGELOG.md", root / "CMakeLists.txt"
+    text = log_path.read_text(encoding="utf-8")
+    try:
+        changelog_section(version, root)
+        raise ReleaseError(f"CHANGELOG.md already has a [{version}] section")
+    except ReleaseError as e:
+        if "already" in str(e):
+            raise
+    if not changelog_section("Unreleased", root)[1]:
+        raise ReleaseError("the [Unreleased] section of CHANGELOG.md is empty: nothing to release")
+    lines = text.split("\n")
+    head = next((i for i, l in enumerate(lines) if re.match(r"^## \[Unreleased\]\s*$", l)), None)
+    if head is None:
+        raise ReleaseError("CHANGELOG.md has no '## [Unreleased]' heading")
+    # The newest released version below [Unreleased] is what this release is compared against.
+    prev = next((mm.group(1) for l in lines[head + 1:] if (mm := re.match(r"^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}", l))), None)
+    lines[head:head + 1] = ["## [Unreleased]", "", f"## [{version}] - {date}"]
+    refs = [i for i, l in enumerate(lines) if l.startswith("[Unreleased]: ")]
+    if refs:
+        i = refs[0]
+        lines[i] = f"[Unreleased]: {REPO_URL}/compare/v{version}...main"
+        link = f"{REPO_URL}/compare/v{prev}...v{version}" if prev else f"{REPO_URL}/commits/v{version}"
+        lines.insert(i + 1, f"[{version}]: {link}")
+    cmake = cmake_path.read_text(encoding="utf-8")
+    new_cmake, n = re.subn(r"(project\(\s*Gamut\s+VERSION\s+)[0-9.]+", lambda mm: mm.group(1) + core, cmake, count=1)
+    if n != 1:
+        raise ReleaseError("CMakeLists.txt has no project(Gamut VERSION x.y.z)")
+    old_log = text
+    log_path.write_text("\n".join(lines), encoding="utf-8")
+    cmake_path.write_text(new_cmake, encoding="utf-8")
+    try:
+        return "v" + check("v" + version, root)
+    except ReleaseError:
+        log_path.write_text(old_log, encoding="utf-8")
+        cmake_path.write_text(cmake, encoding="utf-8")
+        raise
 
 
 def find_binary(build: Path, config: str, name: str, windows: bool) -> Path | None:
@@ -328,6 +379,9 @@ def package(build: Path, config: str, version: str, platform: str, out: Path, ex
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Gamut release helper")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    pp = sub.add_parser("prepare")
+    pp.add_argument("version", help="x.y.z or x.y.z-rc.N")
+    pp.add_argument("--date", help="release date YYYY-MM-DD (default: today, UTC)")
     c = sub.add_parser("check")
     c.add_argument("--tag", required=True)
     n = sub.add_parser("notes")
@@ -348,7 +402,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--web-player", type=Path, help="folder with gamut_web.{html,js,wasm} to ship as bin/web (ADR-0902)")
     args = ap.parse_args(argv)
     try:
-        if args.cmd == "check":
+        if args.cmd == "prepare":
+            import datetime
+            date = args.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+            tag = prepare(args.version, date)
+            v = tag[1:]
+            print(f"CMakeLists.txt and CHANGELOG.md now describe {v}. Next:")
+            print(f'  git commit -am "chore(release): Gamut {v}" && git push origin main')
+            print("  wait for Gamut CI on that commit to pass (the release then skips the GPU and editor suites)")
+            print(f'  git tag -a {tag} -m "Gamut {v}" && git push origin {tag}')
+        elif args.cmd == "check":
             print(f"release {check(args.tag)}: tag, CMakeLists.txt and CHANGELOG.md agree")
         elif args.cmd == "notes":
             print(release_notes(args.version))

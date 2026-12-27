@@ -182,8 +182,52 @@ gamut_add_test(gamut_render_tests
     LABELS render)
 target_compile_definitions(gamut_render_tests PRIVATE GAMUT_SHADER_SOURCE_DIR="${PROJECT_SOURCE_DIR}/engine/render/shaders")
 
-gamut_add_test(gamut_gpu_tests
-    SOURCES
+# Splits one doctest binary into SHARDS ctest entries (<name>_<i>of<n>) that run in parallel
+# (ADR-1312). Each shard runs a contiguous range of the test cases that pass FILTER, in source
+# order (--order-by=file with --first/--last), so every case runs exactly once; the last shard has
+# no upper bound, so cases added after configuring still run. The count only sizes the ranges.
+# Every shard gets its own temporary and user-data directories, so two shards never share a fixed
+# temp path or Studio's per-user files.
+function(gamut_add_sharded_test name exe filter shards)
+    set(_count 0)
+    foreach(_src ${ARGN})
+        file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${_src}" _cases REGEX "^[ \t]*TEST_CASE")
+        list(LENGTH _cases _n)
+        math(EXPR _count "${_count} + ${_n}")
+    endforeach()
+    if(shards LESS 2 OR _count LESS shards)
+        set(shards 1)
+    endif()
+    math(EXPR _per "(${_count} + ${shards} - 1) / ${shards}")
+    set(_names "")
+    foreach(_i RANGE 1 ${shards})
+        if(shards EQUAL 1)
+            set(_test ${name})
+            set(_range "")
+        else()
+            set(_test ${name}_${_i}of${shards})
+            math(EXPR _first "(${_i} - 1) * ${_per} + 1")
+            math(EXPR _last "${_i} * ${_per}")
+            set(_range --order-by=file --first=${_first})
+            if(_i LESS shards)
+                list(APPEND _range --last=${_last})
+            endif()
+        endif()
+        set(_box "${CMAKE_BINARY_DIR}/test_sandbox/${_test}")
+        file(MAKE_DIRECTORY "${_box}/tmp" "${_box}/config")
+        add_test(NAME ${_test} COMMAND ${exe} "-sf=${filter}" ${_range})
+        set_tests_properties(${_test} PROPERTIES ENVIRONMENT
+            "TMPDIR=${_box}/tmp;TMP=${_box}/tmp;TEMP=${_box}/tmp;XDG_CONFIG_HOME=${_box}/config;APPDATA=${_box}/config")
+        list(APPEND _names ${_test})
+    endforeach()
+    get_target_property(_stub ${exe} EXCLUDE_FROM_ALL) # gamut_add_test's stand-in for a partial build
+    if(_stub)
+        set_tests_properties(${_names} PROPERTIES DISABLED TRUE)
+    endif()
+    set(${name}_SHARDS ${_names} PARENT_SCOPE)
+endfunction()
+
+set(GAMUT_GPU_TEST_SOURCES
         render/gpu_fixture.cpp
         render/gpu_render_tests.cpp
         render/gpu_gles_tests.cpp
@@ -265,8 +309,15 @@ gamut_add_test(gamut_gpu_tests
         render/gpu_corrective_tests.cpp
         render/gpu_expression_tests.cpp
         render/gpu_eye_shading_tests.cpp
+)
+gamut_add_test(gamut_gpu_tests
+    SOURCES ${GAMUT_GPU_TEST_SOURCES}
     DEPS GAMUT::Runtime GAMUT::Platform GAMUT::Ui GAMUT::Procgen GAMUT::Project
-    LABELS gpu)
+    NO_TEST)
+# Three shards that run in parallel (ADR-1312); each starts its own device.
+gamut_add_sharded_test(gamut_gpu_tests gamut_gpu_tests "*" 3 ${GAMUT_GPU_TEST_SOURCES})
+set(GAMUT_GPU_CTEST_NAMES ${gamut_gpu_tests_SHARDS})
+set_tests_properties(${GAMUT_GPU_CTEST_NAMES} PROPERTIES LABELS gpu)
 target_compile_definitions(gamut_gpu_tests PRIVATE GAMUT_TEST_OUTPUT_DIR="${CMAKE_BINARY_DIR}/test_output"
     GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
@@ -294,6 +345,7 @@ gamut_add_test(gamut_mimic_gpu_tests
 target_compile_definitions(gamut_mimic_gpu_tests PRIVATE GAMUT_TEST_OUTPUT_DIR="${CMAKE_BINARY_DIR}/test_output"
     GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 endif()
+
 
 if(TARGET GAMUT::EditorCore)
 gamut_add_test(gamut_editor_tests
@@ -325,10 +377,15 @@ endif()
 # starts from a fresh device. Before the RHI bounded headless submits in flight (ADR-0249), one
 # process running every editor case reached Linux's default vm.max_map_count on lavapipe and
 # crashed inside the driver; the split also keeps a margin below that limit.
-add_test(NAME gamut_editor_tests COMMAND gamut_editor_tests "-sf=*editor_tests.cpp")
-add_test(NAME gamut_studio_tests COMMAND gamut_editor_tests "-sf=*studio_ux_tests.cpp,*studio2_tests.cpp,*studio3_tests.cpp")
-add_test(NAME gamut_editor_tools_tests COMMAND gamut_editor_tests "-sf=*gizmo_tests.cpp,*asset_store_tests.cpp,*code_editor_tests.cpp,*shortcut_tests.cpp,*viewport_tests.cpp")
-set_tests_properties(gamut_editor_tests gamut_studio_tests gamut_editor_tools_tests PROPERTIES LABELS "editor;gpu")
+# The groups are split further into shards (ADR-1312): on lavapipe the two long groups took 34 and
+# 26 minutes as single processes and set the length of the whole Linux test step.
+gamut_add_sharded_test(gamut_editor_tests gamut_editor_tests "*editor_tests.cpp" 4 editor/editor_tests.cpp)
+gamut_add_sharded_test(gamut_studio_tests gamut_editor_tests "*studio_ux_tests.cpp,*studio2_tests.cpp,*studio3_tests.cpp" 3
+    editor/studio_ux_tests.cpp editor/studio2_tests.cpp editor/studio3_tests.cpp)
+gamut_add_sharded_test(gamut_editor_tools_tests gamut_editor_tests
+    "*gizmo_tests.cpp,*asset_store_tests.cpp,*code_editor_tests.cpp,*shortcut_tests.cpp,*viewport_tests.cpp" 1)
+set(GAMUT_EDITOR_CTEST_NAMES ${gamut_editor_tests_SHARDS} ${gamut_studio_tests_SHARDS} ${gamut_editor_tools_tests_SHARDS})
+set_tests_properties(${GAMUT_EDITOR_CTEST_NAMES} PROPERTIES LABELS "editor;gpu")
 endif()
 endif()
 
@@ -796,7 +853,7 @@ gamut_add_test(gamut_procgen_tests
     LABELS procgen)
 
 # Golden images must not depend on the fonts installed on the test machine (ADR-0498).
-foreach(_gamut_fixed_fonts gamut_gpu_tests gamut_editor_tests gamut_studio_tests gamut_editor_tools_tests)
+foreach(_gamut_fixed_fonts ${GAMUT_GPU_CTEST_NAMES} ${GAMUT_EDITOR_CTEST_NAMES})
     if(TEST ${_gamut_fixed_fonts})
         set_property(TEST ${_gamut_fixed_fonts} APPEND PROPERTY ENVIRONMENT GAMUT_SYSTEM_FONTS=0)
     endif()

@@ -2,7 +2,7 @@ name: Commit attribution
 
 on:
   push:
-    branches: [main, systems-excellence, 'prerelease/**']
+    branches: [main, 'prerelease/**']
   pull_request:
 
 permissions:

@@ -3,14 +3,15 @@ name: Gamut pre-release
 # Separate from ci.yml (push: main) and release.yml (tags v*): it never runs for main and never
 # creates a v* tag, so the existing CI and release stack are unaffected.
 #
-# Every push to a listed branch: gates -> web player -> build + full tests on Linux, Windows and
+# Work happens on main (CONTRIBUTING.md); run this by hand from main, or push a prerelease/** branch.
+# Every run: gates -> web player -> build + full tests on Linux, Windows and
 # macOS -> package -> smoke-run the packaged CLI -> publish a GitHub *pre-release* tagged
 # pre-<X.Y.Z-pre.YYYYMMDD.N>. Only the newest KEEP pre-releases of this pipeline are kept.
 # workflow_dispatch (available once this file is on the default branch) builds and packages
 # without publishing.
 on:
   push:
-    branches: [systems-excellence, 'prerelease/**']
+    branches: ['prerelease/**']
   workflow_dispatch:
     inputs:
       publish:
@@ -102,6 +103,9 @@ jobs:
             platform: macos-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read # the web player artifact of this run
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -143,7 +147,20 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then export GAMUT_REQUIRE_GPU=1 SDL_VIDEO_DRIVER=offscreen; fi
-          ctest --test-dir build -C RelWithDebInfo --output-on-failure --parallel 2
+          tools/ci/ctest.sh --test-dir build -C RelWithDebInfo
+      - name: Wait for the web player
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 90); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=prerelease-web-player" --jq '.total_count' 2>/dev/null || echo 0)
+            if [ "${n:-0}" -gt 0 ]; then exit 0; fi
+            st=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name=="web") | .conclusion' 2>/dev/null || true)
+            if [ -n "$st" ] && [ "$st" != "success" ]; then echo "::error::the web job ended with: $st"; exit 1; fi
+            sleep 20
+          done
+          echo "::error::no web player artifact after 30 minutes"; exit 1
       - uses: actions/download-artifact@v8
         with:
           name: prerelease-web-player

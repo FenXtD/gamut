@@ -13258,3 +13258,34 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
   - The quadruped is checked only for standing and a 15 N s side push.
   - Fatigue rates are gameplay-scaled.
   - No claim of human-level realism is made: the numbers are regression baselines.
+
+### ADR-1312: One branch, sharded GPU and Studio suites, and releases that reuse a green CI run
+
+**Status:** Accepted
+
+**Context:** Gamut CI on `main` took about 100 minutes and a tagged release about 2 hours 10 minutes (release run 51886136039).
+- **Where the time went:** on Linux the Test step took 51 to 71 minutes of those jobs, and the build 12 to 28.
+- **Long poles:** three ctest entries ran as single processes on lavapipe. In the release run, `gamut_editor_tests` took 2,054 s, `gamut_studio_tests` 1,562 s and `gamut_gpu_tests` 1,112 s.
+- **Idle cores:** ctest ran with `--parallel 2` on hosted runners that have 4 cores (3 on macOS arm64).
+- **Duplicate tests:** the release ran the full suite again on a commit CI had usually just tested.
+- **Ordering:** the platform builds waited for the 8-minute web build before starting.
+- **Branches:** work was also spread over `studio-next`, `feat/embodiment` and `systems-excellence`, with clashing ADR numbers.
+
+**Decision:**
+- **One branch:** all branch work was merged into `main`, with ADRs renumbered 1307-1311 and a GCC `-Wtype-limits` failure from `studio-next` fixed on the way. CONTRIBUTING.md says to work on `main`. The pre-release pipeline runs by hand from `main` or on `prerelease/**` branches.
+- **Shards:** `gamut_add_sharded_test` (tests/CMakeLists.txt) registers 4 editor, 3 Studio and 3 GPU shards (`<suite>_<i>of<n>`).
+  - Each shard runs a contiguous range of the cases passing its filter, in source order (doctest `--order-by=file --first/--last`). The last range is open, so every case runs exactly once.
+  - Checked on `gamut_net_tests`: the ranges 1-20, 21-40 and 41- executed 20, 20 and 19 of its 59 cases, matching the whole-suite list. An empty range executes nothing and exits 0.
+  - Each shard gets its own `TMPDIR`/`TMP`/`TEMP`, `XDG_CONFIG_HOME` and `APPDATA` under `build/test_sandbox/<shard>`. Fixed temp names and Studio's per-user files are therefore never shared between processes running at the same time, which the old three editor processes already did.
+- **Parallelism:** `tools/ci/ctest.sh` runs ctest with one process per core (`GAMUT_CTEST_JOBS` overrides) in ci.yml build-and-test, release.yml and prerelease.yml.
+- **Release tests:** release.yml runs `ctest -LE gpu` instead of the whole suite when a successful `ci.yml` or `prerelease.yml` run exists for the tagged commit. Otherwise it runs the full suite. The repository variable `RELEASE_FULL_TESTS=1` forces the full suite.
+- **Release ordering:** release builds no longer wait for the web job. They wait for its artifact only before packaging, and publishing needs both.
+- **Release command:** `release.py prepare X.Y.Z` does the CMake and CHANGELOG edits of a release and prints the remaining git commands.
+
+**Consequences:**
+- **Not measured yet:** the expected gain is that the Linux test step drops from about an hour towards the length of its longest shard, and a release from a green commit no longer spends 50 minutes re-testing. These are expectations until the next CI and release runs measure them, and the next release-history entry records the real times.
+- **Shard startup:** each shard creates its own device and editor, so each pays a few seconds of startup.
+- **Order-dependent tests:** a test that only passed because an earlier case in the same process set something up now fails when it lands first in a shard. That is a test bug the split exposes.
+- **Short release path:** the GPU suites then ran on CI's Release and Debug builds, not on the packaged RelWithDebInfo binaries.
+- **Not changed:** the sanitizer jobs keep `--parallel 2` because of ASan and TSan memory use, and macOS shards still share `~/Library/Application Support/Gamut`, because `user_data_dir` reads `HOME` there.
+

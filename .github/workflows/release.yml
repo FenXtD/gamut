@@ -73,7 +73,9 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [check, web]
+    # Starts with web instead of after it (ADR-1312); the web player is only needed when packaging,
+    # long after the 8-minute web job has finished, and the package step waits for it.
+    needs: check
     strategy:
       # Every platform runs to the end, so one failing (or flaky) test shows all platforms'
       # failures in the same run instead of cancelling the others after half an hour.
@@ -88,6 +90,9 @@ jobs:
             platform: macos-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read # find a green CI run of the tagged commit, and the web player artifact
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -111,9 +116,41 @@ jobs:
           cmake --build build --config RelWithDebInfo --parallel "$jobs"
       - name: Test
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then export GAMUT_REQUIRE_GPU=1 SDL_VIDEO_DRIVER=offscreen; fi
-          ctest --test-dir build -C RelWithDebInfo --output-on-failure --parallel 2
+          # ADR-1312: when Gamut CI or the pre-release pipeline already passed on this exact commit
+          # (full suites, GPU and Studio included, on the same three runners), the release runs
+          # every suite except the GPU and editor ones on its RelWithDebInfo build. Without such a
+          # run it runs everything, as before. RELEASE_FULL_TESTS=1 (repository variable) forces it.
+          green=0
+          if [ "${{ vars.RELEASE_FULL_TESTS }}" != "1" ]; then
+            for wf in ci.yml prerelease.yml; do
+              n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" \
+                    --jq '.total_count' 2>/dev/null || echo 0)
+              if [ "${n:-0}" -gt 0 ]; then echo "A green $wf run already tested $GITHUB_SHA."; green=1; break; fi
+            done
+          fi
+          if [ "$green" = 1 ]; then
+            tools/ci/ctest.sh --test-dir build -C RelWithDebInfo -LE gpu
+          else
+            echo "No green CI run for $GITHUB_SHA: running the full suite."
+            tools/ci/ctest.sh --test-dir build -C RelWithDebInfo
+          fi
+      - name: Wait for the web player
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 90); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=web-player" --jq '.total_count' 2>/dev/null || echo 0)
+            if [ "${n:-0}" -gt 0 ]; then exit 0; fi
+            st=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name=="web") | .conclusion' 2>/dev/null || true)
+            if [ -n "$st" ] && [ "$st" != "success" ]; then echo "::error::the web job ended with: $st"; exit 1; fi
+            sleep 20
+          done
+          echo "::error::no web-player artifact after 30 minutes"; exit 1
       - uses: actions/download-artifact@v8
         with:
           name: web-player
@@ -143,7 +180,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [check, build]
+    needs: [check, web, build]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15

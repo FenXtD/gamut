@@ -95,9 +95,12 @@ User-visible changes also add a line under `## [Unreleased]` in [CHANGELOG.md](C
   hand work over for review, a patch, an Actions artifact, an issue or a comment works better.
 - Pull requests from forks are welcome. Pull requests from new branches in this repository need the
   maintainer's go-ahead first.
-- Pre-release branches are the exception: `systems-excellence` and `prerelease/**`, created by the
-  maintainer, build pre-releases through `.github/workflows/prerelease.yml` (docs/RELEASE_PROCESS.md,
-  ADR-1303). They are merged into `main` like any other work. `ci.yml` keeps running on `main` and on pull requests.
+- Everyone works on `main`. The former side branches (`studio-next`, `feat/embodiment`,
+  `systems-excellence`) were merged into `main` on 2026-12-27 (their ADRs renumbered 1307-1311) and
+  get no new work.
+- Pre-release builds come from `main` too: Actions -> "Gamut pre-release" -> Run workflow
+  (docs/RELEASE_PROCESS.md, ADR-1303). A `prerelease/**` branch also triggers it, for the
+  maintainer only. `ci.yml` runs on `main` and on pull requests.
 - Release tags are fine. Never force-push or delete `main`, and don't rewrite published history.
 
 ## Commit authorship

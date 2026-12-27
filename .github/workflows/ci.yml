@@ -177,9 +177,9 @@ jobs:
         run: |
           # Linux runners have Mesa lavapipe (software Vulkan): GPU tests must run there.
           if [ "$RUNNER_OS" = "Linux" ]; then export GAMUT_REQUIRE_GPU=1 SDL_VIDEO_DRIVER=offscreen; fi
-          # Two test binaries at a time: the three GPU/Studio suites alone took 20 of the 27 serial
-          # minutes on Linux Release. Frame-time gates stay RUN_SERIAL (tests/CMakeLists.txt).
-          ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure --parallel 2
+          # One test process per core, and the GPU, editor and Studio suites split into shards
+          # (ADR-1312): as single processes they set the length of the whole step on lavapipe.
+          tools/ci/ctest.sh --test-dir build -C ${{ matrix.build_type }}
       - name: GPU backend report
         shell: bash
         run: |
