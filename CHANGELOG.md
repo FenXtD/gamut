@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: the multiplayer tutorial's freeze tag aims where the player's Robot faces instead of the root's fixed heading, plays the freeze sound once per machine rather than once per player, and no longer claims velocity is replicated.
 - Fixed: the server's per-client message rate limit now refills by elapsed time, so a server below 60 fps no longer flags or kicks clients that stay within `message_rate` (ADR-1273).
 - Fixed: a client's mouse motion now reaches the server, so networked first-person characters turn there too instead of drifting from their clients; the network protocol is now version 8 (ADR-1272).
 - Added: compile-time checks pin the layout of every published plugin interface struct, so an accidental ABI change fails the build (ADR-1271).

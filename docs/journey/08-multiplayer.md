@@ -33,7 +33,7 @@ and every replicated entity.
 ## How a session works
 
 1. The server runs the game: scripts, physics, AI and Behaviours.
-2. Every entity with a `NetworkIdentity` is replicated: transform, velocity, network variables and
+2. Every entity with a `NetworkIdentity` is replicated: position and rotation, network variables and
    replicated components (Attributes, Inventory, Tags).
 3. One entity has `player_template` ticked on its NetworkIdentity. The server spawns a copy for each
    client and feeds it that client's input.
@@ -127,8 +127,12 @@ end
 function Tagger:shoot()
     local e = self.entity
     if not input.action_pressed("fire") then return end
+    -- The template's player script turns its Robot child to face where it walks (the model looks
+    -- along its +Z, the opposite of world_forward); the root itself never turns.
+    local robot = e:find_child("Robot")
+    local aim = if robot then -robot.world_forward else e.world_forward
     local hit = net.rewind_raycast(e.world_position + vector.create(0, 1.2, 0),
-                                   e.world_forward, self.range, nil, e)
+                                   aim, self.range, nil, e)
     local victim = hit and hit.root
     if victim and victim.valid and victim:get_net("frozen") ~= nil then
         victim:set_net("frozen", self.freeze_time)
@@ -150,8 +154,10 @@ function Tagger:hand_over()
     end
 end
 
+-- Every script with on_net_message receives every message, so each player's Tagger hears
+-- "frozen"; only the one on this machine's own player plays the sound.
 function Tagger:on_net_message(name)
-    if name == "frozen" then audio.play("audio/freeze.ogg", { volume = 0.8 }) end
+    if name == "frozen" and self.entity:is_local() then audio.play("audio/freeze.ogg", { volume = 0.8 }) end
 end
 
 return Tagger
