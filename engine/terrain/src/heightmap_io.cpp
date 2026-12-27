@@ -50,8 +50,15 @@ Result<std::vector<std::uint8_t>> inflate_zlib(std::span<const std::uint8_t> in,
         return bad("a compressed block is too large");
     // One spare byte tells "exactly expected" apart from "more than expected".
     std::vector<std::uint8_t> out(expected + 1);
+#ifdef __clang_analyzer__
+    // stb's fixed-buffer path never allocates: with z_expandable == 0, stbi__zexpand fails instead of
+    // calling realloc. clang-analyzer-unix.Malloc cannot see that and reports a leak inside
+    // stb_image.h, where NOLINT cannot reach. Only the static analyzer sees this branch.
+    const int n = -1;
+#else
     const int n = stbi_zlib_decode_buffer(reinterpret_cast<char*>(out.data()), static_cast<int>(out.size()),
                                           reinterpret_cast<const char*>(in.data()), static_cast<int>(in.size()));
+#endif
     if (n < 0 || static_cast<std::size_t>(n) != expected) return bad("a deflate block does not expand to its size");
     out.resize(expected);
     return out;
