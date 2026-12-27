@@ -13109,3 +13109,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** Detecting aliasing by address works only for whole components, not for fields or other arguments that point into a column. Reserving before the move does not cover the swap-remove case.
 - **Evidence:** `gamut_ecs_tests` "add and create_with copy from components the structural change relocates" failed (3 of 6 checks) before the change and passes after; the full ECS suite (15 cases) and every dependent suite pass.
 - **Consequences:** One extra move per component on these paths. Its cost is not benchmarked: the sandbox build is Debug, and a Release benchmark is still to do.
+
+### ADR-1303: Pre-release builds from a branch, separate from main CI and tagged releases
+
+- **Status:** Accepted (2026-12-27).
+- **Context:** Release candidates are tagged by hand from `main` (`v*` tags run `release.yml`). Large changes worked on away from `main` had no packaged builds for testers, and running them through `ci.yml` would change the workflow every contributor depends on.
+- **Decision:**
+  - `.github/workflows/prerelease.yml` runs on pushes to `systems-excellence` and `prerelease/**`, and by hand.
+  - Gate job: the version, commit attribution for the branch's own commits, release-tool tests, docs lint, shaders, dependency pins and advisories.
+  - Build job: Linux, Windows and macOS (RelWithDebInfo, full ctest, package, smoke-run the packaged CLI), plus a WebAssembly build.
+  - Publish job: an SBOM and `SHA256SUMS.txt` to a GitHub pre-release tagged `pre-<version>`. The version is `<next minor>-pre.<YYYYMMDD>.<run>`, from `release.py prerelease`.
+  - Tags start with `pre-`, never `v`, so `release.yml` is never triggered. Only the five newest `pre-*` pre-releases are kept.
+  - `ci.yml` and `release.yml` are untouched.
+  - Fixed on the way: `commit-attribution.yml` escaped its `${{ }}` expressions, so pushes saw `EVENT_NAME=\push` and always checked every commit in history.
+- **Alternatives:** Nightly tags from `main` would publish work before review. Draft releases would not be downloadable by testers without repository access.
+- **Evidence:** `tests/tools/release_tests.py`: 12 pass, including the prerelease version, bad-input and notes tests. Workflow YAML parses; the first hosted run's result is recorded in the release history once it finishes.
+- **Consequences:** Pre-releases are unsigned (like releases, RELEASE_PROCESS.md). They carry hosted-runner test results only: no physical GPU.

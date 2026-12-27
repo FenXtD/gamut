@@ -22,6 +22,8 @@ What has actually been executed on each platform, as of 2026-11-22 (rows checked
 
 Status labels used in docs: **verified** (executed and checked on that platform), **builds** (compiles and links, possibly runs non-GPU tests), **untested** (code exists, never executed), **not supported**.
 
+Pre-release builds (ADR-1303, RELEASE_PROCESS.md) run on the same hosted runners as releases, so they add no hardware coverage. The systems-excellence work of 2026-12-27 (ADR-1299 to ADR-1302) was tested locally in a 2-core Linux sandbox (Debug, GCC). No GPU suite was run there, and no physical GPU was used.
+
 ## Known platform gaps
 
 - Windows rendering has never been executed: CI runners have no GPU driver, and no Windows machine with a GPU was available. Treat the Windows editor and player as **builds, untested**.

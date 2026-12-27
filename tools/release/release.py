@@ -4,6 +4,9 @@
 
   release.py check --tag v0.3.0            tag, CMake project VERSION and CHANGELOG agree
   release.py notes 0.3.0                   print that version's CHANGELOG section
+  release.py prerelease --run 42           print the pre-release version of a branch build,
+                                           e.g. 0.3.0-pre.20261227.42 (docs/RELEASE_PROCESS.md)
+  release.py prerelease --run 42 --notes   print its notes: the [Unreleased] CHANGELOG section
   release.py package --build build --config RelWithDebInfo --version 0.3.0 --platform linux-x86_64 --out dist
                                            stage binaries + docs, split debug symbols into a
                                            separate archive, write SHA256SUMS.txt
@@ -92,6 +95,55 @@ def release_notes(version: str, root: Path = ROOT, limit: int = NOTES_LIMIT) -> 
     left = sum(1 for l in lines[len(kept):] if l.startswith("- "))
     return "\n".join(kept) + (f"\n\n... and {left} more entries. The full list is in "
                               f"[CHANGELOG.md]({full}).")
+
+
+def next_minor(version: str) -> str:
+    """0.2.0 -> 0.3.0: the version a development build of main or a branch leads towards."""
+    m = SEMVER.match(version)
+    if not m:
+        raise ReleaseError(f"'{version}' is not a semantic version")
+    major, minor = int(m.group(1)), int(m.group(2))
+    return f"{major}.{minor + 1}.0"
+
+
+PRERELEASE_TAG_PREFIX = "pre-"
+
+
+def prerelease_version(run: int, date: str, base: str | None = None, root: Path = ROOT) -> str:
+    """Version of a pre-release build: <base>-pre.<YYYYMMDD>.<run>.
+
+    base defaults to the minor version after CMakeLists.txt's, so a pre-release always sorts after
+    the last tagged release candidate and before the release it leads to (SemVer 11.4). Pre-release
+    tags are `pre-<version>`, never `v...`, so release.yml (on: tags v*) does not start for them.
+    """
+    if run < 1:
+        raise ReleaseError(f"run number must be positive, got {run}")
+    if not re.fullmatch(r"\d{8}", date):
+        raise ReleaseError(f"date must be YYYYMMDD, got '{date}'")
+    core = base or next_minor(cmake_version(root))
+    m = SEMVER.match(core)
+    if not m or m.group(4):
+        raise ReleaseError(f"pre-release base must be a plain x.y.z version, got '{core}'")
+    version = f"{core}-pre.{date}.{run}"
+    if not SEMVER.match(version):
+        raise ReleaseError(f"'{version}' is not a semantic version")
+    return version
+
+
+def prerelease_notes(root: Path = ROOT, limit: int = NOTES_LIMIT) -> str:
+    """The [Unreleased] changelog section, cut like release_notes, for a pre-release body."""
+    body = changelog_section("Unreleased", root)[1] or "(no entries under [Unreleased] yet)"
+    if len(body) <= limit:
+        return body
+    kept, size = [], 0
+    for line in body.splitlines():
+        if size + len(line) + 1 > limit:
+            break
+        kept.append(line)
+        size += len(line) + 1
+    while kept and (not kept[-1].strip() or kept[-1].startswith("#")):
+        kept.pop()
+    return "\n".join(kept) + "\n\n... the full list is in CHANGELOG.md."
 
 
 def check(tag: str, root: Path = ROOT) -> str:
@@ -280,6 +332,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--tag", required=True)
     n = sub.add_parser("notes")
     n.add_argument("version")
+    pr = sub.add_parser("prerelease")
+    pr.add_argument("--run", required=True, type=int, help="CI run number (github.run_number)")
+    pr.add_argument("--date", help="build date YYYYMMDD (default: today, UTC)")
+    pr.add_argument("--base", help="x.y.z the pre-release leads to (default: next minor after CMakeLists.txt)")
+    pr.add_argument("--notes", action="store_true", help="print the [Unreleased] notes instead of the version")
     p = sub.add_parser("package")
     p.add_argument("--build", required=True, type=Path)
     p.add_argument("--config", default="RelWithDebInfo")
@@ -295,6 +352,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"release {check(args.tag)}: tag, CMakeLists.txt and CHANGELOG.md agree")
         elif args.cmd == "notes":
             print(release_notes(args.version))
+        elif args.cmd == "prerelease":
+            if args.notes:
+                print(prerelease_notes())
+            else:
+                import datetime
+                date = args.date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+                print(prerelease_version(args.run, date, args.base))
         else:
             args.out.mkdir(parents=True, exist_ok=True)
             for a in package(args.build, args.config, args.version, args.platform, args.out,

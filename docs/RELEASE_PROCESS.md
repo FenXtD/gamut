@@ -45,6 +45,19 @@ Symbol archives are what turn crash-report frames into function names (`tools/cr
 
 Dry run: Actions → "Gamut release" → Run workflow with a tag name builds and packages without creating a release (an unreleased version only warns in the check job); the archives are attached to the run as artifacts.
 
+## Pre-release builds
+
+`.github/workflows/prerelease.yml` (ADR-1303) gives testers packaged builds of work that is not on `main` yet. `ci.yml` and `release.yml` are not involved.
+
+- **When it runs:** on every push to `systems-excellence` or a `prerelease/**` branch, or by hand (Actions → "Gamut pre-release"; untick publish for a build-only run).
+- **Version:** `python3 tools/release/release.py prerelease --run <N>` gives `<next minor>-pre.<YYYYMMDD>.<run>`, for example `0.3.0-pre.20261227.4`. This is a SemVer pre-release of the next minor, so it sorts before 0.3.0 and after every 0.2.x.
+- **Tag:** `pre-<version>`. It never starts with `v`, so `release.yml` does not run.
+- **Contents:** the same archives, symbols, SBOM and `SHA256SUMS.txt` as a release, after the full test suite on each runner and a packaged CLI smoke run. A WebAssembly build is checked as well.
+- **Notes:** the Unreleased section of CHANGELOG.md, truncated.
+- **Retention:** only the five newest `pre-*` pre-releases and their tags are kept; older ones are deleted.
+- **Gate:** commit attribution on the branch's own commits (`origin/main..HEAD`), release-tool tests, docs lint, shader and dependency checks.
+- **Caveat:** pre-releases are unsigned and validated only on hosted runners (no physical GPU). Do not announce them as releases.
+
 ## Release history
 
 0.2.0-rc.1 (2026-12-25) is the first tag: a release candidate cut from the `release/0.2.0` branch, built by run [51805499151](https://github.com/FenXtD/gamut/actions/runs/51805499151) (all jobs passed) and published as a [GitHub pre-release](https://github.com/FenXtD/gamut/releases/tag/v0.2.0-rc.1) with Windows, macOS, Linux and web archives, symbols, an SBOM and `SHA256SUMS.txt`. Before it, a dry run on 2026-12-24 ([51629694162](https://github.com/FenXtD/gamut/actions/runs/51629694162)) failed on a MIMIC timing budget on the Windows runner, fixed in 9e20954. Earlier, two dry runs were made on 2026-11-18: [44313240171](https://github.com/FenXtD/gamut/actions/runs/44313240171) found the Windows crash-log and exception-reason problems fixed in 25314ce. In [44321781036](https://github.com/FenXtD/gamut/actions/runs/44321781036) the check job and the Linux and Windows packaging jobs passed, but the macOS job was cancelled after 15 minutes with no failing step.

@@ -118,6 +118,38 @@ class VersionTests(unittest.TestCase):
             self.assertTrue(not line or line.startswith("- entry") or line.startswith("..."), line)
         self.assertEqual(release.release_notes("0.3.0", root), release.changelog_section("0.3.0", root)[1])
 
+    def test_prerelease_version_leads_to_next_minor(self):
+        root = fake_root(self.tmp, version="0.2.0")
+        v = release.prerelease_version(42, "20261227", root=root)
+        self.assertEqual(v, "0.3.0-pre.20261227.42")
+        self.assertRegex(v, release.SEMVER)
+        self.assertEqual(release.prerelease_version(7, "20261227", base="1.0.0", root=root), "1.0.0-pre.20261227.7")
+        # Pre-release tags must never look like release tags, or release.yml (tags: v*) would start.
+        self.assertFalse((release.PRERELEASE_TAG_PREFIX + v).startswith("v"))
+
+    def test_prerelease_version_rejects_bad_input(self):
+        root = fake_root(self.tmp)
+        for kwargs, why in [({"run": 0, "date": "20261227"}, "positive"),
+                            ({"run": 1, "date": "2026-12-27"}, "YYYYMMDD"),
+                            ({"run": 1, "date": "20261227", "base": "1.0.0-rc.1"}, "plain"),
+                            ({"run": 1, "date": "20261227", "base": "1.0"}, "plain")]:
+            with self.subTest(**kwargs):
+                with self.assertRaisesRegex(release.ReleaseError, why):
+                    release.prerelease_version(root=root, **kwargs)
+
+    def test_prerelease_notes_are_the_unreleased_section(self):
+        root = fake_root(self.tmp)
+        notes = release.prerelease_notes(root)
+        self.assertIn("- next thing", notes)
+        self.assertNotIn("crash reports", notes)
+        empty = fake_root(Path(tempfile.mkdtemp(dir=self.tmp)), changelog="# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n- x\n")
+        self.assertIn("no entries", release.prerelease_notes(empty))
+        long = "\n".join(f"- entry {i} " + "x" * 50 for i in range(100))
+        big = fake_root(Path(tempfile.mkdtemp(dir=self.tmp)), changelog=f"# Changelog\n\n## [Unreleased]\n\n{long}\n")
+        cut = release.prerelease_notes(big, limit=1000)
+        self.assertLess(len(cut), 1200)
+        self.assertNotIn("- entry 99 ", cut)
+
     def test_repository_changelog_and_version_parse(self):
         self.assertRegex(release.cmake_version(), r"^\d+\.\d+\.\d+$")
         self.assertIn("## [Unreleased]", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))

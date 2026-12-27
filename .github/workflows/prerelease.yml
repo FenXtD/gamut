@@ -1,0 +1,222 @@
+name: Gamut pre-release
+# Pre-release builds of integration branches (docs/RELEASE_PROCESS.md, "Pre-release builds").
+# Separate from ci.yml (push: main) and release.yml (tags v*): it never runs for main and never
+# creates a v* tag, so the existing CI and release stack are unaffected.
+#
+# Every push to a listed branch: gates -> web player -> build + full tests on Linux, Windows and
+# macOS -> package -> smoke-run the packaged CLI -> publish a GitHub *pre-release* tagged
+# pre-<X.Y.Z-pre.YYYYMMDD.N>. Only the newest KEEP pre-releases of this pipeline are kept.
+# workflow_dispatch (available once this file is on the default branch) builds and packages
+# without publishing.
+on:
+  push:
+    branches: [systems-excellence, 'prerelease/**']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a GitHub pre-release (otherwise artifacts only)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+# A newer push supersedes a running pre-release build of the same branch.
+concurrency:
+  group: prerelease-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  KEEP: 5
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPRESS: 'true'
+  LINUX_DEPS: >-
+    ninja-build libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+    libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev
+    libdecor-0-dev libasound2-dev libpulse-dev libdrm-dev libgbm-dev libudev-dev
+    mesa-vulkan-drivers libvulkan1 libgles2 xvfb binutils ccache
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Pre-release version
+        id: v
+        run: |
+          v=$(python3 tools/release/release.py prerelease --run "${{ github.run_number }}")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Pre-release version: $v" >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit attribution (commits on this branch that main does not have)
+        run: |
+          git fetch --no-tags origin main
+          python3 tools/lint/check_commit_attribution.py --range "origin/main..HEAD"
+      - name: Release tooling tests
+        run: python3 tests/tools/release_tests.py
+      - name: Documentation lint
+        run: python3 tools/lint/check_docs.py
+      - name: Generated shaders match sources
+        run: python3 tools/shaders/compile_shaders.py --check
+      - name: Dependency pins and advisories
+        run: |
+          python3 tools/deps/gamut_deps.py check
+          python3 tools/deps/gamut_deps.py osv
+
+  web:
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+          "$HOME/emsdk/emsdk" install latest && "$HOME/emsdk/emsdk" activate latest
+      - name: Build the web player
+        run: |
+          source "$HOME/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DGAMUT_BUILD_TOOLS=OFF \
+            -DGAMUT_BUILD_TESTS=OFF -DGAMUT_BUILD_SAMPLES=OFF -DGAMUT_BUILD_BENCHMARKS=OFF
+          cmake --build build-web --target gamut_web --parallel "$(nproc)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prerelease-web-player
+          path: build-web/bin/web/gamut_web.*
+          if-no-files-found: error
+
+  build:
+    needs: [gate, web]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: windows-latest
+            platform: windows-x86_64
+          - os: macos-latest
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - name: Install ccache
+        if: runner.os == 'macOS'
+        run: brew install ccache
+      - name: Compiler cache
+        if: runner.os != 'Windows'
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: prerelease-ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: prerelease-ccache-${{ matrix.os }}-
+      - name: Configure (RelWithDebInfo)
+        shell: bash
+        run: |
+          gen=(); launch=()
+          if [ "$RUNNER_OS" = "Linux" ]; then gen=(-G Ninja); fi
+          if [ "$RUNNER_OS" != "Windows" ]; then launch=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
+          tools/ci/retry.sh cmake -S . -B build "${gen[@]}" "${launch[@]}" -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DGAMUT_BUILD_TESTS=ON -DGAMUT_WARNINGS_AS_ERRORS=ON -DGAMUT_BUILD_BENCHMARKS=OFF
+      - name: Build
+        shell: bash
+        run: |
+          jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+          cmake --build build --config RelWithDebInfo --parallel "$jobs"
+      - name: Save compiler cache
+        if: runner.os != 'Windows'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: prerelease-ccache-${{ matrix.os }}-${{ github.sha }}
+      - name: Test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then export GAMUT_REQUIRE_GPU=1 SDL_VIDEO_DRIVER=offscreen; fi
+          ctest --test-dir build -C RelWithDebInfo --output-on-failure --parallel 2
+      - uses: actions/download-artifact@v8
+        with:
+          name: prerelease-web-player
+          path: web-player
+      - name: Package with separate symbols
+        shell: bash
+        run: |
+          python tools/release/release.py package --build build --config RelWithDebInfo \
+            --version "${{ needs.gate.outputs.version }}" --platform ${{ matrix.platform }} --out dist \
+            --web-player web-player
+          mv dist/SHA256SUMS.txt dist/SHA256SUMS-${{ matrix.platform }}.txt
+      - name: Packaged CLI runs
+        shell: bash
+        run: |
+          dir="dist/gamut-${{ needs.gate.outputs.version }}-${{ matrix.platform }}/bin"
+          "$dir/gamut" version
+          "$dir/gamut" new dist/smoke --template 2d
+          "$dir/gamut" check dist/smoke
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prerelease-${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS-*.txt
+          if-no-files-found: error
+
+  publish:
+    needs: [gate, build]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: prerelease-*
+          path: dist
+          merge-multiple: true
+      - name: SBOM and checksums
+        run: |
+          v="${{ needs.gate.outputs.version }}"
+          rm -f dist/gamut_web.*
+          python3 tools/deps/gamut_deps.py sbom --out "dist/gamut-$v-sbom.cdx.json"
+          cat dist/SHA256SUMS-*.txt > dist/SHA256SUMS.txt
+          rm dist/SHA256SUMS-*.txt
+          (cd dist && sha256sum gamut-*-sbom.cdx.json >> SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+      - name: Publish GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ needs.gate.outputs.version }}"
+          tag="pre-$v"
+          {
+            echo "Automated pre-release of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::12} (run ${{ github.run_id }})."
+            echo "Not a release: built and tested on GitHub-hosted runners only (software Vulkan on Linux);"
+            echo "no physical-GPU validation, no code signing. See docs/KNOWN_LIMITATIONS.md."
+            echo
+            echo "## Unreleased changes"
+            echo
+            python3 tools/release/release.py prerelease --run "${{ github.run_number }}" --notes
+          } > notes.md
+          gh release create "$tag" dist/* --prerelease --target "$GITHUB_SHA" \
+            --title "Gamut $v (pre-release, ${GITHUB_REF_NAME})" --notes-file notes.md
+      - name: Keep only the newest pre-releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only releases this pipeline made (tag pre-*, marked pre-release) are ever deleted.
+          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | startswith("pre-")))] | sort_by(.createdAt) | reverse | .[env.KEEP|tonumber:] | .[].tagName' |
+          while read -r old; do
+            [ -n "$old" ] && gh release delete "$old" --yes --cleanup-tag
+          done

@@ -95,6 +95,9 @@ User-visible changes also add a line under `## [Unreleased]` in [CHANGELOG.md](C
   hand work over for review, a patch, an Actions artifact, an issue or a comment works better.
 - Pull requests from forks are welcome. Pull requests from new branches in this repository need the
   maintainer's go-ahead first.
+- Pre-release branches are the exception: `systems-excellence` and `prerelease/**`, created by the
+  maintainer, build pre-releases through `.github/workflows/prerelease.yml` (docs/RELEASE_PROCESS.md,
+  ADR-1303). They are merged into `main` like any other work. `ci.yml` keeps running on `main` and on pull requests.
 - Release tags are fine. Never force-push or delete `main`, and don't rewrite published history.
 
 ## Commit authorship
