@@ -257,11 +257,34 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
             shadow_test = true;
         }
     }
+    // Local shadow lights (ADR-1283): a point or spot light whose range reaches the view can
+    // throw the shadow of hair outside the view into it, so such hair stays while its box is in
+    // the light's range. The range sphere is a conservative stand-in for a spot light's cone.
+    struct LocalCaster {
+        Vec3 position;
+        float range;
+    };
+    std::vector<LocalCaster> local_casters;
+    if (cull && rs.local_shadows) {
+        const auto add = [&](Vec3 p, float range, bool shadows, float intensity) {
+            if (!shadows || !(intensity > 0) || !(range > 0) || !std::isfinite(range)) return;
+            const Vec3 r{range, range, range};
+            if (view_frustum.intersects(Aabb{p - r, p + r})) local_casters.push_back({p, range});
+        };
+        for (const auto& l : renderer.added_point_lights()) add(l.position, l.range, l.cast_shadows, l.intensity);
+        for (const auto& l : renderer.added_spot_lights()) add(l.position, l.range, l.cast_shadows, l.intensity);
+    }
     const auto in_view = [&](const Aabb& b) {
         if (!cull || !b.valid()) return true;
         const Vec3 c = b.center(), e = b.extents();
         if (!box_outside(view_frustum, c, e, {})) return true;
-        return shadow_test && !box_outside(shadow_frustum, c, e, shadow_sweep);
+        if (shadow_test && !box_outside(shadow_frustum, c, e, shadow_sweep)) return true;
+        for (const LocalCaster& l : local_casters) {
+            const Vec3 d{std::max(std::fabs(l.position.x - c.x) - e.x, 0.0f), std::max(std::fabs(l.position.y - c.y) - e.y, 0.0f),
+                         std::max(std::fabs(l.position.z - c.z) - e.z, 0.0f)};
+            if (dot(d, d) <= l.range * l.range) return true; // the box reaches into the light's range
+        }
+        return false;
     };
     std::vector<groom::Capsule> body; // this groom's body colliders, world space
     w.each<groom::GroomComponent, scene::WorldTransform>(

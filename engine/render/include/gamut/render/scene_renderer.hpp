@@ -154,7 +154,7 @@ struct Material {
     // default), and invalid handles bind white.
     std::array<rhi::TextureHandle, 4> shader_textures{};
     std::uint8_t shader_texture_count{0};
-    // Bit i: slot i is a sampler2DArray (ADR-1282); an invalid handle there binds a one-layer
+    // Bit i: slot i is a sampler2DArray (ADR-1283); an invalid handle there binds a one-layer
     // array of the slot's default instead of a 2D texture.
     std::uint8_t shader_texture_arrays{0};
     // Vertex alpha normally multiplies opacity. As a coverage mask it instead marks where the
@@ -193,7 +193,7 @@ enum class FogMode : std::uint8_t { None, Linear, Exponential, ExponentialSquare
 //   uniform float wind : hint_range(0, 2) = 0.5;   // -> shader_params slot 0, .x
 //   uniform vec3 tint : source_color = vec3(1, 0.5, 0);
 //   uniform sampler2D noise : hint_default_black;  // -> shader texture slot 0
-//   uniform sampler2DArray layers;                 // -> a texture array slot (ADR-1282)
+//   uniform sampler2DArray layers;                 // -> a texture array slot (ADR-1283)
 // Parameters take the four shader_params slots in order (float .x, vec2 .xy, vec3 .xyz, vec4);
 // textures take up to four texture slots (one on GLES). Both work in surface() and vertex().
 // A sampler2DArray slot takes a 2D texture array: engine systems (terrain layers) bind arrays
@@ -223,7 +223,7 @@ struct SurfaceTextureDecl {
     std::string name;
     std::uint8_t slot{0};
     SurfaceTextureDefault fallback{SurfaceTextureDefault::White};
-    bool array{false}; // sampler2DArray (ADR-1282)
+    bool array{false}; // sampler2DArray (ADR-1283)
     std::uint32_t line{0};
 };
 struct SurfaceDeclarations {
@@ -1286,6 +1286,10 @@ public:
     void add_point_light(const PointLight& light);
     void add_area_light(const AreaLight& light);
     void add_spot_light(const SpotLight& light);
+    // The local lights added since begin() (ADR-1283: groom culling keeps offscreen hair that
+    // shadows the view from one of them).
+    [[nodiscard]] std::span<const PointLight> added_point_lights() const noexcept { return points_; }
+    [[nodiscard]] std::span<const SpotLight> added_spot_lights() const noexcept { return spots_; }
     // Light cookies (ADR-0195). The image is resampled to kCookieSize x kCookieSize RGBA8 (sRGB) and
     // kept on the GPU until removed; `key` is any non-zero id (the runtime uses the texture UUID).
     // Registering the same key again replaces the image. Fails when kMaxCookies are registered.

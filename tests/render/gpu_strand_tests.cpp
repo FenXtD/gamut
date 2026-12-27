@@ -569,6 +569,31 @@ TEST_CASE("gpu strands: Groom components draw through scene extraction with dist
         runtime::ExtractStats unshadowed;
         (void)shoot(away, "groom_unshadowed", unshadowed);
         CHECK(unshadowed.groom_strands == 0);
+        // ADR-1283: a shadowing point light whose range reaches both the hair behind the camera
+        // and the view keeps the hair for the light's shadow map; out of reach, or unshadowed,
+        // it is culled again.
+        const scene::Entity lamp = s.create("Lamp");
+        auto& lamp_light = s.world().add<scene::LightComponent>(lamp);
+        lamp_light.type = scene::LightComponent::Type::Point;
+        lamp_light.intensity = 20.0f;
+        lamp_light.range = 4.0f;
+        lamp_light.shadows = true;
+        s.world().get<scene::Transform>(lamp)->position = {0, 1.8f, 1.5f};
+        s.update_transforms();
+        runtime::ExtractStats lamp_kept;
+        (void)shoot(away, "groom_lamp_shadow", lamp_kept);
+        CHECK(lamp_kept.groom_strands > 0);
+        s.world().get<scene::LightComponent>(lamp)->shadows = false;
+        runtime::ExtractStats lamp_unshadowed;
+        (void)shoot(away, "groom_lamp_unshadowed", lamp_unshadowed);
+        CHECK(lamp_unshadowed.groom_strands == 0);
+        s.world().get<scene::LightComponent>(lamp)->shadows = true;
+        s.world().get<scene::Transform>(lamp)->position = {0, 1.8f, 9.0f}; // in view, hair out of its range
+        s.update_transforms();
+        runtime::ExtractStats lamp_far;
+        (void)shoot(away, "groom_lamp_far", lamp_far);
+        CHECK(lamp_far.groom_strands == 0);
+        s.destroy(lamp);
         s.world().get<scene::LightComponent>(sun)->shadows = true;
         sun_t->rotation = math::Quat::axis_angle({1, 0, 0}, -0.9f);
         s.update_transforms();
