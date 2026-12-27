@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: 3D doors opened by a Trigger Animate action keep their collision and follow the swing: the solid colliders move to the animated leaf as kinematic copies instead of turning passable at once (ADR-1371).
 - Added: Gamut's glTF importer reads `MSFT_lod`. Levels that reuse LOD 0's vertices (as MIMIC's baked LODs do) become the mesh's LODs at their exported error (`extras.gamut_lod_error`, or estimated from `MSFT_screencoverage`) instead of separate meshes. The Character Creator now bakes LODs with the expressions, as `gamut body --lods` does (ADR-1369).
 - Changed: first-person crouching now shrinks the character capsule so players fit under low gaps, and they stay crouched until there is headroom; new `PhysicsWorld::set_character_height` (ADR-1370).
 - Added: Trigger Show and Hide also switch decals, fog volumes, line and trail renderers, and stop or restart audio sources; `entity:set_visible` and `entity:visible` accept decals, fog volumes, line and trail renderers (ADR-1368).

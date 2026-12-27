@@ -305,6 +305,17 @@ struct TriggerComponent {
     // runtime
     bool open{false};             // Animate: `animation` played last
     std::vector<Uuid> opened_colliders; // colliders made passable on opening, made solid again on closing
+    // Swinging doors (ADR-1371): local poses of the target's descendants when it first opened, watched
+    // for `swing_wait` more steps to find the node the clip moves; `swing` once the solid 3D
+    // colliders ride that node (as kinematic copies on a child of it) for good.
+    struct SwingPose {
+        Uuid id;
+        math::Vec3 position;
+        math::Quat rotation;
+    };
+    std::vector<SwingPose> swing_rest;
+    int swing_wait{0};
+    bool swing{false};
     bool inside{false};
     bool fired{false};
     bool used{false};             // pressed during this visit

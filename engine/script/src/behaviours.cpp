@@ -19,6 +19,7 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <mutex>
 
 namespace gamut::script {
@@ -1778,19 +1779,48 @@ void animate_target(ScriptHost::Impl& h, Scene& s, Entity tr, Entity target) {
         if (!played) warn_once(h, tr, std::format("Trigger '{}': '{}' has no clip '{}'", name_of(s, tr), name_of(s, a), clip));
     }
     c = s.world().get<TriggerComponent>(tr);
-    if (c->passable_when_open && opening && !c->open) {
-        c->opened_colliders.clear();
+    // Makes the target's solid colliders (target and descendants) triggers, remembering which.
+    const auto make_passable = [&](bool three_d, bool two_d) {
         std::vector<Entity> stack{target};
         while (!stack.empty()) {
             const Entity e = stack.back();
             stack.pop_back();
             bool changed = false;
-            if (auto* col = s.world().get<physics::ColliderComponent>(e); col && !col->is_trigger) col->is_trigger = changed = true;
-            if (auto* col = s.world().get<physics::Collider2DComponent>(e); col && !col->is_trigger) col->is_trigger = changed = true;
+            if (auto* col = s.world().get<physics::ColliderComponent>(e); three_d && col && !col->is_trigger)
+                col->is_trigger = changed = true;
+            if (auto* col = s.world().get<physics::Collider2DComponent>(e); two_d && col && !col->is_trigger)
+                col->is_trigger = changed = true;
             if (changed) c->opened_colliders.push_back(s.uuid(e));
             for (const Entity ch : s.children(e)) stack.push_back(ch);
         }
+    };
+    if (c->passable_when_open && opening && !c->open) {
+        c->opened_colliders.clear();
+        if (!c->swing) {
+            // ADR-1371: when a clip plays and the target has solid 3D colliders, watch which node the
+            // clip moves (swing_step) and hand those colliders to it, so they follow the swing.
+            std::vector<TriggerComponent::SwingPose> rest;
+            bool solid = false;
+            std::vector<Entity> stack{target};
+            while (!stack.empty()) {
+                const Entity e = stack.back();
+                stack.pop_back();
+                if (const auto* col = s.world().get<physics::ColliderComponent>(e); col && !col->is_trigger) solid = true;
+                if (const auto* t = s.world().get<Transform>(e)) rest.push_back({s.uuid(e), t->position, t->rotation});
+                for (const Entity ch : s.children(e)) stack.push_back(ch);
+            }
+            const bool plays = !a.is_null() && !clip.empty();
+            if (solid && plays) {
+                c->swing_rest = std::move(rest);
+                c->swing_wait = 120; // steps to wait for the clip to move something
+                make_passable(false, true);
+            } else {
+                make_passable(true, true);
+            }
+        }
     } else if (!opening) {
+        c->swing_wait = 0;
+        c->swing_rest.clear();
         for (const Uuid& id : c->opened_colliders) {
             const Entity e = s.find(id);
             if (e.is_null()) continue;
@@ -1800,6 +1830,100 @@ void animate_target(ScriptHost::Impl& h, Scene& s, Entity tr, Entity target) {
         c->opened_colliders.clear();
     }
     c->open = opening;
+}
+
+// Swinging doors (ADR-1371): after an Animate trigger first opens, finds the node its clip moves
+// (the moved node nearest the target) and gives it kinematic copies of the target's solid 3D
+// colliders that do not already ride it, placed where they were, so the door blocks, pushes and
+// clears the way as it swings (created at run time). The originals become triggers for good; the copies follow closing
+// too. With nothing moving after `swing_wait` steps the colliders turn passable at once instead.
+void swing_step(Scene& s, Entity tr) {
+    auto* c = s.world().get<TriggerComponent>(tr);
+    if (!c || c->swing_wait <= 0) return;
+    const Entity target = c->target.empty() ? tr : s.find_by_name(c->target);
+    if (target.is_null()) {
+        c->swing_wait = 0;
+        c->swing_rest.clear();
+        return;
+    }
+    const auto depth = [&](Entity e) {
+        int d = 0;
+        for (Entity p = s.parent(e); !p.is_null() && e != target && d < 4096; p = s.parent(p), ++d)
+            if (p == target) break;
+        return d;
+    };
+    Entity moved;
+    int best = std::numeric_limits<int>::max();
+    TriggerComponent::SwingPose rest_of_moved;
+    for (const auto& r : c->swing_rest) {
+        const Entity e = s.find(r.id);
+        const auto* t = e.is_null() ? nullptr : s.world().get<Transform>(e);
+        if (!t) continue;
+        const bool changed = math::length(t->position - r.position) > 1e-4f ||
+                             std::abs(t->rotation.x * r.rotation.x + t->rotation.y * r.rotation.y + t->rotation.z * r.rotation.z +
+                                      t->rotation.w * r.rotation.w) < 1.0f - 1e-6f;
+        if (!changed) continue;
+        const int d = e == target ? -1 : depth(e);
+        if (d < best) {
+            best = d;
+            moved = e;
+            rest_of_moved = r;
+        }
+    }
+    if (moved.is_null()) {
+        if (--c->swing_wait > 0) return;
+        // Nothing moved: fall back to passable-at-once (ADR-0288).
+        c->swing_rest.clear();
+        c->opened_colliders.clear();
+        std::vector<Entity> stack{target};
+        while (!stack.empty()) {
+            const Entity e = stack.back();
+            stack.pop_back();
+            if (auto* col = s.world().get<physics::ColliderComponent>(e); col && !col->is_trigger) {
+                col->is_trigger = true;
+                c->opened_colliders.push_back(s.uuid(e));
+            }
+            for (const Entity ch : s.children(e)) stack.push_back(ch);
+        }
+        return;
+    }
+    // The moved node's world matrix at rest: its parent has not moved (it is the topmost mover).
+    const Entity parent = s.parent(moved);
+    const Vec3 scale = s.world().get<Transform>(moved)->scale;
+    const math::Mat4 rest_world = (parent.is_null() ? math::Mat4{} : s.world_matrix(parent)) *
+                                  math::Mat4::trs(rest_of_moved.position, rest_of_moved.rotation, scale);
+    const math::Mat4 to_moved = math::inverse(rest_world);
+    const auto inside_moved = [&](Entity e) {
+        for (int d = 0; !e.is_null() && d < 4096; e = s.parent(e), ++d)
+            if (e == moved) return true;
+        return false;
+    };
+    std::vector<Entity> solid;
+    std::vector<Entity> stack{target};
+    while (!stack.empty()) {
+        const Entity e = stack.back();
+        stack.pop_back();
+        if (const auto* col = s.world().get<physics::ColliderComponent>(e); col && !col->is_trigger && !inside_moved(e))
+            solid.push_back(e);
+        for (const Entity ch : s.children(e)) stack.push_back(ch);
+    }
+    for (const Entity x : solid) {
+        const physics::ColliderComponent col = *s.world().get<physics::ColliderComponent>(x);
+        const math::Mat4 local = to_moved * s.world_matrix(x);
+        const Entity proxy = s.create(name_of(s, x) + " Swing", moved);
+        auto* t = s.world().get<Transform>(proxy);
+        math::decompose(local, t->position, t->rotation, t->scale);
+        s.world().add<physics::ColliderComponent>(proxy, col);
+        physics::RigidBodyComponent rb;
+        rb.type = physics::BodyType::Kinematic;
+        rb.gravity_scale = 0;
+        s.world().add<physics::RigidBodyComponent>(proxy, rb);
+        s.world().get<physics::ColliderComponent>(x)->is_trigger = true;
+    }
+    c = s.world().get<TriggerComponent>(tr);
+    c->swing = true;
+    c->swing_wait = 0;
+    c->swing_rest.clear();
 }
 
 // Payload of `triggered` and `talked` (ADR-0298): who set the trigger off, as the entity id
@@ -1823,6 +1947,7 @@ void triggers(ScriptHost::Impl& h, Scene& s, TagCache& tags, std::vector<Entity>
         b.message_left = time > 0 ? time : 1e9f;
         b.message_owner = time > 0 ? Uuid{} : s.uuid(tr);
     };
+    for (const Entity tr : list) swing_step(s, tr);
     for (const Entity tr : list) {
         const TriggerComponent cfg = *s.world().get<TriggerComponent>(tr);
         Box box = bounds_of(s, tr);

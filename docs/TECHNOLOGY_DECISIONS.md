@@ -14243,3 +14243,13 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** Players can duck through vents and under tables and cannot pop up inside a low ceiling. The resize is instant while the eyes ease, and a component edit rebuilds the character at its authored height (the next crouching step shrinks it again). Tests: `character capsule shrinks to fit under a low ceiling...` (physics) and `behaviours: first-person crouch shrinks the capsule...`.
 
+### ADR-1371: Trigger Animate door colliders follow the swing
+
+**Status:** Accepted
+
+**Context:** Opening a door with the Trigger Animate action (ADR-0288) made its solid colliders triggers at once, so a 3D door was walk-through the moment E was pressed, while the leaf was still closed, and closing made it solid instantly wherever the leaf was drawn. Library doors keep the collider on the root and animate a child node, so the collider never moved with the leaf.
+
+**Decision:** When an Animate trigger opens for the first time, has `passable_when_open` on, plays a clip and the target has solid 3D colliders, it records the local poses of the target and its descendants and watches them for up to 120 steps. The first step something moves, the moved node nearest the target is taken as the swinging leaf: each solid 3D collider of the target that does not already ride that node gets a copy on a new child of the leaf (`<name> Swing`, a kinematic `RigidBody` placed at the collider's rest pose relative to the leaf's rest pose), and the original becomes a trigger for good. The copies follow opening and closing, block the doorway while it is shut and push characters and bodies through the kinematic motion. If nothing moves within the wait, the colliders turn passable at once as before; 2D colliders keep the immediate switch.
+
+**Consequences:** 3D doors open and close physically, without extra setup in Studio. The proxies are created at run time and, like the open state, are not tracked by saves (a checkpoint taken with them in the scene keeps them, and a reopened door after loading adds another), and the trigger's touch test still uses the root's bounds. Tests: `behaviours: an Animate trigger hands a 3D door's collider to the swinging leaf...` and `...whose clip moves nothing makes a 3D door passable after the wait`.
+

@@ -1095,6 +1095,93 @@ TEST_CASE("behaviours: the HUD shows the player's health as a bar") {
     CHECK_FALSE(g.scene.world().get<gameui::UiRectComponent>(back)->visible);
 }
 
+TEST_CASE("behaviours: an Animate trigger hands a 3D door's collider to the swinging leaf so it follows the swing") {
+    Game g;
+    const Entity door = g.scene.create("Door");
+    g.scene.world().get<Transform>(door)->position = {0, 1, -3};
+    physics::ColliderComponent slab;
+    slab.size = {2, 2, 0.2f};
+    g.scene.world().add<physics::ColliderComponent>(door, slab);
+    const Entity hinge = g.scene.create("Hinge", door); // the node the Open clip turns
+    g.scene.world().get<Transform>(hinge)->position = {-1, 0, 0};
+    g.scene.world().add<animation::AnimatorComponent>(hinge);
+    auto& tc = g.scene.world().add<TriggerComponent>(door);
+    tc.action = TriggerAction::Animate;
+    const Entity p = g.scene.create("Player");
+    g.scene.world().add<physics::CharacterControllerComponent>(p).gravity_scale = 0;
+    gameplay::add_tag(g.scene, p, "Player");
+    g.scene.world().get<Transform>(p)->position = {0, 0, 5};
+    const auto hit = [&](float x) {
+        const auto h = g.world->raycast({x, 1, 0}, {0, 0, -1}, 10, physics::kAllLayers, p);
+        return h ? h->entity : Entity{};
+    };
+    const auto swing_proxy = [&] {
+        for (const Entity ch : g.scene.children(hinge))
+            if (g.scene.world().has<physics::ColliderComponent>(ch)) return ch;
+        return Entity{};
+    };
+    g.run(3);
+    CHECK(hit(0) == door);
+    // Touching the door opens it; until the clip moves something the slab stays solid.
+    g.scene.world().get<Transform>(p)->position = {0, 0, -2.5f};
+    g.run(3);
+    CHECK(g.scene.world().get<animation::AnimatorComponent>(hinge)->clip == "Open");
+    CHECK_FALSE(g.scene.world().get<physics::ColliderComponent>(door)->is_trigger);
+    g.scene.world().get<Transform>(p)->position = {0, 0, 5};
+    // The clip starts turning the hinge: the slab moves to it as a kinematic copy.
+    g.scene.world().get<Transform>(hinge)->rotation = math::Quat::axis_angle({0, 1, 0}, 0.05f);
+    g.run(2);
+    const Entity proxy = swing_proxy();
+    REQUIRE_FALSE(proxy.is_null());
+    CHECK(g.scene.world().get<physics::ColliderComponent>(door)->is_trigger);
+    CHECK(g.scene.world().get<physics::RigidBodyComponent>(proxy)->type == physics::BodyType::Kinematic);
+    const Vec3 at_rest = math::Mat4{g.scene.world_matrix(door)}.transform_point({});
+    g.scene.world().get<Transform>(hinge)->rotation = {};
+    g.run(2);
+    CHECK(math::length(g.scene.world_matrix(proxy).transform_point({}) - at_rest) < 1e-3f); // placed where the slab was
+    CHECK(hit(0) == proxy);
+    // Swung 90 degrees, the doorway is clear and the leaf stands along the hinge side.
+    g.scene.world().get<Transform>(hinge)->rotation = math::Quat::axis_angle({0, 1, 0}, 1.5707963f);
+    g.run(3);
+    CHECK(hit(0).is_null());
+    CHECK(hit(-1) == proxy);
+    const Vec3 open_at = g.scene.world_matrix(proxy).transform_point({});
+    CHECK(open_at.x == doctest::Approx(-1.0f).epsilon(0.01));
+    CHECK(open_at.z == doctest::Approx(-4.0f).epsilon(0.01));
+    // Closing swings it back: it blocks again without the original becoming solid.
+    g.scene.world().get<Transform>(p)->position = {0, 0, -2.5f};
+    g.run(3);
+    g.scene.world().get<Transform>(p)->position = {0, 0, 5};
+    CHECK(g.scene.world().get<animation::AnimatorComponent>(hinge)->clip == "Close");
+    g.scene.world().get<Transform>(hinge)->rotation = {};
+    g.run(3);
+    CHECK(hit(0) == proxy);
+    CHECK(g.scene.world().get<physics::ColliderComponent>(door)->is_trigger);
+    std::size_t proxies = 0;
+    for (const Entity ch : g.scene.children(hinge)) proxies += g.scene.world().has<physics::ColliderComponent>(ch);
+    CHECK(proxies == 1); // reopening reuses it
+}
+
+TEST_CASE("behaviours: an Animate trigger whose clip moves nothing makes a 3D door passable after the wait") {
+    Game g;
+    const Entity door = g.scene.create("Door");
+    g.scene.world().get<Transform>(door)->position = {0, 1, -3};
+    physics::ColliderComponent slab;
+    slab.size = {2, 2, 0.2f};
+    g.scene.world().add<physics::ColliderComponent>(door, slab);
+    g.scene.world().add<animation::AnimatorComponent>(g.scene.create("Leaf", door));
+    g.scene.world().add<TriggerComponent>(door).action = TriggerAction::Animate;
+    const Entity p = g.scene.create("Player");
+    g.scene.world().add<physics::CharacterControllerComponent>(p).gravity_scale = 0;
+    gameplay::add_tag(g.scene, p, "Player");
+    g.scene.world().get<Transform>(p)->position = {0, 0, -2.5f};
+    g.run(3);
+    g.scene.world().get<Transform>(p)->position = {0, 0, 5};
+    CHECK_FALSE(g.scene.world().get<physics::ColliderComponent>(door)->is_trigger);
+    g.run(125);
+    CHECK(g.scene.world().get<physics::ColliderComponent>(door)->is_trigger);
+}
+
 TEST_CASE("behaviours: an Animate trigger opens and closes an animated door and lets the player through") {
     Game g(false);
     const Entity p = g.player_2d({0, 0.6f});
