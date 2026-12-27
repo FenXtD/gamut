@@ -13357,3 +13357,24 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Regression test:** `decode rejects PNG images larger than 16384 x 16384 before decoding` (`tests/render/image_mesh_tests.cpp`), with a 16384 x 1 image at the cap still decoding. It failed before the fix. After it, all 118 render test cases pass (Debug, 2-core Linux).
 - **Limit:** an image up to the cap still decodes to as much as 1 GiB of RGBA. This bounds memory per image; it does not budget total memory.
 - **Behaviour change:** source images over 16384 x 16384, which could never cook to a texture, now fail at decode rather than at cook.
+
+### ADR-1317: Sanitizer mutation fuzzers for the untrusted-input decoders
+
+**Status:** Accepted
+
+**Context:** The heightmap decoders (hand-written EXR, including PIZ Huffman, plus TIFF and PFM), the IES parser, the JSON parser and the ZIP reader all read files a project or a downloaded pack supplies. Their unit tests apply a few hundred mutations per seed (for example `heightmap formats: malformed files are rejected, never crash`). ADR-1315 showed that a defect needing a specific value, NaN there, slips through tests that do not aim at it.
+
+**Decision:** add `tools/fuzz/`, three mutation fuzzers built with AddressSanitizer, UBSan (no recovery) and `_GLIBCXX_ASSERTIONS`, plus `tools/fuzz/run.sh [iterations] [seed]`, which builds and runs them.
+- **Mutations:** bit flips, boundary bytes, 32-bit boundary words (0, 1, `INT_MAX`, `0x80000000`, `0xFFFFFFFF`, the file size), truncation, and token insertion for the text formats.
+- **What is instrumented:** only the decoder sources are compiled with the sanitizers, so a run takes seconds and does not need a full sanitizer build.
+- **No libFuzzer:** the harnesses are plain C++ with a fixed seed, so they build with any GCC or Clang. Coverage-guided fuzzing would reach deeper and remains a possible later step.
+
+**Consequences:**
+- **Campaign run here (2-core Linux, GCC):**
+  - 5.4 million heightmap mutations: 200000 for each of the 27 files in `tests/data/heightmaps`.
+  - 6 million IES mutations: 1.5 million for each of 4 seeds.
+  - 3 million JSON and 3 million ZIP mutations.
+  - None produced a sanitizer report or assertion.
+  - This is evidence of robustness against these mutations. It does not prove the decoders free of defects.
+- **Not in CI:** `run.sh` is a manual tool. CI's sanitizer job still runs the per-module mutation tests.
+- **Not covered:** KTX2 (libktx), images (stb_image, libwebp), audio (miniaudio), glTF (cgltf) and the network packet readers, which have their own mutation test (`tests/net/net_tests.cpp`).

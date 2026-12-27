@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Builds the mutation fuzzers in tools/fuzz with AddressSanitizer and UBSan and runs them
+# (ADR-1317). Usage: tools/fuzz/run.sh [iterations] [seed]. The defaults (20000, 1) take well
+# under a minute; the campaign recorded in ADR-1317 used 200000 (heightmaps) and 1500000 (IES).
+# json_zip_fuzz links the rest of gamut_core from build/dev, so build gamut_core there first
+# (cmake --preset dev && cmake --build build/dev --target gamut_core).
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+iters=${1:-20000}
+seed=${2:-1}
+out=${GAMUT_FUZZ_DIR:-$root/build/fuzz}
+cxx=${CXX:-g++}
+mkdir -p "$out"
+flags=(-std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -D_GLIBCXX_ASSERTIONS)
+includes=()
+for d in "$root"/engine/*/include; do includes+=("-I$d"); done
+
+"$cxx" "${flags[@]}" "${includes[@]}" -I"$root/engine/terrain/src" -I"$root/third_party/stb" \
+    "$root/tools/fuzz/heightmap_fuzz.cpp" "$root/engine/terrain/src/heightmap_formats.cpp" -o "$out/heightmap_fuzz"
+"$cxx" "${flags[@]}" "${includes[@]}" "$root/tools/fuzz/ies_fuzz.cpp" "$root/engine/assets/src/ies.cpp" -o "$out/ies_fuzz"
+(cd "$root/tests/data/heightmaps" && "$out/heightmap_fuzz" "$iters" "$seed" *.exr *.tif *.pfm)
+"$out/ies_fuzz" "$iters" "$seed"
+
+core="$root/build/dev/engine/core/libgamut_core.a"
+if [[ -f "$core" ]]; then
+    "$cxx" "${flags[@]}" "${includes[@]}" -I"$root/build/dev/engine/core/include" -I"$root/build/dev/engine/core" \
+        "$root/tools/fuzz/json_zip_fuzz.cpp" "$root/engine/core/src/json.cpp" "$root/engine/core/src/zip.cpp" "$core" -lpthread \
+        -o "$out/json_zip_fuzz"
+    "$out/json_zip_fuzz" "$iters" "$seed"
+else
+    echo "run.sh: $core not found; skipping json_zip_fuzz" >&2
+fi
+echo "run.sh: no sanitizer reports"
