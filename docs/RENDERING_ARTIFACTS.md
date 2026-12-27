@@ -86,6 +86,7 @@ or camera; Low = minor or edge case):
 | D7 | Background pixels beside a moving object take its dilated motion and fetch history from another part of the background; D5's footprint did not cover them, so the wrong value stayed inside the clip box and faded at the blend rate | High | tracked `ghost_mae` 23.4 / 38.3, `ghost_max` 114 / 129 (after D5) | Reduced (ADR-1291) |
 | D5 | Behind moving objects the 3x3 farthest-depth disocclusion footprint finds background beside the object's trailing edge and keeps its history: a striped trail along the whole path on high-contrast backgrounds | High | tracked `ghost_mae` 29.1 / 46.8, `ghost_energy` 0.24 / 0.41 | Reduced; residual in "Remaining" |
 | D9 | Under slow camera motion every frame resamples the history at a fractional offset; the filter's loss at Nyquist compounds and fine texture settles towards grey inside the clip box | Medium | dolly `dolly_mae` 7.57 at High vs 4.57 without TAA (near band 22.5 vs 12) | Reduced (ADR-1298) |
+| D10 | Standard depth (1 at the far plane) in a 32-bit float buffer with a 0.1 m near plane: float precision is spent near the camera, so a layer 1 cm in front of a surface (road, decal, poster) is lost at a few hundred metres | Medium (open worlds, decals) | `depth_precision/coplanar_1cm` `fight_250m` 1.0 (every pixel shows the back layer) at Medium and High; 25 m and 100 m clean; 450 m correct only by draw-order tie | Open: reversed-Z, see "Remaining" |
 
 Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan stair-stepping, reflections of moving objects, glass and rain residue at low presets.
 
@@ -163,6 +164,10 @@ run.
 
 ### Tried and rejected
 
+- D9's weight in the upscaler (`taa_upscale.frag`), peak 0.5 or 0.8 scaled by the nearest sample's weight: Low@0.5
+  `dolly_mae` 9.65 to 8.73 / 8.50 and fence `pan_edge_mae` 43.8 to 40.7 / 39.9, but fence `pan_error_step` 18.9 to
+  20.7 / 22.1 and orthographic 19.6 to 21.3 / 22.9: a half-resolution frame is too aliased to take more weight
+  without more shimmer under motion.
 - Tent-filtering uncovered pixels (FSR 2-style spatial fallback for history-less pixels): tracked `ghost_mae`
   23.3 to 34.6 (High), because the 4-texel checker is resolvable and the filter blurs it.
 - Jitter-aware reconstruction of history-less pixels (a 3x3 Gaussian at the pixel centre, as the upscaler does):
@@ -215,5 +220,10 @@ Measured, not fixed (numbers from the same baseline):
   0.7 have no TAA and upscale bilinearly: 27.7 and 28.8.
 - Dolly over fine texture: High `dolly_mae` 5.31 after D9, still above Medium without TAA (4.57); half resolution
   9.65.
+- D10, depth precision: standard-Z D32F with near 0.1 m / far 500 m resolves about 1.6e-8 of window depth for 1 cm at
+  250 m, below the float spacing near 1.0 (6e-8), so both layers round to the same depth. Reversed-Z (near at 1)
+  puts the float exponent range where perspective depth compresses and resolves sub-millimetre at any distance.
+  It changes every depth test, clear and depth reader (about 20 shaders, Hi-Z culling, frustum planes, oblique
+  mirror clipping), so it is being introduced behind a setting.
 - Glass over a moving background at half-resolution TAAU: `ghost_max` 33-38 (2.5 native).
 - Reflections of moving objects and rain residue at low presets (see the reflection and weather rows of the suite).

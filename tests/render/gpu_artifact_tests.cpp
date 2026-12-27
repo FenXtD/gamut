@@ -581,6 +581,55 @@ TEST_CASE("gpu artifacts: disocclusion behind a moving occluder") {
     }
 }
 
+// --- Depth precision: coplanar layers at distance ----------------------------------------------
+// A road over terrain, a decal or a poster on a wall sits a centimetre in front of the surface
+// behind it. Four such pairs (a bright layer 1 cm in front of a dark one) at 25, 100, 250 and 450 m,
+// each filling a quarter of the screen. Every pixel of a pair should show the front layer;
+// `fight_*` is the fraction that shows the back one (z-fighting).
+TEST_CASE("gpu artifacts: depth precision of coplanar layers at distance") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Assets a;
+    const std::array<float, 4> dist{25.0f, 100.0f, 250.0f, 450.0f};
+    constexpr float kSep = 0.01f;
+    const auto view = [](int) {
+        View v = front_view();
+        v.camera = Camera3D::look_at({0, 0, 0}, {0, 0, -1}, {0, 1, 0});
+        v.camera.z_near = 0.1f;
+        v.camera.z_far = 500.0f;
+        return v;
+    };
+    const SubmitFn pairs = [&](SceneRenderer& sr, int) {
+        for (std::size_t i = 0; i < dist.size(); ++i) {
+            const float d = dist[i];
+            const float sx = (i % 2 == 0) ? -1.0f : 1.0f, sy = (i < 2) ? 1.0f : -1.0f;
+            const float off = 0.5f * std::tan(math::radians(30.0f)) * d, size = 0.4f * d;
+            sr.submit(a.cube, unlit(0.2f), box({sx * off, sy * off, -d}, {size, size, 1e-4f}));
+            sr.submit(a.cube, unlit(1.0f), box({sx * off, sy * off, -d + kSep}, {size, size, 1e-4f}));
+        }
+    };
+    for (const Config& c : configs()) {
+        Rig rig(c, W, H, plain_settings);
+        const auto frames = rig.run(12, view, pairs, 4);
+        auto m = base_metrics(rig);
+        const char* names[] = {"fight_25m", "fight_100m", "fight_250m", "fight_450m"};
+        for (std::size_t i = 0; i < dist.size(); ++i) {
+            const int cx = static_cast<int>(W) / 4 + (i % 2 == 0 ? 0 : static_cast<int>(W) / 2);
+            const int cy = static_cast<int>(H) / 4 + (i < 2 ? 0 : static_cast<int>(H) / 2);
+            const Mask inner = rect_mask(frames.back(), cx - 14, cy - 14, cx + 14, cy + 14);
+            double back = 0, n = 0;
+            for (const Frame& f : frames)
+                for (std::size_t p = 0; p < f.size(); ++p)
+                    if (inner[p]) {
+                        back += f.display[p] < 190.0f ? 1.0 : 0.0;
+                        n += 1.0;
+                    }
+            m[names[i]] = back / std::max(n, 1.0);
+        }
+        save_strip(c.name() + "_depth_precision", {&frames.back()});
+        record({"depth_precision", "coplanar_1cm", c, m});
+    }
+}
+
 // --- Fine texture detail -------------------------------------------------------------------------
 TEST_CASE("gpu artifacts: fine texture detail and shimmer at grazing angles") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
