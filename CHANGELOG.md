@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Docs: SECURITY.md states the trust model: a project's native plugins and bridge commands run with full access when it is opened or played, Luau scripts are sandboxed, and content without code is untrusted input (ADR-0192).
 ## [0.3.0-rc.1] - 2026-12-27
 
 - Docs: the technology catalog places the experimental `embody` module under Gamut Motion System (ADR-1304, ADR-1311).
