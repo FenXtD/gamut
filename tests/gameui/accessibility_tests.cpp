@@ -223,3 +223,61 @@ TEST_CASE("accessibility: spoken names with widget state and focus announcements
     announce(s, "Checkpoint reached");
     CHECK(take_announcements(s) == std::vector<std::string>{"Checkpoint reached"});
 }
+
+TEST_CASE("accessibility: subtitles stay above keep_clear elements in the lower screen (ADR-1339)") {
+    register_components();
+    Scene s;
+    set_screen_size(s, {1280, 720});
+    const Entity c = make_canvas(s);
+    const Entity box = make_element(s, c, "Dialogue Box", {80, 380}, {1120, 300});
+    s.world().add<UiPanelComponent>(box).color = {0, 0, 0, 0.9f};
+    show_subtitle(s, "[A door creaks]", 3.0f);
+    std::vector<DrawItem> items;
+    layout(s);
+    build_draw_list(s, items);
+    const DrawItem* line = find_text(items, "door creaks");
+    REQUIRE(line);
+    CHECK(line->rect.y + line->rect.h > 380.0f); // no keep_clear: drawn over the box
+
+    s.world().add<UiAccessibleComponent>(box).keep_clear = true;
+    items.clear();
+    build_draw_list(s, items);
+    line = find_text(items, "door creaks");
+    REQUIRE(line);
+    CHECK(line->rect.y + line->rect.h <= 380.0f); // above the box
+    CHECK(line->rect.y > 0.0f);
+
+    // An element reaching high up the screen would leave no room: ignored.
+    s.world().get<UiRectComponent>(box)->position = {80, 100};
+    layout(s);
+    items.clear();
+    build_draw_list(s, items);
+    line = find_text(items, "door creaks");
+    REQUIRE(line);
+    CHECK(line->rect.y > 720.0f * 0.6f);
+
+    // A hidden element does not move the subtitles.
+    s.world().get<UiRectComponent>(box)->position = {80, 380};
+    s.world().get<UiRectComponent>(box)->visible = false;
+    layout(s);
+    items.clear();
+    build_draw_list(s, items);
+    line = find_text(items, "door creaks");
+    REQUIRE(line);
+    CHECK(line->rect.y + line->rect.h > 380.0f);
+}
+
+TEST_CASE("accessibility: subtitle boxes are sized by characters, not UTF-8 bytes") {
+    register_components();
+    Scene s;
+    set_screen_size(s, {1280, 720});
+    show_subtitle(s, "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9", 3.0f); // 8 x e-acute, 16 bytes
+    show_subtitle(s, "eeeeeeee", 3.0f);
+    std::vector<DrawItem> items;
+    build_draw_list(s, items);
+    std::vector<float> widths;
+    for (const DrawItem& d : items)
+        if (d.kind == DrawItem::Kind::Rect) widths.push_back(d.rect.w);
+    REQUIRE(widths.size() == 2);
+    CHECK(widths[0] == doctest::Approx(widths[1]));
+}

@@ -82,6 +82,9 @@ struct UiAccessibleComponent {
     std::string name;        // spoken name ("Start game"); empty uses the element's UiText
     std::string description; // extra hint ("Begins a new game from the first level")
     bool hidden{false};      // decorative: never announced
+    // Subtitles stay above this element while it is drawn in the lower part of the screen, so a
+    // dialogue box or bottom HUD bar is never covered (ADR-1342).
+    bool keep_clear{false};
 };
 // Spoken name of `e`: its UiAccessible name, else the first UiText on it or a descendant (the
 // translation when localized), plus the widget's state (", on", ", 40 percent").
@@ -94,7 +97,8 @@ void announce(scene::Scene& scene, std::string_view text);
 // Advances subtitles and announces focus changes. add_ui_systems installs it as
 // "ui.accessibility" (Phase::PostUpdate); headless hosts call it themselves.
 void update_accessibility(scene::Scene& scene, float dt);
-// Applied by build_draw_list: text scale, high contrast, subtitles, colour filter.
+// Applied by build_draw_list: text scale, high contrast, subtitles (above any drawn element whose
+// UiAccessible has keep_clear), colour filter.
 void apply_accessibility(scene::Scene& scene, std::vector<DrawItem>& items);
 // Registers "UiAccessible" (inspector category "UI"); called by register_components.
 void register_accessibility_components();

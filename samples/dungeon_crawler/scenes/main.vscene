@@ -198,6 +198,9 @@
           "flip_x": false,
           "flip_y": false
         },
+        "Tags": {
+          "tags": "Player"
+        },
         "Transform": {
           "position": [
             1.5,
@@ -215,9 +218,6 @@
             1,
             1
           ]
-        },
-        "Tags": {
-          "tags": "Player"
         }
       }
     },
@@ -326,6 +326,11 @@
             1,
             1
           ]
+        },
+        "UiAccessible": {
+          "name": "",
+          "description": "Current floor, gems left and lives",
+          "hidden": false
         },
         "UiPanel": {
           "color": [
@@ -509,6 +514,11 @@
             1
           ]
         },
+        "UiAccessible": {
+          "name": "",
+          "description": "Controls and accessibility options",
+          "hidden": false
+        },
         "UiRect": {
           "anchor_min": [
             1,
@@ -524,10 +534,10 @@
           ],
           "position": [
             -20,
-            20
+            76
           ],
           "size": [
-            520,
+            1240,
             52
           ],
           "visible": true,
@@ -535,7 +545,7 @@
           "clip_children": false
         },
         "UiText": {
-          "text": "WASD / arrows: walk   Shift: run   R: restart floor",
+          "text": "WASD / arrows: walk   Shift: run   R: restart floor   O: colours   T: text size",
           "font_size": 20,
           "color": [
             0.85,
@@ -584,21 +594,26 @@
             1
           ]
         },
+        "UiAccessible": {
+          "name": "",
+          "description": "",
+          "hidden": true
+        },
         "UiRect": {
           "anchor_min": [
-            0,
+            1,
             0
           ],
           "anchor_max": [
-            0,
+            1,
             0
           ],
           "pivot": [
-            0,
+            1,
             0
           ],
           "position": [
-            20,
+            -20,
             20
           ],
           "size": [
@@ -618,7 +633,7 @@
             0.9,
             1
           ],
-          "align": "left",
+          "align": "right",
           "vertical_align": "middle",
           "wrap": false,
           "bold": false,

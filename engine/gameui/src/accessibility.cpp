@@ -285,12 +285,24 @@ void apply_accessibility(Scene& scene, std::vector<DrawItem>& items) {
         const float px = s.subtitle_size * std::max(screen.y, 1.0f) / 720.0f * s.text_scale;
         const float pad = px * 0.4f, max_w = screen.x * 0.8f;
         float bottom = screen.y * 0.94f;
+        // Stay above keep_clear elements in the lower part of the screen (ADR-1342). An element
+        // reaching above 35% of the height would leave no room, so it is ignored.
+        for (const DrawItem& d : items) {
+            if (d.entity.is_null() || d.kind == DrawItem::Kind::Text || !scene.world().alive(d.entity)) continue;
+            const auto* acc = scene.world().get<UiAccessibleComponent>(d.entity);
+            if (!acc || !acc->keep_clear || !(d.rect.w > 0.0f && d.rect.h > 0.0f)) continue;
+            const float top = d.rect.y - px * 0.3f;
+            if (top >= screen.y * 0.35f && top < bottom && d.rect.y < screen.y) bottom = top;
+        }
         for (auto it = st.lines.rbegin(); it != st.lines.rend(); ++it) {
             const Subtitle& line = *it;
             const bool named = s.subtitle_speaker && !line.speaker.empty();
             const std::string shown = named ? line.speaker + ": " + line.text : line.text;
             // Width estimate (the UI has no font metrics here): ~0.52 em per character.
-            const float text_w = 0.52f * px * static_cast<float>(shown.size());
+            std::size_t chars = 0; // UTF-8 characters, not bytes
+            for (const char ch : shown)
+                if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) ++chars;
+            const float text_w = 0.52f * px * static_cast<float>(chars);
             const float inner = std::max(max_w - 2 * pad, px);
             const float lines = std::max(1.0f, std::ceil(text_w / inner));
             const float w = std::min(max_w, text_w + 2 * pad), h = lines * px * 1.25f + 2 * pad;
@@ -343,6 +355,8 @@ void register_accessibility_components() {
             .field(&UiAccessibleComponent::name, "name", {.tooltip = "Spoken name; empty uses the element's text"})
             .field(&UiAccessibleComponent::description, "description", {.tooltip = "Extra hint read after the name"})
             .field(&UiAccessibleComponent::hidden, "hidden", {.tooltip = "Decorative: never announced"})
+            .field(&UiAccessibleComponent::keep_clear, "keep_clear",
+                   {.tooltip = "Subtitles stay above this element while it is shown in the lower part of the screen"})
             .commit();
     });
 }

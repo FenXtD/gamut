@@ -9,6 +9,7 @@
 #include "gamut/animation/animation.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/gameplay.hpp"
+#include "gamut/gameui/accessibility.hpp"
 #include "gamut/gameui/localization.hpp"
 #include "gamut/particles/particles.hpp"
 #include "gamut/scene/prefab.hpp"
@@ -2271,6 +2272,9 @@ Entity dialogue_box(Scene& s) {
     gameui::UiPanelComponent panel;
     panel.color = {0.05f, 0.06f, 0.09f, 0.88f};
     s.world().add<gameui::UiPanelComponent>(box, panel);
+    gameui::UiAccessibleComponent acc;
+    acc.keep_clear = true; // subtitles (sound captions) go above the box (ADR-1342)
+    s.world().add<gameui::UiAccessibleComponent>(box, acc);
     const auto text = [&](const char* name, Vec2 anchor, Vec2 pivot, Vec2 pos, Vec2 size, float font, gameui::TextAlign align, bool bold) {
         const Entity e = hud_text(s, box, name, anchor, pivot, pos, size, font, align);
         if (auto* t = s.world().get<gameui::UiTextComponent>(e)) {

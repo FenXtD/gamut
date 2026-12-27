@@ -8,7 +8,7 @@ one genre. Every floor is generated at run time: walk the maze, collect every ge
 exit portal, avoid the slimes, and clear three floors that grow larger each time.
 
 ```sh
-gamut run samples/dungeon_crawler                 # play (WASD / arrows / left stick, Shift runs, R restarts the floor)
+gamut run samples/dungeon_crawler                 # play (WASD / arrows / left stick, Shift runs, R restarts the floor, O colours, T text size)
 gamut_editor samples/dungeon_crawler              # open it in the editor
 gamut simulate samples/dungeon_crawler --scene scenes/autoplay.vscene --frames 36000 --seed 1 --save final.vscene
 ```
@@ -33,6 +33,7 @@ five lines counted by the Keeper's visual graph.
 | Seeded `math.random` for reproducible levels | `--seed` |
 | Dialogue: a `Conversation` with `auto_advance` playing a `.vdlg` screenplay (`<<if>>` branches, `{interpolation}`, `<<set>>`, `<<event>>`), started from Lua with `keeper:talk()` and fed with `dialogue.set` | `Keeper` + `assets/dialogue/keeper.vdlg` |
 | Visual scripting: a `.vgraph` (On Dialogue Line, a graph variable, Join Text, Find Entity, Set Text) compiled to Luau at load | `Keeper` + `assets/scripts/keeper_log.vgraph`, `Keeper Log` |
+| Accessibility: `accessibility.set` options cycled with O (colour filter) and T (text size) and kept in a `save` slot, `accessibility.subtitle` captions for sounds, `accessibility.announce` for floor changes, `UiAccessible` descriptions on the HUD | `assets/scripts/dungeon.luau`, `HUD` |
 
 ## Art
 

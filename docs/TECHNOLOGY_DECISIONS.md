@@ -13804,3 +13804,21 @@ Buoyancy (ADR-0095) asks Jolt for each body's submerged volume. Jolt answers exa
 **Consequences:**
 - Round floaters (barrels, logs, buoys, capsule characters, ragdolls) ride at the depth their density gives.
 - Capsules and cylinders that are children of a compound collider still use their bounding box (the compound sums its children through Jolt). 2D bodies still do not float.
+
+### ADR-1342: Subtitles that keep clear of the dialogue box, and accessibility in the Dungeon Crawler
+
+**Status:** Accepted
+
+**Context:**
+ADR-1335 left the Game accessibility kit Experimental because no sample used it. Adding sound captions to the Dungeon Crawler showed two faults in a rendered frame: subtitles are always placed from 94% of the screen height upwards, so a caption drew on top of the Conversation dialogue box (ADR-0351), and the box width estimate counted UTF-8 bytes, so a line of accented or non-Latin characters got a box up to three times too wide.
+
+**Decision:**
+- **Keep Clear:** `UiAccessibleComponent::keep_clear` (serialized as `keep_clear`, default off). While such an element is drawn with its top below 35% of the screen height, subtitles stack upwards from just above it. A taller element is ignored, so subtitles are never pushed off the screen. The engine's dialogue box sets it.
+- **Character count:** the subtitle width estimate counts UTF-8 characters.
+- **Sample:** the Dungeon Crawler applies `text_scale` and `color_vision` (script properties, overridden by an `options` save slot), cycles them with O and T (new `color_filter` and `text_size` actions) and saves them, captions the gem, slime and portal sounds with `accessibility.subtitle`, announces banners with `accessibility.announce`, and gives the HUD texts `UiAccessible` descriptions. The autoplay scene starts at 125% text and the deuteranopia filter; the sample CTest expects the help line to show both.
+- **Maturity:** the Game accessibility kit becomes Usable.
+
+**Consequences:**
+- **Readable captions:** captions and dialogue can be on screen together; any bottom HUD bar can opt in.
+- **Estimate only:** sizes are still estimated without font metrics.
+- **Coverage:** the sample does not use high contrast, the speaker prefix or focus announcements (it has no menu); unit tests cover those.

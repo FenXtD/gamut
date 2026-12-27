@@ -57,6 +57,19 @@
           "R",
           "Pad.Start"
         ]
+      },
+      {
+        "name": "color_filter",
+        "bindings": [
+          "O",
+          "Pad.Select"
+        ]
+      },
+      {
+        "name": "text_size",
+        "bindings": [
+          "T"
+        ]
       }
     ]
   }

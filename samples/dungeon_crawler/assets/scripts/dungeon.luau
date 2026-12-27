@@ -15,6 +15,8 @@ Dungeon.lives = 3
 Dungeon.texture = "textures/dungeon_tiles.png"
 Dungeon.gem_sound = "audio/coin.wav"
 Dungeon.exit_sound = "audio/jump.wav"
+Dungeon.text_scale = 1         -- accessibility defaults; a saved "options" slot overrides them
+Dungeon.color_vision = "none"  -- none, protanopia, deuteranopia, tritanopia or achromatopsia
 
 local FLOOR_TILES = { 16, 16, 16, 17, 18 }
 local DECOR_TILES = { 21, 22, 23 }
@@ -48,8 +50,71 @@ function Dungeon:start()
     self.lives_left = self.lives
     self.won = false
     self.actors = {}
+    self:load_options()
     self:next_floor()
 end
+
+-- ---- accessibility ------------------------------------------------------------------------
+
+-- O cycles the colour filter, T the text size; both are saved in the "options" slot. Sounds
+-- get captions, floor changes and the win are announced for screen readers (ADR-1342).
+local COLOR_VISIONS = { "none", "deuteranopia", "protanopia", "tritanopia", "achromatopsia" }
+local TEXT_SCALES = { 1, 1.25, 1.5 }
+
+function Dungeon:load_options()
+    local options = { text_scale = self.text_scale, color_vision = self.color_vision }
+    if save.available() and save.exists("options") then
+        local data = save.read("options")
+        if type(data) == "table" then
+            if type(data.text_scale) == "number" then options.text_scale = data.text_scale end
+            if type(data.color_vision) == "string" and table.find(COLOR_VISIONS, data.color_vision) then
+                options.color_vision = data.color_vision
+            end
+        end
+    end
+    accessibility.set(options)
+    self:refresh_help()
+end
+
+function Dungeon:save_options()
+    local a = accessibility.settings()
+    if save.available() then
+        save.write("options", { text_scale = a.text_scale, color_vision = a.color_vision }, "Options")
+    end
+    self:refresh_help()
+end
+
+function Dungeon:cycle_options()
+    local a = accessibility.settings()
+    if input.action_pressed("color_filter") then
+        local i = table.find(COLOR_VISIONS, a.color_vision) or 1
+        local next_vision = COLOR_VISIONS[i % #COLOR_VISIONS + 1]
+        accessibility.set({ color_vision = next_vision })
+        accessibility.subtitle("Colour filter: " .. next_vision, 2)
+        self:save_options()
+    end
+    if input.action_pressed("text_size") then
+        local i = 1
+        for k, v in TEXT_SCALES do
+            if math.abs(v - a.text_scale) < 0.01 then i = k end
+        end
+        local scale = TEXT_SCALES[i % #TEXT_SCALES + 1]
+        accessibility.set({ text_scale = scale })
+        accessibility.subtitle(string.format("Text size: %d%%", math.floor(scale * 100 + 0.5)), 2)
+        self:save_options()
+    end
+end
+
+function Dungeon:refresh_help()
+    local help = scene.find("Help Text")
+    if not help then return end
+    local a = accessibility.settings()
+    help:set_text(string.format("WASD / arrows: walk   Shift: run   R: restart floor   O: colours (%s)   T: text %d%%",
+        a.color_vision, math.floor(a.text_scale * 100 + 0.5)))
+end
+
+-- A caption for a sound, so the cue is not lost to players who cannot hear it.
+function Dungeon:caption(text) accessibility.subtitle(text, 2) end
 
 -- ---- maze ---------------------------------------------------------------------------------
 
@@ -231,6 +296,7 @@ function Dungeon:banner(text)
         b:set_text(text or "")
         b:set_visible(text ~= nil)
     end
+    if text then accessibility.announce(text) end
 end
 
 -- ---- play ---------------------------------------------------------------------------------
@@ -269,6 +335,7 @@ end
 
 function Dungeon:update(dt)
     self:pump_keeper()
+    self:cycle_options()
     if self.won then
         if not self.thanked and dialogue.get("farewell") then
             self.thanked = true
@@ -303,10 +370,12 @@ function Dungeon:update(dt)
                 table.remove(self.actors, i)
                 self.gems_left -= 1
                 audio.play(self.gem_sound)
+                self:caption(string.format("[Gem chimes, %d left]", self.gems_left))
                 if self.gems_left == 0 then
                     self.exit_open = true
                     self.floor_map:set_tile(self.exit_x, self.exit_y, EXIT_OPEN)
                     log.info("The exit is open")
+                    self:caption("[The exit portal hums open]")
                 end
                 self:refresh_hud()
             end
@@ -320,6 +389,7 @@ function Dungeon:update(dt)
             if self.invulnerable <= 0 and vector.magnitude(a.entity.position - hp) < 0.65 then
                 self.lives_left -= 1
                 log.info("Hit by a slime, lives left:", self.lives_left)
+                self:caption(string.format("[Slime hit! Lives %d]", self.lives_left))
                 if self.lives_left <= 0 then
                     self.lives_left = self.lives
                     self.level = 0
