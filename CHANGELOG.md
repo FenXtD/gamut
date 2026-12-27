@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: `PhysicsWorld::layer_query_mask(layer)` and Luau `physics.query_mask(layer, mask?)` give raycasts and overlaps the layers a body on `layer` collides with under the project's collision matrix, so line-of-sight and ground checks skip what that body would pass through (ADR-1288).
 - Added: box-shaped particle force fields (`shape` box with `size`, turned and scaled by the entity) on CPU and GPU emitters, for fans, updraft columns and wind tunnels (ADR-1287).
 - Added: terrains paint up to 16 layers (was 4). Layers 4..15 have their own texture, tint, tiling, normal map, cliff projection and hex tiling in three new inspector folds, and each pixel blends its four heaviest layers in one pass through texture arrays; `.vterrain` version 5 stores the extra layers only when they are used. OpenGL ES still draws layers 0..3 (ADR-1286).
 - Added: foot placement probes the toe as well as the ankle, so feet stand on step edges instead of sinking their toes into the step, pitch along slopes from the two ground points, and keep their animated orientation instead of tipping with the knee bend (ADR-1285).

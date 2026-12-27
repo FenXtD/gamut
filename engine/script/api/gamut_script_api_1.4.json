@@ -173,6 +173,7 @@
       "overlap_box2d": "function",
       "overlap_circle": "function",
       "overlap_sphere": "function",
+      "query_mask": "function",
       "raycast": "function",
       "raycast2d": "function",
       "set_gravity": "function",

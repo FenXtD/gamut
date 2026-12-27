@@ -356,6 +356,7 @@ Needs a physics world in the scene (`physics.available()`); otherwise queries ra
 - `physics.layer(name) -> number`: a collision layer named in Project Settings > Physics.
 - `physics.mask(name_or_number, ...) -> number`: a bitmask for the `mask` arguments; no arguments gives every layer.
 - `physics.layer_name(i) -> string?`
+- `physics.query_mask(layer, mask = all) -> number`: the layers `layer` (name or number) collides with in the project's collision matrix, intersected with `mask`, so a raycast or overlap sees what a body on that layer would touch (ADR-1288).
 
 ## audio
 

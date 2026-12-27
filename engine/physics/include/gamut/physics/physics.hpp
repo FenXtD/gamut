@@ -796,6 +796,11 @@ public:
     void begin_frame();
     [[nodiscard]] const std::vector<ContactEvent>& events() const noexcept;
 
+    // The layers `layer` collides with under PhysicsSettings::layer_matrix (ADR-1288), for the
+    // `mask` argument of the queries below so that a ray or overlap sees what a body on `layer`
+    // would touch. Layers outside 0..kMaxLayers-1 give kAllLayers.
+    [[nodiscard]] std::uint32_t layer_query_mask(int layer) const noexcept;
+
     // ---- queries (3D) ----
     [[nodiscard]] std::optional<RaycastHit> raycast(math::Vec3 origin, math::Vec3 direction, float max_distance,
                                                     std::uint32_t mask = kAllLayers, Entity ignore = {}) const;

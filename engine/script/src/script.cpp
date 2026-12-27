@@ -290,6 +290,7 @@ void open_gamut_libs(lua_State* L) {
                                     {"layer", physics_layer},
                                     {"mask", physics_mask},
                                     {"layer_name", physics_layer_name},
+                                    {"query_mask", physics_query_mask},
                                     {"raycast2d", physics_raycast2d},
                                     {"overlap_sphere", physics_overlap_sphere},
                                     {"overlap_box", physics_overlap_box},

@@ -653,6 +653,46 @@ return { e = physics.layer("Enemies"), d = physics.layer("Default"), n = physics
     CHECK_FALSE(host.value()->eval("return physics.layer(16)").ok());
 }
 
+TEST_CASE("script: physics.query_mask follows the project's collision matrix (ADR-1288)") {
+    TempDir d("gamut_script_query_mask");
+    script::HostOptions o;
+    o.assets_root = d.path;
+    o.physics_layer_names[1] = "World";
+    o.physics_layer_names[2] = "Ghosts";
+    auto host = ScriptHost::create(o);
+    REQUIRE(host.ok());
+    physics::PhysicsSettings ps;
+    ps.layer_matrix[1] &= ~(1u << 2);
+    ps.layer_matrix[2] &= ~(1u << 1);
+    auto pw = physics::PhysicsWorld::create(ps);
+    REQUIRE(pw.ok());
+    gameplay::Simulation sim;
+    physics::add_physics_systems(sim, *pw.value());
+    Scene s;
+    const Entity ground = s.create("Ground");
+    s.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    physics::ColliderComponent gc;
+    gc.size = {20, 1, 20};
+    gc.layer = 1;
+    s.world().add<physics::ColliderComponent>(ground, gc);
+    sim.tick(s, 1.0f / 60);
+    auto q = host.value()->eval(R"lua(
+local down = vector.create(0, -1, 0)
+local top = vector.create(0, 10, 0)
+return { ghost = physics.query_mask("Ghosts"), def = physics.query_mask(0),
+         masked = physics.query_mask("Default", physics.mask("World", 5)),
+         ghost_hit = physics.raycast(top, down, 100, physics.query_mask("Ghosts")) == nil,
+         default_hit = physics.raycast(top, down, 100, physics.query_mask(0)) ~= nil }
+)lua", &s);
+    REQUIRE(q.ok());
+    CHECK(q.value()["ghost"].as_number() == (0xFFFF & ~(1 << 1)));
+    CHECK(q.value()["def"].as_number() == 0xFFFF);
+    CHECK(q.value()["masked"].as_number() == ((1 << 1) | (1 << 5)));
+    CHECK(q.value()["ghost_hit"].as_bool());
+    CHECK(q.value()["default_hit"].as_bool());
+    CHECK_FALSE(host.value()->eval("return physics.query_mask('Nope')", &s).ok());
+}
+
 TEST_CASE("script: character controller and joint motor") {
     TempDir d("gamut_script_character");
     d.write("scripts/walker.luau", R"lua(

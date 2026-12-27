@@ -761,6 +761,7 @@ int physics_raycast(lua_State* L);
 int physics_layer(lua_State* L);
 int physics_mask(lua_State* L);
 int physics_layer_name(lua_State* L);
+int physics_query_mask(lua_State* L);
 int physics_raycast2d(lua_State* L);
 int physics_overlap_sphere(lua_State* L);
 int physics_overlap_box(lua_State* L);

@@ -201,6 +201,29 @@ TEST_CASE("layer collision matrix: layers it separates pass through each other i
     }
 }
 
+TEST_CASE("layer_query_mask: queries see what a body on that layer would touch (ADR-1288)") {
+    PhysicsSettings s;
+    s.layer_matrix[1] &= ~(1u << 2); // layers 1 and 2 never touch
+    s.layer_matrix[2] &= ~(1u << 1);
+    Scene scene;
+    auto w = make_world(s);
+    const Entity ground = ground_3d(scene);
+    scene.world().get<ColliderComponent>(ground)->layer = 1;
+    const Entity g2 = ground_2d(scene);
+    scene.world().get<Collider2DComponent>(g2)->layer = 1;
+    run(*w, scene, 1);
+    CHECK(w->layer_query_mask(2) == (kAllLayers & ~(1u << 1)));
+    CHECK(w->layer_query_mask(0) == kAllLayers);
+    CHECK(w->layer_query_mask(-1) == kAllLayers);
+    CHECK(w->layer_query_mask(kMaxLayers) == kAllLayers);
+    CHECK_FALSE(w->raycast({0, 10, 0}, {0, -1, 0}, 100, w->layer_query_mask(2)));
+    CHECK(w->raycast({0, 10, 0}, {0, -1, 0}, 100, w->layer_query_mask(3)));
+    CHECK_FALSE(w->raycast_2d({0, 10}, {0, -1}, 100, w->layer_query_mask(2)));
+    CHECK(w->raycast_2d({0, 10}, {0, -1}, 100, w->layer_query_mask(0)));
+    CHECK(w->overlap_sphere({0, 0, 0}, 1, w->layer_query_mask(2)).empty());
+    CHECK_FALSE(w->overlap_sphere({0, 0, 0}, 1, w->layer_query_mask(0)).empty());
+}
+
 TEST_CASE("3D triggers report enter and exit") {
     Scene scene;
     auto w = make_world();

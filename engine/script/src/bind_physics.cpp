@@ -102,6 +102,15 @@ int physics_mask(lua_State* L) {
     return 1;
 }
 
+// physics.query_mask(layer, mask = all) -> the layers `layer` collides with in the project's
+// collision matrix (ADR-1288), intersected with `mask`; pass it to raycast/overlap.
+int physics_query_mask(lua_State* L) {
+    const int layer = check_layer(L, 1);
+    const std::uint32_t m = check_physics(L).layer_query_mask(layer) & opt_mask(L, 2);
+    lua_pushinteger(L, static_cast<int>(m & physics::kAllLayers));
+    return 1;
+}
+
 // physics.layer_name(i) -> string or nil for an unnamed layer.
 int physics_layer_name(lua_State* L) {
     const int i = check_layer(L, 1);

@@ -166,6 +166,11 @@ struct PhysicsWorld::Impl {
 PhysicsWorld::PhysicsWorld(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 PhysicsWorld::~PhysicsWorld() = default;
 
+std::uint32_t PhysicsWorld::layer_query_mask(int layer) const noexcept {
+    if (layer < 0 || layer >= kMaxLayers) return kAllLayers;
+    return impl_->settings.layer_matrix[layer];
+}
+
 Result<std::unique_ptr<PhysicsWorld>> PhysicsWorld::create(const PhysicsSettings& settings) {
     if (settings.max_bodies == 0 || settings.max_bodies > (1u << 23))
         return Error{ErrorCode::InvalidArgument, "physics: max_bodies must be in [1, 2^23]"};
