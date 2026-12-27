@@ -155,7 +155,7 @@ struct DialogueString {
 struct DialogueTableUpdate {
     std::string text;                   // the updated `.vstrings` JSON
     std::vector<std::string> added;     // keys that were missing, in order
-    std::vector<std::string> conflicts; // keys that cannot be added: a prefix of them is already a string
+    std::vector<std::string> conflicts; // keys that cannot be added: a prefix of them is already a string, or more than 16 dot-separated parts
 };
 // Adds every id in `strings` that `table_json` does not have yet, with the screenplay text as its
 // value, plus `speaker.<Name>` for each speaker of those lines when `speakers` is set. Existing

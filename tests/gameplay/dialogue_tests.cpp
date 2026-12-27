@@ -741,3 +741,22 @@ Guard: Move along.
     CHECK_FALSE(parse_dialogue("* [fallback] [fallback] -> END\n"));
     CHECK_FALSE(parse_dialogue("* -> END\n")); // a shown choice still needs text
 }
+
+TEST_CASE("dialogue: string ids deeper than a string table can load are rejected (ADR-1330)") {
+    std::string deep = "a";
+    for (int i = 0; i < 100000; ++i) deep += ".a";
+    auto parsed = parse_dialogue("Guard: Halt! #id=" + deep + "\n");
+    CHECK_FALSE(parsed.ok());
+    if (!parsed.ok()) CHECK(parsed.error().message.find("dot-separated parts") != std::string::npos);
+    CHECK(parse_dialogue("Guard: Halt! #id=a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p\n").ok()); // 16 parts
+
+    // Ids that bypass the parser (or a speaker named with dots) become conflicts, not a table
+    // nested 100 000 levels deep.
+    std::vector<DialogueString> strings(1);
+    strings[0].id = deep;
+    strings[0].text = "Halt!";
+    auto update = add_dialogue_strings("", strings, false);
+    REQUIRE(update.ok());
+    CHECK(update->added.empty());
+    CHECK(update->conflicts.size() == 1);
+}

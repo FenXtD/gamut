@@ -15,6 +15,13 @@
 namespace gamut::gameplay {
 namespace {
 
+// String tables load at most this many nested levels (gameui's flatten), so a longer key could
+// never be translated; dialogue rejects it instead of writing an unloadable table (ADR-1330).
+constexpr std::size_t kMaxKeyParts = 16;
+bool dialogue_key_too_deep(std::string_view key) {
+    return static_cast<std::size_t>(std::count(key.begin(), key.end(), '.')) >= kMaxKeyParts;
+}
+
 using Vars = std::map<std::string, DialogueValue, std::less<>>;
 using Op = DialogueInstruction::Op;
 
@@ -577,6 +584,9 @@ struct Compiler {
             if (tag.key == "id" && (tag.value.empty() || tag.value.find_first_of("{}") != std::string::npos)) {
                 fail("#id needs a key, for example #id=guard.halt");
                 return false;
+            } else if (tag.key == "id" && dialogue_key_too_deep(tag.value)) {
+                fail(std::format("#id={}... has more than {} dot-separated parts", tag.value.substr(0, 32), kMaxKeyParts));
+                return false;
             }
         return true;
     }
@@ -1017,6 +1027,10 @@ Result<DialogueTableUpdate> add_dialogue_strings(std::string_view table_json, co
     DialogueTableUpdate out;
     std::set<std::string, std::less<>> done;
     auto add = [&](const std::string& key, const std::string& text) {
+        if (dialogue_key_too_deep(key)) { // the table would not load, and the walks below recurse per part
+            out.conflicts.push_back(key);
+            return;
+        }
         if (!done.insert(key).second || table_has(table, key)) return;
         if (table_insert(table, key, text)) out.added.push_back(key);
         else out.conflicts.push_back(key);

@@ -13580,3 +13580,17 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Headroom:** Arabic's formula, the longest in common use, needs about 40 nodes.
 - **Tests:** the PO plural test rejects a 100 000-term chain; before the fix it was accepted. The game UI suite passes 43 of 43 cases locally (Debug).
 
+### ADR-1330: Dialogue string ids have at most 16 parts
+
+**Status:** Accepted
+
+**Context:** `add_dialogue_strings` (ADR-0416, used by `gamut strings` and Studio) turns each dot of a `#id=` key into one level of nested JSON. `table_has`, `table_insert` and `json::stringify` recurse once per level. Nothing limited the number of parts, so a dialogue line tagged `#id=a.a.a...` with 100 000 parts crashed the tool with SIGSEGV (reproduced locally in Debug). Even a shorter key of that kind produced a table the loader rejects, because string tables nest at most 16 levels (`engine/gameui/src/localization.cpp`).
+
+**Decision:**
+- **Parse error:** `#id` values with more than 16 dot-separated parts are a dialogue parse error with the line number.
+- **Conflict:** `add_dialogue_strings` reports such keys as conflicts instead of inserting them. This also covers ids from other sources and speaker names that contain dots.
+
+**Consequences:**
+- **Limit:** 16 parts is the deepest key a string table can always load.
+- **Tests:** a new dialogue test checks both paths and that a 16-part id is accepted; it crashed before the fix. The gameplay suite passes 67 of 67 cases locally (Debug).
+

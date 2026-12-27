@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: a dialogue `#id=` key with more than 16 dot-separated parts is a parse error, and `gamut strings` lists such keys as conflicts instead of crashing on a 100 000-part key (ADR-1330).
 - Fixed: a PO file's Plural-Forms formula is limited to 512 nodes, so an absurdly long one is rejected rather than built into a tree deep enough to overflow the stack when evaluated (ADR-1329).
 - Fixed: scenes with extremely deep parent chains no longer crash when reparented, saved or destroyed, and load in linear time; game UI layout stops at 256 nesting levels instead of overflowing the stack (ADR-1328).
 - Fixed: dialogue conditions nested more than 128 levels deep (parentheses, `!` or `-` chains, or very long sums) are a parse error instead of a stack overflow that crashed the game (ADR-1327).

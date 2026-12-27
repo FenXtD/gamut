@@ -44,7 +44,7 @@ Guard (frown): Watch your tongue.
 | plain text, or `: text` | Narration (no speaker). Start with `:` when the text itself contains a colon. |
 | `#key=value` at the end of a line | Tags: voice clip, duration, camera, anything the game reads. |
 | `{expr}` | Replaced by the value of an expression. |
-| `#id=key` at the end of a line or choice | The line's string id: with a translation for `key` in the active locale, that text is shown instead (see Localization). |
+| `#id=key` at the end of a line or choice | The line's string id: with a translation for `key` in the active locale, that text is shown instead (see Localization). A key has at most 16 dot-separated parts (ADR-1330). |
 | `# name` | Starts a section. Lines before the first section form `start`. A section ends the conversation unless it jumps. |
 | `-> name`, `-> END` | Jump to a section, or end. |
 | `* text -> name` | A choice. Consecutive `*` lines form one choice group. Without `->` the conversation continues after the group. |
