@@ -2176,6 +2176,8 @@ void Editor::start_play(std::uint64_t seed, bool networked) {
     particles::add_particle_systems(sim_, *play_particles_);
     play_navigation_ = std::make_unique<navigation::NavigationSystem>();
     navigation::add_navigation_systems(sim_, *play_navigation_);
+    play_embodiment_ = std::make_unique<embody::Embodiment>();
+    embody::add_embody_systems(sim_, *play_embodiment_);
     play_ai_ = std::make_unique<ai::AiSystem>(db_ ? ai::directory_loader(db_->assets_dir()) : ai::TreeLoader{});
     ai::add_ai_systems(sim_, *play_ai_);
     procgen::add_procgen_systems(sim_);
@@ -2201,6 +2203,7 @@ void Editor::start_play(std::uint64_t seed, bool networked) {
             play_animation_.reset();
             play_particles_.reset();
             play_navigation_.reset();
+            play_embodiment_.reset();
             play_ai_.reset();
             play_sequencer_.reset();
             play_plugins_.reset();
@@ -2375,6 +2378,7 @@ void Editor::stop() {
     play_animation_.reset();
     play_particles_.reset();
     play_navigation_.reset();
+    play_embodiment_.reset();
     play_ai_.reset();
     play_sequencer_.reset();
     if (play_plugins_) { // after the scripts and systems that call into it

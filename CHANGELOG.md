@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added (experimental): the `Embodied` component makes a Ragdoll a balancing character in Studio Play and in the player, saved with the scene, and Luau gets `entity:embody_state`, `embody_hit`, `embody_injure`, `embody_injury`, `embody_heal`, `embody_step` and `embody_reset` (Script API 1.5, ADR-1321).
 - Fixed: 2D grid line-of-sight checks with very distant or NaN positions could report clear sight through walls or stall for seconds; segments are now clipped to the grid before sampling (ADR-1320).
 
 ## [0.3.0-rc.1] - 2026-12-27

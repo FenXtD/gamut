@@ -718,16 +718,74 @@ Controller* Embodiment::find(Entity root) {
     return nullptr;
 }
 
+void Embodiment::sync(scene::Scene& scene) {
+    auto& w = scene.world();
+    // Drop managed controllers whose component went away or was disabled.
+    std::erase_if(managed_, [&](const Managed& m) {
+        const auto* c = w.alive(m.root) ? w.get<EmbodiedComponent>(m.root) : nullptr;
+        if (c && c->enabled) return false;
+        remove(m.root);
+        return true;
+    });
+    w.each<EmbodiedComponent>([&](Entity e, EmbodiedComponent& c) {
+        if (!c.enabled) return;
+        auto it = std::find_if(managed_.begin(), managed_.end(), [e](const Managed& m) { return m.root == e; });
+        if (it == managed_.end()) {
+            if (auto* rc = w.get<physics::RagdollComponent>(e); rc && c.power_ragdoll &&
+                (rc->mode == physics::RagdollComponent::Mode::Off || rc->mode == physics::RagdollComponent::Mode::Kinematic))
+                rc->mode = physics::RagdollComponent::Mode::Powered;
+            add(e, profile_for(c));
+            managed_.push_back({e, c});
+        } else if (!(it->config == c)) {
+            if (Controller* ctl = find(e)) ctl->profile() = profile_for(c);
+            it->config = c;
+        }
+    });
+}
+
 void Embodiment::update(scene::Scene& scene, physics::PhysicsWorld& world, float dt) {
+    sync(scene);
     std::erase_if(controllers_, [&](const std::unique_ptr<Controller>& c) { return !scene.world().alive(c->root()); });
     for (auto& c : controllers_) c->update(scene, world, dt);
 }
 
+namespace {
+struct Binding {
+    Embodiment* embodiment{nullptr};
+};
+} // namespace
+
+void bind(scene::Scene& scene, Embodiment* embodiment) {
+    if (auto* b = scene.world().resource<Binding>()) b->embodiment = embodiment;
+    else scene.world().set_resource<Binding>().embodiment = embodiment;
+}
+
+Embodiment* embodiment_of(scene::Scene& scene) {
+    const auto* b = scene.world().resource<Binding>();
+    return b ? b->embodiment : nullptr;
+}
+
 void add_embody_systems(gameplay::Simulation& sim, physics::PhysicsWorld& world, Embodiment& embodiment) {
+    register_components();
     gameplay::SystemOptions opts;
     opts.before = {"physics.step"};
     sim.add_system("embody.control", gameplay::Phase::FixedUpdate,
-                   [w = &world, e = &embodiment](scene::Scene& scene, const gameplay::FrameTime& t) { e->update(scene, *w, t.dt); },
+                   [w = &world, e = &embodiment](scene::Scene& scene, const gameplay::FrameTime& t) {
+                       if (embodiment_of(scene) != e) bind(scene, e);
+                       e->update(scene, *w, t.dt);
+                   },
+                   opts);
+}
+
+void add_embody_systems(gameplay::Simulation& sim, Embodiment& embodiment) {
+    register_components();
+    gameplay::SystemOptions opts;
+    opts.before = {"physics.step"};
+    sim.add_system("embody.control", gameplay::Phase::FixedUpdate,
+                   [e = &embodiment](scene::Scene& scene, const gameplay::FrameTime& t) {
+                       if (embodiment_of(scene) != e) bind(scene, e);
+                       if (physics::PhysicsWorld* w = physics::world_of(scene)) e->update(scene, *w, t.dt);
+                   },
                    opts);
 }
 
