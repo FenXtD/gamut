@@ -52,6 +52,16 @@ private:
 // failed or short write (disk full, permissions) reports an error and leaves `path` untouched.
 [[nodiscard]] Status write_atomic(const Path& path, std::span<const std::uint8_t> bytes);
 [[nodiscard]] Status write_text_atomic(const Path& path, std::string_view text);
+// Like write_text_atomic for secrets (tokens, keys): the staged file is created readable and
+// writable by the owner only (POSIX mode 0600, exclusive, no symlink following) before any byte is
+// written, so no other user can open it in between, and the rename keeps that mode (ADR-1305).
+// On Windows the file takes the directory's inherited ACL, which is the user's own for the
+// profile and %TEMP% folders.
+[[nodiscard]] Status write_private_atomic(const Path& path, std::string_view text);
+// Creates a new owner-only file holding `text` (same permissions as write_private_atomic). Fails
+// if anything, including a symlink, already exists at `path`. For temporary files in shared
+// directories such as /tmp that carry credentials (ADR-1305).
+[[nodiscard]] Status create_private(const Path& path, std::string_view text);
 // Creates `path` with `text` only if nothing exists there yet, atomically with respect to other
 // threads and processes doing the same: exactly one writer wins. Returns true if this call
 // created the file, false if it already existed (its content is left untouched). The file is

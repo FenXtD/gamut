@@ -269,11 +269,12 @@ Path temp_sibling(const Path& path) {
 }
 
 // Writes and flushes `bytes` to a new file; reports the OS reason (e.g. "No space left on device").
-Status write_durable(const Path& file, std::span<const std::uint8_t> bytes) {
+Status write_durable(const Path& file, std::span<const std::uint8_t> bytes, bool owner_only = false) {
     if (take_fault(testing::WriteFault::NoSpace) == testing::WriteFault::NoSpace)
         return make_error(ErrorCode::IoError, std::format("write failed for '{}': No space left on device (injected)", file.string()));
 #if defined(_WIN32)
-    HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, owner_only ? CREATE_NEW : CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE)
         return make_error(ErrorCode::IoError, std::format("cannot create '{}' (error {})", file.string(), GetLastError()));
     std::size_t done = 0;
@@ -289,7 +290,9 @@ Status write_durable(const Path& file, std::span<const std::uint8_t> bytes) {
     CloseHandle(h);
     if (!ok) return make_error(ErrorCode::IoError, std::format("write failed for '{}' (error {})", file.string(), err ? err : GetLastError()));
 #else
-    const int fd = ::open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    // Secrets: exclusive and 0600 from the first instant, never through a planted symlink.
+    const int fd = owner_only ? ::open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)
+                              : ::open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return make_error(ErrorCode::IoError, std::format("cannot create '{}': {}", file.string(), std::strerror(errno)));
     std::size_t done = 0;
     while (done < bytes.size()) {
@@ -343,11 +346,11 @@ Status verify_file(const Path& file, std::span<const std::uint8_t> bytes) {
 }
 
 // Writes a verified temporary next to `path` and returns its name.
-Result<Path> stage(const Path& path, std::span<const std::uint8_t> bytes) {
+Result<Path> stage(const Path& path, std::span<const std::uint8_t> bytes, bool owner_only = false) {
     std::error_code ec;
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
     const Path tmp = temp_sibling(path);
-    Status st = write_durable(tmp, bytes);
+    Status st = write_durable(tmp, bytes, owner_only);
     if (st) st = verify_file(tmp, bytes);
     if (!st) {
         std::filesystem::remove(tmp, ec);
@@ -385,6 +388,19 @@ Status write_atomic(const Path& path, std::span<const std::uint8_t> bytes) {
 }
 
 Status write_text_atomic(const Path& path, std::string_view text) { return write_atomic(path, as_bytes(text)); }
+
+Status write_private_atomic(const Path& path, std::string_view text) {
+    auto tmp = stage(path, as_bytes(text), true);
+    if (!tmp) return std::move(tmp).error();
+    if (take_fault(testing::WriteFault::CrashBeforeSwap) == testing::WriteFault::CrashBeforeSwap)
+        return make_error(ErrorCode::IoError, "interrupted before replacing (injected)");
+    return swap_in(*tmp, path);
+}
+
+Status create_private(const Path& path, std::string_view text) {
+    // An existing file or symlink fails the exclusive create ("File exists") and is left alone.
+    return write_durable(path, as_bytes(text), true);
+}
 
 Result<bool> write_text_if_absent(const Path& path, std::string_view text) {
     std::error_code ec;

@@ -99,22 +99,42 @@ public:
                    "--max-redirs", "8", "--connect-timeout", "20", "--max-time", std::to_string(std::max(5, request.timeout_seconds)),
                    "--max-filesize", std::to_string(request.max_bytes), "--user-agent", user_agent(), "--stderr", err.string(),
                    "--output", part.string()};
+        // Headers carry account tokens (Sketchfab): an owner-only --config file, never argv, which
+        // every local user can read through ps or /proc (ADR-1305).
+        std::string cfg_text;
         for (const HttpHeader& h : request.headers) {
             if (Status hs = check_header(h); !hs) return hs;
-            lo.args.push_back("--header");
-            lo.args.push_back(h.name + ": " + h.value);
+            std::string q;
+            for (const char c : h.name + ": " + h.value) {
+                if (c == '\\' || c == '"') q.push_back('\\');
+                q.push_back(c);
+            }
+            cfg_text += "header = \"" + q + "\"\n";
+        }
+        const fs::Path cfg = temp_file("cfg");
+        if (!cfg_text.empty()) {
+            if (!fs::create_private(cfg, cfg_text)) {
+                remove_quietly(cfg);
+                return make_error(ErrorCode::IoError, "http: could not write a temporary file");
+            }
+            lo.args.push_back("--config");
+            lo.args.push_back(cfg.string());
         }
         lo.args.push_back("--url");
         lo.args.push_back(request.url);
         lo.discard_stderr = true;
         auto child = process::ChildProcess::spawn(lo);
-        if (!child) return child.error();
+        if (!child) {
+            remove_quietly(cfg);
+            return child.error();
+        }
         child.value()->close_stdin();
         std::optional<int> code;
         while (!(code = child.value()->wait(100))) {
             if (cancel && cancel->load()) {
                 child.value()->kill();
                 (void)child.value()->wait(2000);
+                remove_quietly(cfg);
                 remove_quietly(part);
                 remove_quietly(err);
                 return make_error(ErrorCode::Cancelled, "http: cancelled");
@@ -124,6 +144,7 @@ public:
                 progress(ec ? 0 : size, request.expected_bytes);
             }
         }
+        remove_quietly(cfg);
         if (*code != 0) {
             std::string msg = curl_error(*code, err);
             remove_quietly(part);

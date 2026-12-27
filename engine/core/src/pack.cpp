@@ -184,13 +184,10 @@ Result<SigningKey> generate_signing_key() {
 
 Status save_signing_key(const SigningKey& key, const fs::Path& path) {
     std::string text = std::format("{}\n{}\n", kKeyFileTag, hex_of(key.seed));
-    auto st = fs::write_text_atomic(path, text);
+    // Owner-only before the key is written, not narrowed afterwards (ADR-1305).
+    auto st = fs::write_private_atomic(path, text);
     crypto_wipe(text.data(), text.size());
-    if (!st) return st;
-    std::error_code ec;
-    std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                                 std::filesystem::perm_options::replace, ec);
-    return {};
+    return st;
 }
 
 Result<SigningKey> load_signing_key(const fs::Path& path) {

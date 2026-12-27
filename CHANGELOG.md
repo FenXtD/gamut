@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Security: Asset Store downloads no longer pass account tokens (Sketchfab) on the curl command line, where other local users could read them; tokens, the `.vpak` signing key and remote-compute credentials are written owner-only from the moment the file exists instead of being narrowed afterwards (ADR-1305).
 - Security: snapshot packets with deltas larger than any real position or rotation change, or a tenth varint byte carrying more than bit 63, are now rejected. A hostile server can no longer trigger signed overflow in the client's snapshot decoder (ADR-1299).
 - Fixed: copying a component from another entity with `World::add<T>(e, *get<T>(other))` or `create_with(*get<T>(other))` could read freed memory when the move into the archetype reallocated it, giving empty or garbage values; the value is now built before the entity moves (ADR-1302).
 - Fixed: the microphone's capture callback no longer waits for the game thread; while the detector is busy it queues up to one second of samples and counts any it has to drop (`Microphone::realtime_dropped()`, ADR-1300).

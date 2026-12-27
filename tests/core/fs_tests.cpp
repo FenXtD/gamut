@@ -199,3 +199,61 @@ TEST_CASE("fs: write_text_if_absent creates once and never replaces") {
     CHECK(leftovers == 0);
     std::filesystem::remove_all(dir);
 }
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+
+namespace {
+unsigned mode_of(const std::filesystem::path& p) {
+    struct stat st{};
+    return ::lstat(p.c_str(), &st) == 0 ? static_cast<unsigned>(st.st_mode & 0777) : 0u;
+}
+} // namespace
+
+// ADR-1305: secrets used to be written with the default mode and narrowed to 0600 afterwards, so
+// for a moment any local user could open them. They are now 0600 before the first byte.
+TEST_CASE("fs: private writes are owner-only from the first byte and never follow symlinks") {
+    const auto dir = std::filesystem::temp_directory_path() / "gamut_fs_private_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const mode_t old_mask = ::umask(0); // the widest umask: only the requested mode applies
+
+    // A world-readable file is replaced by an owner-only one...
+    const auto key = dir / "signing.key";
+    REQUIRE(fs::write_text_atomic(key, "public").ok());
+    CHECK(mode_of(key) == 0644);
+    REQUIRE(fs::write_private_atomic(key, "secret").ok());
+    CHECK(*fs::read_text(key) == "secret");
+    CHECK(mode_of(key) == 0600);
+
+    // ...and the staged copy that holds the secret before the rename is owner-only too.
+    fs::testing::inject_write_fault(fs::testing::WriteFault::CrashBeforeSwap);
+    CHECK_FALSE(fs::write_private_atomic(key, "next secret").ok());
+    int staged = 0;
+    for (auto& e : std::filesystem::directory_iterator(dir)) {
+        if (e.path() == key) continue;
+        ++staged;
+        CHECK(mode_of(e.path()) == 0600);
+        CHECK(*fs::read_text(e.path()) == "next secret");
+        std::filesystem::remove(e.path());
+    }
+    CHECK(staged == 1);
+    CHECK(*fs::read_text(key) == "secret");
+
+    // create_private makes a new 0600 file, and refuses an existing file or a planted symlink.
+    const auto cfg = dir / "curl.cfg";
+    REQUIRE(fs::create_private(cfg, "header = \"Authorization: token\"\n").ok());
+    CHECK(mode_of(cfg) == 0600);
+    CHECK_FALSE(fs::create_private(cfg, "other").ok());
+    CHECK(*fs::read_text(cfg) == "header = \"Authorization: token\"\n");
+    const auto target = dir / "victim.txt";
+    REQUIRE(fs::write_text_atomic(target, "untouched").ok());
+    const auto link = dir / "planted.cfg";
+    std::filesystem::create_symlink(target, link);
+    CHECK_FALSE(fs::create_private(link, "token").ok());
+    CHECK(*fs::read_text(target) == "untouched");
+
+    ::umask(old_mask);
+    std::filesystem::remove_all(dir);
+}
+#endif

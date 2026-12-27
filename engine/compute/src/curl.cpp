@@ -21,15 +21,10 @@ void remove_quietly(const fs::Path& p) {
     std::error_code ec;
     std::filesystem::remove(p, ec);
 }
+// Owner-only from creation (fs::create_private): opening the file and then narrowing its mode left
+// a window in which another local user could open the credential headers (ADR-1305).
 Status write_private(const fs::Path& p, std::string_view text) {
-    std::FILE* f = std::fopen(p.string().c_str(), "wb");
-    if (!f) return make_error(ErrorCode::IoError, "http: could not write a temporary file");
-    std::error_code ec;
-    std::filesystem::permissions(p, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                                 std::filesystem::perm_options::replace, ec);
-    const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-    std::fclose(f);
-    if (!ok) {
+    if (!fs::create_private(p, text)) {
         remove_quietly(p);
         return make_error(ErrorCode::IoError, "http: could not write a temporary file");
     }

@@ -211,12 +211,9 @@ void AssetStore::save_settings() const {
     v.set("api_keys", std::move(keys));
     std::error_code ec;
     sfs::create_directories(settings_path_.parent_path(), ec);
-    if (auto st = fs::write_text_atomic(settings_path_, json::stringify(v, true)); !st) {
+    // The file holds account tokens: owner-only from creation (ADR-1305).
+    if (auto st = fs::write_private_atomic(settings_path_, json::stringify(v, true)); !st)
         GAMUT_LOG_WARN("editor", "asset store: cannot save settings: {}", st.error().message);
-        return;
-    }
-    // The file holds account tokens: readable by the user only.
-    sfs::permissions(settings_path_, sfs::perms::owner_read | sfs::perms::owner_write, sfs::perm_options::replace, ec);
 }
 
 const std::string& AssetStore::api_key(std::string_view provider_id) const {

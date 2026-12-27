@@ -13142,3 +13142,23 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** Renaming modules to match the brands would break every contributor's branch and every plugin for no technical gain.
 - **Evidence:** Collision searches are recorded in the catalog with links.
 - **Consequences:** New modules must be added to the catalog. Names stay provisional until the maintainer clears them legally; this is not a trademark search.
+
+### ADR-1305: Credentials are written owner-only from creation and never passed on the command line
+
+- **Status:** Accepted (2026-12-27).
+- **Context:** Four places handle secrets on disk or in child processes.
+  - Remote compute's curl header file (Kaggle credentials) is written to the shared temporary directory.
+  - The `.vpak` signing key and the Studio's Asset Store token file are written in the user's folders.
+  - All three created the file with the default mode (usually 0644) and narrowed it to 0600 afterwards. A local user who opened the file in between keeps a readable descriptor: permissions are checked at open time.
+  - The Asset Store HTTP client passed request headers, including the user's Sketchfab token, as `curl --header` arguments. Every local user can read those through `ps` or `/proc/<pid>/cmdline` while the download runs. A comment in the compute client claimed both clients used a config file.
+- **Decision:**
+  - `fs::write_private_atomic` stages the file with `O_CREAT | O_EXCL | O_NOFOLLOW` and mode 0600, so no byte exists under a wider mode. The rename keeps that mode.
+  - `fs::create_private` creates a new 0600 file the same way and fails on an existing file or symlink, for temporary files in shared directories.
+  - The signing key, the Asset Store settings and the compute curl config use them.
+  - The Asset Store client writes its headers to a private `--config` file, as the compute client does, and removes it after the transfer, on cancellation and on failure.
+- **Alternatives:** Passing the config on curl's stdin (`--config -`) would avoid the file entirely, because `process::ChildProcess` can write the child's stdin. It was not done here, so that both clients stay on the path the compute tests already cover. It is the better next step. Linking libcurl in-process would remove the child process entirely but adds a dependency to the editor and the Asset Store.
+- **Evidence:** `gamut_core_tests` "fs: private writes are owner-only from the first byte and never follow symlinks". With umask 0, it checks:
+  - a 0644 file is replaced by a 0600 one;
+  - the staged copy left by an injected crash before the rename is 0600 and holds the secret;
+  - `create_private` refuses an existing file and a planted symlink without touching its target.
+- **Consequences:** On Windows the files take the directory's inherited ACL (the user's profile and `%TEMP%`), with exclusive creation; no Windows ACL test exists. The compute client's temporary response files are not secret and keep the default mode.
