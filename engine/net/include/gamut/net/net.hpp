@@ -130,6 +130,12 @@ struct UdpOptions {
     // hitch; session-level liveness is ClientOptions::timeout / ServerOptions on simulation time.
     double connect_timeout{5.0};    // seconds (ENet timeoutMinimum)
     double peer_timeout{30.0};      // seconds (ENet timeoutMaximum; ENet's own default)
+    // Abuse limits (ADR-1270). Connections the server accepts from one IP address (players
+    // behind one NAT share an address, so keep this above the expected household; 0 = no
+    // limit), and the buffer space one peer may hold in packets waiting to be delivered or
+    // reassembled (ENet's own default is 32 MiB per peer).
+    std::uint32_t max_peers_per_address{8};
+    std::size_t max_waiting_bytes{8u << 20};
 };
 // UDP transport over ENet 1.3 (reliable/unreliable channels, fragmentation, RTT, timeouts).
 [[nodiscard]] Result<std::unique_ptr<Transport>> create_udp_transport(const UdpOptions& options);

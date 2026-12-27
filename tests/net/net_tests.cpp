@@ -630,6 +630,48 @@ bool udp_survives_stall(UdpOptions client_options, std::chrono::milliseconds sta
 }
 } // namespace
 
+TEST_CASE("udp transport: one address can hold only max_peers_per_address server peers (ADR-1270)") {
+    const auto port = static_cast<std::uint16_t>(45000 + (std::chrono::steady_clock::now().time_since_epoch().count() % 2000));
+    UdpOptions so;
+    so.port = port;
+    so.bind_address = "127.0.0.1";
+    so.max_peers_per_address = 1;
+    auto server = create_udp_transport(so);
+    REQUIRE(server.ok());
+    auto first = create_udp_transport({});
+    auto second = create_udp_transport({});
+    REQUIRE(first.ok());
+    REQUIRE(second.ok());
+    (void)(*first)->connect("127.0.0.1", port).value();
+    std::vector<TransportEvent> se, fe, ce;
+    int accepted = 0;
+    bool first_up = false;
+    for (int i = 0; i < 500 && !first_up; ++i) {
+        (*first)->poll(0, fe);
+        (*server)->poll(0, se);
+        for (const auto& e : fe) first_up = first_up || e.type == TransportEvent::Type::Connected;
+        for (const auto& e : se) accepted += e.type == TransportEvent::Type::Connected ? 1 : 0;
+        fe.clear(), se.clear();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    REQUIRE(first_up);
+    CHECK(accepted == 1);
+    // A second connection from the same address is not accepted while the first is up.
+    (void)(*second)->connect("127.0.0.1", port).value();
+    bool second_up = false;
+    for (int i = 0; i < 250; ++i) {
+        (*first)->poll(0, fe);
+        (*second)->poll(0, ce);
+        (*server)->poll(0, se);
+        for (const auto& e : ce) second_up = second_up || e.type == TransportEvent::Type::Connected;
+        for (const auto& e : se) accepted += e.type == TransportEvent::Type::Connected ? 1 : 0;
+        fe.clear(), ce.clear(), se.clear();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK_FALSE(second_up);
+    CHECK(accepted == 1);
+}
+
 TEST_CASE("udp transport: a frame longer than connect_timeout does not drop the peer (ADR-0497)") {
     // Before ADR-0497 ENet's minimum and maximum timeouts were both connect_timeout, and ENet checks
     // them before it reads waiting acknowledgements: one 5 s frame on a slow machine killed every

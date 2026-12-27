@@ -144,7 +144,7 @@ public:
         return s;
     }
     std::string_view name() const override { return "udp"; }
-    std::size_t max_payload() const override { return 256 * 1024; }
+    std::size_t max_payload() const override { return 256 * 1024; } // also ENet's maximumPacketSize (ADR-1270)
 
 private:
     PeerId track(ENetPeer* peer) {
@@ -181,6 +181,11 @@ Result<std::unique_ptr<Transport>> create_udp_transport(const UdpOptions& o) {
         return make_error(ErrorCode::NetworkError,
                           server ? "cannot listen on UDP port " + std::to_string(o.port) + " (in use?)" : "cannot create UDP socket");
     }
+    // ADR-1270: no packet may exceed what send() accepts, a peer's waiting data is bounded, and
+    // one address can hold only so many of the server's peers.
+    host->maximumPacketSize = 256 * 1024;
+    if (o.max_waiting_bytes > 0) host->maximumWaitingData = o.max_waiting_bytes;
+    if (server && o.max_peers_per_address > 0) host->duplicatePeers = o.max_peers_per_address;
     return std::unique_ptr<Transport>(new UdpTransport(host, o));
 }
 

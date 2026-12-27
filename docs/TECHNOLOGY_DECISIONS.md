@@ -12640,3 +12640,14 @@ All of them work in world space through each object's parent, and are also in th
 **Decision:** `ServerOptions::hello_timeout` (10 s of simulation time by default; 0 turns it off) bounds the wait. Each server tick, peers that are still not welcomed after the timeout are disconnected and forgotten. `NetDiagnostics` reports `pending_peers` (connected, not yet welcomed) and `hello_timeouts` (peers dropped this way).
 
 **Consequences:** Idle connections free their slot within seconds. Welcomed clients are unaffected, and reconnect grace (ADR-0258 era) still applies only to welcomed clients. This does not stop a flood of fresh connections; per-address limits on the UDP transport remain open work.
+
+### ADR-1270: UDP transport limits per address and per peer
+
+**Status:** Accepted
+
+**Context:** The ENet host was created with ENet's defaults: any number of peers from one IP address, packets up to 32 MiB and up to 32 MiB of waiting data per peer. `send()` already refused payloads over 256 KiB, but a remote peer could still make the server reassemble 32 MiB packets, and one machine could take every slot of `UdpOptions::max_peers`.
+
+**Decision:** `create_udp_transport` sets ENet's `maximumPacketSize` to the 256 KiB send limit and `maximumWaitingData` to `UdpOptions::max_waiting_bytes` (8 MiB by default). Servers set `duplicatePeers` from `UdpOptions::max_peers_per_address` (8 by default, 0 = unlimited); ENet ignores further connection attempts from that address.
+
+**Consequences:** One address can no longer fill a server, and oversized packets are dropped by ENet before reassembly. Players behind one NAT share the per-address allowance, so LAN events with more than eight players on one address need a higher limit. Connection floods from many addresses are still only bounded by `max_peers` and the hello timeout (ADR-1269).
+
