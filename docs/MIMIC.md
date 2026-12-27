@@ -176,6 +176,40 @@ characteristics on its own, independent of the body's Frame: head shape from MHR
 plus the eye, nose, jaw, chin, lip, cheekbone and brow-ridge face shapes and the brow groom. The
 female presets carry -0.5.
 
+### GNM head shape (ADR-1361)
+
+`p.gnm` carries Google's GNM v4.0 head space onto MIMIC's head, so its 113 scan-learned skull and
+face components can be combined with MHR's identity and every MIMIC face system.
+Values are in standard deviations (-5 .. 5; -3 .. 3 covers the population), in
+`mimic::gnm_identity_names()` order (`head_000` .. `head_112`, `teeth_000` .. `teeth_009`,
+`eyes_000` .. `eyes_002`).
+
+GNM's mean head is registered once onto MIMIC's mean head with a similarity transform. The start
+comes from the eye joints, followed by ten trimmed ICP iterations that search pitch and solve
+scale and offset in closed form. Each MIMIC head position (Head, Jaw and eye skin weight above zero)
+is then tied to its closest point on GNM's skin. `mimic::gnm_fit()` reports the result: 5,749
+positions, 95.9 % of them trusted (within 3 mm with agreeing normals, fading out at 12 mm), 1.28 mm
+RMS, scale 1.014 and pitch -0.19°.
+
+For a body, every tied position moves by GNM's offset at its point, rotated and scaled to the
+face's eye spacing. Untrusted positions (mouth cavity, socket, ear backs) take their neighbours'
+smoothed offsets, and the offset fades out down the neck with the head skin weight. The eye
+joints move with GNM's eye joints. This runs after MHR identity, proportions and micro detail and
+before the face shapes. Eyes, lids, lashes, brows, teeth, ears, hair, beard, face joints and
+expressions are then fitted to the GNM-shaped head as usual.
+
+Three standard deviations of `head_000` move the head by up to about 26 mm, and nothing below the
+neck moves. GNM's `teeth_*` and `eyes_*` components move only GNM's own teeth and eyeballs (the
+eye ones by about a millimetre, with no joint motion). MIMIC builds its own, so those values are
+saved but change nothing. Building the correspondence takes about 0.4 s, once per process and only when a body first uses GNM values, and a
+non-zero `gnm` adds about 50 ms to `generate()`.
+
+In `.gbody` the values are `gnm.<name> value` lines, in the Creator the GNM head card (Random GNM
+head, Reset GNM and a slider per head component), and on the command line
+`gamut body --model mimic --gnm head_000=2,head_004=-1.5` (`gamut body --model mimic --list`
+prints the names and the fit). The design tools treat them as part of the Head feature: `mix()`,
+`inherit()` and `exaggerate()` blend them, and `random()` leaves them at 0.
+
 ### Brows
 
 `p.brows` (a `BrowShape`, ADR-0630) grooms the strand eyebrows: `density` (0.2 .. 1.6 times 650

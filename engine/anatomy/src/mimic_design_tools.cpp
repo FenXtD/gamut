@@ -57,7 +57,7 @@ struct Channel {
 // Every float channel of `d` in a fixed order. Pointers stay valid while `d` lives.
 std::vector<Channel> channels(Design& d) {
     std::vector<Channel> out;
-    out.reserve(256);
+    out.reserve(400);
     Params& p = d.raw;
     const auto add = [&](float& v, Feature f, float lo, float hi, float neutral, float spread, float scale) {
         out.push_back({&v, f, lo, hi, neutral, spread, scale > 0 ? scale : 1.0f});
@@ -85,6 +85,8 @@ std::vector<Channel> channels(Design& d) {
         add(p.face[i], f, -1.0f, 1.0f, 0.0f, sd, 0.3f);
     }
     for (std::size_t i = 0; i < kFaceShapeCount; ++i) add(p.face_side[i], Feature::Asymmetry, -0.5f, 0.5f, 0.0f, 0.0f, 0.1f);
+    // GNM head identity (ADR-1361): head shape; random() leaves it at 0, so older seeds are unchanged.
+    for (std::size_t i = 0; i < kGnmIdentityCount; ++i) add(p.gnm[i], Feature::Head, -5.0f, 5.0f, 0.0f, 0.0f, 0.8f);
     static constexpr float kBrowSpread[] = {0.2f, 0.12f, 0.35f, 0.1f, 0.0f, 0.0f};
     std::size_t bi = 0;
     for (const BrowControlInfo& bc : brow_controls()) {

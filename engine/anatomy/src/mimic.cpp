@@ -24,6 +24,8 @@
 #include "genitals_internal.hpp"
 #include "nails_internal.hpp"
 #include "toes_internal.hpp"
+#include "gnm_transfer_internal.hpp"
+#include "gamut/anatomy/gnm_head.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -3578,6 +3580,35 @@ Asymmetry asymmetry_pattern(float strength, std::uint32_t seed) {
 }
 } // namespace
 
+// GNM head identity (ADR-1361): one correspondence per template variant, built from the mean
+// MIMIC head on first use.
+namespace {
+detail::GnmTransfer build_gnm(const Asset& a) {
+    const int jh = layout_index("Head"), jj = layout_index("Jaw"), jl = layout_index("Eye.L"), jr = layout_index("Eye.R");
+    std::vector<float> hw(a.np, 0.0f);
+    for (std::uint32_t p = 0; p < a.np; ++p) {
+        float w = 0;
+        for (std::size_t k = 0; k < std::size_t(kSkinInfluences); ++k) {
+            const int j = int(a.joints[p][k]);
+            if (j == jh || j == jj || j == jl || j == jr) w += a.weights[p][k];
+        }
+        const float x = std::clamp(w / 0.8f, 0.0f, 1.0f);
+        hw[p] = x * x * (3.0f - 2.0f * x);
+    }
+    std::vector<std::uint32_t> tri(a.tri.size());
+    for (std::size_t i = 0; i < a.tri.size(); ++i) tri[i] = a.map[a.tri[i]];
+    return detail::build_gnm_transfer(a.pos, hw, tri, regress(a, a.pos, std::size_t(jl)), regress(a, a.pos, std::size_t(jr)));
+}
+const detail::GnmTransfer& gnm_transfer(bool genitals) {
+    if (genitals) {
+        static const detail::GnmTransfer g = build_gnm(asset(true));
+        return g;
+    }
+    static const detail::GnmTransfer t = build_gnm(asset(false));
+    return t;
+}
+} // namespace
+
 static Body generate_skin_on(const Asset& A, const mimic::Params& params) {
     using namespace mimic;
     const auto t0 = std::chrono::steady_clock::now();
@@ -3650,6 +3681,11 @@ static Body generate_skin_on(const Asset& A, const mimic::Params& params) {
     const std::array<float, 2> softness =
         apply_landmarks(A, sd.landmarks, std::clamp(0.5f + 0.5f * sd.form, 0.0f, 1.0f), sd.muscle, P, J, &landmark_fade, &before_bust);
     const Body::NippleMarks nipples = apply_micro(A, sd, softness, P, J);
+    // ADR-1361: GNM's head identity, before the face shapes so every face system fits the result.
+    // The correspondence is built on first use only, so bodies without GNM values never pay for it.
+    if (std::ranges::any_of(params.gnm, [](float v) { return std::isfinite(v) && v != 0.0f; }))
+        detail::apply_gnm_identity(gnm_transfer(A.genital), params.gnm, P, J[std::size_t(layout_index("Eye.L"))],
+                                   J[std::size_t(layout_index("Eye.R"))]);
     std::array<float, kFaceShapeCount> face_side{};
     bool sided = false;
     for (std::size_t i = 0; i < kFaceShapeCount; ++i) {
@@ -3931,6 +3967,10 @@ Body generate(const Params& params) {
 }
 
 } // namespace mimic
+
+const mimic::GnmFit& mimic::gnm_fit() { return gnm_transfer(false).fit; }
+
+std::span<const std::string> mimic::gnm_identity_names() { return gnm::identity_names(); }
 
 detail::MimicTopology detail::mimic_topology(bool genitals) {
     const Asset& a = asset(genitals);

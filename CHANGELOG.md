@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: MIMIC Human takes Google GNM v4.0's head shape. `mimic::Params::gnm` carries GNM's 113 head components onto MIMIC's head through a fixed correspondence (95.9 % coverage, 1.28 mm RMS), and every MIMIC face system fits the result. The values are saved as `gnm.*` lines in `.gbody`, the Creator gains a GNM head card and `gamut body --model mimic` gains `--gnm` (ADR-1361).
 - Added: `entity:motion_matching()` (script API 1.8) returns what motion matching plays on an Animator entity: clip, time, cost, speed, rate, database size and switches. Ridge Run's hiker is animated by motion matching on the ground and hands jumps to its controller; two new project tests check it. Motion matching is now Usable (ADR-1360).
 - Added: Ridge Run is a co-op multiplayer game: the hiker is the player template, the server lights beacons through network variables and every machine shows them. New CTest `gamut_sample_ridge_run_multiplayer` (`samples/run_multiplayer_sample_test.cmake`) runs `gamut serve` and two autopilot clients over loopback UDP, one with 40 ms latency, jitter and 5 % loss, and checks both clients' saved scenes show all five beacons lit. Networking is now Usable (ADR-1359).
 - Data tables gain `vec2`, `vec3`, `color` (hex `#RRGGBB` or linear RGB) and `list` (semicolon-separated strings) cell types; scripts get vectors and string arrays (ADR-1358).

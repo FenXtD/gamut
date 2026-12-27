@@ -33,6 +33,9 @@ namespace gamut::anatomy::mimic {
 
 inline constexpr std::size_t kIdentityCount = 45; // body 0..19, head 20..39, hands 40..44
 inline constexpr std::size_t kFacsCount = 72;
+// GNM head identity (ADR-1361): Google's GNM v4.0 head components (gnm::kIdentityCount; head_000..112,
+// teeth_000..009, eyes_000..002), carried onto MIMIC's head. See Params::gnm.
+inline constexpr std::size_t kGnmIdentityCount = 126;
 // Skeletal proportions: MHR's 68 bone-length parameters (spine, neck, shoulder and hip width,
 // upper/lower arm and leg, foot, hand scale, and every finger phalanx's length plus the knuckle
 // offsets), in MHR order. See proportions() for names and ranges.
@@ -203,6 +206,16 @@ struct Params {
     // face + face_side and its right half face - face_side, blended across the midline; each
     // clamped to -0.5 .. 0.5. Eye-region shapes move each eye joint on its own side.
     std::array<float, kFaceShapeCount> face_side{};
+    // GNM head identity (ADR-1361), in gnm::identity_names() order, standard deviations, each clamped
+    // to -5 .. 5. GNM's scan-learned head space (113 skull and face components) is carried onto
+    // MIMIC's head through a fixed correspondence between the two mean heads (gnm_fit()): every head
+    // position moves by GNM's offset at its closest point on GNM's skin, scaled to this face's eye
+    // spacing and faded out down the neck by the head skin weights, and the eye joints move with
+    // GNM's eye joints. It is applied after MHR's identity and proportions and before the face
+    // shapes, so the eyes, lids, lashes, brows, mouth interior, ears, hair, beard and every other
+    // face system are fitted to the GNM-shaped head as usual. GNM's teeth and eyes components move
+    // only GNM's own teeth and eyeballs, so they are kept and saved but have no effect here. All zero (the default) leaves the body unchanged.
+    std::array<float, kGnmIdentityCount> gnm{};
     // Strand eyebrow groom (ADR-0630); also shapes the painted brow under-tone.
     BrowShape brows;
     // Nipples, areolae, navel and landmark strength (ADR-0646).
@@ -258,6 +271,23 @@ struct ProportionInfo {
 
 // A MIMIC body: standing on Y = 0, facing +Z, character's left = +X, metres.
 [[nodiscard]] Body generate(const Params& params = {});
+
+// How GNM's mean head was registered to MIMIC's (ADR-1361), for UIs and tests: a similarity
+// (scale, pitch about +X, offset) fitted by trimmed closest-point iterations on the head, then
+// the share of MIMIC's head positions whose closest GNM skin point is trusted (within 3 mm and
+// facing the same way; the rest, such as the mouth cavity and the eye sockets, take the smoothed
+// offsets of their neighbours) and the RMS distance over those.
+struct GnmFit {
+    std::uint32_t positions{0}; // MIMIC head positions the transfer moves
+    float coverage{0};          // 0 .. 1: share with a trusted GNM correspondence
+    float rms_mm{0};            // RMS distance to GNM's mean skin over the trusted ones
+    float scale{1};             // GNM metres -> MIMIC metres
+    float pitch_deg{0};         // GNM's head turned about +X onto MIMIC's
+};
+// Builds the correspondence on first use (about half a second, then cached).
+[[nodiscard]] const GnmFit& gnm_fit();
+// GNM identity names (gnm::identity_names()) for the text format and UIs.
+[[nodiscard]] std::span<const std::string> gnm_identity_names();
 
 // ---- Levels of detail (ADR-0620) -------------------------------------------------------
 // Fills body.lods with coarser index-only levels: the skin and eye/mouth parts are simplified by

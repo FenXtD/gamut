@@ -83,6 +83,9 @@ struct Head {
 // The GNM source vertices for `params` (17,821 positions), exactly GNM's forward pass up to the
 // 8/16-bit quantisation of the bases (identity shapes within 0.04 mm per unit coefficient).
 [[nodiscard]] std::vector<math::Vec3> evaluate(const Params& params);
+// The rest joint positions (Neck, Head, Eye.L, Eye.R) for `identity` alone (no expression or pose),
+// as Head::joints; cheaper than generate() when only the rig is wanted (ADR-1361).
+[[nodiscard]] std::array<math::Vec3, kJointCount> rest_joints(std::span<const float> identity);
 // A renderable head: evaluate() split onto render vertices, with normals, UVs and components.
 [[nodiscard]] Head generate(const Params& params = {});
 

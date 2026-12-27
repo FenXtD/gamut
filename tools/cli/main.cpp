@@ -504,6 +504,8 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("save-design", "MIMIC Human: also write the design as .gbody text to this file")
         .option("face-shape",
                 "MIMIC Human face shapes, -1 .. 1, e.g. nose_width=0.5,chin_projection=-0.3 (see --list --model mimic)")
+        .option("gnm", "MIMIC Human: Google GNM head identity on the MIMIC head, -5 .. 5 standard deviations, e.g. "
+                       "head_000=2,head_003=-1 (see --list --model mimic; ADR-1361)")
         .option("brows",
                 "MIMIC Human eyebrow groom, e.g. density=0.6,arch=0.5,thickness=1.2 (see --list --model mimic)")
         .option("asymmetry", "MIMIC Human natural left-right asymmetry, 0 .. 2 (1 is a typical adult; ADR-0648), "
@@ -569,9 +571,9 @@ int cmd_body(const std::vector<std::string>& a) {
         return error("--set and --sex are mannequin options; MIMIC Human takes --slider, --identity, --proportion and --height "
                      "(--sex only with --parents or --heritage)");
     if (mimic_model && !text.empty() && !mimic_text) return error("this parameter file is a mannequin body (no 'model mimic' line)");
-    if (!mimic_model && (p.has("identity") || p.has("proportion") || p.has("slider") || p.has("face-shape") ||
+    if (!mimic_model && (p.has("identity") || p.has("proportion") || p.has("slider") || p.has("face-shape") || p.has("gnm") ||
                          p.has("brows") || p.has("seed") || p.has("save-design") || p.has("asymmetry")))
-        return error("--identity, --proportion, --slider, --face-shape, --brows, --asymmetry, --seed and --save-design "
+        return error("--identity, --proportion, --slider, --face-shape, --gnm, --brows, --asymmetry, --seed and --save-design "
                      "need --model mimic");
     if (p.has("list") && mimic_model) {
         std::printf("MIMIC Human identity components (raw, about unit variance; -3 .. 3 covers the population):\n ");
@@ -593,6 +595,14 @@ int cmd_body(const std::vector<std::string>& a) {
         for (const auto& fs : anatomy::mimic::face_shapes())
             std::printf("  %-16s %-7s %4.1f mm  %s\n", std::string(fs.name).c_str(), std::string(fs.group).c_str(),
                         double(fs.mm), std::string(fs.label).c_str());
+        {
+            const auto& fit = anatomy::mimic::gnm_fit();
+            std::printf("MIMIC Human GNM head identity (--gnm name=value, -5 .. 5; ADR-1361; %.0f %% of the head matched "
+                        "to GNM within %.1f mm RMS):\n ",
+                        double(fit.coverage) * 100.0, double(fit.rms_mm));
+            for (const auto& n : anatomy::mimic::gnm_identity_names()) std::printf(" %s", n.c_str());
+            std::printf("\n");
+        }
         std::printf("MIMIC Human brow controls (--brows):\n");
         for (const auto& bc : anatomy::mimic::brow_controls())
             std::printf("  %-16s %5.2f .. %-5.2f (default %.2f)  %s\n", std::string(bc.name).c_str(), double(bc.min),
@@ -795,6 +805,8 @@ int cmd_body(const std::vector<std::string>& a) {
                 if (f.raw.face[i] != 0.0f) design.raw.face[i] = f.raw.face[i];
             for (std::size_t i = 0; i < f.raw.face_side.size(); ++i)
                 if (f.raw.face_side[i] != 0.0f) design.raw.face_side[i] = f.raw.face_side[i];
+            for (std::size_t i = 0; i < f.raw.gnm.size(); ++i)
+                if (f.raw.gnm[i] != 0.0f) design.raw.gnm[i] = f.raw.gnm[i];
             for (const auto& bc : anatomy::mimic::brow_controls())
                 if (f.raw.brows.*bc.field != bc.neutral) design.raw.brows.*bc.field = f.raw.brows.*bc.field;
             for (std::size_t i = 0; i < f.sliders.value.size(); ++i)
@@ -854,6 +866,13 @@ int cmd_body(const std::vector<std::string>& a) {
                     mimic_params.face[i] = v;
                     return std::nullopt;
                 }))
+            return error(*e);
+        if (auto e = parse("gnm", anatomy::mimic::gnm_identity_names(), [](const std::string& n) { return std::string_view(n); },
+                           [&](std::size_t i, const std::string& key, float v) -> std::optional<std::string> {
+                               if (!(v >= -5.0f && v <= 5.0f)) return std::format("GNM value for '{}' must be -5 .. 5", key);
+                               if (i < mimic_params.gnm.size()) mimic_params.gnm[i] = v;
+                               return std::nullopt;
+                           }))
             return error(*e);
         if (auto e = parse(
                 "brows", anatomy::mimic::brow_controls(),

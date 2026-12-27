@@ -328,6 +328,9 @@ std::string write_text(const Design& d) {
         if (p.face[i] != 0.0f) out += std::format("face.{} {}\n", kFaceShapes[i].name, number(p.face[i]));
     for (std::size_t i = 0; i < kFaceShapeCount; ++i)
         if (p.face_side[i] != 0.0f) out += std::format("face_side.{} {}\n", kFaceShapes[i].name, number(p.face_side[i]));
+    const auto gnm_names = gnm_identity_names();
+    for (std::size_t i = 0; i < kGnmIdentityCount && i < gnm_names.size(); ++i)
+        if (p.gnm[i] != 0.0f) out += std::format("gnm.{} {}\n", gnm_names[i], number(p.gnm[i]));
     for (const BrowControlInfo& bc : kBrowControls)
         if (p.brows.*bc.field != bc.neutral) out += std::format("brow.{} {}\n", bc.name, number(p.brows.*bc.field));
     for (const auto& [name, field] : kDetailFields)
@@ -429,6 +432,9 @@ TextResult parse_text(std::string_view text) {
             set(r.design.raw.face[std::size_t(i)], -1.0f, 1.0f);
         } else if (group == "face_side" && (i = face_shape_index(name)) >= 0) {
             set(r.design.raw.face_side[std::size_t(i)], -0.5f, 0.5f);
+        } else if (group == "gnm" && (i = find(gnm_identity_names(), name, [](const std::string& n) { return std::string_view(n); })) >= 0 &&
+                   std::size_t(i) < kGnmIdentityCount) {
+            set(r.design.raw.gnm[std::size_t(i)], -5.0f, 5.0f);
         } else if (group == "brow" && (i = brow_control_index(name)) >= 0) {
             const BrowControlInfo& bc = kBrowControls[std::size_t(i)];
             set(r.design.raw.brows.*bc.field, bc.min, bc.max);

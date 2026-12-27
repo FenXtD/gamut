@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -72,6 +73,7 @@ struct CreatorState {
     anatomy::BodyParams params;
     std::string name{"Hero"};
     std::string filter;
+    std::uint32_t gnm_rolls{0}; // Random GNM head clicks (ADR-1361)
     math::Vec3 color{kSwatches[0].color};
     std::vector<std::string> files; // existing characters/*.gbody in the project
     bool files_scanned{false};
@@ -317,6 +319,47 @@ bool mimic_controls(CreatorState& s) {
                 const std::string label(fs[i].label);
                 const std::string tip = std::format("Up to {:.1f} mm at full strength", fs[i].mm);
                 committed |= float_row(label.c_str(), d.raw.face[i], -1.0f, 1.0f, 0.0f, "%.2f", tip.c_str());
+            }
+            kit::end_props();
+        }
+    }
+    // GNM head (ADR-1361): Google's scan-learned head components carried onto the MIMIC head; the
+    // eyes, lids, lashes, brows, mouth and hair are fitted to the result like any other head.
+    {
+        const auto names = mimic::gnm_identity_names();
+        int edited = 0;
+        for (std::size_t i = 0; i < d.raw.gnm.size(); ++i) edited += d.raw.gnm[i] != 0.0f;
+        const std::string badge = edited ? std::format("{} edited", edited) : std::string{};
+        if ((s.filter.empty() || kit::contains_icase("gnm google head skull", s.filter)) &&
+            kit::component_card("GNM head", kit::Icon::Entity, tk::kAccent, nullptr, badge, !s.filter.empty())) {
+            ImGui::TextDisabled("Google GNM's head space (113 head components, standard deviations).");
+            if (ImGui::Button("Random GNM head")) {
+                // A deterministic draw per click: each head component ~ N(0, 0.8^2), clamped to 2.5 sd.
+                std::uint64_t st = 0x9E3779B97F4A7C15ull * (std::uint64_t(s.gnm_rolls++) + 1);
+                const auto next = [&] {
+                    std::uint64_t z = (st += 0x9E3779B97F4A7C15ull);
+                    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+                    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+                    return double((z ^ (z >> 31)) >> 11) * (1.0 / 9007199254740992.0);
+                };
+                for (std::size_t i = 0; i < d.raw.gnm.size() && i < names.size(); ++i) {
+                    if (!names[i].starts_with("head")) continue;
+                    const double u = 1.0 - next(), v = next();
+                    const double z = std::sqrt(-2.0 * std::log(u)) * std::cos(6.283185307179586 * v);
+                    d.raw.gnm[i] = float(std::clamp(z * 0.8, -2.5, 2.5));
+                }
+                committed = true;
+            }
+            kit::tooltip("Draws a new head shape from GNM's population");
+            ImGui::SameLine();
+            if (ImGui::Button("Reset GNM")) {
+                d.raw.gnm.fill(0.0f);
+                committed = true;
+            }
+            kit::begin_props();
+            for (std::size_t i = 0; i < d.raw.gnm.size() && i < names.size(); ++i) {
+                if (!names[i].starts_with("head")) continue; // MIMIC builds its own teeth and eyes (ADR-1361)
+                committed |= float_row(names[i].c_str(), d.raw.gnm[i], -3.0f, 3.0f, 0.0f, "%.2f");
             }
             kit::end_props();
         }

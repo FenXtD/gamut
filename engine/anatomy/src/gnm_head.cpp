@@ -339,6 +339,22 @@ std::vector<Vec3> evaluate(const Params& params) {
     return verts;
 }
 
+std::array<Vec3, kJointCount> rest_joints(std::span<const float> identity) {
+    const Asset& A = asset();
+    std::array<Vec3, kJointCount> joints{};
+    for (std::size_t j = 0; j < kJointCount; ++j) {
+        double x = A.joint_templ[j * 3], y = A.joint_templ[j * 3 + 1], z = A.joint_templ[j * 3 + 2];
+        for (std::size_t c = 0; c < kIdentityCount; ++c) {
+            const float k = at(identity, c);
+            if (k == 0.0f || !std::isfinite(k)) continue;
+            const float* b = A.joint_basis.data() + (c * kJointCount + j) * 3;
+            x += double(k) * b[0], y += double(k) * b[1], z += double(k) * b[2];
+        }
+        joints[j] = {float(x), float(y), float(z)};
+    }
+    return joints;
+}
+
 Head generate(const Params& params) {
     const Asset& A = asset();
     Head h;
