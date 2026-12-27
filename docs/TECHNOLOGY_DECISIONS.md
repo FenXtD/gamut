@@ -13519,3 +13519,21 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Navigation test:** the ADR-1320 navigation test also finds paths whose ends are 1e30 units outside the grid. On x86 the old conversion happened to give a clamped answer, so that check exercises the undefined conversion only under UBSan with float-cast-overflow checking. It is not a before-and-after demonstration. All 42 navigation test cases pass.
 - **Behaviour change:** scripts that call `world_to_tile` with points beyond the tile coordinate range now get an error where they used to get a meaningless coordinate.
 
+### ADR-1326: Test sandboxes stop git at the sandbox; serial anatomy timing; a two-sided net handshake
+
+**Status:** Accepted
+
+**Context:** the first macOS Release CI run with ADR-1312's parallel shards failed three tests.
+- **Studio version control:** `editor: Version Control panel starts git...` expected a new project not to be a repository. ADR-1312 put every shard's `TMPDIR` under `<build>/test_sandbox/`. The build directory is usually inside the source checkout, so `git rev-parse` found the Gamut repository above the project. The test needs a GPU, which is why only macOS ran it. Reproduced locally: `git rev-parse --is-inside-work-tree` in a sandbox folder printed `true`.
+- **Anatomy timing:** `MIMIC: the expression evaluator...` measured 3.70 ms per frame on two job workers against a 2 ms CI budget. The single-threaded figure was 0.80 ms, within budget. Other suites ran in parallel on the same cores.
+- **Network handshake:** `net_tests.cpp:704` counted 0 server-side connections. ENet reports the client connected when the server's verify arrives, and the server only when the client's acknowledgement arrives, at least one poll later. The loop stopped as soon as the client was up.
+
+**Decision:**
+- **Git ceiling:** each sandbox sets `GIT_CEILING_DIRECTORIES` to itself, so git never looks above it. With the variable set, the reproduction prints "not a git repository".
+- **Serial timing case:** the expression-evaluator case runs as its own ctest entry, `gamut_anatomy_timing_tests`, with `RUN_SERIAL`, like `gamut_perf_budgets`. The rest of `gamut_anatomy_tests` excludes it with `-tce` and stays parallel. The budgets are unchanged.
+- **Two-sided handshake:** the net test polls until both sides report the connection.
+
+**Consequences:**
+- **Local verification:** ctest lists both anatomy entries, with `RUN_SERIAL` on the timing one, and every shard's environment carries the ceiling. The net suite passed 59 of 59 cases three times in a row.
+- **Not run locally:** the Studio and anatomy fixes are verified only in CI. The Studio suite needs a GPU, and the local disk cannot hold a Debug editor build.
+

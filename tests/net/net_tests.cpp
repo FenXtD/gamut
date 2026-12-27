@@ -692,7 +692,9 @@ TEST_CASE("udp transport: one address can hold only max_peers_per_address server
     std::vector<TransportEvent> se, fe, ce;
     int accepted = 0;
     bool first_up = false;
-    for (int i = 0; i < 500 && !first_up; ++i) {
+    // ENet reports the client connected when the server's verify arrives, and the server only when
+    // the client's acknowledgement of it arrives a poll later, so wait for both sides.
+    for (int i = 0; i < 500 && !(first_up && accepted > 0); ++i) {
         (*first)->poll(0, fe);
         (*server)->poll(0, se);
         for (const auto& e : fe) first_up = first_up || e.type == TransportEvent::Type::Connected;

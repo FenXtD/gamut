@@ -213,11 +213,13 @@ function(gamut_add_sharded_test name exe filter shards)
                 list(APPEND _range --last=${_last})
             endif()
         endif()
+        # The sandbox is inside the build tree, often inside the source checkout: the git ceiling
+        # keeps projects created in it from being seen as part of the checkout's repository.
         set(_box "${CMAKE_BINARY_DIR}/test_sandbox/${_test}")
         file(MAKE_DIRECTORY "${_box}/tmp" "${_box}/config")
         add_test(NAME ${_test} COMMAND ${exe} "-sf=${filter}" ${_range})
         set_tests_properties(${_test} PROPERTIES ENVIRONMENT
-            "TMPDIR=${_box}/tmp;TMP=${_box}/tmp;TEMP=${_box}/tmp;XDG_CONFIG_HOME=${_box}/config;APPDATA=${_box}/config")
+            "TMPDIR=${_box}/tmp;TMP=${_box}/tmp;TEMP=${_box}/tmp;XDG_CONFIG_HOME=${_box}/config;APPDATA=${_box}/config;GIT_CEILING_DIRECTORIES=${_box}")
         list(APPEND _names ${_test})
     endforeach()
     get_target_property(_stub ${exe} EXCLUDE_FROM_ALL) # gamut_add_test's stand-in for a partial build
@@ -712,8 +714,20 @@ target_compile_definitions(gamut_animation_tests PRIVATE GAMUT_SOURCE_DIR="${PRO
 gamut_add_test(gamut_anatomy_tests
     SOURCES anatomy/anatomy_tests.cpp anatomy/mimic_tests.cpp anatomy/capture_tests.cpp anatomy/expression_eval_tests.cpp anatomy/tissue_tests.cpp anatomy/mimic_appearance_tests.cpp anatomy/mimic_photo_fit_tests.cpp anatomy/mimic_makeup_tests.cpp anatomy/mimic_accessories_tests.cpp anatomy/mimic_wrinkle_tests.cpp anatomy/mimic_crease_tests.cpp anatomy/mimic_muscle_tests.cpp anatomy/mimic_age_tests.cpp anatomy/mimic_face_side_tests.cpp anatomy/mimic_flexion_tests.cpp anatomy/mimic_glutes_tests.cpp anatomy/mimic_lid_tests.cpp anatomy/mimic_wardrobe_tests.cpp anatomy/mimic_fibre_tests.cpp anatomy/mimic_genitals_tests.cpp anatomy/mimic_heritage_tests.cpp anatomy/mimic_design_tools_tests.cpp anatomy/subdivide_tests.cpp anatomy/pose_edit_tests.cpp anatomy/mimic_face_joint_tests.cpp anatomy/gnm_head_tests.cpp anatomy/live_face_tests.cpp
     DEPS GAMUT::Anatomy
-    LABELS anatomy)
+    NO_TEST)
 target_compile_definitions(gamut_anatomy_tests PRIVATE GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+# The expression evaluator's per-frame budgets include a run on two job workers, which only means
+# something when no other suite competes for the cores; like gamut_perf_budgets it runs alone
+# (RUN_SERIAL) and the rest of the suite runs in parallel as usual.
+set(_anatomy_timing "MIMIC: the expression evaluator*")
+add_test(NAME gamut_anatomy_tests COMMAND gamut_anatomy_tests "-tce=${_anatomy_timing}")
+add_test(NAME gamut_anatomy_timing_tests COMMAND gamut_anatomy_tests "-tc=${_anatomy_timing}")
+set_tests_properties(gamut_anatomy_tests gamut_anatomy_timing_tests PROPERTIES LABELS anatomy)
+set_tests_properties(gamut_anatomy_timing_tests PROPERTIES RUN_SERIAL TRUE)
+get_target_property(_anatomy_stub gamut_anatomy_tests EXCLUDE_FROM_ALL)
+if(_anatomy_stub)
+    set_tests_properties(gamut_anatomy_tests gamut_anatomy_timing_tests PROPERTIES DISABLED TRUE)
+endif()
 # MIMIC face rig contract (M4, ADR-0730): the engine's face layers drive a generated body.
 gamut_add_test(gamut_mimic_face_rig_tests
     SOURCES anatomy/mimic_face_rig_tests.cpp
