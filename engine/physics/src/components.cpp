@@ -139,6 +139,7 @@ void register_components() {
             .field(&RagdollBoneComponent::twist_min, "twist_min", {.min = -180, .max = 180, .speed = 0.5f, .hint = "degrees"})
             .field(&RagdollBoneComponent::twist_max, "twist_max", {.min = -180, .max = 180, .speed = 0.5f, .hint = "degrees"})
             .field(&RagdollBoneComponent::strength, "strength", {.min = 0, .max = 10, .speed = 0.01f, .tooltip = "powered: motor torque scale"})
+            .field(&RagdollBoneComponent::behind, "behind", {.min = 0, .max = 100, .speed = 0.005f, .tooltip = "m the shape reaches behind the joint (heels)"})
             .commit();
         scene::Schema<ConstantForceComponent>("ConstantForce", "Physics 3D")
             .field(&ConstantForceComponent::enabled, "enabled")

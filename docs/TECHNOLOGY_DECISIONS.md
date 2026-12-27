@@ -13212,3 +13212,18 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 **Decision:** Each timer row has Pause or Resume and a stop button, and a row under the list starts or restarts a timer (event name, seconds, repeat) through `gameplay::start_timer`, as `timer.start` does. Each effect row has a remove button. When the entity has attributes, an Apply Effect section builds an `EffectSpec` (attribute or tag only, operation, magnitude, duration, period, granted tag, stacking, max stacks) and applies it through `gameplay::apply_effect`. Apply is disabled until the effect changes an attribute or grants a tag. The drafts live in one Studio-wide slot, since there is one Inspector.
 
 **Consequences:** Effects can be tried out while the game is playing, with the same stacking and expiry rules as scripted ones. An effect applied in edit mode is saved with the scene like any other component data. The drafts are not saved between sessions.
+
+### ADR-1310: A.R.C. stage 3a: per-bone control of powered ragdolls
+- **Context:**
+  - Powered ragdolls (ADR-0091) follow an animated pose with motors, but nothing above them could steer a single joint, change its stiffness or strength, or read the bones' motion. Balance, reflexes, fatigue and injury (ADR-1311) all need that layer.
+  - Unreal's Physics Control component exposes the same layer (per-bone targets, strengths and damping) over Chaos.
+  - Three defects showed up when a body had to stand on its own feet: a foot's shape continued down the shin instead of along the toes; gravity compensation, which assumes a bone's subtree hangs from its joint, lifted the toes of a planted leg; and an ankle at the heel edge of the foot gave no leverage to push the body backwards.
+- **Decision:**
+  - `RagdollBoneDrive {offset, stiffness, strength, gravity}` per bone through `PhysicsWorld::set_ragdoll_bone_drive`. The offset is a rotation in the parent bone's target frame, applied about the bone's pivot: target relative rotation = offset x animated relative rotation, so children inherit it. Stiffness scales the motor spring and damping by its square root (constant damping ratio); strength scales the torque limit and gravity compensation; gravity scales compensation alone.
+  - `ragdoll_bones(root)` returns `RagdollBoneState` per bone (pivot, rotation, centre of mass, velocities, mass, axis, length, radius, `behind`, drive inertia, current drive and target), parent first.
+  - `add_ragdoll_joint_torque(root, bone, torque)` applies +torque to the bone and -torque to its parent, so control never changes the ragdoll's momentum.
+  - Leaf bones aim at their end joint (a foot runs from ankle to toe). `RagdollBone::behind` extends a shape behind its joint (a heel); `make_humanoid_ragdoll` gives a foot with a toe joint 5 cm.
+  - Drives are runtime state, like `move_character` input: not saved, reset when the ragdoll rebuilds.
+- **Why not a new physics engine:** Jolt already simulates the ragdoll with implicit motors and stabilised masses, and every defect found was in Gamut's layer above it. Box2D has no ragdoll and 2D characters are out of scope. There was no evidence for replacing either.
+- **Evidence:** five new ragdoll tests (bone listing and mass, drive offset aims the arm within 3 cm and identity returns it, strength 0 goes limp, gravity 0 lets a soft arm sag, joint torques leave the centre-of-mass velocity unchanged within 0.02 m/s while turning the arm, foot axis along the toes). The 123 existing physics tests pass unchanged.
+- **Consequences:** no component or Luau surface for drives yet; the offset is a target, so a weak motor still lags it.

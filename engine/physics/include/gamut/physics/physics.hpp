@@ -325,6 +325,9 @@ struct RagdollBoneComponent {
     float twist_min{-30.0f};  // twist limits around the bone direction (degrees)
     float twist_max{30.0f};
     float strength{1.0f};     // Powered: motor torque scale; 0 = limp joint
+    // How far the shape also reaches behind the bone's origin, against its direction (m): a heel
+    // behind the ankle joint, so a standing foot can push the body both ways (ADR-1310).
+    float behind{0.0f};
     friend bool operator==(const RagdollBoneComponent&, const RagdollBoneComponent&) = default;
 };
 
@@ -739,6 +742,38 @@ struct VehicleState {
 // brake. `speed` is the current forward speed (m/s).
 [[nodiscard]] VehicleInput vehicle_input_from(const gameplay::InputSource* input, float speed);
 
+// Controller layer over one ragdoll bone's motor (PhysicsWorld::set_ragdoll_bone_drive, ADR-1310).
+struct RagdollBoneDrive {
+    // Rotation applied on top of the animated target, expressed in the parent bone's frame and
+    // applied about this bone's pivot; child bones inherit it. Identity = follow the animation.
+    math::Quat offset;
+    float stiffness{1.0f}; // scales motor stiffness (damping by sqrt, keeping the damping ratio); 0..4
+    float strength{1.0f};  // scales the torque limit and gravity compensation (fatigue, injury); 0..4
+    // Scales RagdollComponent::gravity_compensation for this joint, 0..1. Compensation assumes the
+    // bone's subtree hangs from the joint, which is wrong for a limb standing on the ground: a
+    // balance controller turns it off on support limbs.
+    float gravity{1.0f};
+};
+
+// Live state of one simulated ragdoll bone (PhysicsWorld::ragdoll_bones).
+struct RagdollBoneState {
+    Entity bone;
+    int parent{-1};               // index of the parent bone in the same list, -1 for root bones
+    math::Vec3 pivot;             // world position of the bone origin (its joint with the parent)
+    math::Quat rotation;          // world rotation
+    math::Vec3 center_of_mass;    // world
+    math::Vec3 velocity;          // centre-of-mass velocity (m/s)
+    math::Vec3 angular_velocity;  // rad/s, world
+    float mass{0};                // kg
+    math::Vec3 axis{0, 1, 0};     // world direction from the pivot along the bone's shape
+    float length{0};              // shape length along `axis` (m)
+    float radius{0};              // shape radius / half thickness (m)
+    float behind{0};              // shape extent behind the pivot, against `axis` (m)
+    float drive_inertia{0};       // rest inertia of the bone's subtree about its pivot (kg m^2)
+    RagdollBoneDrive drive;       // current controller layer
+    math::Quat target_relative;   // animated target rotation relative to the parent bone (last drive)
+};
+
 // Result of PhysicsWorld::begin_ragdoll_get_up.
 struct RagdollGetUp {
     bool started{false};
@@ -885,6 +920,16 @@ public:
     void set_ragdoll_mode(scene::Scene& scene, Entity root, RagdollComponent::Mode mode);
     // The ragdoll root owning a bone entity's body, or null.
     [[nodiscard]] Entity ragdoll_of(Entity bone) const;
+    // Per-bone control for motor controllers such as balance, reflexes and fatigue (ADR-1310). Bones are listed parent first, in RagdollState::bodies order; `bone`
+    // indexes that list. Empty / false until the ragdoll has been built by a step.
+    [[nodiscard]] std::vector<RagdollBoneState> ragdoll_bones(Entity root) const;
+    bool ragdoll_bones(Entity root, std::vector<RagdollBoneState>& out) const; // reuses `out`
+    // Layers a target offset, muscle tone and strength over the animated drive of one bone (Powered
+    // mode). Runtime state like move_character input: not saved, reset when the ragdoll rebuilds.
+    bool set_ragdoll_bone_drive(Entity root, std::size_t bone, const RagdollBoneDrive& drive);
+    // Applies `torque` (N m, world) to the bone and the opposite torque to its parent bone for the
+    // next step: an internal joint torque that never changes the ragdoll's total momentum.
+    bool add_ragdoll_joint_torque(Entity root, std::size_t bone, math::Vec3 torque);
     // Recovery from a fallen (Passive or Powered) ragdoll (ADR-0158): moves the root to the ground
     // under the hips with the yaw a get-up animation starts from (face up: facing the feet; face
     // down: facing the head), switches the ragdoll to Kinematic and blends the bones from the

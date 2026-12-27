@@ -87,6 +87,13 @@ struct Sim {
     }
 };
 
+std::size_t bone_slot(const std::vector<RagdollBoneState>& bones, Entity e) {
+    for (std::size_t i = 0; i < bones.size(); ++i)
+        if (bones[i].bone == e) return i;
+    FAIL("bone not simulated");
+    return 0;
+}
+
 const char* const kSkeleton[] = {"Hips", "Spine", "Chest", "Head", "UpperArm.L", "LowerArm.L", "Hand.L", "UpperArm.R",
                                  "LowerArm.R", "Hand.R", "UpperLeg.L", "LowerLeg.L", "Foot.L", "UpperLeg.R", "LowerLeg.R", "Foot.R"};
 
@@ -136,6 +143,7 @@ TEST_CASE("Ragdoll and RagdollBone round-trip through their schemas") {
     b.shape = RagdollBoneComponent::Shape::Box;
     b.twist_min = -12;
     b.strength = 0.5f;
+    b.behind = 0.05f;
     RagdollComponent r2;
     RagdollBoneComponent b2;
     REQUIRE(rs->load(&r2, rs->save(&r)).ok());
@@ -473,4 +481,118 @@ TEST_CASE("ragdoll get-up is rejected unless the ragdoll simulates, and a new kn
     CHECK_FALSE(s.world->ragdoll_state(r.root).getting_up);
     s.run(1.0f);
     for (const char* n : kSkeleton) CHECK_MESSAGE(finite(world_pos(s.scene, r[n])), n);
+}
+
+TEST_CASE("ragdoll_bones lists the simulated bones parent first with their mass and motion") {
+    register_components();
+    Sim s;
+    const Rig r = humanoid(s.scene);
+    REQUIRE(make_humanoid_ragdoll(s.scene, r.root) == 16);
+    CHECK(s.world->ragdoll_bones(r.root).empty()); // not built yet
+    s.scene.world().get<RagdollComponent>(r.root)->mode = Mode::Passive;
+    s.run(0.25f);
+    const auto bones = s.world->ragdoll_bones(r.root);
+    REQUIRE(bones.size() == 16);
+    float mass = 0;
+    for (std::size_t i = 0; i < bones.size(); ++i) {
+        CHECK(bones[i].parent < static_cast<int>(i));
+        CHECK(bones[i].mass > 0.0f);
+        CHECK(finite(bones[i].pivot));
+        CHECK(math::length(bones[i].axis) == doctest::Approx(1.0f).epsilon(1e-3));
+        mass += bones[i].mass;
+    }
+    CHECK(bones[0].parent == -1);
+    CHECK(mass == doctest::Approx(s.scene.world().get<RagdollComponent>(r.root)->total_mass).epsilon(0.02));
+    // Falling: every bone moves down at about g t.
+    CHECK(bones[bone_slot(bones, r["Head"])].velocity.y < -1.5f);
+    std::vector<RagdollBoneState> reused(3);
+    CHECK(s.world->ragdoll_bones(r.root, reused));
+    CHECK(reused.size() == 16);
+    CHECK_FALSE(s.world->set_ragdoll_bone_drive(r.root, 99, {}));
+    CHECK_FALSE(s.world->add_ragdoll_joint_torque(r.root, 99, {}));
+}
+
+TEST_CASE("a bone drive offset aims the bone and identity returns it to the animation") {
+    register_components();
+    Sim s;
+    const Rig r = humanoid(s.scene);
+    REQUIRE(make_humanoid_ragdoll(s.scene, r.root) == 16);
+    auto* rc = s.scene.world().get<RagdollComponent>(r.root);
+    rc->mode = Mode::Powered;
+    rc->pin_root = true;
+    s.run(kDt);
+    const std::size_t arm = bone_slot(s.world->ragdoll_bones(r.root), r["UpperArm.L"]);
+    const math::Vec3 shoulder = world_pos(s.scene, r["UpperArm.L"]);
+    const math::Vec3 rest = world_pos(s.scene, r["Hand.L"]);
+    // 60 degrees down about the body's Z axis, the same pose the animated test above uses.
+    const math::Quat lowered = math::Quat::axis_angle({0, 0, 1}, -1.047f);
+    REQUIRE(s.world->set_ragdoll_bone_drive(r.root, arm, {lowered, 1, 1, 1}));
+    s.run(2.0f);
+    CHECK(math::length(world_pos(s.scene, r["Hand.L"]) - (shoulder + lowered.rotate({0.53f, 0, 0}))) < 0.03f);
+    REQUIRE(s.world->set_ragdoll_bone_drive(r.root, arm, {}));
+    s.run(2.0f);
+    CHECK(math::length(world_pos(s.scene, r["Hand.L"]) - rest) < 0.04f);
+    // Strength 0 on the arm chain lets it hang limp.
+    for (const char* n : {"UpperArm.L", "LowerArm.L", "Hand.L"})
+        s.world->set_ragdoll_bone_drive(r.root, bone_slot(s.world->ragdoll_bones(r.root), r[n]), {{}, 1, 0, 1});
+    s.run(2.0f);
+    CHECK(world_pos(s.scene, r["Hand.L"]).y < shoulder.y - 0.3f);
+}
+
+TEST_CASE("a bone drive gravity scale of 0 removes that joint's gravity compensation") {
+    register_components();
+    Sim s;
+    const Rig r = humanoid(s.scene);
+    REQUIRE(make_humanoid_ragdoll(s.scene, r.root) == 16);
+    auto* rc = s.scene.world().get<RagdollComponent>(r.root);
+    rc->mode = Mode::Powered;
+    rc->pin_root = true;
+    rc->motor_frequency = 1.0f; // soft: sags without compensation (see the pinned-root test)
+    s.run(3.0f);
+    const math::Vec3 held = world_pos(s.scene, r["Hand.L"]);
+    const auto bones = s.world->ragdoll_bones(r.root);
+    for (const char* n : {"UpperArm.L", "LowerArm.L", "Hand.L"}) s.world->set_ragdoll_bone_drive(r.root, bone_slot(bones, r[n]), {{}, 1, 1, 0});
+    s.run(3.0f);
+    CHECK(world_pos(s.scene, r["Hand.L"]).y < held.y - 0.08f);
+}
+
+TEST_CASE("joint torques are internal: they turn a bone without changing the ragdoll's momentum") {
+    register_components();
+    auto run = [](bool torque) {
+        Sim s;
+        const Rig r = humanoid(s.scene, {0, 20, 0}); // in the air, no ground
+        REQUIRE(make_humanoid_ragdoll(s.scene, r.root) == 16);
+        s.scene.world().get<RagdollComponent>(r.root)->mode = Mode::Passive;
+        s.run(kDt);
+        const std::size_t arm = bone_slot(s.world->ragdoll_bones(r.root), r["UpperArm.L"]);
+        for (int i = 0; i < 20; ++i) {
+            if (torque) REQUIRE(s.world->add_ragdoll_joint_torque(r.root, arm, {0, 0, 30}));
+            s.run(kDt);
+        }
+        const auto st = s.world->ragdoll_state(r.root);
+        const auto bones = s.world->ragdoll_bones(r.root);
+        return std::pair{st.velocity, bones[arm].rotation};
+    };
+    const auto [v0, q0] = run(false);
+    const auto [v1, q1] = run(true);
+    CHECK(math::length(v1 - v0) < 0.02f); // same COM motion
+    CHECK(std::abs(q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w) < 0.995f); // but the arm turned
+}
+
+TEST_CASE("a foot with a toe end joint lies along the toes and gets a heel") {
+    register_components();
+    Sim s;
+    Rig r = humanoid(s.scene);
+    for (const char* side : {"L", "R"}) {
+        const Entity toe = s.scene.create("Toe", r[std::string("Foot.") + side]);
+        s.scene.world().get<Transform>(toe)->position = {0, -0.05f, -0.15f};
+    }
+    REQUIRE(make_humanoid_ragdoll(s.scene, r.root) == 16);
+    CHECK(s.scene.world().get<RagdollBoneComponent>(r["Foot.L"])->behind > 0.0f);
+    s.scene.world().get<RagdollComponent>(r.root)->mode = Mode::Kinematic;
+    s.run(kDt);
+    const auto bones = s.world->ragdoll_bones(r.root);
+    const math::Vec3 axis = bones[bone_slot(bones, r["Foot.L"])].axis;
+    CHECK(axis.z < -0.9f); // forward along the toes, not down the shin
+    CHECK(std::abs(axis.y) < 0.4f);
 }

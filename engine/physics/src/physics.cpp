@@ -314,6 +314,20 @@ void PhysicsWorld::set_ragdoll_mode(scene::Scene& scene, Entity root, RagdollCom
     if (auto* r = scene.world().get<RagdollComponent>(root)) r->mode = mode;
 }
 Entity PhysicsWorld::ragdoll_of(Entity bone) const { return impl_->w3->ragdoll_of(bone); }
+bool PhysicsWorld::ragdoll_bones(Entity root, std::vector<RagdollBoneState>& out) const {
+    return impl_->w3->ragdoll_bones(root, out);
+}
+std::vector<RagdollBoneState> PhysicsWorld::ragdoll_bones(Entity root) const {
+    std::vector<RagdollBoneState> out;
+    impl_->w3->ragdoll_bones(root, out);
+    return out;
+}
+bool PhysicsWorld::set_ragdoll_bone_drive(Entity root, std::size_t bone, const RagdollBoneDrive& drive) {
+    return impl_->w3->set_ragdoll_bone_drive(root, bone, drive);
+}
+bool PhysicsWorld::add_ragdoll_joint_torque(Entity root, std::size_t bone, math::Vec3 torque) {
+    return impl_->w3->add_ragdoll_joint_torque(root, bone, torque);
+}
 RagdollGetUp PhysicsWorld::begin_ragdoll_get_up(scene::Scene& scene, Entity root, float blend_seconds) {
     return impl_->w3->begin_get_up(scene, root, blend_seconds);
 }

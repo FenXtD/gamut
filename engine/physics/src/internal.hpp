@@ -58,6 +58,9 @@ void sort_events(std::vector<ContactEvent>& events);
 // the first child bone, or continuing the direction from the parent bone on leaves.
 void ragdoll_bone_axis(const Pose& self, const Pose* child, const Pose* parent, const RagdollBoneComponent& bone,
                        math::Vec3& dir, float& length);
+// A leaf bone's tip: its first plain (non-bone) child entity away from its origin, e.g. a toe or
+// head-top end joint, or null. The bone's shape runs towards it (ADR-1310).
+Entity ragdoll_tip(const scene::Scene& scene, Entity bone);
 // Wireframes of every RagdollBone (collider_lines).
 void ragdoll_lines(scene::Scene& scene, std::vector<DebugLine>& out, Entity only);
 
@@ -120,6 +123,9 @@ public:
     virtual void set_joint_motor(Entity e, bool enabled, float speed) = 0;
     [[nodiscard]] virtual RagdollState ragdoll_state(Entity root) const = 0;
     [[nodiscard]] virtual Entity ragdoll_of(Entity bone) const = 0;
+    virtual bool ragdoll_bones(Entity root, std::vector<RagdollBoneState>& out) const = 0;
+    virtual bool set_ragdoll_bone_drive(Entity root, std::size_t bone, const RagdollBoneDrive& drive) = 0;
+    virtual bool add_ragdoll_joint_torque(Entity root, std::size_t bone, math::Vec3 torque) = 0;
     virtual RagdollGetUp begin_get_up(scene::Scene& scene, Entity root, float blend_seconds) = 0;
     [[nodiscard]] virtual WaterContact water_contact(Entity e) const = 0;
     virtual void set_vehicle_input(Entity e, const VehicleInput& input) = 0;
