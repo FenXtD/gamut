@@ -156,6 +156,7 @@ constexpr const char* kUsage =
     "  library providers|search|install|import-zip|list|remove|credits ...  Asset Store: CC0/CC BY content into a project\n"
     "  diagnose [project] --out FILE.zip [--no-logs] [--keep-paths] ...  bundle crash reports, logs and checks\n"
     "  prefab <project> <model> --out P.vprefab [--name N] [--clip C] [--character]  a prefab of an imported model\n"
+    "  terrain <project> --out T.vterrain [--resolution N] [--size x,y,z] [--heightmap F | --flat H | noise options] [--ops OPS.json] [--no-paint]  a terrain\n"
     "  character-check <model|mannequin_m> [--json] [--any-joints] check a model can stand in for a starter character\n"
     "  body [params.txt] --out BODY.glb [--preset P] [--set id=v,...] [--sex S] [--height CM] [--pose P] [--expression E] [--list]  Gamut Anatomy body (ADR-0600)\n"
     "  human [file.mhm] --out MODEL.gltf [--height M] [--gender G] [--no-eyes] [--no-clips]  MIMIC human from MakeHuman sliders (ADR-0425)\n"
@@ -1261,6 +1262,207 @@ int cmd_prefab(const std::vector<std::string>& a) {
     const fs::Path out = proj->root() / fs::Path(p.get("out"));
     if (auto st = scene::save_prefab_file(prefab, out); !st) return error(st.error().message);
     std::printf("%s: %zu entities from %s\n", p.get("out").c_str(), prefab.size(), model_path.c_str());
+    return 0;
+}
+
+// gamut terrain (ADR-1353): a .vterrain from fractal noise, a heightmap file or a flat field,
+// shaped by an optional list of brush operations (the Studio terrain tools' maths) and painted by
+// height and slope.
+int cmd_terrain(const std::vector<std::string>& a) {
+    cli::Parser p("gamut terrain", "Make a terrain (.vterrain) for a project");
+    p.positional("project", "project folder", true)
+        .option("out", "terrain path in the project (e.g. assets/terrain/valley.vterrain)")
+        .option("resolution", "samples per side, 2^n + 1 (33 .. 4097)", "257")
+        .option("size", "terrain size x,y,z in metres (y = the height of a normalized 1.0); used for slopes and brush radii", "256,40,256")
+        .option("heightmap", "import heights from a PNG, raw, EXR, TIFF or PFM file instead of generating them")
+        .option("flat", "start flat at this normalized height instead of generating hills")
+        .option("seed", "noise seed", "1")
+        .option("octaves", "noise octaves", "5")
+        .option("frequency", "features across the terrain at the first octave", "3")
+        .option("persistence", "amplitude ratio between octaves", "0.5")
+        .option("base", "normalized height added everywhere", "0.15")
+        .option("amplitude", "normalized height range of the noise", "0.6")
+        .option("ridge", "0 = rolling hills .. 1 = sharp ridges", "0")
+        .option("ops", "JSON file with a list of brush operations applied in order (see the Terrain section of docs/USER_GUIDE.md)")
+        .option("slope-start", "auto paint: degrees where layer 1 (rock) fades in", "25")
+        .option("slope-end", "auto paint: degrees where layer 1 is full", "40")
+        .option("low", "auto paint: normalized height below which layer 2 (sand) is painted", "0.12")
+        .option("high", "auto paint: normalized height above which layer 3 (snow) is painted", "0.7")
+        .flag("no-paint", "keep layer 0 everywhere instead of painting by height and slope")
+        .flag("json", "print a JSON summary");
+    if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
+    if (auto st = p.parse(a); !st) return error(st.error().message + "\n" + p.help());
+    if (!p.has("out")) return error("--out is required\n" + p.help());
+    if (fs::Path(p.get("out")).extension() != terrain::kTerrainExtension) return error("--out must end in .vterrain");
+    const auto number = [&](const char* name, float& out) -> bool {
+        const std::string v = p.get(name);
+        char* end = nullptr;
+        const float f = std::strtof(v.c_str(), &end);
+        if (v.empty() || end != v.c_str() + v.size() || !std::isfinite(f)) return false;
+        out = f;
+        return true;
+    };
+    float res_f = 0;
+    if (!number("resolution", res_f) || res_f < 0 || res_f > 1e6f || !terrain::valid_resolution(static_cast<std::uint32_t>(res_f)))
+        return error("--resolution must be 2^n + 1 between 33 and 4097");
+    const auto resolution = static_cast<std::uint32_t>(res_f);
+    math::Vec3 size;
+    if (std::sscanf(p.get("size").c_str(), "%f,%f,%f", &size.x, &size.y, &size.z) != 3 || !(size.x > 0) || !(size.y > 0) ||
+        !(size.z > 0) || !std::isfinite(size.x + size.y + size.z))
+        return error("--size needs x,y,z above 0");
+    auto proj = project::Project::open(p.get("project"));
+    if (!proj) return error(proj.error().message);
+    const auto same = [](std::string_view x, std::string_view y) {
+        return x.size() == y.size() && std::equal(x.begin(), x.end(), y.begin(), [](char c, char d) {
+                   return std::tolower(static_cast<unsigned char>(c)) == std::tolower(static_cast<unsigned char>(d));
+               });
+    };
+
+    terrain::Heightfield hf;
+    std::string source = "noise";
+    if (p.has("heightmap")) {
+        terrain::HeightmapImport imp;
+        imp.resolution = resolution;
+        auto loaded = terrain::import_heightmap_file(fs::Path(p.get("heightmap")), imp);
+        if (!loaded) return error(std::format("--heightmap: {}", loaded.error().message));
+        hf = std::move(*loaded);
+        source = "heightmap";
+    } else {
+        float flat = 0;
+        if (p.has("flat") && (!number("flat", flat) || flat < 0 || flat > 1)) return error("--flat must be 0..1");
+        auto made = terrain::make_flat(resolution, flat);
+        if (!made) return error(made.error().message);
+        hf = std::move(*made);
+        if (p.has("flat")) {
+            source = "flat";
+        } else {
+            terrain::GenerateSettings g;
+            float seed = 1, octaves = 5;
+            if (!number("seed", seed) || seed < 0 || seed > 4e9f || !number("octaves", octaves) || octaves < 1 || octaves > 12 ||
+                !number("frequency", g.frequency) || !(g.frequency > 0) || !number("persistence", g.persistence) ||
+                !number("base", g.base) || !number("amplitude", g.amplitude) || !number("ridge", g.ridge))
+                return error("bad noise setting (--seed >= 0, --octaves 1..12, --frequency > 0, numbers elsewhere)");
+            g.seed = static_cast<std::uint64_t>(seed);
+            g.octaves = static_cast<std::uint32_t>(octaves);
+            terrain::generate(hf, g);
+        }
+    }
+
+    terrain::AutoPaintSettings paint;
+    if (!number("slope-start", paint.slope_start) || !number("slope-end", paint.slope_end) || !number("low", paint.low) ||
+        !number("high", paint.high))
+        return error("bad auto paint setting");
+    bool painted = false;
+    std::size_t ops_applied = 0;
+    if (p.has("ops")) {
+        auto text = fs::read_text(fs::Path(p.get("ops")), 1u << 24);
+        if (!text) return error(std::format("--ops: {}", text.error().message));
+        auto doc = json::parse(*text);
+        if (!doc) return error(std::format("--ops: {}", doc.error().message));
+        const json::Value* list = doc->is_array() ? &*doc : doc->find("ops");
+        if (!list || !list->is_array()) return error("--ops must be a JSON array of operations (or an object with \"ops\")");
+        for (std::size_t i = 0; i < list->size(); ++i) {
+            const json::Value& op = (*list)[i];
+            const std::string where = std::format("--ops[{}]", i);
+            if (!op.is_object()) return error(where + ": not an object");
+            const std::string mode = op["mode"].as_string_or("");
+            const auto num = [&](std::string_view key, float fallback) {
+                const float v = op[key].as_float(fallback);
+                return std::isfinite(v) ? v : fallback;
+            };
+            if (mode == "auto_paint") {
+                terrain::AutoPaintSettings s = paint;
+                s.slope_start = num("slope_start", s.slope_start);
+                s.slope_end = num("slope_end", s.slope_end);
+                s.low = num("low", s.low);
+                s.high = num("high", s.high);
+                s.blend = num("blend", s.blend);
+                terrain::auto_paint(hf, size, s);
+                painted = true;
+                ++ops_applied;
+                continue;
+            }
+            terrain::Brush b;
+            bool known = false;
+            for (std::uint32_t m = 0; m <= static_cast<std::uint32_t>(terrain::BrushMode::Stamp); ++m)
+                if (same(terrain::brush_mode_name(static_cast<terrain::BrushMode>(m)), mode)) {
+                    b.mode = static_cast<terrain::BrushMode>(m);
+                    known = true;
+                }
+            if (!known) {
+                std::string modes = "auto_paint";
+                const auto lower = [](std::string_view n) { std::string s(n); for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; };
+                for (std::uint32_t m = 0; m <= static_cast<std::uint32_t>(terrain::BrushMode::Stamp); ++m)
+                    modes += ", " + lower(terrain::brush_mode_name(static_cast<terrain::BrushMode>(m)));
+                return error(std::format("{}: unknown mode '{}' (one of {})", where, mode, modes));
+            }
+            b.radius = std::clamp(num("radius", b.radius), 0.01f, 1e5f);
+            b.strength = std::clamp(num("strength", 1.0f), 0.0f, 1.0f);
+            b.falloff = std::clamp(num("falloff", b.falloff), 0.0f, 1.0f);
+            b.target = std::clamp(num("height", b.target), 0.0f, 1.0f);
+            b.scale = std::clamp(num("scale", b.scale), 0.01f, 1e5f);
+            b.step = std::clamp(num("step", b.step), 0.01f, 1e5f);
+            b.seed = static_cast<std::uint32_t>(std::clamp<std::int64_t>(op["seed"].as_int(1), 0, UINT32_MAX));
+            b.layer = static_cast<std::uint32_t>(std::clamp<std::int64_t>(op["layer"].as_int(0), 0, terrain::kMaxLayers - 1));
+            b.channel = static_cast<std::uint32_t>(std::clamp<std::int64_t>(op["channel"].as_int(0), 0, terrain::kFoliageChannels));
+            b.rotation = num("rotation", 0.0f);
+            if (b.mode == terrain::BrushMode::Stamp) {
+                const std::string shape = op["shape"].as_string_or("hill");
+                std::optional<terrain::StampPreset> preset;
+                for (std::uint32_t s = 0; s < terrain::kStampPresetCount; ++s)
+                    if (same(terrain::stamp_preset_name(static_cast<terrain::StampPreset>(s)), shape)) preset = static_cast<terrain::StampPreset>(s);
+                if (!preset) return error(std::format("{}: unknown stamp shape '{}'", where, shape));
+                b.stamp = std::make_shared<const terrain::StampShape>(terrain::make_stamp(*preset, b.seed));
+                b.stamp_height = std::clamp(num("stamp_height", b.stamp_height), -1e4f, 1e4f);
+            }
+            const float x = num("x", 0.0f), z = num("z", 0.0f);
+            const float amount = std::clamp(num("amount", 1.0f), 0.0f, 1e4f);
+            (void)terrain::apply_brush(hf, size, b, x, z, amount);
+            if (b.mode == terrain::BrushMode::Paint) painted = true;
+            ++ops_applied;
+        }
+    }
+    if (!painted && !p.has("no-paint")) terrain::auto_paint(hf, size, paint);
+
+    const fs::Path out = proj->root() / fs::Path(p.get("out"));
+    std::error_code ec;
+    std::filesystem::create_directories(out.parent_path(), ec);
+    if (auto st = terrain::save_file(out, hf); !st) return error(st.error().message);
+
+    float lo = 1, hi = 0;
+    for (const float h : hf.heights) lo = std::min(lo, h), hi = std::max(hi, h);
+    std::array<double, terrain::kMaxLayers> cover{};
+    for (std::size_t i = 0; i < hf.splat_count(); ++i) {
+        const auto w = hf.sample_weights(i);
+        for (std::size_t l = 0; l < w.size(); ++l) cover[l] += w[l];
+    }
+    for (double& c : cover) c = 100.0 * c / static_cast<double>(std::max<std::size_t>(1, hf.splat_count()));
+    if (p.has("json")) {
+        json::Value doc = json::Value::object();
+        doc.set("out", p.get("out"));
+        doc.set("resolution", static_cast<double>(hf.resolution));
+        doc.set("source", source);
+        doc.set("ops", static_cast<double>(ops_applied));
+        doc.set("min_height", static_cast<double>(lo * size.y));
+        doc.set("max_height", static_cast<double>(hi * size.y));
+        json::Value layers = json::Value::array();
+        for (std::size_t l = 0; l < terrain::kMaxLayers; ++l)
+            if (cover[l] > 0.0) {
+                json::Value e = json::Value::object();
+                e.set("layer", static_cast<double>(l));
+                e.set("percent", cover[l]);
+                layers.push(std::move(e));
+            }
+        doc.set("layers", std::move(layers));
+        std::printf("%s\n", json::stringify(doc, true).c_str());
+    } else {
+        std::string layers;
+        for (std::size_t l = 0; l < terrain::kMaxLayers; ++l)
+            if (cover[l] >= 0.05) layers += std::format("{}layer {} {:.1f}%", layers.empty() ? "" : ", ", l, cover[l]);
+        std::printf("%s: %u x %u samples from %s, %zu operations, heights %.2f .. %.2f m; %s\n", p.get("out").c_str(), hf.resolution,
+                    hf.resolution, source.c_str(), ops_applied, static_cast<double>(lo * size.y), static_cast<double>(hi * size.y),
+                    layers.c_str());
+    }
     return 0;
 }
 
@@ -3935,6 +4137,7 @@ int main(int argc, char** argv) {
     if (cmd == "size") return cmd_size(args);
     if (cmd == "script-api") return cmd_script_api(args);
     if (cmd == "prefab") return cmd_prefab(args);
+    if (cmd == "terrain") return cmd_terrain(args);
     if (cmd == "character-check") return cmd_character_check(args);
     if (cmd == "body") return cmd_body(args);
     if (cmd == "human") return cmd_human(args);

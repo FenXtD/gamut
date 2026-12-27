@@ -449,6 +449,14 @@ add_test(NAME gamut_cli_prefab
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/prefab_smoke.cmake)
 set_tests_properties(gamut_cli_prefab PROPERTIES LABELS "cli")
 
+# `gamut terrain` (ADR-1353): generated, flat and brushed terrains in a new project. No GPU needed.
+add_test(NAME gamut_cli_terrain
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_terrain
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/terrain_smoke.cmake)
+set_tests_properties(gamut_cli_terrain PROPERTIES LABELS "cli")
+
 # `gamut sprites pack|import` (ADR-0496) on checked-in fixtures. No GPU needed.
 add_test(NAME gamut_cli_sprites
     COMMAND ${CMAKE_COMMAND}

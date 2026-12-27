@@ -13993,3 +13993,22 @@ Decision:
 - `PhysicsWorld::raycast_all_2d` returns every Box2D collider a ray enters, nearest first, with sensors excluded. The installed segment query adds these hits to the Jolt hits. It traces the XY projection of the segment, because 2D colliders extrude along Z without end, then scales each hit distance back to the full 3D length and re-sorts the hits. A segment along Z alone has no 2D extent and gets no 2D hits.
 
 Consequences: Thick walls muffle more without retuning the preset table. 2D games get occlusion from the same component. Box2D does not report a collider that contains the ray's start, so a listener or source inside a 2D collider is not muffled by that collider, and a 2D path length has no meaning there. Tests in tests/audio/acoustics_tests.cpp cover the mass-law helper, measured gains for 0.1/0.2/0.8/2 m walls, and 2D occlusion including distance scaling.
+
+### ADR-1353: `gamut terrain`
+
+**Status:** Accepted
+
+**Context:**
+A `.vterrain` could only be made in Studio (Create > Terrain and the Terrain Tools). Sample generators, build scripts and coding agents had no way to make one, so no sample uses terrain and the Terrain and foliage row can't reach Usable. The engine already has everything needed: `generate`, `make_flat`, `import_heightmap_file`, `apply_brush`, `make_stamp` and `auto_paint`.
+
+**Decision:**
+- **Command:** `gamut terrain <project> --out <path>.vterrain` with `--resolution`, `--size`, the noise settings of `terrain::GenerateSettings`, `--flat H` or `--heightmap FILE`, and the auto-paint thresholds.
+- **Operations:** `--ops FILE` reads a JSON array (or `{"ops": [...]}`) of brush dabs applied in order through `terrain::apply_brush`, so they match the Studio brushes. Modes are matched without case; `auto_paint` is an extra pseudo-mode. Numbers are clamped to the brush's ranges and non-finite values fall back to defaults. Unknown modes and stamp shapes are errors that list the valid names.
+- **Painting:** unless an operation paints or `--no-paint` is given, the terrain is auto-painted by height and slope at the end.
+- **Report:** prints the resolution, the source, the operation count, the height range in metres and each layer's coverage (`--json` for machines). Bad arguments are refused before anything is written.
+- **Test:** `gamut_cli_terrain` covers noise, flat and brushed terrains, checks that identical arguments write identical bytes, that `gamut check` is clean and that bad input fails. Changing an expected value makes it fail.
+
+**Consequences:**
+- **Sample terrains:** a sample can be regenerated from a short recipe file instead of a binary edited by hand.
+- **No scene editing:** the command writes the asset only. Adding the Terrain entity is up to the scene (or generator) that uses it.
+
