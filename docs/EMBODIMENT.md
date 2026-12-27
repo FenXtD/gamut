@@ -19,7 +19,7 @@ claims of human-level realism.
 | Fatigue (three-compartment model) | Works, gameplay-scaled rates | Bounds, conservation and recovery test |
 | Injury: weaker joints, antalgic weight shift, collapse | Works | Injury test: 7.3 cm shift towards the healthy leg |
 | Morphology from skeleton layout (no bone names) | Works for the two test bodies | Humanoid: 2 legs, 2 arms, head. Quadruped: 4 legs, head, tail |
-| Quadruped standing and side push | Works for a 15 N s push | Quadruped test |
+| Quadruped standing and pushes | Survives 90-200 N s on its back, partly by sliding | Quadruped test (50 N s); quadruped push sweep |
 | Embodied component, saved with the scene, running in Play and the player | Works | Component and scene-bound system tests |
 | Luau: state, hits, injuries, healing, requested steps | Works | Script embodiment test |
 | Walking, running, turning, getting up by itself | Not yet | |
@@ -119,6 +119,21 @@ A 70 N s push on the 6 kg chest changes the whole body's momentum by about 1 m/s
 data are not directly comparable (they use waist pulls or treadmill perturbations), so no
 human-equivalence claim is made.
 
+### Quadruped
+
+Largest impulse on the back (N s, 10 N s steps) of the 30 kg test quadruped after 2 s of
+standing, with the back still above 0.4 m 3 s later. Reproduce with
+`GAMUT_EMBODY_SWEEP_QUAD=1 gamut_embody_tests -tc="*quadruped push sweep*"` (Debug):
+
+| Body | Forward | Backward | Left | Right |
+|---|---|---|---|---|
+| Passive ragdoll | 0 | 0 | 0 | 0 |
+| Embodied | 200 (3.2 m, 5 steps) | 140 (1.1 m, 1 step) | 90 (0.6 m, 3 steps) | 100 (0.9 m, 3 steps) |
+| Embodied, rig limb axes swapped (before ADR-1324) | 100 | 180 | 80 | 90 |
+
+The criterion only asks that the body is still up. With four feet down it often skids across the
+floor rather than stepping, so these numbers are not a measure of a natural recovery.
+
 ### Cost
 
 Release build, `gamut_bench_embody` (`benchmarks/embody_bench.cpp`), p50 per fixed 1/60 s tick:
@@ -157,7 +172,7 @@ The design draws on these sources:
 ## Limitations
 
 See the Embodiment row of [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The main ones: no
-locomotion yet, the quadruped is tuned only for small pushes, spine, shoulder and ankle limits
+locomotion yet, the quadruped recovers partly by sliding instead of a gait, spine, shoulder and ankle limits
 are symmetric, the ground friction used for force sharing is a constant 0.8, and fatigue rates
 are scaled for gameplay rather than taken from physiology.
 

@@ -13485,3 +13485,19 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Consequences:**
   - Friction is assumed (0.8) instead of read from the contact, and there are no crossover steps.
   - Ragdolls built by `make_humanoid_ragdoll` have different hip ranges; authored bones are unchanged.
+
+### ADR-1324: A.R.C. stage 3f: the quadruped's push envelope is measured, on real hinges
+- **Context:**
+  - The quadruped was only tested against a 15 N s side push, and the docs called it "tuned only for small pushes" without any measurement.
+  - Its test rig authored each limb bone as `swing` (flexion), `swing_plane` (abduction). ADR-1322 found that on rigs with bone Z lateral it is the other way round, so the hocks and elbows could flex 5 degrees and splay 65.
+- **Decision:**
+  - The rig's limb limits are swapped to their intended axes.
+  - An opt-in quadruped push sweep reports the largest impulse on the back after which the back stays above 0.4 m, with the distance moved and the steps taken.
+  - The quadruped test pushes with 50 N s.
+- **Evidence** (Debug, N s forward / backward / left / right):
+  - Embodied: 200 / 140 / 90 / 100, moving 3.2 / 1.1 / 0.6 / 0.9 m with 5 / 1 / 3 / 3 steps.
+  - With the old swapped limits: 100 / 180 / 80 / 90.
+  - Passive: 0 in every direction.
+- **Consequences:**
+  - The criterion only asks that the body stays up. With four feet down the body often skids rather than steps, so the large forward number is not evidence of a natural recovery.
+  - A quadruped gait (step sequencing per leg pair) remains future work, as do one-sided hock and knee ranges.

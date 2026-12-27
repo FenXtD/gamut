@@ -227,7 +227,8 @@ TEST_CASE("embody: a quadruped stands and survives a side push") {
     const float back = world_pos(r.w.scene, r.b["Back"]).y;
     CHECK(back > 0.4f);
     CHECK(r.c->telemetry().falls == 0);
-    r.w.physics->add_impulse(r.b["Back"], {15, 0, 0});
+    // Measured 90 N s to the left (docs/EMBODIMENT.md, quadruped push sweep); 50 leaves headroom.
+    r.w.physics->add_impulse(r.b["Back"], {50, 0, 0});
     r.w.run(3.0f);
     CHECK(world_pos(r.w.scene, r.b["Back"]).y > 0.4f);
     CHECK(r.c->telemetry().falls == 0);
@@ -286,6 +287,33 @@ TEST_CASE("embody: push sweep (measurement, opt-in)") {
                 best = p;
             }
             std::printf("drive=%d %s max=%.0f N s\n", static_cast<int>(d), names[i], best);
+        }
+    }
+}
+
+// Measurement, not a check: GAMUT_EMBODY_SWEEP_QUAD=1 prints the largest survived push on the
+// quadruped's back per direction (the back still above 0.4 m 3 s later), passive and embodied.
+TEST_CASE("embody: quadruped push sweep (measurement, opt-in)") {
+    if (!std::getenv("GAMUT_EMBODY_SWEEP_QUAD")) return;
+    const math::Vec3 dirs[] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {-1, 0, 0}};
+    const char* names[] = {"forward", "backward", "left", "right"};
+    for (const Drive d : {Drive::Passive, Drive::Embodied}) {
+        for (int i = 0; i < 4; ++i) {
+            float best = 0, slide = 0;
+            int steps = 0;
+            for (float p = 10; p <= 300; p += 10) {
+                Rig r(d, embody::quadruped_profile(), true);
+                r.w.run(2.0f);
+                const math::Vec3 start = world_pos(r.w.scene, r.b["Back"]);
+                r.w.physics->add_impulse(r.b["Back"], dirs[i] * p);
+                r.w.run(3.0f);
+                const math::Vec3 end = world_pos(r.w.scene, r.b["Back"]);
+                if (end.y <= 0.4f) break;
+                best = p;
+                slide = math::length(math::Vec3{end.x - start.x, 0, end.z - start.z});
+                steps = r.c ? r.c->telemetry().total_steps : 0;
+            }
+            std::printf("quad drive=%d %s max=%.0f N s (moved %.2f m, %d steps)\n", static_cast<int>(d), names[i], best, slide, steps);
         }
     }
 }

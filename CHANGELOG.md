@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Tests (experimental embodiment): the quadruped test rig had its limb flexion and abduction limits swapped (hocks and elbows could flex 5 degrees); fixed, with a quadruped push sweep, and the quadruped push test raised from 15 to 50 N s (ADR-1324).
+
 ## [0.3.0-rc.1] - 2026-12-27
 
 - Changed (experimental): embodied balance shares the stance force between the feet by the weight each carries, capped by friction, and damps vertical motion; `make_humanoid_ragdoll` gives hips -30..110 degrees of flexion and 40 of abduction. Pushes survived rise to 90 / 120 / 100 / 110 N s forward / backward / left / right, and stepping now beats feet-in-place balance in every direction (ADR-1323).

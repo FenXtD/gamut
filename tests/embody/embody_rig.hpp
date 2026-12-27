@@ -102,6 +102,9 @@ inline Body quadruped(scene::Scene& scene, math::Vec3 at = {}) {
     b.root = scene.create("Creature");
     scene.world().get<scene::Transform>(b.root)->position = at;
     Builder m(scene, b);
+    // Limb bones have local Z lateral, so flexion is rotation about the constraint normal and its
+    // limit is `swing_plane` (RagdollBoneComponent; before ADR-1324 the rig had the two swapped,
+    // leaving hocks and elbows with 5 degrees of flexion).
     m.add("Pelvis", "", {0, 0.55f, 0.3f});
     m.add("Back", "Pelvis", {0, 0.01f, -0.3f});
     m.add("Withers", "Back", {0, 0, -0.3f});
@@ -132,12 +135,12 @@ inline Body quadruped(scene::Scene& scene, math::Vec3 at = {}) {
     m.bone("Tail2", S::Capsule, 0.025f, 35, 35, 10);
     for (const char* side : {"L", "R"}) {
         const std::string t = std::string(".") + side;
-        m.bone("Haunch" + t, S::Capsule, 0.05f, 55, 25, 15);
-        m.bone("Hock" + t, S::Capsule, 0.035f, 65, 5, 5);
-        m.bone("HindPaw" + t, S::Box, 0.035f, 35, 10, 5, 0.09f);
-        m.bone("Shoulder" + t, S::Capsule, 0.045f, 55, 25, 15);
-        m.bone("Elbow" + t, S::Capsule, 0.035f, 65, 5, 5);
-        m.bone("ForePaw" + t, S::Box, 0.035f, 35, 10, 5, 0.09f);
+        m.bone("Haunch" + t, S::Capsule, 0.05f, 25, 55, 15);
+        m.bone("Hock" + t, S::Capsule, 0.035f, 5, 65, 5);
+        m.bone("HindPaw" + t, S::Box, 0.035f, 10, 35, 5, 0.09f);
+        m.bone("Shoulder" + t, S::Capsule, 0.045f, 25, 55, 15);
+        m.bone("Elbow" + t, S::Capsule, 0.035f, 5, 65, 5);
+        m.bone("ForePaw" + t, S::Box, 0.035f, 10, 35, 5, 0.09f);
     }
     RagdollComponent rc;
     rc.total_mass = 30;
