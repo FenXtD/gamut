@@ -22,6 +22,7 @@
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -1687,6 +1688,27 @@ private:
         const float half = std::max(0.01f, height * 0.5f - r);
         JPH::RotatedTranslatedShapeSettings rts(JPH::Vec3(0, half + r, 0), JPH::Quat::sIdentity(), new JPH::CapsuleShape(half, r));
         return rts.Create().Get();
+    }
+
+    std::optional<bool> touching(const scene::Scene& scene, Entity a, Entity b, float margin) const override {
+        const JPH::BodyID ia = body_of(a), ib = body_of(b);
+        if (ia.IsInvalid() || ib.IsInvalid()) return std::nullopt;
+        const auto& bi = system_->GetBodyInterface();
+        const JPH::RefConst<JPH::Shape> sa = bi.GetShape(ia), sb = bi.GetShape(ib);
+        if (!sa || !sb) return std::nullopt;
+        // Centre-of-mass frames at the entities' current poses, B expressed relative to A.
+        const Pose pa = world_pose(scene, a), pb = world_pose(scene, b);
+        const JPH::Mat44 ta = JPH::Mat44::sRotationTranslation(to_jolt(pa.rotation), to_jolt(pa.position)) *
+                              JPH::Mat44::sTranslation(sa->GetCenterOfMass());
+        const JPH::Mat44 tb = JPH::Mat44::sRotationTranslation(to_jolt(pb.rotation), to_jolt(pb.position)) *
+                              JPH::Mat44::sTranslation(sb->GetCenterOfMass());
+        JPH::CollideShapeSettings cs;
+        cs.mMaxSeparationDistance = std::max(0.0f, margin);
+        JPH::AnyHitCollisionCollector<JPH::CollideShapeCollector> hit;
+        const JPH::SubShapeIDCreator c1, c2;
+        JPH::CollisionDispatch::sCollideShapeVsShape(sa, sb, JPH::Vec3::sOne(), JPH::Vec3::sOne(), JPH::Mat44::sIdentity(),
+                                                     ta.InversedRotationTranslation() * tb, c1, c2, cs, hit);
+        return hit.HadHit();
     }
 
     bool set_character_height(Entity e, float height) override {

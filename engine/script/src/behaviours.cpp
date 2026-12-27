@@ -537,6 +537,17 @@ std::string name_of(Scene& s, Entity e) {
 
 bool has_character(physics::PhysicsWorld* pw, Entity e) { return pw && pw->character_state(e).valid; }
 
+// Touch between two behaviour entities (ADR-1376): their bounds (already grown by the caller's
+// reach) must overlap, and when both have 3D bodies their real collider shapes must also come
+// within `margin` (plus a little for the character controller's skin), so a round pickup, a
+// rotated hazard or a sloped trigger is touched by its shape rather than its box.
+bool touches(Scene& s, physics::PhysicsWorld* pw, Entity a, const Box& abox, Entity b, const Box& bbox, float margin = 0) {
+    if (!overlaps(abox, bbox)) return false;
+    if (!pw) return true;
+    const std::optional<bool> exact = pw->touching(s, a, b, margin + 0.05f);
+    return exact.value_or(true);
+}
+
 Entity rules_entity(Scene& s) {
     Entity found;
     s.world().each<GameRulesComponent>([&](Entity e, GameRulesComponent&) {
@@ -1511,7 +1522,7 @@ void jump_pads(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, TagCach
         bool launched = false;
         for (const Entity t : tags.get(cfg.target_tag)) {
             if (t == pad || !s.world().alive(t)) continue;
-            if (!overlaps(pb, bounds_of(s, t)) || falling_speed(s, pw, t) > cfg.strength * 0.5f) continue;
+            if (!touches(s, pw, pad, pb, t, bounds_of(s, t), 0.1f) || falling_speed(s, pw, t) > cfg.strength * 0.5f) continue;
             const bool straight_up = std::fabs(dir.x) < 1e-3f && std::fabs(dir.z) < 1e-3f;
             bounce(s, pw, t, dir * cfg.strength, straight_up);
             Value p = Value::object();
@@ -1542,7 +1553,7 @@ void hazards(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, TagCache&
             if (t == hz || !s.world().alive(t) || !s.world().has<HealthComponent>(t)) continue;
             if (s.world().get<HealthComponent>(t)->dead) continue;
             const Box tb = bounds_of(s, t);
-            if (!overlaps(hb, tb)) continue;
+            if (!touches(s, pw, hz, hb, t, tb)) continue;
             const bool from_above = tb.c.y - tb.h.y * 0.5f > hb.c.y && falling_speed(s, pw, t) <= 0.5f;
             if (cfg.stompable && from_above) {
                 bounce(s, pw, t, {0, cfg.stomp_bounce, 0}, true);
@@ -1589,7 +1600,7 @@ void hazards(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, TagCache&
     }
 }
 
-void collectibles(ScriptHost::Impl& h, Scene& s, TagCache& tags, std::vector<Entity>& doomed) {
+void collectibles(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, TagCache& tags, std::vector<Entity>& doomed) {
     std::vector<Entity> list;
     s.world().each<CollectibleComponent>([&](Entity e, CollectibleComponent&) { list.push_back(e); });
     for (const Entity c : list) {
@@ -1599,7 +1610,7 @@ void collectibles(ScriptHost::Impl& h, Scene& s, TagCache& tags, std::vector<Ent
         for (const Entity t : tags.get(cfg.collector_tag)) {
             if (t == c || !s.world().alive(t)) continue;
             if (const auto* hp = s.world().get<HealthComponent>(t); hp && hp->dead) continue;
-            if (!overlaps(cb, bounds_of(s, t))) continue;
+            if (!touches(s, pw, c, cb, t, bounds_of(s, t))) continue;
             switch (cfg.kind) {
                 case CollectibleKind::Score: add_score(s, cfg.amount); break;
                 case CollectibleKind::Health:
@@ -1647,7 +1658,7 @@ void collectibles(ScriptHost::Impl& h, Scene& s, TagCache& tags, std::vector<Ent
     }
 }
 
-void checkpoints(Scene& s, TagCache& tags) {
+void checkpoints(Scene& s, physics::PhysicsWorld* pw, TagCache& tags) {
     std::vector<Entity> list;
     s.world().each<CheckpointComponent>([&](Entity e, CheckpointComponent&) { list.push_back(e); });
     for (const Entity c : list) {
@@ -1656,7 +1667,7 @@ void checkpoints(Scene& s, TagCache& tags) {
         const Box cb = bounds_of(s, c);
         const Vec3 at = world_pos(s, c);
         for (const Entity t : tags.get(cfg.player_tag)) {
-            if (t == c || !s.world().alive(t) || !overlaps(cb, bounds_of(s, t))) continue;
+            if (t == c || !s.world().alive(t) || !touches(s, pw, c, cb, t, bounds_of(s, t))) continue;
             s.world().get<CheckpointComponent>(c)->reached = true;
             if (auto* hp = s.world().get<HealthComponent>(t)) {
                 hp->respawn_point = {at.x, at.y, is_2d(s, t) ? world_pos(s, t).z : at.z};
@@ -1668,7 +1679,7 @@ void checkpoints(Scene& s, TagCache& tags) {
     }
 }
 
-void goals(ScriptHost::Impl& h, Scene& s, TagCache& tags) {
+void goals(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, TagCache& tags) {
     std::vector<Entity> list;
     s.world().each<GoalComponent>([&](Entity e, GoalComponent&) { list.push_back(e); });
     if (list.empty()) return;
@@ -1682,7 +1693,7 @@ void goals(ScriptHost::Impl& h, Scene& s, TagCache& tags) {
         const Box gb = bounds_of(s, g);
         bool hit = false;
         for (const Entity t : tags.get(cfg.player_tag))
-            if (t != g && s.world().alive(t) && overlaps(gb, bounds_of(s, t))) hit = true;
+            if (t != g && s.world().alive(t) && touches(s, pw, g, gb, t, bounds_of(s, t))) hit = true;
         if (!hit) continue;
         s.world().get<GoalComponent>(g)->reached = true;
         gameplay::emit_event(s, "goal_reached", Value::object(), g);
@@ -1936,7 +1947,7 @@ Value trigger_payload(Scene& s, Entity who) {
     return p;
 }
 
-void triggers(ScriptHost::Impl& h, Scene& s, TagCache& tags, std::vector<Entity>& doomed) {
+void triggers(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, TagCache& tags, std::vector<Entity>& doomed) {
     std::vector<Entity> list;
     s.world().each<TriggerComponent>([&](Entity e, TriggerComponent&) { list.push_back(e); });
     if (list.empty()) return;
@@ -1956,7 +1967,7 @@ void triggers(ScriptHost::Impl& h, Scene& s, TagCache& tags, std::vector<Entity>
         for (const Entity t : tags.get(cfg.player_tag)) {
             if (t == tr || !s.world().alive(t)) continue;
             if (const auto* hp = s.world().get<HealthComponent>(t); hp && hp->dead) continue;
-            if (overlaps(box, bounds_of(s, t))) who = t;
+            if (touches(s, pw, tr, box, t, bounds_of(s, t), 0.15f)) who = t;
         }
         auto* c = s.world().get<TriggerComponent>(tr);
         const bool entered = !who.is_null() && !c->inside;
@@ -3347,10 +3358,10 @@ void behaviours_update(ScriptHost::Impl& h, Scene& s, float dt) {
         TagCache tags{s, {}};
         if (active) {
             hazards(h, s, pw, tags, doomed);
-            collectibles(h, s, tags, doomed);
-            checkpoints(s, tags);
-            goals(h, s, tags);
-            triggers(h, s, tags, doomed);
+            collectibles(h, s, pw, tags, doomed);
+            checkpoints(s, pw, tags);
+            goals(h, s, pw, tags);
+            triggers(h, s, pw, tags, doomed);
             jump_pads(h, s, pw, tags, dt);
         }
         interactables(h, s, pw, tags, dt, active);

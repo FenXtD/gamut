@@ -119,6 +119,7 @@ public:
     virtual void move_character(Entity e, math::Vec3 v) = 0;
     virtual bool jump_character(Entity e, float speed) = 0;
     virtual bool set_character_height(Entity e, float height) = 0;
+    [[nodiscard]] virtual std::optional<bool> touching(const scene::Scene& scene, Entity a, Entity b, float margin) const = 0;
     [[nodiscard]] virtual CharacterState character_state(Entity e) const = 0;
     [[nodiscard]] virtual JointState joint_state(Entity e) const = 0;
     virtual void set_joint_motor(Entity e, bool enabled, float speed) = 0;

@@ -1095,6 +1095,39 @@ TEST_CASE("behaviours: the HUD shows the player's health as a bar") {
     CHECK_FALSE(g.scene.world().get<gameui::UiRectComponent>(back)->visible);
 }
 
+TEST_CASE("behaviours: 3D touches use the real collider shapes, not their bounds") {
+    Game g;
+    const Entity p = g.scene.create("Player");
+    g.scene.world().add<physics::CharacterControllerComponent>(p).gravity_scale = 0;
+    gameplay::add_tag(g.scene, p, "Player");
+    const auto pickup = [&](const char* name, Vec3 at) {
+        const Entity c = g.scene.create(name);
+        g.scene.world().get<Transform>(c)->position = at;
+        physics::ColliderComponent ball;
+        ball.shape = physics::ColliderComponent::Shape::Sphere;
+        ball.radius = 0.5f;
+        ball.is_trigger = true;
+        g.scene.world().add<physics::ColliderComponent>(c, ball);
+        g.scene.world().add<CollectibleComponent>(c);
+        return c;
+    };
+    const Entity coin = pickup("Coin", {0, 0.5f, 0});
+    // The capsule overlaps the ball's bounding box corner but stays 0.12 m clear of the ball.
+    g.scene.world().get<Transform>(p)->position = {0.65f, 0, 0.65f};
+    g.run(5);
+    CHECK(g.scene.world().alive(coin));
+    g.scene.world().get<Transform>(p)->position = {0.4f, 0, 0.4f};
+    g.run(3);
+    CHECK_FALSE(g.scene.world().alive(coin));
+    // Without a physics body on the pickup, its bounds decide as before.
+    g.scene.world().get<Transform>(p)->position = {10, 0, 10};
+    const Entity box_coin = g.scene.create("Box Coin");
+    g.scene.world().get<Transform>(box_coin)->position = {10.65f, 0.5f, 10.65f};
+    g.scene.world().add<CollectibleComponent>(box_coin);
+    g.run(3);
+    CHECK_FALSE(g.scene.world().alive(box_coin));
+}
+
 TEST_CASE("behaviours: an Animate trigger hands a 3D door's collider to the swinging leaf so it follows the swing") {
     Game g;
     const Entity door = g.scene.create("Door");

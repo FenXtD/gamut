@@ -14304,3 +14304,13 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** Windows shows the game's name wherever it shows a program's description. Projects have no version, company or copyright fields yet, so those are the engine version and empty. The encoder is tested on every platform by walking the node tree (lengths, 32-bit alignment, keys and values); the Windows test rewrites a copy of the test executable and reads the resource back, but it has not run on this Linux build machine.
 
+### ADR-1376: Behaviour touches use real 3D collider shapes
+
+**Status:** Accepted
+
+**Context:** Hazards, pickups, checkpoints, goals, triggers and jump pads (ADR-0120) decided touch by overlapping axis-aligned bounds. A round coin, a capsule player or a rotated spike strip was touched by its box, so players picked things up from a corner's distance away and rotated hazards hurt from empty space.
+
+**Decision:** `PhysicsWorld::touching(scene, a, b, margin)` collides the two entities' 3D body shapes (rigid bodies, triggers, character capsules, ragdoll bones) with Jolt's `CollisionDispatch::sCollideShapeVsShape`, placing them at their entities' current world poses (so a teleport earlier in the frame counts) and accepting gaps up to `margin`; it returns nullopt when either has no 3D body. Behaviours keep the bounds test as a broad phase and, when both entities have bodies, also require the shapes to be within the site's reach (0.15 m for triggers, 0.1 m for jump pads, none elsewhere) plus 5 cm for the character controller's skin. Projectiles, conversations, moving-platform riders and wall and ledge probes are unchanged.
+
+**Consequences:** 3D touches follow the visible shapes. 2D (Box2D) has no equivalent yet, so 2D behaviours and entities without colliders still use bounds; two mesh colliders never report touching (Jolt does not collide mesh pairs), and shapes are taken from the last physics sync, so a scale changed this frame applies next step. Tests: `touching tests real collider shapes...` (physics) and `behaviours: 3D touches use the real collider shapes, not their bounds`.
+

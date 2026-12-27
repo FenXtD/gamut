@@ -298,6 +298,23 @@ TEST_CASE("character capsule shrinks to fit under a low ceiling and refuses to s
     CHECK_FALSE(w->set_character_height(Entity{}, 1.0f));
 }
 
+TEST_CASE("touching tests real collider shapes at their current poses, within a margin") {
+    Scene scene;
+    auto w = make_world();
+    const Entity box = static_box(scene, {0, 0, 0}, {2, 2, 2}, math::Quat::axis_angle({0, 1, 0}, 0.7853982f));
+    const Entity p = character(scene, {3, -1, 0});
+    run(*w, scene, 2);
+    CHECK(w->touching(scene, box, p) == false);
+    // Turned 45 degrees, the box's bounds reach 1.414 m on each axis, but along the diagonal its
+    // face is only 1 m out: the capsule 1.77 m out along it (0.3 m radius) is 0.47 m clear.
+    scene.world().get<scene::Transform>(p)->position = {1.25f, -1, 1.25f}; // no step: current poses count
+    CHECK(w->touching(scene, box, p) == false);
+    CHECK(w->touching(scene, box, p, 0.5f) == true); // within half a metre
+    scene.world().get<scene::Transform>(p)->position = {1.6f, -1, 0};
+    CHECK(w->touching(scene, p, box) == true); // the capsule reaches x = 1.3, inside the 1.414 corner
+    CHECK_FALSE(w->touching(scene, p, Entity{}).has_value());
+}
+
 TEST_CASE("character controller replaces a collider and rebuilds on edit") {
     Scene scene;
     auto w = make_world();

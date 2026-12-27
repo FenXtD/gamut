@@ -302,6 +302,9 @@ bool PhysicsWorld::jump_character(Entity e, float speed) {
     return impl_->w2->has_character(e) ? impl_->w2->jump_character(e, speed) : impl_->w3->jump_character(e, speed);
 }
 bool PhysicsWorld::set_character_height(Entity e, float height) { return impl_->w3->set_character_height(e, height); }
+std::optional<bool> PhysicsWorld::touching(const scene::Scene& scene, Entity a, Entity b, float margin) const {
+    return impl_->w3->touching(scene, a, b, margin);
+}
 CharacterState PhysicsWorld::character_state(Entity e) const {
     return impl_->w2->has_character(e) ? impl_->w2->character_state(e) : impl_->w3->character_state(e);
 }

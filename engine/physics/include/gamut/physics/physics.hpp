@@ -912,6 +912,11 @@ public:
     // the current size, when the taller capsule would overlap geometry (a low ceiling). The size
     // lasts until changed again or the character is rebuilt by a component edit.
     bool set_character_height(Entity e, float height);
+    // ADR-1376: whether the 3D collision shapes of `a` and `b` (bodies, characters or ragdoll
+    // bones, placed at their entities' current world poses rather than the last step's) are
+    // within `margin` metres of each other. nullopt when either has no 3D body, so callers can
+    // fall back to a bounds test. Pairs of two mesh shapes never touch (Jolt does not collide them).
+    [[nodiscard]] std::optional<bool> touching(const scene::Scene& scene, Entity a, Entity b, float margin = 0) const;
     [[nodiscard]] CharacterState character_state(Entity e) const;
     // 2D characters: ignore one-way platforms for `seconds` so the character drops through the one it
     // stands on. Returns false when the entity has no 2D character.
