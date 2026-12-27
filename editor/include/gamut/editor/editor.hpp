@@ -25,6 +25,7 @@
 #include "gamut/core/process.hpp"
 #include "gamut/sequencer/sequencer.hpp"
 #include "gamut/gameplay/framework.hpp"
+#include "gamut/embody/embody.hpp"
 #include "gamut/navigation/navigation.hpp"
 #include "gamut/net/net.hpp"
 #include "gamut/net/profile_link.hpp"
@@ -3575,6 +3576,7 @@ private:
     void stop_effect_preview();
     void draw_effect_preview_overlay(math::Vec2 origin, math::Vec2 size);
     std::unique_ptr<navigation::NavigationSystem> play_navigation_; // fresh per play session
+    std::unique_ptr<embody::Embodiment> play_embodiment_;          // fresh per play session (ADR-1301)
     std::unique_ptr<ai::AiSystem> play_ai_;                         // fresh per play session
     std::unique_ptr<sequencer::SequencerSystem> play_sequencer_;    // fresh per play session
     bool show_ai_{false};

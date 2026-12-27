@@ -821,6 +821,15 @@ int entity_ragdoll_root(lua_State* L);
 int entity_ragdoll_get_up(lua_State* L);
 int entity_set_motor(lua_State* L);
 
+// bind_embody.cpp
+int entity_embody_state(lua_State* L);
+int entity_embody_hit(lua_State* L);
+int entity_embody_injure(lua_State* L);
+int entity_embody_injury(lua_State* L);
+int entity_embody_heal(lua_State* L);
+int entity_embody_step(lua_State* L);
+int entity_embody_reset(lua_State* L);
+
 // bind_render.cpp
 int entity_set_text(lua_State* L);
 int entity_set_text_key(lua_State* L);

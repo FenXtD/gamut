@@ -53,4 +53,4 @@ endforeach()
 gamut_add_module(project
     SOURCES src/project.cpp src/templates.cpp src/sprite_art.cpp src/characters.cpp src/character_validate.cpp
             src/starter_materials.cpp src/vcs.cpp src/vcs_conflicts.cpp src/ci.cpp src/tests.cpp ${_gamut_character_sources}
-    DEPS GAMUT::Assets GAMUT::Scene GAMUT::Gameplay GAMUT::Script GAMUT::Physics GAMUT::Audio GAMUT::Animation GAMUT::Particles GAMUT::Gameui GAMUT::Navigation GAMUT::Traffic GAMUT::Procgen GAMUT::Ai GAMUT::Sequencer GAMUT::Net GAMUT::Tilemap GAMUT::Terrain GAMUT::World GAMUT::Groom)
+    DEPS GAMUT::Assets GAMUT::Scene GAMUT::Gameplay GAMUT::Script GAMUT::Physics GAMUT::Audio GAMUT::Animation GAMUT::Particles GAMUT::Gameui GAMUT::Navigation GAMUT::Embody GAMUT::Traffic GAMUT::Procgen GAMUT::Ai GAMUT::Sequencer GAMUT::Net GAMUT::Tilemap GAMUT::Terrain GAMUT::World GAMUT::Groom)

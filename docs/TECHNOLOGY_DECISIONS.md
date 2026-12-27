@@ -13098,3 +13098,14 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
   - The quadruped is checked only for standing and a 15 N s side push.
   - Fatigue rates are gameplay-scaled.
   - No claim of human-level realism is made: the numbers are regression baselines.
+
+### ADR-1301: A.R.C. stage 3c: embodiment is a scene component, in Play and in Luau
+- **Context:** ADR-1300 shipped the embody module as C++ only: a game had to create controllers by hand, nothing was saved with the scene, Studio's Play and the player never ran it, and scripts could not see or push a body.
+- **Decision:**
+  - An `Embodied` component (schema "Embodied", category Physics 3D) on a Ragdoll root: enabled, species (human or quadruped profile), power ragdoll, reflex latency override, can step, protect head, fatigue scale and heal rate. `profile_for` turns it into a `Profile`.
+  - `Embodiment::sync(scene)` runs each update: it creates a controller for every enabled component, applies edits to running controllers, and removes controllers whose component was disabled or removed. Controllers added from C++ without a component are left alone. With "power ragdoll" on (the default), an Off or Kinematic Ragdoll is switched to Powered.
+  - `add_embody_systems(sim, embodiment)` finds the physics world bound to the scene, so the player and Studio's Play add it next to navigation with no extra wiring; `embodiment_of(scene)` lets other modules find the running controllers.
+  - Luau (API 1.4, still unreleased, extended in place): `entity:embody_state`, `embody_hit`, `embody_injure`, `embody_injury`, `embody_heal`, `embody_step`, `embody_reset`.
+- **Alternatives:** a separate scripting surface per species, rejected for the same reason as a humanoid-only controller; a Studio-only toggle with no component, rejected because the setting would not be saved with the scene.
+- **Evidence:** the schema round-trips every field; a component on an Off ragdoll powers it and the body is standing after 2 s; edits reach the running controller in one tick; disabling or removing the component removes the controller and the body collapses; the Luau test reads balance state, injures and heals a shin, requests a step and survives a 40 N s hit.
+- **Consequences:** a body is now saved with its scene and runs in Play and in shipped games. There is no dedicated Studio panel yet beyond the component inspector, and the component is not replicated over the network.

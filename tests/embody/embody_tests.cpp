@@ -2,6 +2,7 @@
 // Embodiment controller tests (ADR-1300, EXPERIMENTAL). Thresholds are measured baselines from
 // docs/EMBODIMENT.md: they guard against regressions, they are not realism claims.
 #include "embody_rig.hpp"
+#include "gamut/scene/reflect.hpp"
 
 #include <doctest.h>
 
@@ -286,4 +287,73 @@ TEST_CASE("embody: push sweep (measurement, opt-in)") {
             std::printf("drive=%d %s max=%.0f N s\n", static_cast<int>(d), names[i], best);
         }
     }
+}
+
+TEST_CASE("embody: the Embodied component round-trips through its schema") {
+    embody::register_components();
+    const auto* schema = scene::find_schema("Embodied");
+    REQUIRE(schema);
+    embody::EmbodiedComponent c;
+    c.species = embody::EmbodiedComponent::Species::Quadruped;
+    c.reflex_latency = 0.12f;
+    c.can_step = false;
+    c.fatigue_scale = 2.5f;
+    c.heal_rate = 0.01f;
+    embody::EmbodiedComponent back;
+    REQUIRE(schema->load(&back, schema->save(&c)).ok());
+    CHECK(back == c);
+    const embody::Profile p = embody::profile_for(c);
+    CHECK(p.species == "quadruped");
+    CHECK(p.reflex_latency == doctest::Approx(0.12f));
+    CHECK_FALSE(p.can_step);
+    CHECK(p.fatigue_rate == doctest::Approx(embody::quadruped_profile().fatigue_rate * 2.5f));
+    CHECK(embody::profile_for({}).reflex_latency == doctest::Approx(embody::human_profile().reflex_latency));
+}
+
+TEST_CASE("embody: an Embodied component powers the ragdoll and is followed by its controller") {
+    World w;
+    Body b = humanoid(w.scene); // Ragdoll mode Off, as authored
+    embody::EmbodiedComponent ec;
+    w.scene.world().add<embody::EmbodiedComponent>(b.root, ec);
+    w.run(2.0f);
+    CHECK(w.scene.world().get<physics::RagdollComponent>(b.root)->mode == physics::RagdollComponent::Mode::Powered);
+    REQUIRE(w.bodies.find(b.root));
+    CHECK(w.bodies.find(b.root)->ready());
+    CHECK(world_pos(w.scene, b["Head"]).y > 1.5f); // standing, not collapsing
+    CHECK(embody::embodiment_of(w.scene) == &w.bodies);
+    // Edits reach the running controller.
+    w.scene.world().get<embody::EmbodiedComponent>(b.root)->can_step = false;
+    w.run(1.0f / 60.0f);
+    CHECK_FALSE(w.bodies.find(b.root)->profile().can_step);
+    // Disabling removes the controller; the powered ragdoll then collapses on its own.
+    w.scene.world().get<embody::EmbodiedComponent>(b.root)->enabled = false;
+    w.run(1.0f / 60.0f);
+    CHECK(w.bodies.find(b.root) == nullptr);
+    w.run(3.0f);
+    CHECK(world_pos(w.scene, b["Head"]).y < 1.0f);
+    // Removing the component of a re-enabled body removes its controller too.
+    w.scene.world().get<embody::EmbodiedComponent>(b.root)->enabled = true;
+    w.run(1.0f / 60.0f);
+    CHECK(w.bodies.find(b.root) != nullptr);
+    w.scene.world().remove<embody::EmbodiedComponent>(b.root);
+    w.run(1.0f / 60.0f);
+    CHECK(w.bodies.find(b.root) == nullptr);
+}
+
+TEST_CASE("embody: the scene-bound systems find the physics world themselves") {
+    scene::Scene scene;
+    physics::register_components();
+    auto pw = physics::PhysicsWorld::create({});
+    REQUIRE(pw.ok());
+    gameplay::Simulation sim(1.0f / 60.0f);
+    physics::add_physics_systems(sim, *pw.value());
+    embody::Embodiment bodies;
+    embody::add_embody_systems(sim, bodies);
+    ground(scene);
+    Body b = humanoid(scene);
+    scene.world().add<embody::EmbodiedComponent>(b.root, embody::EmbodiedComponent{});
+    for (int i = 0; i < 120; ++i) sim.tick(scene, 1.0f / 60.0f);
+    REQUIRE(bodies.find(b.root));
+    CHECK(bodies.find(b.root)->ready());
+    CHECK(world_pos(scene, b["Head"]).y > 1.5f);
 }

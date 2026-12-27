@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added (experimental): the `Embodied` component makes a Ragdoll a balancing character in Studio Play and in the player, saved with the scene, and Luau gets `entity:embody_state`, `embody_hit`, `embody_injure`, `embody_injury`, `embody_heal`, `embody_step` and `embody_reset` (Script API 1.4, ADR-1301).
 - Added (experimental): the `embody` module makes powered ragdolls stand, balance against pushes, step, fall with protective reactions, tire and limp, for humans and four-legged creatures, with no bone-name rules. A 70 kg humanoid survives 70-80 N s chest pushes where a plain powered ragdoll cannot stand; C++ only for now (docs/EMBODIMENT.md, ADR-1300).
 - Added: per-bone control of powered ragdolls: `PhysicsWorld::ragdoll_bones`, `set_ragdoll_bone_drive` (target offset, stiffness, strength, gravity compensation) and `add_ragdoll_joint_torque`; feet lie along their toe joint and get a heel (`RagdollBone::behind`) (ADR-1299).
 - Fixed: TAA no longer washes out fine textures while the camera moves slowly: the current frame counts more where reprojection lands between history texels, so a checker under a dolly keeps its contrast (dolly error about 30 % lower at High) and panned fences step less (`RenderSettings::taa_resample_weight`, 0 restores the old behaviour, ADR-1298).

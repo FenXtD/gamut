@@ -25,6 +25,7 @@
 #include "gamut/procgen/city.hpp"
 #include "gamut/traffic/traffic.hpp"
 #include "gamut/sequencer/sequencer.hpp"
+#include "gamut/embody/embody.hpp"
 #include "gamut/navigation/navigation.hpp"
 #include "gamut/net/net.hpp"
 #include "gamut/net/profile_link.hpp"
@@ -479,6 +480,8 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     particles::add_particle_systems(sim, particle_system);
     navigation::NavigationSystem nav;
     navigation::add_navigation_systems(sim, nav);
+    embody::Embodiment embodiment;
+    embody::add_embody_systems(sim, **physics_world, embodiment);
     ai::AiSystem ai_system(ai::directory_loader((*db)->assets_dir()));
     ai::add_ai_systems(sim, ai_system);
     procgen::add_procgen_systems(sim);

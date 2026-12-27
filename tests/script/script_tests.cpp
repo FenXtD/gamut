@@ -19,6 +19,7 @@
 #include "gamut/navigation/navigation.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/script/script.hpp"
+#include "../embody/embody_rig.hpp"
 #include "gamut/script/behaviours.hpp"
 #include "gamut/sequencer/sequencer.hpp"
 #include "gamut/terrain/terrain.hpp"
@@ -3616,4 +3617,56 @@ return M
     CHECK(host->stats().errors == 0);
     CHECK_FALSE(terrain::has_edits(s, ground));
     CHECK(s.world().get<terrain::TerrainRuntime>(ground)->data->splat_scale == 1);
+}
+
+TEST_CASE("script: embodied characters report balance, take hits, injuries and step requests") {
+    TempDir d("gamut_script_embody");
+    auto host = make_host(d);
+    auto pw = physics::PhysicsWorld::create();
+    REQUIRE(pw.ok());
+    gameplay::Simulation sim(1.0f / 60.0f);
+    script::add_script_systems(sim, *host);
+    physics::add_physics_systems(sim, *pw.value());
+    embody::Embodiment bodies;
+    embody::add_embody_systems(sim, bodies);
+    Scene s;
+    embody_test::ground(s);
+    const embody_test::Body b = embody_test::humanoid(s);
+    s.world().add<embody::EmbodiedComponent>(b.root, embody::EmbodiedComponent{});
+    for (int i = 0; i < 90; ++i) sim.tick(s, 1.0f / 60);
+    auto q = host->eval(R"lua(
+local root = scene.find("Character")
+local st = root:embody_state()
+local none = scene.find("Ground"):embody_state() == nil
+root:embody_injure(scene.find("LowerLeg.L"), 0.5)
+local inj = root:embody_injury(scene.find("LowerLeg.L"))
+local bad = pcall(function() root:embody_injure(scene.find("Ground"), 0.5) end)
+return { strategy = st.strategy, margin = st.margin, cy = st.center_of_mass.y, contacts = st.contacts,
+         none = none, inj = inj, bad = bad }
+)lua", &s);
+    REQUIRE(q.ok());
+    CHECK((q.value()["strategy"].as_string() == "ankle" || q.value()["strategy"].as_string() == "hip"));
+    CHECK(q.value()["margin"].as_number() > 0.0);
+    CHECK(q.value()["cy"].as_number() > 0.8);
+    CHECK(q.value()["contacts"].as_number() >= 2);
+    CHECK(q.value()["none"].as_bool());
+    CHECK(q.value()["inj"].as_number() == doctest::Approx(0.5));
+    CHECK_FALSE(q.value()["bad"].as_bool());
+    auto h = host->eval(R"lua(
+local root = scene.find("Character")
+root:embody_heal()
+local healed = root:embody_injury(scene.find("LowerLeg.L"))
+local stepped = root:embody_step(scene.find("Foot.R"), vector.create(-0.1, 0, -0.25))
+root:embody_hit(scene.find("Chest"), vector.create(0, 0, -40))
+return { healed = healed, stepped = stepped }
+)lua", &s);
+    REQUIRE(h.ok());
+    CHECK(h.value()["healed"].as_number() == doctest::Approx(0.0));
+    CHECK(h.value()["stepped"].as_bool());
+    for (int i = 0; i < 120; ++i) sim.tick(s, 1.0f / 60);
+    auto after = host->eval(R"lua(local st = scene.find("Character"):embody_state()
+return { steps = st.total_steps, falls = st.falls })lua", &s);
+    REQUIRE(after.ok());
+    CHECK(after.value()["steps"].as_number() >= 1);
+    CHECK(after.value()["falls"].as_number() == doctest::Approx(0));
 }

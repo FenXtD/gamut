@@ -22,8 +22,8 @@
 //   Instincts    creature-specific reactions from a Profile: protect the head with the arms,
 //                tuck the head, brace with all legs, relax into a fall, flinch from hits.
 //
-// The C++ API is the only surface so far: no components, serialization, Studio panel or script
-// bindings yet (docs/KNOWN_LIMITATIONS.md).
+// An `Embodied` component on a Ragdoll root makes the body embodied in Play and in the player;
+// the C++ Controller API below is the same machinery for code that wants direct control.
 
 #include "gamut/physics/physics.hpp"
 
@@ -248,20 +248,55 @@ private:
     Telemetry telemetry_;
 };
 
+// ---- component ----
+
+// Saved on a Ragdoll root: the body is driven by a Controller while `enabled`. Profile fields at 0
+// keep the species default.
+struct EmbodiedComponent {
+    enum class Species : std::uint8_t { Human, Quadruped };
+    bool enabled{true};
+    Species species{Species::Human};
+    bool power_ragdoll{true};    // switch an Off or Kinematic Ragdoll to Powered when it starts
+    float reflex_latency{0};     // s; 0 = species default (human 0.09, quadruped 0.06)
+    bool can_step{true};
+    bool protect_head{true};     // reach the falling direction with the arms (bodies with arms)
+    float fatigue_scale{1};      // multiplies the fatigue rate; 0 = never tires
+    float heal_rate{0};          // injury recovered per second
+    friend bool operator==(const EmbodiedComponent&, const EmbodiedComponent&) = default;
+};
+
+// Registers the Embodied schema (idempotent).
+void register_components();
+// The Profile an Embodied component asks for.
+[[nodiscard]] Profile profile_for(const EmbodiedComponent& c);
+
 // Owns the controllers of a scene and runs them in Phase::FixedUpdate before "physics.step".
+// Controllers added with add() are kept until removed; controllers for Embodied components are
+// created, re-profiled and removed with the component (sync, run by update).
 class Embodiment {
 public:
     Controller& add(Entity root, Profile profile = human_profile());
     void remove(Entity root);
     [[nodiscard]] Controller* find(Entity root);
     [[nodiscard]] std::size_t size() const { return controllers_.size(); }
+    void sync(scene::Scene& scene);
     void update(scene::Scene& scene, physics::PhysicsWorld& world, float dt);
 
 private:
+    struct Managed {
+        Entity root;
+        EmbodiedComponent config;
+    };
     std::vector<std::unique_ptr<Controller>> controllers_;
+    std::vector<Managed> managed_;
 };
 
 // Registers "embody.control" (FixedUpdate, before "physics.step"). Both objects must outlive `sim`.
 void add_embody_systems(gameplay::Simulation& sim, physics::PhysicsWorld& world, Embodiment& embodiment);
+// Same, using the physics world bound to the scene (physics::world_of); does nothing without one.
+// Also binds `embodiment` to the scene for embodiment_of (scripts, gameplay code).
+void add_embody_systems(gameplay::Simulation& sim, Embodiment& embodiment);
+void bind(scene::Scene& scene, Embodiment* embodiment);
+[[nodiscard]] Embodiment* embodiment_of(scene::Scene& scene);
 
 } // namespace gamut::embody

@@ -2,8 +2,8 @@
 
 `engine/embody` (A.R.C. stage 3, [ADR-1300](TECHNOLOGY_DECISIONS.md), on the per-bone ragdoll control of ADR-1299) turns a Powered ragdoll
 (ADR-0091) into a body that stands, balances, steps, falls with protective reactions, tires and
-limps. It is **experimental**: the C++ API may change, there are no components, saved data,
-Studio panel or Luau bindings yet, and the results below are measured regression baselines, not
+limps. It is **experimental**: the C++ API, the Embodied component and the Luau calls may change
+(ADR-1301), there is no dedicated Studio panel yet, and the results below are measured regression baselines, not
 claims of human-level realism.
 
 ## What it does today
@@ -19,7 +19,26 @@ claims of human-level realism.
 | Injury: weaker joints, antalgic weight shift, collapse | Works | Injury test: 7.3 cm shift towards the healthy leg |
 | Morphology from skeleton layout (no bone names) | Works for the two test bodies | Humanoid: 2 legs, 2 arms, head. Quadruped: 4 legs, head, tail |
 | Quadruped standing and side push | Works for a 15 N s push | Quadruped test |
+| Embodied component, saved with the scene, running in Play and the player | Works | Component and scene-bound system tests |
+| Luau: state, hits, injuries, healing, requested steps | Works | Script embodiment test |
 | Walking, running, turning, getting up by itself | Not yet | |
+
+## Using it
+
+Add a Ragdoll to a skeleton root, then add **Embodied** (Physics 3D) to the same entity. In Play
+the ragdoll is switched to Powered and a controller keeps it standing; species picks the human or
+quadruped profile, and the other fields override latency, stepping, head protection, fatigue and
+healing. From Luau:
+
+```lua
+local body = scene.find("Guard")
+local st = body:embody_state()          -- strategy, margin, centre of mass, steps, falls ...
+body:embody_hit(scene.find("Chest"), vector.create(0, 0, -40))
+body:embody_injure(scene.find("LowerLeg.L"), 0.6) -- limps towards the other leg
+```
+
+From C++, `embody::add_embody_systems(sim, embodiment)` after the physics systems does the same;
+controllers can still be added by hand with `Embodiment::add`.
 
 ## Architecture
 
@@ -140,5 +159,5 @@ for gameplay rather than taken from physiology.
 1. Stepping that extends the push envelope (swing-hip feedback, stance-foot slip handling).
 2. Walking from the same ladder (SIMBICON-style gait cycle with balance feedback).
 3. Asymmetric joint limits and muscle-like torque-angle curves.
-4. Components, saved data, a Studio panel and Luau bindings.
+4. A Studio panel that draws the support polygon, XCoM and strategy.
 5. Self-righting and get-up for any morphology.

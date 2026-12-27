@@ -84,7 +84,7 @@ gamut_add_test(gamut_script_tests
         script/reference_tests.cpp
         script/data_table_script_tests.cpp
         script/curve_script_tests.cpp
-    DEPS GAMUT::Script GAMUT::Animation GAMUT::Tilemap
+    DEPS GAMUT::Script GAMUT::Animation GAMUT::Tilemap GAMUT::Embody
     LABELS script)
 target_compile_definitions(gamut_script_tests PRIVATE GAMUT_SCRIPT_API_DIR="${PROJECT_SOURCE_DIR}/engine/script/api"
     GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

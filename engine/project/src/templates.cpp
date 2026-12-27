@@ -10,6 +10,7 @@
 #include "gamut/procgen/tree.hpp"
 #include "gamut/traffic/traffic.hpp"
 #include "gamut/sequencer/sequencer.hpp"
+#include "gamut/embody/embody.hpp"
 #include "gamut/navigation/navigation.hpp"
 #include "gamut/terrain/terrain.hpp"
 #include "gamut/tilemap/tilemap.hpp"
@@ -2907,6 +2908,7 @@ void register_components() {
     particles::register_components();
     gameui::register_components();
     navigation::register_components();
+    embody::register_components();
     traffic::register_components();
     procgen::register_components();
     ai::register_components();
