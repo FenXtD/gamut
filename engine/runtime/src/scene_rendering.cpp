@@ -2804,6 +2804,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
                 render::WaterSurface ws;
                 ws.center = v.center;
                 ws.half_extent = v.half_extent;
+                ws.yaw = v.yaw;
                 const gameplay::WaterWaves waves = sim_time > 0.0 ? v.waves : gameplay::water_waves(*v.water, wt);
                 static_assert(gameplay::kWaterWaves == std::tuple_size_v<decltype(ws.waves)>);
                 for (std::size_t i = 0; i < waves.size(); ++i)

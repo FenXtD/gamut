@@ -129,6 +129,48 @@ TEST_CASE("water volumes: query bounds, nearest surface, current and the clock")
     CHECK(water_time(s) == doctest::Approx(101.0).epsilon(1e-3));
 }
 
+TEST_CASE("water volumes: a yawed volume contains points along its own axes") {
+    register_components();
+    Scene s;
+    const Entity canal = s.create("Canal");
+    auto* t = s.world().get<scene::Transform>(canal);
+    t->position = {5, 1, 0};
+    // A 20 m x 2 m canal turned 90 degrees about +Y: its long local X axis runs along world -Z.
+    t->rotation = math::Quat::axis_angle({0, 1, 0}, std::numbers::pi_v<float> * 0.5f);
+    auto& w = s.world().add<WaterComponent>(canal);
+    w.size = {20, 2};
+    w.wave_height = 0;
+    w.current = {1, 0};
+    s.update_transforms();
+    const auto vols = water_volumes(s);
+    REQUIRE(vols.size() == 1);
+    CHECK(vols[0].yaw == doctest::Approx(std::numbers::pi_v<float> * 0.5f));
+    const math::Vec2 l = volume_local(vols[0], {5, -8});
+    CHECK(l.x == doctest::Approx(8.0f)); // world -Z is local +X
+    CHECK(l.y == doctest::Approx(0.0f).scale(1));
+    CHECK(volume_contains(vols[0], {5, 9}));
+    CHECK(volume_contains(vols[0], {5.9f, -9}));
+    CHECK_FALSE(volume_contains(vols[0], {9, 0})); // inside the unrotated box, outside the canal
+    CHECK_FALSE(volume_contains(vols[0], {6.5f, 0}));
+    const auto q = query_water(s, {5, 0, 9});
+    REQUIRE(q.has_value());
+    CHECK(q->water == canal);
+    CHECK(q->depth == doctest::Approx(1.0f));
+    CHECK(q->current.x == doctest::Approx(1.0f)); // the current stays in world space
+    CHECK_FALSE(query_water(s, {13, 0, 0}).has_value());
+
+    // 45 degrees: a corner of the unrotated box falls outside, a point along the diagonal inside.
+    s.world().get<scene::Transform>(canal)->rotation = math::Quat::axis_angle({0, 1, 0}, std::numbers::pi_v<float> * 0.25f);
+    s.world().get<WaterComponent>(canal)->size = {20, 20};
+    s.update_transforms();
+    CHECK_FALSE(query_water(s, {5 + 9.5f, 0, 9.5f}).has_value());
+    CHECK(query_water(s, {5 + 13.0f, 0, 0}).has_value());
+    // Pitch or roll alone leaves the volume unturned.
+    s.world().get<scene::Transform>(canal)->rotation = math::Quat::axis_angle({1, 0, 0}, 0.7f);
+    s.update_transforms();
+    CHECK(water_volumes(s)[0].yaw == doctest::Approx(0.0f).scale(1));
+}
+
 TEST_CASE("water component: reflected and saved") {
     register_components();
     Scene s;

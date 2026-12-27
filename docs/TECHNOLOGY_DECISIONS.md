@@ -13857,3 +13857,21 @@ ADR-1335 left the IK rig and Body shape Experimental because no template or samp
 - **One call:** games get the Studio rig from script and animate it by moving the `IK Target` markers and the constraint weight.
 - **Coverage:** the sample does not use feet, head look-at or full-body IK, or the face controls of Body shape; unit tests cover those. The CTest checks the player's hand target exists after the run; the robot rigs are checked by hand in shorter runs because cleared waves destroy the robots.
 
+### ADR-1345: Water volumes turned by their entity's yaw
+
+**Status:** Accepted
+
+**Context:**
+Water volumes (ADR-0095) took only the entity's position: a canal or river placed at an angle had to be built from axis-aligned pieces, because the rotation was silently ignored by queries, buoyancy and the drawn surface.
+
+**Decision:**
+- **Yaw only:** `WaterVolume::yaw` is the angle of the entity's world X axis projected on the ground (`atan2(-x.z, x.x)`), so `size` runs along the volume's turned X and Z. Pitch and roll are ignored: the surface stays level, which is what water does. An X axis pointing straight up (rolled 90 degrees) gives no yaw.
+- **One containment rule:** `volume_local` and `volume_contains` put a world XZ point in the volume's frame; `query_water`, Jolt buoyancy and Box2D buoyancy (sampled on the volume's centre line, ADR-1343) all use them.
+- **Rendering:** `WaterSurface::yaw` travels in the free `extent.w` of the water uniform; `water.vert` lays the grid out in the turned frame and evaluates waves and the ocean tile at the world position, so the drawn surface matches `sample_volume`. Culling bounds use the turned rectangle's world box.
+- **World-space waves and current:** wave directions and `current` stay in world space; turning a volume moves its footprint, not its weather, so neighbouring volumes still join seamlessly.
+
+**Alternatives:** turning the waves and current with the volume was rejected: two turned pieces of one sea would show seams, and rivers can already aim `current` and `wave_direction`. Full 3D rotation was rejected: tilted water has no physical meaning and would need a sloped buoyancy plane.
+
+**Consequences:**
+- Scenes whose Water entities were already rotated (with no effect before) now turn their volumes; unrotated water is unchanged.
+- The CPU and GPU agree on the footprint; tests cover queries, a turned pool floating a crate only inside its turned footprint, and the rendered strip and culling on the GPU.

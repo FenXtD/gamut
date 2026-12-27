@@ -11,7 +11,7 @@ layout(set = 0, binding = 0) uniform sampler2D u_ocean; // xyz displacement, rep
 layout(set = 1, binding = 0) uniform Frame {
     mat4 view_proj;
     vec4 center;    // xyz rest surface centre, w cells per side
-    vec4 extent;    // xy half extent (m), z cell size (m)
+    vec4 extent;    // xy half extent (m) along local X and Z, z cell size (m), w yaw (radians about +Y)
     vec4 wave_a[4]; // xy direction, z k, w phase
     vec4 wave_b[4]; // x amplitude, y q (horizontal displacement factor)
     vec4 ocean;     // x 1 / tile size (0 = no ocean), y displacement mip
@@ -25,7 +25,11 @@ void main() {
     const ivec2 offs[6] = ivec2[](ivec2(0, 0), ivec2(0, 1), ivec2(1, 1), ivec2(0, 0), ivec2(1, 1), ivec2(1, 0));
     ivec2 cell = ivec2(quad % cells, quad / cells) + offs[corner];
     vec2 uv = vec2(cell) / float(cells);
-    vec2 xz = frame.center.xz + (uv * 2.0 - 1.0) * frame.extent.xy;
+    // The grid is laid out in the surface's yawed frame (local X = (cos, -sin), local Z = (sin, cos)
+    // in world XZ); waves and the ocean tile are evaluated at the world position.
+    vec2 l = (uv * 2.0 - 1.0) * frame.extent.xy;
+    float cy = cos(frame.extent.w), sy = sin(frame.extent.w);
+    vec2 xz = frame.center.xz + vec2(l.x * cy + l.y * sy, -l.x * sy + l.y * cy);
     float inner = (cell.x == 0 || cell.y == 0 || cell.x == cells || cell.y == cells) ? 0.0 : 1.0;
     vec3 p = vec3(xz.x, frame.center.y, xz.y);
     for (int i = 0; i < 4; ++i) {

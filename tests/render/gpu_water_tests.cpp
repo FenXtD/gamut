@@ -180,6 +180,63 @@ TEST_CASE("gpu water: occluded by geometry in front, culled outside the frustum,
     CHECK(under.stats.water_surfaces == 1);
 }
 
+TEST_CASE("gpu water: a yawed surface lays its grid along its own axes") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    const Floor floor(ctx);
+    const Shot dry = shoot(r, [&](SceneRenderer& rr) { floor.submit(rr); });
+    // A thin murky strip, 0.6 m across and 40 m long, running away from the camera (along Z).
+    WaterSurface strip = calm(0.05f);
+    strip.half_extent = {0.3f, 20};
+    auto wet = [&](float yaw) {
+        WaterSurface w = strip;
+        w.yaw = yaw;
+        return shoot(r, [&](SceneRenderer& rr) {
+            floor.submit(rr);
+            rr.add_water(w);
+        }, yaw == 0.0f ? "water_strip" : "water_strip_yawed");
+    };
+    // The widest changed row and the tallest changed column against the dry floor.
+    auto spans = [&](const Shot& shot) {
+        std::uint32_t widest = 0, tallest = 0;
+        for (std::uint32_t y = 0; y < H; ++y) {
+            std::uint32_t n = 0;
+            for (std::uint32_t x = 0; x < W; ++x) n += shot.at(x, y) != dry.at(x, y);
+            widest = std::max(widest, n);
+        }
+        for (std::uint32_t x = 0; x < W; ++x) {
+            std::uint32_t n = 0;
+            for (std::uint32_t y = 0; y < H; ++y) n += shot.at(x, y) != dry.at(x, y);
+            tallest = std::max(tallest, n);
+        }
+        return std::pair{widest, tallest};
+    };
+    const Shot along = wet(0.0f), across = wet(1.5707963f);
+    CHECK(along.stats.water_surfaces == 1);
+    CHECK(across.stats.water_surfaces == 1);
+    const auto [along_w, along_h] = spans(along);
+    const auto [across_w, across_h] = spans(across);
+    // Unturned, the strip is a narrow band down the middle of the view; turned 90 degrees it
+    // crosses the whole view and is only a few rows tall.
+    CHECK(along_w < W / 3);
+    CHECK(across_w > W * 9 / 10);
+    CHECK(along_h > across_h * 2);
+    CHECK(along.center() != dry.center());
+
+    // Culling uses the turned rectangle: a strip off to the right is culled until it is turned
+    // 90 degrees, when its 40 m length reaches back across the view.
+    WaterSurface side = strip;
+    side.center = {22, 0, 0};
+    const Shot culled = shoot(r, [&](SceneRenderer& rr) { rr.add_water(side); });
+    CHECK(culled.stats.water_surfaces == 0);
+    side.yaw = 1.5707963f;
+    const Shot turned = shoot(r, [&](SceneRenderer& rr) { rr.add_water(side); });
+    CHECK(turned.stats.water_surfaces == 1);
+}
+
 TEST_CASE("gpu water: Water components render through runtime extraction") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     auto& ctx = *gpu().ctx;

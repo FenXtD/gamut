@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Water volumes (ADR-0095): an axis-aligned body of water whose surface is a sum of Gerstner
-// waves, or an FFT ocean spectrum (ADR-0261). The same waves drive rendering
+// Water volumes (ADR-0095): a level body of water, turned by its entity's yaw (ADR-1345), whose
+// surface is a sum of Gerstner waves, or an FFT ocean spectrum (ADR-0261). The same waves drive rendering
 // (render::WaterSurface), Jolt buoyancy and script queries, so floating objects ride the waves
 // the player sees.
 #pragma once
@@ -99,12 +99,17 @@ void set_water_time(scene::Scene& scene, double time);
 struct WaterVolume {
     Entity entity;
     math::Vec3 center;      // rest surface centre
-    math::Vec2 half_extent;
+    math::Vec2 half_extent; // along the volume's local X and Z
+    float yaw{0};           // radians about +Y from the entity's rotation (pitch and roll ignored)
     float max_height{0};    // largest crest above rest
     const WaterComponent* water{nullptr};
     WaterWaves waves;                          // all zero for a spectrum
     std::shared_ptr<const ocean::Field> ocean; // WaveModel::Spectrum: the tile at the water time
 };
+// World `xz` in the volume's local frame (metres from its centre along its yawed X and Z).
+[[nodiscard]] math::Vec2 volume_local(const WaterVolume& volume, math::Vec2 xz) noexcept;
+// Whether world `xz` lies inside the volume's (possibly yawed) rectangle.
+[[nodiscard]] bool volume_contains(const WaterVolume& volume, math::Vec2 xz) noexcept;
 // The volume's surface at world `xz` (Gerstner waves or the ocean field).
 [[nodiscard]] WaveSample sample_volume(const WaterVolume& volume, math::Vec2 xz);
 // The ocean tile of a spectrum volume at `time`, cached per entity (the spectrum is rebuilt when

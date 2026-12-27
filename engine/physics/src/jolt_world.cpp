@@ -1077,7 +1077,7 @@ private:
                 const JPH::Vec3 c = box.GetCenter();
                 const gameplay::WaterVolume* vol = nullptr;
                 for (const auto& v : volumes)
-                    if (std::abs(c.GetX() - v.center.x) <= v.half_extent.x && std::abs(c.GetZ() - v.center.z) <= v.half_extent.y &&
+                    if (gameplay::volume_contains(v, {c.GetX(), c.GetZ()}) &&
                         box.mMin.GetY() < v.center.y + v.max_height) {
                         vol = &v;
                         break;

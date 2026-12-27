@@ -148,6 +148,10 @@ std::vector<WaterVolume> water_volumes(scene::Scene& scene) {
         v.entity = e;
         const math::Mat4 m = scene.world_matrix(e);
         v.center = {m[3].x, m[3].y, m[3].z};
+        // The entity's X axis projected on the ground gives the yaw; a straight-up X axis
+        // (rolled 90 degrees) has none, so the volume keeps the world frame.
+        if (const float ax = m[0].x, az = m[0].z; std::isfinite(ax) && std::isfinite(az) && ax * ax + az * az > 1e-12f)
+            v.yaw = std::atan2(-az, ax);
         v.half_extent = {std::max(finite_or(w.size.x, 0), 0.0f) * 0.5f, std::max(finite_or(w.size.y, 0), 0.0f) * 0.5f};
         v.water = &w;
         if (w.waves == WaveModel::Spectrum) {
@@ -169,11 +173,24 @@ std::vector<WaterVolume> water_volumes(scene::Scene& scene) {
     return out;
 }
 
+math::Vec2 volume_local(const WaterVolume& v, math::Vec2 xz) noexcept {
+    const float dx = xz.x - v.center.x, dz = xz.y - v.center.z;
+    if (v.yaw == 0.0f) return {dx, dz};
+    // Local X is (cos, -sin) and local Z is (sin, cos) in world XZ (rotation about +Y).
+    const float c = std::cos(v.yaw), s = std::sin(v.yaw);
+    return {dx * c - dz * s, dx * s + dz * c};
+}
+
+bool volume_contains(const WaterVolume& v, math::Vec2 xz) noexcept {
+    const math::Vec2 l = volume_local(v, xz);
+    return std::abs(l.x) <= v.half_extent.x && std::abs(l.y) <= v.half_extent.y;
+}
+
 std::optional<WaterQuery> query_water(scene::Scene& scene, math::Vec3 p) {
     std::optional<WaterQuery> best;
     float best_dist = 0;
     for (const WaterVolume& v : water_volumes(scene)) {
-        if (std::abs(p.x - v.center.x) > v.half_extent.x || std::abs(p.z - v.center.z) > v.half_extent.y) continue;
+        if (!volume_contains(v, {p.x, p.z})) continue;
         const WaveSample s = sample_volume(v, {p.x, p.z});
         WaterQuery q;
         q.water = v.entity;
@@ -196,7 +213,7 @@ void register_water_components() {
     std::call_once(once, [] {
         using W = WaterComponent;
         scene::Schema<W>("Water", "Environment")
-            .field(&W::size, "size", {.min = 0.1f, .max = 100000, .speed = 0.5f, .tooltip = "Extent along X and Z in metres; the surface rests at the entity's height"})
+            .field(&W::size, "size", {.min = 0.1f, .max = 100000, .speed = 0.5f, .tooltip = "Extent along the entity's X and Z in metres (turned by its yaw); the surface rests at the entity's height"})
             .field(&W::shallow_color, "shallow_color", {.tooltip = "Tint of light passing through clear water"})
             .field(&W::deep_color, "deep_color", {.tooltip = "Colour of deep water", .hint = "color_hdr"})
             .field(&W::clarity, "clarity", {.min = 0.05f, .max = 200, .speed = 0.05f, .tooltip = "Metres of water before the bottom fades into the deep colour"})

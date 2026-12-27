@@ -459,7 +459,8 @@ struct WaterWave {
 };
 struct WaterSurface {
     math::Vec3 center{};              // rest surface centre (world)
-    math::Vec2 half_extent{25, 25};   // metres along X and Z
+    math::Vec2 half_extent{25, 25};   // metres along the surface's local X and Z
+    float yaw{0};                     // radians about +Y; waves stay in world space
     std::array<WaterWave, 4> waves{};
     math::Color shallow_color{0.6f, 0.9f, 0.85f, 1};
     math::Color deep_color{0.01f, 0.09f, 0.13f, 1};

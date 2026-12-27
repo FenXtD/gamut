@@ -117,6 +117,22 @@ TEST_CASE("buoyancy: the current carries floating bodies; waves move them") {
     CHECK(lo > -1.5f);
 }
 
+TEST_CASE("buoyancy: a yawed pool floats bodies along its own axes") {
+    Scene scene;
+    const Entity water = pool(scene);
+    scene.world().get<gameplay::WaterComponent>(water)->size = {20, 2};
+    // Turned 90 degrees: the 20 m length runs along world Z.
+    scene.world().get<Transform>(water)->rotation = math::Quat::axis_angle({0, 1, 0}, 1.5707963f);
+    const Entity in = crate(scene, 500.0f, {0, 1.5f, 6});
+    const Entity out = crate(scene, 500.0f, {6, 1.5f, 0}); // inside the unturned pool only
+    auto world = make_world();
+    for (int i = 0; i < 300; ++i) world->step(scene, kDt);
+    CHECK(world->water_contact(in).water == water);
+    CHECK(std::abs(scene.world().get<Transform>(in)->position.y) < 0.1f);
+    CHECK(world->water_contact(out).water.is_null());
+    CHECK(scene.world().get<Transform>(out)->position.y < -10.0f);
+}
+
 TEST_CASE("buoyancy: water_entered / water_exited events and outside bodies") {
     Scene scene;
     const Entity water = pool(scene);

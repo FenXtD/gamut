@@ -410,8 +410,10 @@ Aabb water_bounds(const WaterSurface& w) noexcept {
     float amp = 0;
     for (const WaterWave& wave : w.waves) amp += std::abs(wave.amplitude) * (1.0f + std::abs(wave.q));
     if (w.ocean) amp += w.ocean->max_height + w.ocean->max_horizontal;
-    return {{w.center.x - w.half_extent.x - amp, w.center.y - amp, w.center.z - w.half_extent.y - amp},
-            {w.center.x + w.half_extent.x + amp, w.center.y + amp, w.center.z + w.half_extent.y + amp}};
+    const float c = std::fabs(std::cos(w.yaw)), s = std::fabs(std::sin(w.yaw));
+    const float ex = c * w.half_extent.x + s * w.half_extent.y, ez = s * w.half_extent.x + c * w.half_extent.y;
+    return {{w.center.x - ex - amp, w.center.y - amp, w.center.z - ez - amp},
+            {w.center.x + ex + amp, w.center.y + amp, w.center.z + ez + amp}};
 }
 // ADR-0282: part of the box lies on the reflecting side of the planar view's plane.
 bool in_front_of(const Aabb& box, const PlanarReflectionView& v) noexcept {
@@ -2645,6 +2647,7 @@ void SceneRenderer::add_water(const WaterSurface& water) {
         !std::isfinite(water.half_extent.x * water.half_extent.y))
         return;
     WaterSurface w = water;
+    if (!std::isfinite(w.yaw)) w.yaw = 0.0f;
     for (WaterWave& wave : w.waves)
         if (!std::isfinite(wave.k) || !std::isfinite(wave.amplitude) || !std::isfinite(wave.q) || !std::isfinite(wave.phase) ||
             !std::isfinite(wave.direction.x) || !std::isfinite(wave.direction.y) || wave.k <= 0)
@@ -6587,7 +6590,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             f.view_proj = view_proj;
             const float cells = static_cast<float>(w.resolution);
             f.center = Vec4(w.center, cells);
-            f.extent = {w.half_extent.x, w.half_extent.y, 2.0f * std::max(w.half_extent.x, w.half_extent.y) / cells, 0};
+            f.extent = {w.half_extent.x, w.half_extent.y, 2.0f * std::max(w.half_extent.x, w.half_extent.y) / cells, w.yaw};
             for (std::size_t i = 0; i < 4; ++i) {
                 const WaterWave& wave = w.waves[i];
                 f.wave_a[i] = {wave.direction.x, wave.direction.y, wave.k, wave.phase};

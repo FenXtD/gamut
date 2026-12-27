@@ -498,7 +498,7 @@ private:
                 const b2Vec2 c = f2(b2Body_GetWorldCenter(b.body));
                 const gameplay::WaterVolume* vol = nullptr;
                 for (const auto& v : volumes)
-                    if (std::abs(c.x - v.center.x) <= v.half_extent.x) {
+                    if (gameplay::volume_contains(v, {c.x, v.center.z})) {
                         vol = &v;
                         break;
                     }
