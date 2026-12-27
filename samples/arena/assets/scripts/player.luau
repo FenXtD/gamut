@@ -18,6 +18,7 @@ Player.cooldown = 0.4         -- seconds between swings
 Player.camera = "Main Camera" -- movement is relative to this camera
 Player.autopilot = false
 Player.heal_below = 55        -- autopilot fetches pickups below this health
+Player.reach_for = 2.5        -- the right hand reaches for a health orb this close (metres)
 
 function Player:start()
     self.robot = self.entity:find_child("Robot")
@@ -28,6 +29,13 @@ function Player:start()
     self.swing = 0
     self.path = nil
     self.repath = 0
+    -- Hand IK only (ADR-1344): the arms keep their animation until weight rises.
+    if self.robot then
+        self.robot:make_ik_rig({ hands = true, feet = false, head = false, full_body = false, weight = 0 })
+        self.hand = self.robot:find_descendant("Hand.R")
+        self.hand_target = self.robot:find_descendant("IK Target Hand.R")
+        self.reach_weight = 0
+    end
 end
 
 function Player:save_state()
@@ -66,6 +74,22 @@ local function nearest(list, p)
         end
     end
     return best, best_d
+end
+
+-- The right hand reaches for the nearest health orb in range, blending in and out.
+function Player:reach_pickup(dt)
+    if not (self.hand and self.hand_target) then return end
+    local orb, d = nearest(State.pickups, self.entity.position)
+    local goal = 0
+    if orb and d < self.reach_for then
+        goal = 1
+        self.hand_target.position = orb.position
+    end
+    self.reach_weight += (goal - self.reach_weight) * math.min(1, dt * 6)
+    if math.abs(self.reach_weight - (self.applied_weight or -1)) > 0.01 then
+        self.applied_weight = self.reach_weight
+        self.hand:set("IKConstraint", { weight = self.reach_weight, match_rotation = false })
+    end
 end
 
 -- Autopilot: pick a goal, follow a navmesh path to it, swing when an enemy is in reach.
@@ -135,6 +159,7 @@ function Player:update(dt)
         end
     end
     self:animate()
+    self:reach_pickup(dt)
 end
 
 function Player:animate()

@@ -24,6 +24,8 @@ void open_gamut_libs(lua_State* L) {
                                 {"find_child", entity_find_child},
                                 {"find_descendant", entity_find_descendant},
                                 {"attach", entity_attach},
+                                {"make_ik_rig", entity_make_ik_rig},
+                                {"remove_ik_rig", entity_remove_ik_rig},
                                 {"children", entity_children},
                                 {"set_parent", entity_set_parent},
                                 {"translate", entity_translate},

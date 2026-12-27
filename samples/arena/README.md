@@ -50,6 +50,8 @@ time, 8500 points).
 | Checkpoints: every script's `save_state`/`load_state`, entity references stored by id | F5 / F9 |
 | Input actions with keyboard, mouse and gamepad bindings | `gamut.project` |
 | Seeded `math.random` for reproducible runs | `--seed` |
+| Hand IK rigs built from script (`make_ik_rig`), blended in by `IKConstraint` weight | the player reaches for nearby health orbs; robots grab at the player when in reach |
+| `BodyShape` set at run time | each wave of robots is taller, broader and bulkier than the last (`Arena.growth`) |
 
 ## How it is built
 

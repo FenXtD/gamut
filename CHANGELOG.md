@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: `entity:make_ik_rig(options?)` and `entity:remove_ik_rig()` script methods (script API 1.7); the Robot Arena player reaches for health orbs with hand IK, robots grab at the player and grow taller and bulkier each wave through `BodyShape` (ADR-1344).
 - Added: 2D bodies float in water, as 1 m thick slabs with drag, damping, currents and `water_entered`/`water_exited` events like 3D bodies (ADR-1343).
 - Added: `UiAccessible.keep_clear` keeps subtitles above an element in the lower screen, and the Conversation dialogue box sets it, so sound captions no longer cover dialogue; the Dungeon Crawler sample uses the accessibility kit (saved colour-filter and text-size options, sound captions, announcements), which is Usable again.
 - Fixed: subtitle boxes were sized from UTF-8 bytes, so accented or non-Latin lines got boxes up to three times too wide (ADR-1342).

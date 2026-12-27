@@ -672,6 +672,8 @@ int entity_destroy(lua_State* L);
 int entity_find_child(lua_State* L);
 int entity_find_descendant(lua_State* L);
 int entity_attach(lua_State* L);
+int entity_make_ik_rig(lua_State* L);   // ADR-1344
+int entity_remove_ik_rig(lua_State* L); // ADR-1344
 int entity_children(lua_State* L);
 int entity_set_parent(lua_State* L);
 int entity_translate(lua_State* L);

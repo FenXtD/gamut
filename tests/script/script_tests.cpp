@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Luau scripting: lifecycle, entity/scene/input API, sandboxing, budgets, errors, hot reload.
+#include "gamut/animation/ik.hpp"
 #include "gamut/animation/hand_pose.hpp"
 #include "gamut/animation/body_shape.hpp"
 #include "gamut/ai/ai.hpp"
@@ -195,6 +196,61 @@ return M
     for (const auto& err : host->recent_errors()) MESSAGE(err);
     CHECK(host->stats().errors == 0);
     CHECK(s.world().get<scene::Name>(child)->value == "ok");
+}
+
+TEST_CASE("script: entity:make_ik_rig and remove_ik_rig build and drop a humanoid hand rig (ADR-1344)") {
+    TempDir d("gamut_script_ik_rig");
+    d.write("scripts/rig.luau", R"lua(
+local M = {}
+local function bone(name, parent, x, y)
+    local b = scene.spawn(name, parent)
+    b.position = vector.create(x, y, 0)
+    return b
+end
+function M:start()
+    local e = self.entity
+    local hips = bone("Hips", e, 0, 1)
+    local spine = bone("Spine", hips, 0, 0.3)
+    local neck = bone("Neck", spine, 0, 0.3)
+    bone("HeadEnd", bone("Head", neck, 0, 0.1), 0, 0.2)
+    for _, side in { "L", "R" } do
+        local x = if side == "L" then 0.2 else -0.2
+        local hand = bone("Hand." .. side, bone("LowerArm." .. side, bone("UpperArm." .. side, spine, x, 0.2), 0, -0.3), 0, -0.3)
+        bone("Index1." .. side, hand, 0, -0.08)
+    end
+    local ok, err = pcall(function() e:make_ik_rig({ hands = "yes" }) end)
+    assert(not ok and string.find(tostring(err), "hands must be a boolean"), tostring(err))
+    local r = e:make_ik_rig({ hands = true, feet = false, head = false, full_body = false, weight = 0.25 })
+    assert(r.constraints == 2, "two hand constraints, got " .. r.constraints)
+    assert(r.targets >= 2 and r.full_body == false, "targets " .. r.targets)
+    local hand = e:find_descendant("Hand.R")
+    assert(e:find_descendant("IK Target Hand.R") ~= nil, "target marker")
+    assert(e:find_descendant("IK Target Hand.L") ~= nil, "left target marker")
+    assert(e:find_descendant("IK Target Foot.R") == nil, "no feet asked for")
+    assert(math.abs(hand:get("IKConstraint").weight - 0.25) < 1e-4, "weight is applied")
+    local again = e:make_ik_rig({ hands = true, feet = false, head = false, weight = 1 })
+    assert(again.constraints == 0 and again.skipped == 2, "rigged limbs are skipped")
+    assert(math.abs(hand:get("IKConstraint").weight - 0.25) < 1e-4, "a second call keeps the weight")
+    assert(e:remove_ik_rig() == 2, "removes both")
+    assert(not hand:has("IKConstraint") and e:find_descendant("IK Target Hand.R") == nil, "rig gone")
+    assert(e:remove_ik_rig() == 0, "nothing left")
+    e:make_ik_rig({ hands = true, feet = false, head = false, weight = 5 })
+    assert(math.abs(hand:get("IKConstraint").weight - 1) < 1e-4, "weight is clamped")
+    assert(e:remove_ik_rig() == 2, "removes the new rig")
+    e.name = "ok"
+end
+return M
+)lua");
+    Scene s;
+    animation::register_ik_components();
+    const Entity root = scripted(s, "Hero", "scripts/rig.luau");
+    auto host = make_host(d);
+    gameplay::Simulation sim;
+    script::add_script_systems(sim, *host);
+    sim.tick(s, 1.0f / 60.0f);
+    for (const auto& e : host->recent_errors()) MESSAGE(e);
+    CHECK(host->stats().errors == 0);
+    CHECK(s.world().get<scene::Name>(root)->value == "ok");
 }
 
 TEST_CASE("script: scene, entity and input API") {

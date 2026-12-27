@@ -78,6 +78,8 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:find_descendant(name) -> Entity?`: the first node with that name anywhere below.
 - `entity:set_parent(parent?, keep_world = false) -> boolean`: reparents (nil makes it a root); `keep_world` keeps the world transform.
 - `entity:attach(item, socket, keep_world = false) -> Entity?`: parents `item` under a socket node such as `"Socket.Hand.R"`; returns the socket, or nil when there is none.
+- `entity:make_ik_rig(options?) -> table`: builds the one-step humanoid IK rig on a character (ADR-1344): two-bone constraints for hands and feet with targets and poles, a look-at for the head, full-body IK on the hips. Options `hands`, `feet`, `head`, `poles`, `full_body` (booleans, default true) and `weight` (0..1). Targets live under the character's `IK Rig` child as `IK Target <bone>`, `IK Pole <bone>` and `IK Look <bone>`; move them to pose the character. Returns `constraints`, `targets`, `skipped` (joints that already had a constraint) and `full_body`.
+- `entity:remove_ik_rig() -> integer`: removes the rig `make_ik_rig` (or Studio) built; returns the constraints removed.
 - `entity:translate(offset)`: adds `offset` to the local position.
 - `entity:rotate(axis, degrees)`: rotates about a local axis.
 - `entity:look_at(point)`: turns the entity's forward axis towards a point (yaw and pitch).

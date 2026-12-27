@@ -312,6 +312,58 @@ int entity_find_descendant(lua_State* L) {
 }
 
 
+// character:make_ik_rig([options]) -> {constraints, targets, skipped, full_body}: the one-step
+// humanoid IK rig Studio's "IK rig" card builds (ADR-0487, ADR-1344). Options: hands, feet,
+// head, poles, full_body (booleans, default true) and weight (0..1, default 1). Targets are
+// children of "IK Rig" under the character, named "IK Target <bone>", "IK Pole <bone>" and
+// "IK Look <bone>".
+int entity_make_ik_rig(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity root = check_live(L, 1, s);
+    animation::IkRigOptions o;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        const auto flag = [&](const char* key, bool& out) {
+            lua_getfield(L, 2, key);
+            if (!lua_isnil(L, -1)) {
+                if (!lua_isboolean(L, -1)) luaL_error(L, "make_ik_rig: %s must be a boolean", key);
+                out = lua_toboolean(L, -1) != 0;
+            }
+            lua_pop(L, 1);
+        };
+        flag("hands", o.hands);
+        flag("feet", o.feet);
+        flag("head", o.head);
+        flag("poles", o.poles);
+        flag("full_body", o.full_body);
+        lua_getfield(L, 2, "weight");
+        if (!lua_isnil(L, -1)) {
+            const double w = luaL_checknumber(L, -1);
+            o.weight = std::isfinite(w) ? static_cast<float>(std::clamp(w, 0.0, 1.0)) : 1.0f;
+        }
+        lua_pop(L, 1);
+    }
+    const animation::IkRigReport r = animation::make_humanoid_ik_rig(s, root, o);
+    lua_createtable(L, 0, 4);
+    lua_pushinteger(L, static_cast<int>(r.constraints));
+    lua_setfield(L, -2, "constraints");
+    lua_pushinteger(L, static_cast<int>(r.targets));
+    lua_setfield(L, -2, "targets");
+    lua_pushinteger(L, static_cast<int>(r.skipped));
+    lua_setfield(L, -2, "skipped");
+    lua_pushboolean(L, r.full_body);
+    lua_setfield(L, -2, "full_body");
+    return 1;
+}
+
+// character:remove_ik_rig() -> number of constraints removed (ADR-1344).
+int entity_remove_ik_rig(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity root = check_live(L, 1, s);
+    lua_pushinteger(L, static_cast<int>(animation::remove_ik_rig(s, root)));
+    return 1;
+}
+
 // character:attach(item, socket [, keep_world]): parents item under the named socket node
 // (e.g. "Socket.Hand.R"); returns the socket entity, or nil when there is no such socket.
 int entity_attach(lua_State* L) {

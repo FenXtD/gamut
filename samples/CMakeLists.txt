@@ -28,7 +28,7 @@ if(GAMUT_BUILD_TESTS)
             -DSCENE=scenes/autoplay.vscene
             -DFRAMES=12000
             -DSEED=1
-            "-DEXPECT=Arena cleared!;Wave 5 / 5    Robots 0"
+            "-DEXPECT=Arena cleared!;Wave 5 / 5    Robots 0;IK Target Hand.R"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sample_test.cmake)
     set_tests_properties(gamut_sample_arena PROPERTIES LABELS samples TIMEOUT 300)
 

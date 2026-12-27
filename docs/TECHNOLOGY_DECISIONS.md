@@ -13840,3 +13840,20 @@ Water volumes (ADR-0095) only acted on Jolt bodies, so a side-view game's crates
 **Consequences:**
 - 2D games get floating, drifting and splashing bodies without scripts; existing 2D scenes that had a Water component now float their bodies.
 - Rounded box corners are ignored (the inner box is used), and the wave line is a single tangent at the body's centre, like the single wave plane in 3D.
+
+### ADR-1344: Script-built IK rigs, and IK and body shape in the Robot Arena
+
+**Status:** Accepted
+
+**Context:**
+ADR-1335 left the IK rig and Body shape Experimental because no template or sample used them. Scripts could set `IKConstraint` and `BodyShape` components but could not build the one-step humanoid rig (targets, poles, look-at markers) that Studio's Make IK Rig command creates, so a game had to place every marker by hand.
+
+**Decision:**
+- **Script methods:** `entity:make_ik_rig(options?)` calls `make_humanoid_ik_rig` with `hands`, `feet`, `head`, `poles` and `full_body` booleans and a `weight` clamped to 0..1, and returns `{constraints, targets, skipped, full_body}`; a non-boolean flag raises an error. `entity:remove_ik_rig()` returns the number of constraints removed. Script API 1.7.
+- **Sample:** the Robot Arena player gets a hands-only rig at weight 0 and blends the right hand towards the nearest health orb within 2.5 m. Each robot gets a hands-only rig and blends both hands to the player's chest while in reach. Each wave's robots are taller, broader and bulkier through `BodyShape` (capped at 1.3x height).
+- **Maturity:** the IK rig and Body shape become Usable.
+
+**Consequences:**
+- **One call:** games get the Studio rig from script and animate it by moving the `IK Target` markers and the constraint weight.
+- **Coverage:** the sample does not use feet, head look-at or full-body IK, or the face controls of Body shape; unit tests cover those. The CTest checks the player's hand target exists after the run; the robot rigs are checked by hand in shorter runs because cleared waves destroy the robots.
+

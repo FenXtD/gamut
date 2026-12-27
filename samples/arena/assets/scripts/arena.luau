@@ -20,6 +20,7 @@ Arena.pickup_chance = 0.3     -- chance that a destroyed robot drops a pickup
 Arena.spawn_interval = 0.7    -- seconds between robots of a wave
 Arena.wave_pause = 2.5        -- seconds between waves
 Arena.hit_sound = "audio/impact.wav"
+Arena.growth = 0.05           -- each wave's robots are this much taller (BodyShape, ADR-1344)
 Arena.gates = { vector.create(-12, 0, -12), vector.create(12, 0, -12), vector.create(12, 0, 12), vector.create(-12, 0, 12) }
 
 local function flat(v) return vector.create(v.x, 0, v.z) end
@@ -95,6 +96,22 @@ function Arena:track_robot(e, health)
     local r = { entity = e, health = health or self.enemy_health, cooldown = 0.5, flash = 0, clip = "Idle" }
     r.robot = e:find_child("Robot")
     r.parts = State.body_parts(r.robot)
+    if r.robot then
+        -- Later waves are taller and bulkier (BodyShape) and every robot grabs at the player
+        -- with both hands when close (hand IK, blended in by weight) (ADR-1344).
+        local w = math.max(0, (self.wave or 1) - 1)
+        r.robot:set("BodyShape", { enabled = true, height = math.min(1.3, 1 + self.growth * w),
+            shoulders = math.min(1.3, 1 + 0.06 * w), chest = math.min(1.4, 1 + 0.08 * w),
+            muscle = math.min(1, 0.5 + 0.12 * w), weight = math.min(1, 0.45 + 0.1 * w) })
+        r.robot:make_ik_rig({ hands = true, feet = false, head = false, full_body = false, weight = 0 })
+        r.hands = {}
+        for _, side in { "L", "R" } do
+            local bone = r.robot:find_descendant("Hand." .. side)
+            local t = r.robot:find_descendant("IK Target Hand." .. side)
+            if bone and t then table.insert(r.hands, { bone = bone, target = t, side = side }) end
+        end
+        r.grab, r.grab_applied = 0, -1
+    end
     table.insert(self.robots, r)
     State.enemies = self:robot_entities()
 end
@@ -158,6 +175,24 @@ function Arena:resolve_attacks()
     State.attacks = {}
 end
 
+-- Both hands reach for the player's chest while the robot is in reach (hand IK).
+function Arena:grab(r, d, dt)
+    if not r.hands or #r.hands == 0 then return end
+    local goal = if d <= self.enemy_reach * 1.25 and not self.lost then 1 else 0
+    r.grab += (goal - r.grab) * math.min(1, dt * 5)
+    if goal > 0 then
+        local chest = self.player.position + vector.create(0, 1.1, 0)
+        for _, h in r.hands do
+            local right = vector.create(0.18, 0, 0)
+            h.target.position = if h.side == "L" then chest - right else chest + right
+        end
+    end
+    if math.abs(r.grab - r.grab_applied) > 0.01 then
+        r.grab_applied = r.grab
+        for _, h in r.hands do h.bone:set("IKConstraint", { weight = r.grab, match_rotation = false }) end
+    end
+end
+
 function Arena:update_robots(dt)
     local target = self.player.position
     for _, r in self.robots do
@@ -191,6 +226,7 @@ function Arena:update_robots(dt)
                 r.robot:play_animation(clip, 0.2)
             end
         end
+        self:grab(r, d, dt)
         if r.flash > 0 then
             r.flash -= dt
             if r.flash <= 0 then self:set_flash(r, false) end
