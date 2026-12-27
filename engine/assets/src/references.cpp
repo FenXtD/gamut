@@ -137,6 +137,30 @@ ReferenceIndex ReferenceIndex::build(const AssetDatabase& db) {
         ++idx.files_scanned_;
         scan_text(db, "gamut.project", *text, idx.refs_);
     }
+    // Models naming files beside them (ADR-1356): glTF buffer and image URIs, OBJ mtllib and the
+    // .mtl's maps. Relative to the model's folder, so the quoted-path scan above misses them.
+    std::set<std::pair<std::string, Uuid>> seen;
+    for (const AssetReference& r : idx.refs_) seen.emplace(r.file, r.target);
+    for (const AssetRecord& rec : db.records()) {
+        const std::string ext = lower(fs::Path(rec.path).extension().string());
+        if (ext != ".gltf" && ext != ".obj") continue;
+        const std::string file = project_relative(rec);
+        for (const std::string& c : model_companions(db.source_path(rec))) {
+            const std::string path = (fs::Path(rec.path).parent_path() / c).lexically_normal().generic_string();
+            const AssetRecord* t = db.find_path(path);
+            if (!t || t->uuid == rec.uuid) continue;
+            if (!seen.emplace(file, t->uuid).second) {
+                for (AssetReference& r : idx.refs_)
+                    if (r.file == file && r.target == t->uuid) r.by_model = true;
+                continue;
+            }
+            AssetReference ref;
+            ref.file = file;
+            ref.target = t->uuid;
+            ref.by_model = true;
+            idx.refs_.push_back(std::move(ref));
+        }
+    }
     std::sort(idx.refs_.begin(), idx.refs_.end(), [](const AssetReference& a, const AssetReference& b) {
         return a.file != b.file ? a.file < b.file : a.target.to_string() < b.target.to_string();
     });
@@ -150,6 +174,7 @@ std::vector<AssetReference> ReferenceIndex::users(const Uuid& asset) const {
             if (!out.empty() && out.back().file == r.file) {
                 out.back().count += r.count; // referenced both by UUID and by path
                 out.back().by_path = out.back().by_path || r.by_path;
+                out.back().by_model = out.back().by_model || r.by_model;
             } else {
                 out.push_back(r);
             }
@@ -226,6 +251,56 @@ Result<RenameReport> rename_asset(AssetDatabase& db, const Uuid& asset, std::str
         if (n == 0) continue;
         if (auto st = fs::write_text_atomic(file, *text); !st) return make_error(ErrorCode::IoError, std::format("moved, but could not update {}: {}", u.file, st.error().message));
         report.rewritten.push_back(u.file);
+    }
+    // Models naming the file beside them (ADR-1356): rewrite the folder-relative name in the
+    // .gltf (buffer/image URI) or in the .obj's .mtl libraries (map lines) while the new place is
+    // still under the model's folder; a name that would need "../" is left as it was.
+    for (const auto& u : users) {
+        if (!u.by_model || !u.file.starts_with("assets/")) continue;
+        const std::string model = u.file.substr(7);
+        const std::string folder = parent_of(model);
+        const std::string pre = folder.empty() ? std::string() : folder + "/";
+        if (!r.path.starts_with(pre) || !std::string_view(new_relative).starts_with(pre)) continue;
+        const std::string old_rel = r.path.substr(pre.size()), new_rel = std::string(new_relative.substr(pre.size()));
+        const fs::Path model_file = db.project_root() / fs::Path(u.file);
+        std::vector<std::pair<fs::Path, std::string>> targets; // file, project-relative name
+        if (lower(model_file.extension().string()) == ".gltf") {
+            targets.emplace_back(model_file, u.file);
+        } else {
+            for (const std::string& c : model_companions(model_file))
+                if (lower(fs::Path(c).extension().string()) == ".mtl") targets.emplace_back(model_file.parent_path() / c, "assets/" + pre + c);
+        }
+        for (const auto& [file, rel] : targets) {
+            auto text = fs::read_text(file, kMaxScanBytes);
+            if (!text) continue;
+            std::size_t n = 0;
+            if (lower(file.extension().string()) == ".gltf") {
+                replace_all(*text, std::format("\"{}\"", old_rel), std::format("\"{}\"", new_rel), n);
+            } else { // .mtl: the file name ends a map line
+                std::string out;
+                std::string_view rest = *text;
+                while (!rest.empty()) {
+                    const std::size_t nl = rest.find('\n');
+                    std::string line(rest.substr(0, nl == std::string_view::npos ? rest.size() : nl + 1));
+                    rest = nl == std::string_view::npos ? std::string_view{} : rest.substr(nl + 1);
+                    std::size_t end = line.size();
+                    while (end > 0 && (line[end - 1] == '\n' || line[end - 1] == '\r' || line[end - 1] == ' ' || line[end - 1] == '\t')) --end;
+                    if (end >= old_rel.size() && std::string_view(line).substr(end - old_rel.size(), old_rel.size()) == old_rel) {
+                        const std::size_t at = end - old_rel.size();
+                        if (at > 0 && (line[at - 1] == ' ' || line[at - 1] == '\t')) {
+                            line.replace(at, old_rel.size(), new_rel);
+                            ++n;
+                        }
+                    }
+                    out += line;
+                }
+                *text = std::move(out);
+            }
+            if (n == 0) continue;
+            if (auto st = fs::write_text_atomic(file, *text); !st)
+                return make_error(ErrorCode::IoError, std::format("moved, but could not update {}: {}", rel, st.error().message));
+            report.rewritten.push_back(rel);
+        }
     }
     (void)db.refresh();
     return report;

@@ -14039,3 +14039,15 @@ Context: Studio runs Find in Files on a worker thread (ADR-1307). When the user 
 Decision: Every Studio search gets its own `std::shared_ptr<std::atomic<bool>>`, captured by the worker. `cancel_find_in_files` (called by Cancel and by a new search) sets the flag and moves the future to the abandoned list. The walk then returns `ErrorCode::Cancelled` at the next file, and that result is dropped. `wait_for_abandoned_finds()` blocks until the abandoned searches have stopped and counts how many ended cancelled, for tests. The flag is per search, so a new search's flag is never set by a cancel meant for the old one.
 
 Consequences: Cancelled searches end within one file's read. A single huge file (up to the 8 MiB limit) is still read to its end. The Studio test creates 3,000 files, cancels at once and checks that the search ended Cancelled.
+
+### ADR-1356: Model companions in the reference index
+
+Status: Accepted
+
+Context: The reference index (ADR-0175) behind the Reference Viewer (ADR-1152), the References panel, Delete's in-use warning and the unreferenced-asset list only looked for asset IDs and quoted assets-relative paths in text files. A .gltf names its buffers and images relative to its own folder, and an .obj names its .mtl libraries, whose map lines name the textures. None of these resolved to an asset, so a model's textures looked unused and could be deleted without a warning, and Rename broke the model without saying so. The Asset Audit (ADR-1145) had its own substring scan to cover this, but it was not shared. ADR-1280 already parses companions properly (`model_companions`: glTF buffer and image URIs, excluding `data:` and remote URIs, with `%20` unescaped, and OBJ `mtllib` plus the .mtl's `map_*`, `bump`, `disp`, `norm` and `refl` lines).
+
+Decision:
+- `ReferenceIndex::build` adds a reference from each .gltf and .obj to every companion that is an asset. These references set `AssetReference::by_model` and not `by_path`, because they are folder-relative. A reference that the quoted-path scan already found (a model at the assets root) is marked rather than duplicated. `users()` merges the flag, and the References panel shows "beside the model".
+- `rename_asset` rewrites these names while the old and new paths both stay under the model's folder. In a .gltf it replaces the quoted URI. For an .obj it edits the map lines of its .mtl libraries that end with the old name. A move that would need `../` leaves the model unchanged; the index does not accept `..` companions either.
+
+Consequences: A model's textures are now used, shown in the graph and protected by the in-use warning, and renaming them keeps the model intact. Binary .glb and .fbx files are still not read. Companions are parsed on every index build, as the Asset Audit already did. Tests in tests/assets/reference_tests.cpp cover glTF and OBJ/MTL users, dependencies, unreferenced assets, the graph and both rewrites.

@@ -382,11 +382,12 @@ void reference_rows(const std::vector<assets::AssetReference>& refs, bool show_t
         }
         ImGui::TextUnformatted(label.c_str());
         ImGui::TableNextColumn();
-        ImGui::TextColored(tok::kTextMuted, "%s%s", ref.by_path ? "by name" : "by ID",
+        ImGui::TextColored(tok::kTextMuted, "%s%s", ref.by_path ? "by name" : ref.by_model ? "beside the model" : "by ID",
                            ref.count > 1 ? std::format(" x{}", ref.count).c_str() : "");
         if (ImGui::IsItemHovered())
-            kit::tooltip(ref.by_path ? "Refers to the file by its path. Rename or Move updates it for you."
-                                     : "Refers to the asset by its ID, which never changes when you rename or move it.");
+            kit::tooltip(ref.by_path    ? "Refers to the file by its path. Rename or Move updates it for you."
+                         : ref.by_model ? "The model names this file relative to its own folder (ADR-1356). Rename updates it while the file stays inside the model's folder."
+                                        : "Refers to the asset by its ID, which never changes when you rename or move it.");
         ImGui::TableNextColumn();
         if (on_open && ImGui::SmallButton("Show")) on_open(ref);
         ImGui::PopID();

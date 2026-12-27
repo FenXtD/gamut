@@ -442,3 +442,71 @@ TEST_CASE("reference graph: users to the left, dependencies to the right, neares
     // A file nothing names is a graph of one.
     CHECK(assets::reference_graph(idx, d, "assets/nothing.txt").nodes.size() == 1);
 }
+
+TEST_CASE("asset references: .gltf and .obj models list the files beside them (ADR-1356)") {
+    Proj p;
+    sfs::create_directories(p.root / "assets" / "models" / "tex");
+    p.write("assets/models/tex/robot_albedo.png", "\x89PNG not really");
+    p.write("assets/models/robot.bin", "buffers");
+    p.write("assets/models/robot.gltf",
+            "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"robot.bin\",\"byteLength\":7}],"
+            "\"images\":[{\"uri\":\"tex/robot_albedo.png\"},{\"uri\":\"data:image/png;base64,AAAA\"}]}");
+    p.write("assets/models/crate_diffuse.png", "\x89PNG not really");
+    p.write("assets/models/crate.mtl", "newmtl crate\nmap_Kd crate_diffuse.png\n");
+    p.write("assets/models/crate.obj", "mtllib crate.mtl\nv 0 0 0\n");
+    p.write("assets/textures/lonely.png", "\x89PNG not really");
+    auto db = assets::AssetDatabase::open(p.root);
+    REQUIRE(db.ok());
+    auto& d = **db;
+    const auto idx = assets::ReferenceIndex::build(d);
+    const Uuid albedo = d.find_path("models/tex/robot_albedo.png")->uuid;
+    const Uuid crate_tex = d.find_path("models/crate_diffuse.png")->uuid;
+
+    const auto users = idx.users(albedo);
+    REQUIRE(users.size() == 1);
+    CHECK(users[0].file == "assets/models/robot.gltf");
+    CHECK(users[0].by_model);
+    CHECK_FALSE(users[0].by_path);
+    const auto deps = idx.dependencies("assets/models/robot.gltf");
+    CHECK(deps.size() == 2); // the .bin buffer and the texture; the data: URI is not a file
+    const auto crate = idx.users(crate_tex);
+    REQUIRE(crate.size() == 1);
+    CHECK(crate[0].file == "assets/models/crate.obj"); // through its .mtl library
+    CHECK(crate[0].by_model);
+
+    // Model textures are no longer "unreferenced"; a texture nothing names still is.
+    const auto unref = idx.unreferenced(d);
+    CHECK(std::find(unref.begin(), unref.end(), albedo) == unref.end());
+    CHECK(std::find(unref.begin(), unref.end(), crate_tex) == unref.end());
+    CHECK(std::find(unref.begin(), unref.end(), d.find_path("textures/lonely.png")->uuid) != unref.end());
+
+    // The Reference Viewer graph shows the model's textures as its dependencies.
+    const auto g = assets::reference_graph(idx, d, "assets/models/robot.gltf");
+    const bool has_albedo = std::any_of(g.nodes.begin(), g.nodes.end(),
+                                        [](const auto& n) { return n.file == "assets/models/tex/robot_albedo.png"; });
+    CHECK(has_albedo);
+
+    // Renaming a texture rewrites the model's folder-relative name: the glTF image URI, and the
+    // map line in the OBJ's .mtl library.
+    auto r = assets::rename_asset(d, albedo, "models/tex/robot_base.png");
+    REQUIRE(r.ok());
+    REQUIRE(r->rewritten.size() == 1);
+    CHECK(r->rewritten[0] == "assets/models/robot.gltf");
+    const std::string gltf = p.read("assets/models/robot.gltf");
+    CHECK(gltf.find("\"tex/robot_base.png\"") != std::string::npos);
+    CHECK(gltf.find("robot_albedo") == std::string::npos);
+    CHECK(gltf.find("\"robot.bin\"") != std::string::npos);
+    auto r2 = assets::rename_asset(d, crate_tex, "models/crate_wood.png");
+    REQUIRE(r2.ok());
+    REQUIRE(r2->rewritten.size() == 1);
+    CHECK(r2->rewritten[0] == "assets/models/crate.mtl");
+    CHECK(p.read("assets/models/crate.mtl") == "newmtl crate\nmap_Kd crate_wood.png\n");
+    const auto after = assets::ReferenceIndex::build(d);
+    CHECK(after.users(albedo).size() == 1); // same ID, still named by the model
+    CHECK(after.users(crate_tex).size() == 1);
+
+    // Moving it out of the model's folder would need "../": the name is left as it was.
+    auto r3 = assets::rename_asset(d, albedo, "textures/robot_base.png");
+    REQUIRE(r3.ok());
+    CHECK(r3->rewritten.empty());
+}

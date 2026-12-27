@@ -23,12 +23,17 @@ struct AssetReference {
     Uuid target;      // the referenced asset
     bool by_path{false}; // named by its assets-relative path (breaks on rename/move)
     std::uint32_t count{1}; // occurrences in the file
+    // A .gltf or .obj naming a file beside it (buffer, texture, .mtl and its maps, ADR-1356): a
+    // folder-relative name. Rename rewrites it (the glTF URI, the .mtl map line) while the file
+    // stays under the model's folder.
+    bool by_model{false};
 };
 
 class ReferenceIndex {
 public:
     // Scans the project of `db` (scenes/, assets/, gamut.project). Files larger than 16 MiB and
-    // files with NUL bytes are skipped.
+    // files with NUL bytes are skipped. .gltf and .obj models also list the files they name beside
+    // them (model_companions, ADR-1356).
     [[nodiscard]] static ReferenceIndex build(const AssetDatabase& db);
 
     // Files that refer to `asset`, sorted by file. An asset never lists itself.
@@ -54,7 +59,8 @@ struct RenameReport {
 };
 
 // Moves an asset (and its .meta) to `new_relative` under assets/, keeping its UUID, then
-// rewrites every path reference to it in project text files and refreshes the database.
+// rewrites every path reference to it in project text files (and the folder-relative name in a
+// .gltf or .mtl beside it, ADR-1356) and refreshes the database.
 // Fails without changing anything when the target exists, the name is unsafe, or the asset has
 // companion files that must stay beside it (a .gltf moved to another folder).
 [[nodiscard]] Result<RenameReport> rename_asset(AssetDatabase& db, const Uuid& asset, std::string_view new_relative);
