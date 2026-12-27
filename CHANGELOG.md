@@ -11,7 +11,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [0.3.0] - 2026-12-27
 
-- Release: 0.3.0 is 0.3.0-rc.1 promoted to a stable release with no code changes; the changes since 0.2.0-rc.3 are listed under 0.3.0-rc.1 below. The side branches `studio-next`, `feat/embodiment` and `systems-excellence` are recorded as merged into `main` (ADR-1312).
+- Release: 0.3.0 is 0.3.0-rc.1 promoted to a stable release. On top of it, Gamut Studio builds again with GCC 15 in release builds (copying curve keys no longer trips `-Werror=free-nonheap-object`), and three tests no longer fail by chance or by backend: the gaze aversion test uses a fixed seed, the groom mimic time budget allows for GCC and Clang Debug builds, and the texture array test expects GLES to refuse arrays (ADR-1331). The changes since 0.2.0-rc.3 are listed under 0.3.0-rc.1 below. The side branches `studio-next`, `feat/embodiment` and `systems-excellence` are recorded as merged into `main` (ADR-1312).
 
 ## [0.3.0-rc.1] - 2026-12-27
 
