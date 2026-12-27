@@ -9,6 +9,10 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+- Release: 0.3.0 is 0.3.0-rc.1 promoted to a stable release with no code changes; the changes since 0.2.0-rc.3 are listed under 0.3.0-rc.1 below. The side branches `studio-next`, `feat/embodiment` and `systems-excellence` are recorded as merged into `main` (ADR-1312).
+
 ## [0.3.0-rc.1] - 2026-12-27
 
 - Fixed: light clustering, the groom distance field, glyph rasterisation, 2D crowd avoidance and navmesh tiling convert floats to integers with new saturating `math::floor_to_int` / `ceil_to_int` helpers, so huge or NaN inputs no longer hit undefined behaviour (ADR-1332).
@@ -1100,7 +1104,8 @@ No Gamut version has been released yet. The first tagged release will be 0.2.0 (
 - Monocypher 4.0.2 → 4.0.3, which fixes a timing leak in Ed25519 signatures (used to sign `.vpak` packs).
 - Untrusted-input hardening for glTF, archives, project files and network packets is described in SECURITY.md and docs/THIRD_PARTY_AND_LICENSES.md (cgltf advisories are mitigated, not fixed upstream).
 
-[Unreleased]: https://github.com/FenXtD/gamut/compare/v0.3.0-rc.1...main
+[Unreleased]: https://github.com/FenXtD/gamut/compare/v0.3.0...main
+[0.3.0]: https://github.com/FenXtD/gamut/compare/v0.3.0-rc.1...v0.3.0
 [0.3.0-rc.1]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.3...v0.3.0-rc.1
 [0.2.0-rc.3]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.2...v0.2.0-rc.3
 [0.2.0-rc.2]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.1...v0.2.0-rc.2
