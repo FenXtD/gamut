@@ -12784,3 +12784,14 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - Tile sets: `find_heightmap_tiles` finds the grid next to any tile named `_x0_y0`, `_y0_x0`, `_x0y0` or `_0_0`, `join_heightmap_tiles` joins them with or without shared edge rows, and the Studio imports a whole set from one picked tile.
 
 **Consequences:** Heights from the common terrain and GIS tools import at full precision and real scale, and terrains go back out to them without 16-bit stepping. The fixtures in `tests/data/heightmaps` are written by tifffile and OpenEXR 3.5 and decode sample-exact; encoder round trips are bit-exact; truncated and corrupted copies of every format are rejected without crashing (also under AddressSanitizer and UBSan). Limits: no B44/DWA EXR, multi-part or deep EXR, no BigTIFF or JPEG-compressed TIFF, images stay within 8192 per side (joined tile sets too), GeoTIFF georeferencing (pixel size, projection) is ignored, and imports still resample onto the terrain's square resolution, so a non-square image is stretched to the terrain's x/z size.
+
+### ADR-1279: Open asset documents follow asset renames and moves
+
+**Status:** Accepted
+
+**Context:** Rename and Move rewrite path references on disk. Only the open scene was saved first and reloaded afterwards. The other asset editors kept their old path and their in-memory content. The sequence and controller editors then recreated the file at its old path. The data table and curve editors refused to save because their path was no longer in the project. The material graph wrote the old texture paths back over the rewritten file.
+
+**Decision:** Before a rename or folder move, Studio saves every open asset document with unsaved edits: graph, sequence, data table, curve, controller and behaviour tree. If one cannot be saved, the move is refused and that document is named. Afterwards, each document whose file moved or was rewritten is reopened from its new path. The sequencer keeps its preview player and panel visibility.
+
+**Consequences:** No open document writes stale paths or content after a move. Reopening clears those documents' undo history, as the scene's reload already did. Materials, string tables, the UI editor and open scripts are not followed yet.
+

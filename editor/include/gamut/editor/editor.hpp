@@ -522,7 +522,7 @@ struct SavedAssetSearch {
     int kind{-1};
 };
 
-// Where Editor::import_terrain_heightmap reads its image from (ADR-1278).
+// Where Editor::import_terrain_heightmap reads its image from (ADR-1279).
 struct TerrainHeightmapSource {
     std::uint32_t raw_width{0}; // row length of a non-square raw file (0 = square)
     bool tile_set{false};       // join every tile next to the picked file (name_x0_y0 style names)
@@ -1211,7 +1211,7 @@ public:
     // Whole-terrain operations (undoable): regenerate the heights, repaint the splat map.
     Status generate_terrain(scene::Entity terrain, const terrain::GenerateSettings& settings);
     Status auto_paint_terrain(scene::Entity terrain, const terrain::AutoPaintSettings& settings = {});
-    // Heightmap interchange (ADR-1278): import resamples any terrain::decode_heightmap file (PNG,
+    // Heightmap interchange (ADR-1279): import resamples any terrain::decode_heightmap file (PNG,
     // raw 16/32-bit, EXR, TIFF/GeoTIFF, PFM) or a whole tile set over the terrain's heights
     // (paint, foliage and holes kept; one undo step). Export writes the current heights in the
     // format of the path's extension; the float formats write metres (heights * the terrain's
@@ -2774,7 +2774,9 @@ public:
     [[nodiscard]] std::vector<assets::AssetReference> asset_users(const Uuid& asset) const;
     [[nodiscard]] std::vector<assets::AssetReference> asset_dependencies(const Uuid& asset) const;
     // Moves/renames an asset, keeping its ID and updating files that name it by path; the open
-    // scene is saved first and reloaded when it changed on disk.
+    // scene and the open asset documents (graph, sequence, data table, curve, controller,
+    // behaviour tree) are saved first, then follow the move and reload when they changed on disk
+    // (ADR-1279).
     [[nodiscard]] Result<assets::RenameReport> rename_asset(const Uuid& asset, std::string new_relative);
     // Renames or moves a whole folder under assets/ (every asset keeps its ID; path references
     // are rewritten), saving and reloading the open scene like rename_asset.
@@ -3267,6 +3269,12 @@ public:
     [[nodiscard]] render::GpuContext& gpu() noexcept { return gpu_; }
 
 private:
+    // Asset moves (ADR-1279): save the open asset documents, then point them at their new paths
+    // and reload those whose file moved or was rewritten. `moved` maps an assets-relative path to
+    // its new one (unchanged when it did not move); `rewritten` is project-relative.
+    Status save_documents_before_move();
+    void follow_moved_documents(const std::function<std::string(const std::string&)>& moved,
+                                const std::vector<std::string>& rewritten);
     // ---- Studio 2 shell and panels (ADR-0450..0455; studio_shell.cpp, studio_*.cpp) ----
     void draw_workspace_bar();
     bool draw_inspector_header(scene::Entity e);

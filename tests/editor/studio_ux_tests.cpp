@@ -20,6 +20,7 @@
 #include "gamut/particles/particles.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/project/project.hpp"
+#include "gamut/sequencer/sequencer.hpp"
 #include "gamut/project/characters.hpp"
 #include "gamut/runtime/scene_lightmap.hpp"
 #include "gamut/runtime/scene_view.hpp"
@@ -4971,6 +4972,61 @@ TEST_CASE("studio model import clip list: file clips, problems and split (ADR-05
     CHECK_FALSE(Editor::split_clip_entry(list, 5, file));
     std::vector<assets::ClipImportSettings> unknown = {{"Walk", "", 0.0f, -1.0f, false}};
     CHECK_FALSE(Editor::split_clip_entry(unknown, 0, file)); // its length is not known
+}
+
+TEST_CASE("studio asset references: open asset documents follow a rename or folder move (ADR-1279)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Follow", "Follow", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    const auto assets_dir = ed.project()->root() / "assets";
+
+    // A data table with unsaved edits is saved, then reopened at its new path.
+    const auto table = ed.create_data_table("data/loot");
+    REQUIRE(table);
+    const std::string old_table = ed.data_table_path();
+    const std::size_t row = ed.add_data_table_row();
+    REQUIRE(ed.set_data_table_cell(row, 0, "gem").ok());
+    REQUIRE(ed.data_table_dirty());
+    REQUIRE(ed.rename_asset(*table, "tables/loot.vtable"));
+    CHECK(ed.data_table_path() == "tables/loot.vtable");
+    CHECK_FALSE(ed.data_table_dirty());
+    REQUIRE(ed.data_table());
+    CHECK(ed.data_table()->find("gem"));
+    REQUIRE(ed.set_data_table_cell(row, 0, "ruby").ok());
+    REQUIRE(ed.save_data_table().ok()); // used to fail: the old path was no longer in the project
+    CHECK_FALSE(std::filesystem::exists(assets_dir / old_table));
+    CHECK(fs::read_text(assets_dir / "tables" / "loot.vtable")->find("ruby") != std::string::npos);
+
+    // A sequence saves to its new file instead of recreating the old one.
+    const auto seq = ed.create_sequence("sequences/intro");
+    REQUIRE(seq);
+    REQUIRE(ed.open_sequence(*seq).ok());
+    const auto* rec = ed.assets()->find_path(*seq);
+    REQUIRE(rec);
+    REQUIRE(ed.rename_asset(rec->uuid, "cinematics/intro.vseq"));
+    CHECK(ed.editing_sequence_path() == "cinematics/intro.vseq");
+    (void)ed.sequence_add_track(sequencer::TrackType::Event, {}, "Cue");
+    REQUIRE(ed.sequence_dirty());
+    REQUIRE(ed.save_sequence().ok());
+    CHECK_FALSE(std::filesystem::exists(assets_dir / *seq));
+    CHECK(std::filesystem::exists(assets_dir / "cinematics" / "intro.vseq"));
+
+    // A curve inside a moved folder follows the folder.
+    REQUIRE(ed.create_curve("curves/speed"));
+    const std::string old_curve = ed.curve_path();
+    REQUIRE(ed.curve_add_key(0, 0.5f));
+    REQUIRE(ed.curve_dirty());
+    REQUIRE(ed.rename_asset_folder("curves", "tuning/curves"));
+    CHECK(ed.curve_path() == "tuning/" + old_curve);
+    CHECK_FALSE(ed.curve_dirty());
+    REQUIRE(ed.curve_add_key(0, 0.75f));
+    REQUIRE(ed.save_curve().ok());
+    CHECK_FALSE(std::filesystem::exists(assets_dir / old_curve));
+    CHECK(std::filesystem::exists(assets_dir / ("tuning/" + old_curve)));
 }
 
 TEST_CASE("studio model import clip list: the dialog applies a split and rename (ADR-0574)") {

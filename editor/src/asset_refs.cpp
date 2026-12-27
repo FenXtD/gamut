@@ -44,12 +44,70 @@ std::vector<assets::AssetReference> Editor::asset_dependencies(const Uuid& asset
     return assets::ReferenceIndex::build(*db_).dependencies(assets::project_relative(*r));
 }
 
+Status Editor::save_documents_before_move() {
+    // Their files may be moved or rewritten on disk; unsaved edits would otherwise either write
+    // the old paths back or be lost on reload (ADR-1279).
+    auto check = [](Status st, std::string_view what) -> Status {
+        if (st) return st;
+        return make_error(st.error().code, std::format("save or revert {} first: {}", what, st.error().message));
+    };
+    if (!graph_asset_.is_nil() && graph_dirty_) GAMUT_TRY_STATUS(check(save_graph(), graph_path_));
+    if (!seq_path_.empty() && seq_dirty_) GAMUT_TRY_STATUS(check(save_sequence(), seq_path_));
+    if (!dt_path_.empty() && dt_dirty_) GAMUT_TRY_STATUS(check(save_data_table(), dt_path_));
+    if (!cv_path_.empty() && cv_dirty_) GAMUT_TRY_STATUS(check(save_curve(), cv_path_));
+    if (ctrl_doc_ && ctrl_doc_->dirty) GAMUT_TRY_STATUS(check(save_controller(), ctrl_doc_->path));
+    if (bt_doc_ && bt_doc_->dirty()) GAMUT_TRY_STATUS(check(save_behavior_tree(), bt_doc_->asset_path()));
+    return {};
+}
+
+void Editor::follow_moved_documents(const std::function<std::string(const std::string&)>& moved,
+                                    const std::vector<std::string>& rewritten) {
+    auto changed_on_disk = [&](const std::string& now) {
+        return std::find(rewritten.begin(), rewritten.end(), "assets/" + now) != rewritten.end();
+    };
+    auto report = [this](const std::string& path, const Status& st) {
+        if (!st) notify("Could not reload " + path + ": " + st.error().message, true);
+    };
+    // Each document is reopened at its new path when it moved or its file was rewritten (all were
+    // saved first, so only their undo history is lost, like the scene's); otherwise left as is.
+    if (!graph_asset_.is_nil()) {
+        const std::string now = moved(graph_path_);
+        if (now != graph_path_ || changed_on_disk(now)) report(now, open_graph_editor(graph_asset_));
+    }
+    if (!seq_path_.empty()) {
+        const std::string now = moved(seq_path_);
+        if (now != seq_path_ || changed_on_disk(now)) {
+            const bool shown = show_sequencer_;
+            const scene::Entity player = seq_player_.is_nil() ? scene::kNullEntity : edit_scene().find(seq_player_);
+            report(now, open_sequence(now, player));
+            show_sequencer_ = shown;
+        }
+    }
+    if (!dt_path_.empty()) {
+        const std::string now = moved(dt_path_);
+        if (now != dt_path_ || changed_on_disk(now)) report(now, open_data_table(now));
+    }
+    if (!cv_path_.empty()) {
+        const std::string now = moved(cv_path_);
+        if (now != cv_path_ || changed_on_disk(now)) report(now, open_curve(now));
+    }
+    if (ctrl_doc_) {
+        const std::string now = moved(ctrl_doc_->path);
+        if (now != ctrl_doc_->path || changed_on_disk(now)) report(now, open_controller(now));
+    }
+    if (bt_doc_) {
+        const std::string now = moved(bt_doc_->asset_path());
+        if (now != bt_doc_->asset_path() || changed_on_disk(now)) report(now, open_behavior_tree_path(now));
+    }
+}
+
 Result<assets::RenameReport> Editor::rename_asset(const Uuid& asset, std::string new_relative) {
     if (!db_ || !project_) return make_error(ErrorCode::InvalidArgument, "no project is open");
     if (play_state_ != PlayState::Editing) return make_error(ErrorCode::InvalidArgument, "stop play mode before renaming assets");
     // Path references are rewritten on disk; the open scene is saved first and reloaded after,
     // so its in-memory copy never writes the old path back.
     const bool reload = !scene_path_.empty();
+    GAMUT_TRY_STATUS(save_documents_before_move());
     if (reload && dirty()) GAMUT_TRY_STATUS(save_scene());
     auto r = assets::rename_asset(*db_, asset, new_relative);
     if (!r) return r;
@@ -57,6 +115,7 @@ Result<assets::RenameReport> Editor::rename_asset(const Uuid& asset, std::string
         const std::string path = scene_path_;
         if (auto st = open_scene(path); !st) notify("Could not reload " + path + ": " + st.error().message, true);
     }
+    follow_moved_documents([&](const std::string& p) { return p == r->from ? r->to : p; }, r->rewritten);
     cache_->clear();
     if (thumbnails_) thumbnails_->clear();
     if (asset_store_) asset_store_->invalidate_installed();
@@ -70,6 +129,7 @@ Result<assets::FolderRenameReport> Editor::rename_asset_folder(std::string from,
     if (!db_ || !project_) return make_error(ErrorCode::InvalidArgument, "no project is open");
     if (play_state_ != PlayState::Editing) return make_error(ErrorCode::InvalidArgument, "stop play mode before moving folders");
     const bool reload = !scene_path_.empty();
+    GAMUT_TRY_STATUS(save_documents_before_move());
     if (reload && dirty()) GAMUT_TRY_STATUS(save_scene());
     auto r = assets::rename_folder(*db_, from, to);
     if (!r) return r;
@@ -77,6 +137,9 @@ Result<assets::FolderRenameReport> Editor::rename_asset_folder(std::string from,
         const std::string path = scene_path_;
         if (auto st = open_scene(path); !st) notify("Could not reload " + path + ": " + st.error().message, true);
     }
+    follow_moved_documents(
+        [&](const std::string& p) { return p.starts_with(r->from + "/") ? r->to + p.substr(r->from.size()) : p; },
+        r->rewritten);
     // Keep the folder view on the moved folder (or the matching sub-folder).
     if (asset_folder_ == r->from) asset_folder_ = r->to;
     else if (asset_folder_.starts_with(r->from + "/")) asset_folder_ = r->to + asset_folder_.substr(r->from.size());

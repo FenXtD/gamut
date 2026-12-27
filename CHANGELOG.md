@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: renaming or moving an asset or folder no longer leaves the open graph, sequence, data table, curve, controller or behaviour tree on its old path; they are saved first and reopened where their file now is, so a later save neither recreates the old file nor writes old references back (ADR-1279).
 - Terrain: heightmaps import from 32-bit float EXR, TIFF/GeoTIFF (with no-data), PFM and non-square raw files and from whole tile sets, and export as float EXR, TIFF, PFM or raw in metres, so terrains move to and from World Machine, Gaea, Houdini, Unreal and GIS data at full precision (ADR-1278).
 - Fixed: Studio copies a starter character's model into a project with an atomic write, so a crash can no longer leave a truncated `.glb`.
 - Fixed: autosave no longer deletes the scene's recovery copy while a prefab is open; it keeps protecting the scene set aside for the prefab (ADR-1277).
