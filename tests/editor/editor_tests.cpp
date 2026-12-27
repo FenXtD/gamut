@@ -5242,6 +5242,64 @@ TEST_CASE("editor: Face panel sets emotions, previews reactions and lines live, 
     CHECK(std::string_view(editor::panel_title(editor::Panel::Face)) == "Face");
 }
 
+TEST_CASE("editor: Face panel connects a Live Link Face stream to the character and leaves no trace (ADR-1387)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "LiveFace", "LiveFace", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity hero = s.create("Hero");
+    (void)s.world().add<animation::AnimatorComponent>(hero);
+    const Entity rock = s.create("Rock");
+    CHECK_FALSE(ed.connect_live_face(rock, 0)); // no Animator: no preview to run it in
+    CHECK_FALSE(ed.live_face_link().connected);
+    CHECK_FALSE(ed.live_face_link().error.empty());
+
+    REQUIRE(ed.connect_live_face(hero, 0, false));
+    CHECK(ed.face_previewing());
+    const auto link = ed.live_face_link();
+    REQUIRE(link.connected);
+    REQUIRE(link.port != 0);
+    CHECK(ed.pump_live_face() == 0); // nothing sent yet
+
+    anatomy::capture::LiveFaceFrame f;
+    f.subject = "phone";
+    f.tracked = true;
+    const auto names = anatomy::expression_names();
+    const std::size_t jaw = std::size_t(std::find(names.begin(), names.end(), "jawOpen") - names.begin());
+    REQUIRE(jaw < f.weights.size());
+    f.weights[jaw] = 0.8f;
+    const std::vector<std::uint8_t> bytes = anatomy::capture::encode_live_face(f);
+    REQUIRE(anatomy::capture::send_live_face("127.0.0.1", link.port, bytes));
+    std::size_t applied = 0;
+    for (int i = 0; i < 200 && applied == 0; ++i) {
+        applied = ed.pump_live_face();
+        if (applied == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    REQUIRE(applied == 1);
+    CHECK(ed.live_face_link().subject == "phone");
+    CHECK(s.world().get<animation::FacePerformanceComponent>(hero));
+    CHECK(animation::face_performance_status(s, hero).frames == 1);
+
+    // The panel keeps it running; ending the preview disconnects and removes the performance.
+    ed.show_panel(editor::Panel::Face);
+    ed.select(hero);
+    h.frames(2);
+    CHECK(ed.live_face_link().connected);
+    ed.end_face_preview();
+    CHECK_FALSE(ed.live_face_link().connected);
+    CHECK_FALSE(s.world().get<animation::FacePerformanceComponent>(hero));
+
+    // Closing the panel disconnects too.
+    REQUIRE(ed.connect_live_face(hero, 0));
+    ed.set_panel_open(editor::Panel::Face, false);
+    h.frames(1);
+    CHECK_FALSE(ed.live_face_link().connected);
+    CHECK_FALSE(ed.face_previewing());
+}
+
 TEST_CASE("editor: Navigation panel makes ground walkable, tunes the agent size in undo steps and tests paths (ADR-0570)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

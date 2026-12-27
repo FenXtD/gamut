@@ -19,6 +19,8 @@
 #include "gamut/animation/expression.hpp"
 #include "gamut/animation/eyes.hpp"
 #include "gamut/animation/lipsync.hpp"
+#include "gamut/animation/face_performance.hpp"
+#include "gamut/anatomy/live_face.hpp"
 #include "gamut/terrain/terrain.hpp"
 #include "gamut/tilemap/tilemap.hpp"
 #include "gamut/ai/ai.hpp"
@@ -2220,6 +2222,25 @@ public:
     [[nodiscard]] bool face_previewing() noexcept;
     bool face_react(scene::Entity root, std::string_view reaction);
     bool face_say(scene::Entity root, std::string_view line);
+    // Live face (ADR-1387): connect_live_face opens a Live Link Face receiver (ADR-1162) on `port`
+    // (0 = any free port) and drives `root`'s face performance (ADR-1165) from it, with the
+    // stream's newest tracked frame each Studio frame (One Euro smoothing when `smooth`). While
+    // editing it starts the face preview, so the FacePerformance component it adds is removed
+    // again when the preview ends; ending the preview, closing the Face panel or losing the
+    // character disconnects. pump_live_face reads and applies waiting packets (the Face panel calls
+    // it every frame) and returns the frames applied.
+    struct LiveFaceLink {
+        bool connected{false};
+        Uuid root;
+        std::uint16_t port{0};
+        std::uint64_t received{0}, rejected{0}, applied{0}, untracked{0};
+        std::string subject, error;
+        bool smooth{true};
+    };
+    bool connect_live_face(scene::Entity root, std::uint16_t port = anatomy::capture::kLiveLinkFacePort, bool smooth = true);
+    void disconnect_live_face();
+    std::size_t pump_live_face();
+    [[nodiscard]] const LiveFaceLink& live_face_link() const noexcept { return live_face_; }
     // Navigation panel (ADR-0570). navigation_tools() is the navmesh the panel reads: the play
     // session's while playing, else the edit-mode preview, built now if it is missing or stale
     // (null only when the build failed; the error goes to the console). nav_surface finds the
@@ -3684,8 +3705,13 @@ private:
         Uuid root;
         std::optional<animation::LipSyncComponent> lipsync; // as before the preview
         bool had_lipsync{false};
+        bool had_performance{false}; // FacePerformance before the preview (live face, ADR-1387)
     };
     std::optional<FacePreview> face_preview_;
+    std::unique_ptr<anatomy::capture::LiveFaceReceiver> live_face_rx_;
+    std::optional<anatomy::capture::LiveFaceSmoother> live_face_smoother_;
+    LiveFaceLink live_face_;
+    int live_face_port_{anatomy::capture::kLiveLinkFacePort};
     std::vector<EntityState> face_drag_before_;
     std::string face_line_{"Hello there. Is anyone home?"};
     std::string face_mix_with_;

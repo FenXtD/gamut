@@ -779,6 +779,11 @@ gamut body hero.glb --model mimic --mocap walk.bvh --face take.csv
 and the current `jawOpen`); `--subject` picks one phone when several stream to the same port,
 `--frames N` stops after N recorded frames.
 
+In the Studio, select the character and open the Face panel's Live face section. Pick the port
+and press Connect Live Link Face (ADR-1387). While editing, it runs through the face preview, so
+nothing is saved; during Play it drives the running character. The panel shows the packets
+received, the subject and how many blend shapes the stream drives.
+
 In the app, add the computer's address as a Live Link target and point it at the port. Only
 packet version 6 is read; other versions are reported in `last_error()` and dropped. Frames from a
 second phone are ignored unless `subject_filter` names it, and frames that arrive out of order are

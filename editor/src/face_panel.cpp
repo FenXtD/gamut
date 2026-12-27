@@ -2,7 +2,8 @@
 // Face panel (ADR-0569): a character's face in one place. Emotion buttons and mixes
 // (animation::ExpressionComponent, ADR-0364), reactions, eye gaze and blinking (EyesComponent,
 // ADR-0362) and typed lip-sync lines (LipSyncComponent, ADR-0349), previewed live while
-// editing through the Animation preview, with what the face is doing now.
+// editing through the Animation preview, with what the face is doing now. Live face (ADR-1387)
+// drives the face from a Live Link Face phone through the face performance layer (ADR-1165).
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
 
@@ -104,6 +105,7 @@ bool Editor::begin_face_preview(Entity root) {
         p.lipsync = *l;
         p.had_lipsync = true;
     }
+    p.had_performance = s.world().get<animation::FacePerformanceComponent>(root) != nullptr;
     if (!begin_animation_preview(root)) return false;
     face_preview_ = std::move(p);
     return true;
@@ -113,6 +115,7 @@ void Editor::end_face_preview() {
     if (!face_preview_) return;
     const FacePreview p = std::move(*face_preview_);
     face_preview_.reset();
+    if (live_face_.connected && play_state_ == PlayState::Editing) disconnect_live_face();
     Scene& s = edit_scene();
     const Entity root = s.find(p.root);
     const Entity t = animation_preview_target();
@@ -125,6 +128,78 @@ void Editor::end_face_preview() {
     } else if (w.get<animation::LipSyncComponent>(root)) {
         w.remove<animation::LipSyncComponent>(root);
     }
+    // A live face performance added by the preview goes too.
+    if (!p.had_performance && w.get<animation::FacePerformanceComponent>(root)) w.remove<animation::FacePerformanceComponent>(root);
+}
+
+bool Editor::connect_live_face(Entity root, std::uint16_t port, bool smooth) {
+    disconnect_live_face();
+    Scene& s = active_scene();
+    live_face_ = {};
+    live_face_.smooth = smooth;
+    if (!s.world().alive(root)) {
+        live_face_.error = "No character selected";
+        return false;
+    }
+    if (play_state_ == PlayState::Editing && !face_previewing() && !begin_face_preview(root)) {
+        live_face_.error = "The live face needs an Animator on the character";
+        return false;
+    }
+    std::string error;
+    auto rx = anatomy::capture::LiveFaceReceiver::open({.port = port}, &error);
+    if (!rx) {
+        live_face_.error = error.empty() ? std::string("Could not open the UDP port") : error;
+        return false;
+    }
+    live_face_rx_ = std::move(rx);
+    if (smooth) live_face_smoother_.emplace();
+    live_face_.connected = true;
+    live_face_.root = s.uuid(root);
+    live_face_.port = live_face_rx_->port();
+    return true;
+}
+
+void Editor::disconnect_live_face() {
+    live_face_rx_.reset();
+    live_face_smoother_.reset();
+    live_face_.connected = false;
+}
+
+std::size_t Editor::pump_live_face() {
+    if (!live_face_.connected || !live_face_rx_) return 0;
+    Scene& s = active_scene();
+    const Entity root = s.find(live_face_.root);
+    if (root.is_null() || !s.world().alive(root)) {
+        disconnect_live_face();
+        live_face_.error = "The character is gone";
+        return 0;
+    }
+    if (play_state_ == PlayState::Editing && !face_previewing()) { // back from Play, or the preview was ended
+        disconnect_live_face();
+        live_face_.error = "Disconnected: the face preview ended";
+        return 0;
+    }
+    std::vector<anatomy::capture::LiveFaceFrame> frames;
+    live_face_rx_->poll(frames);
+    live_face_.received = live_face_rx_->received();
+    live_face_.rejected = live_face_rx_->rejected();
+    if (live_face_.rejected > 0 && !live_face_rx_->last_error().empty()) live_face_.error = live_face_rx_->last_error();
+    const anatomy::capture::LiveFaceFrame* newest = nullptr;
+    for (anatomy::capture::LiveFaceFrame& f : frames) {
+        if (!f.tracked) {
+            ++live_face_.untracked;
+            continue;
+        }
+        if (!live_face_.subject.empty() && f.subject != live_face_.subject) continue; // the first subject heard
+        live_face_.subject = f.subject;
+        if (live_face_smoother_) live_face_smoother_->apply(f);
+        newest = &f;
+    }
+    if (!newest) return 0;
+    const auto names = anatomy::expression_names();
+    if (!animation::set_face_performance(s, root, names, newest->weights)) return 0;
+    ++live_face_.applied;
+    return 1;
 }
 
 bool Editor::face_react(Entity root, std::string_view reaction) {
@@ -144,8 +219,10 @@ void Editor::draw_face_panel() {
     if (face_preview_ && !face_previewing()) end_face_preview();
     if (!show_face_) {
         if (face_preview_) end_face_preview();
+        if (live_face_.connected) disconnect_live_face();
         return;
     }
+    (void)pump_live_face();
     ImGui::SetNextWindowSize(ImVec2(400, 640), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(panel_title(Panel::Face), &show_face_)) {
         ImGui::End();
@@ -310,6 +387,38 @@ void Editor::draw_face_panel() {
         ImGui::BeginDisabled(!live);
         if (ImGui::SmallButton("Blink now")) (void)animation::blink_now(s, root);
         ImGui::EndDisabled();
+    }
+
+    // Live face (ADR-1387): a Live Link Face phone drives the face through FacePerformance.
+    kit::section_label("Live face");
+    if (live_face_.connected && live_face_.root == s.uuid(root)) {
+        ImGui::Text("Listening on UDP port %u", unsigned(live_face_.port));
+        ImGui::TextDisabled("%llu packets, %llu applied, %llu without a face, %llu bad%s%s",
+                            static_cast<unsigned long long>(live_face_.received), static_cast<unsigned long long>(live_face_.applied),
+                            static_cast<unsigned long long>(live_face_.untracked), static_cast<unsigned long long>(live_face_.rejected),
+                            live_face_.subject.empty() ? "" : ", from ", live_face_.subject.c_str());
+        if (const auto st = animation::face_performance_status(s, root); st.active)
+            ImGui::Text("Driving %u blend shapes on %u meshes", st.targets, st.meshes);
+        else if (live_face_.received == 0)
+            ImGui::TextColored(tk::kTextMuted, "Waiting for the phone. In Live Link Face, add this computer's address and port %u.",
+                               unsigned(live_face_.port));
+        if (kit::icon_text_button("Disconnect", kit::Icon::Stop)) disconnect_live_face();
+    } else {
+        kit::begin_props();
+        ImGui::InputInt(kit::prop("UDP port"), &live_face_port_, 0, 0);
+        live_face_port_ = std::clamp(live_face_port_, 0, 65535);
+        kit::end_props();
+        ImGui::Checkbox("Smooth the stream", &live_face_.smooth);
+        kit::tooltip("One Euro filtering of every channel (ADR-1163): steadier, with a little lag on fast motion");
+        if (kit::icon_text_button("Connect Live Link Face", kit::Icon::Play, true))
+            (void)connect_live_face(root, static_cast<std::uint16_t>(live_face_port_), live_face_.smooth);
+        kit::tooltip("Listens for an iPhone running Live Link Face and plays its face on this character (unauthenticated UDP; "
+                     "use it on a trusted network). While editing it runs through the face preview, so nothing is saved.");
+        if (!live_face_.error.empty()) {
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(tk::kWarning, "%s", live_face_.error.c_str());
+            ImGui::PopTextWrapPos();
+        }
     }
 
     // Speech.

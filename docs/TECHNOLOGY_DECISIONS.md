@@ -14489,3 +14489,17 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/anatomy/mimic_tests.cpp` (`gamut_anatomy_tests`): with full mascara, `eyeBlinkLeft` changes the mean lash length by the same ratio as on bare lashes, within 3 %.
 
 **Consequences:** Coated lashes keep their length and width through blinks, squints and other lid shapes. Applying mascara twice compounds the coat while the record saturates at 1, so call it once per body as before.
+
+### ADR-1387: Studio connects the live face receiver
+
+**Status:** Accepted
+
+**Context:** The Live Link Face receiver (ADR-1162) and the engine's face performance layer (ADR-1165) worked from code, Luau and `gamut face-listen`. The Studio could add a FacePerformance component in the Inspector, but nothing fed it, so seeing a phone's face on a character meant writing a script.
+
+**Decision:** The Face panel has a Live face section with a UDP port (Live Link Face's 11111 by default), a Smooth the stream option (One Euro, ADR-1163) and a Connect Live Link Face button. `Editor::connect_live_face(root, port, smooth)` opens the receiver. In edit mode it starts the face preview, so the face runs without Play. `pump_live_face`, called by the panel each Studio frame, reads every waiting packet and keeps the first subject heard. It hands the newest tracked frame to `animation::set_face_performance`. The panel shows the port, packet, applied, faceless and bad-packet counts, the subject and the blend shapes driven. Ending the preview removes a FacePerformance component the preview added, and disconnects. So do closing the panel, losing the character and returning from Play.
+
+**Alternatives considered:** A background thread would read packets between Studio frames, but frames are applied once per Studio frame anyway, and the non-blocking socket drains in microseconds.
+
+**Tests:** `tests/editor/editor_tests.cpp` (`gamut_editor_tests`, GPU): a character without an Animator refuses. A connected character on a free port receives a loopback packet, gets its face performance, and keeps it while the panel draws. Ending the preview or closing the panel disconnects and leaves no component.
+
+**Consequences:** A phone's face can be tried on any Studio character in a click, on an unauthenticated UDP port, as with `face-listen`. Head and eye rotations are still not applied, the stream is not recorded from the Studio, and one character listens at a time.
