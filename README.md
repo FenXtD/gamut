@@ -22,6 +22,34 @@ Start with ready-made Behaviours and build a whole level without code. When that
 move up to visual scripts, then Luau, then C++ and native plugins. All four run on the same
 runtime and the same project, so moving up never means starting over.
 
+## Gamut technologies
+
+The engine's systems carry Gamut names. Each is a group of engine modules with one job; none of
+them is an external API, solver or library that Gamut uses (Vulkan, Metal, Jolt, Box2D, Luau and
+the rest keep their own names). The [technology catalog](docs/TECHNOLOGY_CATALOG.md) lists each
+one's modules, dependencies, maturity, evidence and limitations.
+
+- **Gamut Studio**: the editor.
+- **Gamut RHI**: GPU devices, resources and pipelines over SDL_GPU.
+- **Gamut RenderFlow**: render graph, 2D and 3D pipelines, materials and VFX.
+- **Gamut Asset Pipeline**: asset database, importers, cooker and packs.
+- **Gamut Worldstream**: large-world streaming.
+- **Gamut Simulation Core**: fixed-step simulation and Gamut's physics layer over Jolt and Box2D.
+- **Gamut Motion System**: animation, blend graphs, IK and motion matching.
+- **Gamut Audio Runtime**: mixer, voices, reverb and acoustics.
+- **Gamut Intelligence**: behaviour trees, blackboards and perception.
+- **Gamut Navigation System**: navmesh, agents, crowds and traffic.
+- **Gamut Network Runtime**: sessions, replication and prediction.
+- **Gamut Logic Framework**: Luau scripting, visual scripts and Behaviours.
+- **Gamut Extension Framework**: native plugins.
+- **Gamut Compute Fabric**: job system, task graph and compute jobs.
+- **Gamut Diagnostics Suite**: profiler, crash reports and debuggers.
+- **Gamut Build Pipeline**: export, packaging, validation and releases.
+- **Gamut Anatomy** and **Gamut MIMIC**: parametric bodies, human generation and hair.
+
+RenderFlow, Worldstream and Compute Fabric are provisional names: other companies use them in
+nearby fields, and the catalog records each case.
+
 ## Free, open source and independent
 
 Gamut is completely free and open source under the permissive [Apache License 2.0](LICENSE).
