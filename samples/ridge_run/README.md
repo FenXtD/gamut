@@ -22,6 +22,26 @@ side-steps for a moment. The `gamut_sample_ridge_run` CTest runs it headless and
 final scene shows "Beacons 5 / 5" and "All beacons lit" (seed 1 lights all five in about 38 s of
 game time).
 
+## Multiplayer (co-op)
+
+The same project is a co-op game over the network: every player gets a hiker, and any hiker
+lights a beacon for everyone.
+
+```sh
+gamut serve samples/ridge_run --port 27015                            # dedicated server
+gamut run samples/ridge_run --connect 127.0.0.1:27015 --name ann      # each player in their own window
+gamut run samples/ridge_run --host --port 27015 --name host           # or host and play (listen server)
+```
+
+The hiker is the scene's player template (`NetworkIdentity` with `player_template`), so the
+server spawns a copy per client, moves it with that client's input and the client predicts it.
+The server alone runs the rules: lighting a beacon sets its `lit` network variable, and the
+`Ridge` entity carries the count and the clock. Every machine turns that replicated state into
+fire, light, sound and HUD text. The `gamut_sample_ridge_run_multiplayer` CTest runs a dedicated
+server and two autopilot clients over loopback UDP (one with 40 ms latency, jitter and 5 % loss)
+and checks that both clients' final scenes show all five beacons lit. Checkpoints are offline
+only (the save API refuses them in multiplayer).
+
 ## Controls
 
 | Action | Keyboard / mouse | Gamepad |
@@ -48,6 +68,7 @@ game time).
 | Exponential fog and the starter sky | `Environment` |
 | Shared script state through `require` | `assets/scripts/ridge_state.luau` |
 | Game UI: status bar, banner, controls panel, save toast | `HUD`, `assets/scripts/hud.luau` |
+| Multiplayer: player template, network variables (`set_net`/`get_net`), authority checks, client prediction, `net.local_player()` | `Player`, beacons, `Ridge`; see Multiplayer above |
 | Checkpoints: `save_state`/`load_state` keep the lit beacons and the clock | F5 / F9 |
 
 ## How it is built

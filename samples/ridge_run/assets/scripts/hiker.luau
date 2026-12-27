@@ -4,9 +4,13 @@
 -- blends Idle/Walk/Run from "speed" and plays the jump from "jump" and "grounded". "Dust" puffs on
 -- take-off and landing.
 --
--- With `autopilot` on (scenes/autoplay.vscene) the hiker walks straight to the beacon the rules
--- publish in the shared state. When it stops making progress up a slope it jumps, then side-steps
--- for a moment.
+-- Multiplayer: the hiker is the scene's player template (NetworkIdentity `player_template`), so
+-- a server gives every client its own copy. The server moves each copy with its client's input
+-- and the owning client predicts it (`net.authority()` or `is_local()`); everyone else only runs
+-- the cosmetics, from how far the hiker moved.
+--
+-- With `autopilot` on (scenes/autoplay.vscene) the hiker walks straight to the nearest unlit
+-- beacon. When it stops making progress up a slope it jumps, then side-steps for a moment.
 local State = require("scripts/ridge_state.luau")
 
 local Hiker = {}
@@ -24,8 +28,15 @@ function Hiker:start()
     self.air_time = 0
     self.check = 0
     self.last = self.entity.position
+    self.prev = self.entity.position
     self.detour = 0
     self.detour_sign = 1
+    if net.authority() then
+        -- Stand on the ground: the scene places the hiker roughly, the terrain decides.
+        local p = self.entity.position
+        local ground = terrain.height(p.x, p.z)
+        if ground then self.entity.position = vector.create(p.x, ground + 0.1, p.z) end
+    end
 end
 
 local function flat(v) return vector.create(v.x, 0, v.z) end
@@ -41,10 +52,11 @@ function Hiker:wanted()
     return right * stick.x + fwd * stick.y
 end
 
--- Autopilot: towards the target, with a jump and then a side-step when stuck.
+-- Autopilot: towards the nearest unlit beacon, with a jump and then a side-step when stuck.
 function Hiker:steer(dt)
-    if State.over or not State.target then return vector.create(0, 0, 0), false end
-    local to = flat(State.target - self.entity.position)
+    local target = State.nearest_unlit(self.entity.position)
+    if not target then return vector.create(0, 0, 0), false end
+    local to = flat(target.position - self.entity.position)
     if vector.magnitude(to) < 0.5 then return vector.create(0, 0, 0), false end
     local dir = vector.normalize(to)
     local jump = false
@@ -66,7 +78,7 @@ function Hiker:steer(dt)
     return dir, jump
 end
 
-function Hiker:update(dt)
+function Hiker:drive(dt)
     local dir, auto_jump
     if self.autopilot then dir, auto_jump = self:steer(dt) else dir = self:wanted() end
     local speed = self.speed * ((input.action("sprint") or self.autopilot) and self.sprint or 1)
@@ -74,20 +86,33 @@ function Hiker:update(dt)
     local p = self.entity.position
     if (p.x >= self.bounds and move.x > 0) or (p.x <= -self.bounds and move.x < 0) then move = vector.create(0, 0, move.z) end
     if (p.z >= self.bounds and move.z > 0) or (p.z <= -self.bounds and move.z < 0) then move = vector.create(move.x, 0, 0) end
-    if State.over then move = vector.create(0, 0, 0) end
     self.entity:move_character(move)
-    local grounded = self.entity.grounded
-    local jumped = grounded and (auto_jump or input.action_pressed("jump"))
-    if jumped then
-        self.entity:jump(self.jump_speed)
-        if self.dust then self.dust:emit_particles(14) end
+    local jumped = self.entity.grounded and (auto_jump or input.action_pressed("jump"))
+    if jumped then self.entity:jump(self.jump_speed) end
+    if net.authority() and p.y < -20 then
+        self.entity.position = vector.create(0, (terrain.height(0, 0) or 0) + 1, 0)
     end
+    return jumped
+end
+
+function Hiker:update(dt)
+    local e = self.entity
+    local jumped = false
+    if net.authority() or e:is_local() then jumped = self:drive(dt) end
+
+    -- Cosmetics on every machine, from how far the hiker actually moved this frame.
+    local p = e.position
+    local d = vector.create(p.x - self.prev.x, 0, p.z - self.prev.z)
+    local rise = p.y - self.prev.y
+    self.prev = p
+    local ground_speed = dt > 0 and vector.magnitude(d) / dt or 0
+    local grounded = e.grounded
+    if net.is_client() and not e:is_local() then grounded = math.abs(rise) < 0.05 end
+    if jumped and self.dust then self.dust:emit_particles(14) end
     if grounded and self.was_grounded == false and self.dust then self.dust:emit_particles(10) end
     self.was_grounded = grounded
     if not self.robot then return end
-    local v = self.entity.velocity
-    local ground_speed = vector.magnitude(flat(v))
-    if ground_speed > 0.3 then self.robot.rotation = vector.create(0, math.deg(math.atan2(v.x, v.z)), 0) end
+    if ground_speed > 0.3 then self.robot.rotation = vector.create(0, math.deg(math.atan2(d.x, d.z)), 0) end
     self.air_time = grounded and 0 or self.air_time + dt
     self.robot:set_anim_param("speed", ground_speed)
     self.robot:set_anim_param("grounded", self.air_time < 0.15)

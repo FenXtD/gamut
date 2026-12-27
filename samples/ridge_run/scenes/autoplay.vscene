@@ -362,6 +362,12 @@
           "cast_shadows": true,
           "visible": true
         },
+        "NetworkIdentity": {
+          "player_template": false,
+          "replicate_transform": false,
+          "relevancy_radius": 0,
+          "priority": 1
+        },
         "Transform": {
           "position": [
             30,
@@ -584,6 +590,12 @@
           "roughness": 0.5,
           "cast_shadows": true,
           "visible": true
+        },
+        "NetworkIdentity": {
+          "player_template": false,
+          "replicate_transform": false,
+          "relevancy_radius": 0,
+          "priority": 1
         },
         "Transform": {
           "position": [
@@ -808,6 +820,12 @@
           "cast_shadows": true,
           "visible": true
         },
+        "NetworkIdentity": {
+          "player_template": false,
+          "replicate_transform": false,
+          "relevancy_radius": 0,
+          "priority": 1
+        },
         "Transform": {
           "position": [
             -52,
@@ -1031,6 +1049,12 @@
           "cast_shadows": true,
           "visible": true
         },
+        "NetworkIdentity": {
+          "player_template": false,
+          "replicate_transform": false,
+          "relevancy_radius": 0,
+          "priority": 1
+        },
         "Transform": {
           "position": [
             12,
@@ -1253,6 +1277,12 @@
           "roughness": 0.5,
           "cast_shadows": true,
           "visible": true
+        },
+        "NetworkIdentity": {
+          "player_template": false,
+          "replicate_transform": false,
+          "relevancy_radius": 0,
+          "priority": 1
         },
         "Transform": {
           "position": [
@@ -1506,7 +1536,7 @@
         "Transform": {
           "position": [
             0,
-            4,
+            9.6,
             0
           ],
           "rotation": [
@@ -1520,6 +1550,12 @@
             1,
             1
           ]
+        },
+        "NetworkIdentity": {
+          "player_template": true,
+          "replicate_transform": true,
+          "relevancy_radius": 0,
+          "priority": 1
         }
       }
     },
@@ -3531,6 +3567,12 @@
           "script": "scripts/ridge.luau",
           "enabled": true,
           "properties": {}
+        },
+        "NetworkIdentity": {
+          "player_template": false,
+          "replicate_transform": false,
+          "relevancy_radius": 0,
+          "priority": 1
         },
         "Transform": {
           "position": [

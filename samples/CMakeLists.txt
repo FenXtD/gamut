@@ -52,6 +52,20 @@ if(GAMUT_BUILD_TESTS)
             "-DEXPECT=All beacons lit in;Beacons 5 / 5"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sample_test.cmake)
     set_tests_properties(gamut_sample_ridge_run PROPERTIES LABELS samples TIMEOUT 300)
+    # Ridge Run as a co-op session over real UDP on loopback (ADR-1359): a dedicated server and
+    # two autopilot clients, one over a lossy, delayed link; both clients' final scenes must show
+    # the five beacons the server lit.
+    add_test(NAME gamut_sample_ridge_run_multiplayer
+        COMMAND ${CMAKE_COMMAND}
+            -DGAMUT=$<TARGET_FILE:gamut_cli>
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/ridge_run
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/sample_ridge_run_multiplayer
+            -DSCENE=scenes/autoplay.vscene
+            -DSERVER_FRAMES=2700
+            -DCLIENT_FRAMES=2400
+            "-DEXPECT=All beacons lit in;Beacons 5 / 5"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_multiplayer_sample_test.cmake)
+    set_tests_properties(gamut_sample_ridge_run_multiplayer PROPERTIES LABELS samples TIMEOUT 300 RUN_SERIAL TRUE)
     add_test(NAME gamut_sample_ridge_run_tests
         COMMAND gamut_cli test ${CMAKE_CURRENT_SOURCE_DIR}/ridge_run --junit ${CMAKE_CURRENT_BINARY_DIR}/sample_ridge_run_tests.xml)
     set_tests_properties(gamut_sample_ridge_run_tests PROPERTIES LABELS samples TIMEOUT 300

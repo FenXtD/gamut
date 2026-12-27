@@ -78,6 +78,13 @@ def ui_text(template, name, parent, text, anchor, pivot, pos, size, font, visibl
     return e
 
 
+def net_identity(player_template=False, replicate_transform=False):
+    # Beacons and the rules entity replicate network variables only: every machine places
+    # beacons on the terrain itself, so their transforms need not travel.
+    return {"player_template": player_template, "replicate_transform": replicate_transform,
+            "relevancy_radius": 0, "priority": 1}
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
@@ -134,6 +141,7 @@ def main():
         out.append({"uuid": uid(b), "name": b, "components": {
             "MeshRenderer": {"primitive": "cylinder", "base_color": [0.2, 0.18, 0.16, 1], "metallic": 1, "roughness": 0.5,
                              "cast_shadows": True, "visible": True},
+            "NetworkIdentity": net_identity(),
             "Transform": transform((x, 0, z), (0.9, 1.2, 0.9))}})
         flame = copy.deepcopy(fire)
         flame.update({"uuid": uid(b + " Flame"), "name": "Flame", "parent": uid(b)})
@@ -146,12 +154,16 @@ def main():
 
     player = copy.deepcopy(by_name["Player"])
     player["components"]["Script"] = {"script": "scripts/hiker.luau", "enabled": True, "properties": {}}
-    player["components"]["Transform"]["position"] = [0, 4, 0]
+    # Just above the flattened valley floor (0.235 of the 40 m height range); the hiker script
+    # drops onto terrain.height at start. A player template, so a server spawns one per client.
+    player["components"]["Transform"]["position"] = [0, 9.6, 0]
+    player["components"]["NetworkIdentity"] = net_identity(player_template=True, replicate_transform=True)
     out.append(player)
     out.extend(copy.deepcopy(descendants(ents, player["uuid"])))
 
     out.append({"uuid": uid("Ridge"), "name": "Ridge", "components": {
-        "Script": {"script": "scripts/ridge.luau", "enabled": True, "properties": {}}, "Transform": transform()}})
+        "Script": {"script": "scripts/ridge.luau", "enabled": True, "properties": {}},
+        "NetworkIdentity": net_identity(), "Transform": transform()}})
 
     hud = copy.deepcopy(by_name["HUD"])
     hud["components"]["Script"]["properties"] = {}
