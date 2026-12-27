@@ -12620,3 +12620,13 @@ All of them work in world space through each object's parent, and are also in th
 **Decision:** The Curve, Data Table and Sequencer windows record whether they are focused each frame, as the Graph Editor does. While the Curve or Data Table editor is focused, the global shortcuts after Play/Stop are skipped. While the Sequencer is focused, Save writes the open sequence and Undo/Redo step the sequence's history; Delete, Duplicate and the selection commands are skipped, since the Sequencer handles Delete on its keys.
 
 **Consequences:** A key press in these editors changes only the document shown there. The animation controller editor, which lives inside the Animation panel, is not gated yet; a shared editor document model is the longer-term fix.
+
+### ADR-1269: Servers disconnect peers that never send hello
+
+**Status:** Accepted
+
+**Context:** A server added a client record for every transport connection and waited for its hello with no limit. A peer that connected and stayed silent held a slot (and, on UDP, an ENet peer) for as long as the link stayed up, so a handful of idle connections could fill `UdpOptions::max_peers` and lock real players out.
+
+**Decision:** `ServerOptions::hello_timeout` (10 s of simulation time by default; 0 turns it off) bounds the wait. Each server tick, peers that are still not welcomed after the timeout are disconnected and forgotten. `NetDiagnostics` reports `pending_peers` (connected, not yet welcomed) and `hello_timeouts` (peers dropped this way).
+
+**Consequences:** Idle connections free their slot within seconds. Welcomed clients are unaffected, and reconnect grace (ADR-0258 era) still applies only to welcomed clients. This does not stop a flood of fresh connections; per-address limits on the UDP transport remain open work.

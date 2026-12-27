@@ -221,6 +221,8 @@ struct NetDiagnostics {
     std::uint64_t rejected_messages{0}; // server: invalid/over-limit client payloads dropped
     std::uint32_t reconnects{0};       // client: times it rejoined after losing the connection
     std::uint32_t held_players{0};     // server: dropped clients whose characters await a reconnect
+    std::uint32_t pending_peers{0};    // server: connected peers that have not been welcomed yet
+    std::uint64_t hello_timeouts{0};   // server: peers disconnected for not sending hello in time (ADR-1269)
     float interest_cell{0};            // server: interest grid cell size in use (m, ADR-0594)
     std::uint64_t interest_tests{0};   // server: distance tests made by interest queries so far
     bool encrypted{false};             // traffic is encrypted and authenticated (with_encryption)
@@ -421,6 +423,9 @@ struct ServerOptions {
     std::uint32_t input_buffer{4};    // max queued input frames per client before catch-up
     float message_rate{60.0f};        // reliable client messages per second allowed (burst = rate)
     std::uint32_t max_violations{20}; // malformed payloads before a client is kicked
+    // Seconds (simulation time) a connected peer has to send its hello before it is
+    // disconnected, so silent connections cannot hold slots (ADR-1269). 0 = wait forever.
+    float hello_timeout{10.0f};
     float spawn_spacing{2.5f};        // player copies are placed on a ring around the template
     // Encode each snapshot against the newest one the client acknowledged: entities it already
     // knows are omitted and positions travel as millimetre deltas. Off: every changed entity is

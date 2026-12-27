@@ -1003,6 +1003,51 @@ TEST_CASE("session: handshake validation and server capacity") {
     CHECK(first.connected());
 }
 
+TEST_CASE("session: a peer that never sends hello is disconnected after hello_timeout (ADR-1269)") {
+    ServerOptions so;
+    so.hello_timeout = 0.5f;
+    Session s(so);
+    auto silent = s.network.endpoint();
+    const PeerId sp = silent->connect("memory", 7777).value();
+    (void)sp;
+    std::vector<TransportEvent> ev;
+    silent->poll(0, ev);
+    s.step(2);
+    silent->poll(0, ev);
+    CHECK(s.server->diagnostics().pending_peers == 1);
+    // A real client joining meanwhile is unaffected.
+    NetClient& good = s.add_client("good");
+    s.step(20); // about a third of a second: still within the timeout
+    REQUIRE(good.connected());
+    CHECK(s.server->diagnostics().pending_peers == 1);
+    bool dropped = false;
+    for (int i = 0; i < 40 && !dropped; ++i) {
+        s.step(1);
+        silent->poll(0, ev);
+        for (const auto& e : ev) dropped |= e.type == TransportEvent::Type::Disconnected;
+    }
+    CHECK(dropped);
+    const NetDiagnostics d = s.server->diagnostics();
+    CHECK(d.pending_peers == 0);
+    CHECK(d.hello_timeouts == 1);
+    CHECK(d.clients == 1);
+    s.step(60);
+    CHECK(good.connected()); // welcomed clients never time out this way
+
+    // 0 turns the timeout off.
+    ServerOptions patient;
+    patient.hello_timeout = 0;
+    Session p(patient);
+    auto idle = p.network.endpoint();
+    (void)idle->connect("memory", 7777).value();
+    std::vector<TransportEvent> iev;
+    idle->poll(0, iev);
+    p.step(120);
+    idle->poll(0, iev);
+    CHECK(p.server->diagnostics().pending_peers == 1);
+    CHECK(p.server->diagnostics().hello_timeouts == 0);
+}
+
 TEST_CASE("session: malformed and abusive client traffic is dropped, then kicked") {
     ServerOptions so;
     so.max_violations = 5;

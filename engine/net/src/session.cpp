@@ -544,6 +544,7 @@ struct NetServer::Impl {
     std::map<std::uint32_t, Tracked> tracked;
     std::set<Uuid> level_entities; // networked entities of the level as begun (ADR-0709)
 
+    std::uint64_t hello_timeouts{0}; // peers dropped by expire_silent (ADR-1269)
     struct Client {
         PeerId peer{0};
         std::uint16_t id{0};
@@ -562,6 +563,7 @@ struct NetServer::Impl {
         float snapshot_accum{0};
         float tokens{0};
         std::uint32_t violations{0};
+        double connected_at{0}; // server time of the transport connection (hello timeout)
         struct Sent {
             QState q; // last sent state (non-delta mode)
             double at{-1e9};
@@ -855,6 +857,19 @@ struct NetServer::Impl {
         inbox.push_back({h.id, "client_left", json::Value(static_cast<double>(h.id))});
         for (auto& [nid, t] : tracked)
             if (t.owner == h.id && scene->world().alive(t.e)) scene->destroy(t.e);
+    }
+    // Peers that connected but never sent a hello in time are disconnected (ADR-1269).
+    void expire_silent() {
+        if (options.hello_timeout <= 0.0f) return;
+        std::vector<PeerId> silent;
+        for (const auto& [peer, c] : clients)
+            if (!c.welcomed && now - c.connected_at > options.hello_timeout) silent.push_back(peer);
+        for (const PeerId peer : silent) {
+            GAMUT_LOG_WARN("net", "peer {} sent no hello within {:.0f} s; disconnecting", peer, options.hello_timeout);
+            ++hello_timeouts;
+            transport->disconnect(peer);
+            drop_client(peer, false);
+        }
     }
     void expire_held() {
         for (auto it = held.begin(); it != held.end();) {
@@ -1313,7 +1328,12 @@ struct NetServer::Impl {
 
     void handle_event(TransportEvent& ev) {
         switch (ev.type) {
-        case TransportEvent::Type::Connected: clients[ev.peer].peer = ev.peer; break;
+        case TransportEvent::Type::Connected: {
+            Client& c = clients[ev.peer];
+            c.peer = ev.peer;
+            c.connected_at = now;
+            break;
+        }
         case TransportEvent::Type::Disconnected: drop_client(ev.peer, false); break;
         case TransportEvent::Type::Received: {
             in_meter.add(ev.data.size());
@@ -1479,6 +1499,7 @@ struct NetServer::Impl {
         transport->poll(now, events);
         for (auto& ev : events) handle_event(ev);
         expire_held();
+        expire_silent();
         // One input frame per client per tick; catch up (merging) when the buffer grows.
         for (auto& [peer, c] : clients) {
             if (!c.welcomed) continue;
@@ -1820,7 +1841,11 @@ NetDiagnostics NetServer::diagnostics() const {
     d.role = Role::Server;
     d.connected = true;
     d.tick = m.tick;
-    for (const auto& [p, c] : m.clients) d.clients += c.welcomed;
+    for (const auto& [p, c] : m.clients) {
+        d.clients += c.welcomed;
+        d.pending_peers += !c.welcomed;
+    }
+    d.hello_timeouts = m.hello_timeouts;
     d.entities = static_cast<std::uint32_t>(m.tracked.size());
     d.send_kbps = m.out_meter.kbps;
     d.receive_kbps = m.in_meter.kbps;
