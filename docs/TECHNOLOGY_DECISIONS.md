@@ -13594,3 +13594,25 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Limit:** 16 parts is the deepest key a string table can always load.
 - **Tests:** a new dialogue test checks both paths and that a 16-part id is accepted; it crashed before the fix. The gameplay suite passes 67 of 67 cases locally (Debug).
 
+### ADR-1331: Debug CI leaves the GPU suites to Release, Debug caches that fit, and releases that wait for CI
+
+**Status:** Accepted
+
+**Context:** after ADR-1312 no Gamut CI run on `main` had passed, so every tag took the release workflow's full-suite path. Measured in CI run 52072555693 (2026-12-27):
+- **Debug timeouts:** Linux and macOS Debug hit the 120-minute job limit. The software-rendered (lavapipe) GPU, editor and Studio shards took 307 of the 344 test-minutes of Linux Debug, each Studio shard 43-44 min. The Release jobs run the same suites on the same three runners.
+- **Slow geometry in Debug:** `gamut_anatomy_tests` took 46 min of the Windows Debug test step and `gamut_groom_tests` 18 min of macOS Debug. The sanitizer jobs already skip these cases (`tests/sanitizer_slow_cases.txt`).
+- **Thrashing cache:** with full `-g` the Debug and sanitizer compiler caches needed 0.9-1.1 GB against `CCACHE_MAXSIZE: 500M`. Hit rates were 2-9% (Release: 69-83%), so those lanes recompiled nearly everything on every push (20-30 min builds).
+- **Linux Release:** 151 test-minutes on lavapipe made it the longest passing lane (52 min).
+- **Superseded release commits:** on `main` a newer push replaces a pending CI run. A release commit followed by other pushes never got a CI result, and the release ran the full suite.
+
+**Decision:**
+- **Debug scope:** Debug jobs run `ctest -LE gpu` and configure with `GAMUT_TEST_SKIP_SLOW_CASES=ON`, a new option that excludes the slow-case list from `gamut_anatomy_tests` and `gamut_groom_tests`. With no lavapipe shards left, Debug runs one test process per core like Release.
+- **Debug information:** Debug and sanitizer jobs build with `GAMUT_DEBUG_INFO=lines` (`-g1`, file and line kept for stack traces) and a 1 GB cache limit.
+- **Linux Release split:** two jobs, `editor` (`-L editor`: editor and Studio suites) and `rest` (`-LE editor`, plus the GLES, swapchain and editor/player smoke steps).
+- **Tags run CI:** `ci.yml` also runs on `v*` tags. A tag's run is never superseded.
+- **Release waits:** after its build, the release Test step waits up to 100 minutes for a queued or running CI or pre-release run on the tagged commit, instead of starting the full suite at once. A green run selects the short path (ADR-1312). A failed, cancelled or missing run still runs the full suite.
+
+**Consequences:**
+- **Coverage:** Debug assertions no longer run in the GPU, editor and Studio suites, or in the listed anatomy and groom cases. Release jobs still run all of them on every platform, and the release build runs everything except the GPU-labelled suites.
+- **Release order:** the documented steps still work. The tag can now also be pushed right after the release commit.
+- **Not measured yet:** the expected gains (Debug well under the limit, Debug and sanitizer builds back to cache-hit speed, Linux Release about 35 min) hold only until the next CI run measures them.

@@ -720,7 +720,24 @@ target_compile_definitions(gamut_anatomy_tests PRIVATE GAMUT_SOURCE_DIR="${PROJE
 # something when no other suite competes for the cores; like gamut_perf_budgets it runs alone
 # (RUN_SERIAL) and the rest of the suite runs in parallel as usual.
 set(_anatomy_timing "MIMIC: the expression evaluator*")
-add_test(NAME gamut_anatomy_tests COMMAND gamut_anatomy_tests "-tce=${_anatomy_timing}")
+# GAMUT_TEST_SKIP_SLOW_CASES (ADR-1331): CI's Debug jobs skip the anatomy and groom cases listed in
+# tests/sanitizer_slow_cases.txt, as the sanitizer jobs already did; the Release jobs and the
+# release build still run every case. They took 46 minutes of the Windows Debug test step.
+option(GAMUT_TEST_SKIP_SLOW_CASES "Skip the slow anatomy and groom cases in tests/sanitizer_slow_cases.txt" OFF)
+set(_gamut_slow_cases "")
+if(GAMUT_TEST_SKIP_SLOW_CASES)
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/sanitizer_slow_cases.txt" _slow_lines REGEX "^[^#]")
+    list(JOIN _slow_lines "," _gamut_slow_cases)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sanitizer_slow_cases.txt")
+endif()
+if(_gamut_slow_cases)
+    set(_anatomy_exclude "${_anatomy_timing},${_gamut_slow_cases}")
+    set(_groom_args "-tce=${_gamut_slow_cases}")
+else()
+    set(_anatomy_exclude "${_anatomy_timing}")
+    set(_groom_args "")
+endif()
+add_test(NAME gamut_anatomy_tests COMMAND gamut_anatomy_tests "-tce=${_anatomy_exclude}")
 add_test(NAME gamut_anatomy_timing_tests COMMAND gamut_anatomy_tests "-tc=${_anatomy_timing}")
 set_tests_properties(gamut_anatomy_tests gamut_anatomy_timing_tests PROPERTIES LABELS anatomy)
 set_tests_properties(gamut_anatomy_timing_tests PROPERTIES RUN_SERIAL TRUE)
@@ -750,7 +767,13 @@ target_compile_definitions(gamut_human_tests PRIVATE GAMUT_MAKEHUMAN_DIR="${PROJ
 gamut_add_test(gamut_groom_tests
     SOURCES groom/groom_tests.cpp groom/groom_sim_tests.cpp groom/groom_binding_tests.cpp groom/groom_component_tests.cpp groom/groom_field_tests.cpp groom/groom_fibre_bsdf_tests.cpp groom/groom_edit_tests.cpp groom/groom_behaviour_tests.cpp groom/groom_curves_tests.cpp groom/groom_flyaway_tests.cpp groom/groom_structure_tests.cpp groom/groom_mimic_structure_tests.cpp groom/groom_mimic_tests.cpp groom/groom_card_tests.cpp
     DEPS GAMUT::Groom GAMUT::Anatomy GAMUT::Scene GAMUT::Core
-    LABELS groom)
+    NO_TEST)
+add_test(NAME gamut_groom_tests COMMAND gamut_groom_tests ${_groom_args})
+set_tests_properties(gamut_groom_tests PROPERTIES LABELS groom)
+get_target_property(_groom_stub gamut_groom_tests EXCLUDE_FROM_ALL)
+if(_groom_stub)
+    set_tests_properties(gamut_groom_tests PROPERTIES DISABLED TRUE)
+endif()
 
 gamut_add_test(gamut_gameui_tests
     SOURCES gameui/gameui_tests.cpp gameui/localization_exchange_tests.cpp gameui/localization_formats_tests.cpp gameui/accessibility_tests.cpp

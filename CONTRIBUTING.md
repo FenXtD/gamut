@@ -38,7 +38,7 @@ On a headless Linux machine use `SDL_VIDEO_DRIVER=offscreen` and install Mesa's 
 
 ## Checks CI runs
 
-Run these before you push. CI will run them anyway, but it takes an hour to tell you.
+Run these before you push. CI will run them anyway, but it takes about an hour to tell you. Its Debug jobs leave the GPU, editor and Studio suites to the Release jobs and skip the slow anatomy and groom cases (ADR-1331); configure with `-DGAMUT_TEST_SKIP_SLOW_CASES=ON` to do the same locally.
 
 | Check | Command | Notes |
 |---|---|---|

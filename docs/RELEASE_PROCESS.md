@@ -39,17 +39,18 @@ Three commands (ADR-1312):
 ```sh
 python3 tools/release/release.py prepare 0.3.0     # or 0.3.0-rc.1
 git commit -am "chore(release): Gamut 0.3.0" && git push origin main
-# wait until Gamut CI on that commit is green, then:
+# then tag; the release workflow waits for Gamut CI on that commit (ADR-1331):
 git tag -a v0.3.0 -m "Gamut 0.3.0" && git push origin v0.3.0
 ```
 
 1. On an up-to-date `main`: choose the version (see Versions above) and read docs/KNOWN_LIMITATIONS.md for anything the notes must mention.
 2. `release.py prepare X.Y.Z` sets `project(Gamut VERSION ...)` in CMakeLists.txt, turns the Unreleased entries into `## [X.Y.Z] - <today, UTC>` under a new empty `## [Unreleased]`, updates the compare links at the bottom of CHANGELOG.md and runs `release.py check`. It refuses (and changes nothing) when the Unreleased section is empty, the version already has a section or the version is not SemVer. It never commits, tags or pushes.
-3. Commit (`chore(release): Gamut X.Y.Z`), push to `main`, wait for Gamut CI on that commit.
+3. Commit (`chore(release): Gamut X.Y.Z`) and push to `main`. Waiting for Gamut CI is optional: the release workflow waits for it (step 5).
 4. Tag and push the tag.
 5. The release workflow checks the tag again and runs the shader, dependency and advisory gates. It builds on Linux, Windows and macOS while the web player builds (they no longer wait for it), packages each platform and smoke-runs the packaged CLI (`version`, `new`, `check`). It drafts the GitHub release.
    - **Tests on the release build:** when a green Gamut CI or pre-release run exists for the tagged commit, those runs have already passed the GPU, editor and Studio suites on the same three runners, so the release build runs every other suite (`ctest -LE gpu`) instead of the whole hour again.
-   - **No green run found:** for example, the tag was pushed before CI finished. The full suite runs, as before.
+   - **CI still running:** `ci.yml` also runs on `v*` tags, so the tagged commit always gets a run that a later push to `main` cannot supersede. After its build, the release waits up to 100 minutes for a queued or running CI or pre-release run on the commit and takes the short path if it passes (ADR-1331). You can push the tag right after the release commit.
+   - **No green run found:** the run failed or was cancelled, or none finished in time. The full suite runs, as before.
    - **Forcing the full suite:** set the repository variable `RELEASE_FULL_TESTS=1`.
    - **Limitation:** in the short path the GPU suites ran on CI's Release and Debug builds, not on the RelWithDebInfo binaries that are packaged.
 6. The maintainer downloads at least one archive per platform, verifies `sha256sum -c SHA256SUMS.txt`, starts the editor from the archive, and publishes the draft.

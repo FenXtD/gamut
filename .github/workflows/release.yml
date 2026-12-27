@@ -89,7 +89,7 @@ jobs:
           - os: macos-latest
             platform: macos-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 200 # the Test step may wait up to 100 minutes for CI (ADR-1331)
     permissions:
       contents: read
       actions: read # find a green CI run of the tagged commit, and the web player artifact
@@ -124,12 +124,26 @@ jobs:
           # (full suites, GPU and Studio included, on the same three runners), the release runs
           # every suite except the GPU and editor ones on its RelWithDebInfo build. Without such a
           # run it runs everything, as before. RELEASE_FULL_TESTS=1 (repository variable) forces it.
+          # ADR-1331: a tag is usually pushed while CI on the same commit is still running (ci.yml
+          # also runs for v* tags, so that run cannot be superseded by a later push to main). The
+          # build above takes 20-30 minutes; after it, wait for such a run instead of falling back
+          # to the hour-long full suite. A failed, cancelled or missing run still means full suite.
           green=0
           if [ "${{ vars.RELEASE_FULL_TESTS }}" != "1" ]; then
-            for wf in ci.yml prerelease.yml; do
-              n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" \
-                    --jq '.total_count' 2>/dev/null || echo 0)
-              if [ "${n:-0}" -gt 0 ]; then echo "A green $wf run already tested $GITHUB_SHA."; green=1; break; fi
+            deadline=$(( $(date +%s) + 100 * 60 ))
+            while :; do
+              pending=0
+              for wf in ci.yml prerelease.yml; do
+                runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$GITHUB_SHA&per_page=20" \
+                         --jq '[.workflow_runs[] | .status + "/" + (.conclusion // "")] | join(" ")' 2>/dev/null || true)
+                case " $runs " in *" completed/success "*) echo "A green $wf run already tested $GITHUB_SHA."; green=1 ;; esac
+                case " $runs " in *" queued/"*|*" in_progress/"*|*" waiting/"*|*" pending/"*|*" requested/"*) pending=1 ;; esac
+              done
+              [ "$green" = 1 ] && break
+              [ "$pending" = 0 ] && break
+              if [ "$(date +%s)" -ge "$deadline" ]; then echo "::warning::CI on $GITHUB_SHA did not finish within 100 minutes"; break; fi
+              echo "CI on $GITHUB_SHA is still running; checking again in 60 s."
+              sleep 60
             done
           fi
           if [ "$green" = 1 ]; then

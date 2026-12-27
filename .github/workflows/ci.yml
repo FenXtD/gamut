@@ -2,6 +2,10 @@ name: Gamut CI
 on:
   push:
     branches: [main]
+    # Release tags get their own run (ADR-1331): on main a newer push replaces a pending run, so
+    # the release commit often never finished CI and every release fell back to the full suite.
+    # A tag's run cannot be superseded, and release.yml waits for it.
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
   schedule:
@@ -13,7 +17,7 @@ permissions:
 # up behind each other. Superseded branch and PR runs are still cancelled.
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 env:
   # Compiler cache (Linux/macOS lanes; Windows uses the Visual Studio generator, which ccache
   # does not wrap). Keys include the commit, restore-keys fall back to the newest cache of the
@@ -22,6 +26,8 @@ env:
   # Precompiled headers (GAMUT_PCH) only hit the cache with these (ccache manual).
   CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
   CCACHE_BASEDIR: ${{ github.workspace }}
+  # Debug and sanitizer lanes override this (ADR-1331): with full -g they needed about 1 GB and
+  # thrashed a 500 MB cache down to a 2-9% hit rate, rebuilding nearly everything on every push.
   CCACHE_MAXSIZE: 500M
   CCACHE_COMPRESS: 'true'
   LINUX_DEPS: >-
@@ -126,13 +132,33 @@ jobs:
         run: python3 tools/lint/run_clang_tidy.py -p build -j $(nproc) --require-complete
 
   build-and-test:
+    # ADR-1331. Debug jobs run every suite except the software-rendered GPU, editor and Studio
+    # ones (ctest -LE gpu): those took 307 of the 344 test-minutes of Linux Debug and pushed Linux
+    # and macOS Debug past the job limit, and the Release jobs run them on the same three runners.
+    # Debug also skips the slow anatomy and groom cases (GAMUT_TEST_SKIP_SLOW_CASES) that Release
+    # runs. Linux Release, the longest lane (151 test-minutes on lavapipe), is split in two jobs:
+    # the editor and Studio suites, and everything else.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         build_type: [Debug, Release]
+        part: [all]
+        exclude:
+          - os: ubuntu-latest
+            build_type: Release
+        include:
+          - os: ubuntu-latest
+            build_type: Release
+            part: editor
+          - os: ubuntu-latest
+            build_type: Release
+            part: rest
+    name: build-and-test (${{ matrix.os }}, ${{ matrix.build_type }}${{ matrix.part != 'all' && format(', {0}', matrix.part) || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    env:
+      CCACHE_MAXSIZE: ${{ matrix.build_type == 'Debug' && '1G' || '500M' }}
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux dependencies
@@ -156,7 +182,10 @@ jobs:
         run: |
           launcher=()
           if [ "$RUNNER_OS" != "Windows" ]; then launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
-          tools/ci/retry.sh cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DGAMUT_BUILD_TESTS=ON -DGAMUT_WARNINGS_AS_ERRORS=ON "${launcher[@]}"
+          debug=()
+          # Line tables only (-g1): stack traces keep file and line, objects and the cache shrink.
+          if [ "${{ matrix.build_type }}" = "Debug" ]; then debug=(-DGAMUT_DEBUG_INFO=lines -DGAMUT_TEST_SKIP_SLOW_CASES=ON); fi
+          tools/ci/retry.sh cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DGAMUT_BUILD_TESTS=ON -DGAMUT_WARNINGS_AS_ERRORS=ON "${launcher[@]}" "${debug[@]}"
       - name: Build
         shell: bash
         run: |
@@ -179,11 +208,17 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then export GAMUT_REQUIRE_GPU=1 SDL_VIDEO_DRIVER=offscreen; fi
           # One test process per core, and the GPU, editor and Studio suites split into shards
           # (ADR-1312): as single processes they set the length of the whole step on lavapipe.
-          # Debug keeps two processes: at one per core the lavapipe-backed GPU and Studio shards
-          # oversubscribed the runner and both Debug jobs hit the 120-minute limit (ADR-1312).
-          if [ "${{ matrix.build_type }}" = "Debug" ]; then export GAMUT_CTEST_JOBS=2; fi
-          tools/ci/ctest.sh --test-dir build -C ${{ matrix.build_type }}
+          # Debug leaves the GPU-labelled suites to Release (ADR-1331); without the lavapipe
+          # shards nothing oversubscribes the runner, so Debug runs one process per core too.
+          select=()
+          case "${{ matrix.build_type }}/${{ matrix.part }}" in
+            Debug/*) select=(-LE gpu) ;;
+            Release/editor) select=(-L editor) ;;
+            Release/rest) select=(-LE editor) ;;
+          esac
+          tools/ci/ctest.sh --test-dir build -C ${{ matrix.build_type }} "${select[@]}"
       - name: GPU backend report
+        if: matrix.part != 'editor'
         shell: bash
         run: |
           exe=build/bin/gamut_gpu_tests; [ -f "$exe" ] || exe=build/bin/${{ matrix.build_type }}/gamut_gpu_tests
@@ -228,14 +263,14 @@ jobs:
           ./build/lavapipe/vulkaninfo.exe --summary || true
           GAMUT_GPU_DRIVER=vulkan GAMUT_REQUIRE_GPU=1 "$exe"
       - name: GPU tests on OpenGL ES
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part != 'editor'
         # ADR-0144: the whole GPU suite on the GLES backend (Mesa llvmpipe); compute tests skip.
         run: GAMUT_REQUIRE_GPU=1 GAMUT_GPU_DRIVER=gles SDL_VIDEO_DRIVER=offscreen ./build/bin/gamut_gpu_tests
       - name: Windowed swapchain smoke test
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part != 'editor'
         run: xvfb-run -a ./build/bin/gamut_render_showcase --frames 20 --screenshot build/showcase.png --width 640 --height 360
       - name: Editor and player smoke test
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part != 'editor'
         run: |
           ./build/bin/gamut new build/smoke3d --template 3d
           xvfb-run -a ./build/bin/gamut_editor build/smoke3d --data-dir build/editor-data --frames 30 --width 1280 --height 720 --screenshot build/editor.png
@@ -245,7 +280,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: renders-${{ matrix.os }}-${{ matrix.build_type }}
+          name: renders-${{ matrix.os }}-${{ matrix.build_type }}-${{ matrix.part }}
           path: |
             build/test_output/*.png
             build/showcase.png
@@ -343,6 +378,8 @@ jobs:
         sanitize: ["address,undefined", "thread"]
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      CCACHE_MAXSIZE: 1G # ADR-1331, see the workflow env
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux dependencies
@@ -356,7 +393,7 @@ jobs:
           restore-keys: ccache-sanitize-${{ matrix.sanitize == 'thread' && 'tsan' || 'asan-ubsan' }}-
       - name: Configure
         run: |
-          tools/ci/retry.sh cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGAMUT_SANITIZE=${{ matrix.sanitize }} -DGAMUT_BUILD_BENCHMARKS=OFF -DGAMUT_BUILD_SAMPLES=OFF \
+          tools/ci/retry.sh cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGAMUT_SANITIZE=${{ matrix.sanitize }} -DGAMUT_BUILD_BENCHMARKS=OFF -DGAMUT_BUILD_SAMPLES=OFF -DGAMUT_DEBUG_INFO=lines \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build
         run: |
