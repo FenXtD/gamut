@@ -1638,6 +1638,19 @@
             0.8529411554336548,
             0.8529411554336548
           ]
+        },
+        "MotionMatching": {
+          "enabled": true,
+          "clips": "Idle,Idle_Shift,Walk,Walk_Start,Walk_Stop,Run,Run_Start,Run_Stop,Sprint",
+          "follow_movement": true,
+          "face_movement": true,
+          "search_interval": 0.1,
+          "transition": 0.25,
+          "trajectory_halflife": 0.2,
+          "pose_weight": 1.0,
+          "trajectory_weight": 1.5,
+          "switch_cost": 0.05,
+          "speed_warp": true
         }
       }
     },

@@ -78,6 +78,9 @@ def ui_text(template, name, parent, text, anchor, pivot, pos, size, font, visibl
     return e
 
 
+MM_CLIPS = "Idle,Idle_Shift,Walk,Walk_Start,Walk_Stop,Run,Run_Start,Run_Stop,Sprint"
+
+
 def net_identity(player_template=False, replicate_transform=False):
     # Beacons and the rules entity replicate network variables only: every machine places
     # beacons on the terrain itself, so their transforms need not travel.
@@ -159,7 +162,16 @@ def main():
     player["components"]["Transform"]["position"] = [0, 9.6, 0]
     player["components"]["NetworkIdentity"] = net_identity(player_template=True, replicate_transform=True)
     out.append(player)
-    out.extend(copy.deepcopy(descendants(ents, player["uuid"])))
+    body = copy.deepcopy(descendants(ents, player["uuid"]))
+    for e in body:
+        if e["name"] == "Robot":
+            # Motion matching picks the locomotion frames on the ground (ADR-1360); the hiker
+            # script hands the body back to its animation controller for jumps and falls.
+            e["components"]["MotionMatching"] = {
+                "enabled": True, "clips": MM_CLIPS, "follow_movement": True, "face_movement": True,
+                "search_interval": 0.1, "transition": 0.25, "trajectory_halflife": 0.2,
+                "pose_weight": 1.0, "trajectory_weight": 1.5, "switch_cost": 0.05, "speed_warp": True}
+    out.extend(body)
 
     out.append({"uuid": uid("Ridge"), "name": "Ridge", "components": {
         "Script": {"script": "scripts/ridge.luau", "enabled": True, "properties": {}},

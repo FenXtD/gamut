@@ -62,7 +62,7 @@ only (the save API refuses them in multiplayer).
 | `Foliage` scattering of a procedural `Tree` on the grass layer, below a maximum slope | `Tree Foliage` |
 | `terrain.height` from scripts: beacons placed on the ground, a camera that stays above hills | `assets/scripts/ridge.luau`, `assets/scripts/hill_camera.luau` |
 | `CharacterController` movement and jumping over terrain; `FoliageBender` | `Player`, `assets/scripts/hiker.luau` |
-| Skinned starter character with a locomotion animation controller (`set_anim_param`, `anim_trigger`) | `Robot` (Mannequin M) |
+| Motion matching on the ground (`MotionMatching` over Idle, Walk, Run and Sprint clips, read with `entity:motion_matching()`), the locomotion animation controller for jumps (`set_anim_param`, `anim_trigger`) | `Robot` (Mannequin M), `assets/scripts/hiker.luau` |
 | Particles switched on from script (`set_emitting`), `emit_particles` dust, emissive flashes (`set_emissive`), point lights changed with `entity:set` | beacons, `Dust` |
 | Positional audio (`audio.play`) | `assets/audio/impact.wav` |
 | Exponential fog and the starter sky | `Environment` |
@@ -89,10 +89,10 @@ To change the landscape, edit `tools/terrain_ops.json` (the operations are those
 
 ## Tests
 
-`tests/ridge.test.luau` and `tests/autoplay.test.luau` are project tests (Window > Test Runner in
+`tests/ridge.test.luau`, `tests/motion.test.luau` and `tests/autoplay.test.luau` are project tests (Window > Test Runner in
 Studio, or `gamut test samples/ridge_run`). They check that the beacons sit on the terrain on
 hilltops, that walking up to one lights its fire and glow and updates the HUD, that a checkpoint
-restores lit and unlit beacons, and that the autopilot lights all five. CTest runs them as
+restores lit and unlit beacons, that motion matching plays run frames while sprinting and idle frames at rest and hands jumps to the controller, and that the autopilot lights all five. CTest runs them as
 `gamut_sample_ridge_run_tests`.
 
 ## Art

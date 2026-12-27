@@ -69,6 +69,7 @@ any arguments and return `any`: completion and unknown-name checks work, argumen
 | 1.5 | `entity:embody_state`, `entity:embody_hit`, `entity:embody_injure`, `entity:embody_injury`, `entity:embody_heal`, `entity:embody_step`, `entity:embody_reset` (ADR-1321) | `gamut_script_api_1.5.json` |
 | 1.6 | `entity:interact`, `entity:interact_focus`, `entity:interactable_state` and the `on_interact` callback (ADR-1339) | `gamut_script_api_1.6.json` |
 | 1.7 | `entity:make_ik_rig`, `entity:remove_ik_rig` (ADR-1344) | `gamut_script_api_1.7.json` |
+| 1.8 | `entity:motion_matching` (ADR-1360) | `gamut_script_api_1.8.json` |
 The repository has no release tag yet, so 1.1 was extended in place by four commits after it was first frozen (2c44a8b, 4d0b22b, f3194ce and the ADR-0205 cloth commit). That is allowed while no engine with 1.1 has been released. After the first release, every addition needs a new minor version.
 
 ## For engine developers

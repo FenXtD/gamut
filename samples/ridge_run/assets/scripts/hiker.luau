@@ -1,7 +1,8 @@
 -- The hiker. Walks relative to the camera with "move_x"/"move_y" (WASD, arrows, left stick),
 -- sprints with "sprint" and jumps with "jump" over the terrain's collision. The child "Robot"
--- (the Mannequin M starter character) faces the direction of travel; its animation controller
--- blends Idle/Walk/Run from "speed" and plays the jump from "jump" and "grounded". "Dust" puffs on
+-- (the Mannequin M starter character) faces the direction of travel. On the ground motion
+-- matching animates it (its MotionMatching component); in the air its animation controller plays
+-- the jump from "jump" and "grounded". "Dust" puffs on
 -- take-off and landing.
 --
 -- Multiplayer: the hiker is the scene's player template (NetworkIdentity `player_template`), so
@@ -114,6 +115,15 @@ function Hiker:update(dt)
     if not self.robot then return end
     if ground_speed > 0.3 then self.robot.rotation = vector.create(0, math.deg(math.atan2(d.x, d.z)), 0) end
     self.air_time = grounded and 0 or self.air_time + dt
+    -- On the ground the body's MotionMatching component picks locomotion frames from the
+    -- Idle/Walk/Run/Sprint clips; in the air it hands over to the animation controller, which
+    -- plays the jump and fall.
+    if jumped then self.since_jump = 0 else self.since_jump = (self.since_jump or 10) + dt end
+    local matching = self.air_time < 0.15 and self.since_jump > 0.3
+    if matching ~= self.matching and self.robot:get("MotionMatching") then
+        self.matching = matching
+        self.robot:set("MotionMatching", { enabled = matching })
+    end
     self.robot:set_anim_param("speed", ground_speed)
     self.robot:set_anim_param("grounded", self.air_time < 0.15)
     if jumped then self.robot:anim_trigger("jump") end

@@ -5,6 +5,7 @@
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/animation/hand_pose.hpp"
 #include "gamut/animation/body_shape.hpp"
+#include "gamut/animation/motion_matching.hpp"
 
 namespace gamut::script::detail {
 
@@ -1704,6 +1705,39 @@ int entity_animation_clips(lua_State* L) {
     return 1;
 }
 
+
+// entity:motion_matching() -> {active, error, clip, time, cost, speed, rate, database_frames,
+// switches}? (ADR-1360). nil when the entity has no MotionMatching component.
+int entity_motion_matching(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    if (!s.world().has<animation::MotionMatchingComponent>(e)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    animation::MotionMatchingStatus st;
+    if (auto* sys = animation::system_of(s)) st = sys->motion_matching_status(s, e);
+    lua_createtable(L, 0, 9);
+    lua_pushboolean(L, st.active);
+    lua_setfield(L, -2, "active");
+    lua_pushstring(L, st.error.c_str());
+    lua_setfield(L, -2, "error");
+    lua_pushstring(L, st.clip.c_str());
+    lua_setfield(L, -2, "clip");
+    lua_pushnumber(L, st.time);
+    lua_setfield(L, -2, "time");
+    lua_pushnumber(L, st.cost);
+    lua_setfield(L, -2, "cost");
+    lua_pushnumber(L, st.speed);
+    lua_setfield(L, -2, "speed");
+    lua_pushnumber(L, st.rate);
+    lua_setfield(L, -2, "rate");
+    lua_pushnumber(L, static_cast<double>(st.database_frames));
+    lua_setfield(L, -2, "database_frames");
+    lua_pushnumber(L, static_cast<double>(st.switches));
+    lua_setfield(L, -2, "switches");
+    return 1;
+}
 
 // entity:play_sprite(clip, restart?) -> bool. Plays a clip of the entity's SpriteAnimator sheet.
 int entity_play_sprite(lua_State* L) {

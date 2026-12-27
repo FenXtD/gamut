@@ -14087,3 +14087,17 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 - **Catalog.** The technology catalog's Network Runtime row says Usable. Two stale labels there are fixed too: Gamut Anatomy (Usable since ADR-1347) and visual scripting in the Logic Framework row (Usable since ADR-1338).
 
 **Consequences:** A shipped sample and a CI test now cover server-authoritative rules, network variables on level entities, player templates and prediction over a lossy link end to end. The autopilot is predicted on the client too, so its stuck detection can make different choices from the server's: the first run saw 706 corrections for the loopback client and 88 for the delayed one, without affecting the result. The test runs over loopback only, as before, and checkpoints remain offline only.
+
+### ADR-1360: Motion matching from script and in Ridge Run; Motion matching becomes Usable
+
+**Status:** Accepted
+
+**Context:** Motion matching (ADR-0366) was Experimental. It works and has engine tests and a benchmark (ADR-0475), but no template or sample used it, and scripts could not see what it was doing: `AnimationSystem::motion_matching_status` existed only in C++, so a game could neither test nor react to it.
+
+**Decision:**
+- **`entity:motion_matching()`.** A new Entity method (script API 1.8, `gamut_script_api_1.8.json`) returns `{active, error, clip, time, cost, speed, rate, database_frames, switches}` from `motion_matching_status`, or nil when the entity has no MotionMatching component. The component itself is switched with the existing `entity:set("MotionMatching", {enabled = ...})`.
+- **Ridge Run uses it.** The hiker's body (the Mannequin M child "Robot") gets a MotionMatching component over Idle, Idle_Shift, Walk, Walk_Start, Walk_Stop, Run, Run_Start, Run_Stop and Sprint, following the character's movement. The locomotion controller stays: the hiker script turns motion matching off from take-off (and for 0.3 s after a jump) until it has been on the ground for 0.15 s, so jumps and falls still play the controller's Jump and Fall states.
+- **Tests.** `tests/motion.test.luau` holds W and Left Shift for 2.5 s and expects a desired speed above 3 m/s, a Run or Sprint clip and at least one switch; after releasing for 2.5 s it expects an Idle clip and more switches. A second case jumps and checks the component is off in the air and back on after landing. With MotionMatching removed from the scene both fail. The sample's project test CTest now expects six passing cases.
+- **Maturity.** Motion matching moves from Experimental to Usable; its limitations are unchanged. The technology catalog's Motion System row follows.
+
+**Consequences:** Motion matching now runs in a shipped sample on a real skinned character with the full starter locomotion set, in CI, offline and in the co-op session. The sample does not exercise turns in place, strafing clips or root motion, and a client's proxies of other hikers judge airborne time from their height changes, so their hand-over to the controller can lag.

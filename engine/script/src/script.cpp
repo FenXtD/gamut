@@ -50,6 +50,7 @@ void open_gamut_libs(lua_State* L) {
                                 {"set_body", entity_set_body},
                                 {"body", entity_body},
                                 {"animation_clips", entity_animation_clips},
+                                {"motion_matching", entity_motion_matching},
                                 {"set_anim_param", entity_set_anim_param},
                                 {"anim_param", entity_anim_param},
                                 {"anim_trigger", entity_anim_trigger},

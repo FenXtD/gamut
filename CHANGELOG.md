@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: `entity:motion_matching()` (script API 1.8) returns what motion matching plays on an Animator entity: clip, time, cost, speed, rate, database size and switches. Ridge Run's hiker is animated by motion matching on the ground and hands jumps to its controller; two new project tests check it. Motion matching is now Usable (ADR-1360).
 - Added: Ridge Run is a co-op multiplayer game: the hiker is the player template, the server lights beacons through network variables and every machine shows them. New CTest `gamut_sample_ridge_run_multiplayer` (`samples/run_multiplayer_sample_test.cmake`) runs `gamut serve` and two autopilot clients over loopback UDP, one with 40 ms latency, jitter and 5 % loss, and checks both clients' saved scenes show all five beacons lit. Networking is now Usable (ADR-1359).
 - Data tables gain `vec2`, `vec3`, `color` (hex `#RRGGBB` or linear RGB) and `list` (semicolon-separated strings) cell types; scripts get vectors and string arrays (ADR-1358).
 - Changed: Particles / VFX is now Usable (ADR-1357): the 3D template and the Robot Arena, Ridge Run and showcase samples use emitters, and Ridge Run's project tests check that a lit beacon's fire emits live particles (and that an unlit one has none). The technology catalog's Worldstream row now shows terrain as Usable (ADR-1354).

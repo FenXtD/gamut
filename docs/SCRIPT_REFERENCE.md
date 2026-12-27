@@ -156,6 +156,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:play_animation(clip, fade?, restart = false) -> boolean`: cross-fades the Animator to a clip.
 - `entity:animation() -> {valid, clip, time, duration, playing, looping, finished, blend, controlled, state, normalized_time}`
 - `entity:animation_clips() -> {string}`: empty until the model has loaded.
+- `entity:motion_matching() -> {active, error, clip, time, cost, speed, rate, database_frames, switches}?`: what motion matching is playing on this Animator entity (ADR-1360): the clip and time, the cost of the last match, the desired speed in m/s, the playback rate, the pose database size and the switches since the component started. nil without a MotionMatching component; `active` is false while it is disabled or the model is loading, and `error` says why a database could not be built.
 - `entity:set_anim_param(name, value) -> boolean`: a number or boolean controller parameter.
 - `entity:anim_param(name) -> number | boolean | nil`
 - `entity:anim_trigger(name) -> boolean`: sets a trigger parameter.

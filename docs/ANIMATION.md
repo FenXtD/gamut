@@ -718,7 +718,7 @@ speed so feet slide less.
 Characters with the same model share one database. `AnimationSystem::motion_matching_status`
 reports the clip and time playing, the match cost, the speed, the playback rate and the number of
 switches; `AnimationStats::motion_matching` counts characters, searches and switches per update.
-Disabling the component hands the character back to its clip or controller.
+Disabling the component hands the character back to its clip or controller. Scripts read the same status with `entity:motion_matching()` and switch the component with `entity:set("MotionMatching", { enabled = ... })`; the Ridge Run sample animates its hiker this way on the ground and hands over to the controller for jumps (ADR-1360).
 
 ## Editor
 

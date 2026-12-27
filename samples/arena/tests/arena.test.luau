@@ -3,8 +3,6 @@ local T = {}
 T.scene = "scenes/main.vscene"
 T.timeout = 900
 
-local function robots() return scene.query("BodyShape") end
-
 local function status_text()
     local s = scene.find("Status Text")
     return s and s:get("UiText").text or ""

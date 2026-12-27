@@ -902,6 +902,7 @@ int entity_body(lua_State* L);
 int entity_set_hand_curl(lua_State* L);
 int entity_hand_pose(lua_State* L);
 int entity_animation_clips(lua_State* L);
+int entity_motion_matching(lua_State* L);
 int entity_set_anim_param(lua_State* L);
 int entity_anim_param(lua_State* L);
 int entity_anim_trigger(lua_State* L);
