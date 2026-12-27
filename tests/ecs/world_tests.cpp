@@ -413,3 +413,47 @@ TEST_CASE("ecs: create_with constructs all components in one archetype") {
     }
     CHECK(Tracked::live == 0);
 }
+
+// ADR-1302: add<T>(e, value) and create_with(values...) may be given a reference to a component
+// stored in the very archetype the entity moves into (or leaves). Constructing the new component
+// after the move read that reference after its column had reallocated (or the row had been
+// swapped away): a use-after-free, visible here as a moved-from (empty) string.
+TEST_CASE("add and create_with copy from components the structural change relocates") {
+    World w;
+    const std::string long_name(64, 'x'); // heap-allocated, so a moved-from copy is empty
+    // Fill the {Named} archetype exactly to its first capacity (16 rows) so the next row grows it.
+    std::vector<Entity> named;
+    for (int i = 0; i < 16; ++i) {
+        const Entity e = w.create();
+        w.add<Named>(e, Named{long_name + std::to_string(i)});
+        named.push_back(e);
+    }
+    const Entity fresh = w.create();
+    w.add<Named>(fresh, *w.get<Named>(named[3])); // grows {Named} while copying from it
+    CHECK(w.get<Named>(fresh)->name == long_name + "3");
+    CHECK(w.get<Named>(named[3])->name == long_name + "3");
+
+    // Leaving an archetype swaps its last row into the hole: building the new component from a
+    // field of that last row while `mover` leaves {Label} must still see the value.
+    struct Label {
+        std::string text;
+    };
+    World v;
+    std::vector<Entity> labels;
+    for (int i = 0; i < 4; ++i) {
+        const Entity e = v.create();
+        v.add<Label>(e, Label{long_name + std::to_string(i)});
+        labels.push_back(e);
+    }
+    v.add<Named>(labels[0], v.get<Label>(labels[3])->text); // labels[0] leaves {Label}
+    CHECK(v.get<Named>(labels[0])->name == long_name + "3");
+    CHECK(v.get<Label>(labels[3])->text == long_name + "3");
+
+    // create_with into an archetype at capacity, copying from a row of it.
+    World u;
+    std::vector<Entity> rows;
+    for (int i = 0; i < 16; ++i) rows.push_back(u.create_with(Named{long_name + std::to_string(i)}));
+    const Entity copy = u.create_with(*u.get<Named>(rows[5]));
+    CHECK(u.get<Named>(copy)->name == long_name + "5");
+    CHECK(u.get<Named>(rows[5])->name == long_name + "5");
+}

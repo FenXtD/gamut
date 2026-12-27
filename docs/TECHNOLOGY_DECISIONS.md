@@ -13093,3 +13093,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** Saving the physics world's internal joint table would tie saves to Jolt and Box2D internals. The component is Gamut's contract.
 - **Evidence:** `gamut_physics_tests` "joints break above break_force..." and "2D joints break..." (extended), plus "a broken joint stays broken in a restored world (ADR-1301)" in 3D and 2D: the scene is serialised, restored into a new world, and the body falls instead of hanging. All 13 joint cases and the full physics suite pass.
 - **Consequences:** Behaviour change: to repair a broken joint, clear `broken`. Scenes saved before this change load with `broken = false`.
+
+### ADR-1302: ECS adds build their value before the structural change
+
+- **Status:** Accepted (2026-12-27).
+- **Context:**
+  - `World::add<T>(e, args...)` moved `e` to its new archetype first, then constructed `T` from `args`.
+  - When `args` referred to a component stored in the destination archetype, the move could reallocate that column: for example `add<Name>(b, *get<Name>(a))` with the archetype at capacity. When `args` referred to the last row of the archetype `e` leaves, the swap-remove moved it away.
+  - Either way the constructor read destroyed memory, a use-after-free. `create_with(values...)` had the same problem through `create_in`.
+  - Reproduced: with a 64-character string, the copy came out empty in all three cases.
+- **Decision:**
+  - `add` with arguments constructs a `T` first, then move-constructs it into the new row.
+  - `create_with` stages its values in a tuple before creating the row.
+  - The no-argument `add` path, `add_raw` and the command buffer (which already holds values) are unchanged.
+- **Alternatives:** Detecting aliasing by address works only for whole components, not for fields or other arguments that point into a column. Reserving before the move does not cover the swap-remove case.
+- **Evidence:** `gamut_ecs_tests` "add and create_with copy from components the structural change relocates" failed (3 of 6 checks) before the change and passes after; the full ECS suite (15 cases) and every dependent suite pass.
+- **Consequences:** One extra move per component on these paths. Its cost is not benchmarked: the sandbox build is Debug, and a Release benchmark is still to do.

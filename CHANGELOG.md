@@ -10,6 +10,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 ## [Unreleased]
 
 - Security: snapshot packets with deltas larger than any real position or rotation change, or a tenth varint byte carrying more than bit 63, are now rejected. A hostile server can no longer trigger signed overflow in the client's snapshot decoder (ADR-1299).
+- Fixed: copying a component from another entity with `World::add<T>(e, *get<T>(other))` or `create_with(*get<T>(other))` could read freed memory when the move into the archetype reallocated it, giving empty or garbage values; the value is now built before the entity moves (ADR-1302).
 - Fixed: the microphone's capture callback no longer waits for the game thread; while the detector is busy it queues up to one second of samples and counts any it has to drop (`Microphone::realtime_dropped()`, ADR-1300).
 - Changed: a broken joint now stays broken through saves, checkpoints and rewinds. `JointComponent::broken` and `Joint2DComponent::broken` record the break; clear `broken` to join it again. Editing other joint fields no longer repairs a broken joint (ADR-1301).
 - Fixed: TAA no longer washes out fine textures while the camera moves slowly: the current frame counts more where reprojection lands between history texels, so a checker under a dolly keeps its contrast (dolly error about 30 % lower at High) and panned fences step less (`RenderSettings::taa_resample_weight`, 0 restores the old behaviour, ADR-1298).

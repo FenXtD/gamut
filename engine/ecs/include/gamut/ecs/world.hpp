@@ -317,11 +317,14 @@ public:
             ref = T{std::forward<Args>(args)...};
             return ref;
         }
-        void* dst = add_raw_uninitialized(e, id);
         if constexpr (sizeof...(Args) == 0) {
-            return *new (dst) T();
+            return *new (add_raw_uninitialized(e, id)) T();
         } else {
-            return *new (dst) T{std::forward<Args>(args)...};
+            // `args` may refer into a column the move below reallocates or swap-removes from
+            // (e.g. add<T>(b, *get<T>(a))), so build the value before the structural change
+            // (ADR-1302).
+            T value{std::forward<Args>(args)...};
+            return *new (add_raw_uninitialized(e, id)) T(std::move(value));
         }
     }
     template <typename T>
@@ -489,11 +492,17 @@ Entity World::create_with(Ts&&... values) {
         GAMUT_ASSERT(!sig.test(id), "create_with: duplicate component type");
         sig.set(id);
     }
+    // `values` may refer into the columns create_in reallocates (create_with(*get<T>(other))), so
+    // materialise them before the row exists (ADR-1302).
+    std::tuple<std::remove_cvref_t<Ts>...> staged(std::forward<Ts>(values)...);
     Archetype* a = archetype_for(sig);
     const Entity e = create_in(a);
     const std::uint32_t row = records_[e.index].row;
-    std::size_t i = 0;
-    (new (a->column(a->column_index(ids[i++])).at(row)) std::remove_cvref_t<Ts>(std::forward<Ts>(values)), ...);
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+        ((new (a->column(a->column_index(ids[I])).at(row))
+              std::tuple_element_t<I, decltype(staged)>(std::move(std::get<I>(staged)))),
+         ...);
+    }(std::index_sequence_for<Ts...>{});
     return e;
 }
 
