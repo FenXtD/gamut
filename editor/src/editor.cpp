@@ -803,7 +803,7 @@ void Editor::delete_selected() {
 
 std::string next_copy_name(std::string_view name, const std::function<bool(std::string_view)>& taken) {
     // "Crate_01" -> "Crate_02" (digits keep their width), "Lamp (1)" -> "Lamp (2)", else "Lamp (1)".
-    std::string stem(name), suffix;
+    std::string stem(name);
     long long n = 0;
     std::size_t width = 0;
     bool paren = false;
