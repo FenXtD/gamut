@@ -89,7 +89,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [gate, web]
+    needs: gate
     strategy:
       fail-fast: false
       matrix:
@@ -172,7 +172,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [gate, build]
+    needs: [gate, web, build]
     if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
