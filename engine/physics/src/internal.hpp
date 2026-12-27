@@ -119,6 +119,7 @@ public:
     virtual void move_character(Entity e, math::Vec3 v) = 0;
     virtual bool jump_character(Entity e, float speed) = 0;
     virtual bool set_character_height(Entity e, float height) = 0;
+    virtual bool set_character_size(Entity e, float height, float radius) = 0;
     [[nodiscard]] virtual std::optional<bool> touching(const scene::Scene& scene, Entity a, Entity b, float margin) const = 0;
     [[nodiscard]] virtual CharacterState character_state(Entity e) const = 0;
     [[nodiscard]] virtual JointState joint_state(Entity e) const = 0;

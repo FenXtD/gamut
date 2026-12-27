@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Behaviours (ADR-0120): no-code gameplay components played headlessly with real physics.
+#include "gamut/animation/body_shape.hpp"
 #include "gamut/animation/animation.hpp"
 #include "gamut/audio/audio.hpp"
 #include "gamut/core/fs.hpp"
@@ -1351,6 +1352,54 @@ TEST_CASE("behaviours: an Animate trigger opens and closes an animated door and 
     const int before = fired;
     g.run(3);
     CHECK(fired == before + 1);
+}
+
+TEST_CASE("behaviours: a BodyShape sizes the character capsule it drives (ADR-1382)") {
+    Game g;
+    const Entity ground = g.scene.create("Ground");
+    g.scene.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    physics::ColliderComponent gc;
+    gc.size = {80, 1, 80};
+    g.scene.world().add<physics::ColliderComponent>(ground, gc);
+    const Entity npc = g.scene.create("Giant");
+    g.scene.world().add<physics::CharacterControllerComponent>(npc); // 1.8 m, radius 0.3
+    const Entity model = g.scene.create("Model", npc);
+    auto& body = g.scene.world().add<animation::BodyShapeComponent>(model);
+    body.height = 1.25f;
+    body.weight = 1; // heavy: wider
+    g.run(3);
+    const physics::CharacterState st = g.world->character_state(npc);
+    CHECK(st.height == doctest::Approx(1.8f * 1.25f).epsilon(0.01));
+    CHECK(st.radius == doctest::Approx(0.3f * 1.25f * 1.15f).epsilon(0.01));
+    // Longer legs make it taller still; back to neutral restores the authored capsule.
+    body.legs = 1.2f;
+    g.run(2);
+    CHECK(g.world->character_state(npc).height == doctest::Approx(1.8f * 1.25f * 1.1f).epsilon(0.01));
+    body = animation::BodyShapeComponent{};
+    g.run(2);
+    CHECK(g.world->character_state(npc).height == doctest::Approx(1.8f).epsilon(0.01));
+    CHECK(g.world->character_state(npc).radius == doctest::Approx(0.3f).epsilon(0.01));
+    // Growing waits for headroom: under a 2 m ceiling a 1.5x body stays at its old size.
+    const Entity roof = g.scene.create("Roof");
+    g.scene.world().get<Transform>(roof)->position = {0, 2.5f, 0};
+    physics::ColliderComponent rc;
+    rc.size = {10, 1, 10};
+    g.scene.world().add<physics::ColliderComponent>(roof, rc);
+    g.run(2);
+    g.scene.world().get<animation::BodyShapeComponent>(model)->height = 1.5f;
+    g.run(3);
+    CHECK(g.world->character_state(npc).height < 2.05f);
+    // A first-person player with a child's body stands, and crouches, at the smaller size.
+    const Entity hero = g.scene.create("Player");
+    g.scene.world().get<Transform>(hero)->position = {20, 0, 0};
+    auto& fp = g.scene.world().add<FirstPersonMovementComponent>(hero);
+    fp.head_bob = 0;
+    fp.sway = 0;
+    g.scene.world().add<animation::BodyShapeComponent>(hero).height = 0.6f;
+    g.run(5);
+    REQUIRE(g.scene.world().has<physics::CharacterControllerComponent>(hero));
+    const float stand = g.scene.world().get<physics::CharacterControllerComponent>(hero)->height;
+    CHECK(g.world->character_state(hero).height == doctest::Approx(stand * 0.6f).epsilon(0.01));
 }
 
 TEST_CASE("behaviours: first-person crouch shrinks the capsule to pass under low gaps and stays down beneath them") {

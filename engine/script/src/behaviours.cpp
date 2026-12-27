@@ -7,6 +7,7 @@
 #include "script_internal.hpp"
 
 #include "gamut/animation/animation.hpp"
+#include "gamut/animation/body_shape.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/gameui/accessibility.hpp"
@@ -997,6 +998,53 @@ void first_person_look(ScriptHost::Impl& h, Scene& s, float dt) {
     gameplay::set_mouse_capture_by_behaviours(s, want);
 }
 
+// Body shape fit (ADR-1382): how much a BodyShape on the character (on its entity or a model
+// under it) stretches the standing height and widens the capsule. Height follows overall scale
+// and the head, neck, torso and leg lengths by their share of a standing human; the radius
+// follows overall scale, shoulder, chest, waist and hip width, weight and muscle.
+struct BodyFit {
+    float height{1}, radius{1};
+};
+
+BodyFit body_fit(Scene& s, Entity e) {
+    const animation::BodyShapeComponent* b = nullptr;
+    std::vector<Entity> todo{e};
+    for (std::size_t i = 0; i < todo.size() && i < 256 && !b; ++i) {
+        b = s.world().get<animation::BodyShapeComponent>(todo[i]);
+        for (const Entity c : s.children(todo[i])) todo.push_back(c);
+    }
+    if (!b || !b->enabled) return {};
+    const auto c = [](float v, float lo, float hi) { return math::clamp(std::isfinite(v) ? v : 1.0f, lo, hi); };
+    const float scale = c(b->height, 0.5f, 1.5f);
+    const float stature = 0.10f * c(b->head, 0.5f, 2) + 0.04f * c(b->neck, 0.5f, 2) + 0.30f * c(b->torso, 0.5f, 2) +
+                          0.50f * c(b->legs, 0.5f, 2) + 0.06f;
+    const float width = 0.4f * c(b->shoulders, 0.5f, 2) + 0.2f * c(b->chest, 0.5f, 2) + 0.2f * c(b->waist, 0.5f, 2) +
+                        0.2f * c(b->hips, 0.5f, 2);
+    const float bulk = (0.85f + 0.3f * c(b->weight, 0, 1)) * (0.95f + 0.1f * c(b->muscle, 0, 1));
+    return {scale * stature, scale * width * bulk};
+}
+
+// Characters without first-person movement (that one fits while crouching) take their body's
+// size; growing waits until there is room.
+void fit_characters(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw) {
+    if (!pw) return;
+    if (s.world().count<animation::BodyShapeComponent>() == 0 && !h.behaviours.bodies_fitted) return;
+    h.behaviours.bodies_fitted = true;
+    std::vector<Entity> list;
+    s.world().each<physics::CharacterControllerComponent>([&](Entity e, physics::CharacterControllerComponent&) {
+        if (!s.world().has<FirstPersonMovementComponent>(e)) list.push_back(e);
+    });
+    for (const Entity e : list) {
+        const physics::CharacterState st = pw->character_state(e);
+        const auto* cc = s.world().get<physics::CharacterControllerComponent>(e);
+        if (!st.valid || st.height <= 0 || !cc) continue;
+        const BodyFit f = body_fit(s, e);
+        const float height = cc->height * f.height, radius = cc->radius * f.radius;
+        if (std::abs(st.height - height) > 1e-3f || std::abs(st.radius - radius) > 1e-3f)
+            (void)pw->set_character_size(e, height, radius);
+    }
+}
+
 void first_person_step(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, Entity e, float dt, bool active) {
     const gameplay::InputSource* in = active ? input_for(h, e) : nullptr;
     auto* m = s.world().get<FirstPersonMovementComponent>(e);
@@ -1013,11 +1061,14 @@ void first_person_step(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw,
     // standing back up waits until there is headroom, so ducking under a low gap works.
     if (has_character(pw, e))
         if (const auto* cc = s.world().get<physics::CharacterControllerComponent>(e)) {
-            const float stand = cc->height;
+            const BodyFit fit = body_fit(s, e); // ADR-1382: a reshaped body stands taller or wider
+            const float stand = cc->height * fit.height;
+            const float radius = cc->radius * fit.radius;
             const float ratio = m->eye_height > 0.01f ? math::clamp(m->crouch_eye_height / m->eye_height, 0.0f, 1.0f) : 1.0f;
             const float target = want_crouch ? stand * ratio : stand;
-            const float current = pw->character_state(e).height;
-            if (current > 0 && std::abs(current - target) > 1e-3f && !pw->set_character_height(e, target) && !want_crouch)
+            const physics::CharacterState st = pw->character_state(e);
+            if (st.height > 0 && (std::abs(st.height - target) > 1e-3f || std::abs(st.radius - radius) > 1e-3f) &&
+                !pw->set_character_size(e, target, radius) && !want_crouch)
                 m->crouched = true; // blocked by a ceiling: stay down
         }
     const bool sprint = !m->crouched && m->sprint_speed > 0 && stick.y > 0.1f && action_down(h, in, m->sprint_action);
@@ -3337,6 +3388,7 @@ const animation::VoiceEnvelope* lip_sync_voice(ScriptHost::Impl& h, Entity e, co
 }
 
 void behaviours_fixed_update(ScriptHost::Impl& h, Scene& s, float dt) {
+    fit_characters(h, s, physics::world_of(s));
     if (!any_behaviour(s)) return;
     GAMUT_PROFILE_SCOPE("behaviours.fixed_update");
     ensure_start_snapshot(h, s);

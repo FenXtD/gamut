@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: A BodyShape on a 3D character (on its entity or its model) resizes the character controller capsule to the body's height, width and weight, including first-person crouching; `PhysicsWorld::set_character_size` resizes height and radius together (ADR-1382).
 - Added: Gamut renders MIMIC expression wrinkle maps: the importer reads the skin material's `gamut_wrinkles`, and a built-in surface shader blends WM1..3 and CM1..3 by the sixteen region masks from the face's morph weights each frame (ADR-1381).
 - Fixed: run-time pose correctives also reach model primitives without morph targets, whose CPU vertices model upload used to drop (ADR-1378).
 - Changed: 2D pickups, hazards, jump pads, checkpoints, goals and triggers are touched by their real Box2D collider shapes instead of their bounding boxes, and `PhysicsWorld::touching` compares 2D bodies (ADR-1380).

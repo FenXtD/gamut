@@ -676,6 +676,7 @@ struct CharacterState {
     float pending_jump{0};       // jump speed waiting for the next step, 0 = none
     float drop_through{0};       // 2D: seconds left ignoring one-way platforms
     float height{0};             // 3D: current capsule height (m), after set_character_height (ADR-1370)
+    float radius{0};             // 3D: current capsule radius (m), after set_character_size (ADR-1382)
 };
 
 struct JointState {
@@ -912,6 +913,9 @@ public:
     // the current size, when the taller capsule would overlap geometry (a low ceiling). The size
     // lasts until changed again or the character is rebuilt by a component edit.
     bool set_character_height(Entity e, float height);
+    // ADR-1382: resizes height and radius together (Body shape fits the capsule to a reshaped
+    // character). Same rules: feet stay put, growing either way fails where it would not fit.
+    bool set_character_size(Entity e, float height, float radius);
     // ADR-1376: whether the 3D collision shapes of `a` and `b` (bodies, characters or ragdoll
     // bones, placed at their entities' current world poses rather than the last step's) are
     // within `margin` metres of each other. nullopt when either has no 3D body, so callers can

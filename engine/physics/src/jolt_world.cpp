@@ -678,6 +678,7 @@ public:
         s.walk = from_jolt(c->second.desired);
         s.pending_jump = c->second.jump;
         s.height = c->second.height;
+        s.radius = c->second.radius;
         return s;
     }
     JointState joint_state(Entity e) const override {
@@ -1201,6 +1202,7 @@ private:
         JPH::Vec3 desired{JPH::Vec3::sZero()};
         float jump{0};
         float height{0}; // live capsule height (ADR-1370)
+        float radius{0}; // live capsule radius (ADR-1382)
         std::uint64_t seen{0};
     };
 
@@ -1712,23 +1714,30 @@ private:
     }
 
     bool set_character_height(Entity e, float height) override {
+        const auto it = chars_.find(e.bits());
+        return it != chars_.end() && set_character_size(e, height, it->second.radius);
+    }
+
+    bool set_character_size(Entity e, float height, float radius) override {
         auto it = chars_.find(e.bits());
-        if (it == chars_.end() || !std::isfinite(height)) return false;
+        if (it == chars_.end() || !std::isfinite(height) || !std::isfinite(radius)) return false;
         Character& c = it->second;
-        const float r = std::max(0.05f, c.comp.radius);
+        const float r = std::max(0.05f, radius);
         const float h = std::max(height, 2.0f * r + 0.02f);
-        if (std::abs(h - c.height) < 1e-4f) return true;
-        JPH::ShapeRefC shape = character_shape(c.comp.radius, h);
+        if (std::abs(h - c.height) < 1e-4f && std::abs(r - c.radius) < 1e-4f) return true;
+        JPH::ShapeRefC shape = character_shape(r, h);
         const JPH::ObjectLayer layer = make_layer(std::min<std::uint32_t>(c.comp.layer, 15u), c.comp.mask, true);
         const QueryBodyFilter bf(c.ch->GetInnerBodyID(), ragdoll_ids(e));
-        // Shrinking always fits; growing is refused if the taller capsule would sink more than a
-        // couple of centimetres into something.
-        const float max_penetration = h < c.height ? std::numeric_limits<float>::max() : 0.02f;
+        // Shrinking always fits; growing (taller or wider) is refused if the bigger capsule would
+        // sink more than a couple of centimetres into something.
+        const bool shrinking = h <= c.height + 1e-4f && r <= c.radius + 1e-4f;
+        const float max_penetration = shrinking ? std::numeric_limits<float>::max() : 0.02f;
         if (!c.ch->SetShape(shape, max_penetration, system_->GetDefaultBroadPhaseLayerFilter(layer), system_->GetDefaultLayerFilter(layer),
                             bf, {}, *temp_))
             return false;
         c.ch->SetInnerBodyShape(shape);
         c.height = h;
+        c.radius = r;
         return true;
     }
 
@@ -1736,6 +1745,7 @@ private:
         const float r = std::max(0.05f, comp.radius);
         JPH::ShapeRefC shape = character_shape(comp.radius, comp.height);
         out.height = std::max(comp.height, 2.0f * r + 0.02f);
+        out.radius = r;
         JPH::Ref<JPH::CharacterVirtualSettings> cs = new JPH::CharacterVirtualSettings();
         cs->mShape = shape;
         cs->mInnerBodyShape = shape; // a kinematic twin so raycasts, triggers and dynamic bodies see it

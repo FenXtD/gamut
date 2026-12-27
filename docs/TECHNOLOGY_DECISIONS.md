@@ -14422,3 +14422,14 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 - MIMIC faces wrinkle in Gamut from any animation source, at the cost of up to 10 extra texture fetches per skin pixel while expressions are active.
 - Wrinkle arrays add up to about 56 MB of GPU memory per wrinkled material at 1024², not counted by the residency budget.
 - The source wrinkle textures stay uploaded beside the arrays.
+
+### ADR-1382: Body shape fits the character capsule
+
+**Status:** Accepted
+
+**Context:** BodyShape (ADR-0352) reshapes the rendered skeleton, but the character controller kept its authored 1.8 m by 0.3 m capsule, so a giant walked through door frames its head should hit and a child could not fit through gaps sized for it.
+
+**Decision:** `PhysicsWorld::set_character_size(e, height, radius)` generalises ADR-1370's resize (`set_character_height` now keeps the current radius). Shrinking always applies; growing, taller or wider, is refused where the bigger capsule would penetrate by more than 2 cm. `CharacterState::radius` reports the live radius. Every fixed step, the behaviours fit each 3D character to the nearest BodyShape on it or under it. Height scales with overall height times the head, neck, torso and leg lengths weighted by their share of a standing human (0.10, 0.04, 0.30, 0.50, plus 0.06 fixed). Radius scales with overall height times shoulder, chest, waist and hip width (0.4, 0.2, 0.2, 0.2), times weight (0.85 to 1.15) and muscle (0.95 to 1.05). First-person crouching crouches from the fitted size. The pass does nothing until a scene has had a BodyShape.
+
+**Consequences:** Reshaped characters collide at their visible size. Ragdolls, baked crowds and the first-person eye height still use the authored proportions.
+
