@@ -106,6 +106,13 @@ struct WaterVolume {
     WaterWaves waves;                          // all zero for a spectrum
     std::shared_ptr<const ocean::Field> ocean; // WaveModel::Spectrum: the tile at the water time
 };
+// The plane that best fits the surface over a footprint of half size `half` (world X and Z)
+// centred on `xz`: least squares through the centre and the four corners, so a body as long as
+// a wave no longer pitches with the slope under its middle. The height is the plane's at `xz`;
+// an axis under 5 cm keeps the exact slope there. The Jacobian is the centre's, and
+// `center_height` (when given) receives the exact surface height at `xz`.
+[[nodiscard]] WaveSample sample_volume_plane(const WaterVolume& volume, math::Vec2 xz, math::Vec2 half,
+                                             float* center_height = nullptr);
 // World `xz` in the volume's local frame (metres from its centre along its yawed X and Z).
 [[nodiscard]] math::Vec2 volume_local(const WaterVolume& volume, math::Vec2 xz) noexcept;
 // Whether world `xz` lies inside the volume's (possibly yawed) rectangle.

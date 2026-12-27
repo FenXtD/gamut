@@ -171,6 +171,42 @@ TEST_CASE("water volumes: a yawed volume contains points along its own axes") {
     CHECK(water_volumes(s)[0].yaw == doctest::Approx(0.0f).scale(1));
 }
 
+TEST_CASE("water volumes: the surface plane fitted over a footprint (ADR-1346)") {
+    register_components();
+    Scene s;
+    const Entity sea = s.create("Sea");
+    auto& w = s.world().add<WaterComponent>(sea);
+    w.wave_height = 1.0f;
+    w.wavelength = 12.0f;
+    w.wave_direction = 0.0f;
+    w.size = {200, 200};
+    s.update_transforms();
+    const WaterVolume v = water_volumes(s)[0];
+    // A point footprint is the exact sample.
+    float centre = 0;
+    const WaveSample exact = sample_volume(v, {1.3f, 0.4f});
+    const WaveSample tiny = sample_volume_plane(v, {1.3f, 0.4f}, {0.01f, 0.01f}, &centre);
+    CHECK(tiny.height == doctest::Approx(exact.height));
+    CHECK(tiny.normal.x == doctest::Approx(exact.normal.x));
+    CHECK(centre == doctest::Approx(exact.height));
+    // A small footprint matches the exact tangent plane closely.
+    const WaveSample small = sample_volume_plane(v, {1.3f, 0.4f}, {0.3f, 0.3f});
+    CHECK(small.normal.x == doctest::Approx(exact.normal.x).epsilon(0.08).scale(1));
+    CHECK(small.height == doctest::Approx(exact.height).epsilon(0.05).scale(1));
+    // Over a footprint as long as the swell, crests and troughs cancel: the plane is far flatter
+    // than the steepest slope, and its height is the mean surface over the footprint.
+    float steepest = 0, flattest_fit = 0;
+    for (int i = 0; i < 24; ++i) {
+        const math::Vec2 at{0.5f * static_cast<float>(i), 0};
+        steepest = std::max(steepest, std::abs(sample_volume(v, at).normal.x));
+        flattest_fit = std::max(flattest_fit, std::abs(sample_volume_plane(v, at, {6, 1.5f}, &centre).normal.x));
+        CHECK(centre == doctest::Approx(sample_volume(v, at).height));
+    }
+    CHECK(flattest_fit < steepest * 0.6f);
+    // Non-finite footprints fall back to the exact sample.
+    CHECK(sample_volume_plane(v, {1.3f, 0.4f}, {NAN, INFINITY}).height == doctest::Approx(exact.height));
+}
+
 TEST_CASE("water component: reflected and saved") {
     register_components();
     Scene s;

@@ -492,6 +492,7 @@ private:
             const float g_len = b2Length(g);
             const b2Vec2 up = g_len > 1e-6f ? b2MulSV(-1.0f / g_len, g) : b2Vec2{0, 1};
             Poly poly, outline;
+            std::vector<Poly> polys;
             for (auto& [key, b] : bodies_) {
                 if (b.type != b2_dynamicBody || !b2Body_IsValid(b.body)) continue;
                 const b2WorldTransform xf = b2Body_GetTransform(b.body);
@@ -503,7 +504,19 @@ private:
                         break;
                     }
                 if (!vol) continue;
-                const gameplay::WaveSample ws = gameplay::sample_volume(*vol, {c.x, vol->center.z});
+                // The body's solid shapes as world polygons; their X reach sizes the wave fit.
+                polys.clear();
+                float reach = 0;
+                for (const b2ShapeId sh : b.shapes) {
+                    if (!b2Shape_IsValid(sh) || b2Shape_IsSensor(sh)) continue;
+                    shape_polygon(sh, xf, poly);
+                    if (poly.size() < 3) continue;
+                    for (const b2Vec2& q : poly) reach = std::max(reach, std::abs(q.x - c.x));
+                    polys.push_back(poly);
+                }
+                if (polys.empty()) continue;
+                float centre_height = 0;
+                const gameplay::WaveSample ws = gameplay::sample_volume_plane(*vol, {c.x, vol->center.z}, {reach, 0}, &centre_height);
                 const float surface = vol->center.y + ws.height;
                 b2Vec2 n{ws.normal.x, ws.normal.y};
                 const float nl = b2Length(n);
@@ -512,15 +525,12 @@ private:
                 float total = 0, under = 0;
                 b2Vec2 moment{0, 0};
                 outline.clear();
-                for (const b2ShapeId sh : b.shapes) {
-                    if (!b2Shape_IsValid(sh) || b2Shape_IsSensor(sh)) continue;
-                    shape_polygon(sh, xf, poly);
-                    if (poly.size() < 3) continue;
-                    outline.insert(outline.end(), poly.begin(), poly.end());
+                for (const Poly& pg : polys) {
+                    outline.insert(outline.end(), pg.begin(), pg.end());
                     float full = 0, part = 0;
                     b2Vec2 cen{0, 0};
-                    clip_below(poly, {0, -1e9f}, {0, -1}, full, cen); // whole area
-                    clip_below(poly, at, n, part, cen);
+                    clip_below(pg, {0, -1e9f}, {0, -1}, full, cen); // whole area
+                    clip_below(pg, at, n, part, cen);
                     total += full;
                     under += part;
                     moment = b2Add(moment, b2MulSV(part, cen));
@@ -566,7 +576,7 @@ private:
                 WaterContact wc;
                 wc.water = vol->entity;
                 wc.submerged = fraction;
-                wc.surface = surface;
+                wc.surface = vol->center.y + centre_height;
                 wc.speed = b2Length(b2Body_GetLinearVelocity(b.body));
                 now[key] = wc;
             }

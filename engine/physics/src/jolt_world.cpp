@@ -1083,9 +1083,15 @@ private:
                         break;
                     }
                 if (!vol) continue;
-                const gameplay::WaveSample ws = gameplay::sample_volume(*vol, {c.GetX(), c.GetZ()});
+                const JPH::Vec3 half = box.GetExtent();
+                // The plane fitted over the body's footprint (ADR-1346) drives the forces; the
+                // contact reports the exact surface height at the body's centre.
+                float centre_height = 0;
+                const gameplay::WaveSample ws =
+                    gameplay::sample_volume_plane(*vol, {c.GetX(), c.GetZ()}, {half.GetX(), half.GetZ()}, &centre_height);
                 const float surface = vol->center.y + ws.height;
-                if (box.mMin.GetY() >= surface) continue;
+                const float rise = (std::abs(ws.normal.x) * half.GetX() + std::abs(ws.normal.z) * half.GetZ()) / std::max(ws.normal.y, 1e-3f);
+                if (box.mMin.GetY() >= surface + rise) continue;
                 JPH::BodyLockWrite lock(system_->GetBodyLockInterface(), body_id);
                 if (!lock.Succeeded()) continue;
                 JPH::Body& body = lock.GetBody();
@@ -1120,7 +1126,7 @@ private:
                 WaterContact wc;
                 wc.water = vol->entity;
                 wc.submerged = fraction;
-                wc.surface = surface;
+                wc.surface = vol->center.y + centre_height;
                 wc.speed = body.GetLinearVelocity().Length();
                 now[key] = wc;
             }

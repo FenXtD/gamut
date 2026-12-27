@@ -13875,3 +13875,24 @@ Water volumes (ADR-0095) took only the entity's position: a canal or river place
 **Consequences:**
 - Scenes whose Water entities were already rotated (with no effect before) now turn their volumes; unrotated water is unchanged.
 - The CPU and GPU agree on the footprint; tests cover queries, a turned pool floating a crate only inside its turned footprint, and the rendered strip and culling on the GPU.
+
+### ADR-1346: Buoyancy against a wave plane fitted over each body's footprint
+
+**Status:** Accepted
+
+**Context:**
+Buoyancy (ADR-0095, ADR-1341, ADR-1343) clipped each body against the tangent plane of the waves at its centre. That is right for a body much shorter than the waves, but a raft or boat as long as the swell then sees one steep ramp: on 12 m waves a 12 m raft pitched by up to 52 degrees and a 12 m 2D plank by 33, while a real hull spans crest and trough and stays nearly level. The limitations list also said capsules and cylinders inside compound colliders still float by their bounding box; the engine only builds compounds from convex hulls (ADR-0705), so that case cannot occur.
+
+**Decision:**
+- **Fitted plane:** `gameplay::sample_volume_plane(volume, xz, half, center_height)` samples the surface at the centre and the four corners of a `2 half` footprint and returns the least-squares plane through the five points (height = their mean, slope per axis = the corner differences over `4 half`). An axis shorter than 5 cm (or non-finite) keeps the exact slope at the centre, so small bodies behave as before.
+- **3D:** Jolt bodies use their world bounding box's X and Z half extents; the early-out compares the box bottom with the plane's highest point over the footprint, not its centre height.
+- **2D:** Box2D bodies use the largest horizontal reach of their solid shapes from the centre of mass.
+- **Contacts:** `WaterContact::surface` keeps reporting the exact surface height at the body's centre (scripts place splashes with it); only the forces use the plane.
+
+**Alternatives:** clipping each body against the true curved surface was rejected: Jolt's exact submerged volume works on a plane, and per-cell wave sampling for the ADR-1341 grids would cost up to 4,096 inverse-displacement solves per body per step. Fitting only along the wave direction was rejected: crossed wave sets (the default four waves span 60 degrees) tilt bodies on both axes.
+
+**Consequences:**
+- Long floating bodies ride the swell instead of see-sawing on every crest; the tests measure 18 degrees for the 12 m raft (52 before) and 13 for the 12 m plank (33 before).
+- Each floating body now costs five surface samples per step instead of one.
+- The surface is still one plane per body: hulls do not bend, and waves shorter than about half the body are averaged out of its motion rather than rocking its ends.
+

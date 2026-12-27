@@ -117,6 +117,37 @@ TEST_CASE("buoyancy: the current carries floating bodies; waves move them") {
     CHECK(lo > -1.5f);
 }
 
+TEST_CASE("buoyancy: a raft as long as the waves pitches by the plane fitted under it") {
+    // A 12 m raft on 12 m swell spans crests and troughs at once. With the wave plane taken at its
+    // centre it pitched by up to 52 degrees; fitted over its footprint (ADR-1346) it stays
+    // within about 20, and the contact still reports the exact surface at its centre.
+    Scene scene;
+    const Entity water = pool(scene, 1.2f);
+    auto& w = *scene.world().get<gameplay::WaterComponent>(water);
+    w.wavelength = 12.0f;
+    w.wave_direction = 0.0f;
+    const Entity raft = crate(scene, 0.5f * 1000.0f * 12 * 0.5f * 3, {0, 0.0f, 0}, {12, 0.5f, 3});
+    auto world = make_world();
+    float tilt = 0, worst = 0;
+    int wet = 0;
+    for (int i = 0; i < 900; ++i) {
+        gameplay::advance_water_time(scene, kDt);
+        world->step(scene, kDt);
+        if (i <= 180) continue;
+        const Transform& t = *scene.world().get<Transform>(raft);
+        tilt = std::max(tilt, std::acos(std::clamp(t.rotation.rotate(math::Vec3{0, 1, 0}).y, -1.0f, 1.0f)));
+        const WaterContact c = world->water_contact(raft);
+        if (c.water != water) continue;
+        ++wet;
+        const float expect = gameplay::sample_volume(gameplay::water_volumes(scene)[0], {t.position.x, t.position.z}).height;
+        worst = std::max(worst, std::abs(c.surface - expect));
+    }
+    MESSAGE("raft max tilt " << tilt * 57.2958f << " degrees, surface mismatch " << worst << " m");
+    CHECK(tilt < 0.45f);
+    CHECK(wet > 600);
+    CHECK(worst < 0.05f);
+}
+
 TEST_CASE("buoyancy: a yawed pool floats bodies along its own axes") {
     Scene scene;
     const Entity water = pool(scene);
@@ -348,4 +379,32 @@ TEST_CASE("buoyancy: the current carries floating 2D bodies (ADR-1343)") {
     CHECK(world->linear_velocity(raft).x == doctest::Approx(1.5f).epsilon(0.1));
     CHECK(scene.world().get<Transform>(raft)->position.x > 3.0f);
     CHECK(std::abs(scene.world().get<Transform>(raft)->position.y) < 0.5f);
+}
+
+TEST_CASE("buoyancy: a long 2D plank pitches by the wave line fitted along it (ADR-1346)") {
+    auto max_tilt = [](bool fitted_scene_has_waves) {
+        Scene scene;
+        const Entity water = pool(scene, fitted_scene_has_waves ? 1.2f : 0.0f);
+        auto& w = *scene.world().get<gameplay::WaterComponent>(water);
+        w.wavelength = 12.0f;
+        w.wave_direction = 0.0f;
+        const Entity plank = body_2d(scene, Collider2DComponent::Shape::Box, {12, 0.5f}, 0.5f, 3000.0f, {0, 0.2f});
+        auto world = make_world();
+        float tilt = 0;
+        int wet = 0;
+        for (int i = 0; i < 900; ++i) {
+            gameplay::advance_water_time(scene, kDt);
+            world->step(scene, kDt);
+            if (i <= 180) continue;
+            const math::Vec3 up = scene.world().get<Transform>(plank)->rotation.rotate(math::Vec3{0, 1, 0});
+            tilt = std::max(tilt, std::acos(std::clamp(up.y, -1.0f, 1.0f)));
+            wet += world->water_contact(plank).water == water;
+        }
+        CHECK(wet > 600); // briefly clear of the steepest troughs at most
+        return tilt;
+    };
+    const float calm = max_tilt(false), swell = max_tilt(true);
+    MESSAGE("plank max tilt calm " << calm * 57.2958f << ", swell " << swell * 57.2958f << " degrees");
+    CHECK(calm < 0.01f);
+    CHECK(swell < 0.45f);
 }

@@ -122,6 +122,34 @@ WaveSample sample_volume(const WaterVolume& v, math::Vec2 xz) {
     return {o.height, o.normal, o.jacobian};
 }
 
+WaveSample sample_volume_plane(const WaterVolume& v, math::Vec2 xz, math::Vec2 half, float* center_height) {
+    const WaveSample c = sample_volume(v, xz);
+    if (center_height) *center_height = c.height;
+    constexpr float kMinHalf = 0.05f;
+    const bool fit_x = std::isfinite(half.x) && half.x >= kMinHalf, fit_z = std::isfinite(half.y) && half.y >= kMinHalf;
+    if (!fit_x && !fit_z) return c;
+    const float hx = fit_x ? half.x : 0.0f, hz = fit_z ? half.y : 0.0f;
+    // Exact slopes at the centre, used for an axis too short to fit.
+    const float ny = std::max(c.normal.y, 1e-3f);
+    float slope_x = -c.normal.x / ny, slope_z = -c.normal.z / ny;
+    float sum = c.height, sx = 0, sz = 0;
+    for (int i = 0; i < 4; ++i) {
+        const float dx = (i & 1) ? 1.0f : -1.0f, dz = (i & 2) ? 1.0f : -1.0f;
+        const float h = sample_volume(v, {xz.x + dx * hx, xz.y + dz * hz}).height;
+        sum += h;
+        sx += dx * h;
+        sz += dz * h;
+    }
+    // Least squares h = a + b x + c z over the five symmetric points (sum of x^2 = 4 hx^2).
+    if (fit_x) slope_x = sx / (4.0f * hx);
+    if (fit_z) slope_z = sz / (4.0f * hz);
+    WaveSample out;
+    out.height = sum / 5.0f;
+    out.normal = math::normalize(math::Vec3{-slope_x, 1.0f, -slope_z});
+    out.jacobian = c.jacobian;
+    return out;
+}
+
 double water_time(scene::Scene& scene) {
     const auto* c = scene.world().resource<WaterClock>();
     return c ? c->time : 0.0;

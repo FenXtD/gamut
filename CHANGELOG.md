@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: floating bodies tilt with the wave plane fitted across their footprint instead of the slope under their centre, so long rafts and planks no longer rock as if each wave crest were a ramp (a 12 m raft on 12 m swell: 18 degrees instead of 52); `WaterContact::surface` still reports the exact height at the centre (ADR-1346).
 - Added: Water volumes turn with their entity's yaw: queries, buoyancy (3D and 2D), the drawn grid and its culling follow the rotated rectangle (ADR-1345).
 - Added: `entity:make_ik_rig(options?)` and `entity:remove_ik_rig()` script methods (script API 1.7); the Robot Arena player reaches for health orbs with hand IK, robots grab at the player and grow taller and bulkier each wave through `BodyShape` (ADR-1344).
 - Added: 2D bodies float in water, as 1 m thick slabs with drag, damping, currents and `water_entered`/`water_exited` events like 3D bodies (ADR-1343).
