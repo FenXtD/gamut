@@ -273,3 +273,63 @@ TEST_CASE("buoyancy: simulated ragdolls float by their bones (ADR-1341)") {
     CHECK(heavy_y < -3.0f); // denser than water: sinks
     CHECK(heavy_c.submerged == doctest::Approx(1.0f));
 }
+
+namespace {
+
+Entity body_2d(Scene& scene, Collider2DComponent::Shape shape, math::Vec2 size, float radius, float mass, math::Vec2 at) {
+    const Entity e = scene.create("Float2D");
+    scene.world().get<Transform>(e)->position = {at.x, at.y, 0};
+    Collider2DComponent c;
+    c.shape = shape;
+    c.size = size;
+    c.radius = radius;
+    scene.world().add<Collider2DComponent>(e, c);
+    RigidBody2DComponent rb;
+    rb.mass = mass;
+    scene.world().add<RigidBody2DComponent>(e, rb);
+    return e;
+}
+
+} // namespace
+
+TEST_CASE("buoyancy: 2D bodies float as 1 m thick slabs (ADR-1343)") {
+    Scene scene;
+    const Entity water = pool(scene);
+    std::vector<std::string> events;
+    (void)gameplay::listen(scene, "", [&](Scene&, const gameplay::GameplayEvent& ev) {
+        if (ev.name.rfind("water_", 0) == 0) events.push_back(ev.name);
+    });
+    // A 1 x 1 m crate of 500 kg floats half under; a 0.5 m circle of a quarter density a quarter.
+    const Entity crate2 = body_2d(scene, Collider2DComponent::Shape::Box, {1, 1}, 0.5f, 500.0f, {-6, 0.7f});
+    constexpr float kPi = 3.14159265f;
+    const Entity ball = body_2d(scene, Collider2DComponent::Shape::Circle, {1, 1}, 0.5f, 250.0f * kPi * 0.25f, {0, 0.7f});
+    const Entity rock = body_2d(scene, Collider2DComponent::Shape::Box, {0.5f, 0.5f}, 0.5f, 2000.0f, {6, 2});
+    auto world = make_world();
+    for (int i = 0; i < 900; ++i) world->step(scene, kDt);
+    CHECK(std::abs(scene.world().get<Transform>(crate2)->position.y) < 0.03f);
+    const WaterContact cc = world->water_contact(crate2);
+    CHECK(cc.water == water);
+    CHECK(cc.submerged == doctest::Approx(0.5f).epsilon(0.05));
+    CHECK(world->water_contact(ball).submerged == doctest::Approx(0.25f).epsilon(0.08));
+    CHECK(scene.world().get<Transform>(ball)->position.y > 0.1f);
+    CHECK(scene.world().get<Transform>(rock)->position.y < -5.0f);
+    CHECK(world->water_contact(rock).submerged == doctest::Approx(1.0f));
+    CHECK(std::count(events.begin(), events.end(), "water_entered") == 3);
+    // Out of the water: exited, no contact.
+    scene.world().get<Transform>(crate2)->position = {60, 5, 0};
+    world->step(scene, kDt);
+    world->step(scene, kDt);
+    CHECK(world->water_contact(crate2).water.is_null());
+    CHECK(std::count(events.begin(), events.end(), "water_exited") == 1);
+}
+
+TEST_CASE("buoyancy: the current carries floating 2D bodies (ADR-1343)") {
+    Scene scene;
+    pool(scene, 0.0f, {1.5f, 0});
+    const Entity raft = body_2d(scene, Collider2DComponent::Shape::Box, {2.0f, 0.4f}, 0.5f, 300.0f, {0, 1});
+    auto world = make_world();
+    for (int i = 0; i < 360; ++i) world->step(scene, kDt);
+    CHECK(world->linear_velocity(raft).x == doctest::Approx(1.5f).epsilon(0.1));
+    CHECK(scene.world().get<Transform>(raft)->position.x > 3.0f);
+    CHECK(std::abs(scene.world().get<Transform>(raft)->position.y) < 0.5f);
+}

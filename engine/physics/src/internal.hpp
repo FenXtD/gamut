@@ -170,6 +170,8 @@ public:
     [[nodiscard]] virtual bool has_joint(Entity e) const = 0;
     [[nodiscard]] virtual JointState joint_state(Entity e) const = 0;
     virtual void set_joint_motor(Entity e, bool enabled, float speed) = 0;
+    // Buoyancy (ADR-1343): the 2D body's last water contact.
+    [[nodiscard]] virtual WaterContact water_contact(Entity e) const = 0;
     virtual void set_gravity(math::Vec2 g) = 0;
     [[nodiscard]] virtual math::Vec2 gravity() const = 0;
     virtual void stats(PhysicsStats& out) const = 0;

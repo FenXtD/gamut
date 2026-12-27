@@ -5,6 +5,8 @@
 #include "gamut/core/jobs.hpp"
 #include "gamut/core/log.hpp"
 #include "gamut/core/profiler.hpp"
+#include "gamut/gameplay/framework.hpp"
+#include "gamut/gameplay/water.hpp"
 
 #include <box2d/box2d.h>
 
@@ -183,6 +185,7 @@ public:
     void step(scene::Scene& scene, float dt, std::vector<ContactEvent>& events) override {
         sync(scene, dt);
         update_characters(scene, dt);
+        apply_buoyancy(scene, dt);
         {
             GAMUT_PROFILE_SCOPE("physics.step2d");
             const auto t0 = std::chrono::steady_clock::now();
@@ -221,6 +224,7 @@ public:
         shapes_.clear();
         failed_.clear();
         warned_.clear();
+        water_.clear();
         // Flush end events produced by the destruction so the next session starts clean.
         b2World_Step(world_, 0.0f, 1);
     }
@@ -400,6 +404,199 @@ public:
         out.awake_2d = static_cast<std::uint32_t>(b2World_GetAwakeBodyCount(world_));
         out.contacts_last_step += contacts_last_;
         out.last_step_ms += last_ms_;
+    }
+
+private:
+    // ---- buoyancy (ADR-1343) ----
+    // A 2D body is a 1 m thick slab: each solid shape becomes a world-space polygon (circles and
+    // capsule caps as 32-gons with their exact area), clipped below the wave line sampled at the
+    // body's centre. The water lifts density x submerged area x |gravity| against gravity at the
+    // submerged centroid, and velocity relative to the current fades by `damping` times the
+    // submerged fraction, as in 3D. Water volumes are matched on X only (the side view).
+    std::unordered_map<std::uint64_t, WaterContact> water_;
+
+    using Poly = std::vector<b2Vec2>;
+
+    static void arc(Poly& out, b2Vec2 c, float r, float from, int n) {
+        // Area-exact radius for the n-gon of a full circle (n / 2 * sin(2 pi / n) * R^2 = pi r^2).
+        constexpr int kFull = 32;
+        const float step = 2 * std::numbers::pi_v<float> / kFull;
+        const float scale = std::sqrt(std::numbers::pi_v<float> / (0.5f * kFull * std::sin(step)));
+        for (int i = 0; i <= n; ++i) {
+            const float a = from + step * static_cast<float>(i);
+            out.push_back({c.x + std::cos(a) * r * scale, c.y + std::sin(a) * r * scale});
+        }
+    }
+
+    static void shape_polygon(b2ShapeId shape, const b2WorldTransform& xf, Poly& out) {
+        out.clear();
+        Poly local;
+        switch (b2Shape_GetType(shape)) {
+        case b2_circleShape: {
+            const b2Circle c = b2Shape_GetCircle(shape);
+            arc(local, c.center, c.radius, 0, 31);
+            break;
+        }
+        case b2_capsuleShape: {
+            const b2Capsule c = b2Shape_GetCapsule(shape);
+            const b2Vec2 d = b2Sub(c.center2, c.center1);
+            const float a = std::atan2(d.y, d.x);
+            const float half = std::numbers::pi_v<float> / 2;
+            arc(local, c.center2, c.radius, a - half, 16);
+            arc(local, c.center1, c.radius, a + half, 16);
+            break;
+        }
+        case b2_polygonShape: {
+            const b2Polygon poly = b2Shape_GetPolygon(shape);
+            for (int i = 0; i < poly.count; ++i) local.push_back(poly.vertices[i]);
+            break;
+        }
+        default: return; // segments and chains have no area
+        }
+        const b2Vec2 p = f2(xf.p);
+        for (const b2Vec2 v : local) out.push_back(b2Add(p, b2RotateVector(xf.q, v)));
+    }
+
+    // Area and centroid of the part of `poly` with dot(v - at, n) <= 0.
+    static void clip_below(const Poly& poly, b2Vec2 at, b2Vec2 n, float& area, b2Vec2& centroid) {
+        Poly kept;
+        const std::size_t count = poly.size();
+        for (std::size_t i = 0; i < count; ++i) {
+            const b2Vec2 a = poly[i], b = poly[(i + 1) % count];
+            const float da = b2Dot(b2Sub(a, at), n), db = b2Dot(b2Sub(b, at), n);
+            if (da <= 0) kept.push_back(a);
+            if ((da < 0) != (db < 0) && da != db) kept.push_back(b2Lerp(a, b, da / (da - db)));
+        }
+        area = 0;
+        centroid = {0, 0};
+        if (kept.size() < 3) return;
+        float twice = 0;
+        b2Vec2 sum{0, 0};
+        for (std::size_t i = 0; i < kept.size(); ++i) {
+            const b2Vec2 a = kept[i], b = kept[(i + 1) % kept.size()];
+            const float cross = b2Cross(a, b);
+            twice += cross;
+            sum = b2Add(sum, b2MulSV(cross, b2Add(a, b)));
+        }
+        if (std::abs(twice) < 1e-9f) return;
+        area = std::abs(twice) * 0.5f;
+        centroid = b2MulSV(1.0f / (3.0f * twice), sum);
+    }
+
+    void apply_buoyancy(scene::Scene& scene, float dt) {
+        std::unordered_map<std::uint64_t, WaterContact> now;
+        const std::vector<gameplay::WaterVolume> volumes = gameplay::water_volumes(scene);
+        if (!volumes.empty() && dt > 0) {
+            GAMUT_PROFILE_SCOPE("physics.buoyancy2d");
+            const b2Vec2 g = b2World_GetGravity(world_);
+            const float g_len = b2Length(g);
+            const b2Vec2 up = g_len > 1e-6f ? b2MulSV(-1.0f / g_len, g) : b2Vec2{0, 1};
+            Poly poly, outline;
+            for (auto& [key, b] : bodies_) {
+                if (b.type != b2_dynamicBody || !b2Body_IsValid(b.body)) continue;
+                const b2WorldTransform xf = b2Body_GetTransform(b.body);
+                const b2Vec2 c = f2(b2Body_GetWorldCenter(b.body));
+                const gameplay::WaterVolume* vol = nullptr;
+                for (const auto& v : volumes)
+                    if (std::abs(c.x - v.center.x) <= v.half_extent.x) {
+                        vol = &v;
+                        break;
+                    }
+                if (!vol) continue;
+                const gameplay::WaveSample ws = gameplay::sample_volume(*vol, {c.x, vol->center.z});
+                const float surface = vol->center.y + ws.height;
+                b2Vec2 n{ws.normal.x, ws.normal.y};
+                const float nl = b2Length(n);
+                n = nl > 1e-6f ? b2MulSV(1.0f / nl, n) : b2Vec2{0, 1};
+                const b2Vec2 at{c.x, surface};
+                float total = 0, under = 0;
+                b2Vec2 moment{0, 0};
+                outline.clear();
+                for (const b2ShapeId sh : b.shapes) {
+                    if (!b2Shape_IsValid(sh) || b2Shape_IsSensor(sh)) continue;
+                    shape_polygon(sh, xf, poly);
+                    if (poly.size() < 3) continue;
+                    outline.insert(outline.end(), poly.begin(), poly.end());
+                    float full = 0, part = 0;
+                    b2Vec2 cen{0, 0};
+                    clip_below(poly, {0, -1e9f}, {0, -1}, full, cen); // whole area
+                    clip_below(poly, at, n, part, cen);
+                    total += full;
+                    under += part;
+                    moment = b2Add(moment, b2MulSV(part, cen));
+                }
+                if (!(total > 0) || !(under > 0)) continue;
+                const gameplay::WaterComponent& w = *vol->water;
+                const b2Vec2 cob = b2MulSV(1.0f / under, moment);
+                const float density = std::max(w.density, 0.0f);
+                const float lift = density * under * g_len * b2Body_GetGravityScale(b.body) * dt;
+                b2Body_ApplyLinearImpulse(b.body, b2MulSV(lift, up), pos(cob), true);
+                const float fraction = std::clamp(under / total, 0.0f, 1.0f);
+                const float damp = (std::isfinite(w.damping) ? std::max(w.damping, 0.0f) : 0.0f) * fraction;
+                const b2Vec2 flow{w.current.x, 0};
+                // Quadratic drag as Jolt's: 0.5 * density * v^2 * linear_drag * the width facing the
+                // flow (x 1 m), at the centre of buoyancy, never more than stops the body there.
+                {
+                    const b2Vec2 r = b2Sub(cob, c);
+                    const float av = b2Body_GetAngularVelocity(b.body);
+                    const b2Vec2 v_cob = b2Add(b2Body_GetLinearVelocity(b.body), b2Vec2{-av * r.y, av * r.x});
+                    const b2Vec2 rel = b2Sub(flow, v_cob);
+                    const float speed = b2Length(rel);
+                    if (speed > 1e-4f && w.linear_drag > 0) {
+                        const b2Vec2 dir = b2MulSV(1.0f / speed, rel);
+                        const b2Vec2 side{-dir.y, dir.x};
+                        float lo = FLT_MAX, hi = -FLT_MAX;
+                        for (const b2Vec2 q : outline) {
+                            const float t = b2Dot(q, side);
+                            lo = std::min(lo, t);
+                            hi = std::max(hi, t);
+                        }
+                        const float width = std::max(hi - lo, 0.0f) * fraction;
+                        const float mass = b2Body_GetMass(b.body);
+                        const float j = std::min(0.5f * density * speed * speed * w.linear_drag * width * dt, mass * speed);
+                        b2Body_ApplyLinearImpulse(b.body, b2MulSV(j, dir), pos(cob), true);
+                    }
+                }
+                if (damp > 0) {
+                    const float keep = std::exp(-damp * dt);
+                    const b2Vec2 v = b2Body_GetLinearVelocity(b.body);
+                    b2Body_SetLinearVelocity(b.body, b2Add(flow, b2MulSV(keep, b2Sub(v, flow))));
+                    b2Body_SetAngularVelocity(b.body, b2Body_GetAngularVelocity(b.body) * keep);
+                }
+                WaterContact wc;
+                wc.water = vol->entity;
+                wc.submerged = fraction;
+                wc.surface = surface;
+                wc.speed = b2Length(b2Body_GetLinearVelocity(b.body));
+                now[key] = wc;
+            }
+        }
+        std::vector<std::uint64_t> entered, exited;
+        for (const auto& [k, wc] : now)
+            if (!water_.contains(k)) entered.push_back(k);
+        for (const auto& [k, wc] : water_)
+            if (!now.contains(k)) exited.push_back(k);
+        auto by_index = [](std::uint64_t a, std::uint64_t c) { return static_cast<std::uint32_t>(a) < static_cast<std::uint32_t>(c); };
+        std::sort(entered.begin(), entered.end(), by_index);
+        std::sort(exited.begin(), exited.end(), by_index);
+        auto emit = [&](const char* name, std::uint64_t k, const WaterContact& wc) {
+            const Entity e{static_cast<std::uint32_t>(k), static_cast<std::uint32_t>(k >> 32)};
+            if (!scene.world().alive(e)) return;
+            json::Value p = json::Value::object();
+            p.set("speed", wc.speed);
+            p.set("surface", wc.surface);
+            gameplay::emit_event(scene, name, std::move(p), wc.water, e);
+        };
+        const auto old = std::move(water_);
+        water_ = std::move(now);
+        for (const std::uint64_t k : entered) emit("water_entered", k, water_.at(k));
+        for (const std::uint64_t k : exited) emit("water_exited", k, old.at(k));
+    }
+
+public:
+    WaterContact water_contact(Entity e) const override {
+        const auto it = water_.find(e.bits());
+        return it == water_.end() ? WaterContact{} : it->second;
     }
 
 private:
