@@ -127,7 +127,7 @@ struct Landmarks {
     std::vector<Vec3> rim;                      // the lip line (mouth bag rim)
     std::vector<std::array<Vec3, 2>> rim_edges; // its edges: lip distances are to these segments
     BrowShape brows;       // the groom, so the painted under-tone matches the strands (ADR-0630)
-    BrowSide brow_side;    // and its left-right differences (ADR-1364)
+    BrowSide brow_side;    // and its left-right differences (ADR-1365)
     std::array<float, 2> lid_fold{}; // ADR-0734, per eye
     // Lid-opening rims (ADR-0671 liner): per eye, the upper and lower arcs as segments, and the
     // medial and lateral canthi. Empty when the body has no eye rig.
@@ -636,7 +636,7 @@ private:
             const float lid = std::exp(-std::pow(xl / 12.0f, 2.0f) - std::pow((yl - 6) / 4.0f, 2.0f));
             f.lid = std::max(f.lid, lid * fwd);
             // Brow: an arc from the medial head (-17 mm by default) to the tail (+24 mm), thick
-            // medially; each side in its own groom (ADR-1364).
+            // medially; each side in its own groom (ADR-1365).
             const BrowShape bs = brow_for_side(L_.brows, L_.brow_side, k);
             const float head = detail::brow_head_mm(bs), tail = detail::brow_tail_mm(bs);
             if (xl > head - 3 && xl < tail + 4) {

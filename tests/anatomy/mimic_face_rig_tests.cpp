@@ -87,6 +87,12 @@ struct MimicRig {
 
 } // namespace
 
+namespace {
+float qdot(const gamut::math::Quat& a, const gamut::math::Quat& b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+}
+} // namespace
+
 TEST_CASE("MIMIC face rig: the body exports the ARKit names and joints the face layers look for (ADR-0730)") {
     const anatomy::Body& body = mean_body();
     const std::vector<std::string> names = exported_targets(body);
@@ -217,4 +223,72 @@ TEST_CASE("MIMIC face rig: jawOpen alone opens the mouth, so the jaw bone is not
         }
     }
     CHECK(drop > 0.02f);
+}
+
+TEST_CASE("MIMIC face rig: Eyes with look_shapes aim through eyeLook and leave the eye joints alone (ADR-1366)") {
+    register_components();
+    MimicRig r;
+    const Entity target = r.scene.create("Target");
+    math::Vec3 eye{};
+    for (const auto& j : mean_body().joints)
+        if (j.name == "Eye.L") eye = j.world_position;
+    // To the character's left and a little down.
+    r.scene.world().get<scene::Transform>(target)->position = eye + math::Vec3{0.45f, -0.15f, 1.0f};
+    auto& e = r.scene.world().add<EyesComponent>(r.character);
+    e.wander = 0;
+    e.micro_saccades = false;
+    e.blink = false;
+    e.gaze_aversion = 0;
+    e.head_follow = 0;
+    e.look_shapes = true;
+    e.seed = 3;
+    e.target = r.scene.uuid(target);
+    const math::Quat rest_l = r.scene.world().get<scene::Transform>(r.joint("Eye.L"))->rotation;
+    const math::Quat rest_r = r.scene.world().get<scene::Transform>(r.joint("Eye.R"))->rotation;
+    r.run(2.0f);
+    const EyesStatus st = eyes_status(r.scene, r.character);
+    CHECK(st.yaw > 15.0f);
+    CHECK(st.pitch < -3.0f);
+    // The left eye turns out and the right eye in, by the gaze over the shapes' 28 degrees.
+    CHECK(r.w("eyeLookOutLeft") == doctest::Approx(st.yaw / 28.0f).epsilon(0.1));
+    CHECK(r.w("eyeLookInRight") > 0.4f);
+    CHECK(r.w("eyeLookInLeft") == doctest::Approx(0.0f));
+    CHECK(r.w("eyeLookOutRight") == doctest::Approx(0.0f));
+    CHECK(r.w("eyeLookDownLeft") > 0.05f);
+    CHECK(r.w("eyeLookUpLeft") == doctest::Approx(0.0f));
+    // The shapes turn the eyeballs, so the joints stay at rest.
+    const math::Quat now_l = r.scene.world().get<scene::Transform>(r.joint("Eye.L"))->rotation;
+    const math::Quat now_r = r.scene.world().get<scene::Transform>(r.joint("Eye.R"))->rotation;
+    CHECK(std::abs(qdot(now_l, rest_l)) > 0.9999f);
+    CHECK(std::abs(qdot(now_r, rest_r)) > 0.9999f);
+    // The generic lid droop is off with shape gaze (the eyeLookDown shape carries the lid).
+    CHECK(r.w("eyeBlinkLeft") == doctest::Approx(0.0f));
+
+    // Without look_shapes the joints turn and eyeLook stays at 0, as before.
+    auto& c = *r.scene.world().get<EyesComponent>(r.character);
+    c.look_shapes = false;
+    r.run(1.0f);
+    CHECK(r.w("eyeLookOutLeft") == doctest::Approx(0.0f));
+    CHECK(std::abs(qdot(r.scene.world().get<scene::Transform>(r.joint("Eye.L"))->rotation, rest_l)) < 0.999f);
+}
+
+TEST_CASE("MIMIC face rig: Expression's nasolabial and platysma channels drive ARKit shapes on MIMIC (ADR-1366)") {
+    register_components();
+    MimicRig r;
+    auto& c = r.scene.world().add<ExpressionComponent>(r.character);
+    c.idle_motion = false;
+    c.asymmetry = 0;
+    // Afraid has a platysma pull but no frown or lower-lip channel of its own: the platysma
+    // fallback is what lowers the corners and the lower lip.
+    c.emotion = "afraid";
+    auto peak = r.run(1.5f);
+    CHECK(peak["mouthFrownLeft"] > 0.04f);
+    CHECK(peak["mouthFrownRight"] > 0.04f);
+    CHECK(peak["mouthLowerDownLeft"] > 0.06f);
+    CHECK(peak["mouthStretchLeft"] > 0.5f); // its own 0.5 plus 0.6 of the platysma's 0.3
+    // Disgusted has nasolabial 0.4: the nose sneer gains its 0.15 share over its own 0.7.
+    REQUIRE(set_emotion(r.scene, r.character, "disgusted"));
+    peak = r.run(1.5f);
+    CHECK(peak["noseSneerLeft"] > 0.72f);
+    CHECK(peak["cheekSquintLeft"] > 0.4f); // 0.3 + 0.5 x 0.4
 }

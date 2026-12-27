@@ -175,8 +175,8 @@ constexpr BrowControlInfo kBrowControls[] = {
     {"length", "Hair length", 0.6f, 1.5f, 1.0f, &BrowShape::length},
     {"height", "Height", -1.0f, 1.0f, 0.0f, &BrowShape::height}, // ADR-0690
     {"tail", "Tail drop", -1.0f, 1.0f, 0.0f, &BrowShape::tail},
-    {"inner", "Head position (toward the nose)", -1.0f, 1.0f, 0.0f, &BrowShape::inner}, // ADR-1364
-    {"outer", "Tail length", -1.0f, 1.0f, 0.0f, &BrowShape::outer},                   // ADR-1364
+    {"inner", "Head position (toward the nose)", -1.0f, 1.0f, 0.0f, &BrowShape::inner}, // ADR-1365
+    {"outer", "Tail length", -1.0f, 1.0f, 0.0f, &BrowShape::outer},                   // ADR-1365
 };
 constexpr BrowSideControlInfo kBrowSideControls[] = {
     {"thickness", "Thickness, left minus right", 0.2f, &BrowSide::thickness},

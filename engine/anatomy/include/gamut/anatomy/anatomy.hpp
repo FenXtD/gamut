@@ -129,12 +129,12 @@ struct BrowShape {
     float length{1.0f};    // hair length (0.6 .. 1.5)
     float height{0.0f};    // -1 .. 1: the whole brow 5 mm lower .. 5 mm higher over the eye (ADR-0690)
     float tail{0.0f};      // -1 .. 1: the tail 3 mm higher (straighter) .. 3 mm lower (droop) (ADR-0690)
-    float inner{0.0f};     // -1 .. 1: the medial head 4 mm farther from .. 4 mm nearer the midline (ADR-1364)
-    float outer{0.0f};     // -1 .. 1: the tail ends 6 mm shorter .. 6 mm longer (ADR-1364)
+    float inner{0.0f};     // -1 .. 1: the medial head 4 mm farther from .. 4 mm nearer the midline (ADR-1365)
+    float outer{0.0f};     // -1 .. 1: the tail ends 6 mm shorter .. 6 mm longer (ADR-1365)
     [[nodiscard]] BrowShape clamped() const noexcept;
     [[nodiscard]] bool operator==(const BrowShape&) const noexcept = default;
 };
-// Left-right brow differences (ADR-1364), like Params::face_side: the character's left brow (+x)
+// Left-right brow differences (ADR-1365), like Params::face_side: the character's left brow (+x)
 // grows from BrowShape + BrowSide and the right one from BrowShape - BrowSide (each then clamped).
 // thickness is clamped to -0.2 .. 0.2, the others to -0.5 .. 0.5; density and hair length are shared.
 struct BrowSide {
@@ -268,7 +268,7 @@ struct Body {
     std::vector<BodyLod> lods;                      // coarser levels (empty = LOD 0 only; ADR-0620)
     BodyParams params;                              // the (clamped) parameters it was made from
     BrowShape brows;                                // MIMIC: the brow groom it was made with (clamped)
-    BrowSide brow_side;                             // MIMIC: its left-right brow differences (ADR-1364)
+    BrowSide brow_side;                             // MIMIC: its left-right brow differences (ADR-1365)
     HairShape hair;                                 // MIMIC: the scalp groom of its hair (hairline, recession, crown)
     // MIMIC facial hair as made by mimic::add_beard (style 0 = none): expressions() regrow it on
     // the expressed skin from these.

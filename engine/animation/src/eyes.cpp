@@ -93,12 +93,26 @@ struct EyeJoint {
 };
 
 // Face lids: target indices for each channel on one mesh.
-enum Lid : std::uint8_t { BlinkL, BlinkR, WideL, WideR, LidCount };
+// ADR-1366: the eight eyeLook channels, left eye then right, Up, Down, In, Out.
+enum Lid : std::uint8_t {
+    BlinkL, BlinkR, WideL, WideR,
+    LookUpL, LookDownL, LookInL, LookOutL, LookUpR, LookDownR, LookInR, LookOutR,
+    LidCount
+};
+constexpr std::uint8_t kFirstLook = LookUpL;
 constexpr std::array<std::array<std::string_view, 3>, LidCount> kLidTargets{{
     {"eyeBlink_L", "eyeBlinkLeft", "EyeBlink_L"},
     {"eyeBlink_R", "eyeBlinkRight", "EyeBlink_R"},
     {"eyeWide_L", "eyeWideLeft", "EyeWide_L"},
     {"eyeWide_R", "eyeWideRight", "EyeWide_R"},
+    {"eyeLookUp_L", "eyeLookUpLeft", "EyeLookUp_L"},
+    {"eyeLookDown_L", "eyeLookDownLeft", "EyeLookDown_L"},
+    {"eyeLookIn_L", "eyeLookInLeft", "EyeLookIn_L"},
+    {"eyeLookOut_L", "eyeLookOutLeft", "EyeLookOut_L"},
+    {"eyeLookUp_R", "eyeLookUpRight", "EyeLookUp_R"},
+    {"eyeLookDown_R", "eyeLookDownRight", "EyeLookDown_R"},
+    {"eyeLookIn_R", "eyeLookInRight", "EyeLookIn_R"},
+    {"eyeLookOut_R", "eyeLookOutRight", "EyeLookOut_R"},
 }};
 
 struct LidMesh {
@@ -121,6 +135,8 @@ struct EyesState {
     Uuid model;
     EyeJoint eye[2], head, neck;
     std::vector<LidMesh> lids;
+    bool look_targets{false}; // some face mesh has eyeLook* shapes (ADR-1366)
+    float look_yaw[2]{}, look_pitch[2]{}; // each eye's gaze this frame, radians (+yaw = character's left)
     BlinkTimer blink;
     bool force_blink{false};
     bool seeded{false};
@@ -206,6 +222,7 @@ void scan(Scene& scene, AnimationSystem& sys, Entity root, const EyesComponent& 
     bind_joint(scene, root, c.head_bone, set.get(), st.head);
     bind_joint(scene, root, c.neck_bone, set.get(), st.neck);
     st.lids.clear();
+    st.look_targets = false;
     std::vector<Entity> stack{root};
     while (!stack.empty()) {
         const Entity e = stack.back();
@@ -221,7 +238,10 @@ void scan(Scene& scene, AnimationSystem& sys, Entity root, const EyesComponent& 
         for (std::uint32_t i = 0; i < names.size(); ++i)
             for (std::size_t l = 0; l < LidCount; ++l)
                 for (const std::string_view n : kLidTargets[l])
-                    if (names[i] == n) m.targets.emplace_back(i, static_cast<std::uint8_t>(l));
+                    if (names[i] == n) {
+                        m.targets.emplace_back(i, static_cast<std::uint8_t>(l));
+                        st.look_targets = st.look_targets || l >= kFirstLook;
+                    }
         if (m.targets.empty()) continue;
         const auto* h = scene.world().get<scene::Hierarchy>(e);
         const Entity parent = h ? h->parent : Entity{};
@@ -410,9 +430,10 @@ Vec3 fixation(Scene& scene, Entity root, const EyesComponent& c, EyesState& st, 
 }
 
 void write_lids(Scene& scene, const EyesComponent& c, EyesState& st, const std::array<float, LidCount>& v, float blend,
-                std::uint32_t frame, EyesStats& stats) {
+                std::uint32_t frame, EyesStats& stats, bool looks) {
     for (LidMesh& m : st.lids) {
         for (const auto& [index, lid] : m.targets) {
+            if (lid >= kFirstLook && !looks) continue; // eyeLook* is left to other layers unless look_shapes
             const FaceChannel ch = face_channel(scene.world(), m.holder, index, frame);
             if (!ch) continue;
             float& out = *ch.weight;
@@ -518,6 +539,10 @@ void register_eyes_components() {
             .field(&EyesComponent::head_follow, "head_follow", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Share of the gaze turn taken by neck and head"})
             .field(&EyesComponent::head_speed, "head_speed", {.min = 0, .max = 3, .speed = 0.01f, .tooltip = "seconds for the head to settle"})
             .field(&EyesComponent::lids_follow, "lids_follow", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Eyelids follow vertical gaze"})
+            .field(&EyesComponent::look_shapes, "look_shapes", {.tooltip = "Aim the eyes with eyeLook* blend shapes, not the eye joints (MIMIC)"})
+            .field(&EyesComponent::look_up_degrees, "look_up_degrees", {.min = 1, .max = 60, .speed = 0.1f, .tooltip = "Eyeball turn of eyeLookUp at 1"})
+            .field(&EyesComponent::look_down_degrees, "look_down_degrees", {.min = 1, .max = 60, .speed = 0.1f, .tooltip = "Eyeball turn of eyeLookDown at 1"})
+            .field(&EyesComponent::look_side_degrees, "look_side_degrees", {.min = 1, .max = 60, .speed = 0.1f, .tooltip = "Eyeball turn of eyeLookIn/Out at 1"})
             .field(&EyesComponent::gaze_aversion, "gaze_aversion",
                    {.min = 0, .max = 0.9f, .speed = 0.01f, .tooltip = "Share of time looking away from the person it attends to (0 = stare)"})
             .field(&EyesComponent::speaking_aversion, "speaking_aversion",
@@ -601,6 +626,7 @@ EyesStats apply_eyes(Scene& scene, AnimationSystem& sys, float dt, std::uint32_t
         ++stats.characters;
         const float blend = clamp01(c.weight) * st.fade;
 
+        const bool shape_gaze = c.look_shapes && st.look_targets;
         // ---- gaze target and saccades ----
         const bool have_eyes = !st.eye[0].e.is_null() || !st.eye[1].e.is_null();
         const EyeJoint& view_joint = !st.head.e.is_null() ? st.head : (!st.eye[0].e.is_null() ? st.eye[0] : st.eye[1]);
@@ -681,12 +707,20 @@ EyesStats apply_eyes(Scene& scene, AnimationSystem& sys, float dt, std::uint32_t
                     st.pitch = pitch / kDeg;
                     first = false;
                 }
-                turn_joint(scene, j, from_to(f.fwd, direction(f, yaw, pitch)));
+                const std::size_t k = static_cast<std::size_t>(&j - st.eye);
+                st.look_yaw[k] = yaw, st.look_pitch[k] = pitch;
+                // ADR-1366: the eyeLook shapes turn the eyeball; turning the joint too would double it.
+                if (shape_gaze) release_joint(scene, j);
+                else turn_joint(scene, j, from_to(f.fwd, direction(f, yaw, pitch)));
             }
+            // An eye without a joint looks like the other one.
+            if (st.eye[0].e.is_null()) st.look_yaw[0] = st.look_yaw[1], st.look_pitch[0] = st.look_pitch[1];
+            if (st.eye[1].e.is_null()) st.look_yaw[1] = st.look_yaw[0], st.look_pitch[1] = st.look_pitch[0];
         } else {
             for (EyeJoint* j : {&st.eye[0], &st.eye[1], &st.head, &st.neck}) release_joint(scene, *j);
             st.has_gaze = false;
             st.yaw = st.pitch = 0;
+            st.look_yaw[0] = st.look_yaw[1] = st.look_pitch[0] = st.look_pitch[1] = 0;
         }
 
         // ---- blinks and lids ----
@@ -697,11 +731,30 @@ EyesStats apply_eyes(Scene& scene, AnimationSystem& sys, float dt, std::uint32_t
         if (!st.lids.empty()) {
             const float pl = std::max(1.0f, finite_or(c.eye_pitch_limit, 24.0f));
             const float down = std::max(0.0f, -st.pitch / pl), up = std::max(0.0f, st.pitch / pl);
-            const float follow = clamp01(c.lids_follow);
+            // With shape gaze the eyeLook shapes carry the lids, so the generic follow is off.
+            const float follow = shape_gaze ? 0.0f : clamp01(c.lids_follow);
             const float droop = clamp01(follow * down * 0.35f + std::max(0.0f, finite_or(bias.lid, 0.0f)));
             const float lid = clamp01(st.lid_blink + droop * (1.0f - st.lid_blink));
             const float wide = clamp01(follow * up * 0.4f * (1.0f - st.lid_blink));
-            write_lids(scene, c, st, {lid, lid, wide, wide}, blend, frame, stats);
+            std::array<float, LidCount> v{lid, lid, wide, wide};
+            if (shape_gaze) {
+                // Angles already carry `blend`; write_lids blends again, so undo it here.
+                const float inv = blend > 1e-4f ? 1.0f / blend : 0.0f;
+                const float upd = std::max(1.0f, finite_or(c.look_up_degrees, 22.0f)) * kDeg;
+                const float dnd = std::max(1.0f, finite_or(c.look_down_degrees, 25.0f)) * kDeg;
+                const float sdd = std::max(1.0f, finite_or(c.look_side_degrees, 28.0f)) * kDeg;
+                for (std::size_t k = 0; k < 2; ++k) {
+                    const float y = st.look_yaw[k] * inv, p = st.look_pitch[k] * inv;
+                    const std::size_t o = kFirstLook + 4 * k;
+                    v[o + 0] = clamp01(p / upd);
+                    v[o + 1] = clamp01(-p / dnd);
+                    // + yaw is the character's left: outward for the left eye, inward for the right.
+                    const float left = clamp01(y / sdd), right = clamp01(-y / sdd);
+                    v[o + 2] = k == 0 ? right : left; // In
+                    v[o + 3] = k == 0 ? left : right; // Out
+                }
+            }
+            write_lids(scene, c, st, v, blend, frame, stats, shape_gaze);
         }
     });
     return stats;

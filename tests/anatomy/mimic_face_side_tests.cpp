@@ -92,7 +92,7 @@ TEST_CASE("MIMIC face_side: round-trips through .gbody text and adds to natural 
 }
 
 namespace {
-// Each brow's root extent and mid-arc height in eye-local mm (ADR-1364): side 0 is the left (+x).
+// Each brow's root extent and mid-arc height in eye-local mm (ADR-1365): side 0 is the left (+x).
 struct BrowSideStats {
     float head[2]{}, tail[2]{}, mid[2]{};
     std::size_t hairs[2]{};
@@ -139,7 +139,7 @@ BrowSideStats brow_side_stats(const Body& b) {
 }
 } // namespace
 
-TEST_CASE("MIMIC brows: head and tail positions move, and the two brows can differ (ADR-1364)") {
+TEST_CASE("MIMIC brows: head and tail positions move, and the two brows can differ (ADR-1365)") {
     const Body base = mimic::generate(mimic::Params{});
     const BrowSideStats s0 = brow_side_stats(base);
     // The default groom is the ADR-0616 arc on both sides: -17 .. +24 mm, mirrored.

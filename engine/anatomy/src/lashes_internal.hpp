@@ -44,7 +44,7 @@ void mimic_add_brows(Body& body);
 // the spine's height above the eye centre and the half-thickness across it.
 [[nodiscard]] float brow_spine(float t, const BrowShape& shape);
 [[nodiscard]] float brow_half_thickness(float t, const BrowShape& shape);
-// The arc's medial head and tail end in eye-local lateral mm (ADR-1364: inner and outer move them).
+// The arc's medial head and tail end in eye-local lateral mm (ADR-1365: inner and outer move them).
 [[nodiscard]] float brow_head_mm(const BrowShape& shape);
 [[nodiscard]] float brow_tail_mm(const BrowShape& shape);
 // Moves the brow hairs with their root skin triangles (call last; rows stay sorted).

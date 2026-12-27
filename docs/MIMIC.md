@@ -241,7 +241,7 @@ and `tail` (-1 .. 1: the lateral end 3 mm higher .. lower). The painted brow und
 `.gbody` it is `brow.<name>`, in the Creator the Brows card, and on the command line
 `gamut body --model mimic --brows density=0.6,arch=0.5`.
 
-ADR-1364 adds `inner` (-1 .. 1: the medial head 4 mm farther from .. nearer the nose; -17 mm from the
+ADR-1365 adds `inner` (-1 .. 1: the medial head 4 mm farther from .. nearer the nose; -17 mm from the
 eye centre at 0) and `outer` (-1 .. 1: the tail ends 6 mm shorter .. longer; +24 mm at 0), and
 `p.brow_side` (a `BrowSide`): left-minus-right thickness (±0.2), arch, height, tail, inner and outer
 (±0.5). The character's left brow grows from `brow_for_side(brows, brow_side, 0)` = brows + brow_side
@@ -604,10 +604,16 @@ can rely on, for every MIMIC body:
 
 What each layer drives on MIMIC (`gamut_mimic_face_rig_tests`):
 
-- Expression: every channel except `nasolabialDeepen` and `mouthPlatysma`, which have no ARKit
-  shape and are dropped. Change the emotion with `set_emotion`.
-- Eyes: `eyeBlink*` and `eyeWide*`, and the eye, head and neck joints. It does not write
-  `eyeLook*`, so the lids do not follow a gaze it drives.
+- Expression: every channel. `nasolabialDeepen` and `mouthPlatysma` have no ARKit shape, so on a
+  face without targets of those names they drive ARKit shapes instead (ADR-1366): nasolabial as
+  0.5 `cheekSquint`, 0.35 `mouthUpperUp` and 0.15 `noseSneer`, platysma as 0.6 `mouthStretch`,
+  0.4 `mouthLowerDown` and 0.3 `mouthFrown`, per side. Change the emotion with `set_emotion`.
+- Eyes: `eyeBlink*` and `eyeWide*`, and the eye, head and neck joints. With
+  `EyesComponent::look_shapes` (ADR-1366) it aims the eyes through `eyeLook*` instead and leaves
+  the eye joints at rest, so MIMIC's sculpted lid follow moves with a gaze it drives: each eye's
+  pitch over `look_up_degrees` (22) or `look_down_degrees` (25) and yaw over `look_side_degrees`
+  (28, out for the eye on the side it turns to, in for the other) become the weights, and the
+  generic `lids_follow` droop is off. Use it on MIMIC characters.
 - LipSync: `jawOpen`, `mouthClose`, `mouthFunnel`, `mouthPucker`, both rolls, `tongueOut` and
   the sided smile, stretch, upper-up, lower-down and press shapes (the ARKit `Left`/`Right`
   names since ADR-0730; before, only `_L`/`_R` names matched and these ten stayed at 0).

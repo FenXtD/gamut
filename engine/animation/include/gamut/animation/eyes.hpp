@@ -20,7 +20,10 @@
 //   - turns the neck and head toward the fixation by `head_follow`, more slowly than the eyes,
 //     so the eyes lead and the head catches up;
 //   - writes eyeBlink_L/R (plus lid droop when looking down) and eyeWide_L/R (looking up) on
-//     every descendant face mesh with those blend shapes.
+//     every descendant face mesh with those blend shapes;
+//   - with `look_shapes` (ADR-1366), aims the eyes through the eyeLook* blend shapes instead of the
+//     eye joints, for rigs whose look shapes turn the eyeball and carry the lids with it (MIMIC):
+//     each eye's yaw and pitch become eyeLookUp/Down/In/Out weights over the shapes' angles.
 //
 // Joint rotations and blend shape weights are blended over what the Animator wrote this frame
 // by `weight`. Eye forward is the character's +Z in the model's rest pose. Deterministic for a
@@ -59,6 +62,13 @@ struct EyesComponent {
     float head_follow{0.45f};      // share of the gaze turn taken by the neck and head
     float head_speed{0.28f};       // seconds for the head to settle (eyes take ~0.05)
     float lids_follow{0.6f};       // eyelids follow vertical gaze (0 = off)
+    // ADR-1366: drive gaze through eyeLook* shapes (ARKit eyeLookUpLeft ... or _L/_R names) when the
+    // face has them, leaving the eye joints alone; the shapes' own lid follow replaces lids_follow.
+    // The angles are the eyeball turn at weight 1 (MIMIC: 22 up, 25 down, 28 in and out).
+    bool look_shapes{false};
+    float look_up_degrees{22.0f};
+    float look_down_degrees{25.0f};
+    float look_side_degrees{28.0f};
     // ---- social gaze (ADR-0408) ----
     // Share of time the eyes look away from a target or attended entity while listening (people
     // hold mutual gaze about 70-75 % of the time when listening and about 40 % when speaking).

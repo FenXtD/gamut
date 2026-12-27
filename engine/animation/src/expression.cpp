@@ -283,6 +283,21 @@ struct FaceTarget {
     std::uint32_t index;
     Ch ch;
     std::uint8_t side;
+    float scale{1.0f}; // share of the channel (ADR-1366 fallbacks drive several shapes)
+};
+
+// ADR-1366: ARKit faces have no nasolabial or platysma shape. Where a mesh lacks the channel's own
+// target, it drives the ARKit shapes that make up the action, by these shares: the nasolabial
+// fold deepens as the cheek lifts and the upper lip rises (zygomaticus minor, levator labii,
+// FACS AU11), and the platysma draws the mouth corners and lower lip down and out (AU20 + AU25
+// with a little AU15).
+struct Fallback {
+    Ch ch, from;
+    float scale;
+};
+constexpr Fallback kFallbacks[] = {
+    {Nasolabial, CheekSquint, 0.5f},     {Nasolabial, MouthUpperUp, 0.35f},  {Nasolabial, NoseSneer, 0.15f},
+    {MouthPlatysma, MouthStretch, 0.6f}, {MouthPlatysma, MouthLowerDown, 0.4f}, {MouthPlatysma, MouthFrown, 0.3f},
 };
 struct ExprMesh {
     Entity mesh, holder;
@@ -334,6 +349,19 @@ void scan(Scene& scene, AnimationSystem& sys, Entity root, ExpressionState& st) 
         m.mesh = e;
         for (std::size_t c = 0; c < ChCount; ++c)
             for (int s = 0; s < (kChannels[c].sided ? 2 : 1); ++s) {
+                const auto index_of = [&](Ch ch, int side) -> std::int64_t {
+                    for (const std::string& want : target_names(ch, side))
+                        for (std::uint32_t i = 0; i < names.size(); ++i)
+                            if (names[i] == want) return i;
+                    return -1;
+                };
+                if ((c == Nasolabial || c == MouthPlatysma) && index_of(static_cast<Ch>(c), s) < 0) {
+                    for (const Fallback& f : kFallbacks)
+                        if (f.ch == c)
+                            if (const std::int64_t i = index_of(f.from, s); i >= 0)
+                                m.targets.push_back({static_cast<std::uint32_t>(i), f.ch, static_cast<std::uint8_t>(s), f.scale});
+                    continue;
+                }
                 bool found = false;
                 for (const std::string& want : target_names(static_cast<Ch>(c), s)) {
                     for (std::uint32_t i = 0; i < names.size() && !found; ++i) {
@@ -604,7 +632,7 @@ ExpressionStats apply_expressions(Scene& scene, AnimationSystem& sys, float dt, 
         const float speech = clamp01(c.speech_mouth);
         for (const ExprMesh& m : st.meshes) {
             for (const FaceTarget& t : m.targets) {
-                float v = pose.at(t.ch, t.side);
+                float v = pose.at(t.ch, t.side) * t.scale;
                 if (kChannels[t.ch].sided && t.ch != MouthSide) v *= t.side == 0 ? 1.0f + asym : 1.0f - asym;
                 v = clamp01(v) * blend;
                 if (v <= 0.0f) continue;

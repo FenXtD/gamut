@@ -120,10 +120,13 @@ TEST_CASE("expression: the face eases into an emotion over the animated pose wit
     const float smile = r.w("mouthSmile_L");
     CHECK(smile == doctest::Approx(0.1f + emotion_shape("happy", "mouthSmile_L")).epsilon(0.02));
     CHECK(r.w("cheekSquint_L") > 0.3f);
+    // At least the happy cheek raise; this ARKit-only rig also takes the nasolabial fallback (ADR-1366).
+    const float squint = r.w("cheekSquint_R");
+    CHECK(squint >= emotion_shape("happy", "cheekSquint_R") - 0.01f);
     r.run(2.0f); // stable: the expression is added to the animated value each frame, not stacked
     CHECK(r.w("mouthSmile_L") == doctest::Approx(smile).epsilon(0.001));
     // A weight the Animator does not rewrite holds steady too.
-    CHECK(r.w("cheekSquint_R") == doctest::Approx(emotion_shape("happy", "cheekSquint_R")).epsilon(0.02));
+    CHECK(r.w("cheekSquint_R") == doctest::Approx(squint).epsilon(0.001));
 
     // Changing emotion blends over blend_time rather than snapping.
     r.expr().emotion = "sad";

@@ -599,6 +599,8 @@ one already.
 | `eye_yaw_limit`, `eye_pitch_limit` | how far the eyes turn in the head, degrees |
 | `head_follow`, `head_speed` | share of the turn taken by neck and head, and how fast they settle |
 | `lids_follow` | eyelids droop when looking down and open when looking up |
+| `look_shapes` | aim the eyes with `eyeLook*` blend shapes (ARKit or `_L`/`_R` names) instead of the eye joints, for faces whose look shapes turn the eyeballs and carry the lids, such as MIMIC (ADR-1366); `lids_follow` is then off |
+| `look_up_degrees`, `look_down_degrees`, `look_side_degrees` | the eyeball turn of each `eyeLook*` shape at weight 1 (22, 25, 28: MIMIC's) |
 | `gaze_aversion`, `speaking_aversion` | share of time spent looking away from the person it attends to while listening (0.25) and while its lip sync speaks (0.55); 0 stares |
 | `eye_left`, `eye_right`, `head_bone`, `neck_bone` | joint names (`Eye.L`, `Eye.R`, `Head`, `Neck`) |
 

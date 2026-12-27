@@ -517,7 +517,7 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("brows",
                 "MIMIC Human eyebrow groom, e.g. density=0.6,arch=0.5,thickness=1.2 (see --list --model mimic)")
         .option("brow-side", "MIMIC Human left-minus-right brow groom, e.g. arch=0.3,inner=-0.2 (thickness -0.2 .. 0.2, "
-                             "the others -0.5 .. 0.5; ADR-1364)")
+                             "the others -0.5 .. 0.5; ADR-1365)")
         .option("asymmetry", "MIMIC Human natural left-right asymmetry, 0 .. 2 (1 is a typical adult; ADR-0648), "
                              "optionally with a pattern seed: 1 or 1,42")
         .option("slider", "MIMIC Human creator sliders in their units, e.g. frame=0.5,waist=-4,index_length=0.3 (see "
@@ -626,7 +626,7 @@ int cmd_body(const std::vector<std::string>& a) {
         for (const auto& bc : anatomy::mimic::brow_controls())
             std::printf("  %-16s %5.2f .. %-5.2f (default %.2f)  %s\n", std::string(bc.name).c_str(), double(bc.min),
                         double(bc.max), double(bc.neutral), std::string(bc.label).c_str());
-        std::printf("MIMIC Human per-side brow controls (--brow-side, left minus right; ADR-1364):\n");
+        std::printf("MIMIC Human per-side brow controls (--brow-side, left minus right; ADR-1365):\n");
         for (const auto& bc : anatomy::mimic::brow_side_controls())
             std::printf("  %-16s -%.2f .. %-5.2f  %s\n", std::string(bc.name).c_str(), double(bc.limit), double(bc.limit),
                         std::string(bc.label).c_str());

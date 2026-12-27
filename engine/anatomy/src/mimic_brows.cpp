@@ -108,7 +108,7 @@ float ray_down_z(Vec3 o, Vec3 a, Vec3 b, Vec3 c, float& u, float& v) {
 }
 
 using SideHairs = std::array<std::vector<Hair>, 2>;
-// Each brow's hairs (ADR-1364: the two sides can differ by body.brow_side).
+// Each brow's hairs (ADR-1365: the two sides can differ by body.brow_side).
 SideHairs layouts(const Body& body) {
     return {layout(brow_for_side(body.brows, body.brow_side, 0)), layout(brow_for_side(body.brows, body.brow_side, 1))};
 }
@@ -244,7 +244,7 @@ float brow_spine(float t, const BrowShape& shape) {
 float brow_half_thickness(float t, const BrowShape& shape) {
     return (4.5f + (1.6f - 4.5f) * t) * shape.clamped().thickness;
 }
-// ADR-1364: the head sits at -17 mm (inner moves it 4 mm toward the nose at +1), the tail at
+// ADR-1365: the head sits at -17 mm (inner moves it 4 mm toward the nose at +1), the tail at
 // +24 mm (outer lengthens it by 6 mm at +1).
 float brow_head_mm(const BrowShape& shape) { return -17.0f - 4.0f * shape.clamped().inner; }
 float brow_tail_mm(const BrowShape& shape) { return 24.0f + 6.0f * shape.clamped().outer; }

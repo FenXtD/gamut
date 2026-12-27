@@ -94,7 +94,7 @@ std::vector<Channel> channels(Design& d) {
         add(p.brows.*(bc.field), Feature::Brows, bc.min, bc.max, bc.neutral, sd, sd > 0 ? sd : 0.3f);
         ++bi;
     }
-    // ADR-1364: left-right brow differences are asymmetry channels random() leaves at 0.
+    // ADR-1365: left-right brow differences are asymmetry channels random() leaves at 0.
     for (const BrowSideControlInfo& bc : brow_side_controls())
         add(p.brow_side.*(bc.field), Feature::Asymmetry, -bc.limit, bc.limit, 0.0f, 0.0f, 0.1f);
     for (float* v : {&p.detail.form, &p.detail.areola, &p.detail.nipple, &p.detail.navel, &p.detail.landmarks,

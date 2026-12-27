@@ -145,7 +145,7 @@ struct BrowControlInfo {
 };
 [[nodiscard]] std::span<const BrowControlInfo> brow_controls() noexcept;
 [[nodiscard]] int brow_control_index(std::string_view name) noexcept;
-// The per-side brow controls (ADR-1364), in BrowSide order; each is -limit .. limit, 0 symmetric.
+// The per-side brow controls (ADR-1365), in BrowSide order; each is -limit .. limit, 0 symmetric.
 struct BrowSideControlInfo {
     std::string_view name;  // "arch", ... (as in brow_controls())
     std::string_view label; // "Arch, left minus right", ...
@@ -249,7 +249,7 @@ struct Params {
     FacsSource facs_source{FacsSource::Mhr};
     // Strand eyebrow groom (ADR-0630); also shapes the painted brow under-tone.
     BrowShape brows;
-    // Left-right brow differences (ADR-1364): the left brow uses brows + brow_side, the right brows - brow_side.
+    // Left-right brow differences (ADR-1365): the left brow uses brows + brow_side, the right brows - brow_side.
     BrowSide brow_side;
     // Nipples, areolae, navel and landmark strength (ADR-0646).
     SkinDetail detail;
@@ -884,7 +884,7 @@ enum class MirrorMode : std::uint8_t {
 
 // .gbody text, sharing the mannequin's "id value" lines: a "model mimic" line, then
 // "height", "identity.<name>", "proportion.<name>", "girth.<name>", "girth_side.<name>", "face.<name>", "face_side.<name>" (ADR-0723),
-// "brow.<name>" (non-default values only), "brow_side.<name>" (ADR-1364), "detail.<name>", "belly" (ADR-0650), "head_size" (ADR-0681), "asymmetry", "asymmetry_seed" and
+// "brow.<name>" (non-default values only), "brow_side.<name>" (ADR-1365), "detail.<name>", "belly" (ADR-0650), "head_size" (ADR-0681), "asymmetry", "asymmetry_seed" and
 // "slider.<name>", with
 // '#' comments; zero values are omitted and floats round-trip exactly.
 [[nodiscard]] std::string write_text(const Design& d);

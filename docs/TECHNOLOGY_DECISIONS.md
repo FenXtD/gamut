@@ -14160,7 +14160,7 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** One volume can make a cave dark, foggy, rain-free and short-shadowed, or a storm zone overcast and wet. Atmosphere (physical sky) parameters, the environment map and the distance fog mode are still not overridable: the physical sky would re-bake its environment lighting every frame during a fade. The box blend outline marks the grown box, whose corners lie slightly outside the true, rounded fade region.
 
-### ADR-1364: Per-side brows and movable brow head and tail
+### ADR-1365: Per-side brows and movable brow head and tail
 
 **Status:** Accepted
 
@@ -14174,4 +14174,17 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 - **Tests.** `tests/anatomy/mimic_face_side_tests.cpp` checks that the default arc spans −17..24 mm on both sides with equal heights, that inner and outer move the head over 3 mm medially and the tail over 4.5 mm laterally without changing the skin, and that a side height of 0.5 raises the left mid-arc 3.5..6.5 mm above the right. It also checks that a side inner of 0.5 puts the left head over 3 mm nearer the nose, that both brows still have browInnerUp rows, and it covers clamping, text round trip and mirror.
 
 **Consequences:** A character's brows can now be uneven and spaced or extended differently, set the same way as the per-side face shapes. Brow-side values change only the strands and their under-tone, not the brow ridge or skin; per-side skin changes stay with `face_side`.
+
+### ADR-1366: Eyes drive eyeLook shapes, and Expression's non-ARKit channels fall back to ARKit
+
+**Status:** Accepted
+
+**Context:** The face rig contract (ADR-0730) left two gaps on MIMIC and other ARKit-named faces. The Eyes layer (ADR-0362) turns the eye joints and writes only `eyeBlink*` and `eyeWide*`, so the sculpted lid follow in MIMIC's `eyeLook*` shapes never moved with a gaze it drove. Writing those shapes on top of the joint turn would turn the eyeballs twice, because MIMIC's look shapes also rotate the eyeball (ADR-0617). Separately, the Expression layer's `nasolabialDeepen` and `mouthPlatysma` channels (ADR-0363) look for targets ARKit does not have and were dropped. Happy, amused and disgusted lost their nasolabial fold, and afraid lost its platysma pull.
+
+**Decision:**
+- **`EyesComponent::look_shapes`** (off by default). When a face mesh has `eyeLook*` targets (ARKit `eyeLookUpLeft` ... or `eyeLookUp_L` names), each eye's clamped yaw and pitch become weights. Pitch is divided by `look_up_degrees` (22) or `look_down_degrees` (25). Yaw is divided by `look_side_degrees` (28): outward for the eye on the side it turns to, inward for the other. The eye joints are released to their animated pose. The generic `lids_follow` droop and widen are off, because the shapes carry the lids; the Expression lid bias and blinks are unchanged. Weights are added over what other layers wrote and blended by `weight`. The default angles are MIMIC's look-shape rotations, and they are fields so other rigs can match theirs.
+- **Expression fallbacks.** On a mesh without the channel's own target, each side of `nasolabialDeepen` drives 0.5 `cheekSquint`, 0.35 `mouthUpperUp` and 0.15 `noseSneer` (the fold deepens with zygomaticus minor and levator labii, FACS AU11, which ARKit spreads over these). `mouthPlatysma` drives 0.6 `mouthStretch`, 0.4 `mouthLowerDown` and 0.3 `mouthFrown` (AU20 + AU25 with a little AU15). A rig that has the named targets keeps using them. The layer has no MIMIC-specific code.
+- **Tests.** `tests/anatomy/mimic_face_rig_tests.cpp` checks on the MIMIC rig that `look_shapes` with a target to the left and below writes `eyeLookOutLeft` at yaw/28 (±10 %), `eyeLookInRight` over 0.4 and `eyeLookDownLeft`, with the opposite shapes at 0. It checks that the eye joints stay at rest with no generic blink droop, and that switching it off turns the joints again with `eyeLook*` at 0. It also checks that afraid now lowers the corners (`mouthFrown` over 0.04) and lower lip and that disgusted raises the nose sneer and cheek squint by their fallback shares.
+
+**Consequences:** A MIMIC character driven by the Eyes layer can have the lids follow its gaze. Shape gaze turns the eyeball by blending vertex offsets, which is linear and slightly shortens the eyeball's sweep near 28°; joint gaze remains the default for rigs without look shapes. Emotions with nasolabial or platysma channels look stronger on every ARKit face than before, because those channels were previously dropped.
 
