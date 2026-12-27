@@ -357,3 +357,57 @@ TEST_CASE("embody: the scene-bound systems find the physics world themselves") {
     CHECK(bodies.find(b.root)->ready());
     CHECK(world_pos(scene, b["Head"]).y > 1.5f);
 }
+
+TEST_CASE("embody: knees bend backwards and elbows forwards only") {
+    // Limp left leg under pinned hips, pushed at the foot forwards (hyperextension) then backwards.
+    // Returns the range of the knee's flexion angle in degrees (+ = foot backwards).
+    auto knee_range = [](bool one_way, float& lo, float& hi) {
+        World w;
+        Body b = humanoid(w.scene);
+        auto* knee = w.scene.world().get<physics::RagdollBoneComponent>(b["LowerLeg.L"]);
+        if (!one_way) {
+            // The same hinge range, centred on the rest pose (what the presets did before ADR-1322).
+            knee->swing_offset = knee->swing_plane_offset = 0;
+        }
+        auto* rc = w.scene.world().get<physics::RagdollComponent>(b.root);
+        rc->mode = physics::RagdollComponent::Mode::Powered;
+        rc->pin_root = true;
+        w.scene.world().get<scene::Transform>(b.root)->position = {0, 1.0f, 0}; // feet clear of the ground
+        for (const char* n : {"UpperLeg.L", "LowerLeg.L", "Foot.L"})
+            w.scene.world().get<physics::RagdollBoneComponent>(b[n])->strength = 0;
+        auto flexion = [&] {
+            const math::Vec3 hip = world_pos(w.scene, b["UpperLeg.L"]), k = world_pos(w.scene, b["LowerLeg.L"]),
+                             a = world_pos(w.scene, b["Foot.L"]);
+            const math::Vec3 t = math::normalize(k - hip), s = math::normalize(a - k);
+            return std::atan2(math::dot(math::cross(t, s), math::Vec3{-1, 0, 0}), math::dot(t, s)) * 57.29578f;
+        };
+        w.run(0.1f);
+        lo = 1e9f;
+        hi = -1e9f;
+        for (const float dir : {-1.0f, 1.0f})
+            for (int i = 0; i < 60; ++i) {
+                w.physics->add_impulse(b["Foot.L"], {0, 0, dir * 0.6f});
+                w.run(1.0f / 60.0f);
+                lo = std::min(lo, flexion());
+                hi = std::max(hi, flexion());
+            }
+    };
+    {
+        World w;
+        Body b = humanoid(w.scene);
+        const auto* knee = w.scene.world().get<physics::RagdollBoneComponent>(b["LowerLeg.L"]);
+        const auto* elbow = w.scene.world().get<physics::RagdollBoneComponent>(b["LowerArm.L"]);
+        // The rig's bones have local Z lateral, so the knee hinge is the normal axis.
+        CHECK(knee->swing_plane == doctest::Approx(72.0f));
+        CHECK(knee->swing == doctest::Approx(5.0f));
+        CHECK(std::abs(knee->swing_plane_offset) == doctest::Approx(67.0f));
+        CHECK(std::abs(elbow->swing_offset) + std::abs(elbow->swing_plane_offset) == doctest::Approx(70.0f));
+    }
+    float lo0 = 0, hi0 = 0, lo1 = 0, hi1 = 0;
+    knee_range(false, lo0, hi0);
+    knee_range(true, lo1, hi1);
+    MESSAGE("knee flexion, centred limits " << lo0 << " .. " << hi0 << ", one-way " << lo1 << " .. " << hi1 << " degrees");
+    CHECK(lo0 < -20.0f);  // centred: the push bends the knee far backwards
+    CHECK(lo1 > -8.0f);   // one-way: at most the 5 degrees allowed plus solver give
+    CHECK(hi1 > 40.0f);   // and it still flexes freely
+}

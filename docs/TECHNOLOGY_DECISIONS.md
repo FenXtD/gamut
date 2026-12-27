@@ -13441,3 +13441,25 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Alternatives:** a separate scripting surface per species, rejected for the same reason as a humanoid-only controller; a Studio-only toggle with no component, rejected because the setting would not be saved with the scene.
 - **Evidence:** the schema round-trips every field; a component on an Off ragdoll powers it and the body is standing after 2 s; edits reach the running controller in one tick; disabling or removing the component removes the controller and the body collapses; the Luau test reads balance state, injures and heals a shin, requests a step and survives a 40 N s hit.
 - **Consequences:** a body is now saved with its scene and runs in Play and in shipped games. There is no dedicated Studio panel yet beyond the component inspector, and the component is not replicated over the network.
+
+### ADR-1322: A.R.C. stage 3d: one-way knees and elbows, and steps that widen the push envelope
+- **Context:**
+  - Jolt's swing-twist constraint space is (twist, plane x twist, plane): `mNormalHalfConeAngle` limits rotation about the plane axis and `mPlaneHalfConeAngle` rotation about plane x twist (SwingTwistConstraint.cpp). The RagdollBone comments said the opposite, and the humanoid presets (knee `swing` 70, `swing_plane` 5) only made a forward hinge on rigs whose bone X axis is lateral.
+  - On the embodiment test rig (bone Z lateral) the knee had a 5 degree flexion limit and a 70 degree sideways one, read back with `GetRotationInConstraintSpace`. Every ADR-1311 result was measured on those knees.
+  - Symmetric limits also let a knee hyperextend as far as it flexes.
+- **Decision:**
+  - `swing_offset` and `swing_plane_offset` on RagdollBone turn the parent's constraint frame, so each range is centred off the rest pose (a knee: -5..139 degrees).
+  - `make_humanoid_ragdoll` works out the flexion direction from the root's `front` (shin end backwards, forearm end forwards), puts the wide, offset range on whichever constraint axis is closer to that hinge and the 5 degree one on the other. Authored bones are kept. The field comments now name the right axes; simulation of existing components is unchanged.
+  - The embodied swing leg aims the shin from the knee's actual position in the second half of the swing (a lagging thigh no longer swings the foot backwards), lands only when the foot is within 6 cm of its landing point or the swing is over (a scraping toe is not a landing), plants the foot once it reaches or passes that point, and swings for 0.35 s instead of 0.25 s.
+- **Alternatives:**
+  - A SixDOF constraint with per-axis min/max. Jolt's ragdoll motors drive only swing-twist and hinge constraints, so the per-bone drives (ADR-1310) would need a second path.
+  - An offset about Jolt's ellipse limit. Tried first, about the narrow axis: the rest pose sat outside the limit and the joint was pushed 50 degrees.
+- **Evidence** (Debug, 2-core sandbox):
+  - Knee test (limp leg under pinned hips, foot pushed both ways): -6..61 degrees of flexion with one-way limits against -28..74 with the same range centred.
+  - Push sweep (N s, forward / backward / left / right): default 80 / 130 / 70 / 80 (was 70 / 70 / 80 / 70); stepping off 70 / 80 / 90 / 90 (unchanged); no delay 100 / 190 / 160 / 160 (was 110 in every direction).
+  - The requested 25 cm step lifts the ankle about 5.5 cm and lands about 2.4 cm past its target; at 0.25 s it lifted under 2 cm, and with the old landing rule the step ended after 6 cm.
+  - The injured-leg shift is now 6.5 cm (was 7.3).
+  - Physics: weak forward pushes (8.5 and 10.25 N s) on a passive humanoid now buckle the knees, and the body sits back onto its back instead of falling like a plank; the get-up test checks face-up against where the head lies, and keeps the direction check for 12 N s pushes.
+- **Consequences:**
+  - Sideways steps still lose to feet-in-place balance by 10-20 N s, because the swing does not plan around the stance leg.
+  - Ragdolls built by `make_humanoid_ragdoll` on rigs with bone Z lateral now have real knee and elbow hinges. Saved RagdollBone components are unchanged.

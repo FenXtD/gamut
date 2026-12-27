@@ -99,7 +99,7 @@ struct Profile {
     float step_margin{-0.25f};    // m: margin below which a step is taken (last resort)
     float max_hip_lean{0.45f};    // rad: trunk lean of the hip strategy
     bool can_step{true};
-    float step_duration{0.25f};   // s per step
+    float step_duration{0.35f};   // s per swing (0.25 lifted the foot too little once knees bend one way, ADR-1322)
     float step_height{0.08f};     // swing foot clearance (m)
     float max_step{0.65f};        // step reach as a fraction of leg length
     int max_steps{4};             // steps before a recovery is considered failed
@@ -193,6 +193,8 @@ private:
         math::Vec3 start;         // effector tip at lift-off
         bool fixed{false};        // requested step to `target` (else capture-point step)
         math::Vec3 target;
+        float remaining{1e9f};    // horizontal distance of the ankle from its landing point (m)
+        bool planting{false};     // reached the landing point: put the foot down
     };
     struct Reflex {
         double at{0};             // when the reaction starts

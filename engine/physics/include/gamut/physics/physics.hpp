@@ -320,8 +320,17 @@ struct RagdollBoneComponent {
     float radius{0.08f};      // capsule/sphere radius, box half width (m)
     float length{0.0f};       // m; 0 = distance to the first child bone (2 * radius on leaves)
     float mass{0.0f};         // kg; 0 = share of RagdollComponent::total_mass
-    float swing{45.0f};       // swing limit (degrees) about the bone's local Z axis
-    float swing_plane{45.0f}; // swing limit (degrees) about the bone's local X axis
+    // Swing limits (degrees). The constraint normal is the bone's local Z made perpendicular to the
+    // bone (local X if the bone runs along Z); `swing` limits rotation about normal x bone (local X
+    // for a bone along local Y) and `swing_plane` rotation about the normal (local Z). Before
+    // ADR-1322 these comments had the two axes the wrong way round; the simulation is unchanged.
+    float swing{45.0f};
+    float swing_plane{45.0f};
+    // Centres of those ranges (degrees): the joint swings within offset +- limit about each axis,
+    // so an offset of 67 with a limit of 72 allows -5..139 degrees, a knee that cannot bend
+    // backwards (ADR-1322). make_humanoid_ragdoll sets one for knees and elbows.
+    float swing_offset{0.0f};
+    float swing_plane_offset{0.0f};
     float twist_min{-30.0f};  // twist limits around the bone direction (degrees)
     float twist_max{30.0f};
     float strength{1.0f};     // Powered: motor torque scale; 0 = limp joint

@@ -420,7 +420,11 @@ TEST_CASE("ragdoll get-up moves the root under the hips and blends from the lyin
         const RagdollGetUp g = s.world->begin_ragdoll_get_up(s.scene, r.root, 0.5f);
         REQUIRE_MESSAGE(g.started, g.reason);
         // Pushed backwards (+Z) the body lands on its back.
-        CHECK(g.face_up == (push > 0));
+        // Pushed hard backwards (+Z) the body lands on its back, forwards on its front. Weaker
+        // forward pushes (-10.25, -8.5) buckle the one-way knees (ADR-1322) and the body sits
+        // back onto its back, hips over the feet; either way face_up follows where the head is.
+        if (std::abs(push) >= 12.0f) CHECK(g.face_up == (push > 0));
+        CHECK(g.face_up == (head.z > hips.z));
         CHECK(std::abs(g.position.y) < 0.05f); // on the ground
         CHECK(std::hypot(g.position.x - hips.x, g.position.z - hips.z) < 0.05f);
         CHECK(math::length(world_pos(s.scene, r.root) - g.position) < 1e-4f);

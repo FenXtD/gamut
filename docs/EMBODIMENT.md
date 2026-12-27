@@ -12,7 +12,8 @@ claims of human-level realism.
 |---|---|---|
 | Unaided standing on two legs | Works | 10 s standing test; plain Powered and Passive ragdolls collapse |
 | Push recovery, feet in place (ankle + hip strategies) | Works | Push sweep below |
-| Reactive stepping (capture point) | Works, but does not yet widen the push envelope | Push sweep; requested-step test |
+| Reactive stepping (capture point) | Works; widens the forward and backward envelope, not yet the sideways one | Push sweep; requested-step test |
+| One-way knees and elbows | Works for rigs whose bone axes put the hinge on either constraint axis | Knee test: 6 degrees of hyperextension against 28 with centred limits |
 | Fall reactions (arms towards the fall, head tuck, relax, lie down) | Works | Fall test |
 | Sensory delay (reflex latency) | Works | Latency test; sweep with and without it |
 | Fatigue (three-compartment model) | Works, gameplay-scaled rates | Bounds, conservation and recovery test |
@@ -97,14 +98,18 @@ the head is still above 1.3 m 3 s later. Reproduce with
 |---|---|---|---|---|
 | Passive ragdoll | 0 (cannot stand) | 0 | 0 | 0 |
 | Powered ragdoll, no controller | 0 (cannot stand) | 0 | 0 | 0 |
-| Embodied, default (stepping on, 90 ms delay) | 70 | 70 | 80 | 70 |
+| Embodied, default (stepping on, 90 ms delay) | 80 | 130 | 70 | 80 |
 | Embodied, stepping off | 70 | 80 | 90 | 90 |
-| Embodied, no sensory delay | 110 | 110 | 110 | 110 |
+| Embodied, no sensory delay | 100 | 190 | 160 | 160 |
 
-Two honest findings: the 90 ms biological delay costs 20-40 N s of robustness, and reactive
-stepping does not yet help (it costs up to 20 N s). Stepping stays on because it is the stumble
-behaviour and the base for walking, and it only starts when the XCoM is 25 cm outside the feet;
-making it widen the envelope is the next task. Before tuning, stepping at a 1 cm margin cut
+With ADR-1311's knees (see ADR-1322) the default row was 70 / 70 / 80 / 70 and the no-delay row
+110 in every direction.
+
+Findings: the 90 ms biological delay costs 20-90 N s of robustness. Since ADR-1322 (one-way
+knees, a 0.35 s swing that plants the foot at its landing point) stepping adds 10 N s forwards
+and 50 N s backwards over feet-in-place balance, but sideways it still costs 10-20 N s: a
+sideways step has to cross or clear the stance leg, which the swing does not plan yet. Before
+ADR-1311's tuning, stepping at a 1 cm margin cut
 survival to 10-30 N s, and the swing foot overshot a requested 25 cm step by 19 cm (5 cm after
 the swing target was moved along a smoothstep path).
 
@@ -150,14 +155,14 @@ The design draws on these sources:
 ## Limitations
 
 See the Embodiment row of [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). The main ones: no
-locomotion yet, stepping does not yet beat feet-in-place balance, the quadruped is tuned only for
-small pushes, joint limits are symmetric (knees can hyperextend), and fatigue rates are scaled
-for gameplay rather than taken from physiology.
+locomotion yet, sideways stepping does not yet beat feet-in-place balance, the quadruped is tuned
+only for small pushes, joints other than knees and elbows have symmetric limits, and fatigue
+rates are scaled for gameplay rather than taken from physiology.
 
 ## Next steps
 
-1. Stepping that extends the push envelope (swing-hip feedback, stance-foot slip handling).
+1. Sideways steps that clear the stance leg, and stance-foot slip handling.
 2. Walking from the same ladder (SIMBICON-style gait cycle with balance feedback).
-3. Asymmetric joint limits and muscle-like torque-angle curves.
+3. Muscle-like torque-angle curves.
 4. A Studio panel that draws the support polygon, XCoM and strategy.
 5. Self-righting and get-up for any morphology.
