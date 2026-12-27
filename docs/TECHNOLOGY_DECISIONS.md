@@ -13052,3 +13052,17 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Consequences:**
   - Moving content near half-texel offsets accumulates fewer frames, so its anti-aliasing comes from fewer samples (a slightly higher error step on the orthographic fence pan).
   - Dolly error is still above the no-TAA Medium path (5.31 vs 4.57). Removing the rest needs a history kept above output resolution or a sharper reconstruction of the current frame.
+
+### ADR-1299: Snapshot deltas and varints are bounded before they are added
+
+- **Status:** Accepted (2026-12-27).
+- **Context:**
+  - The client decoded snapshot deltas as `st.p[k] + unzigzag(r.varuint())`. A hostile or corrupt packet can carry a zigzag value near \(2^{64}\), so the 64-bit signed addition overflowed. That is undefined behaviour, and the clamp afterwards cannot repair it.
+  - `ByteReader::varuint` accepted a tenth byte with bits above bit 63 and dropped them silently, so two different byte strings decoded to the same value.
+- **Decision:**
+  - The tenth varuint byte may only be 0 or 1; anything else fails the reader.
+  - `ByteReader::svarint(max_abs)` decodes a zigzag varint and fails the reader when its magnitude exceeds `max_abs`. Snapshot positions allow \(2^{32}-1\), the largest difference between two `int32` values; rotations allow 65535.
+  - A failed reader drops the packet, as for every other malformed field.
+- **Alternatives:** Doing the addition in unsigned arithmetic would have removed the undefined behaviour but still accepted absurd deltas. A wider clamp keeps the overflow.
+- **Evidence:** `gamut_net_tests`: "wire: a ten-byte varuint may only carry bit 63" and "wire: bounded signed varints reject deltas beyond their limit" (every boundary, INT64_MIN and INT64_MAX encodings). The full net suite passes (59 cases).
+- **Consequences:** Deltas a well-formed server can produce are unchanged, and the wire format is the same. Packets that only decoded through the undefined path are now rejected.

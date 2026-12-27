@@ -101,10 +101,21 @@ public:
         for (int shift = 0; shift < 64; shift += 7) {
             const std::uint8_t b = u8();
             if (failed_) return 0;
+            // The tenth byte holds only bit 63: anything more would be silently dropped.
+            if (shift == 63 && b > 1) return fail(), 0;
             v |= static_cast<std::uint64_t>(b & 0x7F) << shift;
             if (!(b & 0x80)) return v;
         }
         return fail(), 0;
+    }
+    // Zigzag-encoded signed varint whose magnitude must not exceed max_abs; larger values fail the
+    // reader and return 0. Delta decoders add the result to a stored value, so bounding it here is
+    // what keeps a hostile packet from overflowing that addition (signed overflow is undefined).
+    std::int64_t svarint(std::uint64_t max_abs) {
+        const std::uint64_t z = varuint();
+        const std::uint64_t magnitude = (z >> 1) + (z & 1); // |v|; z odd encodes -(z >> 1) - 1
+        if (failed_ || magnitude > max_abs) return fail(), 0;
+        return static_cast<std::int64_t>(z >> 1) ^ -static_cast<std::int64_t>(z & 1);
     }
     // Strings longer than max_len fail the reader (untrusted input).
     std::string str(std::size_t max_len) {

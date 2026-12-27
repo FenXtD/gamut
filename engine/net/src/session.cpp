@@ -288,7 +288,10 @@ void put_state(View& v, std::uint32_t id, const QState& st) {
     else v.insert(it, {id, st});
 }
 std::uint64_t zigzag(std::int64_t v) { return (static_cast<std::uint64_t>(v) << 1) ^ static_cast<std::uint64_t>(v >> 63); }
-std::int64_t unzigzag(std::uint64_t v) { return static_cast<std::int64_t>(v >> 1) ^ -static_cast<std::int64_t>(v & 1); }
+// Largest delta a well-formed snapshot can carry: two int32 positions differ by less than 2^32,
+// two 16-bit rotation components by at most 65535. Larger deltas fail the packet (ByteReader::svarint).
+constexpr std::uint64_t kMaxPositionDelta = 0xFFFFFFFFull;
+constexpr std::uint64_t kMaxRotationDelta = 0xFFFFull;
 
 enum EntryFlags : std::uint32_t { kHasPosition = 1, kHasRotation = 2 };
 
@@ -2449,9 +2452,9 @@ struct NetClient::Impl {
             QState st = known ? *known : kZero;
             if (head & kHasPosition)
                 for (std::size_t k = 0; k < 3; ++k)
-                    st.p[k] = static_cast<std::int32_t>(std::clamp<std::int64_t>(st.p[k] + unzigzag(r.varuint()), INT32_MIN, INT32_MAX));
+                    st.p[k] = static_cast<std::int32_t>(std::clamp<std::int64_t>(st.p[k] + r.svarint(kMaxPositionDelta), INT32_MIN, INT32_MAX));
             if (head & kHasRotation)
-                for (auto& c : st.q) c = static_cast<std::uint16_t>(std::clamp<std::int64_t>(c + unzigzag(r.varuint()), 0, 65535));
+                for (auto& c : st.q) c = static_cast<std::uint16_t>(std::clamp<std::int64_t>(c + r.svarint(kMaxRotationDelta), 0, 65535));
             if (!culled_at.empty())
                 if (const auto ct = culled_at.find(eid); ct != culled_at.end() && snap_seq <= ct->second) continue; // late
             put_state(view, eid, st);

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Security: snapshot packets with deltas larger than any real position or rotation change, or a tenth varint byte carrying more than bit 63, are now rejected. A hostile server can no longer trigger signed overflow in the client's snapshot decoder (ADR-1299).
 - Fixed: TAA no longer washes out fine textures while the camera moves slowly: the current frame counts more where reprojection lands between history texels, so a checker under a dolly keeps its contrast (dolly error about 30 % lower at High) and panned fences step less (`RenderSettings::taa_resample_weight`, 0 restores the old behaviour, ADR-1298).
 - Audio: zero-latency convolution reverb. Impulse response clips can be set on the engine, on reverb zones, in the saved mix, in the Studio Mixer and from Luau (`audio.set_reverb_impulse`) (ADR-1297).
 - Fixed: temporal upscaling keeps more fine detail: each frame counts by how close its jittered sample lands to the output pixel, so fences, fine textures and highlight edges at half resolution no longer settle towards grey (`RenderSettings::taa_upscale_spatial_weight`, ADR-1296).

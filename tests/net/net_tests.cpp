@@ -426,6 +426,52 @@ TEST_CASE("wire: values round-trip and reads past the end fail without overrunni
     CHECK(u.failed());
 }
 
+TEST_CASE("wire: a ten-byte varuint may only carry bit 63") {
+    ByteWriter w;
+    w.varuint(~0ull);
+    REQUIRE(w.size() == 10);
+    ByteReader ok(w.data());
+    CHECK(ok.varuint() == ~0ull);
+    CHECK(ok.done());
+    // Same encoding with a tenth byte of 0x7F: bits 64..69 would be dropped silently before.
+    std::vector<std::uint8_t> overlong = w.data();
+    overlong.back() = 0x7F;
+    ByteReader bad(overlong);
+    CHECK(bad.varuint() == 0);
+    CHECK(bad.failed());
+}
+
+TEST_CASE("wire: bounded signed varints reject deltas that could overflow the value they update") {
+    auto encode = [](std::uint64_t zigzagged) {
+        ByteWriter w;
+        w.varuint(zigzagged);
+        return w.take();
+    };
+    // zigzag: 0 -> 0, -1 -> 1, 1 -> 2, -2 -> 3, ...
+    for (const auto& [z, v] : std::vector<std::pair<std::uint64_t, std::int64_t>>{{0, 0}, {1, -1}, {2, 1}, {3, -2}, {200, 100}}) {
+        const auto b = encode(z);
+        ByteReader r(b);
+        CHECK(r.svarint(100) == v);
+        CHECK(r.done());
+    }
+    const auto limit_neg = encode(2 * 0xFFFFFFFFull - 1); // -(2^32 - 1)
+    ByteReader a(limit_neg);
+    CHECK(a.svarint(0xFFFFFFFFull) == -static_cast<std::int64_t>(0xFFFFFFFFull));
+    CHECK(a.done());
+    const auto over = encode(2 * 101); // +101
+    ByteReader b(over);
+    CHECK(b.svarint(100) == 0);
+    CHECK(b.failed());
+    // The extremes a hostile snapshot could send: INT64_MAX and INT64_MIN. Before ADR-1299 these
+    // were added to an int32 position unchecked (signed overflow, undefined behaviour).
+    for (const std::uint64_t z : {~0ull - 1, ~0ull}) {
+        const auto e = encode(z);
+        ByteReader r(e);
+        CHECK(r.svarint(0xFFFFFFFFull) == 0);
+        CHECK(r.failed());
+    }
+}
+
 // ---- link emulation and transports --------------------------------------------------------------
 
 TEST_CASE("conditions: parse, latency, deterministic loss, reliable delivery under loss") {
