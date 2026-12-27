@@ -499,6 +499,7 @@ public:
         write_cloths(scene);
         read_ragdolls();
         check_joints(dt);
+        write_broken_joints(scene);
         const std::size_t before = events.size();
         contacts_->drain(events);
         contacts_last_ = static_cast<std::uint32_t>(events.size() - before);
@@ -1056,6 +1057,7 @@ private:
         std::uint64_t pair{0};  // JointPairFilter key, 0 = none
         JPH::Vec3 local1{JPH::Vec3::sZero()}, local2{JPH::Vec3::sZero()}; // distance anchors in body space
         bool broken{false};
+        bool write_broken{false}; // broke this step: copy it into the component (ADR-1301)
         float force{0};
         std::uint64_t seen{0};
     };
@@ -2424,6 +2426,10 @@ private:
 
     void create_joint(scene::Scene& scene, Entity e, const Entry& body, const Entry* other, Joint& j) {
         const JointComponent& c = j.comp;
+        if (c.broken) { // loaded or set broken: no constraint, and the pieces collide (ADR-1301)
+            j.broken = true;
+            return;
+        }
         const math::Mat4 m = scene.world_matrix(e);
         const math::Vec3 anchor = m.transform_point(c.anchor);
         math::Vec3 axis = m.transform_point(c.axis) - m.transform_point({});
@@ -2533,6 +2539,18 @@ private:
         j.c = nullptr;
     }
 
+    // A joint that broke this step records it in its component, so a save or checkpoint taken now
+    // keeps it broken; j.comp already matches, so the next sync does not rebuild it (ADR-1301).
+    void write_broken_joints(scene::Scene& scene) {
+        for (auto& [key, j] : joints_) {
+            if (!j.write_broken) continue;
+            j.write_broken = false;
+            const Entity e{static_cast<std::uint32_t>(key), static_cast<std::uint32_t>(key >> 32)};
+            if (!scene.world().alive(e)) continue;
+            if (auto* comp = scene.world().get<JointComponent>(e)) comp->broken = true;
+        }
+    }
+
     // Reaction magnitude of the last step (N, or N*m for rotation-only reactions) and breaking.
     void check_joints(float dt) {
         if (joints_.empty() || dt <= 0) return;
@@ -2571,6 +2589,8 @@ private:
             if (j.comp.break_force > 0 && j.force > j.comp.break_force) {
                 j.c->SetEnabled(false);
                 j.broken = true;
+                j.comp.broken = true;
+                j.write_broken = true;
                 if (j.pair) group_filter_->remove(j.pair); // broken pieces collide again
                 j.pair = 0;
                 system_->GetBodyInterface().ActivateConstraint(j.c);

@@ -231,6 +231,9 @@ struct JointComponent {
     float motor_speed{0.0f};     // hinge: degrees per second; slider: metres per second
     float motor_force{1000.0f};  // maximum motor torque (N*m) or force (N)
     float break_force{0.0f};     // N (N*m for rotation-only reaction); 0 = unbreakable
+    // Set by physics when the joint breaks, so saves and checkpoints keep a broken joint broken
+    // (ADR-1301). Set it to break the joint; clear it to join the bodies again where they are.
+    bool broken{false};
     bool collide_connected{false};
     friend bool operator==(const JointComponent&, const JointComponent&) = default;
 };
@@ -471,6 +474,7 @@ struct Joint2DComponent {
     float spring_hertz{4.0f};
     float spring_damping{0.7f};
     float break_force{0.0f};      // N (or N*m for torque); 0 = unbreakable
+    bool broken{false};           // as JointComponent::broken (ADR-1301)
     bool collide_connected{false};
     friend bool operator==(const Joint2DComponent&, const Joint2DComponent&) = default;
 };
@@ -663,7 +667,7 @@ struct CharacterState {
 struct JointState {
     bool valid{false};           // the entity has a Joint that is (or was) simulated
     bool active{false};          // constraint is present and not broken
-    bool broken{false};          // exceeded break_force; stays broken until the component changes
+    bool broken{false};          // exceeded break_force (or the component's `broken` is set); stays broken until it is cleared
     float angle{0};              // hinge: degrees
     float position{0};           // slider: metres along the axis; distance: current distance
     float force{0};              // magnitude of the reaction force/torque in the last step

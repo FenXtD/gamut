@@ -203,6 +203,7 @@ public:
             write_world_pose(scene, e, {b.position.x, b.position.y, b.z}, b.rotation3d);
         }
         check_joints();
+        write_broken_joints(scene);
         const std::size_t before = events.size();
         collect_events(events);
         contacts_last_ = static_cast<std::uint32_t>(events.size() - before);
@@ -1155,6 +1156,7 @@ private:
         Joint2DComponent comp;
         b2BodyId a{}, b{};  // a = connected body or the shared static anchor body, b = this entity
         bool broken{false};
+        bool write_broken{false}; // broke this step: copy it into the component (ADR-1301)
         float force{0};
         std::uint64_t seen{0};
     };
@@ -1227,6 +1229,10 @@ private:
 
     void create_joint(scene::Scene& scene, Entity e, Joint& j) {
         const Joint2DComponent& c = j.comp;
+        if (c.broken) { // loaded or set broken: no joint (ADR-1301)
+            j.broken = true;
+            return;
+        }
         const math::Mat4 m = scene.world_matrix(e);
         const math::Vec3 w3 = m.transform_point({c.anchor.x, c.anchor.y, 0});
         const b2Vec2 anchor{w3.x, w3.y};
@@ -1358,6 +1364,16 @@ private:
         j.id = {};
     }
 
+    void write_broken_joints(scene::Scene& scene) {
+        for (auto& [key, j] : joints_) {
+            if (!j.write_broken) continue;
+            j.write_broken = false;
+            const Entity e{static_cast<std::uint32_t>(key), static_cast<std::uint32_t>(key >> 32)};
+            if (!scene.world().alive(e)) continue;
+            if (auto* comp = scene.world().get<Joint2DComponent>(e)) comp->broken = true;
+        }
+    }
+
     // Reaction of the last step (N, or N*m for torque-only reactions) and breaking.
     void check_joints() {
         for (auto& [key, j] : joints_) {
@@ -1367,7 +1383,9 @@ private:
                 b2Joint_WakeBodies(j.id);
                 b2DestroyJoint(j.id);
                 j.id = {};
-                j.broken = true; // stays broken until the component changes
+                j.broken = true; // stays broken until the component's `broken` is cleared
+                j.comp.broken = true;
+                j.write_broken = true;
             }
         }
     }

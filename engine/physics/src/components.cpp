@@ -74,6 +74,7 @@ void register_components() {
             .field(&JointComponent::motor_speed, "motor_speed", {.speed = 0.1f, .tooltip = "hinge: deg/s; slider: m/s"})
             .field(&JointComponent::motor_force, "motor_force", {.min = 0, .max = 1e9f, .speed = 1})
             .field(&JointComponent::break_force, "break_force", {.min = 0, .max = 1e9f, .speed = 1, .tooltip = "0 = unbreakable"})
+            .field(&JointComponent::broken, "broken", {.tooltip = "Set when the joint breaks (saved); clear it to join the bodies again"})
             .field(&JointComponent::collide_connected, "collide_connected")
             .commit();
         scene::Schema<VehicleComponent>("Vehicle", "Physics 3D")
@@ -266,6 +267,7 @@ void register_components() {
             .field(&Joint2DComponent::spring_hertz, "spring_hertz", {.min = 0, .max = 1000, .speed = 0.05f})
             .field(&Joint2DComponent::spring_damping, "spring_damping", {.min = 0, .max = 100, .speed = 0.01f})
             .field(&Joint2DComponent::break_force, "break_force", {.min = 0, .max = 1e9f, .speed = 1, .tooltip = "0 = unbreakable"})
+            .field(&Joint2DComponent::broken, "broken", {.tooltip = "Set when the joint breaks (saved); clear it to join the bodies again"})
             .field(&Joint2DComponent::collide_connected, "collide_connected")
             .commit();
     });

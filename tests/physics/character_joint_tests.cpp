@@ -430,8 +430,13 @@ TEST_CASE("joints break above break_force and connected bodies can skip collisio
     CHECK(s.broken);
     CHECK_FALSE(s.active);
     CHECK(pos(scene, b).y < 4.0f);
-    // Editing the component restores it.
+    // The break is recorded in the component (saved with the scene, ADR-1301)...
+    CHECK(scene.world().get<JointComponent>(b)->broken);
+    // ...so other edits keep it broken, and clearing `broken` joins it again.
     scene.world().get<JointComponent>(b)->break_force = 0;
+    run(*w, scene, 5);
+    CHECK(w->joint_state(b).broken);
+    scene.world().get<JointComponent>(b)->broken = false;
     scene.world().get<Transform>(b)->position = {0, 5, 0};
     run(*w, scene, 30);
     CHECK(w->joint_state(b).active);
@@ -454,6 +459,37 @@ TEST_CASE("joints break above break_force and connected bodies can skip collisio
         });
         CHECK(touched == collide);
     }
+}
+
+TEST_CASE("a broken joint stays broken in a restored world (ADR-1301)") {
+    // A checkpoint or save restores components into a fresh physics world; before ADR-1301 the
+    // joint came back intact and caught the falling box again.
+    Scene scene;
+    auto w = make_world();
+    const Entity b = dynamic_box(scene, {0, 5, 0}, {1, 1, 1}, 10.0f);
+    JointComponent j;
+    j.type = JointComponent::Type::Fixed;
+    j.break_force = 50.0f;
+    j.broken = true;
+    joint_on(scene, b, j);
+    run(*w, scene, 30);
+    const JointState s = w->joint_state(b);
+    CHECK(s.broken);
+    CHECK_FALSE(s.active);
+    CHECK(pos(scene, b).y < 4.5f); // falling freely
+    // Breaking by script works the same way on a live joint.
+    Scene s2;
+    auto w2 = make_world();
+    const Entity c = dynamic_box(s2, {0, 5, 0});
+    JointComponent k;
+    k.type = JointComponent::Type::Fixed;
+    joint_on(s2, c, k);
+    run(*w2, s2, 10);
+    REQUIRE(w2->joint_state(c).active);
+    s2.world().get<JointComponent>(c)->broken = true;
+    run(*w2, s2, 30);
+    CHECK(w2->joint_state(c).broken);
+    CHECK(pos(s2, c).y < 4.5f);
 }
 
 TEST_CASE("joints survive body rebuilds and disappear with their bodies") {

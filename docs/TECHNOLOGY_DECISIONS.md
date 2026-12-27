@@ -13079,3 +13079,17 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** A lock-free ring buffer drained by the game thread would change when detection happens and needs a drain call in every caller. The backlog keeps detection on the audio thread with no allocation.
 - **Evidence:** `gamut_audio_tests` "microphone: the real-time feed never blocks and analyses every sample in order (ADR-1300)". Two seconds of synthetic voice go through `feed_realtime` while another thread calls `state()` in a loop. The utterance count, speaking state, voiced seconds and noise floor match the blocking `feed()` reference, and nothing is dropped. The full audio suite passes (64 cases). Not yet run under TSan in this sandbox.
 - **Consequences:** Voice detection can lag by up to the time the lock is held. Beyond one second of contention, audio is dropped rather than delaying the device.
+
+### ADR-1301: A broken joint stays broken through saves and checkpoints
+
+- **Status:** Accepted (2026-12-27).
+- **Context:** A joint that broke above `break_force` only remembered the break in the physics world. A checkpoint, save, rewind or world rebuild recreated the joint whole. KNOWN_LIMITATIONS listed it ("but not a joint's broken state").
+- **Decision:**
+  - `JointComponent::broken` and `Joint2DComponent::broken` are reflected and serialised fields.
+  - The Jolt and Box2D worlds write `broken = true` into the component in the same step the joint breaks.
+  - A joint whose component says `broken` is created without a constraint, and its bodies collide.
+  - Clearing `broken` joins it again. Editing other fields of a broken joint no longer rejoins it (previously any edit rebuilt it whole).
+  - Scripts can set `broken` to break a joint on purpose.
+- **Alternatives:** Saving the physics world's internal joint table would tie saves to Jolt and Box2D internals. The component is Gamut's contract.
+- **Evidence:** `gamut_physics_tests` "joints break above break_force..." and "2D joints break..." (extended), plus "a broken joint stays broken in a restored world (ADR-1301)" in 3D and 2D: the scene is serialised, restored into a new world, and the body falls instead of hanging. All 13 joint cases and the full physics suite pass.
+- **Consequences:** Behaviour change: to repair a broken joint, clear `broken`. Scenes saved before this change load with `broken = false`.

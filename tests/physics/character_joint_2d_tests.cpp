@@ -477,6 +477,20 @@ TEST_CASE("2D distance joint acts as a rope, wheel joint as a suspension") {
     CHECK(pos(scene, wheel).x == doctest::Approx(10.0f).epsilon(0.001));
 }
 
+TEST_CASE("a broken 2D joint stays broken in a restored world (ADR-1301)") {
+    Scene scene;
+    auto w = make_world();
+    const Entity b = dynamic2d(scene, {0, 5}, {1, 1}, 10.0f);
+    Joint2DComponent j;
+    j.type = Joint2DComponent::Type::Weld;
+    j.broken = true;
+    joint_on(scene, b, j);
+    run(*w, scene, 30);
+    CHECK(w->joint_state(b).broken);
+    CHECK_FALSE(w->joint_state(b).active);
+    CHECK(pos(scene, b).y < 4.5f);
+}
+
 TEST_CASE("2D joints break, skip connected collisions and survive body rebuilds") {
     Scene scene;
     auto w = make_world();
@@ -491,8 +505,12 @@ TEST_CASE("2D joints break, skip connected collisions and survive body rebuilds"
     CHECK(s.broken);
     CHECK_FALSE(s.active);
     CHECK(pos(scene, b).y < 4.0f);
-    // Editing the component restores it.
+    // Recorded in the component (ADR-1301); other edits keep it broken, clearing it rejoins.
+    CHECK(scene.world().get<Joint2DComponent>(b)->broken);
     scene.world().get<Joint2DComponent>(b)->break_force = 0;
+    run(*w, scene, 5);
+    CHECK(w->joint_state(b).broken);
+    scene.world().get<Joint2DComponent>(b)->broken = false;
     scene.world().get<Transform>(b)->position = {0, 5, 0};
     run(*w, scene, 30);
     CHECK(w->joint_state(b).active);
