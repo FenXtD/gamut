@@ -1150,14 +1150,15 @@ TEST_CASE("terrain: holes cut the mesh, collision, rays, heights and foliage, an
                 CHECK(p.x * p.x + p.z * p.z > 1.5f * 1.5f);
             }
 
-    // Mesh: the chunks around the hole lose its triangles and keep only full detail; others keep
-    // their LODs and every triangle.
+    // Mesh: the chunks around the hole lose its triangles at every level and keep their LODs
+    // (ADR-1294); others keep every triangle.
     {
         auto plain = build_chunk(*make_flat(65, 0.5f), size, 0, 0);
         REQUIRE(plain.ok());
         auto holed = build_chunk(hf, size, 0, 0); // chunk 0 spans samples 0..32, the hole reaches it
         REQUIRE(holed.ok());
-        CHECK((*holed)->lods.empty());
+        CHECK((*holed)->lods.size() == (*plain)->lods.size());
+        CHECK((*holed)->lods.front().indices.size() < (*holed)->indices.size() / 2);
         CHECK((*holed)->indices.size() < (*plain)->indices.size());
         CHECK_FALSE((*plain)->lods.empty());
         for (std::size_t t = 0; t < (*holed)->indices.size(); t += 3) {
@@ -1708,4 +1709,95 @@ TEST_CASE("terrain: splat detail paints finer than the height grid, resamples, u
                 CHECK(std::hypot(at.x, at.z) < 0.35f);
             }
     CHECK(count > 0u);
+}
+
+TEST_CASE("terrain: chunks with holes keep their LODs without cracks around the cut cells (ADR-1294)") {
+    constexpr std::uint32_t n = kChunkQuads + 1;
+    const math::Vec3 size{64, 16, 64};
+    Heightfield hf = *make_flat(65, 0.0f);
+    generate(hf, {.seed = 3, .frequency = 3.0f, .amplitude = 0.6f});
+    hf.ensure_hole_mask();
+    // An irregular cave mouth across the corner of chunk (0, 0) and a single hole sample inside it.
+    for (std::uint32_t z = 20; z <= 26; ++z)
+        for (std::uint32_t x = 27; x <= 35; ++x)
+            if ((x + z) % 3 != 0) hf.holes[hf.index(x, z)] = 1;
+    hf.holes[hf.index(9, 5)] = 1;
+    auto built = build_chunk(hf, size, 0, 0);
+    REQUIRE(built.ok());
+    const scene::ProceduralMesh& m = **built;
+    REQUIRE(m.lods.size() == 5); // strides 2, 4, 8, 16 and 32
+    const auto grid_of = [&](std::uint32_t v) { return std::pair<std::int32_t, std::int32_t>(v % n, v / n); };
+    const auto surface_area = [&](const std::vector<std::uint32_t>& idx) {
+        double area = 0;
+        for (std::size_t t = 0; t + 2 < idx.size(); t += 3) {
+            if (idx[t] >= n * n || idx[t + 1] >= n * n || idx[t + 2] >= n * n) continue; // skirts
+            const auto [x0, z0] = grid_of(idx[t]);
+            const auto [x1, z1] = grid_of(idx[t + 1]);
+            const auto [x2, z2] = grid_of(idx[t + 2]);
+            const double cross = double(x1 - x0) * double(z2 - z0) - double(z1 - z0) * double(x2 - x0);
+            CHECK(cross < 0); // counter-clockwise seen from +y (x right, z towards the viewer)
+            area += std::abs(cross) * 0.5;
+        }
+        return area;
+    };
+    const double full = surface_area(m.indices);
+    CHECK(full < 32.0 * 32.0);
+    for (std::size_t level = 0; level < m.lods.size(); ++level) {
+        const std::vector<std::uint32_t>& idx = m.lods[level].indices;
+        CAPTURE(level);
+        // The same ground is covered: the coarse cells never cover the cut, the cut cells match level 0.
+        CHECK(surface_area(idx) == doctest::Approx(full));
+        // No triangle touches a hole sample.
+        bool touches = false;
+        std::vector<std::uint8_t> used(n * n, 0);
+        for (std::size_t t = 0; t < idx.size(); ++t) {
+            std::uint32_t v = idx[t];
+            if (v >= n * n) continue;
+            used[v] = 1;
+            const auto [x, z] = grid_of(v);
+            touches |= hf.hole(x, z);
+        }
+        CHECK_FALSE(touches);
+        // Crack test: no used surface vertex lies strictly inside an edge of another triangle
+        // (a T-junction opens a gap as soon as the heights differ).
+        std::size_t t_junctions = 0;
+        for (std::size_t t = 0; t + 2 < idx.size(); t += 3)
+            for (int e = 0; e < 3; ++e) {
+                const std::uint32_t a = idx[t + e], b = idx[t + (e + 1) % 3];
+                if (a >= n * n || b >= n * n) continue;
+                const auto [ax, az] = grid_of(a);
+                const auto [bx, bz] = grid_of(b);
+                const int len = std::max(std::abs(bx - ax), std::abs(bz - az));
+                if (len < 2 || (ax != bx && az != bz)) continue; // only grid-line edges can meet other cells
+                for (int k = 1; k < len; ++k) {
+                    const int x = ax + (bx - ax) * k / len, z = az + (bz - az) * k / len;
+                    if (used[static_cast<std::size_t>(z) * n + x]) ++t_junctions;
+                }
+            }
+        CHECK(t_junctions == 0u);
+        // Coarser levels never draw more: only the quads around the holes stay fine.
+        CHECK(idx.size() <= (level == 0 ? m.indices.size() : m.lods[level - 1].indices.size()));
+        MESSAGE("level " << level + 1 << ": " << idx.size() / 3 << " triangles (full detail " << m.indices.size() / 3 << ")");
+    }
+    CHECK(m.lods[0].indices.size() * 3 < m.indices.size());
+    CHECK(m.lods.back().indices.size() * 10 < m.indices.size());
+    // Skirts along the chunk edge follow the fine segments beside the cave mouth: every surface
+    // edge on the chunk border at x = 32 has a skirt quad below it.
+    for (const auto& lod : m.lods) {
+        std::size_t border = 0, skirt = 0;
+        for (std::size_t t = 0; t + 2 < lod.indices.size(); t += 3) {
+            int on = 0, below = 0;
+            for (int k = 0; k < 3; ++k) {
+                const std::uint32_t v = lod.indices[t + k];
+                if (v >= n * n) {
+                    below += (v - n * n) / n == 3 ? 1 : 0;
+                } else {
+                    on += grid_of(v).first == 32 ? 1 : 0;
+                }
+            }
+            if (on == 2 && below == 0) ++border;
+            if (below > 0) ++skirt;
+        }
+        CHECK(skirt == border * 2);
+    }
 }

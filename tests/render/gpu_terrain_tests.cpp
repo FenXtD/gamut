@@ -595,3 +595,133 @@ TEST_CASE("gpu: terrain chunk seams stay closed across FOV zoom and mixed LODs")
     }
     cache.clear();
 }
+
+TEST_CASE("gpu: holed terrain chunks draw coarse levels with the same cut and no cracks (ADR-1294)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto hf_r = terrain::make_flat(129, 0.0f);
+    REQUIRE(hf_r.ok());
+    auto hf = std::make_shared<terrain::Heightfield>(std::move(*hf_r));
+    for (std::uint32_t z = 0; z < hf->resolution; ++z)
+        for (std::uint32_t x = 0; x < hf->resolution; ++x)
+            hf->heights[hf->index(x, z)] =
+                0.5f + 0.25f * std::sin(static_cast<float>(x) * 0.21f) * std::cos(static_cast<float>(z) * 0.17f) +
+                0.1f * std::sin(static_cast<float>(x + 2 * z) * 0.53f);
+    hf->ensure_hole_mask();
+    // Three cave mouths: across a chunk corner, along a chunk edge and inside a chunk.
+    const auto cut = [&](std::uint32_t cx, std::uint32_t cz, float r) {
+        for (std::uint32_t z = 0; z < hf->resolution; ++z)
+            for (std::uint32_t x = 0; x < hf->resolution; ++x) {
+                const float dx = float(x) - float(cx), dz = float(z) - float(cz);
+                if (dx * dx + dz * dz <= r * r) hf->holes[hf->index(x, z)] = 1;
+            }
+    };
+    cut(64, 64, 5.5f);
+    cut(32, 90, 3.0f);
+    cut(100, 40, 2.5f);
+    hf->touch_all();
+    const Uuid id = Uuid::generate();
+    terrain::TerrainSystem system;
+    system.add_data(id, hf);
+    auto build = [&](bool with_terrain) {
+        auto s = std::make_unique<Scene>();
+        if (with_terrain) {
+            const Entity t = s->create("Terrain");
+            terrain::TerrainComponent comp;
+            comp.data = id;
+            comp.size = {160, 12, 160};
+            comp.layer0_tint = {0.2f, 0.5f, 0.15f, 1};
+            comp.collision = false;
+            s->world().add<terrain::TerrainComponent>(t, comp);
+        }
+        s->update_transforms();
+        system.update(*s);
+        return s;
+    };
+    auto with = build(true);
+    auto without = build(false);
+    // Every holed chunk carries its coarse levels now.
+    std::size_t holed_lods = 0;
+    for (std::uint32_t cz = 0; cz < hf->chunks_per_side(); ++cz)
+        for (std::uint32_t cx = 0; cx < hf->chunks_per_side(); ++cx) {
+            auto m = terrain::build_chunk(*hf, {160, 12, 160}, cx, cz);
+            REQUIRE(m.ok());
+            holed_lods += (*m)->lods.size();
+        }
+    CHECK(holed_lods == 16u * 5u);
+
+    runtime::GpuAssetCache cache(*gpu().ctx, nullptr);
+    REQUIRE(cache.terrain_shader().ok());
+    auto& dev = gpu().ctx->device();
+    auto sr = render::SceneRenderer::create(*gpu().ctx);
+    REQUIRE(sr.ok());
+    constexpr std::uint32_t TW = 200, TH = 200;
+    auto frame = [&](Scene& s, int level, render::SceneStats* st) {
+        render::RenderSettings rs = render::RenderSettings::preset(render::QualityTier::High);
+        rs.taa = false;
+        rs.ssao = false;
+        rs.bloom = false;
+        rs.auto_exposure = false;
+        rs.lods = level >= 0;
+        rs.force_lod = level;
+        sr.value()->set_settings(rs);
+        // Straight down from high up: the holes show the sky below the terrain.
+        render::Camera3D cam = render::Camera3D::look_at({0, 150, 0.01f}, {0, 0, 0});
+        cam.fov_y = math::radians(60.0f);
+        s.update_transforms();
+        (void)runtime::extract_scene(s, cache, **sr, {}, &cam);
+        auto target = test::make_target(TW, TH);
+        auto cmd = dev.begin_commands();
+        REQUIRE(sr.value()->render(cmd, target, TW, TH, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        auto px = dev.read_texture(target).value();
+        if (st) *st = sr.value()->stats();
+        dev.destroy(target);
+        return px;
+    };
+    const auto empty = frame(*without, -1, nullptr);
+    render::SceneStats st_full{};
+    const auto full = frame(*with, -1, &st_full);
+    const auto sky = [&](const std::vector<std::uint8_t>& im, int x, int y) {
+        const std::size_t i = (std::size_t(y) * TW + std::size_t(x)) * 4;
+        int m = 0;
+        for (int c = 0; c < 3; ++c) m = std::max(m, std::abs(int(im[i + c]) - int(empty[i + c])));
+        return m <= 6;
+    };
+    // Inside the terrain only: coarse levels may move its outer silhouette by a few pixels.
+    constexpr int kIn0 = 20, kIn1 = 180;
+    std::size_t full_sky = 0;
+    for (int y = kIn0; y < kIn1; ++y)
+        for (int x = kIn0; x < kIn1; ++x) full_sky += sky(full, x, y) ? 1 : 0;
+    MESSAGE("sky through the holes at full detail: " << full_sky << " px");
+    CHECK(full_sky > 200u);
+    for (const int level : {1, 2, 3, 4, 5}) {
+        render::SceneStats st{};
+        const auto lod = frame(*with, level, &st);
+        if (level == 3) test::save_output("terrain_holes_lod3", TW, TH, lod);
+        // A crack: sky in the coarse frame where full detail shows ground all around (the hole
+        // outlines may move by a pixel where the coarse surface beside them is higher or lower).
+        std::size_t cracks = 0, lod_sky = 0, covered = 0;
+        for (int y = kIn0; y < kIn1; ++y)
+            for (int x = kIn0; x < kIn1; ++x) {
+                const bool s_lod = sky(lod, x, y);
+                lod_sky += s_lod ? 1 : 0;
+                bool ground_around = true;
+                for (int oy = -1; oy <= 1; ++oy)
+                    for (int ox = -1; ox <= 1; ++ox) ground_around &= !sky(full, x + ox, y + oy);
+                if (s_lod && ground_around) ++cracks;
+                if (!s_lod && sky(full, x, y)) {
+                    bool sky_around = true;
+                    for (int oy = -1; oy <= 1; ++oy)
+                        for (int ox = -1; ox <= 1; ++ox) sky_around &= sky(full, x + ox, y + oy);
+                    if (sky_around) ++covered; // a hole drawn over by the coarse level
+                }
+            }
+        MESSAGE("level " << level << ": " << st.triangles << " triangles (full " << st_full.triangles << "), sky " << lod_sky
+                         << " px, cracks " << cracks << ", covered " << covered);
+        CHECK(cracks == 0u);
+        CHECK(covered == 0u);
+        CHECK(st.triangles < st_full.triangles);
+        CHECK(std::abs(double(lod_sky) - double(full_sky)) < 0.05 * double(full_sky));
+    }
+    cache.clear();
+}

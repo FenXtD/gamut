@@ -300,6 +300,73 @@ void emit_skirts(std::vector<std::uint32_t>& out, std::uint32_t st) {
         }
 }
 
+// A coarse level of a chunk with holes (ADR-1294). Each cell of stride st that holds a hole
+// sample (in its closed area) is split into four, recursively, down to single quads, so only
+// the quads around a hole keep full detail and the hole pass cuts them like level 0. A cell
+// with a smaller neighbour walks its boundary through every corner of the neighbouring cells:
+// it becomes a fan around its centre sample instead of leaving T-junction cracks. Skirts split
+// at the same corners. `holed(x, z, s)`: the s-cell at chunk sample (x, z) touches a hole.
+template <typename Holed>
+void emit_holed_level(std::vector<std::uint32_t>& out, std::uint32_t st, Holed&& holed) {
+    constexpr std::uint32_t n = kChunkQuads + 1, base = n * n;
+    struct Cell {
+        std::uint32_t i, j, s;
+    };
+    std::vector<Cell> leaves;
+    std::vector<Cell> todo;
+    for (std::uint32_t j = 0; j < kChunkQuads; j += st)
+        for (std::uint32_t i = 0; i < kChunkQuads; i += st) todo.push_back({i, j, st});
+    while (!todo.empty()) {
+        const Cell c = todo.back();
+        todo.pop_back();
+        if (c.s > 1 && holed(c.i, c.j, c.s)) {
+            const std::uint32_t h = c.s / 2;
+            todo.insert(todo.end(), {{c.i, c.j, h}, {c.i + h, c.j, h}, {c.i, c.j + h, h}, {c.i + h, c.j + h, h}});
+        } else {
+            leaves.push_back(c);
+        }
+    }
+    std::vector<std::uint8_t> corner(base, 0);
+    const auto v = [](std::uint32_t i, std::uint32_t j) { return j * n + i; };
+    for (const Cell& c : leaves)
+        for (const std::uint32_t k : {v(c.i, c.j), v(c.i + c.s, c.j), v(c.i, c.j + c.s), v(c.i + c.s, c.j + c.s)}) corner[k] = 1;
+    std::vector<std::uint32_t> ring;
+    for (const Cell& c : leaves) {
+        const std::uint32_t i = c.i, j = c.j, sz = c.s;
+        const std::uint32_t a = v(i, j), b = v(i + sz, j), cc = v(i + sz, j + sz), d = v(i, j + sz);
+        ring.clear();
+        // Counter-clockwise seen from +y: -x edge (a..d), +z (d..cc), +x (cc..b), -z (b..a).
+        for (std::uint32_t t = 0; t < sz; ++t)
+            if (corner[v(i, j + t)]) ring.push_back(v(i, j + t));
+        for (std::uint32_t t = 0; t < sz; ++t)
+            if (corner[v(i + t, j + sz)]) ring.push_back(v(i + t, j + sz));
+        for (std::uint32_t t = 0; t < sz; ++t)
+            if (corner[v(i + sz, j + sz - t)]) ring.push_back(v(i + sz, j + sz - t));
+        for (std::uint32_t t = 0; t < sz; ++t)
+            if (corner[v(i + sz - t, j)]) ring.push_back(v(i + sz - t, j));
+        if (ring.size() == 4) {
+            out.insert(out.end(), {a, cc, b, a, d, cc});
+            continue;
+        }
+        const std::uint32_t m = v(i + sz / 2, j + sz / 2);
+        for (std::size_t k = 0; k < ring.size(); ++k) out.insert(out.end(), {m, ring[k], ring[(k + 1) % ring.size()]});
+    }
+    // Skirts below each border segment between corners (same winding as emit_skirts).
+    for (std::uint32_t edge = 0; edge < 4; ++edge) {
+        const auto grid = [&](std::uint32_t k) {
+            return edge == 0 ? k : edge == 1 ? kChunkQuads * n + k : edge == 2 ? k * n : k * n + kChunkQuads;
+        };
+        std::uint32_t k0 = 0;
+        for (std::uint32_t k = 1; k <= kChunkQuads; ++k) {
+            if (!corner[grid(k)]) continue;
+            const std::uint32_t p0 = grid(k0), p1 = grid(k), q0 = base + edge * n + k0, q1 = base + edge * n + k;
+            if (edge == 0 || edge == 3) out.insert(out.end(), {p0, p1, q0, p1, q1, q0});
+            else out.insert(out.end(), {p0, q0, p1, p1, q0, q1});
+            k0 = k;
+        }
+    }
+}
+
 } // namespace
 
 Result<std::shared_ptr<const scene::ProceduralMesh>> build_chunk(const Heightfield& hf, math::Vec3 size, std::uint32_t cx,
@@ -374,39 +441,50 @@ Result<std::shared_ptr<const scene::ProceduralMesh>> build_chunk(const Heightfie
     emit_grid(mesh.indices, 1);
     emit_skirts(mesh.indices, 1);
     // Holes (ADR-0411): drop every triangle (and skirt quad) touching a hole sample, the rule
-    // the collider uses. Coarser levels would have to cut whole coarse cells or crack against
-    // the cut ones, so a chunk with a hole keeps full detail.
+    // the collider uses. Coarser levels of a holed chunk keep full detail only in the coarse
+    // cells around the holes (ADR-1294).
     bool holed = false;
     if (hf.has_holes())
         for (std::int32_t z = oz; z <= oz + q && !holed; ++z)
             for (std::int32_t x = ox; x <= ox + q && !holed; ++x) holed = hf.hole(x, z);
-    if (holed) {
-        const auto sample_of = [&](std::uint32_t v) {
-            if (v >= n * n) { // skirt vertex: below grid vertex k of edge e
-                const std::uint32_t e = (v - n * n) / n, k = (v - n * n) % n;
-                v = e == 0 ? k : e == 1 ? kChunkQuads * n + k : e == 2 ? k * n : k * n + kChunkQuads;
-            }
-            return std::pair{ox + static_cast<std::int32_t>(v % n), oz + static_cast<std::int32_t>(v / n)};
-        };
+    const auto sample_of = [&](std::uint32_t v) {
+        if (v >= n * n) { // skirt vertex: below grid vertex k of edge e
+            const std::uint32_t e = (v - n * n) / n, k = (v - n * n) % n;
+            v = e == 0 ? k : e == 1 ? kChunkQuads * n + k : e == 2 ? k * n : k * n + kChunkQuads;
+        }
+        return std::pair{ox + static_cast<std::int32_t>(v % n), oz + static_cast<std::int32_t>(v / n)};
+    };
+    const auto cut_holes = [&](std::vector<std::uint32_t>& indices) {
         std::vector<std::uint32_t> kept;
-        kept.reserve(mesh.indices.size());
-        for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        kept.reserve(indices.size());
+        for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
             bool cut = false;
             for (std::size_t k = 0; k < 3 && !cut; ++k) {
-                const auto [sx, sz] = sample_of(mesh.indices[t + k]);
+                const auto [sx, sz] = sample_of(indices[t + k]);
                 cut = hf.hole(sx, sz);
             }
-            if (!cut) kept.insert(kept.end(), mesh.indices.begin() + static_cast<std::ptrdiff_t>(t),
-                                  mesh.indices.begin() + static_cast<std::ptrdiff_t>(t + 3));
+            if (!cut) kept.insert(kept.end(), indices.begin() + static_cast<std::ptrdiff_t>(t), indices.begin() + static_cast<std::ptrdiff_t>(t + 3));
         }
-        mesh.indices = std::move(kept);
-        return scene::publish_mesh(std::move(mesh));
-    }
+        indices = std::move(kept);
+    };
+    if (holed) cut_holes(mesh.indices);
     std::uint32_t level = 0;
     for (std::uint32_t st = 2; st <= kChunkQuads; st *= 2, ++level) {
         scene::ProceduralMesh::Lod lod;
-        emit_grid(lod.indices, st);
-        emit_skirts(lod.indices, st);
+        if (holed) {
+            emit_holed_level(lod.indices, st, [&](std::uint32_t i, std::uint32_t j, std::uint32_t cs) {
+                const auto x0 = ox + static_cast<std::int32_t>(i), z0 = oz + static_cast<std::int32_t>(j);
+                const auto e = static_cast<std::int32_t>(cs);
+                for (std::int32_t z = z0; z <= z0 + e; ++z)
+                    for (std::int32_t x = x0; x <= x0 + e; ++x)
+                        if (hf.hole(x, z)) return true;
+                return false;
+            });
+            cut_holes(lod.indices);
+        } else {
+            emit_grid(lod.indices, st);
+            emit_skirts(lod.indices, st);
+        }
         lod.error = errors[level];
         mesh.lods.push_back(std::move(lod));
     }

@@ -12952,3 +12952,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** (1) Serialising Jolt's controller state: private internals (shift timers, differential state) and a second state format. (2) Re-sending input from scripts after restore: does not restore gear or wheel spin.
 - **Evidence:** `gamut_physics_tests` "vehicle: start input, gear, engine speed and wheel spin, kept across rebuilds (ADR-1293)": a car created at 10 m/s in third with rolling wheels keeps its gear and input, and holds over 9 m/s after 0.5 s; a grip edit keeps the wheel spin within 5 % and the gear (or the next lower one when a shift was due); `set_vehicle_input` overrides the start input until the start input is edited. `gamut_script_tests` "script: checkpoints keep a vehicle's input, gear, engine speed and wheel spin (ADR-1293)": after driving 4 s, braking to a stop and restoring, the car is back in the saved gear with engine speed within 15 %, speed within 5 %, every wheel's spin within 10 % and the saved input.
 - **Consequences:** Jolt's shift-delay timer is not kept, so an automatic shift that was due can come one step early after a rebuild or restore. The fields show under Advanced in the inspector.
+
+### ADR-1294: Holed terrain chunks keep their levels of detail
+
+- **Status:** Accepted
+- **Context:** A chunk with any hole sample (ADR-0411) used to keep only full detail. Caves, tunnel entrances and cut-outs therefore cost the full triangle count at any distance.
+- **Decision:** Each coarse level of a holed chunk is built as a quadtree. A cell of the level's stride that touches a hole sample (closed area) splits down to single samples. Leaves whose neighbours are finer walk their boundary through every corner vertex and draw a fan from their centre sample, so no edge has a T-junction. Triangles touching a hole are then cut, as at full detail. Skirts are split at the same border vertices. Chunks without holes keep the plain grid.
+- **Alternatives:**
+  1. Keep full detail for holed chunks: simple, but every holed chunk costs the full triangle count.
+  2. Cut holes from the plain coarse grid: the outline would grow by a whole coarse cell and change between levels.
+  3. Fill hole rims with extra skirts: hides cracks but not the outline change.
+- **Evidence:**
+  - `gamut_terrain_tests` "terrain: chunks with holes keep their LODs without cracks around the cut cells (ADR-1294)": 5 levels, equal projected area, CCW winding, no triangle touches a hole, zero T-junctions. Triangles go from 2193 at full detail to 680/303/205/189/189.
+  - `gamut_gpu_tests` (lavapipe Vulkan) "gpu: holed terrain chunks draw coarse levels with the same cut and no cracks (ADR-1294)": a 129-sample field with three holes, seen from above. Inside the terrain, every level 1 to 5 shows the same 347 sky pixels through the holes as full detail, with 0 cracks and 0 covered pixels. Triangles go from 36362 to 10312/3374/1451/913/773.
+- **Consequences:**
+  - Rims stay at full resolution, so a holed chunk's coarsest level costs more than a plain one.
+  - The LOD error metric is unchanged.
