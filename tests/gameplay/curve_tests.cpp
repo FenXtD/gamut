@@ -170,3 +170,74 @@ TEST_CASE("curve: insert keeps keys ordered and replaces a key at the same time"
     CHECK(parse_curve_wrap("ping_pong") == CurveWrap::PingPong);
     CHECK(std::string(to_string(CurveTangent::Broken)) == "broken");
 }
+
+TEST_CASE("curve: weighted handles shape cubic segments as a Bezier in time (ADR-1373)") {
+    CurveChannel c;
+    c.keys = {CurveKey{0, 0, CurveInterp::Cubic, CurveTangent::User, 0, 0}, CurveKey{2, 10, CurveInterp::Cubic, CurveTangent::User, 0, 0}};
+    // Unweighted handles are the Hermite curve: smoothstep with flat ends.
+    const float hermite = c.evaluate(0.5f);
+    CHECK(hermite == doctest::Approx(10 * (3 * 0.0625f - 2 * 0.015625f)));
+    CHECK_FALSE(c.keys[0].weighted());
+    // Weights of exactly 1/3 on both sides set explicitly give the same values.
+    c.keys[0].out_weight = kCurveDefaultWeight;
+    CHECK(c.evaluate(0.5f) == hermite);
+
+    // A long leaving handle on a flat key holds the value low for longer; a short one rises sooner.
+    c.keys[0].out_weight = 0.9f;
+    CHECK(c.keys[0].weighted());
+    const float slow = c.evaluate(0.5f);
+    c.keys[0].out_weight = 0.05f;
+    const float fast = c.evaluate(0.5f);
+    CHECK(slow < hermite);
+    CHECK(fast > hermite);
+    // The ends are still the keys, and the curve stays inside the flat-handle hull.
+    for (const float w : {0.01f, 0.2f, 0.5f, 1.0f}) {
+        c.keys[0].out_weight = w;
+        c.keys[1].in_weight = 1.0f - w * 0.5f;
+        CHECK(c.evaluate(0) == doctest::Approx(0));
+        CHECK(c.evaluate(2) == doctest::Approx(10));
+        float prev = -1;
+        for (int i = 0; i <= 200; ++i) {
+            const float v = c.evaluate(2.0f * static_cast<float>(i) / 200.0f);
+            CHECK(v >= prev - 1e-4f); // flat handles: never goes back down
+            CHECK(v >= -1e-4f);
+            CHECK(v <= 10 + 1e-4f);
+            prev = v;
+        }
+    }
+
+    // Against an independent evaluation: sample the Bezier densely by its parameter and compare
+    // the curve's value at each sample's time.
+    c.keys[0].tangent = CurveTangent::Broken;
+    c.keys[0].out_slope = 12;
+    c.keys[0].out_weight = 0.7f;
+    c.keys[1].tangent = CurveTangent::Broken;
+    c.keys[1].in_slope = -4;
+    c.keys[1].in_weight = 0.25f;
+    const double h = 2, w0 = 0.7, w1 = 0.25;
+    const double px[4] = {0, w0 * h, h - w1 * h, h};
+    const double py[4] = {0, 12 * w0 * h, 10 + 4 * w1 * h, 10};
+    for (int i = 1; i < 50; ++i) {
+        const double u = i / 50.0, v = 1 - u;
+        const double x = v * v * v * px[0] + 3 * v * v * u * px[1] + 3 * v * u * u * px[2] + u * u * u * px[3];
+        const double y = v * v * v * py[0] + 3 * v * v * u * py[1] + 3 * v * u * u * py[2] + u * u * u * py[3];
+        CHECK(c.evaluate(static_cast<float>(x)) == doctest::Approx(y).epsilon(1e-4));
+    }
+}
+
+TEST_CASE("curve: weights round trip, default weights are left out and bad weights fail (ADR-1373)") {
+    Curve c = default_curve();
+    c.channels[0].keys[0].out_weight = 0.75f;
+    c.channels[0].keys[1].in_weight = 0.125f;
+    const std::string text = write_curve(c);
+    CHECK(text.find("\"out_w\"") != std::string::npos);
+    CHECK(text.find("\"in_w\"") != std::string::npos);
+    const Curve back = parse_ok(text);
+    CHECK(back == c);
+    CHECK(write_curve(default_curve()).find("_w\"") == std::string::npos);
+
+    CHECK(parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0, "out_w": 0}, {"t": 1, "v": 1}]}]})").find("handle weight outside 0 to 1") !=
+          std::string::npos);
+    CHECK(parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0}, {"t": 1, "v": 1, "in_w": 1.5}]}]})").find("handle weight") != std::string::npos);
+    CHECK(parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0, "in_w": "x"}]}]})").find("'in_w' must be a finite number") != std::string::npos);
+}

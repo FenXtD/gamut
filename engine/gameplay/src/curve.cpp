@@ -46,6 +46,33 @@ float evaluate_inside(const CurveChannel& c, float t) noexcept {
     }
     const float m0 = c.slopes(i).out;
     const float m1 = c.slopes(i + 1).in;
+    if (a.out_weight != kCurveDefaultWeight || b.in_weight != kCurveDefaultWeight) {
+        // Weighted handles (ADR-1373): a cubic Bezier in (time, value). Its time component is
+        // x(u) = 3w0 u(1-u)^2 + 3(1-w1) u^2(1-u) + u^3 (in units of h), increasing for weights in
+        // (0, 1], so u is found by bisection refined with Newton steps.
+        const double w0 = std::clamp(static_cast<double>(a.out_weight), 1e-4, 1.0);
+        const double w1 = std::clamp(static_cast<double>(b.in_weight), 1e-4, 1.0);
+        const double x1 = w0, x2 = 1.0 - w1, target = s;
+        auto bez = [](double p0, double p1, double p2, double p3, double u) {
+            const double v = 1.0 - u;
+            return v * v * v * p0 + 3 * v * v * u * p1 + 3 * v * u * u * p2 + u * u * u * p3;
+        };
+        double lo = 0.0, hi = 1.0, u = target;
+        for (int step = 0; step < 48; ++step) {
+            const double x = bez(0.0, x1, x2, 1.0, u) - target;
+            if (std::abs(x) < 1e-9) break;
+            if (x < 0) lo = u;
+            else hi = u;
+            const double v = 1.0 - u;
+            const double dx = 3 * (v * v * x1 + 2 * v * u * (x2 - x1) + u * u * (1.0 - x2));
+            double next = dx > 1e-9 ? u - x / dx : 0.5 * (lo + hi);
+            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi); // keep inside the bracket
+            u = next;
+        }
+        const double y1 = a.value + static_cast<double>(m0) * w0 * h;
+        const double y2 = b.value - static_cast<double>(m1) * w1 * h;
+        return static_cast<float>(bez(a.value, y1, y2, b.value, u));
+    }
     const float s2 = s * s;
     const float s3 = s2 * s;
     const float h00 = 2 * s3 - 3 * s2 + 1;
@@ -63,6 +90,8 @@ json::Value write_key(const CurveKey& k) {
     if (k.tangent != CurveTangent::Auto) o.set("tangent", to_string(k.tangent));
     if (k.tangent == CurveTangent::Broken) o.set("in", k.in_slope);
     if (k.tangent == CurveTangent::User || k.tangent == CurveTangent::Broken) o.set("out", k.out_slope);
+    if (k.in_weight != kCurveDefaultWeight) o.set("in_w", k.in_weight);
+    if (k.out_weight != kCurveDefaultWeight) o.set("out_w", k.out_weight);
     return o;
 }
 
@@ -212,6 +241,8 @@ std::vector<std::string> Curve::problems() const {
             const CurveKey& k = c.keys[i];
             if (!std::isfinite(k.time) || !std::isfinite(k.value) || !std::isfinite(k.in_slope) || !std::isfinite(k.out_slope))
                 out.push_back(std::format("channel '{}': key {} has a number that is not finite", c.name, i + 1));
+            else if (!(k.in_weight > 0 && k.in_weight <= 1) || !(k.out_weight > 0 && k.out_weight <= 1))
+                out.push_back(std::format("channel '{}': key {} has a handle weight outside 0 to 1", c.name, i + 1));
             else if (i > 0 && !(k.time - c.keys[i - 1].time > kSameTime))
                 out.push_back(std::format("channel '{}': keys {} and {} are at the same time {} (move or delete one)", c.name, i, i + 1, k.time));
         }
@@ -258,7 +289,9 @@ Result<Curve> parse_curve(std::string_view text, std::string_view name) {
             auto v = number_field(ko, "v", 0, kw);
             auto in = number_field(ko, "in", 0, kw);
             auto out = number_field(ko, "out", 0, kw);
-            for (auto* r : {&t, &v, &in, &out})
+            auto in_w = number_field(ko, "in_w", kCurveDefaultWeight, kw);
+            auto out_w = number_field(ko, "out_w", kCurveDefaultWeight, kw);
+            for (auto* r : {&t, &v, &in, &out, &in_w, &out_w})
                 if (!*r) return std::move(*r).error();
             auto interp = enum_field(ko, "interp", CurveInterp::Cubic, &parse_curve_interp, "constant, linear or cubic", kw);
             if (!interp) return std::move(interp).error();
@@ -268,6 +301,8 @@ Result<Curve> parse_curve(std::string_view text, std::string_view name) {
             k.value = *v;
             k.interp = *interp;
             k.tangent = *tangent;
+            k.in_weight = *in_w;
+            k.out_weight = *out_w;
             // ADR-1336: keep only the slopes this tangent mode uses, the ones write_curve writes,
             // so a curve loads, saves and loads again unchanged.
             k.in_slope = k.tangent == CurveTangent::Broken ? *in : 0.0f;

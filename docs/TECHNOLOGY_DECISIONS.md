@@ -14263,3 +14263,19 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 **Decision:** Add a `numbers` column type: any count of finite numbers separated by `;`, `,` or spaces (the separators `vec2` and `vec3` accept). A blank cell is an empty list. An empty component (`1;;2`), a trailing separator, a non-number or a non-finite value is a parse error naming the file, line and column, like the other types, so `gamut validate`, export and Studio's Problems list catch it. `DataValue` gains `std::vector<double>`; `data.get` returns a Luau array of numbers and `data.columns` reports the type as `numbers`. Studio's type picker lists it, and sorting by a numbers column compares the lists element by element. The text fuzzer gets a seed with the new type.
 
 **Consequences:** Numeric series fit in one column and are checked before the game runs. The file format is unchanged for existing tables (a `numbers` header is new text that older builds reject as an unknown type). Lists of vectors and nested rows are still not supported.
+
+### ADR-1373: Weighted tangents in curve assets
+
+**Status:** Accepted
+
+**Context:** Curve assets (ADR-1158) shaped cubic segments with slopes only: every handle reached a third of the segment, as in Unity's unweighted mode. A designer could not make a value hold near a key for most of a segment and then rise sharply, the most common tuning shape after a straight ease, without adding extra keys. ADR-0190 had rejected time handles for sequencer tracks because they "could fold time back on itself and need a per-sample solve".
+
+**Decision:**
+- **Weights.** `CurveKey` gains `in_weight` and `out_weight` (`in_w` and `out_w` in `.vcurve`, written only when not the default 1/3), the fraction of the segment's time each handle reaches. Weights must be above 0 and at most 1; others are load errors naming the channel and key, like non-finite numbers.
+- **Evaluation.** A cubic segment whose two handles are both unweighted keeps the exact cubic Hermite maths, so existing curves sample bit for bit as before. Otherwise the segment is the cubic Bezier through (t0, v0), (t0 + w0 h, v0 + m0 w0 h), (t1 - w1 h, v1 - m1 w1 h) and (t1, v1). Its time component x(u) has derivative 3h[w0 (1-u)^2 + 2(1 - w0 - w1) u(1-u) + w1 u^2], which is never negative for w0, w1 in [0, 1] (1 - w0 - w1 + sqrt(w0 w1) >= 0 on the unit square), so time never folds back, the objection in ADR-0190. Each sample solves x(u) = t by Newton steps kept inside a bisection bracket, in double precision.
+- **Studio.** The Curve Editor draws a weighted handle where it really reaches; Ctrl-dragging a handle (or dragging one already weighted) sets its weight from the dragged time as well as its slope; the key bar has In weight and Out weight fields for the key's cubic sides and an Unweight button. `Editor::curve_set_key` rejects weights outside (0, 1].
+- **Scripts** need no change: `curve.sample` and `curve.evaluate` go through `CurveChannel::evaluate`.
+
+**Evidence:** `gamut_gameplay_tests -tc="curve*"`: unweighted keys and explicit 1/3 weights give identical values; long and short leaving handles on a flat key sample below and above the Hermite curve; for four weight pairs the curve stays monotone and inside the keys over 201 samples; a broken-tangent weighted segment matches an independent dense Bezier evaluation within 1e-4 relative at 49 parameter samples; weights round-trip, defaults are left out of files, and 0, 1.5 and a string fail with the reason. `studio_ux_tests` checks `curve_set_key` refuses weight 0 and keeps 0.8.
+
+**Consequences:** Curves can ease with long or short handles without extra keys, and older files load unchanged. Weighted segments cost a short solve per sample instead of one polynomial. Sequencer tracks still use slope-only tangents; the curve format is unchanged in version (the new fields are optional), so a file with weights opened by an older build loses them silently.

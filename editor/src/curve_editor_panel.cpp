@@ -264,6 +264,8 @@ Result<std::size_t> Editor::curve_set_key(std::size_t channel, std::size_t index
         return make_error(ErrorCode::InvalidArgument, "no such key");
     if (!std::isfinite(key.time) || !std::isfinite(key.value) || !std::isfinite(key.in_slope) || !std::isfinite(key.out_slope))
         return make_error(ErrorCode::InvalidArgument, "key numbers must be finite");
+    if (!(key.in_weight > 0 && key.in_weight <= 1) || !(key.out_weight > 0 && key.out_weight <= 1))
+        return make_error(ErrorCode::InvalidArgument, "handle weights must be above 0 and at most 1");
     CurveChannel& ch = cv_curve_->channels[channel];
     for (std::size_t i = 0; i < ch.keys.size(); ++i)
         if (i != index && std::abs(ch.keys[i].time - key.time) <= kSameTime)
@@ -754,10 +756,20 @@ void Editor::draw_curve_editor() {
 
     // The selected key's tangent handles (cubic segments only).
     CurveChannel& ch = c.channels[cv_channel_];
+    // The time from key k to its neighbour on `side` (1 = previous, 2 = next); 0 when there is none.
+    auto side_span = [&](std::size_t k, int side) {
+        if (side == 1) return k > 0 ? ch.keys[k].time - ch.keys[k - 1].time : 0.0f;
+        return k + 1 < ch.keys.size() ? ch.keys[k + 1].time - ch.keys[k].time : 0.0f;
+    };
     auto handle_pos = [&](std::size_t k, int side) {
         const CurveKey& key = ch.keys[k];
         const gameplay::CurveSlopes s = ch.slopes(k);
         const float m = side == 1 ? s.in : s.out;
+        const float w = side == 1 ? key.in_weight : key.out_weight;
+        if (w != gameplay::kCurveDefaultWeight) { // a weighted handle (ADR-1373) shows where it really reaches
+            const float dt = (side == 1 ? -1.0f : 1.0f) * w * side_span(k, side);
+            return ImVec2(tx(key.time + dt), vy(key.value + m * dt));
+        }
         float dx = sx, dy = -m * sy;
         const float len = std::sqrt(dx * dx + dy * dy);
         dx = dx / std::max(len, 1e-6f) * kHandlePx;
@@ -885,6 +897,11 @@ void Editor::draw_curve_editor() {
                 float slope = std::abs(dt) > 1e-6f ? dv / dt : (dv > 0 ? 1e4f : -1e4f);
                 slope = std::clamp(slope, -1e4f, 1e4f);
                 const gameplay::CurveSlopes s = ch.slopes(cv_drag_->key);
+                // Ctrl, or a handle that is already weighted, also sets the handle's weight from
+                // how far along the segment it is dragged (ADR-1373).
+                float& weight = cv_drag_->handle == 1 ? k.in_weight : k.out_weight;
+                if (const float span = side_span(cv_drag_->key, cv_drag_->handle); span > 0 && (io.KeyCtrl || weight != gameplay::kCurveDefaultWeight))
+                    weight = std::clamp(std::abs(dt) / span, 0.01f, 1.0f);
                 if (io.KeyAlt || k.tangent == CurveTangent::Broken) {
                     k.tangent = CurveTangent::Broken;
                     k.in_slope = cv_drag_->handle == 1 ? slope : s.in;
@@ -1030,6 +1047,25 @@ void Editor::draw_curve_editor() {
             ImGui::SetNextItemWidth(70);
             changed |= ImGui::DragFloat(k.tangent == CurveTangent::User ? "Slope" : "Out", &k.out_slope, 0.01f, 0, 0, "%.3g");
         }
+        // Handle weights (ADR-1373) for the cubic sides: how far each handle reaches along its segment.
+        const bool in_cubic = *cv_key_ > 0 && ch.keys[*cv_key_ - 1].interp == CurveInterp::Cubic;
+        const bool out_cubic = *cv_key_ + 1 < ch.keys.size() && k.interp == CurveInterp::Cubic;
+        if (in_cubic) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(60);
+            changed |= ImGui::DragFloat("In weight", &k.in_weight, 0.005f, 0.01f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            kit::tooltip("How far the arriving handle reaches back along the segment (1/3 is unweighted)");
+        }
+        if (out_cubic) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(60);
+            changed |= ImGui::DragFloat("Out weight", &k.out_weight, 0.005f, 0.01f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            kit::tooltip("How far the leaving handle reaches along the segment (1/3 is unweighted). Ctrl-drag a handle to weight it");
+        }
+        if ((in_cubic || out_cubic) && k.weighted()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Unweight")) k.in_weight = k.out_weight = gameplay::kCurveDefaultWeight, changed = true;
+        }
         // A drag of these fields is one undo step: checkpoint on the first change of an edit.
         if (changed && std::isfinite(k.time) && std::isfinite(k.value) && std::isfinite(k.in_slope) && std::isfinite(k.out_slope)) {
             const std::size_t at = *cv_key_;
@@ -1046,7 +1082,7 @@ void Editor::draw_curve_editor() {
     } else {
         ImGui::TextColored(tk::kTextMuted, "Click a key to edit it; Shift-click or drag a box to select several, Ctrl+C and Ctrl+V copy them. "
                                            "Double-click adds a key on the curve (Ctrl: at the mouse), drag keys (Shift: time only, Ctrl: value only) "
-                                           "or handles (Alt breaks), right-click for modes, wheel zooms (Shift: time, Ctrl: values), middle-drag pans.");
+                                           "or handles (Alt breaks, Ctrl weights), right-click for modes, wheel zooms (Shift: time, Ctrl: values), middle-drag pans.");
     }
     ImGui::SetNextItemWidth(120);
     ImGui::DragFloat("Sample at", &cv_probe_, 0.01f, 0, 0, "%.4g");

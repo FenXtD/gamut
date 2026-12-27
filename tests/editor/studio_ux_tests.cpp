@@ -7224,6 +7224,12 @@ TEST_CASE("studio curve editor: keys, channels, presets, undo and save (ADR-1159
     CHECK(*at == 2); // re-sorted after the key at t = 1
     moved.time = 1;
     CHECK_FALSE(h.ed->curve_set_key(0, 2, moved).ok()); // lands on another key
+    gameplay::CurveKey heavy = h.ed->curve()->channels[0].keys[2];
+    heavy.out_weight = 0; // ADR-1373: handle weights are above 0 and at most 1
+    CHECK_FALSE(h.ed->curve_set_key(0, 2, heavy).ok());
+    heavy.out_weight = 0.8f;
+    REQUIRE(h.ed->curve_set_key(0, 2, heavy).ok());
+    CHECK(h.ed->curve()->channels[0].keys[2].out_weight == doctest::Approx(0.8f));
     REQUIRE(h.ed->curve_set_wrap(0, gameplay::CurveWrap::Clamp, gameplay::CurveWrap::Loop).ok());
     h.frames(2);
 

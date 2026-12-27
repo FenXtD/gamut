@@ -13,8 +13,14 @@
 //
 // Key fields: t (time), v (value), interp (the segment that starts at the key: constant, linear
 // or cubic, default cubic), tangent (auto, flat, user or broken, default auto), in and out (slopes
-// in value units per time unit, used by user and broken tangents). Omitted fields take their
-// defaults, so files stay short and diff well.
+// in value units per time unit, used by user and broken tangents), in_w and out_w (handle weights,
+// ADR-1373: how far along the segment's time the arriving and leaving handles reach, 0 < w <= 1,
+// default 1/3). Omitted fields take their defaults, so files stay short and diff well.
+//
+// A cubic segment whose two handles both have the default weight is a cubic Hermite curve. If either
+// handle is weighted, the segment is the cubic Bezier through (t0, v0), (t0 + w0 h, v0 + m0 w0 h),
+// (t1 - w1 h, v1 - m1 w1 h), (t1, v1), with h = t1 - t0, sampled by solving its time for t (the
+// curve is a function of time for any weights in (0, 1]), like Unity's weighted tangents.
 #pragma once
 #include "gamut/core/result.hpp"
 
@@ -33,6 +39,7 @@ inline constexpr std::string_view kCurveFormat = "gamut.curve";
 inline constexpr std::uint32_t kCurveVersion = 1;
 inline constexpr std::size_t kMaxCurveChannels = 16;
 inline constexpr std::size_t kMaxCurveKeys = 4096; // per channel
+inline constexpr float kCurveDefaultWeight = 1.0f / 3.0f; // the unweighted handle length (ADR-1373)
 
 // The segment that starts at a key (the last key holds its value).
 enum class CurveInterp : std::uint8_t {
@@ -70,6 +77,9 @@ struct CurveKey {
     CurveTangent tangent{CurveTangent::Auto};
     float in_slope{0};  // used when tangent is Broken
     float out_slope{0}; // used when tangent is User or Broken
+    float in_weight{kCurveDefaultWeight};  // arriving handle length, a fraction of the segment's time (ADR-1373)
+    float out_weight{kCurveDefaultWeight}; // leaving handle length
+    [[nodiscard]] bool weighted() const noexcept { return in_weight != kCurveDefaultWeight || out_weight != kCurveDefaultWeight; }
     bool operator==(const CurveKey&) const = default;
 };
 
@@ -106,7 +116,8 @@ public:
     [[nodiscard]] float evaluate(float time) const noexcept;
     // Earliest first key and latest last key over all channels; nullopt without keys.
     [[nodiscard]] std::optional<std::pair<float, float>> range() const noexcept;
-    // Every problem (channel count and names, key order, non-finite numbers), each starting with
+    // Every problem (channel count and names, key order, non-finite numbers, weights outside
+    // (0, 1]), each starting with
     // the channel name. Empty when the curve is valid.
     [[nodiscard]] std::vector<std::string> problems() const;
     bool operator==(const Curve&) const = default;
