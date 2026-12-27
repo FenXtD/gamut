@@ -171,8 +171,64 @@ jobs:
             dist/SHA256SUMS-*.txt
           if-no-files-found: error
 
+  # The same ASan+UBSan and TSan runs as ci.yml (which only runs on main and pull requests), so
+  # branch work gets sanitizer coverage before it is published (ADR-1306).
+  sanitizers:
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitize: ["address,undefined", "thread"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - name: Compiler cache
+        uses: actions/cache/restore@v6 # saved after Build, like build-and-test
+        with:
+          path: .ccache
+          # Cache keys cannot contain commas, so "address,undefined" is spelled asan-ubsan.
+          key: ccache-pre-sanitize-${{ matrix.sanitize == 'thread' && 'tsan' || 'asan-ubsan' }}-${{ github.sha }}
+          restore-keys: ccache-pre-sanitize-${{ matrix.sanitize == 'thread' && 'tsan' || 'asan-ubsan' }}-
+      - name: Configure
+        run: |
+          tools/ci/retry.sh cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGAMUT_SANITIZE=${{ matrix.sanitize }} -DGAMUT_BUILD_BENCHMARKS=OFF -DGAMUT_BUILD_SAMPLES=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build
+        run: |
+          ccache -z
+          cmake --build build --parallel
+          ccache -s
+      - name: Save compiler cache
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-pre-sanitize-${{ matrix.sanitize == 'thread' && 'tsan' || 'asan-ubsan' }}-${{ github.sha }}
+      - name: Test
+        run: |
+          # The Mesa driver itself is not sanitizer-instrumented; GPU tests run in the main matrix.
+          export GAMUT_NO_GPU=1
+          # UBSan only prints by default; make every report fail the test that triggered it.
+          export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+          # The parser fuzz suite (gamut_robustness_tests) runs 1 000 mutations per target here.
+          if [ "${{ matrix.sanitize }}" = "address,undefined" ]; then export GAMUT_FUZZ_ITERATIONS=1000; fi
+          # Anatomy and groom geometry runs ~26x slower here: their cases over 2 s in Release
+          # (tests/sanitizer_slow_cases.txt) are skipped so the job fits its limit; every other
+          # job runs them. Both binaries run beside ctest, so the two cores stay busy.
+          slow=$(grep -v '^#' tests/sanitizer_slow_cases.txt | paste -sd, -)
+          ./build/bin/gamut_anatomy_tests -tce="$slow" > anatomy.log 2>&1 & anatomy=$!
+          ./build/bin/gamut_groom_tests -tce="$slow" > groom.log 2>&1 & groom=$!
+          rc=0
+          ctest --test-dir build --output-on-failure --parallel 2 -E '^gamut_(anatomy|groom)_tests$' || rc=1
+          wait $anatomy || { rc=1; cat anatomy.log; }
+          wait $groom || { rc=1; cat groom.log; }
+          tail -n 3 anatomy.log groom.log
+          exit $rc
+
   publish:
-    needs: [gate, web, build]
+    needs: [gate, web, build, sanitizers]
     if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 15

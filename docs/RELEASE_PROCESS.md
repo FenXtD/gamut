@@ -52,6 +52,7 @@ Dry run: Actions → "Gamut release" → Run workflow with a tag name builds and
 - **When it runs:** on every push to `systems-excellence` or a `prerelease/**` branch, or by hand (Actions → "Gamut pre-release"; untick publish for a build-only run).
 - **Version:** `python3 tools/release/release.py prerelease --run <N>` gives `<next minor>-pre.<YYYYMMDD>.<run>`, for example `0.3.0-pre.20261227.4`. This is a SemVer pre-release of the next minor, so it sorts before 0.3.0 and after every 0.2.x.
 - **Tag:** `pre-<version>`. It never starts with `v`, so `release.yml` does not run.
+- **Sanitizers:** the same ASan+UBSan and TSan runs as `ci.yml`. Publishing waits for them.
 - **Contents:** the same archives, symbols, SBOM and `SHA256SUMS.txt` as a release, after the full test suite on each runner and a packaged CLI smoke run. A WebAssembly build is checked as well.
 - **Notes:** the Unreleased section of CHANGELOG.md, truncated.
 - **Retention:** only the five newest `pre-*` pre-releases and their tags are kept; older ones are deleted.
