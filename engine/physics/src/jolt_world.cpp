@@ -823,6 +823,62 @@ public:
         return s;
     }
 
+    bool ragdoll_bones(Entity root, std::vector<RagdollBoneState>& out) const override {
+        out.clear();
+        const auto it = ragdolls_.find(root.bits());
+        if (it == ragdolls_.end() || !it->second.ragdoll) return false;
+        const RagdollEntry& r = it->second;
+        const auto& bi = system_->GetBodyInterface();
+        out.reserve(r.bones.size());
+        for (const RagdollBody& b : r.bones) {
+            RagdollBoneState s;
+            s.bone = b.entity;
+            s.parent = b.anchor;
+            JPH::RVec3 p;
+            JPH::Quat q;
+            bi.GetPositionAndRotation(b.id, p, q);
+            s.pivot = {static_cast<float>(p.GetX()), static_cast<float>(p.GetY()), static_cast<float>(p.GetZ())};
+            s.rotation = math::normalize(from_jolt(q));
+            s.center_of_mass = from_jolt(JPH::Vec3(bi.GetCenterOfMassPosition(b.id)));
+            s.velocity = from_jolt(bi.GetLinearVelocity(b.id));
+            s.angular_velocity = from_jolt(bi.GetAngularVelocity(b.id));
+            s.mass = b.mass;
+            s.axis = s.rotation.rotate(b.local_dir);
+            s.length = b.length;
+            s.radius = std::max(0.005f, b.comp.radius);
+            s.behind = std::max(0.0f, b.comp.behind);
+            s.drive_inertia = b.drive_inertia;
+            s.drive = b.drive;
+            s.target_relative = b.target_rel;
+            out.push_back(s);
+        }
+        return true;
+    }
+
+    bool set_ragdoll_bone_drive(Entity root, std::size_t bone, const RagdollBoneDrive& drive) override {
+        const auto it = ragdolls_.find(root.bits());
+        if (it == ragdolls_.end() || bone >= it->second.bones.size()) return false;
+        RagdollBoneDrive d = drive;
+        d.offset = finite(d.offset) ? math::normalize(d.offset) : math::Quat{};
+        if (!std::isfinite(d.stiffness)) d.stiffness = 1.0f;
+        if (!std::isfinite(d.strength)) d.strength = 1.0f;
+        if (!std::isfinite(d.gravity)) d.gravity = 1.0f;
+        it->second.bones[bone].drive = d;
+        return true;
+    }
+
+    bool add_ragdoll_joint_torque(Entity root, std::size_t bone, math::Vec3 torque) override {
+        const auto it = ragdolls_.find(root.bits());
+        if (it == ragdolls_.end() || !it->second.ragdoll || bone >= it->second.bones.size()) return false;
+        const RagdollBody& b = it->second.bones[bone];
+        if (b.anchor < 0 || !std::isfinite(torque.x) || !std::isfinite(torque.y) || !std::isfinite(torque.z)) return false;
+        auto& bi = system_->GetBodyInterface();
+        bi.AddTorque(b.id, to_jolt(torque));
+        bi.AddTorque(it->second.bones[static_cast<std::size_t>(b.anchor)].id, to_jolt(torque * -1.0f));
+        bi.ActivateBody(b.id);
+        return true;
+    }
+
     Entity ragdoll_of(Entity bone) const override {
         const auto it = ragdoll_bones_.find(bone.bits());
         if (it == ragdoll_bones_.end()) return {};
@@ -1619,6 +1675,10 @@ private:
         math::Vec3 world_scale{1, 1, 1};
         float mass{1};
         float drive_inertia{0}; // rest-pose inertia of the bone's subtree about its joint (kg m^2)
+        math::Vec3 local_dir{0, 1, 0}; // bone axis (pivot to tip) in the bone's frame
+        float length{0};
+        RagdollBoneDrive drive;        // controller layer (ADR-1299), reset on rebuild
+        math::Quat target_rel;         // animated rotation relative to the parent bone, last drive
         JPH::BodyID id;
     };
     struct RagdollEntry {
@@ -1709,12 +1769,26 @@ private:
     // motor "at 8 Hz" really moves the whole arm far slower and underdamped. Converting to stiffness
     // and damping from the inertia of everything the joint carries makes motor_frequency and
     // motor_damping hold for the limb as a whole.
+    static bool is_identity(const math::Quat& q) {
+        return std::abs(q.x) < 1e-6f && std::abs(q.y) < 1e-6f && std::abs(q.z) < 1e-6f;
+    }
+    static bool finite(const math::Quat& q) {
+        return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w) &&
+               q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 1e-12f;
+    }
+    static float bone_strength(const RagdollBody& b) {
+        return std::max(0.0f, b.comp.strength) * std::clamp(b.drive.strength, 0.0f, 4.0f);
+    }
     static JPH::MotorSettings motor_for(const RagdollComponent& c, const RagdollBody& b) {
-        const float torque = std::max(0.0f, c.max_motor_torque * std::max(0.0f, b.comp.strength));
+        const float torque = std::max(0.0f, c.max_motor_torque * bone_strength(b));
         const float f = std::max(0.01f, c.motor_frequency), zeta = std::max(0.0f, c.motor_damping);
-        if (b.drive_inertia <= 0) return {f, zeta, 0.0f, torque};
+        // Drive stiffness scales the spring (muscle tone); damping follows sqrt so the damping
+        // ratio is kept when a controller softens or stiffens a joint (ADR-1299).
+        const float tone = std::clamp(b.drive.stiffness, 0.0f, 4.0f);
+        if (b.drive_inertia <= 0) return {f * std::sqrt(tone), zeta, 0.0f, torque};
         const float w = 2.0f * 3.14159265358979f * f;
-        return {JPH::ESpringMode::StiffnessAndDamping, b.drive_inertia * w * w, 2.0f * zeta * b.drive_inertia * w, 0.0f, torque};
+        return {JPH::ESpringMode::StiffnessAndDamping, b.drive_inertia * w * w * tone,
+                2.0f * zeta * b.drive_inertia * w * std::sqrt(tone), 0.0f, torque};
     }
 
     bool build_ragdoll(const scene::Scene& scene, Entity root, RagdollEntry& r) {
@@ -1737,21 +1811,31 @@ private:
             int child = -1;
             for (std::size_t j = i + 1; j < n && child < 0; ++j)
                 if (r.bones[j].anchor == static_cast<int>(i)) child = static_cast<int>(j);
+            // A leaf bone with a plain child entity (a toe or head-top end joint) runs towards it,
+            // so feet lie along the toes instead of continuing the shin (ADR-1299).
+            Pose tip;
+            const Entity tip_entity = child < 0 ? ragdoll_tip(scene, b.entity) : Entity{};
+            const bool has_tip = !tip_entity.is_null();
+            if (has_tip) tip = world_pose(scene, tip_entity);
             math::Vec3 dir;
             float len = 0;
-            ragdoll_bone_axis(pose, child >= 0 ? &poses[static_cast<std::size_t>(child)] : nullptr,
+            ragdoll_bone_axis(pose, child >= 0 ? &poses[static_cast<std::size_t>(child)] : has_tip ? &tip : nullptr,
                               b.anchor >= 0 ? &poses[static_cast<std::size_t>(b.anchor)] : nullptr, b.comp, dir, len);
             const math::Vec3 local_dir = math::normalize(pose.rotation.conjugate().rotate(dir));
+            b.local_dir = local_dir;
+            b.length = len;
+            const float back = std::max(0.0f, b.comp.behind);
+            const float full = len + back;
             JPH::Ref<JPH::Shape> inner;
             switch (b.comp.shape) {
             case RagdollBoneComponent::Shape::Capsule: {
-                const float half = std::max(len * 0.5f - radius, 0.005f);
+                const float half = std::max(full * 0.5f - radius, 0.005f);
                 inner = new JPH::CapsuleShape(half, radius);
                 volume[i] = pi * radius * radius * 2.0f * half + 4.0f / 3.0f * pi * radius * radius * radius;
                 break;
             }
             case RagdollBoneComponent::Shape::Box: {
-                const float half = len * 0.5f;
+                const float half = full * 0.5f;
                 inner = new JPH::BoxShape(JPH::Vec3(radius, half, radius), std::min({0.02f, radius * 0.5f, half * 0.5f}));
                 volume[i] = 8.0f * radius * radius * half;
                 break;
@@ -1761,7 +1845,7 @@ private:
                 volume[i] = 4.0f / 3.0f * pi * radius * radius * radius;
                 break;
             }
-            JPH::RotatedTranslatedShapeSettings rts(to_jolt(local_dir * (len * 0.5f)),
+            JPH::RotatedTranslatedShapeSettings rts(to_jolt(local_dir * ((len - back) * 0.5f)),
                                                     JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), to_jolt(local_dir)), inner);
             const JPH::ShapeSettings::ShapeResult shape = rts.Create();
             if (shape.HasError()) {
@@ -1783,6 +1867,8 @@ private:
             part.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
             mats[i] = JPH::Mat44::sRotationTranslation(to_jolt(pose.rotation), to_jolt(pose.position));
             b.world_scale = pose.scale;
+            if (b.anchor >= 0)
+                b.target_rel = math::normalize(poses[static_cast<std::size_t>(b.anchor)].rotation.conjugate() * pose.rotation);
             if (b.anchor >= 0) {
                 JPH::Ref<JPH::SwingTwistConstraintSettings> c = new JPH::SwingTwistConstraintSettings();
                 c->mSpace = JPH::EConstraintSpace::WorldSpace;
@@ -1988,6 +2074,20 @@ private:
             math::Vec3 p, s;
             math::Quat q;
             math::decompose(worlds[i], p, q, s);
+            if (b.anchor >= 0) {
+                math::Vec3 pp, ps;
+                math::Quat pq;
+                math::decompose(worlds[static_cast<std::size_t>(b.anchor)], pp, pq, ps);
+                pq = math::normalize(pq);
+                q = math::normalize(q);
+                b.target_rel = math::normalize(pq.conjugate() * q);
+                if (!is_identity(b.drive.offset)) {
+                    // Controller offset (ADR-1299), in the parent bone's target frame, applied
+                    // about this bone's pivot; children inherit it through worlds[].
+                    q = math::normalize(pq * math::normalize(b.drive.offset) * pq.conjugate() * q);
+                    worlds[i] = math::Mat4::trs(p, q, s);
+                }
+            }
             b.target_world = p;
             mats[i] = JPH::Mat44::sRotationTranslation(to_jolt(math::normalize(q)), to_jolt(p));
         }
@@ -2007,7 +2107,7 @@ private:
         compensate_gravity(r);
         for (std::size_t i = 0; i < n; ++i) {
             const RagdollBody& b = r.bones[i];
-            if (b.comp.strength <= 0)
+            if (bone_strength(b) <= 0)
                 if (auto* st = swing_twist(r, i)) {
                     st->SetSwingMotorState(JPH::EMotorState::Off);
                     st->SetTwistMotorState(JPH::EMotorState::Off);
@@ -2039,10 +2139,10 @@ private:
         const math::Vec3 g = from_jolt(system_->GetGravity());
         for (std::size_t i = 0; i < n; ++i) {
             const RagdollBody& b = r.bones[i];
-            if (b.anchor < 0 || b.comp.strength <= 0) continue;
+            if (b.anchor < 0 || bone_strength(b) <= 0) continue;
             const math::Vec3 com = moment[i] * (1.0f / mass[i]);
-            math::Vec3 tau = math::cross(com - b.sim_pos, g * mass[i]) * (-k);
-            const float limit = std::max(0.0f, r.comp.max_motor_torque * b.comp.strength);
+            math::Vec3 tau = math::cross(com - b.sim_pos, g * mass[i]) * (-k * std::clamp(b.drive.gravity, 0.0f, 1.0f));
+            const float limit = std::max(0.0f, r.comp.max_motor_torque * bone_strength(b));
             if (const float len = math::length(tau); len > limit) tau = tau * (limit / len);
             bi.AddTorque(b.id, to_jolt(tau));
             bi.AddTorque(r.bones[static_cast<std::size_t>(b.anchor)].id, to_jolt(tau * -1.0f));

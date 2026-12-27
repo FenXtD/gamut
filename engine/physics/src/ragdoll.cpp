@@ -31,6 +31,14 @@ void ragdoll_bone_axis(const Pose& self, const Pose* child, const Pose* parent, 
     length = std::max(length, 0.01f);
 }
 
+Entity ragdoll_tip(const scene::Scene& scene, Entity bone) {
+    const Pose self = world_pose(scene, bone);
+    for (const Entity c : scene.children(bone))
+        if (!scene.world().get<RagdollBoneComponent>(c) && math::length(world_pose(scene, c).position - self.position) > 1e-4f)
+            return c;
+    return {};
+}
+
 namespace {
 
 Entity first_child_bone(const scene::Scene& scene, Entity e, int depth = 0) {
@@ -66,7 +74,9 @@ void ragdoll_lines(scene::Scene& scene, std::vector<DebugLine>& out, Entity only
     scene.world().each<RagdollBoneComponent>([&](Entity e, RagdollBoneComponent& bone) {
         if (!only.is_null() && e != only) return;
         const Pose self = world_pose(scene, e);
-        const Entity c = first_child_bone(scene, e), p = parent_bone(scene, e);
+        Entity c = first_child_bone(scene, e);
+        const Entity p = parent_bone(scene, e);
+        if (c.is_null()) c = ragdoll_tip(scene, e);
         Pose child_pose, parent_pose;
         if (!c.is_null()) child_pose = world_pose(scene, c);
         if (!p.is_null()) parent_pose = world_pose(scene, p);
@@ -77,7 +87,9 @@ void ragdoll_lines(scene::Scene& scene, std::vector<DebugLine>& out, Entity only
         math::Vec3 u = math::cross(dir, std::abs(dir.y) < 0.9f ? math::Vec3{0, 1, 0} : math::Vec3{1, 0, 0});
         u = math::normalize(u);
         const math::Vec3 v = math::cross(dir, u);
-        const math::Vec3 mid = self.position + dir * (len * 0.5f);
+        const float back = std::max(0.0f, bone.behind);
+        const math::Vec3 mid = self.position + dir * ((len - back) * 0.5f);
+        len += back;
         if (bone.shape == RagdollBoneComponent::Shape::Sphere) {
             circle(out, mid, u, v, r, kBone);
             circle(out, mid, u, dir, r, kBone);
@@ -93,7 +105,7 @@ void ragdoll_lines(scene::Scene& scene, std::vector<DebugLine>& out, Entity only
             out.push_back({a, a - dir * r, kBone}); // cap tips
             out.push_back({b, b + dir * r, kBone});
         }
-        out.push_back({self.position, self.position + dir * len, math::Color{1, 1, 1, 0.6f}}); // bone axis
+        out.push_back({self.position, self.position + dir * (len - back), math::Color{1, 1, 1, 0.6f}}); // bone axis
     });
 }
 
@@ -215,6 +227,9 @@ std::size_t make_humanoid_ragdoll(scene::Scene& scene, Entity root) {
     if (!hips) return 0;
     for (const auto& [e, role] : chosen) {
         RagdollBoneComponent b = preset(role);
+        // A foot running to a toe joint gets a heel behind the ankle (ADR-1299); one without a toe
+        // continues the shin and has nothing to put behind it.
+        if (role == Role::Foot && !detail::ragdoll_tip(scene, e).is_null()) b.behind = 0.05f;
         if (const auto* existing = scene.world().get<RagdollBoneComponent>(e)) b = *existing; // keep authored bones
         scene.world().add<RagdollBoneComponent>(e, b);
     }
