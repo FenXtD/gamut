@@ -1128,6 +1128,28 @@ TEST_CASE("behaviours: 3D touches use the real collider shapes, not their bounds
     CHECK_FALSE(g.scene.world().alive(box_coin));
 }
 
+TEST_CASE("behaviours: 2D touches use the real collider shapes, not their bounds (ADR-1380)") {
+    Game g;
+    const Entity p = g.sprite("Player", {0.6f, 0.6f}, {0.3f, 0.3f});
+    gameplay::add_tag(g.scene, p, "Player");
+    physics::CharacterController2DComponent cc;
+    cc.size = {0.3f, 0.3f};
+    cc.top_down = true; // no gravity
+    g.scene.world().add<physics::CharacterController2DComponent>(p, cc);
+    const Entity coin = g.scene.create("Coin");
+    physics::Collider2DComponent ball;
+    ball.shape = physics::Collider2DComponent::Shape::Circle;
+    ball.radius = 0.5f;
+    ball.is_trigger = true;
+    g.scene.world().add<physics::Collider2DComponent>(coin, ball);
+    g.scene.world().add<CollectibleComponent>(coin);
+    g.run(5);
+    CHECK(g.scene.world().alive(coin)); // in the ball's bounding-box corner, clear of the ball
+    g.scene.world().get<Transform>(p)->position = {0.3f, 0.3f, 0};
+    g.run(3);
+    CHECK_FALSE(g.scene.world().alive(coin));
+}
+
 TEST_CASE("behaviours: walls are met by their real collider shapes, not their bounds (ADR-1379)") {
     Game g;
     const auto rock = [&](const char* name, Vec3 at, bool round) {

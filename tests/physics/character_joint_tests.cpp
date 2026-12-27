@@ -315,6 +315,37 @@ TEST_CASE("touching tests real collider shapes at their current poses, within a 
     CHECK_FALSE(w->touching(scene, p, Entity{}).has_value());
 }
 
+TEST_CASE("touching compares 2D collider shapes too (ADR-1380)") {
+    Scene scene;
+    auto w = make_world();
+    const auto body2d = [&](math::Vec3 at, Collider2DComponent c) {
+        const Entity e = scene.create("Shape");
+        scene.world().get<scene::Transform>(e)->position = at;
+        scene.world().add<Collider2DComponent>(e, c);
+        return e;
+    };
+    Collider2DComponent ball;
+    ball.shape = Collider2DComponent::Shape::Circle;
+    ball.radius = 1;
+    const Entity a = body2d({0, 0, 0}, ball);
+    Collider2DComponent square;
+    square.size = {0.4f, 0.4f};
+    // The square's corner sits inside the ball's bounding box at (0.9, 0.9), 0.27 m from the ball.
+    const Entity b = body2d({1.1f, 1.1f, 0}, square);
+    run(*w, scene, 1);
+    CHECK(w->touching(scene, a, b) == false);
+    CHECK(w->touching(scene, a, b, 0.3f) == true);
+    scene.world().get<scene::Transform>(b)->position = {0.8f, 0.8f, 0}; // no step: current poses count
+    CHECK(w->touching(scene, b, a) == true);
+    // A turned square: 45 degrees about Z puts a corner toward the ball.
+    scene.world().get<scene::Transform>(b)->position = {1.4f, 0, 0};
+    CHECK(w->touching(scene, a, b) == false); // the face is 0.2 m out: 0.2 m clear
+    scene.world().get<scene::Transform>(b)->rotation = math::Quat::axis_angle({0, 0, 1}, 0.7853982f);
+    CHECK(w->touching(scene, a, b) == false); // the corner reaches 1.117: still clear
+    scene.world().get<scene::Transform>(b)->position = {1.25f, 0, 0};
+    CHECK(w->touching(scene, a, b) == true); // the corner reaches 0.967, inside the ball
+}
+
 TEST_CASE("character controller replaces a collider and rebuilds on edit") {
     Scene scene;
     auto w = make_world();

@@ -14374,3 +14374,13 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 
 **Consequences:** Round, sloped and rotated walls stop patrols and shots where they appear. The probe is still an axis-aligned box ahead of or under the mover.
 
+### ADR-1380: 2D touches use the real collider shapes
+
+**Status:** Accepted
+
+**Context:** ADR-1376 made behaviour touches exact for 3D bodies, but 2D games, where pickups are often circles and hazards are rotated or rounded, still collected and hurt in the empty corners of bounding boxes.
+
+**Decision:** `World2D::touching` gathers the Box2D shapes of each entity (a body's shapes, a 2D character's capsule or a static compound's pieces), turns them into GJK proxies in their body frames, and runs `b2ComputeShapeDistance` with radii, with the two frames taken from the entities' current world poses. `PhysicsWorld::touching` uses it when both entities have 2D bodies. The behaviours' `touches()` helper needs no change.
+
+**Consequences:** Round coins, rotated spikes and capsule players touch in 2D where they look like they touch. Mixed 2D and 3D pairs and entities without bodies keep the bounds test.
+

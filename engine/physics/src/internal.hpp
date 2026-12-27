@@ -170,6 +170,7 @@ public:
     virtual void move_character(Entity e, math::Vec3 v) = 0;
     virtual bool jump_character(Entity e, float speed) = 0;
     virtual bool drop_through(Entity e, float seconds) = 0;
+    [[nodiscard]] virtual std::optional<bool> touching(const scene::Scene& scene, Entity a, Entity b, float margin) const = 0;
     [[nodiscard]] virtual CharacterState character_state(Entity e) const = 0;
     [[nodiscard]] virtual bool has_joint(Entity e) const = 0;
     [[nodiscard]] virtual JointState joint_state(Entity e) const = 0;

@@ -916,6 +916,8 @@ public:
     // bones, placed at their entities' current world poses rather than the last step's) are
     // within `margin` metres of each other. nullopt when either has no 3D body, so callers can
     // fall back to a bounds test. Pairs of two mesh shapes never touch (Jolt does not collide them).
+    // ADR-1380: when both have 2D bodies (Collider2D bodies, 2D characters or tilemap/static
+    // compounds) their Box2D shapes are compared instead, by GJK distance in the XY plane.
     [[nodiscard]] std::optional<bool> touching(const scene::Scene& scene, Entity a, Entity b, float margin = 0) const;
     [[nodiscard]] CharacterState character_state(Entity e) const;
     // 2D characters: ignore one-way platforms for `seconds` so the character drops through the one it

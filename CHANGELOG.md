@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: 2D pickups, hazards, jump pads, checkpoints, goals and triggers are touched by their real Box2D collider shapes instead of their bounding boxes, and `PhysicsWorld::touching` compares 2D bodies (ADR-1380).
 - Added: MIMIC pose correctives apply to any animation in Gamut: the GLB can carry MHR's pose-corrective network (`GAMUT_pose_correctives`; Creator Save for MIMIC, `gamut body --runtime-correctives`). The importer reads it and the renderer evaluates it each frame from the posed skin, about 1.2 ms per character (ADR-1378).
 - Changed: Patrols turning at walls and ledges, and projectiles stopping at walls, meet scenery by its real 2D or 3D collider shape instead of its bounding box, so round, sloped and rotated walls behave as they look (ADR-1379).
 - Added: Conversation Box names a UI element the game authored; its nested Speaker, Text, Choice 1-6 and Hint parts receive the dialogue and keep their own fonts, colours and layout, and the box shows only while in use (ADR-1377).

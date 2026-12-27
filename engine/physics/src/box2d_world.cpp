@@ -233,6 +233,34 @@ public:
         return bodies_.contains(e.bits()) || chars_.contains(e.bits()) || compounds_.contains(e.bits());
     }
 
+    // Whether the collider shapes of `a` and `b` come within `margin` (ADR-1380), posed at the
+    // entities' current transforms (behaviours move them between physics steps). nullopt when
+    // either has no 2D body.
+    std::optional<bool> touching(const scene::Scene& scene, Entity a, Entity b, float margin) const override {
+        std::vector<b2ShapeId> sa, sb;
+        if (!shapes_of(a, sa) || !shapes_of(b, sb)) return std::nullopt;
+        const auto frame = [&](Entity e) {
+            const Pose p = world_pose(scene, e);
+            return b2Transform{{p.position.x, p.position.y}, b2MakeRot(z_angle(p.rotation))};
+        };
+        const b2Transform ta = frame(a), tb = frame(b);
+        const b2Transform rel = b2InvMulTransforms(ta, tb);
+        const float reach = std::max(0.0f, margin);
+        for (const b2ShapeId x : sa) {
+            const b2ShapeProxy px = local_proxy(x);
+            for (const b2ShapeId y : sb) {
+                b2DistanceInput in{};
+                in.proxyA = px;
+                in.proxyB = local_proxy(y);
+                in.transform = rel;
+                in.useRadii = true;
+                b2SimplexCache cache{};
+                if (b2ComputeShapeDistance(&in, &cache, nullptr, 0).distance <= reach) return true;
+            }
+        }
+        return false;
+    }
+
     std::optional<RaycastHit> raycast(math::Vec2 o, math::Vec2 d, float max, std::uint32_t mask,
                                       Entity ignore) const override {
         const float len = std::sqrt(d.x * d.x + d.y * d.y);
@@ -645,6 +673,50 @@ public:
     }
 
 private:
+    bool shapes_of(Entity e, std::vector<b2ShapeId>& out) const {
+        if (const auto c = chars_.find(e.bits()); c != chars_.end()) {
+            out.push_back(c->second.shape);
+        } else if (const auto b = bodies_.find(e.bits()); b != bodies_.end()) {
+            out = b->second.shapes;
+        } else if (const auto k = compounds_.find(e.bits()); k != compounds_.end()) {
+            out = k->second.shapes;
+        } else {
+            return false;
+        }
+        std::erase_if(out, [](b2ShapeId id) { return !b2Shape_IsValid(id); });
+        return !out.empty();
+    }
+
+    // A shape as a GJK point cloud in its body's frame.
+    static b2ShapeProxy local_proxy(b2ShapeId id) {
+        switch (b2Shape_GetType(id)) {
+        case b2_circleShape: {
+            const b2Circle c = b2Shape_GetCircle(id);
+            return b2MakeProxy(&c.center, 1, c.radius);
+        }
+        case b2_capsuleShape: {
+            const b2Capsule c = b2Shape_GetCapsule(id);
+            const b2Vec2 pts[2] = {c.center1, c.center2};
+            return b2MakeProxy(pts, 2, c.radius);
+        }
+        case b2_segmentShape: {
+            const b2Segment g = b2Shape_GetSegment(id);
+            const b2Vec2 pts[2] = {g.point1, g.point2};
+            return b2MakeProxy(pts, 2, 0);
+        }
+        case b2_chainSegmentShape: {
+            const b2Segment g = b2Shape_GetChainSegment(id).segment;
+            const b2Vec2 pts[2] = {g.point1, g.point2};
+            return b2MakeProxy(pts, 2, 0);
+        }
+        case b2_polygonShape:
+        default: {
+            const b2Polygon g = b2Shape_GetPolygon(id);
+            return b2MakeProxy(g.vertices, g.count, g.radius);
+        }
+        }
+    }
+
     struct Entry {
         b2BodyId body{};
         std::vector<b2ShapeId> shapes; // polygons split into convex pieces and chains have several
