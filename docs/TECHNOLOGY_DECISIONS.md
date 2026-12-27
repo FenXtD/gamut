@@ -13125,3 +13125,20 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** Nightly tags from `main` would publish work before review. Draft releases would not be downloadable by testers without repository access.
 - **Evidence:** `tests/tools/release_tests.py`: 12 pass, including the prerelease version, bad-input and notes tests. Workflow YAML parses; the first hosted run's result is recorded in the release history once it finishes.
 - **Consequences:** Pre-releases are unsigned (like releases, RELEASE_PROCESS.md). They carry hosted-runner test results only: no physical GPU.
+
+### ADR-1304: A catalog of Gamut technologies, with names that do not claim external work
+
+- **Status:** Accepted (2026-12-27).
+- **Context:** The engine has 36 modules but no single place that says which systems make up a technology, what they depend on, how mature they are and what evidence exists. Proposed umbrella names (Gamut RenderFlow, Asset Forge, Worldstream, Simulation Core and others) needed checks for real ownership and naming collisions before use.
+- **Decision:**
+  - docs/TECHNOLOGY_CATALOG.md lists each technology's name, responsibilities, modules, external dependencies, maturity, evidence, limitations and name status.
+  - Names are umbrella identities for documentation and communication only. No folder, namespace, class or public API is renamed.
+  - A name never covers an external library: "Gamut Simulation Core" is Gamut's physics layer on top of Jolt and Box2D, not a solver.
+  - Status per name:
+    - "Asset Forge" is not adopted: Kenney ships a game-asset tool of that name. "Gamut Asset Pipeline" is used.
+    - RenderFlow and Compute Fabric collide with existing products and are provisional; always write them in full with "Gamut".
+    - "Gamut Intelligence" is never shortened to GI (global illumination).
+    - Gamut Diagnostics Suite and Gamut Build Pipeline are adopted only for the modules they actually cover.
+- **Alternatives:** Renaming modules to match the brands would break every contributor's branch and every plugin for no technical gain.
+- **Evidence:** Collision searches are recorded in the catalog with links.
+- **Consequences:** New modules must be added to the catalog. Names stay provisional until the maintainer clears them legally; this is not a trademark search.

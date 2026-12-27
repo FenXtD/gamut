@@ -18,6 +18,13 @@ Windows | Linux | macOS | Web
 
 Dependencies point inward toward Gamut-owned contracts. Public APIs should not expose third-party types without a documented architectural decision.
 
+## Technologies
+
+The modules below group into named Gamut technologies (Gamut RenderFlow, Gamut Simulation Core,
+Gamut Audio Runtime and others). docs/TECHNOLOGY_CATALOG.md lists each one with its modules, dependencies, maturity,
+evidence and limitations ([TECHNOLOGY_CATALOG.md](TECHNOLOGY_CATALOG.md), ADR-1304). The names are
+umbrella identities, not module or namespace names. A technology never covers an external API, solver or library.
+
 ## Module map
 
 Every engine module is a static library `gamut_<name>` (alias `GAMUT::<Name>`) under `engine/<name>/`, with public headers in `include/gamut/<name>/`. Layers are enforced by `cmake/GamutTargets.cmake` (`GAMUT_MODULE_LAYERS`): a module may link only modules on a strictly lower layer, so the configure fails on an upward dependency or a cycle. Third-party libraries are linked privately unless a public header needs them (SDL3, Luau, Jolt, Box2D, miniaudio, Recast, ENet, cgltf, ufbx, zstd, Monocypher, glslang, SPIRV-Cross, meshoptimizer, xatlas, bc7enc and astcenc are all private). Two are public by design: `render` exposes stb's image headers and `ui` exposes Dear ImGui to the editor.
