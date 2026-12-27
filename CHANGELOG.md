@@ -14,6 +14,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 - Fixed: sampling an animation channel at a NaN time, or an IES light profile at a NaN angle, read past the end of the key or angle table. A NaN time now holds the first key and a NaN angle samples dark (ADR-1315).
 - Security: PNG, JPEG and the other stb image formats are rejected above 16384 x 16384 pixels before decoding, as WebP and KTX2 already were. A few kilobytes of greyscale PNG could expand to more than 1 GiB of memory (ADR-1316).
 - Tools: `tools/fuzz/run.sh` builds and runs AddressSanitizer and UBSan mutation fuzzers for the heightmap, IES, JSON and ZIP decoders. A campaign of 17 million mutations found no defects (ADR-1317).
+- Fixed: scene and prefab files with numbers beyond the float range (such as `1e39`) are rejected. Before, they loaded as infinite positions, scales, rotations or colours (ADR-1318).
 
 ## [0.3.0-rc.1] - 2026-12-27
 

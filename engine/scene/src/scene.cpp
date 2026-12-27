@@ -62,7 +62,9 @@ bool read_floats(const Value& v, float* out, std::size_t n, std::size_t min_n) {
     if (!v.is_array() || v.size() < min_n || v.size() > n) return false;
     for (std::size_t i = 0; i < v.size(); ++i) {
         if (!v[i].is_number()) return false;
+        // Finite as a float, not only as a double: 1e39 would load as infinity (ADR-1318).
         out[i] = v[i].as_float();
+        if (!std::isfinite(out[i])) return false;
     }
     return true;
 }

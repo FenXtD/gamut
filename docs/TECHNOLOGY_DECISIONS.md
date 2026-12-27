@@ -13378,3 +13378,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
   - This is evidence of robustness against these mutations. It does not prove the decoders free of defects.
 - **Not in CI:** `run.sh` is a manual tool. CI's sanitizer job still runs the per-module mutation tests.
 - **Not covered:** KTX2 (libktx), images (stb_image, libwebp), audio (miniaudio), glTF (cgltf) and the network packet readers, which have their own mutation test (`tests/net/net_tests.cpp`).
+
+### ADR-1318: Scene numbers must be finite as floats
+
+**Status:** Accepted
+
+**Context:** Scene and prefab files are untrusted content. Scalar component fields already rejected non-finite numbers. The check was made on the JSON double, though, and the value was then narrowed to a float.
+- **The defect:** a number beyond the float range, such as `1e39` or `-1e300`, is a finite double but an infinite float. Scalar and gradient fields accepted it as infinity, unless clamping to a field's bounds hid it.
+- **Unchecked fields:** Vec2, Vec3, Quat and Color fields, including Transform position, rotation and scale, did no finiteness check at all.
+- **Effect:** an infinite position or scale turns world matrices to NaN, and the NaN reaches physics bodies, culling and animation. ADR-1315 is one place such a NaN read out of bounds.
+
+**Decision:** check finiteness after the conversion to float, in `read_floats` (`engine/scene/src/scene.cpp`; Vec2, Vec3, Quat, Color) and in the reflected Float and Gradient fields (`engine/scene/src/reflect.cpp`). A non-finite value fails the load with the field's name, like any other malformed value.
+
+**Consequences:**
+- **Regression test:** `scene: unknown components survive load/save; invalid files are rejected` now loads `1e39` and `-1e300` in a Transform's position, scale and rotation and in a Light's colour, and expects each load to fail. It also checks that `3.4e38` (just under the float maximum) still loads. All four cases loaded before the fix, and all 59 scene test cases pass after it (Debug, 2-core Linux).
+- **Behaviour change:** a bounded scalar field given a number beyond the float range, which used to be clamped to its maximum, is now rejected. No shipped project or template contains such a number.
+- **Not changed:** NaN produced at run time (a script dividing by zero, a game's own C++ code) is not filtered here. Systems that index by a float keep their own guards (ADR-1315).

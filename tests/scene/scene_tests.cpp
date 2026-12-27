@@ -387,6 +387,22 @@ TEST_CASE("scene: unknown components survive load/save; invalid files are reject
     expect_fail(R"({"format":"gamut.scene","version":1,"entities":[
         {"uuid":"5b0c2a52-8d1e-4f7a-9a51-3c2b1d0e9f11","parent":"0f1e2d3c-4b5a-4968-8776-655443322110"},
         {"uuid":"0f1e2d3c-4b5a-4968-8776-655443322110","parent":"5b0c2a52-8d1e-4f7a-9a51-3c2b1d0e9f11"}]})");
+    // Numbers beyond the float range are finite JSON but infinite floats, which spread NaN through
+    // transforms, physics and rendering (ADR-1318).
+    expect_fail(R"({"format":"gamut.scene","version":1,"entities":[
+        {"uuid":"5b0c2a52-8d1e-4f7a-9a51-3c2b1d0e9f11","components":{"Transform":{"position":[1e39,0,0]}}}]})");
+    expect_fail(R"({"format":"gamut.scene","version":1,"entities":[
+        {"uuid":"5b0c2a52-8d1e-4f7a-9a51-3c2b1d0e9f11","components":{"Transform":{"scale":[1,-1e300,1]}}}]})");
+    expect_fail(R"({"format":"gamut.scene","version":1,"entities":[
+        {"uuid":"5b0c2a52-8d1e-4f7a-9a51-3c2b1d0e9f11","components":{"Transform":{"rotation":[0,0,1e39,1]}}}]})");
+    expect_fail(R"({"format":"gamut.scene","version":1,"entities":[
+        {"uuid":"5b0c2a52-8d1e-4f7a-9a51-3c2b1d0e9f11","components":{"Light":{"color":[1e39,1,1]}}}]})");
+    // The largest float still loads.
+    auto edge = json::parse(R"({"format":"gamut.scene","version":1,"entities":[
+        {"uuid":"5b0c2a52-8d1e-4f7a-9a51-3c2b1d0e9f11","components":{"Transform":{"position":[3.4e38,0,0]}}}]})");
+    REQUIRE(edge.ok());
+    Scene e;
+    CHECK(e.load(*edge).ok());
 }
 
 TEST_CASE("scene: duplicate copies a subtree with fresh identities") {

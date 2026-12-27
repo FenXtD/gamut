@@ -152,7 +152,8 @@ Status ComponentSchema::load(void* c, const Value& v) const {
             break;
         }
         case FieldKind::Float: {
-            if (!x->is_number() || !std::isfinite(x->as_number())) return field_error(*this, f, "expected a finite number");
+            // Finite as a float: 1e39 is a finite double but an infinite float (ADR-1318).
+            if (!x->is_number() || !std::isfinite(x->as_float())) return field_error(*this, f, "expected a finite number");
             float fv = x->as_float();
             if (f.bounded()) fv = std::clamp(fv, f.min, f.max);
             f.ref<float>(c) = fv;
@@ -208,7 +209,7 @@ Status ComponentSchema::load(void* c, const Value& v) const {
                 if (!k.is_array() || k.size() < 4 || k.size() > 5) return field_error(*this, f, kShape);
                 float n[5]{0, 0, 0, 0, 1};
                 for (std::size_t j = 0; j < k.size(); ++j) {
-                    if (!k[j].is_number() || !std::isfinite(k[j].as_number())) return field_error(*this, f, kShape);
+                    if (!k[j].is_number() || !std::isfinite(k[j].as_float())) return field_error(*this, f, kShape);
                     n[j] = k[j].as_float();
                 }
                 list[i] = {n[0], math::Color(n[1], n[2], n[3], n[4])};
