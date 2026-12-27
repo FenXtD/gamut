@@ -20,6 +20,7 @@
 #include "gamut/particles/particles.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/project/project.hpp"
+#include "gamut/project/characters.hpp"
 #include "gamut/runtime/scene_lightmap.hpp"
 #include "gamut/runtime/scene_view.hpp"
 #include "gamut/script/behaviours.hpp"
@@ -1555,6 +1556,27 @@ TEST_CASE("studio lessons: a first 2D game built step by step, played to the goa
     (void)h.ed->create_entity(editor::Primitive::Cube);
     CHECK(h.ed->dirty());
     CHECK_FALSE(h.ed->start_lesson(editor::Lesson::First2D));
+}
+
+TEST_CASE("studio: a starter character copied into a project is written whole, with no temporary file left") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "NoChar", "NoChar", "2d").ok());
+    h.frames(1);
+    const project::StarterCharacter* c = project::find_starter_character("mannequin_m");
+    REQUIRE(c);
+    const auto file = h.ed->project()->root() / std::string(c->model_path);
+    std::filesystem::remove(file);
+    auto uuid = h.ed->ensure_starter_character("mannequin_m");
+    REQUIRE(uuid);
+    const auto glb = project::starter_character_glb(*c);
+    REQUIRE(std::filesystem::exists(file));
+    CHECK(std::filesystem::file_size(file) == glb.size());
+    for (const auto& e : std::filesystem::directory_iterator(file.parent_path())) {
+        const std::string name = e.path().filename().string();
+        CHECK_MESSAGE(!name.starts_with("."), name); // write_atomic's hidden staging file is gone
+    }
 }
 
 TEST_CASE("studio ragdolls: Make Ragdoll on Mannequin M, behaviour buttons, undo, and the Ragdoll Lab") {

@@ -16,7 +16,6 @@
 #include <cctype>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <string>
 
 namespace gamut::editor {
@@ -160,12 +159,8 @@ Result<Uuid> Editor::ensure_starter_character(std::string_view id) {
     const fs::Path file = project_->root() / fs::Path(std::string(c->model_path));
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
-    {
-        const auto glb = project::starter_character_glb(*c);
-        std::ofstream out(file, std::ios::binary | std::ios::trunc);
-        out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
-        if (!out) return make_error(ErrorCode::IoError, "cannot write " + file.string());
-    }
+    // Atomic like every other project write, so a crash never leaves a truncated model behind.
+    if (auto st = fs::write_atomic(file, project::starter_character_glb(*c)); !st.ok()) return st.error();
     fs::Path meta = file;
     meta += ".meta";
     if (auto st = fs::write_text_atomic(meta, project::starter_character_meta(*c)); !st.ok()) return st.error();
