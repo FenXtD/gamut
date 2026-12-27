@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] - 2026-12-27
+
 - Docs: SECURITY.md states the trust model: a project's native plugins and bridge commands run with full access when it is opened or played, Luau scripts are sandboxed, and content without code is untrusted input (ADR-0192).
 - Fixed: an asset fetch that throws (for example out of memory while decoding) now fails that load. Before, the load stayed in progress forever, held a loading slot, and could terminate the process when the loader was destroyed (ADR-1314).
 - Fixed: sampling an animation channel at a NaN time, or an IES light profile at a NaN angle, read past the end of the key or angle table. A NaN time now holds the first key and a NaN angle samples dark (ADR-1315).
@@ -16,9 +18,6 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 - Tools: `tools/fuzz/run.sh` builds and runs AddressSanitizer and UBSan mutation fuzzers for the heightmap, IES, JSON and ZIP decoders. A campaign of 17 million mutations found no defects (ADR-1317).
 - Fixed: scene and prefab files with numbers beyond the float range (such as `1e39`) are rejected. Before, they loaded as infinite positions, scales, rotations or colours (ADR-1318).
 - Fixed: gameplay curves, sprite-sheet pivots and behaviour-tree utility curves with numbers beyond the float range (such as `1e39`) are rejected instead of loading as infinity (ADR-1319).
-
-## [0.3.0-rc.1] - 2026-12-27
-
 - Docs: the technology catalog places the experimental `embody` module under Gamut Motion System (ADR-1304, ADR-1311).
 - Docs: the README lists the Gamut technologies by name and links the technology catalog; RenderFlow, Worldstream and Compute Fabric are marked provisional (ADR-1304).
 - Fixed: cloth self-collision now treats a sheet the same way everywhere: pairs two grid steps apart always collide, where float rounding used to decide pair by pair (and differently on Apple silicon) whether they were skipped as rest neighbours (ADR-1313).
