@@ -13733,3 +13733,19 @@ ADR-1335 moved Dialogue back to Experimental because no template or sample used 
 - **Narration without input:** briefings, barks and cutscene lines can play in any scene, including headless runs.
 - **Timing only:** Auto Advance does not wait for a `#voice` clip's length; a voiced line needs an Auto Advance at least as long as its clip.
 - **Coverage:** the sample does not use choices, lip sync or expressions; those stay covered by the behaviour tests only.
+
+### ADR-1338: A visual graph in the Dungeon Crawler sample
+
+**Status:** Accepted
+
+**Context:**
+ADR-1335 left Visual scripting Experimental because no template or sample ran a `.vgraph`, so the compile-at-load path, the graph's event dispatch and its HUD access were only covered by unit tests, never by a project going through `gamut check` and `gamut simulate`.
+
+**Decision:**
+- **Keeper Log graph:** `samples/dungeon_crawler/assets/scripts/keeper_log.vgraph` sits in a Script component on the Keeper (ADR-1337). On Dialogue Line adds one to a graph variable and sets the text of the HUD entity named by the exposed `log` variable (`Keeper Log`) to "Keeper lines heard: N" (Join Text, Format Number, Find Entity, Set Text). The file was written with the graph API (`ScriptGraph`, `serialize_graph`), so it is exactly what Studio saves.
+- **Test:** the `gamut_sample_dungeon_crawler` CTest expects "Keeper lines heard: 5" (two lines on floor 1, one on floors 2 and 3, one farewell), which checks the graph compiles, receives behaviour events and drives UI in a headless run.
+- **Maturity:** Visual scripting becomes Usable.
+
+**Consequences:**
+- **Coverage:** `gamut check` validates a real graph on every build, and a regression in graph compilation or behaviour events fails a sample test.
+- **Small graph:** the sample uses no functions, Delay, custom events or breakpoints; those remain covered by the graph unit tests only.

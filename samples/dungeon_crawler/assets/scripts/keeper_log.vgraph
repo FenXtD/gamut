@@ -1,0 +1,174 @@
+{
+  "format": "gamut.graph",
+  "version": 1,
+  "next_id": 10,
+  "variables": [
+    {
+      "name": "lines",
+      "type": "number",
+      "default": 0,
+      "exposed": false
+    },
+    {
+      "name": "log",
+      "type": "string",
+      "default": "Keeper Log",
+      "exposed": true
+    }
+  ],
+  "nodes": [
+    {
+      "id": 1,
+      "type": "event.dialogue_line",
+      "position": [0, 0]
+    },
+    {
+      "id": 2,
+      "type": "variable.get",
+      "position": [0, 160],
+      "config": {
+        "variable": "lines"
+      }
+    },
+    {
+      "id": 3,
+      "type": "math.add",
+      "position": [180, 160],
+      "inputs": {
+        "b": 1
+      }
+    },
+    {
+      "id": 4,
+      "type": "variable.set",
+      "position": [260, 0],
+      "config": {
+        "variable": "lines"
+      }
+    },
+    {
+      "id": 5,
+      "type": "variable.get",
+      "position": [260, 240],
+      "config": {
+        "variable": "log"
+      }
+    },
+    {
+      "id": 6,
+      "type": "entity.find",
+      "position": [440, 240]
+    },
+    {
+      "id": 7,
+      "type": "string.format_number",
+      "position": [440, 160]
+    },
+    {
+      "id": 8,
+      "type": "string.concat",
+      "position": [620, 160],
+      "inputs": {
+        "a": "Keeper lines heard: "
+      }
+    },
+    {
+      "id": 9,
+      "type": "ui.set_text",
+      "position": [620, 0]
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        1,
+        "out"
+      ],
+      "to": [
+        4,
+        "in"
+      ]
+    },
+    {
+      "from": [
+        2,
+        "value"
+      ],
+      "to": [
+        3,
+        "a"
+      ]
+    },
+    {
+      "from": [
+        3,
+        "result"
+      ],
+      "to": [
+        4,
+        "value"
+      ]
+    },
+    {
+      "from": [
+        4,
+        "out"
+      ],
+      "to": [
+        9,
+        "in"
+      ]
+    },
+    {
+      "from": [
+        4,
+        "value"
+      ],
+      "to": [
+        7,
+        "value"
+      ]
+    },
+    {
+      "from": [
+        5,
+        "value"
+      ],
+      "to": [
+        6,
+        "name"
+      ]
+    },
+    {
+      "from": [
+        6,
+        "entity"
+      ],
+      "to": [
+        9,
+        "entity"
+      ]
+    },
+    {
+      "from": [
+        7,
+        "text"
+      ],
+      "to": [
+        8,
+        "b"
+      ]
+    },
+    {
+      "from": [
+        8,
+        "text"
+      ],
+      "to": [
+        9,
+        "text"
+      ]
+    }
+  ]
+}
+

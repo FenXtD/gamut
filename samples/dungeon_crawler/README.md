@@ -16,7 +16,8 @@ gamut simulate samples/dungeon_crawler --scene scenes/autoplay.vscene --frames 3
 `scenes/autoplay.vscene` is the same game with the hero's `autopilot` property on: it finds its
 way with a breadth-first search over the wall tilemap and plays all three floors by itself. The
 `gamut_sample_dungeon_crawler` CTest runs it headless and checks that the dungeon is cleared and
-that the Keeper's briefings (lines that move on by themselves) reached the last floor.
+that the Keeper's briefings (lines that move on by themselves) reached the last floor, with all
+five lines counted by the Keeper's visual graph.
 
 ## What it uses
 
@@ -31,6 +32,7 @@ that the Keeper's briefings (lines that move on by themselves) reached the last 
 | Game UI (canvas, panels, text) and input actions with gamepad bindings | `HUD`, `gamut.project` |
 | Seeded `math.random` for reproducible levels | `--seed` |
 | Dialogue: a `Conversation` with `auto_advance` playing a `.vdlg` screenplay (`<<if>>` branches, `{interpolation}`, `<<set>>`, `<<event>>`), started from Lua with `keeper:talk()` and fed with `dialogue.set` | `Keeper` + `assets/dialogue/keeper.vdlg` |
+| Visual scripting: a `.vgraph` (On Dialogue Line, a graph variable, Join Text, Find Entity, Set Text) compiled to Luau at load | `Keeper` + `assets/scripts/keeper_log.vgraph`, `Keeper Log` |
 
 ## Art
 

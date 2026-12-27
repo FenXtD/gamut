@@ -247,6 +247,11 @@
           "gaze": false,
           "lock_player": false
         },
+        "Script": {
+          "script": "scripts/keeper_log.vgraph",
+          "enabled": true,
+          "properties": {}
+        },
         "Transform": {
           "position": [
             -100,
@@ -543,6 +548,81 @@
             1
           ],
           "align": "right",
+          "vertical_align": "middle",
+          "wrap": false,
+          "bold": false,
+          "shadow_color": [
+            0,
+            0,
+            0,
+            0.6
+          ],
+          "shadow_offset": [
+            0,
+            2
+          ],
+          "font": ""
+        }
+      }
+    },
+    {
+      "uuid": "5708c368-43eb-4885-bd45-56ad37889194",
+      "name": "Keeper Log",
+      "parent": "1850fe51-709a-43c7-aa2c-4ffd751d800c",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "UiRect": {
+          "anchor_min": [
+            0,
+            0
+          ],
+          "anchor_max": [
+            0,
+            0
+          ],
+          "pivot": [
+            0,
+            0
+          ],
+          "position": [
+            20,
+            20
+          ],
+          "size": [
+            420,
+            52
+          ],
+          "visible": true,
+          "opacity": 0.85,
+          "clip_children": false
+        },
+        "UiText": {
+          "text": "",
+          "font_size": 20,
+          "color": [
+            0.85,
+            0.85,
+            0.9,
+            1
+          ],
+          "align": "left",
           "vertical_align": "middle",
           "wrap": false,
           "bold": false,

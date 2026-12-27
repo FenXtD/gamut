@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: the Dungeon Crawler sample's Keeper runs a visual graph (`scripts/keeper_log.vgraph`) that counts its lines on the HUD, checked by the sample CTest; Visual scripting is Usable (ADR-1338).
 - Added: a Conversation's **Auto Advance** moves each typed-out line on by itself after that many seconds (choices still wait), and the Dungeon Crawler sample has a Keeper who briefs the hero on every floor with it; Dialogue is Usable again (ADR-1337).
 - Fixed: a curve key with `in` or `out` slopes its tangent mode does not use loaded differently after a save; the unused slopes are now dropped on load, found by the new `tools/fuzz/text_formats_fuzz` sanitizer fuzzer for dialogue, data tables, curves, PO, XLIFF and CSV string sheets and input bindings (ADR-1336).
 - Docs: a new Finished maturity tier. Finished subsystems are frozen (no changes except security, crash, data-loss and build-break fixes) until half of all subsystems are Finished; Save games and Git LFS file locks are the first. A maturity review moves Visual scripting ("Beta") and, until a sample or template uses them, Dialogue, Gamut Anatomy, Body shape, the Game accessibility kit and the IK rig to Experimental (ADR-1335).
