@@ -290,6 +290,9 @@ void register_behaviour_components() {
             .field(&IN::action, "action", {.tooltip = "Input action that uses it (Project Settings > Input)", .advanced = true})
             .field(&IN::sound, "sound", {.tooltip = "Audio clip played on every use", .hint = "audio"})
             .field(&IN::show_prompt, "show_prompt", {.tooltip = "Show the prompt at the bottom of the screen"})
+            .field(&IN::line_of_sight, "line_of_sight", {.tooltip = "Walls and other colliders between the player and it hide it (triggers do not)"})
+            .field(&IN::highlight, "highlight", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How far its tint moves towards Highlight Color while the player can use it; 0 = none"})
+            .field(&IN::highlight_color, "highlight_color")
             .field(&IN::uses, "uses", {.min = 0, .max = 1e9f, .tooltip = "Times it has been used (saved with the game)", .advanced = true})
             .commit();
         using GR = GameRulesComponent;
@@ -1940,6 +1943,56 @@ float view_angle(Scene& s, Entity p, const Box& target) {
 
 bool can_use(const InteractableComponent& c) { return c.enabled && !(c.once && c.uses > 0) && c.cooldown_left <= 0; }
 
+// Nothing solid between the player's view point and the object's centre (ADR-1340). Triggers,
+// the player and its children, and the object and its children do not block.
+bool in_sight(Scene& s, physics::PhysicsWorld* pw, Entity p, Entity e, const Box& target) {
+    if (!pw) return true;
+    Vec3 from = player_view(s, p).first;
+    if (target.flat) from.z = target.c.z;
+    const Vec3 to = target.c - from;
+    float left = math::length(to);
+    if (left < 1e-4f) return true;
+    const Vec3 dir = to / left;
+    Entity skip = p;
+    for (int i = 0; i < 16 && left > 1e-3f; ++i) {
+        const auto hit = target.flat ? pw->raycast_2d({from.x, from.y}, {dir.x, dir.y}, left, physics::kAllLayers, skip)
+                                     : pw->raycast(from, dir, left, physics::kAllLayers, skip);
+        if (!hit) return true;
+        const Entity he = hit->entity;
+        if (he == e || s.is_descendant(he, e)) return true;
+        const auto* c3 = s.world().get<physics::ColliderComponent>(he);
+        const auto* c2 = s.world().get<physics::Collider2DComponent>(he);
+        const bool trigger = (c3 && c3->is_trigger) || (c2 && c2->is_trigger);
+        if (!trigger && he != p && !s.is_descendant(he, p)) return false;
+        const float step = std::max(hit->distance, 0.0f) + 1e-3f;
+        from += dir * step;
+        left -= step;
+        skip = he;
+    }
+    return true;
+}
+
+// The built-in highlight (ADR-1340): on while focused and usable, the old colour back after.
+void interact_highlight(Scene& s, Entity e, InteractableComponent& c) {
+    const bool want = c.focused && c.highlight > 0 && can_use(c);
+    if (want == c.lit) return;
+    math::Color* col = nullptr;
+    if (auto* sp = s.world().get<scene::SpriteComponent>(e)) col = &sp->tint;
+    else if (auto* mr = s.world().get<scene::MeshRendererComponent>(e)) col = &mr->base_color;
+    if (want) {
+        if (!col) return;
+        c.lit_from = *col;
+        const float k = math::clamp(c.highlight, 0.0f, 1.0f);
+        col->r += (c.highlight_color.r - col->r) * k;
+        col->g += (c.highlight_color.g - col->g) * k;
+        col->b += (c.highlight_color.b - col->b) * k;
+        c.lit = true;
+    } else {
+        if (col) *col = c.lit_from;
+        c.lit = false;
+    }
+}
+
 std::string interact_prompt(ScriptHost::Impl& h, const InteractableComponent& c) {
     const std::string key = key_for(h, c.action, "Interact");
     if (c.prompt.empty()) return (c.hold_time > 0 ? "Hold " : "Press ") + key + " to interact";
@@ -1974,7 +2027,7 @@ void interact_now(ScriptHost::Impl& h, Scene& s, Entity e, Entity who) {
     }
 }
 
-void interactables(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool active) {
+void interactables(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, TagCache& tags, float dt, bool active) {
     auto& b = h.behaviours;
     std::vector<Entity> list;
     s.world().each<InteractableComponent>([&](Entity e, InteractableComponent& c) {
@@ -2007,6 +2060,8 @@ void interactables(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
             const float gap = box_gap(eb, pb);
             if (gap > c.range) continue;
             if (c.max_angle > 0 && c.max_angle < 180 && view_angle(s, p, eb) > c.max_angle) continue;
+            const bool better = best.is_null() || c.priority > best_priority || (c.priority == best_priority && gap < best_gap);
+            if (!better || (c.line_of_sight && !in_sight(s, pw, p, e, eb))) continue;
             if (best.is_null() || c.priority > best_priority || (c.priority == best_priority && gap < best_gap)) {
                 best = e;
                 best_priority = c.priority;
@@ -2039,8 +2094,12 @@ void interactables(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
     std::erase_if(focus, [&](const auto& kv) { return !s.world().alive(kv.second) || !s.world().has<InteractableComponent>(kv.second); });
     b.interact_focus = focus;
     for (const auto& [p, e] : focus) s.world().get<InteractableComponent>(e)->focused = true;
-    // Input, then the prompt of the first player's focus.
-    bool prompted = false;
+    // Input, then the prompts.
+    struct Prompt {
+        Entity player, target;
+        std::string text;
+    };
+    std::vector<Prompt> prompts;
     for (const Entity p : known) {
         const auto it = focus.find(p);
         if (it == focus.end()) continue;
@@ -2065,22 +2124,35 @@ void interactables(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
             }
         }
         if (use) interact_now(h, s, e, p);
-        if (prompted || !cfg.show_prompt) continue;
-        prompted = true;
+        if (!cfg.show_prompt) continue;
         const auto* c = s.world().alive(e) && s.world().has<InteractableComponent>(e) ? s.world().get<InteractableComponent>(e) : nullptr;
-        if (!c) continue;
-        if (!can_use(*c)) {
-            if (b.message_owner == s.uuid(e)) b.message_left = 0;
-            continue;
-        }
+        if (!c || !can_use(*c)) continue;
         std::string text = interact_prompt(h, *c);
         if (cfg.hold_time > 0 && c->hold > 0)
             text += std::format(" ({}%)", static_cast<int>(std::min(c->hold / cfg.hold_time, 1.0f) * 100.0f));
-        if (b.message_owner != s.uuid(e) || b.message != text || b.message_left <= 0) {
-            b.message = std::move(text);
-            b.message_left = 1e9f;
-            b.message_owner = s.uuid(e);
+        prompts.push_back({p, e, std::move(text)});
+    }
+    // Highlights follow focus and usability.
+    for (const Entity e : list)
+        if (s.world().alive(e))
+            if (auto* c = s.world().get<InteractableComponent>(e)) interact_highlight(s, e, *c);
+    // One prompt as is; several players' prompts side by side, each named (ADR-1340).
+    if (prompts.empty()) {
+        const Entity owner = s.find(b.message_owner);
+        if (!owner.is_null() && s.world().has<InteractableComponent>(owner)) b.message_left = 0;
+        return;
+    }
+    std::string text = prompts.size() == 1 ? prompts[0].text : std::string{};
+    if (prompts.size() > 1)
+        for (const auto& pr : prompts) {
+            if (!text.empty()) text += "    ";
+            text += name_of(s, pr.player) + ": " + pr.text;
         }
+    const Uuid owner = s.uuid(prompts[0].target);
+    if (b.message_owner != owner || b.message != text || b.message_left <= 0) {
+        b.message = std::move(text);
+        b.message_left = 1e9f;
+        b.message_owner = owner;
     }
 }
 
@@ -3128,7 +3200,7 @@ void behaviours_update(ScriptHost::Impl& h, Scene& s, float dt) {
             triggers(h, s, tags, doomed);
             jump_pads(h, s, pw, tags, dt);
         }
-        interactables(h, s, tags, dt, active);
+        interactables(h, s, pw, tags, dt, active);
         conversations(h, s, tags, dt, active);
         messages(h, s, dt);
         projectile_hits(h, s, pw, tags, dt, doomed);

@@ -13761,10 +13761,29 @@ ADR-1335 left Visual scripting Experimental because no template or sample ran a 
 - **Focus:** every frame each player (an entity an Interactable's tag matches, not dead and not held by a Conversation) focuses at most one Interactable: enabled, not used up, within `range` and, with `max_angle` above 0, within that many degrees of where the player faces (First Person Movement's view, Top Down Movement's facing, Platformer Movement's side, else the entity's -Z axis), measured to the bounds' centre less the angle the bounds cover. The highest `priority` wins, then the smallest gap. Focus changes send `interact_blur` then `interact_focus` to the object, with `{by, by_name}`.
 - **Use:** a press of the action (or holding it for `hold_time`; letting go resets, and a finished hold needs a release before the next one) counts a use, starts the cooldown, plays the sound and sends `interacted {by, by_name, uses}` to the object and `interacted_with {target, target_name}` to the player. Scripts on the object also get the new callback `M:on_interact(by)` right after that `on_event`.
 - **Prompt:** the first player's focused Interactable shows its prompt in the Behaviours' message box, with the hold percentage while held; it hides while cooling down and when the focus is lost.
-- **Luau (API 1.6):** `entity:interact([by])` uses it now, in reach or not (false when missing, disabled, used up or cooling down); `player:interact_focus()` returns what a player would use; `entity:interactable_state()` returns `{enabled, focused, uses, hold, cooldown}`. Enabling and disabling is `entity:set("Interactable", {enabled = false})`.
+- **Luau (API 1.6):** `entity:interact([by])` uses it now, in reach or not (false when missing, disabled, used up or cooling down); `entity:interact_focus()` returns what a player would use; `entity:interactable_state()` returns `{enabled, focused, uses, hold, cooldown}`. Enabling and disabling is `entity:set("Interactable", {enabled = false})`.
 
 **Alternatives:** extending Trigger with a "script only" action was rejected: Trigger is touch-based and its message, item and action fields would all be noise for a scripted object. A physics ray from the camera was rejected as the focus test: it needs a 3D collider on every interactable and does not work for 2D games; the reach-plus-angle test works with any bounds and needs no physics.
 
 **Consequences:**
 - Scripts and graphs (through `on_event`) get press, hold, cooldown, one-use and focus events without input or distance code.
 - Focus is not occlusion-tested: an Interactable behind a thin wall within `range` and `max_angle` can be focused. Only one prompt shows at a time (the lowest-index player's), as with Triggers. There is no built-in highlight or outline (scripts react to `interact_focus`).
+
+### ADR-1340: Interactables behind walls, a built-in highlight and every player's prompt
+
+**Status:** Accepted
+
+**Context:**
+ADR-1339 left three gaps in the Interactable behaviour: an object behind a thin wall within range and angle could be focused, there was no built-in highlight (every project had to write one on `interact_focus`), and only the first player's prompt showed in local multiplayer.
+
+**Decision:**
+- **Line of sight:** `line_of_sight` (on by default) casts from the player's view point (the First Person Movement eye, else its centre) to the centre of the object's bounds through the running physics world, 2D or 3D by the object's bounds. Triggers, the player and its children, and the object and its children do not block; the ray steps past them up to 16 times. Without a physics world nothing blocks. The ray is cast only for a candidate that would beat the current best, so a crowded room casts few rays.
+- **Highlight:** while focused and usable, the entity's Sprite `tint` (else MeshRenderer `base_color`) moves `highlight` (0.35) of the way towards `highlight_color` (warm yellow), alpha untouched; the colour from before comes back on blur, when it is used up, disabled or cooling down. `highlight = 0` turns it off. The colour to restore is kept on the component at runtime only.
+- **Prompts:** every player with a usable focus has a prompt; one prompt shows as before, several show side by side in the message box as "Name: prompt".
+
+**Alternatives:** an outline post-process was rejected for now: it needs a renderer pass and a stencil or ID buffer on every backend, while a tint works with sprites and meshes on all tiers. Sampling several rays across the bounds was rejected as the default: one ray is cheap and predictable; a half-hidden object is the rarer case.
+
+**Consequences:**
+- Doors and terminals behind walls are no longer offered, and a focused object is visible without script code.
+- An object whose centre is hidden but whose edge shows is not offered. Children of the object are not tinted, and a colour a script sets while the highlight is on is replaced when it goes off. Several players still share one message box (no per-viewport prompts).
+- No script API change (the fields are reached through `entity:get`/`entity:set`).

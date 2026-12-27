@@ -319,7 +319,10 @@ struct TriggerComponent {
 // highlights. Each player uses one Interactable at a time: among the enabled ones within `range`
 // (between bounds) and, with `max_angle`, in front of the player (its view for First Person
 // Movement, its facing for Top Down and Platformer Movement, its -Z axis otherwise), the
-// highest `priority` wins, then the nearest.
+// highest `priority` wins, then the nearest. With `line_of_sight` and a running physics world a
+// collider between the player's eyes (or centre) and the object hides it (ADR-1340); while
+// focused and usable its Sprite tint or MeshRenderer base colour moves `highlight` of the way
+// towards `highlight_color`, and goes back when focus moves on.
 struct InteractableComponent {
     bool enabled{true};
     std::string prompt;            // shown while focused; "{key}" becomes the key; empty = "Press E to interact" ("Hold E" when hold_time > 0)
@@ -333,12 +336,17 @@ struct InteractableComponent {
     std::string action{"interact"}; // input action (Project Settings > Input)
     std::string sound;             // audio clip played on every use (optional)
     bool show_prompt{true};
+    bool line_of_sight{true};      // a collider in between (not a trigger) hides it
+    float highlight{0.35f};        // 0 = no built-in highlight
+    math::Color highlight_color{1.0f, 0.85f, 0.3f, 1.0f};
     std::uint32_t uses{0};         // saved, so `once` survives a save game
     // runtime
     bool focused{false};           // some player would use it now
     float hold{0};                 // seconds Interact has been held (hold_time)
     float cooldown_left{0};
     bool wait_release{false};      // a hold finished: Interact must be let go first
+    bool lit{false};               // the highlight is applied; lit_from is the colour to restore
+    math::Color lit_from;
 };
 
 // A branching conversation (ADR-0351): when the player comes within `range` and presses Interact

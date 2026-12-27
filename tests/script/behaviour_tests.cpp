@@ -1940,3 +1940,127 @@ return { focus = focus ~= nil and focus.name or "", enabled = st.enabled, focuse
     CHECK(g.scene.world().get<InteractableComponent>(door)->uses == 2);
     (void)p;
 }
+
+TEST_CASE("behaviours: an Interactable behind a wall is not focused unless line_of_sight is off or the wall is a trigger") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    g.player_2d({0, 0.6f});
+    const Entity chest = g.sprite("Chest", {1.8f, 0.6f}); // gap 0.9 m
+    auto& ic = g.scene.world().add<InteractableComponent>(chest);
+    ic.prompt = "open";
+    ic.highlight = 0;
+    const Entity wall = g.scene.create("Wall");
+    g.scene.world().get<Transform>(wall)->position = {0.9f, 1.5f, 0};
+    physics::Collider2DComponent wc;
+    wc.size = {0.1f, 3};
+    g.scene.world().add<physics::Collider2DComponent>(wall, wc);
+    g.run(5);
+    CHECK_FALSE(g.scene.world().get<InteractableComponent>(chest)->focused);
+    CHECK(shown_message(g.scene).empty());
+    g.scene.world().get<InteractableComponent>(chest)->line_of_sight = false;
+    g.run(2);
+    CHECK(g.scene.world().get<InteractableComponent>(chest)->focused);
+    CHECK(shown_message(g.scene) == "open");
+    g.scene.world().get<InteractableComponent>(chest)->line_of_sight = true;
+    g.run(2);
+    CHECK_FALSE(g.scene.world().get<InteractableComponent>(chest)->focused);
+    g.scene.world().remove<physics::Collider2DComponent>(wall);
+    wc.is_trigger = true;
+    g.scene.world().add<physics::Collider2DComponent>(wall, wc);
+    g.run(3);
+    CHECK(g.scene.world().get<InteractableComponent>(chest)->focused); // triggers do not block
+    // A collider on the object itself does not hide it.
+    physics::Collider2DComponent cc;
+    cc.size = {1, 1};
+    g.scene.world().add<physics::Collider2DComponent>(chest, cc);
+    g.run(3);
+    CHECK(g.scene.world().get<InteractableComponent>(chest)->focused);
+}
+
+TEST_CASE("behaviours: a first-person player cannot focus an Interactable through a 3D wall") {
+    Game g;
+    const Entity ground = g.scene.create("Ground");
+    g.scene.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    physics::ColliderComponent gc;
+    gc.size = {80, 1, 80};
+    g.scene.world().add<physics::ColliderComponent>(ground, gc);
+    const Entity hero = g.scene.create("Player");
+    auto& fp = g.scene.world().add<FirstPersonMovementComponent>(hero);
+    fp.head_bob = 0;
+    fp.sway = 0;
+    const Entity panel = g.scene.create("Panel");
+    g.scene.world().get<Transform>(panel)->position = {0, 1.5f, -2.5f};
+    g.scene.world().add<scene::MeshRendererComponent>(panel).primitive = "cube";
+    auto& ic = g.scene.world().add<InteractableComponent>(panel);
+    ic.max_angle = 45;
+    g.run(20);
+    CHECK(g.scene.world().get<InteractableComponent>(panel)->focused);
+    const Entity wall = g.scene.create("Wall");
+    g.scene.world().get<Transform>(wall)->position = {0, 1.5f, -1.2f};
+    physics::ColliderComponent wc;
+    wc.size = {3, 3, 0.1f};
+    g.scene.world().add<physics::ColliderComponent>(wall, wc);
+    g.run(5);
+    CHECK_FALSE(g.scene.world().get<InteractableComponent>(panel)->focused);
+    g.scene.destroy(wall);
+    g.run(5);
+    CHECK(g.scene.world().get<InteractableComponent>(panel)->focused);
+}
+
+TEST_CASE("behaviours: a focused Interactable is highlighted and gets its colour back after") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    const Entity p = g.player_2d({0, 0.6f});
+    const Entity chest = g.sprite("Chest", {1.5f, 0.6f});
+    g.scene.world().get<scene::SpriteComponent>(chest)->tint = {0.5f, 0.5f, 0.5f, 0.8f};
+    auto& ic = g.scene.world().add<InteractableComponent>(chest);
+    ic.highlight = 0.5f;
+    ic.highlight_color = {1, 1, 0, 1};
+    ic.once = true;
+    g.run(3);
+    REQUIRE(g.scene.world().get<InteractableComponent>(chest)->focused);
+    auto tint = [&] { return g.scene.world().get<scene::SpriteComponent>(chest)->tint; };
+    CHECK(tint().r == doctest::Approx(0.75f));
+    CHECK(tint().g == doctest::Approx(0.75f));
+    CHECK(tint().b == doctest::Approx(0.25f));
+    CHECK(tint().a == doctest::Approx(0.8f)); // alpha is left alone
+    g.scene.world().get<Transform>(p)->position = {-6, 0.6f, 0};
+    g.run(3);
+    CHECK(tint().r == doctest::Approx(0.5f));
+    CHECK(tint().b == doctest::Approx(0.5f));
+    g.scene.world().get<Transform>(p)->position = {0, 0.6f, 0};
+    g.run(3);
+    CHECK(tint().b == doctest::Approx(0.25f));
+    g.tap("E"); // once: used up, so no longer highlighted
+    g.run(2);
+    CHECK(g.scene.world().get<InteractableComponent>(chest)->uses == 1);
+    CHECK(tint().b == doctest::Approx(0.5f));
+    // A mesh gets the same on its base colour.
+    const Entity lever = g.scene.create("Lever");
+    g.scene.world().get<Transform>(lever)->position = {-1.5f, 0.6f, 0};
+    g.scene.world().add<scene::MeshRendererComponent>(lever).primitive = "cube";
+    g.scene.world().add<InteractableComponent>(lever).highlight_color = {0, 0, 0, 1};
+    g.run(3);
+    REQUIRE(g.scene.world().get<InteractableComponent>(lever)->focused);
+    CHECK(g.scene.world().get<scene::MeshRendererComponent>(lever)->base_color.r == doctest::Approx(0.65f));
+    g.scene.world().get<InteractableComponent>(lever)->enabled = false;
+    g.run(2);
+    CHECK(g.scene.world().get<scene::MeshRendererComponent>(lever)->base_color.r == doctest::Approx(1.0f));
+}
+
+TEST_CASE("behaviours: two players' Interactable prompts show side by side, each named") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {80, 1});
+    g.player_2d({0, 0.6f});
+    const Entity p2 = g.sprite("Second", {20, 0.6f}, {0.8f, 1.0f});
+    g.scene.world().add<PlatformerMovementComponent>(p2);
+    g.scene.world().add<InteractableComponent>(g.sprite("Door", {1.5f, 0.6f})).prompt = "open door";
+    g.scene.world().add<InteractableComponent>(g.sprite("Lift", {21.5f, 0.6f})).prompt = "call lift";
+    g.run(3);
+    const std::string m = shown_message(g.scene);
+    CHECK(m.find("Player: open door") != std::string::npos);
+    CHECK(m.find("Second: call lift") != std::string::npos);
+    g.scene.world().get<Transform>(p2)->position = {40, 0.6f, 0};
+    g.run(3);
+    CHECK(shown_message(g.scene) == "open door");
+}
