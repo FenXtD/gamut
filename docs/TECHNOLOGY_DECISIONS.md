@@ -13568,3 +13568,15 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Tests:** `scene: a very deep hierarchy is walked without recursion` builds a 300 000-entity chain, reparents it, saves it, reloads it and destroys it (6.3 s in a local Debug build). `ui: layout stops at 256 levels` lays out a 300 000-deep chain. Both crashed before the fix. The scene suite passes 60 of 60 cases and the game UI suite 43 of 43 locally (Debug).
 - **Still recursive:** Studio tools and skeleton-bounded animation and physics code; see KNOWN_LIMITATIONS. A file that lists children before their parents still loads in quadratic time.
 
+### ADR-1329: gettext plural formulas have a node limit
+
+**Status:** Accepted
+
+**Context:** the Plural-Forms parser for PO files (ADR-1170, `engine/gameui/src/localization_formats.cpp`) caps recursion at 64 levels and checked a 4096-node limit only when it entered a ternary. Binary chains such as `n+n+n...` are built in a loop, so a 100 001-term formula passed both checks and produced a left-deep tree. `eval` recurses once per node and runs for each count from 0 to 1000. Locally (Linux Debug, 8 MB stack) the 100 000-term formula was accepted without crashing; a longer formula, or a thread with a smaller stack (1 MB is the Windows default), would overflow it. No crash was reproduced.
+
+**Decision:** the node limit is 512 and is checked after each binary node, so a chain is rejected with "Plural-Forms: expression too long". The ternary check uses the same limit.
+
+**Consequences:**
+- **Headroom:** Arabic's formula, the longest in common use, needs about 40 nodes.
+- **Tests:** the PO plural test rejects a 100 000-term chain; before the fix it was accepted. The game UI suite passes 43 of 43 cases locally (Debug).
+

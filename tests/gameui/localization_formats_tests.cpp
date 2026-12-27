@@ -238,6 +238,15 @@ TEST_CASE("localization: PO plural entries map msgstr[i] to CLDR categories (ADR
     CHECK(value(*ja, "c.other") == "{count}枚");
     CHECK_FALSE(value(*ja, "f.other").has_value());
     CHECK(ja->skipped == 1);
+
+    // A 100 000-term chain built a tree as deep as it was long, and evaluating it overflowed the
+    // stack (ADR-1329). It is rejected; Arabic's formula above stays well inside the limit.
+    std::string chain = "nplurals=2; plural=n";
+    for (int i = 0; i < 100000; ++i) chain += "+n";
+    chain += ";";
+    const auto long_chain = parse_strings_po(po("en", chain, "msgctxt \"c\"\nmsgid \"c\"\nmsgid_plural \"cs\"\nmsgstr[0] \"a\"\nmsgstr[1] \"b\"\n"));
+    REQUIRE_FALSE(long_chain);
+    CHECK(long_chain.error().message.find("too long") != std::string::npos);
     const auto en_empty = parse_strings_po(po("en", "nplurals=2; plural=n != 1;",
         "msgctxt \"c\"\nmsgid \"c\"\nmsgid_plural \"cs\"\nmsgstr[0] \"\"\nmsgstr[1] \"cs\"\n"));
     REQUIRE(en_empty);

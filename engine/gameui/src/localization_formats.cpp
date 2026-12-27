@@ -242,6 +242,9 @@ private:
     std::size_t i_{0};
     std::vector<Node> nodes_;
     int root_{-1};
+    // Real formulas need a few dozen nodes (Arabic's has about 40); eval() recursion is bounded
+    // by the node count.
+    static constexpr std::size_t kMaxNodes = 512;
 
     void skip() {
         while (i_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[i_]))) ++i_;
@@ -262,7 +265,7 @@ private:
         return make_error(ErrorCode::ParseError, std::format("Plural-Forms: {} at '{}'", what, s_.substr(std::min(i_, s_.size()), 10)));
     }
     Result<int> ternary(int depth) {
-        if (depth > 64 || nodes_.size() > 4096) return fail("expression too deep");
+        if (depth > 64 || nodes_.size() > kMaxNodes) return fail("expression too deep");
         auto cond = binary(0, depth);
         if (!cond) return cond;
         if (!eat("?")) return cond;
@@ -291,6 +294,9 @@ private:
             auto rhs = binary(level + 1, depth);
             if (!rhs) return rhs;
             lhs = add({code, 0, *lhs, *rhs, -1});
+            // A chain such as n+n+n... is built by this loop, not by recursion, so the depth
+            // check never sees it, but eval() recurses once per link (ADR-1329).
+            if (nodes_.size() > kMaxNodes) return fail("expression too long");
         }
     }
     Result<int> unary(int depth) {
