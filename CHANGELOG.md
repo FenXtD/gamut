@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Testing: the text formats fuzzer now plays every dialogue that parses through `DialogueRunner` (random and out-of-range choices, NaN, negative and huge waits, stops, variables) and fuzzes UiText rich-text markup; 300,000 inputs ran clean under ASan and UBSan (ADR-1351).
 - Added: the Robot Arena opens with a Sequencer camera fly-in from the announcer to behind the player (attack or jump skips it), covered by two new project tests; the Sequencer becomes Usable (ADR-1350).
 - Added: water surfaces receive the sun's cascaded shadows: shadowed water loses its sun glint, the sun's share of its body colour and sunlit foam; the render path report says "sun shadows" on the water line (ADR-1349).
 - Fixed: water was given the direction sunlight travels where it expected the direction towards the sun, so it never showed a sun glint, its body colour ignored the sun and foam was lit by the sky alone (ADR-1349).

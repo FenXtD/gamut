@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mutation fuzzing of the designer-authored text formats under AddressSanitizer and UBSan
 // (ADR-1336): dialogue (.vdlg), data tables (.vtable) and their CSV reader, curves (.vcurve),
-// string-table exchange sheets (CSV, gettext PO, XLIFF) and input bindings. Built and run by
+// string-table exchange sheets (CSV, gettext PO, XLIFF), input bindings and UiText rich-text
+// markup. Dialogues that parse are also played through DialogueRunner from every section, with
+// choices, waits and variables driven by a hash of the input (ADR-1351). Built and run by
 // tools/fuzz/run.sh; usage: text_formats_fuzz <iterations per seed> <seed>.
 #include "gamut/gameplay/curve.hpp"
 #include "gamut/gameplay/data_table.hpp"
 #include "gamut/gameplay/dialogue.hpp"
 #include "gamut/gameplay/input_map.hpp"
+#include "gamut/gameui/gameui.hpp"
 #include "gamut/gameui/localization_exchange.hpp"
+
+#include <cmath>
+#include <memory>
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,9 +33,74 @@ struct Target {
     bool (*run)(std::string_view); // true when the input parsed
 };
 
+// Plays a parsed dialogue from each section (at most a few) until it ends or a step budget runs
+// out, so the runner sees whatever the mutated program contains: jumps past the end, empty
+// choices, expressions on unset or mistyped variables, waits of any length.
+std::size_t g_lines_played = 0, g_choices_made = 0;
+
+void play_dialogue(const std::shared_ptr<const gameplay::Dialogue>& d, std::uint64_t h) {
+    const auto next = [&h] {
+        h ^= h >> 33;
+        h *= 0xff51afd7ed558ccdULL;
+        h ^= h >> 29;
+        return h;
+    };
+    gameplay::DialogueRunner r(d);
+    r.set_resolver([&](std::string_view name) -> std::optional<gameplay::DialogueValue> {
+        if (name.size() % 3 == 0) return std::nullopt;
+        if (name.size() % 3 == 1) return gameplay::DialogueValue(static_cast<double>(name.size()));
+        return gameplay::DialogueValue(std::string(name));
+    });
+    r.set_translator([](std::string_view id) -> std::optional<std::string> {
+        if (id.empty() || id.size() % 2) return std::nullopt;
+        return std::string(id) + " {x}";
+    });
+    const std::size_t sections = std::min<std::size_t>(d->sections.size(), 4);
+    for (std::size_t si = 0; si <= sections; ++si) {
+        const bool started = si == sections ? r.start() : r.start(d->sections[si].name);
+        if (!started) continue;
+        for (int step = 0; step < 64 && r.active(); ++step) {
+            switch (r.state()) {
+            case gameplay::DialogueState::Line:
+                (void)r.line().text.size();
+                ++g_lines_played;
+                if (next() % 16 == 0) r.set_variable("x", gameplay::DialogueValue(static_cast<double>(next() % 7) - 3));
+                r.advance();
+                break;
+            case gameplay::DialogueState::Choice: {
+                const std::size_t n = r.choices().size();
+                // Mostly a valid pick, sometimes out of range (must be refused).
+                if (r.choose(n && next() % 8 ? next() % n : n + next() % 3)) ++g_choices_made;
+                if (next() % 32 == 0) r.stop();
+                break;
+            }
+            case gameplay::DialogueState::Waiting: {
+                const float dts[] = {0.0f, 0.016f, 1.0f, 1e9f, -1.0f, std::nanf("")};
+                (void)r.update(dts[next() % 6]);
+                break;
+            }
+            default: break;
+            }
+            (void)r.take_events();
+        }
+        (void)r.errors().size();
+        for (const auto& [name, value] : r.variables()) (void)r.variable(name);
+    }
+    (void)r.visited("start");
+}
+
+std::uint64_t hash_of(std::string_view s) {
+    std::uint64_t h = 1469598103934665603ULL;
+    for (const unsigned char c : s) h = (h ^ c) * 1099511628211ULL;
+    return h;
+}
+
 bool run_dialogue(std::string_view s) {
     std::vector<gameplay::DialogueDiagnostic> warnings;
-    return gameplay::parse_dialogue(s, &warnings).ok();
+    auto d = gameplay::parse_dialogue(s, &warnings);
+    if (!d.ok()) return false;
+    play_dialogue(std::make_shared<const gameplay::Dialogue>(std::move(d).value()), hash_of(s));
+    return true;
 }
 bool run_table(std::string_view s) {
     const bool ok = gameplay::parse_data_table(s, "fuzz.vtable").ok();
@@ -64,6 +135,29 @@ bool run_sheets(std::string_view s) {
     return ok;
 }
 bool run_binding(std::string_view s) { return gameplay::parse_binding(s).ok(); }
+
+// Rich text never fails; the runs must cover only text from the input (markup removed) and
+// carry finite, in-range colours.
+bool run_rich_text(std::string_view s) {
+    const math::Color base{0.9f, 0.8f, 0.7f, 1.0f};
+    std::size_t total = 0;
+    for (const float opacity : {1.0f, 0.5f, 0.0f}) {
+        total = 0;
+        for (const auto& run : gameui::parse_rich_text(s, base, opacity < 0.75f, opacity)) {
+            total += run.text.size();
+            const math::Color c = run.color;
+            if (!(c.r >= 0 && c.r <= 1 && c.g >= 0 && c.g <= 1 && c.b >= 0 && c.b <= 1 && c.a >= 0 && c.a <= 1)) {
+                std::fprintf(stderr, "text_formats_fuzz: rich text colour out of range\n");
+                std::abort();
+            }
+        }
+        if (total > s.size()) {
+            std::fprintf(stderr, "text_formats_fuzz: rich text runs longer than the input\n");
+            std::abort();
+        }
+    }
+    return true;
+}
 
 } // namespace
 
@@ -104,6 +198,11 @@ int main(int argc, char** argv) {
           "<xliff version=\"2.0\" srcLang=\"en\" trgLang=\"ja\"><file id=\"f\"><unit id=\"k\"><segment state=\"final\">"
           "<source>A</source><target>B<pc id=\"1\">C</pc><ph id=\"2\"/></target></segment></unit></file></xliff>"},
          run_sheets},
+        {"rich_text",
+         {"Press <b>E</b> to <color=#ff8800>open</color> the <i>door</i>, <u>now</u> <s>later</s>.",
+          "<color=#4af>Blue <b>bold <color=#ff000080>red</color> still blue</b></color> plain &lt;b&gt; <size=20>x</size>",
+          "<color=red>named</color> <color=#12>short</color> </b></i> <b><b><i>nested"},
+         run_rich_text},
         {"binding", {"Space", "LeftShift", "Mouse2", "Pad.South", "Pad.LeftX+", "Pad.RightTrigger"}, run_binding},
     };
     const char* toks[] = {" ", "\n", "\r\n", "\"", ",", ";", "<", ">", "&", "#", "->", "<<", ">>", "{", "}", "[", "]",
@@ -131,6 +230,9 @@ int main(int argc, char** argv) {
                 t.run(s);
             }
         }
-        std::printf("text_formats_fuzz: %s ok\n", t.name);
+        if (std::string_view(t.name) == "dialogue")
+            std::printf("text_formats_fuzz: dialogue ok (%zu lines played, %zu choices made)\n", g_lines_played, g_choices_made);
+        else
+            std::printf("text_formats_fuzz: %s ok\n", t.name);
     }
 }

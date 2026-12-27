@@ -39,7 +39,7 @@ dev="$root/build/dev"
 if [[ -f "$dev/engine/gameui/libgamut_gameui.a" && -f "$dev/engine/gameplay/libgamut_gameplay.a" ]]; then
     "$cxx" "${flags[@]}" "${includes[@]}" "$root/tools/fuzz/text_formats_fuzz.cpp" \
         "$root"/engine/gameplay/src/{dialogue,data_table,curve,input_map}.cpp \
-        "$root"/engine/gameui/src/{localization_exchange,localization_formats,plural}.cpp \
+        "$root"/engine/gameui/src/{localization_exchange,localization_formats,plural,gameui}.cpp \
         "$dev/engine/gameui/libgamut_gameui.a" "$dev/engine/gameplay/libgamut_gameplay.a" "$dev/engine/scene/libgamut_scene.a" \
         "$dev/engine/ecs/libgamut_ecs.a" "$core" "$dev/libgamut_zstd.a" "$dev/libgamut_monocypher.a" -ldl -lpthread \
         -o "$out/text_formats_fuzz"

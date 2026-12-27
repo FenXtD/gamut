@@ -13965,3 +13965,19 @@ The Sequencer had an editor timeline, a curve editor and unit tests, but no samp
 - **Living example:** the sample shows the pattern for a skippable cutscene that hands control back to a gameplay camera.
 - **Not covered:** the intro uses no camera cuts, events, audio or property tracks; those are still covered only by `tests/sequencer`.
 
+### ADR-1351: Fuzzing dialogue playback and rich text
+
+**Status:** Accepted
+
+**Context:**
+The text formats fuzzer (ADR-1336) only parsed `.vdlg` files. `DialogueRunner`, which walks the compiled program at run time (jumps, choices, conditions, waits, variables), never saw a mutated program. UiText rich-text markup (`gameui::parse_rich_text`), which players and translators edit, wasn't fuzzed at all.
+
+**Decision:**
+- **Playback:** every dialogue that parses is played from up to a few sections with a resolver and a translator. Choices come from a hash of the input and include out-of-range indices; waits advance by 0, 0.016, 1, 1e9, -1 and NaN seconds; the runner is sometimes stopped or has variables set mid-run. Each run has a step budget.
+- **Rich text:** a new `rich_text` target, with three seeds. It checks that every run's colour stays within 0..1 and that no run's text is longer than the input.
+- **Build:** `tools/fuzz/run.sh` compiles `gameui.cpp` into the fuzzer.
+
+**Consequences:**
+- **Campaign:** seeds 1-6 with 50,000 iterations each ran clean under ASan and UBSan, playing about 69,000 lines and 12,000 choices per seed. No fixes were needed.
+- **Limits:** the conditions and commands the mutator reaches are whatever the seeds' syntax allows, so deep expression grammar is still covered mainly by the unit tests.
+
