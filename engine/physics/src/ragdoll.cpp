@@ -234,8 +234,9 @@ std::size_t make_humanoid_ragdoll(scene::Scene& scene, Entity root) {
         scene.world().add<RagdollBoneComponent>(e, b);
     }
     if (!scene.world().get<RagdollComponent>(root)) scene.world().add<RagdollComponent>(root, RagdollComponent{});
-    // Knees and elbows bend one way (ADR-1302). Flexion moves the shin's far end backwards and the
-    // forearm's forwards; whichever constraint axis (see RagdollBoneComponent::swing) is closer to
+    // Knees and elbows bend one way and hips flex further forwards than backwards (ADR-1302,
+    // ADR-1303). Flexion moves the thigh's and forearm's far end forwards and the shin's
+    // backwards; whichever constraint axis (see RagdollBoneComponent::swing) is closer to
     // that hinge gets the wide, off-centre range and the other the narrow one, so the result does
     // not depend on the rig's bone axis convention.
     const auto* rc = scene.world().get<RagdollComponent>(root);
@@ -243,7 +244,7 @@ std::size_t make_humanoid_ragdoll(scene::Scene& scene, Entity root) {
     math::Vec3 forward = root_rotation.rotate(rc->front);
     forward = math::length(forward) > 1e-5f ? math::normalize(forward) : math::Vec3{0, 0, -1};
     for (const auto& [e, role] : chosen) {
-        if (role != Role::LowerLeg && role != Role::LowerArm) continue;
+        if (role != Role::LowerLeg && role != Role::LowerArm && role != Role::UpperLeg) continue;
         auto* bone = scene.world().get<RagdollBoneComponent>(e);
         if (!bone || !(*bone == [&] { RagdollBoneComponent d = preset(role); d.behind = bone->behind; return d; }()))
             continue; // authored: keep it
@@ -266,14 +267,18 @@ std::size_t make_humanoid_ragdoll(scene::Scene& scene, Entity root) {
         if (math::length(normal) < 1e-3f) continue;
         normal = math::normalize(normal);
         const math::Vec3 plane = math::normalize(math::cross(normal, dir));
-        math::Vec3 flex = role == Role::LowerLeg ? -forward : forward;
+        math::Vec3 flex = role == Role::LowerLeg ? -forward : forward; // thigh and forearm: forwards
         flex = flex - dir * math::dot(flex, dir);
         if (math::length(flex) < 0.3f) continue; // the limb points along the front axis
         flex = math::normalize(flex);
         // Turning the bone about the plane axis moves its end along -normal; about the normal, along plane.
         const float about_plane = -math::dot(normal, flex), about_normal = math::dot(plane, flex);
-        const float wide = role == Role::LowerLeg ? 72.0f : 75.0f, centre = role == Role::LowerLeg ? 67.0f : 70.0f;
-        const float narrow = 5.0f;
+        // Ranges (degrees): knee -5..139, elbow -5..145, hip -30..110 flexion with +-40 abduction
+        // (anatomical ranges, Kapandji; the hip's abduction is kept inside Jolt's swing ellipse).
+        const bool hip = role == Role::UpperLeg;
+        const float wide = hip ? 70.0f : role == Role::LowerLeg ? 72.0f : 75.0f;
+        const float centre = hip ? 40.0f : role == Role::LowerLeg ? 67.0f : 70.0f;
+        const float narrow = hip ? 40.0f : 5.0f;
         if (std::abs(about_plane) >= std::abs(about_normal)) {
             bone->swing = wide;
             bone->swing_offset = about_plane > 0 ? centre : -centre;
