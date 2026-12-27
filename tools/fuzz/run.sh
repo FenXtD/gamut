@@ -31,4 +31,20 @@ if [[ -f "$core" ]]; then
 else
     echo "run.sh: $core not found; skipping json_zip_fuzz" >&2
 fi
+
+# text_formats_fuzz (ADR-1336) links gamut_gameui, gamut_gameplay and their dependencies from
+# build/dev (cmake --build build/dev --target gamut_gameui gamut_gameplay); the parsers it
+# exercises are recompiled here with the sanitizers.
+dev="$root/build/dev"
+if [[ -f "$dev/engine/gameui/libgamut_gameui.a" && -f "$dev/engine/gameplay/libgamut_gameplay.a" ]]; then
+    "$cxx" "${flags[@]}" "${includes[@]}" "$root/tools/fuzz/text_formats_fuzz.cpp" \
+        "$root"/engine/gameplay/src/{dialogue,data_table,curve,input_map}.cpp \
+        "$root"/engine/gameui/src/{localization_exchange,localization_formats,plural}.cpp \
+        "$dev/engine/gameui/libgamut_gameui.a" "$dev/engine/gameplay/libgamut_gameplay.a" "$dev/engine/scene/libgamut_scene.a" \
+        "$dev/engine/ecs/libgamut_ecs.a" "$core" "$dev/libgamut_zstd.a" "$dev/libgamut_monocypher.a" -ldl -lpthread \
+        -o "$out/text_formats_fuzz"
+    "$out/text_formats_fuzz" "$iters" "$seed"
+else
+    echo "run.sh: gamut_gameui / gamut_gameplay not built in build/dev; skipping text_formats_fuzz" >&2
+fi
 echo "run.sh: no sanitizer reports"

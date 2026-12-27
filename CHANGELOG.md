@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: a curve key with `in` or `out` slopes its tangent mode does not use loaded differently after a save; the unused slopes are now dropped on load, found by the new `tools/fuzz/text_formats_fuzz` sanitizer fuzzer for dialogue, data tables, curves, PO, XLIFF and CSV string sheets and input bindings (ADR-1336).
 - Docs: a new Finished maturity tier. Finished subsystems are frozen (no changes except security, crash, data-loss and build-break fixes) until half of all subsystems are Finished; Save games and Git LFS file locks are the first. A maturity review moves Visual scripting ("Beta") and, until a sample or template uses them, Dialogue, Gamut Anatomy, Body shape, the Game accessibility kit and the IK rig to Experimental (ADR-1335).
 - Fixed: the countdown text of Behaviours, rounded game UI borders, GPU particles, impostor and lightmap baking, debug lines, the editor grid, embodiment fatigue, traffic lanes and city meshes convert floats to integers with the saturating helpers, so infinite, NaN or huge inputs no longer hit undefined behaviour or loop for minutes; a NaN lightmap coordinate samples the atlas edge (ADR-1334).
 

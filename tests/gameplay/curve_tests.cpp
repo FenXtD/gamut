@@ -124,6 +124,24 @@ TEST_CASE("curve: files round trip with defaults left out") {
     CHECK(default_curve().evaluate(0.5f) == doctest::Approx(0.5f));
 }
 
+TEST_CASE("curve: slopes a tangent mode does not use are dropped on load (ADR-1336)") {
+    // Found by tools/fuzz/text_formats_fuzz: an auto key with slopes kept them in memory, but
+    // write_curve leaves them out, so loading the saved file gave a different curve.
+    const Curve c = parse_ok(R"({"format": "gamut.curve", "version": 1, "channels": [{"name": "value", "keys": [
+        {"t": 0, "v": 0, "in": -3, "out": 2}, {"t": 1, "v": 1, "tangent": "user", "in": 5, "out": 4},
+        {"t": 2, "v": 0, "tangent": "broken", "in": -1, "out": 6}, {"t": 3, "v": 2, "tangent": "flat", "out": 9}]}]})");
+    const auto& k = c.channels[0].keys;
+    REQUIRE(k.size() == 4);
+    CHECK(k[0].in_slope == 0.0f);
+    CHECK(k[0].out_slope == 0.0f);
+    CHECK(k[1].in_slope == 0.0f);
+    CHECK(k[1].out_slope == 4.0f);
+    CHECK(k[2].in_slope == -1.0f);
+    CHECK(k[2].out_slope == 6.0f);
+    CHECK(k[3].out_slope == 0.0f);
+    CHECK(parse_ok(write_curve(c)) == c);
+}
+
 TEST_CASE("curve: bad files fail with the file and the reason") {
     CHECK(parse_error("{").find("falloff.vcurve") == 0);
     CHECK(parse_error(R"({"format": "gamut.sequence", "channels": []})").find("not a curve") != std::string::npos);

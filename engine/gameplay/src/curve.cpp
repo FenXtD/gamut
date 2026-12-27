@@ -266,10 +266,12 @@ Result<Curve> parse_curve(std::string_view text, std::string_view name) {
             if (!tangent) return std::move(tangent).error();
             k.time = *t;
             k.value = *v;
-            k.in_slope = *in;
-            k.out_slope = *out;
             k.interp = *interp;
             k.tangent = *tangent;
+            // ADR-1336: keep only the slopes this tangent mode uses, the ones write_curve writes,
+            // so a curve loads, saves and loads again unchanged.
+            k.in_slope = k.tangent == CurveTangent::Broken ? *in : 0.0f;
+            k.out_slope = k.tangent == CurveTangent::User || k.tangent == CurveTangent::Broken ? *out : 0.0f;
             c.keys.push_back(k);
         }
         c.sort();

@@ -13700,3 +13700,18 @@ The maintainer asked for a tier that marks a subsystem as done, so that coding a
 **Consequences:**
 - **Two of 56 rows are Finished**, so the freeze lasts until 28 are. Promotion candidates are subsystems whose remaining limitations are hardware-only; demoted rows go back to Usable once a sample or template exercises them.
 - **No code change:** this ADR changes documents only. The labels are a reading of the code and samples on 2026-12-27, not new measurements.
+
+### ADR-1336: Fuzzing the designer text formats, and curve slopes that survive a save
+
+**Status:** Accepted
+
+**Context:** the parser fuzz suite (`tests/robustness`) and `tools/fuzz` (ADR-1317) cover binary assets, JSON, ZIP, heightmaps, IES profiles and save files. The text formats designers and translators write by hand were covered only by unit tests: dialogue (`.vdlg`), data tables (`.vtable`) and their CSV reader, curves (`.vcurve`), string-table exchange sheets (CSV, gettext PO, XLIFF 1.2 and 2.0) and input bindings. A project can come from anyone, so these are untrusted input too.
+
+**Decision:**
+- **New fuzzer:** `tools/fuzz/text_formats_fuzz.cpp` starts from a valid document per format (it reports a seed that does not parse), and applies byte changes, token insertions (quotes, separators, markup, `<<if>>`, out-of-range numbers, invalid UTF-8), deletions, span duplication and truncation. It runs under AddressSanitizer and UBSan with the parsers recompiled with the sanitizers. Parsed curves are also evaluated (including at NaN and plus or minus 1e30) and must write back to text that parses to the same curve. `tools/fuzz/run.sh` builds and runs it when `gamut_gameui` and `gamut_gameplay` are built in `build/dev`.
+- **Curve slopes:** the first campaign found a curve that changed after a save. `parse_curve` kept `in` and `out` on keys whose tangent mode does not use them (auto, flat, and `in` for user), while `write_curve` leaves them out. `parse_curve` now keeps only the slopes the key's tangent mode uses: `in` for broken, `out` for user and broken.
+
+**Consequences:**
+- **Measured:** after the fix, 4 x 25 000 and then 6 x 50 000 mutations per seed document (seeds 1 to 8) gave no sanitizer report, crash or round-trip failure on the 2-core Linux sandbox with GCC 15 (2026-12-27).
+- **Behaviour change:** a hand-written slope on a key whose mode ignores it is dropped on load. It never affected evaluation, so curves sample exactly as before; a key switched to user or broken after loading starts from slope 0 rather than the hidden value.
+- **Not covered:** the fuzzer is a manual tool, not a CTest suite; the dialogue runner, string tables (`.vstrings`) and rich text are not fuzzed yet.
