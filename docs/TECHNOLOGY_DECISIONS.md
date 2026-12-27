@@ -13523,7 +13523,7 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 
 **Status:** Accepted
 
-**Context:** the first CI run with ADR-1312's parallel shards failed four tests on macOS and Linux Release.
+**Context:** the first CI run with ADR-1312's parallel shards failed four tests on macOS and Linux Release, Windows Debug and both sanitizer jobs.
 - **Studio version control:** `editor: Version Control panel starts git...` expected a new project not to be a repository. ADR-1312 put every shard's `TMPDIR` under `<build>/test_sandbox/`. The build directory is usually inside the source checkout, so `git rev-parse` found the Gamut repository above the project. The test needs a GPU, which is why only macOS ran it. Reproduced locally: `git rev-parse --is-inside-work-tree` in a sandbox folder printed `true`.
 - **Anatomy timing:** `MIMIC: the expression evaluator...` measured 3.70 ms per frame on two job workers against a 2 ms CI budget. The single-threaded figure was 0.80 ms, within budget. Other suites ran in parallel on the same cores.
 - **Network handshake:** `net_tests.cpp:704` counted 0 server-side connections. ENet reports the client connected when the server's verify arrives, and the server only when the client's acknowledgement arrives, at least one poll later. The loop stopped as soon as the client was up.
@@ -13532,6 +13532,7 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Git ceiling:** each sandbox sets `GIT_CEILING_DIRECTORIES` to itself, so git never looks above it. With the variable set, the reproduction prints "not a git repository".
 - **Serial timing case:** the expression-evaluator case runs as its own ctest entry, `gamut_anatomy_timing_tests`, with `RUN_SERIAL`, like `gamut_perf_budgets`. The rest of `gamut_anatomy_tests` excludes it with `-tce` and stays parallel. The budgets are unchanged.
 - **Two-sided handshake:** the net test polls until both sides report the connection.
+- **Sanitizer scale:** the convolver's real-time budget (10 s of audio in under 10 s) is multiplied by 4 in sanitizer builds, as the navigation budgets are. ThreadSanitizer measured 21.0 s and AddressSanitizer 12.1 s on CI.
 - **Reader first:** the microphone real-time test starts feeding only after its reader thread has read state once. On the Linux Release runner the reader was never scheduled during the feed (`reads == 0`).
 
 **Consequences:**

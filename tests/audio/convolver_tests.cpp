@@ -12,6 +12,20 @@
 #include <random>
 #include <vector>
 
+// Sanitizer builds run several times slower (the CI ThreadSanitizer job measured 21 s for the
+// real-time case below), so its budget scales with them, as the navigation timing budgets do.
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+constexpr double kConvolverTimeScale = 4.0;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+constexpr double kConvolverTimeScale = 4.0;
+#else
+constexpr double kConvolverTimeScale = 1.0;
+#endif
+#else
+constexpr double kConvolverTimeScale = 1.0;
+#endif
+
 using gamut::audio::detail::Convolver;
 using gamut::audio::detail::Fft;
 
@@ -165,6 +179,6 @@ TEST_CASE("convolver: a 3 s stereo impulse at 48 kHz runs far faster than real t
         c.process(in.data() + 2 * pos, out.data() + 2 * pos, 480, 2);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     MESSAGE("10 s of audio through a 3 s stereo impulse: " << ms << " ms");
-    CHECK(ms < 10000.0); // real time, even in an unoptimised build
+    CHECK(ms < 10000.0 * kConvolverTimeScale); // real time, even in an unoptimised build without sanitizers
     CHECK(peak(out) > 0.0);
 }
