@@ -752,6 +752,7 @@ endif()
 gamut_add_test(gamut_plugin_tests
     SOURCES
         plugin/plugin_tests.cpp
+        plugin/abi_layout_tests.cpp
     DEPS GAMUT::Plugin
     LABELS plugin)
 if(TARGET GAMUT::PluginSdk)

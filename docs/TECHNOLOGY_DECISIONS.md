@@ -12651,3 +12651,21 @@ All of them work in world space through each object's parent, and are also in th
 
 **Consequences:** One address can no longer fill a server, and oversized packets are dropped by ENet before reassembly. Players behind one NAT share the per-address allowance, so LAN events with more than eight players on one address need a higher limit. Connection floods from many addresses are still only bounded by `max_peers` and the hello timeout (ADR-1269).
 
+### ADR-1271: Plugin ABI layout pinned by compile-time checks
+
+**Status:** Accepted
+
+**Context:** `gamut_plugin.h` promises that a published interface struct never changes layout
+(ADR-0078), but nothing enforced it. Plugins built against an older header read the host's
+structs by offset, so moving, removing or resizing a field compiles cleanly everywhere and breaks
+them at run time. `GamutEditorV2` already gained `handle_point` at its end (ADR-1071), which is
+safe only because it was appended and callers check `struct_size`.
+
+**Decision:** `tests/plugin/abi_layout_tests.cpp` (part of `gamut_plugin_tests`) `static_assert`s
+the offset of every field and the size of every published struct, expressed in pointer widths so
+the checks hold on 32- and 64-bit targets, and checks the interface name strings and the public
+constants. An appended field gets a new pin; changing an existing one means a new interface name.
+
+**Consequences:** An accidental ABI break fails the build on every CI platform. The checks run
+with the C++ compiler that builds the engine; a plugin built with a different C compiler or
+packing pragma is not covered.

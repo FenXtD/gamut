@@ -228,6 +228,10 @@ static int init(void* user) {
   never changes layout or behaviour. New or changed functions ship as a new name
   (`gamut.scene.2`) and the old name keeps working.
 - Every struct starts with `struct_size`, so the engine can tell which fields a plugin knows.
+- `tests/plugin/abi_layout_tests.cpp` pins the offset of every field and the size of every
+  published struct at compile time (ADR-1271), so a moved, removed or resized field fails the
+  build. A field appended to an existing struct (as `handle_point` was, ADR-1071) needs a new pin
+  there and a `struct_size` check before use.
 - The engine checks both the manifest's `api` (before loading the library) and the version the
   library reports it was built against (after loading).
 

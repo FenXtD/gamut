@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: compile-time checks pin the layout of every published plugin interface struct, so an accidental ABI change fails the build (ADR-1271).
 - Fixed: Studio's preferences again remember the open panels of the last change; they were written one change behind since File > Open Recent (ADR-1211).
 - Fixed: the UDP transport accepted any number of connections from one address and let peers send 32 MiB packets. Servers now accept at most `UdpOptions::max_peers_per_address` peers per address (8 by default), packets are capped at the 256 KiB send limit, and waiting data per peer at `max_waiting_bytes` (ADR-1270).
 - Fixed: the surface shader pipeline caches destroyed every set once they reached 64, so scenes with more surface shaders rebuilt their pipelines every frame, and a failed shadow or depth pipeline could mark a different shader as failed. The caches now drop least recently used sets that the current frame does not use, and each pass keeps its own failure list (ADR-1268).
