@@ -454,8 +454,8 @@ public:
             if (near >= l.range) return;
             const float rr = near / std::max(l.range, 1e-4f);
             const float falloff = math::saturate(1.0f - rr * rr * rr * rr);
-            const int nx = std::clamp(static_cast<int>(std::ceil(w / 0.125f)), 4, 8);
-            const int ny = std::clamp(static_cast<int>(std::ceil(h / 0.125f)), 4, 8);
+            const int nx = math::ceil_to_int(w / 0.125f, 4, 8);
+            const int ny = math::ceil_to_int(h / 0.125f, 4, 8);
             const float cell = (w / static_cast<float>(nx)) * (h / static_cast<float>(ny));
             const Vec3 share = l.radiance * (1.0f / static_cast<float>(nx * ny));
             for (int j = 0; j < ny; ++j)
@@ -1284,10 +1284,10 @@ Result<LightmapBake> bake_lightmaps(const LightmapScene& scene, const LightmapSe
             Vec3 gn = math::cross(p[1] - p[0], p[2] - p[0]);
             if (!(math::length(gn) > 1e-12f)) continue;
             gn = math::normalize(gn);
-            const int x0 = std::max(0, static_cast<int>(std::floor(std::min({uv[0].x, uv[1].x, uv[2].x}) - 1.0f)));
-            const int y0 = std::max(0, static_cast<int>(std::floor(std::min({uv[0].y, uv[1].y, uv[2].y}) - 1.0f)));
-            const int x1 = std::min(static_cast<int>(W) - 1, static_cast<int>(std::ceil(std::max({uv[0].x, uv[1].x, uv[2].x}) + 1.0f)));
-            const int y1 = std::min(static_cast<int>(H) - 1, static_cast<int>(std::ceil(std::max({uv[0].y, uv[1].y, uv[2].y}) + 1.0f)));
+            const int x0 = math::floor_to_int(std::min({uv[0].x, uv[1].x, uv[2].x}) - 1.0f, 0, static_cast<int>(W));
+            const int y0 = math::floor_to_int(std::min({uv[0].y, uv[1].y, uv[2].y}) - 1.0f, 0, static_cast<int>(H));
+            const int x1 = math::ceil_to_int(std::max({uv[0].x, uv[1].x, uv[2].x}) + 1.0f, -1, static_cast<int>(W) - 1);
+            const int y1 = math::ceil_to_int(std::max({uv[0].y, uv[1].y, uv[2].y}) + 1.0f, -1, static_cast<int>(H) - 1);
             for (int y = y0; y <= y1; ++y) {
                 for (int x = x0; x <= x1; ++x) {
                     float wa = 0, wb = 0, wc = 0, d = 0;
@@ -1559,8 +1559,9 @@ float lightmap_directional_scale(math::Vec4 texel, Vec3 normal) noexcept {
 
 math::Vec4 sample_lightmap(const ImageF& atlas, Vec2 uv) noexcept {
     if (atlas.empty() || atlas.width == 0 || atlas.height == 0) return {0, 0, 0, 0};
-    const float fx = math::clamp(uv.x, 0.0f, 1.0f) * static_cast<float>(atlas.width) - 0.5f;
-    const float fy = math::clamp(uv.y, 0.0f, 1.0f) * static_cast<float>(atlas.height) - 0.5f;
+    // ADR-1334: a NaN coordinate passes math::clamp unchanged; sample the atlas corner instead.
+    const float fx = math::clamp(uv.x == uv.x ? uv.x : 0.0f, 0.0f, 1.0f) * static_cast<float>(atlas.width) - 0.5f;
+    const float fy = math::clamp(uv.y == uv.y ? uv.y : 0.0f, 0.0f, 1.0f) * static_cast<float>(atlas.height) - 0.5f;
     const int x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
     const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
     auto at = [&](int x, int y) {

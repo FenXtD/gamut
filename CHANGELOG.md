@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: the countdown text of Behaviours, rounded game UI borders, GPU particles, impostor and lightmap baking, debug lines, the editor grid, embodiment fatigue, traffic lanes and city meshes convert floats to integers with the saturating helpers, so infinite, NaN or huge inputs no longer hit undefined behaviour or loop for minutes; a NaN lightmap coordinate samples the atlas edge (ADR-1334).
+
 ## [0.3.0] - 2026-12-27
 
 - Release: 0.3.0 is 0.3.0-rc.1 promoted to a stable release. On top of it, Gamut Studio builds again with GCC 15 in release builds (copying curve keys no longer trips `-Werror=free-nonheap-object`), and three tests no longer fail by chance or by backend: the gaze aversion test uses a fixed seed, the groom mimic time budget allows for GCC and Clang Debug builds, and the texture array test expects GLES to refuse arrays (ADR-1331). The Version Control panel no longer shows committed files again when a slow background status read finishes after a commit (ADR-1333). The changes since 0.2.0-rc.3 are listed under 0.3.0-rc.1 below. The side branches `studio-next`, `feat/embodiment` and `systems-excellence` are recorded as merged into `main` (ADR-1312).

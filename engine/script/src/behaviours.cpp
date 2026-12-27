@@ -522,7 +522,7 @@ Entity rules_entity(Scene& s) {
 }
 
 std::string format_time(float seconds) {
-    const int t = static_cast<int>(std::ceil(std::max(0.0f, seconds)));
+    const int t = math::ceil_to_int(seconds, 0, 2147483647); // ADR-1334: infinite or huge timers saturate
     return std::format("{}:{:02}", t / 60, t % 60);
 }
 std::string format_number(float v) {

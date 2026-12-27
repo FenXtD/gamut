@@ -301,8 +301,8 @@ std::vector<CityMesh> build_city_meshes(const City& city, float cell_size) {
     const bool one = !(cell_size > 0.0f);
     std::map<std::tuple<int, int, int>, Builder> cells;
     const auto at = [&](Vec2 p, CityLayer layer) -> Builder& {
-        const int cx = one ? 0 : static_cast<int>(std::floor((p.x - origin.x) / cell_size));
-        const int cz = one ? 0 : static_cast<int>(std::floor((p.y - origin.y) / cell_size));
+        const int cx = one ? 0 : math::floor_to_int((p.x - origin.x) / cell_size, -1048576, 1048576);
+        const int cz = one ? 0 : math::floor_to_int((p.y - origin.y) / cell_size, -1048576, 1048576);
         return cells[{cx, cz, static_cast<int>(layer)}];
     };
     const std::size_t nx = city.xs.size(), nz = city.zs.size();

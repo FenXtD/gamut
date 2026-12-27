@@ -3297,7 +3297,7 @@ void SceneRenderer::line(Vec3 a, Vec3 b, Color color) {
         lines_.push_back({b, c});
         return;
     }
-    const int pieces = std::min(kMaxPieces, static_cast<int>(std::ceil(len / kMaxLinePiece)));
+    const int pieces = math::ceil_to_int(len / kMaxLinePiece, 1, kMaxPieces);
     Vec3 prev = a;
     for (int i = 1; i <= pieces; ++i) {
         const Vec3 next = i == pieces ? b : a + d * (static_cast<float>(i) / static_cast<float>(pieces));
@@ -3316,7 +3316,7 @@ void SceneRenderer::box(const Aabb& bx, Color color) {
 }
 
 void SceneRenderer::grid(float half, float spacing, Color color, Vec3 center, GridPlane plane) {
-    if (spacing <= 0) return;
+    if (!(spacing > 0) || !(half > 0)) return;
     // Lines are emitted as short segments: long lines that cross the camera plane are clipped
     // into degenerate, screen-filling primitives by some rasterizers (observed on llvmpipe).
     // ADR-0900: minor lines are faint, every tenth line is a major line, the lines through the
@@ -3324,7 +3324,8 @@ void SceneRenderer::grid(float half, float spacing, Color color, Vec3 center, Gr
     // fades out over the outer 60 % of the radius so the grid never ends in a hard edge or covers
     // the horizon with a lattice. ADR-1208: the same lattice on the front or side plane, laid out
     // in plane coordinates (u, v) and mapped to world space.
-    const int cells = static_cast<int>(std::floor(2.0f * half / spacing + 1e-4f));
+    // ADR-1334: at most 4096 cells a side, so a huge radius or tiny spacing cannot stall a frame.
+    const int cells = math::floor_to_int(2.0f * half / spacing + 1e-4f, 0, 4096);
     const Color red{0.85f, 0.25f, 0.25f, 0.9f * color.a}, green{0.35f, 0.75f, 0.3f, 0.9f * color.a},
         blue{0.25f, 0.45f, 0.9f, 0.9f * color.a};
     float cu = center.x, cv = center.z;

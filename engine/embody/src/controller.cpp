@@ -102,7 +102,8 @@ float signed_distance(P2 q, const std::vector<P2>& poly) {
 void MuscleFatigue::step(float drive, float dt, float fatigue_rate, float recovery_rate) {
     constexpr float kDevelop = 10.0f, kRelax = 10.0f; // L_D, L_R (1/s), Xia & Frey-Law 2008
     drive = std::clamp(std::isfinite(drive) ? drive : 0.0f, 0.0f, 1.0f);
-    const int sub = std::max(1, static_cast<int>(std::ceil(dt * kDevelop / 0.25f)));
+    if (!std::isfinite(dt)) return; // ADR-1334
+    const int sub = math::ceil_to_int(dt * kDevelop / 0.25f, 1, 4096);
     const float h = dt / static_cast<float>(sub);
     for (int s = 0; s < sub; ++s) {
         float c;

@@ -13653,3 +13653,27 @@ ADR-1325 fixed the same pattern in the 2D grid with a local helper.
 **Consequences:**
 - **Display:** the file list no longer goes back to an older state. A dropped read costs one refresh interval before the next periodic read.
 - **Test:** the Version Control editor test waits for any refresh started before its commit and checks that the list stays empty.
+
+### ADR-1334: Saturating conversions for the remaining float-to-int casts
+
+**Status:** Accepted
+
+**Context:** ADR-1332 added `math::floor_to_int` and `math::ceil_to_int` and converted five call sites, noting that other casts of the same kind remained. A search for `static_cast<int>(std::floor(...))` and `std::ceil` found more whose input comes from scene data, scripts or a frame's time step:
+- Behaviours' countdown text (`format_time`), where an infinite time limit converted infinity to int;
+- game UI rounded borders, from a style's corner radius;
+- GPU particle integration sub-steps, from the frame's `dt`;
+- impostor baking and lightmap rasterisation, from mesh positions and UVs; lightmap area-light sampling, from the light's size;
+- `sample_lightmap`, where a NaN coordinate passes `math::clamp` unchanged;
+- the debug-line splitter and editor grid in `SceneRenderer`, where an infinite line length or a huge grid also meant an unbounded loop;
+- embodiment muscle fatigue sub-steps, where a huge `dt` looped for minutes and an infinite or NaN one converted out of range;
+- traffic curve and connector sampling, and city mesh cells.
+
+**Decision:**
+- **Helpers everywhere:** every site above uses the saturating helpers with the clamp bounds it already applied, so finite in-range inputs give the same result as before.
+- **NaN lightmap coordinates:** `sample_lightmap` treats a NaN coordinate as 0 (the atlas edge).
+- **Bounded loops:** the editor grid draws at most 4096 cells a side and returns for a non-positive or NaN radius; `MuscleFatigue::step` ignores a non-finite `dt` and runs at most 4096 sub-steps.
+- **City cells:** city mesh cells saturate at plus or minus 2^20 cells, far beyond any city the generator builds.
+
+**Consequences:**
+- **Tests:** embodiment tests step fatigue with infinite, NaN and 1e30 s steps; lightmap tests sample the atlas at NaN coordinates. As with ADR-1332, the undefined-behaviour cases passed on this hardware before; the sanitizer CI job is what would have reported them.
+- **Remaining casts:** `reference_rigs.cpp` (constant durations), `image_qa.cpp` (bounded image coordinates) and the particle prewarm (span capped at 60 s, NaN falls to the cap) keep their plain casts.

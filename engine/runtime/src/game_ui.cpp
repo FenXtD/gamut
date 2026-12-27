@@ -140,7 +140,7 @@ void rounded_loop(std::vector<ImVec2>& out, ImVec2 p0, ImVec2 p1, float radius, 
 void add_border(ImDrawList* dl, ImVec2 p0, ImVec2 p1, float radius, float thickness, ImU32 col, ImVec2 uv) {
     if (thickness <= 0 || p1.x - p0.x <= 0 || p1.y - p0.y <= 0) return;
     thickness = std::min(thickness, std::min(p1.x - p0.x, p1.y - p0.y) * 0.5f);
-    const int segments = radius > 0 ? std::clamp(static_cast<int>(std::ceil(radius * 0.5f)), 2, 16) : 0;
+    const int segments = radius > 0 ? gamut::math::ceil_to_int(radius * 0.5f, 2, 16) : 0;
     const float alpha = std::min(thickness, 1.0f);
     const float solid0 = thickness >= 1 ? 0.5f : thickness * 0.5f;
     const float solid1 = thickness >= 1 ? thickness - 0.5f : thickness * 0.5f;

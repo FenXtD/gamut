@@ -456,7 +456,7 @@ void gpu_integrate(const ParticleEmitterComponent& e, GpuParticle& p, float dt, 
     if (!(dt > 0.0f)) return;
     if (!e.force_fields) fields = {};
     const Mat4 to_local = !fields.empty() && !e.world_space ? math::inverse(world) : Mat4::identity();
-    const int steps = std::clamp(static_cast<int>(std::ceil(dt * 30.0f)), 1, 8);
+    const int steps = math::ceil_to_int(dt * 30.0f, 1, 8);
     const float h = dt / static_cast<float>(steps);
     const float damping = e.drag > 0 ? std::exp(-e.drag * h) : 1.0f;
     float phase = turbulence_phase(e, time);

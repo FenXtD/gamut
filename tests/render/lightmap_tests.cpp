@@ -8,6 +8,7 @@
 #include "gamut/render/lightmap.hpp"
 
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -117,6 +118,20 @@ TEST_CASE("lightmap unwrap: valid, in-range and deterministic") {
         const MeshData re = apply_lightmap_unwrap(m, u);
         for (std::size_t t = 0; t < re.indices.size(); ++t) CHECK(re.vertices[re.indices[t]].position == m.vertices[m.indices[t]].position);
     }
+}
+
+TEST_CASE("lightmap sampling treats a NaN coordinate as the atlas edge (ADR-1334)") {
+    ImageF atlas;
+    atlas.width = 2;
+    atlas.height = 2;
+    atlas.pixels = {1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1};
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const math::Vec4 a = sample_lightmap(atlas, {nan, nan});
+    const math::Vec4 b = sample_lightmap(atlas, {0.0f, 0.0f});
+    CHECK(a.x == b.x);
+    CHECK(a.y == b.y);
+    CHECK(a.z == b.z);
+    CHECK(std::isfinite(sample_lightmap(atlas, {nan, 0.5f}).x));
 }
 
 TEST_CASE("lightmap unwrap lowers the density when the scene does not fit") {

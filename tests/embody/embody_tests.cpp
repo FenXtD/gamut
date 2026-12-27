@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 using namespace gamut;
 using namespace gamut::embody_test;
@@ -188,6 +189,20 @@ TEST_CASE("embody: three-compartment fatigue stays bounded, conserves units and 
     const float tired = f.capacity();
     for (int i = 0; i < 6000; ++i) f.step(0.0f, 1.0f / 60.0f, 0.02f, 0.004f);
     CHECK(f.capacity() > tired + 0.1f);
+}
+
+TEST_CASE("embody: fatigue ignores non-finite steps and bounds huge ones (ADR-1334)") {
+    embody::MuscleFatigue f;
+    f.step(0.8f, 1.0f, 0.02f, 0.004f);
+    const embody::MuscleFatigue before = f;
+    f.step(0.8f, std::numeric_limits<float>::infinity(), 0.02f, 0.004f);
+    f.step(0.8f, std::numeric_limits<float>::quiet_NaN(), 0.02f, 0.004f);
+    CHECK(f.active == before.active);
+    CHECK(f.fatigued == before.fatigued);
+    CHECK(f.resting == before.resting);
+    f.step(0.8f, 1e30f, 0.02f, 0.004f); // finite but absurd: capped sub-steps, still bounded
+    CHECK(std::isfinite(f.active));
+    CHECK(f.active + f.fatigued + f.resting == doctest::Approx(1.0f).epsilon(1e-4));
 }
 
 TEST_CASE("embody: an injured leg carries less load and a crippled body falls") {

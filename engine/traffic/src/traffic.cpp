@@ -253,7 +253,7 @@ std::vector<Vec3> road_centerline(const RoadNetwork& net, const Road& road, floa
         const float t0 = 0, t1 = t0 + std::sqrt(std::max(math::length(p1 - p0), 1e-4f));
         const float t2 = t1 + std::sqrt(std::max(math::length(p2 - p1), 1e-4f));
         const float t3 = t2 + std::sqrt(std::max(math::length(p3 - p2), 1e-4f));
-        const int steps = std::clamp(static_cast<int>(std::ceil(math::length(p2 - p1) / spacing)), 1, 512);
+        const int steps = math::ceil_to_int(math::length(p2 - p1) / spacing, 1, 512);
         for (int sidx = 1; sidx <= steps; ++sidx) {
             const float t = t1 + (t2 - t1) * static_cast<float>(sidx) / static_cast<float>(steps);
             const Vec3 a1 = p0 * ((t1 - t) / (t1 - t0)) + p1 * ((t - t0) / (t1 - t0));
@@ -574,7 +574,7 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
                     const float h = u_turn ? std::max(chord, 3.0f) : 0.5f * chord;
                     const Vec3 c1 = p0 + t0 * h, c2 = p3 - t3 * h;
                     const float est = chord + (u_turn ? h * 1.5f : 0.0f);
-                    const int steps = std::clamp(static_cast<int>(std::ceil(est / spacing)), 2, 256);
+                    const int steps = math::ceil_to_int(est / spacing, 2, 256);
                     Lane c;
                     c.connector = true;
                     c.node = n;

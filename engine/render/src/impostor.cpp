@@ -162,10 +162,10 @@ Result<ImpostorAtlas> bake_impostor(const MeshData& mesh, const ImpostorLook& lo
                 const float area = (bb.x - a.x) * (cc.y - a.y) - (bb.y - a.y) * (cc.x - a.x);
                 if (!(std::abs(area) > 1e-12f)) continue;
                 const float inv = 1.0f / area;
-                const int x0 = std::max(0, static_cast<int>(std::floor(std::min({a.x, bb.x, cc.x}))));
-                const int x1 = std::min(static_cast<int>(hi) - 1, static_cast<int>(std::ceil(std::max({a.x, bb.x, cc.x}))));
-                const int y0 = std::max(0, static_cast<int>(std::floor(std::min({a.y, bb.y, cc.y}))));
-                const int y1 = std::min(static_cast<int>(hi) - 1, static_cast<int>(std::ceil(std::max({a.y, bb.y, cc.y}))));
+                const int x0 = math::floor_to_int(std::min({a.x, bb.x, cc.x}), 0, static_cast<int>(hi));
+                const int x1 = math::ceil_to_int(std::max({a.x, bb.x, cc.x}), -1, static_cast<int>(hi) - 1);
+                const int y0 = math::floor_to_int(std::min({a.y, bb.y, cc.y}), 0, static_cast<int>(hi));
+                const int y1 = math::ceil_to_int(std::max({a.y, bb.y, cc.y}), -1, static_cast<int>(hi) - 1);
                 const Vertex3D& v0 = mesh.vertices[i0];
                 const Vertex3D& v1 = mesh.vertices[i1];
                 const Vertex3D& v2 = mesh.vertices[i2];
