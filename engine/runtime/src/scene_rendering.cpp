@@ -1355,7 +1355,9 @@ GpuAssetCache::TerrainTextures GpuAssetCache::terrain_textures(std::uint64_t key
             // The bounding box of the chunks whose revision moved, uploaded once per group.
             const std::uint32_t cps = hf.chunks_per_side();
             std::uint32_t x0 = n, z0 = n, x1 = 0, z1 = 0;
-            for (std::size_t c = 0; c < g.revisions.size(); ++c) {
+            // A heightfield smaller than one chunk has no chunk grid (cps == 0) even if
+            // chunk_revisions was filled in by hand: nothing to divide by, so nothing to scan.
+            for (std::size_t c = 0; cps != 0 && c < g.revisions.size(); ++c) {
                 if (g.revisions[c] == hf.chunk_revisions[c]) continue;
                 const auto cx = static_cast<std::uint32_t>(c % cps), cz = static_cast<std::uint32_t>(c / cps);
                 x0 = std::min(x0, cx * terrain::kChunkQuads * k);

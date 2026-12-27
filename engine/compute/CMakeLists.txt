@@ -24,4 +24,5 @@ add_custom_command(
     COMMENT "Embedding the Gamut compute worker")
 add_custom_target(gamut_compute_worker_embed DEPENDS ${_embed})
 add_dependencies(gamut_compute gamut_compute_worker_embed)
-target_include_directories(gamut_compute PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated ${PROJECT_SOURCE_DIR}/third_party/stb)
+target_include_directories(gamut_compute PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_include_directories(gamut_compute SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)
