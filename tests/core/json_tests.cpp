@@ -66,6 +66,24 @@ TEST_CASE("json: depth and size limits protect against hostile input") {
     CHECK(json::parse("[1,2,3]", limits).error().code == ErrorCode::LimitExceeded);
 }
 
+TEST_CASE("json: the value limit counts every element and member, nested or not") {
+    json::ParseLimits limits;
+    limits.max_values = 4; // the root counts too
+    CHECK(json::parse("[1,2,3]", limits).ok());
+    CHECK_FALSE(json::parse("[1,2,3,4]", limits).ok());
+    CHECK(json::parse(R"({"a":1,"b":[2]})", limits).ok());
+    auto r = json::parse(R"({"a":[[1],[2]]})", limits);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("number of values") != std::string::npos);
+    // The default allows large documents: a million numbers parse.
+    std::string big = "[0";
+    for (int i = 1; i < 1'000'000; ++i) big += ",0";
+    big += "]";
+    auto ok = json::parse(big);
+    REQUIRE(ok.ok());
+    CHECK(ok->size() == 1'000'000);
+}
+
 TEST_CASE("json: copy-on-write isolates copies") {
     json::Value a = json::Value::object();
     a.set("x", 1);

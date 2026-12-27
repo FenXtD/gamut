@@ -205,6 +205,10 @@ private:
             set_error("maximum nesting depth exceeded");
             return false;
         }
+        if (++value_count_ > limits_.max_values) { // each Value costs tens of bytes from as little as one
+            set_error("maximum number of values exceeded");
+            return false;
+        }
         skip_ws();
         if (pos_ >= text_.size()) {
             set_error("unexpected end of input");
@@ -501,6 +505,7 @@ private:
     std::vector<Value> values_;
     Object members_;
     std::size_t pos_{0};
+    std::size_t value_count_{0}; // parsed so far, against ParseLimits::max_values
     std::string error_;
     std::size_t error_pos_{0};
 };

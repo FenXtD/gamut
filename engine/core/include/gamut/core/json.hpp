@@ -104,6 +104,10 @@ struct ParseLimits {
     std::size_t max_depth{256};
     std::size_t max_bytes{256u * 1024u * 1024u};
     std::size_t max_string_bytes{64u * 1024u * 1024u};
+    // Values of any kind (array elements, object members, the root). A Value takes tens of bytes
+    // in memory from as little as one byte of input ("[0,0,..."), so the byte limit alone lets a
+    // 256 MiB file allocate several GiB; 16M values of at most 32 bytes stay near 512 MiB.
+    std::size_t max_values{16u * 1024u * 1024u};
 };
 
 [[nodiscard]] Result<Value> parse(std::string_view text, const ParseLimits& limits = {});

@@ -12704,3 +12704,20 @@ clamped to one second, so the burst stays `message_rate` after a stall.
 
 **Consequences:** The limit is per second as documented at any server frame rate. Other per-tick
 assumptions (input frames, rewind view times) remain until the fixed network tick.
+
+### ADR-1274: JSON value-count limit
+
+**Status:** Accepted
+
+**Context:** `json::parse` limited nesting depth, input size (256 MiB) and string length, but
+not the number of values. Each `json::Value` takes up to 32 bytes plus container overhead, while
+the input spends as little as two bytes on one (`[0,0,0,...`), so a scene, prefab or pack file
+from an untrusted source could make the parser allocate several GiB before failing anywhere.
+
+**Decision:** `ParseLimits::max_values` (16M by default) counts every value, the root, array
+elements and object members included; parsing fails with "maximum number of values exceeded"
+past it. Callers with smaller inputs can lower it like the other limits.
+
+**Consequences:** Worst-case memory for a parse is about 512 MiB of values. A legitimate document
+with more than 16M values (no shipped format comes close; the largest repository file has far
+fewer) needs a caller that raises the limit.
