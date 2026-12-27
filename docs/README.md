@@ -24,6 +24,7 @@ New here? Read [Getting started](GETTING_STARTED.md), then follow [the journey](
 | [Sequencer](SEQUENCER.md) | Cutscenes and keyed timelines |
 | [Dialogue](DIALOGUE.md) | The `.vdlg` screenplay format and the Conversation Behaviour |
 | [Gameplay AI](AI.md) | Navmeshes, crowds, behaviour trees and perception |
+| [Embodiment](EMBODIMENT.md) | Experimental physically controlled characters and creatures |
 | [Characters](CHARACTERS.md) | The starter mannequins and rigs |
 | [Digital humans](DIGITAL_HUMANS.md) | MIMIC humans, eyes, expressions and lip sync |
 | [MIMIC Human](MIMIC.md) | The scan-derived human base model |

@@ -709,6 +709,12 @@ gamut_add_test(gamut_navigation_tests
     DEPS GAMUT::Navigation GAMUT::Physics GAMUT::Core
     LABELS navigation)
 
+# Embodiment controller (EXPERIMENTAL, ADR-1311): balance, stepping, falls, fatigue, injury.
+gamut_add_test(gamut_embody_tests
+    SOURCES embody/embody_tests.cpp
+    DEPS GAMUT::Embody GAMUT::Physics GAMUT::Core
+    LABELS embody)
+
 gamut_add_test(gamut_ai_tests
     SOURCES ai/ai_tests.cpp
     DEPS GAMUT::Ai GAMUT::Navigation GAMUT::Physics GAMUT::Core

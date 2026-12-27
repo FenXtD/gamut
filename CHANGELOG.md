@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added (experimental): the `embody` module makes powered ragdolls stand, balance against pushes, step, fall with protective reactions, tire and limp, for humans and four-legged creatures, with no bone-name rules. A 70 kg humanoid survives 70-80 N s chest pushes where a plain powered ragdoll cannot stand; C++ only for now (docs/EMBODIMENT.md, ADR-1311).
 - Added: per-bone control of powered ragdolls: `PhysicsWorld::ragdoll_bones`, `set_ragdoll_bone_drive` (target offset, stiffness, strength, gravity compensation) and `add_ragdoll_joint_torque`; feet lie along their toe joint and get a heel (`RagdollBone::behind`) (ADR-1310).
 - Inspector: start, pause and stop timers, and apply or remove attribute effects, by hand (ADR-1309).
 - Curve Editor: choose the snap step for time and value, and with several keys selected the Time, Value, Segment and Tangent fields change them all (ADR-1308).
