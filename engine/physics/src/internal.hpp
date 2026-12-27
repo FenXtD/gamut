@@ -191,18 +191,26 @@ bool cloth_grid(const ClothComponent& cloth, ClothGrid& out);
 // back copy when `double_sided`. `normals` is scratch storage reused between calls.
 std::shared_ptr<const scene::ProceduralMesh> cloth_mesh(const ClothGrid& grid, const std::vector<math::Vec3>& positions,
                                                         bool double_sided, std::vector<math::Vec3>& normals);
-// Self-collision (ADR-1284) on particles in any rigid frame of the sheet (rest distances are in
-// the same units): pairs closer than `distance` whose rest positions are at least `distance`
-// apart (so grid neighbours are left to the cloth constraints) are pushed apart along their
-// separation and lose their approaching speed; pinned particles do not move. `rest` holds the
-// scaled rest positions. Returns the number of pairs resolved. `scratch` is reused between calls.
+// Cloth self- and cloth-cloth collision (ADR-1284) on the particles of one or more sheets in a
+// common frame. Particle i belongs to sheet `owner[i]`, keeps `radius[i]` (half its sheet's
+// contact distance) and does not move when `pinned[i]`. A pair closer than the sum of its radii is
+// pushed apart along the separation and loses its approaching speed, unless both are on one sheet
+// and their (scaled) rest positions are within twice that distance: the cloth constraints own
+// that neighbourhood. Returns the number of pairs resolved; `scratch` is reused between calls.
+struct ClothParticles {
+    std::vector<math::Vec3> rest, pos, vel;
+    std::vector<std::uint8_t> pinned;
+    std::vector<std::uint32_t> owner;
+    std::vector<float> radius;
+    void clear() {
+        rest.clear(), pos.clear(), vel.clear(), pinned.clear(), owner.clear(), radius.clear();
+    }
+};
 struct ClothSelfScratch {
     std::vector<std::uint32_t> cell_start, entries;
     std::vector<std::array<std::int64_t, 3>> cells;
 };
-std::uint32_t cloth_self_collide(const std::vector<math::Vec3>& rest, const std::vector<std::uint8_t>& pinned,
-                                 std::vector<math::Vec3>& positions, std::vector<math::Vec3>& velocities,
-                                 float distance, ClothSelfScratch& scratch);
+std::uint32_t cloth_self_collide(ClothParticles& particles, ClothSelfScratch& scratch);
 // The default self-collision distance: the smaller rest edge length of the grid.
 [[nodiscard]] float cloth_spacing(const ClothComponent& cloth, math::Vec3 scale);
 // Fields whose change rebuilds the soft body (the others are applied live).

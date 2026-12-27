@@ -2536,10 +2536,9 @@ private:
         Pose pose;                       // entity pose the pins were last driven to
         std::vector<math::Vec3> local;   // scratch: particles in entity space
         std::vector<math::Vec3> normals; // scratch for cloth_mesh
-        // Self-collision (ADR-1284): scaled rest positions, particle scratch and the hash.
-        std::vector<math::Vec3> self_rest, self_pos, self_vel;
+        // Self-collision (ADR-1284): scaled rest positions and particles moved last step.
+        std::vector<math::Vec3> self_rest;
         math::Vec3 self_scale{0, 0, 0};
-        ClothSelfScratch self_scratch;
         std::uint32_t self_contacts{0};
         std::string reason;
         std::uint64_t seen{0};
@@ -2758,46 +2757,83 @@ private:
         }
     }
 
-    // After the solver (ADR-1284): sheets with self_collision push their own particles apart.
-    // Particles live in the body's frame, where the scale is baked into the rest shape, so rest
-    // and current distances are both in metres.
+    // After the solver (ADR-1284): the particles of every sheet with self_collision, in world
+    // space, are pushed apart from each other: within one sheet (beyond its constraint
+    // neighbourhood) and between sheets. Sleeping sheets take part as obstacles and wake when moved.
     void self_collide_cloths(float dt) {
         if (cloths_.empty() || dt <= 0) return;
         GAMUT_PROFILE_SCOPE("physics.cloth_self");
-        const auto& bi = system_->GetBodyInterface();
+        const auto& bi = system_->GetBodyInterfaceNoLock();
+        self_list_.clear();
+        bool any_active = false;
         for (auto& [key, c] : cloths_) {
             c.self_contacts = 0;
-            if (c.id.IsInvalid() || !c.comp.self_collision || !bi.IsActive(c.id)) continue;
-            const float spacing = cloth_spacing(c.comp, c.pose.scale);
-            const float dist =
-                c.comp.self_distance > 0 && std::isfinite(c.comp.self_distance) ? c.comp.self_distance : spacing;
-            if (!(dist > 0)) continue;
+            if (c.id.IsInvalid() || !c.comp.self_collision) continue;
+            self_list_.emplace_back(key, &c);
+            any_active = any_active || bi.IsActive(c.id);
+        }
+        if (!any_active) return;
+        // Map order is not deterministic; the pass order changes results, so sort by entity.
+        std::sort(self_list_.begin(), self_list_.end(),
+                  [](const auto& x, const auto& y) { return x.first < y.first; });
+        ClothParticles& p = self_particles_;
+        p.clear();
+        const JPH::BodyLockInterfaceNoLock& locks = system_->GetBodyLockInterfaceNoLock();
+        for (std::uint32_t owner = 0; owner < self_list_.size(); ++owner) {
+            ClothEntry& c = *self_list_[owner].second;
             if (c.self_rest.size() != c.grid.rest.size() || !nearly_equal(c.self_scale, c.pose.scale, 1e-6f)) {
                 c.self_rest.resize(c.grid.rest.size());
                 for (std::size_t i = 0; i < c.grid.rest.size(); ++i)
                     c.self_rest[i] = c.grid.rest[i] * c.pose.scale;
                 c.self_scale = c.pose.scale;
             }
-            JPH::BodyLockWrite lock(system_->GetBodyLockInterface(), c.id);
+            const float spacing = cloth_spacing(c.comp, c.pose.scale);
+            const float dist =
+                c.comp.self_distance > 0 && std::isfinite(c.comp.self_distance) ? c.comp.self_distance : spacing;
+            JPH::BodyLockRead lock(locks, c.id);
             if (!lock.Succeeded()) continue;
-            auto* mp = static_cast<JPH::SoftBodyMotionProperties*>(lock.GetBody().GetMotionProperties());
-            auto& verts = mp->GetVertices();
+            const JPH::Body& body = lock.GetBody();
+            const auto* mp = static_cast<const JPH::SoftBodyMotionProperties*>(body.GetMotionProperties());
+            const JPH::Vec3 com(body.GetCenterOfMassPosition());
+            const JPH::Quat rot = body.GetRotation();
+            const auto& verts = mp->GetVertices();
             const std::size_t n = std::min(verts.size(), c.self_rest.size());
-            c.self_pos.resize(n);
-            c.self_vel.resize(n);
             for (std::size_t i = 0; i < n; ++i) {
-                c.self_pos[i] = from_jolt(verts[i].mPosition);
-                c.self_vel[i] = from_jolt(verts[i].mVelocity);
+                p.rest.push_back(c.self_rest[i]);
+                p.pos.push_back(from_jolt(com + rot * verts[i].mPosition));
+                p.vel.push_back(from_jolt(rot * verts[i].mVelocity));
+                p.pinned.push_back(i < c.grid.pinned.size() ? c.grid.pinned[i] : 0);
+                p.owner.push_back(owner);
+                p.radius.push_back(0.5f * std::max(dist, 0.0f));
             }
-            // Two passes: one push can move a particle into a third; the second settles most.
-            for (int pass = 0; pass < 2; ++pass)
-                c.self_contacts +=
-                    cloth_self_collide(c.self_rest, c.grid.pinned, c.self_pos, c.self_vel, dist, c.self_scratch);
-            if (c.self_contacts == 0) continue;
-            for (std::size_t i = 0; i < n; ++i) {
-                verts[i].mPosition = to_jolt(c.self_pos[i]);
-                verts[i].mVelocity = to_jolt(c.self_vel[i]);
+        }
+        self_before_ = p.pos;
+        // Two passes: one push can move a particle into a third; the second settles most.
+        if (cloth_self_collide(p, self_scratch_) + cloth_self_collide(p, self_scratch_) == 0) return;
+        std::size_t at = 0;
+        auto& bodies = system_->GetBodyInterfaceNoLock();
+        for (std::uint32_t owner = 0; owner < self_list_.size(); ++owner) {
+            ClothEntry& c = *self_list_[owner].second;
+            const std::size_t first = at;
+            while (at < p.owner.size() && p.owner[at] == owner) ++at;
+            std::uint32_t moved = 0;
+            for (std::size_t i = first; i < at; ++i) moved += !(p.pos[i] == self_before_[i]);
+            if (moved == 0) continue;
+            c.self_contacts = moved;
+            {
+                JPH::BodyLockWrite lock(locks, c.id);
+                if (!lock.Succeeded()) continue;
+                JPH::Body& body = lock.GetBody();
+                auto* mp = static_cast<JPH::SoftBodyMotionProperties*>(body.GetMotionProperties());
+                const JPH::Vec3 com(body.GetCenterOfMassPosition());
+                const JPH::Quat inv = body.GetRotation().Conjugated();
+                auto& verts = mp->GetVertices();
+                for (std::size_t i = first; i < at && i - first < verts.size(); ++i) {
+                    verts[i - first].mPosition = inv * (to_jolt(p.pos[i]) - com);
+                    verts[i - first].mVelocity = inv * to_jolt(p.vel[i]);
+                }
             }
+            if (!bodies.IsActive(c.id)) bodies.ActivateBody(c.id);
         }
     }
 
@@ -2907,6 +2943,11 @@ private:
     std::unordered_map<std::uint64_t, std::pair<std::uint64_t, std::size_t>> ragdoll_bones_; // bone -> (root, index)
     std::unordered_set<std::uint64_t> warned_ragdoll_;
     std::unordered_map<std::uint64_t, ClothEntry> cloths_;
+    // Cloth self-collision scratch (ADR-1284).
+    std::vector<std::pair<std::uint64_t, ClothEntry*>> self_list_;
+    ClothParticles self_particles_;
+    std::vector<math::Vec3> self_before_;
+    ClothSelfScratch self_scratch_;
     std::unordered_map<std::uint64_t, JPH::RefConst<JPH::SoftBodySharedSettings>> cloth_settings_;
     std::unordered_set<std::uint64_t> warned_cloth_;
     JPH::Ref<JointPairFilter> group_filter_;

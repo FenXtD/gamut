@@ -349,8 +349,8 @@ struct ClothComponent {
     float turbulence{0.35f};          // 0..1: gust and flutter strength relative to `wind`
     bool double_sided{true};          // also draw the back with its own normals
     // Self-collision (ADR-1284): particles keep `self_distance` apart (0 = the grid spacing), so a
-    // sheet folding onto itself stacks instead of passing through. Pairs closer than that at rest
-    // are skipped; pinned particles never move.
+    // sheet folding onto itself, or onto another sheet with self_collision on, stacks instead of
+    // passing through. Its own neighbours within twice that at rest are skipped; pins never move.
     bool self_collision{false};
     float self_distance{0.0f};
     std::uint32_t layer{0};
@@ -685,7 +685,7 @@ struct ClothState {
     bool sleeping{false};
     std::uint32_t particles{0};
     std::uint32_t pinned{0};
-    std::uint32_t self_contacts{0}; // particle pairs pushed apart by self-collision last step (ADR-1284)
+    std::uint32_t self_contacts{0}; // particles moved by self/cloth-cloth collision last step (ADR-1284)
     std::string reason;             // why it is not simulated
 };
 

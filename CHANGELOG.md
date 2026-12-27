@@ -9,7 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
-- Added: cloth self-collision; turn on `self_collision` and a sheet folding onto the floor or over itself stacks instead of passing through (ADR-1284).
+- Added: cloth self- and cloth-cloth collision; turn on `self_collision` and a sheet folding over itself or landing on another stacks instead of passing through (ADR-1284).
 - Fixed: hair just outside the view no longer loses its shadow from a nearby point or spot light; groom culling keeps it while the light's range reaches the view (ADR-1283).
 - Added: surface shaders can declare `uniform sampler2DArray` slots, which default to one-layer white, black or flat-normal arrays. `render::build_texture_array` builds mip-mapped RGBA8 arrays on the GPU from separate (also compressed) textures, filtering each from its nearest mip, and `update_texture_array_layer` redraws one layer (ADR-1282).
 - Removed: the Hybrid 2.5D template and the Hybrid filter on the New Project page; sprites still draw as lit cards in 3D scenes, so 2.5D games start from any 3D template (ADR-1281).

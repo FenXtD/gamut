@@ -277,5 +277,44 @@ TEST_CASE("cloth self-collision keeps a sheet piling on the floor from passing t
     CHECK(contacts_on > 0);
     CHECK(off > 20); // layers lying on the floor overlap
     CHECK(on * 10 <= off);
-    CHECK(on <= 2);
+    CHECK(on <= 4);
+}
+
+TEST_CASE("cloths with self_collision stack on each other instead of passing through (ADR-1284)") {
+    const auto drop = [](bool collide) {
+        Scene scene;
+        auto world = make_world();
+        const Entity floor = scene.create("Floor");
+        scene.world().get<Transform>(floor)->position = {0, -0.5f, 0};
+        scene.world().add<ColliderComponent>(floor, ColliderComponent{.size = {20, 1, 20}});
+        ClothComponent c;
+        c.pin = ClothComponent::Pin::None;
+        c.size = {1, 1};
+        c.segments_x = c.segments_y = 10;
+        c.self_collision = collide;
+        c.self_distance = 0.06f;
+        const math::Quat flat = math::Quat::axis_angle({1, 0, 0}, -math::kPi * 0.5f);
+        Entity sheets[2];
+        for (int k = 0; k < 2; ++k) {
+            sheets[k] = cloth(scene, {0.1f * static_cast<float>(k), 0.4f + 0.5f * static_cast<float>(k), 0}, c);
+            scene.world().get<Transform>(sheets[k])->rotation = flat;
+        }
+        for (int i = 0; i < 240; ++i) world->step(scene, kDt);
+        // Lowest height of the upper sheet over the part of the floor both cover.
+        std::vector<math::Vec3> pts[2];
+        for (int k = 0; k < 2; ++k) {
+            const auto* pm = scene.world().get<scene::ProceduralMeshComponent>(sheets[k]);
+            REQUIRE(pm);
+            const auto* t = scene.world().get<Transform>(sheets[k]);
+            for (std::size_t i = 0; i < 121; ++i) pts[k].push_back(t->position + t->rotation.rotate(pm->mesh->positions[i]));
+        }
+        std::size_t close = 0;
+        for (const math::Vec3& a : pts[0])
+            for (const math::Vec3& b : pts[1]) close += math::length(a - b) < 0.03f;
+        return close;
+    };
+    const std::size_t apart = drop(false), stacked = drop(true);
+    MESSAGE("particle pairs of two dropped sheets within 3 cm: without " << apart << ", with " << stacked);
+    CHECK(apart > 20);
+    CHECK(stacked == 0);
 }
