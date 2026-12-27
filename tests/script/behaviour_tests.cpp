@@ -1168,6 +1168,54 @@ TEST_CASE("behaviours: an Animate trigger opens and closes an animated door and 
     CHECK(fired == before + 1);
 }
 
+TEST_CASE("behaviours: first-person crouch shrinks the capsule to pass under low gaps and stays down beneath them") {
+    Game g;
+    const Entity ground = g.scene.create("Ground");
+    g.scene.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    physics::ColliderComponent gc;
+    gc.size = {80, 1, 80};
+    g.scene.world().add<physics::ColliderComponent>(ground, gc);
+    const Entity roof = g.scene.create("Roof"); // underside at 1.2 m over z in [-6, -2]
+    g.scene.world().get<Transform>(roof)->position = {0, 1.7f, -4};
+    physics::ColliderComponent rc;
+    rc.size = {10, 1, 4};
+    g.scene.world().add<physics::ColliderComponent>(roof, rc);
+    const Entity hero = g.scene.create("Player");
+    auto& fp = g.scene.world().add<FirstPersonMovementComponent>(hero);
+    fp.head_bob = 0;
+    fp.sway = 0;
+    g.run(20);
+    REQUIRE(g.scene.world().has<physics::CharacterControllerComponent>(hero));
+    const float stand = g.scene.world().get<physics::CharacterControllerComponent>(hero)->height;
+    CHECK(g.world->character_state(hero).height == doctest::Approx(stand));
+    // Standing, the head stops at the roof's edge.
+    g.hold("W", 120);
+    CHECK(g.pos(hero).z > -2.0f);
+    // Crouching (C) shrinks the capsule by the eye-height ratio and walks underneath.
+    g.input.set_key("C", true);
+    g.run(2);
+    const auto* m = g.scene.world().get<FirstPersonMovementComponent>(hero);
+    CHECK(m->crouched);
+    CHECK(g.world->character_state(hero).height == doctest::Approx(stand * m->crouch_eye_height / m->eye_height).epsilon(0.01));
+    g.input.set_key("W", true);
+    g.run(150);
+    g.input.set_key("W", false);
+    CHECK(g.pos(hero).z < -3.0f);
+    CHECK(g.pos(hero).z > -6.0f);
+    g.run(30);
+    // Letting go of C under the roof keeps the character crouched.
+    g.input.set_key("C", false);
+    g.run(10);
+    CHECK(g.scene.world().get<FirstPersonMovementComponent>(hero)->crouched);
+    CHECK(g.world->character_state(hero).height < stand - 0.1f);
+    // Walking out into the open, it stands up by itself.
+    g.hold("W", 150);
+    CHECK(g.pos(hero).z < -6.5f);
+    g.run(2);
+    CHECK_FALSE(g.scene.world().get<FirstPersonMovementComponent>(hero)->crouched);
+    CHECK(g.world->character_state(hero).height == doctest::Approx(stand));
+}
+
 TEST_CASE("behaviours: first-person movement looks with the mouse, walks where it faces and asks for the cursor") {
     Game g;
     const Entity ground = g.scene.create("Ground");

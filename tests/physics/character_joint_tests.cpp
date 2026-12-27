@@ -264,6 +264,40 @@ TEST_CASE("character rides a moving kinematic platform") {
     CHECK(pos(scene, p).x == doctest::Approx(2.0f).epsilon(0.1));
 }
 
+TEST_CASE("character capsule shrinks to fit under a low ceiling and refuses to stand up beneath it") {
+    Scene scene;
+    auto w = make_world();
+    ground(scene);
+    static_box(scene, {4, 1.7f, 0}, {4, 1, 10}); // ceiling underside at 1.2 m over x in [2, 6]
+    CharacterControllerComponent c;
+    c.height = 1.8f;
+    c.radius = 0.3f;
+    const Entity p = character(scene, {0, 0, 0}, c);
+    run(*w, scene, 10);
+    CHECK(w->character_state(p).height == doctest::Approx(1.8f));
+    // Standing: the head hits the ceiling's edge.
+    w->move_character(p, {3, 0, 0});
+    run(*w, scene, 90);
+    CHECK(pos(scene, p).x < 2.0f);
+    // Crouched to 1 m it walks underneath.
+    CHECK(w->set_character_height(p, 1.0f));
+    CHECK(w->character_state(p).height == doctest::Approx(1.0f));
+    run(*w, scene, 60);
+    CHECK(pos(scene, p).x > 3.0f);
+    w->move_character(p, {});
+    run(*w, scene, 5);
+    CHECK_FALSE(w->set_character_height(p, 1.8f)); // no headroom
+    CHECK(w->character_state(p).height == doctest::Approx(1.0f));
+    CHECK(pos(scene, p).y == doctest::Approx(0.0f).epsilon(0.05));
+    // Out in the open it stands up again.
+    w->move_character(p, {3, 0, 0});
+    run(*w, scene, 90);
+    CHECK(pos(scene, p).x > 6.5f);
+    CHECK(w->set_character_height(p, 1.8f));
+    CHECK(w->character_state(p).height == doctest::Approx(1.8f));
+    CHECK_FALSE(w->set_character_height(Entity{}, 1.0f));
+}
+
 TEST_CASE("character controller replaces a collider and rebuilds on edit") {
     Scene scene;
     auto w = make_world();

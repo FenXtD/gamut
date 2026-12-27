@@ -145,7 +145,7 @@ Selected: Apache-2.0 for original Gamut code. Third-party components retain thei
 
 **Evidence.** `gamut_physics_tests` 16 character/joint cases, script and template tests, and `gamut_bench_physics`: 256 characters step in 0.514 ms p50 on one 2.9 GHz Xeon thread. Sources: Jolt `CharacterVirtual` reference and architecture/constraints documentation (RESEARCH_REGISTER).
 
-**Risks / revisit triggers.** Character capsules only (no crouch shape swap or custom shapes yet); characters are updated serially; 2D (Box2D) has no character controller or joints yet; no cone, swing-twist, 6-DOF or ragdoll joints and no position motors. Revisit the serial update if scenes need thousands of characters.
+**Risks / revisit triggers.** Character capsules only (resizable since ADR-1370; no custom shapes yet); characters are updated serially; 2D (Box2D) has no character controller or joints yet; no cone, swing-twist, 6-DOF or ragdoll joints and no position motors. Revisit the serial update if scenes need thousands of characters.
 
 ## ADR-0015: Skeletal animation and GPU skinning (accepted 2026-11-16)
 **Problem.** Characters need imported skeletal animation that plays, loops and cross-fades, is scriptable, renders with correct shadows and depth, and scales to hundreds of characters on mobile-class CPUs and GPUs.
@@ -14233,4 +14233,13 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 - `tests/anatomy/mimic_export_tests.cpp` re-imports a dressed MIMIC export with baked LODs. It checks for no `_Body_LOD` meshes, and that each body primitive has the four levels at the bake's `max_error`, with each level's triangles summing to the bake's count.
 
 **Consequences:** Gamut draws MIMIC's own expression-gated levels. A MIMIC import keeps one copy of the vertex data. The levels' indices still reference LOD 0's full vertex buffer, as the bake intended. Other tools' `MSFT_lod` files that share accessors benefit too; those with separate vertex buffers do not, until the renderer has node-level LOD switching.
+### ADR-1370: Resizable character capsules and capsule-aware first-person crouch
+
+**Status:** Accepted
+
+**Context:** `FirstPersonMovement` crouching (ADR-0343) only eased the camera down, so the 1.8 m capsule still hit any gap lower than standing height, and nothing stopped the player standing up into a ceiling. The physics API had no way to change a character's shape without editing the component, which rebuilds the character.
+
+**Decision:** `PhysicsWorld::set_character_height(entity, height)` resizes a 3D character's capsule in place through Jolt's `CharacterVirtual::SetShape` (feet stay put, at least twice the radius) and updates the kinematic inner body. Shrinking always succeeds; growing passes a 2 cm penetration limit, so it returns false and keeps the current size when the taller capsule would overlap geometry. The component is untouched, so saves and the inspector keep the authored standing height; `CharacterState::height` reports the live size. While crouch is held, `FirstPersonMovement` sets the capsule to the standing height times `crouch_eye_height / eye_height`; on release it tries to stand each step and stays crouched (speed and eyes included) until there is headroom. 2D characters are unaffected.
+
+**Consequences:** Players can duck through vents and under tables and cannot pop up inside a low ceiling. The resize is instant while the eyes ease, and a component edit rebuilds the character at its authored height (the next crouching step shrinks it again). Tests: `character capsule shrinks to fit under a low ceiling...` (physics) and `behaviours: first-person crouch shrinks the capsule...`.
 

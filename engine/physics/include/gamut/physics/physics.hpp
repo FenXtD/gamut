@@ -675,6 +675,7 @@ struct CharacterState {
     math::Vec3 walk;             // current move_character input (ADR-1290)
     float pending_jump{0};       // jump speed waiting for the next step, 0 = none
     float drop_through{0};       // 2D: seconds left ignoring one-way platforms
+    float height{0};             // 3D: current capsule height (m), after set_character_height (ADR-1370)
 };
 
 struct JointState {
@@ -905,6 +906,12 @@ public:
     // Jumps with the given upward speed on the next step. Returns false (and does nothing) when the
     // character is not grounded.
     bool jump_character(Entity e, float speed);
+    // ADR-1370: resizes a 3D character's capsule to `height` metres (feet stay put; at least twice
+    // the radius) without touching the component, so crouching can shrink it and standing up can
+    // restore `CharacterControllerComponent::height`. Growing fails, returning false and keeping
+    // the current size, when the taller capsule would overlap geometry (a low ceiling). The size
+    // lasts until changed again or the character is rebuilt by a component edit.
+    bool set_character_height(Entity e, float height);
     [[nodiscard]] CharacterState character_state(Entity e) const;
     // 2D characters: ignore one-way platforms for `seconds` so the character drops through the one it
     // stands on. Returns false when the entity has no 2D character.

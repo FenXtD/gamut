@@ -978,7 +978,19 @@ void first_person_step(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw,
     const float yaw = m->yaw * kDegToRad;
     const Vec3 forward{-std::sin(yaw), 0, -std::cos(yaw)};
     const Vec3 right{std::cos(yaw), 0, -std::sin(yaw)};
-    m->crouched = action_down(h, in, m->crouch_action);
+    const bool want_crouch = action_down(h, in, m->crouch_action);
+    m->crouched = want_crouch;
+    // ADR-1370: with a character controller the capsule shrinks too (by the eye-height ratio), and
+    // standing back up waits until there is headroom, so ducking under a low gap works.
+    if (has_character(pw, e))
+        if (const auto* cc = s.world().get<physics::CharacterControllerComponent>(e)) {
+            const float stand = cc->height;
+            const float ratio = m->eye_height > 0.01f ? math::clamp(m->crouch_eye_height / m->eye_height, 0.0f, 1.0f) : 1.0f;
+            const float target = want_crouch ? stand * ratio : stand;
+            const float current = pw->character_state(e).height;
+            if (current > 0 && std::abs(current - target) > 1e-3f && !pw->set_character_height(e, target) && !want_crouch)
+                m->crouched = true; // blocked by a ceiling: stay down
+        }
     const bool sprint = !m->crouched && m->sprint_speed > 0 && stick.y > 0.1f && action_down(h, in, m->sprint_action);
     const float top = m->crouched ? m->crouch_speed : (sprint ? m->sprint_speed : m->speed);
     const Vec3 dir = right * stick.x + forward * stick.y;
