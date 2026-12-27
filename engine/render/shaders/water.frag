@@ -16,6 +16,7 @@ layout(set = 2, binding = 1) uniform sampler2D u_depth;
 layout(set = 2, binding = 2) uniform samplerCube u_env;
 layout(set = 2, binding = 3) uniform sampler2D u_planar; // mirrored scene (ADR-0260), stored upside down
 layout(set = 2, binding = 4) uniform sampler2D u_ocean;  // ADR-0261: xyz normal, w Jacobian (repeating tile)
+layout(set = 2, binding = 5) uniform sampler2DShadow u_shadow; // ADR-1349: sun cascades
 layout(set = 3, binding = 0) uniform Params {
     mat4 inv_view_proj; // jittered, matches the depth buffer
     vec4 camera;        // xyz position, w time (s)
@@ -38,6 +39,14 @@ layout(set = 3, binding = 0) uniform Params {
     mat4 planar_vp; // world -> planar reflection clip (ADR-0260)
     vec4 planar;    // x this surface samples the planar reflection, y wave distortion (uv)
     vec4 ocean;     // x 1 / tile size of the FFT ocean (0 = none)
+    // ADR-1349: sun shadows, as pbr.frag's lighting block.
+    vec4 shadow_on;      // x 1 = sample the sun cascades
+    vec4 camera_forward; // xyz view direction
+    vec4 shadow_params;  // x atlas texel, y depth bias, z normal bias (texels), w cascade count
+    vec4 cascade_params; // y atlas tile scale, z transition fraction
+    vec4 cascade_splits; // far view depth of each cascade
+    vec4 cascade_texel;  // world-space texel size of each cascade
+    mat4 cascade_vp[4];
 } u;
 layout(location = 0) in vec3 v_world;
 layout(location = 1) in vec2 v_rest;
@@ -53,6 +62,39 @@ float value_noise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 w = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), w.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), w.x), w.y);
+}
+// ADR-1349: sun visibility at the displaced surface point, from the cascade that holds it (2x2
+// hardware PCF taps half a texel apart; the last cascade fades out at the shadow distance), offset
+// along the wave normal by the cascade's normal bias so the waves do not shadow themselves.
+float sun_shadow(vec3 p, vec3 N) {
+    if (u.shadow_on.x < 0.5) return 1.0;
+    float depth = dot(p - u.camera.xyz, u.camera_forward.xyz);
+    int count = int(u.shadow_params.w);
+    int c = 0;
+    while (c < count - 1 && depth > u.cascade_splits[c]) ++c;
+    float far_d = u.cascade_splits[c];
+    if (depth > far_d) return 1.0;
+    vec4 p4 = u.cascade_vp[c] * vec4(p + N * (u.cascade_texel[c] * u.shadow_params.z), 1.0);
+    vec3 q = p4.xyz / p4.w;
+    if (q.z > 1.0) return 1.0;
+    vec2 uv = q.xy * vec2(0.5, -0.5) + 0.5;
+    float tile = u.cascade_params.y;
+    vec2 origin = vec2(float(c & 1), float(c >> 1)) * tile;
+    float texel = u.shadow_params.x;
+    vec2 lo = origin + vec2(texel * 1.5), hi = origin + vec2(tile - texel * 1.5);
+    vec2 auv = clamp(origin + uv * tile, lo, hi);
+    float z = q.z - u.shadow_params.y;
+    vec2 h = vec2(texel * 0.5);
+    float s = 0.25 * (texture(u_shadow, vec3(clamp(auv + vec2(-h.x, -h.y), lo, hi), z)) +
+                      texture(u_shadow, vec3(clamp(auv + vec2(h.x, -h.y), lo, hi), z)) +
+                      texture(u_shadow, vec3(clamp(auv + vec2(-h.x, h.y), lo, hi), z)) +
+                      texture(u_shadow, vec3(clamp(auv + vec2(h.x, h.y), lo, hi), z)));
+    if (c == count - 1) {
+        float near_d = c == 0 ? 0.0 : u.cascade_splits[c - 1];
+        float t = (depth - near_d) / max(far_d - near_d, 1e-4);
+        s = mix(1.0, s, clamp((1.0 - t) / max(u.cascade_params.z, 1e-4), 0.0, 1.0));
+    }
+    return s;
 }
 vec3 world_at(vec2 suv, float depth) {
     vec4 wp = u.inv_view_proj * vec4(suv.x * 2.0 - 1.0, 1.0 - suv.y * 2.0, depth, 1.0);
@@ -178,8 +220,10 @@ void main() {
 
     vec3 L = normalize(u.sun_dir.xyz);
     float sun_up = clamp(L.y * 4.0, 0.0, 1.0);
+    // Shadowed water loses its glint, the sun's share of the scattered body colour and sunlit foam.
+    float sun_vis = below ? 1.0 : sun_shadow(v_world, N);
     vec3 ambient = sky_radiance(vec3(0.0, 1.0, 0.0), 1.0);
-    vec3 body = u.deep.rgb * (ambient + u.sun_color.rgb * max(L.y, 0.0) * 0.25);
+    vec3 body = u.deep.rgb * (ambient + u.sun_color.rgb * max(L.y, 0.0) * 0.25 * sun_vis);
     float transmit = exp(-rthick / clarity);
     vec3 tint = mix(vec3(1.0), u.shallow.rgb, clamp(rthick / clarity, 0.0, 1.0));
     vec3 refracted = mix(body, under * tint, transmit);
@@ -217,7 +261,7 @@ void main() {
         float dd = NdotH * NdotH * (a2 - 1.0) + 1.0;
         float D = a2 / (3.14159265 * dd * dd);
         float F = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
-        color += min(u.sun_color.rgb * (D * F * NdotL / (4.0 * NdotV)), vec3(64.0)) * sun_up;
+        color += min(u.sun_color.rgb * (D * F * NdotL / (4.0 * NdotV)), vec3(64.0)) * sun_up * sun_vis;
     }
 
     // Foam: thin water over geometry (shores, around rocks) and compressed crests.
@@ -229,7 +273,7 @@ void main() {
         float pattern = value_noise(v_rest * 1.9 + vec2(u.camera.w * 0.13, u.camera.w * 0.07)) * 0.6 +
                         value_noise(v_rest * 5.3 - vec2(u.camera.w * 0.21, 0.0)) * 0.4;
         float mask = clamp(max(shore, crest) * foam_amount * 1.6 - (1.0 - pattern), 0.0, 1.0);
-        vec3 foam_light = ambient + u.sun_color.rgb * max(dot(N, L), 0.0);
+        vec3 foam_light = ambient + u.sun_color.rgb * max(dot(N, L), 0.0) * sun_vis;
         color = mix(color, vec3(0.92) * foam_light, mask * (below ? 0.0 : 1.0));
     }
 

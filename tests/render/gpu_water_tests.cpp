@@ -237,6 +237,69 @@ TEST_CASE("gpu water: a yawed surface lays its grid along its own axes") {
     CHECK(turned.stats.water_surfaces == 1);
 }
 
+TEST_CASE("gpu water: the sun's cascaded shadows darken the surface (ADR-1349)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    const Floor floor(ctx);
+    auto cube = ctx.create_mesh(make_cube(), "water_roof").value();
+    Material grey;
+    grey.base_color = {0.5f, 0.5f, 0.5f, 1};
+    // A 3 x 3 m slab 2 m above the water, out of the camera's line to the middle of the view.
+    const math::Mat4 roof = math::Mat4::trs({0, 2.0f, 0}, {}, {3, 0.2f, 3});
+    // Murky water with a pale body colour, so the sun's share of it shows; no screen-space or
+    // planar reflections, so the slab can only change the water through its shadow.
+    WaterSurface w = calm(0.05f);
+    w.deep_color = {0.6f, 0.6f, 0.6f, 1};
+    auto shot = [&](bool with_roof, bool shadows) {
+        auto& dev = ctx.device();
+        auto target = test::make_target(W, H);
+        RenderSettings st = flat_settings();
+        st.screen_space_reflections = false;
+        st.planar_reflections = false;
+        r.set_settings(st);
+        DirectionalLight sun;
+        sun.direction = {0.0f, -1, -0.05f};
+        sun.intensity = 3.0f;
+        sun.shadows = shadows;
+        r.begin(kAbove, sun, flat_env());
+        floor.submit(r);
+        if (with_roof) r.submit(cube, grey, roof);
+        r.add_water(w);
+        auto cmd = dev.begin_commands();
+        REQUIRE(r.render(cmd, target, W, H, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        Shot out{dev.read_texture(target).value(), r.stats()};
+        dev.destroy(target);
+        return out;
+    };
+    auto luma = [](std::uint32_t c) { return channel(c, 0) + channel(c, 1) + channel(c, 2); };
+    const Shot open = shot(false, true), shaded = shot(true, true);
+    for (const PathFeature& f : r.path_report().features)
+        if (f.name == "water" || f.name == "sun_shadows") MESSAGE(f.name << ": " << f.detail);
+    const Shot unshadowed = shot(true, false);
+    CHECK(shaded.stats.water_surfaces == 1);
+    // The middle of the view is water straight under the slab.
+    MESSAGE("water luma: open " << luma(open.center()) << ", under the slab " << luma(shaded.center())
+                                << ", slab without shadows " << luma(unshadowed.center()));
+    CHECK(luma(shaded.center()) + 30 < luma(open.center()));
+    CHECK(luma(unshadowed.center()) == doctest::Approx(luma(open.center())).epsilon(0.03));
+    // Water the slab does not shade, near the bottom of the view, keeps its light.
+    CHECK(luma(shaded.at(W / 2, H - 4)) == doctest::Approx(luma(open.at(W / 2, H - 4))).epsilon(0.03));
+    auto reports_shadows = [&] {
+        for (const PathFeature& f : r.path_report().features)
+            if (f.name == "water") return f.detail.find("sun shadows") != std::string::npos;
+        return false;
+    };
+    for (const PathFeature& f : r.path_report().features)
+        if (f.name == "water" || f.name == "sun_shadows") MESSAGE(f.name << ": " << f.detail);
+    CHECK_FALSE(reports_shadows()); // the last frame had sun shadows off
+    (void)shot(true, true);
+    CHECK(reports_shadows());
+}
+
 TEST_CASE("gpu water: Water components render through runtime extraction") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     auto& ctx = *gpu().ctx;
@@ -330,7 +393,8 @@ TEST_CASE("gpu water: screen-space reflections mirror objects above the surface 
         for (std::uint32_t y = foot + 2; y < H; ++y)
             for (std::uint32_t x = 0; x < W; ++x) {
                 const std::uint32_t c = s.at(x, y);
-                if (channel(c, 1) > 60 && channel(c, 1) > channel(c, 0) + 30) ++n;
+                // Green, not the sunlit water's own teal (blue at least as strong as green).
+                if (channel(c, 1) > 60 && channel(c, 1) > channel(c, 0) + 30 && channel(c, 1) > channel(c, 2) + 20) ++n;
             }
         return n;
     };

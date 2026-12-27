@@ -283,7 +283,8 @@ RenderPathReport describe_render_path(const RenderSettings& settings, const Rend
     else if (f.water_drawn < f.water_in_view)
         add("water", PathState::Reduced, cut(S.max_water_surfaces, tier.max_water_surfaces, ref.max_water_surfaces),
             std::format("nearest {} of {} surfaces in view (max {})", f.water_drawn, f.water_in_view, f.water_budget));
-    else add("water", PathState::Active, PathReason::None, std::format("{}, refraction from the opaque scene", count(f.water_drawn, "surface", "surfaces")));
+    else add("water", PathState::Active, PathReason::None, std::format("{}, refraction from the opaque scene{}", count(f.water_drawn, "surface", "surfaces"),
+                                                                f.water_shadows ? ", sun shadows" : ""));
     if (f.water_drawn == 0) add("ssr", PathState::Off, PathReason::NotNeeded, "no water drawn");
     else if (!S.screen_space_reflections)
         add("ssr", PathState::Off, by(S.screen_space_reflections == tier.screen_space_reflections), "water reflects the environment only");

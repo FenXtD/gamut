@@ -374,8 +374,11 @@ struct WaterUniforms {
     Mat4 planar_vp; // ADR-0260: world -> planar reflection clip
     Vec4 planar;    // x this surface samples the planar reflection, y wave distortion
     Vec4 ocean;     // ADR-0261: x 1 / tile size (0 = none)
+    // ADR-1349: sun shadows (x of shadow_on = sample them).
+    Vec4 shadow_on, camera_forward, shadow_params, cascade_params, cascade_splits, cascade_texel;
+    Mat4 cascade_vp[4];
 };
-static_assert(sizeof(WaterUniforms) == 3 * 64 + 24 * 16);
+static_assert(sizeof(WaterUniforms) == 7 * 64 + 30 * 16);
 struct BloomDownUniforms {
     Vec4 params;
     Vec4 threshold;
@@ -6569,7 +6572,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         const EnvironmentMap* wenv = env_.environment_map && env_.environment_map->cube() ? env_.environment_map : nullptr;
         WaterUniforms base{};
         base.inv_view_proj = inverse(view_proj);
-        base.sun_dir = lighting.sun_dir;
+        // water.frag wants the direction towards the sun; lighting.sun_dir is the way light travels.
+        base.sun_dir = {-lighting.sun_dir.x, -lighting.sun_dir.y, -lighting.sun_dir.z, lighting.sun_dir.w};
         base.sun_color = lighting.sun_color;
         base.params = {0, 0, wenv ? 1.0f : 0.0f, wenv ? static_cast<float>(wenv->mip_count() - 1) : 0.0f};
         base.env = {std::isfinite(env_.environment_intensity) ? std::max(env_.environment_intensity, 0.0f) : 1.0f,
@@ -6585,6 +6589,15 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         base.ssr = {ssr ? static_cast<float>(S.ssr_steps) : 0.0f, S.ssr_max_distance, S.ssr_thickness, 1.0f};
         facts_.ssr = ssr;
         if (planar_tex.valid()) base.planar_vp = planar->view_proj;
+        // ADR-1349: the sun cascades shade the surface like opaque geometry.
+        base.shadow_on = {shadow_map.valid() && lighting.sun_dir.w > 0.5f ? 1.0f : 0.0f, 0, 0, 0};
+        base.camera_forward = lighting.camera_forward;
+        base.shadow_params = lighting.shadow_params;
+        base.cascade_params = lighting.cascade_params;
+        base.cascade_splits = lighting.cascade_splits;
+        base.cascade_texel = lighting.cascade_texel;
+        for (int c = 0; c < 4; ++c) base.cascade_vp[c] = lighting.cascade_vp[c];
+        facts_.water_shadows = base.shadow_on.x > 0.5f;
         auto frame_of = [&](const WaterSurface& w) {
             WaterFrameUniforms f{};
             f.view_proj = view_proj;
@@ -6615,6 +6628,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 b.read(water_scene);
                 b.read(depth);
                 if (planar_tex.valid()) b.read(planar_tex);
+                if (shadow_map.valid()) b.read(shadow_map);
                 b.write_color(hdr, rhi::LoadOp::Load);
                 write_reactive(b);
             },
@@ -6626,6 +6640,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 pass.bind_texture(rhi::ShaderStage::Fragment, 2, wenv ? wenv->cube() : ctx_.black_cube(), ctx_.linear_clamp());
                 pass.bind_texture(rhi::ShaderStage::Fragment, 3, planar_tex.valid() ? ctx.texture(planar_tex) : ctx_.black(),
                                   ctx_.linear_clamp());
+                pass.bind_texture(rhi::ShaderStage::Fragment, 5, shadow_map.valid() ? ctx.texture(shadow_map) : no_shadow_,
+                                  ctx_.shadow_compare());
                 for (std::size_t di = 0; di < water_draws.size(); ++di) {
                     const WaterSurface* w = water_draws[di];
                     const WaterFrameUniforms f = frame_of(*w);

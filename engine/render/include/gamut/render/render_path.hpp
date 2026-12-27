@@ -78,6 +78,7 @@ struct RenderPathFacts {
     std::uint32_t decals_submitted{0}, decals_in_view{0}, decals_drawn{0}, decal_budget{0};
     std::uint32_t water_submitted{0}, water_in_view{0}, water_drawn{0}, water_budget{0};
     bool ssr{false}; // ADR-0196: water traced screen-space reflections this frame
+    bool water_shadows{false}; // ADR-1349: water sampled the sun cascades this frame
     // ADR-0199: opaque screen-space reflections this frame, or why not.
     enum class OpaqueSsr : std::uint8_t { Disabled, NeedsTaa, Backend, Projection, NoHistory, Active };
     OpaqueSsr opaque_ssr{OpaqueSsr::NoHistory};

@@ -13930,3 +13930,21 @@ Project tests (ADR-0850) were Experimental. They had a runner, Studio's Test Run
 - **Coupling:** the cases pin the sample's tuning (three robots in wave 1, 5% growth per wave); changing those means updating the tests.
 - **Coverage:** no case uses `.vcapture` replays, `T.fps` or the mouse.
 
+### ADR-1349: Sun shadows on water, and the sun direction water was given
+
+**Status:** Accepted
+
+**Context:**
+Water (ADR-0095) received no shadows: a bridge or cliff left the water under it as bright as open sea. Writing a test for that showed a second fault: `water.frag` takes `sun_dir` as the direction towards the sun, but the renderer passed `lighting.sun_dir`, the direction light travels (what `pbr.frag` negates). With the sun overhead `L.y` was negative, so the GGX glint (scaled by `sun_up`), the sun's share of the water body colour (`max(L.y, 0)`) and the sun term of foam lighting were all zero; no test looked for them.
+
+**Decision:**
+- **Sun direction:** the water pass negates `lighting.sun_dir` before uploading it, matching the shader's documented convention.
+- **Shadows:** `water.frag` binds the sun's cascade atlas (fragment sampler 5, comparison sampler) and takes the cascade matrices, splits, texel sizes and bias from the lighting block. `sun_shadow` picks the cascade by view depth, offsets the displaced surface point along the wave normal by the cascade's normal bias, takes four hardware-filtered taps half a texel apart (pbr.frag's fast soft filter) and fades out over the last cascade, like particles (ADR-0214). Shadowed water loses its glint, the sun's share of the body colour and sunlit foam. Refracted and reflected images already carry the scene's own shadows, so they are not darkened again. Underwater views are unshadowed.
+- **Report:** `RenderPathFacts::water_shadows` records that the cascades were sampled, and the render path report's water line ends with "sun shadows".
+
+**Alternatives:** darkening the whole water colour in shadow was rejected: it would double the shadow on the refracted floor and on reflections. A 3x3 PCF kernel was rejected: water moves and is already soft; four taps keep the pass cheap.
+
+**Consequences:**
+- Sunlit water is brighter and shows its glint; scenes tuned with the old dark water look lighter (the tests' SSR green-pixel metric now excludes the water's own teal).
+- Contact shadows, cloud shadows and the lightmap shadowmask still do not reach water, and point and spot lights do not light it.
+
