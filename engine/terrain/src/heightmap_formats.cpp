@@ -20,7 +20,6 @@ namespace {
 Error bad(std::string message) { return make_error(ErrorCode::ParseError, "heightmap: " + std::move(message)); }
 Error unsupported(std::string message) { return make_error(ErrorCode::Unsupported, "heightmap: " + std::move(message)); }
 
-constexpr std::uint64_t kMaxPixels = std::uint64_t{kMaxHeightmapSize} * kMaxHeightmapSize;
 
 Status check_size(std::uint64_t w, std::uint64_t h) {
     if (w < 2 || h < 2 || w > kMaxHeightmapSize || h > kMaxHeightmapSize)
