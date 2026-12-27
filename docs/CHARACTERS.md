@@ -203,6 +203,15 @@ Sliders are grouped like Humanoit's body panel: Body (height in cm, sex 0 = fema
 
 Every body is the embedded template deformed through its skin weights, so it keeps the template's topology, UVs and weights. A body takes about 4 ms to generate, and the result passes `gamut character-check`. From C++, call `gamut::anatomy::generate(params)` and `write_glb(body, name, clips_from, colour)`.
 
+To use a body in a game without opening Studio, put the GLB in a project and make a prefab of it with `gamut prefab` (ADR-1347). The prefab is what dropping the model into a scene and choosing Create Prefab makes. `--character` sets the body up like a starter character (Idle clip, natural eyes and facial expressions), so scripts can call `set_emotion`, `react` and `set_gaze` on an instance:
+
+```sh
+gamut body --preset athletic_female --name Announcer --out mygame/assets/models/announcer.glb
+gamut prefab mygame assets/models/announcer.glb --out assets/prefabs/announcer.vprefab --character
+```
+
+`--name` names the root entity and `--clip` picks the clip the Animator plays. The Robot Arena sample's announcer is made this way.
+
 ### Poses
 
 Every body also carries seven pose presets as clips (ADR-0603): `Pose_APose` (the rest pose), `Pose_TPose`, `Pose_Relaxed`, `Pose_Contrapposto`, `Pose_Stride`, `Pose_Squat` and `Pose_Reach`. Each pose is a few rotations about axes of the rest pose (Y up, +Z forward), so it fits every body. The hips are then moved so the lowest foot joint stays at floor height and the feet stay where they stood. `gamut body --pose squat --out squat.glb` also writes the pose into the joint nodes, so viewers that do not play animations show it (the bind pose stays the rest pose). `--no-poses` leaves the clips out. In Studio, the Character Creator's Pose card picks the pose that is shown. From C++, `anatomy::pose(skeleton, "stride")` returns the local joint transforms.

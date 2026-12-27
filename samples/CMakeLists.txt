@@ -19,7 +19,8 @@ if(GAMUT_BUILD_TESTS)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sample_test.cmake)
     set_tests_properties(gamut_sample_dungeon_crawler PROPERTIES LABELS samples TIMEOUT 300)
 
-    # Robot Arena: the autoplay scene's fighter clears all five waves of navmesh-driven robots.
+    # Robot Arena: the autoplay scene's fighter clears all five waves of navmesh-driven robots; the
+    # Gamut Anatomy announcer ends the run happy, and the player keeps its hand IK rig.
     add_test(NAME gamut_sample_arena
         COMMAND ${CMAKE_COMMAND}
             -DGAMUT=$<TARGET_FILE:gamut_cli>
@@ -28,7 +29,7 @@ if(GAMUT_BUILD_TESTS)
             -DSCENE=scenes/autoplay.vscene
             -DFRAMES=12000
             -DSEED=1
-            "-DEXPECT=Arena cleared!;Wave 5 / 5    Robots 0;IK Target Hand.R"
+            "-DEXPECT=Arena cleared!;Wave 5 / 5    Robots 0;IK Target Hand.R;\"Announcer\",[^}]*\"Animator\": {[^}]*},[^}]*\"emotion\": \"happy\""
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sample_test.cmake)
     set_tests_properties(gamut_sample_arena PROPERTIES LABELS samples TIMEOUT 300)
 

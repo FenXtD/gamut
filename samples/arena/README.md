@@ -51,6 +51,7 @@ time, 8500 points).
 | Input actions with keyboard, mouse and gamepad bindings | `gamut.project` |
 | Seeded `math.random` for reproducible runs | `--seed` |
 | Hand IK rigs built from script (`make_ik_rig`), blended in by `IKConstraint` weight | the player reaches for nearby health orbs; robots grab at the player when in reach |
+| A Gamut Anatomy character made with `gamut body` and `gamut prefab --character`; `set_gaze`, `set_emotion`, `react` | the announcer on the north wall: `assets/models/characters/gamut_anatomy_announcer.glb`, `assets/prefabs/announcer.vprefab` |
 | `BodyShape` set at run time | each wave of robots is taller, broader and bulkier than the last (`Arena.growth`) |
 
 ## How it is built

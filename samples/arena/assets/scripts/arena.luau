@@ -21,6 +21,7 @@ Arena.spawn_interval = 0.7    -- seconds between robots of a wave
 Arena.wave_pause = 2.5        -- seconds between waves
 Arena.hit_sound = "audio/impact.wav"
 Arena.growth = 0.05           -- each wave's robots are this much taller (BodyShape, ADR-1344)
+Arena.announcer = "prefabs/announcer.vprefab" -- a Gamut Anatomy body on the north wall (ADR-1347)
 Arena.gates = { vector.create(-12, 0, -12), vector.create(12, 0, -12), vector.create(12, 0, 12), vector.create(-12, 0, 12) }
 
 local function flat(v) return vector.create(v.x, 0, v.z) end
@@ -42,7 +43,46 @@ function Arena:start()
     self.lost = false
     self:banner("Robot Arena")
     self.banner_time = 1.5
+    self:spawn_announcer()
     self:refresh_hud()
+end
+
+-- ---- announcer -----------------------------------------------------------------------------
+-- A Gamut Anatomy character (made with `gamut body` and `gamut prefab`) stands on the north wall,
+-- watches the player and reacts with her face and a gesture: a gasp when a wave starts, a nod
+-- for destroyed robots, a wince when the player is hit, a laugh when a wave is cleared.
+
+function Arena:spawn_announcer()
+    local a = scene.find("Announcer")
+    if not a then
+        a = scene.instantiate(self.announcer, { position = vector.create(0, 2, -15.4), name = "Announcer" })
+    end
+    self.host = a
+    self.host_mood = "Watching"
+    self.host_gesture = 0
+    if a then
+        a:set_gaze(self.player)
+        a:set_emotion("neutral")
+    end
+end
+
+function Arena:announce(mood, emotion, reaction, gesture)
+    local a = self.host
+    if not a or not a.valid then return end
+    self.host_mood = mood
+    if emotion then a:set_emotion(emotion) end
+    if reaction then a:react(reaction) end
+    if gesture and self.host_gesture <= 0 then
+        a:play_animation("Interact", 0.2)
+        self.host_gesture = 1.6
+    end
+end
+
+function Arena:update_announcer(dt)
+    if self.host_gesture > 0 then
+        self.host_gesture -= dt
+        if self.host_gesture <= 0 and self.host and self.host.valid then self.host:play_animation("Idle", 0.3) end
+    end
 end
 
 -- ---- checkpoints --------------------------------------------------------------------------
@@ -148,6 +188,7 @@ function Arena:destroy_robot(i)
         if orb then table.insert(self.orbs, { entity = orb, phase = 0 }) end
     end
     scene.destroy(r.entity)
+    self:announce("Cheering", nil, "nod")
     table.remove(self.robots, i)
     self.kills += 1
     self.score += 100 * self.wave
@@ -210,6 +251,7 @@ function Arena:update_robots(dt)
             if r.cooldown <= 0 and not self.lost then
                 r.cooldown = self.enemy_cooldown
                 State.health -= self.enemy_damage
+                self:announce("Worried", "surprised 0.4, sad 0.4", "wince")
                 State.hurt = 0.2
                 audio.play(self.hit_sound, { position = p, pitch = 0.9 })
             end
@@ -259,6 +301,7 @@ function Arena:update(dt)
         self.banner_time -= dt
         if self.banner_time <= 0 then self:banner(nil) end
     end
+    self:update_announcer(dt)
     if self.won or self.lost then
         State.over = true
         if input.action_pressed("restart") then scene.reload() end
@@ -274,6 +317,7 @@ function Arena:update(dt)
         State.over = true
         for _, r in self.robots do r.entity:stop() end
         log.info(string.format("Defeated on wave %d with %d points", self.wave, self.score))
+        self:announce("Sad", "sad", "shake")
         self:banner("Defeated - press R to try again")
     elseif self.to_spawn > 0 then
         self.spawn_timer -= dt
@@ -289,6 +333,7 @@ function Arena:update(dt)
             log.info(string.format("Arena cleared! %d robots, %d points, %d health left", self.kills, self.score,
                 math.ceil(State.health)))
             self:banner("Arena cleared! Press R to play again")
+            self:announce("Delighted", "happy", "laugh", true)
         else
             self.pause -= dt
             if self.pause <= 0 then
@@ -298,6 +343,7 @@ function Arena:update(dt)
                 self.pause = self.wave_pause
                 log.info(string.format("Wave %d: %d robots", self.wave, self.to_spawn))
                 self:banner(string.format("Wave %d", self.wave))
+                self:announce("Excited", if self.wave == 1 then "surprised 0.6, happy 0.3" else "happy 0.6", "gasp", true)
                 self.banner_time = 1.5
             end
         end

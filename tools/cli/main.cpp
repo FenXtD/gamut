@@ -32,6 +32,8 @@
 #include "gamut/gameplay/dialogue.hpp"
 #include "gamut/audio/audio.hpp"
 #include "gamut/animation/animation.hpp"
+#include "gamut/animation/eyes.hpp"
+#include "gamut/animation/expression.hpp"
 #include "gamut/terrain/terrain.hpp"
 #include "gamut/tilemap/tilemap.hpp"
 #include "gamut/ai/ai.hpp"
@@ -55,6 +57,8 @@
 #include "gamut/project/vcs.hpp"
 #include "gamut/project/tests.hpp"
 #include "gamut/scene/merge.hpp"
+#include "gamut/scene/prefab.hpp"
+#include "gamut/assets/instantiate.hpp"
 #include "gamut/core/process.hpp"
 #include "gamut/assets/correctives.hpp"
 #include "gamut/assets/blend_import.hpp"
@@ -151,6 +155,7 @@ constexpr const char* kUsage =
     "  bake-lighting <project> [--scene S] [--samples N] [--density T] [--mark-static]  bake lightmaps for Static Lighting meshes\n"
     "  library providers|search|install|import-zip|list|remove|credits ...  Asset Store: CC0/CC BY content into a project\n"
     "  diagnose [project] --out FILE.zip [--no-logs] [--keep-paths] ...  bundle crash reports, logs and checks\n"
+    "  prefab <project> <model> --out P.vprefab [--name N] [--clip C] [--character]  a prefab of an imported model\n"
     "  character-check <model|mannequin_m> [--json] [--any-joints] check a model can stand in for a starter character\n"
     "  body [params.txt] --out BODY.glb [--preset P] [--set id=v,...] [--sex S] [--height CM] [--pose P] [--expression E] [--list]  Gamut Anatomy body (ADR-0600)\n"
     "  human [file.mhm] --out MODEL.gltf [--height M] [--gender G] [--no-eyes] [--no-clips]  MIMIC human from MakeHuman sliders (ADR-0425)\n"
@@ -1204,6 +1209,61 @@ int cmd_human(const std::vector<std::string>& a) {
 // Character validation (docs/CHARACTERS.md#validating-a-character): imports a .glb/.gltf/.fbx (or
 // an embedded starter character by id) and reports what would break the templates, the shared
 // controller or socket attachment. Exit 1 when there are errors.
+// A prefab of an imported model (ADR-1347): what dropping the model into Studio's scene and
+// choosing Create Prefab makes, for scripted and CI pipelines (e.g. `gamut body` -> prefab).
+int cmd_prefab(const std::vector<std::string>& a) {
+    cli::Parser p("gamut prefab", "Make a prefab from a model asset of a project");
+    p.positional("project", "project folder", true)
+        .positional("model", "the model's path in the project (e.g. assets/models/hero.glb)", true)
+        .option("out", "prefab path in the project (e.g. assets/prefabs/hero.vprefab)")
+        .option("name", "root entity name (default: the model's file name)")
+        .option("clip", "clip the root's Animator plays (default: the model's first)")
+        .flag("character", "set up like a starter character: Idle clip, natural eyes and facial expressions");
+    if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
+    if (auto st = p.parse(a); !st) return error(st.error().message + "\n" + p.help());
+    if (!p.has("out")) return error("--out is required\n" + p.help());
+    auto proj = project::Project::open(p.get("project"));
+    if (!proj) return error(proj.error().message);
+    auto db = assets::AssetDatabase::open(proj->root());
+    if (!db) return error(db.error().message);
+    std::string rel = p.get("model");
+    for (char& c : rel) if (c == '\\') c = '/';
+    if (rel.starts_with("./")) rel.erase(0, 2);
+    if (rel.starts_with("assets/")) rel.erase(0, 7); // asset paths are relative to assets/
+    const assets::AssetRecord* rec = (*db)->find_path(rel);
+    if (!rec) return error(std::format("'{}' is not an asset of the project", p.get("model")));
+    if (rec->kind != assets::AssetKind::Model) return error(std::format("'{}' is not a model", rec->path));
+    const Uuid uuid = rec->uuid;
+    const std::string model_path = rec->path;
+    jobs::JobSystem jobs;
+    (void)(*db)->import_all(&jobs);
+    auto model = (*db)->load_model(uuid);
+    if (!model) return error(std::format("cannot load '{}': {}", model_path, model.error().message));
+    project::register_components();
+    scene::Scene s;
+    const std::string name = p.has("name") ? p.get("name") : fs::Path(model_path).stem().string();
+    const scene::Entity root = assets::instantiate_model(s, uuid, *model, name);
+    auto* animator = s.world().get<animation::AnimatorComponent>(root);
+    const std::string clip = p.has("clip") ? p.get("clip") : p.has("character") ? std::string("Idle") : std::string();
+    if (!clip.empty()) {
+        if (!animator) return error(std::format("'{}' has no animations, so --clip has nothing to play", model_path));
+        const bool known = std::ranges::any_of(model->animations, [&](const auto& c) { return c.name == clip; });
+        if (!known) return error(std::format("'{}' has no clip '{}'", model_path, clip));
+        animator->clip = clip;
+    }
+    if (p.has("character") && animator) {
+        if (!s.world().has<animation::EyesComponent>(root)) s.world().add<animation::EyesComponent>(root);
+        if (!s.world().has<animation::ExpressionComponent>(root)) s.world().add<animation::ExpressionComponent>(root);
+    }
+    s.update_transforms();
+    scene::Prefab prefab = scene::make_prefab(s, root);
+    prefab.name = name;
+    const fs::Path out = proj->root() / fs::Path(p.get("out"));
+    if (auto st = scene::save_prefab_file(prefab, out); !st) return error(st.error().message);
+    std::printf("%s: %zu entities from %s\n", p.get("out").c_str(), prefab.size(), model_path.c_str());
+    return 0;
+}
+
 int cmd_character_check(const std::vector<std::string>& a) {
     cli::Parser p("gamut character-check", "Check that a model can replace a Gamut starter character");
     p.positional("model", "a .glb, .gltf or .fbx file, or the starter character id (mannequin_m)", true)
@@ -3874,6 +3934,7 @@ int main(int argc, char** argv) {
     if (cmd == "find") return cmd_find(args);
     if (cmd == "size") return cmd_size(args);
     if (cmd == "script-api") return cmd_script_api(args);
+    if (cmd == "prefab") return cmd_prefab(args);
     if (cmd == "character-check") return cmd_character_check(args);
     if (cmd == "body") return cmd_body(args);
     if (cmd == "human") return cmd_human(args);

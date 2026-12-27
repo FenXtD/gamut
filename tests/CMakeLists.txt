@@ -441,6 +441,14 @@ add_test(NAME gamut_cli_diagnostics
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/diagnostics_smoke.cmake)
 set_tests_properties(gamut_cli_diagnostics PROPERTIES LABELS "cli")
 
+# `gamut prefab` (ADR-1347): a Gamut Anatomy body becomes a prefab in a new project. No GPU needed.
+add_test(NAME gamut_cli_prefab
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_prefab
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/prefab_smoke.cmake)
+set_tests_properties(gamut_cli_prefab PROPERTIES LABELS "cli")
+
 # `gamut sprites pack|import` (ADR-0496) on checked-in fixtures. No GPU needed.
 add_test(NAME gamut_cli_sprites
     COMMAND ${CMAKE_COMMAND}

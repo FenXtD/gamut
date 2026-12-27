@@ -13896,3 +13896,20 @@ Buoyancy (ADR-0095, ADR-1341, ADR-1343) clipped each body against the tangent pl
 - Each floating body now costs five surface samples per step instead of one.
 - The surface is still one plane per body: hulls do not bend, and waves shorter than about half the body are averaged out of its motion rather than rocking its ends.
 
+### ADR-1347: `gamut prefab`, and a Gamut Anatomy announcer in the Robot Arena
+
+**Status:** Accepted
+
+**Context:**
+ADR-1335 left Gamut Anatomy Experimental because no template or sample used it. `gamut body` writes a GLB, but a game can only spawn prefabs from script (`scene.instantiate`), and the only way to turn a model into entities was Studio's drop-and-Create-Prefab. Pipelines without a display (CI, sample generators) had no route from a generated body to a usable game object.
+
+**Decision:**
+- **Command:** `gamut prefab <project> <model> --out <path.vprefab>` opens the project's asset database, imports what changed, instantiates the model the way Studio does (`assets::instantiate_model`) and saves the subtree with `make_prefab`. `--name` names the root (default: the file name), `--clip` picks the Animator's clip (an unknown clip is an error and nothing is written), and `--character` adds the starter-character set-up: Idle, `Eyes` and `Expression`.
+- **Sample:** the Robot Arena has an announcer on the north wall, an `athletic_female` body (`gamut body --preset athletic_female --name Announcer --color 0.55,0.38,0.27`) made into `prefabs/announcer.vprefab` with `--character` and spawned by `arena.luau`. She keeps her gaze on the player, gasps and gestures when a wave starts, nods for each destroyed robot, winces when the player is hit, shakes her head on a defeat and laughs when the arena is cleared.
+- **Maturity:** Gamut Anatomy becomes Usable.
+
+**Consequences:**
+- **Headless pipeline:** a script or CI job can go from slider values to a spawnable character without Studio.
+- **Fresh ids:** the prefab's entity UUIDs are new on each run, so regenerating a prefab changes every id (scenes that override parts of an earlier version lose those overrides).
+- **Coverage:** the sample uses one preset with the default face; it does not use poses, measurements, MIMIC bodies or the Character Creator. A CLI smoke test (`gamut_cli_prefab`) covers the command and its errors.
+
