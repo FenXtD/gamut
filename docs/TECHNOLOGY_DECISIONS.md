@@ -12630,3 +12630,13 @@ All of them work in world space through each object's parent, and are also in th
 **Decision:** `ServerOptions::hello_timeout` (10 s of simulation time by default; 0 turns it off) bounds the wait. Each server tick, peers that are still not welcomed after the timeout are disconnected and forgotten. `NetDiagnostics` reports `pending_peers` (connected, not yet welcomed) and `hello_timeouts` (peers dropped this way).
 
 **Consequences:** Idle connections free their slot within seconds. Welcomed clients are unaffected, and reconnect grace (ADR-0258 era) still applies only to welcomed clients. This does not stop a flood of fresh connections; per-address limits on the UDP transport remain open work.
+
+### ADR-1268: Surface pipeline caches trim least recently used sets
+
+**Status:** Accepted
+
+**Context:** The scene renderer caches one pipeline set per surface shader for the forward, shadow and depth/motion passes. When a cache reached 64 sets it destroyed all of them, so a scene with more than 64 surface shaders in view recreated every pipeline every frame, and a long hot-reload session hitched each time the cap was hit. Failures were remembered in one set keyed by `shader ^ 1` (shadow) and `shader ^ 2/4` (depth); the shader key packs the handle index in its low bits, so a failed shadow pipeline for one shader could mark another shader's forward pipeline as failed.
+
+**Decision:** `gamut::lru_evictions` (core/lru.hpp) picks the keys to drop from a cache, oldest last use first, never a key used at the current clock. Each surface cache records the frame it last used each set (a counter advanced as each frame's submission starts). At 64 sets a cache drops idle sets down to 48; when every set is in use this frame it grows instead. Shadow and depth/motion failures have their own sets keyed by the plain shader key. `SceneStats::surface_pipeline_sets_evicted` counts sets dropped in a frame and `SceneRenderer::surface_pipeline_set_count()` reports the cached total.
+
+**Consequences:** Scenes with many surface shaders no longer rebuild pipelines every frame, and hot reloads drop only stale sets. One stage's compile failure no longer hides another shader. The cap is per renderer and not yet configurable.

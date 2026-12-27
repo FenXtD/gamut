@@ -14,6 +14,7 @@ gamut_add_test(gamut_core_tests
         core/jobs_tests.cpp
         core/json_tests.cpp
         core/log_tests.cpp
+        core/lru_tests.cpp
         core/migration_tests.cpp
         core/math_tests.cpp
         core/ocean_tests.cpp

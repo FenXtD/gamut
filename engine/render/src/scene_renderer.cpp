@@ -5,6 +5,7 @@
 #include "gamut/render/image.hpp"
 
 #include "gamut/core/log.hpp"
+#include "gamut/core/lru.hpp"
 #include "gamut/core/jobs.hpp"
 #include "gamut/core/profiler.hpp"
 #include "gamut/render/builtin_shaders.hpp"
@@ -1446,6 +1447,11 @@ rhi::PipelineHandle SceneRenderer::blend_pipeline(MaterialBlend blend, std::uint
 }
 
 namespace {
+// Surface pipeline sets kept per pass before the least recently used go, and how many remain
+// after a trim (ADR-1268).
+constexpr std::size_t kSurfaceSetCapacity = 64;
+constexpr std::size_t kSurfaceSetKeep = 48;
+
 std::uint64_t shader_bits(rhi::ShaderHandle h) noexcept { return (std::uint64_t{h.generation} << 32) | h.index; }
 } // namespace
 
@@ -1460,19 +1466,23 @@ rhi::PipelineHandle SceneRenderer::surface_pipeline(rhi::ShaderHandle fragment, 
     if (vertex) key ^= (shader_bits(vertex->shaders[0]) + 0x9e3779b97f4a7c15ull) * 0xff51afd7ed558ccdull;
     auto it = surface_pipelines_.find(key);
     if (it == surface_pipelines_.end()) {
-        // Hot reload creates new shader handles; drop the oldest sets instead of growing forever.
-        if (surface_pipelines_.size() >= 64) {
-            for (auto& [k, set] : surface_pipelines_)
-                for (auto pl : set)
-                    if (pl) {
-                        forget_forward(pl);
-                        ctx_.device().destroy(pl);
-                    }
-            surface_pipelines_.clear();
-            warmed_pipelines_.clear();
+        // Hot reload creates new shader handles; drop the least recently used sets instead of
+        // growing forever, but never one this frame draws with (ADR-1268).
+        const auto drop = lru_evictions(surface_pipelines_, surface_used_, pipeline_clock_, kSurfaceSetCapacity, kSurfaceSetKeep);
+        for (const std::uint64_t k : drop) {
+            for (auto pl : surface_pipelines_[k])
+                if (pl) {
+                    forget_forward(pl);
+                    ctx_.device().destroy(pl);
+                }
+            surface_pipelines_.erase(k);
+            surface_used_.erase(k);
         }
+        if (!drop.empty()) warmed_pipelines_.clear();
+        stats_.surface_pipeline_sets_evicted += static_cast<std::uint32_t>(drop.size());
         it = surface_pipelines_.emplace(key, std::array<rhi::PipelineHandle, 4 * kVertexVariants * 2>{}).first;
     }
+    surface_used_[key] = pipeline_clock_;
     // Variants are created on first use: [blend][variant][double_sided].
     const std::size_t i = static_cast<std::size_t>(blend) * kVertexVariants * 2u + variant * 2u + (double_sided ? 1u : 0u);
     if (i >= it->second.size()) return {};
@@ -1737,17 +1747,20 @@ rhi::PipelineHandle SceneRenderer::surface_shadow_pipeline(const SurfaceVertexSt
     const std::uint64_t key = shader_bits(stage.get(SurfaceVertexVariant::Shadow));
     auto it = surface_shadow_pipelines_.find(key);
     if (it == surface_shadow_pipelines_.end()) {
-        if (surface_shadow_pipelines_.size() >= 64) {
-            for (auto& [k, set] : surface_shadow_pipelines_)
-                for (auto pl : set)
-                    if (pl) ctx_.device().destroy(pl);
-            surface_shadow_pipelines_.clear();
+        const auto drop = lru_evictions(surface_shadow_pipelines_, surface_shadow_used_, pipeline_clock_, kSurfaceSetCapacity, kSurfaceSetKeep);
+        for (const std::uint64_t k : drop) {
+            for (auto pl : surface_shadow_pipelines_[k])
+                if (pl) ctx_.device().destroy(pl);
+            surface_shadow_pipelines_.erase(k);
+            surface_shadow_used_.erase(k);
         }
+        stats_.surface_pipeline_sets_evicted += static_cast<std::uint32_t>(drop.size());
         it = surface_shadow_pipelines_.emplace(key, std::array<rhi::PipelineHandle, 4>{}).first;
     }
+    surface_shadow_used_[key] = pipeline_clock_;
     const std::size_t i = (skinned ? 2u : 0u) + (cut ? 1u : 0u);
     if (!it->second[i]) {
-        if (surface_failed_.contains(key ^ 1ull)) return {};
+        if (surface_shadow_failed_.contains(key)) return {};
         rhi::PipelineDesc d = shadow_desc_;
         const rhi::PipelineDesc& forward = variant_desc(skinned ? kVertexSkinned : kVertexStatic);
         d.name = std::format("surface_shadow_{}_{}", vs.index, i);
@@ -1758,7 +1771,7 @@ rhi::PipelineHandle SceneRenderer::surface_shadow_pipeline(const SurfaceVertexSt
         auto p = ctx_.device().create_pipeline(d);
         if (!p) {
             GAMUT_LOG_ERROR("render", "surface shader shadow pipeline: {}", p.error().message);
-            surface_failed_.insert(key ^ 1ull);
+            surface_shadow_failed_.insert(key);
             return {};
         }
         it->second[i] = *p;
@@ -1775,19 +1788,22 @@ rhi::PipelineHandle SceneRenderer::surface_depth_pipeline(const SurfaceVertexSta
     const rhi::ShaderHandle vs = stage.get(variant);
     if (!vs) return {};
     const std::uint64_t key = shader_bits(stage.get(V::Shadow));
-    const std::uint64_t fail_key = key ^ (motion ? 4ull : 2ull);
+    auto& failed = surface_depth_failed_[motion ? 1 : 0];
     auto it = surface_depth_pipelines_.find(key);
     if (it == surface_depth_pipelines_.end()) {
-        if (surface_depth_pipelines_.size() >= 64) {
-            for (auto& [k, set] : surface_depth_pipelines_)
-                for (auto pl : set)
-                    if (pl) ctx_.device().destroy(pl);
-            surface_depth_pipelines_.clear();
+        const auto drop = lru_evictions(surface_depth_pipelines_, surface_depth_used_, pipeline_clock_, kSurfaceSetCapacity, kSurfaceSetKeep);
+        for (const std::uint64_t k : drop) {
+            for (auto pl : surface_depth_pipelines_[k])
+                if (pl) ctx_.device().destroy(pl);
+            surface_depth_pipelines_.erase(k);
+            surface_depth_used_.erase(k);
         }
+        stats_.surface_pipeline_sets_evicted += static_cast<std::uint32_t>(drop.size());
         it = surface_depth_pipelines_.emplace(key, std::array<rhi::PipelineHandle, 10>{}).first;
     }
+    surface_depth_used_[key] = pipeline_clock_;
     if (!it->second[slot]) {
-        if (surface_failed_.contains(fail_key)) return {};
+        if (failed.contains(key)) return {};
         rhi::PipelineDesc d;
         if (!motion) {
             // The forward pass's vertex inputs, the pre-pass's depth state (ADR-0244).
@@ -1827,7 +1843,7 @@ rhi::PipelineHandle SceneRenderer::surface_depth_pipeline(const SurfaceVertexSta
         auto p = ctx_.device().create_pipeline(d);
         if (!p) {
             GAMUT_LOG_ERROR("render", "surface shader {} pipeline: {}", motion ? "motion vector" : "depth pre-pass", p.error().message);
-            surface_failed_.insert(fail_key);
+            failed.insert(key);
             return {};
         }
         it->second[slot] = *p;
@@ -2451,6 +2467,7 @@ void SceneRenderer::begin(const Camera3D& camera, const DirectionalLight& sun, c
     mirrors_.clear();
     fog_volumes_.clear();
     stats_ = {};
+    ++pipeline_clock_; // a new frame: last frame's surface pipelines may now be trimmed (ADR-1268)
     // Cached instance groups nobody asked for in the last 120 frames are released.
     ++group_frame_;
     // Retained static records not submitted for 120 frames are forgotten (checked every 64 frames).

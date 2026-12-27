@@ -10,7 +10,9 @@
 #include "gamut/runtime/scene_rendering.hpp"
 #include "gamut/runtime/surface_shader.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <format>
 #include <cmath>
 #include <thread>
 #include <filesystem>
@@ -178,6 +180,42 @@ TEST_CASE("gpu: surface shaders recolour meshes, read params and time, fall back
     s.write_shader("void surface(SurfaceInput i, inout Surface s) {\n    s.base_color = i.params[0].rgb;\n}\n");
     runtime::AssetHotReloader::apply(reloader.check(), &cache, nullptr);
     CHECK(is_blue(centre(s, cache)));
+    cache.clear();
+}
+
+// ADR-1268: every hot reload makes a new shader handle and so a new pipeline set. Past the cap the
+// least recently used sets go, one renderer keeps drawing the current shader, and the cache stays
+// bounded instead of being wiped.
+TEST_CASE("gpu: surface pipeline sets are trimmed least recently used across many hot reloads") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    ShaderScene s;
+    runtime::GpuAssetCache cache(*gpu().ctx, s.db.get());
+    runtime::AssetHotReloader reloader(*s.db);
+    auto& dev = gpu().ctx->device();
+    auto sr = render::SceneRenderer::create(*gpu().ctx);
+    REQUIRE(sr.ok());
+    constexpr std::uint32_t W = 32, H = 32;
+    auto target = test::make_target(W, H);
+    std::uint32_t evicted = 0;
+    std::size_t most = 0;
+    for (int n = 0; n < 72; ++n) {
+        s.write_shader(std::format("void surface(SurfaceInput i, inout Surface s) {{\n    s.base_color = i.params[0].rgb * {}.0 / {}.0;\n}}\n", n + 1, n + 1));
+        runtime::AssetHotReloader::apply(reloader.check(), &cache, nullptr);
+        (void)runtime::extract_scene(s.scene, cache, **sr, {});
+        auto cmd = dev.begin_commands();
+        REQUIRE((*sr)->render(cmd, target, W, H, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        CHECK((*sr)->stats().surface_shader_draws == 1);
+        evicted += (*sr)->stats().surface_pipeline_sets_evicted;
+        most = std::max(most, (*sr)->surface_pipeline_set_count());
+    }
+    auto px = dev.read_texture(target);
+    REQUIRE(px.ok());
+    CHECK(is_blue(pixel(*px, W, W / 2, H / 2)));
+    CHECK(evicted > 0);
+    CHECK(most <= 3 * 64);
+    CHECK((*sr)->surface_pipeline_set_count() > 1); // trimmed, not wiped
+    dev.destroy(target);
     cache.clear();
 }
 

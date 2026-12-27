@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: the surface shader pipeline caches destroyed every set once they reached 64, so scenes with more surface shaders rebuilt their pipelines every frame, and a failed shadow or depth pipeline could mark a different shader as failed. The caches now drop least recently used sets that the current frame does not use, and each pass keeps its own failure list (ADR-1268).
 - Fixed: a peer that connected to a server and never sent its hello held a slot indefinitely. `ServerOptions::hello_timeout` (10 s by default) now disconnects it, and `NetDiagnostics` reports `pending_peers` and `hello_timeouts` (ADR-1269).
 - Fixed: Ctrl+Z in the Curve or Data Table editor also undid the last scene edit, and Delete on a curve key also deleted the selected entities. Global shortcuts now stand aside while those editors are focused, and in the Sequencer Ctrl+S/Z/Y act on the open sequence (ADR-1267).
 - Fixed: Quit and Close Project could silently lose unsaved graph, sequence, data table, curve, controller and behaviour tree edits, and in prefab mode the edits of the scene set aside. The Unsaved Changes prompt now lists every open document with edits and Save writes them all (ADR-1266).

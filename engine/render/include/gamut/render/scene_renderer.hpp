@@ -1109,6 +1109,7 @@ struct SceneStats {
     std::uint32_t light_indices{0};     // clustered light index list length
     std::uint32_t max_cluster_lights{0}; // most lights in one cluster
     std::uint32_t shadow_cascades{0}, shadow_draws{0}, prepass_draws{0};
+    std::uint32_t surface_pipeline_sets_evicted{0}; // dropped as least recently used this frame
     std::uint32_t pipelines_prewarmed{0}; // forward pipelines created this frame before culling (ADR-1241)
     std::uint32_t render_width{0}, render_height{0};
     bool taa{false};                   // TAA resolved this frame
@@ -1459,6 +1460,10 @@ public:
                                 std::uint32_t height, rhi::Format target_format);
 
     [[nodiscard]] const SceneStats& stats() const noexcept { return stats_; }
+    // Surface shader pipeline sets cached for the forward, shadow and depth passes (ADR-1268).
+    [[nodiscard]] std::size_t surface_pipeline_set_count() const noexcept {
+        return surface_pipelines_.size() + surface_shadow_pipelines_.size() + surface_depth_pipelines_.size();
+    }
     // The size the last render() drew the scene at (0 before the first). Unlike stats(), not
     // cleared by begin(): extraction for the next frame can size its LOD and culling by it.
     [[nodiscard]] std::uint32_t last_render_width() const noexcept { return facts_.render_width; }
@@ -1686,6 +1691,14 @@ private:
     // when creation failed (the built-in pipeline is used and the failure logged once).
     std::unordered_map<std::uint64_t, std::array<rhi::PipelineHandle, 4 * kVertexVariants * 2>> surface_pipelines_;
     std::unordered_set<std::uint64_t> surface_failed_; // shaders whose pipeline failed (logged once)
+    // Shadow and depth/motion pipelines that failed, apart from the forward ones (their keys
+    // share a space, so one set let a failure in one stage mark another shader; ADR-1268).
+    std::unordered_set<std::uint64_t> surface_shadow_failed_;
+    std::array<std::unordered_set<std::uint64_t>, 2> surface_depth_failed_; // [motion]
+    // Least-recently-used trimming of the surface pipeline sets (ADR-1268): the render() call
+    // each set was last used in. Sets used in the current call are never dropped.
+    std::uint64_t pipeline_clock_{0};
+    std::unordered_map<std::uint64_t, std::uint64_t> surface_used_, surface_shadow_used_, surface_depth_used_;
     std::array<rhi::PipelineHandle, 2 * kVertexVariants * 2> blend_pipelines_{}; // [additive][variant][double_sided], on first use
     std::unordered_map<std::uint64_t, rhi::PipelineDesc> forward_descs_;   // by pipeline handle
     std::unordered_map<std::uint64_t, rhi::PipelineHandle> msaa_pipelines_; // by base handle, bit 63: alpha to coverage
