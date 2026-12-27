@@ -178,7 +178,8 @@ int main(int argc, char** argv) {
         {"table",
          {"id,name,damage:int,speed:number,two_handed:bool,icon:asset\nsword,Short Sword,12,1.5,false,textures/icons/sword.png\n"
           "axe,\"Battle, \"\"Axe\"\"\",20,0.8,true,textures/icons/axe.png\r\nbow,,,,yes,\n",
-          "\xEF\xBB\xBFkey,v:number\na,1e38\nb,-0\n\"c\nd\",2\n"},
+          "\xEF\xBB\xBFkey,v:number\na,1e38\nb,-0\n\"c\nd\",2\n",
+          "id,xp:numbers,at:vec3,tags:list\nl1,\"0, 100, 250\",1;2;3,a; b\nl2,,,\n"},
          run_table},
         {"curve",
          {R"({"format": "gamut.curve", "version": 1, "channels": [{"name": "value", "pre": "clamp", "post": "loop",

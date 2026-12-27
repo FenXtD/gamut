@@ -31,7 +31,8 @@ constexpr const char* kAssetPayload = "GAMUT_ASSET"; // matches the asset browse
 constexpr std::size_t kUndoLimit = 200;
 constexpr gameplay::DataType kTypes[] = {gameplay::DataType::String, gameplay::DataType::Int, gameplay::DataType::Number,
                                          gameplay::DataType::Bool, gameplay::DataType::Asset, gameplay::DataType::Vec2,
-                                         gameplay::DataType::Vec3, gameplay::DataType::Color, gameplay::DataType::List};
+                                         gameplay::DataType::Vec3, gameplay::DataType::Color, gameplay::DataType::List,
+                                         gameplay::DataType::Numbers};
 constexpr int kTypeCount = static_cast<int>(std::size(kTypes)); // index = DataType value
 
 std::string fresh_key(const gameplay::DataTable& t, std::string_view base) {

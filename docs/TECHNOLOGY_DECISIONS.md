@@ -14253,3 +14253,13 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** 3D doors open and close physically, without extra setup in Studio. The proxies are created at run time and, like the open state, are not tracked by saves (a checkpoint taken with them in the scene keeps them, and a reopened door after loading adds another), and the trigger's touch test still uses the root's bounds. Tests: `behaviours: an Animate trigger hands a 3D door's collider to the swinging leaf...` and `...whose clip moves nothing makes a 3D door passable after the wait`.
 
+
+### ADR-1372: Numbers cells in data tables
+
+**Status:** Accepted
+
+**Context:** ADR-1358 gave data tables `vec2`, `vec3`, `color` and `list` cells, but a list held only strings. Level curves, drop weights, wave sizes and damage falloffs were stored as a `list` that every script turned into numbers with `tonumber`, so a typo such as `10;2O;30` reached the game as `nil` instead of being caught when the table was loaded or exported.
+
+**Decision:** Add a `numbers` column type: any count of finite numbers separated by `;`, `,` or spaces (the separators `vec2` and `vec3` accept). A blank cell is an empty list. An empty component (`1;;2`), a trailing separator, a non-number or a non-finite value is a parse error naming the file, line and column, like the other types, so `gamut validate`, export and Studio's Problems list catch it. `DataValue` gains `std::vector<double>`; `data.get` returns a Luau array of numbers and `data.columns` reports the type as `numbers`. Studio's type picker lists it, and sorting by a numbers column compares the lists element by element. The text fuzzer gets a seed with the new type.
+
+**Consequences:** Numeric series fit in one column and are checked before the game runs. The file format is unchanged for existing tables (a `numbers` header is new text that older builds reject as an unknown type). Lists of vectors and nested rows are still not supported.

@@ -14,7 +14,8 @@
 // any case) and asset (a path under assets/, checked when the game is exported). Since
 // ADR-1358 also vec2 and vec3 (numbers separated by `;`, `,` or spaces: `1;2.5;0`), color
 // (`#RRGGBB` as picked in art tools, decoded from sRGB to linear, or three linear numbers
-// `1;0.5;0`) and list (strings separated by `;`, each trimmed: `fire; ice`). The first
+// `1;0.5;0`) and list (strings separated by `;`, each trimmed: `fire; ice`). Since ADR-1372
+// also numbers (any count of numbers separated by `;`, `,` or spaces: `10;25;60`). The first
 // column is the row key: a string, unique and not empty. An empty cell is the column's default
 // (empty, 0, false, no asset). Column names are identifiers (`[A-Za-z_][A-Za-z0-9_]*`) so a
 // script reads `row.damage`.
@@ -35,7 +36,7 @@ namespace gamut::gameplay {
 
 inline constexpr std::string_view kDataTableExtension = ".vtable";
 
-enum class DataType : std::uint8_t { String, Int, Number, Bool, Asset, Vec2, Vec3, Color, List };
+enum class DataType : std::uint8_t { String, Int, Number, Bool, Asset, Vec2, Vec3, Color, List, Numbers };
 [[nodiscard]] const char* to_string(DataType type) noexcept;
 [[nodiscard]] std::optional<DataType> parse_data_type(std::string_view name) noexcept;
 
@@ -46,9 +47,10 @@ struct DataColumn {
 };
 
 // A typed cell: asset paths are strings; an empty asset cell is an empty string. vec2, vec3 and
-// color are three numbers (vec2 has z = 0; an empty cell is all zero), list is its items.
+// color are three numbers (vec2 has z = 0; an empty cell is all zero), list is its items and
+// numbers is its numbers (an empty cell is an empty list).
 using DataVector = std::array<double, 3>;
-using DataValue = std::variant<std::string, std::int64_t, double, bool, DataVector, std::vector<std::string>>;
+using DataValue = std::variant<std::string, std::int64_t, double, bool, DataVector, std::vector<std::string>, std::vector<double>>;
 
 struct DataRow {
     std::vector<std::string> cells; // one per column, as written; cells[0] is the key

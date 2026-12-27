@@ -74,6 +74,12 @@ void push_row(lua_State* L, const gameplay::DataTable& t, std::size_t row) {
                 lua_pushlstring(L, (*list)[k].data(), (*list)[k].size());
                 lua_rawseti(L, -2, static_cast<int>(k + 1));
             }
+        } else if (const auto* nums = std::get_if<std::vector<double>>(&v)) { // numbers (ADR-1372)
+            lua_createtable(L, static_cast<int>(nums->size()), 0);
+            for (std::size_t k = 0; k < nums->size(); ++k) {
+                lua_pushnumber(L, (*nums)[k]);
+                lua_rawseti(L, -2, static_cast<int>(k + 1));
+            }
         } else {
             lua_pushboolean(L, std::get<bool>(v));
         }

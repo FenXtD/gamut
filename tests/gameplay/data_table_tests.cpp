@@ -108,7 +108,7 @@ TEST_CASE("data table: names and types") {
     CHECK_FALSE(is_data_column_name(""));
     CHECK_FALSE(is_data_column_name("a-b"));
     for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
-                             DataType::Vec3, DataType::Color, DataType::List})
+                             DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers})
         CHECK(parse_data_type(to_string(t)) == t);
     CHECK_FALSE(parse_data_type("vector"));
     CHECK(check_data_cell(DataType::Int, ""));
@@ -161,6 +161,37 @@ TEST_CASE("data table: vec2, vec3, color and list cells (ADR-1358)") {
     CHECK(std::get<DataVector>(t->value(1, 1)) == DataVector{1.0, 2.0, 3.0});
     CHECK(std::get<std::vector<std::string>>(t->value(0, 3)) == std::vector<std::string>{"sharp", "steel"});
     auto again = parse_data_table(write_data_table(*t), "w.vtable");
+    REQUIRE(again.ok());
+    CHECK(*again == *t);
+}
+
+TEST_CASE("data table: numbers cells hold any count of numbers (ADR-1372)") {
+    using Nums = std::vector<double>;
+    CHECK(check_data_cell(DataType::Numbers, ""));
+    CHECK(check_data_cell(DataType::Numbers, "10;25;60"));
+    CHECK(check_data_cell(DataType::Numbers, "1, -2.5 ,3e2"));
+    CHECK(check_data_cell(DataType::Numbers, " 4 5  6 "));
+    CHECK(check_data_cell(DataType::Numbers, "7"));
+    CHECK_FALSE(check_data_cell(DataType::Numbers, "1;;2"));
+    CHECK_FALSE(check_data_cell(DataType::Numbers, "1;2;"));
+    CHECK_FALSE(check_data_cell(DataType::Numbers, "1; x"));
+    CHECK_FALSE(check_data_cell(DataType::Numbers, "inf"));
+    CHECK(std::get<Nums>(data_value(DataType::Numbers, "10;25;60")) == Nums{10, 25, 60});
+    CHECK(std::get<Nums>(data_value(DataType::Numbers, "1, -2.5 ,3e2")) == Nums{1, -2.5, 300});
+    CHECK(std::get<Nums>(data_value(DataType::Numbers, " 4 5  6 ")) == Nums{4, 5, 6});
+    CHECK(std::get<Nums>(data_value(DataType::Numbers, "")).empty());
+    CHECK(std::get<Nums>(data_value(DataType::Numbers, "   ")).empty());
+    CHECK(std::get<Nums>(data_value(DataType::Numbers, "1;;2")).empty()); // invalid reads as the default
+
+    const auto bad = parse_data_table("id,xp:numbers\nl1,0;100\nl2,0;x\n", "lv.vtable");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message == "lv.vtable:3: xp expects numbers separated by ; such as 10;25;60, got '0;x'");
+    auto t = parse_data_table("id,xp:numbers\nl1,\"0, 100, 250\"\nl2,\n", "lv.vtable");
+    REQUIRE(t.ok());
+    CHECK(t->columns[1].type == DataType::Numbers);
+    CHECK(std::get<Nums>(t->value(0, 1)) == Nums{0, 100, 250});
+    CHECK(std::get<Nums>(t->value(1, 1)).empty());
+    auto again = parse_data_table(write_data_table(*t), "lv.vtable");
     REQUIRE(again.ok());
     CHECK(*again == *t);
 }

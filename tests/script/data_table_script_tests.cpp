@@ -96,3 +96,15 @@ TEST_CASE("script: data API gives vectors for vec2, vec3 and color cells and arr
     CHECK(eval_str(*host, "local r = data.get('data/spawns', 'yard') return r.at.x .. ',' .. #r.tags .. ',' .. r.tint.y") == "0,0,0.25");
     CHECK(eval_str(*host, "local c = data.columns('data/spawns') return c[2].type .. c[3].type .. c[4].type .. c[5].type") == "vec3vec2colorlist");
 }
+
+TEST_CASE("script: data API gives arrays of numbers for numbers cells (ADR-1372)") {
+    DataDir d;
+    d.write("data/levels.vtable", "id,xp:numbers\n"
+                                  "warrior,0;100;250.5\n"
+                                  "novice,\n");
+    auto host = host_for(d);
+    CHECK(eval_str(*host, "local r = data.get('data/levels', 'warrior') return #r.xp .. ':' .. type(r.xp[3]) .. ':' .. (r.xp[2] + r.xp[3])") ==
+          "3:number:350.5");
+    CHECK(eval_str(*host, "return tostring(#data.get('data/levels', 'novice').xp)") == "0");
+    CHECK(eval_str(*host, "return data.columns('data/levels')[2].type") == "numbers");
+}

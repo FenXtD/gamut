@@ -72,6 +72,30 @@ std::optional<DataVector> to_vector(std::string_view s, std::size_t n) {
     return v;
 }
 
+// Any count of numbers separated by ';', ',' or spaces (ADR-1372); nullopt on a bad or empty
+// component. A blank cell is an empty list.
+std::optional<std::vector<double>> to_numbers(std::string_view s) {
+    std::vector<double> out;
+    std::size_t i = 0;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+    while (i < s.size()) {
+        std::size_t j = i;
+        while (j < s.size() && s[j] != ';' && s[j] != ',' && s[j] != ' ' && s[j] != '\t') ++j;
+        if (j == i) return std::nullopt; // an empty component ("1;;2")
+        const auto x = to_number(s.substr(i, j - i));
+        if (!x) return std::nullopt;
+        out.push_back(*x);
+        while (j < s.size() && (s[j] == ' ' || s[j] == '\t')) ++j;
+        if (j < s.size() && (s[j] == ';' || s[j] == ',')) {
+            ++j;
+            while (j < s.size() && (s[j] == ' ' || s[j] == '\t')) ++j;
+            if (j >= s.size()) return std::nullopt; // a trailing separator
+        }
+        i = j;
+    }
+    return out;
+}
+
 int hex_digit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -144,13 +168,14 @@ const char* to_string(DataType type) noexcept {
     case DataType::Vec3: return "vec3";
     case DataType::Color: return "color";
     case DataType::List: return "list";
+    case DataType::Numbers: return "numbers";
     }
     return "string";
 }
 
 std::optional<DataType> parse_data_type(std::string_view name) noexcept {
     for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
-                             DataType::Vec3, DataType::Color, DataType::List})
+                             DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers})
         if (name == to_string(t)) return t;
     if (name == "float") return DataType::Number;
     if (name == "integer") return DataType::Int;
@@ -199,6 +224,10 @@ Status check_data_cell(DataType type, std::string_view text) {
             return make_error(ErrorCode::InvalidArgument, std::format("expects a colour such as #FF8800 or 1;0.5;0, got '{}'", text));
         return {};
     case DataType::List: return {};
+    case DataType::Numbers:
+        if (!to_numbers(text))
+            return make_error(ErrorCode::InvalidArgument, std::format("expects numbers separated by ; such as 10;25;60, got '{}'", text));
+        return {};
     }
     return {};
 }
@@ -214,6 +243,7 @@ DataValue data_value(DataType type, std::string_view text) {
     case DataType::Vec3: return to_vector(text, 3).value_or(DataVector{0, 0, 0});
     case DataType::Color: return to_color(text).value_or(DataVector{0, 0, 0});
     case DataType::List: return to_list(text);
+    case DataType::Numbers: return to_numbers(text).value_or(std::vector<double>{});
     }
     return std::string(text);
 }
