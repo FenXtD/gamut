@@ -161,7 +161,7 @@ struct ImportResult {
 };
 
 inline constexpr std::uint32_t kTextureImporterVersion = 6; // v6: KTX2 mips and direct Basis transcodes (ADR-0805); v5: IES profiles; v2: HDR (.hdr) sources keep linear float data; v3: BC/ASTC variants; v4: alpha_coverage_cutoff
-inline constexpr std::uint32_t kModelImporterVersion = 15; // v15: KHR_texture_basisu direct Basis transcodes (ADR-0805); v14: clip loop flag (ADR-0588); v13: clip list (rename, split, skip; ADR-0574); v12: glTF meshopt compression and KHR_texture_transform (ADR-0465); v11: corrective shapes; v10: skeleton migrations; v9: glTF keyframe reduction; v8: node lights and cameras; v2: skins and animations; v3: COLOR_0 vertex colours; v4: BC/ASTC textures; v5: mesh optimisation + LODs; v6: coverage-preserving base colour mips for MASK materials; v7: card LODs for leaf canopies
+inline constexpr std::uint32_t kModelImporterVersion = 16; // v16: MSFT_lod levels that share LOD 0's vertices (ADR-1369); v15: KHR_texture_basisu direct Basis transcodes (ADR-0805); v14: clip loop flag (ADR-0588); v13: clip list (rename, split, skip; ADR-0574); v12: glTF meshopt compression and KHR_texture_transform (ADR-0465); v11: corrective shapes; v10: skeleton migrations; v9: glTF keyframe reduction; v8: node lights and cameras; v2: skins and animations; v3: COLOR_0 vertex colours; v4: BC/ASTC textures; v5: mesh optimisation + LODs; v6: coverage-preserving base colour mips for MASK materials; v7: card LODs for leaf canopies
 
 [[nodiscard]] Result<CookedTexture> import_texture(const fs::Path& path, const TextureImportSettings& settings);
 // HDR (.hdr) sources: half-float pixels (limited to max_size x max_size/2), SH9 irradiance and a

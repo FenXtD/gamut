@@ -14210,3 +14210,27 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** One trigger hides or reveals a whole set dressing. A shown audio source restarts rather than resuming where it stopped. Show and Hide still do not save their state in checkpoints or replicate.
 
+### ADR-1369: The Creator bakes LODs with the expressions, and the glTF importer reads MSFT_lod
+
+**Status:** Accepted
+
+**Context:** ADR-0745 gates the near LODs on every expression only when `build_lods` gets the shapes. `gamut body --lods` passes them, but the Character Creator's Save with "Baked LODs" did not, so Creator-saved characters stretched up to 4.7 mm at LOD1. ADR-0620 exports the levels as `MSFT_lod`, but Gamut's own importer ignored the extension. Each level came in as a separate full mesh (copying every vertex and morph target), and the LOD 0 mesh got levels from the generic simplifier instead. The baked, expression-gated levels were never drawn by Gamut.
+
+**Decision:**
+- **Creator.** Save builds `expressions(body)` and passes them as `LodOptions::shapes`, as the CLI does.
+- **Writer.** Each level node gets `extras.gamut_lod_error`: the level's `max_error` in metres.
+- **Importer.** For every node with `MSFT_lod`, the importer checks its `ids` levels (at most `kMaxMeshLods - 1`). When every triangle primitive of every level reuses the `POSITION` accessor of one of LOD 0's primitives, the chain is authored:
+  - Each LOD 0 primitive gets one `MeshLod` per level: the indices of the level primitive with the same accessor and material, or none when that part is dropped.
+  - The error is `gamut_lod_error`. Without it, the error comes from the previous level's `MSFT_screencoverage` \(c\) as \(\text{size}/(1080c)\), the error that spans one pixel at that coverage of a 1080-pixel screen. With neither, it is 1 % of the size per level. Errors are made non-decreasing.
+  - The level meshes are not imported when only LOD lists reference them. The importer's own `generate_lods` is skipped for a mesh with authored levels. `optimize_mesh` already remaps `lods`.
+  - Chains whose levels have their own vertices import as before.
+- The model importer version goes to 16, so cooked models re-import.
+
+**Alternatives considered:** Importing each level as its own `ModelMesh` and switching nodes would duplicate the vertex and morph data four times, and it needs a node-level LOD in the renderer. Measuring the error at import with a Hausdorff pass would cost about 1 s per MIMIC import. The writer already knows the value.
+
+**Tests.**
+- `tests/assets/gltf_msft_lod_tests.cpp` (new `gamut_gltf_lod_tests`, Assets only) uses a hand-written quad whose level is one triangle over LOD 0's accessor. With and without mesh optimisation, it checks for one mesh with a 3-index level at `gamut_lod_error` 0.02, and for the coverage estimate \(1/(0.5 \cdot 1080)\) without that key. A level with its own positions stays a second mesh.
+- `tests/anatomy/mimic_export_tests.cpp` re-imports a dressed MIMIC export with baked LODs. It checks for no `_Body_LOD` meshes, and that each body primitive has the four levels at the bake's `max_error`, with each level's triangles summing to the bake's count.
+
+**Consequences:** Gamut draws MIMIC's own expression-gated levels. A MIMIC import keeps one copy of the vertex data. The levels' indices still reference LOD 0's full vertex buffer, as the bake intended. Other tools' `MSFT_lod` files that share accessors benefit too; those with separate vertex buffers do not, until the renderer has node-level LOD switching.
+

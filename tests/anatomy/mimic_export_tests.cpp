@@ -84,18 +84,27 @@ TEST_CASE("MIMIC export: the dressed character re-imports with every part, map, 
     CHECK(cornea->clearcoat > 0.9f); // the cornea's wet film (ADR-0619)
     CHECK(skin->subsurface_color[0] > skin->subsurface_color[2]);
 
-    // The body mesh holds every triangle; the importer does not read MSFT_lod yet (interface
-    // request 5), so each baked level arrives as its own "<base>_Body_LOD<n>" mesh.
+    // The body mesh holds every triangle, and the baked levels arrive as its LODs (MSFT_lod, ADR-1369):
+    // no separate "<base>_Body_LOD<n>" meshes, each body primitive carrying the level's share of
+    // its part with the level's measured error.
     std::size_t triangles = 0, lod_meshes = 0;
+    std::vector<std::size_t> level_triangles(body.lods.size(), 0);
     for (const auto& mesh : model->meshes) {
         CHECK(render::validate_morphs(mesh.data).empty());
-        if (mesh.name.starts_with("mimic_export_Body#"))
+        if (mesh.name.starts_with("mimic_export_Body#")) {
             triangles += mesh.data.indices.size() / 3;
-        else if (mesh.name.starts_with("mimic_export_Body_LOD"))
+            REQUIRE(mesh.data.lods.size() == body.lods.size());
+            for (std::size_t l = 0; l < body.lods.size(); ++l) {
+                level_triangles[l] += mesh.data.lods[l].indices.size() / 3;
+                CHECK(mesh.data.lods[l].error == doctest::Approx(body.lods[l].max_error).epsilon(1e-4));
+            }
+        } else if (mesh.name.starts_with("mimic_export_Body_LOD")) {
             ++lod_meshes;
+        }
     }
     CHECK(triangles == body.indices.size() / 3);
-    CHECK(lod_meshes >= body.lods.size());
+    CHECK(lod_meshes == 0);
+    for (std::size_t l = 0; l < body.lods.size(); ++l) CHECK(level_triangles[l] == body.lods[l].indices.size() / 3);
 
     // The skin keeps all 52 ARKit shapes by name, and jawOpen moves it as much as the source shape.
     const assets::ModelMesh* skin_mesh = nullptr;

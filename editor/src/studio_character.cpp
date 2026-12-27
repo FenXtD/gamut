@@ -1095,7 +1095,14 @@ void Editor::draw_character_creator() {
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
         anatomy::Body body = is_mimic ? mimic::generate(s.design, s.look, true) : anatomy::generate(p);
-        if (is_mimic && s.lods) mimic::build_lods(body);
+        if (is_mimic && s.lods) {
+            // Keep the near levels within their error in every expression, as `gamut body --lods` does
+            // (ADR-0745, ADR-1369).
+            const std::vector<anatomy::Expression> shapes = anatomy::expressions(body);
+            mimic::LodOptions lod_options;
+            lod_options.shapes = shapes;
+            mimic::build_lods(body, lod_options);
+        }
         std::span<const std::uint8_t> clips;
         if (const project::StarterCharacter* c =
                 project::find_starter_character("mannequin_m"))

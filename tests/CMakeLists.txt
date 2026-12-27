@@ -773,6 +773,13 @@ if(TARGET GAMUT::Assets)
         DEPS GAMUT::Anatomy GAMUT::Assets
         LABELS anatomy)
 endif()
+# MSFT_lod levels at glTF import (ADR-1369); Assets only, so module-limited builds run it.
+if(TARGET GAMUT::Assets)
+    gamut_add_test(gamut_gltf_lod_tests
+        SOURCES assets/gltf_msft_lod_tests.cpp
+        DEPS GAMUT::Assets
+        LABELS assets)
+endif()
 
 gamut_add_test(gamut_human_tests
     SOURCES human/human_tests.cpp human/rig_tests.cpp

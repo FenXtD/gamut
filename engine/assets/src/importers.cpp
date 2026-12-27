@@ -804,18 +804,21 @@ public:
         data_ = data;
         // Meshes: one ModelMesh per triangle primitive.
         mesh_map_.resize(data->meshes_count);
+        collect_lod_chains();
         for (cgltf_size mi = 0; mi < data->meshes_count; ++mi) {
             const cgltf_mesh& mesh = data->meshes[mi];
+            if (lod_level_mesh_[mi]) continue; // read into its LOD 0 mesh instead (ADR-1369)
             for (cgltf_size pi = 0; pi < mesh.primitives_count; ++pi) {
                 if (import_cancel_requested()) return import_cancelled_error(); // ADR-1143
                 auto r = import_primitive(mesh, pi);
                 if (!r) return std::move(r).error();
                 if (r->data.vertices.empty()) continue;
+                attach_authored_lods(mi, pi, r->data);
                 if (settings_.optimize_meshes) {
                     render::LodSettings lod;
                     lod.max_lods = settings_.lods;
                     lod.max_error = settings_.lod_error;
-                    render::generate_lods(r->data, lod);
+                    if (r->data.lods.empty()) render::generate_lods(r->data, lod); // authored levels win
                     render::optimize_mesh(r->data);
                     if (settings_.virtual_geometry)
                         render::attach_virtual_geometry(r->data, settings_.virtual_geometry_min_triangles);
@@ -861,6 +864,127 @@ public:
 
 private:
     void warn(std::string w) { result_.warnings.push_back(std::move(w)); }
+
+    // MSFT_lod (ADR-1369): a node's "ids" list coarser stand-in nodes. When every primitive of a
+    // level reuses the POSITION accessor of one of LOD 0's primitives (a level that only swaps the
+    // index list, as MIMIC's baked LODs do), the level's indices become that primitive's MeshLod and
+    // the level's own mesh is not imported. Levels with their own vertices are left as they were:
+    // imported as separate meshes, the LOD 0 mesh getting generated levels.
+    struct AuthoredLod {
+        const cgltf_mesh* mesh{nullptr};
+        float error{-1.0f};    // mesh units, from the level node's extras "gamut_lod_error"; < 0 unknown
+        float coverage{-1.0f}; // MSFT_screencoverage of the previous level (switch to this one below it)
+    };
+
+    static const cgltf_accessor* position_of(const cgltf_primitive& p) {
+        for (cgltf_size a = 0; a < p.attributes_count; ++a)
+            if (p.attributes[a].type == cgltf_attribute_type_position) return p.attributes[a].data;
+        return nullptr;
+    }
+
+    static json::Value parse_json(const char* text) {
+        if (!text) return {};
+        auto v = json::parse(text);
+        return v ? std::move(v).value() : json::Value{};
+    }
+
+    void collect_lod_chains() {
+        lod_level_mesh_.assign(data_->meshes_count, false);
+        lod_chains_.assign(data_->meshes_count, {});
+        std::vector<bool> level_node(data_->nodes_count, false);
+        for (cgltf_size ni = 0; ni < data_->nodes_count; ++ni) {
+            const cgltf_node& node = data_->nodes[ni];
+            if (!node.mesh) continue;
+            const std::size_t mi = static_cast<std::size_t>(node.mesh - data_->meshes);
+            if (!lod_chains_[mi].empty()) continue; // the first node's chain wins
+            const cgltf_extension* ext = nullptr;
+            for (cgltf_size e = 0; e < node.extensions_count; ++e)
+                if (node.extensions[e].name && std::string_view(node.extensions[e].name) == "MSFT_lod") ext = &node.extensions[e];
+            if (!ext) continue;
+            const json::Value msft = parse_json(ext->data);
+            const json::Value* ids = msft.find("ids");
+            if (!ids || !ids->is_array()) continue;
+            const json::Value extras = parse_json(node.extras.data);
+            const json::Value* coverage = extras.find("MSFT_screencoverage");
+            std::vector<AuthoredLod> chain;
+            std::vector<cgltf_size> nodes;
+            bool shared = true;
+            for (std::size_t l = 0; l < ids->as_array().size() && chain.size() + 1 < render::kMaxMeshLods; ++l) {
+                const std::int64_t id = ids->as_array()[l].as_int(-1);
+                if (id < 0 || static_cast<cgltf_size>(id) >= data_->nodes_count) continue;
+                const cgltf_node& level = data_->nodes[id];
+                if (!level.mesh || level.mesh == node.mesh) continue;
+                // Every primitive must reuse one of LOD 0's vertex buffers.
+                for (cgltf_size q = 0; q < level.mesh->primitives_count && shared; ++q) {
+                    const cgltf_primitive& lp = level.mesh->primitives[q];
+                    bool found = lp.type == cgltf_primitive_type_triangles && lp.indices && position_of(lp);
+                    if (found) {
+                        found = false;
+                        for (cgltf_size p = 0; p < node.mesh->primitives_count && !found; ++p)
+                            found = position_of(node.mesh->primitives[p]) == position_of(lp);
+                    }
+                    shared = found;
+                }
+                AuthoredLod a;
+                a.mesh = level.mesh;
+                if (const json::Value* e = parse_json(level.extras.data).find("gamut_lod_error")) a.error = e->as_float(-1.0f);
+                if (coverage && coverage->is_array() && l < coverage->as_array().size())
+                    a.coverage = coverage->as_array()[l].as_float(-1.0f);
+                chain.push_back(a);
+                nodes.push_back(static_cast<cgltf_size>(id));
+            }
+            if (!shared || chain.empty()) continue;
+            for (const cgltf_size id : nodes) level_node[id] = true;
+            lod_chains_[mi] = std::move(chain);
+        }
+        // A level mesh is skipped only when nothing but LOD lists reference it.
+        for (cgltf_size ni = 0; ni < data_->nodes_count; ++ni)
+            if (level_node[ni]) lod_level_mesh_[static_cast<std::size_t>(data_->nodes[ni].mesh - data_->meshes)] = true;
+        for (cgltf_size ni = 0; ni < data_->nodes_count; ++ni)
+            if (!level_node[ni] && data_->nodes[ni].mesh)
+                lod_level_mesh_[static_cast<std::size_t>(data_->nodes[ni].mesh - data_->meshes)] = false;
+        for (std::size_t mi = 0; mi < lod_chains_.size(); ++mi)
+            if (lod_level_mesh_[mi]) lod_chains_[mi].clear(); // a level is not itself a chain head
+    }
+
+    // The levels of LOD 0 primitive `pi` of mesh `mi`: the indices of the level primitive with the
+    // same POSITION accessor and material (none: the part is gone at that level). Errors without
+    // "gamut_lod_error" come from the switch coverage (the level whose error spans
+    // lod_error_pixels at that coverage of a 1080-pixel screen) or, with neither, 1 % of the mesh's
+    // size per level; they never decrease.
+    void attach_authored_lods(cgltf_size mi, cgltf_size pi, render::MeshData& data) {
+        const std::vector<AuthoredLod>& chain = lod_chains_[mi];
+        if (chain.empty()) return;
+        const cgltf_primitive& prim = data_->meshes[mi].primitives[pi];
+        const cgltf_accessor* pos = position_of(prim);
+        math::Vec3 lo = data.vertices[0].position, hi = lo;
+        for (const render::Vertex3D& v : data.vertices) {
+            lo = math::min(lo, v.position);
+            hi = math::max(hi, v.position);
+        }
+        const math::Vec3 ext = hi - lo;
+        const float size = std::max({ext.x, ext.y, ext.z, 1e-6f});
+        float floor = 0.0f;
+        for (std::size_t l = 0; l < chain.size(); ++l) {
+            render::MeshLod lod;
+            for (cgltf_size q = 0; q < chain[l].mesh->primitives_count; ++q) {
+                const cgltf_primitive& lp = chain[l].mesh->primitives[q];
+                if (position_of(lp) != pos || lp.material != prim.material || !lp.indices) continue;
+                lod.indices.resize(lp.indices->count / 3 * 3);
+                for (std::size_t i = 0; i < lod.indices.size(); ++i) {
+                    const auto v = static_cast<std::uint32_t>(cgltf_accessor_read_index(lp.indices, i));
+                    lod.indices[i] = v < data.vertices.size() ? v : 0;
+                }
+                break;
+            }
+            float error = chain[l].error;
+            if (!(error > 0.0f) && chain[l].coverage > 0.0f) error = size / (chain[l].coverage * 1080.0f);
+            if (!(error > 0.0f)) error = 0.01f * size * static_cast<float>(l + 1);
+            lod.error = std::max(error, floor);
+            floor = lod.error;
+            data.lods.push_back(std::move(lod));
+        }
+    }
 
     std::uint32_t default_material() {
         if (default_material_ < 0) {
@@ -1587,6 +1711,8 @@ private:
     cgltf_data* data_{nullptr};
     CookedModel model_;
     std::vector<std::vector<std::uint32_t>> mesh_map_;
+    std::vector<std::vector<AuthoredLod>> lod_chains_; // per glTF mesh: its MSFT_lod levels (ADR-1369)
+    std::vector<bool> lod_level_mesh_;                 // per glTF mesh: only an MSFT_lod level
     std::map<std::tuple<const cgltf_image*, bool, float>, std::int32_t> textures_;
     std::map<std::pair<const cgltf_image*, const cgltf_image*>, std::int32_t> orm_textures_; // (occlusion, metallic-roughness)
     std::map<const cgltf_material*, std::uint32_t> materials_;

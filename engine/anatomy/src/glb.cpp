@@ -326,6 +326,10 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
         n.set("name", base + "_Body_LOD" + std::to_string(l + 1));
         n.set("mesh", std::uint64_t(1 + l));
         n.set("skin", 0);
+        // The level's measured error in metres (ADR-1369): Gamut's importer uses it to pick the level.
+        Value extras = Value::object();
+        extras.set("gamut_lod_error", double(body.lods[l].max_error));
+        n.set("extras", std::move(extras));
         nodes.push(std::move(n));
     }
 

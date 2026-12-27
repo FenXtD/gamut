@@ -818,6 +818,17 @@ auto worst = mimic::lod_expression_errors(body, shapes, 0); // per shape, metres
 The worst expression error is then 0.81 mm at LOD1, 1.89 mm at LOD2 and 4.54 mm at LOD3, with the same
 triangle counts.
 
+The Character Creator's Save with "Baked LODs" passes the expressions the same way (ADR-1369).
+
+Each level node in the GLB carries its measured `max_error` in metres as `extras.gamut_lod_error`.
+Gamut's glTF importer reads `MSFT_lod` (ADR-1369). A level whose primitives reuse LOD 0's
+`POSITION` accessors, as MIMIC's do, becomes LOD 0's own `MeshLod` list (that primitive's indices
+in each level), and the level is not imported as a mesh. The renderer then switches at the measured
+error rather than at levels the importer simplified itself. Files from other tools without
+`gamut_lod_error` get an error from `MSFT_screencoverage`: the error that spans one pixel at that
+coverage of a 1080-pixel screen. Levels with their own vertices import as before, as separate
+meshes.
+
 Building takes about 2 s on a 2-core machine, so it is opt-in. Gamut's importer does not read
 `MSFT_lod` yet and builds its own LODs for imported files.
 
