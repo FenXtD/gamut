@@ -264,6 +264,168 @@ Status set_windows_executable_icon(const fs::Path& exe, std::span<const std::uin
 #endif
 }
 
+namespace {
+
+// One VS_VERSIONINFO-style node: wLength, wValueLength, wType, key (UTF-16, NUL), padding to
+// 32 bits, value, padding, children. `value_units` is the value length in WCHARs for text
+// values and in bytes for binary ones.
+struct VersionNode {
+    std::vector<std::uint8_t> bytes;
+    static void put16(std::vector<std::uint8_t>& b, std::uint32_t v) {
+        b.push_back(static_cast<std::uint8_t>(v));
+        b.push_back(static_cast<std::uint8_t>(v >> 8));
+    }
+    static void put_text(std::vector<std::uint8_t>& b, std::string_view utf8) {
+        // UTF-8 to UTF-16 (invalid bytes become U+FFFD).
+        for (std::size_t i = 0; i < utf8.size();) {
+            const auto c = static_cast<unsigned char>(utf8[i]);
+            std::uint32_t cp = 0xFFFD;
+            std::size_t n = 1;
+            if (c < 0x80) cp = c;
+            else if ((c >> 5) == 6 && i + 1 < utf8.size()) cp = ((c & 0x1Fu) << 6) | (utf8[i + 1] & 0x3Fu), n = 2;
+            else if ((c >> 4) == 14 && i + 2 < utf8.size())
+                cp = ((c & 0x0Fu) << 12) | ((utf8[i + 1] & 0x3Fu) << 6) | (utf8[i + 2] & 0x3Fu), n = 3;
+            else if ((c >> 3) == 30 && i + 3 < utf8.size())
+                cp = ((c & 0x07u) << 18) | ((utf8[i + 1] & 0x3Fu) << 12) | ((utf8[i + 2] & 0x3Fu) << 6) | (utf8[i + 3] & 0x3Fu), n = 4;
+            i += n;
+            if (cp >= 0x10000) {
+                cp -= 0x10000;
+                put16(b, 0xD800 + (cp >> 10));
+                put16(b, 0xDC00 + (cp & 0x3FF));
+            } else {
+                put16(b, cp);
+            }
+        }
+        put16(b, 0);
+    }
+    static void pad(std::vector<std::uint8_t>& b) {
+        while (b.size() % 4) b.push_back(0);
+    }
+    static VersionNode make(std::string_view key, std::uint16_t type, std::span<const std::uint8_t> value,
+                            std::uint32_t value_units, std::span<const VersionNode> children) {
+        VersionNode n;
+        auto& b = n.bytes;
+        put16(b, 0);
+        put16(b, value_units);
+        put16(b, type);
+        put_text(b, key);
+        pad(b);
+        b.insert(b.end(), value.begin(), value.end());
+        for (const VersionNode& c : children) {
+            pad(b);
+            b.insert(b.end(), c.bytes.begin(), c.bytes.end());
+        }
+        b[0] = static_cast<std::uint8_t>(b.size());
+        b[1] = static_cast<std::uint8_t>(b.size() >> 8);
+        return n;
+    }
+    static VersionNode text(std::string_view key, std::string_view value) {
+        std::vector<std::uint8_t> v;
+        put_text(v, value);
+        return make(key, 1, v, static_cast<std::uint32_t>(v.size() / 2), {});
+    }
+};
+
+} // namespace
+
+std::vector<std::uint8_t> make_windows_version_info(const WindowsVersionInfo& info) {
+    // Numeric version: up to four dot-separated numbers from the start of the text.
+    std::array<std::uint32_t, 4> num{};
+    {
+        std::size_t part = 0;
+        for (std::size_t i = 0; i < info.version.size() && part < 4;) {
+            if (!std::isdigit(static_cast<unsigned char>(info.version[i]))) break;
+            std::uint32_t v = 0;
+            while (i < info.version.size() && std::isdigit(static_cast<unsigned char>(info.version[i])))
+                v = std::min<std::uint32_t>(65535, v * 10 + static_cast<std::uint32_t>(info.version[i++] - '0'));
+            num[part++] = v;
+            if (i < info.version.size() && info.version[i] == '.') ++i;
+            else break;
+        }
+    }
+    std::vector<std::uint8_t> fixed;
+    const auto put32 = [&](std::uint32_t v) {
+        VersionNode::put16(fixed, v & 0xFFFF);
+        VersionNode::put16(fixed, v >> 16);
+    };
+    const std::uint32_t ms = (num[0] << 16) | num[1], ls = (num[2] << 16) | num[3];
+    put32(0xFEEF04BD); // signature
+    put32(0x00010000); // structure version
+    put32(ms);         // file version
+    put32(ls);
+    put32(ms);         // product version
+    put32(ls);
+    put32(0x3F);       // file flags mask
+    put32(0);          // file flags
+    put32(0x00040004); // VOS_NT_WINDOWS32
+    put32(1);          // VFT_APP
+    put32(0);          // subtype
+    put32(0);          // date
+    put32(0);
+    std::vector<VersionNode> strings;
+    const auto add = [&](std::string_view key, std::string_view value) {
+        if (!value.empty()) strings.push_back(VersionNode::text(key, value));
+    };
+    std::string internal = info.original_filename;
+    if (internal.size() > 4 && internal.ends_with(".exe")) internal.resize(internal.size() - 4);
+    add("CompanyName", info.company_name);
+    add("FileDescription", info.product_name);
+    add("FileVersion", info.version);
+    add("InternalName", internal);
+    add("LegalCopyright", info.copyright);
+    add("OriginalFilename", info.original_filename);
+    add("ProductName", info.product_name);
+    add("ProductVersion", info.version);
+    const VersionNode table = VersionNode::make("040904B0", 1, {}, 0, strings);
+    const VersionNode string_info = VersionNode::make("StringFileInfo", 1, {}, 0, std::span(&table, 1));
+    const std::array<std::uint8_t, 4> translation{0x09, 0x04, 0xB0, 0x04}; // US English, Unicode
+    const VersionNode var = VersionNode::make("Translation", 0, translation, 4, {});
+    const VersionNode var_info = VersionNode::make("VarFileInfo", 1, {}, 0, std::span(&var, 1));
+    const std::array<VersionNode, 2> children{string_info, var_info};
+    return VersionNode::make("VS_VERSION_INFO", 0, fixed, static_cast<std::uint32_t>(fixed.size()), children).bytes;
+}
+
+#if defined(_WIN32)
+namespace {
+BOOL CALLBACK on_version_lang(HMODULE, LPCWSTR, LPCWSTR, WORD lang, LONG_PTR param) {
+    reinterpret_cast<std::vector<WORD>*>(param)->push_back(lang);
+    return TRUE;
+}
+} // namespace
+#endif
+
+Status set_windows_executable_version(const fs::Path& exe, std::span<const std::uint8_t> resource) {
+    if (resource.size() < 6 || (resource[0] | (resource[1] << 8)) != resource.size())
+        return make_error(ErrorCode::InvalidArgument, "not a version resource");
+#if !defined(_WIN32)
+    (void)exe;
+    return make_error(ErrorCode::Unsupported, "executable version information can only be changed on Windows");
+#else
+    std::vector<WORD> langs;
+    if (HMODULE m = LoadLibraryExW(exe.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)) {
+        EnumResourceLanguagesW(m, MAKEINTRESOURCEW(16), MAKEINTRESOURCEW(1), on_version_lang, reinterpret_cast<LONG_PTR>(&langs));
+        FreeLibrary(m);
+    } else {
+        return make_error(ErrorCode::IoError, last_error_text("LoadLibraryEx"));
+    }
+    HANDLE u = BeginUpdateResourceW(exe.c_str(), FALSE);
+    if (!u) return make_error(ErrorCode::IoError, last_error_text("BeginUpdateResource"));
+    const WORD us = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+    bool ok = true;
+    for (const WORD lang : langs)
+        if (lang != us) ok = ok && FALSE != UpdateResourceW(u, MAKEINTRESOURCEW(16), MAKEINTRESOURCEW(1), lang, nullptr, 0);
+    ok = ok && FALSE != UpdateResourceW(u, MAKEINTRESOURCEW(16), MAKEINTRESOURCEW(1), us, const_cast<std::uint8_t*>(resource.data()),
+                                        static_cast<DWORD>(resource.size()));
+    if (!ok) {
+        const std::string err = last_error_text("UpdateResource");
+        EndUpdateResourceW(u, TRUE);
+        return make_error(ErrorCode::IoError, err);
+    }
+    if (!EndUpdateResourceW(u, FALSE)) return make_error(ErrorCode::IoError, last_error_text("EndUpdateResource"));
+    return {};
+#endif
+}
+
 Result<std::string> find_appimagetool() {
     if (const char* env = std::getenv("GAMUT_APPIMAGETOOL"); env && *env) return std::string(env);
     for (const char* name : {"appimagetool", "appimagetool-x86_64.AppImage", "appimagetool-aarch64.AppImage"})

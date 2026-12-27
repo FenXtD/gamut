@@ -4678,7 +4678,7 @@ The loader is copied next to `gamut_gpu_tests.exe`, `VK_DRIVER_FILES` points at 
 
 **Decision.** `player::make_ico` turns any image into a Windows icon (16, 24, 32, 48 and 64 px as 32-bit DIBs with alpha, 256 px as PNG, non-square sources centred on transparency). On Windows, `export_game` writes it into the copied player with `set_windows_executable_icon`: it reads the executable's icon groups with `LoadLibraryEx` as a data file, deletes every group (in every language) and the icon images they use, and adds one language-neutral group under the first group's name, through `BeginUpdateResource`/`UpdateResource`/`EndUpdateResource`. It runs only when the project sets `window.icon`; a failure (an unreadable image, a player that is not a PE file) is a warning, not an export error.
 
-**Consequences.** A Windows export shows the game's icon everywhere Windows shows a program. Exporting for Windows still needs a Windows host (the API edits the file in place), and the version resource still says Gamut (product name and description). The resource editing runs only on Windows and is covered by a Windows test that rewrites a copy of the test executable and reads the group back; on Linux the `.ico` encoder is tested.
+**Consequences.** A Windows export shows the game's icon everywhere Windows shows a program. Exporting for Windows still needs a Windows host (the API edits the file in place), and the version resource still said Gamut until ADR-1375. The resource editing runs only on Windows and is covered by a Windows test that rewrites a copy of the test executable and reads the group back; on Linux the `.ico` encoder is tested.
 
 ### ADR-0437: macOS application bundles for exported games
 
@@ -14294,3 +14294,13 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 **Evidence:** `gamut_core_tests -tc="text search*"` (97 assertions): `strasse` and `STRAßE` each find `Straße` and `STRASSE`; `groß` finds `GROẞ`; `Maß` matches `mass` from column 1 with length 4 bytes, but not `mas`, and `ß` does not match `s`; `first` finds `ﬁrst` and `oﬄine` finds `offline`; Vietnamese, Latin Extended-B, Cyrillic, Armenian, Georgian and fullwidth pairs match; `ΜS` finds `µs`; Match Case is exact; Replace of `STRASSE` in `Straße Ende` gives `Weg Ende`. The ADR-1201 cases are unchanged.
 
 **Consequences:** Searches find words across case in most European and Caucasian scripts and across the German sharp s. Folding still uses a hand-written table rather than the full Unicode database, so rarer scripts compare exactly.
+### ADR-1375: Windows version resources name the exported game
+
+**Status:** Accepted
+
+**Context:** ADR-0438 gave exported Windows games their icon, but the copied `gamut_player.exe` kept its own version resource, so Explorer's Details tab, Task Manager and the firewall prompt called the game "Gamut".
+
+**Decision:** `player::make_windows_version_info` encodes a `VS_VERSIONINFO` resource portably: a `VS_FIXEDFILEINFO` (application, `VOS_NT_WINDOWS32`, file and product versions from the first four numbers of the version text), a US English / Unicode `StringFileInfo` table (`ProductName` and `FileDescription` from the game name, `FileVersion`, `ProductVersion`, `OriginalFilename`, `InternalName`, and `CompanyName` and `LegalCopyright` when given; text converted from UTF-8 to UTF-16 with surrogate pairs) and the matching `VarFileInfo` translation. On Windows, `set_windows_executable_version` removes the executable's version resources in other languages and writes the new one as US English through `UpdateResource`. `export_game` applies it to every Windows player it copies, with the project name, the executable's file name and the engine's version (the same version the macOS `Info.plist` uses); a failure is a warning.
+
+**Consequences:** Windows shows the game's name wherever it shows a program's description. Projects have no version, company or copyright fields yet, so those are the engine version and empty. The encoder is tested on every platform by walking the node tree (lengths, 32-bit alignment, keys and values); the Windows test rewrites a copy of the test executable and reads the resource back, but it has not run on this Linux build machine.
+

@@ -31,6 +31,22 @@ namespace gamut::player {
 // Explorer, shortcuts and the taskbar show it (ADR-0438). Windows only (Unsupported elsewhere).
 [[nodiscard]] Status set_windows_executable_icon(const fs::Path& exe, std::span<const std::uint8_t> ico);
 
+// Text of a Windows executable's version resource (ADR-1375). Empty strings are left out.
+struct WindowsVersionInfo {
+    std::string product_name;      // ProductName and FileDescription (Explorer's "File description")
+    std::string original_filename; // OriginalFilename, e.g. "My Game.exe"; InternalName drops ".exe"
+    std::string version;           // FileVersion/ProductVersion, e.g. "1.4.2-beta"; numeric part fills
+                                   // the fixed file and product versions (up to four parts)
+    std::string company_name;
+    std::string copyright;         // LegalCopyright
+};
+// VS_VERSIONINFO resource (fixed file info, a US English / Unicode string table and its
+// translation) as UpdateResource expects it for RT_VERSION.
+[[nodiscard]] std::vector<std::uint8_t> make_windows_version_info(const WindowsVersionInfo& info);
+// Replaces every version resource of a Windows executable with `resource` (language US English,
+// matching make_windows_version_info's translation). Windows only (Unsupported elsewhere).
+[[nodiscard]] Status set_windows_executable_version(const fs::Path& exe, std::span<const std::uint8_t> resource);
+
 // Linux AppImage (ADR-0439). appimagetool from GAMUT_APPIMAGETOOL, else PATH (appimagetool,
 // appimagetool-x86_64.AppImage, appimagetool-aarch64.AppImage); NotFound with a hint otherwise.
 [[nodiscard]] Result<std::string> find_appimagetool();

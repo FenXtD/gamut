@@ -33,6 +33,9 @@
 #include <windows.h>
 #endif
 #include <filesystem>
+#include <cstring>
+#include <functional>
+#include <map>
 
 using namespace gamut;
 
@@ -821,6 +824,99 @@ TEST_CASE("export: bundle helpers (ADR-0437)") {
     CHECK_FALSE(player::make_icns(render::Image{}).ok());
     TempDir tmp("gamut_bundle_folder");
     CHECK(player::default_game_folder(tmp.path) == tmp.path / "game");
+}
+
+TEST_CASE("export: Windows version resources name the game (ADR-1375)") {
+    player::WindowsVersionInfo vi;
+    vi.product_name = "Caf\xC3\xA9 Quest \xF0\x9F\x8E\xAE"; // UTF-8 with a non-BMP character
+    vi.original_filename = "Cafe Quest.exe";
+    vi.version = "1.4.2-beta.7";
+    vi.company_name = "Tiny Studio";
+    const std::vector<std::uint8_t> res = player::make_windows_version_info(vi);
+    const auto rd16 = [&](std::size_t at) { return static_cast<std::uint32_t>(res[at] | (res[at + 1] << 8)); };
+    const auto rd32 = [&](std::size_t at) { return rd16(at) | (rd16(at + 2) << 16); };
+    REQUIRE(res.size() > 92);
+    CHECK(rd16(0) == res.size());
+    // Walks the node tree, collecting String values by key and checking every length.
+    std::map<std::u16string, std::u16string> strings;
+    std::u16string root_key;
+    std::uint32_t translation = 0;
+    std::size_t fixed_at = 0;
+    const auto key_at = [&](std::size_t at, std::size_t& end) {
+        std::u16string k;
+        for (end = at; rd16(end) != 0; end += 2) k.push_back(static_cast<char16_t>(rd16(end)));
+        end += 2;
+        return k;
+    };
+    std::function<void(std::size_t, std::size_t)> walk = [&](std::size_t at, std::size_t depth) {
+        const std::size_t len = rd16(at), value_len = rd16(at + 2), type = rd16(at + 4);
+        REQUIRE(at + len <= res.size());
+        std::size_t p = 0;
+        const std::u16string key = key_at(at + 6, p);
+        p = (p + 3) & ~std::size_t{3};
+        if (depth == 0) {
+            root_key = key;
+            fixed_at = p;
+        }
+        if (depth == 3 && type == 1) {
+            std::u16string v;
+            for (std::size_t i = 0; i + 1 < value_len; ++i) v.push_back(static_cast<char16_t>(rd16(p + i * 2)));
+            CHECK(rd16(p + (value_len - 1) * 2) == 0);
+            strings[key] = v;
+            return;
+        }
+        if (key == u"Translation") {
+            translation = rd32(p);
+            return;
+        }
+        p += type == 1 ? value_len * 2 : value_len;
+        while (true) {
+            p = (p + 3) & ~std::size_t{3};
+            if (p >= at + len) break;
+            walk(p, depth + 1);
+            p += rd16(p);
+        }
+        CHECK(p == ((at + len + 3) & ~std::size_t{3}));
+    };
+    walk(0, 0);
+    CHECK(root_key == u"VS_VERSION_INFO");
+    CHECK(rd32(fixed_at) == 0xFEEF04BD);
+    CHECK(rd32(fixed_at + 8) == ((1u << 16) | 4u)); // file version 1.4.2.0
+    CHECK(rd32(fixed_at + 12) == (2u << 16));
+    CHECK(rd32(fixed_at + 16) == ((1u << 16) | 4u)); // product version
+    CHECK(rd32(fixed_at + 36) == 1);                 // VFT_APP
+    CHECK(translation == 0x04B00409);
+    CHECK(strings[u"ProductName"] == u"Caf\u00E9 Quest \U0001F3AE");
+    CHECK(strings[u"FileDescription"] == strings[u"ProductName"]);
+    CHECK(strings[u"FileVersion"] == u"1.4.2-beta.7");
+    CHECK(strings[u"ProductVersion"] == u"1.4.2-beta.7");
+    CHECK(strings[u"OriginalFilename"] == u"Cafe Quest.exe");
+    CHECK(strings[u"InternalName"] == u"Cafe Quest");
+    CHECK(strings[u"CompanyName"] == u"Tiny Studio");
+    CHECK_FALSE(strings.contains(u"LegalCopyright")); // empty values are left out
+    // A version without numbers keeps 0.0.0.0.
+    vi.version = "dev";
+    const auto dev = player::make_windows_version_info(vi);
+    CHECK(dev[fixed_at + 8] == 0);
+    CHECK_FALSE(player::set_windows_executable_version("x.exe", std::vector<std::uint8_t>{1, 2, 3}).ok());
+#if defined(_WIN32)
+    TempDir tmp("gamut_exe_version");
+    wchar_t self[MAX_PATH * 4]{};
+    const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH * 4);
+    const fs::Path copy = tmp.path / "copy.exe";
+    REQUIRE(std::filesystem::copy_file(fs::Path(std::wstring(self, n)), copy));
+    const Status st = player::set_windows_executable_version(copy, res);
+    REQUIRE_MESSAGE(st.ok(), (st.ok() ? "" : st.error().message));
+    HMODULE m = LoadLibraryExW(copy.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    REQUIRE(m != nullptr);
+    HRSRC r = FindResourceW(m, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16));
+    REQUIRE(r != nullptr);
+    REQUIRE(SizeofResource(m, r) == res.size());
+    CHECK(std::memcmp(LockResource(LoadResource(m, r)), res.data(), res.size()) == 0);
+    FreeLibrary(m);
+#else
+    CHECK(player::set_windows_executable_version("x.exe", res).error().code == ErrorCode::Unsupported);
+#endif
 }
 
 TEST_CASE("export: Windows icon files and executable icons (ADR-0438)") {

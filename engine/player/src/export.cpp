@@ -603,6 +603,15 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         Status st = ico ? set_windows_executable_icon(report.executable, *ico) : Status(std::move(ico).error());
         if (!st) report.warnings.push_back("cannot set the executable's icon: " + st.error().message);
     }
+    // Explorer's Details tab and Task Manager read the version resource (ADR-1375).
+    if (bundle_dir.empty() && o.include_player && report.executable.extension() == ".exe") {
+        WindowsVersionInfo vi;
+        vi.product_name = proj->settings().name;
+        vi.original_filename = report.executable.filename().string();
+        vi.version = build::version();
+        if (Status st = set_windows_executable_version(report.executable, make_windows_version_info(vi)); !st)
+            report.warnings.push_back("cannot set the executable's version information: " + st.error().message);
+    }
 #endif
     if (!bundle_dir.empty()) {
         // Icon and Info.plist (ADR-0437): the project's window.icon, else the Gamut icon.
