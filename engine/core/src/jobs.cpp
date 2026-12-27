@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/core/jobs.hpp"
+#include "gamut/core/log.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -125,7 +126,17 @@ bool JobSystem::try_run_one(std::uint32_t self, bool allow_background) {
 }
 
 void JobSystem::execute(Job& job) {
-    job.fn();
+    try {
+        job.fn();
+    } catch (...) {
+        // Unwinding out of here would skip the decrement (wait() never returns) or, on the
+        // waiting thread, leave the waiter's frame while other jobs still use it (ADR-1306).
+        if (!job.counter) {
+            GAMUT_LOG_ERROR("jobs", "a job without a counter threw; nothing can receive the exception");
+            std::terminate();
+        }
+        job.counter->capture(std::current_exception());
+    }
     executed_.fetch_add(1, std::memory_order_relaxed);
     if (job.counter) job.counter->value_.fetch_sub(1, std::memory_order_acq_rel);
 }
@@ -169,6 +180,12 @@ void JobSystem::wait(Counter& counter) {
         if (now - idle_since < std::chrono::microseconds(500)) std::this_thread::yield();
         else std::this_thread::sleep_for(std::chrono::microseconds(50));
     }
+    if (counter.failed_.load(std::memory_order_acquire)) {
+        std::exception_ptr e = std::move(counter.error_);
+        counter.error_ = nullptr;
+        counter.failed_.store(false, std::memory_order_release); // the counter can be reused
+        std::rethrow_exception(e);
+    }
 }
 
 void JobSystem::parallel_for(std::size_t begin, std::size_t end, std::size_t grain,
@@ -198,13 +215,23 @@ void JobSystem::parallel_for(std::size_t begin, std::size_t end, std::size_t gra
         for (;;) {
             const std::size_t s = r.next.fetch_add(r.chunk, std::memory_order_relaxed);
             if (s >= r.end) return;
-            (*r.body)(s, std::min(r.end, s + r.chunk));
+            try {
+                (*r.body)(s, std::min(r.end, s + r.chunk));
+            } catch (...) {
+                r.next.store(r.end, std::memory_order_relaxed); // stop handing out chunks
+                throw;
+            }
         }
     };
     Counter counter;
     const std::size_t helpers = std::min<std::size_t>(worker_count(), chunks - 1);
     for (std::size_t h = 0; h < helpers; ++h) submit([&range, &drain] { drain(range); }, &counter, Priority::High);
-    drain(range);
+    // The caller's share must not unwind past the helpers still reading `range` (ADR-1306).
+    try {
+        drain(range);
+    } catch (...) {
+        counter.capture(std::current_exception());
+    }
     wait(counter);
 }
 

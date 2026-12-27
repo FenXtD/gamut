@@ -4,7 +4,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <numeric>
+#include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -116,4 +119,74 @@ TEST_CASE("jobs: a thread outside the pool does not run Background jobs while it
     js.wait(background);
     js.wait(blocker);
     CHECK(background_thread.load() == 1);
+}
+
+// ADR-1306: an exception from a job used to escape JobSystem::wait on the waiting thread before
+// the job's decrement, so the counter never reached zero and the waiter's frame (which other jobs
+// still referenced) was unwound under them. Now every job finishes first, then wait rethrows.
+TEST_CASE("jobs: wait rethrows a job's exception only after every job of the counter has run") {
+    JobSystem js(1);
+    // Keep the only worker busy so the waiting thread runs the jobs itself.
+    std::atomic<bool> release{false}, worker_busy{false};
+    Counter hold;
+    js.submit([&] {
+        worker_busy = true;
+        while (!release.load()) std::this_thread::yield();
+    }, &hold, Priority::High);
+    while (!worker_busy.load()) std::this_thread::yield();
+
+    Counter c;
+    std::atomic<int> ran{0};
+    for (int i = 0; i < 8; ++i) js.submit([&ran] { ++ran; }, &c);
+    js.submit([] { throw std::runtime_error("first"); }, &c);
+    js.submit([] { throw std::runtime_error("second"); }, &c);
+    for (int i = 0; i < 8; ++i) js.submit([&ran] { ++ran; }, &c);
+    std::string caught;
+    try {
+        js.wait(c);
+    } catch (const std::runtime_error& e) {
+        caught = e.what();
+    }
+    CHECK((caught == "first" || caught == "second")); // queue order decides which ran first
+    CHECK(c.done());
+    CHECK(ran.load() == 16);
+    // The counter is reusable and does not rethrow again.
+    js.submit([&ran] { ++ran; }, &c);
+    CHECK_NOTHROW(js.wait(c));
+    CHECK(ran.load() == 17);
+    release = true;
+    js.wait(hold);
+}
+
+TEST_CASE("jobs: parallel_for and task graphs stop cleanly when a body throws (ADR-1306)") {
+    JobSystem js(3);
+    std::atomic<int> in_flight{0}, max_seen{0};
+    bool threw = false;
+    try {
+        js.parallel_for(0, 4096, 1, [&](std::size_t b, std::size_t e) {
+            ++in_flight;
+            if (b <= 1000 && 1000 < e) {
+                --in_flight;
+                throw std::logic_error("chunk");
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+            max_seen = std::max(max_seen.load(), in_flight.load());
+            --in_flight;
+        });
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    CHECK(in_flight.load() == 0); // no helper is still inside the body after the rethrow
+
+    TaskGraph g;
+    std::atomic<int> after{0}, side{0};
+    const auto a = g.add("a", [] { throw std::runtime_error("a"); });
+    const auto b = g.add("b", [&] { ++after; });
+    const auto s = g.add("s", [&] { ++side; });
+    g.precede(a, b);
+    CHECK_THROWS_AS((void)g.run(js), std::runtime_error);
+    CHECK(after.load() == 0); // a successor of the failed task does not run
+    CHECK(side.load() == 1);  // independent tasks still finish before the rethrow
+    (void)s;
 }

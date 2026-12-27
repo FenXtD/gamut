@@ -13162,3 +13162,24 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
   - the staged copy left by an injected crash before the rename is 0600 and holds the secret;
   - `create_private` refuses an existing file and a planted symlink without touching its target.
 - **Consequences:** On Windows the files take the directory's inherited ACL (the user's profile and `%TEMP%`), with exclusive creation; no Windows ACL test exists. The compute client's temporary response files are not secret and keep the default mode.
+
+### ADR-1306: A job's exception reaches its waiter after the whole group has finished
+
+- **Status:** Accepted (2026-12-27).
+- **Context:** Gamut builds with C++ exceptions. Allocation failures, `.at()` and library code can throw inside jobs, but the job system assumed none did:
+  - `JobSystem::execute` ran the job and only then decremented its counter. A throw skipped the decrement, so the counter never reached zero and any later `wait` on it hung.
+  - On a worker thread, the exception left `worker_main` and called `std::terminate`.
+  - On the thread inside `wait()`, it unwound that frame while other jobs still used its locals: `TaskGraph::run`'s counter, `remaining` array and `launch` function, or `parallel_for`'s shared `range`. That is a use-after-free.
+  - Reproduced with the new tests on the old code: the counter stayed pending (9 of 17 jobs had run, and a reused counter rethrew), and `parallel_for` aborted the process.
+- **Decision:**
+  - `execute` catches the exception and stores the first one in the job's `Counter`; the decrement always happens.
+  - `wait` rethrows that exception once the counter reaches zero, then resets it so the counter can be reused.
+  - `parallel_for` stops handing out chunks after a throw. The caller's own chunk is caught the same way, so it waits for its helpers before rethrowing.
+  - In `TaskGraph::run`, successors of a failed task do not start; independent tasks still finish, and then `run` rethrows.
+  - A job submitted without a counter has nowhere to report, so its exception logs an error and terminates the process, as an exception escaping a thread would anyway.
+- **Alternatives:** Making `JobFn` noexcept (terminate on any throw) is simpler but turns a recoverable error in a tool or importer into a crash. Cancelling queued jobs of a failed group would need a per-job group check on the hot path.
+- **Evidence:** `gamut_core_tests`:
+  - "jobs: wait rethrows a job's exception only after every job of the counter has run": the only worker is held busy, so the waiting thread runs two throwing jobs among 16 others.
+  - "jobs: parallel_for and task graphs stop cleanly when a body throws (ADR-1306)": nothing is still inside the body after the rethrow, a successor does not run, and an independent task does.
+  - Both fail on the old code, and both passed 30 repeated runs on the 2-core sandbox. The full core suite passes (116 cases). Not run under TSan in the sandbox. The pre-release pipeline now runs the same ASan+UBSan and TSan jobs as `ci.yml`, which before this ran only on `main` and pull requests.
+- **Consequences:** A try/catch per job costs nothing on the non-throwing path (zero-cost exceptions); this was not benchmarked. Code that relied on an exception escaping `submit` in the single-threaded web build (`kInlineJobs`) now gets it from `wait`, or a terminate when it gave no counter.

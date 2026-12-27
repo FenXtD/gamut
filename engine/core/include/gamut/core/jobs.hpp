@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -19,7 +20,9 @@ enum class Priority : std::uint8_t {
     Background // streaming, asset import, cooking; never starves High work
 };
 
-// Completion counter. A job group is done when its counter reaches zero.
+// Completion counter. A job group is done when its counter reaches zero. The first exception a
+// job of the group throws is kept here and rethrown by JobSystem::wait once every job of the
+// group has finished, so no job outlives the stack frame it refers to (ADR-1306).
 class Counter {
 public:
     [[nodiscard]] bool done() const noexcept { return value_.load(std::memory_order_acquire) == 0; }
@@ -27,7 +30,12 @@ public:
 
 private:
     friend class JobSystem;
+    void capture(std::exception_ptr e) noexcept {
+        if (!failed_.exchange(true, std::memory_order_acq_rel)) error_ = std::move(e);
+    }
     std::atomic<std::int64_t> value_{0};
+    std::atomic<bool> failed_{false};
+    std::exception_ptr error_; // written once before the failing job's decrement, read after done()
 };
 
 using JobFn = std::function<void()>;
@@ -51,9 +59,13 @@ public:
 
     void submit(JobFn fn, Counter* counter = nullptr, Priority priority = Priority::Normal);
     // Blocks until counter reaches zero, executing other jobs meanwhile (on threads outside the
-    // pool, only High/Normal jobs: Background work is left to the workers).
+    // pool, only High/Normal jobs: Background work is left to the workers). If a job of the
+    // counter threw, rethrows the first exception after all of them have finished (ADR-1306).
+    // A job without a counter that throws terminates the process with a logged message.
     void wait(Counter& counter);
-    // Runs body(i) for i in [begin, end) split into chunks of at least `grain` items.
+    // Runs body(i) for i in [begin, end) split into chunks of at least `grain` items. If a chunk
+    // throws, the remaining chunks are skipped and the first exception is rethrown once every
+    // participant has stopped.
     void parallel_for(std::size_t begin, std::size_t end, std::size_t grain,
                       const std::function<void(std::size_t, std::size_t)>& body);
 
