@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: the striped trail TAA left behind objects moving faster than a pixel per frame over detailed backgrounds is about a fifth lower at High and its brightest stripes half as strong; `RenderSettings::taa_ring_rejection_px` (0 restores the old behaviour) (ADR-1291).
 - Fixed: checkpoints keep a character's walking input, a jump requested that frame and a 2D drop-through in progress, through new `walk`, `jump` and `drop_through` start fields on CharacterController and CharacterController2D; `CharacterState` reports them (ADR-1290).
 - Added: terrain "Paint detail" stores paint 2 or 4 times finer than the height grid, so roads, paths and sharp edges no longer blur over a whole height cell. Changing it resamples every layer and can be undone, and `.vterrain` version 6 saves it (ADR-1289).
 - Added: `PhysicsWorld::layer_query_mask(layer)` and Luau `physics.query_mask(layer, mask?)` give raycasts and overlaps the layers a body on `layer` collides with under the project's collision matrix, so line-of-sight and ground checks skip what that body would pass through (ADR-1288).

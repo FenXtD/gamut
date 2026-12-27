@@ -922,6 +922,11 @@ struct RenderSettings {
     // No gameplay camera turns 60 degrees in one frame; a cinematic cut or a teleport does, and its
     // first frames otherwise blend with the previous shot. 0 disables a criterion.
     bool taa_cut_detection{true};
+    // ADR-1291: background pixels beside a moving object that took its (dilated) motion vector are
+    // dropped the next frame when that motion exceeds this many history pixels per frame: their
+    // history came from another part of the background and otherwise lingers as a stripe trail
+    // (docs/RENDERING_ARTIFACTS.md D6). 0: off (before ADR-1291).
+    float taa_ring_rejection_px{1.0f};
     float taa_cut_distance{10.0f};
     float taa_cut_angle{1.0472f}; // 60 degrees
     bool auto_exposure{true};             // allowed; scenes enable it through Environment

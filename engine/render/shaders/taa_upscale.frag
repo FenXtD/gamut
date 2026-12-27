@@ -24,6 +24,7 @@ layout(set = 3, binding = 0) uniform TaaUpscale {
     vec4 quant;       // x: compact HDR frame + 1 (0 off), y: reactive mask, z: its max current weight, w: last frame's mask
     vec4 depth_clip;  // ADR-0147: x: disocclusion strength (0 off), yz: linear depth 1 / (y d + z), w: tolerance per unit depth (negative: orthographic, linear y d + z)
     vec4 lock;        // ADR-0148: x: thin-feature lock strength (0 off), y: lifetime lost per frame, z: luma similarity ratio, w: lock shading-check ratio (0 off)
+    vec4 ring;        // ADR-1291: x: dilated object motion (history pixels) above which a ring pixel is marked (0 off)
 } u;
 
 // Stochastic rounding to R11G11B10_FLOAT (compact HDR, ADR-0129). The result is exactly
@@ -224,9 +225,11 @@ void main() {
     // receding object would read as uncovered).
     float dis = 0.0;
     bool moving = false;
+    vec2 object_px = vec2(0.0); // the dilated object motion in history pixels (ADR-1291)
     if (u.params.w > 0.5) {
         vec2 mv = textureLod(u_motion, closest_uv, 0.0).rg;
         moving = dot(mv, mv) > 0.0;
+        object_px = mv / u.screen.zw;
     }
     if (u.depth_clip.x > 0.0) {
         // The far plane (sky) reprojects to itself; through the inverted matrices its linear depth
@@ -281,6 +284,14 @@ void main() {
     if (u.params.w > 0.5) {
         vec2 own = textureLod(u_motion, v_uv, 0.0).rg;
         covered_moving = dot(own, own) > 0.0;
+        // ADR-1291: a background pixel beside a moving object that took the object's dilated motion
+        // fetched its history from where the object was, more than a pixel away, so the background in
+        // it is another part of the surface. Mark it like a covered texel: next frame's disocclusion
+        // test then counts only the marked taps (the object depth recorded below) instead of the plain
+        // background around them and drops that history. Otherwise it lies inside the background's
+        // clip box and fades at the blend rate, one stripe per frame along the object's path. Slower
+        // objects fetch nearly the right place and keep it (resetting would alias their edges).
+        if (moving && u.ring.x > 0.0 && dot(object_px, object_px) > u.ring.x * u.ring.x) covered_moving = true;
     }
     out_depth.y = covered_moving ? -1.0 : lifetime;
     // Pixels reprojected along an object's motion (its dilated ring and the holes of alpha-tested

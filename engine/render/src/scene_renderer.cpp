@@ -547,6 +547,7 @@ struct TaaUniforms {
     // ADR-0148: x: thin-feature lock strength (0 off), y: lifetime lost per frame (1 / jitter
     // period), z: FSR2's luma similarity ratio.
     Vec4 lock;
+    Vec4 ring; // ADR-1291: x: RenderSettings::taa_ring_rejection_px (0 off)
 };
 struct TaaUpscaleUniforms {
     Mat4 reproject;
@@ -554,6 +555,7 @@ struct TaaUpscaleUniforms {
     Vec4 quant; // x: compact HDR frame + 1 (0 off), ADR-0129
     Vec4 depth_clip; // as TaaUniforms::depth_clip
     Vec4 lock;       // as TaaUniforms::lock
+    Vec4 ring;       // as TaaUniforms::ring
 };
 static_assert(sizeof(LightingUniforms) == 46 * 16 + 64 * 7);
 
@@ -7118,6 +7120,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             const bool lockable = usable;
             const float lock = lockable ? S.taa_thin_features : 0.0f;
             tu.lock = {lock, 1.0f / 8.0f, 1.05f, lock > 0.0f ? std::max(S.taa_lock_luma_ratio, 0.0f) : 0.0f};
+            tu.ring = {std::max(S.taa_ring_rejection_px, 0.0f), 0.0f, 0.0f, 0.0f};
             stats_.taa_thin_features = lock > 0.0f;
         }
         scene_w = hw;
@@ -7212,7 +7215,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 if (upscale) ctx.cmd.push_uniforms(rhi::ShaderStage::Fragment, 0, tu);
                 else
                     ctx.cmd.push_uniforms(rhi::ShaderStage::Fragment, 0,
-                                          TaaUniforms{tu.reproject, tu.params, tu.screen, tu.quant, tu.depth_clip, tu.lock});
+                                          TaaUniforms{tu.reproject, tu.params, tu.screen, tu.quant, tu.depth_clip, tu.lock, tu.ring});
                 ctx.pass->bind_texture(rhi::ShaderStage::Fragment, 0, ctx.texture(hdr), ctx_.nearest_clamp());
                 ctx.pass->bind_texture(rhi::ShaderStage::Fragment, 1,
                                        previous.valid() ? ctx.texture(previous) : ctx.texture(hdr), ctx_.linear_clamp());

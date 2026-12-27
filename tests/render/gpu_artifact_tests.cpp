@@ -344,15 +344,18 @@ TEST_CASE("gpu artifacts: ghosting behind moving objects") {
         std::uint64_t motion_id;
         bool cutout;
         bool legacy;
+        bool ring_legacy = false; // before ADR-1291: the dilated ring keeps its history
     };
     for (const Config& c : configs()) {
         std::map<std::string, TrailResult> got;
         bool temporal = false;
-        for (const Variant v : {Variant{"tracked", 7, false, false}, Variant{"untracked", 0, false, false},
+        for (const Variant v : {Variant{"tracked", 7, false, false}, Variant{"tracked_ring_legacy", 7, false, false, true},
+                                Variant{"untracked", 0, false, false},
                                 Variant{"alpha_tested_legacy", 7, true, true}, Variant{"alpha_tested", 7, true, false}}) {
             Rig rig(c, W, H, [&](RenderSettings& s) {
                 plain_settings(s);
                 s.alpha_tested_motion = !v.legacy; // legacy: before docs/RENDERING_ARTIFACTS.md D2
+                if (v.ring_legacy) s.taa_ring_rejection_px = 0.0f;
             });
             const SubmitFn bg = [&](SceneRenderer& sr, int) { submit_backdrop(sr, a); };
             const SubmitFn obj = [&, v](SceneRenderer& sr, int f) {
@@ -376,6 +379,10 @@ TEST_CASE("gpu artifacts: ghosting behind moving objects") {
         if (temporal) {
             CHECK(got["tracked"].object_mae < 0.5 * got["untracked"].object_mae);
             CHECK(got["alpha_tested"].object_mae < 0.8 * got["alpha_tested_legacy"].object_mae);
+            // ADR-1291 (docs/RENDERING_ARTIFACTS.md D6): dropping the ring's foreign history shortens
+            // the stripe trail behind the object (lavapipe: High@1 23.4 -> 18.4, TAAU Low@0.5 only
+            // 38.3 -> 37.0, whose remaining trail is a separate limitation).
+            CHECK(got["tracked"].ghost_mae < got["tracked_ring_legacy"].ghost_mae);
         }
     }
 }

@@ -4,8 +4,7 @@ This page is about the things players complain about: ghost trails, shimmering f
 bleeding into a camera cut. Everything here is measured by `gamut_artifact_gpu_tests`, and anything
 we have not fixed is listed with its number.
 
-Status: audit and suite in place (2026-12-25); fixes D1-D5 merged; open items in "Remaining".
-The standard this work holds itself to is in IMAGE_QUALITY_STANDARD.md.
+Status: audit and suite in place (2026-12-25); fixes D1-D6 merged; open items in "Remaining".
 
 ## Running it
 
@@ -84,6 +83,7 @@ or camera; Low = minor or edge case):
 | D2 | Alpha-tested draws (foliage, fences, cut-outs) wrote no motion vectors, so moving alpha-tested geometry was reprojected with camera motion only and smeared | High | moving cut-out `object_mae` 60.1 (High) / 60.6 (Low half) vs 3.3 / 5.2 for the same object opaque | Fixed |
 | D3 | Thin-feature locks keep unclipped history even when the scene behind the wire changes (light off, untracked object leaving), so the old background ghosts on the wire for the lock's lifetime | Medium | `lock_excess_f3` 30.8 / 30.3, `lock_ghost_max_f3` 155 / 167 | Reduced |
 | D4 | Depth disocclusion was disabled for orthographic cameras (the linear-depth decode assumed perspective), so surfaces uncovered by a moving occluder kept the occluder's history | Medium (2D/isometric/CAD views) | ortho `revealed_mae` 4.8 / 9.3, `revealed_max` 109-127, vs perspective 0.37 / 2.5 | Reduced |
+| D6 | Background pixels beside a moving object take its dilated motion and fetch history from another part of the background; D5's footprint did not cover them, so the wrong value stayed inside the clip box and faded at the blend rate | High | tracked `ghost_mae` 23.4 / 38.3, `ghost_max` 114 / 129 (after D5) | Reduced (ADR-1291) |
 | D5 | Behind moving objects the 3x3 farthest-depth disocclusion footprint finds background beside the object's trailing edge and keeps its history: a striped trail along the whole path on high-contrast backgrounds | High | tracked `ghost_mae` 29.1 / 46.8, `ghost_energy` 0.24 / 0.41 | Reduced; residual in "Remaining" |
 
 Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan stair-stepping, distant texture
@@ -135,18 +135,55 @@ The depth history marks texels a moving object covered (negative lock channel). 
 reprojects to was one, the disocclusion footprint counts only the moving taps, so the background beside the object
 no longer vetoes the test. Locks read the lifetime as `max(g, 0)`.
 
+### D6: the dilated ring behind moving objects (ADR-1291)
+
+A pixel trace through the trail (row 64, High) showed it is not slow convergence of the object's own history: at
+the trailing edge, each frame, the background pixel next to the object takes the object's motion (closest-depth
+dilation) and fetches history 5.5 pixels back, where the checker has the other colour (121 where 195 is correct).
+D5 already records the object's depth there, but the next frame's footprint did not treat the texel as moving, found
+plain background around it and kept the value; the box accepted it and it faded at about 10 % per frame. Pixels
+that took a dilated object motion longer than `taa_ring_rejection_px` (1 history pixel) are now marked like covered
+texels. `tracked_ring_legacy` (threshold 0) is measured in the same run.
+
 ### Tried and rejected
 
 - Tent-filtering uncovered pixels (FSR 2-style spatial fallback for history-less pixels): tracked `ghost_mae`
   23.3 to 34.6 (High), because the 4-texel checker is resolvable and the filter blurs it.
+- Jitter-aware reconstruction of history-less pixels (a 3x3 Gaussian at the pixel centre, as the upscaler does):
+  tracked `ghost_mae` 23.4 to 24.7, `static_mae` 6.0 to 7.7 (High) (ADR-1291).
+- Rectification-driven current weight (more weight the further history was clipped): no change, the wrong ring
+  value lies inside the box (ADR-1291).
 - A per-pixel sample count (1/n accumulation for young history) packed into the depth history: no change on the
   trail (23.3 to 23.1), converged `static_mae` 6.0 to 6.3. Diagnostics showed the trail is not stale history: forcing
   full rejection wherever a mover was last frame left `ghost_mae` unchanged (23.37).
 
 ## Results
 
-RESULTS_PLACEHOLDER
+Lavapipe, 128 x 128, `baselines/lavapipe_6001301a_full.json` (after D1-D5) and the D6 run. Before / after per fix
+are in the sections above; the main gates now read:
+
+| Scene / metric | High@1 (TAA) | Low@0.5 (TAAU) | Medium@1 (FXAA) |
+|---|---|---|---|
+| `camera_cut/cut_camera_source` `leak_f0` | 0.000 | 0.000 | - |
+| `moving_object/tracked` `ghost_mae` (D5, D6) | 29.1 -> 23.4 -> 18.4 | 46.8 -> 38.3 -> 37.0 | 13.3 (no history) |
+| `moving_object/alpha_tested` `object_mae` (D2) | 60.1 -> 26.3 | 60.6 -> 44.9 | - |
+| `thin_lock` `lock_excess_f3` (D3) | 30.8 -> 19.4 | 30.3 -> 23.3 | - |
+| `disocclusion/orthographic` `revealed_max` (D4, D6) | 109 -> 51 -> 21 | 127 -> 49 -> 19 | - |
+| `thin_fence` `coverage_ratio` | 0.755 | 0.604 | 0.414 |
+| `fine_texture` `detail_ratio_far` | 0.235 | 0.121 | 0.519 |
 
 ## Remaining
 
-REMAINING_PLACEHOLDER
+Measured, not fixed (numbers from the same baseline):
+
+- Trail behind moving objects under TAAU at half resolution: tracked `ghost_mae` 37.0 (High native 18.4). The
+  upscaler's history is at output resolution and the trailing column spans two output pixels per render pixel.
+- Moving cut-out at Low@0.5: `object_mae` 44.9 (40.4 before D6, which restarts its holes from the current frame).
+- Sub-pixel fence coverage without TAA: Medium (FXAA) `coverage_ratio` 0.41, Low (MSAA 4x) 0.59; TAA 0.76.
+- Pan stair-stepping: `pan_error_step_p99` 169 at High, 188 at Medium, 171-253 at half resolution.
+- Distant texture softness under TAA: `detail_ratio_far` 0.235 at High vs 0.519 at Medium (no TAA); 0.08-0.12 at
+  half resolution.
+- Dynamic resolution 1.0 -> 0.7 -> 1.0 at High: the first frame back at full resolution has `mae_restore_f0` 15.7
+  against 8.3 before the drop.
+- Glass over a moving background at half-resolution TAAU: `ghost_max` 33-38 (2.5 native).
+- Reflections of moving objects and rain residue at low presets (see the reflection and weather rows of the suite).
