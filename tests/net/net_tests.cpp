@@ -763,6 +763,29 @@ TEST_CASE("session: mouse look on a client turns its first-person character on t
     CHECK(s.server->client_diagnostics().at(0).input_merges > 0);
 }
 
+TEST_CASE("session: the message rate limit holds per second on a server running at 30 fps (ADR-1273)") {
+    ServerOptions so;
+    so.message_rate = 20;
+    Session s(so);
+    NetClient& a = s.add_client("alice");
+    s.step(60);
+    REQUIRE(a.connected());
+    Peer& pa = *s.peers[0];
+    // The client runs at 60 fps and sends 15 messages a second (under the limit of 20) for eight
+    // seconds; the server ticks once per two client frames with twice the dt.
+    for (int i = 0; i < 480; ++i) {
+        if (i % 4 == 0) REQUIRE(a.send("ping", json::Value(1.0)).ok());
+        if (i % 2 == 0) {
+            s.server_peer.sim.tick(s.server_peer.scene, 2 * kDt);
+            s.server_peer.input.end_frame();
+        }
+        pa.tick();
+    }
+    REQUIRE(s.server->client_diagnostics().size() == 1);
+    CHECK(s.server->client_diagnostics()[0].violations == 0);
+    CHECK(a.connected());
+}
+
 TEST_CASE("session: two clients over a lossy, delayed link play together") {
     Session s;
     LinkConditions lossy;

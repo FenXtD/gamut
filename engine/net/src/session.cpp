@@ -559,6 +559,7 @@ struct NetServer::Impl {
     std::set<Uuid> level_entities; // networked entities of the level as begun (ADR-0709)
 
     std::uint64_t hello_timeouts{0}; // peers dropped by expire_silent (ADR-1269)
+    double last_refill{-1}; // server time of the last message-token refill (ADR-1273)
     struct Client {
         PeerId peer{0};
         std::uint16_t id{0};
@@ -1520,10 +1521,14 @@ struct NetServer::Impl {
         for (auto& ev : events) handle_event(ev);
         expire_held();
         expire_silent();
+        // Message tokens refill by the time since the last tick, not per tick, so the allowed rate
+        // holds whatever the server's frame rate (ADR-1273); a stall refills at most one burst.
+        const float elapsed = last_refill < 0 ? 0.0f : static_cast<float>(std::clamp(now - last_refill, 0.0, 1.0));
+        last_refill = now;
         // One input frame per client per tick; catch up (merging) when the buffer grows.
         for (auto& [peer, c] : clients) {
             if (!c.welcomed) continue;
-            c.tokens = std::min(options.message_rate, c.tokens + options.message_rate / 60.0f);
+            c.tokens = std::min(options.message_rate, c.tokens + options.message_rate * elapsed);
             consume_input(c);
         }
         ++tick;

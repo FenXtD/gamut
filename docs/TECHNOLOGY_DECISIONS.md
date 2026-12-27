@@ -12689,3 +12689,18 @@ rotation equals the client's. The protocol version is 8.
 wheel, touch and typed text still stay on the client. Gamepad look, which scales by the frame dt,
 can still differ when client and server frame rates differ, as can everything else tied to the
 per-frame tick; a fixed network tick is still to come. Reconciliation corrects position only.
+
+### ADR-1273: Message rate limit refilled by elapsed time
+
+**Status:** Accepted
+
+**Context:** The server refilled each client's message tokens by `message_rate / 60` once per
+tick. A server ticking below 60 fps (a busy `gamut serve`, a listen server on a slow machine)
+allowed proportionally fewer messages per second, so a client within the documented rate
+collected violations and, past `max_violations`, was kicked; a server above 60 fps allowed more.
+
+**Decision:** The refill is `message_rate` times the server time since the previous tick,
+clamped to one second, so the burst stays `message_rate` after a stall.
+
+**Consequences:** The limit is per second as documented at any server frame rate. Other per-tick
+assumptions (input frames, rewind view times) remain until the fixed network tick.
