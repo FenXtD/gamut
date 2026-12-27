@@ -2789,10 +2789,10 @@ const std::vector<TemplateInfo>& templates() {
          "A realistic body-camera scene made without code: a rainy night at a warehouse yard through a wide, distorted, grainy chest camera with a REC overlay, sodium lamps, a strobing patrol car and an always-on camera light. Find three pieces of evidence. Every piece is a Behaviour you can change in the Inspector.", false},
         {"empty", "Empty 3D",
          "Nothing but a camera and a sun. Start from zero: add shapes, models, Behaviours and scripts yourself, as the "
-         "website's 3D tutorial does.", false},
+         "third chapter of the journey (docs/journey) does.", false},
         {"empty2d", "Empty 2D",
          "An orthographic camera and nothing else. Start from zero: import your own art, add sprites, colliders, "
-         "Behaviours and scripts yourself, as the website's 2D tutorial does.", false},
+         "Behaviours and scripts yourself, as the second chapter of the journey (docs/journey) does.", false},
         {"simulation", "Simulation",
          "576 entities animated by native systems, with a scripted orbiting camera: a starting point for simulation work."},
         {"multiplayer", "Multiplayer Arena",

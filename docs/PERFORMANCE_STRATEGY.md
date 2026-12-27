@@ -5,7 +5,7 @@ device, the driver, the workload and the quality level, and this page explains w
 
 Performance is a measured property of a specific build, device, driver, workload and quality profile, so every performance claim names all five. Scale simulation and rendering from capable desktops to constrained mobile hardware without silently changing authoritative game rules.
 
-This document defines measurement discipline, workloads and benchmark evidence; open performance work is in the roadmap.
+This document defines measurement discipline, workloads and benchmark evidence; open performance work is listed in [Known limitations](KNOWN_LIMITATIONS.md).
 
 ## Measurement
 Track CPU/GPU frame time and subsystem timings; simulation tick and queue depth; resident/peak memory and allocations; asset import/decode/upload; streaming latency/cache hit rate; shader compilation; network bandwidth/latency; save/load; startup/package size; mobile battery and sustained thermals where hardware permits. Record hardware, OS, driver, power mode, build flags, scene, settings, cache state, repetitions and variance. Report percentiles where meaningful.

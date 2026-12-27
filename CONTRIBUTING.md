@@ -88,7 +88,7 @@ C++20; RAII and explicit ownership; no hidden global mutable state; return `Resu
 
 ## Commits
 
-Use focused Conventional Commits, e.g. `feat(physics): add hinge motors`, `fix(assets): reject overflowing accessors`, `test(net): cover reconnect`, `docs: update platform matrix`. Each commit must build and pass the tests it touches. After a verified unit of work, add a CHANGELOG.md entry, update docs/KNOWN_LIMITATIONS.md if limits changed, and remove finished items from ROADMAP.md. Commits go directly to `main`.
+Use focused Conventional Commits, e.g. `feat(physics): add hinge motors`, `fix(assets): reject overflowing accessors`, `test(net): cover reconnect`, `docs: update platform matrix`. Each commit must build and pass the tests it touches. After a verified unit of work, add a CHANGELOG.md entry, and update docs/KNOWN_LIMITATIONS.md if limits changed (remove a limitation once it is gone). Commits go directly to `main`.
 
 User-visible changes also add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md). Cite the ADR in that line; CTest `gamut_docs_lint` (`python3 tools/lint/check_docs.py`) fails when a new ADR is not cited in CHANGELOG.md or a new `engine/` module is missing from the ARCHITECTURE.md module map. Releases are cut by tagging `vX.Y.Z`; see [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
 

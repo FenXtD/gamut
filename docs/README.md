@@ -49,6 +49,7 @@ New here? Read [Getting started](GETTING_STARTED.md), then follow [the journey](
 | Page | What it covers |
 |---|---|
 | [Architecture](ARCHITECTURE.md) | The modules and how they fit together |
+| [Technology catalog](TECHNOLOGY_CATALOG.md) | Each Gamut technology: its modules, dependencies, maturity and limits |
 | [Performance](PERFORMANCE_STRATEGY.md) | Budgets and how they are measured |
 | [Rendering artifacts](RENDERING_ARTIFACTS.md) | How image-quality regressions are caught |
 | [Visibility and residency](VISIBILITY_AND_RESIDENCY.md) | Culling, streaming and memory |

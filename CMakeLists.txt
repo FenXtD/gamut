@@ -19,8 +19,8 @@ option(GAMUT_BUILD_SAMPLES "Build Gamut sample applications" ${PROJECT_IS_TOP_LE
 option(GAMUT_BUILD_BENCHMARKS "Build Gamut benchmark executables" ${PROJECT_IS_TOP_LEVEL})
 option(GAMUT_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
 option(GAMUT_WITH_GRAPHICS "Build platform, RHI, renderer and graphical tools (requires SDL3)" ON)
-# The editor, standalone player and `gamut` CLI are host tools; mobile builds ship only the engine libraries
-# that a game links into its own shared library (docs/ANDROID.md).
+# The editor, standalone player and `gamut` CLI are host tools; cross builds (the Web) ship only the engine
+# libraries and the player.
 # A parent project that embeds Gamut links its libraries; it can turn the tools back on.
 if(ANDROID OR IOS OR EMSCRIPTEN OR NOT PROJECT_IS_TOP_LEVEL)
     set(_gamut_tools_default OFF)

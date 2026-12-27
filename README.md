@@ -67,8 +67,8 @@ says honestly, subsystem by subsystem, what is solid and what is not.
 
 ### Binary downloads
 
-Prebuilt Studio, player and command-line binaries for Linux x86_64, macOS arm64 and Windows
-x86_64, plus the Web player, are on the [releases page](https://github.com/FenXtD/gamut/releases).
+Pre-release builds of Studio, the player and the command-line tools for Linux x86_64, macOS arm64
+and Windows x86_64, plus the Web player, are on the [releases page](https://github.com/FenXtD/gamut/releases).
 Check them against `SHA256SUMS.txt`. They are unsigned, so SmartScreen and Gatekeeper warn on
 first launch.
 
@@ -100,7 +100,9 @@ Gamut is built in the open. Questions, bug reports and ideas are welcome in
 [Discussions](https://github.com/FenXtD/gamut/discussions).
 
 To get started contributing to the project, see the [contributing guide](CONTRIBUTING.md).
-This document also includes guidelines for reporting bugs.
+This document also includes guidelines for reporting bugs. Security problems go to the [security policy](.github/SECURITY.md)
+instead of a public issue, and everyone taking part follows the [code of conduct](.github/CODE_OF_CONDUCT.md).
+The people behind Gamut are listed in [AUTHORS.md](AUTHORS.md).
 
 ## Documentation and demos
 
