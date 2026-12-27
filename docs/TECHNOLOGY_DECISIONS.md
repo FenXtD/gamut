@@ -13715,3 +13715,21 @@ The maintainer asked for a tier that marks a subsystem as done, so that coding a
 - **Measured:** after the fix, 4 x 25 000 and then 6 x 50 000 mutations per seed document (seeds 1 to 8) gave no sanitizer report, crash or round-trip failure on the 2-core Linux sandbox with GCC 15 (2026-12-27).
 - **Behaviour change:** a hand-written slope on a key whose mode ignores it is dropped on load. It never affected evaluation, so curves sample exactly as before; a key switched to user or broken after loading starts from slope 0 rather than the hidden value.
 - **Not covered:** the fuzzer is a manual tool, not a CTest suite; the dialogue runner, string tables (`.vstrings`) and rich text are not fuzzed yet.
+
+### ADR-1337: Conversations that advance by themselves, and a Keeper in the Dungeon Crawler
+
+**Status:** Accepted
+
+**Context:**
+ADR-1335 moved Dialogue back to Experimental because no template or sample used it. A sample could not easily adopt it: a Conversation line moved on only when the player pressed Interact, so a narrator or briefing would stall the headless autoplay scenes the sample CTests run, and a game had no way to play barks or narration that do not wait for input.
+
+**Decision:**
+- **Auto Advance:** `ConversationComponent::auto_advance` (seconds, 0 = off, the default) moves a line on by itself once it is fully typed out and has been shown that long. Interact still skips ahead. Choices always wait for the player, so a conversation never picks one on the player's behalf.
+- **Dungeon Crawler Keeper:** the sample gets a `Keeper` entity with a Conversation (`assets/dialogue/keeper.vdlg`, Auto Advance 2.5 s, Lock Player off). `dungeon.luau` feeds `floor`, `floors`, `gems` and `slimes` with `dialogue.set` and starts the briefing with `keeper:talk()` on each floor, queueing it when the previous briefing is still on screen (`dialogue.stop` ends a conversation on the next update). The screenplay branches on the floor, records `briefed`, fires `keeper_briefed`, and its `# cleared` section sets `farewell`, after which the win banner reports how many floors the Keeper briefed. The hero is tagged `Player` so a requested conversation finds it.
+- **Test:** the `gamut_sample_dungeon_crawler` CTest also expects "The Keeper briefed you on 3 / 3 floors", so the dialogue runner, Lua bindings, shared variables and Auto Advance are exercised end to end on every build; a behaviour test covers Auto Advance's timing and that it waits at choices.
+- **Maturity:** Dialogue returns to Usable (not Finished; only the maintainer promotes Finished).
+
+**Consequences:**
+- **Narration without input:** briefings, barks and cutscene lines can play in any scene, including headless runs.
+- **Timing only:** Auto Advance does not wait for a `#voice` clip's length; a voiced line needs an Auto Advance at least as long as its clip.
+- **Coverage:** the sample does not use choices, lip sync or expressions; those stay covered by the behaviour tests only.

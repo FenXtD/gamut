@@ -177,6 +177,36 @@ function Dungeon:next_floor()
     self:respawn_hero()
     log.info(string.format("Floor %d: %dx%d tiles, %d gems, %d slimes", self.level, w, h, gems, slimes))
     self:refresh_hud()
+    self:brief(gems, slimes)
+end
+
+-- ---- the Keeper ---------------------------------------------------------------------------
+
+-- The Keeper (a Conversation playing dialogue/keeper.vdlg) briefs the hero on each new floor.
+-- Its lines advance by themselves, so play never waits for a press.
+function Dungeon:brief(gems, slimes)
+    local keeper = scene.find("Keeper")
+    if not keeper then return end
+    dialogue.set("floor", self.level)
+    dialogue.set("floors", self.floors)
+    dialogue.set("gems", gems)
+    dialogue.set("slimes", slimes)
+    self:keeper_say("")
+end
+
+-- Queues a section of the Keeper's screenplay ("" = the floor briefing). A line still on screen
+-- is cut short; the queued section starts once that conversation has ended (see update).
+function Dungeon:keeper_say(section)
+    local keeper = scene.find("Keeper")
+    if not keeper then return end
+    if keeper:is_talking() then dialogue.stop() end
+    self.keeper_next = section
+end
+
+function Dungeon:pump_keeper()
+    if self.keeper_next == nil then return end
+    local keeper = scene.find("Keeper")
+    if keeper and not keeper:is_talking() and keeper:talk(self.keeper_next) then self.keeper_next = nil end
 end
 
 function Dungeon:respawn_hero()
@@ -238,8 +268,16 @@ function Dungeon:move_slime(a, dt, hero_x, hero_y)
 end
 
 function Dungeon:update(dt)
+    self:pump_keeper()
     if self.won then
+        if not self.thanked and dialogue.get("farewell") then
+            self.thanked = true
+            self:banner(string.format("Dungeon cleared! The Keeper briefed you on %d / %d floors. Press R to play again",
+                dialogue.get("briefed") or 0, self.floors))
+        end
         if input.action_pressed("restart") then
+            self.thanked = false
+            dialogue.set("farewell", nil)
             self.level, self.lives_left, self.won = 0, self.lives, false
             self:banner(nil)
             self:next_floor()
@@ -309,6 +347,7 @@ function Dungeon:update(dt)
             self:clear_actors()
             log.info("Dungeon cleared!")
             self:banner("Dungeon cleared! Press R to play again")
+            self:keeper_say("cleared")
         else
             self:next_floor()
             self:banner(string.format("Floor %d", self.level))

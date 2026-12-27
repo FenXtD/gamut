@@ -261,6 +261,7 @@ struct ScriptHost::Impl {
             std::string error;         // compile error, reported once
             Entity player;
             float shown{0};            // characters typed out so far
+            float held{0};             // seconds the fully typed line has been shown (auto_advance)
             int selected{0};           // highlighted choice
             float prev_move{0};        // move_y last frame, for one step per push
             Entity speaker;            // speaking object (lip sync, expression)

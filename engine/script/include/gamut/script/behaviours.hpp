@@ -331,6 +331,9 @@ struct ConversationComponent {
     bool once{false};                // only the first conversation
     std::string prompt;              // shown in range; empty = "Press E to talk"
     float text_speed{45.0f};         // characters per second; 0 = whole line at once
+    // Seconds a fully typed line stays before the next one follows by itself; 0 = wait for
+    // Interact. Choices still wait for the player (ADR-1337).
+    float auto_advance{0.0f};
     bool lip_sync{true};             // speakers move their mouths (LipSync)
     bool expressions{true};          // set the speaker Animator's "expression" from the emotion
     bool gaze{true};                 // participants with Eyes look at whoever speaks (ADR-0362)

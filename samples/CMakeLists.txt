@@ -15,7 +15,7 @@ if(GAMUT_BUILD_TESTS)
             -DSCENE=scenes/autoplay.vscene
             -DFRAMES=36000
             -DSEED=1
-            "-DEXPECT=Dungeon cleared!;Floor 3 / 3"
+            "-DEXPECT=Dungeon cleared!;Floor 3 / 3;The Keeper briefed you on 3 / 3 floors"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sample_test.cmake)
     set_tests_properties(gamut_sample_dungeon_crawler PROPERTIES LABELS samples TIMEOUT 300)
 

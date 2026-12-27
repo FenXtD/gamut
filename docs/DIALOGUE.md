@@ -203,6 +203,11 @@ E during typing shows the whole line). While the box is open the player stands s
 movement, looking, jumping, shooting and its own scripts' input are held (untick **Lock Player** to
 let it walk during the conversation).
 
+Set **Auto Advance** to a number of seconds and each line, once typed out, moves on by itself after
+that long (E still skips ahead); choices always wait for the player (ADR-1337). Narrators, barks
+and briefings use it: the Dungeon Crawler sample's Keeper (`samples/dungeon_crawler`) briefs the
+hero on every floor with `keeper:talk()` and Auto Advance, so the headless autoplay never waits.
+
 - Speakers are the objects with those names; use **Speakers** (`Guard=Gate Guard; You=Player`)
   when they differ. A speaker moves its mouth with the words (lip sync) and its Animator's
   `expression` parameter follows the emotion in parentheses: `smile`, `happy`, `laugh` (2),

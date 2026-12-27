@@ -1415,6 +1415,48 @@ TEST_CASE("behaviours: visual scripts hurt, heal, score and win through ready-ma
     CHECK(gr->state == GameState::Won);
 }
 
+TEST_CASE("behaviours: a Conversation with auto_advance moves on by itself but waits at choices (ADR-1337)") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    const Entity p = g.player_2d({0, 0.6f});
+    const Entity keeper = g.sprite("Keeper", {1, 0.5f});
+    auto& cv = g.scene.world().add<ConversationComponent>(keeper);
+    cv.script = "Keeper: One.\n"
+                "Keeper: Two.\n"
+                "* Ready -> go\n"
+                "# go\n"
+                "Keeper: Three.\n";
+    cv.text_speed = 0;
+    cv.press_to_talk = false;
+    cv.auto_advance = 0.5f;
+    const auto text = [&]() -> std::string {
+        const Entity root = g.scene.find_by_name("Dialogue (Conversation)");
+        if (root.is_null() || g.scene.children(root).empty()) return {};
+        const Entity b = g.scene.children(root).front();
+        if (!g.scene.world().get<gameui::UiRectComponent>(b)->visible) return {};
+        for (const Entity c : g.scene.children(b))
+            if (g.scene.world().get<scene::Name>(c)->value == "Text")
+                return g.scene.world().get<gameui::UiTextComponent>(c)->text;
+        return {};
+    };
+    (void)p;
+    g.run(5);
+    REQUIRE(g.scene.world().get<ConversationComponent>(keeper)->talking);
+    CHECK(text() == "One.");
+    g.run(20); // 0.33 s: still showing
+    CHECK(text() == "One.");
+    g.run(20); // past 0.5 s: the next line follows without a press
+    CHECK(text() == "Two.");
+    g.run(120); // reaches the choice and waits there
+    CHECK(g.scene.world().get<ConversationComponent>(keeper)->talking);
+    g.hold("E", 3);
+    g.run(2);
+    CHECK(text() == "Three.");
+    g.run(60); // the last line ends the conversation by itself
+    CHECK_FALSE(g.scene.world().get<ConversationComponent>(keeper)->talking);
+    CHECK(g.scene.world().get<ConversationComponent>(keeper)->conversations == 1);
+}
+
 TEST_CASE("behaviours: a Conversation plays a screenplay with choices, variables, events and speakers") {
     Game g;
     g.ground_2d({0, -0.5f}, {40, 1});

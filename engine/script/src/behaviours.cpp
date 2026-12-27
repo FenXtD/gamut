@@ -267,6 +267,8 @@ void register_behaviour_components() {
             .field(&CV::once, "once", {.tooltip = "Only the first conversation"})
             .field(&CV::prompt, "prompt", {.tooltip = "Shown when close; empty = \"Press E to talk\""})
             .field(&CV::text_speed, "text_speed", {.min = 0, .max = 2000, .speed = 1, .tooltip = "Characters per second; 0 = whole line at once"})
+            .field(&CV::auto_advance, "auto_advance",
+                   {.min = 0, .max = 600, .speed = 0.05f, .tooltip = "Seconds a typed-out line stays before the next follows by itself; 0 = wait for Interact (E). Choices always wait"})
             .field(&CV::lip_sync, "lip_sync", {.tooltip = "Speakers move their mouths with the words"})
             .field(&CV::expressions, "expressions", {.tooltip = "Speakers' faces follow the line's emotion (smile, frown, surprise)"})
             .field(&CV::sound, "sound", {.tooltip = "Played when each line appears", .hint = "audio"})
@@ -2208,6 +2210,7 @@ void conversations(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
 
         const auto begin_line = [&] {
             t.shown = cfg.text_speed > 0 ? 0.0f : 1e9f;
+            t.held = 0;
             t.selected = 0;
             const auto& line = t.runner->line();
             const Entity sp = speaker_entity(s, cfg, tr, t.player, line.speaker);
@@ -2326,6 +2329,12 @@ void conversations(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
                     if (t.shown < total) {
                         t.shown = total; // first press finishes the typing
                     } else {
+                        t.runner->advance();
+                        settle(true);
+                    }
+                } else if (cfg.auto_advance > 0 && t.shown >= total) { // ADR-1337
+                    t.held += dt;
+                    if (t.held >= cfg.auto_advance) {
                         t.runner->advance();
                         settle(true);
                     }

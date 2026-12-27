@@ -219,6 +219,51 @@
             1,
             1
           ]
+        },
+        "Tags": {
+          "tags": "Player"
+        }
+      }
+    },
+    {
+      "uuid": "5568168e-916b-40ab-b6f9-0f80cae077cc",
+      "name": "Keeper",
+      "components": {
+        "Conversation": {
+          "dialogue": "dialogue/keeper.vdlg",
+          "script": "",
+          "start": "",
+          "speakers": "",
+          "player_tag": "Player",
+          "range": 0,
+          "press_to_talk": true,
+          "once": false,
+          "prompt": "",
+          "text_speed": 60,
+          "auto_advance": 2.5,
+          "lip_sync": false,
+          "expressions": false,
+          "sound": "",
+          "gaze": false,
+          "lock_player": false
+        },
+        "Transform": {
+          "position": [
+            -100,
+            -100,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
         }
       }
     },
