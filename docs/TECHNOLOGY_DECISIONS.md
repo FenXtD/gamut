@@ -13640,3 +13640,16 @@ ADR-1325 fixed the same pattern in the 2D grid with a local helper.
 - **Tests:** math tests cover NaN, infinities, the int limits and both rounding directions. A 2D avoidance test puts agents at ±1e30 and NaN positions and checks that an agent at the origin keeps its velocity. These are undefined-behaviour fixes, so the tests passed before on this hardware; the sanitizer CI job is what would have flagged the old code.
 - **Not yet converted:** other casts of this kind may remain in code not listed here.
 
+### ADR-1333: Drop stale background version control status
+
+**Status:** Accepted
+
+**Context:** the Version Control panel reads `git status` on a worker thread every few seconds (ADR-1189). A commit, pull or manual refresh reads it synchronously on the UI thread. When frames are slow, a periodic read can start before a commit and finish after it. Its result was applied anyway and put the committed files back in the list until the next refresh. `gamut_editor_tests_4of4` failed this way on the Linux Release editor lane in runs 52072555693 and 52092414239, where four software Vulkan processes shared the runner.
+
+**Decision:**
+- **Start time:** each status result records when git was asked. The editor keeps the start time of the newest status it applied.
+- **Dropped results:** a background result that started before the applied status is discarded. Synchronous refreshes are always applied.
+
+**Consequences:**
+- **Display:** the file list no longer goes back to an older state. A dropped read costs one refresh interval before the next periodic read.
+- **Test:** the Version Control editor test waits for any refresh started before its commit and checks that the list stays empty.

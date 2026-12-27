@@ -171,6 +171,10 @@ void Editor::vcs_refresh_caches(bool everything) {
 Status Editor::vcs_apply_refresh(VcsRefreshResult r, bool everything) {
     vcs_refreshed_ = std::chrono::steady_clock::now();
     if (!project_ || project_->root() != r.root) return {}; // the project changed meanwhile
+    // A background status read before a newer synchronous refresh (a commit, a pull, the
+    // Refresh button) would put back files that are already committed: drop it (ADR-1333).
+    if (!everything && r.started < vcs_status_read_) return {};
+    vcs_status_read_ = r.started;
     if (!r.status) {
         vcs_refresh_caches(true);
         vcs_message_ = r.status.error().message;

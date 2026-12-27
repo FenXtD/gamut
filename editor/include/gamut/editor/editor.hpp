@@ -3792,8 +3792,10 @@ private:
         Result<project::VcsStatus> status{project::VcsStatus{}};
         bool merging{false};
         std::string refs;
+        std::chrono::steady_clock::time_point started{std::chrono::steady_clock::now()}; // when git was asked
     };
     std::future<VcsRefreshResult> vcs_refresh_job_;
+    std::chrono::steady_clock::time_point vcs_status_read_{}; // start of the newest applied status
     std::string vcs_refs_; // HEAD and every ref at the last refresh
     Status vcs_apply_refresh(VcsRefreshResult r, bool everything);
     void vcs_refresh_caches(bool everything);

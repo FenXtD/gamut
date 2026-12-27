@@ -5495,6 +5495,10 @@ TEST_CASE("editor: Version Control panel starts git, summarises scene changes, c
     CHECK_FALSE(ed.vcs_commit("  ").ok());
     REQUIRE(ed.vcs_commit("New project").ok());
     CHECK(ed.vcs()->files.empty());
+    // Slow frames can start the periodic refresh before the commit; its stale status is dropped
+    // rather than putting the committed files back (ADR-1333).
+    REQUIRE(ed.vcs_background_refresh_finished(30000));
+    CHECK(ed.vcs()->files.empty());
 
     // The periodic refresh reads the status on a worker thread (ADR-1189).
     REQUIRE(fs::write_text_atomic(root / "notes.txt", "hello\n").ok());
