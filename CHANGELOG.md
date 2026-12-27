@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: scenes with extremely deep parent chains no longer crash when reparented, saved or destroyed, and load in linear time; game UI layout stops at 256 nesting levels instead of overflowing the stack (ADR-1328).
 - Fixed: dialogue conditions nested more than 128 levels deep (parentheses, `!` or `-` chains, or very long sums) are a parse error instead of a stack overflow that crashed the game (ADR-1327).
 
 ## [0.3.0-rc.1] - 2026-12-27

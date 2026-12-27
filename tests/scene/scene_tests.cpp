@@ -500,3 +500,23 @@ TEST_CASE("scene: transient entities and their descendants are not saved") {
     CHECK(sub[1]["next"].as_string() == s.uuid(last).to_string()); // Keep -> Last, skipping Generated
     CHECK(sub[1]["uuid"].as_string() == s.uuid(keep).to_string());
 }
+
+TEST_CASE("scene: a very deep hierarchy is walked without recursion (ADR-1328)") {
+    // A chain this deep overflowed the stack in set_parent's depth fix-up, destroy and save.
+    constexpr int kDepth = 300000;
+    Scene scene;
+    const Entity top = scene.create("Top");
+    Entity root = scene.create("Root");
+    Entity e = root;
+    for (int i = 0; i < kDepth; ++i) e = scene.create("Link", e);
+    const Entity leaf = e;
+    REQUIRE(scene.set_parent(root, top)); // re-depths the whole chain
+    CHECK(scene.world().get<Hierarchy>(leaf)->depth == static_cast<std::uint32_t>(kDepth + 1));
+    const auto saved = scene.save();
+    CHECK(saved["entities"].as_array().size() == static_cast<std::size_t>(kDepth + 2));
+    Scene loaded;
+    REQUIRE(loaded.load(saved));
+    CHECK(loaded.world().get<Hierarchy>(loaded.find(scene.uuid(leaf)))->depth == static_cast<std::uint32_t>(kDepth + 1));
+    scene.destroy(top);
+    CHECK_FALSE(scene.world().alive(leaf));
+}

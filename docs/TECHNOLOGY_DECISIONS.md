@@ -13553,3 +13553,18 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Limits:** about 64 levels of parentheses (each level costs `expr` and `unary`), and binary chains of up to 128 operators. Hand-written dialogue conditions are far below both.
 - **Tests:** the `dialogue expressions` case checks all four deep inputs and that 40 levels of parentheses and a 100-term sum still evaluate. The gameplay suite passes 66 of 66 cases locally (Debug).
 
+### ADR-1328: Deep scene hierarchies are walked without recursion
+
+**Status:** Accepted
+
+**Context:** scene files are content, and nothing limits how deeply entities nest. `Scene::fix_depth`, `collect_subtree` and `collect_persistent` (used by `set_parent`, `destroy`, `save` and `save_subtree`), the prefab `collect` and `collect_parts` helpers and game UI layout (`children`, `shift`) recursed once per level. Reproduced locally (Debug): `set_parent` on the root of a 300 000-entity chain crashed with SIGSEGV, as did `gameui::layout` on a 300 000-deep element chain. Loading the saved chain then took over three minutes and had not finished, because `set_parent` checked for cycles by walking every ancestor of the new parent (quadratic in depth).
+
+**Decision:**
+- **Explicit stacks:** the depth fix-up, both subtree collectors (now sharing `collect_preorder`) and both prefab helpers use an explicit stack. They keep the order the recursion produced: parents first, children in sibling order. `fix_depth` returns at once for a leaf, the common case when an entity is created, without allocating.
+- **Leaf fast path:** `is_descendant(e, ancestor)` returns false at once when `ancestor` has no children. Saved scenes list parents before children, so every child is still a leaf when the loader attaches it, and loading is linear.
+- **UI depth cap:** UI layout is recursive by nature (each child needs its parent's rect), so it stops at 256 levels. Deeper elements are not laid out, drawn or hit-tested. Hand-built menus are a few levels deep.
+
+**Consequences:**
+- **Tests:** `scene: a very deep hierarchy is walked without recursion` builds a 300 000-entity chain, reparents it, saves it, reloads it and destroys it (6.3 s in a local Debug build). `ui: layout stops at 256 levels` lays out a 300 000-deep chain. Both crashed before the fix. The scene suite passes 60 of 60 cases and the game UI suite 43 of 43 locally (Debug).
+- **Still recursive:** Studio tools and skeleton-bounded animation and physics code; see KNOWN_LIMITATIONS. A file that lists children before their parents still loads in quadratic time.
+

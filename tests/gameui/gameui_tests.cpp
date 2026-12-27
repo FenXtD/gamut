@@ -1374,3 +1374,18 @@ TEST_CASE("ui: use_safe_area round-trips through the canvas schema") {
     REQUIRE(schema->load(&old, json::Value::object()).ok());
     CHECK_FALSE(old.use_safe_area);
 }
+
+TEST_CASE("ui: layout stops at 256 levels instead of overflowing the stack (ADR-1328)") {
+    register_components();
+    Scene s;
+    set_screen_size(s, {1280, 720});
+    const Entity c = canvas(s);
+    UiRectComponent r;
+    r.size = {10, 10};
+    Entity e = c;
+    std::vector<Entity> chain;
+    for (int i = 0; i < 300000; ++i) chain.push_back(e = element(s, e, "Nested", r));
+    layout(s);
+    CHECK(s.world().get<UiStateComponent>(chain[100])->order > 0);   // laid out and drawn
+    CHECK(s.world().get<UiStateComponent>(chain[100000])->order == 0); // past the limit
+}

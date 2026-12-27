@@ -347,6 +347,7 @@ private:
     // collect_subtree without Transient entities and their descendants.
     void collect_persistent(Entity e, std::vector<Entity>& out) const;
     void fix_depth(Entity e, std::uint32_t depth);
+    void collect_preorder(Entity e, std::vector<Entity>& out, bool skip_transient) const;
     [[nodiscard]] Status load_components(Entity e, const json::Value& comps);
     [[nodiscard]] Status load_entities(const json::Value& entities, std::vector<Entity>& created);
 

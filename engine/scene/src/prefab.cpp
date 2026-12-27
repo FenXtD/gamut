@@ -171,9 +171,16 @@ struct Content {
 };
 
 // Depth-first, parents first, sibling order (the order of Scene::save_subtree).
+// Iterative, so a very deep hierarchy cannot overflow the call stack (ADR-1328).
 void collect(const Scene& scene, Entity e, std::vector<Entity>& out) {
-    out.push_back(e);
-    for (const Entity c : scene.children(e)) collect(scene, c, out);
+    std::vector<Entity> stack{e};
+    while (!stack.empty()) {
+        const Entity x = stack.back();
+        stack.pop_back();
+        out.push_back(x);
+        const auto kids = scene.children(x);
+        stack.insert(stack.end(), kids.rbegin(), kids.rend());
+    }
 }
 
 // Builds prefab snapshots for `root`'s subtree, giving `root` the local uuid `root_local` and
@@ -242,15 +249,24 @@ Prefab build(const Scene& scene, Entity root, const Uuid& root_local, const Pref
 }
 
 // Parts of the instance rooted at `root` by local uuid (nested instance roots are not entered).
+// Same pre-order as a recursive walk, with an explicit stack (ADR-1328).
 void collect_parts(const Scene& scene, Entity e, std::unordered_map<Uuid, Entity, UuidHash>& parts,
                    std::vector<Entity>& all_parts) {
-    for (const Entity c : scene.children(e)) {
+    std::vector<Entity> stack;
+    const auto push_children = [&](Entity x) {
+        const auto kids = scene.children(x);
+        stack.insert(stack.end(), kids.rbegin(), kids.rend());
+    };
+    push_children(e);
+    while (!stack.empty()) {
+        const Entity c = stack.back();
+        stack.pop_back();
         if (scene.world().has<PrefabInstance>(c)) continue;
         if (const PrefabPart* p = scene.world().get<PrefabPart>(c)) {
             parts.emplace(p->source, c);
             all_parts.push_back(c);
         }
-        collect_parts(scene, c, parts, all_parts);
+        push_children(c);
     }
 }
 

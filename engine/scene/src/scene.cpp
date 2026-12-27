@@ -430,25 +430,47 @@ void Scene::unlink(Entity child) {
     h->parent = h->prev_sibling = h->next_sibling = kNullEntity;
 }
 
+// The hierarchy walks below use an explicit stack: scene files are content, and a parent chain
+// a few hundred thousand entities deep overflowed the call stack when they recursed (ADR-1328).
 void Scene::fix_depth(Entity e, std::uint32_t depth) {
     Hierarchy* h = world_.get<Hierarchy>(e);
     h->depth = depth;
-    for (Entity c = h->first_child; !c.is_null(); c = world_.get<Hierarchy>(c)->next_sibling) fix_depth(c, depth + 1);
+    if (h->first_child.is_null()) return; // the common case: a new leaf
+    std::vector<Entity> stack{e};
+    while (!stack.empty()) {
+        const Hierarchy* ph = world_.get<Hierarchy>(stack.back());
+        stack.pop_back();
+        for (Entity c = ph->first_child; !c.is_null();) {
+            Hierarchy* ch = world_.get<Hierarchy>(c);
+            ch->depth = ph->depth + 1;
+            if (!ch->first_child.is_null()) stack.push_back(c);
+            c = ch->next_sibling;
+        }
+    }
+}
+
+// Depth-first, parents first, children in sibling order; `skip_transient` drops transient
+// entities together with their subtrees.
+void Scene::collect_preorder(Entity e, std::vector<Entity>& out, bool skip_transient) const {
+    std::vector<Entity> stack{e};
+    while (!stack.empty()) {
+        const Entity x = stack.back();
+        stack.pop_back();
+        if (skip_transient && world_.has<TransientComponent>(x)) continue;
+        out.push_back(x);
+        const Hierarchy* h = world_.get<Hierarchy>(x);
+        if (!h) continue;
+        // Pushed last child first so the first child is popped first.
+        for (Entity c = h->last_child; !c.is_null(); c = world_.get<Hierarchy>(c)->prev_sibling) stack.push_back(c);
+    }
 }
 
 void Scene::collect_subtree(Entity e, std::vector<Entity>& out) const {
-    out.push_back(e);
-    const Hierarchy* h = world_.get<Hierarchy>(e);
-    if (!h) return;
-    for (Entity c = h->first_child; !c.is_null(); c = world_.get<Hierarchy>(c)->next_sibling) collect_subtree(c, out);
+    collect_preorder(e, out, false);
 }
 
 void Scene::collect_persistent(Entity e, std::vector<Entity>& out) const {
-    if (world_.has<TransientComponent>(e)) return;
-    out.push_back(e);
-    const Hierarchy* h = world_.get<Hierarchy>(e);
-    if (!h) return;
-    for (Entity c = h->first_child; !c.is_null(); c = world_.get<Hierarchy>(c)->next_sibling) collect_persistent(c, out);
+    collect_preorder(e, out, true);
 }
 
 void Scene::destroy(Entity e) {
@@ -463,6 +485,10 @@ void Scene::destroy(Entity e) {
 }
 
 bool Scene::is_descendant(Entity e, Entity ancestor) const noexcept {
+    // A leaf is nobody's ancestor. This keeps loading linear: entities arrive parents first, so
+    // each child is still a leaf when it is attached and the walk up a deep chain is skipped
+    // (ADR-1328).
+    if (const Hierarchy* ah = world_.get<Hierarchy>(ancestor); ah && ah->first_child.is_null()) return false;
     for (Entity p = parent(e); !p.is_null(); p = parent(p))
         if (p == ancestor) return true;
     return false;

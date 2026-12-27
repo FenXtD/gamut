@@ -123,8 +123,22 @@ struct Walker {
         }
     }
 
+    // Layout recurses once per level; elements nested deeper than this are not laid out, drawn or
+    // hit-tested, instead of overflowing the stack on a pathological scene (ADR-1328).
+    static constexpr std::uint32_t kMaxDepth = 256;
+    std::uint32_t nest{0};
+    struct Nest {
+        std::uint32_t& n;
+        explicit Nest(std::uint32_t& v) : n(++v) {}
+        ~Nest() { --n; }
+        Nest(const Nest&) = delete;
+        Nest& operator=(const Nest&) = delete;
+    };
+
     // Lays out the element children of `parent` (with resolved rect `pr`).
     void children(Entity parent, const Rect& pr, const Rect& clip, bool visible, float opacity) {
+        if (nest >= kMaxDepth) return;
+        const Nest guard(nest);
         ecs::World& w = scene.world();
         const auto* lay = w.get<UiLayoutComponent>(parent);
         float cursor = lay ? lay->padding * scale : 0.0f;
@@ -210,6 +224,8 @@ struct Walker {
 
     // Moves the laid-out descendants of `e` by (dx, dy) pixels; clips inside them follow.
     void shift(Entity e, float dx, float dy, const Rect& view_clip) {
+        if (nest >= kMaxDepth) return; // shift starts inside children(), so it shares the budget
+        const Nest guard(nest);
         for_children(e, [&](Entity c) {
             if (scene.world().has<UiCanvasComponent>(c)) return;
             if (auto* ds = scene.world().get<UiStateComponent>(c)) {
