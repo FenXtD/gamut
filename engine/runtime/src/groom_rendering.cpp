@@ -259,20 +259,32 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
     }
     // Local shadow lights (ADR-1283): a point or spot light whose range reaches the view can
     // throw the shadow of hair outside the view into it, so such hair stays while its box is in
-    // the light's range. The range sphere is a conservative stand-in for a spot light's cone.
+    // the light's range (and, for a spot light, its cone).
     struct LocalCaster {
         Vec3 position;
         float range;
+        Vec3 axis{};          // spot direction; zero for a point light
+        float cos_angle{-1};  // spot outer half-angle
+        float sin_angle{0};
     };
     std::vector<LocalCaster> local_casters;
     if (cull && rs.local_shadows) {
-        const auto add = [&](Vec3 p, float range, bool shadows, float intensity) {
-            if (!shadows || !(intensity > 0) || !(range > 0) || !std::isfinite(range)) return;
-            const Vec3 r{range, range, range};
-            if (view_frustum.intersects(Aabb{p - r, p + r})) local_casters.push_back({p, range});
+        const auto add = [&](LocalCaster l, bool shadows, float intensity) {
+            if (!shadows || !(intensity > 0) || !(l.range > 0) || !std::isfinite(l.range)) return;
+            const Vec3 r{l.range, l.range, l.range};
+            if (view_frustum.intersects(Aabb{l.position - r, l.position + r})) local_casters.push_back(l);
         };
-        for (const auto& l : renderer.added_point_lights()) add(l.position, l.range, l.cast_shadows, l.intensity);
-        for (const auto& l : renderer.added_spot_lights()) add(l.position, l.range, l.cast_shadows, l.intensity);
+        for (const auto& l : renderer.added_point_lights()) add({l.position, l.range}, l.cast_shadows, l.intensity);
+        for (const auto& l : renderer.added_spot_lights()) {
+            LocalCaster c{l.position, l.range};
+            const float half = std::isfinite(l.outer_angle) ? std::clamp(l.outer_angle, 0.0f, 3.1415926f) : 3.1415926f;
+            if (length(l.direction) > 1e-6f && half < 1.5707963f) { // wider cones: the range sphere
+                c.axis = normalize(l.direction);
+                c.cos_angle = std::cos(half);
+                c.sin_angle = std::sin(half);
+            }
+            add(c, l.cast_shadows, l.intensity);
+        }
     }
     const auto in_view = [&](const Aabb& b) {
         if (!cull || !b.valid()) return true;
@@ -282,7 +294,15 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
         for (const LocalCaster& l : local_casters) {
             const Vec3 d{std::max(std::fabs(l.position.x - c.x) - e.x, 0.0f), std::max(std::fabs(l.position.y - c.y) - e.y, 0.0f),
                          std::max(std::fabs(l.position.z - c.z) - e.z, 0.0f)};
-            if (dot(d, d) <= l.range * l.range) return true; // the box reaches into the light's range
+            if (dot(d, d) > l.range * l.range) continue; // the box is out of the light's range
+            if (l.cos_angle <= -1.0f) return true;
+            // Spot: the box's bounding sphere against the cone (outside only when the sphere
+            // lies wholly beyond the cone's slanted side or behind its apex).
+            const Vec3 v = c - l.position;
+            const float radius = length(e), along = dot(v, l.axis);
+            if (along < -radius) continue;
+            const float across = length(v - l.axis * along);
+            if (across * l.cos_angle - along * l.sin_angle <= radius) return true;
         }
         return false;
     };

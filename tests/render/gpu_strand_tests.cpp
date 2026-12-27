@@ -593,6 +593,22 @@ TEST_CASE("gpu strands: Groom components draw through scene extraction with dist
         runtime::ExtractStats lamp_far;
         (void)shoot(away, "groom_lamp_far", lamp_far);
         CHECK(lamp_far.groom_strands == 0);
+        // A spot light at the same place: aimed at the view it leaves the hair behind it out;
+        // aimed back at the hair it keeps it.
+        s.world().get<scene::Transform>(lamp)->position = {0, 1.8f, 1.5f};
+        auto* spot = s.world().get<scene::LightComponent>(lamp);
+        spot->type = scene::LightComponent::Type::Spot;
+        spot->outer_angle_degrees = 30.0f;
+        s.world().get<scene::Transform>(lamp)->rotation = math::Quat::axis_angle({0, 1, 0}, 3.14159265f); // shines along +z
+        s.update_transforms();
+        runtime::ExtractStats spot_away;
+        (void)shoot(away, "groom_spot_away", spot_away);
+        CHECK(spot_away.groom_strands == 0);
+        s.world().get<scene::Transform>(lamp)->rotation = math::Quat{}; // shines along -z, at the head
+        s.update_transforms();
+        runtime::ExtractStats spot_at;
+        (void)shoot(away, "groom_spot_at", spot_at);
+        CHECK(spot_at.groom_strands > 0);
         s.destroy(lamp);
         s.world().get<scene::LightComponent>(sun)->shadows = true;
         sun_t->rotation = math::Quat::axis_angle({1, 0, 0}, -0.9f);
