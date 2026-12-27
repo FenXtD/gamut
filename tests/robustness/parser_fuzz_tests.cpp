@@ -15,6 +15,12 @@
 //                           before running it (to recover the input behind a crash)
 // A failing input is written to <temp>/gamut_fuzz_failures/<target>-<iteration>.bin.
 #include "gamut/gameui/localization.hpp"
+#include "gamut/assets/ies.hpp"
+#include "gamut/groom/groom.hpp"
+#include "gamut/human/human.hpp"
+#include "gamut/text/text.hpp"
+#include "gamut/traffic/traffic.hpp"
+#include "gamut/world/world.hpp"
 #include "gamut/ai/ai.hpp"
 #include "gamut/animation/controller.hpp"
 #include "gamut/animation/sprite.hpp"
@@ -902,5 +908,127 @@ TEST_CASE("fuzz: network configuration strings") {
         auto c = net::parse_conditions(as_text(b));
         ok = c.ok();
         return verdict(c);
+    });
+}
+
+// ---- worlds, roads, grooms, photometry, MakeHuman and fonts (ADR-1275) ----------------------
+
+TEST_CASE("fuzz: world partitions and road networks") {
+    world::WorldDesc w;
+    w.name = "Fuzz World";
+    w.layers.push_back({"night", false});
+    for (int i = 0; i < 3; ++i) {
+        world::CellDesc c;
+        c.id = Uuid::generate();
+        c.name = "cell " + std::to_string(i);
+        c.scene = "worlds/cell_" + std::to_string(i) + ".vscene";
+        c.bounds = {{static_cast<float>(i) * 64.0f, 0, 0}, {static_cast<float>(i) * 64.0f + 64.0f, 32.0f, 64.0f}};
+        if (i == 2) c.layers = {"night"};
+        w.cells.push_back(std::move(c));
+    }
+    const std::vector<json::Value> worlds = {world::world_to_json(w)};
+    fuzz_json("world", worlds, [](const json::Value& doc, bool& ok) {
+        auto r = world::parse_world(doc);
+        ok = r.ok();
+        return verdict(r);
+    });
+    fuzz_bytes("world", {to_bytes(json::stringify(worlds[0], false))}, [](const Bytes& b, bool& ok) {
+        auto doc = json::parse(as_text(b));
+        if (!doc) return verdict(doc);
+        auto r = world::parse_world(*doc);
+        ok = r.ok();
+        return verdict(r);
+    });
+
+    const std::vector<json::Value> roads = {traffic::road_network_to_json(traffic::grid_network(3, 2, 50.0f)),
+                                            traffic::road_network_to_json(traffic::grid_network(2, 2, 20.0f, 2))};
+    fuzz_json("roads", roads, [](const json::Value& doc, bool& ok) {
+        auto r = traffic::parse_road_network(doc);
+        ok = r.ok();
+        return verdict(r);
+    });
+    fuzz_bytes("roads", {to_bytes(json::stringify(roads[0], false))}, [](const Bytes& b, bool& ok) {
+        auto r = traffic::parse_road_network(as_text(b));
+        ok = r.ok();
+        return verdict(r);
+    });
+}
+
+TEST_CASE("fuzz: groom documents") {
+    groom::Groom g;
+    g.name = "fuzz";
+    groom::Layer l;
+    l.name = "scalp";
+    l.style = groom::region_style(groom::Region::Scalp);
+    for (int i = 0; i < 4; ++i) {
+        groom::Guide gd;
+        gd.root = {static_cast<float>(i) * 0.01f, 0.1f, 0};
+        gd.normal = {0, 1, 0};
+        gd.bary = {1, 0, 0};
+        for (std::uint32_t k = 0; k <= l.style.segments; ++k) gd.points.push_back({gd.root.x, gd.root.y + static_cast<float>(k) * 0.02f, 0});
+        l.guides.push_back(std::move(gd));
+    }
+    g.layers.push_back(std::move(l));
+    if (auto v = groom::validate(g); !v) FAIL(v.error().message);
+    const std::vector<json::Value> seeds = {groom::to_json(g), groom::to_json(groom::Groom{})};
+    fuzz_json("groom", seeds, [](const json::Value& doc, bool& ok) {
+        auto r = groom::from_json(doc);
+        ok = r.ok();
+        return verdict(r);
+    });
+}
+
+TEST_CASE("fuzz: IES photometric profiles") {
+    const std::vector<Bytes> seeds = {
+        to_bytes("IESNA:LM-63-2002\r\n[TEST] downlight\r\nTILT=NONE\r\n1 1200 2.0 4 1 1 2 0.1 0.1 0.05\r\n1.0 1.0 15\r\n"
+                 "0 30 60 90\r\n0\r\n500 400 100 0\r\n"),
+        to_bytes("IESNA91\nTILT=NONE\n1 -1 1 2 3 1 2 0 0 0\n1 1 10\n0 180\n0 45 90\n100 100\n200 200\n300 300\n"),
+        to_bytes("IESNA:LM-63-1995\nTILT=INCLUDE\n1\n3\n0 45 90\n1 0.9 0.8\n1 -1 1 1 1 1 2 0 0 0\n1 1 10\n0\n0\n42\n")};
+    fuzz_bytes("ies", seeds, [](const Bytes& b, bool& ok) {
+        auto p = assets::parse_ies(as_text(b));
+        ok = p.ok();
+        if (ok) {
+            (void)p->sample(45.0f, 30.0f);
+            (void)assets::ies_cookie_image(*p, 16);
+        }
+        return verdict(p);
+    });
+}
+
+TEST_CASE("fuzz: MakeHuman models, targets and clothes") {
+    const std::vector<Bytes> mhm = {to_bytes("version v1.1.1\nname Ada Example\nskinMaterial skins/default.mhmat\n"
+                                             "modifier macrodetails/Gender 0.000000\nmodifier macrodetails/Age 0.687500\n"
+                                             "modifier nose/nose-trans-down|up 0.250000\nmodifier macrodetails-height/Height 0.600000\n")};
+    fuzz_bytes("mhm", mhm, [](const Bytes& b, bool& ok) {
+        auto r = human::parse_mhm(as_text(b));
+        ok = r.ok();
+        return verdict(r);
+    });
+    const std::vector<Bytes> targets = {to_bytes("# comment\n\n12 0.1 -0.2 0.3\n7 1 2 3 extra\r\n")};
+    fuzz_bytes("mh_target", targets, [](const Bytes& b, bool& ok) {
+        auto r = human::parse_target(as_text(b));
+        ok = r.ok();
+        return verdict(r);
+    });
+    const std::vector<Bytes> objs = {to_bytes("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+                                              "g body\nf 1/1 2/2 3/3 4/4\n")};
+    fuzz_bytes("mh_obj", objs, [](const Bytes& b, bool& ok) {
+        auto r = human::parse_obj(as_text(b));
+        ok = r.ok();
+        return verdict(r);
+    });
+}
+
+TEST_CASE("fuzz: font files") {
+    const Bytes inter = read_file(source_path("third_party/fonts/inter/Inter-Medium.ttf"));
+    REQUIRE(inter.size() > 1000);
+    fuzz_bytes("font", {inter}, [](const Bytes& b, bool& ok) {
+        auto f = text::Font::create(b, "fuzz");
+        ok = f.ok();
+        if (ok) {
+            (void)(*f)->has_glyph(U'A');
+            (void)(*f)->has_glyph(U'\u0416');
+        }
+        return verdict(f);
     });
 }

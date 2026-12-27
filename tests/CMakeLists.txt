@@ -149,6 +149,7 @@ gamut_add_test(gamut_robustness_tests
         robustness/parser_fuzz_tests.cpp
     DEPS GAMUT::Project GAMUT::Assets GAMUT::Net GAMUT::Terrain GAMUT::Sequencer GAMUT::Ai
          GAMUT::Tilemap GAMUT::Animation GAMUT::Gameplay GAMUT::Graph GAMUT::Render GAMUT::Audio
+         GAMUT::World GAMUT::Traffic GAMUT::Groom GAMUT::Human GAMUT::Text
     LABELS robustness)
 target_compile_definitions(gamut_robustness_tests PRIVATE GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
     GAMUT_MINIAUDIO_DATA_DIR="${GAMUT_MINIAUDIO_DIR}/data"

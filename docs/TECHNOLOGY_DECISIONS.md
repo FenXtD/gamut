@@ -12721,3 +12721,21 @@ past it. Callers with smaller inputs can lower it like the other limits.
 **Consequences:** Worst-case memory for a parse is about 512 MiB of values. A legitimate document
 with more than 16M values (no shipped format comes close; the largest repository file has far
 fewer) needs a caller that raises the limit.
+
+### ADR-1275: Fuzz the remaining untrusted loaders
+
+**Status:** Accepted
+
+**Context:** `gamut_robustness_tests` mutates seeds for every loader of project files, packs,
+saves and imports, but world partitions, road networks, groom documents, IES profiles, MakeHuman
+files and fonts (all read from downloaded projects or asset packs) had no target.
+
+**Decision:** Add targets for `world::parse_world` (JSON and bytes), `traffic::parse_road_network`
+(JSON and bytes), `groom::from_json`, `assets::parse_ies` (then sampling and cookie baking),
+`human::parse_mhm`, `parse_target` and `parse_obj`, and `text::Font::create` on Inter Medium
+(then glyph lookups). Seeds come from the engine's writers and the existing tests' samples.
+
+**Consequences:** 3,000 iterations per target ran clean in a Debug build without sanitizers; the
+CI sanitizer lanes run them under ASan and UBSan at the default 300. Rigs (`.mhskel` with `.mhw`)
+and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing and cmap lookups
+(no shaping or rasterising of mutated faces).

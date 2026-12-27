@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Tests: the parser fuzz suite now covers world partitions (`.vworld`), road networks (`.vroads`), groom documents, IES profiles, MakeHuman `.mhm`, target and OBJ files, and fonts (ADR-1275).
 - Security: the JSON parser refuses documents with more than 16M values (`ParseLimits::max_values`), so a hostile 256 MiB file of tiny elements can no longer allocate several GiB (ADR-1274).
 - Fixed: the multiplayer tutorial's freeze tag aims where the player's Robot faces instead of the root's fixed heading, plays the freeze sound once per machine rather than once per player, and no longer claims velocity is replicated.
 - Fixed: the server's per-client message rate limit now refills by elapsed time, so a server below 60 fps no longer flags or kicks clients that stay within `message_rate` (ADR-1273).
