@@ -13412,3 +13412,22 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Regression tests:** `tests/gameplay/curve_tests.cpp` (a value of `1e39` and a time of `-1e300`), `tests/animation/sprite_atlas_tests.cpp` (a pivot of `1e39`) and `tests/ai/ai_tests.cpp` (a curve point of `1e39`). All four checks failed with the engine changes reverted. With the fix, the ai (22), gameplay (66) and animation (165) test cases all pass (Debug, 2-core Linux).
 - **Not changed:** values computed at run time are not filtered here, as in ADR-1318.
 
+### ADR-1320: 2D grid sampling stays defined for far and non-finite positions
+
+**Status:** Accepted
+
+**Context:** `Grid2D` (`engine/navigation/src/grid2d.cpp`) sampled a segment every third of a cell along its full length. The sample count and the cell lookups were float-to-int conversions with no range check.
+- **Undefined behaviour:** a segment longer than about 7e8 cells, or a NaN endpoint, converted an out-of-range float to `int`. On x86 that produced `INT_MIN`, so `line_of_sight` sampled only the two endpoints and reported clear sight through a wall.
+- **Stall:** shorter but still far segments were sampled cell by cell. `find_path` to a goal 1e8 units away took the straight-line check through more than a billion samples.
+- **Reach:** path goals come from game code and agent destinations, so this was a game-logic hazard rather than a content-file one.
+
+**Decision:**
+- **Clipping:** `line_of_sight` and `max_cost_along` clip the segment to the grid rectangle, widened by one cell, before sampling. Cells outside the grid never block and cost 1, so the clipped part gives the same answer, in at most about three samples per cell of the grid's width plus height.
+- **Lookups:** `blocked_at` and `cost_at` range-check the floored float before converting it.
+- **Search bound:** `nearest_free` caps its ring search at `max(w, h)`, which is entirely outside the grid.
+- **Non-finite endpoints:** a non-finite endpoint has no line of sight.
+
+**Consequences:**
+- **Regression test:** `nav2d: huge and non-finite positions are sampled safely (ADR-1320)` checks four things: a segment from -1e30 to 1e30 through a wall is blocked, a parallel one past it is clear, a NaN endpoint has no sight, and two far-goal `find_path` calls finish within a second. With the engine change reverted, three of the checks failed: the wall segment, the NaN endpoint and the time budget. All 42 navigation test cases pass with the fix (Debug, 2-core Linux).
+- **Unchanged inside the grid:** sampling density on segments inside the grid is unchanged, so existing paths are the same.
+

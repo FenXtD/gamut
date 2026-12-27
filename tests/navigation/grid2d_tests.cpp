@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -153,6 +154,29 @@ TEST_CASE("nav2d: blocked start or goal snaps to the nearest free cell; too larg
     const Status st = huge.build(big);
     CHECK_FALSE(st.ok());
     CHECK_FALSE(huge.valid());
+}
+
+TEST_CASE("nav2d: huge and non-finite positions are sampled safely (ADR-1320)") {
+    Scene s;
+    wall(s, {0, 0}, {2, 2});
+    Navigator2D nav;
+    REQUIRE(nav.build(s).ok());
+    const Grid2D& g = *nav.grid();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    // A segment from far outside the grid still hits the wall it crosses, and misses the one it passes.
+    CHECK_FALSE(g.line_of_sight({-1e30f, 0}, {1e30f, 0}));
+    CHECK_FALSE(g.line_of_sight({-1e9f, 0.25f}, {3, 0.25f}));
+    CHECK(g.line_of_sight({-1e30f, 50}, {1e30f, 50}));
+    CHECK_FALSE(g.line_of_sight({nan, 0}, {0, 5}));
+    CHECK_FALSE(g.blocked_at({1e30f, 0}));
+    CHECK_FALSE(g.blocked_at({nan, nan}));
+    // A far goal used to walk a third of a cell at a time for the whole distance.
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<math::Vec2> path;
+    (void)nav.find_path({-3, 0}, {1e8f, 0}, path);
+    (void)nav.find_path({-3, 0}, {nan, 0}, path);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(ms < 1000.0 * kNavTimeScale);
 }
 
 TEST_CASE("nav2d: agents walk around walls; the grid rebuilds when a wall appears") {

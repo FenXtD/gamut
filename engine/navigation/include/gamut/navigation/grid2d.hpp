@@ -124,6 +124,10 @@ private:
     [[nodiscard]] float cell_cost(int i) const noexcept { return cost_.empty() ? 1.0f : cost_[static_cast<std::size_t>(i)]; }
     // Highest cell cost sampled along a to b (1 without costs).
     [[nodiscard]] float max_cost_along(math::Vec2 a, math::Vec2 b) const noexcept;
+    // Range-safe cell lookups and segment sampling for huge or non-finite positions (ADR-1320).
+    [[nodiscard]] int axis_cell(float offset, int n) const noexcept;
+    [[nodiscard]] bool clip_to_grid(math::Vec2 a, math::Vec2 d, float& t0, float& t1) const noexcept;
+    [[nodiscard]] int sample_steps(float length) const noexcept;
     int w_{0}, h_{0};
     float cell_{0.25f};
     bool diagonal_{true};

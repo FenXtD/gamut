@@ -192,23 +192,64 @@ bool Grid2D::blocked(int x, int y) const noexcept {
     return blocked_[static_cast<std::size_t>(y) * static_cast<std::size_t>(w_) + static_cast<std::size_t>(x)] != 0;
 }
 
+// Cell coordinate along one axis, or -1 outside [0, n). The comparison is made on the float, so a
+// huge or NaN position never reaches an out-of-range float-to-int conversion (ADR-1320).
+int Grid2D::axis_cell(float offset, int n) const noexcept {
+    const float c = std::floor(offset / cell_);
+    return (c >= 0.0f && c < static_cast<float>(n)) ? static_cast<int>(c) : -1;
+}
+
 bool Grid2D::blocked_at(Vec2 p) const noexcept {
-    return blocked(static_cast<int>(std::floor((p.x - origin_.x) / cell_)), static_cast<int>(std::floor((p.y - origin_.y) / cell_)));
+    const int x = axis_cell(p.x - origin_.x, w_), y = axis_cell(p.y - origin_.y, h_);
+    return x >= 0 && y >= 0 && blocked(x, y);
+}
+
+bool Grid2D::clip_to_grid(Vec2 a, Vec2 d, float& t0, float& t1) const noexcept {
+    // Liang-Barsky against the grid rectangle widened by one cell. Outside cells never block and
+    // cost 1, so only the inside part of a segment needs sampling.
+    t0 = 0.0f;
+    t1 = 1.0f;
+    const float lo[2] = {origin_.x - cell_, origin_.y - cell_};
+    const float hi[2] = {origin_.x + static_cast<float>(w_ + 1) * cell_, origin_.y + static_cast<float>(h_ + 1) * cell_};
+    const float p0[2] = {a.x, a.y}, dd[2] = {d.x, d.y};
+    for (int k = 0; k < 2; ++k) {
+        if (!std::isfinite(p0[k]) || !std::isfinite(dd[k])) return false;
+        if (dd[k] == 0.0f) {
+            if (p0[k] < lo[k] || p0[k] > hi[k]) return false;
+            continue;
+        }
+        float ta = (lo[k] - p0[k]) / dd[k], tb = (hi[k] - p0[k]) / dd[k];
+        if (ta > tb) std::swap(ta, tb);
+        t0 = std::max(t0, ta);
+        t1 = std::min(t1, tb);
+        if (!(t0 <= t1)) return false;
+    }
+    return true;
+}
+
+int Grid2D::sample_steps(float length) const noexcept {
+    // A third of a cell per step. The clipped length is at most the widened grid's diagonal, but
+    // the bound keeps the conversion defined whatever the inputs.
+    const double limit = 3.0 * (static_cast<double>(w_) + static_cast<double>(h_) + 4.0) + 1.0;
+    const double s = std::ceil(static_cast<double>(length) / (static_cast<double>(cell_) / 3.0));
+    return (s >= 1.0) ? static_cast<int>(std::min(s, limit)) : 1;
 }
 
 float Grid2D::cost_at(Vec2 p) const noexcept {
-    const int x = static_cast<int>(std::floor((p.x - origin_.x) / cell_)), y = static_cast<int>(std::floor((p.y - origin_.y) / cell_));
-    if (cost_.empty() || x < 0 || y < 0 || x >= w_ || y >= h_) return 1.0f;
+    const int x = axis_cell(p.x - origin_.x, w_), y = axis_cell(p.y - origin_.y, h_);
+    if (cost_.empty() || x < 0 || y < 0) return 1.0f;
     return cost_[static_cast<std::size_t>(y) * static_cast<std::size_t>(w_) + static_cast<std::size_t>(x)];
 }
 
 float Grid2D::max_cost_along(Vec2 a, Vec2 b) const noexcept {
     if (cost_.empty()) return 1.0f;
     const Vec2 d{b.x - a.x, b.y - a.y};
-    const int steps = std::max(1, static_cast<int>(std::ceil(len2(d) / (cell_ / 3.0f))));
+    float t0 = 0.0f, t1 = 1.0f;
+    if (!clip_to_grid(a, d, t0, t1)) return 1.0f;
+    const int steps = sample_steps(len2(d) * (t1 - t0));
     float m = 1.0f;
     for (int i = 0; i <= steps; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        const float t = t0 + (t1 - t0) * static_cast<float>(i) / static_cast<float>(steps);
         m = std::max(m, cost_at({a.x + d.x * t, a.y + d.y * t}));
     }
     return m;
@@ -216,10 +257,13 @@ float Grid2D::max_cost_along(Vec2 a, Vec2 b) const noexcept {
 
 bool Grid2D::line_of_sight(Vec2 a, Vec2 b) const noexcept {
     const Vec2 d{b.x - a.x, b.y - a.y};
-    const float l = len2(d);
-    const int steps = std::max(1, static_cast<int>(std::ceil(l / (cell_ / 3.0f))));
+    // Non-finite endpoints have no line of sight.
+    if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(b.x) || !std::isfinite(b.y)) return false;
+    float t0 = 0.0f, t1 = 1.0f;
+    if (!clip_to_grid(a, d, t0, t1)) return true; // misses the grid: nothing blocks it
+    const int steps = sample_steps(len2(d) * (t1 - t0));
     for (int i = 0; i <= steps; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        const float t = t0 + (t1 - t0) * static_cast<float>(i) / static_cast<float>(steps);
         if (blocked_at({a.x + d.x * t, a.y + d.y * t})) return false;
     }
     return true;
@@ -227,9 +271,11 @@ bool Grid2D::line_of_sight(Vec2 a, Vec2 b) const noexcept {
 
 std::optional<Vec2> Grid2D::nearest_free(Vec2 p, float max_distance) const {
     if (!blocked_at(p)) return p;
-    const int cx = static_cast<int>(std::floor((p.x - origin_.x) / cell_));
-    const int cy = static_cast<int>(std::floor((p.y - origin_.y) / cell_));
-    const int reach = std::max(1, static_cast<int>(std::ceil(max_distance / cell_)));
+    // p is blocked, so it lies inside the grid. Ring max(w, h) is entirely outside the grid, where
+    // no cell is blocked, so no search needs to go further (ADR-1320).
+    const int cx = axis_cell(p.x - origin_.x, w_), cy = axis_cell(p.y - origin_.y, h_);
+    const double want = std::ceil(static_cast<double>(max_distance) / static_cast<double>(cell_));
+    const int reach = want >= 1.0 ? static_cast<int>(std::min(want, static_cast<double>(std::max(w_, h_)))) : 1;
     std::optional<Vec2> best;
     float best_d = 1e30f;
     for (int ring = 1; ring <= reach; ++ring) {
