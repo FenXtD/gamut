@@ -406,6 +406,8 @@ struct GpuParticleParams {
     std::array<math::Vec4, 8> field_pos{};  // xyz position, w strength
     std::array<math::Vec4, 8> field_axis{}; // xyz unit axis, w radius (0 = everywhere)
     std::array<math::Vec4, 8> field_misc{}; // x kind (0 attract, 1 vortex, 2 wind), y falloff, z pull
+    std::array<math::Vec4, 8> field_right{}; // ADR-1287: xyz box right axis, w shape (0 sphere, 1 box)
+    std::array<math::Vec4, 8> field_half{};  // xyz box half extents (right, axis, their cross)
 };
 struct GpuParticleEmitter {
     std::uint64_t key{0};        // stable per emitter; selects the renderer's GPU state

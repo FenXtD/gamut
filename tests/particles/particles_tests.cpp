@@ -1783,6 +1783,44 @@ TEST_CASE("particles are pulled by attract fields and pushed by wind; force_fiel
     for (const Billboard& b : billboards_of(s, e)) CHECK(near(b.position.y, 0, 1e-4f));
 }
 
+TEST_CASE("box force fields act inside an oriented, scaled box and fade to its faces (ADR-1287)") {
+    // A wind box 4 x 2 x 2 m turned 90 degrees about Z: its +Y (the wind) points along -X.
+    Scene s;
+    const Entity f = field_at(s, {10, 0, 0}, ForceFieldKind::Wind, 6);
+    auto& c = *s.world().get<ParticleForceFieldComponent>(f);
+    c.shape = ForceFieldShape::Box;
+    c.size = {4, 2, 2};
+    c.falloff = false;
+    auto& t = *s.world().get<scene::Transform>(f);
+    t.rotation = math::Quat::axis_angle({0, 0, 1}, math::kPi * 0.5f);
+    t.scale = {1, 2, 1}; // doubles the box along its own Y (world X): 4 m long
+    s.update_transforms();
+    const std::vector<ForceField> fields = gather_force_fields(s);
+    REQUIRE(fields.size() == 1);
+    CHECK(fields[0].shape == ForceFieldShape::Box);
+    CHECK(near(fields[0].half_extents.x, 2));
+    CHECK(near(fields[0].half_extents.y, 2));
+    CHECK(near(fields[0].half_extents.z, 1));
+    // Box +X (4 m) runs along world Y, box +Y (wind, 2 x 2 m scaled) along world -X, box Z along Z.
+    Vec3 a = force_field_acceleration(fields, {10 + 1.9f, 1.9f, 0.9f});
+    CHECK(near(a.x, -6));
+    CHECK(near(a.y, 0));
+    CHECK(near(force_field_acceleration(fields, {10 + 2.1f, 0, 0}).x, 0)); // beyond the scaled length
+    CHECK(near(force_field_acceleration(fields, {10, 2.1f, 0}).x, 0));     // beyond its width
+    CHECK(near(force_field_acceleration(fields, {10, 0, 1.1f}).x, 0));     // above its depth
+    // Falloff fades towards the nearest face: half way to a face, half strength.
+    c.falloff = true;
+    const std::vector<ForceField> faded = gather_force_fields(s);
+    CHECK(near(force_field_acceleration(faded, {10, 0, 0}).x, -6));
+    CHECK(near(force_field_acceleration(faded, {10, 0, 0.5f}).x, -3));
+    // A degenerate (flat) box does nothing; the radius is ignored for boxes.
+    c.size = {4, 0, 2};
+    CHECK(near(math::length(force_field_acceleration(gather_force_fields(s), {10, 0, 0})), 0));
+    c.size = {4, 2, 2};
+    c.radius = 0.01f;
+    CHECK(near(force_field_acceleration(gather_force_fields(s), {10, 1.5f, 0}).x, -6 * 0.25f));
+}
+
 TEST_CASE("vortex fields swirl particles around the field's up axis") {
     Scene s;
     const Entity e = still_emitter(s, 1);
@@ -1996,7 +2034,9 @@ TEST_CASE("force fields and the new emitter fields serialize") {
     c.inherit_velocity = 0.5f;
     c.tint_min = {0.5f, 0.25f, 1, 1};
     c.force_fields = false;
-    field_at(s, {1, 2, 3}, ForceFieldKind::Vortex, 7, 9);
+    const Entity ff = field_at(s, {1, 2, 3}, ForceFieldKind::Vortex, 7, 9);
+    s.world().get<ParticleForceFieldComponent>(ff)->shape = ForceFieldShape::Box;
+    s.world().get<ParticleForceFieldComponent>(ff)->size = {1, 2, 3};
     register_components();
     const std::string text = json::stringify(s.save());
     Scene r;
@@ -2018,6 +2058,8 @@ TEST_CASE("force fields and the new emitter fields serialize") {
         CHECK(x.kind == ForceFieldKind::Vortex);
         CHECK(near(x.strength, 7));
         CHECK(near(x.radius, 9));
+        CHECK(x.shape == ForceFieldShape::Box);
+        CHECK(near(x.size.z, 3));
     });
     CHECK(found);
     CHECK(field);

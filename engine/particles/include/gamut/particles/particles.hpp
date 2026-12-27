@@ -214,13 +214,18 @@ enum class ForceFieldKind : std::uint8_t {
     Vortex,  // swirls around the +Y axis (negative strength turns the other way); `pull` draws inward
     Wind,    // pushes along +Y (gusts, updrafts, fans)
 };
+// Where a field acts (ADR-1287): a sphere of `radius`, or a box of `size` oriented and scaled
+// by the entity (fans, updraft columns, wind tunnels, corridors).
+enum class ForceFieldShape : std::uint8_t { Sphere, Box };
 struct ParticleForceFieldComponent {
     bool enabled{true};
     ForceFieldKind kind{ForceFieldKind::Attract};
     float strength{5};   // acceleration in m/s^2 at the centre
-    float radius{5};     // metres of influence; 0 = everywhere
-    bool falloff{true};  // fade linearly to nothing at the radius
+    float radius{5};     // Sphere: metres of influence; 0 = everywhere
+    bool falloff{true};  // fade linearly to nothing at the radius (Box: at the faces)
     float pull{0};       // Vortex: extra acceleration towards the axis (m/s^2)
+    ForceFieldShape shape{ForceFieldShape::Sphere};
+    math::Vec3 size{4, 4, 4}; // Box: edge lengths in entity space (the entity's scale applies)
 };
 // A field resolved to world space for one update.
 struct ForceField {
@@ -231,6 +236,9 @@ struct ForceField {
     float radius{0};
     bool falloff{true};
     float pull{0};
+    ForceFieldShape shape{ForceFieldShape::Sphere};
+    math::Vec3 right{1, 0, 0};    // Box: unit entity +X (the box's third axis is cross(right, axis))
+    math::Vec3 half_extents{};    // Box: world half sizes along right, axis and their cross
 };
 // Fields one update applies (the nearest to the scene origin are not preferred: scene order).
 constexpr std::size_t kMaxForceFields = 8;

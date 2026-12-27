@@ -377,8 +377,20 @@ Vec3 force_field_acceleration(std::span<const ForceField> fields, const Vec3& p)
         const ForceField& f = fields[i];
         const Vec3 d = p - f.position;
         const float dist = math::length(d);
-        if (f.radius > 0 && dist > f.radius) continue;
-        const float w = f.falloff && f.radius > 0 ? 1.0f - dist / f.radius : 1.0f;
+        float w = 1.0f;
+        if (f.shape == ForceFieldShape::Box) { // ADR-1287: inside the oriented box, fading to its faces
+            const Vec3 h = f.half_extents;
+            if (!(h.x > 0) || !(h.y > 0) || !(h.z > 0)) continue;
+            const Vec3 fwd = math::cross(f.right, f.axis);
+            const float u = std::fabs(math::dot(d, f.right)) / h.x, v = std::fabs(math::dot(d, f.axis)) / h.y,
+                        s = std::fabs(math::dot(d, fwd)) / h.z;
+            const float edge = std::max({u, v, s});
+            if (edge > 1.0f) continue;
+            if (f.falloff) w = 1.0f - edge;
+        } else {
+            if (f.radius > 0 && dist > f.radius) continue;
+            if (f.falloff && f.radius > 0) w = 1.0f - dist / f.radius;
+        }
         switch (f.kind) {
         case ForceFieldKind::Attract:
             if (dist > 1e-4f) a = a - d * (f.strength * w / dist);
@@ -405,6 +417,17 @@ std::vector<ForceField> gather_force_fields(Scene& scene) {
         f.position = m.transform_point({0, 0, 0});
         const Vec3 up = m.transform_vector({0, 1, 0});
         f.axis = math::length(up) > 1e-6f ? math::normalize(up) : Vec3{0, 1, 0};
+        f.shape = c.shape;
+        if (c.shape == ForceFieldShape::Box) { // ADR-1287
+            const Vec3 x = m.transform_vector({1, 0, 0}), z = m.transform_vector({0, 0, 1});
+            const Vec3 right = x - f.axis * math::dot(x, f.axis); // orthonormal even under shear
+            f.right = math::length(right) > 1e-6f ? math::normalize(right) : Vec3{1, 0, 0};
+            const auto half = [](float edge, float scale) {
+                const float v = 0.5f * std::fabs(edge) * scale;
+                return std::isfinite(v) ? v : 0.0f;
+            };
+            f.half_extents = {half(c.size.x, math::length(x)), half(c.size.y, math::length(up)), half(c.size.z, math::length(z))};
+        }
         f.kind = c.kind;
         f.strength = c.strength;
         f.radius = std::max(0.0f, c.radius);
@@ -1264,6 +1287,8 @@ void register_components() {
             .field(&FF::radius, "radius", {.min = 0, .max = 1e4f, .speed = 0.05f, .tooltip = "Metres of influence; 0 = everywhere"})
             .field(&FF::falloff, "falloff", {.tooltip = "Fade to nothing at the radius"})
             .field(&FF::pull, "pull", {.min = -1e4f, .max = 1e4f, .speed = 0.1f, .tooltip = "Vortex: extra pull towards the axis (m/s^2)"})
+            .enumeration(&FF::shape, "shape", {"sphere", "box"}, {.tooltip = "Sphere of radius, or a box of size that turns and scales with the entity"})
+            .field(&FF::size, "size", {.min = 0, .max = 1e4f, .speed = 0.05f, .tooltip = "Box: edge lengths in metres before the entity's scale"})
             .commit();
     });
 }

@@ -1229,7 +1229,7 @@ TEST_CASE("gpu particles: speed and spin curves over life match the CPU referenc
     dev.destroy(target);
 }
 
-TEST_CASE("gpu particles: force fields and per-particle tints match the CPU reference (ADR-0346)") {
+TEST_CASE("gpu particles: force fields (sphere and box) and per-particle tints match the CPU reference (ADR-0346, ADR-1287)") {
     GAMUT_REQUIRE_COMPUTE_OR_SKIP();
     auto& ctx = *gpu().ctx;
     auto& dev = ctx.device();
@@ -1260,6 +1260,17 @@ TEST_CASE("gpu particles: force fields and per-particle tints match the CPU refe
         g.kind = particles::ForceFieldKind::Wind;
         g.strength = 3;
         g.radius = 0;
+        // ADR-1287: a turned, scaled box that pulls the plume towards its centre, fading to its faces.
+        const scene::Entity b = fx.s.create("Box");
+        auto& bt = *fx.s.world().get<scene::Transform>(b);
+        bt.position = {0.2f, 0.7f, 0.1f};
+        bt.rotation = math::Quat::axis_angle(math::normalize(math::Vec3{1, 0, 1}), 0.5f);
+        bt.scale = {1, 1.5f, 1};
+        auto& bx = fx.s.world().add<particles::ParticleForceFieldComponent>(b);
+        bx.kind = particles::ForceFieldKind::Attract;
+        bx.shape = particles::ForceFieldShape::Box;
+        bx.size = {1.2f, 0.8f, 1.0f};
+        bx.strength = 5;
     }
     runtime::GpuAssetCache assets(ctx, nullptr);
     auto sr = SceneRenderer::create(ctx);
@@ -1278,7 +1289,7 @@ TEST_CASE("gpu particles: force fields and per-particle tints match the CPU refe
         fx.ps.update(fx.s, 1.0f / 60.0f);
         fx.s.update_transforms();
         const particles::GpuEmitterView v = fx.view();
-        REQUIRE(v.fields.size() == 2);
+        REQUIRE(v.fields.size() == 3);
         const auto& c = fx.emitter();
         for (auto& p : ref)
             if (p.age < p.life) particles::gpu_integrate(c, p, static_cast<float>(v.time - last), last, v.fields, v.world);

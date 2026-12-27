@@ -4769,8 +4769,9 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         Vec4 tint_min{1, 1, 1, 1}, tint_max{1, 1, 1, 1}; // ADR-0346 (flag 32: tint varies)
         std::array<Vec4, 8> field_pos{}, field_axis{}, field_misc{};
         std::array<std::uint32_t, 4> field_meta{};
+        std::array<Vec4, 8> field_right{}, field_half{}; // ADR-1287 box fields
     };
-    static_assert(sizeof(ParticleSimUniforms) == 1248);
+    static_assert(sizeof(ParticleSimUniforms) == 1504);
     struct GpuParticleJob {
         const GpuParticleState* state;
         std::uint32_t spawns;
@@ -4923,6 +4924,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                     u.field_pos[f] = g.field_pos[f];
                     u.field_axis[f] = g.field_axis[f];
                     u.field_misc[f] = g.field_misc[f];
+                    u.field_right[f] = g.field_right[f];
+                    u.field_half[f] = g.field_half[f];
                 }
                 u.field_meta = {nf, 0u, 0u, 0u};
                 u.meta = {0u, 0u, st.serial, flags};

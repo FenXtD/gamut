@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: box-shaped particle force fields (`shape` box with `size`, turned and scaled by the entity) on CPU and GPU emitters, for fans, updraft columns and wind tunnels (ADR-1287).
 - Added: terrains paint up to 16 layers (was 4). Layers 4..15 have their own texture, tint, tiling, normal map, cliff projection and hex tiling in three new inspector folds, and each pixel blends its four heaviest layers in one pass through texture arrays; `.vterrain` version 5 stores the extra layers only when they are used. OpenGL ES still draws layers 0..3 (ADR-1286).
 - Added: foot placement probes the toe as well as the ankle, so feet stand on step edges instead of sinking their toes into the step, pitch along slopes from the two ground points, and keep their animated orientation instead of tipping with the knee bend (ADR-1285).
 - Added: cloth self- and cloth-cloth collision; turn on `self_collision` and a sheet folding over itself or landing on another stacks instead of passing through (ADR-1284).

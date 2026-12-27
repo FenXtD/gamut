@@ -73,6 +73,8 @@ layout(std140, set = 2, binding = 0) uniform Params {
     vec4 field_axis[8]; // xyz unit axis, w radius (0 = everywhere)
     vec4 field_misc[8]; // x kind (0 attract, 1 vortex, 2 wind), y falloff (1/0), z vortex pull
     uvec4 field_meta;   // x field count
+    vec4 field_right[8]; // ADR-1287: xyz box right axis, w shape (0 sphere, 1 box)
+    vec4 field_half[8];  // xyz box half extents along right, axis and cross(right, axis)
 } u;
 
 float key_time(vec4 v[2], uint i) { return v[i >> 2u][i & 3u]; }
@@ -156,10 +158,21 @@ vec3 field_accel(vec3 p) {
         vec3 d = p - u.field_pos[i].xyz;
         float dist = length(d);
         float radius = u.field_axis[i].w;
-        if (radius > 0.0 && dist > radius) continue;
-        float w = (u.field_misc[i].y > 0.5 && radius > 0.0) ? 1.0 - dist / radius : 1.0;
-        float strength = u.field_pos[i].w;
         vec3 axis = u.field_axis[i].xyz;
+        float w = 1.0;
+        if (u.field_right[i].w > 0.5) { // box (ADR-1287)
+            vec3 h = u.field_half[i].xyz;
+            if (!(h.x > 0.0) || !(h.y > 0.0) || !(h.z > 0.0)) continue;
+            vec3 right = u.field_right[i].xyz;
+            vec3 fwd = cross(right, axis);
+            float edge = max(max(abs(dot(d, right)) / h.x, abs(dot(d, axis)) / h.y), abs(dot(d, fwd)) / h.z);
+            if (edge > 1.0) continue;
+            if (u.field_misc[i].y > 0.5) w = 1.0 - edge;
+        } else {
+            if (radius > 0.0 && dist > radius) continue;
+            if (u.field_misc[i].y > 0.5 && radius > 0.0) w = 1.0 - dist / radius;
+        }
+        float strength = u.field_pos[i].w;
         uint kind = uint(u.field_misc[i].x + 0.5);
         if (kind == 0u) {
             if (dist > 1e-4) a -= d * (strength * w / dist);

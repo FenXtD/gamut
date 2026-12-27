@@ -3560,6 +3560,8 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
                 p.field_pos[f] = {ff.position.x, ff.position.y, ff.position.z, ff.strength};
                 p.field_axis[f] = {ff.axis.x, ff.axis.y, ff.axis.z, ff.radius};
                 p.field_misc[f] = {static_cast<float>(ff.kind), ff.falloff ? 1.0f : 0.0f, ff.pull, 0.0f};
+                p.field_right[f] = {ff.right.x, ff.right.y, ff.right.z, ff.shape == particles::ForceFieldShape::Box ? 1.0f : 0.0f};
+                p.field_half[f] = {ff.half_extents.x, ff.half_extents.y, ff.half_extents.z, 0.0f};
             }
             if (e.trail_lifetime > 0 && std::isfinite(e.trail_lifetime)) { // trails (ADR-0110)
                 p.trail_points = std::clamp<std::uint32_t>(e.trail_max_points, 2, 64);
