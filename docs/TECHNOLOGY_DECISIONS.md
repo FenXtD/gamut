@@ -13289,3 +13289,23 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Short release path:** the GPU suites then ran on CI's Release and Debug builds, not on the packaged RelWithDebInfo binaries.
 - **Not changed:** the sanitizer jobs keep `--parallel 2` because of ASan and TSan memory use, and macOS shards still share `~/Library/Application Support/Gamut`, because `user_data_dir` reads `HOME` there.
 
+
+### ADR-1313: Cloth self-collision skips rest neighbours up to 1.5 contact distances
+
+**Status:** Accepted
+
+**Context:** Self-collision (ADR-1284) skips pairs of one sheet that are rest neighbours, so the stretch, shear and bend constraints alone keep those apart.
+- **The old cut-off:** a pair was skipped when its rest distance was below twice the contact distance. At the default distance (the grid spacing), pairs two spacings apart sat exactly on that boundary.
+- **Rounding decided:** rest positions are `-hw + u * size`. Whether a two-spacing pair landed just under or just over the boundary depended on float rounding, pair by pair. For the 10 x 24 test curtain, a standalone check found 121 of 253 vertical two-spacing pairs colliding without FMA contraction and 99 with it. Clang contracts by default on arm64.
+- **Effect:** different parts of one sheet, and the same sheet on different platforms, self-collided differently. CI on macOS arm64 failed `cloth self-collision keeps a sheet piling on the floor...` with 6 close pairs (64 without self-collision) where Linux x86-64 had 2 (CI run 52052508634).
+
+**Decision:** skip a same-sheet pair when its rest distance is below 1.5 contact distances (`engine/physics/src/cloth.cpp`).
+- At the default distance this skips edge (1 spacing) and diagonal (1.41 spacings) neighbours, and makes every pair two or more spacings apart collide.
+- 1.5 is not a multiple of any grid offset's length, so no rest pair sits near the cut-off. The nearest lengths are 1.41 and 2.0 spacings.
+
+**Consequences:**
+- **Measured, Debug, 2-core Linux:** the folding curtain went from 2 to 0 close non-neighbour pairs (52 without self-collision), and the two stacked sheets stayed at 0 pairs within 3 cm.
+- **No cost change:** the 16-sheet budget test took 30.5 ms per step before and after (Debug).
+- **All 130 physics tests pass.** macOS arm64 is checked by CI only; no Apple hardware was used here.
+- **Behaviour change:** two-spacing pairs now resist being folded closer than the contact distance, which in-plane constraints did not cover before. A sheet with a large `self_distance` skips more of its own neighbours than before, as it already did.
+- **Still a limitation:** fast folds can still tunnel (KNOWN_LIMITATIONS, Physics).

@@ -163,8 +163,13 @@ std::uint32_t cloth_self_collide(ClothParticles& p, ClothSelfScratch& s) {
                 const float len2 = math::dot(d, d);
                 if (len2 >= distance * distance || len2 < 1e-14f) continue;
                 if (p.owner[i] == p.owner[j]) {
+                    // Rest neighbours closer than 1.5 contact distances (edge and diagonal
+                    // neighbours at the default distance, 1 and 1.41 spacings) are the
+                    // constraints' business. The cut-off is off the grid on purpose: at 2.0 the
+                    // pairs two spacings apart sat exactly on it, and rounding (FMA contraction
+                    // on arm64, ADR-1313) decided pair by pair whether they collided.
                     const math::Vec3 r = p.rest[j] - p.rest[i];
-                    if (math::dot(r, r) < 4.0f * distance * distance) continue;
+                    if (math::dot(r, r) < 2.25f * distance * distance) continue;
                 }
                 const float wj = p.pinned[j] ? 0.0f : 1.0f;
                 const float w = wi + wj;

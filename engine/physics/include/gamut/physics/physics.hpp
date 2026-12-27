@@ -366,7 +366,8 @@ struct ClothComponent {
     bool double_sided{true};          // also draw the back with its own normals
     // Self-collision (ADR-1284): particles keep `self_distance` apart (0 = the grid spacing), so a
     // sheet folding onto itself, or onto another sheet with self_collision on, stacks instead of
-    // passing through. Its own neighbours within twice that at rest are skipped; pins never move.
+    // passing through. Its own neighbours within 1.5 times that at rest are skipped (ADR-1313);
+    // pins never move.
     bool self_collision{false};
     float self_distance{0.0f};
     std::uint32_t layer{0};
