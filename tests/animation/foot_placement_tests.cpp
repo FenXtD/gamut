@@ -295,3 +295,56 @@ TEST_CASE("foot placement: the physics ground probe plants feet on colliders and
     REQUIRE(blocked);
     CHECK(blocked->point.y > 1.0f); // without the ignore the capsule is hit
 }
+
+TEST_CASE("foot placement: heel and toe rays keep feet on step edges and pitch them on slopes (ADR-1285)") {
+    Biped b;
+    const Vec3 rest[2] = {b.ankle(0), b.ankle(1)};
+    Entity toe[2];
+    for (int i = 0; i < 2; ++i) {
+        toe[i] = b.scene.create(i == 0 ? "Toe.L" : "Toe.R", b.foot[i]);
+        b.t(toe[i]).position = {0, -0.08f, -0.12f}; // feet face -Z
+    }
+    const float za = rest[0].z, zt = world_pos(b.scene, toe[0]).z;
+    REQUIRE(zt < za - 0.1f);
+    const float mid = 0.5f * (za + zt);
+    const auto foot_up = [&](int i) { return math::normalize(b.scene.world_matrix(b.foot[i]).transform_vector({0, 1, 0})); };
+
+    SUBCASE("the toe over a step: the foot stands on the step instead of sinking its toe into it") {
+        AnimationSystem sys({.ground = analytic([&](float, float z) { return z < mid ? 0.15f : 0.0f; })});
+        sys.update(b.scene, kDt);
+        CHECK(sys.stats().feet.toes == 2);
+        CHECK(sys.stats().feet.steps == 2);
+        CHECK(b.ankle(0).y == doctest::Approx(rest[0].y + 0.15f).epsilon(0.005));
+        CHECK(world_pos(b.scene, toe[0]).y >= 0.15f - 1e-3f);
+        CHECK(math::dot(foot_up(0), {0, 1, 0}) > 0.999f); // flat on the step, not pitched up
+        SUBCASE("without the toe probe the ankle ray alone misses the step") {
+            for (int i = 0; i < 2; ++i) b.scene.world().get<FootContactComponent>(b.foot[i])->probe_toe = false;
+            sys.update(b.scene, kDt);
+            CHECK(sys.stats().feet.toes == 0);
+            CHECK(b.ankle(0).y == doctest::Approx(rest[0].y).epsilon(0.005));
+            CHECK(world_pos(b.scene, toe[0]).y < 0.15f - 0.1f); // inside the step
+        }
+    }
+    SUBCASE("the heel over a drop: the toe keeps the foot up, the pelvis stays") {
+        AnimationSystem sys({.ground = analytic([&](float, float z) { return z > mid ? -0.3f : 0.0f; })});
+        sys.update(b.scene, kDt);
+        CHECK(sys.stats().feet.steps == 2);
+        CHECK(b.ankle(0).y == doctest::Approx(rest[0].y).epsilon(0.005));
+        CHECK(world_pos(b.scene, b.hips).y == doctest::Approx(1.0f));
+    }
+    SUBCASE("a slope pitches the foot along the heel-toe line even when the ground normal says flat") {
+        const float slope = 0.3f; // rises toward the toes (-Z)
+        AnimationSystem sys({.ground = analytic([&](float, float z) { return -z * slope; })});
+        sys.update(b.scene, kDt);
+        CHECK(sys.stats().feet.steps == 0);
+        const Vec3 n = math::normalize(Vec3{0, 1, slope});
+        CHECK(std::acos(std::clamp(math::dot(foot_up(0), n), -1.0f, 1.0f)) < 0.03f);
+        // The ankle keeps its height over the ground under it, not under the (higher) toe.
+        CHECK(b.ankle(0).y == doctest::Approx(rest[0].y - za * slope).epsilon(0.01));
+    }
+    SUBCASE("the one-step setup names the toe joint") {
+        REQUIRE(remove_foot_placement(b.scene, b.root) == 5);
+        REQUIRE(make_humanoid_foot_placement(b.scene, b.root) == 2);
+        CHECK(b.scene.world().get<FootContactComponent>(b.foot[1])->toe == b.scene.uuid(toe[1]));
+    }
+}

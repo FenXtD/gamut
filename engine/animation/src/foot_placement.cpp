@@ -39,10 +39,14 @@ struct FootRuntime {
     bool grounded{false};
     Vec3 ground_point, ground_normal{kUp};
     Vec3 probe_from, probe_to;
+    bool toe_probed{false}, toe_grounded{false};
+    Vec3 toe_from, toe_to, toe_point;
     bool locked{false};
     Vec3 lock_point;
     float lock_weight{0};   // 1 while locked, fading after release
     Quat tilt{};            // applied after IK
+    Quat anim_rotation{};
+    bool align{false};      // align_to_ground: finish_foot_placement sets the rotation   // animated world rotation, before the knee bend turned it
     Entity root;
 };
 
@@ -79,6 +83,23 @@ Entity placement_root(Scene& scene, Entity e) {
     return {};
 }
 
+// The toe joint probed with the ankle (ADR-1285): the named one, else a child named like a toe or ball.
+Entity toe_joint(Scene& scene, Entity foot, const FootContactComponent& c) {
+    if (!c.probe_toe) return {};
+    if (c.toe != Uuid{}) {
+        const Entity t = scene.find(c.toe);
+        return t.is_null() || t == foot ? Entity{} : t;
+    }
+    for (const Entity ch : scene.children(foot)) {
+        const auto* n = scene.world().get<scene::Name>(ch);
+        if (!n) continue;
+        std::string name(n->value);
+        for (char& ch2 : name) ch2 = static_cast<char>(std::tolower(static_cast<unsigned char>(ch2)));
+        if (name.find("toe") != std::string::npos || name.find("ball") != std::string::npos) return ch;
+    }
+    return {};
+}
+
 bool usable_ik(const IkConstraintComponent* ik) {
     return ik && ik->enabled && ik->solver == IkSolver::TwoBone && ik->target == Uuid{};
 }
@@ -111,6 +132,10 @@ void register_foot_placement_components() {
         scene::Schema<FootContactComponent>("FootContact", "Animation")
             .field(&FootContactComponent::enabled, "enabled")
             .field(&FootContactComponent::lock, "lock", {.tooltip = "May plant (foot locking)"})
+            .field(&FootContactComponent::toe, "toe",
+                   {.tooltip = "Toe joint probed with the ankle (heel and toe); empty = a child named toe or ball",
+                    .hint = "entity"})
+            .field(&FootContactComponent::probe_toe, "probe_toe", {.tooltip = "Probe the toe as well as the ankle"})
             .commit();
     });
 }
@@ -167,22 +192,68 @@ FootPlacementStats prepare_foot_placement(Scene& scene, const GroundProbe& probe
             rt.active = true;
             ++stats.feet;
             const Vec3 anim = world_pos(scene, f);
+            rt.anim_rotation = world_rotation(scene, f);
             const float height = anim.y - root_pos.y; // the animation's foot height above the ground plane
             rt.rest_height = rt.has_prev ? std::min(height, rt.rest_height + 0.05f * std::max(dt, 0.0f)) : height;
             rt.probe_from = anim + kUp * up_len;
             rt.probe_to = anim - kUp * down_len;
             // Without a probe (edit-mode previews) the targets track the animation, so IK leaves the legs alone.
             const auto hit = probe ? probe(rt.probe_from, kUp * -1.0f, up_len + down_len, fp.mask, root) : std::nullopt;
-            rt.grounded = hit.has_value();
+            // The toe (ADR-1285): a second ray under the animated toe joint.
+            const auto* contact_c = world.get<FootContactComponent>(f);
+            const Entity toe = contact_c ? toe_joint(scene, f, *contact_c) : Entity{};
+            std::optional<GroundHit> toe_hit;
+            Vec3 toe_anim{};
+            rt.toe_probed = false;
+            if (!toe.is_null()) {
+                toe_anim = world_pos(scene, toe);
+                const float dx = toe_anim.x - anim.x, dz = toe_anim.z - anim.z;
+                if (dx * dx + dz * dz > 1e-6f) { // a toe straight below the ankle adds nothing
+                    rt.toe_probed = true;
+                    ++stats.toes;
+                    rt.toe_from = toe_anim + kUp * up_len;
+                    rt.toe_to = toe_anim - kUp * down_len;
+                    if (probe) toe_hit = probe(rt.toe_from, kUp * -1.0f, up_len + down_len, fp.mask, root);
+                }
+            }
+            rt.toe_grounded = toe_hit.has_value();
+            if (toe_hit) rt.toe_point = toe_hit->point;
+            rt.grounded = hit.has_value() || toe_hit.has_value();
             float target_offset = 0;
             Vec3 target_normal = kUp;
-            if (hit) {
+            const auto unit_normal = [](const GroundHit& h) { return length(h.normal) > kEps ? normalize(h.normal) : kUp; };
+            if (hit || toe_hit) {
                 ++stats.grounded;
-                rt.ground_point = hit->point;
-                rt.ground_normal = length(hit->normal) > kEps ? normalize(hit->normal) : kUp;
                 // The foot keeps its animated height above the ground it is over, not the root's plane.
-                target_offset = std::clamp(hit->point.y - root_pos.y, -down_len, up_len);
-                target_normal = rt.ground_normal.y > 0 ? rt.ground_normal : kUp;
+                const float heel_off = hit ? hit->point.y - root_pos.y : -1e9f;
+                const float toe_off = toe_hit ? toe_hit->point.y - root_pos.y : -1e9f;
+                const GroundHit& support = !hit || (toe_hit && toe_off > heel_off) ? *toe_hit : *hit;
+                rt.ground_point = support.point;
+                rt.ground_normal = unit_normal(support);
+                float offset = std::max(heel_off, toe_off);
+                Vec3 normal = rt.ground_normal;
+                if (hit && toe_hit) {
+                    const float run = std::sqrt((toe_anim.x - anim.x) * (toe_anim.x - anim.x) +
+                                                (toe_anim.z - anim.z) * (toe_anim.z - anim.z));
+                    const float tilt_lim = std::clamp(fp.max_slope, 0.0f, 89.0f) * std::numbers::pi_v<float> / 180.0f;
+                    const float rise = toe_hit->point.y - hit->point.y;
+                    if (fp.align_to_ground && std::abs(rise) <= run * std::tan(tilt_lim) + 1e-4f) {
+                        // A slope the foot can lie on: the ankle keeps its height over the heel's
+                        // ground and the foot pitches to the heel-toe line (rolled by the heel's normal).
+                        offset = heel_off;
+                        const Vec3 fwd = normalize(toe_hit->point - hit->point);
+                        Vec3 side = cross(unit_normal(*hit), fwd);
+                        if (length(side) < kEps) side = cross(kUp, fwd);
+                        if (length(side) > kEps) {
+                            const Vec3 nn = normalize(cross(fwd, normalize(side)));
+                            if (nn.y > 0) normal = nn;
+                        }
+                    } else if (std::abs(rise) > 1e-4f) {
+                        ++stats.steps; // a step edge: stand on the higher surface, flat to it
+                    }
+                }
+                target_offset = std::clamp(offset, -down_len, up_len);
+                target_normal = normal.y > 0 ? normal : kUp;
             }
             rt.offset += (target_offset - rt.offset) * k;
             rt.normal = normalize(rt.normal + (target_normal - rt.normal) * k);
@@ -239,6 +310,7 @@ FootPlacementStats prepare_foot_placement(Scene& scene, const GroundProbe& probe
             }
             world.get<IkConstraintComponent>(p.foot)->target_position = target;
             rt.tilt = {};
+            rt.align = fp.align_to_ground;
             if (fp.align_to_ground) {
                 Quat q = rotation_between(kUp, rt.normal);
                 const float angle = std::acos(std::clamp(dot(kUp, rt.normal), -1.0f, 1.0f));
@@ -253,15 +325,17 @@ FootPlacementStats prepare_foot_placement(Scene& scene, const GroundProbe& probe
 void finish_foot_placement(Scene& scene) {
     ecs::World& world = scene.world();
     world.each<FootRuntime>([&](Entity f, FootRuntime& rt) {
-        if (!rt.active || rt.tilt == Quat{}) return;
+        if (!rt.active || !rt.align) return;
         auto* t = world.get<scene::Transform>(f);
         const auto* ik = world.get<IkConstraintComponent>(f);
         if (!t || !ik) return;
         const float w = std::clamp(ik->weight, 0.0f, 1.0f);
-        const Quat tilt = w >= 1.0f ? rt.tilt : scale_rotation(rt.tilt, w);
         const Quat parent = world_rotation(scene, scene.parent(f));
+        // The animated world orientation, tilted: the knee bend IK added does not pitch the foot.
         const Quat now = normalize(parent * t->rotation);
-        t->rotation = normalize(parent.conjugate() * normalize(tilt * now));
+        const Quat aligned = normalize(rt.tilt * rt.anim_rotation);
+        const Quat goal = w >= 1.0f ? aligned : slerp(now, aligned, w);
+        t->rotation = normalize(parent.conjugate() * goal);
         detail::set_ik_output_rotation(scene, f, f, t->rotation);
     });
 }
@@ -319,7 +393,12 @@ std::size_t make_humanoid_foot_placement(Scene& scene, Entity root) {
             ik.target_position = world_pos(scene, f);
             world.add<IkConstraintComponent>(f, ik);
         }
-        if (!world.has<FootContactComponent>(f)) world.add<FootContactComponent>(f);
+        if (!world.has<FootContactComponent>(f)) {
+            FootContactComponent contact;
+            // The toe joint (ADR-1285): a child named like a toe or ball becomes the second probe.
+            if (const Entity toe = toe_joint(scene, f, contact); !toe.is_null()) contact.toe = scene.uuid(toe);
+            world.add<FootContactComponent>(f, contact);
+        }
     }
     if (!world.has<FootPlacementComponent>(root)) world.add<FootPlacementComponent>(root);
     if (!pelvis.is_null()) world.get<FootPlacementComponent>(root)->pelvis = scene.uuid(pelvis);
@@ -354,6 +433,7 @@ void foot_placement_lines(Scene& scene, const std::function<void(Vec3, Vec3)>& e
     scene.world().each<FootRuntime>([&](Entity, FootRuntime& rt) {
         if (!rt.active) return;
         emit(rt.probe_from, rt.probe_to);
+        if (rt.toe_probed) emit(rt.toe_from, rt.toe_to);
         if (rt.grounded) {
             constexpr float s = 0.06f;
             const Vec3 g = rt.ground_point;

@@ -61,12 +61,21 @@ struct FootPlacementComponent {
 struct FootContactComponent {
     bool enabled{true};
     bool lock{true}; // may plant (off for a dragging foot or a tail tip)
+    // Heel and toe (ADR-1285): the toe joint is probed too. On a slope the foot pitches to the
+    // line between the two ground points; over a step edge (the two heights differ by more than
+    // `max_slope` can tilt over the foot's length) the foot stays on the higher surface instead
+    // of sinking its toe into the step or overhanging into the drop. Nil = a child named like a
+    // toe or ball, if any; no toe = one ray at the ankle.
+    Uuid toe;
+    bool probe_toe{true};
 };
 
 struct FootPlacementStats {
     std::uint32_t characters{0}; // enabled FootPlacement roots evaluated
     std::uint32_t feet{0};       // feet evaluated
     std::uint32_t grounded{0};   // ...that found ground within the probe
+    std::uint32_t toes{0};       // ...whose toe was probed too (ADR-1285)
+    std::uint32_t steps{0};      // ...held on the higher of two surfaces at a step edge
     std::uint32_t locked{0};     // ...planted by foot locking this frame
     std::uint32_t invalid{0};    // FootContact without a usable TwoBone IKConstraint or root
 };
@@ -91,7 +100,7 @@ std::size_t make_humanoid_foot_placement(scene::Scene& scene, ecs::Entity root);
 // components removed.
 std::size_t remove_foot_placement(scene::Scene& scene, ecs::Entity root);
 
-// Debug lines: the probe ray, the ground point and normal, and a box around a locked foot.
+// Debug lines: the probe rays, the ground points and normal, and a box around a locked foot.
 void foot_placement_lines(scene::Scene& scene, const std::function<void(math::Vec3, math::Vec3)>& emit);
 
 } // namespace gamut::animation
