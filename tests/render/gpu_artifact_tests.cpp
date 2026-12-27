@@ -300,6 +300,23 @@ TEST_CASE("gpu artifacts: thin fence coverage, shimmer and stair-stepping") {
         // one exception is Medium at native scale (FXAA only, no MSAA or TAA): a documented open
         // item (docs/RENDERING_ARTIFACTS.md D6), gated at its measured level so it cannot get worse.
         CHECK(m["coverage_ratio"] > (fxaa_only(rig) ? 0.38 : 0.5));
+        // ADR-1296: with temporal upscaling, the same still fence before the spatial sample weight.
+        if (rig.path_stats()["path.temporal_upscale"] > 0.0) {
+            Rig legacy(c, W, H, [](RenderSettings& st) {
+                plain_settings(st);
+                st.taa_upscale_spatial_weight = false;
+            });
+            const auto lf = legacy.run(40, [](int) { return front_view(); }, fence, 16);
+            auto lm = base_metrics(legacy);
+            const Flicker lfl = flicker(lf, edges);
+            lm["flicker_mean"] = lfl.mean;
+            lm["flicker_p99"] = lfl.p99;
+            lm["edge_mae"] = mae(lf.back(), ref, edges);
+            lm["psnr"] = psnr(lf.back(), ref);
+            lm["coverage_ratio"] = energy(lf.back(), all) / std::max(energy(ref, all), 1e-6);
+            record({"thin_fence", "perspective_spatial_legacy", c, lm});
+            CHECK(m["edge_mae"] < lm["edge_mae"]);
+        }
     }
 }
 
@@ -379,7 +396,7 @@ TEST_CASE("gpu artifacts: ghosting behind moving objects") {
         if (temporal) {
             CHECK(got["tracked"].object_mae < 0.5 * got["untracked"].object_mae);
             CHECK(got["alpha_tested"].object_mae < 0.8 * got["alpha_tested_legacy"].object_mae);
-            // ADR-1291 (docs/RENDERING_ARTIFACTS.md D6): dropping the ring's foreign history shortens
+            // ADR-1291 (docs/RENDERING_ARTIFACTS.md D7): dropping the ring's foreign history shortens
             // the stripe trail behind the object (lavapipe: High@1 23.4 -> 18.4, TAAU Low@0.5 only
             // 38.3 -> 37.0, whose remaining trail is a separate limitation).
             CHECK(got["tracked"].ghost_mae < got["tracked_ring_legacy"].ghost_mae);

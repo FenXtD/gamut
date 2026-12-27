@@ -884,6 +884,10 @@ struct RenderSettings {
     // lowering it), the resolve reconstructs at output resolution from jittered samples instead of
     // upscaling the internal image bilinearly. Off: the TAA history stays at render resolution.
     bool temporal_upscale{true};
+    // ADR-1296: the upscaler weights each frame by how close its jittered sample lands to the output
+    // pixel (FSR 2's spatial sample weight), at the same average weight. false: before ADR-1296 (every
+    // frame at least 30 % of the blend, which averaged far samples of fine detail into grey).
+    bool taa_upscale_spatial_weight{true};
     // Texture mip bias while temporally upscaling (ADR-0141): material textures are sampled with
     // log2(render / output size) + upscale_mip_bias, so the jittered low-resolution samples carry
     // output-resolution texture detail into the history. 0 = render-resolution mips (blurry),
@@ -931,7 +935,7 @@ struct RenderSettings {
     // ADR-1291: background pixels beside a moving object that took its (dilated) motion vector are
     // dropped the next frame when that motion exceeds this many history pixels per frame: their
     // history came from another part of the background and otherwise lingers as a stripe trail
-    // (docs/RENDERING_ARTIFACTS.md D6). 0: off (before ADR-1291).
+    // (docs/RENDERING_ARTIFACTS.md D7). 0: off (before ADR-1291).
     float taa_ring_rejection_px{1.0f};
     float taa_cut_distance{10.0f};
     float taa_cut_angle{1.0472f}; // 60 degrees

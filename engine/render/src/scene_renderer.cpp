@@ -7131,7 +7131,22 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             const bool lockable = usable;
             const float lock = lockable ? S.taa_thin_features : 0.0f;
             tu.lock = {lock, 1.0f / 8.0f, 1.05f, lock > 0.0f ? std::max(S.taa_lock_luma_ratio, 0.0f) : 0.0f};
-            tu.ring = {std::max(S.taa_ring_rejection_px, 0.0f), 0.0f, 0.0f, 0.0f};
+            // ADR-1296: the upscaler weights this frame by mix(5 %, 100 %, w), w its nearest sample's kernel
+            // weight, scaled so the mean over the jitter equals the old blend's mean of (0.3 + 0.7 w): the
+            // response to change stays the same while samples close to the output pixel count more.
+            float spatial = 0.0f;
+            constexpr float kFloor = 0.05f;
+            if (upscale && S.taa_upscale_spatial_weight) {
+                const auto axis = [](float r) {
+                    // mean of exp(-1.5 x^2) over x uniform in [-r/2, r/2] (r: output pixels per render pixel)
+                    const float k = std::sqrt(1.5f);
+                    return r <= 1e-3f ? 1.0f : std::sqrt(3.14159265f) / k * std::erf(k * 0.5f * r) / r;
+                };
+                const float mean_w = axis(static_cast<float>(width) / static_cast<float>(rw)) *
+                                     axis(static_cast<float>(height) / static_cast<float>(rh));
+                spatial = (0.3f + 0.7f * mean_w) / (kFloor + (1.0f - kFloor) * mean_w);
+            }
+            tu.ring = {std::max(S.taa_ring_rejection_px, 0.0f), spatial, spatial > 0.0f ? 1.0f : 0.0f, kFloor};
             stats_.taa_thin_features = lock > 0.0f;
         }
         scene_w = hw;

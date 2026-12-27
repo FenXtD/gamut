@@ -25,6 +25,7 @@ layout(set = 3, binding = 0) uniform TaaUpscale {
     vec4 depth_clip;  // ADR-0147: x: disocclusion strength (0 off), yz: linear depth 1 / (y d + z), w: tolerance per unit depth (negative: orthographic, linear y d + z)
     vec4 lock;        // ADR-0148: x: thin-feature lock strength (0 off), y: lifetime lost per frame, z: luma similarity ratio, w: lock shading-check ratio (0 off)
     vec4 ring;        // ADR-1291: x: dilated object motion (history pixels) above which a ring pixel is marked (0 off)
+                      // ADR-1296 (upscaler): y: spatial weight scale, z: 1 = spatial weight on, w: its floor
 } u;
 
 // Stochastic rounding to R11G11B10_FLOAT (compact HDR, ADR-0129). The result is exactly
@@ -250,10 +251,12 @@ void main() {
     if (m > 1.0) hw = centre + v / m;
 
     // A sample landing near this output pixel is trusted at the full current-frame weight; output
-    // pixels between this frame's samples lean on the history until the jitter reaches them (at no
-    // less than 30 % of the weight, so the history keeps refreshing between jitter hits).
+    // pixels between this frame's samples lean on the history until the jitter reaches them.
+    // ADR-1296 (FSR 2's spatial sample weight): mix(ring.w, 1, wmax) scaled by ring.y keeps the mean
+    // weight of the old mix(0.3, 1, wmax) while far samples count little: at 0.3 every frame averaged
+    // samples about a pixel away into the pixel, which greyed detail near the render Nyquist limit.
     vec2 motion = (v_uv - prev_uv) * u.output_size.zw;
-    float alpha = u.params.x * mix(0.3, 1.0, wmax);
+    float alpha = u.ring.z > 0.5 ? u.params.x * mix(u.ring.w, 1.0, wmax) * u.ring.y : u.params.x * mix(0.3, 1.0, wmax);
     alpha = clamp(alpha + length(motion) * 0.01, 0.01, 0.5);
     // Reactive mask (ADR-0143, render resolution, filtered): particles, water and rain have no motion
     // vectors and change every frame, so the history is mostly wrong there; trust this frame instead.
