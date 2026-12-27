@@ -268,6 +268,10 @@ std::optional<RaycastHit> PhysicsWorld::raycast_2d(math::Vec2 o, math::Vec2 d, f
                                                    Entity ignore) const {
     return impl_->w2->raycast(o, d, max, mask, ignore);
 }
+std::vector<RaycastHit> PhysicsWorld::raycast_all_2d(math::Vec2 o, math::Vec2 d, float max, std::uint32_t mask,
+                                                     std::size_t max_hits) const {
+    return impl_->w2->raycast_all(o, d, max, mask, max_hits);
+}
 std::vector<Entity> PhysicsWorld::overlap_circle_2d(math::Vec2 c, float r, std::uint32_t mask) const {
     return impl_->w2->overlap_circle(c, r, mask);
 }
@@ -396,8 +400,22 @@ void bind(scene::Scene& scene, PhysicsWorld* world) {
         const math::Vec3 d = to - from;
         const float len = math::length(d);
         if (len <= 1e-6f) return;
+        const std::size_t first = out.size();
         for (const RaycastHit& h : world->raycast_all(from, d, len, kAllLayers, max_hits))
             out.push_back({h.entity, h.distance, h.normal});
+        // 2D colliders block too (ADR-1352): they extrude along Z without end, so the segment is
+        // traced in its XY projection and each hit keeps its fraction of the full 3D length.
+        const float len2 = std::sqrt(d.x * d.x + d.y * d.y);
+        if (len2 > 1e-6f) {
+            const std::vector<RaycastHit> flat =
+                world->raycast_all_2d({from.x, from.y}, {d.x, d.y}, len2, kAllLayers, max_hits);
+            if (!flat.empty()) {
+                for (const RaycastHit& h : flat) out.push_back({h.entity, h.distance / len2 * len, h.normal});
+                std::stable_sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end(),
+                                 [](const gameplay::SegmentHit& a, const gameplay::SegmentHit& b) { return a.distance < b.distance; });
+                if (out.size() - first > max_hits) out.resize(first + max_hits);
+            }
+        }
     });
 }
 

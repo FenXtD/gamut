@@ -32,6 +32,15 @@ math::Vec3 acoustic_transmission(const AcousticMaterialComponent& m) noexcept {
     return {c(m.transmission.x), c(m.transmission.y), c(m.transmission.z)};
 }
 
+math::Vec3 acoustic_transmission(const AcousticMaterialComponent& m, float path) noexcept {
+    const math::Vec3 t = acoustic_transmission(m);
+    const float ref = m.thickness;
+    if (!(ref > 0.0f) || !std::isfinite(ref) || !(path > 0.0f) || !std::isfinite(path)) return t;
+    // Mass law: transmission loss rises 6 dB per doubling of surface mass (thickness).
+    const float k = (ref / path) * (ref / path);
+    return {std::min(1.0f, t.x * k), std::min(1.0f, t.y * k), std::min(1.0f, t.z * k)};
+}
+
 namespace detail {
 
 float tilt_cutoff(float ratio) noexcept {

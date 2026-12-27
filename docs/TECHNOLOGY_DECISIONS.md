@@ -13981,3 +13981,15 @@ The text formats fuzzer (ADR-1336) only parsed `.vdlg` files. `DialogueRunner`, 
 - **Campaign:** seeds 1-6 with 50,000 iterations each ran clean under ASan and UBSan, playing about 69,000 lines and 12,000 choices per seed. No fixes were needed.
 - **Limits:** the conditions and commands the mutator reaches are whatever the seeds' syntax allows, so deep expression grammar is still covered mainly by the unit tests.
 
+
+### ADR-1352: Acoustic thickness and 2D occlusion
+
+Status: Accepted
+
+Context: Occlusion (ADR-0096) multiplied one transmission per surface a ray entered, so a 2 m bunker wall blocked exactly as much as a 2 cm board of the same material. The segment query that audio uses came only from the Jolt world, so 2D games (Box2D colliders) had no occlusion at all. Both gaps were listed in KNOWN_LIMITATIONS.
+
+Decision:
+- `AcousticMaterialComponent::thickness` (metres, default 0, serialized and shown in the inspector) is the thickness the transmission is given for. With 0 nothing changes. When it is above 0, the trace casts the reversed segment once per ray, the first time such a material is hit, and pairs each entry with the nearest exit of the same collider beyond it. If no exit is found, the far end lies inside the collider and the path runs to the segment's end. The transmission per band becomes `t * (thickness / path)^2`, capped at 1: the mass law's 6 dB per doubling of surface mass. This is the textbook single-leaf wall model; it is smoother than an exponential absorption, which would make thick walls silent. It is exposed as `acoustic_transmission(material, path)`.
+- `PhysicsWorld::raycast_all_2d` returns every Box2D collider a ray enters, nearest first, with sensors excluded. The installed segment query adds these hits to the Jolt hits. It traces the XY projection of the segment, because 2D colliders extrude along Z without end, then scales each hit distance back to the full 3D length and re-sorts the hits. A segment along Z alone has no 2D extent and gets no 2D hits.
+
+Consequences: Thick walls muffle more without retuning the preset table. 2D games get occlusion from the same component. Box2D does not report a collider that contains the ray's start, so a listener or source inside a 2D collider is not muffled by that collider, and a 2D path length has no meaning there. Tests in tests/audio/acoustics_tests.cpp cover the mass-law helper, measured gains for 0.1/0.2/0.8/2 m walls, and 2D occlusion including distance scaling.

@@ -91,6 +91,9 @@ void register_components() {
             .field(&AcousticMaterialComponent::transmission, "transmission",
                    {.min = 0, .max = 1, .speed = 0.001f,
                     .tooltip = "Custom only: energy transmitted at 400 Hz / 2.5 kHz / 15 kHz (0-1)"})
+            .field(&AcousticMaterialComponent::thickness, "thickness",
+                   {.min = 0, .max = 100, .speed = 0.005f,
+                    .tooltip = "> 0: metres the transmission is for; thicker paths through the collider block more (mass law)"})
             .commit();
         scene::Schema<ReverbZoneComponent>("ReverbZone", "Audio")
             .field(&ReverbZoneComponent::enabled, "enabled")
@@ -489,6 +492,7 @@ struct AudioEngine::Impl {
     std::unordered_map<std::string, std::shared_ptr<const Impulse>> impulse_cache;
     std::unordered_set<std::string> impulse_failed;
     std::vector<gameplay::SegmentHit> hits; // scratch
+    std::vector<gameplay::SegmentHit> back; // scratch: the reversed segment's hits (ADR-1352)
 
     std::unordered_map<std::string, std::unique_ptr<ma_sound>> preloaded; // holds cached clip data
 
@@ -1202,6 +1206,7 @@ struct AudioEngine::Impl {
         const float len = math::length(to - from);
         Entity last;
         float last_d = -1.0f;
+        bool traced_back = false;
         for (const auto& h : hits) {
             if (h.distance >= len - 1e-3f) continue;
             if (!listener.is_null() && (chain_contains(s, h.entity, listener) || chain_contains(s, listener, h.entity))) continue;
@@ -1215,7 +1220,23 @@ struct AudioEngine::Impl {
                     m = *c;
                     break;
                 }
-            const math::Vec3 tr = acoustic_transmission(m);
+            float path = 0.0f; // metres inside the collider (ADR-1352), 0 = unknown
+            if (m.thickness > 0.0f) {
+                if (!traced_back) { // exits = entries of the reversed segment
+                    traced_back = true;
+                    back.clear();
+                    (void)gameplay::segment_hits(s, to, from, 16, back);
+                }
+                // Nearest exit of the same collider beyond this entry; none (the far end lies
+                // inside it) = up to the segment's end.
+                float exit = len;
+                for (const auto& b : back) {
+                    const float at = len - b.distance;
+                    if (b.entity == h.entity && at > h.distance + 1e-4f && at < exit) exit = at;
+                }
+                path = exit - h.distance;
+            }
+            const math::Vec3 tr = acoustic_transmission(m, path);
             t = {t.x * tr.x, t.y * tr.y, t.z * tr.z};
             blocked = true;
         }

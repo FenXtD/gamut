@@ -151,6 +151,8 @@ public:
     [[nodiscard]] virtual bool has_body(Entity e) const = 0;
     [[nodiscard]] virtual std::optional<RaycastHit> raycast(math::Vec2 o, math::Vec2 d, float max, std::uint32_t mask,
                                                             Entity ignore) const = 0;
+    [[nodiscard]] virtual std::vector<RaycastHit> raycast_all(math::Vec2 o, math::Vec2 d, float max, std::uint32_t mask,
+                                                              std::size_t max_hits) const = 0;
     [[nodiscard]] virtual std::vector<Entity> overlap_circle(math::Vec2 c, float r, std::uint32_t mask) const = 0;
     [[nodiscard]] virtual std::vector<Entity> overlap_box(math::Vec2 c, math::Vec2 h, float angle,
                                                           std::uint32_t mask) const = 0;

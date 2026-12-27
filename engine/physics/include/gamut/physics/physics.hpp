@@ -879,6 +879,10 @@ public:
     // ---- queries (2D) ----
     [[nodiscard]] std::optional<RaycastHit> raycast_2d(math::Vec2 origin, math::Vec2 direction, float max_distance,
                                                        std::uint32_t mask = kAllLayers, Entity ignore = {}) const;
+    // Every 2D collider the ray enters (not only the nearest), sorted by distance, at most
+    // `max_hits`; sensors are excluded as for raycast_2d() (ADR-1352).
+    [[nodiscard]] std::vector<RaycastHit> raycast_all_2d(math::Vec2 origin, math::Vec2 direction, float max_distance,
+                                                         std::uint32_t mask = kAllLayers, std::size_t max_hits = 16) const;
     [[nodiscard]] std::vector<Entity> overlap_circle_2d(math::Vec2 center, float radius, std::uint32_t mask = kAllLayers) const;
     [[nodiscard]] std::vector<Entity> overlap_box_2d(math::Vec2 center, math::Vec2 half_extents, float angle = 0,
                                                      std::uint32_t mask = kAllLayers) const;

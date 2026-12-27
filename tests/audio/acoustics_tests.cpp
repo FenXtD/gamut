@@ -443,3 +443,70 @@ TEST_CASE("acoustics: a reverb zone with an impulse convolves while the listener
     (void)r.settle_and_measure(120);
     CHECK(r.a->reverb_convolving());
 }
+
+TEST_CASE("acoustics: a material's thickness scales by the path through the collider (ADR-1352)") {
+    using audio::AcousticMaterialComponent;
+    const AcousticMaterialComponent flat{AcousticPreset::Custom, {0.4f, 0.4f, 0.4f}, 0.2f};
+    CHECK(audio::acoustic_transmission(flat, 0.2f).x == doctest::Approx(0.4f));
+    CHECK(audio::acoustic_transmission(flat, 0.4f).x == doctest::Approx(0.1f)); // mass law: -6 dB
+    CHECK(audio::acoustic_transmission(flat, 0.1f).x == 1.0f);                  // capped
+    CHECK(audio::acoustic_transmission(flat, 0.0f).x == doctest::Approx(0.4f)); // unknown path
+    CHECK(audio::acoustic_transmission({AcousticPreset::Custom, {0.4f, 0.4f, 0.4f}}, 5.0f).x == doctest::Approx(0.4f));
+
+    // Gain applied for one wall `depth` metres thick between listener and source.
+    auto gain = [&](float depth, float thickness, bool listener_inside = false) {
+        Rig r("thickness");
+        const auto w = r.wall({0, 0, listener_inside ? 0.0f : -5.0f}, {6, 6, depth});
+        r.scene.world().add<AcousticMaterialComponent>(w, AcousticMaterialComponent{AcousticPreset::Custom, {0.4f, 0.4f, 0.4f}, thickness});
+        const auto src = r.source("low.wav", {0, 0, -10});
+        r.bind_physics();
+        (void)r.settle_and_measure(20);
+        const auto st = r.a->occlusion(src);
+        REQUIRE(st);
+        return st->gain;
+    };
+    const float once = gain(0.2f, 0.0f);
+    CHECK(once == doctest::Approx(std::sqrt(0.4f)).epsilon(0.03));
+    CHECK(gain(2.0f, 0.0f) == doctest::Approx(once).epsilon(0.03)); // no thickness: each surface once
+    CHECK(gain(0.2f, 0.2f) == doctest::Approx(once).epsilon(0.03)); // at its own thickness: unchanged
+    const float thick = gain(0.8f, 0.2f);                           // 4x: 1/16 of the energy
+    MESSAGE("gain once " << once << ", 0.8 m of a 0.2 m material " << thick);
+    CHECK(thick == doctest::Approx(std::sqrt(0.4f / 16.0f)).epsilon(0.05));
+    CHECK(gain(0.1f, 0.2f) == doctest::Approx(1.0f).epsilon(0.02)); // a thin sheet passes all
+}
+
+TEST_CASE("acoustics: 2D colliders occlude (ADR-1352)") {
+    Rig r("occlusion_2d");
+    const auto wall = r.scene.create("Wall2D");
+    r.scene.world().get<scene::Transform>(wall)->position = {5, 0, 0};
+    physics::Collider2DComponent c;
+    c.size = {0.5f, 6.0f};
+    r.scene.world().add<physics::Collider2DComponent>(wall, c);
+    physics::RigidBody2DComponent rb;
+    rb.type = physics::BodyType::Static;
+    r.scene.world().add<physics::RigidBody2DComponent>(wall, rb);
+    r.scene.world().add<audio::AcousticMaterialComponent>(wall).preset = AcousticPreset::Concrete;
+    const auto behind = r.source("low.wav", {10, 0, 0});
+    const auto clear = r.source("low.wav", {-10, 0, 0});
+    const auto deep = r.source("low.wav", {10, 0, -8}); // 2D walls extrude along Z without end
+    r.bind_physics();
+    (void)r.settle_and_measure(20);
+    const auto b = r.a->occlusion(behind);
+    REQUIRE(b);
+    CHECK(b->blocked == 1.0f);
+    CHECK(b->gain == doctest::Approx(0.134f).epsilon(0.05)); // concrete, as for a 3D wall
+    CHECK(r.a->occlusion(clear)->blocked == 0.0f);
+    CHECK(r.a->occlusion(clear)->gain == doctest::Approx(1.0f));
+    CHECK(r.a->occlusion(deep)->blocked == 1.0f);
+
+    // The query reports the 2D hit at its distance along the full 3D segment.
+    std::vector<gameplay::SegmentHit> hits;
+    REQUIRE(gameplay::segment_hits(r.scene, {0, 0, 0}, {10, 0, -10}, 8, hits));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].entity == wall);
+    CHECK(hits[0].distance == doctest::Approx(4.75f * std::sqrt(2.0f)).epsilon(0.01));
+    CHECK(hits[0].normal.x == doctest::Approx(-1.0f));
+    const auto all = r.world->raycast_all_2d({0, 0}, {1, 0}, 20.0f);
+    REQUIRE(all.size() == 1);
+    CHECK(all[0].distance == doctest::Approx(4.75f).epsilon(0.01));
+}

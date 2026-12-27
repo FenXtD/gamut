@@ -271,6 +271,41 @@ public:
         return hit;
     }
 
+    // Every collider the ray enters, nearest first (ADR-1352). Box2D reports each shape once, at
+    // the face the ray enters; a ray starting inside a shape does not report it.
+    std::vector<RaycastHit> raycast_all(math::Vec2 o, math::Vec2 d, float max, std::uint32_t mask,
+                                        std::size_t max_hits) const override {
+        std::vector<RaycastHit> out;
+        const float len = std::sqrt(d.x * d.x + d.y * d.y);
+        if (len <= 1e-8f || max <= 0 || max_hits == 0) return out;
+        const b2Vec2 translation{d.x / len * max, d.y / len * max};
+        struct Ctx {
+            const Box2DWorld* self;
+            std::vector<RaycastHit>* out;
+            float max;
+        } ctx{this, &out, max};
+        b2QueryFilter filter{kQueryCategory, mask};
+        b2World_CastRay(
+            world_, v2(o), translation, filter,
+            [](b2ShapeId shape, b2Pos point, b2Vec2 normal, float fraction, void* user) -> float {
+                auto& c = *static_cast<Ctx*>(user);
+                if (b2Shape_IsSensor(shape)) return -1.0f;
+                const Entity e = c.self->entity_of(shape);
+                if (e.is_null()) return -1.0f;
+                RaycastHit h;
+                h.entity = e;
+                h.point = {static_cast<float>(point.x), static_cast<float>(point.y), 0};
+                h.normal = {normal.x, normal.y, 0};
+                h.distance = fraction * c.max;
+                c.out->push_back(h);
+                return 1.0f; // keep going: every hit
+            },
+            &ctx);
+        std::stable_sort(out.begin(), out.end(), [](const RaycastHit& a, const RaycastHit& b) { return a.distance < b.distance; });
+        if (out.size() > max_hits) out.resize(max_hits);
+        return out;
+    }
+
     std::vector<Entity> overlap_circle(math::Vec2 c, float r, std::uint32_t mask) const override {
         if (r <= 0) return {};
         const b2Vec2 origin{0, 0};

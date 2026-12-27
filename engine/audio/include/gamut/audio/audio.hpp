@@ -24,7 +24,9 @@
 //   query physics installs, see gameplay/queries.hpp) from the listener; each surface between
 //   them transmits a fraction of the energy per frequency band taken from its AcousticMaterial
 //   (Steam Audio's material table), so walls attenuate and muffle (a per-voice low-pass). Optional
-//   volumetric occlusion traces five rays across `occlusion_radius` for partial blocking.
+//   volumetric occlusion traces five rays across `occlusion_radius` for partial blocking. A
+//   material with a `thickness` scales by the path through the collider (mass law, ADR-1352), and
+//   2D (Box2D) colliders occlude like 3D ones.
 //   ReverbZone boxes drive the reverb (decay, wet send, low-pass) from the listener's position with
 //   a fade margin, and a listener under water (gameplay/water.hpp) muffles the world buses. All
 //   acoustic changes are smoothed over time and layered on top of the user's bus settings.
@@ -96,10 +98,19 @@ enum class AcousticPreset : std::uint8_t { Generic, Brick, Concrete, Ceramic, Gr
 struct AcousticMaterialComponent {
     AcousticPreset preset{AcousticPreset::Generic};
     math::Vec3 transmission{0.100f, 0.050f, 0.030f}; // energy fractions low/mid/high (Custom)
+    // Thickness the transmission is given for (ADR-1352), metres. 0 = every surface counts once
+    // whatever its thickness. > 0: occlusion measures how far each ray travels inside the collider
+    // and scales the transmission by the mass law (double the thickness, a quarter of the energy:
+    // 6 dB), so a thick wall blocks more than a thin sheet of the same material.
+    float thickness{0.0f};
     friend bool operator==(const AcousticMaterialComponent&, const AcousticMaterialComponent&) = default;
 };
 // Energy transmission (low, mid, high) of a material, each in [0, 1].
 [[nodiscard]] math::Vec3 acoustic_transmission(const AcousticMaterialComponent& m) noexcept;
+// Transmission of `m` through `path` metres of it (ADR-1352): acoustic_transmission() scaled by
+// (thickness / path)^2 and capped at 1; unchanged when m.thickness is 0 or `path` is not positive
+// and finite.
+[[nodiscard]] math::Vec3 acoustic_transmission(const AcousticMaterialComponent& m, float path) noexcept;
 
 // A box (centred on the entity, `size` in its local space, so rotation and scale apply) that sets
 // the reverb while the listener is inside, fading out over `fade` metres beyond the box. When zones
