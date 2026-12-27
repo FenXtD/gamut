@@ -52,6 +52,7 @@ time, 8500 points).
 | Seeded `math.random` for reproducible runs | `--seed` |
 | Hand IK rigs built from script (`make_ik_rig`), blended in by `IKConstraint` weight | the player reaches for nearby health orbs; robots grab at the player when in reach |
 | A Gamut Anatomy character made with `gamut body` and `gamut prefab --character`; `set_gaze`, `set_emotion`, `react` | the announcer on the north wall: `assets/models/characters/gamut_anatomy_announcer.glb`, `assets/prefabs/announcer.vprefab` |
+| A Sequencer intro (`play_sequence`, `sequence_state`, `stop_sequence`): a camera fly-in from the announcer to behind the player, skipped with attack or jump | `assets/sequences/arena_intro.vseq`, `Main Camera` |
 | `BodyShape` set at run time | each wave of robots is taller, broader and bulkier than the last (`Arena.growth`) |
 
 ## How it is built
@@ -66,7 +67,7 @@ gamut check /tmp/arena_template              # writes the template's .meta files
 python3 samples/arena/tools/generate_arena.py /tmp/arena_template samples/arena
 ```
 
-The announcer is not part of the generator. Her body and prefab come from the CLI:
+The intro sequence is hand-written too (`assets/sequences/arena_intro.vseq`). The announcer is not part of the generator. Her body and prefab come from the CLI:
 
 ```sh
 gamut body --preset athletic_female --name Announcer --color 0.55,0.38,0.27 \
@@ -78,7 +79,7 @@ gamut prefab samples/arena assets/models/characters/gamut_anatomy_announcer.glb 
 ## Tests
 
 `tests/arena.test.luau` and `tests/autoplay.test.luau` are project tests (Window > Test Runner in
-Studio, or `gamut test samples/arena`). They check the wave 1 robots (shape, hand rigs), the player's
+Studio, or `gamut test samples/arena`). They check the intro and its skip, the wave 1 robots (shape, hand rigs), the player's
 relaxed reach, walking, quick save and load, the announcer's reactions, later waves' bigger robots and
 their grabs. CTest runs them as `gamut_sample_arena_tests`.
 

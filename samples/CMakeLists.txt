@@ -37,7 +37,7 @@ if(GAMUT_BUILD_TESTS)
     add_test(NAME gamut_sample_arena_tests
         COMMAND gamut_cli test ${CMAKE_CURRENT_SOURCE_DIR}/arena --junit ${CMAKE_CURRENT_BINARY_DIR}/sample_arena_tests.xml)
     set_tests_properties(gamut_sample_arena_tests PROPERTIES LABELS samples TIMEOUT 300
-        PASS_REGULAR_EXPRESSION "7 passed, 0 failed, 0 skipped, 0 errors")
+        PASS_REGULAR_EXPRESSION "9 passed, 0 failed, 0 skipped, 0 errors")
 
     # Ruin Runner: the autoplay scene's hero runs and jumps through all three platformer levels.
     add_test(NAME gamut_sample_platformer

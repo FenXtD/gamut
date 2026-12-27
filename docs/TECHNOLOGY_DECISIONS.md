@@ -13948,3 +13948,20 @@ Water (ADR-0095) received no shadows: a bridge or cliff left the water under it 
 - Sunlit water is brighter and shows its glint; scenes tuned with the old dark water look lighter (the tests' SSR green-pixel metric now excludes the water's own teal).
 - Contact shadows, cloud shadows and the lightmap shadowmask still do not reach water, and point and spot lights do not light it.
 
+### ADR-1350: A Sequencer intro in the Robot Arena
+
+**Status:** Accepted
+
+**Context:**
+The Sequencer had an editor timeline, a curve editor and unit tests, but no sample played a `.vseq`, so the script API (`play_sequence`, `sequence_state`, `stop_sequence`) had never been tried in a game. It stayed Experimental for that reason.
+
+**Decision:**
+- **Intro sequence:** `samples/arena/assets/sequences/arena_intro.vseq` is a 3 s transform track on `Main Camera`. It opens close to the announcer on the north wall, rises over the arena and settles at the orbit camera's starting pose behind the player (cubic positions, smooth Euler rotations, yaw fixed at 0 so camera-relative movement doesn't change during the intro).
+- **Hand-over:** `third_person_camera.luau` plays it on start (`Camera.intro`, `""` turns it off). While it plays, the script leaves the camera alone; the Sequencer runs after scripts and owns the transform. When it finishes, or on attack or jump, the script stops the sequence and starts its smoothing from the camera's current position, so the orbit eases in with no cut. Waves keep their timing; wave 1 starts while the camera is still flying.
+- **Tests:** two more Arena project tests. One checks the intro opens on the announcer (camera z below -5) and ends behind the player; the other checks that J skips it. `gamut_sample_arena_tests` now expects nine passes. Moving the first key to z = 9 makes the first case fail.
+- **Maturity:** the Sequencer becomes Usable.
+
+**Consequences:**
+- **Living example:** the sample shows the pattern for a skippable cutscene that hands control back to a gameplay camera.
+- **Not covered:** the intro uses no camera cuts, events, audio or property tracks; those are still covered only by `tests/sequencer`.
+

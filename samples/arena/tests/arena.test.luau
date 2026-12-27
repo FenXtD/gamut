@@ -83,4 +83,27 @@ function T:test_quick_load_restores_the_player(t)
     t:expect(string.find(status_text(), "Wave 1 / 5", 1, true) ~= nil, "still wave 1")
 end
 
+function T:test_intro_flies_from_the_announcer_to_the_player(t)
+    t:wait(2)
+    local cam = scene.find("Main Camera")
+    local st = cam:sequence_state()
+    t:expect(st and st.playing, "the intro sequence plays")
+    t:expect(st.sequence == "sequences/arena_intro.vseq", "intro sequence " .. tostring(st.sequence))
+    t:expect(cam.position.z < -5, "the intro opens on the announcer (camera z " .. cam.position.z .. ")")
+    t:wait(200)
+    st = cam:sequence_state()
+    t:expect(not st.playing, "the intro has finished")
+    t:expect(cam.position.z > 8 and cam.position.y > 4, "the orbit camera is behind the player")
+end
+
+function T:test_attack_skips_the_intro(t)
+    t:wait(10)
+    local cam = scene.find("Main Camera")
+    t:press("J")
+    t:wait(2)
+    t:expect(not cam:sequence_state().playing, "attack skips the intro")
+    t:wait(60)
+    t:expect(cam.position.z > 5, "the orbit camera took over (camera z " .. cam.position.z .. ")")
+end
+
 return T
