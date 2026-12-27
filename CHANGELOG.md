@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Docs: the technology catalog places the experimental `embody` module under Gamut Motion System (ADR-1304, ADR-1311).
 - Docs: the README lists the Gamut technologies by name and links the technology catalog; RenderFlow, Worldstream and Compute Fabric are marked provisional (ADR-1304).
 - Fixed: cloth self-collision now treats a sheet the same way everywhere: pairs two grid steps apart always collide, where float rounding used to decide pair by pair (and differently on Apple silicon) whether they were skipped as rest neighbours (ADR-1313).
 - Build and release: CI runs the GPU, editor and Studio suites as parallel shards on every runner core; a release of a commit that already passed CI skips re-running those suites; release builds no longer wait for the web player; `tools/release/release.py prepare X.Y.Z` does the version and changelog edits of a release; all side branches were merged into `main`, where all work now happens (ADR-1312).
