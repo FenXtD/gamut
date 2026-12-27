@@ -198,7 +198,7 @@ sword,Short Sword,12,1.5,false,textures/icons/sword.png
 axe,Battle Axe,20,0.8,true,textures/icons/axe.png
 ```
 
-Types are `string` (the default), `int`, `number`, `bool` (`true`/`false`, `yes`/`no` or `1`/`0`) and `asset` (a path under assets/). The first column is each row's key and must be unique. An empty cell is the column's default (empty text, 0, false, no asset). Cells with commas, quotes or line breaks are written in double quotes, with `""` for a quote.
+Types are `string` (the default), `int`, `number`, `bool` (`true`/`false`, `yes`/`no` or `1`/`0`) `asset` (a path under assets/), `vec2` and `vec3` (numbers separated by `;`, such as `1;2.5;0`), `color` (`#FF8800` as picked in a paint program, or three linear numbers `1;0.5;0`) and `list` (text items separated by `;`, such as `fire; ice`), ADR-1358. Scripts get vectors for `vec2`, `vec3` and `color` (a `vec2` has z = 0) and an array of strings for `list`. The first column is each row's key and must be unique. An empty cell is the column's default (empty text, 0, false, no asset, a zero vector, an empty list). Cells with commas, quotes or line breaks are written in double quotes, with `""` for a quote.
 
 Scripts read rows by key: `local w = data.get("data/weapons", "axe")` gives `w.damage == 20`, `w.two_handed == true`; `data.rows(path)` lists every row in file order, `data.keys(path)` the keys and `data.columns(path)` the columns and types (see the [script reference](SCRIPT_REFERENCE.md#data)). Editing the file while the game runs takes effect on the next call. `gamut check`, the Problems panel and export report a table that does not parse (with the file line) and asset cells naming an asset that does not exist.
 

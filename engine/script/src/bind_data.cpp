@@ -66,6 +66,14 @@ void push_row(lua_State* L, const gameplay::DataTable& t, std::size_t row) {
             lua_pushnumber(L, static_cast<double>(*i));
         } else if (const auto* d = std::get_if<double>(&v)) {
             lua_pushnumber(L, *d);
+        } else if (const auto* vec = std::get_if<gameplay::DataVector>(&v)) { // vec2, vec3, color (ADR-1358)
+            lua_pushvector(L, static_cast<float>((*vec)[0]), static_cast<float>((*vec)[1]), static_cast<float>((*vec)[2]));
+        } else if (const auto* list = std::get_if<std::vector<std::string>>(&v)) {
+            lua_createtable(L, static_cast<int>(list->size()), 0);
+            for (std::size_t k = 0; k < list->size(); ++k) {
+                lua_pushlstring(L, (*list)[k].data(), (*list)[k].size());
+                lua_rawseti(L, -2, static_cast<int>(k + 1));
+            }
         } else {
             lua_pushboolean(L, std::get<bool>(v));
         }

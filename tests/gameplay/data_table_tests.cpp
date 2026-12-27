@@ -107,11 +107,60 @@ TEST_CASE("data table: names and types") {
     CHECK_FALSE(is_data_column_name("2x"));
     CHECK_FALSE(is_data_column_name(""));
     CHECK_FALSE(is_data_column_name("a-b"));
-    for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset})
+    for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
+                             DataType::Vec3, DataType::Color, DataType::List})
         CHECK(parse_data_type(to_string(t)) == t);
     CHECK_FALSE(parse_data_type("vector"));
     CHECK(check_data_cell(DataType::Int, ""));
     CHECK(check_data_cell(DataType::Asset, "audio/sfx/hit.wav"));
     CHECK(std::get<bool>(data_value(DataType::Bool, "No")) == false);
     CHECK(std::get<bool>(data_value(DataType::Bool, "1")) == true);
+}
+
+TEST_CASE("data table: vec2, vec3, color and list cells (ADR-1358)") {
+    CHECK(check_data_cell(DataType::Vec2, "1;2.5"));
+    CHECK(check_data_cell(DataType::Vec2, "1, -2"));
+    CHECK(check_data_cell(DataType::Vec3, " 1 2 3 "));
+    CHECK_FALSE(check_data_cell(DataType::Vec2, "1;2;3"));
+    CHECK_FALSE(check_data_cell(DataType::Vec3, "1;2"));
+    CHECK_FALSE(check_data_cell(DataType::Vec3, "1;;2;3"));
+    CHECK_FALSE(check_data_cell(DataType::Vec3, "1;2;3;"));
+    CHECK_FALSE(check_data_cell(DataType::Vec3, "1;x;3"));
+    CHECK_FALSE(check_data_cell(DataType::Vec3, "1;nan;3"));
+    CHECK(check_data_cell(DataType::Vec3, ""));
+    const auto v2 = std::get<DataVector>(data_value(DataType::Vec2, "1;2.5"));
+    CHECK(v2 == DataVector{1.0, 2.5, 0.0});
+    CHECK(std::get<DataVector>(data_value(DataType::Vec3, "1, -2 ,3")) == DataVector{1.0, -2.0, 3.0});
+    CHECK(std::get<DataVector>(data_value(DataType::Vec3, "")) == DataVector{0, 0, 0});
+
+    CHECK(check_data_cell(DataType::Color, "#FF8800"));
+    CHECK(check_data_cell(DataType::Color, "1;0.5;0"));
+    CHECK_FALSE(check_data_cell(DataType::Color, "#FF88"));
+    CHECK_FALSE(check_data_cell(DataType::Color, "#GG8800"));
+    CHECK_FALSE(check_data_cell(DataType::Color, "-1;0;0"));
+    const auto c = std::get<DataVector>(data_value(DataType::Color, "#FF8000"));
+    CHECK(c[0] == doctest::Approx(1.0));
+    CHECK(c[1] == doctest::Approx(0.2158).epsilon(0.01)); // sRGB 128 -> linear 0.216
+    CHECK(c[2] == 0.0);
+    CHECK(std::get<DataVector>(data_value(DataType::Color, "0.2;0.4;2")) == DataVector{0.2, 0.4, 2.0}); // linear, HDR allowed
+
+    CHECK(check_data_cell(DataType::List, "anything; at all"));
+    CHECK(std::get<std::vector<std::string>>(data_value(DataType::List, " fire ;ice;; ")) == std::vector<std::string>{"fire", "ice", "", ""});
+    CHECK(std::get<std::vector<std::string>>(data_value(DataType::List, "  ")).empty());
+    CHECK(std::get<std::vector<std::string>>(data_value(DataType::List, "one")) == std::vector<std::string>{"one"});
+
+    // Typed headers parse and round-trip; a bad vector cell names its line.
+    const auto bad = parse_data_table("id,offset:vec3\nsword,0;1;0\naxe,1;2\n", "w.vtable");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message == "w.vtable:3: offset expects three numbers such as 1;2.5;0, got '1;2'");
+    auto t = parse_data_table("id,offset:vec3,tint:color,tags:list\nsword,0;1;0,#FFFFFF,\"sharp; steel\"\naxe,\"1, 2, 3\",#000000,\n", "w.vtable");
+    REQUIRE(t.ok());
+    CHECK(t->columns[1].type == DataType::Vec3);
+    CHECK(t->columns[3].type == DataType::List);
+    CHECK(t->problems().empty());
+    CHECK(std::get<DataVector>(t->value(1, 1)) == DataVector{1.0, 2.0, 3.0});
+    CHECK(std::get<std::vector<std::string>>(t->value(0, 3)) == std::vector<std::string>{"sharp", "steel"});
+    auto again = parse_data_table(write_data_table(*t), "w.vtable");
+    REQUIRE(again.ok());
+    CHECK(*again == *t);
 }

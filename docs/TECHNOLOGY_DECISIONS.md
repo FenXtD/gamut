@@ -14064,3 +14064,11 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 - **Catalog fix.** The technology catalog's Worldstream row still said terrain was Experimental after ADR-1354; it now says Usable.
 
 **Consequences:** Two of the remaining Experimental rows (Terrain and foliage, Particles / VFX) are now Usable. GPU emitters, sub-emitters and particle lights are still covered only by engine tests, not by a sample.
+
+### ADR-1358: Vector, colour and list cells in data tables
+
+- Status: Accepted
+- Context: Data table cells could only hold strings, numbers, integers, booleans and asset paths. Designers stored positions, tints and tag sets as several columns or packed strings that every script had to parse again.
+- Decision: Add four column types. `vec2` and `vec3` take exactly two or three numbers separated by `;`, `,` or spaces. `color` takes `#RRGGBB` (sRGB, converted to linear) or three non-negative linear numbers. `list` splits on `;` into trimmed strings. A blank cell gives a zero vector, black or an empty list. All three numeric types are stored as a three-component vector (vec2 has z = 0), and `data.get` returns them as Luau vectors; lists become arrays of strings. Malformed cells are parse errors naming the file, line and column, like the other types. The editor's type picker lists the new types.
+- Consequences: Common designer data fits in one column, and scripts read it without parsing. Colours have no alpha, lists hold only strings (scripts use `tonumber`), and rows cannot nest. The text format is unchanged for existing tables.
+

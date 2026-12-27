@@ -81,3 +81,18 @@ TEST_CASE("script: data API errors name the file and reload edits") {
     std::filesystem::last_write_time(d.path / "data/live.vtable", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
     CHECK(eval_str(*host, "return data.get('data/live', 'a').hp .. #data.keys('data/live')") == "72");
 }
+
+TEST_CASE("script: data API gives vectors for vec2, vec3 and color cells and arrays for list cells (ADR-1358)") {
+    DataDir d;
+    d.write("data/spawns.vtable", "id,at:vec3,size:vec2,tint:color,tags:list\n"
+                                  "gate,1;2;3,4;5,#FF0000,\"boss; night\"\n"
+                                  "yard,,,0.5;0.25;0,\n");
+    auto host = host_for(d);
+    CHECK(eval_str(*host, "local r = data.get('data/spawns', 'gate') return typeof(r.at) .. ':' .. r.at.x .. ',' .. r.at.y .. ',' .. r.at.z") ==
+          "vector:1,2,3");
+    CHECK(eval_str(*host, "local r = data.get('data/spawns', 'gate') return r.size.x .. ',' .. r.size.y .. ',' .. r.size.z") == "4,5,0");
+    CHECK(eval_str(*host, "local r = data.get('data/spawns', 'gate') return r.tint.x .. ',' .. r.tint.y") == "1,0");
+    CHECK(eval_str(*host, "local r = data.get('data/spawns', 'gate') return #r.tags .. table.concat(r.tags, '|')") == "2boss|night");
+    CHECK(eval_str(*host, "local r = data.get('data/spawns', 'yard') return r.at.x .. ',' .. #r.tags .. ',' .. r.tint.y") == "0,0,0.25");
+    CHECK(eval_str(*host, "local c = data.columns('data/spawns') return c[2].type .. c[3].type .. c[4].type .. c[5].type") == "vec3vec2colorlist");
+}

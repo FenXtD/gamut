@@ -30,7 +30,9 @@ namespace {
 constexpr const char* kAssetPayload = "GAMUT_ASSET"; // matches the asset browser's drag source
 constexpr std::size_t kUndoLimit = 200;
 constexpr gameplay::DataType kTypes[] = {gameplay::DataType::String, gameplay::DataType::Int, gameplay::DataType::Number,
-                                         gameplay::DataType::Bool, gameplay::DataType::Asset};
+                                         gameplay::DataType::Bool, gameplay::DataType::Asset, gameplay::DataType::Vec2,
+                                         gameplay::DataType::Vec3, gameplay::DataType::Color, gameplay::DataType::List};
+constexpr int kTypeCount = static_cast<int>(std::size(kTypes)); // index = DataType value
 
 std::string fresh_key(const gameplay::DataTable& t, std::string_view base) {
     std::string key(base);
@@ -504,7 +506,7 @@ void Editor::draw_data_table_editor() {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(100);
         if (ImGui::BeginCombo("##type", gameplay::to_string(kTypes[dt_new_type_]))) {
-            for (int i = 0; i < 5; ++i)
+            for (int i = 0; i < kTypeCount; ++i)
                 if (ImGui::Selectable(gameplay::to_string(kTypes[i]), i == dt_new_type_)) dt_new_type_ = i;
             ImGui::EndCombo();
         }
@@ -580,7 +582,7 @@ void Editor::draw_data_table_editor() {
                 if (c != 0) {
                     ImGui::SetNextItemWidth(160);
                     if (ImGui::BeginCombo("Type", gameplay::to_string(kTypes[dt_retype_]))) {
-                        for (int i = 0; i < 5; ++i)
+                        for (int i = 0; i < kTypeCount; ++i)
                             if (ImGui::Selectable(gameplay::to_string(kTypes[i]), i == dt_retype_)) dt_retype_ = i;
                         ImGui::EndCombo();
                     }

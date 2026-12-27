@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Data tables gain `vec2`, `vec3`, `color` (hex `#RRGGBB` or linear RGB) and `list` (semicolon-separated strings) cell types; scripts get vectors and string arrays (ADR-1358).
 - Changed: Particles / VFX is now Usable (ADR-1357): the 3D template and the Robot Arena, Ridge Run and showcase samples use emitters, and Ridge Run's project tests check that a lit beacon's fire emits live particles (and that an unlit one has none). The technology catalog's Worldstream row now shows terrain as Usable (ADR-1354).
 - Added: the asset reference index (Reference Viewer, References panel, Delete's in-use warning, unreferenced assets) lists the buffers, .mtl libraries and textures a .gltf or .obj names beside it, and Rename rewrites that name in the .gltf or .mtl while the file stays under the model's folder (ADR-1356).
 - Fixed: Cancel in Studio's Find in Files (and starting a new search) now stops the running search at its next file instead of letting it read the whole project unseen (ADR-1355).

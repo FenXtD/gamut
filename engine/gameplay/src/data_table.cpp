@@ -42,6 +42,76 @@ std::optional<bool> to_bool(std::string_view s) {
     return std::nullopt;
 }
 
+std::string_view trim(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+    return s;
+}
+
+// Numbers separated by ';', ',' or spaces (ADR-1358); nullopt unless there are exactly `n`.
+std::optional<DataVector> to_vector(std::string_view s, std::size_t n) {
+    DataVector v{0, 0, 0};
+    std::size_t count = 0;
+    std::size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+        std::size_t j = i;
+        while (j < s.size() && s[j] != ';' && s[j] != ',' && s[j] != ' ' && s[j] != '\t') ++j;
+        if (j == i) return std::nullopt; // an empty component ("1;;2")
+        const auto x = to_number(s.substr(i, j - i));
+        if (!x || count >= n) return std::nullopt;
+        v[count++] = *x;
+        while (j < s.size() && (s[j] == ' ' || s[j] == '\t')) ++j;
+        if (j < s.size() && (s[j] == ';' || s[j] == ',')) {
+            ++j;
+            if (j >= s.size()) return std::nullopt; // a trailing separator
+        }
+        i = j;
+    }
+    if (count != n) return std::nullopt;
+    return v;
+}
+
+int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+float srgb_decode(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+
+// "#RRGGBB" (sRGB, decoded to linear) or three non-negative linear numbers.
+std::optional<DataVector> to_color(std::string_view s) {
+    s = trim(s);
+    if (s.starts_with('#')) {
+        if (s.size() != 7) return std::nullopt;
+        DataVector v{};
+        for (int k = 0; k < 3; ++k) {
+            const int hi = hex_digit(s[static_cast<std::size_t>(1 + 2 * k)]), lo = hex_digit(s[static_cast<std::size_t>(2 + 2 * k)]);
+            if (hi < 0 || lo < 0) return std::nullopt;
+            v[static_cast<std::size_t>(k)] = static_cast<double>(srgb_decode(static_cast<float>(hi * 16 + lo) / 255.0f));
+        }
+        return v;
+    }
+    auto v = to_vector(s, 3);
+    if (!v || (*v)[0] < 0 || (*v)[1] < 0 || (*v)[2] < 0) return std::nullopt;
+    return v;
+}
+
+std::vector<std::string> to_list(std::string_view s) {
+    std::vector<std::string> out;
+    if (trim(s).empty()) return out;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t semi = s.find(';', start);
+        out.emplace_back(trim(s.substr(start, semi == std::string_view::npos ? std::string_view::npos : semi - start)));
+        if (semi == std::string_view::npos) break;
+        start = semi + 1;
+    }
+    return out;
+}
+
 bool needs_quotes(std::string_view s) {
     if (s.empty()) return false;
     if (s.front() == ' ' || s.back() == ' ') return true;
@@ -70,12 +140,17 @@ const char* to_string(DataType type) noexcept {
     case DataType::Number: return "number";
     case DataType::Bool: return "bool";
     case DataType::Asset: return "asset";
+    case DataType::Vec2: return "vec2";
+    case DataType::Vec3: return "vec3";
+    case DataType::Color: return "color";
+    case DataType::List: return "list";
     }
     return "string";
 }
 
 std::optional<DataType> parse_data_type(std::string_view name) noexcept {
-    for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset})
+    for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
+                             DataType::Vec3, DataType::Color, DataType::List})
         if (name == to_string(t)) return t;
     if (name == "float") return DataType::Number;
     if (name == "integer") return DataType::Int;
@@ -113,6 +188,17 @@ Status check_data_cell(DataType type, std::string_view text) {
             text.ends_with("/.."))
             return make_error(ErrorCode::InvalidArgument, std::format("expects an asset path under assets/ such as textures/icon.png, got '{}'", text));
         return {};
+    case DataType::Vec2:
+        if (!to_vector(text, 2)) return make_error(ErrorCode::InvalidArgument, std::format("expects two numbers such as 1;2.5, got '{}'", text));
+        return {};
+    case DataType::Vec3:
+        if (!to_vector(text, 3)) return make_error(ErrorCode::InvalidArgument, std::format("expects three numbers such as 1;2.5;0, got '{}'", text));
+        return {};
+    case DataType::Color:
+        if (!to_color(text))
+            return make_error(ErrorCode::InvalidArgument, std::format("expects a colour such as #FF8800 or 1;0.5;0, got '{}'", text));
+        return {};
+    case DataType::List: return {};
     }
     return {};
 }
@@ -124,6 +210,10 @@ DataValue data_value(DataType type, std::string_view text) {
     case DataType::Int: return to_int(text).value_or(0);
     case DataType::Number: return to_number(text).value_or(0.0);
     case DataType::Bool: return to_bool(text).value_or(false);
+    case DataType::Vec2: return to_vector(text, 2).value_or(DataVector{0, 0, 0});
+    case DataType::Vec3: return to_vector(text, 3).value_or(DataVector{0, 0, 0});
+    case DataType::Color: return to_color(text).value_or(DataVector{0, 0, 0});
+    case DataType::List: return to_list(text);
     }
     return std::string(text);
 }
