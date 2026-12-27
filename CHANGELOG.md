@@ -9,14 +9,13 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] - 2026-12-27
+
 - Changed (experimental): embodied balance shares the stance force between the feet by the weight each carries, capped by friction, and damps vertical motion; `make_humanoid_ragdoll` gives hips -30..110 degrees of flexion and 40 of abduction. Pushes survived rise to 90 / 120 / 100 / 110 N s forward / backward / left / right, and stepping now beats feet-in-place balance in every direction (ADR-1323).
 - Fixed: the RagdollBone `swing` and `swing_plane` comments named each other's axis, and `make_humanoid_ragdoll` put the knee and elbow hinge on the narrow 5 degree limit for rigs whose bone Z axis is the hinge (the knee could bend 70 degrees sideways and barely forwards). The auto-setup now finds the hinge from the body's front and gives knees and elbows one-way limits; new `swing_offset` and `swing_plane_offset` fields centre a range off the rest pose (ADR-1322).
 - Changed (experimental): embodied steps swing for 0.35 s and plant the foot at its landing point; stepping now widens the forward and backward push envelope (80 / 130 N s against 70 / 80 without stepping, ADR-1322).
 - Added (experimental): the `Embodied` component makes a Ragdoll a balancing character in Studio Play and in the player, saved with the scene, and Luau gets `entity:embody_state`, `embody_hit`, `embody_injure`, `embody_injury`, `embody_heal`, `embody_step` and `embody_reset` (Script API 1.5, ADR-1321).
 - Fixed: 2D grid line-of-sight checks with very distant or NaN positions could report clear sight through walls or stall for seconds; segments are now clipped to the grid before sampling (ADR-1320).
-
-## [0.3.0-rc.1] - 2026-12-27
-
 - Docs: SECURITY.md states the trust model: a project's native plugins and bridge commands run with full access when it is opened or played, Luau scripts are sandboxed, and content without code is untrusted input (ADR-0192).
 - Fixed: an asset fetch that throws (for example out of memory while decoding) now fails that load. Before, the load stayed in progress forever, held a loading slot, and could terminate the process when the loader was destroyed (ADR-1314).
 - Fixed: sampling an animation channel at a NaN time, or an IES light profile at a NaN angle, read past the end of the key or angle table. A NaN time now holds the first key and a NaN angle samples dark (ADR-1315).
