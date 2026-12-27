@@ -304,6 +304,22 @@ and proportions are what they were before face shapes existed.
 flush, freckles, stubble, iris and hair colours weighted by the tone, and a hair style, length and
 density (`gamut body --random-look SEED`).
 
+### Creator and CLI coverage (ADR-1363)
+
+Every MIMIC control is reachable from the Creator and from `gamut body --model mimic`:
+
+| Control | Creator | CLI |
+|---|---|---|
+| Detail sliders (`areola`, `nipple`, `navel`, `landmarks`, `ptosis`) | Detail card | `--slider` |
+| Limb asymmetry sliders (`upper_arm_side` ... `hand_side`) | Limb sides card | `--slider` |
+| `SkinDetail` fields no slider drives (`cleavage`, `bust_height`, `glutes`) | rows in the Detail card | `--detail name=value` |
+| Per-side face shapes (`face_side`, ADR-0723) | Face card, Per side checkbox: a left-minus-right row under each shape (rows already set always show) | `--face-side name=value` |
+| Genitals (ADR-0790, adults only) | Anatomical detail card, collapsed; the shape rows appear once Anatomical detail is above 0 | `--genitals name=value` |
+
+`mimic::detail_controls()` lists the ten `SkinDetail` fields with their `.gbody` names, labels and
+whether a slider also drives them (`slider`). `gamut body --list --model mimic` prints it and the
+genital controls.
+
 ### Heritage (ADR-0792)
 
 `mimic::heritage_design(mix)` and `mimic::heritage_look(mix, keep)` make a whole person from a mix

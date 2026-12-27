@@ -14132,3 +14132,17 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** A MIMIC character can now move with GNM's expressions on a GNM-shaped or MHR-shaped head, with every MIMIC face system intact, which completes the GNM head merge. Building the GNM shapes takes about 0.4 s once per process. `facs()` and `expressions()` on a GNM-sourced body cost about the same as on MHR's. GNM's expressions are its own performance: its smile parts the lips less than MHR's and its eye-look lid follow is smaller. The ADR-1361 fit figures change slightly, as above.
 
+### ADR-1363: Every MIMIC control in the Creator and the CLI
+
+**Status:** Accepted
+
+**Context:** Several MIMIC controls could only be set in `.gbody` text or from C++. The Creator showed only the Body, Measurements and Lengths slider groups, so the Detail sliders (areola, nipple, navel, bony landmarks, breast ptosis) and the limb asymmetry sliders were hidden. Cleavage, bust height and buttock form (`detail.glutes`, ADR-0732) had no slider. The per-side face shapes (`face_side`, ADR-0723) had no Creator rows and no CLI flag. The opt-in genitals (ADR-0790) had neither a Creator card nor a CLI flag.
+
+**Decision:**
+- **`mimic::detail_controls()`** is a new public list of the ten `SkinDetail` fields with `.gbody` name, label, member pointer and a `slider` flag for fields a measurement slider also drives. `SkinDetail::clamped`, `write_text` and `parse_text` now use it in place of a private table, so the names are unchanged.
+- **Creator.** The slider loop also shows the Detail and Asymmetry groups; Asymmetry is titled Limb sides so it does not clash with the natural-asymmetry card. The Detail card adds raw rows for the fields no slider drives. The Face card gains a Per side checkbox that shows a left-minus-right row (−0.5..0.5) under every shape, and rows already set always show; the badge counts them as edits. A collapsed Anatomical detail card exposes `genitals.vulva` and, once it is above 0, the other seven genital controls, with a note that the detail is adults only and changes the topology.
+- **CLI.** `gamut body --model mimic` gains `--face-side`, `--detail` and `--genitals` (name=value lists, range-checked like `--face-shape`), and `--list` prints the detail and genital controls.
+- **Tests.** `tests/anatomy/mimic_glutes_tests.cpp` checks that `detail_controls()` has ten entries, that exactly cleavage, bust_height and glutes are raw rows, that every field and a `face_side` value round-trip through text, and that values are clamped.
+
+**Consequences:** Every MIMIC body control can now be set without editing text. The Creator previews a genitals change only after the body regenerates with the refined template variant, as it does for every other control. There is still no Creator control for natural asymmetry's per-feature pattern.
+

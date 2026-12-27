@@ -128,3 +128,29 @@ TEST_CASE("MIMIC: the glutes control scales the buttock and leaves the front alo
     big.glutes = 4.0f;
     CHECK(big.clamped().glutes == 1.0f);
 }
+
+TEST_CASE("MIMIC: detail_controls lists every SkinDetail field for the Creator and CLI (ADR-1363)") {
+    const auto dc = mimic::detail_controls();
+    REQUIRE(dc.size() == 10);
+    CHECK(mimic::detail_control_index("glutes") >= 0);
+    CHECK(mimic::detail_control_index("cleavage") >= 0);
+    CHECK(mimic::detail_control_index("nope") < 0);
+    // The raw rows the Creator offers are exactly the fields no slider drives.
+    std::vector<std::string_view> raw;
+    for (const auto& c : dc)
+        if (!c.slider) raw.push_back(c.name);
+    CHECK(raw == std::vector<std::string_view>{"cleavage", "bust_height", "glutes"});
+    // Every field reads back through .gbody text by its control name.
+    mimic::Design d = mimic::find_preset("average_female")->design;
+    float v = 0.05f;
+    for (const auto& c : dc) d.raw.detail.*c.field = (v += 0.05f);
+    d.raw.face_side[0] = 0.25f;
+    const auto r = mimic::parse_text(mimic::write_text(d));
+    CHECK(r.warnings.empty());
+    CHECK(r.design.raw.detail == d.raw.detail);
+    CHECK(r.design.raw.face_side[0] == 0.25f);
+    // Out-of-range values clamp like the other detail fields.
+    mimic::SkinDetail s;
+    s.*dc[std::size_t(mimic::detail_control_index("glutes"))].field = 4.0f;
+    CHECK(s.clamped().glutes == 1.0f);
+}

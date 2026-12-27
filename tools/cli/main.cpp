@@ -504,6 +504,12 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("save-design", "MIMIC Human: also write the design as .gbody text to this file")
         .option("face-shape",
                 "MIMIC Human face shapes, -1 .. 1, e.g. nose_width=0.5,chin_projection=-0.3 (see --list --model mimic)")
+        .option("face-side", "MIMIC Human per-side face shapes, left minus right, -0.5 .. 0.5, e.g. eye_height=0.1 (the "
+                             "face's left half takes face-shape + value, the right half minus it; ADR-0723, ADR-1363)")
+        .option("detail", "MIMIC Human surface detail, -1 .. 1, e.g. glutes=0.5,cleavage=0.3 (see --list --model mimic; "
+                          "ADR-1363)")
+        .option("genitals", "MIMIC Human anatomical detail (ADR-0790, adults only, off by default), e.g. vulva=1,mons=0.2 "
+                            "(see --list --model mimic; ADR-1363)")
         .option("gnm", "MIMIC Human: Google GNM head identity on the MIMIC head, -5 .. 5 standard deviations, e.g. "
                        "head_000=2,head_003=-1 (see --list --model mimic; ADR-1361)")
         .option("expressions", "MIMIC Human: where the face's expression shapes come from, mhr (default) or gnm (Google GNM's "
@@ -574,8 +580,9 @@ int cmd_body(const std::vector<std::string>& a) {
                      "(--sex only with --parents or --heritage)");
     if (mimic_model && !text.empty() && !mimic_text) return error("this parameter file is a mannequin body (no 'model mimic' line)");
     if (!mimic_model && (p.has("identity") || p.has("proportion") || p.has("slider") || p.has("face-shape") || p.has("gnm") ||
+                         p.has("face-side") || p.has("detail") || p.has("genitals") ||
                          p.has("expressions") || p.has("brows") || p.has("seed") || p.has("save-design") || p.has("asymmetry")))
-        return error("--identity, --proportion, --slider, --face-shape, --gnm, --expressions, --brows, --asymmetry, --seed and --save-design "
+        return error("--identity, --proportion, --slider, --face-shape, --face-side, --detail, --genitals, --gnm, --expressions, --brows, --asymmetry, --seed and --save-design "
                      "need --model mimic");
     if (p.has("list") && mimic_model) {
         std::printf("MIMIC Human identity components (raw, about unit variance; -3 .. 3 covers the population):\n ");
@@ -605,6 +612,14 @@ int cmd_body(const std::vector<std::string>& a) {
             for (const auto& n : anatomy::mimic::gnm_identity_names()) std::printf(" %s", n.c_str());
             std::printf("\n");
         }
+        std::printf("MIMIC Human surface detail (--detail name=value, -1 .. 1; ADR-1363):\n");
+        for (const auto& dc : anatomy::mimic::detail_controls())
+            std::printf("  %-16s %s%s\n", std::string(dc.name).c_str(), std::string(dc.label).c_str(),
+                        dc.slider ? " (a slider also drives it)" : "");
+        std::printf("MIMIC Human anatomical detail (--genitals name=value; ADR-0790, adults only):\n");
+        for (const auto& gc : anatomy::mimic::genital_controls())
+            std::printf("  %-16s %5.2f .. %-5.2f  %s\n", std::string(gc.name).c_str(), double(gc.min), double(gc.max),
+                        std::string(gc.label).c_str());
         std::printf("MIMIC Human brow controls (--brows):\n");
         for (const auto& bc : anatomy::mimic::brow_controls())
             std::printf("  %-16s %5.2f .. %-5.2f (default %.2f)  %s\n", std::string(bc.name).c_str(), double(bc.min),
@@ -867,6 +882,34 @@ int cmd_body(const std::vector<std::string>& a) {
                 [&](std::size_t i, const std::string& key, float v) -> std::optional<std::string> {
                     if (!(v >= -1.0f && v <= 1.0f)) return std::format("face shape '{}' must be -1 .. 1", key);
                     mimic_params.face[i] = v;
+                    return std::nullopt;
+                }))
+            return error(*e);
+        if (auto e = parse(
+                "face-side", anatomy::mimic::face_shapes(),
+                [](const anatomy::mimic::FaceShapeInfo& n) { return n.name; },
+                [&](std::size_t i, const std::string& key, float v) -> std::optional<std::string> {
+                    if (!(v >= -0.5f && v <= 0.5f)) return std::format("face side '{}' must be -0.5 .. 0.5", key);
+                    mimic_params.face_side[i] = v;
+                    return std::nullopt;
+                }))
+            return error(*e);
+        if (auto e = parse(
+                "detail", anatomy::mimic::detail_controls(),
+                [](const anatomy::mimic::DetailControlInfo& n) { return n.name; },
+                [&](std::size_t i, const std::string& key, float v) -> std::optional<std::string> {
+                    if (!(v >= -1.0f && v <= 1.0f)) return std::format("detail '{}' must be -1 .. 1", key);
+                    mimic_params.detail.*anatomy::mimic::detail_controls()[i].field = v;
+                    return std::nullopt;
+                }))
+            return error(*e);
+        if (auto e = parse(
+                "genitals", anatomy::mimic::genital_controls(),
+                [](const anatomy::mimic::GenitalControlInfo& n) { return n.name; },
+                [&](std::size_t i, const std::string& key, float v) -> std::optional<std::string> {
+                    const auto& gc = anatomy::mimic::genital_controls()[i];
+                    if (!(v >= gc.min && v <= gc.max)) return std::format("genitals '{}' must be {} .. {}", key, gc.min, gc.max);
+                    mimic_params.genitals.*gc.field = v;
                     return std::nullopt;
                 }))
             return error(*e);

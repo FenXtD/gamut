@@ -74,6 +74,7 @@ struct CreatorState {
     std::string name{"Hero"};
     std::string filter;
     std::uint32_t gnm_rolls{0}; // Random GNM head clicks (ADR-1361)
+    bool face_sides{false};      // Face card shows the per-side rows (ADR-1363)
     math::Vec3 color{kSwatches[0].color};
     std::vector<std::string> files; // existing characters/*.gbody in the project
     bool files_scanned{false};
@@ -255,7 +256,7 @@ bool mimic_controls(CreatorState& s) {
     // Measurement sliders, grouped as mimic::sliders() names them.
     (void)kit::search_input("##mimicfilter", "Filter controls", s.filter, -1);
     const auto sl = mimic::sliders();
-    for (const char* group : {"Body", "Measurements", "Lengths"}) {
+    for (const char* group : {"Body", "Measurements", "Lengths", "Detail", "Asymmetry"}) {
         int edited = 0, shown = 0;
         for (std::size_t i = 0; i < sl.size(); ++i) {
             if (sl[i].group != group) continue;
@@ -267,7 +268,10 @@ bool mimic_controls(CreatorState& s) {
         }
         if (shown == 0) continue;
         const std::string badge = edited ? std::format("{} edited", edited) : std::string{};
-        if (!kit::component_card(group, kit::Icon::Entity, tk::kAccent, nullptr, badge,
+        // ADR-1363: the slider group "Asymmetry" (limb sides) shows as "Limb sides", apart from the
+        // natural-asymmetry card below.
+        const char* title = std::string_view(group) == "Asymmetry" ? "Limb sides" : group;
+        if (!kit::component_card(title, kit::Icon::Entity, tk::kAccent, nullptr, badge,
                                  !s.filter.empty() || std::string_view(group) == "Body"))
             continue;
         kit::begin_props();
@@ -290,6 +294,16 @@ bool mimic_controls(CreatorState& s) {
                                                        : std::format("%.1f {}", sl[i].unit == "%" ? "%%" : sl[i].unit);
             committed |= float_row(label.c_str(), d.sliders.value[i], sl[i].min, sl[i].max, 0.0f, fmt.c_str());
         }
+        if (std::string_view(group) == "Detail") {
+            // ADR-1363: the SkinDetail fields no slider drives (cleavage, bust height, buttock form).
+            for (const mimic::DetailControlInfo& c : mimic::detail_controls()) {
+                if (c.slider) continue;
+                if (!s.filter.empty() && !kit::contains_icase(c.label, s.filter) && !kit::contains_icase(c.name, s.filter))
+                    continue;
+                const std::string label(c.label);
+                committed |= float_row(label.c_str(), d.raw.detail.*c.field, -1.0f, 1.0f, 0.0f, "%.2f");
+            }
+        }
         kit::end_props();
     }
     // Face shapes (ADR-0629): local sculpts on this face's own landmarks, grouped by feature.
@@ -301,11 +315,14 @@ bool mimic_controls(CreatorState& s) {
                 !kit::contains_icase(fs[i].name, s.filter))
                 continue;
             ++shown;
-            edited += d.raw.face[i] != 0.0f;
+            edited += d.raw.face[i] != 0.0f || d.raw.face_side[i] != 0.0f;
         }
         const std::string badge = edited ? std::format("{} edited", edited) : std::string{};
         if (shown > 0 &&
             kit::component_card("Face", kit::Icon::Entity, tk::kAccent, nullptr, badge, !s.filter.empty())) {
+            ImGui::Checkbox("Per side", &s.face_sides);
+            kit::tooltip("Show a left-minus-right row under each shape (the face's left half takes the shape plus "
+                         "the side value, the right half minus it)");
             kit::begin_props();
             std::string_view group;
             for (std::size_t i = 0; i < fs.size(); ++i) {
@@ -319,6 +336,11 @@ bool mimic_controls(CreatorState& s) {
                 const std::string label(fs[i].label);
                 const std::string tip = std::format("Up to {:.1f} mm at full strength", fs[i].mm);
                 committed |= float_row(label.c_str(), d.raw.face[i], -1.0f, 1.0f, 0.0f, "%.2f", tip.c_str());
+                if (s.face_sides || d.raw.face_side[i] != 0.0f) {
+                    const std::string side = std::format("  left - right##side_{}", fs[i].name);
+                    committed |= float_row(side.c_str(), d.raw.face_side[i], -0.5f, 0.5f, 0.0f, "%.2f",
+                                           "Positive is more on the character's left");
+                }
             }
             kit::end_props();
         }
@@ -405,6 +427,21 @@ bool mimic_controls(CreatorState& s) {
             committed = true;
         }
         kit::tooltip("Draws a different left-right pattern at the same strength");
+    }
+    // Anatomical detail (ADR-0790, ADR-1363): off by default; adult bodies only.
+    if (s.filter.empty() || kit::contains_icase("anatomical detail genitals", s.filter)) {
+        const mimic::Genitals& g = d.raw.genitals;
+        if (kit::component_card("Anatomical detail", kit::Icon::Entity, tk::kAccent, nullptr,
+                                g.enabled() ? std::string("on") : std::string{}, false)) {
+            kit::begin_props();
+            for (const mimic::GenitalControlInfo& c : mimic::genital_controls()) {
+                if (c.name != "vulva" && !d.raw.genitals.enabled()) continue;
+                const std::string label(c.label);
+                committed |= float_row(label.c_str(), d.raw.genitals.*c.field, c.min, c.max, 0.0f, "%.2f");
+            }
+            kit::end_props();
+            ImGui::TextDisabled("Adults only; changes the body's topology (more vertices at the groin).");
+        }
     }
     // Raw identity components (the scan model's shape space), for fine control.
     if (kit::component_card("Identity", kit::Icon::Entity, tk::kAccent, nullptr, {}, false)) {

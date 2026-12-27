@@ -161,6 +161,19 @@ struct SkinDetail {
     [[nodiscard]] bool operator==(const SkinDetail&) const noexcept = default;
 };
 
+// One SkinDetail field for UIs, text and the command line (ADR-1363), in declaration order; every
+// field is clamped to -1 .. 1. `slider` marks fields a measurement slider also drives (frame sets
+// `form`, the Muscle slider `muscle`, Slider::Areola .. Ptosis the others): a UI that shows the
+// sliders should offer the remaining fields as raw rows.
+struct DetailControlInfo {
+    std::string_view name;  // "areola", "glutes", ...
+    std::string_view label; // "Areola size", "Buttock form", ...
+    float SkinDetail::* field{nullptr};
+    bool slider{false};
+};
+[[nodiscard]] std::span<const DetailControlInfo> detail_controls() noexcept;
+[[nodiscard]] int detail_control_index(std::string_view name) noexcept;
+
 // External genitalia and perineum (ADR-0790), off by default: the groin stays the smooth,
 // non-explicit surface of the scan template unless `vulva` is above 0. MIMIC bodies are adults (the
 // MHR identity space is fitted to adult scans); the detail is not applied to a body generated

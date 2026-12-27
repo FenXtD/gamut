@@ -185,23 +185,32 @@ int brow_control_index(std::string_view name) noexcept {
 }
 
 namespace {
-constexpr std::pair<std::string_view, float SkinDetail::*> kDetailFields[] = {
-    {"form", &SkinDetail::form},   {"areola", &SkinDetail::areola},       {"nipple", &SkinDetail::nipple},
-    {"navel", &SkinDetail::navel}, {"landmarks", &SkinDetail::landmarks},
-    {"ptosis", &SkinDetail::ptosis}, {"cleavage", &SkinDetail::cleavage}, {"bust_height", &SkinDetail::bust_height},
-    {"muscle", &SkinDetail::muscle}, {"glutes", &SkinDetail::glutes},
+constexpr DetailControlInfo kDetailControls[] = {
+    {"form", "Nipple and navel form", &SkinDetail::form, true},
+    {"areola", "Areola size", &SkinDetail::areola, true},
+    {"nipple", "Nipple projection", &SkinDetail::nipple, true},
+    {"navel", "Navel depth", &SkinDetail::navel, true},
+    {"landmarks", "Bony landmarks", &SkinDetail::landmarks, true},
+    {"ptosis", "Breast ptosis", &SkinDetail::ptosis, true},
+    {"cleavage", "Cleavage", &SkinDetail::cleavage, false},
+    {"bust_height", "Bust height", &SkinDetail::bust_height, false},
+    {"muscle", "Muscle definition", &SkinDetail::muscle, true},
+    {"glutes", "Buttock form", &SkinDetail::glutes, false},
 };
-int detail_field_index(std::string_view name) noexcept {
-    for (std::size_t i = 0; i < std::size(kDetailFields); ++i)
-        if (kDetailFields[i].first == name) return int(i);
+} // namespace
+
+std::span<const DetailControlInfo> detail_controls() noexcept { return kDetailControls; }
+
+int detail_control_index(std::string_view name) noexcept {
+    for (std::size_t i = 0; i < std::size(kDetailControls); ++i)
+        if (kDetailControls[i].name == name) return int(i);
     return -1;
 }
-} // namespace
 
 SkinDetail SkinDetail::clamped() const noexcept {
     SkinDetail d = *this;
-    for (const auto& [name, field] : kDetailFields) {
-        float& v = d.*field;
+    for (const DetailControlInfo& c : kDetailControls) {
+        float& v = d.*c.field;
         v = std::isfinite(v) ? std::clamp(v, -1.0f, 1.0f) : 0.0f;
     }
     return d;
@@ -333,8 +342,8 @@ std::string write_text(const Design& d) {
         if (p.gnm[i] != 0.0f) out += std::format("gnm.{} {}\n", gnm_names[i], number(p.gnm[i]));
     for (const BrowControlInfo& bc : kBrowControls)
         if (p.brows.*bc.field != bc.neutral) out += std::format("brow.{} {}\n", bc.name, number(p.brows.*bc.field));
-    for (const auto& [name, field] : kDetailFields)
-        if (p.detail.*field != 0.0f) out += std::format("detail.{} {}\n", name, number(p.detail.*field));
+    for (const DetailControlInfo& c : kDetailControls)
+        if (p.detail.*c.field != 0.0f) out += std::format("detail.{} {}\n", c.name, number(p.detail.*c.field));
     for (const GenitalControlInfo& gc : kGenitalControls)
         if (p.genitals.*gc.field != 0.0f) out += std::format("genitals.{} {}\n", gc.name, number(p.genitals.*gc.field));
     if (p.belly != 0.0f) out += "belly " + number(p.belly) + "\n";
@@ -445,8 +454,8 @@ TextResult parse_text(std::string_view text) {
         } else if (group == "brow" && (i = brow_control_index(name)) >= 0) {
             const BrowControlInfo& bc = kBrowControls[std::size_t(i)];
             set(r.design.raw.brows.*bc.field, bc.min, bc.max);
-        } else if (group == "detail" && (i = detail_field_index(name)) >= 0) {
-            set(r.design.raw.detail.*kDetailFields[std::size_t(i)].second, -1.0f, 1.0f);
+        } else if (group == "detail" && (i = detail_control_index(name)) >= 0) {
+            set(r.design.raw.detail.*kDetailControls[std::size_t(i)].field, -1.0f, 1.0f);
         } else if (group == "genitals" && (i = genital_control_index(name)) >= 0) {
             const GenitalControlInfo& gc = kGenitalControls[std::size_t(i)];
             set(r.design.raw.genitals.*gc.field, gc.min, gc.max);
