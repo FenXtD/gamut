@@ -293,15 +293,145 @@ Result<FolderRenameReport> rename_folder(AssetDatabase& db, std::string_view fro
     return report;
 }
 
+// ---- model companions (ADR-1280) -------------------------------------------------------------
+
+namespace {
+
+constexpr std::size_t kMaxModelTextBytes = 64u << 20; // only the JSON or text is read
+
+// A relative path that stays inside the model's folder, '/' separated; empty when it leaves it.
+std::string companion_relative(std::string u) {
+    std::replace(u.begin(), u.end(), '\\', '/');
+    const fs::Path rel = fs::Path(u).lexically_normal();
+    if (rel.empty() || rel.is_absolute() || rel.has_root_name() || *rel.begin() == "..") return {};
+    std::string out = rel.generic_string();
+    if (out == "." || out.ends_with('/')) return {};
+    return out;
+}
+
+std::vector<std::string> gltf_companions(const fs::Path& gltf) {
+    std::vector<std::string> out;
+    auto text = fs::read_text(gltf, kMaxModelTextBytes);
+    if (!text) return out;
+    auto doc = json::parse(*text);
+    if (!doc || !doc->is_object()) return out;
+    for (const char* key : {"buffers", "images"}) {
+        const json::Value* list = doc->find(key);
+        if (!list || !list->is_array()) continue;
+        for (std::size_t i = 0; i < list->size(); ++i) {
+            const json::Value* uri = (*list)[i].find("uri");
+            if (!uri || !uri->is_string()) continue;
+            std::string u = uri->as_string();
+            if (u.starts_with("data:") || u.find("://") != std::string::npos) continue;
+            for (std::size_t at; (at = u.find("%20")) != std::string::npos;) // the escape exporters write
+                u.replace(at, 3, " ");
+            if (std::string r = companion_relative(std::move(u)); !r.empty()) out.push_back(std::move(r));
+        }
+    }
+    return out;
+}
+
+template <typename Fn> void for_each_text_line(const fs::Path& p, Fn&& fn) {
+    auto text = fs::read_text(p, kMaxModelTextBytes);
+    if (!text) return;
+    std::string_view rest = *text;
+    while (!rest.empty()) {
+        const std::size_t nl = rest.find('\n');
+        std::string_view line = rest.substr(0, nl);
+        rest = nl == std::string_view::npos ? std::string_view{} : rest.substr(nl + 1);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        const std::size_t b = line.find_first_not_of(" \t");
+        if (b != std::string_view::npos) fn(line.substr(b));
+    }
+}
+
+std::vector<std::string> obj_companions(const fs::Path& obj) {
+    std::vector<std::string> out, libs;
+    for_each_text_line(obj, [&](std::string_view l) {
+        if (!l.starts_with("mtllib ") && !l.starts_with("mtllib\t")) return;
+        const std::size_t b = l.find_first_not_of(" \t", 7);
+        if (b == std::string_view::npos) return;
+        std::string_view name = l.substr(b);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.remove_suffix(1);
+        if (std::string r = companion_relative(std::string(name)); !r.empty()) libs.push_back(std::move(r));
+    });
+    const fs::Path dir = obj.parent_path();
+    for (const std::string& lib : libs) {
+        out.push_back(lib);
+        for_each_text_line(dir / lib, [&](std::string_view l) {
+            const std::string key = lower(l.substr(0, l.find_first_of(" \t")));
+            if (!(key.starts_with("map_") || key == "bump" || key == "disp" || key == "norm" || key == "refl")) return;
+            const std::size_t e = l.find_last_not_of(" \t");
+            const std::size_t b = l.find_last_of(" \t", e);
+            if (b == std::string_view::npos) return; // a key without a file
+            if (std::string r = companion_relative(std::string(l.substr(b + 1, e - b))); !r.empty()) out.push_back(std::move(r));
+        });
+    }
+    std::error_code ec;
+    std::erase_if(out, [&](const std::string& r) { return !sfs::is_regular_file(dir / r, ec); });
+    return out;
+}
+
+bool model_extension(const fs::Path& p) {
+    const std::string ext = lower(p.extension().string());
+    return ext == ".gltf" || ext == ".obj";
+}
+
+// Assets-relative path of a companion `rel` of the model at assets-relative `model`.
+std::string companion_asset_path(std::string_view model, std::string_view rel) {
+    return (fs::Path(std::string(model)).parent_path() / std::string(rel)).lexically_normal().generic_string();
+}
+
+// Companions of `rec` that travel with it (Trash, Delete): files that exist, have no asset kind of
+// their own (a .bin or .mtl is listed as Unknown; a texture is a Texture others may use by ID) and
+// are not used by another .gltf or .obj in the project. Their .meta travels with them.
+std::vector<std::string> owned_companions(const AssetDatabase& db, const AssetRecord& rec) {
+    std::vector<std::string> own;
+    const fs::Path src = db.source_path(rec);
+    if (!model_extension(src)) return own;
+    std::error_code ec;
+    for (std::string& c : model_companions(src)) {
+        const std::string path = companion_asset_path(rec.path, c);
+        const AssetRecord* own_rec = db.find_path(path);
+        if ((own_rec && own_rec->kind != AssetKind::Unknown) || !sfs::is_regular_file(db.assets_dir() / path, ec)) continue;
+        own.push_back(std::move(c));
+    }
+    if (own.empty()) return own;
+    std::set<std::string> shared;
+    for (const AssetRecord& other : db.records()) {
+        if (other.uuid == rec.uuid) continue;
+        const fs::Path other_src = db.source_path(other);
+        if (!model_extension(other_src)) continue;
+        for (const std::string& c : model_companions(other_src)) shared.insert(companion_asset_path(other.path, c));
+    }
+    std::erase_if(own, [&](const std::string& c) { return shared.contains(companion_asset_path(rec.path, c)); });
+    return own;
+}
+
+} // namespace
+
+std::vector<std::string> model_companions(const fs::Path& model) {
+    const std::string ext = lower(model.extension().string());
+    std::vector<std::string> out = ext == ".gltf" ? gltf_companions(model) : ext == ".obj" ? obj_companions(model) : std::vector<std::string>{};
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 Status delete_asset(AssetDatabase& db, const Uuid& asset) {
     if (db.packaged()) return make_error(ErrorCode::InvalidArgument, "an exported game cannot be changed");
     const AssetRecord* rec = db.find(asset);
     if (!rec) return make_error(ErrorCode::NotFound, "asset not found");
     const fs::Path src = db.source_path(*rec);
+    const std::vector<std::string> companions = owned_companions(db, *rec); // before the model goes
     std::error_code ec;
     sfs::remove(src, ec);
     if (ec) return make_error(ErrorCode::IoError, std::format("cannot delete {}: {}", rec->path, ec.message()));
     sfs::remove(fs::Path(src.string() + ".meta"), ec);
+    for (const std::string& c : companions) {
+        sfs::remove(src.parent_path() / c, ec);
+        sfs::remove(fs::Path((src.parent_path() / c).string() + ".meta"), ec);
+    }
     sfs::remove(db.cooked_path(asset), ec);
     (void)db.refresh();
     return {};
@@ -350,6 +480,9 @@ std::optional<TrashEntry> read_entry(const fs::Path& folder) {
     } else if (!Uuid::parse((*doc)["uuid"].as_string_or(""), e.uuid)) {
         return std::nullopt;
     }
+    if (const json::Value& cs = (*doc)["companions"]; cs.is_array() && !e.folder)
+        for (std::size_t i = 0; i < cs.size(); ++i)
+            if (std::string c = companion_relative(cs[i].as_string_or("")); !c.empty()) e.companions.push_back(std::move(c));
     e.deleted_unix = (*doc)["deleted"].as_int(0);
     e.bytes = static_cast<std::uint64_t>(std::max<std::int64_t>((*doc)["bytes"].as_int(0), 0));
     return e;
@@ -431,6 +564,11 @@ Result<TrashEntry> trash_asset(AssetDatabase& db, const Uuid& asset) {
     std::error_code ec;
     e.bytes = sfs::file_size(src, ec);
     if (ec) e.bytes = 0;
+    e.companions = owned_companions(db, *rec);
+    for (const std::string& c : e.companions) {
+        const std::uintmax_t size = sfs::file_size(src.parent_path() / c, ec);
+        if (!ec) e.bytes += size;
+    }
     e.id = std::format("{}-{}", e.deleted_unix, asset.to_string().substr(0, 8));
     for (int i = 2; sfs::exists(trash_dir(db) / e.id); ++i) e.id = std::format("{}-{}-{}", e.deleted_unix, asset.to_string().substr(0, 8), i);
     const fs::Path folder = trash_dir(db) / e.id;
@@ -441,6 +579,11 @@ Result<TrashEntry> trash_asset(AssetDatabase& db, const Uuid& asset) {
     doc.set("uuid", asset.to_string());
     doc.set("deleted", e.deleted_unix);
     doc.set("bytes", e.bytes);
+    if (!e.companions.empty()) {
+        json::Value cs = json::Value::array();
+        for (const std::string& c : e.companions) cs.push(json::Value(c));
+        doc.set("companions", std::move(cs));
+    }
     GAMUT_TRY_STATUS(fs::write_text_atomic(folder / "entry.json", json::stringify(doc, true)));
     const std::string file = src.filename().string();
     if (auto st = move_file(src, folder / file); !st.ok()) {
@@ -449,6 +592,12 @@ Result<TrashEntry> trash_asset(AssetDatabase& db, const Uuid& asset) {
     }
     const fs::Path meta(src.string() + ".meta");
     if (sfs::exists(meta)) (void)move_file(meta, folder / (file + ".meta"));
+    // Companions go to companions/<path relative to the model>; one that cannot move stays put.
+    for (const std::string& c : e.companions) {
+        const fs::Path from = src.parent_path() / c, to = folder / "companions" / c;
+        if (!move_file(from, to).ok()) continue;
+        if (const fs::Path m(from.string() + ".meta"); sfs::exists(m, ec)) (void)move_file(m, fs::Path(to.string() + ".meta"));
+    }
     sfs::remove(db.cooked_path(asset), ec);
     (void)db.refresh();
     return e;
@@ -493,10 +642,26 @@ Status restore_from_trash(AssetDatabase& db, std::string_view id, std::string_vi
     const fs::Path dest = db.assets_dir() / *rel;
     if (sfs::exists(dest)) return make_error(ErrorCode::AlreadyExists, *rel + " already exists; restore under another name");
     if (db.find(e->uuid)) return make_error(ErrorCode::AlreadyExists, "an asset with the same ID is back in the project");
+    // ADR-1280: companions go back beside the model, at the same relative paths; a taken one
+    // refuses the whole restore before anything moves.
+    std::error_code ec;
+    std::vector<std::string> companions;
+    for (const std::string& c : e->companions) {
+        if (!sfs::is_regular_file(folder / "companions" / c, ec)) continue;
+        if (sfs::exists(dest.parent_path() / c, ec)) {
+            const std::string taken = companion_asset_path(*rel, c);
+            return make_error(ErrorCode::AlreadyExists, std::format("{} (used by {}) already exists; restore under another folder", taken, original.filename().string()));
+        }
+        companions.push_back(c);
+    }
     const std::string file = original.filename().string();
     GAMUT_TRY_STATUS(move_file(folder / file, dest));
     if (sfs::exists(folder / (file + ".meta"))) (void)move_file(folder / (file + ".meta"), fs::Path(dest.string() + ".meta"));
-    std::error_code ec;
+    for (const std::string& c : companions) {
+        const fs::Path from = folder / "companions" / c, back = dest.parent_path() / c;
+        if (!move_file(from, back).ok()) continue;
+        if (const fs::Path m(from.string() + ".meta"); sfs::exists(m, ec)) (void)move_file(m, fs::Path(back.string() + ".meta"));
+    }
     sfs::remove_all(folder, ec);
     (void)db.refresh();
     return {};

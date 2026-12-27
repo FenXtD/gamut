@@ -3,23 +3,19 @@
 #include "gamut/editor/editor.hpp"
 
 #include "gamut/assets/database.hpp"
-#include "gamut/core/json.hpp"
+#include "gamut/assets/references.hpp"
 #include "gamut/core/log.hpp"
 #include "gamut/platform/platform.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <format>
-#include <fstream>
-#include <sstream>
 
 namespace gamut::editor {
 
 namespace sfs = std::filesystem;
 
 namespace {
-
-constexpr std::uintmax_t kMaxGltfBytes = 64ull << 20; // only the JSON is read, to find companions
 
 std::string lower(std::string s) {
     for (char& c : s)
@@ -72,82 +68,6 @@ sfs::path free_name(const sfs::path& dir, const sfs::path& name) {
     return out;
 }
 
-// Relative files a .gltf points at (buffers and images), ignoring data: URIs and anything
-// leaving the model's folder.
-std::vector<std::string> gltf_companions(const sfs::path& gltf) {
-    std::vector<std::string> out;
-    std::error_code ec;
-    if (sfs::file_size(gltf, ec) > kMaxGltfBytes || ec) return out;
-    std::ifstream in(gltf, std::ios::binary);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    auto doc = json::parse(ss.str());
-    if (!doc) return out;
-    for (const char* key : {"buffers", "images"}) {
-        const json::Value* list = doc->find(key);
-        if (!list || !list->is_array()) continue;
-        for (std::size_t i = 0; i < list->size(); ++i) {
-            const json::Value* uri = (*list)[i].find("uri");
-            if (!uri || !uri->is_string()) continue;
-            std::string u = uri->as_string();
-            if (u.starts_with("data:") || u.find("://") != std::string::npos) continue;
-            // %20 is the only escape exporters commonly write.
-            for (std::size_t p; (p = u.find("%20")) != std::string::npos;)
-                u.replace(p, 3, " ");
-            const sfs::path rel = sfs::path(u).lexically_normal();
-            if (rel.is_absolute() || rel.empty() || *rel.begin() == "..") continue;
-            out.push_back(rel.generic_string());
-        }
-    }
-    return out;
-}
-
-// Relative files a Wavefront .obj needs: its `mtllib` material libraries and the texture maps
-// (`map_*`, `bump`, `disp`, `norm`) those reference. The map's file name is the last token.
-std::vector<std::string> obj_companions(const sfs::path& obj) {
-    std::vector<std::string> out;
-    const auto relative = [](std::string u) -> std::string {
-        std::replace(u.begin(), u.end(), '\\', '/');
-        const sfs::path rel = sfs::path(u).lexically_normal();
-        if (rel.is_absolute() || rel.empty() || *rel.begin() == "..") return {};
-        return rel.generic_string();
-    };
-    const auto lines = [](const sfs::path& p, auto&& fn) {
-        std::error_code ec;
-        if (sfs::file_size(p, ec) > kMaxGltfBytes || ec) return;
-        std::ifstream in(p, std::ios::binary);
-        for (std::string line; std::getline(in, line);) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            const auto b = line.find_first_not_of(" \t");
-            if (b == std::string::npos) continue;
-            fn(std::string_view(line).substr(b));
-        }
-    };
-    std::vector<std::string> libs;
-    lines(obj, [&](std::string_view l) {
-        if (!l.starts_with("mtllib ")) return;
-        const auto b = l.find_first_not_of(" \t", 7);
-        if (b == std::string_view::npos) return;
-        if (std::string r = relative(std::string(l.substr(b))); !r.empty()) libs.push_back(std::move(r));
-    });
-    for (const std::string& lib : libs) {
-        out.push_back(lib);
-        lines(obj.parent_path() / lib, [&](std::string_view l) {
-            const std::string key = lower(std::string(l.substr(0, l.find_first_of(" \t"))));
-            if (!(key.starts_with("map_") || key == "bump" || key == "disp" || key == "norm" || key == "refl")) return;
-            const auto e = l.find_last_not_of(" \t");
-            const auto b = l.find_last_of(" \t", e);
-            if (b == std::string_view::npos) return;
-            if (std::string r = relative(std::string(l.substr(b + 1, e - b))); !r.empty()) out.push_back(std::move(r));
-        });
-    }
-    std::sort(out.begin(), out.end());
-    out.erase(std::unique(out.begin(), out.end()), out.end());
-    std::error_code ec;
-    std::erase_if(out, [&](const std::string& r) { return !sfs::is_regular_file(obj.parent_path() / r, ec); });
-    return out;
-}
-
 bool inside(const sfs::path& child, const sfs::path& parent) {
     std::error_code ec;
     const sfs::path c = sfs::weakly_canonical(child, ec), p = sfs::weakly_canonical(parent, ec);
@@ -197,10 +117,7 @@ Editor::ImportedFiles Editor::import_files(const std::vector<sfs::path>& sources
         const sfs::path dir = asset_folder_.empty() ? assets / default_folder(kind) : assets / asset_folder_;
         sfs::create_directories(dir, ec);
         sfs::path dest = free_name(dir, src.filename());
-        const std::string ext = lower(src.extension().string());
-        const auto companions = ext == ".gltf" ? gltf_companions(src)
-                                : ext == ".obj" ? obj_companions(src)
-                                                : std::vector<std::string>{};
+        const auto companions = assets::model_companions(src); // .gltf buffers/images, .obj .mtl/maps
         if (!companions.empty()) {
             // The .gltf/.obj finds its files by relative path: keep them together in their own folder.
             const sfs::path folder = free_name(dir, src.stem());

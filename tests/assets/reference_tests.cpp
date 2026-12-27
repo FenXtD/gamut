@@ -184,6 +184,78 @@ TEST_CASE("asset trash: a whole folder with companions is one entry and restores
     CHECK(assets::list_trash(d).empty());
 }
 
+TEST_CASE("asset trash: a .gltf or .obj takes its own .bin and .mtl companions and brings them back (ADR-1280)") {
+    Proj p;
+    p.write("assets/models/door.gltf",
+            R"({"asset":{"version":"2.0"},"buffers":[{"uri":"door%20mesh.bin"},{"uri":"data:application/octet-stream;base64,AAAA"}],)"
+            R"("images":[{"uri":"door.png"},{"uri":"../escape.png"},{"uri":"https://x/y.png"}]})");
+    p.write("assets/models/door mesh.bin", "door buffer");
+    p.write("assets/models/door.png", "\x89PNG not really");
+    p.write("assets/models/shared.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"common.bin"}]})");
+    p.write("assets/models/other.gltf", R"({"asset":{"version":"2.0"},"buffers":[{"uri":"common.bin"}]})");
+    p.write("assets/models/common.bin", "shared buffer");
+    p.write("assets/props/crate.obj", "mtllib\tcrate.mtl \nmtllib missing.mtl\nv 0 0 0\n");
+    p.write("assets/props/crate.mtl", "newmtl wood\nmap_Kd -s 1 1 1 tex/crate.png\nbump tex/none.png\n");
+    p.write("assets/props/tex/crate.png", "\x89PNG not really");
+
+    CHECK(assets::model_companions(p.root / "assets/models/door.gltf") == std::vector<std::string>{"door mesh.bin", "door.png"});
+    CHECK(assets::model_companions(p.root / "assets/props/crate.obj") == std::vector<std::string>{"crate.mtl", "tex/crate.png"});
+    CHECK(assets::model_companions(p.root / "assets/props/crate.mtl").empty());
+
+    auto db = assets::AssetDatabase::open(p.root);
+    REQUIRE(db.ok());
+    auto& d = **db;
+    const Uuid door = d.find_path("models/door.gltf")->uuid;
+    const Uuid crate = d.find_path("props/crate.obj")->uuid;
+    const Uuid shared = d.find_path("models/shared.gltf")->uuid;
+    REQUIRE(d.find_path("models/door mesh.bin"));
+    const Uuid door_bin = d.find_path("models/door mesh.bin")->uuid; // a file the database lists, kind Unknown
+
+    // The .bin goes with the model; the texture is an asset of its own and stays.
+    auto t = assets::trash_asset(d, door);
+    REQUIRE(t.ok());
+    CHECK(t->companions == std::vector<std::string>{"door mesh.bin"});
+    CHECK(t->bytes > std::string("door buffer").size());
+    CHECK_FALSE(sfs::exists(p.root / "assets/models/door mesh.bin"));
+    CHECK(sfs::exists(p.root / "assets/models/door.png"));
+    CHECK(sfs::exists(assets::trash_dir(d) / t->id / "companions/door mesh.bin"));
+    const auto listed = assets::list_trash(d);
+    REQUIRE(listed.size() == 1);
+    CHECK(listed[0].companions == t->companions);
+
+    // Restoring under another folder puts the companion beside the model there.
+    REQUIRE(assets::restore_from_trash(d, t->id, "archive/door.gltf").ok());
+    CHECK(d.find(door) != nullptr);
+    CHECK(p.read("assets/archive/door mesh.bin") == "door buffer");
+    REQUIRE(d.find_path("archive/door mesh.bin"));
+    CHECK(d.find_path("archive/door mesh.bin")->uuid == door_bin); // its .meta came back too
+
+    // A buffer another model also uses stays where it is.
+    auto ts = assets::trash_asset(d, shared);
+    REQUIRE(ts.ok());
+    CHECK(ts->companions.empty());
+    CHECK(p.read("assets/models/common.bin") == "shared buffer");
+
+    // The .mtl goes with the .obj; a restore whose companion path is taken refuses before moving.
+    auto tc = assets::trash_asset(d, crate);
+    REQUIRE(tc.ok());
+    CHECK(tc->companions == std::vector<std::string>{"crate.mtl"});
+    CHECK_FALSE(sfs::exists(p.root / "assets/props/crate.mtl"));
+    p.write("assets/props/crate.mtl", "someone else's");
+    const auto blocked = assets::restore_from_trash(d, tc->id);
+    REQUIRE_FALSE(blocked.ok());
+    CHECK(blocked.error().message.find("props/crate.mtl") != std::string::npos);
+    CHECK_FALSE(sfs::exists(p.root / "assets/props/crate.obj"));
+    sfs::remove(p.root / "assets/props/crate.mtl");
+    REQUIRE(assets::restore_from_trash(d, tc->id).ok());
+    CHECK(p.read("assets/props/crate.mtl").starts_with("newmtl wood"));
+
+    // Delete for good takes the model's own companions too.
+    REQUIRE(assets::delete_asset(d, crate).ok());
+    CHECK_FALSE(sfs::exists(p.root / "assets/props/crate.mtl"));
+    CHECK(sfs::exists(p.root / "assets/props/tex/crate.png"));
+}
+
 TEST_CASE("asset trash: delete keeps the ID, restore brings references back, purge removes for good (ADR-0177)") {
     Proj p;
     p.write("assets/textures/brick.png", "\x89PNG not really");

@@ -97,8 +97,18 @@ struct ReferenceGraph {
 [[nodiscard]] ReferenceGraph reference_graph(const ReferenceIndex& index, const AssetDatabase& db, std::string_view centre_file,
                                              int user_depth = 2, int dependency_depth = 2, std::size_t max_nodes = 200);
 
+// Files a .gltf or .obj finds by relative path (ADR-1280): a .gltf's buffer and image URIs, an
+// .obj's `mtllib` libraries and the texture maps (`map_*`, `bump`, `disp`, `norm`, `refl`) those
+// name. Paths are relative to the model's folder, '/' separated, sorted and unique; data: and
+// remote URIs and paths leaving the folder are left out. The .obj list holds only files that
+// exist (its map lines are read loosely); the .gltf list holds every URI, so a caller can report a
+// missing buffer. Other files, and files over 64 MiB, give an empty list.
+[[nodiscard]] std::vector<std::string> model_companions(const fs::Path& model);
+
 // Deletes an asset's source, .meta and cooked data, then refreshes the database. References to
-// it are left as they are (callers show ReferenceIndex::users first).
+// it are left as they are (callers show ReferenceIndex::users first). A .gltf or .obj also takes
+// its companions without an asset kind of their own (.bin buffers, .mtl libraries) and that no other
+// model in the project uses (ADR-1280); textures, which are assets of their own, stay.
 [[nodiscard]] Status delete_asset(AssetDatabase& db, const Uuid& asset);
 
 // ---- trash (ADR-0177) ------------------------------------------------------------------------
@@ -117,6 +127,9 @@ struct TrashEntry {
     bool folder{false};
     std::size_t assets{0};
     std::vector<Uuid> uuids; // the folder's asset IDs (restore refuses while any is back in the project)
+    // ADR-1280: a trashed .gltf or .obj takes the companions it alone uses that have no asset kind
+    // (.bin buffers, .mtl libraries, with their .meta), relative to its folder; Restore puts them back beside it.
+    std::vector<std::string> companions;
 };
 [[nodiscard]] fs::Path trash_dir(const AssetDatabase& db);
 [[nodiscard]] Result<TrashEntry> trash_asset(AssetDatabase& db, const Uuid& asset);
