@@ -13677,3 +13677,26 @@ ADR-1325 fixed the same pattern in the 2D grid with a local helper.
 **Consequences:**
 - **Tests:** embodiment tests step fatigue with infinite, NaN and 1e30 s steps; lightmap tests sample the atlas at NaN coordinates. As with ADR-1332, the undefined-behaviour cases passed on this hardware before; the sanitizer CI job is what would have reported them.
 - **Remaining casts:** `reference_rigs.cpp` (constant durations), `image_qa.cpp` (bounded image coordinates) and the particle prewarm (span capped at 60 s, NaN falls to the cap) keep their plain casts.
+
+### ADR-1335: A Finished maturity tier, frozen subsystems and a maturity review
+
+**Status:** Accepted
+
+**Context:** the maturity labels in docs/KNOWN_LIMITATIONS.md (Production-ready, Usable, Experimental, Incomplete, Missing) say how far a subsystem is from shipping, but not when work on it should stop. Every engine module had commits in the last two weeks, and some labels had drifted from their own definitions:
+- **Visual scripting** was labelled "Beta", which the page does not define.
+- **No sample or template:** Usable requires use by a template or sample game. No sample scene, prefab or script and no template uses Dialogue, Gamut Anatomy, Body shape, the Game accessibility kit or the IK rig (searched component names in `samples/**` scenes and prefabs, Luau scripts and `engine/project/src/templates.cpp` on 2026-12-27).
+- **Debugging and profiling:** the row had its limitations in the "What works" column and an empty limitations column.
+
+The maintainer asked for a tier that marks a subsystem as done, so that coding agents leave it alone while the rest of the engine catches up.
+
+**Decision:**
+- **Finished tier:** between Production-ready and Usable. A Finished subsystem is Usable, its stated scope is complete, every remaining limitation is a recorded non-goal or needs hardware, platforms or services the project cannot test, its untrusted inputs are in the parser fuzz suite, and it has had no feature work for at least ten days.
+- **Freeze:** Finished subsystems list their frozen paths. Until at least half of the subsystems in the table are Finished, nobody changes those paths, except for a security vulnerability, a crash or data loss found in real use, or a build break from a compiler or pinned-dependency update (smallest fix, with a test and an ADR). AGENTS.md and CONTRIBUTING.md repeat the rule. Only the maintainer promotes or demotes Finished.
+- **First Finished subsystems (at the maintainer's request):**
+  - **Save games:** atomic writes with backups and recovery, checksums, schema migrations, zstd compression, slot-name validation and `parse_save_document` in the fuzz suite; no feature change since ADR-0275 (2026-12-17). Non-goals: cloud saves (a platform service) and a save-game browser in Studio.
+  - **Git LFS file locks:** list, take and release locks from Studio and `gamut lock`, unchanged since ADR-0608 (2026-12-22). Non-goals: read-only locked files (Gamut does not rewrite `.gitattributes`) and live updates (LFS servers have no push API).
+- **Corrections:** Visual scripting becomes Experimental; Dialogue, Gamut Anatomy, Body shape, the Game accessibility kit and the IK rig become Experimental until a template or sample uses them; the Debugging and profiling row's limitations move to their column. The technology catalog follows.
+
+**Consequences:**
+- **Two of 56 rows are Finished**, so the freeze lasts until 28 are. Promotion candidates are subsystems whose remaining limitations are hardware-only; demoted rows go back to Usable once a sample or template exercises them.
+- **No code change:** this ADR changes documents only. The labels are a reading of the code and samples on 2026-12-27, not new measurements.

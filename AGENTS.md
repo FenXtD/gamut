@@ -2,6 +2,10 @@
 
 Read `CONTRIBUTING.md` before changing the repository. Follow its engineering, testing, documentation, and branch rules. These instructions apply to every automated coding agent working in this repository, regardless of provider or interface.
 
+## Do not touch Finished subsystems
+
+`docs/KNOWN_LIMITATIONS.md` marks some subsystems **Finished** and lists their frozen paths under "Finished subsystems are frozen". Until at least half of the subsystems in that table are Finished, do not edit those paths at all: no features, refactors, renames, clean-ups, formatting or test rewrites. Work on subsystems that are not finished instead. The only exceptions are a security vulnerability, a crash or data loss found in real use, or a build break caused by a compiler or pinned-dependency update, fixed minimally with a test and an ADR that says why it could not wait (ADR-1335). Never promote or demote a subsystem's maturity to or from Finished yourself; that is the maintainer's call.
+
 ## Commit attribution is strict
 
 - Do not add an AI assistant, coding agent, model, provider, or automated service as a co-author or contributor in commit metadata.

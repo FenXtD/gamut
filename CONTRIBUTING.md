@@ -78,6 +78,10 @@ Follow [THIRD_PARTY_AND_LICENSES.md](docs/THIRD_PARTY_AND_LICENSES.md): justify 
 - Back changes with before/after correctness and performance evidence. Never claim a test, benchmark or device run that did not happen.
 - Record architectural choices as ADRs in [docs/TECHNOLOGY_DECISIONS.md](docs/TECHNOLOGY_DECISIONS.md) and keep [Known limitations](docs/KNOWN_LIMITATIONS.md), the roadmap and the changelog current.
 
+## Finished subsystems
+
+A subsystem labelled **Finished** in [Known limitations](docs/KNOWN_LIMITATIONS.md) is frozen until at least half of the subsystems there are Finished: leave its listed paths alone and improve something unfinished instead. Security, crash and data-loss fixes and compiler or dependency build breaks are the only exceptions, each with a test and an ADR (ADR-1335).
+
 ## Code expectations
 
 C++20; RAII and explicit ownership; no hidden global mutable state; return `Result`/error values with context instead of crashing on bad input; validate everything read from disk or the network; keep module dependencies pointing downward (see ARCHITECTURE.md); add tests with every behaviour change; note platform fallbacks. Do not commit build output, credentials, private data or unlicensed assets.
