@@ -18,4 +18,10 @@ struct PostProcessVolumeComponent;
 std::size_t post_volume_outline(const PostProcessVolumeComponent& v, const math::Mat4& world,
                                 std::vector<std::pair<math::Vec3, math::Vec3>>& out, int segments = 48);
 
+// ADR-1364: appends the outer edge of the fade, the shape grown by `blend_distance` metres along
+// each of its axes (a box stays a box, so its corners lie slightly outside the true, rounded fade
+// region). Adds nothing for global volumes or a zero blend distance.
+std::size_t post_volume_blend_outline(const PostProcessVolumeComponent& v, const math::Mat4& world,
+                                      std::vector<std::pair<math::Vec3, math::Vec3>>& out, int segments = 48);
+
 } // namespace gamut::gameplay

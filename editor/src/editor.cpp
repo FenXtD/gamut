@@ -2539,6 +2539,10 @@ void Editor::draw_overlays_3d(render::SceneRenderer& r) {
             outline_scratch_.clear();
             (void)gameplay::post_volume_outline(*pv, m, outline_scratch_);
             for (const auto& [a, b] : outline_scratch_) r.line(a, b, {1.0f, 0.55f, 0.1f, 1});
+            // ADR-1364: the outer edge of the fade, dimmer.
+            outline_scratch_.clear();
+            (void)gameplay::post_volume_blend_outline(*pv, m, outline_scratch_);
+            for (const auto& [a, b] : outline_scratch_) r.line(a, b, {1.0f, 0.55f, 0.1f, 0.35f});
         } else {
             const math::Aabb local = entity_bounds(e, nullptr);
             // Oriented box: transform the 8 corners and draw the 12 edges.

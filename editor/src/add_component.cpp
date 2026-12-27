@@ -92,7 +92,7 @@ constexpr Blurb kBlurbs[] = {
     {"SplineMesh", "Sweeps a shape along this entity's Spline: a road or river surface, a slab, a wall or a pipe"},
     {"SplineScatter", "Places copies of a model along this entity's Spline: fence posts, lamps, trees or rails"},
     {"SplineFollower", "Moves this entity along a Spline at a steady speed: loop, stop at the end or turn round"},
-    {"PostProcessVolume", "Changes exposure, colour, bloom or fog while the camera is inside a box"},
+    {"PostProcessVolume", "Changes exposure, colour, fog, sky, shadows, clouds or weather while the camera is inside a box or sphere"},
     {"ParticleEmitter", "Sparks, smoke, fire, dust and other effects"},
     {"ParticleForceField", "Pulls, swirls or blows nearby particles (vacuums, portals, gusts)"},
     {"Perceptible", "Lets AI with Perception see or hear this entity"},

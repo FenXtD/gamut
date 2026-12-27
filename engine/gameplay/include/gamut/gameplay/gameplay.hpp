@@ -557,6 +557,37 @@ struct PostProcessVolumeComponent {
     float fog_density{0.004f};
     bool override_ao{false};
     float ao_intensity{1.0f};
+    // ADR-1364: volumes also reach the sky, shadows, volumetric fog, clouds and weather. A volume
+    // that turns on volumetric fog, clouds or precipitation the Environment has off fades it in
+    // from nothing (density, coverage or intensity starts at 0).
+    bool override_sky{false};            // analytic sky colours, ambient and image-based light strength
+    math::Color sky_zenith{0.18f, 0.36f, 0.75f, 1};
+    math::Color sky_horizon{0.62f, 0.72f, 0.85f, 1};
+    math::Color ground{0.22f, 0.2f, 0.18f, 1};
+    float ambient_intensity{0.6f};
+    float environment_intensity{1.0f};
+    bool override_shadows{false};        // sun shadow distance and contact shadows
+    float shadow_distance{40.0f};
+    float contact_shadow_length{0.0f};
+    float contact_shadow_thickness{0.25f};
+    bool override_volumetric_fog{false};
+    bool volumetric_fog{true};           // off fades the Environment's volumetric fog out
+    float volumetric_density{0.02f};
+    float volumetric_height{0.0f};
+    float volumetric_falloff{0.1f};
+    math::Color volumetric_albedo{1, 1, 1, 1};
+    float volumetric_anisotropy{0.6f};
+    float volumetric_noise{0.0f};
+    bool override_clouds{false};
+    bool clouds{true};                   // off fades the Environment's clouds out
+    float cloud_coverage{0.5f};
+    float cloud_density{0.03f};
+    float cloud_shadows{1.0f};
+    bool override_weather{false};        // rain or snow and wet surfaces (a roofed area, a storm zone)
+    EnvironmentComponent::Precipitation precipitation{EnvironmentComponent::Precipitation::None};
+    float precipitation_intensity{1.0f};
+    float wetness{0.0f};
+    float puddles{0.0f};
 };
 
 // How much a volume applies at `eye` (0..1): weight x the fade by distance outside the shape. A

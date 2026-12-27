@@ -174,3 +174,116 @@ TEST_CASE("post-process volumes: Studio outlines a sphere as three circles on it
     lines.clear();
     CHECK(post_volume_outline(v, world, lines, 2) == 24);
 }
+
+TEST_CASE("post-process volume: sky, shadows, volumetric fog, clouds and weather overrides (ADR-1364)") {
+    Scene s;
+    EnvironmentComponent base;
+    base.precipitation = EnvironmentComponent::Precipitation::Rain;
+    base.precipitation_intensity = 1.0f;
+    base.wetness = 1.0f;
+    PostProcessVolumeComponent v;
+    v.size = {4, 4, 4};
+    v.blend_distance = 2;
+    v.override_sky = true;
+    v.sky_zenith = {0, 0, 0, 1};
+    v.ambient_intensity = 0.1f;
+    v.override_shadows = true;
+    v.shadow_distance = 10;
+    v.contact_shadow_length = 0.5f;
+    v.override_volumetric_fog = true;
+    v.volumetric_density = 0.2f;
+    v.override_clouds = true;
+    v.cloud_coverage = 1.0f;
+    v.override_weather = true; // a roofed area: precipitation None stops the rain
+    v.wetness = 0.0f;
+    (void)volume(s, {0, 0, 0}, v);
+
+    const EnvironmentComponent in = blend_post_volumes(s, base, {0, 0, 0});
+    CHECK(in.sky_zenith.b == doctest::Approx(0));
+    CHECK(in.ambient_intensity == doctest::Approx(0.1f));
+    CHECK(in.shadow_distance == doctest::Approx(10));
+    CHECK(in.contact_shadow_length == doctest::Approx(0.5f));
+    CHECK(in.volumetric_fog);
+    CHECK(in.volumetric_density == doctest::Approx(0.2f));
+    CHECK(in.clouds);
+    CHECK(in.cloud_coverage == doctest::Approx(1));
+    CHECK(in.precipitation_intensity == doctest::Approx(0));
+    CHECK(in.wetness == doctest::Approx(0));
+
+    // Halfway through the fade, fog and clouds the Environment lacks are half there (from nothing).
+    const EnvironmentComponent half = blend_post_volumes(s, base, {3, 0, 0});
+    CHECK(half.volumetric_fog);
+    CHECK(half.volumetric_density == doctest::Approx(0.1f));
+    CHECK(half.cloud_coverage == doctest::Approx(0.5f));
+    CHECK(half.precipitation_intensity == doctest::Approx(0.5f));
+    CHECK(half.shadow_distance == doctest::Approx(25));
+
+    // Outside, nothing changes.
+    const EnvironmentComponent out = blend_post_volumes(s, base, {10, 0, 0});
+    CHECK_FALSE(out.volumetric_fog);
+    CHECK_FALSE(out.clouds);
+    CHECK(out.precipitation_intensity == doctest::Approx(1));
+}
+
+TEST_CASE("post-process volume: turning fog off, starting snow, and saving the new groups (ADR-1364)") {
+    Scene s;
+    EnvironmentComponent base;
+    base.volumetric_fog = true;
+    base.volumetric_density = 0.05f;
+    PostProcessVolumeComponent v;
+    v.global = true;
+    v.override_volumetric_fog = true;
+    v.volumetric_fog = false;
+    v.override_weather = true;
+    v.precipitation = EnvironmentComponent::Precipitation::Snow;
+    v.precipitation_intensity = 0.8f;
+    v.weight = 0.5f;
+    (void)volume(s, {}, v);
+    const EnvironmentComponent env = blend_post_volumes(s, base, {});
+    CHECK(env.volumetric_density == doctest::Approx(0.025f));
+    CHECK(env.precipitation == EnvironmentComponent::Precipitation::Snow);
+    CHECK(env.precipitation_intensity == doctest::Approx(0.4f)); // from nothing to 0.8, half way
+
+    register_components();
+    const scene::ComponentSerializer* ser = scene::SerializerRegistry::instance().by_name("PostProcessVolume");
+    REQUIRE(ser);
+    const json::Value doc = ser->save(&v);
+    CHECK(doc["precipitation"].as_string_or("") == "snow");
+    PostProcessVolumeComponent back;
+    REQUIRE(ser->load(&back, doc).ok());
+    CHECK(back.override_weather);
+    CHECK(back.override_volumetric_fog);
+    CHECK_FALSE(back.volumetric_fog);
+    CHECK(back.precipitation_intensity == doctest::Approx(0.8f));
+    // A volume saved before ADR-1364 has none of the new keys and loads with every new group off.
+    PostProcessVolumeComponent old;
+    REQUIRE(ser->load(&old, json::Value::object()).ok());
+    CHECK_FALSE(old.override_sky);
+    CHECK_FALSE(old.override_clouds);
+}
+
+TEST_CASE("post-process volume: the blend outline grows the shape by blend_distance in metres (ADR-1364)") {
+    PostProcessVolumeComponent v;
+    v.size = {2, 2, 2};
+    v.blend_distance = 1;
+    std::vector<std::pair<math::Vec3, math::Vec3>> lines;
+    const math::Mat4 m = math::Mat4::trs({}, {}, {2, 1, 1}); // x scaled: still 1 m of growth
+    CHECK(post_volume_blend_outline(v, m, lines) == 12);
+    float max_x = 0, max_y = 0;
+    for (const auto& [a, b] : lines) max_x = std::max({max_x, a.x, b.x}), max_y = std::max({max_y, a.y, b.y});
+    CHECK(max_x == doctest::Approx(3)); // 2 m half size + 1 m
+    CHECK(max_y == doctest::Approx(2)); // 1 m half size + 1 m
+    lines.clear();
+    v.blend_distance = 0;
+    CHECK(post_volume_blend_outline(v, m, lines) == 0);
+    v.blend_distance = 1;
+    v.global = true;
+    CHECK(post_volume_blend_outline(v, m, lines) == 0);
+    v.global = false;
+    v.shape = PostVolumeShape::Sphere;
+    v.radius = 1;
+    CHECK(post_volume_blend_outline(v, math::Mat4::identity(), lines, 16) == 48);
+    float r = 0;
+    for (const auto& [a, b] : lines) r = std::max(r, math::length(a));
+    CHECK(r == doctest::Approx(2));
+}

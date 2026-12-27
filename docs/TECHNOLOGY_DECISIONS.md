@@ -14145,4 +14145,18 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 - **Tests.** `tests/anatomy/mimic_glutes_tests.cpp` checks that `detail_controls()` has ten entries, that exactly cleavage, bust_height and glutes are raw rows, that every field and a `face_side` value round-trip through text, and that values are clamped.
 
 **Consequences:** Every MIMIC body control can now be set without editing text. The Creator previews a genitals change only after the body regenerates with the refined template variant, as it does for every other control. There is still no Creator control for natural asymmetry's per-feature pattern.
+### ADR-1364: Post-process volumes reach the sky, shadows, volumetric fog, clouds and weather
+
+**Status:** Accepted
+
+**Context:** Post-process volumes (ADR-0418, ADR-1053) blended exposure, grading, vignette, bloom, lens effects, distance fog and AO. A cave, a roofed market or a storm zone also needs to change things that are not post effects: the sky and ambient light, the shadow range, volumetric fog, cloud cover and rain. Unreal's PostProcessVolume and Unity HDRP's Volume framework both carry fog, sky and shadow overrides. Studio drew the volume's shape but not where its fade starts, so the blend distance could only be guessed.
+
+**Decision:**
+- **Five new override groups** on `PostProcessVolumeComponent`, each behind its own tick box: Sky (`sky_zenith`, `sky_horizon`, `ground`, `ambient_intensity`, `environment_intensity`), Shadows (`shadow_distance`, `contact_shadow_length`, `contact_shadow_thickness`), Volumetric Fog (`volumetric_fog`, density, height, falloff, albedo, anisotropy, noise), Clouds (`clouds`, coverage, density, cloud shadows) and Weather (`precipitation`, its intensity, `wetness`, `puddles`). `blend_post_volumes` mixes them by the volume's factor like the existing groups, so they reach the renderer through the same `apply_environment` path.
+- **Turning effects on and off smoothly.** A volume that enables volumetric fog, clouds or precipitation the Environment has off switches the effect on and fades its density, coverage or intensity in from 0. A volume with `volumetric_fog` or `clouds` off, or precipitation `none`, fades the Environment's out. Changing rain to snow switches type halfway through the fade.
+- **Studio** draws the outer edge of the fade (the shape grown by `blend_distance` metres along each axis) as a dimmer outline around a selected volume (`post_volume_blend_outline`).
+- **Compatibility.** All new fields are optional keys with every group off by default, so existing scenes load unchanged and no scene format version is needed.
+- **Tests.** `tests/gameplay/post_volume_tests.cpp`: each group at full strength, half way through the fade (fog and clouds from nothing, rain fading out), outside; fog turned off and snow started by a global half-weight volume; the new keys round-trip and a pre-ADR-1364 document loads with the groups off; the blend outline's size for boxes under scale, spheres, zero blend and global volumes.
+
+**Consequences:** One volume can make a cave dark, foggy, rain-free and short-shadowed, or a storm zone overcast and wet. Atmosphere (physical sky) parameters, the environment map and the distance fog mode are still not overridable: the physical sky would re-bake its environment lighting every frame during a fade. The box blend outline marks the grown box, whose corners lie slightly outside the true, rounded fade region.
 
