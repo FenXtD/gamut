@@ -937,6 +937,14 @@ struct RenderSettings {
     // history came from another part of the background and otherwise lingers as a stripe trail
     // (docs/RENDERING_ARTIFACTS.md D7). 0: off (before ADR-1291).
     float taa_ring_rejection_px{1.0f};
+    // ADR-1298: peak current-frame weight of the native TAA resolve where reprojection lands between
+    // history texels. Resampling the history at a fractional offset low-passes it (Catmull-Rom at a
+    // half-texel offset passes nothing at Nyquist), and under steady sub-pixel camera motion the
+    // loss compounds every frame until fine texture settles towards grey; the clip box cannot catch
+    // it because a fine pattern's neighbourhood spans its whole range. The weight rises towards this
+    // value with the filter's Nyquist attenuation at the pixel's offset (docs/RENDERING_ARTIFACTS.md
+    // D9). 0: off (before ADR-1298).
+    float taa_resample_weight{0.5f};
     float taa_cut_distance{10.0f};
     float taa_cut_angle{1.0472f}; // 60 degrees
     bool auto_exposure{true};             // allowed; scenes enable it through Environment

@@ -547,7 +547,8 @@ struct TaaUniforms {
     // ADR-0148: x: thin-feature lock strength (0 off), y: lifetime lost per frame (1 / jitter
     // period), z: FSR2's luma similarity ratio.
     Vec4 lock;
-    Vec4 ring; // ADR-1291: x: RenderSettings::taa_ring_rejection_px (0 off)
+    // ADR-1291: x: RenderSettings::taa_ring_rejection_px (0 off); ADR-1298: y: taa_resample_weight (0 off)
+    Vec4 ring;
 };
 struct TaaUpscaleUniforms {
     Mat4 reproject;
@@ -7147,6 +7148,9 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 spatial = (0.3f + 0.7f * mean_w) / (kFloor + (1.0f - kFloor) * mean_w);
             }
             tu.ring = {std::max(S.taa_ring_rejection_px, 0.0f), spatial, spatial > 0.0f ? 1.0f : 0.0f, kFloor};
+            // ADR-1298: the native resolve reads y as its peak resample weight (the upscaler's y and z
+            // are the spatial weighting above).
+            if (!upscale) tu.ring.y = std::clamp(S.taa_resample_weight, 0.0f, 1.0f);
             stats_.taa_thin_features = lock > 0.0f;
         }
         scene_w = hw;

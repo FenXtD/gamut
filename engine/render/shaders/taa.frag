@@ -22,7 +22,7 @@ layout(set = 3, binding = 0) uniform Taa {
     vec4 quant;       // x: compact HDR frame + 1 (0 off), y: reactive mask, z: its max current weight, w: last frame's mask
     vec4 depth_clip;  // ADR-0147: x: disocclusion strength (0 off), yz: linear depth 1 / (y d + z), w: tolerance per unit depth (negative: orthographic, linear y d + z)
     vec4 lock;        // ADR-0148: x: thin-feature lock strength (0 off), y: lifetime lost per frame, z: luma similarity ratio, w: lock shading-check ratio (0 off)
-    vec4 ring;        // ADR-1291: x: dilated object motion (history pixels) above which a ring pixel is marked (0 off)
+    vec4 ring;        // ADR-1291: x: dilated object motion (history pixels) above which a ring pixel is marked (0 off); ADR-1298: y: peak resample weight (0 off)
 } u;
 
 // Stochastic rounding to R11G11B10_FLOAT (compact HDR, ADR-0129). The result is exactly
@@ -241,6 +241,18 @@ void main() {
     if (u.quant.y > 0.5) reactive = textureLod(u_reactive, v_uv, 0.0).r;
     if (u.quant.w > 0.5) reactive = max(reactive, textureLod(u_reactive_prev, prev_uv, 0.0).r);
     alpha = max(alpha, reactive * u.quant.z);
+    // ADR-1298 (docs/RENDERING_ARTIFACTS.md D9): the history was just resampled at a fractional texel
+    // offset, which attenuates its finest detail by the Catmull-Rom response at Nyquist per axis
+    // (1 at whole-texel offsets, 0 at half a texel). Under steady sub-pixel motion that loss repeats
+    // every frame and fine texture fades to its mean inside the clip box; the current frame weighs
+    // more in proportion to it, up to ring.y.
+    if (u.ring.y > 0.0) {
+        vec2 fr = fract(prev_uv / u.screen.zw - 0.5);
+        vec2 q0 = fr * (-0.5 + fr * (1.0 - 0.5 * fr)), q1 = 1.0 + fr * fr * (-2.5 + 1.5 * fr);
+        vec2 q2 = fr * (0.5 + fr * (2.0 - 1.5 * fr)), q3 = fr * fr * (-0.5 + 0.5 * fr);
+        vec2 nyquist = abs(q0 - q1 + q2 - q3);
+        alpha = max(alpha, mix(alpha, u.ring.y, 1.0 - nyquist.x * nyquist.y));
+    }
     // Uncovered surfaces take this frame: their history belongs to the occluder (ADR-0147; a smaller
     // clip box or a partial weight measured worse in the stripes test, also when upscaling).
     alpha = mix(alpha, 1.0, dis);

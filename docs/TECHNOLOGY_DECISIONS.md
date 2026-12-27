@@ -13024,3 +13024,31 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
   - The 4096 tier's work lands in one audio block rather than being spread over its 4096 samples.
   - Impulses are limited to 10 s at 96 kHz.
   - Generated room responses and several zones ringing at once are still to come.
+
+### ADR-1298: TAA weighs the current frame by the history resampling loss
+
+- **Status:** Accepted (2026-12-27).
+- **Context:**
+  - Under a slow camera dolly over a fine checker (`fine_texture/ground`, 0.02 units per frame), native TAA at High had a mean error of 7.57 against the supersampled reference, where Medium without TAA had 4.57. The near band was 22.5 vs about 12. The frames showed the checker settling towards grey (docs/RENDERING_ARTIFACTS.md D9).
+  - Neither depth dilation nor thin-feature locks nor disocclusion changed it. A full 16-tap Catmull-Rom history filter instead of the 5-tap approximation measured 7.65.
+  - The cause is the resampling itself. Reprojection lands between history texels every frame. At a half-texel offset Catmull-Rom's taps are -1/16, 9/16, 9/16, -1/16, which pass nothing at Nyquist. With a 10 % current weight, near-Nyquist detail then settles at about the current frame's share. The clip box cannot catch it: a fine pattern's 3x3 neighbourhood spans its whole range, so the grey history lies inside it.
+- **Decision:**
+  - `RenderSettings::taa_resample_weight` (default 0.5, 0 = off, uniform `ring.y` of the native resolve).
+  - The resolve computes the filter's Nyquist response at the pixel's fractional offset per axis, \(r = |w_0 - w_1 + w_2 - w_3|\). The current weight becomes `max(alpha, mix(alpha, 0.5, 1 - r_x r_y))`.
+  - Whole-texel offsets (a still camera, integer pans) keep the normal weight; half-texel offsets take the peak.
+  - The upscaler is unchanged: its weight already follows the sample distance (ADR-1296).
+- **Alternatives:**
+  - A higher global blend (`taa_blend` 0.2) only reached dolly MAE 6.33 (near 17.9) and costs anti-aliasing on still images.
+  - A sharper or wider history filter (16-tap Catmull-Rom) does not help: every interpolating filter is blind at Nyquist at a half-texel offset.
+  - A history stored above output resolution (UE5 TSR) avoids the loss but costs memory and bandwidth on every TAA frame.
+  - Peak weights of 0.2, 0.35, 0.5 and 0.8 measured dolly MAE 6.64, 5.74, 5.31 and 5.32. At 0.8 the frame-to-frame error step rose again (6.04 to 7.03), so 0.5 was chosen.
+- **Evidence:** full High@1 suite, lavapipe, before and after in one build.
+  - Dolly `dolly_mae` 7.57 to 5.31; `dolly_error_step` 7.68 to 6.04. The test variant `ground_resample_legacy` measures the old resolve in the same run and checks the new one is lower.
+  - Fence pan: `pan_error_step_p99` 169 to 147; `pan_edge_mae` 29.9 to 24.8.
+  - Camera cut (cut detection off) `leak_f0` 9.6 to 7.7.
+  - Specular orbit `orbit_error_step_p99` 25.3 to 24.3.
+  - Still-camera metrics, thin-feature locks, moving objects and the upscaler are unchanged.
+  - Small regressions: orthographic fence `pan_error_step` 18.4 to 20.0; disocclusion `occluder_mae` 3.79 to 3.94; water `pan_error_step` 1.04 to 1.09.
+- **Consequences:**
+  - Moving content near half-texel offsets accumulates fewer frames, so its anti-aliasing comes from fewer samples (a slightly higher error step on the orthographic fence pan).
+  - Dolly error is still above the no-TAA Medium path (5.31 vs 4.57). Removing the rest needs a history kept above output resolution or a sharper reconstruction of the current frame.

@@ -619,6 +619,21 @@ TEST_CASE("gpu artifacts: fine texture detail and shimmer at grazing angles") {
         m["dolly_mae"] = ef.mean;
         save_strip(c.name() + "_fine_texture", {&still.back(), &ref});
         record({"fine_texture", "ground", c, m});
+        // ADR-1298 (D9): the native resolve without the resample weight, in the same run. Under the
+        // dolly the checker reprojects at fractional offsets every frame and settled towards grey.
+        if (m["path.taa"] > 0.0 && m["path.temporal_upscale"] <= 0.0) {
+            Rig legacy(c, W, H, [](RenderSettings& st) {
+                plain_settings(st);
+                st.taa_resample_weight = 0.0f;
+            });
+            const Sequence ls = run_with_reference(legacy, 40, 16, view, ground);
+            const Flicker lf = error_flicker(ls.out, ls.ref, masks);
+            auto lm = base_metrics(legacy);
+            lm["dolly_error_step"] = lf.mean_step;
+            lm["dolly_mae"] = lf.mean;
+            record({"fine_texture", "ground_resample_legacy", c, lm});
+            CHECK(m["dolly_mae"] < lf.mean);
+        }
     }
 }
 

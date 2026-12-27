@@ -4,7 +4,7 @@ This page is about the things players complain about: ghost trails, shimmering f
 bleeding into a camera cut. Everything here is measured by `gamut_artifact_gpu_tests`, and anything
 we have not fixed is listed with its number.
 
-Status: audit and suite in place (2026-12-25); fixes D1-D5, D7 and D8 merged; D6 (Medium fence coverage) open; open items in "Remaining".
+Status: audit and suite in place (2026-12-25); fixes D1-D5 and D7-D9 merged; D6 (Medium fence coverage) open; open items in "Remaining".
 
 ## Running it
 
@@ -85,6 +85,7 @@ or camera; Low = minor or edge case):
 | D4 | Depth disocclusion was disabled for orthographic cameras (the linear-depth decode assumed perspective), so surfaces uncovered by a moving occluder kept the occluder's history | Medium (2D/isometric/CAD views) | ortho `revealed_mae` 4.8 / 9.3, `revealed_max` 109-127, vs perspective 0.37 / 2.5 | Reduced |
 | D7 | Background pixels beside a moving object take its dilated motion and fetch history from another part of the background; D5's footprint did not cover them, so the wrong value stayed inside the clip box and faded at the blend rate | High | tracked `ghost_mae` 23.4 / 38.3, `ghost_max` 114 / 129 (after D5) | Reduced (ADR-1291) |
 | D5 | Behind moving objects the 3x3 farthest-depth disocclusion footprint finds background beside the object's trailing edge and keeps its history: a striped trail along the whole path on high-contrast backgrounds | High | tracked `ghost_mae` 29.1 / 46.8, `ghost_energy` 0.24 / 0.41 | Reduced; residual in "Remaining" |
+| D9 | Under slow camera motion every frame resamples the history at a fractional offset; the filter's loss at Nyquist compounds and fine texture settles towards grey inside the clip box | Medium | dolly `dolly_mae` 7.57 at High vs 4.57 without TAA (near band 22.5 vs 12) | Reduced (ADR-1298) |
 
 Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan stair-stepping, reflections of moving objects, glass and rain residue at low presets.
 
@@ -151,6 +152,15 @@ let every frame in at no less than 30 % of the blend, so samples about an output
 out. Frames now count by their nearest sample's kernel weight (5 % floor), normalised to the old mean weight so the
 response to change is unchanged. `perspective_spatial_legacy` is measured in the same run.
 
+### D9: history resampling under sub-pixel motion (ADR-1298)
+
+The dolly's per-band trace showed the near and mid ground two times worse than without TAA, and the frames a
+washed-out checker. Locks, disocclusion and depth dilation had no effect; a full 16-tap Catmull-Rom filter measured
+the same. Resampling at a half-texel offset passes nothing at Nyquist, and the loss repeats each frame. The current
+weight now rises towards `taa_resample_weight` (0.5) with the filter's Nyquist attenuation at the pixel's offset:
+`dolly_mae` 7.57 to 5.31, fence `pan_error_step_p99` 169 to 147. `ground_resample_legacy` is measured in the same
+run.
+
 ### Tried and rejected
 
 - Tent-filtering uncovered pixels (FSR 2-style spatial fallback for history-less pixels): tracked `ghost_mae`
@@ -179,6 +189,7 @@ are in the sections above; the main gates now read:
 | `thin_fence` `edge_mae` (D8) | 7.9 | 27.3 -> 24.8 | - |
 | `fine_texture` `detail_ratio_near` (D8) | 0.858 | 0.298 -> 0.348 | 0.706 |
 | `fine_texture` `detail_ratio_far` | 0.235 | 0.121 | 0.519 |
+| `fine_texture` `dolly_mae` (D9) | 7.57 -> 5.31 | 9.65 | 4.57 |
 
 ## Remaining
 
@@ -195,12 +206,14 @@ Measured, not fixed (numbers from the same baseline):
   default is unchanged: the cost falls on every Medium user and cannot be judged on a software rasteriser (lavapipe's
   specular frame rose from 5.9 to 43 ms, which says nothing about a real GPU). Open until a hardware cost measurement
   or an explicit preset decision.
-- Pan stair-stepping: `pan_error_step_p99` 169 at High, 188 at Medium, 171-253 at half resolution.
+- Pan stair-stepping: `pan_error_step_p99` 147 at High (169 before D9), 188 at Medium, 171-253 at half resolution.
 - `detail_ratio_far` reads 0.235 at High vs 0.519 at Medium, but this is not softness: the Laplacian ratio counts
   aliasing as detail, and against the supersampled reference High is the more accurate (`far_mae` 3.39 vs 3.91).
   The ratio is only meaningful together with the error. Half resolution (0.08-0.12) is genuinely softer.
 - Dynamic resolution at High: the upscaler at 0.7 settles at a mean error of 17.2 (8.3 native). The recovery after
   the scale rises is fixed (ADR-1292: `mae_restore_f0` 15.7 to 11.8, `mae_restore_f5` 12.2 to 8.9). Low and Medium at
   0.7 have no TAA and upscale bilinearly: 27.7 and 28.8.
+- Dolly over fine texture: High `dolly_mae` 5.31 after D9, still above Medium without TAA (4.57); half resolution
+  9.65.
 - Glass over a moving background at half-resolution TAAU: `ghost_max` 33-38 (2.5 native).
 - Reflections of moving objects and rain residue at low presets (see the reflection and weather rows of the suite).
