@@ -192,6 +192,9 @@ TEST_CASE("microphone: the real-time feed never blocks and analyses every sample
             reads.fetch_add(1, std::memory_order_relaxed);
         }
     });
+    // Feed only once the reader runs: on a loaded machine it might otherwise not be scheduled until
+    // all two seconds of audio (a few milliseconds of work) have gone through (ADR-1326).
+    while (reads.load(std::memory_order_relaxed) == 0) std::this_thread::yield();
     for (std::size_t i = 0; i < v.size(); i += 160) mic.feed_realtime(v.data() + i, std::min<std::size_t>(160, v.size() - i), kRate);
     stop = true;
     reader.join();
