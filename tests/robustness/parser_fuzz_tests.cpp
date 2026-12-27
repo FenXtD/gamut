@@ -760,6 +760,21 @@ TEST_CASE("fuzz: terrain heightfields") {
     });
 }
 
+TEST_CASE("fuzz: heightmap images (EXR, TIFF, PFM; ADR-1278)") {
+    std::vector<Bytes> seeds;
+    for (const char* name : {"f32_zip.exr", "f16_piz.exr", "noise32_piz_80x64.exr", "f32_pxr24.exr", "f32_rle.exr", "f32_zips.exr",
+                             "f32_tiled_zip.exr", "f32_lzw_pred3.tif", "u16_lzw_pred2_be.tif", "i16_deflate_tiled_nodata.tif",
+                             "u8_packbits.tif", "f16_deflate.tif", "f32_ref.pfm"})
+        seeds.push_back(read_file(source_path(std::string("tests/data/heightmaps/") + name)));
+    fuzz_bytes("heightmap", seeds, [](const Bytes& b, bool& ok) {
+        auto img = terrain::decode_heightmap(b);
+        ok = img.ok();
+        if (ok && !img->valid()) return std::string("decoded image is not width x height samples");
+        if (ok) (void)terrain::normalized_heightmap(*img);
+        return verdict(img);
+    });
+}
+
 TEST_CASE("fuzz: image decoding") {
     std::vector<Bytes> seeds;
     auto png = render::encode_png(test_image(16, 8));

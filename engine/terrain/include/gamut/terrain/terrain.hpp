@@ -42,6 +42,7 @@
 #include <span>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace gamut::terrain {
@@ -133,37 +134,80 @@ struct Heightfield {
 [[nodiscard]] Result<Heightfield> load_file(const std::filesystem::path& path);
 [[nodiscard]] Status save_file(const std::filesystem::path& path, const Heightfield& hf); // atomic
 
-// Heightmap interchange with World Machine, Gaea, Houdini, Unity and Unreal: 8- or 16-bit
-// greyscale PNG (colour PNGs use luminance) and raw little-endian 16-bit (.r16/.raw, N x N).
+// Heightmap interchange with World Machine, Gaea, Houdini, Unity, Unreal and GIS tools:
+// - 8- or 16-bit greyscale PNG (colour PNGs use luminance) and raw little-endian 16-bit
+//   (.r16/.raw): integer samples, 0 maps to height 0 and 65535 to height 1.
+// - Floating point (ADR-1278): OpenEXR (.exr; scanline or tiled, NONE/RLE/ZIPS/ZIP/PIZ/PXR24,
+//   half/float/uint, the Y, R or Z channel), TIFF and GeoTIFF (.tif/.tiff; 8/16/32-bit
+//   integer or 16/32/64-bit float, strips or tiles, none/LZW/Deflate/PackBits, both
+//   predictors, GDAL no-data), PFM (.pfm) and raw little-endian 32-bit float (.r32). Values keep
+//   the file's units; import maps a source range (by default the image's own lowest..highest
+//   finite value) onto the height range.
 // Image row 0 is heightfield row 0 (z = 0, the -z edge); `flip_rows` reverses that for tools
-// that store the +z edge first. 0 maps to height 0 and 65535 to height 1.
-enum class HeightmapFormat : std::uint8_t { Auto, Png, Raw16 };
+// that store the +z edge first. Raw files are N x N unless a width is given.
+enum class HeightmapFormat : std::uint8_t { Auto, Png, Raw16, Raw32, Exr, Tiff, Pfm };
 inline constexpr std::uint32_t kMaxHeightmapSize = 8192; // per side, before resampling
 struct HeightImage {
     std::uint32_t width{0}, height{0};
-    std::vector<std::uint16_t> samples; // row major, width * height
+    std::vector<std::uint16_t> samples; // integer images, row major, width * height
+    // Floating-point images (ADR-1278), row major, width * height, in the file's units; NaN is
+    // "no data" (imported as the low end of the range). Used instead of `samples` when set.
+    std::vector<float> values;
+    [[nodiscard]] bool is_float() const noexcept { return !values.empty(); }
+    // Width * height samples in one of the two arrays.
+    [[nodiscard]] bool valid() const noexcept;
 };
 struct HeightmapImport {
     std::uint32_t resolution{0}; // 0 = the image size when valid, else the nearest valid one
     bool flip_rows{false};
-    float min_height{0.0f}, max_height{1.0f}; // normalized range the 0..65535 samples map onto
+    float min_height{0.0f}, max_height{1.0f}; // normalized range the image maps onto
+    // Floating-point images: the file values mapped onto min_height..max_height; equal (the
+    // default) = the image's own lowest and highest finite value (ADR-1278).
+    float source_low{0.0f}, source_high{0.0f};
 };
-// Format from the extension: .png -> Png, .r16/.raw -> Raw16, anything else -> Auto.
+// Lowest and highest finite value of a float image (integer images: 0 and 65535; {0, 0} when
+// there are none).
+[[nodiscard]] std::pair<float, float> heightmap_value_range(const HeightImage& img) noexcept;
+// Every pixel as 0..1 through `settings`' source range (flip_rows and the height range are not
+// applied); no data maps to 0. Empty when `img` is not valid.
+[[nodiscard]] std::vector<float> normalized_heightmap(const HeightImage& img, const HeightmapImport& settings = {});
+// Format from the extension: .png, .r16/.raw, .r32, .exr, .tif/.tiff, .pfm; anything else -> Auto.
 [[nodiscard]] HeightmapFormat heightmap_format_for(const std::filesystem::path& path) noexcept;
 // The valid resolution (2^n + 1, 33..4097) closest to `size`; ties pick the larger.
 [[nodiscard]] std::uint32_t nearest_resolution(std::uint32_t size) noexcept;
-// Auto sniffs the PNG signature. Untrusted input is safe: sizes are checked before decoding.
+// Auto sniffs PNG, EXR, TIFF and PFM signatures and falls back to raw 16-bit. `raw_width` gives
+// the row length of a non-square raw file (0 = square). Untrusted input is safe: sizes are
+// checked before decoding.
 [[nodiscard]] Result<HeightImage> decode_heightmap(std::span<const std::uint8_t> bytes,
-                                                   HeightmapFormat format = HeightmapFormat::Auto);
+                                                   HeightmapFormat format = HeightmapFormat::Auto, std::uint32_t raw_width = 0);
 // Bilinearly resamples `img` over all of `hf`'s heights (splat, foliage and holes are kept).
 void apply_heightmap(Heightfield& hf, const HeightImage& img, const HeightmapImport& settings = {});
 [[nodiscard]] Result<Heightfield> heightfield_from_heightmap(const HeightImage& img, const HeightmapImport& settings = {});
 [[nodiscard]] Result<Heightfield> import_heightmap_file(const std::filesystem::path& path,
-                                                        const HeightmapImport& settings = {});
-// Png = 16-bit greyscale, Raw16 = little-endian samples; Auto is treated as Png. Empty on failure.
-[[nodiscard]] std::vector<std::uint8_t> encode_heightmap(const Heightfield& hf, HeightmapFormat format);
-// Format from the extension (.png, .r16, .raw); atomic write.
-[[nodiscard]] Status export_heightmap_file(const std::filesystem::path& path, const Heightfield& hf);
+                                                        const HeightmapImport& settings = {}, std::uint32_t raw_width = 0);
+// Png = 16-bit greyscale, Raw16 = little-endian samples, Auto is treated as Png. The float
+// formats (Raw32, Exr, Tiff, Pfm) write heights * `float_scale` (pass the terrain's height in
+// metres to export metres). Empty on failure.
+[[nodiscard]] std::vector<std::uint8_t> encode_heightmap(const Heightfield& hf, HeightmapFormat format, float float_scale = 1.0f);
+// Format from the extension (.png, .r16, .raw, .r32, .exr, .tif, .tiff, .pfm); atomic write.
+[[nodiscard]] Status export_heightmap_file(const std::filesystem::path& path, const Heightfield& hf, float float_scale = 1.0f);
+
+// Tiled heightmaps (World Machine, Gaea and Unreal tile sets, ADR-1278): joins a grid of tiles
+// (row major, `columns` across, the first tile at the -x/-z corner) into one image. Tiles in a
+// row share a height, tiles in a column a width. `shared_edges` = tiles repeat their neighbour's
+// last row/column (World Machine "share edges", Unreal); the duplicate is dropped. Integer and
+// float tiles can mix (integer tiles become 0..65535 values). Fails past kMaxHeightmapSize.
+[[nodiscard]] Result<HeightImage> join_heightmap_tiles(std::span<const HeightImage> tiles, std::uint32_t columns, bool shared_edges);
+// The tile files of a set from one of them: names ending in _x<N>_y<N> (World Machine, Unreal),
+// _<col>_<row> or _y<N>_x<N> in the same folder with the same stem and extension. Returns the
+// paths row major (y then x) and the column count; fails if the grid has gaps.
+struct HeightmapTileSet {
+    std::vector<std::filesystem::path> files;
+    std::uint32_t columns{0}, rows{0};
+};
+[[nodiscard]] Result<HeightmapTileSet> find_heightmap_tiles(const std::filesystem::path& any_tile);
+// Reads and joins a tile set found from any of its files.
+[[nodiscard]] Result<HeightImage> load_heightmap_tiles(const std::filesystem::path& any_tile, bool shared_edges, std::uint32_t raw_width = 0);
 
 // Deterministic fractal (fBm value noise) hills, written over the whole field.
 struct GenerateSettings {
@@ -460,8 +504,9 @@ inline constexpr std::uint32_t kStampPresetCount = 6;
 [[nodiscard]] std::string_view stamp_preset_name(StampPreset preset) noexcept;
 // Deterministic: the same preset and seed give the same shape. `size` is clamped to 16..1024.
 [[nodiscard]] StampShape make_stamp(StampPreset preset, std::uint32_t seed = 1, std::uint32_t size = 128);
-// A greyscale heightmap image (PNG or raw 16-bit, see decode_heightmap) as a stamp, resampled to
-// at most 512 samples per side; black is 0, white is 1.
+// A heightmap image (any decode_heightmap format) as a stamp, resampled to at most 512 samples per
+// side; integer images map black to 0 and white to 1, float images their own finite min..max
+// (non-finite samples become 0).
 [[nodiscard]] Result<StampShape> stamp_from_heightmap(const HeightImage& img);
 
 struct Brush {

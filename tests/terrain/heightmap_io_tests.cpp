@@ -100,7 +100,9 @@ TEST_CASE("heightmap: files by extension, atomic export, import into a terrain")
     }
     CHECK_FALSE(export_heightmap_file(dir / "h.tga", hf));
     CHECK(heightmap_format_for("a.R16") == HeightmapFormat::Raw16);
-    CHECK(heightmap_format_for("a.exr") == HeightmapFormat::Auto);
+    CHECK(heightmap_format_for("a.exr") == HeightmapFormat::Exr);
+    CHECK(heightmap_format_for("a.TIFF") == HeightmapFormat::Tiff);
+    CHECK(heightmap_format_for("a.tga") == HeightmapFormat::Auto);
     CHECK_FALSE(import_heightmap_file(dir / "missing.png"));
     std::filesystem::remove_all(dir);
 }

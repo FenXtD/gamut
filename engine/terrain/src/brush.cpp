@@ -333,12 +333,12 @@ StampShape make_stamp(StampPreset preset, std::uint32_t seed, std::uint32_t size
 }
 
 Result<StampShape> stamp_from_heightmap(const HeightImage& img) {
-    if (img.width < 2 || img.height < 2 || img.samples.size() != std::size_t{img.width} * img.height)
-        return make_error(ErrorCode::InvalidArgument, "stamp image must be at least 2 x 2 samples");
+    if (!img.valid()) return make_error(ErrorCode::InvalidArgument, "stamp image must be at least 2 x 2 samples");
+    const std::vector<float> norm = normalized_heightmap(img); // float images: their own min..max
     StampShape out;
     out.size = std::clamp<std::uint32_t>(std::max(img.width, img.height), 2, 512);
     out.values.resize(std::size_t{out.size} * out.size);
-    const auto src = [&](std::uint32_t x, std::uint32_t z) { return static_cast<float>(img.samples[std::size_t{z} * img.width + x]) / 65535.0f; };
+    const auto src = [&](std::uint32_t x, std::uint32_t z) { return norm[std::size_t{z} * img.width + x]; };
     for (std::uint32_t z = 0; z < out.size; ++z)
         for (std::uint32_t x = 0; x < out.size; ++x) {
             const float fx = static_cast<float>(x) * static_cast<float>(img.width - 1) / static_cast<float>(out.size - 1);

@@ -5022,6 +5022,39 @@ TEST_CASE("editor: terrain heightmap import and export round trip with undo") {
     ed.redo();
     CHECK(data->heights[data->index(128, 10)] == doctest::Approx(1.0f));
 
+    // Float export writes metres (ADR-1278); importing it back with a 0..height source range
+    // restores the heights exactly, and a tile set joins into one import.
+    const float metres = s.world().get<terrain::TerrainComponent>(t)->size.y;
+    auto exr = ed.export_terrain_heightmap(t, {}, terrain::HeightmapFormat::Exr);
+    REQUIRE(exr.ok());
+    CHECK(exr->filename() == "Terrain.exr");
+    auto exr_bytes = fs::read_binary(*exr);
+    REQUIRE(exr_bytes.ok());
+    auto exr_img = terrain::decode_heightmap(*exr_bytes);
+    REQUIRE(exr_img.ok());
+    CHECK(exr_img->values[data->index(128, 10)] == doctest::Approx(metres));
+    const auto exported = data->heights;
+    terrain::HeightmapImport in_metres;
+    in_metres.source_low = 0.0f;
+    in_metres.source_high = metres;
+    REQUIRE(ed.import_terrain_heightmap(t, *exr, in_metres).ok());
+    float exr_diff = 0;
+    for (std::size_t i = 0; i < exported.size(); ++i) exr_diff = std::max(exr_diff, std::abs(exported[i] - data->heights[i]));
+    CHECK(exr_diff < 1e-6f);
+    for (const char* name : {"tile_x0_y0.r16", "tile_x1_y0.r16"}) REQUIRE(ed.export_terrain_heightmap(t, h.dir / name).ok());
+    editor::TerrainHeightmapSource tiles;
+    tiles.tile_set = true;
+    REQUIRE(ed.import_terrain_heightmap(t, h.dir / "tile_x1_y0.r16", {}, tiles).ok());
+    // Two copies of the ramp side by side: the middle is the right tile's left (low) edge.
+    CHECK(data->heights[data->index(0, 10)] == doctest::Approx(0.0f));
+    CHECK(data->heights[data->index(128, 10)] == doctest::Approx(1.0f));
+    CHECK(data->heights[data->index(64, 10)] == doctest::Approx(0.0f).epsilon(0.01));
+    tiles.raw_width = 7; // 129 x 129 tiles do not split into rows of 7
+    CHECK_FALSE(ed.import_terrain_heightmap(t, h.dir / "tile_x1_y0.r16", {}, tiles).ok());
+    ed.undo();
+    ed.undo();
+    CHECK(data->heights == exported);
+
     // Bad files leave the terrain and the undo stack alone.
     const auto junk = h.dir / "junk.png";
     REQUIRE(fs::write_atomic(junk, std::vector<std::uint8_t>{1, 2, 3}).ok());

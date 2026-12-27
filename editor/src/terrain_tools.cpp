@@ -384,14 +384,20 @@ Status Editor::generate_terrain(Entity t, const terrain::GenerateSettings& setti
     return {};
 }
 
-Status Editor::import_terrain_heightmap(Entity t, const std::filesystem::path& file, const terrain::HeightmapImport& settings) {
+Status Editor::import_terrain_heightmap(Entity t, const std::filesystem::path& file, const terrain::HeightmapImport& settings,
+                                        const TerrainHeightmapSource& source) {
     if (play_state_ != PlayState::Editing) return make_error(ErrorCode::InvalidArgument, "stop Play before importing a heightmap");
     Uuid id;
     const auto data = editable_terrain(t, &id);
     if (!data) return make_error(ErrorCode::InvalidArgument, "entity has no loaded terrain");
-    auto bytes = fs::read_binary(file, 512ull << 20);
-    if (!bytes) return bytes.error();
-    auto img = terrain::decode_heightmap(*bytes, terrain::heightmap_format_for(file));
+    Result<terrain::HeightImage> img = make_error(ErrorCode::InvalidArgument, "heightmap: nothing to import");
+    if (source.tile_set) {
+        img = terrain::load_heightmap_tiles(file, source.shared_edges, source.raw_width);
+    } else {
+        auto bytes = fs::read_binary(file, 512ull << 20);
+        if (!bytes) return bytes.error();
+        img = terrain::decode_heightmap(*bytes, terrain::heightmap_format_for(file), source.raw_width);
+    }
     if (!img) return img.error();
     const terrain::SampleRect all{0, 0, static_cast<std::int32_t>(data->resolution) - 1,
                                   static_cast<std::int32_t>(data->resolution) - 1};
@@ -400,12 +406,25 @@ Status Editor::import_terrain_heightmap(Entity t, const std::filesystem::path& f
     import_settings.resolution = data->resolution; // resample onto the existing terrain
     terrain::apply_heightmap(*data, *img, import_settings);
     push_terrain_edit("Import heightmap", id, std::move(before), terrain::copy_region(*data, all));
-    notify(std::format("Imported {} ({} x {}) onto a {} x {} terrain", file.filename().string(), img->width, img->height,
-                       data->resolution, data->resolution));
+    notify(std::format("Imported {}{} ({} x {}) onto a {} x {} terrain", file.filename().string(), source.tile_set ? " tile set" : "",
+                       img->width, img->height, data->resolution, data->resolution));
     return {};
 }
 
-Result<std::filesystem::path> Editor::export_terrain_heightmap(Entity t, std::filesystem::path file) {
+namespace {
+const char* heightmap_extension(terrain::HeightmapFormat f) {
+    switch (f) {
+    case terrain::HeightmapFormat::Raw16: return ".r16";
+    case terrain::HeightmapFormat::Raw32: return ".r32";
+    case terrain::HeightmapFormat::Exr: return ".exr";
+    case terrain::HeightmapFormat::Tiff: return ".tif";
+    case terrain::HeightmapFormat::Pfm: return ".pfm";
+    default: return ".png";
+    }
+}
+} // namespace
+
+Result<std::filesystem::path> Editor::export_terrain_heightmap(Entity t, std::filesystem::path file, terrain::HeightmapFormat format) {
     const auto data = editable_terrain(t, nullptr);
     if (!data) return make_error(ErrorCode::InvalidArgument, "entity has no loaded terrain");
     if (file.empty()) {
@@ -414,11 +433,13 @@ Result<std::filesystem::path> Editor::export_terrain_heightmap(Entity t, std::fi
         if (const auto* n = active_scene().world().get<scene::Name>(t); n && !n->value.empty()) name = n->value;
         for (char& c : name)
             if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_') c = '_';
-        file = project_->root() / "exports" / "heightmaps" / (name + ".png");
+        file = project_->root() / "exports" / "heightmaps" / (name + heightmap_extension(format));
     }
+    const auto* comp = active_scene().world().get<terrain::TerrainComponent>(t);
+    const float metres = comp ? comp->size.y : 1.0f; // float formats carry real heights
     std::error_code ec;
     if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
-    if (auto st = terrain::export_heightmap_file(file, *data); !st) return st.error();
+    if (auto st = terrain::export_heightmap_file(file, *data, metres); !st) return st.error();
     return file;
 }
 
@@ -705,6 +726,31 @@ void Editor::draw_terrain_tools() {
     ImGui::SetNextItemWidth(160);
     ImGui::DragFloatRange2("Range", &terrain_heightmap_import_.min_height, &terrain_heightmap_import_.max_height, 0.005f, 0.0f,
                            1.0f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    {
+        static const char* kRanges[] = {"File range", "Metres", "Custom"};
+        ImGui::SetNextItemWidth(110);
+        ImGui::Combo("Float values", &terrain_heightmap_float_range_, kRanges, 3);
+        ImGui::SetItemTooltip("EXR, TIFF, PFM and raw 32-bit files: map the file's lowest..highest value, metres (0..this "
+                              "terrain's height) or a custom range onto Range");
+        if (terrain_heightmap_float_range_ == 2) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(160);
+            ImGui::DragFloatRange2("Source", &terrain_heightmap_import_.source_low, &terrain_heightmap_import_.source_high, 1.0f,
+                                   -1e6f, 1e6f, "%.1f", "%.1f");
+        }
+        int raw_width = static_cast<int>(terrain_heightmap_source_.raw_width);
+        ImGui::SetNextItemWidth(110);
+        if (ImGui::InputInt("Raw width", &raw_width)) terrain_heightmap_source_.raw_width = static_cast<std::uint32_t>(std::clamp(raw_width, 0, 8192));
+        ImGui::SetItemTooltip("Row length of a non-square .r16/.raw/.r32 file; 0 = square");
+        ImGui::SameLine();
+        ImGui::Checkbox("Tile set", &terrain_heightmap_source_.tile_set);
+        ImGui::SetItemTooltip("Pick any tile (name_x0_y0, name_y0_x0, name_x0y0 or name_0_0) to join the whole set");
+        if (terrain_heightmap_source_.tile_set) {
+            ImGui::SameLine();
+            ImGui::Checkbox("Shared edges", &terrain_heightmap_source_.shared_edges);
+            ImGui::SetItemTooltip("Tiles repeat their neighbour's edge row and column (World Machine \"share edges\", Unreal)");
+        }
+    }
     if (ImGui::Button("Import Heightmap...")) {
         const Uuid scene_terrain = active_scene().world().get<terrain::TerrainComponent>(t)->data;
         pick_files([this, scene_terrain](std::vector<std::string> files) {
@@ -712,17 +758,33 @@ void Editor::draw_terrain_tools() {
             const Entity target = terrain_target();
             const auto* comp = target.is_null() ? nullptr : active_scene().world().get<terrain::TerrainComponent>(target);
             if (!comp || comp->data != scene_terrain) return notify("heightmap import: the terrain is no longer selected", true);
-            if (auto st = import_terrain_heightmap(target, files.front(), terrain_heightmap_import_); !st)
+            terrain::HeightmapImport settings = terrain_heightmap_import_;
+            if (terrain_heightmap_float_range_ == 0) settings.source_low = settings.source_high = 0.0f;
+            else if (terrain_heightmap_float_range_ == 1) {
+                settings.source_low = 0.0f;
+                settings.source_high = comp->size.y;
+            }
+            if (auto st = import_terrain_heightmap(target, files.front(), settings, terrain_heightmap_source_); !st)
                 notify("heightmap import failed: " + st.error().message, true);
         });
     }
-    ImGui::SetItemTooltip("16-bit or 8-bit greyscale PNG, or raw 16-bit little-endian (.r16/.raw); resampled to this terrain");
+    ImGui::SetItemTooltip("PNG (8/16-bit), raw 16-bit (.r16/.raw) or 32-bit float (.r32), OpenEXR, TIFF/GeoTIFF or PFM; "
+                          "resampled to this terrain");
     ImGui::SameLine();
+    static const terrain::HeightmapFormat kExportFormats[] = {terrain::HeightmapFormat::Png, terrain::HeightmapFormat::Raw16,
+                                                              terrain::HeightmapFormat::Exr, terrain::HeightmapFormat::Tiff,
+                                                              terrain::HeightmapFormat::Raw32, terrain::HeightmapFormat::Pfm};
+    static const char* kExportNames[] = {"PNG 16-bit", "Raw 16-bit", "EXR float", "TIFF float", "Raw float", "PFM float"};
+    terrain_heightmap_export_format_ = std::clamp(terrain_heightmap_export_format_, 0, 5);
     if (ImGui::Button("Export Heightmap")) {
-        if (auto p = export_terrain_heightmap(t); p) notify_file("Exported " + p->string(), *p);
+        if (auto p = export_terrain_heightmap(t, {}, kExportFormats[terrain_heightmap_export_format_]); p)
+            notify_file("Exported " + p->string(), *p);
         else notify("heightmap export failed: " + p.error().message, true);
     }
-    ImGui::SetItemTooltip("Writes a 16-bit greyscale PNG to exports/heightmaps in the project");
+    ImGui::SetItemTooltip("Writes to exports/heightmaps in the project; float formats store metres");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(110);
+    ImGui::Combo("##heightmap_format", &terrain_heightmap_export_format_, kExportNames, 6);
     ImGui::Separator();
     if (ImGui::Button("Add Foliage")) {
         const auto layer = static_cast<std::int32_t>(std::min(terrain_brush_.layer, terrain::kLayerCount - 1));

@@ -522,6 +522,13 @@ struct SavedAssetSearch {
     int kind{-1};
 };
 
+// Where Editor::import_terrain_heightmap reads its image from (ADR-1278).
+struct TerrainHeightmapSource {
+    std::uint32_t raw_width{0}; // row length of a non-square raw file (0 = square)
+    bool tile_set{false};       // join every tile next to the picked file (name_x0_y0 style names)
+    bool shared_edges{true};    // tiles repeat their neighbour's edge row/column
+};
+
 class Editor {
 public:
     [[nodiscard]] static Result<std::unique_ptr<Editor>> create(render::GpuContext& gpu, ui::UiContext& ui,
@@ -1204,13 +1211,16 @@ public:
     // Whole-terrain operations (undoable): regenerate the heights, repaint the splat map.
     Status generate_terrain(scene::Entity terrain, const terrain::GenerateSettings& settings);
     Status auto_paint_terrain(scene::Entity terrain, const terrain::AutoPaintSettings& settings = {});
-    // Heightmap interchange: import resamples a .png/.r16/.raw over the terrain's
-    // heights (paint, foliage and holes kept; one undo step); export writes the current heights
-    // as 16-bit greyscale PNG or raw. An empty export path writes
-    // <project>/exports/heightmaps/<terrain entity name>.png and returns the path used.
+    // Heightmap interchange (ADR-1278): import resamples any terrain::decode_heightmap file (PNG,
+    // raw 16/32-bit, EXR, TIFF/GeoTIFF, PFM) or a whole tile set over the terrain's heights
+    // (paint, foliage and holes kept; one undo step). Export writes the current heights in the
+    // format of the path's extension; the float formats write metres (heights * the terrain's
+    // height). An empty export path writes <project>/exports/heightmaps/<terrain entity name>
+    // with `format`'s extension and returns the path used.
     Status import_terrain_heightmap(scene::Entity terrain, const std::filesystem::path& file,
-                                    const terrain::HeightmapImport& settings = {});
-    Result<std::filesystem::path> export_terrain_heightmap(scene::Entity terrain, std::filesystem::path file = {});
+                                    const terrain::HeightmapImport& settings = {}, const TerrainHeightmapSource& source = {});
+    Result<std::filesystem::path> export_terrain_heightmap(scene::Entity terrain, std::filesystem::path file = {},
+                                                           terrain::HeightmapFormat format = terrain::HeightmapFormat::Png);
     // Heightfields edited since the last save.
     [[nodiscard]] std::size_t unsaved_terrains() const noexcept { return dirty_terrains_.size(); }
     // Writes a new surface shader from the template (default "shaders/Surface.vshader", made
@@ -4285,6 +4295,9 @@ private:
     std::optional<terrain::TerrainHit> terrain_hover_;
     terrain::GenerateSettings terrain_generate_;
     terrain::HeightmapImport terrain_heightmap_import_;
+    TerrainHeightmapSource terrain_heightmap_source_;
+    int terrain_heightmap_float_range_{0}; // 0 = the file's own range, 1 = metres, 2 = custom
+    int terrain_heightmap_export_format_{0}; // index into the export format list
     std::unordered_set<Uuid, UuidHash> dirty_terrains_;
     TileBrush tile_brush_;
     TileStroke tile_stroke_;

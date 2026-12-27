@@ -620,8 +620,10 @@ gamut_add_test(gamut_terrain_tests
     SOURCES
         terrain/terrain_tests.cpp
         terrain/heightmap_io_tests.cpp
+        terrain/heightmap_formats_tests.cpp
     DEPS GAMUT::Terrain GAMUT::Physics GAMUT::Core
     LABELS terrain)
+target_compile_definitions(gamut_terrain_tests PRIVATE GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 gamut_add_test(gamut_audio_tests
     SOURCES

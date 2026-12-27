@@ -12768,3 +12768,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 
 **Consequences:** Unsaved scene edits survive a crash in prefab mode. Unsaved prefab-stage edits are still lost on a crash, as noted in KNOWN_LIMITATIONS.
 
+### ADR-1278: Floating-point and tiled heightmap interchange
+
+**Status:** Accepted
+
+**Context:** Terrain heightmap import and export (ADR-0400) read 8/16-bit greyscale PNG and square raw 16-bit files and wrote one 16-bit PNG. That is the lowest common denominator of terrain tools, but not what they produce at their best: World Machine, Gaea, Houdini and Unreal export 32-bit float EXR or TIFF, GIS elevation data (SRTM, Copernicus DEM, national lidar) comes as GeoTIFF in metres with a no-data value, large terrains are exported as tile sets, and Unity's raw files need not be square. Every one of those had to be converted in another program first, losing precision to 16-bit steps and the real heights to a guessed scale.
+
+**Decision:** A dependency-free decoder and encoder set in `engine/terrain/src/heightmap_formats.cpp`, using the zlib already in stb:
+
+- OpenEXR: single-part scanline and tiled (level 0) files, NONE/RLE/ZIPS/ZIP/PIZ/PXR24 compression, HALF/FLOAT/UINT channels, the first of Y, R, Z, height, elevation or else the first channel. PIZ is a port of OpenEXR's Huffman and wavelet coder, checked against the library's own output on random data. B44 and DWA (lossy texture codecs) are refused by name.
+- TIFF and GeoTIFF: little- and big-endian, 8/16/32-bit integer and 16/32/64-bit float samples, strips or tiles, none/LZW/Deflate/PackBits with the horizontal and floating-point predictors, chunky or planar (first sample), and the GDAL no-data tag as NaN. Unsigned 8/16-bit stays integer (8-bit scales to 16 like 8-bit PNG); the rest is float.
+- PFM and raw 32-bit float; raw 16- and 32-bit files take a row width for non-square images.
+- `HeightImage` carries either integer samples or float values. Import maps a float source range (`source_low`..`source_high`, by default the image's own finite min..max, NaN as the low end) onto the height range; the Studio offers the file range, metres (0..the terrain's height) or a custom range.
+- Export writes EXR (ZIP), TIFF (float, Deflate, floating-point predictor), PFM or raw 32-bit in metres (heights times the terrain's height), bit-exact.
+- Tile sets: `find_heightmap_tiles` finds the grid next to any tile named `_x0_y0`, `_y0_x0`, `_x0y0` or `_0_0`, `join_heightmap_tiles` joins them with or without shared edge rows, and the Studio imports a whole set from one picked tile.
+
+**Consequences:** Heights from the common terrain and GIS tools import at full precision and real scale, and terrains go back out to them without 16-bit stepping. The fixtures in `tests/data/heightmaps` are written by tifffile and OpenEXR 3.5 and decode sample-exact; encoder round trips are bit-exact; truncated and corrupted copies of every format are rejected without crashing (also under AddressSanitizer and UBSan). Limits: no B44/DWA EXR, multi-part or deep EXR, no BigTIFF or JPEG-compressed TIFF, images stay within 8192 per side (joined tile sets too), GeoTIFF georeferencing (pixel size, projection) is ignored, and imports still resample onto the terrain's square resolution, so a non-square image is stretched to the terrain's x/z size.

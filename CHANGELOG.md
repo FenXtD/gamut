@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Terrain: heightmaps import from 32-bit float EXR, TIFF/GeoTIFF (with no-data), PFM and non-square raw files and from whole tile sets, and export as float EXR, TIFF, PFM or raw in metres, so terrains move to and from World Machine, Gaea, Houdini, Unreal and GIS data at full precision (ADR-1278).
 - Fixed: Studio copies a starter character's model into a project with an atomic write, so a crash can no longer leave a truncated `.glb`.
 - Fixed: autosave no longer deletes the scene's recovery copy while a prefab is open; it keeps protecting the scene set aside for the prefab (ADR-1277).
 - Terrain: each layer can have a normal map, a cliff projection (world-space triplanar, so steep slopes stop stretching) and hex tiling (randomly turned copies that hide the repeat grid), with shared projection sharpness and normal strength; old scenes look unchanged (ADR-1276).
