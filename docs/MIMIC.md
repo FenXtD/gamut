@@ -188,8 +188,10 @@ GNM's mean head is registered once onto MIMIC's mean head with a similarity tran
 comes from the eye joints, followed by ten trimmed ICP iterations that search pitch and solve
 scale and offset in closed form. Each MIMIC head position (Head, Jaw and eye skin weight above zero)
 is then tied to its closest point on GNM's skin. `mimic::gnm_fit()` reports the result: 5,749
-positions, 95.9 % of them trusted (within 3 mm with agreeing normals, fading out at 12 mm), 1.28 mm
-RMS, scale 1.014 and pitch -0.19°.
+positions, 95.5 % of them trusted (within 3 mm with agreeing normals, fading out at 12 mm), 1.44 mm
+RMS, scale 1.014 and pitch -0.19°. The match also compares how each point moves under jawDrop and
+the two eye closures in both models (ADR-1362), so where the closed lips and lids touch, lower lip
+binds to lower lip and upper lid to upper lid.
 
 For a body, every tied position moves by GNM's offset at its point, rotated and scaled to the
 face's eye spacing. Untrusted positions (mouth cavity, socket, ear backs) take their neighbours'
@@ -209,6 +211,26 @@ head, Reset GNM and a slider per head component), and on the command line
 `gamut body --model mimic --gnm head_000=2,head_004=-1.5` (`gamut body --model mimic --list`
 prints the names and the fit). The design tools treat them as part of the Head feature: `mix()`,
 `inherit()` and `exaggerate()` blend them, and `random()` leaves them at 0.
+
+### GNM expressions (ADR-1362)
+
+`p.facs_source = mimic::FacsSource::Gnm` makes the face move like GNM. `facs()` and so
+`expressions()`, the GLB morph targets, live faces and the face rig take their skin shapes from
+GNM v4.0's 68 expression shapes, carried onto this head through the same correspondence as `p.gnm`
+and scaled to its eye spacing. The rest body is unchanged. MIMIC's eye, mouth interior, lash,
+adnexa, brow and beard passes run on the GNM shapes as they do on MHR's, so the eyeballs turn, the
+lids clear them, the lower teeth and tongue follow the jaw fitted from the skin, and the lashes,
+brows and beard ride along.
+
+GNM's tongue shapes move its own tongue mesh, so the six tongue shapes stay MHR's. MHR's four
+`lipsToward_*` quadrants share GNM's single `lips_toward` equally, so recipes that sum them
+(mouthClose) get it once. GNM's shapes are its own performance: its smile parts the lips less than
+MHR's and its eye-look lid follow is smaller. The shapes are built once per process when first
+used (about 0.4 s), and `facs()` on a GNM-sourced body then costs the same as on MHR's.
+
+In `.gbody` it is the line `facs_source gnm`, in the Creator the GNM expressions checkbox on the GNM
+head card, and on the command line `gamut body --model mimic --expressions gnm`. It combines freely
+with `p.gnm` for a GNM head that also moves like GNM.
 
 ### Brows
 

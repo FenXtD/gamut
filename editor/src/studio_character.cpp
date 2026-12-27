@@ -329,10 +329,18 @@ bool mimic_controls(CreatorState& s) {
         const auto names = mimic::gnm_identity_names();
         int edited = 0;
         for (std::size_t i = 0; i < d.raw.gnm.size(); ++i) edited += d.raw.gnm[i] != 0.0f;
+        edited += d.raw.facs_source == mimic::FacsSource::Gnm;
         const std::string badge = edited ? std::format("{} edited", edited) : std::string{};
-        if ((s.filter.empty() || kit::contains_icase("gnm google head skull", s.filter)) &&
+        if ((s.filter.empty() || kit::contains_icase("gnm google head skull expressions facs", s.filter)) &&
             kit::component_card("GNM head", kit::Icon::Entity, tk::kAccent, nullptr, badge, !s.filter.empty())) {
             ImGui::TextDisabled("Google GNM's head space (113 head components, standard deviations).");
+            // ADR-1362: GNM's FACS shapes instead of MHR's, for the preview's expressions and the export.
+            bool gnm_faces = d.raw.facs_source == mimic::FacsSource::Gnm;
+            if (ImGui::Checkbox("GNM expressions", &gnm_faces)) {
+                d.raw.facs_source = gnm_faces ? mimic::FacsSource::Gnm : mimic::FacsSource::Mhr;
+                committed = true;
+            }
+            kit::tooltip("Drive the face with Google GNM's 68 expression shapes carried onto this head (tongue stays MIMIC's)");
             if (ImGui::Button("Random GNM head")) {
                 // A deterministic draw per click: each head component ~ N(0, 0.8^2), clamped to 2.5 sd.
                 std::uint64_t st = 0x9E3779B97F4A7C15ull * (std::uint64_t(s.gnm_rolls++) + 1);

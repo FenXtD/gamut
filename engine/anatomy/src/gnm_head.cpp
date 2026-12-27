@@ -311,6 +311,14 @@ std::span<const std::string> joint_names() { return asset().joint_names; }
 std::span<const int> joint_parents() { return asset().parents; }
 std::span<const std::uint32_t> render_to_source() { return asset().render_src; }
 
+int facs_index(std::string_view mhr_facs_name) noexcept {
+    try {
+        return facs_to_gnm(mhr_facs_name);
+    } catch (...) {
+        return -1;
+    }
+}
+
 int expression_index(std::string_view facs_name) noexcept {
     try {
         const auto& n = asset().expression_names;

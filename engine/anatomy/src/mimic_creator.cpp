@@ -339,6 +339,7 @@ std::string write_text(const Design& d) {
         if (p.genitals.*gc.field != 0.0f) out += std::format("genitals.{} {}\n", gc.name, number(p.genitals.*gc.field));
     if (p.belly != 0.0f) out += "belly " + number(p.belly) + "\n";
     if (p.head_size != 0.0f) out += "head_size " + number(p.head_size) + "\n";
+    if (p.facs_source == FacsSource::Gnm) out += "facs_source gnm\n"; // ADR-1362
     if (p.asymmetry != 0.0f) out += "asymmetry " + number(p.asymmetry) + "\n";
     if (p.asymmetry_seed != Params{}.asymmetry_seed) out += std::format("asymmetry_seed {}\n", p.asymmetry_seed);
     const auto sl = sliders();
@@ -374,6 +375,12 @@ TextResult parse_text(std::string_view text) {
         if (key == "preset") {
             if (const Preset* pr = find_preset(val)) r.design = pr->design;
             else warn(std::format("unknown preset '{}'", val));
+            continue;
+        }
+        if (key == "facs_source") { // ADR-1362
+            if (val == "mhr") r.design.raw.facs_source = FacsSource::Mhr;
+            else if (val == "gnm") r.design.raw.facs_source = FacsSource::Gnm;
+            else warn(std::format("'facs_source' is mhr or gnm, not '{}'", val));
             continue;
         }
         if (key == "asymmetry_seed") {

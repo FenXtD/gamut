@@ -49,6 +49,10 @@ struct Info {
 // Index into expression_names() or identity_names(), -1 when absent.
 [[nodiscard]] int expression_index(std::string_view facs_name) noexcept;
 [[nodiscard]] int identity_index(std::string_view name) noexcept;
+// The GNM expression for one of MIMIC's FACS names (mimic::facs_names(), MHR's camelCase such as
+// "lipCornerPuller_L"), -1 when GNM has none (tongueWide). MHR's four lipsToward_* quadrants all
+// map to GNM's single lips_toward (ADR-1362).
+[[nodiscard]] int facs_index(std::string_view mhr_facs_name) noexcept;
 // For each render vertex, the GNM source vertex it was split from.
 [[nodiscard]] std::span<const std::uint32_t> render_to_source();
 

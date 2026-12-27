@@ -36,6 +36,10 @@ inline constexpr std::size_t kFacsCount = 72;
 // GNM head identity (ADR-1361): Google's GNM v4.0 head components (gnm::kIdentityCount; head_000..112,
 // teeth_000..009, eyes_000..002), carried onto MIMIC's head. See Params::gnm.
 inline constexpr std::size_t kGnmIdentityCount = 126;
+// The skin shapes behind facs() and so expressions() (ADR-1362). Mhr: MHR's FACS basis. Gnm: GNM
+// v4.0's expression shapes on the same FACS names (tongueWide, which GNM lacks, stays MHR's); the
+// eye, mouth interior, lash, brow and beard passes run on either.
+enum class FacsSource : std::uint8_t { Mhr = 0, Gnm = 1 };
 // Skeletal proportions: MHR's 68 bone-length parameters (spine, neck, shoulder and hip width,
 // upper/lower arm and leg, foot, hand scale, and every finger phalanx's length plus the knuckle
 // offsets), in MHR order. See proportions() for names and ranges.
@@ -216,6 +220,10 @@ struct Params {
     // face system are fitted to the GNM-shaped head as usual. GNM's teeth and eyes components move
     // only GNM's own teeth and eyeballs, so they are kept and saved but have no effect here. All zero (the default) leaves the body unchanged.
     std::array<float, kGnmIdentityCount> gnm{};
+    // Where facs() takes the face's skin shapes from (ADR-1362): MHR's own FACS basis (default) or
+    // Google GNM's 68 expression shapes carried onto this head through the same correspondence as
+    // `gnm`. Kept on the Body (Body::facs_source), so expressions(), exports and live faces follow.
+    FacsSource facs_source{FacsSource::Mhr};
     // Strand eyebrow groom (ADR-0630); also shapes the painted brow under-tone.
     BrowShape brows;
     // Nipples, areolae, navel and landmark strength (ADR-0646).

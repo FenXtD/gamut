@@ -923,6 +923,9 @@ std::vector<float> head_factors(const Body& body) {
 }
 
 // head_k (empty, or one per welded position) scales the deltas with the head (ADR-0681).
+Expression finish_expression(const Body& body, std::string_view name, std::vector<std::uint32_t>& moved, std::vector<Vec3>& dp,
+                             std::vector<char>& touched, std::vector<Vec3>& wp);
+
 Expression make_expression(const Body& body, std::string_view name, std::span<const Term> terms, std::vector<Vec3>& dp,
                            std::vector<char>& touched, std::vector<Vec3>& wp, std::span<const float> head_k = {}) {
     const Asset& A = asset_of(body);
@@ -940,6 +943,14 @@ Expression make_expression(const Body& body, std::string_view name, std::span<co
             dp[p] = dp[p] + Vec3{float(sh.d[i][0]), float(sh.d[i][1]), float(sh.d[i][2])} * (head_k.empty() ? k : k * head_k[p]);
         }
     }
+    return finish_expression(body, name, moved, dp, touched, wp);
+}
+
+// Expression from offsets already accumulated in dp over `moved` (touched set): the render-vertex
+// rows with position and normal deltas; restores the scratch arrays.
+Expression finish_expression(const Body& body, std::string_view name, std::vector<std::uint32_t>& moved, std::vector<Vec3>& dp,
+                             std::vector<char>& touched, std::vector<Vec3>& wp) {
+    const Asset& A = asset_of(body);
     std::sort(moved.begin(), moved.end());
     // Positions whose normal can change: every vertex of a triangle touching a moved position.
     std::vector<std::uint32_t> affected;
@@ -1849,6 +1860,134 @@ int facs_index(std::string_view n) {
 
 } // namespace
 
+// GNM head identity (ADR-1361): one correspondence per template variant, built from the mean
+// MIMIC head on first use.
+namespace {
+detail::GnmTransfer build_gnm(const Asset& a) {
+    const int jh = layout_index("Head"), jj = layout_index("Jaw"), jl = layout_index("Eye.L"), jr = layout_index("Eye.R");
+    std::vector<float> hw(a.np, 0.0f);
+    for (std::uint32_t p = 0; p < a.np; ++p) {
+        float w = 0;
+        for (std::size_t k = 0; k < std::size_t(kSkinInfluences); ++k) {
+            const int j = int(a.joints[p][k]);
+            if (j == jh || j == jj || j == jl || j == jr) w += a.weights[p][k];
+        }
+        const float x = std::clamp(w / 0.8f, 0.0f, 1.0f);
+        hw[p] = x * x * (3.0f - 2.0f * x);
+    }
+    std::vector<std::uint32_t> tri(a.tri.size());
+    for (std::size_t i = 0; i < a.tri.size(); ++i) tri[i] = a.map[a.tri[i]];
+    // Motion signatures from MHR's own jawDrop and eye closures (ADR-1362), over each shape's largest motion.
+    std::vector<std::array<float, detail::kMotionFeatures>> motion(a.np);
+    constexpr std::array<std::string_view, detail::kMotionFeatures> kMotion = {"jawDrop", "eyesClosed_L", "eyesClosed_R"};
+    for (std::size_t j = 0; j < detail::kMotionFeatures; ++j) {
+        const int f = facs_index(kMotion[j]);
+        if (f < 0) continue;
+        const Shape& sh = a.shapes[mimic::kIdentityCount + std::size_t(f)];
+        float most = 0;
+        for (std::size_t i = 0; i < sh.idx.size(); ++i) {
+            const float m = sh.scale * len(Vec3{float(sh.d[i][0]), float(sh.d[i][1]), float(sh.d[i][2])});
+            motion[sh.idx[i]][j] = m;
+            most = std::max(most, m);
+        }
+        if (most > 0)
+            for (auto& mv : motion) mv[j] = std::min(1.0f, mv[j] / most);
+    }
+    return detail::build_gnm_transfer(a.pos, hw, tri, regress(a, a.pos, std::size_t(jl)), regress(a, a.pos, std::size_t(jr)),
+                                      motion);
+}
+const detail::GnmTransfer& gnm_transfer(bool genitals) {
+    if (genitals) {
+        static const detail::GnmTransfer g = build_gnm(asset(true));
+        return g;
+    }
+    static const detail::GnmTransfer t = build_gnm(asset(false));
+    return t;
+}
+// GNM's expression shapes on MIMIC's head (ADR-1362), per template variant, built on first use.
+const std::vector<std::vector<Vec3>>& gnm_facs_offsets(bool genitals) {
+    if (genitals) {
+        static const std::vector<std::vector<Vec3>> g = detail::gnm_expression_offsets(gnm_transfer(true));
+        return g;
+    }
+    static const std::vector<std::vector<Vec3>> t = detail::gnm_expression_offsets(gnm_transfer(false));
+    return t;
+}
+// Which FACS shapes of a body come from GNM (ADR-1362), and their scale to this face.
+struct GnmFacs {
+    const detail::GnmTransfer* T{nullptr};
+    const std::vector<std::vector<Vec3>>* off{nullptr};
+    std::array<int, mimic::kFacsCount> of{}; // GNM expression per FACS shape, -1 = MHR's
+    std::array<float, mimic::kFacsCount> k{};
+    [[nodiscard]] bool ok() const noexcept { return off != nullptr; }
+};
+GnmFacs gnm_facs_of(const Body& body, const Asset& A) {
+    GnmFacs g;
+    if (body.facs_source != std::uint8_t(mimic::FacsSource::Gnm)) return g;
+    g.T = &gnm_transfer(A.genital);
+    if (!g.T->ok) return g;
+    g.off = &gnm_facs_offsets(A.genital);
+    // Scaled from the template's eye spacing to this face's (head size and height included).
+    float ratio = 1.0f;
+    const int jl = layout_index("Eye.L"), jr = layout_index("Eye.R");
+    if (jl >= 0 && jr >= 0 && std::size_t(std::max(jl, jr)) < body.joints.size()) {
+        const float now = len(body.joints[std::size_t(jl)].world_position - body.joints[std::size_t(jr)].world_position);
+        if (now > 1e-4f && g.T->eye_spacing > 1e-4f) ratio = now / g.T->eye_spacing;
+    }
+    std::vector<int> shared(gnm::kExpressionCount, 0);
+    for (std::size_t i = 0; i < mimic::kFacsCount; ++i) {
+        // GNM's tongue shapes move its own tongue mesh, not skin; MIMIC's tongue keeps MHR's.
+        int e = kFacs[i].starts_with("tongue") ? -1 : gnm::facs_index(kFacs[i]);
+        if (e >= 0 && std::size_t(e) >= g.off->size()) e = -1;
+        g.of[i] = e;
+        if (e >= 0) ++shared[std::size_t(e)];
+    }
+    // MHR names several shapes GNM has once (lipsToward's four quadrants): each takes an equal
+    // share, so the ARKit recipes that sum them get GNM's shape once.
+    for (std::size_t i = 0; i < mimic::kFacsCount; ++i)
+        g.k[i] = g.of[i] >= 0 ? ratio / float(shared[std::size_t(g.of[i])]) : 0.0f;
+    return g;
+}
+
+// make_expression with each FACS term taken from GNM where `g` says so (ADR-1362) and from MHR's
+// basis otherwise.
+Expression make_sourced_expression(const Body& body, std::string_view name, std::span<const Term> terms, const GnmFacs& g,
+                                   std::vector<Vec3>& dp, std::vector<char>& touched, std::vector<Vec3>& wp,
+                                   std::span<const float> head_k) {
+    if (!g.ok()) return make_expression(body, name, terms, dp, touched, wp, head_k);
+    const Asset& A = asset_of(body);
+    const float s = body.model_scale;
+    std::vector<std::uint32_t> moved;
+    const auto add = [&](std::uint32_t p, Vec3 d) {
+        if (!touched[p]) {
+            touched[p] = 1;
+            moved.push_back(p);
+        }
+        dp[p] = dp[p] + d;
+    };
+    for (const Term& t : terms) {
+        const int f = t.shape - int(mimic::kIdentityCount);
+        if (f >= 0 && f < int(mimic::kFacsCount) && g.of[std::size_t(f)] >= 0) {
+            const std::vector<Vec3>& off = (*g.off)[std::size_t(g.of[std::size_t(f)])];
+            const float k = g.k[std::size_t(f)] * t.w;
+            for (std::size_t q = 0; q < off.size(); ++q) {
+                const Vec3 d = off[q] * k;
+                if (std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z) < 2e-5f) continue;
+                add(g.T->pos[q], d);
+            }
+            continue;
+        }
+        const Shape& sh = A.shapes[std::size_t(t.shape)];
+        const float k = sh.scale * t.w * s;
+        for (std::size_t i = 0; i < sh.idx.size(); ++i) {
+            const std::uint32_t p = sh.idx[i];
+            add(p, Vec3{float(sh.d[i][0]), float(sh.d[i][1]), float(sh.d[i][2])} * (head_k.empty() ? k : k * head_k[p]));
+        }
+    }
+    return finish_expression(body, name, moved, dp, touched, wp);
+}
+} // namespace
+
 namespace detail {
 
 std::span<const std::uint32_t> mimic_weld() { return asset().map; }
@@ -1865,10 +2004,11 @@ std::vector<Expression> mimic_expressions(const Body& body) {
     const auto names = expression_names();
     out.reserve(names.size());
     const std::vector<float> head_k = head_factors(body); // ADR-0681
+    const GnmFacs gf = gnm_facs_of(body, A);             // ADR-1362
     for (const std::string_view n : names) {
         std::vector<Term> terms;
         for (const mimic::ArkitTerm& t : mimic::arkit_recipe(n)) terms.push_back({int(mimic::kIdentityCount) + facs_index(t.facs), t.weight});
-        out.push_back(make_expression(body, n, terms, dp, touched, wp, head_k));
+        out.push_back(make_sourced_expression(body, n, terms, gf, dp, touched, wp, head_k));
     }
     eye_expressions(body, out);
     eye_look_rows(body, out);
@@ -1886,6 +2026,7 @@ std::vector<Expression> mimic_expressions(const Body& body) {
     return out;
 }
 } // namespace detail
+
 
 namespace mimic {
 
@@ -1940,9 +2081,10 @@ std::vector<Expression> facs(const Body& body) {
     std::vector<char> touched(A.np, 0);
     out.reserve(kFacsCount);
     const std::vector<float> head_k = head_factors(body); // ADR-0681
+    const GnmFacs gf = gnm_facs_of(body, A); // ADR-1362
     for (std::size_t i = 0; i < kFacsCount; ++i) {
         const Term t{int(kIdentityCount + i), 1.0f};
-        out.push_back(make_expression(body, kFacs[i], {&t, 1}, dp, touched, wp, head_k));
+        out.push_back(make_sourced_expression(body, kFacs[i], {&t, 1}, gf, dp, touched, wp, head_k));
     }
     eye_expressions(body, out);
     if (detail::mimic_has_mouth(body)) detail::mimic_mouth_expressions(body, mouth_rig(body.genitals.ok), out);
@@ -3580,34 +3722,6 @@ Asymmetry asymmetry_pattern(float strength, std::uint32_t seed) {
 }
 } // namespace
 
-// GNM head identity (ADR-1361): one correspondence per template variant, built from the mean
-// MIMIC head on first use.
-namespace {
-detail::GnmTransfer build_gnm(const Asset& a) {
-    const int jh = layout_index("Head"), jj = layout_index("Jaw"), jl = layout_index("Eye.L"), jr = layout_index("Eye.R");
-    std::vector<float> hw(a.np, 0.0f);
-    for (std::uint32_t p = 0; p < a.np; ++p) {
-        float w = 0;
-        for (std::size_t k = 0; k < std::size_t(kSkinInfluences); ++k) {
-            const int j = int(a.joints[p][k]);
-            if (j == jh || j == jj || j == jl || j == jr) w += a.weights[p][k];
-        }
-        const float x = std::clamp(w / 0.8f, 0.0f, 1.0f);
-        hw[p] = x * x * (3.0f - 2.0f * x);
-    }
-    std::vector<std::uint32_t> tri(a.tri.size());
-    for (std::size_t i = 0; i < a.tri.size(); ++i) tri[i] = a.map[a.tri[i]];
-    return detail::build_gnm_transfer(a.pos, hw, tri, regress(a, a.pos, std::size_t(jl)), regress(a, a.pos, std::size_t(jr)));
-}
-const detail::GnmTransfer& gnm_transfer(bool genitals) {
-    if (genitals) {
-        static const detail::GnmTransfer g = build_gnm(asset(true));
-        return g;
-    }
-    static const detail::GnmTransfer t = build_gnm(asset(false));
-    return t;
-}
-} // namespace
 
 static Body generate_skin_on(const Asset& A, const mimic::Params& params) {
     using namespace mimic;
@@ -3961,6 +4075,7 @@ Body generate(const Params& params) {
         body.lid_fold = {std::clamp(lf + ls, -1.0f, 1.0f), std::clamp(lf - ls, -1.0f, 1.0f)};
     }
     apply_head_size(body, params.head_size);
+    body.facs_source = params.facs_source == FacsSource::Gnm ? std::uint8_t(FacsSource::Gnm) : std::uint8_t(FacsSource::Mhr);
     body.stats.vertices = std::uint32_t(body.positions.size());
     body.stats.milliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return body;

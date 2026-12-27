@@ -506,6 +506,8 @@ int cmd_body(const std::vector<std::string>& a) {
                 "MIMIC Human face shapes, -1 .. 1, e.g. nose_width=0.5,chin_projection=-0.3 (see --list --model mimic)")
         .option("gnm", "MIMIC Human: Google GNM head identity on the MIMIC head, -5 .. 5 standard deviations, e.g. "
                        "head_000=2,head_003=-1 (see --list --model mimic; ADR-1361)")
+        .option("expressions", "MIMIC Human: where the face's expression shapes come from, mhr (default) or gnm (Google GNM's "
+                               "FACS shapes on the MIMIC head; ADR-1362)")
         .option("brows",
                 "MIMIC Human eyebrow groom, e.g. density=0.6,arch=0.5,thickness=1.2 (see --list --model mimic)")
         .option("asymmetry", "MIMIC Human natural left-right asymmetry, 0 .. 2 (1 is a typical adult; ADR-0648), "
@@ -572,8 +574,8 @@ int cmd_body(const std::vector<std::string>& a) {
                      "(--sex only with --parents or --heritage)");
     if (mimic_model && !text.empty() && !mimic_text) return error("this parameter file is a mannequin body (no 'model mimic' line)");
     if (!mimic_model && (p.has("identity") || p.has("proportion") || p.has("slider") || p.has("face-shape") || p.has("gnm") ||
-                         p.has("brows") || p.has("seed") || p.has("save-design") || p.has("asymmetry")))
-        return error("--identity, --proportion, --slider, --face-shape, --gnm, --brows, --asymmetry, --seed and --save-design "
+                         p.has("expressions") || p.has("brows") || p.has("seed") || p.has("save-design") || p.has("asymmetry")))
+        return error("--identity, --proportion, --slider, --face-shape, --gnm, --expressions, --brows, --asymmetry, --seed and --save-design "
                      "need --model mimic");
     if (p.has("list") && mimic_model) {
         std::printf("MIMIC Human identity components (raw, about unit variance; -3 .. 3 covers the population):\n ");
@@ -807,6 +809,7 @@ int cmd_body(const std::vector<std::string>& a) {
                 if (f.raw.face_side[i] != 0.0f) design.raw.face_side[i] = f.raw.face_side[i];
             for (std::size_t i = 0; i < f.raw.gnm.size(); ++i)
                 if (f.raw.gnm[i] != 0.0f) design.raw.gnm[i] = f.raw.gnm[i];
+            if (f.raw.facs_source != anatomy::mimic::FacsSource::Mhr) design.raw.facs_source = f.raw.facs_source;
             for (const auto& bc : anatomy::mimic::brow_controls())
                 if (f.raw.brows.*bc.field != bc.neutral) design.raw.brows.*bc.field = f.raw.brows.*bc.field;
             for (std::size_t i = 0; i < f.sliders.value.size(); ++i)
@@ -874,6 +877,12 @@ int cmd_body(const std::vector<std::string>& a) {
                                return std::nullopt;
                            }))
             return error(*e);
+        if (p.has("expressions")) {
+            const std::string src = p.get("expressions");
+            if (src == "gnm") mimic_params.facs_source = anatomy::mimic::FacsSource::Gnm;
+            else if (src == "mhr") mimic_params.facs_source = anatomy::mimic::FacsSource::Mhr;
+            else return error(std::format("--expressions is mhr or gnm, not '{}'", src));
+        }
         if (auto e = parse(
                 "brows", anatomy::mimic::brow_controls(),
                 [](const anatomy::mimic::BrowControlInfo& n) { return n.name; },

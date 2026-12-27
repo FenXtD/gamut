@@ -152,3 +152,102 @@ TEST_CASE("MIMIC GNM: .gbody text round-trips GNM values and design tools carry 
     const mimic::Design rnd = mimic::random(7);
     for (float v : rnd.raw.gnm) CHECK(v == 0.0f);
 }
+
+namespace {
+
+const Expression* find_shape(const std::vector<Expression>& shapes, std::string_view name) {
+    for (const Expression& e : shapes)
+        if (e.name == name) return &e;
+    return nullptr;
+}
+
+// Mean offset of a part's vertices in shape `e` (0 when the shape leaves them alone).
+Vec3 part_motion(const Body& b, const Expression& e, std::string_view part) {
+    std::vector<char> in(b.positions.size(), 0);
+    for (const BodyPart& p : b.parts)
+        if (p.name == part)
+            for (std::uint32_t k = p.first_index; k < p.first_index + p.index_count; ++k) in[b.indices[k]] = 1;
+    Vec3 sum{};
+    std::size_t n = 0, all = 0;
+    for (char c : in) all += std::size_t(c);
+    for (std::size_t k = 0; k < e.indices.size(); ++k)
+        if (in[e.indices[k]]) sum += e.position_deltas[k], ++n;
+    return all ? sum / float(all) : Vec3{};
+}
+
+} // namespace
+
+TEST_CASE("MIMIC GNM: GNM's expression shapes drive MIMIC's face (ADR-1362)") {
+    const Body mhr = mimic::generate(mimic::Params{});
+    mimic::Params p;
+    p.facs_source = mimic::FacsSource::Gnm;
+    const Body g = mimic::generate(p);
+    CHECK(mhr.facs_source == 0);
+    CHECK(g.facs_source == std::uint8_t(mimic::FacsSource::Gnm));
+    // The rest body is the same; only the shapes change.
+    REQUIRE(g.positions.size() == mhr.positions.size());
+    for (std::size_t v = 0; v < g.positions.size(); v += 97) CHECK(math::length(g.positions[v] - mhr.positions[v]) < 1e-6f);
+
+    const auto fm = mimic::facs(mhr), fg = mimic::facs(g);
+    REQUIRE(fg.size() == mimic::kFacsCount);
+    REQUIRE(fm.size() == fg.size());
+    int differ = 0;
+    for (std::size_t i = 0; i < fg.size(); ++i) {
+        CHECK(fg[i].name == fm[i].name);
+        CHECK(fg[i].indices.size() == fg[i].position_deltas.size());
+        const bool same = fg[i].indices == fm[i].indices && fg[i].position_deltas == fm[i].position_deltas;
+        if (fg[i].name.starts_with("tongue")) CHECK(same); // GNM's tongue is its own mesh: MHR's stay
+        else differ += !same;
+        for (const Vec3& d : fg[i].position_deltas) REQUIRE(std::isfinite(d.x + d.y + d.z));
+    }
+    CHECK(differ >= 60);
+
+    const auto eg = expressions(g);
+    REQUIRE(eg.size() == expression_names().size());
+    // jawOpen opens the mouth: MIMIC's lower teeth follow GNM's jaw down, the upper ones stay.
+    const Expression* jaw = find_shape(eg, "jawOpen");
+    REQUIRE(jaw);
+    const Vec3 low = part_motion(g, *jaw, "teeth_lower"), up = part_motion(g, *jaw, "teeth_upper");
+    MESSAGE("GNM jawOpen: lower teeth " << low.y * 1000 << " mm, upper " << up.y * 1000 << " mm");
+    CHECK(low.y < -0.005f);
+    CHECK(std::fabs(up.y) < 0.001f);
+    // A blink moves the upper lid down and keeps the body valid fully expressed.
+    const Expression* blink = find_shape(eg, "eyeBlinkLeft");
+    REQUIRE(blink);
+    float down = 0;
+    for (const Vec3& d : blink->position_deltas) down = std::min(down, d.y);
+    CHECK(down < -0.004f);
+    for (const char* name : {"jawOpen", "eyeBlinkLeft", "mouthSmileLeft", "mouthFunnel", "browInnerUp"}) {
+        CAPTURE(name);
+        std::vector<float> w(expression_names().size(), 0.0f);
+        for (std::size_t i = 0; i < w.size(); ++i)
+            if (expression_names()[i] == name) w[i] = 1.0f;
+        Body x = g;
+        apply_expressions(g, eg, w, x.positions, x.normals);
+        CHECK(validate(x).empty());
+    }
+}
+
+TEST_CASE("MIMIC GNM: the GNM expression source round-trips and combines with a GNM head (ADR-1362)") {
+    mimic::Design d;
+    d.raw.facs_source = mimic::FacsSource::Gnm;
+    const std::string text = mimic::write_text(d);
+    CHECK(text.find("facs_source gnm") != std::string::npos);
+    CHECK(mimic::write_text(mimic::Design{}).find("facs_source") == std::string::npos);
+    const mimic::TextResult r = mimic::parse_text(text);
+    CHECK(r.warnings.empty());
+    CHECK(r.design.raw.facs_source == mimic::FacsSource::Gnm);
+    CHECK(mimic::parse_text("model mimic\nfacs_source maybe\n").warnings.size() == 1);
+    // Both GNM halves together: a GNM head with GNM expressions.
+    mimic::Params p;
+    p.facs_source = mimic::FacsSource::Gnm;
+    p.gnm[std::size_t(gnm_index("head_000"))] = 2.0f;
+    p.gnm[std::size_t(gnm_index("head_002"))] = -1.5f;
+    const Body b = mimic::generate(p);
+    CHECK(validate(b).empty());
+    const auto e = expressions(b);
+    CHECK(e.size() == expression_names().size());
+    const Expression* jaw = find_shape(e, "jawOpen");
+    REQUIRE(jaw);
+    CHECK(part_motion(b, *jaw, "teeth_lower").y < -0.005f);
+}

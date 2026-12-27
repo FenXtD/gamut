@@ -292,6 +292,8 @@ struct Body {
     // MIMIC upper-lid fold per side (ADR-0734; 0 = the body's left, -1 .. 1): the skin bake lowers
     // and fades the lid crease under a full lid (+) and deepens it on a hollow one (-).
     std::array<float, 2> lid_fold{0.0f, 0.0f};
+    // MIMIC expression source (ADR-1362, mimic::FacsSource): 0 = MHR's FACS shapes, 1 = GNM's.
+    std::uint8_t facs_source{0};
     // Render subdivision levels applied by subdivide() (ADR-0791); 0 = the generated cage. MIMIC's
     // template-indexed calls (expressions, facs, pose_correctives) refuse subdivided bodies: build
     // them on the cage and carry them across with Subdivision::apply / subdivide_expressions.

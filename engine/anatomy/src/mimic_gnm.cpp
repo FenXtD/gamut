@@ -68,12 +68,48 @@ struct GnmSkin {
     std::vector<std::uint32_t> start, items;
     std::array<Vec3, gnm::kJointCount> joints{};
     int eye_l{-1}, eye_r{-1};
+    // Per source vertex, how far jaw_drop, eyes_closed_l and eyes_closed_r move it, each over its
+    // largest skin motion (0 .. 1): the motion signature matched against MIMIC's (ADR-1362).
+    std::vector<std::array<float, kMotionFeatures>> f;
 
     struct Hit {
         std::uint32_t tri{~0u};
         std::array<float, 3> bary{};
         float dist{std::numeric_limits<float>::infinity()};
     };
+    // The skin point within `rings` cells of p minimising distance^2 + (w * |motion difference|)^2,
+    // so a lower-lip point binds to GNM's lower lip where the closed lips touch (ADR-1362).
+    Hit nearest_moving(Vec3 p, int rings, const std::array<float, kMotionFeatures>& mf, float w) const {
+        Hit best;
+        float best_cost = std::numeric_limits<float>::infinity();
+        const int cx = int(std::floor((p.x - lo.x) / cell)), cy = int(std::floor((p.y - lo.y) / cell)),
+                  cz = int(std::floor((p.z - lo.z) / cell));
+        for (int r = 0; r <= rings; ++r) {
+            if (best.tri != ~0u && float(r - 1) * cell > std::sqrt(best_cost)) break;
+            for (int z = cz - r; z <= cz + r; ++z)
+                for (int y = cy - r; y <= cy + r; ++y)
+                    for (int x = cx - r; x <= cx + r; ++x) {
+                        if (std::max({std::abs(x - cx), std::abs(y - cy), std::abs(z - cz)}) != r) continue;
+                        if (x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz) continue;
+                        const std::size_t c = (std::size_t(z) * std::size_t(ny) + std::size_t(y)) * std::size_t(nx) + std::size_t(x);
+                        for (std::uint32_t k = start[c]; k < start[c + 1]; ++k) {
+                            const std::uint32_t ti = items[k];
+                            const auto& T = t[ti];
+                            const auto b = closest_bary(p, v[T[0]], v[T[1]], v[T[2]]);
+                            const Vec3 q = v[T[0]] * b[0] + v[T[1]] * b[1] + v[T[2]] * b[2];
+                            const float d = math::length(q - p);
+                            float m2 = 0;
+                            for (std::size_t j = 0; j < kMotionFeatures; ++j) {
+                                const float g = f[T[0]][j] * b[0] + f[T[1]][j] * b[1] + f[T[2]][j] * b[2];
+                                m2 += (g - mf[j]) * (g - mf[j]);
+                            }
+                            const float cost = d * d + w * w * m2;
+                            if (cost < best_cost) best_cost = cost, best = {ti, b, d};
+                        }
+                    }
+        }
+        return best;
+    }
     // Nearest skin point within `rings` cells of p.
     Hit nearest(Vec3 p, int rings) const {
         Hit best;
@@ -107,6 +143,19 @@ const GnmSkin& gnm_skin() {
         GnmSkin s;
         const gnm::Head h = gnm::generate({});
         s.v = gnm::evaluate({});
+        {
+            constexpr std::array<std::string_view, kMotionFeatures> kNames = {"jaw_drop", "eyes_closed_l", "eyes_closed_r"};
+            s.f.assign(s.v.size(), {});
+            for (std::size_t j = 0; j < kMotionFeatures; ++j) {
+                const int e = gnm::expression_index(kNames[j]);
+                if (e < 0) continue;
+                gnm::Params gp;
+                gp.expression.assign(gnm::kExpressionCount, 0.0f);
+                gp.expression[std::size_t(e)] = 1.0f;
+                const std::vector<Vec3> V = gnm::evaluate(gp);
+                for (std::size_t i = 0; i < V.size(); ++i) s.f[i][j] = math::length(V[i] - s.v[i]);
+            }
+        }
         const auto r2s = gnm::render_to_source();
         for (const gnm::Component& c : h.components) {
             if (c.name != "skin") continue;
@@ -127,6 +176,13 @@ const GnmSkin& gnm_skin() {
             }
         }
         for (Vec3& n : s.n) n = math::normalize(n);
+        // Motion signatures over each shape's largest skin motion.
+        std::array<float, kMotionFeatures> most{};
+        for (const auto& T : s.t)
+            for (std::uint32_t k : T)
+                for (std::size_t j = 0; j < kMotionFeatures; ++j) most[j] = std::max(most[j], s.f[k][j]);
+        for (auto& fv : s.f)
+            for (std::size_t j = 0; j < kMotionFeatures; ++j) fv[j] = most[j] > 1e-6f ? std::min(1.0f, fv[j] / most[j]) : 0.0f;
         s.lo = lo - Vec3{s.cell, s.cell, s.cell};
         const Vec3 ext = hi - s.lo + Vec3{s.cell, s.cell, s.cell};
         s.nx = int(ext.x / s.cell) + 1, s.ny = int(ext.y / s.cell) + 1, s.nz = int(ext.z / s.cell) + 1;
@@ -163,7 +219,7 @@ const GnmSkin& gnm_skin() {
 } // namespace
 
 GnmTransfer build_gnm_transfer(std::span<const Vec3> rest, std::span<const float> head_w, std::span<const std::uint32_t> tri,
-                               Vec3 eye_l, Vec3 eye_r) {
+                               Vec3 eye_l, Vec3 eye_r, std::span<const std::array<float, kMotionFeatures>> motion) {
     GnmTransfer T;
     const GnmSkin& G = gnm_skin();
     if (G.t.empty() || G.eye_l < 0 || G.eye_r < 0 || rest.size() != head_w.size()) return T;
@@ -277,7 +333,8 @@ GnmTransfer build_gnm_transfer(std::span<const Vec3> rest, std::span<const float
     std::uint32_t trusted = 0, full = 0;
     for (std::size_t i = 0; i < T.pos.size(); ++i) {
         const Vec3 m = rest[T.pos[i]];
-        const auto hit = G.nearest(rot_x((m - off) / s, c, -sn), 3);
+        const Vec3 q = rot_x((m - off) / s, c, -sn);
+        const auto hit = motion.size() == rest.size() ? G.nearest_moving(q, 2, motion[T.pos[i]], kMotionWeight) : G.nearest(q, 3);
         if (hit.tri == ~0u) {
             T.src[i] = {0, 0, 0};
             T.bary[i] = {1, 0, 0};
@@ -305,34 +362,19 @@ GnmTransfer build_gnm_transfer(std::span<const Vec3> rest, std::span<const float
     return T;
 }
 
-bool apply_gnm_identity(const GnmTransfer& T, std::span<const float> coeffs, std::vector<Vec3>& P, Vec3& eye_l, Vec3& eye_r) {
-    if (!T.ok) return false;
-    std::vector<float> id(gnm::kIdentityCount, 0.0f);
-    bool any = false;
-    for (std::size_t i = 0; i < id.size() && i < coeffs.size(); ++i) {
-        const float v = coeffs[i];
-        id[i] = std::isfinite(v) ? std::clamp(v, -5.0f, 5.0f) : 0.0f;
-        any |= id[i] != 0.0f;
-    }
-    if (!any) return false;
-    const GnmSkin& G = gnm_skin();
-    gnm::Params gp;
-    gp.identity = id;
-    const std::vector<Vec3> V = gnm::evaluate(gp);
-    // Scaled to this face: the template's similarity times the eye spacing ratio.
-    const float now = math::length(eye_l - eye_r);
-    const float s = T.scale * (T.eye_spacing > 1e-4f && now > 1e-4f ? now / T.eye_spacing : 1.0f);
+namespace {
+
+// GNM per-source-vertex offsets `delta` carried onto the transfer's MIMIC positions: rotated and
+// scaled by `s` into MIMIC's frame, untrusted positions filled from their neighbours, not yet
+// faded by the head weight.
+std::vector<Vec3> carry(const GnmTransfer& T, std::span<const Vec3> delta, float s) {
     const float c = std::cos(T.pitch), sn = std::sin(T.pitch);
-    const auto to_mimic = [&](Vec3 d) { return rot_x(d, c, sn) * s; };
     const std::size_t n = T.pos.size();
     std::vector<Vec3> own(n), d(n), next(n);
     for (std::size_t i = 0; i < n; ++i) {
         Vec3 g{};
-        for (int k = 0; k < 3; ++k) {
-            const std::uint32_t v = T.src[i][std::size_t(k)];
-            g += (V[v] - G.v[v]) * T.bary[i][std::size_t(k)];
-        }
-        own[i] = to_mimic(g);
+        for (int k = 0; k < 3; ++k) g += delta[T.src[i][std::size_t(k)]] * T.bary[i][std::size_t(k)];
+        own[i] = rot_x(g, c, sn) * s;
         d[i] = own[i] * T.conf[i];
     }
     // Positions without a trusted correspondence (mouth cavity, socket, ear backs) take the
@@ -352,11 +394,54 @@ bool apply_gnm_identity(const GnmTransfer& T, std::span<const float> coeffs, std
         }
         d.swap(next);
     }
-    for (std::size_t i = 0; i < n; ++i) P[T.pos[i]] += d[i] * T.head[i];
+    return d;
+}
+
+} // namespace
+
+bool apply_gnm_identity(const GnmTransfer& T, std::span<const float> coeffs, std::vector<Vec3>& P, Vec3& eye_l, Vec3& eye_r) {
+    if (!T.ok) return false;
+    std::vector<float> id(gnm::kIdentityCount, 0.0f);
+    bool any = false;
+    for (std::size_t i = 0; i < id.size() && i < coeffs.size(); ++i) {
+        const float v = coeffs[i];
+        id[i] = std::isfinite(v) ? std::clamp(v, -5.0f, 5.0f) : 0.0f;
+        any |= id[i] != 0.0f;
+    }
+    if (!any) return false;
+    const GnmSkin& G = gnm_skin();
+    gnm::Params gp;
+    gp.identity = id;
+    std::vector<Vec3> V = gnm::evaluate(gp);
+    for (std::size_t v = 0; v < V.size(); ++v) V[v] = V[v] - G.v[v];
+    // Scaled to this face: the template's similarity times the eye spacing ratio.
+    const float now = math::length(eye_l - eye_r);
+    const float s = T.scale * (T.eye_spacing > 1e-4f && now > 1e-4f ? now / T.eye_spacing : 1.0f);
+    const std::vector<Vec3> d = carry(T, V, s);
+    for (std::size_t i = 0; i < d.size(); ++i) P[T.pos[i]] += d[i] * T.head[i];
+    const float c = std::cos(T.pitch), sn = std::sin(T.pitch);
     const auto J = gnm::rest_joints(id);
-    eye_l += to_mimic(J[std::size_t(G.eye_l)] - G.joints[std::size_t(G.eye_l)]);
-    eye_r += to_mimic(J[std::size_t(G.eye_r)] - G.joints[std::size_t(G.eye_r)]);
+    eye_l += rot_x(J[std::size_t(G.eye_l)] - G.joints[std::size_t(G.eye_l)], c, sn) * s;
+    eye_r += rot_x(J[std::size_t(G.eye_r)] - G.joints[std::size_t(G.eye_r)], c, sn) * s;
     return true;
+}
+
+std::vector<std::vector<Vec3>> gnm_expression_offsets(const GnmTransfer& T) {
+    std::vector<std::vector<Vec3>> out;
+    if (!T.ok) return out;
+    const GnmSkin& G = gnm_skin();
+    out.resize(gnm::kExpressionCount);
+    gnm::Params gp;
+    gp.expression.assign(gnm::kExpressionCount, 0.0f);
+    for (std::size_t e = 0; e < gnm::kExpressionCount; ++e) {
+        gp.expression[e] = 1.0f;
+        std::vector<Vec3> V = gnm::evaluate(gp);
+        gp.expression[e] = 0.0f;
+        for (std::size_t v = 0; v < V.size(); ++v) V[v] = V[v] - G.v[v];
+        out[e] = carry(T, V, T.scale);
+        for (std::size_t i = 0; i < out[e].size(); ++i) out[e][i] = out[e][i] * T.head[i];
+    }
+    return out;
 }
 
 } // namespace gamut::anatomy::detail
