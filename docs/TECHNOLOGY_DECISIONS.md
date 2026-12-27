@@ -12621,16 +12621,6 @@ All of them work in world space through each object's parent, and are also in th
 
 **Consequences:** A key press in these editors changes only the document shown there. The animation controller editor, which lives inside the Animation panel, is not gated yet; a shared editor document model is the longer-term fix.
 
-### ADR-1269: Servers disconnect peers that never send hello
-
-**Status:** Accepted
-
-**Context:** A server added a client record for every transport connection and waited for its hello with no limit. A peer that connected and stayed silent held a slot (and, on UDP, an ENet peer) for as long as the link stayed up, so a handful of idle connections could fill `UdpOptions::max_peers` and lock real players out.
-
-**Decision:** `ServerOptions::hello_timeout` (10 s of simulation time by default; 0 turns it off) bounds the wait. Each server tick, peers that are still not welcomed after the timeout are disconnected and forgotten. `NetDiagnostics` reports `pending_peers` (connected, not yet welcomed) and `hello_timeouts` (peers dropped this way).
-
-**Consequences:** Idle connections free their slot within seconds. Welcomed clients are unaffected, and reconnect grace (ADR-0258 era) still applies only to welcomed clients. This does not stop a flood of fresh connections; per-address limits on the UDP transport remain open work.
-
 ### ADR-1268: Surface pipeline caches trim least recently used sets
 
 **Status:** Accepted
@@ -12640,3 +12630,13 @@ All of them work in world space through each object's parent, and are also in th
 **Decision:** `gamut::lru_evictions` (core/lru.hpp) picks the keys to drop from a cache, oldest last use first, never a key used at the current clock. Each surface cache records the frame it last used each set (a counter advanced as each frame's submission starts). At 64 sets a cache drops idle sets down to 48; when every set is in use this frame it grows instead. Shadow and depth/motion failures have their own sets keyed by the plain shader key. `SceneStats::surface_pipeline_sets_evicted` counts sets dropped in a frame and `SceneRenderer::surface_pipeline_set_count()` reports the cached total.
 
 **Consequences:** Scenes with many surface shaders no longer rebuild pipelines every frame, and hot reloads drop only stale sets. One stage's compile failure no longer hides another shader. The cap is per renderer and not yet configurable.
+
+### ADR-1269: Servers disconnect peers that never send hello
+
+**Status:** Accepted
+
+**Context:** A server added a client record for every transport connection and waited for its hello with no limit. A peer that connected and stayed silent held a slot (and, on UDP, an ENet peer) for as long as the link stayed up, so a handful of idle connections could fill `UdpOptions::max_peers` and lock real players out.
+
+**Decision:** `ServerOptions::hello_timeout` (10 s of simulation time by default; 0 turns it off) bounds the wait. Each server tick, peers that are still not welcomed after the timeout are disconnected and forgotten. `NetDiagnostics` reports `pending_peers` (connected, not yet welcomed) and `hello_timeouts` (peers dropped this way).
+
+**Consequences:** Idle connections free their slot within seconds. Welcomed clients are unaffected, and reconnect grace (ADR-0258 era) still applies only to welcomed clients. This does not stop a flood of fresh connections; per-address limits on the UDP transport remain open work.
