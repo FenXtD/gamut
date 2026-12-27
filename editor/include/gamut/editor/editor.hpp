@@ -522,7 +522,7 @@ struct SavedAssetSearch {
     int kind{-1};
 };
 
-// Where Editor::import_terrain_heightmap reads its image from (ADR-1279).
+// Where Editor::import_terrain_heightmap reads its image from (ADR-1278).
 struct TerrainHeightmapSource {
     std::uint32_t raw_width{0}; // row length of a non-square raw file (0 = square)
     bool tile_set{false};       // join every tile next to the picked file (name_x0_y0 style names)
@@ -1211,7 +1211,7 @@ public:
     // Whole-terrain operations (undoable): regenerate the heights, repaint the splat map.
     Status generate_terrain(scene::Entity terrain, const terrain::GenerateSettings& settings);
     Status auto_paint_terrain(scene::Entity terrain, const terrain::AutoPaintSettings& settings = {});
-    // Heightmap interchange (ADR-1279): import resamples any terrain::decode_heightmap file (PNG,
+    // Heightmap interchange (ADR-1278): import resamples any terrain::decode_heightmap file (PNG,
     // raw 16/32-bit, EXR, TIFF/GeoTIFF, PFM) or a whole tile set over the terrain's heights
     // (paint, foliage and holes kept; one undo step). Export writes the current heights in the
     // format of the path's extension; the float formats write metres (heights * the terrain's
