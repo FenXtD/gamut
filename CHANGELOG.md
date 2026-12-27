@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: dialogue conditions nested more than 128 levels deep (parentheses, `!` or `-` chains, or very long sums) are a parse error instead of a stack overflow that crashed the game (ADR-1327).
+
 ## [0.3.0-rc.1] - 2026-12-27
 
 - Build and release: CI's Debug jobs run two test processes again; one per core made them hit the 120-minute limit, while Release kept the gain (Linux Release test step 71 to 41 minutes) (ADR-1312).

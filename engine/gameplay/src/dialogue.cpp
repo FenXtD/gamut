@@ -65,6 +65,7 @@ struct DialogueExpr {
     DialogueValue value; // Const
     std::string name;    // Var
     std::unique_ptr<DialogueExpr> a, b;
+    std::uint32_t depth{1}; // longest path to a leaf, bounded by kMaxExprDepth
 };
 
 namespace {
@@ -81,13 +82,32 @@ ExprPtr node(ExprOp op, ExprPtr a, ExprPtr b = {}) {
     n->op = op;
     n->a = std::move(a);
     n->b = std::move(b);
+    n->depth = 1 + std::max(n->a ? n->a->depth : 0u, n->b ? n->b->depth : 0u);
     return n;
 }
+
+// Parsing, evaluating and destroying an expression all recurse once per level, so dialogue files
+// (untrusted content) cannot nest deeper than this: 100 000 '(' or a 100 000-term sum used to
+// overflow the stack (ADR-1327).
+constexpr std::uint32_t kMaxExprDepth = 128;
 
 struct ExprCompiler {
     std::string_view src;
     std::size_t pos{0};
     std::string error;
+    std::uint32_t nest{0};
+
+    ExprPtr mk(ExprOp op, ExprPtr a, ExprPtr b = {}) {
+        ExprPtr n = node(op, std::move(a), std::move(b));
+        if (n->depth > kMaxExprDepth) fail("expression is nested too deeply");
+        return n;
+    }
+    // Counts one level of parser recursion; false (with an error) past the limit.
+    bool enter() {
+        if (++nest <= kMaxExprDepth) return true;
+        fail("expression is nested too deeply");
+        return false;
+    }
 
     void skip() {
         while (pos < src.size() && is_space(src[pos])) ++pos;
@@ -104,22 +124,30 @@ struct ExprCompiler {
         if (error.empty()) error = std::move(msg);
     }
 
-    ExprPtr expr() { return or_expr(); }
+    ExprPtr expr() {
+        if (!enter()) {
+            --nest;
+            return leaf({});
+        }
+        ExprPtr r = or_expr();
+        --nest;
+        return r;
+    }
     ExprPtr or_expr() {
         ExprPtr l = and_expr();
-        while (error.empty() && eat("||")) l = node(ExprOp::Or, std::move(l), and_expr());
+        while (error.empty() && eat("||")) l = mk(ExprOp::Or, std::move(l), and_expr());
         return l;
     }
     ExprPtr and_expr() {
         ExprPtr l = eq_expr();
-        while (error.empty() && eat("&&")) l = node(ExprOp::And, std::move(l), eq_expr());
+        while (error.empty() && eat("&&")) l = mk(ExprOp::And, std::move(l), eq_expr());
         return l;
     }
     ExprPtr eq_expr() {
         ExprPtr l = cmp_expr();
         while (error.empty()) {
-            if (eat("==")) l = node(ExprOp::Eq, std::move(l), cmp_expr());
-            else if (eat("!=")) l = node(ExprOp::Ne, std::move(l), cmp_expr());
+            if (eat("==")) l = mk(ExprOp::Eq, std::move(l), cmp_expr());
+            else if (eat("!=")) l = mk(ExprOp::Ne, std::move(l), cmp_expr());
             else break;
         }
         return l;
@@ -127,10 +155,10 @@ struct ExprCompiler {
     ExprPtr cmp_expr() {
         ExprPtr l = add_expr();
         while (error.empty()) {
-            if (eat("<=")) l = node(ExprOp::Le, std::move(l), add_expr());
-            else if (eat(">=")) l = node(ExprOp::Ge, std::move(l), add_expr());
-            else if (eat("<")) l = node(ExprOp::Lt, std::move(l), add_expr());
-            else if (eat(">")) l = node(ExprOp::Gt, std::move(l), add_expr());
+            if (eat("<=")) l = mk(ExprOp::Le, std::move(l), add_expr());
+            else if (eat(">=")) l = mk(ExprOp::Ge, std::move(l), add_expr());
+            else if (eat("<")) l = mk(ExprOp::Lt, std::move(l), add_expr());
+            else if (eat(">")) l = mk(ExprOp::Gt, std::move(l), add_expr());
             else break;
         }
         return l;
@@ -138,8 +166,8 @@ struct ExprCompiler {
     ExprPtr add_expr() {
         ExprPtr l = mul_expr();
         while (error.empty()) {
-            if (eat("+")) l = node(ExprOp::Add, std::move(l), mul_expr());
-            else if (eat("-")) l = node(ExprOp::Sub, std::move(l), mul_expr());
+            if (eat("+")) l = mk(ExprOp::Add, std::move(l), mul_expr());
+            else if (eat("-")) l = mk(ExprOp::Sub, std::move(l), mul_expr());
             else break;
         }
         return l;
@@ -147,17 +175,24 @@ struct ExprCompiler {
     ExprPtr mul_expr() {
         ExprPtr l = unary();
         while (error.empty()) {
-            if (eat("*")) l = node(ExprOp::Mul, std::move(l), unary());
-            else if (eat("/")) l = node(ExprOp::Div, std::move(l), unary());
-            else if (eat("%")) l = node(ExprOp::Mod, std::move(l), unary());
+            if (eat("*")) l = mk(ExprOp::Mul, std::move(l), unary());
+            else if (eat("/")) l = mk(ExprOp::Div, std::move(l), unary());
+            else if (eat("%")) l = mk(ExprOp::Mod, std::move(l), unary());
             else break;
         }
         return l;
     }
     ExprPtr unary() {
-        if (eat("!")) return node(ExprOp::Not, unary());
-        if (eat("-")) return node(ExprOp::Neg, unary());
-        return primary();
+        if (!enter()) {
+            --nest;
+            return leaf({});
+        }
+        ExprPtr r;
+        if (eat("!")) r = mk(ExprOp::Not, unary());
+        else if (eat("-")) r = mk(ExprOp::Neg, unary());
+        else r = primary();
+        --nest;
+        return r;
     }
     ExprPtr primary() {
         skip();
@@ -208,11 +243,11 @@ struct ExprCompiler {
                 ++pos;
                 ExprPtr arg = expr();
                 if (!eat(")")) fail("missing ')'");
-                if (name == "visited") return node(ExprOp::Visited, std::move(arg));
-                if (name == "not") return node(ExprOp::Not, std::move(arg));
-                if (name == "round") return node(ExprOp::Round, std::move(arg));
-                if (name == "floor") return node(ExprOp::Floor, std::move(arg));
-                if (name == "abs") return node(ExprOp::Abs, std::move(arg));
+                if (name == "visited") return mk(ExprOp::Visited, std::move(arg));
+                if (name == "not") return mk(ExprOp::Not, std::move(arg));
+                if (name == "round") return mk(ExprOp::Round, std::move(arg));
+                if (name == "floor") return mk(ExprOp::Floor, std::move(arg));
+                if (name == "abs") return mk(ExprOp::Abs, std::move(arg));
                 fail("unknown function '" + std::string(name) + "'");
                 return leaf({});
             }

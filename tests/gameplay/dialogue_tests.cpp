@@ -183,6 +183,28 @@ TEST_CASE("dialogue expressions") {
     CHECK_FALSE(evaluate_dialogue_expression("gold >", vars).ok());
     CHECK_FALSE(evaluate_dialogue_expression("nope(1)", vars).ok());
     CHECK_FALSE(evaluate_dialogue_expression("\"open", vars).ok());
+
+    // Nesting is bounded (ADR-1327): these used to overflow the stack.
+    const auto too_deep = [&](const std::string& e) {
+        auto r = evaluate_dialogue_expression(e, vars);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("nested too deeply") != std::string::npos);
+    };
+    too_deep(std::string(100000, '(') + "1" + std::string(100000, ')'));
+    too_deep(std::string(100000, '!') + "true");
+    too_deep(std::string(100000, '-') + "1");
+    {
+        std::string sum = "1";
+        for (int i = 0; i < 100000; ++i) sum += "+1";
+        too_deep(sum);
+    }
+    // Ordinary depth still works.
+    CHECK(eval(std::string(40, '(') + "gold" + std::string(40, ')') + " == 12").as_bool());
+    {
+        std::string sum = "0";
+        for (int i = 0; i < 100; ++i) sum += " + 1";
+        CHECK(eval(sum).as_number() == doctest::Approx(100));
+    }
 }
 
 TEST_CASE("dialogue reports errors with line numbers and warns about orphans") {

@@ -13539,3 +13539,17 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Local verification:** ctest lists both anatomy entries, with `RUN_SERIAL` on the timing one, and every shard's environment carries the ceiling. The net suite passed 59 of 59 cases three times in a row.
 - **Not run locally:** the Studio and anatomy fixes are verified only in CI. The Studio suite needs a GPU, and the local disk cannot hold a Debug editor build.
 
+### ADR-1327: Dialogue expressions have a nesting limit
+
+**Status:** Accepted
+
+**Context:** the dialogue expression compiler (`engine/gameplay/src/dialogue.cpp`) is a recursive-descent parser. Evaluating and destroying the compiled tree also recurse once per level. Nothing bounded the depth, and dialogue files are content that can come from mods or downloaded projects. A condition of 100 000 `(` characters, a 100 000-long chain of `!` or `-`, or a sum of 100 000 terms (a left-deep tree as deep as the sum is long) overflowed the stack and crashed the process. Reproduced locally: the new regression check crashed the `dialogue expressions` test case before the fix.
+
+**Decision:**
+- **Parser limit:** every `expr()` and `unary()` call counts one level, and parsing stops with the parse error "expression is nested too deeply" beyond 128 levels.
+- **Tree limit:** each node records its depth, the longest path to a leaf. Building a node deeper than 128 fails with the same error, which bounds left-deep chains such as `1+1+...` that the parser builds in a loop rather than by recursion.
+
+**Consequences:**
+- **Limits:** about 64 levels of parentheses (each level costs `expr` and `unary`), and binary chains of up to 128 operators. Hand-written dialogue conditions are far below both.
+- **Tests:** the `dialogue expressions` case checks all four deep inputs and that 40 levels of parentheses and a 100-term sum still evaluate. The gameplay suite passes 66 of 66 cases locally (Debug).
+
