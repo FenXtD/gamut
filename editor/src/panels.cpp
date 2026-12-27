@@ -913,7 +913,7 @@ void Editor::draw_menu_bar() {
             open_export_dialog();
         ImGui::Separator();
         if (ImGui::MenuItem("Close Project")) {
-            if (dirty() || modified_script_count() > 0) pending_action_ = Pending::CloseProject;
+            if (has_unsaved_work()) pending_action_ = Pending::CloseProject;
             else close_project();
         }
         if (ImGui::MenuItem("Quit", "Alt+F4")) {
@@ -3808,9 +3808,15 @@ void Editor::draw_modals() {
     if (pending_action_ != Pending::None && !ImGui::IsPopupOpen("Unsaved Changes")) ImGui::OpenPopup("Unsaved Changes");
     if (ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const std::size_t scripts = modified_script_count();
-        const std::string what = !dirty() && scripts > 0 ? std::format("{} script{}", scripts, scripts == 1 ? "" : "s")
+        const std::vector<std::string> unsaved = pending_action_ == Pending::OpenScene ? std::vector<std::string>{} : unsaved_documents();
+        std::string what = !dirty() && scripts > 0 ? std::format("{} script{}", scripts, scripts == 1 ? "" : "s")
                                  : scripts > 0 ? std::format("{} and {} script{}", scene_path_.empty() ? "the untitled scene" : scene_path_, scripts, scripts == 1 ? "" : "s")
                                                : (scene_path_.empty() ? std::string("the untitled scene") : scene_path_);
+        if (!unsaved.empty()) { // Quit / Close Project: every open document with edits (ADR-1266)
+            what.clear();
+            for (std::size_t i = 0; i < unsaved.size(); ++i)
+                what += (i == 0 ? "" : i + 1 == unsaved.size() ? " and " : ", ") + unsaved[i];
+        }
         ImGui::Text("Save changes to %s before %s?", what.c_str(),
                     pending_action_ == Pending::Quit ? "quitting" : pending_action_ == Pending::OpenScene ? "opening another scene" : "closing");
         ImGui::Spacing();
@@ -3835,11 +3841,11 @@ void Editor::draw_modals() {
         };
         if (ImGui::Button("Save", ImVec2(110, 0))) {
             Status st;
-            if (dirty()) {
+            if (pending_action_ != Pending::OpenScene) st = save_unsaved_documents();
+            else if (dirty()) { // scripts and asset editors stay open across scenes
                 if (scene_path_.empty()) (void)save_scene_as("scenes/untitled");
                 st = save_scene();
             }
-            if (st.ok() && pending_action_ != Pending::OpenScene) st = save_all_scripts(); // scripts stay open across scenes
             if (!st.ok()) notify(st.error().message, true);
             else finish();
         }

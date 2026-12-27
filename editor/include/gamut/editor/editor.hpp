@@ -773,6 +773,15 @@ public:
     void new_scene();
     [[nodiscard]] const std::string& scene_path() const noexcept { return scene_path_; }
     [[nodiscard]] bool dirty() const noexcept { return undo_.dirty(); }
+    // Everything open with edits not on disk (ADR-1266), as labels for the Quit / Close Project
+    // prompt: the scene or prefab being edited, the scene set aside while a prefab is open,
+    // modified scripts, and the graph, sequence, data table, curve, controller and behaviour
+    // tree editors. Empty when nothing would be lost.
+    [[nodiscard]] std::vector<std::string> unsaved_documents() const;
+    [[nodiscard]] bool has_unsaved_work() const { return !unsaved_documents().empty(); }
+    // Saves every entry of unsaved_documents(). In prefab mode the prefab is saved and closed
+    // so the scene set aside can be saved too. Stops at the first failure.
+    Status save_unsaved_documents();
     // Scene being edited, or the play copy while playing.
     // Script host of the current play session (null while editing).
     [[nodiscard]] const script::ScriptHost* play_scripts() const noexcept { return play_scripts_.get(); }

@@ -2395,8 +2395,43 @@ void Editor::stop() {
     notify("Stopped - scene restored");
 }
 
+std::vector<std::string> Editor::unsaved_documents() const {
+    std::vector<std::string> out;
+    if (!project_) return out;
+    const auto named = [](const std::string& path, const char* untitled) { return path.empty() ? std::string(untitled) : path; };
+    if (dirty()) out.push_back(prefab_stage_ ? "prefab " + named(scene_path_, "(untitled)") : named(scene_path_, "the untitled scene"));
+    if (prefab_stage_ && prefab_stage_->undo.dirty())
+        out.push_back(named(prefab_stage_->scene_path, "the untitled scene") + " (set aside while editing the prefab)");
+    if (const std::size_t n = modified_script_count(); n > 0) out.push_back(std::format("{} script{}", n, n == 1 ? "" : "s"));
+    if (graph_dirty_) out.push_back("graph " + named(graph_path_, "(untitled)"));
+    if (seq_doc_ && seq_dirty_) out.push_back("sequence " + named(seq_path_, "(untitled)"));
+    if (dt_dirty_) out.push_back("data table " + named(dt_path_, "(untitled)"));
+    if (cv_dirty_) out.push_back("curve " + named(cv_path_, "(untitled)"));
+    if (ctrl_doc_ && ctrl_doc_->dirty) out.push_back("controller " + named(ctrl_doc_->path, "(untitled)"));
+    if (bt_doc_ && bt_doc_->dirty()) out.push_back("behaviour tree " + named(bt_doc_->asset_path(), "(untitled)"));
+    return out;
+}
+
+Status Editor::save_unsaved_documents() {
+    if (graph_dirty_) GAMUT_TRY_STATUS(save_graph());
+    if (seq_doc_ && seq_dirty_) GAMUT_TRY_STATUS(save_sequence());
+    if (dt_dirty_) GAMUT_TRY_STATUS(save_data_table());
+    if (cv_dirty_) GAMUT_TRY_STATUS(save_curve());
+    if (ctrl_doc_ && ctrl_doc_->dirty) GAMUT_TRY_STATUS(save_controller());
+    if (bt_doc_ && bt_doc_->dirty()) GAMUT_TRY_STATUS(save_behavior_tree());
+    if (prefab_stage_ && prefab_stage_->undo.dirty()) GAMUT_TRY_STATUS(close_prefab(true)); // back to the scene to save it
+    if (dirty()) {
+        if (prefab_stage_) GAMUT_TRY_STATUS(save_prefab());
+        else {
+            if (scene_path_.empty()) GAMUT_TRY_STATUS(save_scene_as("scenes/untitled"));
+            else GAMUT_TRY_STATUS(save_scene());
+        }
+    }
+    return save_all_scripts();
+}
+
 bool Editor::request_quit() {
-    if ((!dirty() && modified_script_count() == 0) || !project_) {
+    if (!has_unsaved_work()) {
         quit_confirmed_ = true;
         return true;
     }

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: Quit and Close Project could silently lose unsaved graph, sequence, data table, curve, controller and behaviour tree edits, and in prefab mode the edits of the scene set aside. The Unsaved Changes prompt now lists every open document with edits and Save writes them all (ADR-1266).
 - Fixed: structural changes queued on `World::commands()` were never applied, so spawns and destroys recorded by systems were silently dropped. The scheduler now applies them after every batch; parallel systems each get their own buffer, applied in schedule order so results match a sequential run, and recording is thread-safe (ADR-1265).
 - Fixed: a script could escape its time budget by wrapping a long loop in `pcall` or `xpcall`, which swallowed the timeout error and disarmed the limit. The budget now stays tripped until the engine call returns, so every protected call re-raises it.
 - CI: the attribution history job only reports now (weekly and on demand, read-only token); it no longer rewrites history or force-pushes branches and tags.

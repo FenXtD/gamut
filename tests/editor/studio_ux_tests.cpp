@@ -5225,6 +5225,51 @@ TEST_CASE("studio prefab mode: open a prefab on its own, save it, and go back to
     CHECK_FALSE(ed.editing_prefab());
 }
 
+TEST_CASE("studio: quit asks about every unsaved document, including the scene set aside for a prefab (ADR-1266)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Unsaved", "Unsaved", "3d").ok());
+    h.frames(1);
+    auto& ed = *h.ed;
+    if (ed.dirty()) REQUIRE(ed.save_scene().ok());
+    REQUIRE(ed.unsaved_documents().empty());
+    CHECK(ed.request_quit());
+
+    // An asset editor with edits counts, though the scene is clean.
+    REQUIRE(ed.create_data_table("data/loot"));
+    const std::size_t row = ed.add_data_table_row();
+    REQUIRE(ed.set_data_table_cell(row, 0, "gem").ok());
+    REQUIRE(ed.data_table_dirty());
+    REQUIRE_FALSE(ed.dirty());
+    auto unsaved = ed.unsaved_documents();
+    REQUIRE(unsaved.size() == 1);
+    CHECK(unsaved.front() == "data table data/loot.vtable");
+    CHECK_FALSE(ed.request_quit());
+
+    // Scene edits held aside while a clean prefab is open still count.
+    const scene::Entity crate = ed.create_entity(editor::Primitive::Cube);
+    const auto asset = ed.create_prefab(crate);
+    REQUIRE(asset);
+    REQUIRE(ed.dirty());
+    REQUIRE(ed.open_prefab(*asset).ok());
+    REQUIRE_FALSE(ed.dirty()); // the prefab itself is clean
+    unsaved = ed.unsaved_documents();
+    REQUIRE(unsaved.size() == 2);
+    CHECK(unsaved[0].find("set aside while editing the prefab") != std::string::npos);
+    CHECK_FALSE(ed.request_quit());
+    h.frames(2); // the prompt lists both
+
+    // Save in the prompt writes all of them.
+    REQUIRE(ed.save_unsaved_documents().ok());
+    CHECK_FALSE(ed.editing_prefab());
+    CHECK_FALSE(ed.dirty());
+    CHECK_FALSE(ed.data_table_dirty());
+    CHECK(ed.unsaved_documents().empty());
+    CHECK(ed.request_quit());
+}
+
 TEST_CASE("studio: editor-only hide and lock change the viewport, not the scene") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;

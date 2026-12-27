@@ -12600,3 +12600,13 @@ All of them work in world space through each object's parent, and are also in th
 **Decision:** `Commands` recording takes a mutex and the type is non-copyable. `World::CommandScope` routes `World::commands()` on the calling thread, for one world, to a given buffer; scopes nest and restore the previous routing. The scheduler gives each member of a parallel batch its own buffer through a scope, and after the batch (and after the structural-change check) applies them in schedule order, then flushes the world's own buffer. Batches that run on one thread flush the world's buffer when they finish. Hosts that drive a `World` without a `Simulation` call `flush()` themselves.
 
 **Consequences:** Structural changes queued from systems now happen, and the next batch sees them. A parallel batch gives the same entities in the same order whether it ran on workers or in sequence. Applying a buffer still must not happen during iteration; the scheduler only applies between batches.
+
+### ADR-1266: Quit and Close Project ask about every unsaved document
+
+**Status:** Accepted
+
+**Context:** The Unsaved Changes prompt for Quit and Close Project looked only at the scene's undo stack and modified scripts. Edits in the graph, sequence, data table, curve, controller and behaviour tree editors were thrown away without a word, and in prefab mode the main scene (moved aside with its undo history, ADR-0577) was not checked at all, so quitting with a clean prefab lost the scene's edits.
+
+**Decision:** `Editor::unsaved_documents()` lists every open document with edits not on disk: the scene or prefab being edited, the scene set aside for a prefab, modified scripts, and the six asset editors. `request_quit()` and File > Close Project prompt when the list is not empty, and the prompt names each entry. Save in the prompt calls `save_unsaved_documents()`, which saves the asset editors, closes the prefab (saving it) when the set-aside scene has edits, saves the scene and then the scripts, and stops at the first failure so nothing is closed with edits lost. Opening another scene keeps asking about the scene only, since scripts and asset editors stay open.
+
+**Consequences:** Quitting can no longer drop asset editor or set-aside scene edits silently. This is the first slice of a shared editor document model; asset editors still keep their own undo stacks, and autosave still writes only the scene shown while in prefab mode.
