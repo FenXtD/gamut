@@ -2022,6 +2022,7 @@ std::vector<Expression> mimic_expressions(const Body& body) {
         detail::mimic_adnexa_expressions(body, L, out);
         detail::mimic_brow_expressions(body, out);
     }
+    detail::mimic_scalp_hair_expressions(body, out); // before the beard pass reads skin rows (ADR-1384)
     detail::mimic_beard_expressions(body, out); // beard cards ride their root skin (ADR-0638)
     return out;
 }
@@ -2094,6 +2095,7 @@ std::vector<Expression> facs(const Body& body) {
         detail::mimic_adnexa_expressions(body, L, out);
         detail::mimic_brow_expressions(body, out);
     }
+    detail::mimic_scalp_hair_expressions(body, out); // before the beard pass reads skin rows (ADR-1384)
     detail::mimic_beard_expressions(body, out); // beard cards ride their root skin (ADR-0638)
     return out;
 }

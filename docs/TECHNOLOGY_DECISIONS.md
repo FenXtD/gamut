@@ -14449,3 +14449,17 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/anatomy/mimic_appearance_tests.cpp` (`gamut_anatomy_tests`): the look round trip includes `look.wrinkles`, and `generate` bakes wrinkle maps only with the flag and textures.
 
 **Consequences:** Saved MIMIC characters can carry wrinkle maps that Gamut renders. Exports stay as before unless the option is set.
+
+### ADR-1384: MIMIC scalp hair follows expressions
+
+**Status:** Accepted
+
+**Context:** Facial hair follows expressions (ADR-0638), but scalp hair cards and strand ribbons (ADR-0622, ADR-0780) had no expression rows. Raising the brows or frowning moved the forehead and temples under a fixed fringe and sideburns, which then cut into or floated off the skin.
+
+**Decision:** `mimic_expressions` and `facs()` add expression rows to the `hair_scalp` and `hair_strands` parts before the beard pass. Each hair vertex takes the delta of its nearest skin vertex, found through a 30 mm hash grid. The weight is full within 5 mm and falls to zero at 30 mm on a smoothstep, so card tips away from the scalp stay still. Only positions move (normal deltas are zero), and rows stay in ascending index order. The pass returns at once when the body has no hair.
+
+**Alternatives considered:** Skinning hair to the expression rows by barycentric root binding would carry the scalp more exactly, but cards have no stored root triangle, and the nearest-vertex copy is enough for the few millimetres scalp skin moves.
+
+**Tests:** `tests/anatomy/mimic_tests.cpp` (`gamut_anatomy_tests`): on a Bob style, hair rows are sorted and unique, no hair delta exceeds the largest skin delta, at least five rows move hair, and moved hair lies within 30 mm of the skin.
+
+**Consequences:** Fringes and sideburns move with the forehead and temples. Hair still has to be regrown after identity changes, and pose correctives do not move it. Expressions cost about 60-120 ms more with hair on the 2-core sandbox, and nothing extra without hair.

@@ -37,5 +37,8 @@ inline constexpr int kStrandVariants = 8;
 // Adds the beard's rows to expressions that move its root skin: each card is rigid in its root
 // triangle's frame, so it follows the jaw and lips. Rows are appended (beard vertices are last).
 void mimic_beard_expressions(const Body& body, std::vector<Expression>& out);
+// Adds scalp hair (hair_scalp cards, hair_strands ribbons) to the rows that move the skin under
+// it: each vertex takes its nearest skin vertex's delta, faded out from 5 to 30 mm (ADR-1384).
+void mimic_scalp_hair_expressions(const Body& body, std::vector<Expression>& out);
 
 } // namespace gamut::anatomy::detail

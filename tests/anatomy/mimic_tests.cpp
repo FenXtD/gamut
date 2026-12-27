@@ -4658,3 +4658,63 @@ TEST_CASE("MIMIC: near LODs stay within their error in every expression (ADR-074
     const std::vector<float> none = mimic::lod_expression_errors(gated, shapes, 9);
     CHECK(std::all_of(none.begin(), none.end(), [](float x) { return x == 0.0f; }));
 }
+
+// ADR-1384: scalp hair rides the expressed skin under it, fading out away from the skin.
+TEST_CASE("MIMIC: scalp hair follows the expressions of the skin it lies on (ADR-1384)") {
+    Body b = mimic::generate();
+    const auto t_bare = std::chrono::steady_clock::now();
+    const std::size_t bare_rows = expressions(b).size();
+    const double bare_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_bare).count();
+    mimic::HairOptions o;
+    o.style = mimic::HairStyle::Bob;
+    o.texture_size = 256;
+    REQUIRE(mimic::add_hair(b, o));
+    const BodyPart* hair = groom_part(b, "hair_scalp");
+    const BodyPart* skin = groom_part(b, "skin");
+    REQUIRE(hair);
+    REQUIRE(skin);
+    std::vector<char> is_hair(b.positions.size(), 0), is_skin(b.positions.size(), 0);
+    for (std::uint32_t i = 0; i < hair->index_count; ++i) is_hair[b.indices[hair->first_index + i]] = 1;
+    for (std::uint32_t i = 0; i < skin->index_count; ++i) is_skin[b.indices[skin->first_index + i]] = 1;
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::vector<Expression> rows = expressions(b);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    MESSAGE("expressions with bob hair: ", ms, " ms (bare body ", bare_ms, " ms)");
+    REQUIRE(rows.size() == bare_rows);
+    std::size_t moving_rows = 0;
+    for (const Expression& x : rows) {
+        CAPTURE(x.name);
+        REQUIRE(std::is_sorted(x.indices.begin(), x.indices.end()));
+        CHECK(std::adjacent_find(x.indices.begin(), x.indices.end()) == x.indices.end());
+        float skin_max = 0, hair_max = 0;
+        std::size_t hair_n = 0;
+        for (std::size_t k = 0; k < x.indices.size(); ++k) {
+            const float l = math::length(x.position_deltas[k]);
+            if (is_skin[x.indices[k]]) skin_max = std::max(skin_max, l);
+            if (is_hair[x.indices[k]]) hair_max = std::max(hair_max, l), ++hair_n;
+        }
+        CHECK(hair_max <= skin_max + 1e-6f); // never more than the skin moves
+        if (hair_n > 0) ++moving_rows;
+    }
+    // The bob lies on the temples, cheeks and jaw: jaw, smile and brow shapes all reach it.
+    CHECK(moving_rows >= 5);
+    // Hair standing well off the skin stays put: check a sample against the nearest skin vertex.
+    const auto row_of = [&](std::string_view n) -> const Expression& {
+        for (const Expression& x : rows)
+            if (x.name == n) return x;
+        return rows[0];
+    };
+    for (const std::string_view n : {"jawOpen", "browInnerUp"}) {
+        const Expression& x = row_of(n);
+        std::size_t checked = 0;
+        for (std::size_t k = 0; k < x.indices.size(); k += 7) {
+            const std::uint32_t v = x.indices[k];
+            if (!is_hair[v]) continue;
+            float best = 1e9f;
+            for (std::size_t s = 0; s < b.positions.size(); ++s)
+                if (is_skin[s]) best = std::min(best, math::length(b.positions[s] - b.positions[v]));
+            CHECK(best < 0.0301f);
+            if (++checked == 40) break;
+        }
+    }
+}

@@ -1742,6 +1742,119 @@ std::vector<std::uint8_t> mimic_strand_atlas(std::uint32_t size, std::uint32_t s
     al.color = look.color, al.grey = look.grey, al.roots = look.roots, al.tips = look.tips, al.wave = look.wave, al.frizz = look.frizz;
     return mimic::bake_atlas(size, seed, al);
 }
+
+// Scalp hair rides the expressed skin (ADR-1384). Each card and strand-ribbon vertex takes the
+// expression delta of its nearest rest skin vertex, at full strength within 5 mm of the skin and
+// fading to none at 30 mm (smoothstep), so hair lying on the forehead, temples, cheeks and jaw
+// moves with them (raised brows, smiles, an open jaw) while hair standing off the head stays on
+// the skull. Translation only: the card normals stay as grown.
+void mimic_scalp_hair_expressions(const Body& body, std::vector<Expression>& out) {
+    using math::Vec3;
+    constexpr float kNear = 0.005f, kFar = 0.030f, kCell = kFar;
+    if (std::none_of(body.parts.begin(), body.parts.end(),
+                     [](const BodyPart& p) { return p.index_count && (p.name == "hair_scalp" || p.name == "hair_strands"); }))
+        return;
+    std::vector<char> is_skin(body.positions.size(), 0), is_hair(body.positions.size(), 0);
+    bool any_hair = false;
+    for (const BodyPart& p : body.parts) {
+        const bool skin = p.name == "skin", hair = p.name == "hair_scalp" || p.name == "hair_strands";
+        if (!skin && !hair) continue;
+        for (std::uint32_t i = 0; i < p.index_count; ++i) {
+            const std::uint32_t v = body.indices[p.first_index + i];
+            if (v >= body.positions.size()) continue;
+            (skin ? is_skin : is_hair)[v] = 1;
+            any_hair |= hair;
+        }
+    }
+    if (!any_hair) return;
+    // Hash grid of skin vertices (30 mm cells): the nearest lies in the 27 cells around a point.
+    const auto key = [&](Vec3 p) {
+        const auto c = [&](float x) { return std::int64_t(std::floor(x / kCell)) + (1 << 20); };
+        return (c(p.x) << 42) | (c(p.y) << 21) | c(p.z);
+    };
+    math::Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    for (std::size_t v = 0; v < body.positions.size(); ++v)
+        if (is_hair[v]) {
+            const Vec3 q = body.positions[v];
+            lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
+            hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+        }
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
+    for (std::size_t v = 0; v < body.positions.size(); ++v) {
+        const Vec3 q = body.positions[v];
+        if (!is_skin[v] || q.x < lo.x - kFar || q.y < lo.y - kFar || q.z < lo.z - kFar || q.x > hi.x + kFar || q.y > hi.y + kFar ||
+            q.z > hi.z + kFar)
+            continue;
+        grid[key(q)].push_back(std::uint32_t(v));
+    }
+    struct Bind {
+        std::uint32_t hair, skin;
+        float w;
+    };
+    std::vector<Bind> binds;
+    for (std::size_t v = 0; v < body.positions.size(); ++v) {
+        if (!is_hair[v]) continue;
+        const Vec3 q = body.positions[v];
+        float best = kFar * kFar;
+        std::uint32_t at = ~0u;
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dz = -1; dz <= 1; ++dz) {
+                    const auto it = grid.find(key(q + Vec3{float(dx) * kCell, float(dy) * kCell, float(dz) * kCell}));
+                    if (it == grid.end()) continue;
+                    for (const std::uint32_t sv : it->second) {
+                        const Vec3 d = body.positions[sv] - q;
+                        const float d2 = math::dot(d, d);
+                        if (d2 < best) best = d2, at = sv;
+                    }
+                }
+        if (at == ~0u) continue;
+        const float t = std::clamp((std::sqrt(best) - kNear) / (kFar - kNear), 0.0f, 1.0f);
+        const float w = 1.0f - t * t * (3.0f - 2.0f * t);
+        if (w > 1e-3f) binds.push_back({std::uint32_t(v), at, w});
+    }
+    if (binds.empty()) return;
+    std::vector<Vec3> delta(body.positions.size(), Vec3{0, 0, 0});
+    std::vector<char> has(body.positions.size(), 0);
+    for (Expression& x : out) {
+        for (std::size_t k = 0; k < x.indices.size(); ++k)
+            if (x.indices[k] < delta.size() && is_skin[x.indices[k]]) delta[x.indices[k]] = x.position_deltas[k], has[x.indices[k]] = 1;
+        std::vector<std::pair<std::uint32_t, Vec3>> add;
+        for (const Bind& b : binds) {
+            if (!has[b.skin]) continue;
+            const Vec3 d = delta[b.skin] * b.w;
+            if (std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z) < 1e-6f) continue;
+            add.emplace_back(b.hair, d);
+        }
+        for (std::size_t k = 0; k < x.indices.size(); ++k)
+            if (x.indices[k] < delta.size()) has[x.indices[k]] = 0;
+        if (add.empty()) continue;
+        // Merge, keeping the rows' ascending indices (hair may sit before later parts' vertices).
+        const bool normals = !x.normal_deltas.empty();
+        std::vector<std::uint32_t> idx;
+        std::vector<Vec3> dp, dn;
+        idx.reserve(x.indices.size() + add.size());
+        std::size_t i = 0, j = 0;
+        while (i < x.indices.size() || j < add.size()) {
+            if (j == add.size() || (i < x.indices.size() && x.indices[i] < add[j].first)) {
+                idx.push_back(x.indices[i]);
+                dp.push_back(x.position_deltas[i]);
+                if (normals) dn.push_back(x.normal_deltas[i]);
+                ++i;
+            } else if (i < x.indices.size() && x.indices[i] == add[j].first) { // already moved: keep its own row
+                ++j;
+            } else {
+                idx.push_back(add[j].first);
+                dp.push_back(add[j].second);
+                if (normals) dn.push_back(Vec3{0, 0, 0});
+                ++j;
+            }
+        }
+        x.indices = std::move(idx);
+        x.position_deltas = std::move(dp);
+        if (normals) x.normal_deltas = std::move(dn);
+    }
+}
 } // namespace gamut::anatomy::detail
 
 namespace gamut::anatomy {
