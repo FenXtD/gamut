@@ -167,9 +167,13 @@ TEST_CASE("groom mimic (ADR-1128): MIMIC brows, lashes and beard become strand l
     }
     MESSAGE("face groom built in " << ms << " ms");
     // MSVC Debug builds (no inlining, checked iterators) measured 7.2 s on the shared Windows
-    // runner (run 51840691010), so they get three times the budget.
+    // runner (run 51840691010), so they get three times the budget. GCC and Clang Debug builds
+    // measured 5.7 s on the Linux runner with one test process per core (run 52092414239,
+    // ADR-1331), so they get twice the budget.
 #if defined(_MSC_VER) && !defined(__clang__) && !defined(NDEBUG)
     constexpr double kMsvcDebugScale = 3.0;
+#elif !defined(NDEBUG)
+    constexpr double kMsvcDebugScale = 2.0;
 #else
     constexpr double kMsvcDebugScale = 1.0;
 #endif

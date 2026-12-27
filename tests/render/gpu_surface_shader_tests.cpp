@@ -653,6 +653,15 @@ TEST_CASE("gpu: surface shader texture arrays are declared, defaulted, built and
     CHECK(mat->shader_texture_arrays == 1);
     CHECK(mat->shader_textures[0] == ctx.white_array());
     CHECK(is_white(centre(s, cache))); // default array, layer index clamped to its one layer
+    if (dev.capabilities().backend == rhi::Backend::GLES) {
+        // GLES gets the one-layer default only; building arrays is refused by design.
+        const render::TextureArrayLayer one[] = {{{}, {0, 1, 0, 1}}};
+        auto refused = render::build_texture_array(ctx, one, 16, true, "gles_layers");
+        REQUIRE_FALSE(refused.ok());
+        CHECK(refused.error().code == ErrorCode::Unsupported);
+        cache.clear();
+        return;
+    }
 
     const auto solid_tex = [&](std::uint32_t size, std::uint32_t rgba) {
         auto t = ctx.create_texture(render::make_checker(size, 1, rgba, rgba), {true, true, "solid"});

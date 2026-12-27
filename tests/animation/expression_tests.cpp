@@ -258,6 +258,9 @@ TEST_CASE("expression: shy characters avert their gaze more than angry ones (ADR
         Rig r;
         r.eyes();
         r.eyes().gaze_aversion = 0.25f;
+        // A fixed seed: from the entity's random UUID the angry share varied around the 0.15
+        // limit from run to run (0.153 in run 52092414239). Same seed for every emotion.
+        r.eyes().seed = 7u;
         r.expr().emotion = emotion;
         const Entity partner = r.scene.create("Partner");
         r.place(partner, {0.0f, 1.68f, 1.5f});
