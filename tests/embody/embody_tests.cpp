@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: Apache-2.0
+// Embodiment controller tests (ADR-1300, EXPERIMENTAL). Thresholds are measured baselines from
+// docs/EMBODIMENT.md: they guard against regressions, they are not realism claims.
+#include "embody_rig.hpp"
+
+#include <doctest.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+using namespace gamut;
+using namespace gamut::embody_test;
+using embody::LimbKind;
+using embody::Strategy;
+
+namespace {
+
+enum class Drive { Passive, Powered, Embodied };
+
+struct Rig {
+    World w;
+    Body b;
+    embody::Controller* c{nullptr};
+    explicit Rig(Drive d, embody::Profile pr = embody::human_profile(), bool quad = false) {
+        b = quad ? quadruped(w.scene) : humanoid(w.scene);
+        auto* rc = w.scene.world().get<physics::RagdollComponent>(b.root);
+        rc->mode = d == Drive::Passive ? physics::RagdollComponent::Mode::Passive : physics::RagdollComponent::Mode::Powered;
+        if (d == Drive::Embodied) c = &w.bodies.add(b.root, pr);
+    }
+    float head() const { return world_pos(w.scene, b["Head"]).y; }
+};
+
+// Still upright 3 s after a chest push of `impulse` N s along `dir`, applied after 1 s of standing.
+bool survives_push(Drive d, float impulse, math::Vec3 dir) {
+    Rig r(d);
+    r.w.run(1.0f);
+    r.w.physics->add_impulse(r.b["Chest"], dir * impulse);
+    r.w.run(3.0f);
+    return r.head() > 1.3f;
+}
+
+int first_limb(const embody::Morphology& m, LimbKind k) {
+    for (std::size_t i = 0; i < m.limbs.size(); ++i)
+        if (m.limbs[i].kind == k) return static_cast<int>(i);
+    return -1;
+}
+
+bool all_finite(const std::vector<physics::RagdollBoneState>& bs) {
+    for (const auto& s : bs) {
+        const float v[] = {s.pivot.x, s.pivot.y, s.pivot.z, s.velocity.x, s.velocity.y, s.velocity.z,
+                           s.rotation.x, s.rotation.y, s.rotation.z, s.rotation.w};
+        for (const float x : v)
+            if (!std::isfinite(x)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+TEST_CASE("embody: morphology classifies a humanoid from layout, not names") {
+    Rig r(Drive::Embodied);
+    r.w.run(2.0f / 60.0f);
+    REQUIRE(r.c->ready());
+    const auto& m = r.c->morphology();
+    CHECK(m.count(LimbKind::Support) == 2);
+    CHECK(m.count(LimbKind::Reach) == 2);
+    CHECK(m.count(LimbKind::Head) == 1);
+    CHECK(m.total_mass == doctest::Approx(70.0f).epsilon(0.02));
+    CHECK(m.leg_length > 0.8f);
+    CHECK(m.leg_length < 1.0f);
+    // Legs sit on opposite sides.
+    float sides = 0;
+    for (const auto& l : m.limbs)
+        if (l.kind == LimbKind::Support) sides += l.side > 0 ? 1.0f : -1.0f;
+    CHECK(sides == 0.0f);
+}
+
+TEST_CASE("embody: morphology classifies a quadruped with no humanoid bone names") {
+    Rig r(Drive::Embodied, embody::quadruped_profile(), true);
+    r.w.run(2.0f / 60.0f);
+    REQUIRE(r.c->ready());
+    const auto& m = r.c->morphology();
+    CHECK(m.count(LimbKind::Support) == 4);
+    CHECK(m.count(LimbKind::Head) == 1);
+    CHECK(m.count(LimbKind::Tail) == 1);
+    CHECK(m.count(LimbKind::Reach) == 0);
+}
+
+TEST_CASE("embody: an embodied humanoid stands unaided where a powered ragdoll falls") {
+    Rig powered(Drive::Powered);
+    powered.w.run(4.0f);
+    CHECK(powered.head() < 1.0f); // baseline: motors alone cannot balance
+
+    Rig r(Drive::Embodied);
+    r.w.run(10.0f);
+    CHECK(r.head() > 1.5f);
+    CHECK(r.c->strategy() != Strategy::Fall);
+    CHECK(r.c->strategy() != Strategy::Down);
+    CHECK(r.c->telemetry().falls == 0);
+    CHECK(r.c->truth().tilt < 0.15f);
+    CHECK(r.c->truth().margin > 0.0f); // XCoM inside the feet
+}
+
+TEST_CASE("embody: push recovery beats the passive and powered baselines") {
+    const math::Vec3 dirs[] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {-1, 0, 0}};
+    for (const math::Vec3 d : dirs) {
+        CAPTURE(d.x);
+        CAPTURE(d.z);
+        CHECK_FALSE(survives_push(Drive::Passive, 10, d));
+        CHECK_FALSE(survives_push(Drive::Powered, 10, d));
+        // Measured 70-90 N s (docs/EMBODIMENT.md); 50 N s leaves regression headroom.
+        CHECK(survives_push(Drive::Embodied, 50, d));
+    }
+}
+
+TEST_CASE("embody: a large push makes it fall with protective reactions, then lie down") {
+    Rig r(Drive::Embodied);
+    r.w.run(1.0f);
+    r.c->hit(*r.w.physics, static_cast<std::size_t>(r.c->bone_index(r.b["Chest"])), {0, 0, -250});
+    bool fell = false, reached = false;
+    for (int i = 0; i < 120 && !reached; ++i) {
+        r.w.run(1.0f / 60.0f);
+        if (r.c->strategy() == Strategy::Fall) {
+            fell = true;
+            // Arms reach forward, towards the fall.
+            const auto bs = r.w.physics->ragdoll_bones(r.b.root);
+            const int arm = first_limb(r.c->morphology(), LimbKind::Reach);
+            const int hand = r.c->morphology().limbs[static_cast<std::size_t>(arm)].effector();
+            const int upper = r.c->morphology().limbs[static_cast<std::size_t>(arm)].chain.front();
+            if (bs[static_cast<std::size_t>(hand)].pivot.z < bs[static_cast<std::size_t>(upper)].pivot.z - 0.15f) reached = true;
+        }
+    }
+    CHECK(fell);
+    CHECK(reached);
+    r.w.run(4.0f);
+    CHECK(r.c->strategy() == Strategy::Down);
+    CHECK(r.c->telemetry().falls == 1);
+    CHECK(r.head() < 0.6f);
+}
+
+TEST_CASE("embody: the controller reacts only after the reflex latency") {
+    embody::Profile pr = embody::human_profile();
+    pr.reflex_latency = 0.1f;
+    Rig r(Drive::Embodied, pr);
+    r.w.run(1.0f);
+    r.w.physics->add_impulse(r.b["Chest"], {0, 0, -40});
+    r.w.run(3.0f / 60.0f); // 50 ms: the perceived state is still the pre-push one
+    CHECK(std::abs(r.c->perception().com_velocity.z) < 0.1f);
+    CHECK(std::abs(r.c->truth().com_velocity.z) > 0.3f);
+    r.w.run(5.0f / 60.0f); // 133 ms: the push has been perceived
+    CHECK(std::abs(r.c->perception().com_velocity.z) > 0.3f);
+}
+
+TEST_CASE("embody: a requested step lands near its target and keeps the body up") {
+    Rig r(Drive::Embodied);
+    r.w.run(1.0f);
+    const int leg = first_limb(r.c->morphology(), LimbKind::Support);
+    const auto eff = static_cast<std::size_t>(r.c->morphology().limbs[static_cast<std::size_t>(leg)].effector());
+    const math::Vec3 start = r.w.physics->ragdoll_bones(r.b.root)[eff].pivot;
+    const math::Vec3 target = start + math::Vec3{0, 0, -0.25f};
+    REQUIRE(r.c->request_step(static_cast<std::size_t>(leg), target));
+    CHECK_FALSE(r.c->request_step(static_cast<std::size_t>(leg), target)); // one at a time
+    r.w.run(2.0f);
+    const math::Vec3 end = r.w.physics->ragdoll_bones(r.b.root)[eff].pivot;
+    CHECK(end.z < start.z - 0.15f);              // moved forward
+    CHECK(std::abs(end.z - target.z) < 0.1f);    // measured overshoot ~5 cm
+    CHECK(r.head() > 1.5f);
+    CHECK(r.c->telemetry().total_steps >= 1);
+}
+
+TEST_CASE("embody: three-compartment fatigue stays bounded, conserves units and recovers") {
+    embody::MuscleFatigue f;
+    float last = f.capacity();
+    for (int i = 0; i < 6000; ++i) {
+        f.step(0.8f, 1.0f / 60.0f, 0.02f, 0.004f);
+        CHECK(f.active >= 0.0f);
+        CHECK(f.fatigued >= 0.0f);
+        CHECK(f.resting >= 0.0f);
+        CHECK(f.active + f.fatigued + f.resting == doctest::Approx(1.0f).epsilon(1e-4));
+        CHECK(f.capacity() <= last + 1e-5f); // sustained effort never restores capacity
+        last = f.capacity();
+    }
+    CHECK(f.capacity() < 0.6f);
+    const float tired = f.capacity();
+    for (int i = 0; i < 6000; ++i) f.step(0.0f, 1.0f / 60.0f, 0.02f, 0.004f);
+    CHECK(f.capacity() > tired + 0.1f);
+}
+
+TEST_CASE("embody: an injured leg carries less load and a crippled body falls") {
+    Rig r(Drive::Embodied);
+    r.w.run(1.0f);
+    const auto& m = r.c->morphology();
+    const auto& leg = m.limbs[static_cast<std::size_t>(first_limb(m, LimbKind::Support))];
+    for (const int j : leg.chain) r.c->injure(static_cast<std::size_t>(j), 0.6f);
+    CHECK(r.c->injury(static_cast<std::size_t>(leg.chain[0])) == doctest::Approx(0.6f));
+    r.w.run(1.0f / 60.0f);
+    CHECK(r.c->strength(static_cast<std::size_t>(leg.chain[0])) <= 0.5f);
+    r.w.run(4.0f);
+    // Survives on one weakened leg, with the body shifted over the healthy one.
+    CHECK(r.head() > 1.3f);
+    const auto bs = r.w.physics->ragdoll_bones(r.b.root);
+    float mid = 0;
+    for (const auto& l : m.limbs)
+        if (l.kind == LimbKind::Support) mid += 0.5f * bs[static_cast<std::size_t>(l.effector())].pivot.x;
+    const float injured_side = bs[static_cast<std::size_t>(leg.effector())].pivot.x - mid;
+    const float shift = r.c->truth().com.x - mid;
+    MESSAGE("antalgic COM shift " << shift << " m (injured foot at " << injured_side << ")");
+    CHECK(shift * injured_side < 0.0f);
+    CHECK(std::abs(shift) > 0.02f);
+
+    for (const auto& l : m.limbs)
+        if (l.kind == LimbKind::Support)
+            for (const int j : l.chain) r.c->injure(static_cast<std::size_t>(j), 1.0f);
+    r.w.run(4.0f);
+    CHECK(r.head() < 0.8f);
+    r.c->heal();
+    CHECK(r.c->injury(static_cast<std::size_t>(leg.chain[0])) == 0.0f);
+}
+
+TEST_CASE("embody: a quadruped stands and survives a side push") {
+    Rig r(Drive::Embodied, embody::quadruped_profile(), true);
+    r.w.run(4.0f);
+    const float back = world_pos(r.w.scene, r.b["Back"]).y;
+    CHECK(back > 0.4f);
+    CHECK(r.c->telemetry().falls == 0);
+    r.w.physics->add_impulse(r.b["Back"], {15, 0, 0});
+    r.w.run(3.0f);
+    CHECK(world_pos(r.w.scene, r.b["Back"]).y > 0.4f);
+    CHECK(r.c->telemetry().falls == 0);
+}
+
+TEST_CASE("embody: identical runs are bit-identical") {
+    auto run = [] {
+        Rig r(Drive::Embodied);
+        r.w.run(1.0f);
+        r.w.physics->add_impulse(r.b["Chest"], {0, 0, -40});
+        r.w.run(2.0f);
+        return r.w.physics->ragdoll_bones(r.b.root);
+    };
+    const auto a = run(), b = run();
+    REQUIRE(a.size() == b.size());
+    bool same = true;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        same = same && std::memcmp(&a[i].pivot, &b[i].pivot, sizeof(math::Vec3)) == 0 &&
+               std::memcmp(&a[i].rotation, &b[i].rotation, sizeof(math::Quat)) == 0;
+    CHECK(same);
+}
+
+TEST_CASE("embody: huge and degenerate inputs keep the simulation finite") {
+    Rig r(Drive::Embodied);
+    r.w.run(0.5f);
+    const auto chest = static_cast<std::size_t>(r.c->bone_index(r.b["Chest"]));
+    r.c->hit(*r.w.physics, chest, {0, 1e5f, 1e5f});
+    r.c->injure(chest, 1e9f);
+    r.c->injure(chest, std::nanf(""));
+    CHECK_FALSE(r.c->request_step(0, {std::nanf(""), 0, 0}));
+    CHECK_FALSE(r.c->request_step(999, {}));
+    r.w.run(2.0f);
+    CHECK(all_finite(r.w.physics->ragdoll_bones(r.b.root)));
+    CHECK(r.c->injury(chest) <= 1.0f);
+}
+
+// Measurement, not a check: GAMUT_EMBODY_SWEEP=1 prints the largest survived push per direction
+// for the passive, powered and embodied bodies (docs/EMBODIMENT.md "Push recovery").
+// GAMUT_EMBODY_SWEEP_NOSTEP=1 disables stepping, GAMUT_EMBODY_SWEEP_LATENCY overrides the delay.
+TEST_CASE("embody: push sweep (measurement, opt-in)") {
+    if (!std::getenv("GAMUT_EMBODY_SWEEP")) return;
+    embody::Profile pr = embody::human_profile();
+    if (std::getenv("GAMUT_EMBODY_SWEEP_NOSTEP")) pr.can_step = false;
+    if (const char* l = std::getenv("GAMUT_EMBODY_SWEEP_LATENCY")) pr.reflex_latency = static_cast<float>(std::atof(l));
+    const math::Vec3 dirs[] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {-1, 0, 0}};
+    const char* names[] = {"forward", "backward", "left", "right"};
+    for (const Drive d : {Drive::Passive, Drive::Powered, Drive::Embodied}) {
+        for (int i = 0; i < 4; ++i) {
+            float best = 0;
+            for (float p = 10; p <= 200; p += 10) {
+                Rig r(d, pr);
+                r.w.run(1.0f);
+                r.w.physics->add_impulse(r.b["Chest"], dirs[i] * p);
+                r.w.run(3.0f);
+                if (r.head() <= 1.3f) break;
+                best = p;
+            }
+            std::printf("drive=%d %s max=%.0f N s\n", static_cast<int>(d), names[i], best);
+        }
+    }
+}

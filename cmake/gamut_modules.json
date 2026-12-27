@@ -55,6 +55,7 @@
     "tilemap",
     "terrain",
     "navigation",
+    "embody",
     "traffic",
     "procgen",
     "ai",
@@ -359,6 +360,22 @@
       ],
       "tests": [
         "tests/navigation"
+      ]
+    },
+    "embody": {
+      "summary": "physically intelligent characters and creatures (experimental): balance, stepping, falls, fatigue, injury",
+      "deps": [
+        "gameplay",
+        "physics",
+        "scene"
+      ],
+      "graphics": false,
+      "fetch": [],
+      "paths": [
+        "engine/embody"
+      ],
+      "tests": [
+        "tests/embody"
       ]
     },
     "traffic": {

@@ -13068,3 +13068,33 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Evidence:** five new ragdoll tests (bone listing and mass, drive offset aims the arm within 3 cm and identity returns it, strength 0 goes limp, gravity 0 lets a soft arm sag, joint torques leave the centre-of-mass velocity unchanged within 0.02 m/s while turning the arm, foot axis along the toes). The 123 existing physics tests pass unchanged.
 - **Consequences:** no component or Luau surface for drives yet; the offset is a target, so a weak motor still lags it.
 
+### ADR-1300: A.R.C. stage 3b: the experimental embodiment module
+- **Context:**
+  - The goal is characters and creatures that keep their balance, stumble, fall, brace, tire and limp physically, as NaturalMotion's Euphoria did on top of a physics engine, without copying it and without a humanoid-only design.
+  - Research covered Euphoria/DMS, SIMBICON, generalised biped control, the extrapolated centre of mass, the capture point, human postural strategies and latencies, three-compartment muscle fatigue, stable PD control, learned controllers (DReCon, DeepMimic) and muscle-driven bipeds (sources and notes in docs/EMBODIMENT.md).
+  - A plain Powered or Passive ragdoll cannot stand at all: both collapse with no push (measured, 0 N s in every direction).
+- **Decision:** a new layer-5 module `embody` (deps gameplay, physics, scene), marked experimental. One `Controller` per body, run by `Embodiment` in FixedUpdate before `physics.step`:
+  - Morphology: limbs classified from the rest layout relative to up and front (support, reach, head, tail), never from bone names.
+  - Perception: centre of mass, XCoM (Hof 2005) and the convex hull of raycast probes at the foot corners, seen through a delay buffer (90 ms human, 60 ms quadruped).
+  - Balance: an ankle, hip, step, fall ladder from the stability margin. A virtual centre-of-mass force becomes stance-joint torques by Jacobian transpose (Coros et al. 2010); trunk orientation is held in the world frame through the stance hips (Yin et al. 2007); steps go beyond the XCoM (Pratt et al. 2006) with two-bone IK along a smoothstep path; gravity compensation is off on stance limbs.
+  - Muscles: Xia & Frey-Law fatigue per joint and injury scale strength; injury lowers tone and moves the balance target towards stronger legs (squared strength weights).
+  - Instincts per `Profile`: arms towards the fall, head tuck, leg bracing, relaxed fall tone, flinch after the latency, lie down. `human_profile` and `quadruped_profile` ship.
+  - `request_step(limb, point)` lets gameplay ask for a step.
+- **Alternatives:** a learned policy (DReCon) needs training infrastructure and a policy per character, and gives no baseline to compare against; a hand-built controller comes first and becomes that baseline. Hill-type muscles (Geijtenbeek 2013) wait until joint-level strength is proven. A humanoid-only state machine would contradict the creature goal.
+- **Tuning:**
+  - Centre-of-mass gains 3.0 / 2.0 (in pendulum units) stand stably with the 90 ms delay; 1.6 / 1.2 drifted and fell.
+  - Stepping at a 1 cm margin cut push survival to 10-30 N s, and a requested 25 cm step overshot by 19 cm. Moving the swing target along a smoothstep path cut the overshoot to 5 cm; stepping now starts only 25 cm outside the feet.
+- **Evidence** (Debug, 2-core Linux sandbox, GCC 15.2; largest chest push, in 10 N s steps, after which a 70 kg humanoid is still up 3 s later):
+  - Passive and Powered without a controller: 0 N s in all directions (they cannot stand).
+  - Embodied, default: 70 / 70 / 80 / 70 N s (forward / backward / left / right).
+  - Embodied, stepping off: 70 / 80 / 90 / 90 N s.
+  - Embodied, no delay: 110 N s in all four directions.
+  - An injured leg (0.6) shifts the centre of mass 7.3 cm towards the healthy one, and the body stays up.
+  - Release cost: 6.2-7.2 µs per controller update; 48 µs per humanoid tick with physics (43 µs physics alone); 1.45 ms per tick for 32 humanoids.
+  - 13 tests: morphology (humanoid and quadruped), 10 s standing, pushes against the baselines, falls with arms reaching, latency, requested step, fatigue bounds, injury, quadruped side push, bit-identical runs, NaN and huge-input safety.
+- **Consequences:**
+  - Stepping does not yet widen the push envelope (it costs up to 20 N s); it stays on as the stumble behaviour and the base for walking.
+  - No locomotion, components, saved data, Studio panel or Luau bindings yet.
+  - The quadruped is checked only for standing and a 15 N s side push.
+  - Fatigue rates are gameplay-scaled.
+  - No claim of human-level realism is made: the numbers are regression baselines.
