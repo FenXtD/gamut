@@ -4498,6 +4498,9 @@ private:
     bool show_graph_editor_{false};
     bool graph_dirty_{false};
     bool graph_focused_{false};
+    bool curve_focused_{false};      // Curve Editor has focus (owns Ctrl+S/Z/Y, Delete; ADR-1267)
+    bool data_table_focused_{false}; // Data Table Editor has focus (owns Ctrl+S/Z/Y, Delete)
+    bool sequencer_focused_{false};  // Sequencer has focus: Ctrl+S/Z/Y go to the sequence
     bool bt_focused_{false};     // Behaviour Tree Editor has focus (owns Ctrl+S/Z/Y, Delete)
     bool assets_focused_{false}; // Assets panel has focus with an asset clicked (owns F2, Delete)
     Uuid graph_asset_;

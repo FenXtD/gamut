@@ -3944,6 +3944,14 @@ void Editor::handle_shortcuts() {
     // While the game has the keyboard, editor shortcuts other than Play/Stop stay out of its way.
     if (!editing && viewport_focused_) return;
     if (graph_focused_ || bt_focused_ || script_editor_focused_) return; // these editors handle their own save, undo and delete
+    if (curve_focused_ || data_table_focused_) return;                    // so do these (ADR-1267)
+    if (sequencer_focused_) { // the Sequencer's history is its own; Delete there removes keys, not entities
+        if (editing && shortcut_pressed(ShortcutAction::Save) && seq_doc_ && seq_dirty_)
+            if (auto st = save_sequence(); !st.ok()) notify(st.error().message, true);
+        if (shortcut_pressed(ShortcutAction::Undo)) (void)sequence_undo();
+        if (shortcut_pressed(ShortcutAction::Redo)) (void)sequence_redo();
+        return;
+    }
     // The Material Editor and String Tables have their own undo (ADR-0514, ADR-0562).
     const bool material_keys = material_focused_ || string_tables_focused_;
     if (editing && shortcut_pressed(ShortcutAction::Save)) {

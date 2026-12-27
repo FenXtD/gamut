@@ -436,12 +436,14 @@ Result<std::vector<std::size_t>> Editor::curve_paste_keys(std::size_t channel, f
 // ---- panel ---------------------------------------------------------------------------------
 
 void Editor::draw_curve_editor() {
+    curve_focused_ = false;
     if (!show_curve_editor_) return;
     ImGui::SetNextWindowSize(ImVec2(820, 520), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(panel_title(Panel::CurveEditor), &show_curve_editor_)) {
         ImGui::End();
         return;
     }
+    curve_focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (!db_) {
         ImGui::TextColored(tk::kTextMuted, "Open a project to edit its curves.");
         ImGui::End();

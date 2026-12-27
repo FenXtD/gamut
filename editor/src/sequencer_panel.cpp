@@ -1313,12 +1313,14 @@ void Editor::end_sequence_preview() {
 // ---- panel ------------------------------------------------------------------------------------
 
 void Editor::draw_sequencer() {
+    sequencer_focused_ = false;
     if (!show_sequencer_) return;
     ImGui::SetNextWindowSize(ImVec2(920, 340), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Sequencer", &show_sequencer_)) {
         ImGui::End();
         return;
     }
+    sequencer_focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     Scene& s = active_scene();
     const bool editing = play_state_ == PlayState::Editing && !play_scene_;
     const Entity selected = selection_.empty() ? kNullEntity : s.find(selection_.front());

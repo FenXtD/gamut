@@ -395,12 +395,14 @@ Status Editor::sort_data_table(std::size_t column, bool descending) {
 }
 
 void Editor::draw_data_table_editor() {
+    data_table_focused_ = false;
     if (!show_data_table_) return;
     ImGui::SetNextWindowSize(ImVec2(820, 460), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(panel_title(Panel::DataTableEditor), &show_data_table_)) {
         ImGui::End();
         return;
     }
+    data_table_focused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (!db_) {
         ImGui::TextColored(tk::kTextMuted, "Open a project to edit its data tables.");
         ImGui::End();

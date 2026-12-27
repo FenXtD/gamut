@@ -12610,3 +12610,13 @@ All of them work in world space through each object's parent, and are also in th
 **Decision:** `Editor::unsaved_documents()` lists every open document with edits not on disk: the scene or prefab being edited, the scene set aside for a prefab, modified scripts, and the six asset editors. `request_quit()` and File > Close Project prompt when the list is not empty, and the prompt names each entry. Save in the prompt calls `save_unsaved_documents()`, which saves the asset editors, closes the prefab (saving it) when the set-aside scene has edits, saves the scene and then the scripts, and stops at the first failure so nothing is closed with edits lost. Opening another scene keeps asking about the scene only, since scripts and asset editors stay open.
 
 **Consequences:** Quitting can no longer drop asset editor or set-aside scene edits silently. This is the first slice of a shared editor document model; asset editors still keep their own undo stacks, and autosave still writes only the scene shown while in prefab mode.
+
+### ADR-1267: Global shortcuts stay out of the Curve, Data Table and Sequencer editors
+
+**Status:** Accepted
+
+**Context:** The Curve and Data Table editors handle Ctrl+S, Ctrl+Z, Ctrl+Y and Delete themselves while focused, but the global shortcut layer only stood aside for the Graph, Behaviour Tree and Script editors. Ctrl+Z in a curve undid the curve and the last scene edit, and Delete on a curve key also deleted the selected entities. The Sequencer has its own history too, yet Ctrl+Z there undid the scene.
+
+**Decision:** The Curve, Data Table and Sequencer windows record whether they are focused each frame, as the Graph Editor does. While the Curve or Data Table editor is focused, the global shortcuts after Play/Stop are skipped. While the Sequencer is focused, Save writes the open sequence and Undo/Redo step the sequence's history; Delete, Duplicate and the selection commands are skipped, since the Sequencer handles Delete on its keys.
+
+**Consequences:** A key press in these editors changes only the document shown there. The animation controller editor, which lives inside the Animation panel, is not gated yet; a shared editor document model is the longer-term fix.

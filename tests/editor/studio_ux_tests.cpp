@@ -5270,6 +5270,84 @@ TEST_CASE("studio: quit asks about every unsaved document, including the scene s
     CHECK(ed.request_quit());
 }
 
+TEST_CASE("studio: Ctrl+Z and Delete in the Curve, Data Table and Sequencer editors leave the scene alone (ADR-1267)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Focus", "Focus", "3d").ok());
+    h.frames(1);
+    auto& ed = *h.ed;
+    auto& io = ImGui::GetIO();
+    // With macOS behaviours ImGui swaps raw Ctrl and Cmd, so the shortcut's Ctrl is Cmd there.
+    const ImGuiKey shortcut_mod = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+    const auto press = [&](ImGuiKey key, bool chord) {
+        if (chord) io.AddKeyEvent(shortcut_mod, true);
+        io.AddKeyEvent(key, true);
+        h.frames(1);
+        io.AddKeyEvent(key, false);
+        if (chord) io.AddKeyEvent(shortcut_mod, false);
+        h.frames(1);
+    };
+    const auto focus = [&](const char* window) {
+        ImGuiWindow* win = ImGui::FindWindowByName(window);
+        REQUIRE(win);
+        ImGui::FocusWindow(win);
+        h.frames(1);
+    };
+    const scene::Entity crate = ed.create_entity(editor::Primitive::Cube);
+    const Uuid crate_id = ed.edit_scene().uuid(crate);
+    const auto crate_alive = [&] { return !ed.edit_scene().find(crate_id).is_null(); };
+
+    // Data Table: Ctrl+Z undoes the table edit only; Delete does not delete the selected entity.
+    REQUIRE(ed.create_data_table("data/focus"));
+    const std::size_t rows = ed.data_table()->rows.size();
+    (void)ed.add_data_table_row();
+    REQUIRE(ed.data_table()->rows.size() == rows + 1);
+    h.frames(2);
+    ed.select(crate);
+    std::size_t scene_steps = ed.undo_stack().position();
+    focus("Data Table Editor");
+    press(ImGuiKey_Z, true);
+    CHECK(ed.data_table()->rows.size() == rows);
+    CHECK(ed.undo_stack().position() == scene_steps);
+    press(ImGuiKey_Delete, false);
+    CHECK(crate_alive());
+
+    // Curve Editor: the same.
+    REQUIRE(ed.create_curve("curves/focus"));
+    const std::size_t keys = ed.curve()->channels[0].keys.size();
+    REQUIRE(ed.curve_add_key(0, 0.5f));
+    h.frames(2);
+    ed.select(crate);
+    scene_steps = ed.undo_stack().position();
+    focus("Curve Editor");
+    press(ImGuiKey_Z, true);
+    CHECK(ed.curve()->channels[0].keys.size() == keys);
+    CHECK(ed.undo_stack().position() == scene_steps);
+    press(ImGuiKey_Delete, false);
+    CHECK(crate_alive());
+
+    // Sequencer: Ctrl+Z goes to the sequence's own history, never the scene's.
+    const auto seq = ed.create_sequence("sequences/focus");
+    REQUIRE(seq);
+    REQUIRE(ed.open_sequence(*seq).ok());
+    h.frames(2);
+    ed.select(crate);
+    scene_steps = ed.undo_stack().position();
+    focus("Sequencer");
+    press(ImGuiKey_Z, true);
+    CHECK(ed.undo_stack().position() == scene_steps);
+    press(ImGuiKey_Delete, false);
+    CHECK(crate_alive());
+
+    // From the viewport the global shortcuts still act on the scene.
+    focus("Viewport");
+    ed.select(crate);
+    press(ImGuiKey_Delete, false);
+    CHECK_FALSE(crate_alive());
+}
+
 TEST_CASE("studio: editor-only hide and lock change the viewport, not the scene") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;
