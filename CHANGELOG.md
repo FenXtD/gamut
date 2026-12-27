@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: Find in Files folds case fully, so `STRASSE` finds `Straße` and `first` finds the `ﬁ` ligature, and folds Vietnamese and the rest of Latin Extended-B and Extended Additional, more Cyrillic, Armenian, Georgian and fullwidth Latin (ADR-1374).
 - Added: curve assets have weighted tangents: `in_w` and `out_w` set how far along its segment each handle reaches (0 to 1, 1/3 unweighted), sampled as a Bezier solved in time so it never folds back; the Curve Editor draws weighted handles where they reach, Ctrl-drag weights a handle, and the key bar has In weight, Out weight and Unweight (ADR-1373).
 - Added: data tables gain a `numbers` column type (any count of numbers separated by `;`, `,` or spaces, such as `0;100;250`); scripts get an array of numbers, and a bad number is caught when the table loads or the game is exported (ADR-1372).
 - Changed: 3D doors opened by a Trigger Animate action keep their collision and follow the swing: the solid colliders move to the animated leaf as kinematic copies instead of turning passable at once (ADR-1371).

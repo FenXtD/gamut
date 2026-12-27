@@ -14279,3 +14279,18 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 **Evidence:** `gamut_gameplay_tests -tc="curve*"`: unweighted keys and explicit 1/3 weights give identical values; long and short leaving handles on a flat key sample below and above the Hermite curve; for four weight pairs the curve stays monotone and inside the keys over 201 samples; a broken-tangent weighted segment matches an independent dense Bezier evaluation within 1e-4 relative at 49 parameter samples; weights round-trip, defaults are left out of files, and 0, 1.5 and a string fail with the reason. `studio_ux_tests` checks `curve_set_key` refuses weight 0 and keeps 0.8.
 
 **Consequences:** Curves can ease with long or short handles without extra keys, and older files load unchanged. Weighted segments cost a short solve per sample instead of one polynomial. Sequencer tracks still use slope-only tangents; the curve format is unchanged in version (the new fields are optional), so a file with weights opened by an older build loses them silently.
+
+### ADR-1374: Full case folding and more scripts in Find in Files
+
+**Status:** Accepted
+
+**Context:** Find in Files (ADR-1144) folded case for ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic (ADR-1201), one letter to one letter. German text could not be found across spellings (`STRASSE` did not find `Straße`), ligatures copied from documents (`ﬁ`, `ﬂ`) hid words, and Vietnamese, Romanian (`Ș`), Armenian, Georgian, the Cyrillic letters of Ukrainian, Kazakh and other languages (`Ґ`, `Ә`), and fullwidth Latin compared exactly.
+
+**Decision:**
+- **Full folding.** `fold_full` maps `ß` and `ẞ` to `ss`, `ﬀ ﬁ ﬂ ﬃ ﬄ ﬅ ﬆ` to their letters and the Armenian `և` to `եւ`, as Unicode's CaseFolding.txt full (F) entries do. Both the needle and the line are folded this way, so either spelling finds the other. A letter that folds to several must match whole: `mas` does not find `Maß`, and a match never starts or ends inside one, so columns, lengths and Replace still cover whole characters of the original text.
+- **More simple folding.** The regular upper/lower runs of Latin Extended-B (with the DŽ, LJ, NJ and DZ title-case forms), Latin Extended Additional (Vietnamese and other precomposed letters), the Cyrillic pairs past U+0460 and the Cyrillic Supplement, Armenian, Georgian Mtavruli and Asomtavruli, fullwidth `Ａ-Ｚ`, `ſ` to `s` and the micro sign to `μ`, all from CaseFolding.txt's common (C) entries.
+- **Not folded.** Turkish `İ` and `ı` (the Turkic (T) entries depend on the language), Cherokee, Glagolitic, Coptic, Deseret and other scripts, and regular expressions, which still use `std::regex::icase` (ASCII).
+
+**Evidence:** `gamut_core_tests -tc="text search*"` (97 assertions): `strasse` and `STRAßE` each find `Straße` and `STRASSE`; `groß` finds `GROẞ`; `Maß` matches `mass` from column 1 with length 4 bytes, but not `mas`, and `ß` does not match `s`; `first` finds `ﬁrst` and `oﬄine` finds `offline`; Vietnamese, Latin Extended-B, Cyrillic, Armenian, Georgian and fullwidth pairs match; `ΜS` finds `µs`; Match Case is exact; Replace of `STRASSE` in `Straße Ende` gives `Weg Ende`. The ADR-1201 cases are unchanged.
+
+**Consequences:** Searches find words across case in most European and Caucasian scripts and across the German sharp s. Folding still uses a hand-written table rather than the full Unicode database, so rarer scripts compare exactly.

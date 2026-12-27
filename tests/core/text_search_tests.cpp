@@ -189,3 +189,40 @@ TEST_CASE("text search: case folding beyond ASCII (ADR-1201)") {
     // Invalid UTF-8 still matches byte for byte.
     CHECK(ts::find_in_text(std::string("a\xff" "b"), query(std::string("\xff" "B"))).value().size() == 1);
 }
+
+TEST_CASE("text search: full case folding and more scripts (ADR-1374)") {
+    // ß and ẞ fold to ss, both ways, and only whole: half of ß never matches.
+    const std::string text = "street = \"Straße\"\nshout = \"STRASSE\"\ncap = \"GROẞ\"\n";
+    CHECK(ts::find_in_text(text, query("strasse")).value().size() == 2);
+    CHECK(ts::find_in_text(text, query("STRAßE")).value().size() == 2);
+    CHECK(ts::find_in_text(text, query("groß")).value().size() == 1);
+    CHECK(ts::find_in_text(text, query("grass")).value().empty());
+    auto m = ts::find_in_text("Maß", query("mass"));
+    REQUIRE(m.value().size() == 1);
+    CHECK(m.value()[0].column == 1);
+    CHECK(m.value()[0].length == 4); // M, a and the two bytes of ß
+    CHECK(ts::find_in_text("Maß", query("mas")).value().empty()); // would end inside ß
+    CHECK(ts::find_in_text("ß", query("s")).value().empty());
+    // Ligatures fold to their letters.
+    CHECK(ts::find_in_text("the \xEF\xAC\x81rst ofﬂine", query("first")).value().size() == 1);
+    CHECK(ts::find_in_text("offline", query("oﬄine")).value().size() == 1);
+    // Vietnamese (Latin Extended Additional), Latin Extended-B, Cyrillic Supplement, Armenian,
+    // Georgian and fullwidth letters match their other case.
+    CHECK(ts::find_in_text("Tiếng Việt", query("TIẾNG VIỆT")).value().size() == 1);
+    CHECK(ts::find_in_text("ǍǞȘ", query("ǎǟș")).value().size() == 1);
+    CHECK(ts::find_in_text("ԀҐӘ", query("ԁґә")).value().size() == 1);
+    CHECK(ts::find_in_text("ՀԱՅԵՐԵՆ", query("հայերեն")).value().size() == 1);
+    CHECK(ts::find_in_text("ᲥᲐᲠᲗᲣᲚᲘ", query("ქართული")).value().size() == 1);
+    CHECK(ts::find_in_text("ＧＡＭＵＴ", query("ｇａｍｕｔ")).value().size() == 1);
+    CHECK(ts::find_in_text("10 µs", query("ΜS")).value().size() == 1); // micro sign is mu
+    // Match Case still compares exactly.
+    auto exact = query("strasse");
+    exact.match_case = true;
+    CHECK(ts::find_in_text(text, exact).value().empty());
+    // Replace keeps the original text around a folded match.
+    std::size_t count = 0;
+    const auto replaced = ts::replace_in_text("Straße Ende", query("STRASSE"), "Weg", &count);
+    REQUIRE(replaced.ok());
+    CHECK(*replaced == "Weg Ende");
+    CHECK(count == 1);
+}

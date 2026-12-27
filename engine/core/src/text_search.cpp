@@ -42,18 +42,31 @@ char32_t decode(std::string_view s, std::size_t& pos) noexcept {
     return cp;
 }
 
-// Simple case folding (ADR-1201) for ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic: the
-// scripts game text and identifiers mostly use. Other letters compare exactly.
+// Simple case folding (ADR-1201) for ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic, and
+// since ADR-1374 also Latin Extended-B (the regular pairs), Latin Extended Additional (Vietnamese
+// and other precomposed letters), Cyrillic Supplement and the historic Cyrillic pairs, Armenian,
+// Georgian Mtavruli and fullwidth Latin. Other letters compare exactly.
 char32_t fold(char32_t c) noexcept {
     if (c < 0x80) return c >= 'A' && c <= 'Z' ? c + 32 : c;
     if (c >= 0xC0 && c <= 0xDE && c != 0xD7) return c + 32; // À-Þ (not ×)
     if (c == 0x178) return 0xFF;                            // Ÿ
+    if (c == 0x17F) return 's';                             // ſ long s
+    if (c == 0xB5) return 0x3BC;                            // µ micro sign: μ
     if (c >= 0x100 && c <= 0x17F) {
-        if (c == 0x130 || c == 0x131 || c == 0x138 || c == 0x149 || c == 0x17F) return c; // İ ı ĸ ŉ ſ
+        if (c == 0x130 || c == 0x131 || c == 0x138 || c == 0x149) return c; // İ ı ĸ ŉ
         const bool odd_upper = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
         if (odd_upper) return (c & 1) ? c + 1 : c;
         return (c & 1) ? c : c + 1;
     }
+    // Latin Extended-B: the runs of regular upper/lower pairs (Ǎ-ǜ, Ǟ-ǯ, Ǹ-ȳ) and the DŽ/LJ/NJ/DZ
+    // triples (upper, title, lower).
+    if (c >= 0x1CD && c <= 0x1DC) return (c & 1) ? c + 1 : c;
+    if ((c >= 0x1DE && c <= 0x1EF) || (c >= 0x1F8 && c <= 0x21F) || (c >= 0x222 && c <= 0x233)) return (c & 1) ? c : c + 1;
+    if (c == 0x1C4 || c == 0x1C5) return 0x1C6;
+    if (c == 0x1C7 || c == 0x1C8) return 0x1C9;
+    if (c == 0x1CA || c == 0x1CB) return 0x1CC;
+    if (c == 0x1F1 || c == 0x1F2) return 0x1F3;
+    if (c == 0x1F4) return 0x1F5;
     if (c >= 0x391 && c <= 0x3AB && c != 0x3A2) return c + 32; // Α-Ϋ
     if (c == 0x3C2) return 0x3C3;                              // final sigma
     if (c == 0x386) return 0x3AC;
@@ -62,22 +75,68 @@ char32_t fold(char32_t c) noexcept {
     if (c == 0x38E || c == 0x38F) return c + 63;
     if (c >= 0x410 && c <= 0x42F) return c + 32; // А-Я
     if (c >= 0x400 && c <= 0x40F) return c + 80; // Ѐ-Џ
+    // Cyrillic pairs (Ѡ-ҁ, Ҋ-ҿ, Ӑ-ԯ: upper even), Ӂ-ӎ (upper odd) and Ӏ (palochka).
+    if ((c >= 0x460 && c <= 0x481) || (c >= 0x48A && c <= 0x4BF) || (c >= 0x4D0 && c <= 0x52F)) return (c & 1) ? c : c + 1;
+    if (c >= 0x4C1 && c <= 0x4CE) return (c & 1) ? c + 1 : c;
+    if (c == 0x4C0) return 0x4CF;
+    if (c >= 0x531 && c <= 0x556) return c + 48;     // Armenian Ա-Ֆ
+    if (c >= 0x1C90 && c <= 0x1CBF && c != 0x1CBB && c != 0x1CBC) return c - 0x1C90 + 0x10D0; // Georgian Mtavruli to Mkhedruli
+    if (c >= 0x10A0 && c <= 0x10C5) return c - 0x10A0 + 0x2D00; // Georgian Asomtavruli to Nuskhuri
+    if (c >= 0x1E00 && c <= 0x1E95) return (c & 1) ? c : c + 1; // Latin Extended Additional: Ḁ-ẕ
+    if (c == 0x1E9B) return 0x1E61;                             // ẛ long s with dot above: ṡ
+    if (c >= 0x1EA0 && c <= 0x1EFF) return (c & 1) ? c : c + 1; // Ạ-ỿ (Vietnamese)
+    if (c >= 0xFF21 && c <= 0xFF3A) return c + 32;             // fullwidth Ａ-Ｚ
     return c;
+}
+
+// Full case folding (ADR-1374): the letters whose folded form is more than one letter, so that
+// "STRASSE" finds "Straße" and a search for "fi" finds the "ﬁ" ligature. Writes up to three code
+// points and returns how many; other letters fold one to one with fold().
+std::size_t fold_full(char32_t c, char32_t out[3]) noexcept {
+    auto put = [&](std::initializer_list<char32_t> cps) {
+        std::size_t n = 0;
+        for (const char32_t x : cps) out[n++] = x;
+        return n;
+    };
+    switch (c) {
+    case 0xDF: // ß
+    case 0x1E9E: return put({'s', 's'}); // ẞ
+    case 0xFB00: return put({'f', 'f'});
+    case 0xFB01: return put({'f', 'i'});
+    case 0xFB02: return put({'f', 'l'});
+    case 0xFB03: return put({'f', 'f', 'i'});
+    case 0xFB04: return put({'f', 'f', 'l'});
+    case 0xFB05:
+    case 0xFB06: return put({'s', 't'});
+    case 0x587: return put({0x565, 0x582}); // Armenian ech-yiwn ligature
+    default: out[0] = fold(c); return 1;
+    }
 }
 
 // Folded code points of `text`, for a case-insensitive needle.
 std::u32string folded(std::string_view text) {
     std::u32string out;
-    for (std::size_t i = 0; i < text.size();) out.push_back(fold(decode(text, i)));
+    char32_t buf[3];
+    for (std::size_t i = 0; i < text.size();) {
+        const std::size_t n = fold_full(decode(text, i), buf);
+        out.append(buf, n);
+    }
     return out;
 }
 
-// Bytes of `line` from `pos` that match the folded needle, or 0.
+// Bytes of `line` from `pos` that match the folded needle, or 0. A letter that folds to several
+// (ß to ss) must match whole: a needle never ends or starts inside one.
 std::size_t folded_match(std::string_view line, std::size_t pos, const std::u32string& needle) noexcept {
     std::size_t i = pos;
-    for (const char32_t want : needle) {
+    std::size_t k = 0;
+    char32_t buf[3];
+    while (k < needle.size()) {
         if (i >= line.size()) return 0;
-        if (fold(decode(line, i)) != want) return 0;
+        const std::size_t n = fold_full(decode(line, i), buf);
+        if (k + n > needle.size()) return 0;
+        for (std::size_t j = 0; j < n; ++j)
+            if (buf[j] != needle[k + j]) return 0;
+        k += n;
     }
     return i - pos;
 }
