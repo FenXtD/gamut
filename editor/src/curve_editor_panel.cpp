@@ -422,8 +422,11 @@ Status Editor::curve_remove_keys(std::size_t channel, const std::vector<std::siz
 std::size_t Editor::curve_copy_keys() {
     if (!cv_curve_) return 0;
     const auto& list = cv_curve_->channels[std::min(cv_channel_, cv_curve_->channels.size() - 1)].keys;
-    std::vector<std::size_t> sel = cv_sel_;
-    if (sel.empty() && cv_key_) sel.push_back(*cv_key_);
+    // The selection, or else the current key. Built without copy-then-push_back, which GCC 15
+    // at -O2 (RelWithDebInfo release builds) misreports as -Wfree-nonheap-object.
+    std::vector<std::size_t> sel;
+    if (!cv_sel_.empty()) sel = cv_sel_;
+    else if (cv_key_) sel.assign(1, *cv_key_);
     sel = clean_keys(std::move(sel), list.size());
     if (sel.empty()) return 0;
     cv_clip_.clear();
