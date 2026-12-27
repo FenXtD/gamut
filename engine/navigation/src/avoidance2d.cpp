@@ -163,7 +163,8 @@ void solve_avoidance_2d(std::span<const Avoidance2DAgent> agents, const Avoidanc
     const float nd = settings.neighbor_distance;
     const bool neighbours = nd > 0.0f && settings.max_neighbors > 0;
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> grid;
-    const auto cell = [&](float v) { return static_cast<int>(std::floor(v / nd)); };
+    // Saturated well inside int so the cx - 1 .. cx + 1 scan cannot overflow (ADR-1332).
+    const auto cell = [&](float v) { return math::floor_to_int(v / nd, -(1 << 30), 1 << 30); };
     if (neighbours) {
         grid.reserve(agents.size());
         for (std::uint32_t i = 0; i < agents.size(); ++i)

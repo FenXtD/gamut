@@ -13616,3 +13616,27 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Coverage:** Debug assertions no longer run in the GPU, editor and Studio suites, or in the listed anatomy and groom cases. Release jobs still run all of them on every platform, and the release build runs everything except the GPU-labelled suites.
 - **Release order:** the documented steps still work. The tag can now also be pushed right after the release commit.
 - **Not measured yet:** the expected gains (Debug well under the limit, Debug and sanitizer builds back to cache-hit speed, Linux Release about 35 min) hold only until the next CI run measures them.
+
+### ADR-1332: Saturating float-to-int helpers
+
+**Status:** Accepted
+
+**Context:** several engine paths turned a float into an int with `static_cast<int>(std::floor(x))` and clamped the result afterwards. Converting a float outside int range, or NaN, is undefined behaviour in C++. On x86 and ARM it usually yields a sentinel value that the clamp then hides, but UBSan reports it and optimisers may assume it cannot happen. The values come from world positions, mesh vertices, font sizes and project settings:
+- clustered light assignment (`light_clusters.cpp`);
+- the groom distance field (`groom/field.cpp`);
+- glyph bounds (`text.cpp`);
+- the 2D avoidance neighbour hash (`avoidance2d.cpp`), where `cx + 1` could also overflow;
+- the navmesh tile range and agent voxel sizes (`navigation.cpp`).
+
+ADR-1325 fixed the same pattern in the 2D grid with a local helper.
+
+**Decision:**
+- **Shared helpers:** `math::floor_to_int(v, lo, hi)` and `math::ceil_to_int(v, lo, hi)` in `core/math.hpp` compare the rounded float against the bounds first and convert only in range. NaN gives `lo`.
+- **Call sites:** every site above uses them.
+  - **Unchanged results:** the bounds are chosen so finite in-range inputs give the same result as before. The groom field's per-triangle loops stay empty for a triangle wholly outside the field, and the navmesh `tile_size` clamp to 32..1024 is unchanged.
+  - **Recast limit:** navmesh agent sizes in voxels are capped at 65 536, far above Recast's 8191-voxel span limit.
+
+**Consequences:**
+- **Tests:** math tests cover NaN, infinities, the int limits and both rounding directions. A 2D avoidance test puts agents at ±1e30 and NaN positions and checks that an agent at the origin keeps its velocity. These are undefined-behaviour fixes, so the tests passed before on this hardware; the sanitizer CI job is what would have flagged the old code.
+- **Not yet converted:** other casts of this kind may remain in code not listed here.
+

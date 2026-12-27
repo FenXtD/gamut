@@ -583,3 +583,18 @@ TEST_CASE("nav2d: NavArea2D is reflected and serializes (ADR-1230)") {
     REQUIRE(back);
     CHECK(*back == a);
 }
+
+TEST_CASE("nav2d avoidance: agents at huge or non-finite positions are hashed safely (ADR-1332)") {
+    // Cell indices came from an unchecked float-to-int conversion (undefined past int range,
+    // caught by UBSan); they now saturate. Two far-away agents still avoid each other.
+    const float far = 1e30f;
+    std::vector<Avoidance2DAgent> agents{
+        {.position = {far, far}, .velocity = {0, 0}, .preferred = {1, 0}, .radius = 0.5f, .max_speed = 2},
+        {.position = {-far, std::numeric_limits<float>::quiet_NaN()}, .velocity = {0, 0}, .preferred = {0, 1}, .radius = 0.5f, .max_speed = 2},
+        {.position = {0, 0}, .velocity = {0, 0}, .preferred = {1, 0}, .radius = 0.5f, .max_speed = 2},
+    };
+    std::vector<math::Vec2> out;
+    solve_avoidance_2d(agents, {}, 1.0f / 60.0f, out);
+    REQUIRE(out.size() == 3);
+    CHECK(out[2].x == doctest::Approx(1.0f)); // alone at the origin: keeps its preferred velocity
+}

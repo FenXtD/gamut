@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Text shaping (HarfBuzz), bidirectional layout (SheenBidi) and glyph rasterisation (ADR-0224).
 #include "gamut/text/text.hpp"
+#include "gamut/core/math.hpp"
 
 #include <hb-ot.h>
 #include <hb.h>
@@ -724,10 +725,12 @@ const AtlasGlyph* GlyphAtlas::glyph(const Font& font, std::uint32_t id, float em
     Outline o;
     AtlasGlyph g;
     if (id < font.glyph_count() && hb_font_draw_glyph_or_fail(font.impl().font, id, outline_funcs(), &o) && !o.v.empty() && !o.overflow) {
-        const int ix0 = static_cast<int>(std::floor(o.minx * scale));
-        const int iy0 = static_cast<int>(std::floor(-o.maxy * scale));
-        const int ix1 = static_cast<int>(std::ceil(o.maxx * scale));
-        const int iy1 = static_cast<int>(std::ceil(-o.miny * scale));
+        // Saturated: a huge size must fail the 1024-pixel check below, not overflow (ADR-1332).
+        constexpr int kLim = 1 << 24;
+        const int ix0 = math::floor_to_int(o.minx * scale, -kLim, kLim);
+        const int iy0 = math::floor_to_int(-o.maxy * scale, -kLim, kLim);
+        const int ix1 = math::ceil_to_int(o.maxx * scale, -kLim, kLim);
+        const int iy1 = math::ceil_to_int(-o.miny * scale, -kLim, kLim);
         const int w = ix1 - ix0, h = iy1 - iy0;
         if (w > 0 && h > 0 && w <= 1024 && h <= 1024) {
             int x = 0, y = 0;

@@ -29,7 +29,7 @@ Vec4 light_bounding_sphere(const GpuLight& l) noexcept {
 
 std::uint32_t LightClusters::cluster_of(Vec2 uv, float depth) const noexcept {
     const auto clampi = [](float v, std::uint32_t n) {
-        return static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::floor(v)), 0, static_cast<int>(n) - 1));
+        return static_cast<std::uint32_t>(math::floor_to_int(v, 0, static_cast<int>(n) - 1));
     };
     const std::uint32_t tx = clampi(uv.x * static_cast<float>(grid.tiles_x), grid.tiles_x);
     const std::uint32_t ty = clampi(uv.y * static_cast<float>(grid.tiles_y), grid.tiles_y);
@@ -74,7 +74,7 @@ LightClusters build_light_clusters(std::span<const GpuLight> lights, const math:
     ranges.reserve(lights.size());
     const auto tile = [](float ndc, std::uint32_t n, bool flip) {
         const float t = (flip ? (1.0f - ndc) : (ndc + 1.0f)) * 0.5f * static_cast<float>(n);
-        return std::clamp(static_cast<int>(std::floor(t)), 0, static_cast<int>(n) - 1);
+        return math::floor_to_int(t, 0, static_cast<int>(n) - 1);
     };
     for (const GpuLight& l : lights) {
         const Vec4 s = light_bounding_sphere(l);
@@ -87,8 +87,8 @@ LightClusters build_light_clusters(std::span<const GpuLight> lights, const math:
         const float d0 = std::max(depth - r, out.z_near), d1 = std::min(depth + r, out.z_far);
         Range rg{0, g.tiles_x - 1, 0, g.tiles_y - 1, 0, g.slices - 1, c, r};
         // Depth slices.
-        rg.z0 = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::floor(std::log(d0 / out.z_near) / log_ratio * g.slices)), 0, static_cast<int>(g.slices) - 1));
-        rg.z1 = static_cast<std::uint32_t>(std::clamp(static_cast<int>(std::floor(std::log(d1 / out.z_near) / log_ratio * g.slices)), 0, static_cast<int>(g.slices) - 1));
+        rg.z0 = static_cast<std::uint32_t>(math::floor_to_int(std::log(d0 / out.z_near) / log_ratio * g.slices, 0, static_cast<int>(g.slices) - 1));
+        rg.z1 = static_cast<std::uint32_t>(math::floor_to_int(std::log(d1 / out.z_near) / log_ratio * g.slices, 0, static_cast<int>(g.slices) - 1));
         // Screen tiles from the projected view-space box (extremes occur at the nearest or
         // farthest depth); lights straddling the near plane cover the whole screen.
         if (depth - r > out.z_near) {

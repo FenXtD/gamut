@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: light clustering, the groom distance field, glyph rasterisation, 2D crowd avoidance and navmesh tiling convert floats to integers with new saturating `math::floor_to_int` / `ceil_to_int` helpers, so huge or NaN inputs no longer hit undefined behaviour (ADR-1332).
 - Build and release: CI's Debug jobs leave the software-rendered GPU, editor and Studio suites to the Release jobs and skip the slow anatomy and groom cases (new `GAMUT_TEST_SKIP_SLOW_CASES` option); Debug and sanitizer jobs build with line-only debug information so their compiler cache fits; Linux Release tests run in two jobs; CI also runs on release tags, and the release workflow waits for that run instead of re-running the full suite (ADR-1331).
 - Fixed: a dialogue `#id=` key with more than 16 dot-separated parts is a parse error, and `gamut strings` lists such keys as conflicts instead of crashing on a 100 000-part key (ADR-1330).
 - Fixed: a PO file's Plural-Forms formula is limited to 512 nodes, so an absurdly long one is rejected rather than built into a tree deep enough to overflow the stack when evaluated (ADR-1329).

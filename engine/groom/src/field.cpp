@@ -67,8 +67,7 @@ float DistanceField::sample(Vec3 p, Vec3* gradient) const noexcept {
     const float outside = math::length(out);
     const float inv = 1.0f / cell;
     const Vec3 l = (q - origin) * inv;
-    const int x = std::clamp(static_cast<int>(l.x), 0, nx - 2), y = std::clamp(static_cast<int>(l.y), 0, ny - 2),
-              z = std::clamp(static_cast<int>(l.z), 0, nz - 2);
+    const int x = math::floor_to_int(l.x, 0, nx - 2), y = math::floor_to_int(l.y, 0, ny - 2), z = math::floor_to_int(l.z, 0, nz - 2);
     const float fx = std::clamp(l.x - static_cast<float>(x), 0.0f, 1.0f);
     const float fy = std::clamp(l.y - static_cast<float>(y), 0.0f, 1.0f);
     const float fz = std::clamp(l.z - static_cast<float>(z), 0.0f, 1.0f);
@@ -109,7 +108,7 @@ DistanceField build_distance_field(const Surface& surface, const FieldSettings& 
     const Vec3 ext = hi - lo;
     const int res = std::clamp(settings.resolution, 4, 256);
     const float cell = std::max({ext.x, ext.y, ext.z, 1e-6f}) / static_cast<float>(res - 1);
-    const auto count = [&](float e) { return std::clamp(static_cast<int>(std::ceil(e / cell)) + 1, 2, 2 * res); };
+    const auto count = [&](float e) { return math::ceil_to_int(e / cell, 1, 2 * res - 1) + 1; };
     f.origin = lo, f.cell = cell, f.nx = count(ext.x), f.ny = count(ext.y), f.nz = count(ext.z);
     const std::size_t sy = static_cast<std::size_t>(f.nx), sz = sy * static_cast<std::size_t>(f.ny);
     const std::size_t n = sz * static_cast<std::size_t>(f.nz);
@@ -179,9 +178,11 @@ DistanceField build_distance_field(const Surface& surface, const FieldSettings& 
     for (std::size_t t = 0; t < tris; ++t) {
         const Vec3 a = pos[idx[t * 3]], b = pos[idx[t * 3 + 1]], c = pos[idx[t * 3 + 2]];
         const Vec3 tl = (math::min(a, math::min(b, c)) - f.origin) * inv, th = (math::max(a, math::max(b, c)) - f.origin) * inv;
-        const int x0 = std::max(static_cast<int>(std::floor(tl.x)) - 1, 0), x1 = std::min(static_cast<int>(std::ceil(th.x)) + 1, f.nx - 1);
-        const int y0 = std::max(static_cast<int>(std::floor(tl.y)) - 1, 0), y1 = std::min(static_cast<int>(std::ceil(th.y)) + 1, f.ny - 1);
-        const int z0 = std::max(static_cast<int>(std::floor(tl.z)) - 1, 0), z1 = std::min(static_cast<int>(std::ceil(th.z)) + 1, f.nz - 1);
+        // Saturated so a NaN or huge vertex cannot overflow the conversion; the bounds keep the loop
+        // empty for a triangle wholly outside the field, as before (ADR-1332).
+        const int x0 = math::floor_to_int(tl.x, 1, f.nx + 1) - 1, x1 = math::ceil_to_int(th.x, -2, f.nx - 2) + 1;
+        const int y0 = math::floor_to_int(tl.y, 1, f.ny + 1) - 1, y1 = math::ceil_to_int(th.y, -2, f.ny - 2) + 1;
+        const int z0 = math::floor_to_int(tl.z, 1, f.nz + 1) - 1, z1 = math::ceil_to_int(th.z, -2, f.nz - 2) + 1;
         for (int z = z0; z <= z1; ++z)
             for (int y = y0; y <= y1; ++y)
                 for (int x = x0; x <= x1; ++x) {

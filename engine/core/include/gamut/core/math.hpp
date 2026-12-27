@@ -17,6 +17,21 @@ template <typename T>
 [[nodiscard]] constexpr T lerp(T a, T b, float t) noexcept { return a + (b - a) * t; }
 [[nodiscard]] constexpr float clamp(float v, float lo, float hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
 [[nodiscard]] constexpr float saturate(float v) noexcept { return clamp(v, 0.0f, 1.0f); }
+// floor(v) / ceil(v) as an int saturated to [lo, hi]; NaN gives lo. A plain static_cast<int> of
+// an out-of-range float is undefined behaviour, so the float is converted only once it is known
+// to be in range (ADR-1332). Requires lo <= hi.
+[[nodiscard]] inline int floor_to_int(float v, int lo, int hi) noexcept {
+    const float f = std::floor(v);
+    if (!(f > static_cast<float>(lo))) return lo;
+    if (!(f < static_cast<float>(hi))) return hi;
+    return static_cast<int>(f);
+}
+[[nodiscard]] inline int ceil_to_int(float v, int lo, int hi) noexcept {
+    const float c = std::ceil(v);
+    if (!(c > static_cast<float>(lo))) return lo;
+    if (!(c < static_cast<float>(hi))) return hi;
+    return static_cast<int>(c);
+}
 
 struct Vec2 {
     float x{0}, y{0};

@@ -553,6 +553,10 @@ void mark_areas(rcContext& ctx, const Geometry& geo, rcCompactHeightfield& chf) 
 // Voxel columns above which the automatic mode switches to a tiled navmesh.
 constexpr double kAutoTileCells = 1024.0 * 1024.0;
 constexpr int kAutoTileCellsPerSide = 256;
+// Agent sizes in voxels are saturated here before Recast sees them: an absurd agent size from a
+// settings file used to overflow the float-to-int conversion (ADR-1332). Recast spans are at most
+// 8191 voxels tall, so the limit never changes a real bake.
+constexpr int kMaxAgentCells = 1 << 16;
 constexpr int kMaxTiles = 4096; // 12 tile bits; 10+ poly bits keep 32-bit poly refs valid
 
 [[nodiscard]] bool wants_tiles(const Geometry& geo, const NavMeshSurfaceComponent& s) {
@@ -572,9 +576,9 @@ rcConfig make_grid_config(const Geometry& geo, const NavMeshSurfaceComponent& s,
     const float max_cells = tiled ? 65536.0f * 65536.0f : 4096.0f * 4096.0f;
     if (extent_x / cfg.cs * (extent_z / cfg.cs) > max_cells) cfg.cs = std::sqrt(extent_x * extent_z / max_cells);
     cfg.walkableSlopeAngle = std::clamp(s.max_slope, 0.0f, 89.0f);
-    cfg.walkableHeight = static_cast<int>(std::ceil(std::max(s.agent_height, cfg.ch) / cfg.ch));
-    cfg.walkableClimb = static_cast<int>(std::floor(std::max(s.max_climb, 0.0f) / cfg.ch));
-    cfg.walkableRadius = static_cast<int>(std::ceil(std::max(s.agent_radius, 0.0f) / cfg.cs));
+    cfg.walkableHeight = math::ceil_to_int(std::max(s.agent_height, cfg.ch) / cfg.ch, 1, kMaxAgentCells);
+    cfg.walkableClimb = math::floor_to_int(std::max(s.max_climb, 0.0f) / cfg.ch, 0, kMaxAgentCells);
+    cfg.walkableRadius = math::ceil_to_int(std::max(s.agent_radius, 0.0f) / cfg.cs, 0, kMaxAgentCells);
     cfg.maxEdgeLen = static_cast<int>(12.0f / cfg.cs);
     cfg.maxSimplificationError = 1.3f;
     cfg.minRegionArea = 8 * 8;
@@ -650,7 +654,7 @@ TileLayout make_tile_layout(const Geometry& geo, const NavMeshSurfaceComponent& 
     L.cs = cfg.cs;
     L.border = cfg.walkableRadius + 3;
     L.settings_hash = surface_hash(s);
-    int cells = s.tile_size > 0.0f ? static_cast<int>(std::ceil(s.tile_size / cfg.cs)) : kAutoTileCellsPerSide;
+    int cells = s.tile_size > 0.0f ? math::ceil_to_int(s.tile_size / cfg.cs, 32, 1024) : kAutoTileCellsPerSide;
     cells = std::clamp(cells, 32, 1024);
     for (;;) {
         L.tile_cells = cells;
@@ -659,8 +663,8 @@ TileLayout make_tile_layout(const Geometry& geo, const NavMeshSurfaceComponent& 
         L.orig[0] = std::floor(geo.bmin[0] / L.tile_world) * L.tile_world;
         L.orig[1] = cfg.bmin[1];
         L.orig[2] = std::floor(geo.bmin[2] / L.tile_world) * L.tile_world;
-        L.tw = std::max(1, static_cast<int>(std::ceil((geo.bmax[0] - L.orig[0]) / L.tile_world)));
-        L.th = std::max(1, static_cast<int>(std::ceil((geo.bmax[2] - L.orig[2]) / L.tile_world)));
+        L.tw = math::ceil_to_int((geo.bmax[0] - L.orig[0]) / L.tile_world, 1, std::numeric_limits<int>::max());
+        L.th = math::ceil_to_int((geo.bmax[2] - L.orig[2]) / L.tile_world, 1, std::numeric_limits<int>::max());
         if (L.count() <= kMaxTiles || cells >= 4096) break;
         cells *= 2;
     }
@@ -681,10 +685,10 @@ void tile_bounds(const TileLayout& L, int tx, int tz, float bmin[2], float bmax[
 // Inclusive tile index range touched by an XZ box (with the border), clamped to the grid.
 void tile_range(const TileLayout& L, float minx, float minz, float maxx, float maxz, int& x0, int& z0, int& x1, int& z1) {
     const float pad = static_cast<float>(L.border) * L.cs;
-    x0 = std::clamp(static_cast<int>(std::floor((minx - pad - L.orig[0]) / L.tile_world)), 0, L.tw - 1);
-    z0 = std::clamp(static_cast<int>(std::floor((minz - pad - L.orig[2]) / L.tile_world)), 0, L.th - 1);
-    x1 = std::clamp(static_cast<int>(std::floor((maxx + pad - L.orig[0]) / L.tile_world)), 0, L.tw - 1);
-    z1 = std::clamp(static_cast<int>(std::floor((maxz + pad - L.orig[2]) / L.tile_world)), 0, L.th - 1);
+    x0 = math::floor_to_int((minx - pad - L.orig[0]) / L.tile_world, 0, L.tw - 1);
+    z0 = math::floor_to_int((minz - pad - L.orig[2]) / L.tile_world, 0, L.th - 1);
+    x1 = math::floor_to_int((maxx + pad - L.orig[0]) / L.tile_world, 0, L.tw - 1);
+    z1 = math::floor_to_int((maxz + pad - L.orig[2]) / L.tile_world, 0, L.th - 1);
 }
 
 std::vector<std::uint64_t> tile_hashes(const Geometry& geo, const TileLayout& L) {
@@ -997,7 +1001,7 @@ bool build_tile(const Geometry& geo, const std::vector<int>& tris, const NavMesh
     if (tris.empty()) return true;
     rcConfig cfg = make_grid_config(geo, s, true);
     cfg.cs = L.cs;
-    cfg.walkableRadius = static_cast<int>(std::ceil(std::max(s.agent_radius, 0.0f) / cfg.cs));
+    cfg.walkableRadius = math::ceil_to_int(std::max(s.agent_radius, 0.0f) / cfg.cs, 0, kMaxAgentCells);
     cfg.maxEdgeLen = static_cast<int>(12.0f / cfg.cs);
     cfg.detailSampleDist = cfg.cs * 6.0f;
     cfg.tileSize = L.tile_cells;

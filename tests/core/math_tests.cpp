@@ -2,6 +2,8 @@
 #include "doctest.h"
 #include "gamut/core/math.hpp"
 
+#include <limits>
+
 using namespace gamut::math;
 
 namespace {
@@ -73,4 +75,23 @@ TEST_CASE("math: aabb transform and color packing") {
     CHECK(lin.g == doctest::Approx(0.2158f).epsilon(0.001));
     CHECK(lin.b == doctest::Approx(0.0f));
     CHECK(lin.a == doctest::Approx(0.5f));
+}
+
+TEST_CASE("math: floor_to_int and ceil_to_int saturate instead of overflowing (ADR-1332)") {
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    CHECK(floor_to_int(2.7f, 0, 10) == 2);
+    CHECK(floor_to_int(-0.5f, -5, 5) == -1);
+    CHECK(ceil_to_int(2.1f, 0, 10) == 3);
+    CHECK(ceil_to_int(-0.5f, -5, 5) == 0);
+    CHECK(floor_to_int(1e30f, 0, 10) == 10);
+    CHECK(floor_to_int(-1e30f, 0, 10) == 0);
+    CHECK(ceil_to_int(kInf, -3, 7) == 7);
+    CHECK(ceil_to_int(-kInf, -3, 7) == -3);
+    CHECK(floor_to_int(kNaN, -3, 7) == -3);
+    CHECK(ceil_to_int(kNaN, -3, 7) == -3);
+    constexpr int kMax = std::numeric_limits<int>::max(), kMin = std::numeric_limits<int>::min();
+    CHECK(floor_to_int(3e9f, kMin, kMax) == kMax);
+    CHECK(floor_to_int(-3e9f, kMin, kMax) == kMin);
+    CHECK(floor_to_int(-2147483648.0f, kMin, kMax) == kMin);
 }
