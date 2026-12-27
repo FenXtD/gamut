@@ -111,8 +111,9 @@ TEST_CASE("embody: push recovery beats the passive and powered baselines") {
         CAPTURE(d.z);
         CHECK_FALSE(survives_push(Drive::Passive, 10, d));
         CHECK_FALSE(survives_push(Drive::Powered, 10, d));
-        // Measured 70-90 N s (docs/EMBODIMENT.md); 50 N s leaves regression headroom.
-        CHECK(survives_push(Drive::Embodied, 50, d));
+        // Measured 90-120 N s (docs/EMBODIMENT.md, ADR-1323); 70 N s leaves regression headroom
+        // (before load-shared stance forces the sideways pushes failed at 80-90 N s).
+        CHECK(survives_push(Drive::Embodied, 70, d));
     }
 }
 
@@ -402,6 +403,11 @@ TEST_CASE("embody: knees bend backwards and elbows forwards only") {
         CHECK(knee->swing == doctest::Approx(5.0f));
         CHECK(std::abs(knee->swing_plane_offset) == doctest::Approx(67.0f));
         CHECK(std::abs(elbow->swing_offset) + std::abs(elbow->swing_plane_offset) == doctest::Approx(70.0f));
+        // Hips: -30..110 degrees of flexion on the same axis, +-40 abduction (ADR-1323).
+        const auto* hip = w.scene.world().get<physics::RagdollBoneComponent>(b["UpperLeg.L"]);
+        CHECK(hip->swing_plane == doctest::Approx(70.0f));
+        CHECK(std::abs(hip->swing_plane_offset) == doctest::Approx(40.0f));
+        CHECK(hip->swing == doctest::Approx(40.0f));
     }
     float lo0 = 0, hi0 = 0, lo1 = 0, hi1 = 0;
     knee_range(false, lo0, hi0);
@@ -410,4 +416,20 @@ TEST_CASE("embody: knees bend backwards and elbows forwards only") {
     CHECK(lo0 < -20.0f);  // centred: the push bends the knee far backwards
     CHECK(lo1 > -8.0f);   // one-way: at most the 5 degrees allowed plus solver give
     CHECK(hi1 > 40.0f);   // and it still flexes freely
+}
+
+TEST_CASE("embody: a stepping recovery does not launch the body off the ground") {
+    // A lunge leg straightening under its drives used to lift the hips 38 cm and the feet off the
+    // floor after a 90 N s forward push; vertical damping in the balance force stops it (ADR-1323).
+    Rig r(Drive::Embodied);
+    r.w.run(1.0f);
+    const float stand = world_pos(r.w.scene, r.b["Hips"]).y;
+    r.w.physics->add_impulse(r.b["Chest"], math::Vec3{0, 0, -1} * 90.0f);
+    float top = stand;
+    for (int i = 0; i < 180; ++i) {
+        r.w.run(1.0f / 60.0f);
+        top = std::max(top, world_pos(r.w.scene, r.b["Hips"]).y);
+    }
+    CHECK(top < stand + 0.08f);
+    CHECK(r.head() > 1.3f);
 }

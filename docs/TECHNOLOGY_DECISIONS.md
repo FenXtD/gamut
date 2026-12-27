@@ -13463,3 +13463,25 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Consequences:**
   - Sideways steps still lose to feet-in-place balance by 10-20 N s, because the swing does not plan around the stance leg.
   - Ragdolls built by `make_humanoid_ragdoll` on rigs with bone Z lateral now have real knee and elbow hinges. Saved RagdollBone components are unchanged.
+
+### ADR-1323: A.R.C. stage 3e: load-shared stance forces, vertical damping and anatomical hips
+- **Context:** After ADR-1322 stepping still did worse than feet-in-place balance sideways (70 / 80 N s against 90 / 90), and it was 10 N s better forwards. A per-frame trace of the failures showed:
+  - Sideways: the lead leg stepped twice, as the capture point asks. The balance force was split equally between the feet, so the unloaded trailing foot was driven 70 cm along the floor under the body and knocked the loaded foot 36 cm outwards.
+  - Forwards: after a 90 cm lunge the straightening stance leg lifted the hips from 0.72 m to 1.10 m, the feet left the floor, and the body fell on its back. Nothing in the balance force resisted vertical motion.
+  - On the test rig the hip had 45 degrees of flexion and 60 of abduction. Human hips flex about 110-120 degrees and extend 10-30 (the same constraint-axis convention problem as ADR-1322).
+- **Decision:**
+  - Each stance foot's share of the horizontal virtual force is its strength weight times its load: the lever rule along the line between two feet, inverse distance for more. The share is capped at 0.8 times the load (a foot cannot push sideways harder than friction allows). The trunk torque keeps the strength-only share.
+  - The balance force gains a vertical term, -3/s times the rise speed times mass, plus a pull-down above the standing centre-of-mass height. 6/s and 12/s cost 10-20 N s in the sweep.
+  - `make_humanoid_ragdoll` detects the hip's flexion axis like the knee's: -30..110 degrees of flexion and +-40 of abduction. -20 degrees of extension cost 10-20 N s backwards.
+- **Alternatives:**
+  - Penalising a second step with the same leg, so the trailing leg shuffles in: no change at 0.3 m of penalty, because the capture point really is on the lead side.
+  - Old hips with the other two changes: 80 / 140 / 100 / 100, the same total as the anatomical hips. The anatomical ranges were kept for realism.
+- **Evidence** (Debug, deterministic push sweep, N s forward / backward / left / right):
+  - Default: 90 / 120 / 100 / 110 (ADR-1322: 80 / 130 / 70 / 80).
+  - Stepping off: 70 / 80 / 90 / 90.
+  - No sensory delay: 160 / 160 / 140 / 140.
+  - New test: a 90 N s forward push raises the hips less than 8 cm. The push-recovery test floor rose from 50 to 70 N s.
+  - Embody 18/18, physics 128/128 and script suites pass.
+- **Consequences:**
+  - Friction is assumed (0.8) instead of read from the contact, and there are no crossover steps.
+  - Ragdolls built by `make_humanoid_ragdoll` have different hip ranges; authored bones are unchanged.

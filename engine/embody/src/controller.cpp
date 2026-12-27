@@ -456,6 +456,13 @@ void Controller::balance(physics::PhysicsWorld& world, float dt) {
     math::Vec3 force = (err * (profile_.com_gain * w0 * w0) - flat(p.com_velocity, up_) * (profile_.com_damping * w0)) * mass;
     const float fmax = 0.6f * mass * gravity_;
     if (const float l = math::length(force); l > fmax) force = force * (fmax / l);
+    // Vertical: damp the centre of mass's vertical speed and pull it down above standing height.
+    // Without it a lunging stance leg that straightens under its drives launches the body off the
+    // ground (a 90 N s forward push lifted the hips 38 cm and the feet left the floor).
+    const float rise = math::dot(p.com_velocity, up_);
+    const float above = std::max(0.0f, h - morph_.com_height);
+    constexpr float vgain = 3.0f; // 1/s; 6 and 12 cost 10-20 N s in the push sweep
+    const math::Vec3 vertical = up_ * (-(rise * vgain + above * 4.0f * vgain) * mass);
 
     // Trunk orientation in the world frame: upright, heading kept, leaning in the hip strategy.
     const auto& trunk = bones_[static_cast<std::size_t>(morph_.root)];
@@ -473,13 +480,42 @@ void Controller::balance(physics::PhysicsWorld& world, float dt) {
     const math::Vec3 e = rotation_vector(math::normalize(goal * trunk.rotation.conjugate()));
     const math::Vec3 tau_trunk = e * (profile_.trunk_kp * scale) - trunk.angular_velocity * (profile_.trunk_kd * scale);
 
+    // Ground load per stance foot, from where the centre of mass is over the feet: the lever rule
+    // for two feet, inverse distance otherwise. A foot can only push sideways in proportion to the
+    // weight on it (friction), so the horizontal force is shared by load as well as strength, and
+    // capped at mu times the load: an unloaded foot given an equal share slides under the body.
+    std::vector<float> load(stance.size(), 1.0f / static_cast<float>(stance.size()));
+    {
+        const math::Vec3 c = flat(p.com, up_);
+        auto foot_at = [&](std::size_t k) { return flat(tip(morph_.limbs[static_cast<std::size_t>(stance[k].first)].effector()), up_); };
+        if (stance.size() == 2) {
+            const math::Vec3 a = foot_at(0), b = foot_at(1);
+            const float ab = math::dot(a - b, a - b);
+            if (ab > 1e-4f) {
+                load[0] = std::clamp(math::dot(c - b, a - b) / ab, 0.0f, 1.0f);
+                load[1] = 1.0f - load[0];
+            }
+        } else if (stance.size() > 2) {
+            float sum = 0;
+            for (std::size_t k = 0; k < stance.size(); ++k) sum += (load[k] = 1.0f / (math::length(foot_at(k) - c) + 0.05f));
+            for (float& v : load) v /= sum;
+        }
+    }
+    float share_total = 0;
+    std::vector<float> shares(stance.size());
+    for (std::size_t k = 0; k < stance.size(); ++k) share_total += (shares[k] = stance[k].second * (std::max(load[k], 0.05f)));
+    constexpr float kMu = 0.8f;
+    const float force_len = math::length(force);
+    std::size_t k = 0;
     for (const auto& [li, w] : stance) {
         const Limb& l = morph_.limbs[static_cast<std::size_t>(li)];
-        const float share = w / total;
+        const float share = shares[k] / share_total;
+        const float fshare = force_len > 1e-3f ? std::min(share, kMu * load[k] * mass * gravity_ / force_len) : share;
+        ++k;
         for (const int j : l.chain) gravity_scale_[static_cast<std::size_t>(j)] = 0.0f;
         // Jacobian transpose: each joint of the stance chain pushes the COM with `force`.
         for (const int j : l.chain) {
-            const math::Vec3 tau = math::cross(p.com - bones_[static_cast<std::size_t>(j)].pivot, force * share);
+            const math::Vec3 tau = math::cross(p.com - bones_[static_cast<std::size_t>(j)].pivot, force * fshare + vertical * share);
             joint_torque(world, j, tau * -1.0f); // child gets -tau, the side carrying the COM +tau
         }
         joint_torque(world, l.chain.front(), tau_trunk * -share);
