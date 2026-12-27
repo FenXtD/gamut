@@ -4068,6 +4068,7 @@ Body generate(const Params& params) {
         detail::mimic_add_lashes(body, L);
         detail::mimic_add_eye_adnexa(body, L);
         body.brows = params.brows.clamped();
+        body.brow_side = params.brow_side.clamped();
         detail::mimic_add_brows(body);
         const auto fold = [&](float v) { return std::isfinite(v) ? std::clamp(v, -1.0f, 1.0f) : 0.0f; };
         const float lf = fold(params.face[std::size_t(FaceShape::LidFold)]),

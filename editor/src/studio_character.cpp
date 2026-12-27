@@ -75,6 +75,7 @@ struct CreatorState {
     std::string filter;
     std::uint32_t gnm_rolls{0}; // Random GNM head clicks (ADR-1361)
     bool face_sides{false};      // Face card shows the per-side rows (ADR-1363)
+    bool brow_sides{false};      // Brows card shows the per-side rows (ADR-1364)
     math::Vec3 color{kSwatches[0].color};
     std::vector<std::string> files; // existing characters/*.gbody in the project
     bool files_scanned{false};
@@ -394,19 +395,31 @@ bool mimic_controls(CreatorState& s) {
             kit::end_props();
         }
     }
-    // Eyebrow groom (ADR-0630): strand density, thickness, arch and hair length.
+    // Eyebrow groom (ADR-0630): strand density, thickness, arch, hair length, head and tail (ADR-1364).
     {
         const auto bc = mimic::brow_controls();
         int edited = 0;
         for (const auto& c : bc)
             edited += d.raw.brows.*c.field != c.neutral;
+        for (const auto& c : mimic::brow_side_controls()) edited += d.raw.brow_side.*c.field != 0.0f;
         const std::string badge = edited ? std::format("{} edited", edited) : std::string{};
         if ((s.filter.empty() || kit::contains_icase("brows eyebrows", s.filter)) &&
             kit::component_card("Brows", kit::Icon::Entity, tk::kAccent, nullptr, badge, !s.filter.empty())) {
+            ImGui::Checkbox("Per side##brows", &s.brow_sides);
+            kit::tooltip("Show left-minus-right rows (ADR-1364): the left brow grows from the value plus the side "
+                         "value, the right from it minus");
             kit::begin_props();
             for (const auto& c : bc) {
                 const std::string label(c.label);
                 committed |= float_row(label.c_str(), d.raw.brows.*c.field, c.min, c.max, c.neutral);
+                const int si = mimic::brow_side_control_index(c.name);
+                if (si < 0) continue;
+                const auto& sc = mimic::brow_side_controls()[std::size_t(si)];
+                float& v = d.raw.brow_side.*sc.field;
+                if (!s.brow_sides && v == 0.0f) continue;
+                const std::string side = std::format("  left - right##brow_side_{}", sc.name);
+                committed |= float_row(side.c_str(), v, -sc.limit, sc.limit, 0.0f, "%.2f",
+                                       "Positive is more on the character's left");
             }
             kit::end_props();
         }

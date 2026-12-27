@@ -127,6 +127,7 @@ struct Landmarks {
     std::vector<Vec3> rim;                      // the lip line (mouth bag rim)
     std::vector<std::array<Vec3, 2>> rim_edges; // its edges: lip distances are to these segments
     BrowShape brows;       // the groom, so the painted under-tone matches the strands (ADR-0630)
+    BrowSide brow_side;    // and its left-right differences (ADR-1364)
     std::array<float, 2> lid_fold{}; // ADR-0734, per eye
     // Lid-opening rims (ADR-0671 liner): per eye, the upper and lower arcs as segments, and the
     // medial and lateral canthi. Empty when the body has no eye rig.
@@ -215,6 +216,7 @@ bool find_landmarks(const Body& b, Landmarks& L) {
     const BodyPart* bag = find_part(b, "mouth_bag");
     if (!sclera || !bag || b.parts.empty()) return false;
     L.brows = b.brows;
+    L.brow_side = b.brow_side;
     L.lid_fold = b.lid_fold;
     Vec3 sum[2]{};
     int n[2]{};
@@ -633,12 +635,15 @@ private:
             f.under_eye = std::max(f.under_eye, 0.8f * ue * fwd);
             const float lid = std::exp(-std::pow(xl / 12.0f, 2.0f) - std::pow((yl - 6) / 4.0f, 2.0f));
             f.lid = std::max(f.lid, lid * fwd);
-            // Brow: an arc from medial (-17 mm) to the tail (+24 mm), thick medially.
-            if (xl > -20 && xl < 28) {
-                const float t = clamp01((xl + 17) / 41);
-                const float yc = detail::brow_spine(t, L_.brows);
-                const float half = detail::brow_half_thickness(t, L_.brows);
-                const float along = smooth(-20, -15, xl) * smooth(27, 22, xl);
+            // Brow: an arc from the medial head (-17 mm by default) to the tail (+24 mm), thick
+            // medially; each side in its own groom (ADR-1364).
+            const BrowShape bs = brow_for_side(L_.brows, L_.brow_side, k);
+            const float head = detail::brow_head_mm(bs), tail = detail::brow_tail_mm(bs);
+            if (xl > head - 3 && xl < tail + 4) {
+                const float t = clamp01((xl - head) / (tail - head));
+                const float yc = detail::brow_spine(t, bs);
+                const float half = detail::brow_half_thickness(t, bs);
+                const float along = smooth(head - 3, head + 2, xl) * smooth(tail + 3, tail - 2, xl);
                 const float across = smooth(half + 1.2f, half - 0.6f, std::abs(yl - yc));
                 f.brow = std::max(f.brow, along * across * front);
             }

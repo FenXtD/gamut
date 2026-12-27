@@ -49,6 +49,7 @@ std::vector<Hair> layout(const BrowShape& shape) {
     std::uint32_t s = 0xB40Au;
     const auto spine = [&](float t) { return brow_spine(t, b); };
     const auto half_thick = [&](float t) { return brow_half_thickness(t, b); };
+    const float head = brow_head_mm(b), tail = brow_tail_mm(b);
     while (int(v.size()) < count) {
         // Denser in the body, sparse at the head and tail; thinner edges.
         const float t = frand(s);
@@ -56,7 +57,7 @@ std::vector<Hair> layout(const BrowShape& shape) {
         const float keep = (0.55f + 0.45f * std::sin(3.14159f * std::pow(t, 0.7f))) * (1.0f - 0.55f * across * across);
         if (frand(s) > keep) continue;
         Hair h{};
-        h.xl = -17.0f + 41.0f * t + 0.6f * (frand(s) - 0.5f);
+        h.xl = head + (tail - head) * t + 0.6f * (frand(s) - 0.5f);
         h.yl = spine(t) + across * half_thick(t) * 0.95f;
         const float deg = 3.14159f / 180.0f;
         float a;
@@ -106,7 +107,13 @@ float ray_down_z(Vec3 o, Vec3 a, Vec3 b, Vec3 c, float& u, float& v) {
     return math::dot(e2, qv) * inv;
 }
 
-Brows place(const Body& body, const std::vector<Hair>& hairs) {
+using SideHairs = std::array<std::vector<Hair>, 2>;
+// Each brow's hairs (ADR-1364: the two sides can differ by body.brow_side).
+SideHairs layouts(const Body& body) {
+    return {layout(brow_for_side(body.brows, body.brow_side, 0)), layout(brow_for_side(body.brows, body.brow_side, 1))};
+}
+
+Brows place(const Body& body, const SideHairs& side_hairs) {
     Brows B;
     const BodyPart* sclera = nullptr;
     for (const BodyPart& p : body.parts)
@@ -131,6 +138,7 @@ Brows place(const Body& body, const std::vector<Hair>& hairs) {
     for (int side = 0; side < 2; ++side) {
         const float sg = side == 0 ? 1.0f : -1.0f;
         const Vec3 e = B.eye[std::size_t(side)];
+        const std::vector<Hair>& hairs = side_hairs[std::size_t(side)];
         const float x0 = std::min(e.x + sg * -24.0f * mm, e.x + sg * 32.0f * mm), y0 = e.y + 4.0f * mm;
         std::vector<std::vector<std::uint32_t>> grid(std::size_t(G * G));
         for (std::uint32_t t = 0; t + 2 < skin.index_count; t += 3) {
@@ -206,7 +214,20 @@ BrowShape BrowShape::clamped() const noexcept {
         return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
     };
     return {c(density, 0.2f, 1.6f, 1.0f), c(thickness, 0.5f, 1.4f, 1.0f), c(arch, -1.0f, 1.0f, 0.0f),
-            c(length, 0.6f, 1.5f, 1.0f), c(height, -1.0f, 1.0f, 0.0f), c(tail, -1.0f, 1.0f, 0.0f)};
+            c(length, 0.6f, 1.5f, 1.0f), c(height, -1.0f, 1.0f, 0.0f), c(tail, -1.0f, 1.0f, 0.0f),
+            c(inner, -1.0f, 1.0f, 0.0f),  c(outer, -1.0f, 1.0f, 0.0f)};
+}
+BrowSide BrowSide::clamped() const noexcept {
+    const auto c = [](float v, float lim) { return std::isfinite(v) ? std::clamp(v, -lim, lim) : 0.0f; };
+    return {c(thickness, 0.2f), c(arch, 0.5f), c(height, 0.5f), c(tail, 0.5f), c(inner, 0.5f), c(outer, 0.5f)};
+}
+BrowShape brow_for_side(const BrowShape& shape, const BrowSide& sides, int side) noexcept {
+    const BrowSide d = sides.clamped();
+    const float sg = side == 0 ? 1.0f : -1.0f;
+    BrowShape b = shape.clamped();
+    b.thickness += sg * d.thickness, b.arch += sg * d.arch, b.height += sg * d.height;
+    b.tail += sg * d.tail, b.inner += sg * d.inner, b.outer += sg * d.outer;
+    return b.clamped();
 }
 } // namespace gamut::anatomy
 
@@ -223,18 +244,22 @@ float brow_spine(float t, const BrowShape& shape) {
 float brow_half_thickness(float t, const BrowShape& shape) {
     return (4.5f + (1.6f - 4.5f) * t) * shape.clamped().thickness;
 }
+// ADR-1364: the head sits at -17 mm (inner moves it 4 mm toward the nose at +1), the tail at
+// +24 mm (outer lengthens it by 6 mm at +1).
+float brow_head_mm(const BrowShape& shape) { return -17.0f - 4.0f * shape.clamped().inner; }
+float brow_tail_mm(const BrowShape& shape) { return 24.0f + 6.0f * shape.clamped().outer; }
 
 void mimic_add_brows(Body& body) {
-    const std::vector<Hair> hairs = layout(body.brows);
+    const SideHairs hairs = layouts(body);
     const Brows B = place(body, hairs);
     if (!B.ok) return;
     std::vector<std::uint32_t> idx;
     const std::vector<Vec3> P = body.positions;
     Vec3 pos[kHairVerts], nrm[kHairVerts];
     for (int side = 0; side < 2; ++side)
-        for (std::size_t i = 0; i < hairs.size(); ++i) {
+        for (std::size_t i = 0; i < hairs[std::size_t(side)].size(); ++i) {
             const Root& r = B.roots[std::size_t(side)][i];
-            grow(body, P, B, side, hairs[i], r, pos, nrm);
+            grow(body, P, B, side, hairs[std::size_t(side)][i], r, pos, nrm);
             // Skin binding: the root triangle's vertex with the largest barycentric.
             const std::uint32_t from = body.indices[3 * r.tri + (r.b0 >= r.b1 && r.b0 >= r.b2 ? 0u : (r.b1 >= r.b2 ? 1u : 2u))];
             const std::uint32_t v0 = std::uint32_t(body.positions.size());
@@ -270,7 +295,7 @@ void mimic_brow_expressions(const Body& body, std::vector<Expression>& out) {
     if (!part || !part->index_count) return;
     std::uint32_t v0 = std::numeric_limits<std::uint32_t>::max();
     for (std::uint32_t i = 0; i < part->index_count; ++i) v0 = std::min(v0, body.indices[part->first_index + i]);
-    const std::vector<Hair> hairs = layout(body.brows);
+    const SideHairs hairs = layouts(body);
     const Brows B = place(body, hairs);
     if (!B.ok) return;
     // The skin vertices any root triangle uses.
@@ -294,8 +319,8 @@ void mimic_brow_expressions(const Body& body, std::vector<Expression>& out) {
         if (any) {
             std::uint32_t v = v0;
             for (int side = 0; side < 2; ++side)
-                for (std::size_t i = 0; i < hairs.size(); ++i) {
-                    grow(body, P, B, side, hairs[i], B.roots[std::size_t(side)][i], pos, nrm);
+                for (std::size_t i = 0; i < hairs[std::size_t(side)].size(); ++i) {
+                    grow(body, P, B, side, hairs[std::size_t(side)][i], B.roots[std::size_t(side)][i], pos, nrm);
                     for (int k = 0; k < kHairVerts; ++k, ++v) {
                         const Vec3 d = pos[k] - body.positions[v];
                         if (std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z) < 1e-7f) continue;

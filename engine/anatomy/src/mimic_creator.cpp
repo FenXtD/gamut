@@ -175,8 +175,24 @@ constexpr BrowControlInfo kBrowControls[] = {
     {"length", "Hair length", 0.6f, 1.5f, 1.0f, &BrowShape::length},
     {"height", "Height", -1.0f, 1.0f, 0.0f, &BrowShape::height}, // ADR-0690
     {"tail", "Tail drop", -1.0f, 1.0f, 0.0f, &BrowShape::tail},
+    {"inner", "Head position (toward the nose)", -1.0f, 1.0f, 0.0f, &BrowShape::inner}, // ADR-1364
+    {"outer", "Tail length", -1.0f, 1.0f, 0.0f, &BrowShape::outer},                   // ADR-1364
+};
+constexpr BrowSideControlInfo kBrowSideControls[] = {
+    {"thickness", "Thickness, left minus right", 0.2f, &BrowSide::thickness},
+    {"arch", "Arch, left minus right", 0.5f, &BrowSide::arch},
+    {"height", "Height, left minus right", 0.5f, &BrowSide::height},
+    {"tail", "Tail drop, left minus right", 0.5f, &BrowSide::tail},
+    {"inner", "Head position, left minus right", 0.5f, &BrowSide::inner},
+    {"outer", "Tail length, left minus right", 0.5f, &BrowSide::outer},
 };
 } // namespace
+std::span<const BrowSideControlInfo> brow_side_controls() noexcept { return kBrowSideControls; }
+int brow_side_control_index(std::string_view name) noexcept {
+    for (std::size_t i = 0; i < std::size(kBrowSideControls); ++i)
+        if (kBrowSideControls[i].name == name) return int(i);
+    return -1;
+}
 std::span<const BrowControlInfo> brow_controls() noexcept { return kBrowControls; }
 int brow_control_index(std::string_view name) noexcept {
     for (std::size_t i = 0; i < std::size(kBrowControls); ++i)
@@ -342,6 +358,8 @@ std::string write_text(const Design& d) {
         if (p.gnm[i] != 0.0f) out += std::format("gnm.{} {}\n", gnm_names[i], number(p.gnm[i]));
     for (const BrowControlInfo& bc : kBrowControls)
         if (p.brows.*bc.field != bc.neutral) out += std::format("brow.{} {}\n", bc.name, number(p.brows.*bc.field));
+    for (const BrowSideControlInfo& bc : kBrowSideControls)
+        if (p.brow_side.*bc.field != 0.0f) out += std::format("brow_side.{} {}\n", bc.name, number(p.brow_side.*bc.field));
     for (const DetailControlInfo& c : kDetailControls)
         if (p.detail.*c.field != 0.0f) out += std::format("detail.{} {}\n", c.name, number(p.detail.*c.field));
     for (const GenitalControlInfo& gc : kGenitalControls)
@@ -454,6 +472,9 @@ TextResult parse_text(std::string_view text) {
         } else if (group == "brow" && (i = brow_control_index(name)) >= 0) {
             const BrowControlInfo& bc = kBrowControls[std::size_t(i)];
             set(r.design.raw.brows.*bc.field, bc.min, bc.max);
+        } else if (group == "brow_side" && (i = brow_side_control_index(name)) >= 0) {
+            const BrowSideControlInfo& bc = kBrowSideControls[std::size_t(i)];
+            set(r.design.raw.brow_side.*bc.field, -bc.limit, bc.limit);
         } else if (group == "detail" && (i = detail_control_index(name)) >= 0) {
             set(r.design.raw.detail.*kDetailControls[std::size_t(i)].field, -1.0f, 1.0f);
         } else if (group == "genitals" && (i = genital_control_index(name)) >= 0) {

@@ -241,6 +241,16 @@ and `tail` (-1 .. 1: the lateral end 3 mm higher .. lower). The painted brow und
 `.gbody` it is `brow.<name>`, in the Creator the Brows card, and on the command line
 `gamut body --model mimic --brows density=0.6,arch=0.5`.
 
+ADR-1364 adds `inner` (-1 .. 1: the medial head 4 mm farther from .. nearer the nose; -17 mm from the
+eye centre at 0) and `outer` (-1 .. 1: the tail ends 6 mm shorter .. longer; +24 mm at 0), and
+`p.brow_side` (a `BrowSide`): left-minus-right thickness (±0.2), arch, height, tail, inner and outer
+(±0.5). The character's left brow grows from `brow_for_side(brows, brow_side, 0)` = brows + brow_side
+and the right from brows − brow_side; density and hair length stay shared, so both brows keep the
+same hair count. The painted under-tone follows each side's arc. In `.gbody` it is
+`brow_side.<name>`, in the Creator the Brows card's Per side checkbox, and on the command line
+`--brow-side arch=0.3,height=0.2`. The design tools treat it as an asymmetry channel: Mirror
+symmetric clears it, Flip negates it and `random()` leaves it at 0.
+
 ### Genitals (ADR-0790)
 
 `p.genitals` (a `Genitals`) adds anatomical female external genitalia, the perineum and the anal

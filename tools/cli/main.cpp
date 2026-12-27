@@ -516,6 +516,8 @@ int cmd_body(const std::vector<std::string>& a) {
                                "FACS shapes on the MIMIC head; ADR-1362)")
         .option("brows",
                 "MIMIC Human eyebrow groom, e.g. density=0.6,arch=0.5,thickness=1.2 (see --list --model mimic)")
+        .option("brow-side", "MIMIC Human left-minus-right brow groom, e.g. arch=0.3,inner=-0.2 (thickness -0.2 .. 0.2, "
+                             "the others -0.5 .. 0.5; ADR-1364)")
         .option("asymmetry", "MIMIC Human natural left-right asymmetry, 0 .. 2 (1 is a typical adult; ADR-0648), "
                              "optionally with a pattern seed: 1 or 1,42")
         .option("slider", "MIMIC Human creator sliders in their units, e.g. frame=0.5,waist=-4,index_length=0.3 (see "
@@ -580,9 +582,9 @@ int cmd_body(const std::vector<std::string>& a) {
                      "(--sex only with --parents or --heritage)");
     if (mimic_model && !text.empty() && !mimic_text) return error("this parameter file is a mannequin body (no 'model mimic' line)");
     if (!mimic_model && (p.has("identity") || p.has("proportion") || p.has("slider") || p.has("face-shape") || p.has("gnm") ||
-                         p.has("face-side") || p.has("detail") || p.has("genitals") ||
+                         p.has("face-side") || p.has("detail") || p.has("genitals") || p.has("brow-side") ||
                          p.has("expressions") || p.has("brows") || p.has("seed") || p.has("save-design") || p.has("asymmetry")))
-        return error("--identity, --proportion, --slider, --face-shape, --face-side, --detail, --genitals, --gnm, --expressions, --brows, --asymmetry, --seed and --save-design "
+        return error("--identity, --proportion, --slider, --face-shape, --face-side, --detail, --genitals, --brow-side, --gnm, --expressions, --brows, --asymmetry, --seed and --save-design "
                      "need --model mimic");
     if (p.has("list") && mimic_model) {
         std::printf("MIMIC Human identity components (raw, about unit variance; -3 .. 3 covers the population):\n ");
@@ -624,6 +626,10 @@ int cmd_body(const std::vector<std::string>& a) {
         for (const auto& bc : anatomy::mimic::brow_controls())
             std::printf("  %-16s %5.2f .. %-5.2f (default %.2f)  %s\n", std::string(bc.name).c_str(), double(bc.min),
                         double(bc.max), double(bc.neutral), std::string(bc.label).c_str());
+        std::printf("MIMIC Human per-side brow controls (--brow-side, left minus right; ADR-1364):\n");
+        for (const auto& bc : anatomy::mimic::brow_side_controls())
+            std::printf("  %-16s -%.2f .. %-5.2f  %s\n", std::string(bc.name).c_str(), double(bc.limit), double(bc.limit),
+                        std::string(bc.label).c_str());
         std::printf("poses:\n");
         for (const auto& po : anatomy::poses()) std::printf("  %-18s %s\n", std::string(po.id).c_str(), std::string(po.label).c_str());
         std::printf("expressions:\n");
@@ -934,6 +940,16 @@ int cmd_body(const std::vector<std::string>& a) {
                     if (!(v >= bc.min && v <= bc.max))
                         return std::format("brow '{}' must be {} .. {}", key, bc.min, bc.max);
                     mimic_params.brows.*bc.field = v;
+                    return std::nullopt;
+                }))
+            return error(*e);
+        if (auto e = parse(
+                "brow-side", anatomy::mimic::brow_side_controls(),
+                [](const anatomy::mimic::BrowSideControlInfo& n) { return n.name; },
+                [&](std::size_t i, const std::string& key, float v) -> std::optional<std::string> {
+                    const auto& bc = anatomy::mimic::brow_side_controls()[i];
+                    if (!(v >= -bc.limit && v <= bc.limit)) return std::format("brow side '{}' must be -{} .. {}", key, bc.limit, bc.limit);
+                    mimic_params.brow_side.*bc.field = v;
                     return std::nullopt;
                 }))
             return error(*e);

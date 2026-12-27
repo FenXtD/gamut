@@ -14160,3 +14160,18 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** One volume can make a cave dark, foggy, rain-free and short-shadowed, or a storm zone overcast and wet. Atmosphere (physical sky) parameters, the environment map and the distance fog mode are still not overridable: the physical sky would re-bake its environment lighting every frame during a fade. The box blend outline marks the grown box, whose corners lie slightly outside the true, rounded fade region.
 
+### ADR-1364: Per-side brows and movable brow head and tail
+
+**Status:** Accepted
+
+**Context:** The strand eyebrow groom (ADR-0630, ADR-0690) was one `BrowShape` mirrored onto both brows, on a fixed arc from 17 mm inside the eye centre to 24 mm outside. Real brows differ by side (one higher or more arched is common), and brow head spacing and tail length are among the most visible brow differences between faces. The face itself already had per-side shapes (ADR-0723).
+
+**Decision:**
+- **`BrowShape::inner` and `outer`** (-1..1): the medial head sits at −17 − 4·inner mm and the tail at 24 + 6·outer mm in eye-local lateral millimetres; hairs are laid out along that span. The layout's random stream is unchanged, so the default groom is the ADR-0616 layout exactly.
+- **`BrowSide`** (thickness ±0.2; arch, height, tail, inner, outer ±0.5) on `Params::brow_side` and `Body::brow_side`. `brow_for_side(shape, sides, side)` gives each brow's groom: shape + sides on the character's left (+x), shape − sides on the right, then clamped. The groom builds one hair layout per side; density and hair length stay shared, so both brows have the same hair count and the expression rows line up per side.
+- **Skin painter.** The brow under-tone uses each side's groom and the moved head and tail, so it stays under the strands.
+- **Vertical slice.** `.gbody` writes `brow.inner`, `brow.outer` (as brow controls) and `brow_side.<name>`; `mimic::brow_side_controls()` lists the side controls. The design tools treat the side values as Asymmetry channels (Mirror symmetric clears them, Flip negates them, `random()` leaves them at 0). The Creator's Brows card shows Head position and Tail length rows and a Per side checkbox for left-minus-right rows. `gamut body --model mimic` gains `--brow-side`, and `--list` prints the controls.
+- **Tests.** `tests/anatomy/mimic_face_side_tests.cpp` checks that the default arc spans −17..24 mm on both sides with equal heights, that inner and outer move the head over 3 mm medially and the tail over 4.5 mm laterally without changing the skin, and that a side height of 0.5 raises the left mid-arc 3.5..6.5 mm above the right. It also checks that a side inner of 0.5 puts the left head over 3 mm nearer the nose, that both brows still have browInnerUp rows, and it covers clamping, text round trip and mirror.
+
+**Consequences:** A character's brows can now be uneven and spaced or extended differently, set the same way as the per-side face shapes. Brow-side values change only the strands and their under-tone, not the brow ridge or skin; per-side skin changes stay with `face_side`.
+

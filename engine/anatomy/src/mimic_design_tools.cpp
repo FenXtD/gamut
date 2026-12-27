@@ -94,6 +94,9 @@ std::vector<Channel> channels(Design& d) {
         add(p.brows.*(bc.field), Feature::Brows, bc.min, bc.max, bc.neutral, sd, sd > 0 ? sd : 0.3f);
         ++bi;
     }
+    // ADR-1364: left-right brow differences are asymmetry channels random() leaves at 0.
+    for (const BrowSideControlInfo& bc : brow_side_controls())
+        add(p.brow_side.*(bc.field), Feature::Asymmetry, -bc.limit, bc.limit, 0.0f, 0.0f, 0.1f);
     for (float* v : {&p.detail.form, &p.detail.areola, &p.detail.nipple, &p.detail.navel, &p.detail.landmarks,
                      &p.detail.ptosis, &p.detail.cleavage, &p.detail.bust_height, &p.detail.muscle, &p.detail.glutes})
         add(*v, Feature::Detail, -1.0f, v == &p.detail.landmarks ? 2.0f : 1.0f, 0.0f, 0.0f, 0.3f);
@@ -123,6 +126,7 @@ float clamp_to(const Channel& c, float v) noexcept {
 void finish(Design& d) {
     d.raw.detail = d.raw.detail.clamped();
     d.raw.brows = d.raw.brows.clamped();
+    d.raw.brow_side = d.raw.brow_side.clamped();
 }
 
 struct Rng {
@@ -325,6 +329,7 @@ Design mirror(const Design& d, MirrorMode mode) {
     if (mode == MirrorMode::Symmetric) {
         p.girth_side.fill(0.0f);
         p.face_side.fill(0.0f);
+        p.brow_side = {};
         p.asymmetry = 0.0f;
         for (const auto& [l, r] : pairs) {
             const float m = 0.5f * (p.proportions[l] + p.proportions[r]);
@@ -335,6 +340,7 @@ Design mirror(const Design& d, MirrorMode mode) {
     } else {
         for (float& v : p.girth_side) v = -v;
         for (float& v : p.face_side) v = -v;
+        for (const BrowSideControlInfo& bc : brow_side_controls()) p.brow_side.*bc.field = -(p.brow_side.*bc.field);
         for (const auto& [l, r] : pairs) std::swap(p.proportions[l], p.proportions[r]);
         for (std::size_t i = 0; i < kSliderCount; ++i)
             if (list[i].group == "Asymmetry") out.sliders.value[i] = -out.sliders.value[i];
@@ -342,6 +348,7 @@ Design mirror(const Design& d, MirrorMode mode) {
     // -0.0 would write as "-0" in .gbody; keep zeros positive.
     for (float& v : p.girth_side) v += 0.0f;
     for (float& v : p.face_side) v += 0.0f;
+    for (const BrowSideControlInfo& bc : brow_side_controls()) p.brow_side.*bc.field += 0.0f;
     for (float& v : out.sliders.value) v += 0.0f;
     return out;
 }
