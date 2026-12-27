@@ -9,15 +9,14 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+## [0.3.0-rc.1] - 2026-12-27
+
 - Fixed: light clustering, the groom distance field, glyph rasterisation, 2D crowd avoidance and navmesh tiling convert floats to integers with new saturating `math::floor_to_int` / `ceil_to_int` helpers, so huge or NaN inputs no longer hit undefined behaviour (ADR-1332).
 - Build and release: CI's Debug jobs leave the software-rendered GPU, editor and Studio suites to the Release jobs and skip the slow anatomy and groom cases (new `GAMUT_TEST_SKIP_SLOW_CASES` option); Debug and sanitizer jobs build with line-only debug information so their compiler cache fits; Linux Release tests run in two jobs; CI also runs on release tags, and the release workflow waits for that run instead of re-running the full suite (ADR-1331).
 - Fixed: a dialogue `#id=` key with more than 16 dot-separated parts is a parse error, and `gamut strings` lists such keys as conflicts instead of crashing on a 100 000-part key (ADR-1330).
 - Fixed: a PO file's Plural-Forms formula is limited to 512 nodes, so an absurdly long one is rejected rather than built into a tree deep enough to overflow the stack when evaluated (ADR-1329).
 - Fixed: scenes with extremely deep parent chains no longer crash when reparented, saved or destroyed, and load in linear time; game UI layout stops at 256 nesting levels instead of overflowing the stack (ADR-1328).
 - Fixed: dialogue conditions nested more than 128 levels deep (parentheses, `!` or `-` chains, or very long sums) are a parse error instead of a stack overflow that crashed the game (ADR-1327).
-
-## [0.3.0-rc.1] - 2026-12-27
-
 - Build and release: CI's Debug jobs run two test processes again; one per core made them hit the 120-minute limit, while Release kept the gain (Linux Release test step 71 to 41 minutes) (ADR-1312).
 - Tests: parallel test sandboxes no longer see the source checkout's git repository, the expression-evaluator timing case runs alone, the UDP peer-limit test waits for both sides of the handshake, the microphone real-time test waits for its reader thread, and the convolver's real-time budget scales in sanitizer builds (ADR-1326).
 - Fixed: `entity:world_to_tile` raises an error for points outside the tile coordinate range or with NaN components, instead of returning a meaningless cell; 2D navigation grids clamp far-away obstacles and path ends without an out-of-range conversion (ADR-1325).
