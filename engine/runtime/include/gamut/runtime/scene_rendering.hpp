@@ -270,6 +270,9 @@ public:
     void evict_shaders();
     // The built-in terrain surface shader (terrain::terrain_surface_code()), compiled on first use.
     [[nodiscard]] Result<rhi::ShaderHandle> terrain_shader();
+    // Whether terrain_shader() declares the four layer normal maps (not on OpenGL ES, ADR-1276).
+    [[nodiscard]] bool terrain_normal_maps() const noexcept { return terrain_normal_maps_; }
+    [[nodiscard]] rhi::TextureHandle flat_normal() const noexcept;
     // The built-in eye surface shader (eye_surface_code(), ADR-0412), compiled on first use.
     [[nodiscard]] Result<rhi::ShaderHandle> eye_shader();
     // Octahedral impostor of a renderer's mesh (ADR-0956): the mesh (model asset mesh,
@@ -468,6 +471,7 @@ private:
     bool install_compiled_shaders(); // pump(): true when a shader arrived
     void install_shader(const Uuid& uuid, const std::string& path, const std::string& code, Result<SurfaceShaderProgram> program);
     std::optional<Result<rhi::ShaderHandle>> terrain_shader_;
+    bool terrain_normal_maps_{false};
     std::optional<Result<SurfaceShaderObjects>> impostor_shader_; // ADR-0956, compiled on first use
     std::unordered_map<std::uint64_t, Impostor> impostors_;
     std::uint32_t impostor_bakes_{0};

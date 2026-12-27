@@ -68,7 +68,7 @@ Result<shadercompiler::CompiledShader> compile_surface(std::string_view code_in,
     if (!pbr) return make_error(ErrorCode::Unknown, "built-in pbr.frag is missing");
     const shadercompiler::ResourceCounts& c = compiled->counts;
     const std::size_t samplers =
-        pbr->samplers + decl.textures.size() - (decl.textures.empty() ? 0u : render::kSurfaceTextureFreedSamplers);
+        pbr->samplers + decl.textures.size() - render::surface_texture_freed_samplers(decl.textures.size());
     if (c.samplers != samplers || c.uniform_buffers != pbr->uniform_buffers || c.storage_buffers != pbr->storage_buffers ||
         c.storage_textures != pbr->storage_textures)
         return make_error(ErrorCode::InvalidArgument,

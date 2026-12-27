@@ -210,6 +210,7 @@ gamut_add_test(gamut_gpu_tests
         render/gpu_sprite_sheet_tests.cpp
         render/gpu_tilemap_tests.cpp
         render/gpu_terrain_tests.cpp
+        render/gpu_terrain_material_tests.cpp
         render/gpu_transparency_tests.cpp
         render/gpu_vertex_color_tests.cpp
         render/gpu_procedural_mesh_tests.cpp

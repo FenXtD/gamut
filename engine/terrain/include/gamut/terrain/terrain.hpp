@@ -200,6 +200,23 @@ struct TerrainComponent {
     math::Color layer2_tint{0.76f, 0.70f, 0.50f, 1}; // sand
     math::Color layer3_tint{0.95f, 0.95f, 0.97f, 1}; // snow
     float layer0_tiling{64}, layer1_tiling{48}, layer2_tiling{64}, layer3_tiling{48};
+    // Layer materials (ADR-1276). A layer normal map (tangent space, +x along the terrain's +x,
+    // +y along +z) shades the layer's surface detail; it repeats with the layer texture and needs
+    // that texture (an untextured layer has no uvs to map it with). Not on OpenGL ES (one surface
+    // shader texture there), where layers keep the height-map bump only.
+    Uuid layer0_normal, layer1_normal, layer2_normal, layer3_normal;
+    // Cliff projection: the layer is projected along the world axes (triplanar) instead of the
+    // terrain's top-down uvs, so it does not stretch down steep slopes; flat ground looks the
+    // same, except that the texture repeats layerN_tiling times across the terrain's x size on
+    // both axes. Costs up to three fetches per texture where slopes blend.
+    bool layer0_projection{false}, layer1_projection{false}, layer2_projection{false}, layer3_projection{false};
+    // Hex tiling: three randomly turned and shifted copies of the texture, blended on a triangle
+    // grid, so the repeat grid of a tiled texture disappears. Three fetches per texture (top
+    // projection only on cliff-projected layers); suits ground without a direction (grass, dirt,
+    // sand, gravel), not textures whose features must keep their orientation (ripples, planks).
+    bool layer0_hex{false}, layer1_hex{false}, layer2_hex{false}, layer3_hex{false};
+    float projection_sharpness{4.0f}; // 1 soft .. 64 hard blend between projections
+    float normal_strength{1.0f};       // scales layer normal maps and the height-map bump (0 = flat)
     float roughness{0.9f};
     bool cast_shadows{true};
     bool collision{true};
@@ -210,7 +227,20 @@ struct TerrainComponent {
     [[nodiscard]] const Uuid& layer_texture(std::uint32_t i) const noexcept;
     [[nodiscard]] const math::Color& layer_tint(std::uint32_t i) const noexcept;
     [[nodiscard]] float layer_tiling(std::uint32_t i) const noexcept;
+    [[nodiscard]] const Uuid& layer_normal(std::uint32_t i) const noexcept;
+    [[nodiscard]] bool layer_projection(std::uint32_t i) const noexcept;
+    [[nodiscard]] bool layer_hex(std::uint32_t i) const noexcept;
 };
+
+// What the terrain surface shader needs from a TerrainComponent and the textures that resolved
+// (ADR-1276): per-layer shader parameters and the bits packed into material.params.x.
+struct TerrainShading {
+    std::array<math::Vec4, kLayerCount> params{}; // tint rgb, frequency (see terrain_surface_code)
+    std::uint32_t bits{0};                        // 1 << i normal map, 16 << i projection, 256 << i hex
+};
+// `textured[i]` / `normal_mapped[i]`: layer i's texture / normal map resolved and is bound.
+[[nodiscard]] TerrainShading terrain_shading(const TerrainComponent& t, const std::array<bool, kLayerCount>& textured,
+                                             const std::array<bool, kLayerCount>& normal_mapped) noexcept;
 
 // Registers "Terrain" and "Foliage". Idempotent.
 void register_components();
@@ -232,9 +262,12 @@ void register_components();
 
 // Surface shader (pbr.frag `surface()` function) that blends the four layers: material texture
 // slots base colour, metal-rough, normal and emissive carry the layer 0..3 textures, shader
-// parameter i is (layer tint rgb, tiling or 0 for an untextured layer), vertex colours carry
-// the splat weights.
+// parameter i is (layer tint rgb, frequency or 0 for an untextured layer), vertex colours carry
+// the splat weights; see terrain_shading() for the rest.
+// With `layer_normal_maps` (the default) the shader declares the four layer normal maps as its
+// surface shader textures (slots 0..3, ADR-1276); without, it declares none (OpenGL ES).
 [[nodiscard]] std::string_view terrain_surface_code() noexcept;
+[[nodiscard]] std::string_view terrain_surface_code(bool layer_normal_maps) noexcept;
 
 // ---- runtime -------------------------------------------------------------------------------
 

@@ -6226,8 +6226,9 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 pass.bind_texture(rhi::ShaderStage::Fragment, 11, lightmap_dir_tex, lightmap_sampler);
                 pass.bind_texture(rhi::ShaderStage::Fragment, 5, ao_tex, ctx_.linear_clamp());
                 if (m.surface_shader) bind_shader_textures(pass, m, true);
-                if (!gles) {
-                    const std::uint32_t ssr_slot = 12u + (m.surface_shader ? m.shader_texture_count : 0u);
+                const std::uint32_t own_textures = m.surface_shader ? m.shader_texture_count : 0u;
+                if (!gles && surface_textures_keep_ssr(own_textures)) {
+                    const std::uint32_t ssr_slot = 12u + own_textures;
                     pass.bind_texture(rhi::ShaderStage::Fragment, ssr_slot, ssr_color_tex, ctx_.linear_clamp());
                     pass.bind_texture(rhi::ShaderStage::Fragment, ssr_slot + 1, ssr_depth_tex, ctx_.nearest_clamp());
                     if (ssr_slot == 12u) { // ADR-0986: pbr.frag has the hair opacity map without shader textures

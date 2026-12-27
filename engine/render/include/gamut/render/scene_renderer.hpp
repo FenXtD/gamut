@@ -193,9 +193,14 @@ enum class FogMode : std::uint8_t { None, Linear, Exponential, ExponentialSquare
 // Parameters take the four shader_params slots in order (float .x, vec2 .xy, vec3 .xyz, vec4);
 // textures take up to four texture slots (one on GLES). Both work in surface() and vertex().
 inline constexpr std::size_t kMaxSurfaceParams = 4, kMaxSurfaceTextures = 4, kMaxSurfaceTexturesGles = 1;
-// pbr.frag samplers that a surface shader declaring textures gives up for them (the hair deep
-// opacity map and its depth, ADR-0986), so those materials stay within 16 samplers per stage.
-inline constexpr std::size_t kSurfaceTextureFreedSamplers = 2;
+// pbr.frag samplers that a surface shader declaring textures gives up for them, so those
+// materials stay within 16 samplers per stage: the hair deep opacity map and its depth
+// (ADR-0986), and with three or four textures also the screen-space reflection inputs (ADR-1276).
+[[nodiscard]] constexpr std::size_t surface_texture_freed_samplers(std::size_t textures) noexcept {
+    return textures == 0 ? 0 : textures <= 2 ? 2 : 4;
+}
+// Whether a surface shader with this many textures still gets screen-space reflections.
+[[nodiscard]] constexpr bool surface_textures_keep_ssr(std::size_t textures) noexcept { return textures <= 2; }
 enum class SurfaceTextureDefault : std::uint8_t { White, Black, Normal };
 struct SurfaceParamDecl {
     std::string name;

@@ -12739,3 +12739,21 @@ files and fonts (all read from downloaded projects or asset packs) had no target
 CI sanitizer lanes run them under ASan and UBSan at the default 300. Rigs (`.mhskel` with `.mhw`)
 and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing and cmap lookups
 (no shaping or rasterising of mutated faces).
+
+### ADR-1276: Terrain layer normal maps, cliff projection and hex tiling
+
+**Status:** Accepted
+
+**Context:** Terrain layers (ADR-0063, ADR-0123) had one texture each, sampled along the terrain's top-down uvs and repeated on a fixed grid. Three things gave terrains away at a glance: layers had no surface detail beyond the height-map bump; steep slopes and cliffs stretched the texture into vertical streaks, because a top-down projection has almost no texels across a slope; and the repeat grid of the texture showed over open ground. Commercial engines answer these with layer normal maps, triplanar projection and stochastic texturing; Gamut had none of them on terrain.
+
+**Decision:** `TerrainComponent` gets, per layer, a normal map (`layerN_normal`), a cliff projection switch (`layerN_projection`) and a hex tiling switch (`layerN_hex`), plus a shared `projection_sharpness` and `normal_strength`. The built-in terrain surface shader does the work; no new uniforms, passes or textures beyond the normal maps:
+
+- Normal maps take the four surface shader texture slots (ADR-0171) and are mapped with cotangent frames built from screen derivatives (Schüler 2013), so the terrain needs no tangents and a rotated terrain shades correctly. Layer shading normals blend with the height-blended splat weights; the ADR-0123 height bump is applied on top.
+- Cliff projection samples the layer along the three world axes and blends by the normal (sharpness exponent, planes below 2 % skipped). Flat ground keeps only the top plane, which repeats `layerN_tiling` times across the terrain's x size on both axes, so a square terrain with an even whole tiling looks the same as before on flat ground.
+- Hex tiling follows Heitz and Neyret (2018) and Mikkelsen's practical hex-tiling (JCGT 2022): the plane is skewed onto a triangle grid about one repeat across, each grid vertex gets a random rotation and offset, and the three copies blend with sharpened barycentric weights scaled by each copy's luminance. Normal maps rotate back with their copy.
+- The layer bits (normal map present, projected, hex) ride in the material's metallic slot, which a terrain never uses; per-layer frequencies are negative for projected layers (repeats per metre).
+- OpenGL ES has one surface shader texture, so it gets a variant without layer normal maps (`terrain_surface_code(false)`); projection and hex tiling work there.
+- Export checks the normal maps like the layer textures.
+- A surface shader with four textures used 18 fragment samplers (12 built-in, 4 declared, 2 for screen-space reflections), past SDL_GPU's 16 per stage; on Vulkan binding them crashed. Shaders declaring three or four textures now also give up the reflection inputs (`surface_texture_freed_samplers`, `surface_textures_keep_ssr`), so terrain, like any such shader, has no screen-space reflections; one or two keep them.
+
+**Consequences:** Terrains can show rock faces on cliffs, detail from normal maps and open ground without a visible grid, with each cost paid only by the layers that ask for it: a projected layer fetches up to three times where slopes blend, a hex-tiled layer three times (and three more with a normal map), only for pixels where the layer's weight is above 0.2 %. Old scenes load with every new field off and look exactly as before. Limits: hex tiling applies only to the top projection of a projected layer; the projection blends by the interpolated vertex normal (a chunk's coarse LOD changes where the blend falls); the projection is in world space, so a terrain moved at run time slides its projected layers; normal maps need the layer texture (an untextured layer has no uvs); no layer normal maps on OpenGL ES. Backed by `gpu_terrain_material_tests.cpp` (lavapipe).

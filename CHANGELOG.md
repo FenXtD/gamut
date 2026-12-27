@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Terrain: each layer can have a normal map, a cliff projection (world-space triplanar, so steep slopes stop stretching) and hex tiling (randomly turned copies that hide the repeat grid), with shared projection sharpness and normal strength; old scenes look unchanged (ADR-1276).
+- Fixed: a surface shader declaring three or four textures exceeded 16 fragment samplers and crashed on Vulkan; such shaders now give up screen-space reflections instead (ADR-1276).
 - Tests: the parser fuzz suite now covers world partitions (`.vworld`), road networks (`.vroads`), groom documents, IES profiles, MakeHuman `.mhm`, target and OBJ files, and fonts (ADR-1275).
 - Security: the JSON parser refuses documents with more than 16M values (`ParseLimits::max_values`), so a hostile 256 MiB file of tiny elements can no longer allocate several GiB (ADR-1274).
 - Fixed: the multiplayer tutorial's freeze tag aims where the player's Robot faces instead of the root's fixed heading, plays the freeze sound once per machine rather than once per player, and no longer claims velocity is replicated.

@@ -1257,11 +1257,16 @@ Result<rhi::ShaderHandle> GpuAssetCache::surface_shader(const Uuid& uuid) {
 
 Result<rhi::ShaderHandle> GpuAssetCache::terrain_shader() {
     if (!terrain_shader_) {
-        terrain_shader_ = create_surface_fragment(ctx_->device(), terrain::terrain_surface_code(), "terrain");
+        // Layer normal maps need four surface shader textures; OpenGL ES has one (ADR-1276).
+        const bool normal_maps = ctx_->device().capabilities().backend != rhi::Backend::GLES;
+        terrain_shader_ = create_surface_fragment(ctx_->device(), terrain::terrain_surface_code(normal_maps), "terrain");
+        terrain_normal_maps_ = normal_maps;
         if (!*terrain_shader_) GAMUT_LOG_ERROR("assets", "built-in terrain shader: {}", terrain_shader_->error().message);
     }
     return *terrain_shader_;
 }
+
+rhi::TextureHandle GpuAssetCache::flat_normal() const noexcept { return ctx_->flat_normal(); }
 
 Result<rhi::ShaderHandle> GpuAssetCache::eye_shader() {
     if (!eye_shader_) {
@@ -2678,21 +2683,35 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             if (auto sh = assets.terrain_shader(); sh) m.surface_shader = *sh;
             rhi::TextureHandle* slots[terrain::kLayerCount] = {&m.base_color_texture, &m.metallic_roughness_texture,
                                                               &m.normal_texture, &m.emissive_texture};
-            for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) {
-                const math::Color tint = t.layer_tint(i);
-                float tiling = 0.0f;
-                if (const Uuid& tex = t.layer_texture(i); !tex.is_nil()) {
-                    if (auto h = assets.texture(tex); h) {
-                        *slots[i] = *h;
-                        tiling = std::max(t.layer_tiling(i), 1e-3f);
-                    } else if (h.error().code == ErrorCode::Pending) {
-                        ++stats.loading_assets;
-                    } else {
-                        ++stats.missing_assets;
-                    }
+            const auto resolve = [&](const Uuid& tex, rhi::TextureHandle& out) {
+                if (tex.is_nil()) return false;
+                if (auto h = assets.texture(tex); h) {
+                    out = *h;
+                    return true;
+                } else if (h.error().code == ErrorCode::Pending) {
+                    ++stats.loading_assets;
+                } else {
+                    ++stats.missing_assets;
                 }
-                m.shader_params[i] = {tint.r, tint.g, tint.b, tiling};
+                return false;
+            };
+            std::array<bool, terrain::kLayerCount> textured{}, normal_mapped{};
+            const bool normal_maps = m.surface_shader && assets.terrain_normal_maps();
+            if (normal_maps) {
+                // Layer normal maps (ADR-1276) take the surface shader's four texture slots.
+                m.shader_texture_count = terrain::kLayerCount;
+                for (auto& n : m.shader_textures) n = assets.flat_normal();
             }
+            for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) {
+                textured[i] = resolve(t.layer_texture(i), *slots[i]);
+                if (normal_maps && textured[i]) normal_mapped[i] = resolve(t.layer_normal(i), m.shader_textures[i]);
+            }
+            const terrain::TerrainShading shading = terrain::terrain_shading(t, textured, normal_mapped);
+            for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) m.shader_params[i] = shading.params[i];
+            // The terrain never uses metallic: its slot carries the layer bits (terrain_surface_code).
+            m.metallic = static_cast<float>(shading.bits);
+            m.triplanar_sharpness = std::isfinite(t.projection_sharpness) ? std::clamp(t.projection_sharpness, 1.0f, 64.0f) : 4.0f;
+            m.normal_scale = std::isfinite(t.normal_strength) ? std::clamp(t.normal_strength, 0.0f, 4.0f) : 1.0f;
             // Scale is ignored (the component's size sets the extent): normalized axes.
             const math::Mat4 model = terrain::rigid_matrix(wt.matrix);
             const std::uint64_t motion_base = (entity.bits() + 1) * 0x9E3779B97F4A7C15ull; // distinct per chunk

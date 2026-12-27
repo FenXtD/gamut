@@ -92,17 +92,20 @@ layout(std430, set = 2, binding = 6) readonly buffer Cookies { uint cookie_data[
 // Surface shader textures (ADR-0171) take bindings 12.., the two screen-space reflection inputs
 // follow them (ADR-0199), then the two hair opacity map textures without surface shader textures
 // (ADR-0986; SDL_GPU allows 16 samplers per stage), then the storage buffers.
+// Three or four surface shader textures also give up the reflection inputs (ADR-1276).
 #if VX_CUSTOM_TEXTURES == 0
 #define VX_STORAGE_BASE 16
-#else
+#elif VX_CUSTOM_TEXTURES <= 2
 #define VX_STORAGE_BASE (14 + VX_CUSTOM_TEXTURES)
+#else
+#define VX_STORAGE_BASE (12 + VX_CUSTOM_TEXTURES)
 #endif
 layout(std430, set = 2, binding = VX_STORAGE_BASE) readonly buffer Lights { LocalLight local_lights[]; };
 layout(std430, set = 2, binding = VX_STORAGE_BASE + 1) readonly buffer Clusters { uint cluster_data[]; };
 layout(std430, set = 2, binding = VX_STORAGE_BASE + 2) readonly buffer FogGrid { vec4 fog_grid[]; }; // ADR-0119
 layout(std430, set = 2, binding = VX_STORAGE_BASE + 3) readonly buffer Cookies { uint cookie_data[]; }; // ADR-0195
 #endif
-#if !defined(GAMUT_ESSL)
+#if !defined(GAMUT_ESSL) && VX_CUSTOM_TEXTURES <= 2
 // ADR-0199: last frame's TAA-resolved HDR colour and linear depth history, for screen-space
 // reflections on opaque glossy surfaces. GLSL ES has no spare texture units for them.
 #define VX_SSR 1

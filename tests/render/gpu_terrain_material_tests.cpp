@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: Apache-2.0
+// Terrain layer materials (ADR-1276): per-layer normal maps, cliff projection and hex tiling in
+// the built-in terrain surface shader.
+#include "gpu_fixture.hpp"
+#include "gamut/assets/database.hpp"
+#include "gamut/render/image.hpp"
+#include "gamut/runtime/scene_rendering.hpp"
+#include "gamut/runtime/surface_shader.hpp"
+#include "gamut/scene/reflect.hpp"
+#include "gamut/terrain/terrain.hpp"
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <string>
+
+using namespace gamut;
+using namespace gamut::scene;
+using gamut::test::gpu;
+namespace sfs = std::filesystem;
+
+namespace {
+
+struct Project {
+    sfs::path root;
+    std::unique_ptr<assets::AssetDatabase> db;
+    Project() = default;
+    Project(Project&&) = default;
+    Project& operator=(Project&&) = delete;
+    ~Project() {
+        db.reset();
+        std::error_code ec;
+        if (!root.empty()) sfs::remove_all(root, ec);
+    }
+};
+
+render::Image solid(std::uint32_t size, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+    render::Image img;
+    img.width = img.height = size;
+    img.pixels.resize(std::size_t{size} * size * 4);
+    for (std::size_t i = 0; i < img.pixels.size(); i += 4) {
+        img.pixels[i] = r;
+        img.pixels[i + 1] = g;
+        img.pixels[i + 2] = b;
+        img.pixels[i + 3] = 255;
+    }
+    return img;
+}
+
+// Deterministic blocky noise: cells x cells random greys, `block` texels each.
+render::Image noise(std::uint32_t cells, std::uint32_t block) {
+    render::Image img;
+    img.width = img.height = cells * block;
+    img.pixels.resize(std::size_t{img.width} * img.height * 4);
+    std::uint32_t state = 12345u;
+    std::vector<std::uint8_t> v(std::size_t{cells} * cells);
+    for (auto& x : v) {
+        state = state * 1664525u + 1013904223u;
+        x = static_cast<std::uint8_t>(30 + (state >> 24) % 200);
+    }
+    for (std::uint32_t y = 0; y < img.height; ++y)
+        for (std::uint32_t x = 0; x < img.width; ++x) {
+            const std::uint8_t g = v[(y / block) * cells + x / block];
+            const std::size_t i = (std::size_t{y} * img.width + x) * 4;
+            img.pixels[i] = img.pixels[i + 1] = img.pixels[i + 2] = g;
+            img.pixels[i + 3] = 255;
+        }
+    return img;
+}
+
+// A texture asset (with a .meta choosing sRGB or linear data) in a scratch project.
+Uuid add_texture(Project& p, const std::string& name, const render::Image& img, bool srgb) {
+    const sfs::path file = p.root / "assets" / "textures" / name;
+    REQUIRE(render::save_png(file, img).ok());
+    const Uuid id = Uuid::generate();
+    std::ofstream meta(file.string() + ".meta");
+    meta << "{\"gamut_meta\": 1, \"uuid\": \"" << id.to_string() << "\", \"importer\": \"texture\", \"settings\": {\"srgb\": "
+         << (srgb ? "true" : "false") << ", \"mipmaps\": true}}";
+    return id;
+}
+
+Project make_project() {
+    Project p;
+    p.root = sfs::temp_directory_path() / ("gamut_terrain_mat_" + Uuid::generate().to_string().substr(0, 8));
+    sfs::create_directories(p.root / "assets" / "textures");
+    return p;
+}
+
+void open_db(Project& p) {
+    auto db = assets::AssetDatabase::open(p.root);
+    REQUIRE(db.ok());
+    p.db = std::move(*db);
+    REQUIRE(p.db->import_all().failed == 0);
+}
+
+render::RenderSettings plain_settings() {
+    render::RenderSettings rs = render::RenderSettings::preset(render::QualityTier::High);
+    rs.taa = false;
+    rs.ssao = false;
+    rs.bloom = false;
+    rs.auto_exposure = false;
+    return rs;
+}
+
+std::vector<std::uint8_t> render_frame(Scene& s, runtime::GpuAssetCache& cache, const render::Camera3D& cam, std::uint32_t w,
+                                       std::uint32_t h, const char* name) {
+    auto& dev = gpu().ctx->device();
+    auto sr = render::SceneRenderer::create(*gpu().ctx);
+    REQUIRE(sr.ok());
+    (*sr)->set_settings(plain_settings());
+    s.update_transforms();
+    const runtime::ExtractStats st = runtime::extract_scene(s, cache, **sr, {}, &cam);
+    CHECK(st.missing_assets == 0);
+    CHECK(st.loading_assets == 0);
+    auto target = test::make_target(w, h);
+    auto cmd = dev.begin_commands();
+    REQUIRE((*sr)->render(cmd, target, w, h, rhi::Format::RGBA8_UNORM).ok());
+    cmd.submit_and_wait();
+    auto px = dev.read_texture(target);
+    REQUIRE(px.ok());
+    test::save_output(name, w, h, *px);
+    dev.destroy(target);
+    return std::move(*px);
+}
+
+float luma(const std::vector<std::uint8_t>& px, std::uint32_t w, std::uint32_t x, std::uint32_t y) {
+    const std::size_t i = (std::size_t{y} * w + x) * 4;
+    return 0.2126f * px[i] + 0.7152f * px[i + 1] + 0.0722f * px[i + 2];
+}
+
+float mean_luma(const std::vector<std::uint8_t>& px, std::uint32_t w, std::uint32_t x0, std::uint32_t y0, std::uint32_t x1,
+                std::uint32_t y1) {
+    double sum = 0;
+    for (std::uint32_t y = y0; y < y1; ++y)
+        for (std::uint32_t x = x0; x < x1; ++x) sum += luma(px, w, x, y);
+    return static_cast<float>(sum / (double(x1 - x0) * double(y1 - y0)));
+}
+
+Entity add_sun(Scene& s, float yaw_deg) {
+    // Shines along local -Z: pitched 50 degrees down, then turned about +y (90 = from +x).
+    const Entity sun = s.create("Sun");
+    s.world().get<Transform>(sun)->rotation = math::Quat::axis_angle({0, 1, 0}, math::radians(yaw_deg)) *
+                                              math::Quat::axis_angle({1, 0, 0}, math::radians(-50));
+    auto& l = s.world().add<scene::LightComponent>(sun);
+    l.shadows = false;
+    l.intensity = 4.0f;
+    return sun;
+}
+
+std::shared_ptr<terrain::Heightfield> flat_field() {
+    auto hf = terrain::make_flat(65, 0.0f);
+    REQUIRE(hf.ok());
+    auto out = std::make_shared<terrain::Heightfield>(std::move(*hf));
+    out->touch_all();
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("terrain shading: layer bits and frequencies follow the component (ADR-1276)") {
+    terrain::TerrainComponent t;
+    t.size = {200, 30, 100};
+    t.layer0_tiling = 50;
+    t.layer1_tiling = 40;
+    t.layer1_projection = true;
+    t.layer2_hex = true;
+    t.layer3_normal = Uuid::generate();
+    t.layer3_hex = true;
+    const terrain::TerrainShading a = terrain::terrain_shading(t, {true, true, true, false}, {true, false, false, true});
+    CHECK(a.params[0].w == doctest::Approx(50));
+    CHECK(a.params[1].w == doctest::Approx(-40.0f / 200.0f)); // repeats per metre across x
+    CHECK(a.params[2].w == doctest::Approx(64));
+    CHECK(a.params[3].w == 0.0f); // untextured: nothing to map the normal map or hex copies with
+    CHECK(a.params[1].x == doctest::Approx(t.layer1_tint.r));
+    CHECK(a.bits == (1u | (16u << 1) | (256u << 2)));
+    // Non-finite inputs keep the shader numbers finite.
+    t.size.x = std::numeric_limits<float>::quiet_NaN();
+    t.layer1_tiling = std::numeric_limits<float>::infinity();
+    const terrain::TerrainShading b = terrain::terrain_shading(t, {true, true, true, true}, {});
+    for (const math::Vec4& p : b.params) CHECK(std::isfinite(p.w));
+}
+
+TEST_CASE("terrain: new layer material fields round trip and old scenes keep the old look (ADR-1276)") {
+    terrain::register_components();
+    const scene::ComponentSchema* schema = scene::find_schema("Terrain");
+    REQUIRE(schema);
+    terrain::TerrainComponent t;
+    t.layer2_normal = Uuid::generate();
+    t.layer1_projection = true;
+    t.layer0_hex = true;
+    t.projection_sharpness = 9;
+    t.normal_strength = 0.5f;
+    const json::Value v = schema->save(&t);
+    terrain::TerrainComponent back;
+    REQUIRE(schema->load(&back, v).ok());
+    CHECK(back.layer2_normal == t.layer2_normal);
+    CHECK(back.layer1_projection);
+    CHECK(back.layer0_hex);
+    CHECK_FALSE(back.layer3_hex);
+    CHECK(back.projection_sharpness == 9);
+    CHECK(back.normal_strength == 0.5f);
+    // A component saved before ADR-1276 has none of the fields: every layer keeps planar,
+    // plain-tiled mapping without a normal map.
+    terrain::TerrainComponent old;
+    REQUIRE(schema->load(&old, json::parse(R"({"size": [64, 10, 64], "layer0_tiling": 12})").value()).ok());
+    for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) {
+        CHECK(old.layer_normal(i).is_nil());
+        CHECK_FALSE(old.layer_projection(i));
+        CHECK_FALSE(old.layer_hex(i));
+    }
+    CHECK(old.normal_strength == 1.0f);
+}
+
+TEST_CASE("gpu: terrain layer normal maps tilt the shading and follow the terrain's rotation (ADR-1276)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    if (gpu().ctx->device().capabilities().backend == rhi::Backend::GLES) return; // no layer normal maps on ES
+    Project p = make_project();
+    const Uuid albedo = add_texture(p, "grey.png", solid(16, 150, 150, 150), true);
+    // Normals tilted 37 degrees towards +u and towards -u (tangent space, linear data).
+    const Uuid towards_u = add_texture(p, "tilt_u.png", solid(16, 204, 128, 230), false);
+    const Uuid away_u = add_texture(p, "tilt_minus_u.png", solid(16, 51, 128, 230), false);
+    const Uuid towards_v = add_texture(p, "tilt_v.png", solid(16, 128, 204, 230), false);
+    open_db(p);
+
+    const auto hf = flat_field();
+    const Uuid data = Uuid::generate();
+    terrain::TerrainSystem system;
+    system.add_data(data, hf);
+    runtime::GpuAssetCache cache(*gpu().ctx, p.db.get());
+    REQUIRE(cache.terrain_shader().ok());
+    REQUIRE(cache.terrain_normal_maps());
+    const render::Camera3D cam = render::Camera3D::look_at({0, 14, 0.01f}, {0, 0, 0});
+    constexpr std::uint32_t W = 64, H = 48;
+    // Mean brightness of the middle of the view for a normal map, terrain yaw and sun yaw.
+    auto shade = [&](const Uuid& normal, float terrain_yaw, float sun_yaw, float strength = 1.0f) {
+        Scene s;
+        add_sun(s, sun_yaw);
+        const Entity e = s.create("Terrain");
+        s.world().get<Transform>(e)->rotation = math::Quat::axis_angle({0, 1, 0}, math::radians(terrain_yaw));
+        terrain::TerrainComponent c;
+        c.data = data;
+        c.size = {40, 4, 40};
+        c.layer0_texture = albedo;
+        c.layer0_tint = {1, 1, 1, 1};
+        c.layer0_tiling = 8;
+        c.layer0_normal = normal;
+        c.normal_strength = strength;
+        c.collision = false;
+        s.world().add<terrain::TerrainComponent>(e, c);
+        s.update_transforms();
+        system.update(s);
+        const auto px = render_frame(s, cache, cam, W, H, "terrain_normal_map");
+        return mean_luma(px, W, 16, 12, 48, 36);
+    };
+    // Sun from +x: the terrain's +u is world +x.
+    const float flat = shade({}, 0, 90), tu = shade(towards_u, 0, 90), au = shade(away_u, 0, 90);
+    MESSAGE("flat " << flat << ", towards +u " << tu << ", towards -u " << au);
+    CHECK(tu > flat + 6);
+    CHECK(au < flat - 6);
+    // Strength 0 is the flat look.
+    CHECK(std::abs(shade(towards_u, 0, 90, 0.0f) - flat) < 1.5f);
+    // Turned half a turn the terrain's +u faces world -x, so the same map now faces away.
+    const float turned = shade(towards_u, 180, 90);
+    CHECK(turned < flat - 6);
+    // +v is the terrain's +z: lit from +z (sun yaw 0 shines towards -z) it brightens, from -z
+    // it darkens.
+    const float flat_z = shade({}, 0, 0), tv_lit = shade(towards_v, 0, 0), tv_dark = shade(towards_v, 0, 180);
+    MESSAGE("flat " << flat_z << ", +v lit from +z " << tv_lit << ", from -z " << tv_dark);
+    CHECK(tv_lit > tv_dark + 10);
+    cache.clear();
+}
+
+TEST_CASE("gpu: cliff projection textures steep slopes instead of stretching them (ADR-1276)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Project p = make_project();
+    const Uuid tex = add_texture(p, "noise.png", noise(8, 8), true);
+    open_db(p);
+    // A 64 x 64 m field whose middle rises 30 m over 2 m: a near-vertical cliff facing -x.
+    auto hf_r = terrain::make_flat(65, 0.0f);
+    REQUIRE(hf_r.ok());
+    auto hf = std::make_shared<terrain::Heightfield>(std::move(*hf_r));
+    for (std::uint32_t z = 0; z < hf->resolution; ++z)
+        for (std::uint32_t x = 0; x < hf->resolution; ++x) hf->heights[hf->index(x, z)] = x > 32 ? 1.0f : 0.0f;
+    hf->touch_all();
+    const Uuid data = Uuid::generate();
+    terrain::TerrainSystem system;
+    system.add_data(data, hf);
+    runtime::GpuAssetCache cache(*gpu().ctx, p.db.get());
+    REQUIRE(cache.terrain_shader().ok());
+    constexpr std::uint32_t W = 96, H = 64;
+    auto frame = [&](bool projection, const render::Camera3D& cam, const char* name) {
+        Scene s;
+        add_sun(s, -90); // from -x, onto the cliff face
+        const Entity e = s.create("Terrain");
+        terrain::TerrainComponent c;
+        c.data = data;
+        c.size = {64, 30, 64};
+        c.layer0_texture = tex;
+        c.layer0_tint = {1, 1, 1, 1};
+        c.layer0_tiling = 2; // 2 m noise blocks: a few pixels each in these views
+        c.layer0_projection = projection;
+        c.collision = false;
+        s.world().add<terrain::TerrainComponent>(e, c);
+        s.update_transforms();
+        system.update(s);
+        return render_frame(s, cache, cam, W, H, name);
+    };
+    // Looking straight at the face from -x: the middle of the view is all cliff.
+    const render::Camera3D face = render::Camera3D::look_at({-25, 15, 0}, {1, 15, 0});
+    auto vertical_variation = [&](const std::vector<std::uint8_t>& px) {
+        double sum = 0;
+        for (std::uint32_t y = 17; y < 47; ++y)
+            for (std::uint32_t x = 24; x < 72; ++x) sum += std::abs(luma(px, W, x, y + 1) - luma(px, W, x, y));
+        return sum / (30.0 * 48.0);
+    };
+    const double stretched = vertical_variation(frame(false, face, "terrain_cliff_planar"));
+    const double projected = vertical_variation(frame(true, face, "terrain_cliff_projected"));
+    MESSAGE("mean vertical step on the cliff: planar " << stretched << ", projected " << projected);
+    // Planar mapping smears the two cliff samples' texture rows down the whole face.
+    CHECK(projected > stretched * 4 + 2);
+    // Open flat ground looks the same with the projection (the tiling is a whole even number,
+    // so the per-metre projection lines up with the mesh uvs). The view keeps clear of the
+    // cliff: next to it a coarse chunk's interpolated normals lean and the side planes blend in.
+    const render::Camera3D top = render::Camera3D::look_at({-20, 12, 0.01f}, {-20, 0, 0});
+    const auto a = frame(false, top, "terrain_ground_planar"), b = frame(true, top, "terrain_ground_projected");
+    double diff = 0;
+    for (std::size_t i = 0; i < a.size(); i += 4) diff += std::abs(int(a[i]) - int(b[i]));
+    diff /= double(W * H);
+    MESSAGE("mean ground difference " << diff);
+    CHECK(diff < 2.0);
+    cache.clear();
+}
+
+TEST_CASE("gpu: hex tiling hides the repeat grid and keeps the texture's brightness (ADR-1276)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Project p = make_project();
+    const Uuid tex = add_texture(p, "noise.png", noise(8, 8), true);
+    open_db(p);
+    const auto hf = flat_field();
+    const Uuid data = Uuid::generate();
+    terrain::TerrainSystem system;
+    system.add_data(data, hf);
+    runtime::GpuAssetCache cache(*gpu().ctx, p.db.get());
+    REQUIRE(cache.terrain_shader().ok());
+    constexpr std::uint32_t W = 192, H = 128;
+    const render::Camera3D cam = render::Camera3D::look_at({0, 20, 0.01f}, {0, 0, 0});
+    auto frame = [&](bool hex, bool projection) {
+        Scene s;
+        add_sun(s, 30);
+        const Entity e = s.create("Terrain");
+        terrain::TerrainComponent c;
+        c.data = data;
+        c.size = {80, 4, 80};
+        c.layer0_texture = tex;
+        c.layer0_tint = {1, 1, 1, 1};
+        c.layer0_tiling = 16;
+        c.layer0_hex = hex;
+        c.layer0_projection = projection;
+        c.collision = false;
+        s.world().add<terrain::TerrainComponent>(e, c);
+        s.update_transforms();
+        system.update(s);
+        return render_frame(s, cache, cam, W, H, hex ? "terrain_hex" : "terrain_tiled");
+    };
+    // Mean difference between each pixel and the one `shift` pixels to its right.
+    auto shifted = [&](const std::vector<std::uint8_t>& px, std::uint32_t shift) {
+        double sum = 0;
+        std::size_t n = 0;
+        for (std::uint32_t y = 8; y < H - 8; ++y)
+            for (std::uint32_t x = 8; x + shift < W - 8; ++x, ++n) sum += std::abs(luma(px, W, x + shift, y) - luma(px, W, x, y));
+        return sum / double(n);
+    };
+    const auto tiled = frame(false, false);
+    // The repeat period in pixels: the shift that best matches the tiled image to itself.
+    std::uint32_t period = 0;
+    double best = 1e30;
+    for (std::uint32_t sh = 8; sh < W / 2; ++sh)
+        if (const double d = shifted(tiled, sh); d < best) {
+            best = d;
+            period = sh;
+        }
+    REQUIRE(period > 0);
+    const double tiled_repeat = shifted(tiled, period), tiled_random = shifted(tiled, period / 2 + 3);
+    MESSAGE("period " << period << " px: tiled repeat " << tiled_repeat << ", unrelated shift " << tiled_random);
+    REQUIRE(tiled_repeat < tiled_random * 0.3); // the plain tiling really repeats
+    for (const bool projection : {false, true}) {
+        const auto hex = frame(true, projection);
+        const double hex_repeat = shifted(hex, period);
+        MESSAGE("hex (projection " << projection << "): shift by the period " << hex_repeat);
+        CHECK(hex_repeat > tiled_repeat * 3 + 3);
+        // The same texture at the same mean: only the arrangement changes.
+        const float m_tiled = mean_luma(tiled, W, 8, 8, W - 8, H - 8), m_hex = mean_luma(hex, W, 8, 8, W - 8, H - 8);
+        CHECK(std::abs(m_hex - m_tiled) < m_tiled * 0.12f);
+    }
+    cache.clear();
+}
+
+TEST_CASE("surface shaders with four textures stay within 16 fragment samplers (ADR-1276)") {
+    // Four declared textures used to keep the screen-space reflection inputs too: 18 samplers,
+    // past SDL_GPU's 16 per stage, which crashed binding on Vulkan.
+    for (std::size_t n = 0; n <= render::kMaxSurfaceTextures; ++n) {
+        std::string code;
+        for (std::size_t i = 0; i < n; ++i) code += "uniform sampler2D t" + std::to_string(i) + ";\n";
+        code += "void surface(SurfaceInput i, inout Surface s) {\n";
+        for (std::size_t i = 0; i < n; ++i) code += "    s.base_color.rgb *= texture(t" + std::to_string(i) + ", i.uv).rgb;\n";
+        code += "}\n";
+        const auto compiled = runtime::compile_surface_shader(code, "four", false);
+        REQUIRE_MESSAGE(compiled.ok(), compiled.error().message);
+        CHECK(compiled->counts.samplers <= 16);
+        CHECK(render::surface_textures_keep_ssr(n) == (n <= 2));
+    }
+    // The terrain shader with layer normal maps is one of them.
+    const auto terrain_shader = runtime::compile_surface_shader(terrain::terrain_surface_code(true), "terrain", false);
+    REQUIRE(terrain_shader.ok());
+    CHECK(terrain_shader->counts.samplers <= 16);
+}

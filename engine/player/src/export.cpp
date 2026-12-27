@@ -447,14 +447,15 @@ Result<ExportReport> export_game(const ExportOptions& o) {
             if (!t || t->kind != assets::AssetKind::Terrain)
                 errors.push_back(std::format("{}: entity '{}' uses missing terrain data {}", rel, entity_label(scene, e),
                                              c.data.to_string()));
-            for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i) {
-                const Uuid& tex = c.layer_texture(i);
-                if (tex.is_nil()) continue;
-                const assets::AssetRecord* x = (*db)->find(tex);
-                if (!x || x->kind != assets::AssetKind::Texture)
-                    errors.push_back(std::format("{}: entity '{}' terrain layer {} uses missing texture {}", rel,
-                                                 entity_label(scene, e), i, tex.to_string()));
-            }
+            for (std::uint32_t i = 0; i < terrain::kLayerCount; ++i)
+                for (const bool normal : {false, true}) { // layer normal maps: ADR-1276
+                    const Uuid& tex = normal ? c.layer_normal(i) : c.layer_texture(i);
+                    if (tex.is_nil()) continue;
+                    const assets::AssetRecord* x = (*db)->find(tex);
+                    if (!x || x->kind != assets::AssetKind::Texture)
+                        errors.push_back(std::format("{}: entity '{}' terrain layer {} uses missing {} {}", rel, entity_label(scene, e),
+                                                     i, normal ? "normal map" : "texture", tex.to_string()));
+                }
         });
         scene.world().each<audio::AudioSourceComponent>([&](scene::Entity e, audio::AudioSourceComponent& c) {
             if (!c.clip.empty() && !asset_paths.contains(c.clip))
