@@ -111,7 +111,7 @@ float wrap_time(float time, float duration, bool loop) noexcept {
 namespace {
 
 // Key interval containing `time`: i such that times[i] <= time < times[i + 1], and the
-// normalized position u within it. Clamps outside the key range.
+// normalized position u within it. Clamps outside the key range; NaN holds the first key.
 struct Span {
     std::size_t i{0};
     float u{0}, dt{0};
@@ -121,7 +121,8 @@ struct Span {
 Span locate(const std::vector<float>& times, float time) noexcept {
     Span s;
     const std::size_t n = times.size();
-    if (n <= 1 || time <= times.front()) return s;
+    // A NaN time compares false with every key and would land past the last one (ADR-1315).
+    if (n <= 1 || std::isnan(time) || time <= times.front()) return s;
     if (time >= times.back()) {
         s.i = n - 1;
         return s;

@@ -13325,3 +13325,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Regression test:** `async loader: a fetch that throws fails its load instead of hanging or terminating` (`tests/assets/async_loader_tests.cpp`). Before the fix, `wait_idle()` threw and the load stayed `Loading`. After it, all 161 asset test cases pass (Debug, 2-core Linux).
 - **Behaviour change:** callers that relied on catching an exception from synchronous `request()` now read `error()` instead. No engine caller did.
 - **Not changed:** fetches should still return errors rather than throw. The guard is a safety net and does not make a fetch's own state exception-safe.
+
+### ADR-1315: Key and angle searches treat NaN as before the first entry
+
+**Status:** Accepted
+
+**Context:** Animation channel sampling (`locate` in `engine/animation/src/clip.cpp`) and IES profile sampling (`bracket` and `IesProfile::sample` in `engine/assets/src/ies.cpp`) find the interval around a value with "at or before the first entry", "at or after the last", then `std::upper_bound`.
+- **The defect:** a NaN compares false with everything. It passed both end checks, and `upper_bound` returned the end, so the search chose the last entry as an interval start and read the entry after it, one past the array. The same happened for the matching value or candela entries.
+- **Reachable:** `clip::sample` clamps time with `std::clamp`, which passes NaN through. IES sampling also passed NaN through its measured-range check. Scene files and reflected fields already reject non-finite numbers, but a game's own C++ clock or a degenerate light direction (a zero vector normalised) does not.
+- **Shown:** the Debug build's bounds-checked standard library aborted both new tests.
+
+**Decision:** a NaN time holds a channel's first key, and a non-finite IES angle samples 0 cd (dark, like the existing out-of-range angles). Both are checked before the search.
+
+**Consequences:**
+- **Regression tests:** `channel sampling: a non-finite time holds the first key...` in `tests/animation/animation_tests.cpp`, and `ies: a non-finite angle samples dark...` in `tests/assets/ies_tests.cpp`. Both crashed with SIGABRT before the fix. After it, 165 animation and 162 asset test cases pass (Debug, 2-core Linux).
+- **Checked and already safe:** the sequencer's `segment` callers check both ends of the returned index; traffic lane lookups clamp the index; the clip-import resampler only samples finite times it generates.
+- **Not changed:** a NaN clock stays NaN in the animator. These checks stop the out-of-bounds read but do not repair the clock.

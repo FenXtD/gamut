@@ -9,6 +9,7 @@
 #include "gamut/core/hash.hpp"
 
 #include <filesystem>
+#include <limits>
 #include <string>
 
 using namespace gamut;
@@ -77,6 +78,22 @@ TEST_CASE("ies: horizontal symmetry folds quadrant and bilateral tables, full ta
     const std::uint32_t horizon = 31, right = 48, forward = 32, left = 16;
     CHECK(grey(img, right, horizon) > grey(img, forward, horizon) + 100);
     CHECK(grey(img, right, horizon) > grey(img, left, horizon) + 100);
+}
+
+TEST_CASE("ies: a non-finite angle samples dark instead of reading past the angle table (ADR-1315)") {
+    // NaN passed the measured-range check and the angle search, then read one angle past the
+    // table. A degenerate light direction (a zero vector normalised) produces such angles.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    auto p = parse_ies(kDownlight);
+    REQUIRE(p.ok());
+    CHECK(p->sample(nan, 0.0f) == 0.0f);
+    CHECK(p->sample(inf, 0.0f) == 0.0f);
+    auto f = parse_ies("TILT=NONE\n1 -1 1 2 4 1 2 0 0 0\n1 1 10\n0 180\n0 90 180 270\n10 10\n400 400\n10 10\n10 10\n");
+    REQUIRE(f.ok());
+    CHECK(f->sample(90.0f, nan) == 0.0f);
+    CHECK(f->sample(90.0f, inf) == 0.0f);
+    CHECK(f->sample(nan, nan) == 0.0f);
 }
 
 TEST_CASE("ies: TILT=INCLUDE is skipped and malformed files are rejected (ADR-0235)") {

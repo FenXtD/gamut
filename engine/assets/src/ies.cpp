@@ -41,7 +41,7 @@ Error bad(std::string_view what) { return make_error(ErrorCode::ParseError, std:
 
 // Index i and weight t with xs[i] <= x <= xs[i + 1] (xs ascending, x inside the range).
 void bracket(const std::vector<float>& xs, float x, std::size_t& i, float& t) {
-    if (xs.size() == 1 || x <= xs.front()) {
+    if (xs.size() == 1 || !(x > xs.front())) { // NaN included
         i = 0, t = 0.0f;
         return;
     }
@@ -58,6 +58,8 @@ void bracket(const std::vector<float>& xs, float x, std::size_t& i, float& t) {
 
 float IesProfile::sample(float vertical_deg, float horizontal_deg) const noexcept {
     if (vertical.empty() || horizontal.empty() || candela.size() != vertical.size() * horizontal.size()) return 0.0f;
+    // NaN fails every range check below and the angle search would read past the table (ADR-1315).
+    if (!std::isfinite(vertical_deg) || !std::isfinite(horizontal_deg)) return 0.0f;
     if (vertical_deg < vertical.front() - 1e-3f || vertical_deg > vertical.back() + 1e-3f) return 0.0f;
     // Fold the horizontal angle by the file's symmetry (LM-63 section 4.x).
     float h = std::fmod(horizontal_deg, 360.0f);

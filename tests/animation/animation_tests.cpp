@@ -8,7 +8,9 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <limits>
 #include <numbers>
+#include <vector>
 
 using namespace gamut;
 using namespace gamut::animation;
@@ -75,6 +77,31 @@ struct Rig {
 };
 
 } // namespace
+
+TEST_CASE("channel sampling: a non-finite time holds the first key instead of reading past the keys") {
+    // A NaN time compares false with every key, so the key search used to land on the last key and
+    // then read key n + 1 out of bounds (ADR-1315). sample() clamps the time, but std::clamp passes
+    // NaN through, so a NaN animator clock reached the same read.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    for (const Interpolation mode : {Interpolation::Step, Interpolation::Linear}) {
+        const Channel ch = translation_x(0, mode, {0, 1, 2}, {5, 10, 20});
+        CHECK(sample_vec3(ch, nan).x == 5.0f);
+        CHECK(sample_vec3(ch, inf).x == 20.0f);
+        CHECK(sample_vec3(ch, -inf).x == 5.0f);
+    }
+    Channel cub{.node = 0, .path = Path::Translation, .interpolation = Interpolation::CubicSpline, .times = {0, 1}};
+    cub.values = {0, 0, 0, 3, 0, 0, 0, 0, 0, /*key1*/ 0, 0, 0, 1, 0, 0, 0, 0, 0};
+    CHECK(sample_vec3(cub, nan).x == 3.0f);
+    Channel rot{.node = 0, .path = Path::Rotation, .interpolation = Interpolation::Linear, .times = {0, 1}};
+    rot.values = {0, 0, 0, 1, 0, 1, 0, 0};
+    const Quat q = sample_quat(rot, nan);
+    CHECK(q.w == doctest::Approx(1.0f));
+    const Clip clip{.name = "c", .duration = 2, .channels = {translation_x(0, Interpolation::Linear, {0, 1, 2}, {5, 10, 20})}};
+    std::vector<NodePose> pose(1);
+    sample(clip, nan, pose);
+    CHECK(pose[0].translation.x == 5.0f);
+}
 
 TEST_CASE("channel sampling: step, linear and cubic spline") {
     const Channel step = translation_x(0, Interpolation::Step, {0, 1, 2}, {0, 10, 20});
