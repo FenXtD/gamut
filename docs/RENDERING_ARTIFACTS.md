@@ -86,8 +86,7 @@ or camera; Low = minor or edge case):
 | D7 | Background pixels beside a moving object take its dilated motion and fetch history from another part of the background; D5's footprint did not cover them, so the wrong value stayed inside the clip box and faded at the blend rate | High | tracked `ghost_mae` 23.4 / 38.3, `ghost_max` 114 / 129 (after D5) | Reduced (ADR-1291) |
 | D5 | Behind moving objects the 3x3 farthest-depth disocclusion footprint finds background beside the object's trailing edge and keeps its history: a striped trail along the whole path on high-contrast backgrounds | High | tracked `ghost_mae` 29.1 / 46.8, `ghost_energy` 0.24 / 0.41 | Reduced; residual in "Remaining" |
 
-Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan stair-stepping, distant texture
-softness, reflections of moving objects, glass and rain residue at low presets.
+Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan stair-stepping, reflections of moving objects, glass and rain residue at low presets.
 
 ## Fixes
 
@@ -190,10 +189,16 @@ Measured, not fixed (numbers from the same baseline):
   short history of freshly uncovered pixels.
 - Still-camera shimmer percentiles under TAAU rose slightly with D8 (fence `flicker_p99` 27.3 -> 29.0, means equal).
 - Moving cut-out at Low@0.5: `object_mae` 44.9 (40.4 before D7, which restarts its holes from the current frame).
-- Sub-pixel fence coverage without TAA: Medium (FXAA) `coverage_ratio` 0.41, Low (MSAA 4x) 0.59; TAA 0.76.
+- D6, sub-pixel fence coverage without TAA: Medium (FXAA) `coverage_ratio` 0.41, Low (MSAA 4x) 0.59; TAA 0.76.
+  Medium with 4x MSAA was measured (same suite, lavapipe): fence `coverage_ratio` 0.41 to 0.59, `edge_mae` 29.3 to
+  16.9, PSNR 15.5 to 21.0, SSIM 0.64 to 0.90, pan `pan_error_step_p99` 188 to 72, specular edge 8.5 to 5.9. The
+  default is unchanged: the cost falls on every Medium user and cannot be judged on a software rasteriser (lavapipe's
+  specular frame rose from 5.9 to 43 ms, which says nothing about a real GPU). Open until a hardware cost measurement
+  or an explicit preset decision.
 - Pan stair-stepping: `pan_error_step_p99` 169 at High, 188 at Medium, 171-253 at half resolution.
-- Distant texture softness under TAA: `detail_ratio_far` 0.235 at High vs 0.519 at Medium (no TAA); 0.08-0.12 at
-  half resolution.
+- `detail_ratio_far` reads 0.235 at High vs 0.519 at Medium, but this is not softness: the Laplacian ratio counts
+  aliasing as detail, and against the supersampled reference High is the more accurate (`far_mae` 3.39 vs 3.91).
+  The ratio is only meaningful together with the error. Half resolution (0.08-0.12) is genuinely softer.
 - Dynamic resolution at High: the upscaler at 0.7 settles at a mean error of 17.2 (8.3 native). The recovery after
   the scale rises is fixed (ADR-1292: `mae_restore_f0` 15.7 to 11.8, `mae_restore_f5` 12.2 to 8.9). Low and Medium at
   0.7 have no TAA and upscale bilinearly: 27.7 and 28.8.
