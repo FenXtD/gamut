@@ -13787,3 +13787,20 @@ ADR-1339 left three gaps in the Interactable behaviour: an object behind a thin 
 - Doors and terminals behind walls are no longer offered, and a focused object is visible without script code.
 - An object whose centre is hidden but whose edge shows is not offered. Children of the object are not tinted, and a colour a script sets while the highlight is on is replaced when it goes off. Several players still share one message box (no per-viewport prompts).
 - No script API change (the fields are reached through `entity:get`/`entity:set`).
+
+### ADR-1341: Exact-volume buoyancy for capsules and cylinders, and floating ragdolls
+
+**Status:** Accepted
+
+**Context:**
+Buoyancy (ADR-0095) asks Jolt for each body's submerged volume. Jolt answers exactly for spheres, boxes and convex hulls, but its generic convex implementation, which capsules and cylinders use, takes the shape's bounding box: a half-density disc (r 1 m, 0.5 m tall, 1.57 m^3 against a 2 m^3 box) floated 5 cm too high with only 40% under water, and a lying capsule at a quarter density showed 17% under instead of 25%. Ragdoll bones are separate Jolt bodies outside the body list buoyancy walked, so a drowned or knocked-out character sank through the water like a stone or hung above it.
+
+**Decision:**
+- **Sampled volume:** a dynamic body whose shape (under any rotate, scale or centre-of-mass decorator) is a capsule, tapered capsule or cylinder gets a cached grid of 16 x 16 x 16 cells over its local bounds, kept where Jolt's `CollidePoint` puts the cell centre inside the shape. Jolt's exact `GetVolume()` is shared equally over the kept cells, so the total is exact. Each step a cell counts the fraction `clamp(0.5 - d / w, 0, 1)` of itself, `d` being its centre's height over the wave plane and `w` the cell's width across the plane normal, so the submerged volume changes smoothly rather than in layers as the body bobs. The centre of buoyancy is the weighted mean of the counted cells, relative to the centre of mass like `Body::GetSubmergedVolume`; the result goes to the same `ApplyBuoyancyImpulse`. The grid is rebuilt when the body's shape changes and dropped after ten seconds out of the water.
+- **Ragdolls:** the bones of every ragdoll whose bodies are in the physics system and dynamic (Passive and Powered) float the same way, and report water contacts and `water_entered`/`water_exited` events under the bone's entity.
+
+**Alternatives:** slicing the shape analytically (circular segments of tilted discs) was rejected: tilted capsule and cylinder caps make a closed form long and error-prone, while the grid is exact in total volume, close in submerged volume (the tests hold a half-density disc to 1.5 cm of its exact depth) and costs a few thousand multiply-adds per body per step. Replacing the collision shape with a hull for buoyancy only was rejected: hulls of round shapes need many points to match the volume and still differ from what collides.
+
+**Consequences:**
+- Round floaters (barrels, logs, buoys, capsule characters, ragdolls) ride at the depth their density gives.
+- Capsules and cylinders that are children of a compound collider still use their bounding box (the compound sums its children through Jolt). 2D bodies still do not float.

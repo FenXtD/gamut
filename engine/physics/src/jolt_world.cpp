@@ -29,6 +29,8 @@
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
+#include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -985,16 +987,93 @@ private:
     // Gerstner sum the renderer draws). Fluid density is physical: Jolt's buoyancy factor is
     // density_fluid / density_body = density * volume / mass. Entering and leaving the water
     // emit gameplay events ("water_entered" / "water_exited", target = the body, sender = the water).
+    //
+    // Jolt's submerged volume is exact for spheres, boxes and hulls but takes the bounding box of
+    // capsules and cylinders, so those (and ragdoll bones, mostly capsules) use a cached grid of
+    // cells inside the shape instead (ADR-1341): Jolt's exact volume shared out over the cells,
+    // each cell counted by how far it is under the plane across its width, so the force stays
+    // smooth as a body bobs.
+    struct FloatSamples {
+        JPH::RefConst<JPH::Shape> shape;
+        std::vector<JPH::Vec3> points; // cell centres relative to the centre of mass
+        JPH::Vec3 cell{JPH::Vec3::sZero()};
+        float volume{0};
+        std::uint64_t seen{0};
+    };
+    std::unordered_map<std::uint64_t, FloatSamples> float_samples_;
+    std::uint64_t float_frame_{0};
+
+    static bool needs_float_samples(const JPH::Shape* shape) {
+        while (shape && shape->GetType() == JPH::EShapeType::Decorated)
+            shape = static_cast<const JPH::DecoratedShape*>(shape)->GetInnerShape();
+        if (!shape) return false;
+        const JPH::EShapeSubType t = shape->GetSubType();
+        return t == JPH::EShapeSubType::Capsule || t == JPH::EShapeSubType::TaperedCapsule || t == JPH::EShapeSubType::Cylinder;
+    }
+
+    static constexpr int kFloatCells = 16; // per axis of the local bounds
+
+    static void build_float_samples(FloatSamples& fs, const JPH::Shape* shape) {
+        fs.shape = shape;
+        fs.points.clear();
+        const JPH::AABox bounds = shape->GetLocalBounds();
+        fs.cell = bounds.GetSize() / static_cast<float>(kFloatCells);
+        for (int x = 0; x < kFloatCells; ++x)
+            for (int y = 0; y < kFloatCells; ++y)
+                for (int z = 0; z < kFloatCells; ++z) {
+                    const JPH::Vec3 p = bounds.mMin + fs.cell * JPH::Vec3(x + 0.5f, y + 0.5f, z + 0.5f);
+                    JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> hit;
+                    shape->CollidePoint(p, JPH::SubShapeIDCreator(), hit);
+                    if (hit.HadHit()) fs.points.push_back(p);
+                }
+        fs.volume = shape->GetVolume();
+    }
+
+    // Total and submerged volume and the centre of buoyancy relative to the centre of mass, like
+    // Body::GetSubmergedVolume.
+    static void sampled_submerged_volume(const FloatSamples& fs, const JPH::Body& body, JPH::RVec3Arg surface_point,
+                                         JPH::Vec3Arg normal, float& total, float& submerged, JPH::Vec3& center) {
+        total = fs.volume;
+        submerged = 0;
+        center = JPH::Vec3::sZero();
+        if (fs.points.empty() || !(fs.volume > 0)) return;
+        const JPH::Quat rot = body.GetRotation();
+        const JPH::Vec3 n_local = rot.Conjugated() * normal;
+        const float d0 = JPH::Vec3(body.GetCenterOfMassPosition() - surface_point).Dot(normal);
+        const float width = std::max(std::abs(n_local.GetX()) * fs.cell.GetX() + std::abs(n_local.GetY()) * fs.cell.GetY() +
+                                         std::abs(n_local.GetZ()) * fs.cell.GetZ(),
+                                     1e-6f);
+        const float w = fs.volume / static_cast<float>(fs.points.size());
+        JPH::Vec3 sum = JPH::Vec3::sZero();
+        for (const JPH::Vec3& p : fs.points) {
+            const float f = std::clamp(0.5f - (d0 + p.Dot(n_local)) / width, 0.0f, 1.0f);
+            if (f <= 0) continue;
+            submerged += w * f;
+            sum += p * (w * f);
+        }
+        if (submerged > 0) center = rot * (sum / submerged);
+    }
+
     void apply_buoyancy(scene::Scene& scene, float dt) {
         std::unordered_map<std::uint64_t, WaterContact> now;
         const std::vector<gameplay::WaterVolume> volumes = gameplay::water_volumes(scene);
+        ++float_frame_;
         if (!volumes.empty() && dt > 0) {
             auto& bi = system_->GetBodyInterface();
             const JPH::Vec3 gravity = system_->GetGravity();
             std::vector<JPH::BodyID> wake;
-            for (auto& [key, b] : bodies_) {
-                if (b.motion != JPH::EMotionType::Dynamic) continue;
-                const JPH::AABox box = bi.GetTransformedShape(b.id).GetWorldSpaceBounds();
+            // Dynamic bodies, then the bones of simulated ragdolls (ADR-1341).
+            std::vector<std::pair<std::uint64_t, JPH::BodyID>> floaters;
+            for (const auto& [key, b] : bodies_)
+                if (b.motion == JPH::EMotionType::Dynamic) floaters.emplace_back(key, b.id);
+            for (const auto& [root, r] : ragdolls_) {
+                if (!r.ragdoll) continue;
+                for (const RagdollBody& bone : r.bones)
+                    if (!bone.id.IsInvalid() && bi.IsAdded(bone.id) && bi.GetMotionType(bone.id) == JPH::EMotionType::Dynamic)
+                        floaters.emplace_back(bone.entity.bits(), bone.id);
+            }
+            for (const auto& [key, body_id] : floaters) {
+                const JPH::AABox box = bi.GetTransformedShape(body_id).GetWorldSpaceBounds();
                 const JPH::Vec3 c = box.GetCenter();
                 const gameplay::WaterVolume* vol = nullptr;
                 for (const auto& v : volumes)
@@ -1007,13 +1086,21 @@ private:
                 const gameplay::WaveSample ws = gameplay::sample_volume(*vol, {c.GetX(), c.GetZ()});
                 const float surface = vol->center.y + ws.height;
                 if (box.mMin.GetY() >= surface) continue;
-                JPH::BodyLockWrite lock(system_->GetBodyLockInterface(), b.id);
+                JPH::BodyLockWrite lock(system_->GetBodyLockInterface(), body_id);
                 if (!lock.Succeeded()) continue;
                 JPH::Body& body = lock.GetBody();
                 const float inv_mass = body.GetMotionProperties()->GetInverseMass();
                 float total = 0, submerged = 0;
                 JPH::Vec3 center_of_buoyancy;
-                body.GetSubmergedVolume(JPH::RVec3(c.GetX(), surface, c.GetZ()), to_jolt(ws.normal), total, submerged, center_of_buoyancy);
+                const JPH::RVec3 surface_point(c.GetX(), surface, c.GetZ());
+                if (needs_float_samples(body.GetShape())) {
+                    FloatSamples& fs = float_samples_[key];
+                    if (fs.shape.GetPtr() != body.GetShape()) build_float_samples(fs, body.GetShape());
+                    fs.seen = float_frame_;
+                    sampled_submerged_volume(fs, body, surface_point, to_jolt(ws.normal), total, submerged, center_of_buoyancy);
+                } else {
+                    body.GetSubmergedVolume(surface_point, to_jolt(ws.normal), total, submerged, center_of_buoyancy);
+                }
                 if (!(submerged > 0) || !(total > 0) || !(inv_mass > 0)) continue;
                 const gameplay::WaterComponent& w = *vol->water;
                 const float buoyancy = std::max(w.density, 0.0f) * total * inv_mass;
@@ -1029,7 +1116,7 @@ private:
                     mp->SetLinearVelocityClamped(flow + (mp->GetLinearVelocity() - flow) * keep);
                     mp->SetAngularVelocityClamped(mp->GetAngularVelocity() * keep);
                 }
-                if (!body.IsActive()) wake.push_back(b.id);
+                if (!body.IsActive()) wake.push_back(body_id);
                 WaterContact wc;
                 wc.water = vol->entity;
                 wc.submerged = fraction;
@@ -1039,6 +1126,7 @@ private:
             }
             for (const JPH::BodyID id : wake) bi.ActivateBody(id);
         }
+        std::erase_if(float_samples_, [&](const auto& kv) { return float_frame_ - kv.second.seen > 600; }); // out of the water for 10 s at 60 Hz
         // Enter/exit events in entity order (deterministic).
         std::vector<std::uint64_t> entered, exited;
         for (const auto& [k, wc] : now)

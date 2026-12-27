@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: capsules and cylinders in water displace their own volume instead of their bounding box (a half-density disc floated 5 cm too high), and simulated ragdolls now float (ADR-1341).
 - Added: Interactables are hidden by walls (Line Of Sight; triggers do not block), light up while they can be used (Highlight, Highlight Color) and show every player's prompt, each named, when two players have one in reach (ADR-1340).
 - Added: an Interactable behaviour for scripts. Players see a prompt for the one object in reach (and, optionally, in front of them) and press or hold Interact to use it, with cooldown, one-use and priority settings; scripts get `on_interact(by)` and the `interacted`, `interacted_with`, `interact_focus` and `interact_blur` events, and Luau gains `entity:interact`, `entity:interact_focus` and `entity:interactable_state` (script API 1.6) (ADR-1339).
 - Added: the Dungeon Crawler sample's Keeper runs a visual graph (`scripts/keeper_log.vgraph`) that counts its lines on the HUD, checked by the sample CTest; Visual scripting is Usable (ADR-1338).

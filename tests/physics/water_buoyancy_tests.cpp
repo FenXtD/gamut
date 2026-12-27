@@ -183,3 +183,93 @@ TEST_CASE("buoyancy: bodies ride FFT ocean waves at the surface the spectrum rep
     CHECK(lo > -1.5f);
     CHECK(worst < 0.25f);
 }
+
+namespace {
+
+Entity rounded(Scene& scene, ColliderComponent::Shape shape, float radius, float height, float mass, math::Vec3 at,
+               math::Quat rotation = {}) {
+    const Entity e = scene.create("Float");
+    scene.world().get<Transform>(e)->position = at;
+    scene.world().get<Transform>(e)->rotation = rotation;
+    ColliderComponent c;
+    c.shape = shape;
+    c.radius = radius;
+    c.height = height;
+    scene.world().add<ColliderComponent>(e, c);
+    RigidBodyComponent rb;
+    rb.mass = mass;
+    scene.world().add<RigidBodyComponent>(e, rb);
+    return e;
+}
+
+} // namespace
+
+TEST_CASE("buoyancy: cylinders and capsules displace their own volume, not their bounding box (ADR-1341)") {
+    Scene scene;
+    pool(scene);
+    // A flat disc (r 1 m, 0.5 m tall) at half density floats with its centre on the surface; the
+    // bounding box (2 x 0.5 x 2 = 2 m^3 for 1.57 m^3) used to lift it about 5 cm too high.
+    constexpr float kPi = 3.14159265f;
+    const float disc_mass = 500.0f * kPi * 1.0f * 0.5f;
+    const Entity disc = rounded(scene, ColliderComponent::Shape::Cylinder, 1.0f, 0.5f, disc_mass, {-4, 1, 0});
+    // A lying capsule (r 0.3 m, 1.6 m long) at a quarter density floats a quarter under.
+    const float r = 0.3f, cyl = 1.6f - 2 * r;
+    const float cap_volume = 4.0f / 3.0f * kPi * r * r * r + kPi * r * r * cyl;
+    const Entity cap = rounded(scene, ColliderComponent::Shape::Capsule, r, 1.6f, 250.0f * cap_volume, {4, 1, 0},
+                               math::Quat::axis_angle({0, 0, 1}, kPi / 2));
+    auto world = make_world();
+    for (int i = 0; i < 900; ++i) world->step(scene, kDt);
+    CHECK(std::abs(scene.world().get<Transform>(disc)->position.y) < 0.015f);
+    CHECK(world->water_contact(disc).submerged == doctest::Approx(0.5f).epsilon(0.03));
+    CHECK(world->water_contact(cap).submerged == doctest::Approx(0.25f).epsilon(0.06));
+    // Mass = density x submerged volume at rest: the capsule's centre sits above the surface.
+    const float cy = scene.world().get<Transform>(cap)->position.y;
+    CHECK(cy > 0.03f);
+    CHECK(cy < r);
+    CHECK(world->linear_velocity(cap).y == doctest::Approx(0.0f).epsilon(0.02));
+}
+
+TEST_CASE("buoyancy: simulated ragdolls float by their bones (ADR-1341)") {
+    register_components();
+    auto drop = [](float total_mass) {
+        Scene scene;
+        pool(scene);
+        const Entity root = scene.create("Character");
+        scene.world().get<Transform>(root)->position = {0, 0.5f, 0};
+        const Entity hips = scene.create("Hips", root);
+        scene.world().get<Transform>(hips)->position = {0, 1.0f, 0};
+        const Entity spine = scene.create("Spine", hips);
+        scene.world().get<Transform>(spine)->position = {0, 0.15f, 0};
+        const Entity chest = scene.create("Chest", spine);
+        scene.world().get<Transform>(chest)->position = {0, 0.2f, 0};
+        const Entity head = scene.create("Head", chest);
+        scene.world().get<Transform>(head)->position = {0, 0.3f, 0};
+        for (const float s : {1.0f, -1.0f}) {
+            const Entity ul = scene.create(s > 0 ? "UpperLeg.L" : "UpperLeg.R", hips);
+            scene.world().get<Transform>(ul)->position = {s * 0.1f, -0.05f, 0};
+            const Entity ll = scene.create(s > 0 ? "LowerLeg.L" : "LowerLeg.R", ul);
+            scene.world().get<Transform>(ll)->position = {0, -0.43f, 0};
+            const Entity ft = scene.create(s > 0 ? "Foot.L" : "Foot.R", ll);
+            scene.world().get<Transform>(ft)->position = {0, -0.42f, 0};
+        }
+        REQUIRE(make_humanoid_ragdoll(scene, root) > 4);
+        auto& rc = *scene.world().get<RagdollComponent>(root);
+        rc.mode = RagdollComponent::Mode::Passive;
+        rc.total_mass = total_mass;
+        auto world = make_world();
+        gameplay::Simulation sim(kDt);
+        add_physics_systems(sim, *world);
+        for (int i = 0; i < 480; ++i) sim.tick(scene, kDt);
+        const float y = scene.world_matrix(hips).transform_point({}).y;
+        const WaterContact c = world->water_contact(hips);
+        return std::pair{y, c};
+    };
+    const auto [light_y, light_c] = drop(15.0f);
+    CHECK(light_y > -0.6f);
+    CHECK(light_y < 0.6f);
+    CHECK(!light_c.water.is_null());
+    CHECK(light_c.submerged > 0.0f);
+    const auto [heavy_y, heavy_c] = drop(400.0f);
+    CHECK(heavy_y < -3.0f); // denser than water: sinks
+    CHECK(heavy_c.submerged == doctest::Approx(1.0f));
+}
