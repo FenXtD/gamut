@@ -1671,6 +1671,66 @@ TEST_CASE("behaviours: a Conversation with auto_advance moves on by itself but w
     CHECK(g.scene.world().get<ConversationComponent>(keeper)->conversations == 1);
 }
 
+TEST_CASE("behaviours: a Conversation shows in the game's own authored dialogue box (ADR-1377)") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    (void)g.player_2d({0, 0.6f});
+    // The game's box: a canvas with a panel whose parts are nested and coloured by the author.
+    const Entity canvas = g.scene.create("Story UI");
+    g.scene.world().add<gameui::UiCanvasComponent>(canvas);
+    const Entity box = g.scene.create("Scroll", canvas);
+    g.scene.world().add<gameui::UiRectComponent>(box);
+    const Entity inner = g.scene.create("Inner", box);
+    g.scene.world().add<gameui::UiRectComponent>(inner);
+    const auto part = [&](const char* name, Entity parent) {
+        const Entity e = g.scene.create(name, parent);
+        g.scene.world().add<gameui::UiRectComponent>(e);
+        g.scene.world().add<gameui::UiTextComponent>(e).color = {0.2f, 0.1f, 0.05f, 1};
+        return e;
+    };
+    const Entity speaker = part("Speaker", box);
+    const Entity text = part("Text", inner);
+    const Entity choice1 = part("Choice 1", inner);
+    const Entity choice2 = part("Choice 2", inner);
+    const Entity keeper = g.sprite("Keeper", {1, 0.5f});
+    auto& cv = g.scene.world().add<ConversationComponent>(keeper);
+    cv.script = "Keeper: Hello there.\n* Left -> l\n* Right -> r\n# l\nKeeper: Left it is.\n# r\nKeeper: Right it is.\n";
+    cv.text_speed = 0;
+    cv.press_to_talk = false;
+    cv.box = "Scroll";
+    const auto txt = [&](Entity e) { return g.scene.world().get<gameui::UiTextComponent>(e)->text; };
+    const auto shown = [&](Entity e) { return g.scene.world().get<gameui::UiRectComponent>(e)->visible; };
+    g.scene.world().get<Transform>(g.scene.find_by_name("Player"))->position = {20, 0.6f, 0}; // out of range
+    g.run(3);
+    CHECK_FALSE(shown(box)); // hidden until a conversation uses it
+    g.scene.world().get<Transform>(g.scene.find_by_name("Player"))->position = {0, 0.6f, 0};
+    g.run(5);
+    REQUIRE(g.scene.world().get<ConversationComponent>(keeper)->talking);
+    CHECK(shown(box));
+    CHECK(txt(speaker) == "Keeper");
+    CHECK(txt(text) == "Hello there.");
+    CHECK(g.scene.world().get<gameui::UiTextComponent>(text)->color.r == doctest::Approx(0.2f)); // authored colour kept
+    // The built-in box never appears.
+    const Entity builtin = g.scene.find_by_name("Dialogue (Conversation)");
+    CHECK((builtin.is_null() || g.scene.children(builtin).empty() ||
+           !g.scene.world().get<gameui::UiRectComponent>(g.scene.children(builtin).front())->visible));
+    g.hold("E", 3);
+    g.run(2);
+    CHECK(txt(choice1) == "> Left");
+    CHECK(txt(choice2).find("Right") != std::string::npos);
+    g.hold("S", 3);
+    g.run(1);
+    CHECK(txt(choice2) == "> Right");
+    g.hold("E", 3);
+    g.run(2);
+    CHECK(txt(text) == "Right it is.");
+    CHECK_FALSE(shown(choice1));
+    g.hold("E", 3);
+    g.run(3);
+    CHECK_FALSE(g.scene.world().get<ConversationComponent>(keeper)->talking);
+    CHECK_FALSE(shown(box));
+}
+
 TEST_CASE("behaviours: a Conversation plays a screenplay with choices, variables, events and speakers") {
     Game g;
     g.ground_2d({0, -0.5f}, {40, 1});

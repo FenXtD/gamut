@@ -278,6 +278,7 @@ struct ScriptHost::Impl {
         // #voice= clips analysed for lip sync, by path (null: unreadable, warned once).
         std::unordered_map<std::string, std::shared_ptr<const animation::VoiceEnvelope>> voices;
         bool dialogue_shown{false};
+        Entity dialogue_custom; // the authored box on screen, if any (ADR-1377)
         // Interactable (ADR-1339): the Interactable each player would use now.
         std::unordered_map<Entity, Entity, ecs::EntityHash> interact_focus;
     bool start_pending{false};

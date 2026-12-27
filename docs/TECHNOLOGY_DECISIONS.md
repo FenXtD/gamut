@@ -14314,3 +14314,13 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** 3D touches follow the visible shapes. 2D (Box2D) has no equivalent yet, so 2D behaviours and entities without colliders still use bounds; two mesh colliders never report touching (Jolt does not collide mesh pairs), and shapes are taken from the last physics sync, so a scale changed this frame applies next step. Tests: `touching tests real collider shapes...` (physics) and `behaviours: 3D touches use the real collider shapes, not their bounds`.
 
+### ADR-1377: Conversations can use an authored dialogue box
+
+**Status:** Accepted
+
+**Context:** The Conversation behaviour always drew its own built-in box, so a game could not give its dialogue its own look without writing a script. The known-limitations entry also still said that movement was not locked while talking, which has been untrue since ADR-0354.
+
+**Decision:** `ConversationComponent::box` holds the name of a UI element. When it is set and the element exists, the dialogue goes into that element's descendants named Speaker, Text, Choice 1 to Choice 6 and Hint, found at any depth. Their authored colours are kept, the selected choice is marked with a "> " prefix, empty parts are hidden, and the box is visible only while its conversation is open. If the name is missing or is not a UI element, the built-in box is used and a warning is reported once.
+
+**Consequences:** Dialogue presentation can be designed in the UI editor with no code. The selection marker is still a text prefix, not a separate highlight style.
+

@@ -390,6 +390,10 @@ struct ConversationComponent {
     // The player's own controls (movement, looking, jumping, shooting, its scripts' input) are
     // held while the conversation is open; the dialogue keys still work (ADR-0354).
     bool lock_player{true};
+    // Name of a UI element the game authored to show this conversation in (ADR-1377); empty = the
+    // built-in box. Its descendants named Speaker, Text, Choice 1..Choice 6 and Hint receive the
+    // text and keep their own fonts, colours and layout; it is visible only while in use.
+    std::string box;
     // runtime
     bool inside{false};
     bool talking{false};

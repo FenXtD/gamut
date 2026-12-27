@@ -19,6 +19,7 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <limits>
 #include <mutex>
 
@@ -276,6 +277,10 @@ void register_behaviour_components() {
             .field(&CV::sound, "sound", {.tooltip = "Played when each line appears", .hint = "audio"})
             .field(&CV::gaze, "gaze", {.tooltip = "Participants with Eyes look at whoever is speaking"})
             .field(&CV::lock_player, "lock_player", {.tooltip = "The player cannot move, look or act while talking"})
+            .field(&CV::box, "box",
+                   {.tooltip = "Name of your own UI element to show the conversation in (children named Speaker, Text, "
+                               "Choice 1-6 and Hint); empty = the built-in box",
+                    .advanced = true})
             .commit();
         using IN = InteractableComponent;
         scene::Schema<IN>("Interactable", cat)
@@ -2404,11 +2409,11 @@ Entity child_named(Scene& s, Entity parent, std::string_view name) {
     return {};
 }
 
-void set_ui_text(Scene& s, Entity e, std::string_view text, math::Color color = {1, 1, 1, 1}) {
+void set_ui_text(Scene& s, Entity e, std::string_view text, std::optional<math::Color> color = math::Color{1, 1, 1, 1}) {
     if (e.is_null()) return;
     if (auto* t = s.world().get<gameui::UiTextComponent>(e)) {
         if (t->text != text) t->text = std::string(text);
-        t->color = color;
+        if (color) t->color = *color;
     }
     if (auto* r = s.world().get<gameui::UiRectComponent>(e)) r->visible = !text.empty();
 }
@@ -2460,38 +2465,63 @@ void hide_dialogue_box(Scene& s) {
     if (auto* r = s.world().get<gameui::UiRectComponent>(s.children(root).front())) r->visible = false;
 }
 
-void draw_dialogue(ScriptHost::Impl& h, Scene& s, const ScriptHost::Impl::Behaviours::Talk& t) {
-    const Entity box = dialogue_box(s);
+// A descendant of `root` by name, nearest first (custom dialogue boxes nest their parts freely).
+Entity descendant_named(Scene& s, Entity root, std::string_view name) {
+    std::vector<Entity> queue{root};
+    for (std::size_t i = 0; i < queue.size() && i < 4096; ++i) {
+        for (const Entity c : s.children(queue[i])) {
+            if (const auto* n = s.world().get<scene::Name>(c); n && n->value == name) return c;
+            queue.push_back(c);
+        }
+    }
+    return {};
+}
+
+// `custom` is an authored box (ADR-1377): its parts are found at any depth and keep their colours.
+void draw_dialogue(ScriptHost::Impl& h, Scene& s, const ScriptHost::Impl::Behaviours::Talk& t, Entity custom = {}) {
+    const Entity box = custom.is_null() ? dialogue_box(s) : custom;
     if (auto* r = s.world().get<gameui::UiRectComponent>(box)) r->visible = true;
+    const auto part = [&](std::string_view name) {
+        return custom.is_null() ? child_named(s, box, name) : descendant_named(s, box, name);
+    };
+    // Empty parts of an authored box are hidden so its own frames around them disappear too.
+    const auto put = [&](Entity e, std::string_view text, std::optional<math::Color> color = math::Color{1, 1, 1, 1}) {
+        set_ui_text(s, e, text, color);
+        if (!custom.is_null() && !e.is_null())
+            if (auto* r = s.world().get<gameui::UiRectComponent>(e)) r->visible = !text.empty();
+    };
     const gameplay::DialogueRunner& run = *t.runner;
     const bool choosing = run.state() == gameplay::DialogueState::Choice;
-    const math::Color accent{1.0f, 0.78f, 0.38f, 1};
-    const math::Color dim{0.75f, 0.78f, 0.85f, 1};
+    const std::optional<math::Color> keep;
+    const std::optional<math::Color> accent = custom.is_null() ? std::optional(math::Color{1.0f, 0.78f, 0.38f, 1}) : keep;
+    const std::optional<math::Color> dim = custom.is_null() ? std::optional(math::Color{0.75f, 0.78f, 0.85f, 1}) : keep;
     if (choosing) {
-        set_ui_text(s, child_named(s, box, "Speaker"), run.line().speaker_label, accent);
-        set_ui_text(s, child_named(s, box, "Text"), {});
+        put(part("Speaker"), run.line().speaker_label, accent);
+        put(part("Text"), {});
         const auto& ch = run.choices();
         for (int i = 0; i < kMaxChoices; ++i) {
-            const Entity e = child_named(s, box, "Choice " + std::to_string(i + 1));
+            const Entity e = part("Choice " + std::to_string(i + 1));
             if (i >= static_cast<int>(ch.size())) {
-                set_ui_text(s, e, {});
+                put(e, {});
                 continue;
             }
             const bool sel = i == t.selected;
-            set_ui_text(s, e, (sel ? "> " : "   ") + ch[static_cast<std::size_t>(i)].text, sel ? accent : dim);
+            put(e, (sel ? "> " : "   ") + ch[static_cast<std::size_t>(i)].text, sel ? accent : dim);
         }
-        set_ui_text(s, child_named(s, box, "Hint"), "W/S choose   " + interact_key(h) + " select", dim);
+        put(part("Hint"), "W/S choose   " + interact_key(h) + " select", dim);
         return;
     }
-    for (int i = 0; i < kMaxChoices; ++i) set_ui_text(s, child_named(s, box, "Choice " + std::to_string(i + 1)), {});
+    for (int i = 0; i < kMaxChoices; ++i) put(part("Choice " + std::to_string(i + 1)), {});
     const std::string& full = run.line().text;
     const std::string shown = full.substr(0, utf8_prefix(full, static_cast<std::size_t>(t.shown)));
-    set_ui_text(s, child_named(s, box, "Speaker"), run.line().speaker_label, accent);
+    put(part("Speaker"), run.line().speaker_label, accent);
     // the narrator's lines (no speaker) are set in a softer colour
-    set_ui_text(s, child_named(s, box, "Text"), shown.empty() ? std::string(" ") : shown,
-                run.line().speaker.empty() ? math::Color{0.82f, 0.85f, 0.92f, 1} : math::Color{1, 1, 1, 1});
+    put(part("Text"), shown.empty() ? std::string(" ") : shown,
+                !custom.is_null() ? keep
+                : run.line().speaker.empty() ? std::optional(math::Color{0.82f, 0.85f, 0.92f, 1})
+                                             : std::optional(math::Color{1, 1, 1, 1}));
     const bool waiting = run.state() == gameplay::DialogueState::Waiting;
-    set_ui_text(s, child_named(s, box, "Hint"), waiting ? std::string{} : interact_key(h) + " continue", dim);
+    put(part("Hint"), waiting ? std::string{} : interact_key(h) + " continue", dim);
 }
 
 void set_expression(Scene& s, Entity speaker, int expression) {
@@ -2813,12 +2843,33 @@ void conversations(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
     const Entity on = b.talking;
     auto it = on.is_null() ? b.talks.end() : b.talks.find(on);
     const bool open = it != b.talks.end() && it->second.runner && it->second.runner->active();
+    // Authored boxes (ADR-1377) are shown only while their conversation is open.
+    Entity custom;
+    if (open)
+        if (const auto* oc = s.world().get<ConversationComponent>(on); oc && !oc->box.empty()) {
+            custom = s.find_by_name(oc->box);
+            if (!custom.is_null() && !s.world().has<gameui::UiRectComponent>(custom)) {
+                warn_once(h, on, std::format("Conversation '{}': box '{}' is not a UI element; using the built-in box", name_of(s, on), oc->box));
+                custom = {};
+            } else if (custom.is_null()) {
+                warn_once(h, on, std::format("Conversation '{}': no UI element named '{}'; using the built-in box", name_of(s, on), oc->box));
+            }
+        }
+    for (const Entity c : list)
+        if (const auto* cc = s.world().get<ConversationComponent>(c); cc && !cc->box.empty()) {
+            const Entity e = s.find_by_name(cc->box);
+            if (e != custom)
+                if (auto* r = s.world().get<gameui::UiRectComponent>(e)) r->visible = false;
+        }
     if (open) {
-        draw_dialogue(h, s, it->second);
+        draw_dialogue(h, s, it->second, custom);
+        if (!custom.is_null()) hide_dialogue_box(s);
         b.dialogue_shown = true;
+        b.dialogue_custom = custom;
     } else if (b.dialogue_shown) {
         hide_dialogue_box(s);
         b.dialogue_shown = false;
+        b.dialogue_custom = {};
     }
     // lock_player: the talking player's controls rest until the conversation ends
     const auto* oc = open ? s.world().get<ConversationComponent>(on) : nullptr;
