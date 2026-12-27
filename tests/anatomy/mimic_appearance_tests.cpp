@@ -27,6 +27,7 @@ TEST_CASE("MIMIC look: .gbody look and hair lines round-trip next to the design"
     l.skin.hair_color = {0.3f, 0.2f, 0.1f};
     l.flat_color = {0.5f, 0.4f, 0.3f};
     l.texture_size = 1024;
+    l.wrinkles = true; // ADR-1383
     l.hair_style = mimic::HairStyle::Bob;
     l.hair_length = 1.3f;
     l.hair_density = 0.8f;
@@ -204,4 +205,17 @@ TEST_CASE("MIMIC look: the skin occlusion map darkens the lip line and leaves th
     MESSAGE("occlusion: lip line " << rim << ", forehead " << forehead);
     CHECK(forehead > 0.8);
     CHECK(rim < forehead - 0.25);
+}
+
+// ADR-1383: "look.wrinkles 1" bakes the expression wrinkle maps with the textures.
+TEST_CASE("MIMIC look: look.wrinkles bakes the wrinkle maps with the textures (ADR-1383)") {
+    mimic::Look l;
+    l.texture_size = 256;
+    CHECK_FALSE(mimic::generate(mimic::Design{}, l, true).wrinkles.ok());
+    l.wrinkles = true;
+    CHECK(mimic::write_look(l).find("look.wrinkles 1") != std::string::npos);
+    const Body b = mimic::generate(mimic::Design{}, l, true);
+    CHECK(b.wrinkles.ok());
+    l.texture_size = 0; // no textures, no wrinkle maps
+    CHECK_FALSE(mimic::generate(mimic::Design{}, l, true).wrinkles.ok());
 }

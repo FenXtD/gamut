@@ -1127,6 +1127,7 @@ struct Look {
     // exporters apply anatomy::pose(body, look.pose).
     PoseEdit pose;
     std::uint32_t texture_size{0};                        // skin maps; 0 = flat colours, else 256 .. 8192
+    bool wrinkles{false}; // "look.wrinkles 1": with textures, also bake the expression wrinkle maps (ADR-0696, ADR-1383)
     std::array<float, 3> flat_color{0.80f, 0.66f, 0.56f}; // linear skin colour without textures
     [[nodiscard]] bool operator==(const Look&) const noexcept = default;
 };

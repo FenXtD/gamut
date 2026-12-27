@@ -1038,12 +1038,17 @@ look.tone 0.45
 look.warmth 0.5
 look.iris 0.32 0.22 0.12
 look.textures 2048
+look.wrinkles 1
 hair.style short
 hair.length 1
 ```
 
 API: `mimic::Look`, `write_look`, `parse_look`, `generate(design, look, textures)`,
 `preview_colors(body)` and `preview_indices(body, masked)` in `gamut/anatomy/mimic.hpp`.
+
+`look.wrinkles 1` (Creator: Export card, Expression wrinkles; `gamut body --textures N --wrinkles`)
+also bakes the expression wrinkle maps with the saved textures (ADR-1383), which Gamut blends as the
+face moves (ADR-1381). The preview never bakes them.
 
 ## Fitting a face to a photo (ADR-0670)
 

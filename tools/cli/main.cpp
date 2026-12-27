@@ -562,6 +562,7 @@ int cmd_body(const std::vector<std::string>& a) {
         .flag("list", "print the presets, poses, expressions and sliders, then exit")
         .flag("no-clips", "do not copy the starter clip library")
         .flag("no-poses", "do not add the Pose_* clips")
+        .flag("wrinkles", "MIMIC with --textures: also bake the expression wrinkle maps Gamut blends at run time (ADR-1383)")
         .flag("runtime-correctives", "MIMIC: store the pose-corrective network for run-time evaluation in Gamut (ADR-1378)");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
     if (auto st = p.parse(a); !st) return error(st.error().message + "\n" + p.help());
@@ -1114,6 +1115,7 @@ int cmd_body(const std::vector<std::string>& a) {
         if (hair_color) look.hair_color = *hair_color;
         anatomy::mimic::BakeOptions bake;
         bake.skin_size = std::uint32_t(std::strtoul(p.get("textures").c_str(), nullptr, 10));
+        bake.wrinkles = p.has("wrinkles");
         const std::string spec = p.has("look") ? p.get("look") : std::string{};
         std::size_t at = 0;
         while (at < spec.size()) {

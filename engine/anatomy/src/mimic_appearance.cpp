@@ -100,6 +100,7 @@ std::string write_look(const Look& l) {
     three("makeup.lip_color", l.skin.makeup.lip_color, d.skin.makeup.lip_color);
     three("makeup.blush_color", l.skin.makeup.blush_color, d.skin.makeup.blush_color);
     if (l.texture_size != d.texture_size) out += std::format("look.textures {}\n", l.texture_size);
+    if (l.wrinkles != d.wrinkles) out += std::format("look.wrinkles {}\n", l.wrinkles ? 1 : 0);
     if (l.hair_style != d.hair_style)
         out += std::format("hair.style {}\n", hair_style_names()[std::size_t(l.hair_style)]);
     one("hair.length", l.hair_length, d.hair_length);
@@ -146,6 +147,7 @@ Look random_look(std::uint64_t seed, const Look& keep) {
     };
     Look l;
     l.texture_size = keep.texture_size;
+    l.wrinkles = keep.wrinkles;
     SkinLook& k = l.skin;
     k.seed = seed;
     k.tone = std::clamp(uni() * 0.81f + 0.16f, 0.0f, 1.0f);
@@ -348,6 +350,10 @@ LookResult parse_look(std::string_view text) {
                 warn("'look.textures' needs 0 or a power of two 256 .. 8192");
             else
                 l.texture_size = std::uint32_t(v);
+        } else if (key == "look.wrinkles") {
+            std::uint64_t v = l.wrinkles ? 1 : 0;
+            whole(v, 1);
+            l.wrinkles = v != 0;
         } else if (key == "hair.style") {
             const auto names = hair_style_names();
             const auto it = f.size() == 2 ? std::find(names.begin(), names.end(), f[1]) : names.end();
@@ -453,6 +459,7 @@ Body generate(const Design& design, const Look& look, bool textures,
         o.skin_size = look.texture_size;
         o.eye_size = std::min<std::uint32_t>(512, look.texture_size);
         o.mouth_size = std::min<std::uint32_t>(512, look.texture_size);
+        o.wrinkles = look.wrinkles;
         if (bake_materials(body, look.skin, o)) return body;
     }
     // Untextured: flat skin, hair-coloured brows and (texture-free) iris.

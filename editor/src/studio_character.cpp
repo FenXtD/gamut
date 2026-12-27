@@ -492,6 +492,8 @@ bool mimic_controls(CreatorState& s) {
             if (kSize[i] == l.texture_size) at = i;
         if (ImGui::Combo(kit::prop("Saved maps"), &at, kSizes, 4)) l.texture_size = kSize[at], committed = true;
         kit::tooltip("Procedural skin, eye and mouth maps baked when saving (2048: about 3 s)");
+        if (l.texture_size != 0 && ImGui::Checkbox(kit::prop("Expression wrinkles"), &l.wrinkles)) committed = true;
+        if (l.texture_size != 0) kit::tooltip("Bake animated wrinkle maps that the renderer blends as the face moves");
         if (ImGui::Checkbox(kit::prop("Preview maps"), &s.preview_textures)) committed = true;
         kit::tooltip("Bake small maps for the preview (about 0.2 s after each change)");
         kit::end_props();
@@ -998,6 +1000,7 @@ void Editor::draw_character_creator() {
             } else if (!holding) {
                 mimic::Look shown = s.look;
                 shown.texture_size = s.preview_textures ? 256u : 0u;
+                shown.wrinkles = false; // baked on Save only
                 built = mimic::generate(s.design, shown, s.preview_textures);
                 s.mimic_dressed = true;
             }

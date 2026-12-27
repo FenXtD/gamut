@@ -14433,3 +14433,19 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 
 **Consequences:** Reshaped characters collide at their visible size. Ragdolls, baked crowds and the first-person eye height still use the authored proportions.
 
+### ADR-1383: MIMIC characters opt into wrinkle maps from the Creator and CLI
+
+**Status:** Accepted
+
+**Context:** Expression wrinkle maps (ADR-0696) were baked only by `mimic::bake_wrinkles` or `BakeOptions::wrinkles` in code. The Character Creator, `.gbody` files and `gamut body` had no way to ask for them, so the run-time blending of ADR-1381 never reached a character made with the tools.
+
+**Decision:**
+- `mimic::Look::wrinkles` (default off), written and read as `look.wrinkles 0|1`, sets `BakeOptions::wrinkles` when `generate` bakes textures. Random looks keep it like the texture size.
+- The Creator's Export card shows an Expression wrinkles checkbox when maps are saved. The preview bake leaves it off to stay interactive.
+- `gamut body --textures N --wrinkles` bakes them on the command line.
+
+**Alternatives considered:** Always baking wrinkles with textures would add bake time and six full-size maps plus four masks to every textured export, also for targets that cannot blend them.
+
+**Tests:** `tests/anatomy/mimic_appearance_tests.cpp` (`gamut_anatomy_tests`): the look round trip includes `look.wrinkles`, and `generate` bakes wrinkle maps only with the flag and textures.
+
+**Consequences:** Saved MIMIC characters can carry wrinkle maps that Gamut renders. Exports stay as before unless the option is set.
