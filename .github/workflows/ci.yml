@@ -179,6 +179,9 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then export GAMUT_REQUIRE_GPU=1 SDL_VIDEO_DRIVER=offscreen; fi
           # One test process per core, and the GPU, editor and Studio suites split into shards
           # (ADR-1312): as single processes they set the length of the whole step on lavapipe.
+          # Debug keeps two processes: at one per core the lavapipe-backed GPU and Studio shards
+          # oversubscribed the runner and both Debug jobs hit the 120-minute limit (ADR-1312).
+          if [ "${{ matrix.build_type }}" = "Debug" ]; then export GAMUT_CTEST_JOBS=2; fi
           tools/ci/ctest.sh --test-dir build -C ${{ matrix.build_type }}
       - name: GPU backend report
         shell: bash

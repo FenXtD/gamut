@@ -11,6 +11,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [0.3.0-rc.1] - 2026-12-27
 
+- Build and release: CI's Debug jobs run two test processes again; one per core made them hit the 120-minute limit, while Release kept the gain (Linux Release test step 71 to 41 minutes) (ADR-1312).
 - Tests: parallel test sandboxes no longer see the source checkout's git repository, the expression-evaluator timing case runs alone, the UDP peer-limit test waits for both sides of the handshake, the microphone real-time test waits for its reader thread, and the convolver's real-time budget scales in sanitizer builds (ADR-1326).
 - Fixed: `entity:world_to_tile` raises an error for points outside the tile coordinate range or with NaN components, instead of returning a meaningless cell; 2D navigation grids clamp far-away obstacles and path ends without an out-of-range conversion (ADR-1325).
 - Tests (experimental embodiment): the quadruped test rig had its limb flexion and abduction limits swapped (hocks and elbows could flex 5 degrees); fixed, with a quadruped push sweep, and the quadruped push test raised from 15 to 50 N s (ADR-1324).

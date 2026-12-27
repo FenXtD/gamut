@@ -13283,7 +13283,7 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Release command:** `release.py prepare X.Y.Z` does the CMake and CHANGELOG edits of a release and prints the remaining git commands.
 
 **Consequences:**
-- **Not measured yet:** the expected gain is that the Linux test step drops from about an hour towards the length of its longest shard, and a release from a green commit no longer spends 50 minutes re-testing. These are expectations until the next CI and release runs measure them, and the next release-history entry records the real times.
+- **Measured (run 52072555693, 2026-12-27, against run 50626591975 on 2026-12-20):** the Test step took 41 min on Linux Release (was 71) and 16 min on macOS Release (was 10). Debug got worse with one process per core: Windows Debug took 52 min (was 30), and Linux and macOS Debug hit the 120-minute job limit with the anatomy and groom suites unfinished (were 56 and 63 min). The software-rendered GPU and Studio shards oversubscribed the runner: each Debug Studio shard took 43-44 min. Debug therefore runs two test processes again (`GAMUT_CTEST_JOBS=2` in ci.yml), and Release keeps one per core. The release-workflow gain is still unmeasured until a release runs.
 - **Shard startup:** each shard creates its own device and editor, so each pays a few seconds of startup.
 - **Order-dependent tests:** a test that only passed because an earlier case in the same process set something up now fails when it lands first in a shard. That is a test bug the split exposes.
 - **Short release path:** the GPU suites then ran on CI's Release and Debug builds, not on the packaged RelWithDebInfo binaries.
