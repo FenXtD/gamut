@@ -180,6 +180,10 @@ void register_components() {
             .field(&ClothComponent::wind_drag, "wind_drag", {.min = 0, .max = 10, .speed = 0.01f})
             .field(&ClothComponent::turbulence, "turbulence", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Gusts and flutter"})
             .field(&ClothComponent::double_sided, "double_sided", {.tooltip = "Draw the back face too"})
+            .field(&ClothComponent::self_collision, "self_collision",
+                   {.tooltip = "Keep the sheet from passing through itself (folds, piles, capes)"})
+            .field(&ClothComponent::self_distance, "self_distance",
+                   {.min = 0, .max = 1, .speed = 0.001f, .tooltip = "Gap kept between its own particles (m); 0 = grid spacing"})
             .field(&ClothComponent::layer, "layer", {.min = 0, .max = 15, .hint = "physics_layer"})
             .field(&ClothComponent::mask, "mask", {.hint = "physics_layers"})
             .commit();

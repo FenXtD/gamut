@@ -89,27 +89,34 @@ TEST_CASE("budget: ten walls of 32 pieces shatter and their debris settles") {
 }
 
 TEST_CASE("budget: sixteen 24 x 24 cloths (10,000 particles) simulate") {
-    auto world = make_world();
-    Scene scene;
-    ground(scene);
-    for (int i = 0; i < 16; ++i) {
-        const Entity e = scene.create("Banner");
-        scene.world().get<Transform>(e)->position = {static_cast<float>(i % 4) * 3.0f, 3.0f, static_cast<float>(i / 4) * 3.0f};
-        scene.world().add<scene::MeshRendererComponent>(e);
-        ClothComponent c;
-        c.size = {2, 2};
-        c.segments_x = c.segments_y = 24;
-        scene.world().add<ClothComponent>(e, c);
+    for (const bool self : {false, true}) {
+        CAPTURE(self);
+        auto world = make_world();
+        Scene scene;
+        ground(scene);
+        for (int i = 0; i < 16; ++i) {
+            const Entity e = scene.create("Banner");
+            scene.world().get<Transform>(e)->position = {static_cast<float>(i % 4) * 3.0f, 3.0f,
+                                                         static_cast<float>(i / 4) * 3.0f};
+            scene.world().add<scene::MeshRendererComponent>(e);
+            ClothComponent c;
+            c.size = {2, 2};
+            c.segments_x = c.segments_y = 24;
+            c.self_collision = self; // ADR-1284 cost
+            scene.world().add<ClothComponent>(e, c);
+        }
+        world->step(scene, kDt); // creates the soft bodies
+        CHECK(world->stats().cloths == 16u);
+        CHECK(world->stats().cloth_particles == 16u * 25u * 25u);
+        constexpr int kSteps = 120;
+        const auto t0 = Clock::now();
+        for (int i = 0; i < kSteps; ++i)
+            world->step(scene, kDt);
+        const double step_ms = ms_since(t0) / kSteps;
+        MESSAGE("cloth: 16 cloths, " << world->stats().cloth_particles << " particles, self-collision " << self << ": "
+                                     << step_ms << " ms per step");
+        CHECK(step_ms < 400.0);
     }
-    world->step(scene, kDt); // creates the soft bodies
-    CHECK(world->stats().cloths == 16u);
-    CHECK(world->stats().cloth_particles == 16u * 25u * 25u);
-    constexpr int kSteps = 120;
-    const auto t0 = Clock::now();
-    for (int i = 0; i < kSteps; ++i) world->step(scene, kDt);
-    const double step_ms = ms_since(t0) / kSteps;
-    MESSAGE("cloth: 16 cloths, " << world->stats().cloth_particles << " particles: " << step_ms << " ms per step");
-    CHECK(step_ms < 400.0);
 }
 
 TEST_CASE("budget: thirty-two cars drive on their suspension") {

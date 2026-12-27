@@ -4,6 +4,7 @@
 #include "internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace gamut::physics {
@@ -94,6 +95,93 @@ std::shared_ptr<const scene::ProceduralMesh> cloth_mesh(const ClothGrid& grid, c
     }
     auto published = scene::publish_mesh(std::move(m));
     return published ? *published : nullptr;
+}
+
+float cloth_spacing(const ClothComponent& c, math::Vec3 scale) {
+    const float sx = std::abs(c.size.x * scale.x) / static_cast<float>(std::clamp(c.segments_x, 1u, 128u));
+    const float sy = std::abs(c.size.y * scale.y) / static_cast<float>(std::clamp(c.segments_y, 1u, 128u));
+    return std::min(sx, sy);
+}
+
+namespace {
+std::uint32_t cell_hash(std::int64_t x, std::int64_t y, std::int64_t z, std::uint32_t buckets) {
+    const auto h = static_cast<std::uint64_t>((x * 92837111) ^ (y * 689287499) ^ (z * 283923481));
+    return static_cast<std::uint32_t>(h % buckets);
+}
+} // namespace
+
+std::uint32_t cloth_self_collide(const std::vector<math::Vec3>& rest, const std::vector<std::uint8_t>& pinned,
+                                 std::vector<math::Vec3>& pos, std::vector<math::Vec3>& vel, float distance,
+                                 ClothSelfScratch& s) {
+    const std::size_t n = std::min({rest.size(), pos.size(), vel.size()});
+    if (n < 2 || !(distance > 0) || !std::isfinite(distance)) return 0;
+    // Dense spatial hash (Teschner et al. 2003): cells of `distance`, twice as many buckets as
+    // particles, counting sort into one array.
+    const auto buckets = static_cast<std::uint32_t>(2 * n);
+    const float inv = 1.0f / distance;
+    s.cells.resize(n);
+    s.cell_start.assign(buckets + 1, 0);
+    s.entries.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        auto& c = s.cells[i];
+        for (int a = 0; a < 3; ++a) c[a] = static_cast<std::int64_t>(std::floor(pos[i][a] * inv));
+        ++s.cell_start[cell_hash(c[0], c[1], c[2], buckets)];
+    }
+    for (std::uint32_t b = 1; b <= buckets; ++b) s.cell_start[b] += s.cell_start[b - 1];
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& c = s.cells[i];
+        s.entries[--s.cell_start[cell_hash(c[0], c[1], c[2], buckets)]] = static_cast<std::uint32_t>(i);
+    }
+    const float d2 = distance * distance;
+    // Pairs closer than two contact distances at rest are the sheet's own neighbourhood: the
+    // stretch, shear and bend constraints own those, and pushing them would stiffen every fold.
+    const float near2 = 4.0f * d2;
+    std::uint32_t resolved = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        // Cells are `distance` wide, so every particle within reach lies in this cell or the one
+        // on the near side along each axis: 8 cells, each hashed bucket visited once.
+        const auto& c = s.cells[i];
+        std::array<std::int64_t, 3> side{};
+        for (int a = 0; a < 3; ++a)
+            side[a] = pos[i][a] * inv - static_cast<float>(c[a]) < 0.5f ? c[a] - 1 : c[a] + 1;
+        std::array<std::uint32_t, 8> nb{};
+        std::size_t nbn = 0;
+        for (int corner = 0; corner < 8; ++corner) {
+            const std::uint32_t b = cell_hash(corner & 1 ? side[0] : c[0], corner & 2 ? side[1] : c[1],
+                                              corner & 4 ? side[2] : c[2], buckets);
+            const auto end = nb.begin() + static_cast<std::ptrdiff_t>(nbn);
+            if (std::find(nb.begin(), end, b) == end) nb[nbn++] = b;
+        }
+        const float wi = i < pinned.size() && pinned[i] ? 0.0f : 1.0f;
+        for (std::size_t q = 0; q < nbn; ++q) {
+            for (std::uint32_t k = s.cell_start[nb[q]]; k < s.cell_start[nb[q] + 1]; ++k) {
+                const std::uint32_t j = s.entries[k];
+                if (j <= i) continue;
+                const math::Vec3 d = pos[j] - pos[i];
+                const float len2 = math::dot(d, d);
+                if (len2 >= d2 || len2 < 1e-14f) continue;
+                const math::Vec3 r = rest[j] - rest[i];
+                if (math::dot(r, r) < near2) continue;
+                const float wj = j < pinned.size() && pinned[j] ? 0.0f : 1.0f;
+                const float w = wi + wj;
+                if (w <= 0) continue;
+                const float len = std::sqrt(len2);
+                const math::Vec3 nrm = d * (1.0f / len);
+                const math::Vec3 push = nrm * ((distance - len) / w);
+                pos[i] -= push * wi;
+                pos[j] += push * wj;
+                // Inelastic: the pair stops approaching (no bounce, tangential speed kept).
+                const float vn = math::dot(vel[j] - vel[i], nrm);
+                if (vn < 0) {
+                    const math::Vec3 dv = nrm * (vn / w);
+                    vel[i] += dv * wi;
+                    vel[j] -= dv * wj;
+                }
+                ++resolved;
+            }
+        }
+    }
+    return resolved;
 }
 
 bool cloth_same_shape(const ClothComponent& a, const ClothComponent& b) {

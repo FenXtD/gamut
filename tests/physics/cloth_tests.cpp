@@ -64,6 +64,8 @@ TEST_CASE("cloth rest mesh is a double-sided grid in the local XY plane") {
     CHECK(m->normals.front().z == doctest::Approx(1.0f));
     CHECK(m->normals.back().z == doctest::Approx(-1.0f));
     c.double_sided = false;
+    c.self_collision = true;
+    c.self_distance = 0.03f;
     CHECK(cloth_rest_mesh(c)->positions.size() == 15u);
     c.size = {0, 1};
     CHECK(cloth_rest_mesh(c) == nullptr);
@@ -220,4 +222,60 @@ TEST_CASE("Cloth serializes through the component registry") {
     });
     CHECK(found);
     (void)e;
+}
+
+namespace {
+// Particle pairs closer than `d` whose rest positions are at least two grid cells apart: places
+// where the sheet has passed into itself.
+std::size_t interpenetrations(Scene& scene, Entity e, const ClothComponent& c, float d) {
+    const auto* pm = scene.world().get<scene::ProceduralMeshComponent>(e);
+    REQUIRE(pm);
+    const std::size_t cols = c.segments_x + 1, n = cols * (c.segments_y + 1);
+    REQUIRE(pm->mesh->positions.size() >= n);
+    std::size_t bad = 0;
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = i + 1; j < n; ++j) {
+            const long di = static_cast<long>(i % cols) - static_cast<long>(j % cols);
+            const long dj = static_cast<long>(i / cols) - static_cast<long>(j / cols);
+            if (std::abs(di) < 2 && std::abs(dj) < 2) continue;
+            const math::Vec3 v = pm->mesh->positions[i] - pm->mesh->positions[j];
+            bad += math::dot(v, v) < d * d;
+        }
+    return bad;
+}
+} // namespace
+
+TEST_CASE("cloth self-collision keeps a sheet piling on the floor from passing through itself (ADR-1284)") {
+    const auto pile = [](bool self, std::uint32_t& contacts) {
+        Scene scene;
+        auto world = make_world();
+        const Entity floor = scene.create("Floor");
+        scene.world().get<Transform>(floor)->position = {0, -0.5f, 0};
+        scene.world().add<ColliderComponent>(floor, ColliderComponent{.size = {20, 1, 20}});
+        ClothComponent c;
+        c.size = {1.0f, 2.4f};
+        c.segments_x = 10;
+        c.segments_y = 24; // 0.1 m spacing
+        c.bend_compliance = 0.2f;
+        c.self_collision = self;
+        // Top edge pinned 1.3 m up: the lower 1.1 m of the curtain folds onto the floor.
+        const Entity e = cloth(scene, {0, 1.3f - 1.2f, 0}, c);
+        world->step(scene, kDt);
+        world->add_cloth_impulse(e, {0, -0.8f, 0}, {0, 0, 1.5f}, 0.4f); // start the fold one way
+        contacts = 0;
+        for (int i = 0; i < 300; ++i) {
+            world->step(scene, kDt);
+            contacts += world->cloth_state(e).self_contacts;
+        }
+        return interpenetrations(scene, e, c, 0.05f);
+    };
+    std::uint32_t contacts_off = 0, contacts_on = 0;
+    const std::size_t off = pile(false, contacts_off), on = pile(true, contacts_on);
+    MESSAGE("close non-neighbour pairs without self-collision " << off << ", with " << on << "; contacts "
+                                                                << contacts_on);
+    CHECK(contacts_off == 0);
+    CHECK(contacts_on > 0);
+    CHECK(off > 20); // layers lying on the floor overlap
+    CHECK(on * 10 <= off);
+    CHECK(on <= 2);
 }

@@ -495,6 +495,7 @@ public:
             write_world_pose(scene, e, c.position, world_pose(scene, e).rotation);
         }
         write_vehicle_wheels(scene);
+        self_collide_cloths(dt);
         write_cloths(scene);
         read_ragdolls();
         check_joints(dt);
@@ -2535,6 +2536,11 @@ private:
         Pose pose;                       // entity pose the pins were last driven to
         std::vector<math::Vec3> local;   // scratch: particles in entity space
         std::vector<math::Vec3> normals; // scratch for cloth_mesh
+        // Self-collision (ADR-1284): scaled rest positions, particle scratch and the hash.
+        std::vector<math::Vec3> self_rest, self_pos, self_vel;
+        math::Vec3 self_scale{0, 0, 0};
+        ClothSelfScratch self_scratch;
+        std::uint32_t self_contacts{0};
         std::string reason;
         std::uint64_t seen{0};
         bool wrote{false};
@@ -2752,6 +2758,49 @@ private:
         }
     }
 
+    // After the solver (ADR-1284): sheets with self_collision push their own particles apart.
+    // Particles live in the body's frame, where the scale is baked into the rest shape, so rest
+    // and current distances are both in metres.
+    void self_collide_cloths(float dt) {
+        if (cloths_.empty() || dt <= 0) return;
+        GAMUT_PROFILE_SCOPE("physics.cloth_self");
+        const auto& bi = system_->GetBodyInterface();
+        for (auto& [key, c] : cloths_) {
+            c.self_contacts = 0;
+            if (c.id.IsInvalid() || !c.comp.self_collision || !bi.IsActive(c.id)) continue;
+            const float spacing = cloth_spacing(c.comp, c.pose.scale);
+            const float dist =
+                c.comp.self_distance > 0 && std::isfinite(c.comp.self_distance) ? c.comp.self_distance : spacing;
+            if (!(dist > 0)) continue;
+            if (c.self_rest.size() != c.grid.rest.size() || !nearly_equal(c.self_scale, c.pose.scale, 1e-6f)) {
+                c.self_rest.resize(c.grid.rest.size());
+                for (std::size_t i = 0; i < c.grid.rest.size(); ++i)
+                    c.self_rest[i] = c.grid.rest[i] * c.pose.scale;
+                c.self_scale = c.pose.scale;
+            }
+            JPH::BodyLockWrite lock(system_->GetBodyLockInterface(), c.id);
+            if (!lock.Succeeded()) continue;
+            auto* mp = static_cast<JPH::SoftBodyMotionProperties*>(lock.GetBody().GetMotionProperties());
+            auto& verts = mp->GetVertices();
+            const std::size_t n = std::min(verts.size(), c.self_rest.size());
+            c.self_pos.resize(n);
+            c.self_vel.resize(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                c.self_pos[i] = from_jolt(verts[i].mPosition);
+                c.self_vel[i] = from_jolt(verts[i].mVelocity);
+            }
+            // Two passes: one push can move a particle into a third; the second settles most.
+            for (int pass = 0; pass < 2; ++pass)
+                c.self_contacts +=
+                    cloth_self_collide(c.self_rest, c.grid.pinned, c.self_pos, c.self_vel, dist, c.self_scratch);
+            if (c.self_contacts == 0) continue;
+            for (std::size_t i = 0; i < n; ++i) {
+                verts[i].mPosition = to_jolt(c.self_pos[i]);
+                verts[i].mVelocity = to_jolt(c.self_vel[i]);
+            }
+        }
+    }
+
     // After the solver: the simulated surface becomes the entity's mesh (entity-local space).
     void write_cloths(scene::Scene& scene) {
         if (cloths_.empty()) return;
@@ -2796,6 +2845,7 @@ private:
         s.particles = static_cast<std::uint32_t>(c.grid.rest.size());
         s.pinned = c.grid.pinned_count;
         s.sleeping = !system_->GetBodyInterface().IsActive(c.id);
+        s.self_contacts = c.self_contacts;
         return s;
     }
 

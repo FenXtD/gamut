@@ -348,6 +348,11 @@ struct ClothComponent {
     float wind_drag{1.0f};            // aerodynamic coefficient (0 = wind ignored)
     float turbulence{0.35f};          // 0..1: gust and flutter strength relative to `wind`
     bool double_sided{true};          // also draw the back with its own normals
+    // Self-collision (ADR-1284): particles keep `self_distance` apart (0 = the grid spacing), so a
+    // sheet folding onto itself stacks instead of passing through. Pairs closer than that at rest
+    // are skipped; pinned particles never move.
+    bool self_collision{false};
+    float self_distance{0.0f};
     std::uint32_t layer{0};
     std::uint32_t mask{kAllLayers};
     friend bool operator==(const ClothComponent&, const ClothComponent&) = default;
@@ -680,7 +685,8 @@ struct ClothState {
     bool sleeping{false};
     std::uint32_t particles{0};
     std::uint32_t pinned{0};
-    std::string reason; // why it is not simulated
+    std::uint32_t self_contacts{0}; // particle pairs pushed apart by self-collision last step (ADR-1284)
+    std::string reason;             // why it is not simulated
 };
 
 struct VehicleInput {
