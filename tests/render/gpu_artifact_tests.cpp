@@ -841,29 +841,44 @@ TEST_CASE("gpu artifacts: render scale changes keep a stable image") {
     };
     for (const Config& c : configs()) {
         if (c.scale != 1.0f) continue; // the sequence itself moves the scale
-        Rig rig(c, W, H, plain_settings);
-        RenderSettings s = rig.settings();
-        std::vector<double> err;
-        const Frame ref = rig.reference(front_view(), scene, 0);
-        const Mask all = full_mask(ref);
-        for (int f = 0; f < 60; ++f) {
-            const float scale = f < 20 ? 1.0f : f < 40 ? 0.7f : 1.0f;
-            if (s.render_scale != scale) {
-                s.render_scale = scale;
-                rig.renderer().set_settings(s);
+        std::map<std::string, std::map<std::string, double>> got;
+        bool temporal = false;
+        // legacy: before ADR-1292, the history kept its blend rate after the resolution rose
+        for (const bool legacy : {false, true}) {
+            Rig rig(c, W, H, [&](RenderSettings& s) {
+                plain_settings(s);
+                s.taa_rescale_recovery = !legacy;
+            });
+            RenderSettings s = rig.settings();
+            std::vector<double> err;
+            const Frame ref = rig.reference(front_view(), scene, 0);
+            const Mask all = full_mask(ref);
+            for (int f = 0; f < 60; ++f) {
+                const float scale = f < 20 ? 1.0f : f < 40 ? 0.7f : 1.0f;
+                if (s.render_scale != scale) {
+                    s.render_scale = scale;
+                    rig.renderer().set_settings(s);
+                }
+                err.push_back(mae(rig.step(front_view(), scene, f), ref, all));
+                temporal = temporal || rig.renderer().stats().taa;
             }
-            err.push_back(mae(rig.step(front_view(), scene, f), ref, all));
+            auto m = base_metrics(rig);
+            m["mae_before"] = err[19];
+            m["mae_drop_f0"] = err[20];
+            m["mae_drop_f1"] = err[21];
+            m["mae_reduced"] = err[39];
+            m["mae_restore_f0"] = err[40];
+            m["mae_restore_f1"] = err[41];
+            m["mae_restore_f5"] = err[45];
+            m["mae_after"] = err[59];
+            m["spike_drop"] = err[20] - err[39];
+            m["spike_restore"] = err[40] - err[59];
+            record({"dynamic_resolution", legacy ? "1.0-0.7-1.0_legacy" : "1.0-0.7-1.0", c, m});
+            got[legacy ? "legacy" : "recovery"] = m;
         }
-        auto m = base_metrics(rig);
-        m["mae_before"] = err[19];
-        m["mae_drop_f0"] = err[20];
-        m["mae_drop_f1"] = err[21];
-        m["mae_reduced"] = err[39];
-        m["mae_restore_f0"] = err[40];
-        m["mae_restore_f1"] = err[41];
-        m["mae_after"] = err[59];
-        m["spike_drop"] = err[20] - err[39];
-        m["spike_restore"] = err[40] - err[59];
-        record({"dynamic_resolution", "1.0-0.7-1.0", c, m});
+        if (temporal) {
+            // ADR-1292: back at full resolution the image sharpens within a few frames.
+            CHECK(got["recovery"]["mae_restore_f5"] < got["legacy"]["mae_restore_f5"]);
+        }
     }
 }

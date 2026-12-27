@@ -874,6 +874,12 @@ struct RenderSettings {
     // Needs `temporal_upscale`.
     float taa_below_scale{0.0f};
     float taa_blend{0.1f};                // weight of the current frame (0.04..1)
+    // ADR-1292: when the render resolution rises (dynamic resolution recovering, a higher
+    // render_scale), the history holds the lower resolution's softer image at the same output size.
+    // The current frame's weight then restarts at 1/2 and falls as 1/(n+2) until it reaches
+    // taa_blend, so the image sharpens within a few frames instead of the blend rate's twenty-odd.
+    // false: before ADR-1292.
+    bool taa_rescale_recovery{true};
     // Temporal upscaling (ADR-0055): with TAA on and render_scale < 1 (or dynamic resolution
     // lowering it), the resolve reconstructs at output resolution from jittered samples instead of
     // upscaling the internal image bilinearly. Off: the TAA history stays at render resolution.
@@ -1134,6 +1140,7 @@ struct SceneStats {
     std::uint32_t render_width{0}, render_height{0};
     bool taa{false};                   // TAA resolved this frame
     bool taa_by_scale{false};          // ... because the render scale fell below taa_below_scale (ADR-0188)
+    bool taa_rescale_recovery{false};  // ... with a raised current weight after the resolution rose (ADR-1292)
     bool opaque_ssr{false};            // ADR-0199: opaque surfaces traced screen-space reflections
     bool ssgi{false};                  // ADR-0564: unlightmapped surfaces gathered screen-space diffuse GI
     bool ssr_history_capture{false};   // ADR-0250: without TAA, a pass kept last frame's colour and depth for SSR
@@ -1746,6 +1753,9 @@ private:
     bool reactive_valid_[2]{};
     std::uint32_t history_index_{0};
     bool history_valid_{false};
+    // ADR-1292: render size of the last TAA frame and frames since the render resolution rose.
+    std::uint32_t taa_prev_rw_{0}, taa_prev_rh_{0};
+    std::uint32_t taa_rescale_age_{~0u};
     // Camera-cut detection (taa_cut_*): the previous frame's camera, valid after the first render.
     Camera3D cut_prev_camera_{};
     bool cut_prev_valid_{false};

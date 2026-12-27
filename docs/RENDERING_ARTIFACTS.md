@@ -183,7 +183,8 @@ Measured, not fixed (numbers from the same baseline):
 - Pan stair-stepping: `pan_error_step_p99` 169 at High, 188 at Medium, 171-253 at half resolution.
 - Distant texture softness under TAA: `detail_ratio_far` 0.235 at High vs 0.519 at Medium (no TAA); 0.08-0.12 at
   half resolution.
-- Dynamic resolution 1.0 -> 0.7 -> 1.0 at High: the first frame back at full resolution has `mae_restore_f0` 15.7
-  against 8.3 before the drop.
+- Dynamic resolution at High: the upscaler at 0.7 settles at a mean error of 17.2 (8.3 native). The recovery after
+  the scale rises is fixed (ADR-1292: `mae_restore_f0` 15.7 to 11.8, `mae_restore_f5` 12.2 to 8.9). Low and Medium at
+  0.7 have no TAA and upscale bilinearly: 27.7 and 28.8.
 - Glass over a moving background at half-resolution TAAU: `ghost_max` 33-38 (2.5 native).
 - Reflections of moving objects and rain residue at low presets (see the reflection and weather rows of the suite).

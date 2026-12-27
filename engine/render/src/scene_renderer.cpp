@@ -7077,7 +7077,18 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         // Clip box width (in standard deviations): the upscaler's 3x3 render-texel neighbourhood spans
         // several output pixels, so a native-width box clips away detail the history reconstructed
         // from earlier jitter positions (ADR-0142: 2.0 measured best, also under camera motion).
-        tu.params = {S.taa_blend, have_prev ? 1.0f : 0.0f, upscale ? 2.0f : 1.25f, object_motion ? 1.0f : 0.0f};
+        // ADR-1292: a rise in render resolution restarts the current-frame weight at 1/2 (1/(n+2)).
+        if (have_prev && (rw > taa_prev_rw_ || rh > taa_prev_rh_) && taa_prev_rw_ > 0) taa_rescale_age_ = 0;
+        taa_prev_rw_ = rw;
+        taa_prev_rh_ = rh;
+        float blend = S.taa_blend;
+        if (S.taa_rescale_recovery && have_prev && taa_rescale_age_ != ~0u) {
+            blend = std::max(blend, 1.0f / static_cast<float>(taa_rescale_age_ + 2u));
+            stats_.taa_rescale_recovery = blend > S.taa_blend;
+            if (blend <= S.taa_blend) taa_rescale_age_ = ~0u;
+            else ++taa_rescale_age_;
+        }
+        tu.params = {blend, have_prev ? 1.0f : 0.0f, upscale ? 2.0f : 1.25f, object_motion ? 1.0f : 0.0f};
         tu.screen = {1.0f / static_cast<float>(rw), 1.0f / static_cast<float>(rh),
                      1.0f / static_cast<float>(have_prev ? history_w_[prev] : hw),
                      1.0f / static_cast<float>(have_prev ? history_h_[prev] : hh)};
