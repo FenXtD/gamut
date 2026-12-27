@@ -644,6 +644,53 @@ int entity_is_talking(lua_State* L) {
     return 1;
 }
 
+// ---- Interactables (ADR-1339) ----------------------------------------------------------------
+
+// entity:interact([by]) -> true when the entity's Interactable was used now (in reach or not):
+// counts the use, starts its cooldown, plays its sound and sends `interacted` (and
+// `interacted_with` to `by`). False: no Interactable, or disabled, used up (once) or cooling down.
+int entity_interact(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const Entity by = lua_isnoneornil(L, 2) ? Entity{} : check_live(L, 2, s);
+    lua_pushboolean(L, behaviours_interact(host_of(L), s, e, by));
+    return 1;
+}
+
+// player:interact_focus() -> the Interactable this player would use now, or nil.
+int entity_interact_focus(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const Entity f = behaviours_interact_focus(host_of(L), s, e);
+    if (f.is_null()) lua_pushnil(L);
+    else push_entity(L, f);
+    return 1;
+}
+
+// entity:interactable_state() -> {enabled, focused, uses, hold, cooldown} or nil without an
+// Interactable. `hold` is 0..1 of hold_time, `cooldown` the seconds left.
+int entity_interactable_state(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const auto* c = s.world().get<InteractableComponent>(e);
+    if (!c) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 5);
+    lua_pushboolean(L, c->enabled && !(c->once && c->uses > 0));
+    lua_setfield(L, -2, "enabled");
+    lua_pushboolean(L, c->focused);
+    lua_setfield(L, -2, "focused");
+    lua_pushnumber(L, c->uses);
+    lua_setfield(L, -2, "uses");
+    lua_pushnumber(L, c->hold_time > 0 ? std::min(c->hold / c->hold_time, 1.0f) : 0.0f);
+    lua_setfield(L, -2, "hold");
+    lua_pushnumber(L, c->cooldown_left);
+    lua_setfield(L, -2, "cooldown");
+    return 1;
+}
+
 // dialogue.get(name) -> the conversation variable (nil when never set).
 int dialogue_get(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);

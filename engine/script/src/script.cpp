@@ -97,6 +97,9 @@ void open_gamut_libs(lua_State* L) {
                                 {"damage", entity_damage},
                                 {"hurt", entity_hurt},
                                 {"talk", entity_talk},
+                                {"interact", entity_interact},
+                                {"interact_focus", entity_interact_focus},
+                                {"interactable_state", entity_interactable_state},
                                 {"is_talking", entity_is_talking},
                                 {"heal", entity_heal},
                                 {"destructible_state", entity_destructible_state},
@@ -837,6 +840,17 @@ void ScriptHost::dispatch_gameplay_events(scene::Scene& scene) {
             else lua_pushnil(L);
             return 3;
         });
+        // Interactable (ADR-1339): the object's scripts also get on_interact(by).
+        if (ev.name == "interacted" && ev.target == e) {
+            it = h.instances.find(e.bits());
+            if (it == h.instances.end() || it->second.faulted || !scene.world().alive(e)) return;
+            h.route(e);
+            (void)h.call_with(it->second, "on_interact", [&] {
+                if (scene.world().alive(ev.sender) && ev.sender != e) push_entity(L, ev.sender);
+                else lua_pushnil(L);
+                return 1;
+            });
+        }
     };
     for (const auto& ev : pending) {
         if (!ev.target.is_null()) {

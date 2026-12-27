@@ -1738,3 +1738,205 @@ TEST_CASE("behaviours: a Conversation with a broken screenplay reports the line 
     g.run(5);
     CHECK_FALSE(g.scene.world().get<ConversationComponent>(npc)->talking);
 }
+
+// ---- Interactable (ADR-1339) ------------------------------------------------------------------------
+
+namespace {
+std::string shown_message(Scene& s) {
+    const Entity m = s.find_by_name("Message (Trigger)");
+    if (m.is_null() || s.children(m).empty()) return {};
+    const Entity box = s.children(m).front();
+    if (!s.world().get<gameui::UiRectComponent>(box)->visible) return {};
+    for (const Entity c : s.children(box)) return s.world().get<gameui::UiTextComponent>(c)->text;
+    return {};
+}
+} // namespace
+
+TEST_CASE("behaviours: an Interactable is focused in reach, shows its prompt and is used with the interact key") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    const Entity p = g.player_2d({0, 0.6f});
+    const Entity box = g.sprite("Chest", {8, 0.5f});
+    auto& ic = g.scene.world().add<InteractableComponent>(box);
+    ic.prompt = "Press {key} to open";
+    std::vector<std::string> events;
+    std::string by;
+    double uses = 0;
+    gameplay::listen(g.scene, "", [&](Scene&, const gameplay::GameplayEvent& ev) {
+        if (ev.name.rfind("interact", 0) != 0) return;
+        events.push_back(ev.name);
+        if (ev.name == "interacted") {
+            CHECK(ev.target == box);
+            by = ev.payload["by"].as_string_or("");
+            uses = ev.payload["uses"].as_number();
+        }
+        if (ev.name == "interacted_with") {
+            CHECK(ev.target == p);
+            CHECK(ev.payload["target_name"].as_string_or("") == "Chest");
+        }
+    });
+    g.run(10);
+    CHECK_FALSE(g.scene.world().get<InteractableComponent>(box)->focused);
+    g.hold("E", 3); // out of reach: nothing
+    CHECK(events.empty());
+    g.scene.world().get<Transform>(p)->position = {6.5f, 0.6f, 0}; // gap 0.6 m < range 2
+    g.run(5);
+    CHECK(g.scene.world().get<InteractableComponent>(box)->focused);
+    CHECK(shown_message(g.scene) == "Press E to open");
+    REQUIRE(events.size() == 1);
+    CHECK(events[0] == "interact_focus");
+    g.hold("E", 3);
+    CHECK(std::count(events.begin(), events.end(), "interacted") == 1); // one press, one use
+    CHECK(std::count(events.begin(), events.end(), "interacted_with") == 1);
+    CHECK(by == g.scene.uuid(p).to_string());
+    CHECK(uses == 1);
+    g.run(1); // release
+    g.hold("E", 3);
+    CHECK(std::count(events.begin(), events.end(), "interacted") == 2); // usable again without leaving
+    CHECK(g.scene.world().get<InteractableComponent>(box)->uses == 2);
+    g.scene.world().get<Transform>(p)->position = {0, 0.6f, 0};
+    g.run(5);
+    CHECK(events.back() == "interact_blur");
+    CHECK_FALSE(g.scene.world().get<InteractableComponent>(box)->focused);
+    CHECK(shown_message(g.scene).empty());
+    // Disabled: no focus, no prompt, no use.
+    g.scene.world().get<InteractableComponent>(box)->enabled = false;
+    g.scene.world().get<Transform>(p)->position = {6.5f, 0.6f, 0};
+    g.run(5);
+    g.hold("E", 3);
+    CHECK(std::count(events.begin(), events.end(), "interacted") == 2);
+    CHECK(shown_message(g.scene).empty());
+}
+
+TEST_CASE("behaviours: Interactables pick by priority then distance, honour max_angle, once and cooldown") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    g.player_2d({0, 0.6f});
+    const Entity near_e = g.sprite("Near", {1.5f, 0.5f});
+    const Entity far_e = g.sprite("Far", {2.5f, 0.5f});
+    const Entity behind = g.sprite("Behind", {-1.8f, 0.5f});
+    g.scene.world().add<InteractableComponent>(near_e).prompt = "near";
+    g.scene.world().add<InteractableComponent>(far_e).prompt = "far";
+    auto& bc = g.scene.world().add<InteractableComponent>(behind);
+    bc.prompt = "behind";
+    bc.max_angle = 60; // the player faces +X
+    bc.priority = 5;
+    std::vector<Entity> used;
+    gameplay::listen(g.scene, "interacted", [&](Scene&, const gameplay::GameplayEvent& ev) { used.push_back(ev.target); });
+    g.run(5);
+    CHECK(shown_message(g.scene) == "near"); // behind has priority but is out of view
+    g.scene.world().get<InteractableComponent>(behind)->max_angle = 0;
+    g.run(2);
+    CHECK(shown_message(g.scene) == "behind"); // any direction: priority wins over distance
+    g.scene.world().get<InteractableComponent>(behind)->priority = 0;
+    g.run(2);
+    CHECK(shown_message(g.scene) == "near"); // equal priority: the nearest (gaps 0.6 m, 0.9 m and 1.6 m)
+    // once: used up, the next one takes over.
+    auto* nc = g.scene.world().get<InteractableComponent>(near_e);
+    nc->once = true;
+    g.scene.world().get<InteractableComponent>(behind)->enabled = false;
+    g.hold("E", 3);
+    REQUIRE(used.size() == 1);
+    CHECK(used[0] == near_e);
+    g.run(2);
+    CHECK(shown_message(g.scene) == "far");
+    // cooldown: a second press within it does nothing and hides the prompt.
+    g.scene.world().get<InteractableComponent>(far_e)->cooldown = 0.5f;
+    g.hold("E", 2);
+    CHECK(used.size() == 2);
+    g.run(2);
+    CHECK(shown_message(g.scene).empty());
+    g.hold("E", 2);
+    CHECK(used.size() == 2);
+    g.run(40); // > 0.5 s
+    CHECK(shown_message(g.scene) == "far");
+    g.hold("E", 2);
+    CHECK(used.size() == 3);
+    // uses is saved with the scene, so `once` survives a save game.
+    const auto* ser = scene::SerializerRegistry::instance().by_name("Interactable");
+    REQUIRE(ser);
+    const auto saved = ser->save(g.scene.world().get<InteractableComponent>(near_e));
+    CHECK(saved["uses"].as_number() == 1);
+    CHECK(saved["once"].as_bool());
+    InteractableComponent back;
+    REQUIRE(ser->load(&back, saved).ok());
+    CHECK(back.uses == 1);
+    CHECK(back.prompt == "near");
+}
+
+TEST_CASE("behaviours: a hold-to-use Interactable fills while held and fires once per hold") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    (void)g.player_2d({0, 0.6f});
+    const Entity lever = g.sprite("Valve", {1.5f, 0.5f});
+    auto& ic = g.scene.world().add<InteractableComponent>(lever);
+    ic.hold_time = 0.5f;
+    int fired = 0;
+    gameplay::listen(g.scene, "interacted", [&](Scene&, const gameplay::GameplayEvent&) { ++fired; });
+    g.run(3);
+    CHECK(shown_message(g.scene) == "Hold E to interact");
+    g.input.set_key("E", true);
+    g.run(15); // 0.25 s
+    CHECK(fired == 0);
+    CHECK(shown_message(g.scene).rfind("Hold E to interact (", 0) == 0);
+    g.input.set_key("E", false);
+    g.run(2); // letting go resets the hold
+    CHECK(g.scene.world().get<InteractableComponent>(lever)->hold == 0);
+    g.input.set_key("E", true);
+    g.run(40);
+    CHECK(fired == 1);
+    g.run(60); // still held: no repeat
+    CHECK(fired == 1);
+    g.input.set_key("E", false);
+    g.run(2);
+    g.hold("E", 40);
+    CHECK(fired == 2);
+}
+
+TEST_CASE("behaviours: scripts get on_interact and drive Interactables from Luau") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    const Entity p = g.player_2d({0, 0.6f});
+    const Entity door = g.sprite("Door", {1.5f, 0.5f});
+    g.scene.world().add<InteractableComponent>(door).prompt = "Open";
+    std::filesystem::create_directories(g.project.root / "assets" / "scripts");
+    REQUIRE(fs::write_text_atomic(g.project.root / "assets" / "scripts" / "door.luau", R"lua(
+local D = {}
+function D:start() self.count = 0 end
+function D:on_interact(by)
+    self.count = self.count + 1
+    self.entity.name = "Door:" .. self.count .. ":" .. (by and by.name or "nil")
+end
+return D
+)lua").ok());
+    g.scene.world().add<ScriptComponent>(door).script = "scripts/door.luau";
+    g.run(5);
+    g.hold("E", 3);
+    g.run(2);
+    CHECK(g.scene.world().get<scene::Name>(door)->value == "Door:1:Player");
+    auto q = g.host->eval(R"lua(
+local d = scene.find("Door:1:Player")
+local p = scene.find("Player")
+local focus = p:interact_focus()
+local st = d:interactable_state()
+local ok = d:interact(p)
+d:set("Interactable", { enabled = false })
+local off = d:interact()
+return { focus = focus ~= nil and focus.name or "", enabled = st.enabled, focused = st.focused, uses = st.uses,
+         ok = ok, off = off, none = p:interactable_state() == nil, nofocus = d:interact_focus() == nil }
+)lua", &g.scene);
+    if (!q.ok()) FAIL(q.error().message);
+    const auto& v = q.value();
+    CHECK(v["focus"].as_string_or("") == "Door:1:Player");
+    CHECK(v["enabled"].as_bool());
+    CHECK(v["focused"].as_bool());
+    CHECK(v["uses"].as_number() == 1);
+    CHECK(v["ok"].as_bool());
+    CHECK_FALSE(v["off"].as_bool());
+    CHECK(v["none"].as_bool());
+    CHECK(v["nofocus"].as_bool());
+    g.run(3);
+    CHECK(g.scene.world().get<scene::Name>(door)->value == "Door:2:Player"); // entity:interact(p) calls on_interact too
+    CHECK(g.scene.world().get<InteractableComponent>(door)->uses == 2);
+    (void)p;
+}

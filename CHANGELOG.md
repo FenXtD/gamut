@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: an Interactable behaviour for scripts. Players see a prompt for the one object in reach (and, optionally, in front of them) and press or hold Interact to use it, with cooldown, one-use and priority settings; scripts get `on_interact(by)` and the `interacted`, `interacted_with`, `interact_focus` and `interact_blur` events, and Luau gains `entity:interact`, `entity:interact_focus` and `entity:interactable_state` (script API 1.6) (ADR-1339).
 - Added: the Dungeon Crawler sample's Keeper runs a visual graph (`scripts/keeper_log.vgraph`) that counts its lines on the HUD, checked by the sample CTest; Visual scripting is Usable (ADR-1338).
 - Added: a Conversation's **Auto Advance** moves each typed-out line on by itself after that many seconds (choices still wait), and the Dungeon Crawler sample has a Keeper who briefs the hero on every floor with it; Dialogue is Usable again (ADR-1337).
 - Fixed: a curve key with `in` or `out` slopes its tangent mode does not use loaded differently after a save; the unused slopes are now dropped on load, found by the new `tools/fuzz/text_formats_fuzz` sanitizer fuzzer for dialogue, data tables, curves, PO, XLIFF and CSV string sheets and input bindings (ADR-1336).

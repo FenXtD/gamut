@@ -23,6 +23,7 @@ A script is a `.luau` file in `assets/` that returns a table. Each entity with a
 - `M:on_collision_exit(other)`: the contact ended.
 - `M:on_trigger_enter(other)`: `other` entered this trigger collider (or this entity entered a trigger).
 - `M:on_trigger_exit(other)`: it left.
+- `M:on_interact(by)`: the player `by` (nil when a script used it without one) used this entity's Interactable (ADR-1339); `on_event("interacted", {by, by_name, uses}, by)` arrives just before.
 - `M:on_event(name, payload, sender)`: an event from `events.emit` or a Behaviour (`collected`, `died`, `game_won`, ... listed in the [User guide](USER_GUIDE.md#make-a-game-without-code)); `sender` is nil when the sender is gone. Events emitted inside a handler arrive next frame.
 - `M:on_click(button, action)`: a `UiButton` on this entity or a descendant was clicked; `action` is the button's action string.
 - `M:on_value_changed(widget, action, value)`: a slider (number), toggle (boolean) or text field (string) on this entity or a descendant changed.
@@ -112,6 +113,9 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:give_item(other, item, count) -> number`: moves items to another entity's Inventory and returns how many moved.
 - `entity:talk(section?) -> boolean`: starts the entity's Conversation on the next update; false without one or when already talking.
 - `entity:is_talking() -> boolean`
+- `entity:interact(by?) -> boolean`: uses the entity's Interactable now, in reach or not (ADR-1339): counts the use, starts its cooldown, plays its sound and sends `interacted` (and `interacted_with` to `by`); false without one, or when disabled, used up (`once`) or cooling down.
+- `entity:interact_focus() -> Entity?`: on a player, the Interactable it would use now.
+- `entity:interactable_state() -> {enabled, focused, uses, hold, cooldown}?`: `hold` is 0..1 of `hold_time`, `cooldown` the seconds left; nil without an Interactable. Switch one on and off with `entity:set("Interactable", { enabled = false })`.
 
 ### Characters and physics
 

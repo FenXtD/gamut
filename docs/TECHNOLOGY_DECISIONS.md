@@ -13749,3 +13749,22 @@ ADR-1335 left Visual scripting Experimental because no template or sample ran a 
 **Consequences:**
 - **Coverage:** `gamut check` validates a real graph on every build, and a regression in graph compilation or behaviour events fails a sample test.
 - **Small graph:** the sample uses no functions, Delay, custom events or breakpoints; those remain covered by the graph unit tests only.
+
+### ADR-1339: A general Interactable component for scripts
+
+**Status:** Accepted
+
+**Context:** docs/KNOWN_LIMITATIONS.md said "there is no general interactable component for scripts yet". Interaction was the Behaviours Trigger with Press To Use (ADR-0288) and the Conversation's press to talk (ADR-0351). Both run a fixed action, need the player to touch or approach the object, and give scripts only a `triggered` or `talked` event after the fact. A script that wanted "look at the terminal and press E" or "hold E for two seconds to defuse" had to measure distance, read input, show a prompt and stop two prompts fighting each other itself, in every project. Unity has no built-in equivalent (games write their own interactable interface); Godot projects use an area plus a signal. The shared pattern is: candidates in reach, one focused per player, a prompt, press or hold, and a callback.
+
+**Decision:**
+- **Component:** `script::InteractableComponent` ("Interactable", category Behaviours) with `enabled`, `prompt` (`{key}` becomes the bound key, empty = "Press E to interact"), `player_tag`, `range` (metres between bounds, the same boxes the other Behaviours use), `max_angle`, `hold_time`, `cooldown`, `once`, `priority`, `action` (input action, default `interact`), `sound`, `show_prompt` and a saved `uses` count, so `once` survives a save game. Runtime state (focus, hold progress, cooldown) is not saved.
+- **Focus:** every frame each player (an entity an Interactable's tag matches, not dead and not held by a Conversation) focuses at most one Interactable: enabled, not used up, within `range` and, with `max_angle` above 0, within that many degrees of where the player faces (First Person Movement's view, Top Down Movement's facing, Platformer Movement's side, else the entity's -Z axis), measured to the bounds' centre less the angle the bounds cover. The highest `priority` wins, then the smallest gap. Focus changes send `interact_blur` then `interact_focus` to the object, with `{by, by_name}`.
+- **Use:** a press of the action (or holding it for `hold_time`; letting go resets, and a finished hold needs a release before the next one) counts a use, starts the cooldown, plays the sound and sends `interacted {by, by_name, uses}` to the object and `interacted_with {target, target_name}` to the player. Scripts on the object also get the new callback `M:on_interact(by)` right after that `on_event`.
+- **Prompt:** the first player's focused Interactable shows its prompt in the Behaviours' message box, with the hold percentage while held; it hides while cooling down and when the focus is lost.
+- **Luau (API 1.6):** `entity:interact([by])` uses it now, in reach or not (false when missing, disabled, used up or cooling down); `player:interact_focus()` returns what a player would use; `entity:interactable_state()` returns `{enabled, focused, uses, hold, cooldown}`. Enabling and disabling is `entity:set("Interactable", {enabled = false})`.
+
+**Alternatives:** extending Trigger with a "script only" action was rejected: Trigger is touch-based and its message, item and action fields would all be noise for a scripted object. A physics ray from the camera was rejected as the focus test: it needs a 3D collider on every interactable and does not work for 2D games; the reach-plus-angle test works with any bounds and needs no physics.
+
+**Consequences:**
+- Scripts and graphs (through `on_event`) get press, hold, cooldown, one-use and focus events without input or distance code.
+- Focus is not occlusion-tested: an Interactable behind a thin wall within `range` and `max_angle` can be focused. Only one prompt shows at a time (the lowest-index player's), as with Triggers. There is no built-in highlight or outline (scripts react to `interact_focus`).

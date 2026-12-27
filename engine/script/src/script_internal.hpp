@@ -278,6 +278,8 @@ struct ScriptHost::Impl {
         // #voice= clips analysed for lip sync, by path (null: unreadable, warned once).
         std::unordered_map<std::string, std::shared_ptr<const animation::VoiceEnvelope>> voices;
         bool dialogue_shown{false};
+        // Interactable (ADR-1339): the Interactable each player would use now.
+        std::unordered_map<Entity, Entity, ecs::EntityHash> interact_focus;
     bool start_pending{false};
     std::optional<float> best_score; // read from the save folder once
     bool title_shown{false};
@@ -682,7 +684,7 @@ inline constexpr const char* kScriptCallbacks[] = {
     "on_collision_enter", "on_collision_exit", "on_trigger_enter", "on_trigger_exit",
     "on_click",       "on_event",        "on_sequence_event",  "on_net_message",
     "save_state",     "load_state",      "on_task_abort",      "on_value_changed",
-    "on_submit",      "on_cell_loaded",  "on_cell_unloaded",
+    "on_submit",      "on_cell_loaded",  "on_cell_unloaded",   "on_interact",
 };
 
 // Entity members that are not methods ("valid" first); writable ones accept assignment.
@@ -1093,8 +1095,16 @@ bool behaviours_heal(scene::Scene& s, Entity target, float amount, Entity source
 // Conversations (ADR-0351): entity:talk asks the Conversation to start on the next update;
 // dialogue.stop ends the one on screen.
 bool behaviours_talk(scene::Scene& s, Entity e, std::string_view section);
+// entity:interact([by]) (ADR-1339): uses the Interactable now, in reach or not; false when it is
+// missing, disabled, used up (once) or cooling down.
+bool behaviours_interact(ScriptHost::Impl& h, scene::Scene& s, Entity e, Entity by);
+// The Interactable `player` would use now (null when none).
+Entity behaviours_interact_focus(ScriptHost::Impl& h, scene::Scene& s, Entity player);
 void behaviours_stop_talk(ScriptHost::Impl& h, scene::Scene& s);
 int entity_talk(lua_State* L);
+int entity_interact(lua_State* L);
+int entity_interact_focus(lua_State* L);
+int entity_interactable_state(lua_State* L);
 int entity_is_talking(lua_State* L);
 int dialogue_get(lua_State* L);
 int dialogue_set(lua_State* L);

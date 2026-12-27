@@ -67,6 +67,7 @@ any arguments and return `any`: completion and unknown-name checks work, argumen
 | 1.3 | `data.get`, `data.rows`, `data.keys`, `data.columns` (ADR-1153); `ui.safe_area` (ADR-1155); `curve.eval`, `curve.sample`, `curve.range`, `curve.channels` (ADR-1158) | `gamut_script_api_1.3.json` |
 | 1.4 | `entity:set_face_weights`, `entity:face_performance` (ADR-1193); `loc.plural_range`, `loc.plural_range_category` (ADR-1194); `loc.select` (ADR-1196); `audio.define_snapshot`, `audio.start_snapshot`, `audio.stop_snapshot`, `audio.snapshot_weight` (ADR-1238); `physics.query_mask` (ADR-1288); `terrain.paint_detail`, `terrain.set_paint_detail` (ADR-1295); `audio.set_reverb_impulse`, `audio.reverb_impulse` (ADR-1297) | `gamut_script_api_1.4.json` |
 | 1.5 | `entity:embody_state`, `entity:embody_hit`, `entity:embody_injure`, `entity:embody_injury`, `entity:embody_heal`, `entity:embody_step`, `entity:embody_reset` (ADR-1321) | `gamut_script_api_1.5.json` |
+| 1.6 | `entity:interact`, `entity:interact_focus`, `entity:interactable_state` and the `on_interact` callback (ADR-1339) | `gamut_script_api_1.6.json` |
 The repository has no release tag yet, so 1.1 was extended in place by four commits after it was first frozen (2c44a8b, 4d0b22b, f3194ce and the ADR-0205 cloth commit). That is allowed while no engine with 1.1 has been released. After the first release, every addition needs a new minor version.
 
 ## For engine developers

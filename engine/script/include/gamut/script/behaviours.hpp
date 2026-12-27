@@ -311,6 +311,36 @@ struct TriggerComponent {
     int line{0};                  // next conversation line
 };
 
+// Something scripts make interactive (ADR-1339): the player looks at or walks up to it, sees a
+// prompt and presses (or holds) Interact. Unlike Trigger it does nothing by itself: the object's
+// scripts get `on_interact(by)` and `on_event("interacted", {by, by_name, uses}, by)`, the
+// player's scripts get `interacted_with {target, target_name}`, and `interact_focus` /
+// `interact_blur` tell the object when it becomes or stops being the one a player would use, for
+// highlights. Each player uses one Interactable at a time: among the enabled ones within `range`
+// (between bounds) and, with `max_angle`, in front of the player (its view for First Person
+// Movement, its facing for Top Down and Platformer Movement, its -Z axis otherwise), the
+// highest `priority` wins, then the nearest.
+struct InteractableComponent {
+    bool enabled{true};
+    std::string prompt;            // shown while focused; "{key}" becomes the key; empty = "Press E to interact" ("Hold E" when hold_time > 0)
+    std::string player_tag{"Player"};
+    float range{2.0f};             // metres between this object's bounds and the player's
+    float max_angle{0.0f};         // degrees from where the player faces; 0 = any direction
+    float hold_time{0.0f};         // seconds Interact must be held; 0 = a press
+    float cooldown{0.0f};          // seconds after a use before the next one
+    bool once{false};              // only the first use
+    std::int32_t priority{0};      // higher wins when several are in reach
+    std::string action{"interact"}; // input action (Project Settings > Input)
+    std::string sound;             // audio clip played on every use (optional)
+    bool show_prompt{true};
+    std::uint32_t uses{0};         // saved, so `once` survives a save game
+    // runtime
+    bool focused{false};           // some player would use it now
+    float hold{0};                 // seconds Interact has been held (hold_time)
+    float cooldown_left{0};
+    bool wait_release{false};      // a hold finished: Interact must be let go first
+};
+
 // A branching conversation (ADR-0351): when the player comes within `range` and presses Interact
 // (E), the `.vdlg` screenplay (gameplay/dialogue.hpp, docs/DIALOGUE.md) plays in a dialogue box
 // with the speaker's name, typed-out text and choices (W/S or the arrows pick, E or Space

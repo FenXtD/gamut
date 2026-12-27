@@ -33,7 +33,7 @@ const std::vector<std::string>& behaviour_names() {
     static const std::vector<std::string> names{"PlatformerMovement", "TopDownMovement", "CameraFollow", "Health",
                                                 "Hazard", "Collectible", "Spawner", "Patrol", "MovingPlatform", "Chase", "Projectile",
                                                 "Shooter", "Lifetime", "Checkpoint", "Goal", "Trigger", "JumpPad", "GameRules",
-                                                "FirstPersonMovement", "Flashlight", "LightFlicker", "Conversation"};
+                                                "FirstPersonMovement", "Flashlight", "LightFlicker", "Conversation", "Interactable"};
     return names;
 }
 
@@ -274,6 +274,23 @@ void register_behaviour_components() {
             .field(&CV::sound, "sound", {.tooltip = "Played when each line appears", .hint = "audio"})
             .field(&CV::gaze, "gaze", {.tooltip = "Participants with Eyes look at whoever is speaking"})
             .field(&CV::lock_player, "lock_player", {.tooltip = "The player cannot move, look or act while talking"})
+            .commit();
+        using IN = InteractableComponent;
+        scene::Schema<IN>("Interactable", cat)
+            .field(&IN::enabled, "enabled", {.tooltip = "Off: players cannot use it (scripts switch it on and off)"})
+            .field(&IN::prompt, "prompt", {.tooltip = "Shown while the player can use it; {key} becomes the key; empty = \"Press E to interact\""})
+            .field(&IN::player_tag, "player_tag")
+            .field(&IN::range, "range", {.min = 0, .max = 100, .speed = 0.05f, .tooltip = "Reach (m) between this object's bounds and the player's"})
+            .field(&IN::max_angle, "max_angle",
+                   {.min = 0, .max = 180, .speed = 0.5f, .tooltip = "Degrees from where the player looks or faces; 0 = any direction", .hint = "degrees"})
+            .field(&IN::hold_time, "hold_time", {.min = 0, .max = 60, .speed = 0.05f, .tooltip = "Seconds Interact must be held; 0 = a press"})
+            .field(&IN::cooldown, "cooldown", {.min = 0, .max = 3600, .speed = 0.05f, .tooltip = "Seconds before it can be used again"})
+            .field(&IN::once, "once", {.tooltip = "Only the first use"})
+            .field(&IN::priority, "priority", {.min = -1000, .max = 1000, .tooltip = "Higher wins when several are in reach", .advanced = true})
+            .field(&IN::action, "action", {.tooltip = "Input action that uses it (Project Settings > Input)", .advanced = true})
+            .field(&IN::sound, "sound", {.tooltip = "Audio clip played on every use", .hint = "audio"})
+            .field(&IN::show_prompt, "show_prompt", {.tooltip = "Show the prompt at the bottom of the screen"})
+            .field(&IN::uses, "uses", {.min = 0, .max = 1e9f, .tooltip = "Times it has been used (saved with the game)", .advanced = true})
             .commit();
         using GR = GameRulesComponent;
         scene::Schema<GR>("GameRules", cat)
@@ -1874,6 +1891,199 @@ void triggers(ScriptHost::Impl& h, Scene& s, TagCache& tags, std::vector<Entity>
     }
 }
 
+// ---- Interactable (ADR-1339) ----------------------------------------------------------------------
+
+// Gap between two boxes (0 when they touch or overlap); flat boxes ignore Z.
+float box_gap(const Box& a, const Box& b) {
+    const bool flat = a.flat || b.flat;
+    float sq = 0;
+    for (int i = 0; i < (flat ? 2 : 3); ++i) {
+        const float d = std::fabs(a.c[i] - b.c[i]) - a.h[i] - b.h[i];
+        if (d > 0) sq += d * d;
+    }
+    return std::sqrt(sq);
+}
+
+// Where the player looks from and towards (unit vector): the view of First Person Movement, the
+// facing of Top Down and Platformer Movement, else the entity's -Z axis (its forward).
+std::pair<Vec3, Vec3> player_view(Scene& s, Entity p) {
+    Vec3 from = world_pos(s, p);
+    Vec3 dir{0, 0, -1};
+    if (const auto* fp = s.world().get<FirstPersonMovementComponent>(p)) {
+        from += Vec3{0, fp->initialised ? fp->eye : fp->eye_height, 0};
+        dir = math::Quat::euler(fp->pitch * kDegToRad, fp->yaw * kDegToRad, 0).rotate({0, 0, -1});
+    } else if (const auto* td = s.world().get<TopDownMovementComponent>(p)) {
+        dir = td->facing;
+    } else if (const auto* pm = s.world().get<PlatformerMovementComponent>(p)) {
+        dir = {pm->facing < 0 ? -1.0f : 1.0f, 0, 0};
+    } else if (const auto* w = s.world().get<scene::WorldTransform>(p)) {
+        dir = -w->matrix[2].xyz();
+    } else if (const auto* t = s.world().get<Transform>(p)) {
+        dir = t->rotation.rotate({0, 0, -1});
+    }
+    const float len = math::length(dir);
+    return {from, len > 1e-5f ? dir / len : Vec3{0, 0, -1}};
+}
+
+// Degrees between the player's view and the object, less the angle the object's bounds cover.
+float view_angle(Scene& s, Entity p, const Box& target) {
+    const auto [from, dir] = player_view(s, p);
+    Vec3 to = target.c - from;
+    if (target.flat) to.z = 0;
+    const float dist = math::length(to);
+    const float radius = math::length(target.flat ? Vec3{target.h.x, target.h.y, 0} : target.h);
+    if (dist <= radius || dist < 1e-5f) return 0;
+    const float cosv = math::clamp(math::dot(dir, to / dist), -1.0f, 1.0f);
+    const float a = std::acos(cosv) - std::asin(math::clamp(radius / dist, 0.0f, 1.0f));
+    return std::max(a, 0.0f) / kDegToRad;
+}
+
+bool can_use(const InteractableComponent& c) { return c.enabled && !(c.once && c.uses > 0) && c.cooldown_left <= 0; }
+
+std::string interact_prompt(ScriptHost::Impl& h, const InteractableComponent& c) {
+    const std::string key = key_for(h, c.action, "Interact");
+    if (c.prompt.empty()) return (c.hold_time > 0 ? "Hold " : "Press ") + key + " to interact";
+    std::string out = c.prompt;
+    for (std::size_t at = out.find("{key}"); at != std::string::npos; at = out.find("{key}", at + key.size()))
+        out.replace(at, 5, key);
+    return out;
+}
+
+Value interact_payload(Scene& s, Entity who, std::uint32_t uses) {
+    Value p = trigger_payload(s, who);
+    p.set("uses", static_cast<double>(uses));
+    return p;
+}
+
+// One use: counts it, starts the cooldown, plays the sound and tells both sides' scripts.
+void interact_now(ScriptHost::Impl& h, Scene& s, Entity e, Entity who) {
+    auto* c = s.world().get<InteractableComponent>(e);
+    if (!c) return;
+    ++c->uses;
+    c->cooldown_left = c->cooldown;
+    c->hold = 0;
+    const std::uint32_t uses = c->uses;
+    const std::string sound = c->sound;
+    play_at(h, s, e, sound, "Interactable");
+    gameplay::emit_event(s, "interacted", interact_payload(s, who, uses), who.is_null() ? e : who, e);
+    if (!who.is_null() && s.world().alive(who)) {
+        Value p = Value::object();
+        p.set("target", s.uuid(e).to_string());
+        p.set("target_name", name_of(s, e));
+        gameplay::emit_event(s, "interacted_with", std::move(p), e, who);
+    }
+}
+
+void interactables(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool active) {
+    auto& b = h.behaviours;
+    std::vector<Entity> list;
+    s.world().each<InteractableComponent>([&](Entity e, InteractableComponent& c) {
+        list.push_back(e);
+        if (active && c.cooldown_left > 0) c.cooldown_left = std::max(0.0f, c.cooldown_left - dt);
+    });
+    // Players: every entity any Interactable's tag matches, in a stable order.
+    std::vector<Entity> players;
+    if (active)
+        for (const Entity e : list)
+            for (const Entity p : tags.get(s.world().get<InteractableComponent>(e)->player_tag))
+                if (std::find(players.begin(), players.end(), p) == players.end()) players.push_back(p);
+    std::sort(players.begin(), players.end(), [](Entity a, Entity c) { return a.index < c.index; });
+    std::unordered_map<Entity, Entity, ecs::EntityHash> focus;
+    for (const Entity p : players) {
+        if (!s.world().alive(p)) continue;
+        if (const auto* hp = s.world().get<HealthComponent>(p); hp && hp->dead) continue;
+        if (b.locked_player == p) continue; // talking
+        const Box pb = bounds_of(s, p);
+        Entity best;
+        std::int32_t best_priority = 0;
+        float best_gap = 0;
+        for (const Entity e : list) {
+            if (e == p) continue;
+            const auto& c = *s.world().get<InteractableComponent>(e);
+            if (!c.enabled || (c.once && c.uses > 0)) continue;
+            const auto& tagged = tags.get(c.player_tag);
+            if (std::find(tagged.begin(), tagged.end(), p) == tagged.end()) continue;
+            const Box eb = bounds_of(s, e);
+            const float gap = box_gap(eb, pb);
+            if (gap > c.range) continue;
+            if (c.max_angle > 0 && c.max_angle < 180 && view_angle(s, p, eb) > c.max_angle) continue;
+            if (best.is_null() || c.priority > best_priority || (c.priority == best_priority && gap < best_gap)) {
+                best = e;
+                best_priority = c.priority;
+                best_gap = gap;
+            }
+        }
+        if (!best.is_null()) focus[p] = best;
+    }
+    // Focus changes, in player order: blur the old one first.
+    std::vector<Entity> known;
+    for (const auto& [p, e] : b.interact_focus) known.push_back(p);
+    for (const auto& [p, e] : focus)
+        if (std::find(known.begin(), known.end(), p) == known.end()) known.push_back(p);
+    std::sort(known.begin(), known.end(), [](Entity a, Entity c) { return a.index < c.index; });
+    for (const Entity p : known) {
+        const auto old_it = b.interact_focus.find(p);
+        const auto new_it = focus.find(p);
+        const Entity old_e = old_it == b.interact_focus.end() ? Entity{} : old_it->second;
+        const Entity new_e = new_it == focus.end() ? Entity{} : new_it->second;
+        if (old_e == new_e) continue;
+        if (!old_e.is_null() && s.world().alive(old_e) && s.world().has<InteractableComponent>(old_e)) {
+            s.world().get<InteractableComponent>(old_e)->hold = 0;
+            gameplay::emit_event(s, "interact_blur", trigger_payload(s, p), s.world().alive(p) ? p : old_e, old_e);
+        }
+        if (!new_e.is_null() && s.world().alive(new_e)) gameplay::emit_event(s, "interact_focus", trigger_payload(s, p), p, new_e);
+    }
+    for (const Entity e : list)
+        if (s.world().alive(e) && s.world().has<InteractableComponent>(e)) s.world().get<InteractableComponent>(e)->focused = false;
+    // Event listeners may have removed an Interactable.
+    std::erase_if(focus, [&](const auto& kv) { return !s.world().alive(kv.second) || !s.world().has<InteractableComponent>(kv.second); });
+    b.interact_focus = focus;
+    for (const auto& [p, e] : focus) s.world().get<InteractableComponent>(e)->focused = true;
+    // Input, then the prompt of the first player's focus.
+    bool prompted = false;
+    for (const Entity p : known) {
+        const auto it = focus.find(p);
+        if (it == focus.end()) continue;
+        const Entity e = it->second;
+        if (!s.world().alive(e) || !s.world().has<InteractableComponent>(e)) continue;
+        const InteractableComponent cfg = *s.world().get<InteractableComponent>(e);
+        const gameplay::InputSource* in = input_for(h, p);
+        bool use = false;
+        if (cfg.hold_time <= 0) {
+            use = can_use(cfg) && action_pressed(h, in, cfg.action);
+        } else {
+            auto* c = s.world().get<InteractableComponent>(e);
+            if (!action_down(h, in, cfg.action)) {
+                c->hold = 0;
+                c->wait_release = false;
+            } else if (!c->wait_release && can_use(*c)) {
+                c->hold += dt;
+                if (c->hold >= cfg.hold_time) {
+                    use = true;
+                    c->wait_release = true;
+                }
+            }
+        }
+        if (use) interact_now(h, s, e, p);
+        if (prompted || !cfg.show_prompt) continue;
+        prompted = true;
+        const auto* c = s.world().alive(e) && s.world().has<InteractableComponent>(e) ? s.world().get<InteractableComponent>(e) : nullptr;
+        if (!c) continue;
+        if (!can_use(*c)) {
+            if (b.message_owner == s.uuid(e)) b.message_left = 0;
+            continue;
+        }
+        std::string text = interact_prompt(h, *c);
+        if (cfg.hold_time > 0 && c->hold > 0)
+            text += std::format(" ({}%)", static_cast<int>(std::min(c->hold / cfg.hold_time, 1.0f) * 100.0f));
+        if (b.message_owner != s.uuid(e) || b.message != text || b.message_left <= 0) {
+            b.message = std::move(text);
+            b.message_left = 1e9f;
+            b.message_owner = s.uuid(e);
+        }
+    }
+}
+
 // The newest message (from a trigger or a pickup) stays up for its time, or while its trigger is touched.
 void messages(ScriptHost::Impl& h, Scene& s, float dt) {
     auto& b = h.behaviours;
@@ -1881,7 +2091,8 @@ void messages(ScriptHost::Impl& h, Scene& s, float dt) {
         const Entity owner = s.find(b.message_owner);
         const auto* oc = owner.is_null() ? nullptr : s.world().get<TriggerComponent>(owner);
         const auto* cc = owner.is_null() ? nullptr : s.world().get<ConversationComponent>(owner);
-        if (!(oc && oc->inside) && !(cc && cc->inside && !cc->talking)) b.message_left = 0;
+        const auto* ic = owner.is_null() ? nullptr : s.world().get<InteractableComponent>(owner);
+        if (!(oc && oc->inside) && !(cc && cc->inside && !cc->talking) && !(ic && ic->focused)) b.message_left = 0;
     }
     if (b.message_left > 0) b.message_left -= dt;
     const bool show = b.message_left > 0;
@@ -2816,7 +3027,8 @@ bool any_behaviour(Scene& s) {
            w.count<MovingPlatformComponent>() || w.count<ProjectileComponent>() || w.count<ShooterComponent>() || w.count<LifetimeComponent>() ||
            w.count<CheckpointComponent>() || w.count<GoalComponent>() || w.count<GameRulesComponent>() ||
            w.count<TriggerComponent>() || w.count<JumpPadComponent>() || w.count<FirstPersonMovementComponent>() ||
-           w.count<FlashlightComponent>() || w.count<LightFlickerComponent>() || w.count<ConversationComponent>();
+           w.count<FlashlightComponent>() || w.count<LightFlickerComponent>() || w.count<ConversationComponent>() ||
+           w.count<InteractableComponent>();
 }
 
 } // namespace
@@ -2916,6 +3128,7 @@ void behaviours_update(ScriptHost::Impl& h, Scene& s, float dt) {
             triggers(h, s, tags, doomed);
             jump_pads(h, s, pw, tags, dt);
         }
+        interactables(h, s, tags, dt, active);
         conversations(h, s, tags, dt, active);
         messages(h, s, dt);
         projectile_hits(h, s, pw, tags, dt, doomed);
@@ -2951,6 +3164,22 @@ void behaviours_stop_talk(ScriptHost::Impl& h, Scene& s) {
     auto it = e.is_null() ? h.behaviours.talks.end() : h.behaviours.talks.find(e);
     if (it != h.behaviours.talks.end() && it->second.runner) it->second.runner->stop();
     (void)s; // the next update ends it (events, faces back to neutral)
+}
+
+// ---- script access to Interactables (ADR-1339) -----------------------------------------------------
+
+bool behaviours_interact(ScriptHost::Impl& h, Scene& s, Entity e, Entity by) {
+    const auto* c = s.world().get<InteractableComponent>(e);
+    if (!c || !can_use(*c)) return false;
+    interact_now(h, s, e, by);
+    return true;
+}
+
+Entity behaviours_interact_focus(ScriptHost::Impl& h, Scene& s, Entity player) {
+    const auto it = h.behaviours.interact_focus.find(player);
+    if (it == h.behaviours.interact_focus.end() || !s.world().alive(it->second) || !s.world().has<InteractableComponent>(it->second))
+        return {};
+    return it->second;
 }
 
 // ---- script and visual-script access to the Behaviours' game (ADR-0344) ------------------------------

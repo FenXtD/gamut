@@ -57,6 +57,7 @@ constexpr Blurb kBlurbs[] = {
     {"Goal", "The end of the level: win or go to the next scene"},
     {"JumpPad", "A spring that launches the player high into the air"},
     {"Trigger", "Does something when the player touches it: signs, switches, locked doors, scares, finish lines"},
+    {"Interactable", "Shows a prompt and lets the player press or hold E on it; your script decides what happens (on_interact)"},
     {"GameRules", "Score, lives, a timer, win and game over, with an on-screen HUD"},
     {"Script", "Runs a Luau or visual script on this entity"},
     {"Animator", "Plays animations from an animation controller (.vanim)"},
