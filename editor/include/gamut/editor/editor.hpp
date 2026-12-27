@@ -2893,11 +2893,13 @@ public:
     // Runs the search with the panel's options. Errors for an invalid pattern or no project.
     Status run_find_in_files();
     // The same search on a worker thread (ADR-1307); the panel takes the result when it is done.
-    // A new search, or cancel_find_in_files, abandons a running one (it only reads files, so it
-    // finishes unseen). wait_for_find_in_files blocks until a running search is in; false when
-    // none was running.
+    // A new search, or cancel_find_in_files, abandons a running one: its cancel flag is set, so it
+    // stops at the next file (ADR-1355) and its result is dropped. wait_for_find_in_files blocks
+    // until a running search is in; false when none was running. wait_for_abandoned_finds blocks
+    // until every abandoned search has stopped and returns how many ended cancelled.
     Status start_find_in_files();
     void cancel_find_in_files();
+    std::size_t wait_for_abandoned_finds();
     [[nodiscard]] bool find_in_files_running() const noexcept { return find_future_.valid(); }
     bool wait_for_find_in_files();
     // Replaces every match of the panel's query with its replacement and searches again. Skips
@@ -3760,6 +3762,7 @@ private:
     void draw_find_in_files();
     std::future<Result<text_search::Report>> find_future_;
     std::vector<std::future<Result<text_search::Report>>> abandoned_finds_;
+    std::shared_ptr<std::atomic<bool>> find_cancel_; // the running search's flag (ADR-1355)
     std::chrono::steady_clock::time_point find_started_{};
     void poll_find_in_files();
     bool show_script_editor_{false};

@@ -81,15 +81,30 @@ Status Editor::start_find_in_files() {
         return make_error(ErrorCode::InvalidArgument, "no project open");
     }
     find_started_ = std::chrono::steady_clock::now();
-    find_future_ = std::async(std::launch::async, [root = project_->root(), opts = options_from(find_)] {
-        return text_search::find_in_files(root, opts);
+    // Its own cancel flag (ADR-1355): Cancel or a new search sets it and the walk stops at the
+    // next file instead of reading the whole project unseen.
+    find_cancel_ = std::make_shared<std::atomic<bool>>(false);
+    find_future_ = std::async(std::launch::async, [root = project_->root(), opts = options_from(find_), cancel = find_cancel_] {
+        return text_search::find_in_files(root, opts, cancel.get());
     });
     return {};
 }
 
 void Editor::cancel_find_in_files() {
-    if (find_future_.valid()) abandoned_finds_.push_back(std::move(find_future_)); // read-only: let it finish unseen
+    if (find_cancel_) find_cancel_->store(true, std::memory_order_relaxed);
+    find_cancel_.reset();
+    if (find_future_.valid()) abandoned_finds_.push_back(std::move(find_future_)); // stops at its next file
     find_future_ = {};
+}
+
+std::size_t Editor::wait_for_abandoned_finds() {
+    std::size_t cancelled = 0;
+    for (auto& f : abandoned_finds_) {
+        const auto r = f.get();
+        if (!r && r.error().code == ErrorCode::Cancelled) ++cancelled;
+    }
+    abandoned_finds_.clear();
+    return cancelled;
 }
 
 void Editor::poll_find_in_files() {
@@ -97,6 +112,7 @@ void Editor::poll_find_in_files() {
     if (!find_future_.valid() || find_future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     auto report = find_future_.get();
     find_future_ = {};
+    find_cancel_.reset();
     if (!report) {
         find_.report.reset();
         find_.error = report.error().message;

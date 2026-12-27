@@ -6706,6 +6706,17 @@ TEST_CASE("studio find in files: search the project, open a match, replace in al
     CHECK_FALSE(h.ed->find_in_files_running());
     h.frames(2);
     CHECK(f.report->matches.size() == expect); // the cancelled search did not replace the results
+    // Cancel interrupts the walk (ADR-1355): with thousands of files the abandoned search ends
+    // Cancelled instead of reading on to the end.
+    for (int i = 0; i < 3000; ++i) {
+        std::ofstream out(proj / "assets" / ("filler_" + std::to_string(i) + ".txt"));
+        out << "filler text " << i << "\n";
+    }
+    REQUIRE(h.ed->start_find_in_files().ok());
+    h.ed->cancel_find_in_files();
+    CHECK(h.ed->wait_for_abandoned_finds() == 1);
+    CHECK(h.ed->wait_for_abandoned_finds() == 0);
+    for (int i = 0; i < 3000; ++i) sfs::remove(proj / "assets" / ("filler_" + std::to_string(i) + ".txt"));
     f.regex = true;
     f.query = "(";
     REQUIRE(h.ed->start_find_in_files().ok());

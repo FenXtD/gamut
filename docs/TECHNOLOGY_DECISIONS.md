@@ -14029,3 +14029,13 @@ A `.vterrain` could only be made in Studio (Create > Terrain and the Terrain Too
 - **Maturity.** Terrain and foliage moves from Experimental to Usable; the "no terrain vegetation sample" limitation is removed.
 
 **Consequences:** The terrain stack now has an end-to-end, CI-run game on generated ground. The sample does not use navmesh agents, terrain holes, run-time `terrain.brush`, impostor bakes in tests or more than two paint layers; those remain covered only by unit tests. The autopilot relies on direct lines between beacons being walkable, so a recipe change that adds steep ground on those lines will fail the CTest, which is intended.
+
+### ADR-1355: Find in Files cancel interrupts the search
+
+Status: Accepted
+
+Context: Studio runs Find in Files on a worker thread (ADR-1307). When the user pressed Cancel or started a new search, the panel only stopped waiting: the abandoned search kept reading every file in the project, unseen, and used a core and disk bandwidth until it finished. `text_search::find_in_files` already took a cancel flag that it checks before each file; the panel never passed one.
+
+Decision: Every Studio search gets its own `std::shared_ptr<std::atomic<bool>>`, captured by the worker. `cancel_find_in_files` (called by Cancel and by a new search) sets the flag and moves the future to the abandoned list. The walk then returns `ErrorCode::Cancelled` at the next file, and that result is dropped. `wait_for_abandoned_finds()` blocks until the abandoned searches have stopped and counts how many ended cancelled, for tests. The flag is per search, so a new search's flag is never set by a cancel meant for the old one.
+
+Consequences: Cancelled searches end within one file's read. A single huge file (up to the 8 MiB limit) is still read to its end. The Studio test creates 3,000 files, cancels at once and checks that the search ended Cancelled.
