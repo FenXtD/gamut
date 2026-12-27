@@ -13501,3 +13501,21 @@ In each, a number such as `1e39` passed the check and loaded as infinity. Sequen
 - **Consequences:**
   - The criterion only asks that the body stays up. With four feet down the body often skids rather than steps, so the large forward number is not evidence of a natural recovery.
   - A quadruped gait (step sequencing per leg pair) remains future work, as do one-sided hock and knee ranges.
+
+### ADR-1325: Script tile lookups and 2D grid cell clamps convert floats only in range
+
+**Status:** Accepted
+
+**Context:** two more float-to-int conversions ran before their range checks. Converting an out-of-range float to `int` is undefined behaviour.
+- **`entity:world_to_tile(point)`** (`engine/script/src/bind_render.cpp`) floored the tile-local position and converted it directly. A sandboxed Luau script passing `vector.create(1e30, 0, 0)` or a NaN component reached the undefined conversion; on x86 it returned `-2147483648` without an error. `set_tile` and the other tile calls already reject coordinates beyond `tilemap::kMaxCoordinate`.
+- **`Grid2D`** (`engine/navigation/src/grid2d.cpp`) clamped obstacle and area bounds, and A* path ends, to the grid only after converting the floored float. ADR-1320 covered the line-of-sight sampling, not these clamps.
+
+**Decision:**
+- **Script binding:** `world_to_tile` computes the cell in double precision. A result outside `±kMaxCoordinate`, or a NaN, raises a Luau error, as `set_tile` does for the same coordinates.
+- **Grid clamps:** `Grid2D` uses `floor_clamped`, which saturates the floored float to the target range before converting it. NaN saturates to the low end.
+
+**Consequences:**
+- **Script test:** `script: tilemap painting, queries and coordinates` expects `world_to_tile` to error for `1e30` and for NaN. With the binding change reverted, the range check failed. All 227 script test cases pass with the fix (Debug, 2-core Linux).
+- **Navigation test:** the ADR-1320 navigation test also finds paths whose ends are 1e30 units outside the grid. On x86 the old conversion happened to give a clamped answer, so that check exercises the undefined conversion only under UBSan with float-cast-overflow checking. It is not a before-and-after demonstration. All 42 navigation test cases pass.
+- **Behaviour change:** scripts that call `world_to_tile` with points beyond the tile coordinate range now get an error where they used to get a meaningless coordinate.
+

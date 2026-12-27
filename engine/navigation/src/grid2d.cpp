@@ -13,6 +13,14 @@
 
 namespace gamut::navigation {
 namespace {
+// floor(v) as an int saturated to [lo, hi]; NaN gives lo. Converting the float only once it is in
+// range keeps far-away obstacles and path ends defined (ADR-1325).
+int floor_clamped(float v, int lo, int hi) noexcept {
+    const float f = std::floor(v);
+    if (!(f > static_cast<float>(lo))) return lo;
+    if (!(f < static_cast<float>(hi))) return hi;
+    return static_cast<int>(f);
+}
 
 using math::Vec2;
 using scene::Entity;
@@ -144,10 +152,10 @@ Result<Grid2D> Grid2D::build(const std::vector<Obstacle2D>& obstacles, const Gri
     for (const auto& o : obstacles) {
         const Bounds2 b = bounds_of(o);
         if (!b.valid()) continue;
-        const int x0 = std::max(0, static_cast<int>(std::floor((b.lo.x - r - g.origin_.x) / g.cell_)));
-        const int y0 = std::max(0, static_cast<int>(std::floor((b.lo.y - r - g.origin_.y) / g.cell_)));
-        const int x1 = std::min(g.w_ - 1, static_cast<int>(std::floor((b.hi.x + r - g.origin_.x) / g.cell_)));
-        const int y1 = std::min(g.h_ - 1, static_cast<int>(std::floor((b.hi.y + r - g.origin_.y) / g.cell_)));
+        const int x0 = std::max(0, floor_clamped((b.lo.x - r - g.origin_.x) / g.cell_, -1, g.w_));
+        const int y0 = std::max(0, floor_clamped((b.lo.y - r - g.origin_.y) / g.cell_, -1, g.h_));
+        const int x1 = std::min(g.w_ - 1, floor_clamped((b.hi.x + r - g.origin_.x) / g.cell_, -1, g.w_));
+        const int y1 = std::min(g.h_ - 1, floor_clamped((b.hi.y + r - g.origin_.y) / g.cell_, -1, g.h_));
         for (int y = y0; y <= y1; ++y)
             for (int x = x0; x <= x1; ++x) {
                 std::uint8_t& c = g.blocked_[static_cast<std::size_t>(y) * static_cast<std::size_t>(g.w_) + static_cast<std::size_t>(x)];
@@ -162,10 +170,10 @@ Result<Grid2D> Grid2D::build(const std::vector<Obstacle2D>& obstacles, const Gri
         Obstacle2D poly;
         poly.loops.push_back(a.loop);
         const Bounds2 b = bounds_of(poly);
-        const int x0 = std::max(0, static_cast<int>(std::floor((b.lo.x - g.origin_.x) / g.cell_)));
-        const int y0 = std::max(0, static_cast<int>(std::floor((b.lo.y - g.origin_.y) / g.cell_)));
-        const int x1 = std::min(g.w_ - 1, static_cast<int>(std::floor((b.hi.x - g.origin_.x) / g.cell_)));
-        const int y1 = std::min(g.h_ - 1, static_cast<int>(std::floor((b.hi.y - g.origin_.y) / g.cell_)));
+        const int x0 = std::max(0, floor_clamped((b.lo.x - g.origin_.x) / g.cell_, -1, g.w_));
+        const int y0 = std::max(0, floor_clamped((b.lo.y - g.origin_.y) / g.cell_, -1, g.h_));
+        const int x1 = std::min(g.w_ - 1, floor_clamped((b.hi.x - g.origin_.x) / g.cell_, -1, g.w_));
+        const int y1 = std::min(g.h_ - 1, floor_clamped((b.hi.y - g.origin_.y) / g.cell_, -1, g.h_));
         const float cost = std::isfinite(a.cost) ? std::clamp(a.cost, 1.0f, 1e6f) : 1.0f;
         for (int y = y0; y <= y1; ++y)
             for (int x = x0; x <= x1; ++x) {
@@ -322,8 +330,8 @@ bool Grid2D::find_path(Vec2 from, Vec2 to, std::vector<Vec2>& out, bool* partial
     }
     // A* over the cells (points outside the grid are clamped onto its border).
     auto cell_of = [&](Vec2 p) {
-        const int x = std::clamp(static_cast<int>(std::floor((p.x - origin_.x) / cell_)), 0, w_ - 1);
-        const int y = std::clamp(static_cast<int>(std::floor((p.y - origin_.y) / cell_)), 0, h_ - 1);
+        const int x = floor_clamped((p.x - origin_.x) / cell_, 0, w_ - 1);
+        const int y = floor_clamped((p.y - origin_.y) / cell_, 0, h_ - 1);
         return y * w_ + x;
     };
     int s = cell_of(*start);

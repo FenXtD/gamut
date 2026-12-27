@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: `entity:world_to_tile` raises an error for points outside the tile coordinate range or with NaN components, instead of returning a meaningless cell; 2D navigation grids clamp far-away obstacles and path ends without an out-of-range conversion (ADR-1325).
 - Tests (experimental embodiment): the quadruped test rig had its limb flexion and abduction limits swapped (hocks and elbows could flex 5 degrees); fixed, with a quadruped push sweep, and the quadruped push test raised from 15 to 50 N s (ADR-1324).
 
 ## [0.3.0-rc.1] - 2026-12-27

@@ -195,7 +195,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:fill_tiles(x0, y0, x1, y1, tile?) -> number`: cells changed in the inclusive rectangle.
 - `entity:clear_tiles()`
 - `entity:paint_terrain(x, y, name?)`: autotiled painting with the tile set's terrain rules.
-- `entity:world_to_tile(point) -> x, y`
+- `entity:world_to_tile(point) -> x, y` (errors when the cell is outside the tile coordinate range, as `set_tile` does)
 - `entity:tile_to_world(x, y) -> vector`: the cell's centre.
 - `entity:tile_bounds() -> min_x, min_y, max_x, max_y | nil`
 

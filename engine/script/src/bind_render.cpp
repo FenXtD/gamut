@@ -368,8 +368,15 @@ int entity_world_to_tile(lua_State* L) {
     const Entity e = check_live(L, 1, s);
     const auto& m = tilemap_of(L, s, e);
     const math::Vec3 local = math::inverse(s.world_matrix(e)).transform_point(check_vec3(L, 2));
-    lua_pushinteger(L, static_cast<int>(std::floor(local.x / std::max(m.cell_size.x, 1e-6f))));
-    lua_pushinteger(L, static_cast<int>(std::floor(local.y / std::max(m.cell_size.y, 1e-6f))));
+    // A point outside the tile coordinate range (or not finite) errors as set_tile does, instead of
+    // converting an out-of-range float to int (ADR-1325).
+    const double cx = std::floor(static_cast<double>(local.x) / std::max(m.cell_size.x, 1e-6f));
+    const double cy = std::floor(static_cast<double>(local.y) / std::max(m.cell_size.y, 1e-6f));
+    const double lim = tilemap::kMaxCoordinate;
+    if (!(cx >= -lim && cx <= lim && cy >= -lim && cy <= lim))
+        luaL_error(L, "world_to_tile: the point is outside the tile coordinate range");
+    lua_pushinteger(L, static_cast<int>(cx));
+    lua_pushinteger(L, static_cast<int>(cy));
     return 2;
 }
 

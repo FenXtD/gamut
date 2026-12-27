@@ -177,6 +177,10 @@ TEST_CASE("nav2d: huge and non-finite positions are sampled safely (ADR-1320)") 
     (void)nav.find_path({-3, 0}, {nan, 0}, path);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     CHECK(ms < 1000.0 * kNavTimeScale);
+    // Path ends far outside the grid clamp onto its border without an out-of-range conversion
+    // (ADR-1325; checked by the UBSan build).
+    CHECK(nav.find_path({-1e30f, 0}, {3, 0}, path));
+    CHECK(nav.find_path({-3, 0}, {1e30f, 0.5f}, path));
 }
 
 TEST_CASE("nav2d: agents walk around walls; the grid rebuilds when a wall appears") {
