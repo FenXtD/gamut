@@ -1255,6 +1255,63 @@ private:
         }
     }
 
+    // Expression wrinkle maps (ADR-1381) from the material extras "gamut_wrinkles" that MIMIC
+    // writes (ADR-0696): texture indices of WM1..3, CM1..3 and four RGBA masks, plus sixteen
+    // regions {name, map, mask, channel, drivers {expression: gain}}. Incomplete data is skipped.
+    void wrinkles(const cgltf_material& m, ModelMaterial& out) {
+        if (!settings_.import_textures) return;
+        const json::Value extras = parse_json(m.extras.data);
+        const json::Value* wr = extras.find("gamut_wrinkles");
+        if (!wr || !wr->is_object()) return;
+        ModelWrinkles w;
+        bool ok = true;
+        const auto textures = [&](const char* key, std::int32_t* dst, std::size_t n, bool srgb) {
+            const json::Value* a = wr->find(key);
+            if (!a || !a->is_array() || a->size() != n) {
+                ok = false;
+                return;
+            }
+            for (std::size_t k = 0; k < n && ok; ++k) {
+                const std::int64_t t = (*a)[k].as_int(-1);
+                if (t < 0 || static_cast<cgltf_size>(t) >= data_->textures_count) {
+                    ok = false;
+                    break;
+                }
+                cgltf_texture_view view{};
+                view.texture = &data_->textures[t];
+                dst[k] = texture(view, srgb, "wrinkle");
+                ok = dst[k] >= 0;
+            }
+        };
+        textures("normal", w.normal, 3, false);
+        textures("color", w.color, 3, true);
+        textures("masks", w.mask, 4, false);
+        const json::Value* regions = wr->find("regions");
+        if (ok && regions && regions->is_array()) {
+            for (const json::Value& r : regions->as_array()) {
+                ModelWrinkleRegion rg;
+                rg.name = r["name"].as_string_or("");
+                const std::int64_t map = r["map"].as_int(-1), mask = r["mask"].as_int(-1), channel = r["channel"].as_int(-1);
+                if (map < 0 || map > 2 || mask < 0 || mask > 3 || channel < 0 || channel > 3) {
+                    ok = false;
+                    break;
+                }
+                rg.map = static_cast<std::uint8_t>(map);
+                rg.mask = static_cast<std::uint8_t>(mask);
+                rg.channel = static_cast<std::uint8_t>(channel);
+                if (const json::Value* d = r.find("drivers"); d && d->is_object())
+                    for (const auto& [name, gain] : d->as_object())
+                        if (gain.is_number() && std::isfinite(gain.as_float())) rg.drivers.emplace_back(name, gain.as_float());
+                w.regions.push_back(std::move(rg));
+            }
+        }
+        if (!ok || w.regions.empty() || w.regions.size() > 16) {
+            warn(out.name + ": incomplete gamut_wrinkles extras; expression wrinkle maps skipped");
+            return;
+        }
+        out.wrinkles = std::move(w);
+    }
+
     std::uint32_t material(const cgltf_material* m) {
         if (!m) return default_material();
         if (const auto it = materials_.find(m); it != materials_.end()) return it->second;
@@ -1326,6 +1383,7 @@ private:
         }
         out.double_sided = m->double_sided;
         out.unlit = m->unlit;
+        wrinkles(*m, out);
         const auto index = static_cast<std::uint32_t>(model_.materials.size());
         model_.materials.push_back(std::move(out));
         materials_.emplace(m, index);

@@ -35,6 +35,7 @@ gamut_add_module(runtime
     SOURCES
         src/scene_rendering.cpp
         src/eye_shading.cpp
+        src/wrinkle_shading.cpp
         src/groom_rendering.cpp
         src/scene_lightmap.cpp
         src/scene_view.cpp

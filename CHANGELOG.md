@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: Gamut renders MIMIC expression wrinkle maps: the importer reads the skin material's `gamut_wrinkles`, and a built-in surface shader blends WM1..3 and CM1..3 by the sixteen region masks from the face's morph weights each frame (ADR-1381).
+- Fixed: run-time pose correctives also reach model primitives without morph targets, whose CPU vertices model upload used to drop (ADR-1378).
 - Changed: 2D pickups, hazards, jump pads, checkpoints, goals and triggers are touched by their real Box2D collider shapes instead of their bounding boxes, and `PhysicsWorld::touching` compares 2D bodies (ADR-1380).
 - Added: MIMIC pose correctives apply to any animation in Gamut: the GLB can carry MHR's pose-corrective network (`GAMUT_pose_correctives`; Creator Save for MIMIC, `gamut body --runtime-correctives`). The importer reads it and the renderer evaluates it each frame from the posed skin, about 1.2 ms per character (ADR-1378).
 - Changed: Patrols turning at walls and ledges, and projectiles stopping at walls, meet scenery by its real 2D or 3D collider shape instead of its bounding box, so round, sloped and rotated walls behave as they look (ADR-1379).

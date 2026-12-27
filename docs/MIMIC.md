@@ -511,6 +511,10 @@ compresses), so they follow identity and face shapes. Per frame, a renderer turn
 region weights with `mimic::wrinkle_weights` and blends
 `lerp(lerp(lerp(base, WM1, f1), WM2, f2), WM3, f3)`; `mimic::compose_wrinkles` does it on the CPU.
 The GLB lists the textures and regions in the skin material's `extras.gamut_wrinkles`.
+Gamut's importer reads them, and the renderer blends the maps on the GPU every frame from the
+face's morph weights (ADR-1381): a built-in surface shader on the skin takes the sixteen region
+weights (`assets::wrinkle_shader_params`) and samples WM, CM and the masks from three texture
+arrays. Faces at rest cost four mask fetches; OpenGL ES and crowds draw without wrinkles.
 
 ```cpp
 mimic::bake_materials(body, look, sizes);

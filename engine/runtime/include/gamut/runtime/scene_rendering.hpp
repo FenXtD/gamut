@@ -20,6 +20,7 @@
 #include "gamut/render/scene_renderer.hpp"
 #include "gamut/render/sprite_batch.hpp"
 #include "gamut/runtime/eye_shading.hpp"
+#include "gamut/runtime/wrinkle_shading.hpp"
 #include "gamut/runtime/surface_shader.hpp"
 #include "gamut/scene/scene.hpp"
 
@@ -106,6 +107,9 @@ struct GpuModel {
     // Per mesh: the eyeballs found on it (ADR-0412); those meshes draw with the built-in eye
     // shader, whose parameters are scaled per draw (eye_shader_params).
     std::vector<std::optional<EyeSetup>> eyes;
+    // Per mesh: expression wrinkle maps (ADR-1381); those meshes draw with the built-in wrinkle
+    // shader, whose region weights come from the draw's morph weights (wrinkle_shader_params).
+    std::vector<std::optional<WrinkleSetup>> wrinkles;
 };
 
 // Uploads a cooked texture: the first block-compressed variant the device can sample (in the
@@ -295,6 +299,7 @@ public:
     [[nodiscard]] rhi::TextureHandle flat_normal() const noexcept;
     // The built-in eye surface shader (eye_surface_code(), ADR-0412), compiled on first use.
     [[nodiscard]] Result<rhi::ShaderHandle> eye_shader();
+    [[nodiscard]] Result<rhi::ShaderHandle> wrinkle_shader(); // ADR-1381; an error on OpenGL ES
     // Octahedral impostor of a renderer's mesh (ADR-0956): the mesh (model asset mesh,
     // procedural mesh or built-in primitive) and its material's base colour, base colour texture and alpha cutoff baked
     // on the CPU into an atlas on first use, with the quad and impostor material that draw it.
@@ -514,6 +519,7 @@ private:
     std::uint32_t impostor_bakes_{0};
     const Impostor* finish_impostor(Impostor& out, Result<render::ImpostorAtlas> atlas);
     std::optional<Result<rhi::ShaderHandle>> eye_shader_;
+    std::optional<Result<rhi::ShaderHandle>> wrinkle_shader_;
     struct ProceduralEntry {
         render::GpuMesh mesh;
         std::uint64_t last_used{0};

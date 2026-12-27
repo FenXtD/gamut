@@ -20,6 +20,7 @@ gamut_add_module(assets
         src/clip_import.cpp
         src/correctives.cpp
         src/pose_network.cpp
+        src/wrinkles.cpp
         src/reference_rigs.cpp
         src/database.cpp
         src/import_presets.cpp

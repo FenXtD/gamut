@@ -14384,3 +14384,41 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 
 **Consequences:** Round coins, rotated spikes and capsule players touch in 2D where they look like they touch. Mixed 2D and 3D pairs and entities without bodies keep the bounds test.
 
+### ADR-1381: Gamut renders MIMIC expression wrinkle maps
+
+**Status:** Accepted
+
+**Context:** MIMIC bakes MetaHuman-style animated wrinkle maps (ADR-0696): three tangent-space normal maps (WM1..3), three colour maps (CM1..3) and sixteen region masks in four RGBA textures, all listed in the skin material's `extras.gamut_wrinkles`. Only `mimic::compose_wrinkles` blended them, on the CPU. Gamut's importer ignored the extras, so a MIMIC face in the engine creased only through geometry, however it moved.
+
+**Decision:**
+- **Importer.** `gamut_wrinkles` becomes `ModelMaterial::wrinkles` (`assets::ModelWrinkles`):
+  - texture indices of WM1..3 (linear), CM1..3 (sRGB) and the masks (linear);
+  - sixteen regions {name, map, mask, channel, drivers (morph target name, gain)}.
+  - Incomplete data is skipped with a warning. Model importer version 18, cooked format version 20; `validate_model` checks indices and ranges.
+- **Region weights** (`gamut/assets/wrinkles.hpp`, so tools and tests can use them without a GPU):
+  - `wrinkle_setup` matches each region's drivers to the mesh's morph targets.
+  - `wrinkle_region_weights` returns clamp(Σ gain × max(weight, 0), 0, 1) per mask channel, as `mimic::wrinkle_weights` does.
+  - `wrinkle_shader_params` packs the sixteen weights into the four shader parameter rows as 2 × map + weight (0 = at rest), so the shader needs no table.
+- **Renderer.**
+  - At model upload, a skin mesh whose material has wrinkles and whose morph targets drive at least one region gets the built-in wrinkle surface shader (`runtime::wrinkle_surface_code`).
+  - Its three texture arrays (normals, colours, masks; up to 1024², built once per material with `render::build_texture_array`) are destroyed with the model.
+  - Each draw sets the parameters from the final morph weights: clip, capture or edited weights plus correctives.
+  - Per pixel, f[map] = Σ weight × mask. The base tangent-space normal is lerped toward WM1, WM2 and WM3 by clamp(f, 0, 1) and renormalised after each step, and the base colour texture toward CM1..3 in linear light, as `compose_wrinkles` does.
+  - The material's colour factor, vertex colour and normal scale apply to the result. Fetches use explicit gradients because they sit in per-pixel branches. A face at rest skips everything after the four mask fetches.
+- A material asset assigned to the mesh renderer replaces the built-in shading. OpenGL ES (no texture arrays in surface shaders, ADR-1286) and crowds draw without wrinkles.
+
+**Alternatives considered:**
+- Recomposing the skin textures on the CPU per frame with `compose_wrinkles`: a full-resolution re-upload whenever the face moves.
+- A per-region table in the shader would need more than the 16 parameter floats a material carries. The packing fits every region in one float.
+- Separate 2D textures instead of arrays: ten samplers, over the custom-texture limit.
+
+**Tests:**
+- `tests/anatomy/mimic_export_tests.cpp` (`gamut_mimic_export_tests`): a baked MIMIC with wrinkles exports and re-imports with exactly one wrinkle material (sixteen regions, sRGB colour maps, linear normals and masks).
+  - The region weights and packed parameters from the mesh's morph weights equal `mimic::wrinkle_weights` for random expression weights, and are zero at rest.
+  - The cooked form round-trips, and `validate_model` refuses bad texture indices and maps.
+- The shader was compiled to SPIR-V spliced into `pbr.frag` with glslangValidator. No GPU test renders it on the build machine.
+
+**Consequences:**
+- MIMIC faces wrinkle in Gamut from any animation source, at the cost of up to 10 extra texture fetches per skin pixel while expressions are active.
+- Wrinkle arrays add up to about 56 MB of GPU memory per wrinkled material at 1024², not counted by the residency budget.
+- The source wrinkle textures stay uploaded beside the arrays.

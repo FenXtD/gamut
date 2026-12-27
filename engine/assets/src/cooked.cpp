@@ -268,6 +268,21 @@ std::vector<std::uint8_t> serialize(const CookedHeader& header, const CookedMode
         w.i32(m.metallic_roughness_texture);
         w.i32(m.normal_texture);
         w.i32(m.emissive_texture);
+        for (std::int32_t t : m.wrinkles.normal) w.i32(t);
+        for (std::int32_t t : m.wrinkles.color) w.i32(t);
+        for (std::int32_t t : m.wrinkles.mask) w.i32(t);
+        w.u32(static_cast<std::uint32_t>(m.wrinkles.regions.size()));
+        for (const ModelWrinkleRegion& rg : m.wrinkles.regions) {
+            w.str(rg.name);
+            w.u8(rg.map);
+            w.u8(rg.mask);
+            w.u8(rg.channel);
+            w.u32(static_cast<std::uint32_t>(rg.drivers.size()));
+            for (const auto& [name, gain] : rg.drivers) {
+                w.str(name);
+                w.f32(gain);
+            }
+        }
     }
     w.u32(static_cast<std::uint32_t>(model.meshes.size()));
     for (const auto& m : model.meshes) {
@@ -391,6 +406,18 @@ Status validate_model(const CookedModel& model) {
             const bool release_ok = c.release == c.end || (c.end > c.start ? c.release > c.end : c.release < c.end);
             if (!(math::length(c.axis) > 0.5f) || !std::isfinite(c.start + c.end + c.release) || c.start == c.end || !release_ok)
                 return bad(std::format("skin {} corrective '{}' has an invalid axis or range", si, c.morph));
+        }
+    }
+    for (const ModelMaterial& mat : model.materials) {
+        const ModelWrinkles& wr = mat.wrinkles;
+        const auto tex_ok = [&](std::int32_t t) { return t >= -1 && t < static_cast<std::int32_t>(model.textures.size()); };
+        for (const std::int32_t t : wr.normal) if (!tex_ok(t)) return bad(std::format("material '{}' wrinkle texture out of range", mat.name));
+        for (const std::int32_t t : wr.color) if (!tex_ok(t)) return bad(std::format("material '{}' wrinkle texture out of range", mat.name));
+        for (const std::int32_t t : wr.mask) if (!tex_ok(t)) return bad(std::format("material '{}' wrinkle texture out of range", mat.name));
+        for (const ModelWrinkleRegion& rg : wr.regions) {
+            if (rg.map > 2 || rg.mask > 3 || rg.channel > 3) return bad(std::format("material '{}' wrinkle region '{}' out of range", mat.name, rg.name));
+            for (const auto& d : rg.drivers)
+                if (!std::isfinite(d.second)) return bad(std::format("material '{}' wrinkle region '{}' has a non-finite gain", mat.name, rg.name));
         }
     }
     for (std::size_t k = 0; k < model.pose_networks.size(); ++k) {
@@ -551,6 +578,24 @@ Result<CookedModel> deserialize_model_impl(std::span<const std::uint8_t> bytes, 
             return corrupt("material");
         for (const std::int32_t ti : {mat.base_color_texture, mat.metallic_roughness_texture, mat.normal_texture, mat.emissive_texture})
             if (ti < -1 || ti >= static_cast<std::int32_t>(texture_count)) return corrupt("material texture index");
+        ModelWrinkles& wr = mat.wrinkles;
+        for (std::int32_t& t : wr.normal) if (!r.i32(t)) return corrupt("material wrinkles");
+        for (std::int32_t& t : wr.color) if (!r.i32(t)) return corrupt("material wrinkles");
+        for (std::int32_t& t : wr.mask) if (!r.i32(t)) return corrupt("material wrinkles");
+        std::uint32_t regions = 0;
+        if (!r.u32(regions) || regions > 64) return corrupt("material wrinkle regions");
+        wr.regions.resize(regions);
+        for (ModelWrinkleRegion& rg : wr.regions) {
+            std::uint32_t drivers = 0;
+            if (!r.str(rg.name) || !r.u8(rg.map) || !r.u8(rg.mask) || !r.u8(rg.channel) || !r.u32(drivers) || drivers > 256)
+                return corrupt("material wrinkle region");
+            rg.drivers.resize(drivers);
+            for (auto& [name, gain] : rg.drivers)
+                if (!r.str(name) || !r.f32(gain)) return corrupt("material wrinkle driver");
+        }
+        for (const std::int32_t ti : wr.normal) if (ti < -1 || ti >= static_cast<std::int32_t>(texture_count)) return corrupt("wrinkle texture index");
+        for (const std::int32_t ti : wr.color) if (ti < -1 || ti >= static_cast<std::int32_t>(texture_count)) return corrupt("wrinkle texture index");
+        for (const std::int32_t ti : wr.mask) if (ti < -1 || ti >= static_cast<std::int32_t>(texture_count)) return corrupt("wrinkle texture index");
     }
     if (!r.u32(n) || n > kMaxItems) return corrupt("mesh count");
     m.meshes.resize(n);
@@ -690,8 +735,10 @@ Result<CookedModel> deserialize_model_impl(std::span<const std::uint8_t> bytes, 
     if (skip_textures && !skeleton_only) {
         // validate_model also checks material texture indices, which were checked above against
         // the skipped texture count.
-        for (auto& mat : m.materials)
+        for (auto& mat : m.materials) {
             mat.base_color_texture = mat.metallic_roughness_texture = mat.normal_texture = mat.emissive_texture = -1;
+            mat.wrinkles = {};
+        }
     }
     if (skeleton_only) {
         // validate_model checks skin streams against mesh geometry, which was skipped; check the
@@ -721,8 +768,10 @@ Result<std::vector<std::uint8_t>> make_skeleton_sidecar(std::span<const std::uin
     if (!header) return std::move(header).error();
     auto m = deserialize_model_skeleton(model_bytes);
     if (!m) return std::move(m).error();
-    for (auto& mat : m->materials)
+    for (auto& mat : m->materials) {
         mat.base_color_texture = mat.metallic_roughness_texture = mat.normal_texture = mat.emissive_texture = -1;
+        mat.wrinkles = {};
+    }
     return serialize(*header, *m);
 }
 

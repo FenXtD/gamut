@@ -4,6 +4,7 @@
 #include "gamut/assets/cooked.hpp"
 #include "gamut/assets/importers.hpp"
 #include "gamut/assets/pose_network.hpp"
+#include "gamut/assets/wrinkles.hpp"
 #include "gamut/render/mesh.hpp"
 #include <doctest.h>
 #include <algorithm>
@@ -248,4 +249,93 @@ TEST_CASE("MIMIC export: the pose-corrective network round-trips and matches pos
     auto old = assets::import_gltf_memory(plain, "plain.glb", settings);
     REQUIRE(old.ok());
     CHECK(old->pose_networks.empty());
+}
+
+// ADR-1381: the expression wrinkle maps (ADR-0696) import onto the skin material, survive the
+// cooked format, and the region weights the renderer computes from the mesh's morph weights
+// match mimic::wrinkle_weights for the same expression weights.
+TEST_CASE("MIMIC export: wrinkle maps import onto the skin and drive the same region weights (ADR-1381)") {
+    Body body = mimic::generate({});
+    mimic::BakeOptions bake;
+    bake.skin_size = 128;
+    REQUIRE(mimic::bake_materials(body, {}, bake));
+    REQUIRE(mimic::bake_wrinkles(body));
+    const auto glb = write_glb(body, "wr", {}, {0.8f, 0.66f, 0.56f}, false);
+    assets::ModelImportSettings settings;
+    auto model = assets::import_gltf_memory(glb, "wr.glb", settings);
+    REQUIRE(model.ok());
+    const assets::ModelMaterial* skin = nullptr;
+    std::size_t with = 0;
+    for (const auto& m : model->materials)
+        if (m.wrinkles.present()) {
+            skin = &m;
+            ++with;
+        }
+    REQUIRE(with == 1);
+    const auto regions = mimic::wrinkle_regions();
+    REQUIRE(skin->wrinkles.regions.size() == regions.size());
+    for (const std::int32_t t : skin->wrinkles.normal) CHECK((t >= 0 && std::size_t(t) < model->textures.size()));
+    for (const std::int32_t t : skin->wrinkles.color) CHECK((t >= 0 && std::size_t(t) < model->textures.size()));
+    for (const std::int32_t t : skin->wrinkles.mask) CHECK((t >= 0 && std::size_t(t) < model->textures.size()));
+    CHECK(model->textures[std::size_t(skin->wrinkles.color[0])].srgb);
+    CHECK_FALSE(model->textures[std::size_t(skin->wrinkles.normal[0])].srgb);
+    CHECK_FALSE(model->textures[std::size_t(skin->wrinkles.mask[0])].srgb);
+    CHECK(skin->wrinkles.normal[0] != skin->normal_texture);
+
+    // The skin mesh: its morph targets drive the regions.
+    const std::uint32_t skin_index = static_cast<std::uint32_t>(skin - model->materials.data());
+    const assets::ModelMesh* mesh = nullptr;
+    for (const auto& m : model->meshes)
+        if (m.material == skin_index) mesh = &m;
+    REQUIRE(mesh);
+    auto setup = assets::wrinkle_setup(skin->wrinkles, mesh->data.morphs);
+    REQUIRE(setup.has_value());
+    const auto names = expression_names();
+    std::vector<float> expr(names.size(), 0.0f), morph(mesh->data.morphs.size(), 0.0f);
+    std::uint64_t seed = 7;
+    for (int trial = 0; trial < 4; ++trial) {
+        for (std::size_t e = 0; e < names.size(); ++e) {
+            seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+            const float v = trial == 0 ? 0.0f : float((seed >> 40) % 1000) / 1000.0f * 1.2f - 0.1f;
+            expr[e] = v;
+            for (std::size_t m = 0; m < mesh->data.morphs.size(); ++m)
+                if (mesh->data.morphs[m].name == names[e]) morph[m] = v;
+        }
+        const auto want = mimic::wrinkle_weights(expr);
+        const auto got = assets::wrinkle_region_weights(*setup, morph);
+        const auto params = assets::wrinkle_shader_params(*setup, morph);
+        for (std::size_t r = 0; r < regions.size(); ++r) {
+            const std::size_t slot = std::size_t(regions[r].mask_texture) * 4 + std::size_t(regions[r].mask_channel);
+            CAPTURE(regions[r].name);
+            CHECK(setup->map[slot] == regions[r].map);
+            CHECK(got[slot] == doctest::Approx(want[r]).epsilon(1e-5));
+            const float p = params[slot / 4][int(slot % 4)];
+            if (want[r] > 1e-3f) CHECK(p == doctest::Approx(2.0f * float(regions[r].map) + want[r]).epsilon(1e-5));
+            if (trial == 0) CHECK(p == 0.0f);
+        }
+    }
+
+    // Cooked round trip keeps them.
+    const auto cooked = assets::serialize(assets::CookedHeader{.kind = assets::AssetKind::Model}, *model);
+    auto back = assets::deserialize_model(cooked);
+    REQUIRE(back.ok());
+    const assets::ModelWrinkles& a = skin->wrinkles;
+    const assets::ModelWrinkles& b = back->materials[skin_index].wrinkles;
+    REQUIRE(b.regions.size() == a.regions.size());
+    for (std::size_t k = 0; k < 3; ++k) CHECK((b.normal[k] == a.normal[k] && b.color[k] == a.color[k]));
+    for (std::size_t k = 0; k < 4; ++k) CHECK(b.mask[k] == a.mask[k]);
+    for (std::size_t r = 0; r < a.regions.size(); ++r) {
+        CHECK(b.regions[r].name == a.regions[r].name);
+        CHECK((b.regions[r].map == a.regions[r].map && b.regions[r].mask == a.regions[r].mask && b.regions[r].channel == a.regions[r].channel));
+        CHECK(b.regions[r].drivers == a.regions[r].drivers);
+    }
+    // validate_model refuses out-of-range textures and maps.
+    auto bad = *model;
+    bad.materials[skin_index].wrinkles.mask[2] = static_cast<std::int32_t>(bad.textures.size());
+    CHECK_FALSE(assets::validate_model(bad).ok());
+    bad = *model;
+    bad.materials[skin_index].wrinkles.regions[0].map = 3;
+    CHECK_FALSE(assets::validate_model(bad).ok());
+    // Without the exported morph targets nothing drives the regions.
+    CHECK_FALSE(assets::wrinkle_setup(skin->wrinkles, {}).has_value());
 }

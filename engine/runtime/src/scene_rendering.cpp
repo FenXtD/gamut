@@ -27,8 +27,10 @@
 #include "gamut/gameplay/water.hpp"
 
 #include <deque>
+#include <unordered_map>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <chrono>
 #include <cmath>
@@ -229,6 +231,8 @@ void GpuAssetCache::clear() {
     terrain_gpu_.clear();
     if (eye_shader_ && *eye_shader_) ctx_->device().destroy(**eye_shader_);
     eye_shader_.reset();
+    if (wrinkle_shader_ && *wrinkle_shader_) ctx_->device().destroy(**wrinkle_shader_);
+    wrinkle_shader_.reset();
     for (auto& [key, imp] : impostors_) {
         if (imp.quad.valid()) ctx_->destroy(imp.quad);
         if (imp.albedo) ctx_->device().destroy(imp.albedo);
@@ -1444,6 +1448,19 @@ GpuAssetCache::TerrainTextures GpuAssetCache::terrain_textures(std::uint64_t key
     return out;
 }
 
+Result<rhi::ShaderHandle> GpuAssetCache::wrinkle_shader() {
+    if (!wrinkle_shader_) {
+        // Texture arrays, which OpenGL ES surface shaders lack (ADR-1286).
+        if (ctx_->device().capabilities().backend == rhi::Backend::GLES)
+            wrinkle_shader_ = Result<rhi::ShaderHandle>(make_error(ErrorCode::Unsupported, "wrinkle maps need texture arrays"));
+        else
+            wrinkle_shader_ = create_surface_fragment(ctx_->device(), wrinkle_surface_code(), "wrinkles");
+        if (!*wrinkle_shader_ && wrinkle_shader_->error().code != ErrorCode::Unsupported)
+            GAMUT_LOG_ERROR("assets", "built-in wrinkle shader: {}", wrinkle_shader_->error().message);
+    }
+    return *wrinkle_shader_;
+}
+
 Result<rhi::ShaderHandle> GpuAssetCache::eye_shader() {
     if (!eye_shader_) {
         eye_shader_ = create_surface_fragment(ctx_->device(), eye_surface_code(), "eye");
@@ -1717,6 +1734,7 @@ Result<const GpuModel*> GpuAssetCache::add_model(const Uuid& uuid, assets::Cooke
         gpu->textures.push_back(*tex);
     }
     auto tex_or = [&](std::int32_t i) { return i >= 0 ? gpu->textures[static_cast<std::size_t>(i)] : rhi::TextureHandle{}; };
+    std::unordered_map<std::uint32_t, std::array<rhi::TextureHandle, 3>> wrinkle_arrays; // per material
     for (auto& mesh : model.meshes) {
         std::vector<math::Aabb> bounds;
         std::int32_t max_joint = -1;
@@ -1774,10 +1792,49 @@ Result<const GpuModel*> GpuAssetCache::add_model(const Uuid& uuid, assets::Cooke
             }
         }
         gpu->eyes.push_back(eyes);
+        // Expression wrinkle maps (ADR-1381): three texture arrays per material, shared by its meshes.
+        std::optional<WrinkleSetup> wrinkles;
+        if (!eyes && src.wrinkles.present()) wrinkles = wrinkle_setup(src.wrinkles, mesh.data.morphs);
+        if (wrinkles) {
+            auto sh = wrinkle_shader();
+            auto& arrays = wrinkle_arrays[mesh.material];
+            if (sh && !arrays[0]) {
+                const assets::CookedTexture& wm = model.textures[static_cast<std::size_t>(src.wrinkles.normal[0])];
+                const std::uint32_t size = std::clamp<std::uint32_t>(wm.mips.empty() ? 1024u : std::bit_ceil(wm.mips[0].width), 64u, 1024u);
+                const auto layers = [&](const std::int32_t* idx, std::size_t n) {
+                    std::vector<render::TextureArrayLayer> l(n);
+                    for (std::size_t k = 0; k < n; ++k) l[k].texture = tex_or(idx[k]);
+                    return l;
+                };
+                auto wn = render::build_texture_array(*ctx_, layers(src.wrinkles.normal, 3), size, false, src.name + " wrinkle normals");
+                auto wc = render::build_texture_array(*ctx_, layers(src.wrinkles.color, 3), size, true, src.name + " wrinkle colours");
+                auto wk = render::build_texture_array(*ctx_, layers(src.wrinkles.mask, 4), size, false, src.name + " wrinkle masks");
+                if (wn && wc && wk) {
+                    arrays = {*wn, *wc, *wk};
+                    for (const rhi::TextureHandle t : arrays) gpu->textures.push_back(t); // destroyed with the model
+                } else {
+                    for (auto* r : {&wn, &wc, &wk})
+                        if (*r) ctx_->device().destroy(**r);
+                    GAMUT_LOG_WARN("assets", "{}: wrinkle texture arrays failed; expression wrinkles off", src.name);
+                    arrays = {};
+                }
+            }
+            if (sh && arrays[0]) {
+                m.surface_shader = *sh;
+                m.shader_params = {};
+                m.shader_textures = {arrays[0], arrays[1], arrays[2], {}};
+                m.shader_texture_count = 3;
+                m.shader_texture_arrays = 0b111;
+            } else {
+                wrinkles.reset();
+            }
+        }
+        gpu->wrinkles.push_back(std::move(wrinkles));
         gpu->mesh_materials.push_back(m);
         // GPU owns the geometry now; keep only counts/bounds-relevant metadata on the CPU side
-        // (and base vertices of meshes with morph targets, which are morphed on the CPU).
-        if (mesh.data.morphs.empty()) {
+        // (and base vertices of meshes with morph targets or a pose network, which are morphed on
+        // the CPU; ADR-1378).
+        if (mesh.data.morphs.empty() && mesh.pose_network < 0) {
             mesh.data.vertices.clear();
             mesh.data.vertices.shrink_to_fit();
         }
@@ -3215,6 +3272,9 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
                         weights = corrective_weights;
                     }
                 }
+                // Expression wrinkle maps (ADR-1381): region weights from the final morph weights.
+                if (mr.material_asset.is_nil() && mr.mesh_index < gm.wrinkles.size() && gm.wrinkles[mr.mesh_index])
+                    m.shader_params = wrinkle_shader_params(*gm.wrinkles[mr.mesh_index], weights);
                 // Pose-corrective network (ADR-1378): evaluated once per skeleton and network per
                 // frame from the posed skin matrices, shared by every primitive it drives.
                 std::span<const math::Vec3> pose_offsets;
