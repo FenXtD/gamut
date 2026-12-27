@@ -561,7 +561,8 @@ int cmd_body(const std::vector<std::string>& a) {
         .flag("mocap-root", "split a floor trajectory with heading off the capture's hips, for root_motion states (ADR-1161)")
         .flag("list", "print the presets, poses, expressions and sliders, then exit")
         .flag("no-clips", "do not copy the starter clip library")
-        .flag("no-poses", "do not add the Pose_* clips");
+        .flag("no-poses", "do not add the Pose_* clips")
+        .flag("runtime-correctives", "MIMIC: store the pose-corrective network for run-time evaluation in Gamut (ADR-1378)");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
     if (auto st = p.parse(a); !st) return error(st.error().message + "\n" + p.help());
     const std::string base_model = p.get("model");
@@ -1225,7 +1226,7 @@ int cmd_body(const std::vector<std::string>& a) {
         motion.push_back(std::move(clip));
     }
     const std::vector<std::uint8_t> glb = anatomy::write_glb(body, p.get("name"), clips, color, !p.has("no-poses"), shown_pose,
-                                                                 !p.has("no-face"), face_weights, motion);
+                                                                 !p.has("no-face"), face_weights, motion, p.has("runtime-correctives"));
     const std::string_view bytes(reinterpret_cast<const char*>(glb.data()), glb.size());
     if (auto st = fs::write_safely(fs::Path(p.get("out")), bytes); !st) return error(st.error().message);
     // Round-trip through the importer and the starter-character checks.

@@ -19,6 +19,7 @@ gamut_add_module(assets
         src/skeleton.cpp
         src/clip_import.cpp
         src/correctives.cpp
+        src/pose_network.cpp
         src/reference_rigs.cpp
         src/database.cpp
         src/import_presets.cpp

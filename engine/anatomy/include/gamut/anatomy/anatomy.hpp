@@ -410,12 +410,15 @@ struct MotionClip {
 // stays the rest pose). `face_shapes` adds the expression morph targets; `face_weights` (one
 // per expression_names() entry, see expression_weights) is the mesh's default mix, 0 if absent.
 // `motion` adds sampled clips (captured performances); face channels need `face_shapes`.
+// `pose_network` (MIMIC only, ADR-1378) stores the whole pose-corrective network (about 5 MB,
+// mimic::pose_network_blob) as the body mesh's GAMUT_pose_correctives extension for run-time
+// evaluation in Gamut, in place of the per-preset "corrective_<pose>" morph targets.
 [[nodiscard]] std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name,
                                                   std::span<const std::uint8_t> clips_from = {},
                                                   math::Vec3 base_color = {0.62f, 0.60f, 0.58f},
                                                   bool pose_clips = true, std::string_view display_pose = {},
                                                   bool face_shapes = true, std::span<const float> face_weights = {},
-                                                  std::span<const MotionClip> motion = {});
+                                                  std::span<const MotionClip> motion = {}, bool pose_network = false);
 
 // Face expressions (ADR-0606): ARKit-named blend shapes made for this body's face. Each is a
 // sparse set of vertex offsets at full weight. The template has no eyeballs, lids, mouth opening

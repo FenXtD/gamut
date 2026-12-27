@@ -2,6 +2,7 @@
 #include "gamut/assets/importers.hpp"
 #include "gamut/render/virtual_geometry.hpp"
 #include "gamut/assets/correctives.hpp"
+#include "gamut/assets/pose_network.hpp"
 #include "gamut/assets/import_cancel.hpp"
 #include "gamut/assets/ies.hpp"
 #include "gamut/assets/skeleton.hpp"
@@ -814,12 +815,20 @@ public:
                 if (!r) return std::move(r).error();
                 if (r->data.vertices.empty()) continue;
                 attach_authored_lods(mi, pi, r->data);
+                attach_pose_network(mi, pi, *r);
                 if (settings_.optimize_meshes) {
                     render::LodSettings lod;
                     lod.max_lods = settings_.lods;
                     lod.max_error = settings_.lod_error;
                     if (r->data.lods.empty()) render::generate_lods(r->data, lod); // authored levels win
-                    render::optimize_mesh(r->data);
+                    std::vector<std::uint32_t> moved;
+                    render::optimize_mesh(r->data, r->pose_positions.empty() ? nullptr : &moved);
+                    if (!r->pose_positions.empty()) { // the position map follows the renumbering
+                        std::vector<std::uint32_t> pp(r->data.vertices.size(), ~0u);
+                        for (std::size_t v = 0; v < moved.size() && v < r->pose_positions.size(); ++v)
+                            if (moved[v] < pp.size()) pp[moved[v]] = r->pose_positions[v];
+                        r->pose_positions = std::move(pp);
+                    }
                     if (settings_.virtual_geometry)
                         render::attach_virtual_geometry(r->data, settings_.virtual_geometry_min_triangles);
                 }
@@ -853,6 +862,7 @@ public:
             }
         }
         import_skins();
+        bind_pose_networks();
         import_animations();
         // Scenes of only lights/cameras (lighting rigs, camera paths) are valid models.
         if (model_.meshes.empty() && model_.lights.empty() && model_.cameras.empty())
@@ -886,6 +896,72 @@ private:
         if (!text) return {};
         auto v = json::parse(text);
         return v ? std::move(v).value() : json::Value{};
+    }
+
+    // GAMUT_pose_correctives (ADR-1378): a mesh-level network whose vertex map indexes the POSITION
+    // accessor its primitives share. Parsed once per glTF mesh; primitives with that vertex count
+    // get the per-vertex position map.
+    void attach_pose_network(cgltf_size mi, cgltf_size pi, ModelMesh& out) {
+        if (pose_net_of_.empty()) pose_net_of_.assign(data_->meshes_count, -2);
+        const cgltf_mesh& mesh = data_->meshes[mi];
+        if (pose_net_of_[mi] == -2) {
+            pose_net_of_[mi] = -1;
+            for (cgltf_size e = 0; e < mesh.extensions_count; ++e) {
+                if (!mesh.extensions[e].name || std::string_view(mesh.extensions[e].name) != "GAMUT_pose_correctives") continue;
+                const json::Value ext = parse_json(mesh.extensions[e].data);
+                const json::Value* bvv = ext.find("bufferView");
+                const std::int64_t bv = bvv ? bvv->as_int(-1) : -1;
+                if (bv < 0 || static_cast<cgltf_size>(bv) >= data_->buffer_views_count) break;
+                const cgltf_buffer_view& view = data_->buffer_views[bv];
+                if (!view.buffer || !view.buffer->data || view.offset + view.size > view.buffer->size) break;
+                std::vector<std::uint32_t> vmap;
+                auto net = parse_pose_network({static_cast<const std::uint8_t*>(view.buffer->data) + view.offset, view.size}, 65535, vmap);
+                if (!net) {
+                    warn(std::format("{}: {}; run-time correctives skipped", mesh.name ? mesh.name : "mesh", net.error().message));
+                    break;
+                }
+                pose_net_of_[mi] = static_cast<std::int32_t>(model_.pose_networks.size());
+                model_.pose_networks.push_back(std::move(net).value());
+                pose_vertex_maps_.push_back(std::move(vmap));
+                break;
+            }
+        }
+        const std::int32_t ni = pose_net_of_[mi];
+        if (ni < 0) return;
+        const std::vector<std::uint32_t>& vmap = pose_vertex_maps_[static_cast<std::size_t>(ni)];
+        const cgltf_accessor* pos = position_of(mesh.primitives[pi]);
+        if (!pos || pos->count != vmap.size() || out.data.vertices.size() != vmap.size()) return;
+        out.pose_network = ni;
+        out.pose_positions = vmap;
+    }
+
+    // Each network drives the skin of a node that instances one of its meshes; networks whose
+    // drivers do not fit that skin (or with no skinned node) are dropped.
+    void bind_pose_networks() {
+        if (model_.pose_networks.empty()) return;
+        std::vector<std::int32_t> keep(model_.pose_networks.size(), -1);
+        std::vector<ModelPoseNetwork> kept;
+        for (std::size_t k = 0; k < model_.pose_networks.size(); ++k) {
+            std::int32_t skin = -1;
+            for (const ModelNode& n : model_.nodes)
+                for (const std::uint32_t m : n.meshes)
+                    if (skin < 0 && n.skin >= 0 && m < model_.meshes.size() && model_.meshes[m].pose_network == std::int32_t(k)) skin = n.skin;
+            ModelPoseNetwork& net = model_.pose_networks[k];
+            if (skin < 0 || !validate_pose_network(net, model_.skins[std::size_t(skin)].joints.size()).empty()) {
+                warn("GAMUT_pose_correctives: no matching skin; run-time correctives skipped");
+                continue;
+            }
+            net.skin = static_cast<std::uint32_t>(skin);
+            keep[k] = static_cast<std::int32_t>(kept.size());
+            kept.push_back(std::move(net));
+        }
+        model_.pose_networks = std::move(kept);
+        for (ModelMesh& m : model_.meshes) {
+            if (m.pose_network < 0) continue;
+            m.pose_network = keep[std::size_t(m.pose_network)];
+            if (m.pose_network < 0) m.pose_positions.clear();
+        }
+        pose_vertex_maps_.clear();
     }
 
     void collect_lod_chains() {
@@ -1712,6 +1788,8 @@ private:
     CookedModel model_;
     std::vector<std::vector<std::uint32_t>> mesh_map_;
     std::vector<std::vector<AuthoredLod>> lod_chains_; // per glTF mesh: its MSFT_lod levels (ADR-1369)
+    std::vector<std::int32_t> pose_net_of_;                 // per glTF mesh: network index, -1 none, -2 unread
+    std::vector<std::vector<std::uint32_t>> pose_vertex_maps_; // per network: glTF vertex -> position
     std::vector<bool> lod_level_mesh_;                 // per glTF mesh: only an MSFT_lod level
     std::map<std::tuple<const cgltf_image*, bool, float>, std::int32_t> textures_;
     std::map<std::pair<const cgltf_image*, const cgltf_image*>, std::int32_t> orm_textures_; // (occlusion, metallic-roughness)

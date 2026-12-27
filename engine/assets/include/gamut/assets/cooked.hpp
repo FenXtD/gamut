@@ -26,7 +26,7 @@ namespace gamut::assets {
 // v5: block-compressed texture variants (BC/ASTC, ADR-0047); v6: mesh LODs (ADR-0049).
 // v9: RGBA8 mip levels may be stored without pixels when a compressed variant covers them
 // (mobile export profile, ADR-0149).
-inline constexpr std::uint32_t kCookedFormatVersion = 18; // 18: mesh virtual geometry (ADR-0702); 17: clip loop flag (ADR-0588); 7: morph targets, weight channels; 8: material occlusion; 10: node lights and cameras; 11: clear coat; 12: corrective shapes; 13: sheen; 14: anisotropy; 15: subsurface; 16: skin subsurface profile
+inline constexpr std::uint32_t kCookedFormatVersion = 19; // 19: pose-corrective networks (ADR-1378); 18: mesh virtual geometry (ADR-0702); 17: clip loop flag (ADR-0588); 7: morph targets, weight channels; 8: material occlusion; 10: node lights and cameras; 11: clear coat; 12: corrective shapes; 13: sheen; 14: anisotropy; 15: subsurface; 16: skin subsurface profile
 
 enum class AssetKind : std::uint8_t { Unknown = 0, Texture = 1, Model = 2, Scene = 3, Script = 4, Audio = 5, Prefab = 6, Material = 7, Shader = 8, SpriteSheet = 9, Tileset = 10, Terrain = 11, BehaviorTree = 12, Sequence = 13, StringTable = 14, AnimController = 15, Dialogue = 16, DataTable = 17, Curve = 18 };
 [[nodiscard]] const char* to_string(AssetKind kind) noexcept;
@@ -94,6 +94,10 @@ struct ModelMesh {
     std::string name;
     render::MeshData data;
     std::uint32_t material{0};
+    // Run-time pose correctives (ADR-1378): index into CookedModel::pose_networks (-1 = none) and,
+    // per vertex, the network position whose offset it takes (~0u = none; vertices.size() long).
+    std::int32_t pose_network{-1};
+    std::vector<std::uint32_t> pose_positions;
 };
 
 struct ModelNode {
@@ -155,6 +159,34 @@ struct ModelSkin {
     std::vector<ModelCorrective> correctives;
 };
 
+// A pose-corrective network (ADR-1378, glTF GAMUT_pose_correctives; MIMIC writes MHR's): sparse
+// per-position offsets, in the bind (mesh) frame, driven by the posed skin joints' rotations.
+// Feature f uses joint pair `joints[f]`: E = (W[parent] P)^T (W[driver] C), with W the rotation part
+// of a skin matrix (joint world x inverse bind); its first two columns minus identity are features
+// 6f..6f+5 (column-major). hidden = ReLU(sparse weights x features); offset of position p =
+// scale x sum over units u of (hidden[u] - rest[u]) x unit_scale[u] x unit_offset (int8 x 3).
+// Positions [positions, positions + refined.size()) are the mean of their two parents.
+struct ModelPoseNetwork {
+    struct Joint {
+        std::uint16_t driver{0}, parent{0}; // skin joint indices
+        float p[9]{}, c[9]{};               // row-major
+    };
+    std::vector<Joint> joints;
+    std::vector<std::uint16_t> row, col; // first layer: hidden unit, feature
+    std::vector<float> weight;
+    std::vector<float> rest;                         // hidden activations at the bind pose
+    std::vector<float> unit_scale;                   // one per hidden unit
+    std::vector<std::uint32_t> unit_begin;           // hidden + 1 offsets into unit_position
+    std::vector<std::uint16_t> unit_position;        // base position of each entry
+    std::vector<std::int8_t> unit_offset;            // 3 per entry
+    std::vector<std::array<std::uint32_t, 2>> refined;
+    std::uint32_t positions{0};                      // base positions
+    float scale{1.0f};                               // model units per network unit
+    std::uint32_t skin{0};                           // CookedModel::skins index the drivers refer to
+    [[nodiscard]] std::size_t hidden() const noexcept { return rest.size(); }
+    [[nodiscard]] std::size_t total_positions() const noexcept { return positions + refined.size(); }
+};
+
 struct CookedModel {
     std::vector<ModelMesh> meshes;
     std::vector<ModelMaterial> materials; // always at least one
@@ -164,6 +196,7 @@ struct CookedModel {
     std::vector<animation::Clip> animations; // channel node indices refer to `nodes`
     std::vector<ModelLight> lights;
     std::vector<ModelCamera> cameras;
+    std::vector<ModelPoseNetwork> pose_networks; // ADR-1378
     [[nodiscard]] std::size_t triangle_count() const noexcept;
 };
 

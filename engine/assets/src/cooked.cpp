@@ -7,6 +7,7 @@
 #include <string>
 
 #include "gamut/assets/binary.hpp"
+#include "gamut/assets/pose_network.hpp"
 #include "gamut/assets/skeleton.hpp"
 #include "gamut/render/virtual_geometry.hpp"
 
@@ -290,6 +291,9 @@ std::vector<std::uint8_t> serialize(const CookedHeader& header, const CookedMode
         w.array(m.data.morph_weights);
         // Virtual geometry (version 18): its serialized form, empty when the mesh has none.
         w.array(m.data.virtual_geometry ? render::serialize_virtual_geometry(*m.data.virtual_geometry) : std::vector<std::uint8_t>{});
+        // Run-time pose correctives (version 19, ADR-1378).
+        w.i32(m.pose_network);
+        w.array(m.pose_positions);
     }
     w.u32(static_cast<std::uint32_t>(model.nodes.size()));
     for (const auto& n : model.nodes) {
@@ -354,6 +358,22 @@ std::vector<std::uint8_t> serialize(const CookedHeader& header, const CookedMode
         w.f32(c.znear);
         w.f32(c.zfar);
     }
+    w.u32(static_cast<std::uint32_t>(model.pose_networks.size()));
+    for (const ModelPoseNetwork& p : model.pose_networks) {
+        w.u32(p.skin);
+        w.u32(p.positions);
+        w.f32(p.scale);
+        w.array(p.joints);
+        w.array(p.row);
+        w.array(p.col);
+        w.array(p.weight);
+        w.array(p.rest);
+        w.array(p.unit_scale);
+        w.array(p.unit_begin);
+        w.array(p.unit_position);
+        w.array(p.unit_offset);
+        w.array(p.refined);
+    }
     return w.take();
 }
 
@@ -373,7 +393,22 @@ Status validate_model(const CookedModel& model) {
                 return bad(std::format("skin {} corrective '{}' has an invalid axis or range", si, c.morph));
         }
     }
+    for (std::size_t k = 0; k < model.pose_networks.size(); ++k) {
+        const ModelPoseNetwork& p = model.pose_networks[k];
+        if (p.skin >= model.skins.size()) return bad(std::format("pose network {} skin out of range", k));
+        if (const std::string e = validate_pose_network(p, model.skins[p.skin].joints.size()); !e.empty())
+            return bad(std::format("pose network {}: {}", k, e));
+    }
     for (const ModelMesh& mesh : model.meshes) {
+        if (mesh.pose_network >= 0) {
+            if (std::size_t(mesh.pose_network) >= model.pose_networks.size() || mesh.pose_positions.size() != mesh.data.vertices.size())
+                return bad(std::format("mesh '{}' pose network reference", mesh.name));
+            const std::size_t np = model.pose_networks[std::size_t(mesh.pose_network)].total_positions();
+            for (const std::uint32_t q : mesh.pose_positions)
+                if (q != ~0u && q >= np) return bad(std::format("mesh '{}' pose position out of range", mesh.name));
+        } else if (mesh.pose_network != -1 || !mesh.pose_positions.empty()) {
+            return bad(std::format("mesh '{}' pose network reference", mesh.name));
+        }
         if (!mesh.data.skin.empty() && mesh.data.skin.size() != mesh.data.vertices.size())
             return bad(std::format("mesh '{}' skin stream size mismatch", mesh.name));
         if (const std::string e = render::validate_morphs(mesh.data); !e.empty()) return bad(std::format("mesh '{}': {}", mesh.name, e));
@@ -546,6 +581,8 @@ Result<CookedModel> deserialize_model_impl(std::span<const std::uint8_t> bytes, 
             }
             if (!r.array(mesh.data.morph_weights, render::kMaxMorphTargets)) return corrupt("mesh morph weights");
             if (!r.skip_array<std::uint8_t>(kMaxItems * 1024)) return corrupt("mesh virtual geometry");
+            if (!r.i32(mesh.pose_network) || !r.skip_array<std::uint32_t>()) return corrupt("mesh pose network");
+            mesh.pose_network = -1;
             continue;
         }
         if (!r.str(mesh.name) || !r.u32(mesh.material) || !r.array(mesh.data.vertices) || !r.array(mesh.data.indices) ||
@@ -581,6 +618,7 @@ Result<CookedModel> deserialize_model_impl(std::span<const std::uint8_t> bytes, 
                 return corrupt(std::format("mesh '{}': virtual geometry", mesh.name));
             mesh.data.virtual_geometry = std::make_shared<const render::VirtualGeometry>(std::move(vg).value());
         }
+        if (!r.i32(mesh.pose_network) || !r.array(mesh.pose_positions)) return corrupt("mesh pose network");
     }
     if (!r.u32(n) || n > kMaxItems) return corrupt("node count");
     m.nodes.resize(n);
@@ -640,6 +678,14 @@ Result<CookedModel> deserialize_model_impl(std::span<const std::uint8_t> bytes, 
             return corrupt("camera");
         c.orthographic = ortho != 0;
     }
+    if (!r.u32(n) || n > 64) return corrupt("pose network count");
+    m.pose_networks.resize(n);
+    for (ModelPoseNetwork& p : m.pose_networks)
+        if (!r.u32(p.skin) || !r.u32(p.positions) || !r.f32(p.scale) || !r.array(p.joints, 65535) || !r.array(p.row) ||
+            !r.array(p.col) || !r.array(p.weight) || !r.array(p.rest, 65536) || !r.array(p.unit_scale, 65536) ||
+            !r.array(p.unit_begin, 65537) || !r.array(p.unit_position) || !r.array(p.unit_offset) || !r.array(p.refined))
+            return corrupt("pose network");
+    if (skeleton_only) m.pose_networks.clear(); // its meshes were skipped
     if (!r.at_end()) return corrupt("trailing bytes");
     if (skip_textures && !skeleton_only) {
         // validate_model also checks material texture indices, which were checked above against

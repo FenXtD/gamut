@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: MIMIC pose correctives apply to any animation in Gamut: the GLB can carry MHR's pose-corrective network (`GAMUT_pose_correctives`; Creator Save for MIMIC, `gamut body --runtime-correctives`). The importer reads it and the renderer evaluates it each frame from the posed skin, about 1.2 ms per character (ADR-1378).
 - Added: Conversation Box names a UI element the game authored; its nested Speaker, Text, Choice 1-6 and Hint parts receive the dialogue and keep their own fonts, colours and layout, and the box shows only while in use (ADR-1377).
 - Changed: 3D hazards, pickups, checkpoints, goals, triggers and jump pads are touched by their real collider shapes instead of their bounding boxes; new `PhysicsWorld::touching` (ADR-1376).
 - Added: Find in Files folds case fully, so `STRASSE` finds `Straße` and `first` finds the `ﬁ` ligature, and folds Vietnamese and the rest of Latin Extended-B and Extended Additional, more Cyrillic, Armenian, Georgian and fullwidth Latin (ADR-1374).

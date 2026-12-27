@@ -1109,9 +1109,12 @@ void Editor::draw_character_creator() {
             clips = project::starter_character_glb(*c);
         const math::Vec3 tint =
             is_mimic ? math::Vec3{s.look.flat_color[0], s.look.flat_color[1], s.look.flat_color[2]} : s.color;
+        // MIMIC bodies carry their pose-corrective network, so every animation in the engine gets
+        // MHR's correctives, not only the presets (ADR-1378).
         const auto glb = anatomy::write_glb(
             body, safe_name(s.name), clips, tint, true,
-            anatomy::poses()[std::size_t(std::clamp(s.pose, 0, int(anatomy::poses().size()) - 1))].id);
+            anatomy::poses()[std::size_t(std::clamp(s.pose, 0, int(anatomy::poses().size()) - 1))].id, true, {}, {},
+            is_mimic);
         const std::string text =
             is_mimic ? mimic::write_text(s.design) + mimic::write_look(s.look) : anatomy::write_params(p);
         if (auto st = fs::write_text_atomic(db_->assets_dir() / (base + ".gbody"), text); !st.ok()) {

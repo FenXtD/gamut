@@ -595,7 +595,7 @@ can rely on, for every MIMIC body:
 
 | Part | Contract |
 |---|---|
-| Morph targets | The 52 ARKit names of `anatomy::expression_names()` on the skin mesh (GLB `extras.targetNames`), ARKit spelling: `eyeBlinkLeft`, `mouthSmileRight`, `jawOpen`, `tongueOut`. Left means the character's left (+X). Pose correctives follow as `corrective_<pose>`. |
+| Morph targets | The 52 ARKit names of `anatomy::expression_names()` on the skin mesh (GLB `extras.targetNames`), ARKit spelling: `eyeBlinkLeft`, `mouthSmileRight`, `jawOpen`, `tongueOut`. Left means the character's left (+X). Pose correctives follow as `corrective_<pose>`, unless the GLB carries the run-time network (ADR-1378). |
 | Range and neutral | Weights 0..1; 0 is the neutral face. Shapes add linearly (`apply_expressions`, `ExpressionEvaluator`). |
 | Joints | `Head`, `Neck`, `Jaw`, `Eye.L`, `Eye.R` of the 60-joint starter layout. The body faces +Z with +Y up; joint rest rotations are the starter layout's. |
 | Gaze | Turn `Eye.L` / `Eye.R`: the sclera, iris, pupil and cornea are skinned to them. `eyeLook*` shapes also turn the eyeball and add lid follow; use one or the other, not both. |
@@ -904,6 +904,23 @@ The bake:
    h = 1e-3) into linear vertex and joint bases, except the hand scales, which are stored as
    wrist-subtree weights plus a blend-band residual and applied exactly (format version 2).
 
+## Run-time pose correctives (ADR-1378)
+
+The default GLB corrects only the pose presets (one `corrective_<pose>` target each). With the
+network stored, Gamut corrects every pose: clips, captured motion, IK and edited poses.
+
+```sh
+gamut body --model mimic --runtime-correctives --out hero.glb   # +5.9 MB
+```
+
+The Character Creator's Save stores it for every MIMIC character. The body mesh gets the
+`GAMUT_pose_correctives` extension (the "GPCN" blob of `mimic::pose_network_blob`), and the preset
+targets are left out. On import each body primitive maps its vertices to the network's welded
+positions. Each frame the renderer evaluates the network once per character from the skin matrices
+(about 1.2 ms on the CPU) and adds the offsets before skinning, re-uploading only when the pose changes.
+It reproduces `mimic::pose_correctives` to 0.1 % (test: `MIMIC export: the pose-corrective network
+round-trips ...`).
+
 ## Verification
 
 ### Anatomical foundation inspection (ADR-0641)
@@ -980,9 +997,9 @@ and animation export.
   blends of several expressions are not re-checked. Identities with a low lower lid (scleral show)
   keep up to about 3 mm between the lower lid and the eye, which shows more of the pink socket.
 - `mouthClose` is approximated by MHR's lips-toward shape.
-- Pose correctives (ADR-0621) run on the CPU (`mimic::skin_corrected`) and ship as one morph target per pose preset in the GLB; arbitrary animation in the engine does not apply them yet (needs a runtime deformer, interface request 6).
+- Pose correctives (ADR-0621) reach arbitrary animation in Gamut only from GLBs that carry the network (ADR-1378); run-time correction moves positions only (normals stay skinned), and groom roots, crowds and other glTF viewers do not see it.
 - Scalp hair (ADR-0622) is alpha-masked cards in four styles: no strand rendering or hair dynamics, no curly, coily, braided or up styles, no helmet LOD. Hair is grown after the body, does not follow expressions or correctives, and must be regrown when the identity changes.
-- Captured motion (ADR-0623) is read from BVH or FBX (ADR-1140; FBX is sampled at the file's frame rate, so tangent detail between frames is lost), retargeted per joint with no IK, so feet can slide on very different proportions unless contact cleanup pins them (ADR-1142; ankles and the balls of the feet, ADR-1164; contacts from joint height and speed only); root motion extraction (ADR-1161) keeps the hips' raw heading at the first and last frames and uses one smoothing width for travel and heading; twist joints stay at rest; face files' and live packets' head and eye rotations are ignored (eyes turn through the eye-look shapes); the live face receiver (ADR-1162) reads Live Link Face packet version 6 only, over plain UDP with no discovery or authentication; pose correctives do not apply to captured clips in the engine yet.
+- Captured motion (ADR-0623) is read from BVH or FBX (ADR-1140; FBX is sampled at the file's frame rate, so tangent detail between frames is lost), retargeted per joint with no IK, so feet can slide on very different proportions unless contact cleanup pins them (ADR-1142; ankles and the balls of the feet, ADR-1164; contacts from joint height and speed only); root motion extraction (ADR-1161) keeps the hips' raw heading at the first and last frames and uses one smoothing width for travel and heading; twist joints stay at rest; face files' and live packets' head and eye rotations are ignored (eyes turn through the eye-look shapes); the live face receiver (ADR-1162) reads Live Link Face packet version 6 only, over plain UDP with no discovery or authentication; pose correctives apply to captured clips in the engine when the GLB carries the network (ADR-1378).
 - Four baked LODs (ADR-0620), not MetaHuman's eight; the importer ignores them and builds its own.
 - The bust is a sculpted profile, not MHR scan data, faceted at MHR's 1.5 cm chest edges. Its shape controls are size, per-side size
   (`girth_side`), ptosis (ADR-0657) and cleavage (ADR-0680); there is no firmness control, and it keeps its standing form in every pose, with no volume preservation under pose (pose correctives, ADR-0621, restore volume but are not bust-specific).

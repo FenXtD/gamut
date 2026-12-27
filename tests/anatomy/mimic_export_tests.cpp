@@ -3,6 +3,7 @@
 #include "gamut/anatomy/mimic.hpp"
 #include "gamut/assets/cooked.hpp"
 #include "gamut/assets/importers.hpp"
+#include "gamut/assets/pose_network.hpp"
 #include "gamut/render/mesh.hpp"
 #include <doctest.h>
 #include <algorithm>
@@ -143,4 +144,108 @@ TEST_CASE("MIMIC export: the dressed character re-imports with every part, map, 
                          << model->textures.size() << " textures, " << triangles << " triangles, height " << (hi - lo)
                          << " m (body " << body.height_m << " m)");
     CHECK(hi - lo >= body.height_m - 0.001f);
+}
+
+// ADR-1378: the pose-corrective network travels in the GLB and Gamut evaluates it for any pose.
+namespace {
+// Skin matrices (joint world x inverse bind) of `pose`, as the renderer builds them from the
+// posed skeleton, optionally under a global rotation and scale.
+std::vector<math::Mat4> skin_matrices(const Body& body, const Pose& pose, math::Quat global = {}, float scale = 1.0f) {
+    std::vector<math::Quat> wr(body.joints.size());
+    std::vector<math::Mat4> out(body.joints.size());
+    for (std::size_t j = 0; j < body.joints.size(); ++j) {
+        const int p = body.joints[j].parent;
+        wr[j] = p < 0 ? pose.rotation[j] : wr[std::size_t(p)] * pose.rotation[j];
+        const math::Quat d = math::normalize(global * wr[j] * body.joints[j].world_rotation.conjugate());
+        out[j] = math::Mat4::trs(pose.world_position[j], d, {scale, scale, scale});
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("MIMIC export: the pose-corrective network round-trips and matches pose_correctives (ADR-1378)") {
+    mimic::Look look;
+    look.texture_size = 64;
+    Body body = mimic::generate(mimic::Design{}, look, false);
+    const std::vector<std::uint8_t> blob = mimic::pose_network_blob(body);
+    REQUIRE(blob.size() > 1000000);
+    std::vector<std::uint32_t> vmap;
+    auto net = assets::parse_pose_network(blob, body.joints.size(), vmap);
+    REQUIRE(net.ok());
+    REQUIRE(vmap.size() == body.positions.size());
+    CHECK(assets::validate_pose_network(*net, body.joints.size()).empty());
+    // Corrupt blobs are refused, not read past their end.
+    std::vector<std::uint32_t> scratch;
+    CHECK_FALSE(assets::parse_pose_network(std::span(blob).first(blob.size() / 2), body.joints.size(), scratch).ok());
+    CHECK_FALSE(assets::parse_pose_network(blob, 10, scratch).ok());
+
+    // The bind pose is uncorrected.
+    {
+        const Pose rest = pose(body, "t_pose").value();
+        Pose bind = rest;
+        for (std::size_t j = 0; j < body.joints.size(); ++j) {
+            bind.rotation[j] = body.joints[j].rotation;
+            bind.world_position[j] = body.joints[j].world_position;
+        }
+        std::vector<math::Vec3> off;
+        CHECK(assets::pose_network_offsets(*net, skin_matrices(body, bind), off) == 0);
+    }
+    for (const char* id : {"squat", "stride", "reach", "contrapposto"}) {
+        CAPTURE(id);
+        const std::optional<Pose> P = pose(body, id);
+        if (!P) continue;
+        std::vector<math::Vec3> want;
+        REQUIRE(mimic::pose_correctives(body, *P, want));
+        for (const auto& [global, scale] : {std::pair{math::Quat{}, 1.0f},
+                                            std::pair{math::Quat::axis_angle(math::normalize(math::Vec3{0.3f, 1.0f, 0.2f}), 1.1f), 0.01f}}) {
+            std::vector<math::Vec3> off;
+            const std::uint64_t sig = assets::pose_network_offsets(*net, skin_matrices(body, *P, global, scale), off);
+            CHECK(sig != 0);
+            float worst = 0.0f, peak = 0.0f;
+            for (std::size_t v = 0; v < vmap.size(); ++v) {
+                const math::Vec3 got = vmap[v] < off.size() ? off[vmap[v]] : math::Vec3{};
+                worst = std::max(worst, math::length(got - want[v]));
+                peak = std::max(peak, math::length(want[v]));
+            }
+            CHECK(peak > 1e-3f);
+            CHECK(worst < 1e-5f + 1e-3f * peak);
+        }
+    }
+
+    // Through the GLB and the importer: one network on the body skin, every body primitive mapped
+    // through mesh optimisation onto welded positions, and no per-preset corrective targets.
+    const auto glb = write_glb(body, "pc", {}, {0.8f, 0.66f, 0.56f}, true, {}, true, {}, {}, true);
+    const auto plain = write_glb(body, "pc", {}, {0.8f, 0.66f, 0.56f}, true, {}, true, {}, {}, false);
+    CHECK(glb.size() > plain.size() + 1000000);
+    assets::ModelImportSettings settings;
+    auto model = assets::import_gltf_memory(glb, "pc.glb", settings);
+    REQUIRE(model.ok());
+    REQUIRE(model->pose_networks.size() == 1);
+    CHECK(model->pose_networks[0].rest.size() == net->rest.size());
+    std::vector<math::Vec3> welded(net->total_positions());
+    for (std::size_t v = 0; v < vmap.size(); ++v)
+        if (vmap[v] < welded.size()) welded[vmap[v]] = body.positions[v];
+    std::size_t mapped = 0;
+    for (const assets::ModelMesh& m : model->meshes) {
+        for (const render::MorphTarget& t : m.data.morphs) CHECK(t.name.rfind("corrective_", 0) != 0);
+        if (m.pose_network < 0) continue;
+        REQUIRE(m.pose_positions.size() == m.data.vertices.size());
+        for (std::size_t v = 0; v < m.pose_positions.size(); ++v) {
+            if (m.pose_positions[v] == ~0u) continue;
+            ++mapped;
+            CHECK(math::length(m.data.vertices[v].position - welded[m.pose_positions[v]]) < 1e-5f);
+        }
+    }
+    CHECK(mapped > 10000);
+    // The cooked form keeps it.
+    const auto cooked = assets::serialize(assets::CookedHeader{.kind = assets::AssetKind::Model}, *model);
+    auto back = assets::deserialize_model(cooked);
+    REQUIRE(back.ok());
+    REQUIRE(back->pose_networks.size() == 1);
+    CHECK(back->pose_networks[0].unit_offset == model->pose_networks[0].unit_offset);
+    for (std::size_t i = 0; i < model->meshes.size(); ++i) CHECK(back->meshes[i].pose_positions == model->meshes[i].pose_positions);
+    // Without the option the export keeps the preset shapes and carries no network.
+    auto old = assets::import_gltf_memory(plain, "plain.glb", settings);
+    REQUIRE(old.ok());
+    CHECK(old->pose_networks.empty());
 }

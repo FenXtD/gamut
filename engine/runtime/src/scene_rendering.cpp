@@ -6,6 +6,7 @@
 #include "gamut/render/skinning.hpp"
 #include "gamut/render/texture_array.hpp"
 #include "gamut/animation/body_shape.hpp"
+#include "gamut/assets/pose_network.hpp"
 #include "gamut/assets/correctives.hpp"
 #include "gamut/render/reflection_capture.hpp"
 #include "gamut/tilemap/tilemap.hpp"
@@ -25,6 +26,7 @@
 #include "gamut/assets/database.hpp"
 #include "gamut/gameplay/water.hpp"
 
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -1825,13 +1827,17 @@ void GpuAssetCache::drop_morphed(const Uuid* model) {
 }
 
 const render::GpuMesh* GpuAssetCache::morphed(std::uint64_t key, const Uuid& model_id, const GpuModel& model, std::uint32_t mesh,
-                                              std::span<const float> weights) {
+                                              std::span<const float> weights, std::span<const math::Vec3> pose_offsets,
+                                              std::uint64_t pose_signature) {
     if (mesh >= model.meshes.size() || mesh >= model.cpu.meshes.size()) return nullptr;
-    const render::MeshData& base = model.cpu.meshes[mesh].data;
-    if (base.morphs.empty() || base.vertices.size() != model.meshes[mesh].vertex_count) return nullptr;
+    const assets::ModelMesh& cm = model.cpu.meshes[mesh];
+    const render::MeshData& base = cm.data;
+    const bool posed = pose_signature != 0 && !pose_offsets.empty() && cm.pose_positions.size() == base.vertices.size();
+    if (!posed) pose_signature = 0;
+    if ((base.morphs.empty() && !posed) || base.vertices.size() != model.meshes[mesh].vertex_count) return nullptr;
     // Nothing weighted moves a vertex of this primitive (all zero, or only targets other primitives
-    // of the glTF mesh use): draw the base mesh, without copying it (ADR-0222).
-    if (!render::morphs_active(base, weights)) {
+    // of the glTF mesh use) and no pose correction: draw the base mesh, without copying it (ADR-0222).
+    if (!posed && !render::morphs_active(base, weights)) {
         if (auto old = morphed_.find(key); old != morphed_.end()) {
             if (old->second.gpu.valid()) ctx_->destroy_vertex_variant(old->second.gpu);
             morphed_.erase(old);
@@ -1846,13 +1852,19 @@ const render::GpuMesh* GpuAssetCache::morphed(std::uint64_t key, const Uuid& mod
         e = MorphEntry{.last_used = procedural_clock_};
     }
     const std::size_t n = std::min(weights.size(), base.morphs.size());
-    const bool same = e.gpu.valid() && e.weights.size() == n && std::equal(e.weights.begin(), e.weights.end(), weights.begin());
+    const bool same = e.gpu.valid() && e.weights.size() == n && e.pose == pose_signature &&
+                      std::equal(e.weights.begin(), e.weights.end(), weights.begin());
     if (same) return &e.gpu;
     if (!render::apply_morphs(base, weights.first(n), morph_scratch_)) {
-        if (e.gpu.valid()) ctx_->destroy_vertex_variant(e.gpu); // all zero: the base mesh is exact
-        morphed_.erase(it);
-        return nullptr;
+        if (!posed) {
+            if (e.gpu.valid()) ctx_->destroy_vertex_variant(e.gpu); // all zero: the base mesh is exact
+            morphed_.erase(it);
+            return nullptr;
+        }
+        morph_scratch_.assign(base.vertices.begin(), base.vertices.end());
     }
+    // Pose correctives (ADR-1378) in the bind frame, before skinning, like the morph targets.
+    if (posed) assets::apply_pose_offsets(morph_scratch_, cm.pose_positions, pose_offsets);
     math::Aabb bounds;
     for (const render::Vertex3D& v : morph_scratch_) bounds.expand(v.position);
     if (e.gpu.valid()) {
@@ -1873,6 +1885,7 @@ const render::GpuMesh* GpuAssetCache::morphed(std::uint64_t key, const Uuid& mod
     }
     e.gpu.bounds = bounds;
     e.weights.assign(weights.begin(), weights.begin() + static_cast<std::ptrdiff_t>(n));
+    e.pose = pose_signature;
     ++morph_uploads_;
     return &e.gpu;
 }
@@ -2829,6 +2842,16 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
 
     std::vector<math::Mat4> palette;
     std::vector<float> corrective_weights; // morph weights with corrective shapes added (ADR-0220)
+    // Pose-corrective network evaluations of this frame (ADR-1378), one per skeleton and network.
+    struct PoseNetworkFrame {
+        Entity root;
+        const GpuModel* model{nullptr};
+        std::int32_t network{-1};
+        std::uint64_t signature{0};
+        std::vector<math::Vec3> offsets;
+    };
+    std::deque<PoseNetworkFrame> pose_frames; // stable addresses while it grows
+    std::vector<math::Mat4> pose_skin;
     // Render layers (ADR-0282).
     const auto apply_layer = [](const scene::MeshRendererComponent& mr, render::Material& m) {
         m.reflection_only = mr.layer == scene::RenderLayer::ReflectionOnly;
@@ -3155,7 +3178,8 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             // Morph targets: the entity's own weights, else its node's (the Animator writes the
             // node entity; multi-primitive nodes draw from child entities), else the mesh defaults.
             const render::GpuMesh* drawn = &gm.meshes[mr.mesh_index];
-            if (mr.mesh_index < gm.cpu.meshes.size() && !gm.cpu.meshes[mr.mesh_index].data.morphs.empty()) {
+            if (mr.mesh_index < gm.cpu.meshes.size() &&
+                (!gm.cpu.meshes[mr.mesh_index].data.morphs.empty() || gm.cpu.meshes[mr.mesh_index].pose_network >= 0)) {
                 const auto* h = w.get<scene::Hierarchy>(entity);
                 const Entity parent = h ? h->parent : Entity{};
                 const auto* mw = w.get<animation::MorphWeightsComponent>(entity);
@@ -3191,7 +3215,40 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
                         weights = corrective_weights;
                     }
                 }
-                if (const render::GpuMesh* mm = assets.morphed(entity.bits(), mr.mesh_asset, gm, mr.mesh_index, weights)) {
+                // Pose-corrective network (ADR-1378): evaluated once per skeleton and network per
+                // frame from the posed skin matrices, shared by every primitive it drives.
+                std::span<const math::Vec3> pose_offsets;
+                std::uint64_t pose_signature = 0;
+                if (const std::int32_t pn = gm.cpu.meshes[mr.mesh_index].pose_network; pn >= 0 && !scattered) {
+                    const assets::ModelPoseNetwork& net = gm.cpu.pose_networks[std::size_t(pn)];
+                    const auto* sk = row_of(oc.skinned, row);
+                    const Entity root = sk && sk->skin == net.skin ? scene.find(sk->skeleton) : Entity{};
+                    if (root != Entity{}) {
+                        PoseNetworkFrame* hit = nullptr;
+                        for (PoseNetworkFrame& f : pose_frames)
+                            if (f.root == root && f.model == &gm && f.network == pn) hit = &f;
+                        if (!hit) {
+                            const assets::ModelSkin& skin = gm.cpu.skins[net.skin];
+                            const auto& nodes = skeleton_nodes(scene, root, mr.mesh_asset, gm);
+                            pose_skin.assign(skin.joints.size(), math::Mat4{});
+                            for (std::size_t j = 0; j < skin.joints.size(); ++j) {
+                                const std::uint32_t node = skin.joints[j];
+                                const Entity je = node < nodes.size() ? nodes[node] : Entity{};
+                                if (const auto* jw = je != Entity{} ? w.get<WorldTransform>(je) : nullptr)
+                                    pose_skin[j] = jw->matrix * skin.inverse_bind[j];
+                            }
+                            PoseNetworkFrame f{.root = root, .model = &gm, .network = pn, .signature = 0, .offsets = {}};
+                            f.signature = assets::pose_network_offsets(net, pose_skin, f.offsets);
+                            pose_frames.push_back(std::move(f));
+                            hit = &pose_frames.back();
+                            ++stats.pose_networks;
+                        }
+                        pose_offsets = hit->offsets;
+                        pose_signature = hit->signature;
+                    }
+                }
+                if (const render::GpuMesh* mm =
+                        assets.morphed(entity.bits(), mr.mesh_asset, gm, mr.mesh_index, weights, pose_offsets, pose_signature)) {
                     drawn = mm;
                     ++stats.morphed;
                 }

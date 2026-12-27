@@ -140,7 +140,7 @@ std::string pose_clip_name(std::string_view id) {
 std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std::span<const std::uint8_t> clips_from,
                                     math::Vec3 base_color, bool pose_clips, std::string_view display_pose,
                                     bool face_shapes, std::span<const float> face_weights,
-                                    std::span<const MotionClip> motion) {
+                                    std::span<const MotionClip> motion, bool pose_network) {
     Writer w;
     std::optional<Pose> shown;
     if (!display_pose.empty()) shown = pose(body, display_pose);
@@ -470,7 +470,9 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
     // ("corrective_squat", ...), in the rest frame; the matching Pose_* clip drives it to 1 and
     // display_pose sets it in the default weights. Positions only (normals come from skinning).
     std::map<std::string, int, std::less<>> corrective_of;
-    if (pose_clips && body.model == Model::Mimic) {
+    // ADR-1378: the exported network covers every pose, presets included.
+    const std::vector<std::uint8_t> network = pose_network ? mimic::pose_network_blob(body) : std::vector<std::uint8_t>{};
+    if (pose_clips && body.model == Model::Mimic && network.empty()) {
         for (const PoseInfo& info : poses()) {
             const std::optional<Pose> P = pose(body, info.id);
             std::vector<math::Vec3> off;
@@ -687,6 +689,12 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
         extras.set("targetNames", std::move(target_names)); // read by cgltf, Blender and Gamut's importer
         mesh.set("extras", std::move(extras));
     }
+    if (!network.empty()) {
+        Value ext = Value::object(), pc = Value::object();
+        pc.set("bufferView", w.view(network.data(), network.size()));
+        ext.set("GAMUT_pose_correctives", std::move(pc));
+        mesh.set("extensions", std::move(ext));
+    }
     Value meshes = Value::array();
     meshes.push(std::move(mesh));
     // LOD meshes share every vertex attribute and morph target with LOD0; only the indices differ.
@@ -871,10 +879,11 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
         mats.push(std::move(mat));
     }
     doc.set("materials", std::move(mats));
-    if (used_coat || used_transmission || used_aniso || used_sheen ||
-        !body.lods.empty()) { // optional: viewers without them fall back
+    if (used_coat || used_transmission || used_aniso || used_sheen || !body.lods.empty() ||
+        !network.empty()) { // optional: viewers without them fall back
         Value used = Value::array();
         if (!body.lods.empty()) used.push("MSFT_lod");
+        if (!network.empty()) used.push("GAMUT_pose_correctives");
         if (used_coat) used.push("KHR_materials_clearcoat");
         if (used_transmission) used.push("KHR_materials_diffuse_transmission");
         if (used_aniso) used.push("KHR_materials_anisotropy");

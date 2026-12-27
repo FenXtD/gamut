@@ -336,9 +336,12 @@ public:
     // `weights`), keyed by `key` (the drawing entity). Re-uploaded only when the weights change;
     // shares the base mesh's index, LOD and skin buffers. nullptr when the mesh has no targets,
     // every weight is 0, or the upload failed (draw the base mesh). Copies unused for a few
-    // frames are destroyed by collect_procedural().
+    // frames are destroyed by collect_procedural(). `pose_offsets` (ADR-1378) are the mesh's pose
+    // network offsets for this frame (assets::pose_network_offsets), added after the targets;
+    // `pose_signature` identifies them (0 = no correction), so an unchanged pose is not re-uploaded.
     [[nodiscard]] const render::GpuMesh* morphed(std::uint64_t key, const Uuid& model_id, const GpuModel& model,
-                                                 std::uint32_t mesh, std::span<const float> weights);
+                                                 std::uint32_t mesh, std::span<const float> weights,
+                                                 std::span<const math::Vec3> pose_offsets = {}, std::uint64_t pose_signature = 0);
     [[nodiscard]] std::size_t morphed_count() const noexcept { return morphed_.size(); }
     // Crowd animation (ADR-0200): one clip of a model's skin baked into a GPU palette buffer
     // (frame 0 = bind pose, frames 1.. = the clip). Baked on first use per (model, skin, clip) and
@@ -538,6 +541,7 @@ private:
         Uuid model;
         std::uint32_t mesh{0};
         std::vector<float> weights;
+        std::uint64_t pose{0}; // pose network signature of the upload (ADR-1378)
         render::GpuMesh gpu;
         std::uint64_t last_used{0};
     };
@@ -617,6 +621,7 @@ struct ExtractStats {
     std::uint32_t skinned{0}; // meshes drawn with GPU skinning
     std::uint32_t morphed{0}; // meshes drawn with morph targets applied
     std::uint32_t correctives{0}; // meshes with at least one corrective shape weighted in (ADR-0220)
+    std::uint32_t pose_networks{0}; // pose-corrective network evaluations (one per skeleton and network, ADR-1378)
     std::uint32_t crowd_agents{0}; // CrowdAgent entities drawn from baked clips (ADR-0200)
     std::uint32_t lightmapped{0}; // meshes drawn with baked lighting (ADR-0125)
     std::uint32_t terrain_chunks{0}; // terrain chunk meshes submitted (before culling)

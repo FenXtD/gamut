@@ -616,6 +616,22 @@ bool pose_correctives(const Body& body, const Pose& pose, std::vector<math::Vec3
 void skin_corrected(const Body& body, const Pose& pose, std::vector<math::Vec3>& positions,
                     std::vector<math::Vec3>& normals);
 
+// The corrective network itself, for run-time evaluation of any pose (ADR-1378): write_glb with
+// `pose_network` stores it as the body mesh's GAMUT_pose_correctives extension, and Gamut's
+// importer and renderer evaluate it every frame from the skin matrices, so clips, IK and edited
+// poses all get MHR's correctives. Little-endian "GPCN" version 1:
+//   u32 F feature joints, H hidden units, K first-layer weights, P base positions, R refined
+//   positions, V vertices; f32 scale (glTF metres per asset metre)
+//   F x { u16 driver, u16 parent driver (skin joint indices), f32 P[9], f32 C[9] }  row-major
+//   u16[K] unit, u16[K] feature, f32[K] weight; f32[H] activations at rest
+//   H x { f32 scale, u32 n, u16[n] positions, i8[n][3] offsets }   offset = i8 x scale x dh
+//   R x u32[2] parents (position P + r is their mean); V x u32 position of each vertex (~0 = none)
+//   "GPCE"
+// The feature of joint m is the first two columns of (W[parent driver] P_m)^T (W[driver] C_m)
+// minus identity, with W the world rotation deltas of the skin joints (the rotation part of the
+// skin matrices); a global rotation cancels. Empty for bodies that are not MIMIC.
+[[nodiscard]] std::vector<std::uint8_t> pose_network_blob(const Body& body);
+
 // ---- MetaHuman-style measurement solve -------------------------------------------------
 // Pin any subset of tape measurements (anatomy::measure(), centimetres) and solve for the most
 // probable body that has them: the minimum-norm identity in MHR's statistical space plus the

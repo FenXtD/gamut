@@ -121,8 +121,12 @@ std::uint32_t generate_card_lods(MeshData& mesh, const LodSettings& settings, st
 
 } // namespace
 
-void optimize_mesh(MeshData& mesh) {
+void optimize_mesh(MeshData& mesh, std::vector<std::uint32_t>* old_to_new) {
     const std::size_t vc = mesh.vertices.size();
+    if (old_to_new) {
+        old_to_new->resize(vc);
+        for (std::size_t v = 0; v < vc; ++v) (*old_to_new)[v] = std::uint32_t(v);
+    }
     if (vc == 0 || mesh.indices.size() < 3) return;
     mesh.virtual_geometry.reset(); // vertices get reordered; rebuild the hierarchy afterwards
     auto cache_order = [&](std::vector<std::uint32_t>& idx) {
@@ -173,6 +177,7 @@ void optimize_mesh(MeshData& mesh) {
         }
         t = std::move(out);
     }
+    if (old_to_new) *old_to_new = std::move(remap);
 }
 
 std::uint32_t generate_lods(MeshData& mesh, const LodSettings& settings) {

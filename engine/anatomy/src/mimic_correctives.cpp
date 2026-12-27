@@ -209,6 +209,53 @@ bool pose_correctives(const Body& body, const Pose& pose, std::vector<Vec3>& off
     return true;
 }
 
+std::vector<std::uint8_t> pose_network_blob(const Body& body) {
+    const detail::MimicTopology topo = detail::mimic_topology(body.genitals.ok);
+    if (body.model != Model::Mimic || body.subdivision != 0 || body.joints.size() != std::size_t(kJoints) ||
+        body.positions.size() < topo.map.size())
+        return {};
+    const Net& n = net();
+    std::vector<std::uint8_t> out;
+    const auto put = [&out](const void* p, std::size_t bytes) {
+        const auto* b = static_cast<const std::uint8_t*>(p);
+        out.insert(out.end(), b, b + bytes);
+    };
+    const auto u32 = [&](std::uint32_t v) { put(&v, 4); };
+    put("GPCN", 4);
+    u32(1);
+    u32(n.features);
+    u32(n.hidden);
+    u32(std::uint32_t(n.w.size()));
+    u32(n.positions);
+    u32(std::uint32_t(topo.parents.size()));
+    u32(std::uint32_t(body.positions.size()));
+    put(&body.model_scale, 4);
+    for (std::size_t m = 2; m < n.joints.size(); ++m) {
+        const Joint& J = n.joints[m];
+        const std::uint16_t d[2] = {J.driver, J.parent_driver};
+        put(d, 4);
+        put(J.p.data(), 36);
+        put(J.c.data(), 36);
+    }
+    put(n.row.data(), n.row.size() * 2);
+    put(n.col.data(), n.col.size() * 2);
+    put(n.w.data(), n.w.size() * 4);
+    put(n.rest.data(), n.rest.size() * 4);
+    for (const Unit& u : n.units) {
+        put(&u.scale, 4);
+        u32(std::uint32_t(u.idx.size()));
+        put(u.idx.data(), u.idx.size() * 2);
+        put(u.d.data(), u.d.size() * 3);
+    }
+    for (const auto& pr : topo.parents) {
+        u32(pr[0]);
+        u32(pr[1]);
+    }
+    for (std::size_t v = 0; v < body.positions.size(); ++v) u32(v < topo.map.size() ? topo.map[v] : ~0u);
+    put("GPCE", 4);
+    return out;
+}
+
 void skin_corrected(const Body& body, const Pose& pose, std::vector<Vec3>& positions, std::vector<Vec3>& normals) {
     std::vector<Vec3> off;
     if (!pose_correctives(body, pose, off)) {

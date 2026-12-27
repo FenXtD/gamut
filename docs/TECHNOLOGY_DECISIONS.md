@@ -14324,3 +14324,43 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 
 **Consequences:** Dialogue presentation can be designed in the UI editor with no code. The selection marker is still a text prefix, not a separate highlight style.
 
+### ADR-1378: MIMIC pose correctives at run time for any animation
+
+**Status:** Accepted
+
+**Context:** MHR's pose-corrective network (ADR-0621) ran only on the CPU in `mimic::skin_corrected`. The GLB carried one `corrective_<pose>` morph target per pose preset, which the matching `Pose_*` clip switched on. Clips, captured motion, IK, ragdolls and edited poses in the engine got no correction, so elbows, knees, shoulders and hips collapsed as in plain linear blend skinning.
+
+A compressed rig of up to 96 principal morph targets driven by the network was tried first and measured. MHR's 3,000 correctives have high rank: a squat came back at 7.9 % RMS error, but a bent elbow at 67 % with 7 regional bases, and 23–80 % with per-joint regions. The renderer already blends morph targets on the CPU each frame before upload (ADR-0222), so the exact network fits in that pass.
+
+**Decision:**
+- **Format.** `mimic::pose_network_blob` serialises the network as "GPCN" version 1 (layout in `mimic.hpp`). It holds the 125 feature joint pairs as skin joint indices, the sparse first layer, the rest activations, the int8 unit shapes over welded positions, the refined forefoot parents, the per-vertex position map of the GLB vertex buffer and `model_scale`.
+- **Writer.** `write_glb(..., pose_network = true)` stores the blob as the body mesh's `GAMUT_pose_correctives` extension (`bufferView`, listed in `extensionsUsed`). The per-preset `corrective_<pose>` targets are left out, so presets are not corrected twice. The Character Creator's Save turns it on for MIMIC; `gamut body --runtime-correctives` does on the command line.
+- **Importer.**
+  - `assets::parse_pose_network` reads the blob with bounded counts.
+  - Every primitive of that mesh whose `POSITION` accessor has the map's vertex count gets `ModelMesh::pose_network` and `pose_positions`.
+  - `render::optimize_mesh` now reports its old-to-new vertex map, so the position map follows the renumbering.
+  - After skins import, a network is bound to the skin of a node instancing one of its meshes and validated against its joint count. Networks that fail are dropped with a warning.
+  - Model importer version 17, cooked format version 19 (networks and per-mesh maps). `validate_model` checks them.
+- **Renderer.**
+  - Once per skeleton and network per frame, `assets::pose_network_offsets` takes the skin matrices (joint world × inverse bind), with scale removed by Gram-Schmidt. A global rotation cancels in \(E = (W_p P)^\top (W_d C)\).
+  - It evaluates the network and returns per-position offsets and a signature of the activations.
+  - `GpuAssetCache::morphed` adds the offsets after the morph targets, in the bind frame before skinning. It re-uploads only when the weights or the signature change, and runs for meshes without morph targets too.
+  - The new `pose_networks` frame stat counts the evaluations.
+
+**Alternatives considered:**
+- A PCA rig of a few dozen morph targets would reuse the existing morph path, but measured 8–80 % error.
+- A GPU compute deformer would avoid the CPU upload but needs a new pass. The CPU morph path is already there.
+- Keeping the preset targets beside the network would correct the presets twice.
+
+**Tests:** `tests/anatomy/mimic_export_tests.cpp` (`gamut_mimic_export_tests`):
+- The parsed blob reproduces `mimic::pose_correctives` for squat, stride, reach and contrapposto within 0.1 % of the peak offset plus 10 µm, also under a global rotation and 0.01 scale.
+- The bind pose has signature 0, and truncated blobs or too few skin joints are refused.
+- The GLB import has one network and no `corrective_` targets. Every mapped vertex sits on its welded position after optimisation, and the cooked form round-trips.
+- Without the option, no network is stored.
+
+**Consequences:**
+- Every animation of a MIMIC character in Gamut gets MHR's exact correctives: about 1.2 ms of CPU per character per frame (measured on the 2-core build machine) plus a vertex upload while it moves.
+- The GLB grows by 5.9 MB.
+- Other glTF viewers see no correctives in the presets of such files; use the default export for them.
+- Normals are not corrected at run time (skinned base normals; `skin_corrected` adjusts them on the CPU).
+- Groom roots, crowds and baked palettes do not follow the offsets.

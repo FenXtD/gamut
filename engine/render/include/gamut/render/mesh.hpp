@@ -130,7 +130,8 @@ void compute_normals(MeshData& mesh);
 // Reorders triangles for the GPU's post-transform vertex cache and against overdraw, then
 // reorders vertices (and the skin stream) into first-use order for fetch locality. Geometry and
 // every LOD keep the same triangles; only their order and the vertex numbering change.
-void optimize_mesh(MeshData& mesh);
+// `old_to_new`, when given, receives each original vertex's new index (~0u = dropped, unused).
+void optimize_mesh(MeshData& mesh, std::vector<std::uint32_t>* old_to_new = nullptr);
 
 struct LodSettings {
     std::uint32_t max_lods{3};      // coarser levels to build (0 = none), at most kMaxMeshLods - 1
