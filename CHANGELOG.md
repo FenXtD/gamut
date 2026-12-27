@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Scripting: `terrain.paint_detail` and `terrain.set_paint_detail` read and change terrain paint detail at run time (ADR-1295).
 - Terrain: chunks with holes keep their levels of detail. Coarse cells split into crack-free quadtree cells around the cut (ADR-1294).
 - Fixed: checkpoints keep a vehicle's input, gear, engine speed and wheel spin (new start fields on Vehicle and VehicleWheel), so a restored car keeps driving instead of skidding from neutral; rebuilding a vehicle for an unrelated edit keeps them too (ADR-1293).
 - Fixed: when dynamic resolution returns to a higher render scale, TAA sharpens again within a few frames instead of about twenty; the first frame back is no longer worse than a cold start (`RenderSettings::taa_rescale_recovery`, ADR-1292).

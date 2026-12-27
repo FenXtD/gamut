@@ -12968,3 +12968,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Consequences:**
   - Rims stay at full resolution, so a holed chunk's coarsest level costs more than a plain one.
   - The LOD error metric is unchanged.
+
+### ADR-1295: Scripts read and change terrain paint detail
+
+- **Status:** Accepted
+- **Context:** Paint detail (ADR-1289) could only be changed in the Studio. A game that paints tracks, roads or decals at run time could not ask for a finer paint grid.
+- **Decision:** Add `terrain.paint_detail(terrain?)` and `terrain.set_paint_detail(scale, terrain?)` to script API 1.4, which has not been released yet. The setter works on the run-time copy (ADR-0406) through `set_splat_scale`, so the asset and the edit scene never change, and `terrain.reset` restores the saved detail. Without an entity both calls need exactly one loaded terrain; with several they raise an error instead of guessing.
+- **Alternatives:**
+  1. A `detail` field on `terrain.brush`: hides a whole-terrain resample inside one dab.
+  2. Pick the first terrain when there are several: changing a whole terrain's memory use should not be a guess.
+- **Evidence:** `gamut_script_tests` "script: terrain.set_paint_detail resamples a run-time copy; terrain.reset restores the saved detail (ADR-1295)" covers these cases:
+  - Detail goes from 1 to 4, and earlier paint is resampled (above 0.9).
+  - A 0.4 m dab is above 0.5 at its centre and below 0.1 one metre away.
+  - Bad scales and non-terrain entities raise errors.
+  - The shared asset keeps scale 1, the copy has 257 paint samples per side, and reset goes back to 1.
+  - "script api: the bindings match the frozen snapshots" passes with the extended 1.4 snapshot.
+- **Consequences:** Run-time detail changes are not saved, like every run-time terrain edit.

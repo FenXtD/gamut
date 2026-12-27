@@ -226,6 +226,65 @@ int terrain_reset(lua_State* L) {
     return 1;
 }
 
+// The terrain a paint-detail call works on: the given entity, or the only resolved terrain.
+std::optional<Entity> detail_terrain(lua_State* L, int idx, scene::Scene& s, const char* fn) {
+    if (auto e = opt_terrain_entity(L, idx, s)) return e;
+    std::optional<Entity> found;
+    int n = 0;
+    s.world().each<terrain::TerrainComponent, terrain::TerrainRuntime>([&](Entity t, terrain::TerrainComponent&, terrain::TerrainRuntime& rt) {
+        if (!rt.data) return;
+        ++n;
+        found = t;
+    });
+    if (n > 1) luaL_error(L, "%s: several terrains are loaded; pass the terrain entity", fn);
+    return found;
+}
+
+// terrain.paint_detail(entity?) -> 1, 2 or 4 (paint samples per height cell, ADR-1289), or nil
+// while the terrain is not loaded.
+int terrain_paint_detail(lua_State* L) {
+    auto& s = scene_of(L);
+    const auto e = detail_terrain(L, 1, s, "terrain.paint_detail");
+    const auto* rt = e ? s.world().get<terrain::TerrainRuntime>(*e) : nullptr;
+    if (!rt || !rt->data) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<int>(rt->data->splat_scale));
+    return 1;
+}
+
+// terrain.set_paint_detail(scale, entity?) -> boolean: resamples the paint of a run-time copy
+// to 1, 2 or 4 samples per height cell (like the Studio's "Paint detail"). False while the
+// terrain is not loaded; terrain.reset() goes back to the saved detail.
+int terrain_set_paint_detail(lua_State* L) {
+    auto& s = scene_of(L);
+    const lua_Integer scale = luaL_checkinteger(L, 1);
+    if (scale != 1 && scale != 2 && scale != 4) luaL_error(L, "terrain.set_paint_detail: scale must be 1, 2 or 4");
+    const auto e = detail_terrain(L, 2, s, "terrain.set_paint_detail");
+    const auto* rt = e ? s.world().get<terrain::TerrainRuntime>(*e) : nullptr;
+    if (!rt || !rt->data) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    if (rt->data->splat_scale == static_cast<std::uint32_t>(scale)) {
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    if (!terrain::valid_splat_scale(rt->data->resolution, static_cast<std::uint32_t>(scale)))
+        luaL_error(L, "terrain.set_paint_detail: %dx is too fine for a %u-sample terrain", static_cast<int>(scale),
+                   static_cast<unsigned>(rt->data->resolution));
+    terrain::Heightfield* hf = terrain::editable_data(s, *e);
+    if (!hf) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    if (auto st = terrain::set_splat_scale(*hf, static_cast<std::uint32_t>(scale)); !st)
+        luaL_error(L, "terrain.set_paint_detail: %s", st.error().message.c_str());
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 // ---- navigation (nav.* and entity navigation methods) ----
 navigation::NavigationSystem* nav_of(lua_State* L) {
     auto& s = scene_of(L);

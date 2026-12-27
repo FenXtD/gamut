@@ -3535,3 +3535,72 @@ return Safe
     sim.tick(s, 0.016f);
     CHECK(s.world().get<scene::Name>(e)->value == "0,177,1179,2277");
 }
+TEST_CASE("script: terrain.set_paint_detail resamples a run-time copy; terrain.reset restores the saved detail (ADR-1295)") {
+    TempDir d("gamut_script_terrain_detail");
+    script::register_components();
+    gameplay::register_components();
+    terrain::register_components();
+    d.write("scripts/detail.luau", R"lua(
+local M = {}
+function M:update()
+    if self.done then return end
+    self.done = true
+    assert(terrain.paint_detail() == 1, "saved detail " .. tostring(terrain.paint_detail()))
+    for i = 1, 10 do terrain.brush(-20, 8, { mode = "paint", layer = 2, radius = 4 }) end
+    assert(terrain.set_paint_detail(4) == true)
+    assert(terrain.paint_detail() == 4)
+    assert(terrain.sample(-20, 8).layers[3] > 0.9, "earlier paint is resampled")
+    for i = 1, 10 do terrain.brush(4.5, -3.5, { mode = "paint", layer = 9, radius = 0.4, falloff = 0 }) end
+    assert(terrain.sample(4.5, -3.5).layers[10] > 0.5, "a dab finer than one height cell")
+    assert(terrain.sample(5.5, -3.5).layers[10] < 0.1, "one metre away is untouched")
+    assert(terrain.set_paint_detail(4) == true, "same detail")
+    assert(not pcall(terrain.set_paint_detail, 3), "1, 2 or 4")
+    assert(not pcall(terrain.set_paint_detail, 2, self.entity), "needs a Terrain")
+    self.entity.name = "detailed"
+end
+return M
+)lua");
+    Scene s;
+    const Entity painter = scripted(s, "Painter", "scripts/detail.luau");
+    const Entity ground = s.create("Ground");
+    s.world().get<scene::Transform>(ground)->position = {0, 5, 0};
+    auto hf = terrain::make_flat(65, 0.25f);
+    REQUIRE(hf.ok());
+    const auto shared = std::make_shared<terrain::Heightfield>(std::move(*hf));
+    const Uuid id = Uuid::generate();
+    terrain::TerrainSystem terrains;
+    terrains.add_data(id, shared);
+    terrain::TerrainComponent comp;
+    comp.data = id;
+    comp.size = {64, 20, 64};
+    comp.collision = false;
+    s.world().add<terrain::TerrainComponent>(ground, comp);
+    auto host = make_host(d);
+    gameplay::Simulation sim(1.0f / 50.0f);
+    terrain::add_terrain_systems(sim, terrains);
+    script::add_script_systems(sim, *host);
+    s.update_transforms();
+    for (int i = 0; i < 3; ++i) sim.tick(s, 0.02f);
+    for (const auto& err : host->recent_errors()) MESSAGE(err);
+    CHECK(host->stats().errors == 0);
+    CHECK(s.world().get<scene::Name>(painter)->value == "detailed");
+    CHECK(shared->splat_scale == 1); // the asset keeps its detail
+    {
+        const terrain::Heightfield* own = s.world().get<terrain::TerrainRuntime>(ground)->local.get();
+        REQUIRE(own);
+        CHECK(own->splat_scale == 4);
+        CHECK(own->splat_resolution() == 257);
+    }
+    d.write("scripts/reset.luau", R"lua(
+local M = {}
+function M:update() if not self.done then self.done = true; assert(terrain.reset()); end end
+return M
+)lua");
+    s.world().remove<script::ScriptComponent>(painter);
+    scripted(s, "Resetter", "scripts/reset.luau");
+    for (int i = 0; i < 3; ++i) sim.tick(s, 0.02f);
+    for (const auto& err : host->recent_errors()) MESSAGE(err);
+    CHECK(host->stats().errors == 0);
+    CHECK_FALSE(terrain::has_edits(s, ground));
+    CHECK(s.world().get<terrain::TerrainRuntime>(ground)->data->splat_scale == 1);
+}

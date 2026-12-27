@@ -457,6 +457,8 @@ The navmesh is built on first use from static colliders and terrain.
 - `terrain.raycast(origin, direction, max_distance = 1000) -> {entity, point, normal, distance}?`: exact against the heightfields.
 - `terrain.brush(x, z, {mode, radius = 4, strength = 1, falloff = 0.5, amount, depth, height, layer, scale = 8, step = 2, seed = 1, channel = 0, entity}) -> number`: sculpts or paints a run-time copy; `mode` is `"raise"`, `"lower"`, `"smooth"`, `"flatten"`, `"paint"`, `"plant"`, `"clear"`, `"hole"`, `"fill"`, `"noise"` (bumps `scale` metres across), `"erode"` (water and slope erosion) or `"terrace"` (flat steps `step` metres apart). For `"plant"` and `"clear"`, `channel` picks the density mask: 0 is shared by every Foliage layer, 1-8 belong to the layers whose `density_channel` matches (ADR-0955).
 - `terrain.reset(terrain?) -> boolean`: drops run-time edits.
+- `terrain.paint_detail(terrain?) -> integer?`: paint samples per height cell (1, 2 or 4), or nil while the terrain is not loaded.
+- `terrain.set_paint_detail(scale, terrain?) -> boolean`: resamples the paint of the run-time copy to 1, 2 or 4 samples per height cell; `terrain.reset` restores the saved detail. Without `terrain` it needs exactly one loaded terrain.
 
 ## water
 

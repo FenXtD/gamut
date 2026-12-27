@@ -228,9 +228,11 @@
     "terrain": {
       "brush": "function",
       "height": "function",
+      "paint_detail": "function",
       "raycast": "function",
       "reset": "function",
-      "sample": "function"
+      "sample": "function",
+      "set_paint_detail": "function"
     },
     "time": {
       "delta": "function",
