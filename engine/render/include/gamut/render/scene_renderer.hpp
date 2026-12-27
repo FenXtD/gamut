@@ -320,6 +320,9 @@ struct AreaLight {
     float intensity{10.0f};
     float range{10.0f};
     float width{1.0f}, height{1.0f};
+    // ADR-1367: real-time shadows from a cube of six local-shadow tiles at the rectangle's centre
+    // (hard-edged like a point light's, softened by the PCF kernel; not the rectangle's penumbra).
+    bool cast_shadows{false};
 };
 // Packs an area light's frame into GpuLight form: an angle around `direction` relative to the
 // branchless orthonormal basis of Duff et al. 2017 (the shader rebuilds `right` from it).

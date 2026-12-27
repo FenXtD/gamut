@@ -149,6 +149,51 @@ TEST_CASE("gpu local shadows: spot and point lights shadow the floor under a cub
     ctx.destroy(sc.cube);
 }
 
+TEST_CASE("gpu local shadows: rectangle area lights shadow the floor under a cube (ADR-1367)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    Scene sc{ctx.create_mesh(make_plane({12, 12}), "las_floor").value(), ctx.create_mesh(make_cube(), "las_cube").value(), {}};
+    sc.grey.base_color = {0.8f, 0.8f, 0.8f, 1};
+    sc.grey.roughness = 0.9f;
+    const RenderSettings s = plain_settings();
+    const auto [sx, sy] = project(sc.cam, {0, 0, 0.9f});
+    const auto [lx, ly] = project(sc.cam, {0, 0, 2.4f});
+    auto panel = [](bool shadows) {
+        return [=](SceneRenderer& rr) {
+            AreaLight l; // a 0.5 m ceiling panel shining down
+            l.position = {0, 5, 0};
+            l.direction = {0, -1, 0};
+            l.width = l.height = 0.5f;
+            l.intensity = 150;
+            l.range = 12;
+            l.cast_shadows = shadows;
+            rr.add_area_light(l);
+        };
+    };
+    const Shot lit = shoot(r, sc, s, panel(false));
+    const Shot shadowed = shoot(r, sc, s, panel(true), "local_shadow_area");
+    CHECK(lit.stats.local_shadow_lights == 0);
+    CHECK(shadowed.stats.local_shadow_lights == 1);
+    CHECK(shadowed.stats.local_shadow_tiles == 6u);
+    const int under_lit = lum(pixel(lit.px, W, sx, sy)), under_shadow = lum(pixel(shadowed.px, W, sx, sy));
+    const int open_lit = lum(pixel(lit.px, W, lx, ly)), open_shadow = lum(pixel(shadowed.px, W, lx, ly));
+    MESSAGE("area: under cube " << under_lit << " -> " << under_shadow << ", open floor " << open_lit << " -> " << open_shadow);
+    CHECK(under_lit > 60);
+    CHECK(under_shadow * 4 < under_lit);
+    CHECK(std::abs(open_shadow - open_lit) <= 6);
+    const auto [tx, ty] = project(sc.cam, {0, 2.5f, 0});
+    CHECK(std::abs(lum(pixel(shadowed.px, W, tx, ty)) - lum(pixel(lit.px, W, tx, ty))) <= 6);
+    // The local shadow setting turns them off like spot and point shadows.
+    RenderSettings off = s;
+    off.local_shadows = false;
+    CHECK(shoot(r, sc, off, panel(true)).stats.local_shadow_tiles == 0);
+    ctx.destroy(sc.floor);
+    ctx.destroy(sc.cube);
+}
+
 TEST_CASE("gpu local shadows: the tile budget goes to the lights that cover the most of the view") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     auto& ctx = *gpu().ctx;

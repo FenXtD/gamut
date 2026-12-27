@@ -1089,7 +1089,7 @@ float local_shadow(LocalLight l, vec3 Ld, float dist, vec3 N) {
     float slot = mod(l.spot.z + 0.5, 4096.0) - 0.5;
     if (lighting.local_shadow.w < 0.5 || slot < 0.5) return 1.0;
     int tile = int(slot + 0.5) - 1;
-    if (l.spot.y < 0.5) {
+    if (l.spot.y < 0.5 || l.spot.y > 1.5) { // point, or a rectangle's cube (ADR-1367)
         vec3 d = -Ld;
         vec3 a = abs(d);
         int face = (a.x >= a.y && a.x >= a.z) ? (d.x >= 0.0 ? 0 : 1) : (a.y >= a.z ? (d.y >= 0.0 ? 2 : 3) : (d.z >= 0.0 ? 4 : 5));
@@ -1098,8 +1098,10 @@ float local_shadow(LocalLight l, vec3 Ld, float dist, vec3 N) {
     LocalLight m = LOCAL_LIGHT(uint(lighting.local_shadow.z) + uint(tile));
     mat4 M = mat4(m.position_range, m.color_intensity, m.direction_cos_outer, m.spot);
     float ndl = clamp(dot(N, Ld), 0.0, 1.0);
-    // Normal offset of about one shadow texel at this distance (texel angle * distance).
-    vec3 offset = N * (dist * l.spot.w * 1.5 * (1.0 - ndl * 0.5));
+    // Normal offset of about one shadow texel at this distance (texel angle * distance). A
+    // rectangle keeps its half height in spot.w; its cube faces span 2 / tile pixels.
+    float texel_angle = l.spot.y > 1.5 ? 2.0 * lighting.local_shadow.y * lighting.local_shadow.x : l.spot.w;
+    vec3 offset = N * (dist * texel_angle * 1.5 * (1.0 - ndl * 0.5));
     vec4 p4 = M * vec4(v_world_pos + offset, 1.0);
     if (p4.w <= 1e-5) return 1.0;
     vec3 p = p4.xyz / p4.w;
@@ -1780,8 +1782,13 @@ void main() {
         for (uint i = 0u; i < count; ++i) {
             LocalLight l = LOCAL_LIGHT(CLUSTER(first + i));
             if (l.spot.y > 1.5) {
-                color += rect_light(l, v_world_pos, N, V, albedo, metallic, roughness, Nc, coat, coat_roughness, sheen_color,
-                                    sheen_roughness, sheen_scale);
+                // Shadowed from the rectangle's centre (ADR-1367).
+                vec3 to_centre = l.position_range.xyz - v_world_pos;
+                float centre_dist = length(to_centre);
+                float vis = local_shadow(l, to_centre / max(centre_dist, 1e-4), centre_dist, N);
+                if (vis > 0.0)
+                    color += rect_light(l, v_world_pos, N, V, albedo, metallic, roughness, Nc, coat, coat_roughness, sheen_color,
+                                        sheen_roughness, sheen_scale) * vis;
                 continue;
             }
             vec3 to_light = l.position_range.xyz - v_world_pos;

@@ -3682,28 +3682,31 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         Frustum frustum;
     };
     std::vector<LocalShadowView> local_views;
-    std::vector<std::pair<int, float>> point_shadow(points_.size(), {-1, 0.0f}), spot_shadow(spots_.size(), {-1, 0.0f});
+    std::vector<std::pair<int, float>> point_shadow(points_.size(), {-1, 0.0f}), spot_shadow(spots_.size(), {-1, 0.0f}), area_shadow(areas_.size(), {-1, 0.0f});
     const std::uint32_t local_tiles_per_row = S.local_shadows ? std::min(S.local_shadow_atlas / S.local_shadow_tile, 8u) : 0u;
     {
         const std::uint32_t max_tiles = local_tiles_per_row * local_tiles_per_row;
+        enum class Kind : std::uint8_t { Point, Spot, Area };
         struct Candidate {
             float score;
-            bool spot;
+            Kind kind;
             std::uint32_t index;
         };
         std::vector<Candidate> candidates;
-        const auto consider = [&](Vec3 pos, float range, float intensity, bool spot, std::uint32_t index) {
+        const auto consider = [&](Vec3 pos, float range, float intensity, Kind kind, std::uint32_t index) {
             if (!std::isfinite(range) || range <= 0.01f || !std::isfinite(intensity) || intensity <= 0.0f) return;
             if (!frustum.intersects(Aabb{pos - Vec3{range, range, range}, pos + Vec3{range, range, range}})) return;
             const float gap = std::max(length(pos - camera_.position) - range, 0.1f);
-            candidates.push_back({range / gap, spot, index});
+            candidates.push_back({range / gap, kind, index});
         };
         if (max_tiles > 0) {
             for (std::uint32_t i = 0; i < points_.size(); ++i)
-                if (points_[i].cast_shadows) consider(points_[i].position, points_[i].range, points_[i].intensity, false, i);
+                if (points_[i].cast_shadows) consider(points_[i].position, points_[i].range, points_[i].intensity, Kind::Point, i);
             for (std::uint32_t i = 0; i < spots_.size(); ++i)
                 if (spots_[i].cast_shadows && std::isfinite(spots_[i].outer_angle) && spots_[i].outer_angle <= 1.4835f)
-                    consider(spots_[i].position, spots_[i].range, spots_[i].intensity, true, i);
+                    consider(spots_[i].position, spots_[i].range, spots_[i].intensity, Kind::Spot, i);
+            for (std::uint32_t i = 0; i < areas_.size(); ++i)
+                if (areas_[i].cast_shadows) consider(areas_[i].position, areas_[i].range, areas_[i].intensity, Kind::Area, i);
         }
         std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
         facts_.local_shadow_candidates = static_cast<std::uint32_t>(candidates.size());
@@ -3721,22 +3724,31 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             local_views.push_back({vp, bias * vp, Frustum::from_matrix(vp)});
         };
         for (const Candidate& c : candidates) {
-            const std::uint32_t need = c.spot ? 1u : 6u;
+            const std::uint32_t need = c.kind == Kind::Spot ? 1u : 6u;
             if (local_views.size() + need > max_tiles) continue;
             const auto first = static_cast<int>(local_views.size());
             const float px = static_cast<float>(S.local_shadow_tile);
-            if (c.spot) {
+            if (c.kind == Kind::Spot) {
                 const SpotLight& l = spots_[c.index];
                 const Vec3 dir = length(l.direction) > 1e-6f ? normalize(l.direction) : Vec3{0, -1, 0};
                 const Vec3 up = std::abs(dir.y) > 0.99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
                 const float outer = std::clamp(l.outer_angle, 0.01f, 1.4835f);
                 add_view(l.position, dir, up, 2.0f * outer, l.range);
                 spot_shadow[c.index] = {first, 2.0f * std::tan(outer) / px};
-            } else {
+            } else if (c.kind == Kind::Point) {
                 const PointLight& l = points_[c.index];
                 const Vec3 dirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
                 for (int f = 0; f < 6; ++f) add_view(l.position, dirs[f], f == 2 || f == 3 ? Vec3{0, 0, 1} : Vec3{0, 1, 0}, kPi * 0.5f, l.range);
                 point_shadow[c.index] = {first, 2.0f / px};
+            } else if (c.kind == Kind::Area) {
+                // A cube at the rectangle's centre (ADR-1367), nudged a centimetre along the light
+                // so a panel mesh at the light does not shadow its own emission.
+                const AreaLight& l = areas_[c.index];
+                const Vec3 dir = length(l.direction) > 1e-6f ? normalize(l.direction) : Vec3{0, -1, 0};
+                const Vec3 eye = l.position + dir * 0.01f;
+                const Vec3 dirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+                for (int f = 0; f < 6; ++f) add_view(eye, dirs[f], f == 2 || f == 3 ? Vec3{0, 0, 1} : Vec3{0, 1, 0}, kPi * 0.5f, l.range);
+                area_shadow[c.index] = {first, 2.0f / px};
             }
             ++stats_.local_shadow_lights;
         }
@@ -4634,6 +4646,9 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             const float hw = std::clamp(finite_or(al.width, 1.0f), 0.01f, 1000.0f) * 0.5f;
             const float hh = std::clamp(finite_or(al.height, 1.0f), 0.01f, 1000.0f) * 0.5f;
             g.spot = {hw, 2.0f, 0.0f, hh};
+            // ADR-1367: z = first shadow cube tile + 1; the shader derives the texel angle from the atlas.
+            if (const std::size_t ai = static_cast<std::size_t>(&al - areas_.data()); area_shadow[ai].first >= 0)
+                g.spot.z = static_cast<float>(area_shadow[ai].first + 1);
             local_lights.push_back(g);
         }
         std::vector<std::pair<float, std::uint32_t>> order;

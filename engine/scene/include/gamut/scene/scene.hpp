@@ -77,8 +77,9 @@ struct LightComponent {
     // Point: radius of the bulb in metres (0 = a point; softer, wider highlights when larger).
     float radius{0.0f};
     // Area (ADR-0194): a one-sided width x height rectangle in the entity's local X/Y plane,
-    // shining along local -Z like a spot. Lit in real time without shadows; baked lightmaps
-    // and probes get soft shadows from it.
+    // shining along local -Z like a spot. With `shadows` it casts real-time shadows from its
+    // centre (ADR-1367, harder than the rectangle's true penumbra); baked lightmaps and probes get
+    // soft shadows from it.
     float width{1.0f};
     float height{1.0f};
     // Baked mode (Unity's Light Mode Baked): Bake Lighting stores this light's direct light and

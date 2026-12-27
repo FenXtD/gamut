@@ -2627,6 +2627,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             // The entity's scale stretches the rectangle like any other child of the transform.
             al.width = l.width * math::length(x);
             al.height = l.height * math::length(y);
+            al.cast_shadows = l.shadows; // ADR-1367
             (baked ? baked_areas : areas).push_back(al);
         } else {
             render::PointLight p;

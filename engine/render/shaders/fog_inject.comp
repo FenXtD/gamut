@@ -110,7 +110,7 @@ float local_shadow(LocalLight l, vec3 Ld, vec3 p) {
     float slot = mod(l.spot.z + 0.5, 4096.0) - 0.5;
     if (u.local_shadow.w < 0.5 || slot < 0.5) return 1.0;
     int tile = int(slot + 0.5) - 1;
-    if (l.spot.y < 0.5) {
+    if (l.spot.y < 0.5 || l.spot.y > 1.5) { // point, or a rectangle's cube (ADR-1367)
         vec3 d = -Ld;
         vec3 a = abs(d);
         tile += (a.x >= a.y && a.x >= a.z) ? (d.x >= 0.0 ? 0 : 1) : (a.y >= a.z ? (d.y >= 0.0 ? 2 : 3) : (d.z >= 0.0 ? 4 : 5));

@@ -14187,4 +14187,16 @@ Consequences: A model's textures are now used, shown in the graph and protected 
 - **Tests.** `tests/anatomy/mimic_face_rig_tests.cpp` checks on the MIMIC rig that `look_shapes` with a target to the left and below writes `eyeLookOutLeft` at yaw/28 (±10 %), `eyeLookInRight` over 0.4 and `eyeLookDownLeft`, with the opposite shapes at 0. It checks that the eye joints stay at rest with no generic blink droop, and that switching it off turns the joints again with `eyeLook*` at 0. It also checks that afraid now lowers the corners (`mouthFrown` over 0.04) and lower lip and that disgusted raises the nose sneer and cheek squint by their fallback shares.
 
 **Consequences:** A MIMIC character driven by the Eyes layer can have the lids follow its gaze. Shape gaze turns the eyeball by blending vertex offsets, which is linear and slightly shortens the eyeball's sweep near 28°; joint gaze remains the default for rigs without look shapes. Emotions with nasolabial or platysma channels look stronger on every ARKit face than before, because those channels were previously dropped.
+### ADR-1367: Real-time shadows from rectangle area lights
+
+**Status:** Accepted
+
+**Context:** Rectangle area lights (ADR-0194) were lit in real time without shadows, so a ceiling panel, a TV screen or a window light shone through walls and furniture unless it was baked. Point and spot lights already cast shadows into the local shadow atlas (ADR-0052). Unreal's rect lights and Unity HDRP's area lights both cast real-time shadows.
+
+**Decision:**
+- **Cube from the centre.** `AreaLight::cast_shadows` (from `LightComponent::shadows`, which defaults on as for other lights) makes the light a local shadow candidate scored like a point light. It takes six atlas tiles, a 90 degree cube rendered from the rectangle's centre nudged 1 cm along its direction so a panel mesh at the light does not block it. The GPU light's spare `spot.z` holds the first tile + 1. `spot.w` still holds the half height, so the shader derives the normal-offset texel angle from the atlas (`2 x tiles per row x texel size`).
+- **Shading.** `pbr.frag` picks the cube face from the direction to the rectangle's centre, filters it with the usual 3x3 PCF and multiplies the whole rectangle's contribution by it. `fog_inject.comp` already called `local_shadow` for rectangles; it now selects the cube face, so volumetric fog shows shafts from area lights too.
+- **Tests.** `gpu local shadows: rectangle area lights shadow the floor under a cube` renders a 0.5 m panel above a floating cube. Under the cube is at least 4x darker with shadows, open floor and the cube's top stay within 6 levels of the unshadowed frame, the light takes six tiles, and the `local_shadows` setting turns it off.
+
+**Consequences:** Area lights stop leaking through geometry in real time. The shadow is a point light's, from the centre, so a large panel's shadow is too hard and contact-hardening penumbras would need PCSS over the rectangle. A shadowed area light uses six atlas tiles where a spot uses one, so it competes harder for the tile budget. Hair keeps ignoring area light shadows. Existing scenes with area lights gain shadows because `shadows` was already on by default; untick it to restore the old look.
 
