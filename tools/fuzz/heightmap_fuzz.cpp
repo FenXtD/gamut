@@ -7,6 +7,7 @@
 #define STBI_ONLY_PNG
 #include "stb_image.h"
 #include "heightmap_formats.hpp"
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <array>
@@ -20,7 +21,11 @@ Result<std::vector<std::uint8_t>> inflate_zlib(std::span<const std::uint8_t> in,
     if (in.size() > (std::size_t)std::numeric_limits<int>::max() || expected > (std::size_t)std::numeric_limits<int>::max() - 1)
         return make_error(ErrorCode::ParseError, "big");
     std::vector<std::uint8_t> out(expected + 1);
+#ifdef __clang_analyzer__
+    const int n = -1; // see inflate_zlib in engine/terrain/src/heightmap_io.cpp
+#else
     const int n = stbi_zlib_decode_buffer((char*)out.data(), (int)out.size(), (const char*)in.data(), (int)in.size());
+#endif
     if (n < 0 || (std::size_t)n != expected) return make_error(ErrorCode::ParseError, "z");
     out.resize(expected);
     return out;
@@ -34,8 +39,8 @@ static void run(std::span<const std::uint8_t> b) {
     else if (looks_like_pfm(b)) (void)decode_pfm(b);
 }
 int main(int argc, char** argv) {
-    const long iters = std::atol(argv[1]);
-    std::mt19937 rng(std::atoi(argv[2]));
+    const long iters = std::strtol(argv[1], nullptr, 10);
+    std::mt19937 rng(static_cast<unsigned>(std::strtol(argv[2], nullptr, 10)));
     for (int a = 3; a < argc; ++a) {
         std::ifstream f(argv[a], std::ios::binary);
         std::vector<std::uint8_t> seed((std::istreambuf_iterator<char>(f)), {});

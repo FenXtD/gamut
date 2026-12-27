@@ -3,10 +3,11 @@
 // AddressSanitizer and UBSan. Built and run by tools/fuzz/run.sh; usage: ies_fuzz <iterations per
 // seed> <seed>. linear_to_srgb is stubbed so only ies.cpp is linked.
 #include "gamut/assets/ies.hpp"
+#include <cstdlib>
 #include <cstdio>
 #include <random>
 #include <string>
-namespace gamut { const char* to_string(ErrorCode) noexcept { return "e"; } namespace math { float linear_to_srgb(float v) { return v; } } }
+namespace gamut { const char* to_string(ErrorCode) noexcept { return "e"; } namespace math { float linear_to_srgb(float v) noexcept { return v; } } }
 using namespace gamut::assets;
 int main(int, char** argv) {
     const std::string seeds[] = {
@@ -14,10 +15,10 @@ int main(int, char** argv) {
         "IESNA91\nTILT=NONE\n1 -1 1 2 3 1 2 0 0 0\n1 1 10\n0 180\n0 45 90\n100 100\n200 200\n300 300\n",
         "TILT=NONE\n1 -1 1 2 4 1 2 0 0 0\n1 1 10\n0 180\n0 90 180 270\n10 10\n400 400\n10 10\n10 10\n",
         "IESNA:LM-63-1995\nTILT=INCLUDE\n1\n4\n0 30 60 90\n1 1 1 1\n1 1200 1 3 2 1 2 0 0 0\n1 1 10\n0 45 90\n0 360\n1 2 3\n4 5 6\n"};
-    std::mt19937 rng(std::atoi(argv[2]));
+    std::mt19937 rng(static_cast<unsigned>(std::strtol(argv[2], nullptr, 10)));
     const char* toks[] = {" ", "\n", "-", "0", "9", "1e38", "nan", "inf", "-1", "999999999", "1e-45", ",", "."};
     for (const auto& seed : seeds)
-        for (long k = 0, n = std::atol(argv[1]); k < n; ++k) {
+        for (long k = 0, n = std::strtol(argv[1], nullptr, 10); k < n; ++k) {
             std::string s = seed;
             for (int f = 0, m = 1 + rng() % 6; f < m; ++f) {
                 const std::size_t at = rng() % s.size();

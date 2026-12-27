@@ -4,13 +4,14 @@
 // a normal build. Built and run by tools/fuzz/run.sh; usage: json_zip_fuzz <iterations> <seed>.
 #include "gamut/core/json.hpp"
 #include "gamut/core/zip.hpp"
+#include <cstdlib>
 #include <cstdio>
 #include <random>
 #include <string>
 using namespace gamut;
 int main(int, char** argv) {
-    const long n = std::atol(argv[1]);
-    std::mt19937 rng(std::atoi(argv[2]));
+    const long n = std::strtol(argv[1], nullptr, 10);
+    std::mt19937 rng(static_cast<unsigned>(std::strtol(argv[2], nullptr, 10)));
     // JSON
     const std::string js[] = {R"({"a":[1,2.5e3,-0.0,true,null,"x\u00e9\ud83d\ude00"],"b":{"c":"\n\t\\"}})", R"([[[[{"k":1e308}]]]])", R"({"format":"gamut.scene","version":3,"entities":[{"id":"abc","components":{"Transform":{"p":[0,1,2]}}}]})"};
     const char* toks[] = {"\"", "\\", "\\u", "\\ud800", "{", "}", "[", "]", ",", ":", "1e999", "-", "0x", "\xff", "\xc0\x80", "/*", "//", "nul"};
