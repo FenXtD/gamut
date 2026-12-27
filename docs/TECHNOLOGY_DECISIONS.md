@@ -13341,3 +13341,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Regression tests:** `channel sampling: a non-finite time holds the first key...` in `tests/animation/animation_tests.cpp`, and `ies: a non-finite angle samples dark...` in `tests/assets/ies_tests.cpp`. Both crashed with SIGABRT before the fix. After it, 165 animation and 162 asset test cases pass (Debug, 2-core Linux).
 - **Checked and already safe:** the sequencer's `segment` callers check both ends of the returned index; traffic lane lookups clamp the index; the clip-import resampler only samples finite times it generates.
 - **Not changed:** a NaN clock stays NaN in the animator. These checks stop the out-of-bounds read but do not repair the clock.
+
+### ADR-1316: PNG, JPEG and other stb images share the 16384 x 16384 decode cap
+
+**Status:** Accepted
+
+**Context:** `render::decode_image` decodes every texture a project or downloaded asset ships. WebP (ADR-0802) and KTX2 decodes were capped at 16384 x 16384 pixels, the largest texture Gamut cooks. The stb_image formats (PNG, JPEG, BMP, TGA, GIF, PSD, PIC, PNM) were not.
+- **stb's own limits:** stb refuses images whose source scanlines exceed 1 GiB or whose output exceeds 2 GiB. The scanline limit counts the file's channels, not the RGBA output Gamut asks for.
+- **The gap:** a greyscale PNG of 16384 x 20000 passes both stb limits and expands to 1.25 GiB of RGBA, then `decode_image` copied it, about 2.5 GiB in total. The file itself can be a few kilobytes, because zeros compress well. The new test's 63-byte header was accepted, and stb allocated before finding the data truncated.
+- **Not affected:** `decode_image_hdr` asks for 16-byte float texels, so stb's 2 GiB output limit already holds it under the cap.
+
+**Decision:** before decoding, read the dimensions with `stbi_info_from_memory`, and reject images over 16384 x 16384 pixels with "image is too large (WxH)", the same cap as WebP (`engine/render/src/image.cpp`).
+
+**Consequences:**
+- **Regression test:** `decode rejects PNG images larger than 16384 x 16384 before decoding` (`tests/render/image_mesh_tests.cpp`), with a 16384 x 1 image at the cap still decoding. It failed before the fix. After it, all 118 render test cases pass (Debug, 2-core Linux).
+- **Limit:** an image up to the cap still decodes to as much as 1 GiB of RGBA. This bounds memory per image; it does not budget total memory.
+- **Behaviour change:** source images over 16384 x 16384, which could never cook to a texture, now fail at decode rather than at cook.

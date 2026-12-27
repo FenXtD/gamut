@@ -81,6 +81,11 @@ Result<Image> decode_image(std::span<const std::uint8_t> encoded) {
     if (encoded.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
         return make_error(ErrorCode::ParseError, "image decode failed: file is larger than 2 GiB");
     int w = 0, h = 0, comp = 0;
+    // The header's size, checked before stb allocates (ADR-1316): stb's own limits count the
+    // file's channels, so a small greyscale PNG could still expand to more than 1 GiB of RGBA.
+    if (stbi_info_from_memory(encoded.data(), static_cast<int>(encoded.size()), &w, &h, &comp) &&
+        std::uint64_t(std::max(w, 0)) * std::uint64_t(std::max(h, 0)) > kMaxDecodedPixels)
+        return make_error(ErrorCode::ParseError, std::format("image decode failed: image is too large ({}x{})", w, h));
     stbi_uc* data = stbi_load_from_memory(encoded.data(), static_cast<int>(encoded.size()), &w, &h, &comp, 4);
     if (!data) return make_error(ErrorCode::ParseError, std::format("image decode failed: {}", stbi_failure_reason()));
     Image img;

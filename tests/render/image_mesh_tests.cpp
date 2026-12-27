@@ -4,6 +4,8 @@
 #include "gamut/render/mesh.hpp"
 
 #include <cmath>
+#include <string>
+#include <vector>
 
 using namespace gamut;
 using namespace gamut::render;
@@ -25,6 +27,34 @@ TEST_CASE("png encode/decode round trip is lossless") {
 TEST_CASE("decode rejects garbage") {
     const std::uint8_t junk[] = {1, 2, 3, 4, 5};
     CHECK_FALSE(decode_image(junk).ok());
+}
+
+TEST_CASE("decode rejects PNG images larger than 16384 x 16384 before decoding (ADR-1316)") {
+    // A few kilobytes of PNG can claim gigabytes of pixels. stb_image's own limits count the file's
+    // channels, so a 16384 x 20000 greyscale PNG (1.25 GiB once expanded to RGBA) was decoded. WebP and KTX2 were
+    // already capped at 16384 x 16384; PNG, JPEG and the other stb formats now check the header
+    // against the same cap before allocating.
+    auto png = encode_png(make_checker(16, 4, 0xFF0000FFu, 0x80FF8000u));
+    REQUIRE(png.ok());
+    std::vector<std::uint8_t> bomb = png.value();
+    const auto put32 = [&](std::size_t at, std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) bomb[at + i] = static_cast<std::uint8_t>(v >> (24 - 8 * i));
+    };
+    put32(16, 16384); // IHDR width (stb does not check chunk CRCs)
+    put32(20, 20000); // IHDR height
+    bomb[24] = 8;      // bit depth
+    bomb[25] = 0;      // greyscale: stb's own 1 GiB scanline limit counts source channels, not RGBA output
+    auto big = decode_image(bomb);
+    REQUIRE_FALSE(big.ok());
+    CHECK(big.error().message.find("too large") != std::string::npos);
+    CHECK(big.error().message.find("16384x20000") != std::string::npos);
+
+    // At the cap's side length a thin image is still fine.
+    auto wide = encode_png(Image{.width = 16384, .height = 1, .pixels = std::vector<std::uint8_t>(16384 * 4, 7)});
+    REQUIRE(wide.ok());
+    auto back = decode_image(wide.value());
+    REQUIRE(back.ok());
+    CHECK(back->width == 16384);
 }
 
 TEST_CASE("mip chain sizes and box filtering") {
