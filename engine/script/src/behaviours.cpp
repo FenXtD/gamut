@@ -481,9 +481,21 @@ std::vector<Solid> gather_solids(Scene& s) {
     return out;
 }
 
-bool hits_solid(const std::vector<Solid>& solids, const Box& b, Entity self, bool include_one_way) {
-    for (const Solid& so : solids)
-        if (so.e != self && (include_one_way || !so.one_way) && overlaps(b, so.box)) return true;
+// hits_solid refined by the real collider shapes (ADR-1379): a solid whose bounds overlap `b`
+// counts only if the physics world also finds its shape inside `b`, so a sloped, round or rotated
+// wall is met where it is rather than where its box is. Solids without a body keep the box test.
+bool hits_solid(Scene& s, physics::PhysicsWorld* pw, const std::vector<Solid>& solids, const Box& b, Entity self,
+                bool include_one_way) {
+    std::optional<std::vector<Entity>> inside;
+    for (const Solid& so : solids) {
+        if (so.e == self || (!include_one_way && so.one_way) || !overlaps(b, so.box)) continue;
+        if (!pw) return true;
+        Entity body = so.e; // a collider on a child belongs to its ancestor's compound body
+        for (int depth = 0; depth < 16 && !body.is_null() && !pw->has_body(body); ++depth) body = s.parent(body);
+        if (body.is_null() || !pw->has_body(body)) return true;
+        if (!inside) inside = b.flat ? pw->overlap_box_2d({b.c.x, b.c.y}, {b.h.x, b.h.y}) : pw->overlap_box(b.c, b.h);
+        if (std::find(inside->begin(), inside->end(), body) != inside->end()) return true;
+    }
     return false;
 }
 
@@ -1264,14 +1276,14 @@ Vec3 constrain(Scene& s, Entity e, Vec3 d) {
 }
 
 // True when a patrol moving with velocity `v` should turn: a solid just ahead, or no ground ahead.
-bool blocked(Scene& s, Entity e, const PatrolComponent& pa, Vec3 v, const std::vector<Solid>& solids) {
+bool blocked(Scene& s, physics::PhysicsWorld* pw, Entity e, const PatrolComponent& pa, Vec3 v, const std::vector<Solid>& solids) {
     const Box b = bounds_of(s, e);
     const Vec3 dir = math::normalize(v);
     if (pa.turn_at_walls) {
         Box ahead = b;
         ahead.h = b.h * 0.9f; // clear of the floor it stands on and the ceiling above
         ahead.c = b.c + dir * (0.1f * std::max({b.h.x, b.h.y, b.h.z}) + 0.05f);
-        if (hits_solid(solids, ahead, e, false)) return true;
+        if (hits_solid(s, pw, solids, ahead, e, false)) return true;
     }
     const auto* c2 = s.world().get<physics::CharacterController2DComponent>(e);
     const bool side_view_2d = (c2 && !c2->top_down) || (!c2 && is_2d(s, e));
@@ -1281,7 +1293,7 @@ bool blocked(Scene& s, Entity e, const PatrolComponent& pa, Vec3 v, const std::v
         foot.flat = b.flat;
         foot.h = {0.05f, 0.15f, 0.05f};
         foot.c = b.c + Vec3{dir.x * (b.h.x + 0.05f), -b.h.y - 0.1f, walker_3d ? dir.z * (b.h.z + 0.05f) : 0};
-        if (!hits_solid(solids, foot, e, true)) return true;
+        if (!hits_solid(s, pw, solids, foot, e, true)) return true;
     }
     return false;
 }
@@ -1354,7 +1366,7 @@ void ai_movement(Scene& s, physics::PhysicsWorld* pw, float dt, TagCache& tags, 
         Vec3 v = dist > 1e-5f ? to / dist * pa->speed : Vec3{};
         if (!has_character(pw, e) && dist < step) v = to / std::max(dt, 1e-6f); // land exactly on the end
         v = constrain(s, e, v);
-        if ((pa->turn_at_walls || pa->turn_at_ledges) && math::dot(v, v) > 1e-8f && blocked(s, e, *pa, v, solids)) {
+        if ((pa->turn_at_walls || pa->turn_at_ledges) && math::dot(v, v) > 1e-8f && blocked(s, pw, e, *pa, v, solids)) {
             pa->returning = !pa->returning;
             pa->waiting = pa->wait;
             drive(s, pw, e, {}, dt);
@@ -2900,7 +2912,7 @@ void projectile_hits(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, T
         const Box pb = bounds_of(s, p);
         if (cfg.stop_at_walls) {
             if (!solids_ready) solids = gather_solids(s), solids_ready = true;
-            if (hits_solid(solids, pb, p, false)) {
+            if (hits_solid(s, pw, solids, pb, p, false)) {
                 doomed.push_back(p);
                 continue;
             }

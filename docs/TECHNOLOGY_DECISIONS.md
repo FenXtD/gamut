@@ -14364,3 +14364,13 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 - Other glTF viewers see no correctives in the presets of such files; use the default export for them.
 - Normals are not corrected at run time (skinned base normals; `skin_corrected` adjusts them on the CPU).
 - Groom roots, crowds and baked palettes do not follow the offsets.
+### ADR-1379: Wall and ledge tests use the real collider shapes
+
+**Status:** Accepted
+
+**Context:** Patrol `turn_at_walls` and `turn_at_ledges`, and projectile `stop_at_walls`, compared axis-aligned bounds. A ball, a ramp or a rotated wall therefore blocked patrols and shots in the empty corners of its box, and a patrol could keep walking off a round ledge because the box reached further than the shape.
+
+**Decision:** The bounds test still finds candidate scenery cheaply. When the candidate, or the ancestor that owns its compound body, has a physics body, the probe box is also queried with `PhysicsWorld::overlap_box` (3D) or `overlap_box_2d` (2D), and the candidate counts only if its shape is inside the probe. Scenery without a body keeps the bounds test. The query runs at most once per probe and only when a candidate's bounds overlap.
+
+**Consequences:** Round, sloped and rotated walls stop patrols and shots where they appear. The probe is still an axis-aligned box ahead of or under the mover.
+

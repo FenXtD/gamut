@@ -1128,6 +1128,49 @@ TEST_CASE("behaviours: 3D touches use the real collider shapes, not their bounds
     CHECK_FALSE(g.scene.world().alive(box_coin));
 }
 
+TEST_CASE("behaviours: walls are met by their real collider shapes, not their bounds (ADR-1379)") {
+    Game g;
+    const auto rock = [&](const char* name, Vec3 at, bool round) {
+        const Entity e = g.scene.create(name);
+        g.scene.world().get<Transform>(e)->position = at;
+        physics::ColliderComponent c;
+        if (round) {
+            c.shape = physics::ColliderComponent::Shape::Sphere;
+            c.radius = 1;
+        } else {
+            c.size = {2, 2, 2};
+        }
+        g.scene.world().add<physics::ColliderComponent>(e, c);
+        return e;
+    };
+    const auto shoot = [&](const char* name, float z) {
+        const Entity b = g.scene.create(name);
+        g.scene.world().get<Transform>(b)->position = {0, 0, z};
+        physics::ColliderComponent c;
+        c.shape = physics::ColliderComponent::Shape::Sphere;
+        c.radius = 0.1f;
+        c.is_trigger = true;
+        g.scene.world().add<physics::ColliderComponent>(b, c);
+        auto& pc = g.scene.world().add<ProjectileComponent>(b);
+        pc.velocity = {10, 0, 0};
+        pc.lifetime = 1;
+        return b;
+    };
+    // The shot passes the ball's bounding-box corner, 0.06 m clear of the ball itself.
+    (void)rock("Ball", {5, 0.85f, 0.85f}, true);
+    (void)rock("Block", {5, 0.85f, 10.85f}, false); // the same bounds, but a box
+    (void)shoot("Past Ball", 0);
+    (void)shoot("Into Block", 10);
+    float x_ball = 0, x_block = 0;
+    for (int i = 0; i < 50; ++i) {
+        g.run(1);
+        if (const Entity e = g.scene.find_by_name("Past Ball"); !e.is_null()) x_ball = g.pos(e).x;
+        if (const Entity e = g.scene.find_by_name("Into Block"); !e.is_null()) x_block = g.pos(e).x;
+    }
+    CHECK(x_ball > 6.5f); // flew on past the ball
+    CHECK(x_block < 4.5f); // stopped at the block
+}
+
 TEST_CASE("behaviours: an Animate trigger hands a 3D door's collider to the swinging leaf so it follows the swing") {
     Game g;
     const Entity door = g.scene.create("Door");
