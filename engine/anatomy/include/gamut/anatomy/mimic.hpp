@@ -992,9 +992,9 @@ struct BakeOptions {
 bool bake_materials(Body& body, const SkinLook& look = {}, const BakeOptions& options = {});
 // Mascara (ADR-0671): widens each lash ribbon about its spine, lengthens it from its root and makes
 // the lashes blacker and less shiny. generate(Design, Look) applies Look's makeup.mascara; it is
-// geometry, so call it before expressions() (expression rows are regrown from the rim and keep
-// the bare lash length, a sub-millimetre difference at the tips during blinks). Returns false
-// when the body has no lashes or amount is 0.
+// geometry, so call it once, before expressions(): it records the amount in Body::mascara and the
+// expression rows regrow the lashes with the same coat (ADR-1386). Returns false when the body
+// has no lashes or amount is 0.
 bool apply_mascara(Body& body, float amount);
 // The skin's base albedo for a tone and warmth (linear RGB), before regional colour and detail.
 [[nodiscard]] std::array<float, 3> skin_base_color(const SkinLook& look) noexcept;

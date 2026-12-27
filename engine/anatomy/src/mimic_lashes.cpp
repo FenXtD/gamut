@@ -247,6 +247,22 @@ void mimic_add_lashes(Body& body, const LashRig& rig) {
     body.parts.push_back(std::move(part));
 }
 
+void coat_lash(math::Vec3* lash, float amount) {
+    using math::Vec3;
+    const float widen = 1.0f + 1.2f * amount, lengthen = 1.0f + 0.35f * amount;
+    const Vec3 root = (lash[0] + lash[1]) * 0.5f;
+    for (int k = 0; k <= kSegments; ++k) {
+        Vec3& a = lash[2 * k];
+        Vec3& b = lash[2 * k + 1];
+        const Vec3 m = (a + b) * 0.5f, half = (b - a) * 0.5f;
+        // Mascara coats the base most: the ribbon widens there and tapers to the tip.
+        const float w = 1.0f + (widen - 1.0f) * (1.0f - 0.5f * float(k) / float(kSegments));
+        const Vec3 mn = root + (m - root) * lengthen;
+        a = mn - half * w;
+        b = mn + half * w;
+    }
+}
+
 void mimic_lash_expressions(const Body& body, const LashRig& rig, std::vector<Expression>& out) {
     const BodyPart* lashes = find_part(body, "eye_lashes");
     if (!lashes || !lashes->index_count) return;
@@ -270,6 +286,8 @@ void mimic_lash_expressions(const Body& body, const LashRig& rig, std::vector<Ex
             if (!any) continue;
             grow(side, rest, moved, rig.centre[std::size_t(side)], rig.radius[std::size_t(side)], pos, nrm, nullptr);
             if (pos.size() != std::size_t(kPerEye * kLashVerts)) continue;
+            if (body.mascara > 0) // the same coat as the rest lashes (ADR-1386)
+                for (std::size_t l = 0; l < pos.size(); l += std::size_t(kLashVerts)) coat_lash(&pos[l], body.mascara);
             const std::uint32_t base = v0 + std::uint32_t(side * kPerEye * kLashVerts);
             for (std::size_t i = 0; i < pos.size(); ++i) {
                 const std::uint32_t v = base + std::uint32_t(i);
@@ -303,20 +321,8 @@ bool apply_mascara(Body& body, float amount) {
         v0 = std::min(v0, v), v1 = std::max(v1, v + 1);
     }
     if ((v1 - v0) % std::uint32_t(kLashVerts) != 0) return false;
-    const float widen = 1.0f + 1.2f * amount, lengthen = 1.0f + 0.35f * amount;
-    for (std::uint32_t l = v0; l < v1; l += std::uint32_t(kLashVerts)) {
-        const Vec3 root = (body.positions[l] + body.positions[l + 1]) * 0.5f;
-        for (int k = 0; k <= kSegments; ++k) {
-            Vec3& a = body.positions[l + std::uint32_t(2 * k)];
-            Vec3& b = body.positions[l + std::uint32_t(2 * k + 1)];
-            const Vec3 m = (a + b) * 0.5f, half = (b - a) * 0.5f;
-            // Mascara coats the base most: the ribbon widens there and tapers to the tip.
-            const float w = 1.0f + (widen - 1.0f) * (1.0f - 0.5f * float(k) / float(kSegments));
-            const Vec3 mn = root + (m - root) * lengthen;
-            a = mn - half * w;
-            b = mn + half * w;
-        }
-    }
+    for (std::uint32_t l = v0; l < v1; l += std::uint32_t(kLashVerts)) detail::coat_lash(&body.positions[l], amount);
+    body.mascara = std::clamp(body.mascara + amount, 0.0f, 1.0f);
     part->base_color = {part->base_color[0] * (1.0f - 0.7f * amount), part->base_color[1] * (1.0f - 0.7f * amount),
                         part->base_color[2] * (1.0f - 0.7f * amount), 1};
     part->roughness = 0.45f + 0.2f * amount;

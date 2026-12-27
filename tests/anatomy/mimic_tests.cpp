@@ -4766,3 +4766,36 @@ TEST_CASE("MIMIC: carry_hair moves a groom onto a reshaped body without regrowin
     CHECK(math::length(cb - cg) < 0.01f);
     CHECK(math::length((cb - ca) - moved) < 0.03f); // the skull also changed shape about the joint
 }
+
+TEST_CASE("MIMIC: mascara stays on the lashes through blinks (ADR-1386)") {
+    // Mean lash length (root to tip midpoints) at rest and with a row applied.
+    const auto lengths = [](const Body& b, const Expression* x) {
+        const BodyPart* lp = groom_part(b, "eye_lashes");
+        REQUIRE(lp);
+        std::uint32_t v0 = ~0u, v1 = 0;
+        for (std::uint32_t i = 0; i < lp->index_count; ++i) v0 = std::min(v0, b.indices[lp->first_index + i]), v1 = std::max(v1, b.indices[lp->first_index + i] + 1);
+        std::vector<Vec3> p(b.positions.begin() + v0, b.positions.begin() + v1);
+        if (x)
+            for (std::size_t k = 0; k < x->indices.size(); ++k)
+                if (x->indices[k] >= v0 && x->indices[k] < v1) p[x->indices[k] - v0] = p[x->indices[k] - v0] + x->position_deltas[k];
+        constexpr std::size_t kVerts = 10; // 2 * (4 segments + 1)
+        double sum = 0;
+        for (std::size_t l = 0; l + kVerts <= p.size(); l += kVerts)
+            sum += math::length((p[l + kVerts - 2] + p[l + kVerts - 1]) * 0.5f - (p[l] + p[l + 1]) * 0.5f);
+        return sum / double(p.size() / kVerts);
+    };
+    const auto blink_ratio = [&](float mascara) {
+        Body b = mimic::generate();
+        if (mascara > 0) REQUIRE(mimic::apply_mascara(b, mascara));
+        CHECK(b.mascara == doctest::Approx(mascara));
+        const std::vector<Expression> rows = expressions(b);
+        const auto it = std::find_if(rows.begin(), rows.end(), [](const Expression& x) { return x.name == "eyeBlinkLeft"; });
+        REQUIRE(it != rows.end());
+        return lengths(b, &*it) / lengths(b, nullptr);
+    };
+    const double bare = blink_ratio(0.0f), coated = blink_ratio(1.0f);
+    INFO(bare, " ", coated);
+    // Only the left eye's lashes blink, so the mean moves half as far as one eye's would.
+    CHECK(coated == doctest::Approx(bare).epsilon(0.03));
+    CHECK(coated > 0.95);
+}

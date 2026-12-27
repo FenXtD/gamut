@@ -1073,7 +1073,7 @@ python3 tools/anatomy/fit/likeness_tune.py face.gbody photo.jpg --model face_lan
 
 ## Makeup and groom side-sweep (ADR-0671, ADR-0672)
 
-`SkinLook::makeup` (`mimic::Makeup`) paints liner (with width, wing and lower liner), eye shadow, lipstick with gloss, blush and mascara into the skin albedo/roughness. The masks follow the real eyelid rims of the generated head (taken from the lash rig) and the lip landmarks, so they track the face shape. `mimic::makeup_controls()` lists the sliders. In `.gbody` the keys are `makeup.<name> = value` and `makeup.<name>_color = r g b`. `mimic::apply_mascara` darkens and thickens the lashes.
+`SkinLook::makeup` (`mimic::Makeup`) paints liner (with width, wing and lower liner), eye shadow, lipstick with gloss, blush and mascara into the skin albedo/roughness. The masks follow the real eyelid rims of the generated head (taken from the lash rig) and the lip landmarks, so they track the face shape. `mimic::makeup_controls()` lists the sliders. In `.gbody` the keys are `makeup.<name> = value` and `makeup.<name>_color = r g b`. `mimic::apply_mascara` darkens and thickens the lashes, and records the amount in `Body::mascara` so expression rows regrow the lashes with the same coat (ADR-1386).
 
 `HairShape::bang_side` (-1..1) sweeps the fringe toward one side and lets it hang lower there. `HairShape::tuck` (0..1) combs the side hair behind the ear on the side opposite the sweep.
 

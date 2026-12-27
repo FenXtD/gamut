@@ -30,6 +30,8 @@ void mimic_add_lashes(Body& body, const LashRig& rig);
 // Adds lash rows to expressions that move a lid rim: lashes are regrown from the moved rim, so
 // they turn with the lid. Rows are appended (lash vertices come last, so rows stay sorted).
 void mimic_lash_expressions(const Body& body, const LashRig& rig, std::vector<Expression>& out);
+// Mascara (ADR-0671) on one lash of kLashVerts positions, as apply_mascara coats it (ADR-1386).
+void coat_lash(math::Vec3* lash, float amount);
 
 // ADR-0615: appends "eye_tearline" (a wet translucent strip around each lid margin, laid from the
 // rim onto the eye) and "eye_caruncle" (the pink mound in the inner corner), both double-sided.

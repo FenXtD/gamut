@@ -14477,3 +14477,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/anatomy/mimic_tests.cpp` (`gamut_anatomy_tests`): a bob carried from an average female onto a taller body with a different skull keeps its index count, atlas and groom record, validates, and centres within 1 cm of a bob grown on the new body (about 8 mm, about 32 ms on the 2-core sandbox).
 
 **Consequences:** Creator previews keep their hair while shape sliders move. Carried hair is translated only: its normals, skin weights and head collision stay those of the old body until it is grown again. Facial hair is still dropped during the drag.
+
+### ADR-1386: Mascara stays on the lashes in expressions
+
+**Status:** Accepted
+
+**Context:** `mimic::apply_mascara` (ADR-0671) widens and lengthens the rest lashes, but expression rows regrow the lashes from the moved lid rim (ADR-0614) at their bare length. So a blink pulled mascaraed lashes back to about 0.74 of their coated length and widened them back to bare, a visible shrink at every blink.
+
+**Decision:** `Body::mascara` records the amount applied. The per-lash coat is one function (`detail::coat_lash`), used by `apply_mascara` and, with the recorded amount, by `mimic_lash_expressions` on every regrown lash before its deltas are taken.
+
+**Tests:** `tests/anatomy/mimic_tests.cpp` (`gamut_anatomy_tests`): with full mascara, `eyeBlinkLeft` changes the mean lash length by the same ratio as on bare lashes, within 3 %.
+
+**Consequences:** Coated lashes keep their length and width through blinks, squints and other lid shapes. Applying mascara twice compounds the coat while the record saturates at 1, so call it once per body as before.
