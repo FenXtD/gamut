@@ -55,6 +55,10 @@ void register_components() {
             .field(&CharacterControllerComponent::mask, "mask", {.hint = "physics_layers"})
             .field(&CharacterControllerComponent::velocity, "velocity",
                    {.speed = 0.05f, .tooltip = "m/s the character starts with (checkpoints store the live velocity)"})
+            .field(&CharacterControllerComponent::walk, "walk",
+                   {.speed = 0.05f, .tooltip = "Walking input the character starts with (checkpoints store the live input)", .advanced = true})
+            .field(&CharacterControllerComponent::jump, "jump",
+                   {.min = 0, .speed = 0.05f, .tooltip = "Jump speed due on the first step (checkpoints store a pending jump)", .advanced = true})
             .commit();
         scene::Schema<JointComponent>("Joint", "Physics 3D")
             .enumeration(&JointComponent::type, "type", {"fixed", "point", "hinge", "slider", "distance"})
@@ -231,6 +235,12 @@ void register_components() {
             .field(&CharacterController2DComponent::mask, "mask", {.hint = "physics_layers"})
             .field(&CharacterController2DComponent::velocity, "velocity",
                    {.speed = 0.05f, .tooltip = "m/s the character starts with (checkpoints store the live velocity)"})
+            .field(&CharacterController2DComponent::walk, "walk",
+                   {.speed = 0.05f, .tooltip = "Walking input the character starts with (checkpoints store the live input)", .advanced = true})
+            .field(&CharacterController2DComponent::jump, "jump",
+                   {.min = 0, .speed = 0.05f, .tooltip = "Jump speed due on the first step (checkpoints store a pending jump)", .advanced = true})
+            .field(&CharacterController2DComponent::drop_through, "drop_through",
+                   {.min = 0, .speed = 0.01f, .tooltip = "Seconds left ignoring one-way platforms (checkpoints store a drop in progress)", .advanced = true})
             .commit();
         scene::Schema<Joint2DComponent>("Joint2D", "Physics 2D")
             .enumeration(&Joint2DComponent::type, "type", {"weld", "revolute", "prismatic", "distance", "wheel"})

@@ -556,3 +556,76 @@ TEST_CASE("script: checkpoints keep character controller velocities mid-jump (3D
     CHECK(c2.velocity.x < -1.0f);
     CHECK(host->stats().errors == 0);
 }
+
+TEST_CASE("script: checkpoints keep a character's walk input, pending jump and drop-through (ADR-1290)") {
+    TempDir d("gamut_save_character_input");
+    script::register_components();
+    d.write("scripts/noop.luau", "local M = {}\nreturn M\n");
+    Scene s;
+    const Entity ground = s.create("Ground");
+    s.world().get<Transform>(ground)->scale = {40, 1, 40};
+    s.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    s.world().add<physics::ColliderComponent>(ground);
+    const Entity hero = s.create("Hero");
+    s.world().add<physics::CharacterControllerComponent>(hero);
+    const Entity floor2 = s.create("Floor2D");
+    s.world().get<Transform>(floor2)->position = {100, -0.5f, 0};
+    s.world().get<Transform>(floor2)->scale = {40, 1, 1};
+    s.world().add<physics::Collider2DComponent>(floor2);
+    const Entity plat = s.create("Platform2D");
+    s.world().get<Transform>(plat)->position = {100, 3, 0};
+    s.world().get<Transform>(plat)->scale = {8, 0.2f, 1};
+    physics::Collider2DComponent pc;
+    pc.one_way = true;
+    s.world().add<physics::Collider2DComponent>(plat, pc);
+    const Entity hero2 = s.create("Hero2D");
+    s.world().get<Transform>(hero2)->position = {100, 3.7f, 0};
+    s.world().add<physics::CharacterController2DComponent>(hero2);
+    scripted(s, "Logic", "scripts/noop.luau");
+    auto host = make_host(d);
+    auto world = physics::PhysicsWorld::create();
+    REQUIRE(world.ok());
+    gameplay::Simulation sim(1.0f / 60.0f);
+    script::add_script_systems(sim, *host);
+    physics::add_physics_systems(sim, **world);
+    physics::PhysicsWorld& w = **world;
+    for (int i = 0; i < 30; ++i) sim.tick(s, 1.0f / 60.0f);
+    REQUIRE(w.character_state(hero).grounded);
+    REQUIRE(w.character_state(hero2).ground == plat);
+    w.move_character(hero, {2, 0, 0});
+    w.move_character(hero2, {0.5f, 0, 0});
+    for (int i = 0; i < 10; ++i) sim.tick(s, 1.0f / 60.0f);
+    // Jump and drop requested, checkpoint taken before the step that would act on them.
+    REQUIRE(w.jump_character(hero, 8));
+    REQUIRE(w.drop_through(hero2, 0.3f));
+    const physics::CharacterState before3 = w.character_state(hero), before2 = w.character_state(hero2);
+    CHECK(before3.walk.x == doctest::Approx(2));
+    CHECK(before3.pending_jump == doctest::Approx(8));
+    CHECK(before2.walk.x == doctest::Approx(0.5f));
+    CHECK(before2.drop_through == doctest::Approx(0.3f));
+    const float y3 = s.world().get<Transform>(hero)->position.y;
+    REQUIRE(host->checkpoint(s, "input").ok());
+    CHECK(s.world().get<physics::CharacterControllerComponent>(hero)->walk == math::Vec3{}); // live component untouched
+
+    // Diverge: stop walking, let the jump happen and land, end the drop.
+    w.move_character(hero, {});
+    w.move_character(hero2, {});
+    for (int i = 0; i < 150; ++i) sim.tick(s, 1.0f / 60.0f);
+    REQUIRE(host->restore(s, "input").ok());
+    const Entity r3 = s.find_by_name("Hero"), r2 = s.find_by_name("Hero2D");
+    CHECK(s.world().get<physics::CharacterControllerComponent>(r3)->walk.x == doctest::Approx(2));
+    CHECK(s.world().get<physics::CharacterControllerComponent>(r3)->jump == doctest::Approx(8));
+    CHECK(s.world().get<physics::CharacterController2DComponent>(r2)->drop_through == doctest::Approx(0.3f));
+    sim.tick(s, 1.0f / 60.0f);
+    const physics::CharacterState c3 = w.character_state(r3);
+    CHECK(c3.velocity.y > 6.0f); // the pending jump fired on the first step
+    CHECK(c3.pending_jump == 0);
+    CHECK(s.world().get<Transform>(r3)->position.y > y3 + 0.05f);
+    for (int i = 0; i < 10; ++i) sim.tick(s, 1.0f / 60.0f);
+    CHECK(w.character_state(r3).velocity.x == doctest::Approx(2).epsilon(0.05)); // still walking
+    CHECK(w.character_state(r2).walk.x == doctest::Approx(0.5f));
+    for (int i = 0; i < 60; ++i) sim.tick(s, 1.0f / 60.0f);
+    CHECK(s.world().get<Transform>(r2)->position.y < 1.0f); // dropped through the platform
+    CHECK(w.character_state(r2).grounded);
+    CHECK(host->stats().errors == 0);
+}

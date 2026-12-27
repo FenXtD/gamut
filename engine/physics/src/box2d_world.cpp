@@ -348,6 +348,9 @@ public:
             s.ground = c.ground;
         }
         s.velocity = {c.velocity.x, c.velocity.y, 0};
+        s.walk = {c.desired, c.desired_y, 0};
+        s.pending_jump = c.jump;
+        s.drop_through = c.drop;
         return s;
     }
     bool has_joint(Entity e) const override { return joints_.contains(e.bits()); }
@@ -941,11 +944,16 @@ private:
             b2Vec2 p{pose.position.x, pose.position.y};
             auto it = chars_.find(e.bits());
             b2Vec2 velocity{comp.velocity.x, comp.velocity.y}; // see the 3D sync_characters
-            float desired = 0, desired_y = 0;
+            float desired = comp.walk.x, desired_y = comp.walk.y; // ADR-1290
+            float jump = std::max(0.0f, comp.jump), drop = std::max(0.0f, comp.drop_through);
             if (it != chars_.end() && !(it->second.comp == comp)) {
                 if (it->second.comp.velocity == comp.velocity) velocity = it->second.velocity;
-                desired = it->second.desired;
-                desired_y = it->second.desired_y;
+                if (it->second.comp.walk == comp.walk) {
+                    desired = it->second.desired;
+                    desired_y = it->second.desired_y;
+                }
+                if (it->second.comp.jump == comp.jump) jump = it->second.jump;
+                if (it->second.comp.drop_through == comp.drop_through) drop = it->second.drop;
                 // Resizing keeps the feet where they were instead of burying the new capsule in the ground.
                 const Character& old = it->second;
                 Character resized;
@@ -966,6 +974,8 @@ private:
                 c.velocity = velocity;
                 c.desired = desired;
                 c.desired_y = desired_y;
+                c.jump = jump;
+                c.drop = drop;
                 it = chars_.emplace(e.bits(), c).first;
             }
             Character& c = it->second;

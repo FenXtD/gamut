@@ -12916,3 +12916,12 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
   - The 4x scale stops at 1025-sample terrains and 2x at 2049.
   - OpenGL ES still shows only the vertex samples.
   - Luau cannot change the detail.
+
+### ADR-1290: Checkpoints keep character input, pending jumps and drop-through
+
+- **Status:** Accepted (2026-12-27).
+- **Context:** ADR-0276 made checkpoints store each character's live velocity as its start velocity. The rest of a character's run-time state was lost: the `move_character` input (it persists until changed, so a script that sets it only on key changes left a restored character standing still), a jump requested in the same frame as the checkpoint (it fires on the next step) and a 2D drop-through timer (a character half way through a one-way platform landed on it again).
+- **Decision:** CharacterController gains `walk` (Vec3, Y ignored) and `jump`; CharacterController2D gains `walk` (Vec2), `jump` and `drop_through` (seconds). They are start values like `velocity`: a new character takes them, and a character rebuilt for another component edit keeps its live value unless that field itself changed. `CharacterState` reports `walk`, `pending_jump` and `drop_through`, and `save.checkpoint` writes them into the scene copy beside `velocity`. The live components keep their authored values. A start `jump` still needs ground on the first step, as `jump_character` does.
+- **Alternatives:** (1) A separate run-time state block in the checkpoint file: a second format beside the scene copy, while velocities already go through component fields. (2) Clearing input on restore and expecting scripts to re-send it: scripts that send input only on key changes break.
+- **Evidence:** `gamut_script_tests` "script: checkpoints keep a character's walk input, pending jump and drop-through (ADR-1290)" takes a checkpoint after `jump_character` and `drop_through` but before the step, lets the world diverge for 2.5 s with the input cleared, and restores. The 3D character jumps on the first step (rising faster than 6 m/s) and keeps walking at 2 m/s, and the 2D character keeps its input and falls through the one-way platform to the floor. The ADR-0276 test and the physics suite still pass.
+- **Consequences:** The fields show under Advanced in the inspector. Vehicle input and broken joints are still not kept by checkpoints.

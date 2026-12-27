@@ -207,6 +207,10 @@ struct CharacterControllerComponent {
     // Velocity (m/s, world space) the character starts with when it is created; save.checkpoint
     // stores the live velocity here so a restored jump or fall continues (ADR-0276).
     math::Vec3 velocity;
+    // Walking input (as move_character, Y ignored) and jump speed due on the first step after the
+    // character is created; checkpoints store the live input and a pending jump here (ADR-1290).
+    math::Vec3 walk;
+    float jump{0};
     friend bool operator==(const CharacterControllerComponent&, const CharacterControllerComponent&) = default;
 };
 
@@ -436,6 +440,9 @@ struct CharacterController2DComponent {
     std::uint32_t layer{0};
     std::uint32_t mask{kAllLayers};
     math::Vec2 velocity;          // start velocity (m/s), as on CharacterController (ADR-0276)
+    math::Vec2 walk;              // start move_character input, as on CharacterController (ADR-1290)
+    float jump{0};                // jump speed due on the first step (ADR-1290)
+    float drop_through{0};        // seconds left ignoring one-way platforms when created (ADR-1290)
     friend bool operator==(const CharacterController2DComponent&, const CharacterController2DComponent&) = default;
 };
 
@@ -642,6 +649,9 @@ struct CharacterState {
     math::Vec3 ground_normal;
     math::Vec3 velocity;         // m/s, after the last step
     Entity ground;               // entity stood on (null for world-less ground or in the air)
+    math::Vec3 walk;             // current move_character input (ADR-1290)
+    float pending_jump{0};       // jump speed waiting for the next step, 0 = none
+    float drop_through{0};       // 2D: seconds left ignoring one-way platforms
 };
 
 struct JointState {

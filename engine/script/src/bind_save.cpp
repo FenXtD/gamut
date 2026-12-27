@@ -150,7 +150,8 @@ bool multiplayer(scene::Scene& s) { return net::role_of(s) != net::Role::Offline
 // A checkpoint's scene copy stores each simulated rigid body's live velocity as its initial
 // velocity (RigidBody / RigidBody2D `linear_velocity`, `angular_velocity`) and each simulated
 // character's as CharacterController / CharacterController2D `velocity` (ADR-0276), so restored
-// bodies and characters continue moving instead of restarting at rest.
+// bodies and characters continue moving instead of restarting at rest; characters also keep their
+// move_character input, a pending jump and a 2D drop-through in progress (ADR-1290).
 void stamp_body_velocities(scene::Scene& s, Value& doc) {
     physics::PhysicsWorld* w = physics::world_of(s);
     if (!w || !doc.is_object()) return;
@@ -181,8 +182,13 @@ void stamp_body_velocities(scene::Scene& s, Value& doc) {
                         }
                     } else if (ch.valid && name == "CharacterController") {
                         comp.set("velocity", vec3(ch.velocity));
+                        comp.set("walk", vec3(ch.walk)); // ADR-1290
+                        comp.set("jump", Value(ch.pending_jump));
                     } else if (ch.valid && name == "CharacterController2D") {
                         comp.set("velocity", Value(json::Array{Value(ch.velocity.x), Value(ch.velocity.y)}));
+                        comp.set("walk", Value(json::Array{Value(ch.walk.x), Value(ch.walk.y)}));
+                        comp.set("jump", Value(ch.pending_jump));
+                        comp.set("drop_through", Value(ch.drop_through));
                     }
                 }
             }

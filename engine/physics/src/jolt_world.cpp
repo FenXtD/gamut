@@ -670,6 +670,8 @@ public:
             s.ground = decode(ch.GetGroundUserData());
         }
         s.velocity = from_jolt(ch.GetLinearVelocity());
+        s.walk = from_jolt(c->second.desired);
+        s.pending_jump = c->second.jump;
         return s;
     }
     JointState joint_state(Entity e) const override {
@@ -1488,10 +1490,13 @@ private:
             // A new character starts at the component's velocity; one rebuilt for a component edit
             // keeps its live velocity unless the edit was to `velocity` itself.
             JPH::Vec3 velocity = to_jolt(comp.velocity);
-            JPH::Vec3 desired = JPH::Vec3::sZero();
+            // Walking input and a pending jump follow the same rule (ADR-1290).
+            JPH::Vec3 desired{comp.walk.x, 0, comp.walk.z};
+            float jump = std::max(0.0f, comp.jump);
             if (it != chars_.end() && !(it->second.comp == comp)) {
                 if (it->second.comp.velocity == comp.velocity) velocity = it->second.ch->GetLinearVelocity();
-                desired = it->second.desired;
+                if (it->second.comp.walk == comp.walk) desired = it->second.desired;
+                if (it->second.comp.jump == comp.jump) jump = it->second.jump;
                 destroy_character(it->second);
                 chars_.erase(it);
                 it = chars_.end();
@@ -1501,6 +1506,7 @@ private:
                 create_character(e, comp, pose.position, c);
                 c.ch->SetLinearVelocity(velocity);
                 c.desired = desired;
+                c.jump = jump;
                 it = chars_.emplace(e.bits(), std::move(c)).first;
             }
             Character& c = it->second;
