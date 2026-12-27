@@ -135,6 +135,8 @@ void register_components() {
             .field(&RagdollBoneComponent::mass, "mass", {.min = 0, .max = 1e5f, .speed = 0.1f, .tooltip = "kg; 0 = share of total_mass"})
             .field(&RagdollBoneComponent::swing, "swing", {.min = 0, .max = 180, .speed = 0.5f, .hint = "degrees"})
             .field(&RagdollBoneComponent::swing_plane, "swing_plane", {.min = 0, .max = 180, .speed = 0.5f, .hint = "degrees"})
+            .field(&RagdollBoneComponent::swing_offset, "swing_offset", {.min = -180, .max = 180, .speed = 0.5f, .tooltip = "centre of the swing range: one-way knees and elbows", .hint = "degrees"})
+            .field(&RagdollBoneComponent::swing_plane_offset, "swing_plane_offset", {.min = -180, .max = 180, .speed = 0.5f, .tooltip = "centre of the swing_plane range", .hint = "degrees"})
             .field(&RagdollBoneComponent::twist_min, "twist_min", {.min = -180, .max = 180, .speed = 0.5f, .hint = "degrees"})
             .field(&RagdollBoneComponent::twist_max, "twist_max", {.min = -180, .max = 180, .speed = 0.5f, .hint = "degrees"})
             .field(&RagdollBoneComponent::strength, "strength", {.min = 0, .max = 10, .speed = 0.01f, .tooltip = "powered: motor torque scale"})

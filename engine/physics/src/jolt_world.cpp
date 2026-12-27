@@ -1874,10 +1874,12 @@ private:
                 c->mSpace = JPH::EConstraintSpace::WorldSpace;
                 c->mPosition1 = c->mPosition2 = to_jolt_r(pose.position);
                 const math::Vec3 twist = dir;
-                // Constraint space is (twist, plane, normal = twist x plane); Jolt limits swing about the
-                // plane axis by mPlaneHalfConeAngle and about the normal by mNormalHalfConeAngle. `swing`
-                // is about the bone's local Z, so the normal is local Z made perpendicular to the bone
-                // (local X when the bone itself runs along Z).
+                // Jolt's constraint space is (twist, plane x twist, plane): mNormalHalfConeAngle limits the
+                // rotation about the plane axis and mPlaneHalfConeAngle the rotation about plane x twist.
+                // `normal` is the bone's local Z made perpendicular to the bone (local X when the bone
+                // itself runs along Z) and the plane axis is normal x twist, so `swing` limits rotation
+                // about the plane axis (about local X for a bone along local Y) and `swing_plane` about
+                // `normal` (local Z).
                 math::Vec3 normal = pose.rotation.rotate({0, 0, 1});
                 normal = normal - twist * math::dot(normal, twist);
                 if (math::length(normal) < 1e-3f) {
@@ -1887,8 +1889,16 @@ private:
                 const JPH::Vec3 normal_j = math::length(normal) < 1e-3f ? to_jolt(twist).GetNormalizedPerpendicular()
                                                                          : to_jolt(math::normalize(normal));
                 const JPH::Vec3 plane_j = normal_j.Cross(to_jolt(twist)).Normalized();
-                c->mTwistAxis1 = c->mTwistAxis2 = to_jolt(twist);
-                c->mPlaneAxis1 = c->mPlaneAxis2 = plane_j;
+                c->mTwistAxis2 = to_jolt(twist);
+                c->mPlaneAxis2 = plane_j;
+                // Offsets (ADR-1302) turn the parent's frame, so each swing range is centred on a rotation
+                // of the bone from its rest pose: swing_offset about the plane axis, swing_plane_offset
+                // about the normal. A knee keeps -5..139 degrees instead of +-72.
+                const JPH::Quat centre =
+                    JPH::Quat::sRotation(plane_j, JPH::DegreesToRadians(std::clamp(b.comp.swing_offset, -180.0f, 180.0f))) *
+                    JPH::Quat::sRotation(normal_j, JPH::DegreesToRadians(std::clamp(b.comp.swing_plane_offset, -180.0f, 180.0f)));
+                c->mTwistAxis1 = (centre * to_jolt(twist)).Normalized();
+                c->mPlaneAxis1 = (centre * plane_j).Normalized();
                 c->mNormalHalfConeAngle = JPH::DegreesToRadians(std::clamp(b.comp.swing, 0.0f, 180.0f));
                 c->mPlaneHalfConeAngle = JPH::DegreesToRadians(std::clamp(b.comp.swing_plane, 0.0f, 180.0f));
                 float lo = std::clamp(b.comp.twist_min, -180.0f, 180.0f), hi = std::clamp(b.comp.twist_max, -180.0f, 180.0f);

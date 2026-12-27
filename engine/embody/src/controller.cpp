@@ -497,7 +497,9 @@ void Controller::swing_leg(float dt) {
     swing_.t += dt;
     const float phase = swing_.t / std::max(profile_.step_duration, 0.05f);
     const int eff = l.effector();
-    if ((phase > 0.55f && touching(eff)) || phase > 1.8f) {
+    // Lands on touch once the foot is close to its landing point or the swing is over; a toe
+    // scraping the ground on the way is not a landing.
+    if ((touching(eff) && ((phase > 0.55f && swing_.remaining < 0.06f) || phase > 1.0f)) || phase > 1.8f) {
         last_swing_ = swing_.limb;
         swing_ = {};
         ++telemetry_.steps;
@@ -528,13 +530,28 @@ void Controller::swing_leg(float dt) {
     goal = hip_ground + reach;
     const auto& foot = bones_[static_cast<std::size_t>(eff)];
     const float ankle_height = std::max(0.0f, math::dot(foot.pivot - tip(eff), up_)) + foot.radius;
-    const float lift = profile_.step_height * std::sin(kPi * std::clamp(phase, 0.0f, 1.0f));
+    float lift = profile_.step_height * std::sin(kPi * std::clamp(phase, 0.0f, 1.0f));
     // The horizontal target travels from lift-off to the landing point on a smoothstep, so the
     // drives track a moving target instead of chasing (and overshooting) the final one.
     const float sp = std::clamp(phase * 1.25f, 0.0f, 1.0f);
     const float ease = sp * sp * (3.0f - 2.0f * sp);
     const math::Vec3 start = flat(swing_.start, up_) + (flat(foot.pivot - tip(eff), up_));
-    const math::Vec3 path = start + (goal - start) * ease;
+    swing_.remaining = math::length(flat(foot.pivot, up_) - goal); // the path takes the ankle to `goal`
+    math::Vec3 path = start + (goal - start) * ease;
+    // Plant once the ankle reaches or passes its landing point in the second half of the swing:
+    // the swinging leg carries momentum and would otherwise fly past it.
+    if (phase > 0.5f) {
+        const math::Vec3 along = goal - start;
+        const float span = math::length(along);
+        const float passed = span > 1e-3f ? math::dot(flat(foot.pivot, up_) - goal, along / span) : 0.0f;
+        if (passed > -0.04f) {
+            swing_.planting = true;
+        }
+    }
+    if (swing_.planting) {
+        lift = 0;
+        path = goal;
+    }
     const math::Vec3 ankle = path + up_ * (p.ground + ankle_height + lift);
 
     if (shin < 0) {
@@ -555,18 +572,23 @@ void Controller::swing_leg(float dt) {
     const float cos_a = std::clamp((a * a + len * len - b * b) / (2.0f * a * len), -1.0f, 1.0f);
     const float alpha = std::acos(cos_a);
     const math::Vec3 u = dn * std::cos(alpha) + k * std::sin(alpha);
-    const math::Vec3 knee = hip + u * a;
-    const math::Vec3 w = math::normalize(hip + dn * len - knee);
     const math::Quat thigh_goal = from_to(tb.axis, u) * tb.rotation;
     aim_bone(thigh, thigh_goal);
-    // The shin is aimed relative to where the thigh is going, so both arrive together.
-    const math::Vec3 shin_axis_now = thigh_goal.rotate(tb.rotation.conjugate().rotate(sb.axis));
-    const math::Quat shin_from_thigh = thigh_goal * tb.rotation.conjugate() * sb.rotation;
-    const math::Quat shin_goal = from_to(shin_axis_now, w) * shin_from_thigh;
-    {
-        const std::size_t i = static_cast<std::size_t>(shin);
-        offset_[i] = math::normalize((thigh_goal.conjugate() * shin_goal) * sb.target_relative.conjugate());
-    }
+    // Shin: early in the swing it bends relative to the planned thigh (the knee folds and the foot
+    // clears the ground); towards landing it is aimed from where the knee actually is, so a thigh
+    // lagging its goal does not swing the foot backwards (one-way knees, ADR-1302).
+    const math::Vec3 w = math::normalize(hip + dn * len - (hip + u * a));
+    const math::Vec3 shin_axis_planned = thigh_goal.rotate(tb.rotation.conjugate().rotate(sb.axis));
+    const math::Quat shin_planned = from_to(shin_axis_planned, w) * (thigh_goal * tb.rotation.conjugate() * sb.rotation);
+    math::Vec3 to_ankle = ankle - sb.pivot;
+    if (math::length(to_ankle) < 1e-4f) to_ankle = sb.axis;
+    const math::Quat shin_aimed = from_to(sb.axis, math::normalize(to_ankle)) * sb.rotation;
+    const float aim = std::clamp((phase - 0.3f) / 0.4f, 0.0f, 1.0f);
+    const math::Quat rel_planned = thigh_goal.conjugate() * shin_planned;
+    const math::Quat rel_aimed = tb.rotation.conjugate() * shin_aimed;
+    const math::Quat rel = math::normalize(math::slerp(rel_planned, rel_aimed, aim * aim * (3.0f - 2.0f * aim)));
+    const math::Quat shin_goal = math::normalize(thigh_goal * rel);
+    offset_[static_cast<std::size_t>(shin)] = math::normalize(rel * sb.target_relative.conjugate());
     // Foot kept level with the current heading.
     const math::Quat heading = twist_about(math::normalize(bones_[static_cast<std::size_t>(morph_.root)].rotation * trunk_rest_.conjugate()), up_);
     const math::Quat foot_rest = rest_world(eff);

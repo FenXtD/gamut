@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: the RagdollBone `swing` and `swing_plane` comments named each other's axis, and `make_humanoid_ragdoll` put the knee and elbow hinge on the narrow 5 degree limit for rigs whose bone Z axis is the hinge (the knee could bend 70 degrees sideways and barely forwards). The auto-setup now finds the hinge from the body's front and gives knees and elbows one-way limits; new `swing_offset` and `swing_plane_offset` fields centre a range off the rest pose (ADR-1302).
+- Changed (experimental): embodied steps swing for 0.35 s and plant the foot at its landing point; stepping now widens the forward and backward push envelope (80 / 130 N s against 70 / 80 without stepping, ADR-1302).
 - Added (experimental): the `Embodied` component makes a Ragdoll a balancing character in Studio Play and in the player, saved with the scene, and Luau gets `entity:embody_state`, `embody_hit`, `embody_injure`, `embody_injury`, `embody_heal`, `embody_step` and `embody_reset` (Script API 1.4, ADR-1301).
 - Added (experimental): the `embody` module makes powered ragdolls stand, balance against pushes, step, fall with protective reactions, tire and limp, for humans and four-legged creatures, with no bone-name rules. A 70 kg humanoid survives 70-80 N s chest pushes where a plain powered ragdoll cannot stand; C++ only for now (docs/EMBODIMENT.md, ADR-1300).
 - Added: per-bone control of powered ragdolls: `PhysicsWorld::ragdoll_bones`, `set_ragdoll_bone_drive` (target offset, stiffness, strength, gravity compensation) and `add_ragdoll_joint_torque`; feet lie along their toe joint and get a heel (`RagdollBone::behind`) (ADR-1299).
