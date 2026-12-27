@@ -11,7 +11,7 @@
 
 ## 2D and 3D cross-platform game engine
 
-**Gamut is a feature-packed, cross-platform game engine for 2D, 3D and 2.5D games, made from one
+**Gamut is a feature-packed, cross-platform game engine for 2D and 3D games, made from one
 unified editor, Gamut Studio.** It ships the tools a game needs out of the box (physically based
 rendering with volumetric lighting, physics, animation, navigation and AI, audio, UI, multiplayer,
 terrain and foliage, a sequencer and a character creator) so you can focus on making the game

@@ -122,7 +122,7 @@ else()
     set(_gamut_preview_mode incbin)
 endif()
 set(_gamut_previews ${CMAKE_CURRENT_SOURCE_DIR}/data/template_previews)
-foreach(_t 3d 2d nocode nocode3d hybrid simulation multiplayer horror firstperson bodycam)
+foreach(_t 3d 2d nocode nocode3d simulation multiplayer horror firstperson bodycam)
     set(_out ${CMAKE_CURRENT_BINARY_DIR}/generated/template_preview_${_t}.cpp)
     add_custom_command(OUTPUT ${_out}
         COMMAND ${CMAKE_COMMAND} -DINPUT=${_gamut_previews}/${_t}.jpg -DOUTPUT=${_out}

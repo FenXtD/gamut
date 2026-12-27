@@ -31,7 +31,6 @@ DEFAULT = [
     'audio:nocode3d:--layout,audio',
     'ui:nocode3d:--layout,interface',
     'debug:nocode3d:--layout,debugging',
-    'hybrid:hybrid:--select,Player',
 ]
 
 

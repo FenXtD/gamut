@@ -2189,168 +2189,6 @@ void build_nocode3d(Scene& s, const TemplateOptions& options) {
     ui_text(s, help, "WASD walk     Space jump     collect coins, jump on the robot, avoid lava and shots, reach the gold gate", 22, false);
 }
 
-// "Hybrid 2.5D" (ADR-0265): pixel-art sprites playing in a lit 3D world, the way HD-2D games
-// (Octopath Traveler) and paper-style platformers mix the two. The level is 3D blocks, procedural
-// trees and an HDR sky with real sun shadows; the player, coins, slimes and flag are Sprites, which
-// 3D views draw as cards that are lit, shadowed and depth-sorted with everything else. Gameplay
-// runs on the X axis with the same no-code Behaviours as the other templates.
-void build_hybrid(Scene& s) {
-    using namespace script;
-    const Entity cam = camera_3d(s, {-6, 4.4f, 15}, {-6, 1.2f, 0});
-    s.world().get<CameraComponent>(cam)->fov_y_degrees = 38.0f;
-    auto& follow = s.world().add<CameraFollowComponent>(cam);
-    follow.offset = {2.0f, 4.4f, 15.0f};
-    follow.smoothing = 5;
-    follow.look_at = false; // a steady side view, slightly from above
-    s.world().get<Transform>(cam)->rotation = look_rotation({0, -0.21f, -1});
-    hdr_sky_sun(s);
-    {
-        auto& env = s.world().add<gameplay::EnvironmentComponent>(add(s, "Environment", {0, 0, 0}));
-        env.bloom_intensity = 0.05f;
-        env.ao_intensity = 1.0f;
-        env.shadow_distance = 45.0f;
-        env.contact_shadow_length = 0.3f;
-        env.wind = {2.8f, 0.0f, 1.0f}; // a 3 m/s breeze the starter trees lean with (ADR-0807)
-        env.exposure = kHdrSkyExposure;
-        sky_fog(env, 30.0f);
-        env.environment_map = starter_sky_uuid();
-    }
-
-    // The path runs along +X at z = 0: islands, a gap with floating stones, a raised ledge.
-    island(s, "Start Island", {-4, -0.5f, 0}, {14, 1, 5});
-    block(s, "Stone 1", {5.0f, 0.2f, 0}, {1.6f, 0.6f, 2.4f}, StarterMaterial::Rock, {0.75f, 0.8f, 0.72f, 1});
-    block(s, "Stone 2", {8.0f, 0.9f, 0}, {1.6f, 0.6f, 2.4f}, StarterMaterial::Rock, {0.75f, 0.8f, 0.72f, 1});
-    island(s, "Middle Island", {16, -0.5f, 0}, {10, 1, 5});
-    block(s, "Crates", {14.5f, 0.6f, 0}, {1.2f, 1.2f, 1.2f}, StarterMaterial::Planks);
-    block(s, "Ledge", {19.5f, 1.25f, 0}, {3, 0.5f, 2.4f}, StarterMaterial::Paving);
-    island(s, "Goal Island", {28, -0.5f, 0}, {8, 1, 5});
-    block(s, "Bridge", {22.6f, -0.2f, 0}, {1.4f, 0.4f, 2.0f}, StarterMaterial::Planks);
-    // Invisible walls at both ends keep the player on the path.
-    for (const float x : {-11.4f, 32.4f}) {
-        const Entity wall = add(s, x < 0 ? "Edge Left" : "Edge Right", {x, 3, 0});
-        s.world().get<Transform>(wall)->scale = {0.5f, 8, 4};
-        s.world().add<physics::RigidBodyComponent>(wall).type = physics::BodyType::Static;
-        s.world().add<physics::ColliderComponent>(wall);
-    }
-    // Falling between islands costs a life.
-    const Entity pit = add(s, "Pit", {10, -4, 0});
-    auto& pit_shape = s.world().add<physics::ColliderComponent>(pit);
-    pit_shape.size = {80, 1, 20};
-    pit_shape.is_trigger = true;
-    s.world().add<HazardComponent>(pit).instant_kill = true;
-
-    // 3D scenery behind and in front of the path gives depth and parallax.
-    const struct { float x, z, h; procgen::TreeKind kind; } trees[] = {
-        {-10, -6, 7.0f, procgen::TreeKind::Broadleaf}, {-3, -9, 9.0f, procgen::TreeKind::Conifer},
-        {4, -11, 10.0f, procgen::TreeKind::Conifer},   {12, -7, 7.5f, procgen::TreeKind::Broadleaf},
-        {19, -10, 10.0f, procgen::TreeKind::Conifer},  {25, -6.5f, 7.0f, procgen::TreeKind::Broadleaf},
-        {31, -10, 9.5f, procgen::TreeKind::Conifer},   {-6, -12, 9.5f, procgen::TreeKind::Conifer}};
-    const Entity forest = add(s, "Trees", {0, 0, 0});
-    std::uint32_t seed = 7;
-    for (const auto& t : trees) {
-        const float ground = -1.0f; // on the far hill behind the path
-        const Entity e = add(s, "Tree " + std::to_string(seed - 6), {t.x, ground, t.z}, forest);
-        auto& tc = s.world().add<procgen::TreeComponent>(e);
-        tc.seed = seed++;
-        tc.kind = t.kind;
-        tc.height = t.h;
-        tc.crown_radius = t.h * (t.kind == procgen::TreeKind::Conifer ? 0.26f : 0.42f);
-        tc.leaf_material = starter_leaves_uuid();
-        tc.bark_material = starter_bark_uuid();
-    }
-    block(s, "Far Hill", {10, -1.5f, -11}, {90, 1, 12}, StarterMaterial::Grass);
-    // Paper clouds: unlit sprite cards far back, so they read as a painted backdrop.
-    const struct { float x, y, w; } clouds[] = {{-8, 7, 5}, {6, 8.5f, 6}, {20, 7.5f, 5}, {32, 9, 6.5f}};
-    int k = 0;
-    for (const auto& c : clouds) {
-        auto& sp = art(sprite(s, add(s, "Cloud " + std::to_string(++k), {c.x, c.y, -18}), {c.w, c.w * 0.5f}, {1, 1, 1, 1}, 0), "cloud");
-        sp.unlit = true;
-        sp.cast_shadows = false;
-    }
-
-    // The player: a pixel-art sprite on a 3D character controller. Platformer Movement runs it
-    // along X and mirrors the sprite; the sun casts its shadow onto the 3D ground.
-    const Entity player = add(s, "Player", {-8, 0, 0});
-    {
-        auto& cc = s.world().add<physics::CharacterControllerComponent>(player);
-        cc.radius = 0.35f;
-        cc.height = 1.0f;
-        cc.push_force = 120.0f;
-        auto& sp = art(sprite(s, player, {1.1f, 1.1f}, {1, 1, 1, 1}, 3), "player");
-        sp.pivot = {0.5f, 0.0f};
-        auto& move = s.world().add<PlatformerMovementComponent>(player);
-        move.speed = 6.5f;
-        move.jump_speed = 8.5f;
-        move.max_jumps = 2;
-        move.jump_sound = "audio/jump.wav";
-        auto& hp = s.world().add<HealthComponent>(player);
-        hp.on_death = DeathAction::Respawn;
-    }
-
-    // Coins spin in 3D (a flat card turning about Y) and bob; collecting them scores.
-    const math::Vec3 coins[] = {{-5, 1.0f, 0}, {-3, 1.0f, 0}, {5, 1.4f, 0},  {8, 2.1f, 0},  {11.5f, 2.6f, 0},
-                                {14.5f, 2.0f, 0}, {19.5f, 2.4f, 0}, {22.6f, 1.0f, 0}, {26, 1.0f, 0}};
-    int n = 0;
-    for (const math::Vec3& at : coins) {
-        const Entity coin = add(s, "Coin " + std::to_string(++n), at);
-        art(sprite(s, coin, {0.6f, 0.6f}, {1, 1, 1, 1}, 2), "coin");
-        s.world().add<RotatorComponent>(coin) = {{0, 1, 0}, 140.0f};
-        s.world().add<OscillatorComponent>(coin) = {{0, 0.12f, 0}, 0.8f, static_cast<float>(n) * 0.4f, {}, false};
-        s.world().add<CollectibleComponent>(coin).sound = "audio/coin.wav";
-    }
-
-    // Slimes patrol the islands: touching one hurts, jumping on one defeats it.
-    for (const float x : {0.0f, 17.0f}) {
-        const Entity slime = add(s, x < 1 ? "Slime" : "Slime 2", {x, 0, 0});
-        auto& cc = s.world().add<physics::CharacterControllerComponent>(slime);
-        cc.radius = 0.3f;
-        cc.height = 0.6f;
-        auto& sp = art(sprite(s, slime, {0.9f, 0.7f}, {1, 1, 1, 1}, 2), "slime");
-        sp.pivot = {0.5f, 0.0f};
-        s.world().add<HazardComponent>(slime).stompable = true;
-        auto& pa = s.world().add<PatrolComponent>(slime);
-        pa.offset = {-3, 0, 0};
-        pa.speed = 1.6f;
-        pa.turn_at_ledges = true;
-        auto& life = s.world().add<HealthComponent>(slime);
-        life.max = life.current = 1;
-        life.invulnerable_time = 0;
-    }
-
-    const Entity checkpoint = add(s, "Checkpoint", {16, 0, 0});
-    art(sprite(s, checkpoint, {0.9f, 1.1f}, {1, 1, 1, 1}, 1), "sign").pivot = {0.5f, 0.0f};
-    s.world().add<CheckpointComponent>(checkpoint);
-    const Entity goal = add(s, "Goal Flag", {29.5f, 0, 0});
-    art(sprite(s, goal, {1.2f, 1.8f}, {1, 1, 1, 1}, 1), "flag").pivot = {0.5f, 0.0f};
-    s.world().add<GoalComponent>(goal);
-    auto& goal_light = s.world().add<LightComponent>(add(s, "Goal Light", {29.5f, 2.5f, 1.5f}));
-    goal_light.type = LightComponent::Type::Point;
-    goal_light.color = {1.0f, 0.85f, 0.45f, 1};
-    goal_light.intensity = 8.0f;
-    goal_light.range = 7.0f;
-
-    const Entity rules = add(s, "Game Rules", {0, 0, 0});
-    auto& gr = s.world().add<GameRulesComponent>(rules);
-    gr.lives = 3;
-    gr.win_message = "You reached the flag!";
-    gr.title = "Paper Path";
-
-    const Entity music = add(s, "Music", {0, 0, 0});
-    auto& ms = s.world().add<audio::AudioSourceComponent>(music);
-    ms.clip = "audio/music.wav";
-    ms.bus = audio::Bus::Music;
-    ms.volume = 0.3f;
-    ms.loop = true;
-    ms.stream = true;
-    ms.spatial = false;
-
-    const Entity canvas = s.create("Help");
-    s.world().add<gameui::UiCanvasComponent>(canvas);
-    const Entity help = ui_rect(s, canvas, "Controls", {0.5f, 1}, {0.5f, 1}, {0, -18}, {980, 44});
-    s.world().add<gameui::UiPanelComponent>(help).corner_radius = 12;
-    ui_text(s, help, "A / D run     Space jump (twice to double jump)     stomp the slimes, collect coins, reach the flag", 22, false);
-}
-
 namespace {
 
 // ---- first-person templates (ADR-0345) ------------------------------------------------------
@@ -2942,8 +2780,6 @@ const std::vector<TemplateInfo>& templates() {
          "A complete side-scrolling level made without a single line of code: run, double jump, collect coins, stomp patrolling slimes, dodge spikes and pits, reach a checkpoint and the goal flag, with score, lives and a timer on screen. Every piece is a Behaviour component you can click on and change in the Inspector."},
         {"nocode3d", "No-Code 3D Adventure",
          "A third-person obstacle course made without code: walk and jump across stepping stones over lava, collect spinning coins, jump on a patrolling robot, dodge spikes and a turret's shots, touch the checkpoint and reach the gold gate, with score, lives and a timer. Every piece is a Behaviour component you can change in the Inspector.", true},
-        {"hybrid", "Hybrid 2.5D",
-         "Pixel-art sprites in a lit 3D world, made without code: run and double jump along a side-on path of 3D islands under real sun shadows, past procedural trees, collect spinning coins, stomp slimes and reach the flag. The player, coins and enemies are Sprites drawn as lit cards in the 3D scene; every piece is a Behaviour you can change in the Inspector.", false},
         {"horror", "Horror Hallway",
          "A P.T.-inspired first-person horror level made without code: a dark L-shaped hallway with buzzing lamps that cut out, volumetric fog, film grain and a flashlight whose battery runs down. Find the key in the red room, survive what waits round the corner and unlock the way out. Every piece is a Behaviour you can change in the Inspector.", false},
         {"firstperson", "First-Person Explorer",
@@ -3029,17 +2865,6 @@ std::vector<TemplateFile> template_files(std::string_view id, const TemplateOpti
         add_character_files(files, options);
         return files;
     }
-    if (id == "hybrid") {
-        std::vector<TemplateFile> files{
-            {"assets/audio/jump.wav", synth_jump()}, {"assets/audio/coin.wav", synth_coin()}, {"assets/audio/music.wav", synth_music()}};
-        for (auto& a : detail::nocode_sprite_art()) {
-            const std::string path = std::string("assets/textures/nocode/") + a.name + ".png";
-            files.push_back({path + ".meta", asset_meta(a.uuid, "texture")});
-            files.push_back({path, std::move(a.png)});
-        }
-        add_starter_material_files(files);
-        return files;
-    }
     if (id == "horror" || id == "firstperson" || id == "bodycam") {
         std::vector<TemplateFile> files{{"assets/audio/step.wav", synth_step()}, {"assets/audio/click.wav", synth_click()}};
         if (id == "horror") {
@@ -3098,7 +2923,6 @@ Status build_template_scene(std::string_view id, Scene& s, const TemplateOptions
     else if (id == "2d") build_2d(s);
     else if (id == "nocode") build_nocode(s);
     else if (id == "nocode3d") build_nocode3d(s, options);
-    else if (id == "hybrid") build_hybrid(s);
     else if (id == "horror") build_horror(s);
     else if (id == "firstperson") build_firstperson(s);
     else if (id == "bodycam") build_bodycam(s);

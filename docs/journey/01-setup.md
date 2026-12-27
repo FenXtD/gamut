@@ -44,7 +44,7 @@ them without being asked.
 
 ## Make your first project
 
-Gamut ships twelve templates. List them, then make one:
+Gamut ships eleven templates. List them, then make one:
 
 ```bash
 $B/gamut templates
@@ -60,7 +60,6 @@ and you'll build one like it yourself in the next chapter.
 |---|---|
 | `nocode` | A complete 2D platformer made from Behaviours: double jump, coins, stompable slimes, spikes, checkpoint, goal, score, lives, timer. |
 | `nocode3d` | A third-person obstacle course over lava with coins, a patrolling robot, a turret and a gold gate. |
-| `hybrid` | Pixel-art sprites lit by real 3D shadows on floating islands. |
 | `firstperson` | A sunny first-person course: walk, look, climb, collect, reach the tower. |
 | `horror` | A dark L-shaped hallway with dying lamps, fog, film grain and a flashlight that runs out of battery. |
 | `bodycam` | A rainy warehouse yard through a grainy chest camera, with a REC overlay and evidence to find. |

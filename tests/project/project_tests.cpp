@@ -660,37 +660,10 @@ TEST_CASE("templates: 3D templates ship the CC0 starter materials and HDR sky (A
     CHECK(material_3d("Crate 1") == project::starter_material_uuid(project::StarterMaterial::Crate));
 }
 
-TEST_CASE("templates: Hybrid 2.5D puts sprites in a lit 3D world (ADR-0265)") {
-    project::register_components();
+TEST_CASE("templates: there is no separate Hybrid template; 2.5D is built from the 3D ones (ADR-1281)") {
+    for (const auto& t : project::templates()) CHECK(t.id != "hybrid");
     scene::Scene s;
-    REQUIRE(project::build_template_scene("hybrid", s).ok());
-    // A perspective camera, so the scene renders through the 3D path.
-    const auto* cam = s.world().get<scene::CameraComponent>(s.find_by_name("Main Camera"));
-    REQUIRE(cam);
-    CHECK(cam->projection == scene::CameraComponent::Projection::Perspective);
-    // The player is a sprite on a 3D character controller with no-code movement.
-    const scene::Entity player = s.find_by_name("Player");
-    REQUIRE(s.world().get<scene::SpriteComponent>(player));
-    CHECK_FALSE(s.world().get<scene::SpriteComponent>(player)->texture_asset.is_nil());
-    CHECK(s.world().get<physics::CharacterControllerComponent>(player));
-    CHECK(s.world().get<script::PlatformerMovementComponent>(player));
-    // 3D level geometry, procedural trees and sprite pickups.
-    CHECK(s.world().get<scene::MeshRendererComponent>(s.find_by_name("Start Island")));
-    CHECK(s.world().count<procgen::TreeComponent>() >= 4);
-    int coins = 0;
-    s.world().each<script::CollectibleComponent>([&](script::CollectibleComponent&) { ++coins; });
-    CHECK(coins >= 5);
-    CHECK(s.world().get<scene::SpriteComponent>(s.find_by_name("Coin 1")));
-    CHECK(s.world().get<script::GoalComponent>(s.find_by_name("Goal Flag")));
-    // The project ships the sprite art and starter materials; no scripts are needed.
-    const auto files = project::template_files("hybrid");
-    bool art = false, script_file = false;
-    for (const auto& f : files) {
-        art |= f.path == "assets/textures/nocode/player.png";
-        script_file |= f.path.ends_with(".luau");
-    }
-    CHECK(art);
-    CHECK_FALSE(script_file);
+    CHECK_FALSE(project::build_template_scene("hybrid", s).ok());
 }
 
 TEST_CASE("templates: the No-Code 3D Adventure plays with behaviours alone") {

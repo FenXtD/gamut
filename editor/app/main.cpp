@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Gamut Editor executable.
 //   gamut_editor [project-folder]
-//   gamut_editor --new <folder> [--template 3d|2d|empty|empty2d|hybrid|nocode|nocode3d|horror|firstperson|bodycam|simulation|multiplayer] [--name "My Game"]
+//   gamut_editor --new <folder> [--template 3d|2d|empty|empty2d|nocode|nocode3d|horror|firstperson|bodycam|simulation|multiplayer] [--name "My Game"]
 // Automation (CI, screenshots, docs):
 //   --frames N        exit after N frames
 //   --screenshot PNG  write the final frame
@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     cli::Parser args("gamut_editor", "Gamut Editor");
     args.positional("project", "project folder to open")
         .option("new", "create a project in this folder, then open it")
-        .option("template", "template for --new (3d, 2d, empty, empty2d, hybrid, nocode, nocode3d, horror, firstperson, bodycam, simulation, multiplayer)", "3d")
+        .option("template", "template for --new (3d, 2d, empty, empty2d, nocode, nocode3d, horror, firstperson, bodycam, simulation, multiplayer)", "3d")
         .option("name", "project name for --new (default: folder name)")
         .option("frames", "exit after N frames (0 = run until closed)", "0")
         .option("screenshot", "write the last frame to this PNG")
@@ -206,7 +206,6 @@ int main(int argc, char** argv) {
     if (!args.has("new") && args.has("template")) {
         const std::string t = args.get("template");
         ed.set_new_project_template(t);
-        if (t == "hybrid") ed.set_new_project_filter(3);
     }
 
     if (args.has("new")) {

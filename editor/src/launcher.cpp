@@ -34,7 +34,6 @@ std::span<const std::uint8_t> kPreview_3d();
 std::span<const std::uint8_t> kPreview_2d();
 std::span<const std::uint8_t> kPreview_nocode();
 std::span<const std::uint8_t> kPreview_nocode3d();
-std::span<const std::uint8_t> kPreview_hybrid();
 std::span<const std::uint8_t> kPreview_simulation();
 std::span<const std::uint8_t> kPreview_multiplayer();
 std::span<const std::uint8_t> kPreview_horror();
@@ -50,9 +49,9 @@ namespace tk = ui::tokens;
 namespace {
 
 // Filter categories on the New Project page.
-enum TemplateKind : unsigned { k2D = 1u, k3D = 2u, kHybrid = 4u, kNoCode = 8u, kFirstPerson = 16u };
-constexpr const char* kTemplateFilters[] = {"All", "2D", "3D", "Hybrid", "First person", "No code"};
-constexpr unsigned kTemplateFilterBits[] = {~0u, k2D, k3D, kHybrid, kFirstPerson, kNoCode};
+enum TemplateKind : unsigned { k2D = 1u, k3D = 2u, kNoCode = 8u, kFirstPerson = 16u };
+constexpr const char* kTemplateFilters[] = {"All", "2D", "3D", "First person", "No code"};
+constexpr unsigned kTemplateFilterBits[] = {~0u, k2D, k3D, kFirstPerson, kNoCode};
 
 struct TemplateLook {
     kit::Icon icon;
@@ -66,7 +65,6 @@ std::span<const std::uint8_t> template_preview_bytes(std::string_view id) {
     if (id == "2d") return embedded::kPreview_2d();
     if (id == "nocode") return embedded::kPreview_nocode();
     if (id == "nocode3d") return embedded::kPreview_nocode3d();
-    if (id == "hybrid") return embedded::kPreview_hybrid();
     if (id == "simulation") return embedded::kPreview_simulation();
     if (id == "multiplayer") return embedded::kPreview_multiplayer();
     if (id == "horror") return embedded::kPreview_horror();
@@ -89,9 +87,6 @@ TemplateLook template_look(std::string_view id) {
     if (id == "nocode3d")
         return {kit::Icon::Cube, "Jump across lava, collect coins and beat a robot in 3D, all from behaviours and no code.",
                 "3D  -  No code  -  Beginner", k3D | kNoCode};
-    if (id == "hybrid")
-        return {kit::Icon::Sprite, "Pixel-art sprites in a lit 3D world with real shadows: a side-on platformer, no code needed.",
-                "Hybrid  -  2D + 3D  -  No code", kHybrid | kNoCode};
     if (id == "horror")
         return {kit::Icon::Cube, "Creep down a dark hallway with a dying flashlight, find the key and get out. No code.",
                 "3D  -  Horror  -  First person", k3D | kFirstPerson | kNoCode};
@@ -113,8 +108,8 @@ TemplateLook template_look(std::string_view id) {
         return {kit::Icon::Sprite, "An orthographic camera and nothing else: build a 2D game yourself, from zero.",
                 "2D  -  Empty  -  From scratch", k2D};
     if (id == "empty")
-        return {kit::Icon::Cube, "A camera and a sun: build a 3D or 2.5D game yourself, from zero.",
-                "3D  -  Empty  -  From scratch", k3D | kHybrid};
+        return {kit::Icon::Cube, "A camera and a sun: build a 3D game yourself, from zero.",
+                "3D  -  Empty  -  From scratch", k3D};
     return {kit::Icon::File, nullptr, "", 0};
 }
 
@@ -673,7 +668,7 @@ void Editor::draw_launcher_new() {
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, tk::kSpace3));
 
-    // Filter: All, 2D, 3D, Hybrid, No code.
+    // Filter: All, 2D, 3D, First person, No code.
     for (int f = 0; f < static_cast<int>(std::size(kTemplateFilters)); ++f) {
         if (f > 0) ImGui::SameLine(0, tk::kSpace2);
         const bool on = template_filter_ == f;

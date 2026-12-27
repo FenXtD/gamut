@@ -2483,8 +2483,8 @@ public:
     // The logo reveal over the start screen (about 1.6 s; any key or click skips it). Studio plays
     // it when a person starts it, never in --frames or --screenshot runs unless --intro asks.
     void play_intro() noexcept { intro_time_ = 0.0f; }
-    // The template picked on the New Project page, and its filter (0 all, 1 2D, 2 3D, 3 Hybrid,
-    // 4 No code).
+    // The template picked on the New Project page, and its filter (0 all, 1 2D, 2 3D, 3 First
+    // person, 4 No code).
     [[nodiscard]] const std::string& new_project_template() const noexcept { return new_template_; }
     void set_new_project_template(std::string id) { new_template_ = std::move(id); }
     void set_new_project_filter(int filter) noexcept { template_filter_ = filter; }
@@ -3940,7 +3940,7 @@ private:
         bool failed{false};
     };
     std::map<std::string, TemplatePreview, std::less<>> template_previews_; // by template id
-    int template_filter_{0}; // New Project filter: 0 all, then 2D, 3D, Hybrid, No code
+    int template_filter_{0}; // New Project filter: 0 all, then 2D, 3D, First person, No code
     const TemplatePreview* template_preview(const std::string& id);
     void release_template_previews();
     void draw_launcher_template_details(const project::TemplateInfo& t);
