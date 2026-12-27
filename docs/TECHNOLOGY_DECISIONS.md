@@ -14051,3 +14051,16 @@ Decision:
 - `rename_asset` rewrites these names while the old and new paths both stay under the model's folder. In a .gltf it replaces the quoted URI. For an .obj it edits the map lines of its .mtl libraries that end with the old name. A move that would need `../` leaves the model unchanged; the index does not accept `..` companions either.
 
 Consequences: A model's textures are now used, shown in the graph and protected by the in-use warning, and renaming them keeps the model intact. Binary .glb and .fbx files are still not read. Companions are parsed on every index build, as the Asset Audit already did. Tests in tests/assets/reference_tests.cpp cover glTF and OBJ/MTL users, dependencies, unreferenced assets, the graph and both rewrites.
+
+### ADR-1357: Particles / VFX becomes Usable
+
+**Status:** Accepted
+
+**Context:** Particles / VFX was Experimental, but it meets every part of the Usable definition: runtime CPU and GPU emitters, serialization, the particle inspector and edit-mode preview (ADR-0484), scripting (`emit_particles`, `set_emitting`, `particles()`), 55 doctest cases in `tests/particles` plus render tests, and use in the 3D template (Fire, Dust) and the Robot Arena, Ridge Run and showcase samples. No sample test checked particles from script, though.
+
+**Decision:**
+- **A sample test of emission.** Ridge Run's `test_walking_up_to_a_beacon_lights_it` now checks that an unlit beacon's fire has no live particles, and that 30 frames after lighting it has emitted and holds live ones (`particles().emitted`, `.alive`). With `set_emitting(true)` removed from the rules, this case and the autoplay case fail.
+- **Relabel.** Particles / VFX moves from Experimental to Usable. Its limitations are unchanged.
+- **Catalog fix.** The technology catalog's Worldstream row still said terrain was Experimental after ADR-1354; it now says Usable.
+
+**Consequences:** Two of the remaining Experimental rows (Terrain and foliage, Particles / VFX) are now Usable. GPU emitters, sub-emitters and particle lights are still covered only by engine tests, not by a sample.

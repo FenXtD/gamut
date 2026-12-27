@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: Particles / VFX is now Usable (ADR-1357): the 3D template and the Robot Arena, Ridge Run and showcase samples use emitters, and Ridge Run's project tests check that a lit beacon's fire emits live particles (and that an unlit one has none). The technology catalog's Worldstream row now shows terrain as Usable (ADR-1354).
 - Added: the asset reference index (Reference Viewer, References panel, Delete's in-use warning, unreferenced assets) lists the buffers, .mtl libraries and textures a .gltf or .obj names beside it, and Rename rewrites that name in the .gltf or .mtl while the file stays under the model's folder (ADR-1356).
 - Fixed: Cancel in Studio's Find in Files (and starting a new search) now stops the running search at its next file instead of letting it read the whole project unseen (ADR-1355).
 - Added: Ridge Run sample (`samples/ridge_run`): a third-person hike over a `gamut terrain` highland (noise plus a brush recipe, slope-painted grass and rock, foliage trees) to light five hilltop beacons; beacons sit on `terrain.height`, the camera stays above hills, checkpoints keep lit beacons. CTests `gamut_sample_ridge_run` (autopilot lights all five, seed 1 in about 38 s) and `gamut_sample_ridge_run_tests` (4 project tests); shipped in release archives. Terrain and foliage is now Usable (ADR-1354).
