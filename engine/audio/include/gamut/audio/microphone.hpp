@@ -9,6 +9,7 @@
 
 #include "gamut/core/result.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -94,6 +95,14 @@ public:
     // Feeds samples from elsewhere (a platform capture API, a test, a recorded clip) through the
     // same detector, without a device. Marks the microphone active until stop().
     void feed(const float* mono, std::size_t count, std::uint32_t sample_rate);
+    // Real-time variant of feed() for audio callbacks (the capture device uses it): never blocks
+    // and never allocates. When the detector is busy (state() or configure() hold it on another
+    // thread) the samples wait in a preallocated backlog of kRealtimeBacklog samples and are
+    // analysed, in order, by the next call that gets the lock, so results match feed(). Samples
+    // that do not fit are dropped and counted in realtime_dropped(). One real-time thread at a time.
+    void feed_realtime(const float* mono, std::size_t count, std::uint32_t sample_rate) noexcept;
+    [[nodiscard]] std::uint64_t realtime_dropped() const noexcept { return rt_dropped_.load(std::memory_order_relaxed); }
+    static constexpr std::size_t kRealtimeBacklog = 48000; // 1 s at 48 kHz
     // Replaces the detector settings (and resets it) without touching the device.
     void configure(const VoiceDetectorSettings& s);
 
@@ -108,6 +117,11 @@ private:
     bool device_on_{false};  // guarded by m_
     bool allowed_{true};
     std::unique_ptr<Device> dev_;
+    // Real-time backlog: only the feed_realtime thread touches it (ADR-1300).
+    std::unique_ptr<float[]> rt_backlog_{new float[kRealtimeBacklog]};
+    std::size_t rt_fill_{0};
+    std::uint32_t rt_rate_{0};
+    std::atomic<std::uint64_t> rt_dropped_{0};
 };
 
 } // namespace gamut::audio

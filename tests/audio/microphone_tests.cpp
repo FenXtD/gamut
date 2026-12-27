@@ -5,7 +5,9 @@
 #include "gamut/audio/audio.hpp"
 #include "gamut/audio/microphone.hpp"
 
+#include <atomic>
 #include <cmath>
+#include <thread>
 #include <numbers>
 #include <random>
 #include <vector>
@@ -169,4 +171,38 @@ TEST_CASE("microphone: the engine never opens one without devices, but accepts f
     mic.stop();
     CHECK_FALSE(mic.active());
     CHECK_FALSE(mic.state().voice.speaking);
+}
+
+TEST_CASE("microphone: the real-time feed never blocks and analyses every sample in order (ADR-1300)") {
+    // Reference: the same signal through the blocking feed().
+    const auto v = voice(2.0f, 0.3f, 0.001f, 23);
+    gamut::audio::Microphone reference;
+    for (std::size_t i = 0; i < v.size(); i += 160) reference.feed(v.data() + i, std::min<std::size_t>(160, v.size() - i), kRate);
+    const auto want = reference.state().voice;
+    REQUIRE(want.utterances + (want.speaking ? 1u : 0u) > 0);
+
+    // The real-time path, with another thread reading state() (and so holding the detector) as
+    // fast as it can: every call either analyses or queues, results are identical, nothing drops.
+    gamut::audio::Microphone mic;
+    std::atomic<bool> stop{false};
+    std::atomic<std::uint64_t> reads{0};
+    std::thread reader([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            (void)mic.state();
+            reads.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    for (std::size_t i = 0; i < v.size(); i += 160) mic.feed_realtime(v.data() + i, std::min<std::size_t>(160, v.size() - i), kRate);
+    stop = true;
+    reader.join();
+    mic.feed_realtime(v.data(), 0, kRate); // empty calls are ignored...
+    const float tail = 0.0f;
+    mic.feed_realtime(&tail, 1, kRate);    // ...a real one flushes any backlog
+    const auto got = mic.state().voice;
+    CHECK(reads.load() > 0);
+    CHECK(mic.realtime_dropped() == 0);
+    CHECK(got.utterances == want.utterances);
+    CHECK(got.speaking == want.speaking);
+    CHECK(std::abs(got.seconds - want.seconds) < 0.011); // the extra sample can complete a frame at most
+    CHECK(std::abs(got.floor_db - want.floor_db) < 0.5f);
 }

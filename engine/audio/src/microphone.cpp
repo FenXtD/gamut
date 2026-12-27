@@ -121,9 +121,11 @@ struct Microphone::Device {
 };
 
 namespace {
+// pUserData is the Microphone, which outlives the device (stop() uninitialises it first). The
+// callback must not block: feed_realtime only try_locks the detector (ADR-1300).
 void capture_cb(ma_device* d, void*, const void* input, ma_uint32 frames) {
     auto* self = static_cast<Microphone*>(d->pUserData);
-    if (self && input) self->feed(static_cast<const float*>(input), frames, d->sampleRate);
+    if (self && input) self->feed_realtime(static_cast<const float*>(input), frames, d->sampleRate);
 }
 } // namespace
 
@@ -174,6 +176,7 @@ void Microphone::stop() {
     device_on_ = false;
     fed_ = false;
     vad_.reset();
+    rt_fill_ = 0; // the capture callback has stopped (ma_device_uninit above)
 }
 
 bool Microphone::active() const {
@@ -190,6 +193,29 @@ void Microphone::feed(const float* mono, std::size_t count, std::uint32_t sample
     std::lock_guard lock(m_);
     fed_ = true;
     vad_.feed(mono, count, sample_rate);
+}
+
+void Microphone::feed_realtime(const float* mono, std::size_t count, std::uint32_t sample_rate) noexcept {
+    if (!mono || count == 0) return;
+    // A backlog recorded at another rate cannot be analysed with the new one: drop it.
+    if (rt_fill_ && rt_rate_ != sample_rate) {
+        rt_dropped_.fetch_add(rt_fill_, std::memory_order_relaxed);
+        rt_fill_ = 0;
+    }
+    std::unique_lock lock(m_, std::try_to_lock);
+    if (lock.owns_lock()) {
+        fed_ = true;
+        if (rt_fill_) vad_.feed(rt_backlog_.get(), rt_fill_, rt_rate_);
+        rt_fill_ = 0;
+        vad_.feed(mono, count, sample_rate);
+        return;
+    }
+    const std::size_t room = kRealtimeBacklog - rt_fill_;
+    const std::size_t keep = std::min(room, count);
+    std::copy_n(mono, keep, rt_backlog_.get() + rt_fill_);
+    rt_fill_ += keep;
+    rt_rate_ = sample_rate;
+    if (keep < count) rt_dropped_.fetch_add(count - keep, std::memory_order_relaxed);
 }
 
 void Microphone::configure(const VoiceDetectorSettings& s) {

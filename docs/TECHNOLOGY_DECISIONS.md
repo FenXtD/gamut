@@ -13066,3 +13066,16 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** Doing the addition in unsigned arithmetic would have removed the undefined behaviour but still accepted absurd deltas. A wider clamp keeps the overflow.
 - **Evidence:** `gamut_net_tests`: "wire: a ten-byte varuint may only carry bit 63" and "wire: bounded signed varints reject deltas beyond their limit" (every boundary, INT64_MIN and INT64_MAX encodings). The full net suite passes (59 cases).
 - **Consequences:** Deltas a well-formed server can produce are unchanged, and the wire format is the same. Packets that only decoded through the undefined path are now rejected.
+
+### ADR-1300: The microphone capture callback never blocks
+
+- **Status:** Accepted (2026-12-27).
+- **Context:** miniaudio's capture callback called `Microphone::feed`, which takes the mutex that `level()`, `speaking()`, `configure()` and the game thread also hold. If the game thread held it for a moment, the real-time audio thread waited. That is priority inversion on the audio callback, which the audio rules forbid.
+- **Decision:**
+  - The callback calls the new `feed_realtime()` (noexcept). It only `try_lock`s the mutex.
+  - When the lock is busy, samples go into a preallocated backlog of `kRealtimeBacklog` (48 000) samples, about one second at 48 kHz. The next successful call analyses the backlog first, then the new block.
+  - Samples that do not fit are dropped and counted (`realtime_dropped()`). A backlog recorded at another sample rate is dropped rather than analysed at the wrong rate.
+  - `feed()` keeps its blocking behaviour for tests and offline callers.
+- **Alternatives:** A lock-free ring buffer drained by the game thread would change when detection happens and needs a drain call in every caller. The backlog keeps detection on the audio thread with no allocation.
+- **Evidence:** `gamut_audio_tests` "microphone: the real-time feed never blocks and analyses every sample in order (ADR-1300)". Two seconds of synthetic voice go through `feed_realtime` while another thread calls `state()` in a loop. The utterance count, speaking state, voiced seconds and noise floor match the blocking `feed()` reference, and nothing is dropped. The full audio suite passes (64 cases). Not yet run under TSan in this sandbox.
+- **Consequences:** Voice detection can lag by up to the time the lock is held. Beyond one second of contention, audio is dropped rather than delaying the device.
