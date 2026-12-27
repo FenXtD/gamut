@@ -97,6 +97,7 @@ def main():
     project = json.loads((src / "gamut.project").read_text())
     project["name"] = "Ridge Run"
     project.pop("template", None)
+    project["script_api"] = "1.8"  # hiker.luau reads entity:motion_matching() (ADR-1360)
     (dst / "gamut.project").write_text(json.dumps(project, indent=2) + "\n")
     for rel in COPY:
         copy_asset(src, dst, rel)
