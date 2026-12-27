@@ -297,6 +297,7 @@ bool Editor::begin_terrain_stroke(Entity t, math::Vec3 world_point, bool invert)
     terrain_stroke_.to_local = math::inverse(terrain::rigid_matrix(wt->matrix));
     terrain_stroke_.last = terrain_stroke_.to_local.transform_point(world_point);
     terrain_stroke_.original.resolution = data->resolution;
+    terrain_stroke_.original.splat_scale = data->splat_scale;
     terrain_stroke_.original.heights = data->heights;
     terrain_stroke_.original.splat = data->splat;
     terrain_stroke_.original.splat_extra = data->splat_extra;
@@ -310,7 +311,7 @@ void Editor::continue_terrain_stroke(math::Vec3 world_point, float amount) {
     TerrainStroke& st = terrain_stroke_;
     if (!st.active || !terrains_) return;
     const auto data = terrains_->data(st.data);
-    if (!data || data->resolution != st.original.resolution) return;
+    if (!data || data->resolution != st.original.resolution || data->splat_scale != st.original.splat_scale) return;
     const Entity t = terrain_target();
     const auto* comp = t.is_null() ? nullptr : active_scene().world().get<terrain::TerrainComponent>(t);
     if (!comp || comp->data != st.data) return;
@@ -454,6 +455,20 @@ Status Editor::auto_paint_terrain(Entity t, const terrain::AutoPaintSettings& se
     terrain::auto_paint(*data, active_scene().world().get<terrain::TerrainComponent>(t)->size, settings);
     data->touch_all();
     push_terrain_edit("Auto paint terrain", id, std::move(before), terrain::copy_region(*data, all));
+    return {};
+}
+
+Status Editor::set_terrain_splat_scale(Entity t, std::uint32_t scale) {
+    if (play_state_ != PlayState::Editing) return make_error(ErrorCode::InvalidArgument, "stop Play before changing the paint detail");
+    Uuid id;
+    const auto data = editable_terrain(t, &id);
+    if (!data) return make_error(ErrorCode::InvalidArgument, "entity has no loaded terrain");
+    if (data->splat_scale == scale) return {};
+    const terrain::SampleRect all{0, 0, static_cast<std::int32_t>(data->resolution) - 1,
+                                  static_cast<std::int32_t>(data->resolution) - 1};
+    auto before = terrain::copy_region(*data, all);
+    if (auto st = terrain::set_splat_scale(*data, scale); !st) return st;
+    push_terrain_edit("Change paint detail", id, std::move(before), terrain::copy_region(*data, all));
     return {};
 }
 
@@ -725,6 +740,24 @@ void Editor::draw_terrain_tools() {
     ImGui::SameLine();
     if (ImGui::Button("Auto Paint"))
         if (auto st = auto_paint_terrain(t); !st) notify("auto paint failed: " + st.error().message, true);
+    if (const auto data = editable_terrain(t, nullptr)) {
+        // Paint grid finer than the heights (ADR-1289): sharper paint without more geometry.
+        static const char* kDetail[] = {"1x (height grid)", "2x", "4x"};
+        int detail = data->splat_scale >= 4 ? 2 : data->splat_scale >= 2 ? 1 : 0;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(140);
+        if (ImGui::Combo("Paint detail", &detail, kDetail, 3)) {
+            const std::uint32_t scale = 1u << detail;
+            if (!terrain::valid_splat_scale(data->resolution, scale))
+                notify(std::format("{}x paint detail needs at most {} samples a side; this terrain has {}", scale, terrain::kMaxResolution,
+                                   data->resolution),
+                       true);
+            else if (auto st = set_terrain_splat_scale(t, scale); !st)
+                notify("paint detail failed: " + st.error().message, true);
+        }
+        ImGui::SetItemTooltip("Paint samples per height cell. 2x and 4x paint sharper edges and paths and cost 4x and 16x the "
+                              "paint memory; OpenGL ES still draws the height grid's samples.");
+    }
     ImGui::Separator();
     ImGui::Checkbox("Flip rows", &terrain_heightmap_import_.flip_rows);
     ImGui::SetItemTooltip("For tools that store the far (+z) edge in the first image row");

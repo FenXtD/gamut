@@ -501,3 +501,76 @@ TEST_CASE("gpu: terrain paint layers past 3 render with their tint and texture a
     for (int i = 0; i < 700; ++i) (void)runtime::extract_scene(empty, cache, **sr, {}, &cam);
     CHECK(cache.terrain_texture_sets() == 0);
 }
+
+TEST_CASE("gpu: splat detail draws paint finer than the height grid and re-uploads fine strokes (ADR-1289)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    if (gpu().ctx->device().capabilities().backend == rhi::Backend::GLES) return; // ES reads the vertex colours
+    Project p = make_project();
+    open_db(p);
+    runtime::GpuAssetCache cache(*gpu().ctx, p.db.get());
+    REQUIRE(cache.terrain_shader().ok());
+    REQUIRE(cache.terrain_texture_arrays());
+    constexpr std::uint32_t W = 160, H = 64;
+    // 40 m over 64 cells: 0.625 m per height cell. The stripe sits on x = 0.3125 m (cell 32.5).
+    const render::Camera3D cam = render::Camera3D::look_at({0.3125f, 1.25f, 0.01f}, {0.3125f, 0, 0});
+    const auto blue_columns = [&](const std::vector<std::uint8_t>& px) {
+        std::uint32_t n = 0;
+        for (std::uint32_t x = 0; x < W; ++x) {
+            const std::size_t i = (std::size_t{H / 2} * W + x) * 4;
+            if (px[i + 2] > px[i] + 40) ++n;
+        }
+        return n;
+    };
+    const auto draw = [&](const char* name, terrain::TerrainSystem& system, Scene& s) {
+        system.update(s);
+        return render_frame(s, cache, cam, W, H, name);
+    };
+    const auto setup = [&](Scene& s, terrain::TerrainSystem& system, const std::shared_ptr<terrain::Heightfield>& hf) {
+        const Uuid data = Uuid::generate();
+        system.add_data(data, hf);
+        add_sun(s, 0);
+        const Entity e = s.create("Terrain");
+        terrain::TerrainComponent c;
+        c.data = data;
+        c.size = {40, 4, 40};
+        c.layer0_tint = {0.8f, 0.8f, 0.8f, 1};
+        c.extra_layers[14 - 4].tint = {0.1f, 0.2f, 0.9f, 1};
+        c.layer_texture_size = 256;
+        c.collision = false;
+        s.world().add<terrain::TerrainComponent>(e, c);
+        s.update_transforms();
+    };
+    terrain::LayerWeights blue{};
+    blue[14] = 1.0f;
+
+    // Height grid: the thinnest stripe is one sample (column 33), interpolated over two cells.
+    const auto coarse = flat_field();
+    for (std::uint32_t z = 0; z < coarse->resolution; ++z) (void)coarse->set_sample_weights(coarse->index(33, z), blue);
+    coarse->touch_all();
+    Scene sc;
+    terrain::TerrainSystem sys_c;
+    setup(sc, sys_c, coarse);
+    const std::uint32_t coarse_band = blue_columns(draw("terrain_splat_detail_1x", sys_c, sc));
+
+    // Four times finer: one splat column between the height samples 32 and 33.
+    const auto fine = flat_field();
+    REQUIRE(terrain::set_splat_scale(*fine, 4).ok());
+    for (std::uint32_t z = 0; z < fine->splat_resolution(); ++z) (void)fine->set_sample_weights(fine->splat_index(130, z), blue);
+    fine->touch_all();
+    Scene sf;
+    terrain::TerrainSystem sys_f;
+    setup(sf, sys_f, fine);
+    const auto px = draw("terrain_splat_detail_4x", sys_f, sf);
+    const std::uint32_t fine_band = blue_columns(px);
+    MESSAGE("blue columns: height grid " << coarse_band << ", 4x splat detail " << fine_band);
+    CHECK(fine_band >= 1u);   // the stripe between height samples shows up at all
+    CHECK(coarse_band > 0u);
+    CHECK(fine_band * 3 < coarse_band); // and is several times thinner
+
+    // A fine stroke elsewhere re-uploads its chunks' splat samples (the box scales with the grid).
+    terrain::Brush paint{.mode = terrain::BrushMode::Paint, .radius = 0.2f, .strength = 1.0f, .layer = 14};
+    for (int i = 0; i < 10; ++i) (void)terrain::apply_brush(*fine, {40, 4, 40}, paint, -0.6f, 0, 0.25f);
+    const std::uint32_t after = blue_columns(draw("terrain_splat_detail_4x_stroke", sys_f, sf));
+    MESSAGE("blue columns after a 0.2 m stroke: " << after);
+    CHECK(after > fine_band);
+}

@@ -3373,6 +3373,37 @@ TEST_CASE("editor: terrain strokes sculpt and paint, undo and redo, and are writ
     CHECK(s.world().get<terrain::TerrainRuntime>(t)->data == data);
     (void)original_splat;
 
+    // Paint detail (ADR-1289): finer splat grid, undoable, painted, saved as version 6.
+    {
+        const auto splat_before = data->splat;
+        CHECK_FALSE(ed.set_terrain_splat_scale(t, 3).ok());
+        REQUIRE(ed.set_terrain_splat_scale(t, 2).ok());
+        CHECK(data->splat_scale == 2);
+        CHECK(data->splat.size() == data->splat_count());
+        CHECK(data->splat[data->splat_index_at(64, 64)] == splat_before[centre]); // shared samples kept
+        ed.undo();
+        CHECK(data->splat_scale == 1);
+        CHECK(data->splat == splat_before);
+        ed.redo();
+        CHECK(data->splat_scale == 2);
+        ed.terrain_brush() = {.mode = terrain::BrushMode::Paint, .radius = 3, .strength = 1, .layer = 11};
+        REQUIRE(ed.begin_terrain_stroke(t, p));
+        for (int i = 0; i < 10; ++i) ed.continue_terrain_stroke(p, 0.25f);
+        ed.end_terrain_stroke();
+        CHECK(data->sample_weights(data->splat_index_at(64, 64))[11] > 0.9f);
+        ed.undo();
+        CHECK(data->sample_weights(data->splat_index_at(64, 64))[11] == 0.0f);
+        ed.redo();
+        REQUIRE(ed.save_scene().ok());
+        auto fine = terrain::load_file(file);
+        REQUIRE(fine.ok());
+        CHECK(fine->splat_scale == 2);
+        CHECK(fine->sample_weights(fine->splat_index_at(64, 64))[11] > 0.9f);
+        ed.undo();
+        ed.undo(); // back to the height grid for the rest of the test
+        CHECK(data->splat_scale == 1);
+    }
+
     // Foliage scatters on the generated terrain as an undoable child entity.
     auto bush = ed.add_foliage(t, -1);
     REQUIRE(bush.ok());

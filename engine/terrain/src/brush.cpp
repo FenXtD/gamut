@@ -26,6 +26,54 @@ SampleRect clamp_rect(const Heightfield& hf, SampleRect r) noexcept {
     return r;
 }
 
+// The splat samples of a (clamped) height-sample rectangle (ADR-1289).
+SampleRect splat_rect(const Heightfield& hf, SampleRect r) noexcept {
+    const auto k = static_cast<std::int32_t>(hf.splat_scale);
+    return {r.x0 * k, r.z0 * k, r.x1 * k, r.z1 * k};
+}
+
+// One Paint dab over the splat grid, which may be finer than the heights (ADR-1289). Returns
+// the height samples whose quads hold a changed splat sample, already touch()ed.
+SampleRect paint_area(Heightfield& hf, const Brush& b, float sx, float sz, float cx, float cz, float strength, float amount) {
+    if (b.layer >= kMaxLayers || !hf.has_splat_group(0)) return {};
+    const auto k = static_cast<float>(hf.splat_scale);
+    const auto lim = static_cast<std::int32_t>(hf.splat_resolution()) - 1;
+    const float scx = cx / k, scz = cz / k; // metres per splat sample
+    const float px = sx * k, pz = sz * k;   // centre in splat samples
+    const std::int32_t x0 = std::max(static_cast<std::int32_t>(std::floor(px - b.radius / scx)), 0);
+    const std::int32_t z0 = std::max(static_cast<std::int32_t>(std::floor(pz - b.radius / scz)), 0);
+    const std::int32_t x1 = std::min(static_cast<std::int32_t>(std::ceil(px + b.radius / scx)), lim);
+    const std::int32_t z1 = std::min(static_cast<std::int32_t>(std::ceil(pz + b.radius / scz)), lim);
+    SampleRect changed; // in splat samples
+    for (std::int32_t iz = z0; iz <= z1; ++iz)
+        for (std::int32_t ix = x0; ix <= x1; ++ix) {
+            const float dx = (static_cast<float>(ix) - px) * scx, dz = (static_cast<float>(iz) - pz) * scz;
+            const float w = brush_weight(b, std::sqrt(dx * dx + dz * dz));
+            if (w <= 0.0f) continue;
+            const std::size_t i = hf.splat_index(static_cast<std::uint32_t>(ix), static_cast<std::uint32_t>(iz));
+            const float t = std::clamp(strength * amount * w * 4.0f, 0.0f, 1.0f);
+            const LayerWeights cur = hf.sample_weights(i);
+            const auto blend = [&](float f) {
+                LayerWeights next{};
+                for (std::uint32_t l = 0; l < kMaxLayers; ++l) next[l] = cur[l] + ((l == b.layer ? 1.0f : 0.0f) - cur[l]) * f;
+                return next;
+            };
+            const auto before = pack_layer_weights(cur);
+            auto packed = pack_layer_weights(blend(t));
+            // Quantization can stall a slow stroke: always move at least one step.
+            if (packed == before && t > 0.0f && cur[b.layer] < 1.0f) packed = pack_layer_weights(blend(std::max(t, 2.0f / 255.0f)));
+            if (hf.set_sample_weights(i, unpack_layer_weights(packed))) changed.merge({ix, iz, ix, iz});
+        }
+    if (changed.empty()) return {};
+    const auto ki = static_cast<std::int32_t>(hf.splat_scale);
+    const auto last = static_cast<std::int32_t>(hf.resolution) - 1;
+    // A splat sample between height samples belongs to the quads on both sides.
+    const SampleRect out{changed.x0 / ki, changed.z0 / ki, std::min((changed.x1 + ki - 1) / ki, last),
+                         std::min((changed.z1 + ki - 1) / ki, last)};
+    hf.touch(out.x0, out.z0, out.x1, out.z1);
+    return out;
+}
+
 
 std::uint32_t mix(std::uint32_t x) noexcept {
     x ^= x >> 16;
@@ -404,6 +452,7 @@ SampleRect apply_brush(Heightfield& hf, math::Vec3 size, const Brush& brush, flo
         if (!changed.empty()) hf.touch(changed.x0, changed.z0, changed.x1, changed.z1);
         return changed;
     }
+    if (brush.mode == BrushMode::Paint) return paint_area(hf, b, sx, sz, cx, cz, strength, amount);
     const float noise_scale = std::isfinite(brush.scale) ? std::max(brush.scale, 0.05f) : 8.0f;
     const float step = std::isfinite(brush.step) && brush.step > 1e-3f ? brush.step * height_scale : 0.0f;
     SampleRect changed;
@@ -440,22 +489,7 @@ SampleRect apply_brush(Heightfield& hf, math::Vec3 size, const Brush& brush, flo
                 hf.heights[i] = h;
                 break;
             }
-            case BrushMode::Paint: {
-                if (brush.layer >= kMaxLayers) break;
-                const float k = std::clamp(strength * amount * w * 4.0f, 0.0f, 1.0f);
-                const LayerWeights cur = hf.sample_weights(i);
-                const auto blend = [&](float t) {
-                    LayerWeights next{};
-                    for (std::uint32_t l = 0; l < kMaxLayers; ++l) next[l] = cur[l] + ((l == brush.layer ? 1.0f : 0.0f) - cur[l]) * t;
-                    return next;
-                };
-                const auto before = pack_layer_weights(cur);
-                auto packed = pack_layer_weights(blend(k));
-                // Quantization can stall a slow stroke: always move at least one step.
-                if (packed == before && k > 0.0f && cur[brush.layer] < 1.0f) packed = pack_layer_weights(blend(std::max(k, 2.0f / 255.0f)));
-                did = hf.set_sample_weights(i, unpack_layer_weights(packed));
-                break;
-            }
+            case BrushMode::Paint: break; // paint_area()
             case BrushMode::Plant:
             case BrushMode::Clear: {
                 // Like Paint: a full-strength dab moves most of the way; at least one step.
@@ -533,7 +567,7 @@ HeightfieldRegion copy_region(const Heightfield& hf, SampleRect rect) {
     out.rect = clamp_rect(hf, rect);
     if (out.rect.empty()) return out;
     out.heights.reserve(out.rect.count());
-    out.splat.reserve(out.rect.count());
+    out.splat_scale = hf.splat_scale;
     const bool mask = hf.has_foliage_mask(), holes = hf.has_holes();
     if (mask) out.foliage.reserve(out.rect.count());
     if (holes) out.holes.reserve(out.rect.count());
@@ -541,17 +575,18 @@ HeightfieldRegion copy_region(const Heightfield& hf, SampleRect rect) {
         for (std::int32_t x = out.rect.x0; x <= out.rect.x1; ++x) {
             const std::size_t i = hf.index(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
             out.heights.push_back(hf.heights[i]);
-            out.splat.push_back(hf.splat[i]);
             if (mask) out.foliage.push_back(hf.foliage[i]);
             if (holes) out.holes.push_back(hf.holes[i]);
         }
-    for (std::uint32_t g = 1; g < kSplatGroups; ++g) {
-        if (!hf.has_splat_group(g)) continue;
-        std::vector<std::uint32_t>& dst = out.splat_extra[g - 1];
-        dst.reserve(out.rect.count());
-        for (std::int32_t z = out.rect.z0; z <= out.rect.z1; ++z)
-            for (std::int32_t x = out.rect.x0; x <= out.rect.x1; ++x)
-                dst.push_back(hf.splat_word(g, hf.index(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))));
+    // Splat groups over the splat samples of the rect (ADR-1289).
+    const SampleRect sr = splat_rect(hf, out.rect);
+    for (std::uint32_t g = 0; g < kSplatGroups; ++g) {
+        if (g > 0 && !hf.has_splat_group(g)) continue;
+        std::vector<std::uint32_t>& dst = g == 0 ? out.splat : out.splat_extra[g - 1];
+        dst.reserve(sr.count());
+        for (std::int32_t z = sr.z0; z <= sr.z1; ++z)
+            for (std::int32_t x = sr.x0; x <= sr.x1; ++x)
+                dst.push_back(hf.splat_word(g, hf.splat_index(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))));
     }
     for (std::uint32_t c = 1; c <= kFoliageChannels; ++c) {
         if (!hf.has_foliage_mask(c)) continue;
@@ -568,8 +603,21 @@ HeightfieldRegion copy_region(const Heightfield& hf, SampleRect rect) {
 void paste_region(Heightfield& hf, const HeightfieldRegion& region) {
     const SampleRect r = region.rect;
     if (hf.empty() || r.empty() || r.x0 < 0 || r.z0 < 0 || r.x1 >= static_cast<std::int32_t>(hf.resolution) ||
-        r.z1 >= static_cast<std::int32_t>(hf.resolution) || region.heights.size() != r.count() || region.splat.size() != r.count())
+        r.z1 >= static_cast<std::int32_t>(hf.resolution) || region.heights.size() != r.count())
         return;
+    if (region.splat_scale != hf.splat_scale) {
+        // Only a whole-field region (undo of a splat detail change, ADR-1289) brings its scale.
+        const auto last = static_cast<std::int32_t>(hf.resolution) - 1;
+        if (r.x0 != 0 || r.z0 != 0 || r.x1 != last || r.z1 != last || !valid_splat_scale(hf.resolution, region.splat_scale)) return;
+        const std::size_t n = static_cast<std::size_t>(region.splat_scale) * (hf.resolution - 1) + 1;
+        if (region.splat.size() != n * n) return;
+        hf.splat_scale = region.splat_scale;
+        hf.splat.assign(n * n, 255u);
+        for (auto& g : hf.splat_extra) g.clear();
+    }
+    if (!hf.has_splat_group(0)) return;
+    const SampleRect sr = splat_rect(hf, r);
+    if (region.splat.size() != sr.count()) return;
     // A region without a mask was copied before the first foliage stroke: full density.
     const bool mask = region.foliage.size() == r.count();
     if (mask || hf.has_foliage_mask()) hf.ensure_foliage_mask();
@@ -581,20 +629,19 @@ void paste_region(Heightfield& hf, const HeightfieldRegion& region) {
         for (std::int32_t x = r.x0; x <= r.x1; ++x, ++k) {
             const std::size_t i = hf.index(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z));
             hf.heights[i] = std::clamp(region.heights[k], 0.0f, 1.0f);
-            hf.splat[i] = region.splat[k];
             if (hf.has_foliage_mask()) hf.foliage[i] = mask ? region.foliage[k] : 255u;
             if (hf.has_holes()) hf.holes[i] = holes ? region.holes[k] : 0u;
         }
-    for (std::uint32_t g = 1; g < kSplatGroups; ++g) {
-        const std::vector<std::uint32_t>& src = region.splat_extra[g - 1];
-        const bool has = src.size() == r.count();
-        if (!has && !hf.has_splat_group(g)) continue;
-        std::vector<std::uint32_t>& dst = hf.splat_extra[g - 1];
-        if (dst.size() != hf.heights.size()) dst.assign(hf.heights.size(), 0u);
+    for (std::uint32_t g = 0; g < kSplatGroups; ++g) {
+        const std::vector<std::uint32_t>& src = g == 0 ? region.splat : region.splat_extra[g - 1];
+        const bool has = src.size() == sr.count();
+        if (g > 0 && !has && !hf.has_splat_group(g)) continue;
+        std::vector<std::uint32_t>& dst = g == 0 ? hf.splat : hf.splat_extra[g - 1];
+        if (dst.size() != hf.splat_count()) dst.assign(hf.splat_count(), 0u);
         std::size_t j = 0;
-        for (std::int32_t z = r.z0; z <= r.z1; ++z)
-            for (std::int32_t x = r.x0; x <= r.x1; ++x, ++j)
-                dst[hf.index(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))] = has ? src[j] : 0u;
+        for (std::int32_t z = sr.z0; z <= sr.z1; ++z)
+            for (std::int32_t x = sr.x0; x <= sr.x1; ++x, ++j)
+                dst[hf.splat_index(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z))] = has ? src[j] : 0u;
     }
     // Species channels follow the shared mask's rule: a channel the region lacks was copied before
     // its first stroke, so it reads back as full density (ADR-0955).

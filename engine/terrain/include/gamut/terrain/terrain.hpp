@@ -16,17 +16,20 @@
 // ignored (use `size`).
 //
 // .vterrain (binary, little endian):
-//   "VTRN"  u32 version (1 .. 5)  u32 resolution  u32 flags (version 3+: 1 = foliage, 2 = holes,
+//   "VTRN"  u32 version (1 .. 6)  u32 resolution  u32 flags (version 3+: 1 = foliage, 2 = holes,
 //                                                          version 4+: 4 = species channels,
-//                                                          version 5: 8 = layers 4..15)
+//                                                          version 5+: 8 = layers 4..15,
+//                                                          version 6: 16 = splat detail)
+//   u32 splat_scale                version 6 with flag 16: 2 or 4 (ADR-1289)
 //   u16 heights[resolution^2]      normalized height * 65535, row-major
-//   u32 splat[resolution^2]        RGBA8 layer weights, layer 0 in the lowest byte
+//   u32 splat[splat_res^2]         RGBA8 layer weights, layer 0 in the lowest byte; splat_res =
+//                                  (resolution - 1) * splat_scale + 1 (resolution without flag 16)
 //   u8  foliage[resolution^2]      version 2, or 3 with flag 1: foliage density 0..255 (ADR-0409)
 //   u8  holes[resolution^2]        version 3 with flag 2: 1 = hole sample (ADR-0411)
 //   u32 channel bits               version 4 with flag 4: bit k set = species channel k + 1 follows
 //   u8  channel[resolution^2]      one per set bit, ascending: per-species density (ADR-0955)
 //   u32 groups                     version 5 with flag 8: extra splat groups, 1 .. 3 (ADR-1286)
-//   u32 splat_extra[groups][resolution^2]  RGBA8 weights of layers 4g+4 .. 4g+7
+//   u32 splat_extra[groups][splat_res^2]   RGBA8 weights of layers 4g+4 .. 4g+7
 //   u64 FNV-1a 64 of every preceding byte
 #pragma once
 
@@ -54,7 +57,7 @@ inline constexpr std::string_view kTerrainExtension = ".vterrain";
 // 2 adds the foliage density mask (ADR-0409), 3 the hole mask and section flags (ADR-0411);
 // 4 the per-species foliage density channels (ADR-0955), 5 paint layers 4..15 (ADR-1286); every
 // file is written with the lowest version that holds its data.
-inline constexpr std::uint32_t kTerrainVersion = 5;
+inline constexpr std::uint32_t kTerrainVersion = 6;
 inline constexpr std::uint32_t kChunkQuads = 32;      // quads per chunk side
 inline constexpr std::uint32_t kMinResolution = 33;   // samples per side: 2^n + 1, 33 .. 4097
 inline constexpr std::uint32_t kMaxResolution = 4097;
@@ -64,6 +67,9 @@ inline constexpr std::uint32_t kLayerCount = 4;
 // Paint layers in all (ADR-1286): four splat groups of four.
 inline constexpr std::uint32_t kMaxLayers = 16;
 inline constexpr std::uint32_t kSplatGroups = kMaxLayers / kLayerCount;
+// Splat detail (ADR-1289): the paint grid may be 2 or 4 times finer than the height grid, up
+// to kMaxResolution samples a side (the GPU weight array holds one texel per splat sample).
+inline constexpr std::uint32_t kMaxSplatScale = 4;
 using LayerWeights = std::array<float, kMaxLayers>;
 // Per-species foliage density channels besides the shared mask (ADR-0955). Channel 0 is the
 // shared `Heightfield::foliage` mask every Foliage layer follows by default; channels 1..8 are
@@ -72,13 +78,19 @@ using LayerWeights = std::array<float, kMaxLayers>;
 inline constexpr std::uint32_t kFoliageChannels = 8;
 
 [[nodiscard]] bool valid_resolution(std::uint32_t resolution) noexcept;
+// True for splat scales 1, 2 and 4 whose paint grid stays within kMaxResolution samples.
+[[nodiscard]] bool valid_splat_scale(std::uint32_t resolution, std::uint32_t scale) noexcept;
 
 // ---- data ----------------------------------------------------------------------------------
 
 struct Heightfield {
     std::uint32_t resolution{0};
     std::vector<float> heights;          // normalized 0..1, resolution^2, row-major (z rows)
-    std::vector<std::uint32_t> splat;    // RGBA8 weights per sample (layer 0 = lowest byte)
+    // Paint grid samples per height quad (ADR-1289): 1, 2 or 4. Splat sample (sx, sz) sits at
+    // height-grid coordinates (sx / scale, sz / scale), so every height sample has one.
+    std::uint32_t splat_scale{1};
+    // RGBA8 weights per splat sample, splat_resolution()^2 (layer 0 = lowest byte)
+    std::vector<std::uint32_t> splat;
     // Layers 4..15 (ADR-1286): splat_extra[g] holds layers 4g+4 .. 4g+7 like `splat`; empty =
     // zero weight everywhere. The bytes of all groups at a sample sum to 255 (all zero reads as
     // layer 0). A group is allocated by the first weight written to one of its layers.
@@ -102,6 +114,19 @@ struct Heightfield {
     [[nodiscard]] std::size_t index(std::uint32_t x, std::uint32_t z) const noexcept {
         return static_cast<std::size_t>(z) * resolution + x;
     }
+    [[nodiscard]] std::uint32_t splat_resolution() const noexcept {
+        return resolution == 0 ? 0 : (resolution - 1) * splat_scale + 1;
+    }
+    [[nodiscard]] std::size_t splat_count() const noexcept {
+        return static_cast<std::size_t>(splat_resolution()) * splat_resolution();
+    }
+    [[nodiscard]] std::size_t splat_index(std::uint32_t sx, std::uint32_t sz) const noexcept {
+        return static_cast<std::size_t>(sz) * splat_resolution() + sx;
+    }
+    // The splat sample at height sample (x, z).
+    [[nodiscard]] std::size_t splat_index_at(std::uint32_t x, std::uint32_t z) const noexcept {
+        return splat_index(x * splat_scale, z * splat_scale);
+    }
     [[nodiscard]] float height(std::int32_t x, std::int32_t z) const noexcept; // clamped to the grid
     // Bilinear height at normalized coordinates (u along x, v along z, 0..1, clamped).
     [[nodiscard]] float sample(float u, float v) const noexcept;
@@ -111,11 +136,11 @@ struct Heightfield {
     // Splat groups in use: 1 + the highest allocated extra group (ADR-1286).
     [[nodiscard]] std::uint32_t splat_groups() const noexcept;
     [[nodiscard]] bool has_splat_group(std::uint32_t group) const noexcept;
-    // The RGBA8 word of `group` at sample index i (0 for an unallocated group).
+    // The RGBA8 word of `group` at splat sample index i (0 for an unallocated group).
     [[nodiscard]] std::uint32_t splat_word(std::uint32_t group, std::size_t i) const noexcept;
-    // All layer weights of sample i, summing to 1.
+    // All layer weights of splat sample i, summing to 1.
     [[nodiscard]] LayerWeights sample_weights(std::size_t i) const noexcept;
-    // Packs normalized weights into sample i (negative and non-finite count as 0, all zero =
+    // Packs normalized weights into splat sample i (negative and non-finite count as 0, all zero =
     // layer 0), allocating extra groups only when a layer in them gets weight. True if changed.
     bool set_sample_weights(std::size_t i, const LayerWeights& w);
     // Bilinear weight of one layer (0..15) at normalized coordinates, a fraction of all layers.
@@ -155,6 +180,11 @@ struct Heightfield {
 // with weight in layers 0..3 only the first word equals pack_weights().
 [[nodiscard]] std::array<std::uint32_t, kSplatGroups> pack_layer_weights(const LayerWeights& w) noexcept;
 [[nodiscard]] LayerWeights unpack_layer_weights(const std::array<std::uint32_t, kSplatGroups>& words) noexcept;
+
+// Changes the paint grid to `scale` samples per height quad (ADR-1289), resampling every layer
+// bilinearly (a coarser grid keeps the samples it shares with the finer one). Fails for scales
+// valid_splat_scale() rejects; touches everything when the scale changes.
+Status set_splat_scale(Heightfield& hf, std::uint32_t scale);
 
 // A flat heightfield at `height` painted entirely with layer 0. Fails for invalid resolutions.
 [[nodiscard]] Result<Heightfield> make_flat(std::uint32_t resolution, float height = 0.0f);
@@ -452,7 +482,7 @@ struct TerrainSample {
 // and the MeshRenderer is drawn once per instance within `draw_distance` of the camera.
 inline constexpr std::uint32_t kMaxFoliageInstances = 1u << 20;
 struct FoliageComponent {
-    std::int32_t layer{0};          // splat layer 0..3 that drives density; -1 = everywhere
+    std::int32_t layer{0};          // splat layer 0..15 that drives density; -1 = everywhere
     float min_weight{0.3f};         // no instances where the layer weight is below this
     float density{0.5f};            // candidate points per square metre
     float min_scale{0.6f}, max_scale{1.0f};
@@ -599,6 +629,9 @@ SampleRect apply_brush(Heightfield& hf, math::Vec3 size, const Brush& brush, flo
 struct HeightfieldRegion {
     SampleRect rect;
     std::vector<float> heights;
+    // Splat samples of the rect: (w - 1) * splat_scale + 1 by (h - 1) * splat_scale + 1 from
+    // splat sample (x0 * scale, z0 * scale) (ADR-1289); pasting needs the same scale.
+    std::uint32_t splat_scale{1};
     std::vector<std::uint32_t> splat;
     std::vector<std::uint8_t> foliage; // empty when the field has no foliage mask
     std::vector<std::uint8_t> holes;   // empty when the field has no hole mask

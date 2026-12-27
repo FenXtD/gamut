@@ -1311,7 +1311,7 @@ std::vector<std::uint8_t> splat_rect(const terrain::Heightfield& hf, std::uint32
     std::size_t k = 0;
     for (std::uint32_t z = z0; z < z0 + h; ++z)
         for (std::uint32_t x = x0; x < x0 + w; ++x) {
-            const std::uint32_t word = hf.splat_word(g, hf.index(x, z));
+            const std::uint32_t word = hf.splat_word(g, hf.splat_index(x, z));
             for (std::uint32_t c = 0; c < 4; ++c) out[k++] = static_cast<std::uint8_t>((word >> (8 * c)) & 0xFFu);
         }
     return out;
@@ -1327,10 +1327,11 @@ GpuAssetCache::TerrainTextures GpuAssetCache::terrain_textures(std::uint64_t key
     g.used = terrain_epoch_;
     TerrainTextures out{ctx_->black_array(), ctx_->white_array(), ctx_->flat_normal_array(), ctx_->white()};
 
-    // Splat weights: one RGBA8 layer per group of four paint layers, a texel per sample.
+    // Splat weights: one RGBA8 layer per group of four paint layers, a texel per splat sample
+    // (which may be finer than the heights, ADR-1289).
     if (data && !data->empty()) {
         const terrain::Heightfield& hf = *data;
-        const std::uint32_t n = hf.resolution, groups = hf.splat_groups();
+        const std::uint32_t n = hf.splat_resolution(), groups = hf.splat_groups(), k = hf.splat_scale;
         const bool remake = !g.weights || g.data_ptr != &hf || g.data.expired() || g.resolution != n || g.groups != groups ||
                             g.revisions.size() != hf.chunk_revisions.size();
         if (remake) {
@@ -1357,10 +1358,10 @@ GpuAssetCache::TerrainTextures GpuAssetCache::terrain_textures(std::uint64_t key
             for (std::size_t c = 0; c < g.revisions.size(); ++c) {
                 if (g.revisions[c] == hf.chunk_revisions[c]) continue;
                 const auto cx = static_cast<std::uint32_t>(c % cps), cz = static_cast<std::uint32_t>(c / cps);
-                x0 = std::min(x0, cx * terrain::kChunkQuads);
-                z0 = std::min(z0, cz * terrain::kChunkQuads);
-                x1 = std::max(x1, std::min(n - 1, (cx + 1) * terrain::kChunkQuads));
-                z1 = std::max(z1, std::min(n - 1, (cz + 1) * terrain::kChunkQuads));
+                x0 = std::min(x0, cx * terrain::kChunkQuads * k);
+                z0 = std::min(z0, cz * terrain::kChunkQuads * k);
+                x1 = std::max(x1, std::min(n - 1, (cx + 1) * terrain::kChunkQuads * k));
+                z1 = std::max(z1, std::min(n - 1, (cz + 1) * terrain::kChunkQuads * k));
                 g.revisions[c] = hf.chunk_revisions[c];
             }
             if (cps == 0 && remake) x0 = z0 = 0, x1 = z1 = n - 1;

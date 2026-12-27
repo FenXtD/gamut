@@ -1539,3 +1539,173 @@ TEST_CASE("terrain: sixteen paint layers pack, paint, sample, undo and save as v
     CHECK(on9 > 0u);
     CHECK(on9 < 64u * 64u / 4);
 }
+
+TEST_CASE("terrain: splat detail paints finer than the height grid, resamples, undoes and saves as version 6 (ADR-1289)") {
+    CHECK(valid_splat_scale(65, 1));
+    CHECK(valid_splat_scale(65, 2));
+    CHECK(valid_splat_scale(65, 4));
+    CHECK_FALSE(valid_splat_scale(65, 3));
+    CHECK_FALSE(valid_splat_scale(65, 8));
+    CHECK_FALSE(valid_splat_scale(64, 2));
+    CHECK(valid_splat_scale(2049, 2));
+    CHECK_FALSE(valid_splat_scale(4097, 2)); // the paint grid stays within kMaxResolution
+    CHECK(valid_splat_scale(1025, 4));
+    CHECK_FALSE(valid_splat_scale(2049, 4));
+
+    const math::Vec3 size{64, 16, 64}; // one metre per height cell
+    auto made = make_flat(65, 0.5f);
+    REQUIRE(made.ok());
+    Heightfield coarse = std::move(*made);
+    Heightfield fine = coarse;
+    CHECK_FALSE(set_splat_scale(fine, 3).ok());
+    REQUIRE(set_splat_scale(fine, 4).ok());
+    CHECK(fine.splat_scale == 4);
+    CHECK(fine.splat_resolution() == 257u);
+    CHECK(fine.splat.size() == 257u * 257u);
+    CHECK(fine.splat[fine.splat_index(100, 37)] == 255u); // all layer 0
+
+    // A 0.3 m dab on a height sample: on the height grid the paint bleeds half a cell away (the
+    // samples interpolate over the whole cell); four times finer it stays within the brush.
+    Brush dab{.mode = BrushMode::Paint, .radius = 0.3f, .strength = 1.0f, .layer = 9};
+    for (int i = 0; i < 20; ++i) {
+        (void)apply_brush(coarse, size, dab, 0, 0, 0.25f);
+        (void)apply_brush(fine, size, dab, 0, 0, 0.25f);
+    }
+    const float u0 = 0.5f, half = 0.5f / 64.0f; // the centre sample and half a cell from it
+    CHECK(coarse.layer_weight(u0, u0, 9) > 0.95f);
+    CHECK(fine.layer_weight(u0, u0, 9) > 0.95f);
+    CHECK(coarse.layer_weight(u0 + half, u0, 9) > 0.45f);
+    CHECK(fine.layer_weight(u0 + half, u0, 9) == doctest::Approx(0.0f));
+    CHECK(fine.layer_weights(u0, u0)[9] > 0.95f);
+
+    // A dab between height samples: the coarse grid has no sample inside the brush, the fine one does.
+    Heightfield coarse2 = *make_flat(65, 0.5f);
+    Heightfield fine2 = coarse2;
+    REQUIRE(set_splat_scale(fine2, 4).ok());
+    Brush between{.mode = BrushMode::Paint, .radius = 0.3f, .strength = 1.0f, .layer = 1};
+    const SampleRect none = apply_brush(coarse2, size, between, 0.5f, 0.5f, 1.0f);
+    CHECK(none.empty());
+    fine2.touch_all();
+    const std::vector<std::uint64_t> revs = fine2.chunk_revisions;
+    const SampleRect hit = apply_brush(fine2, size, between, 0.5f, 0.5f, 1.0f);
+    REQUIRE_FALSE(hit.empty());
+    // The changed rect is in height samples and covers the cell of the painted splat samples.
+    CHECK(hit.x0 == 32);
+    CHECK(hit.z0 == 32);
+    CHECK(hit.x1 == 33);
+    CHECK(hit.z1 == 33);
+    CHECK((fine2.chunk_revisions != revs));
+    CHECK(fine2.layer_weight(u0 + half, u0 + half, 1) > 0.5f);
+
+    // Resampling: shared samples keep their words exactly; a finer grid interpolates between them.
+    Heightfield up = coarse;
+    REQUIRE(set_splat_scale(up, 2).ok());
+    bool shared = true;
+    for (std::uint32_t z = 0; z < 65; ++z)
+        for (std::uint32_t x = 0; x < 65; ++x) shared &= up.splat_word(2, up.splat_index_at(x, z)) == coarse.splat_word(2, coarse.index(x, z));
+    CHECK(shared);
+    CHECK(up.sample_weights(up.splat_index(65, 64))[9] == doctest::Approx(coarse.layer_weight(u0 + half, u0, 9)).epsilon(0.02));
+    Heightfield down = up;
+    REQUIRE(set_splat_scale(down, 1).ok());
+    CHECK((down.splat == coarse.splat));
+    CHECK((down.splat_extra == coarse.splat_extra));
+
+    // Sampling at a height vertex (the mesh's vertex colour) reads that vertex's own splat sample.
+    CHECK(fine.splat[fine.splat_index_at(32, 32)] == fine.splat_word(0, fine.splat_index(128, 128)));
+
+    // Save and load: version 6 with the scale; a height-grid field keeps its older version.
+    CHECK(serialize(coarse)[4] == 5);
+    const auto bytes = serialize(fine);
+    CHECK(bytes[4] == 6);
+    auto loaded = deserialize(bytes);
+    REQUIRE(loaded.ok());
+    CHECK(loaded->splat_scale == 4);
+    CHECK((loaded->splat == fine.splat));
+    CHECK((loaded->splat_extra == fine.splat_extra));
+    // Corrupt scales with a valid checksum, so the scale check itself rejects them.
+    const auto reseal = [](std::vector<std::uint8_t> b) {
+        const std::uint64_t h = fnv1a64(std::span<const std::uint8_t>(b).first(b.size() - 8));
+        for (int i = 0; i < 8; ++i) b[b.size() - 8 + i] = static_cast<std::uint8_t>(h >> (8 * i));
+        return b;
+    };
+    CHECK(deserialize(reseal(bytes)).ok());
+    auto bad = bytes;
+    REQUIRE(bad[16] == 4);
+    for (const std::uint8_t s : {std::uint8_t{1}, std::uint8_t{3}, std::uint8_t{8}}) {
+        bad[16] = s;
+        CHECK_FALSE(deserialize(reseal(bad)).ok());
+    }
+    CHECK_FALSE(deserialize(std::span(bytes).first(bytes.size() - 9)).ok());
+    bad = bytes;
+    bad[4] = 5; // a version 5 file cannot claim splat detail
+    CHECK_FALSE(deserialize(reseal(bad)).ok());
+    const auto dir = std::filesystem::temp_directory_path() / "gamut_terrain_v6";
+    std::filesystem::create_directories(dir);
+    REQUIRE(save_file(dir / "v6.vterrain", fine).ok());
+    auto file = load_file(dir / "v6.vterrain");
+    REQUIRE(file.ok());
+    CHECK(file->splat_scale == 4);
+    Heightfield broken = fine;
+    broken.splat_scale = 3;
+    CHECK_FALSE(save_file(dir / "bad.vterrain", broken).ok());
+    broken = fine;
+    broken.splat.resize(65 * 65);
+    CHECK_FALSE(save_file(dir / "bad.vterrain", broken).ok());
+    std::filesystem::remove_all(dir);
+
+    // Undo regions hold the rect's splat samples; partial regions need the same scale, a whole
+    // field region also brings back its scale (undo of a detail change).
+    const HeightfieldRegion part = copy_region(fine, {30, 30, 34, 34});
+    CHECK(part.splat_scale == 4);
+    CHECK(part.splat.size() == 17u * 17u);
+    CHECK(part.splat_extra[1].size() == 17u * 17u);
+    Heightfield edited = fine;
+    Brush wipe{.mode = BrushMode::Paint, .radius = 3, .strength = 1.0f, .layer = 0};
+    for (int i = 0; i < 20; ++i) (void)apply_brush(edited, size, wipe, 0, 0, 0.25f);
+    CHECK(edited.layer_weight(u0, u0, 9) < 0.05f);
+    paste_region(edited, part);
+    CHECK((edited.splat == fine.splat));
+    paste_region(coarse2, part); // wrong scale, partial: ignored
+    CHECK(coarse2.splat_scale == 1);
+    CHECK(coarse2.layer_weight(u0, u0, 9) == 0.0f);
+    const HeightfieldRegion whole_before = copy_region(coarse, {0, 0, 64, 64});
+    Heightfield changed = coarse;
+    REQUIRE(set_splat_scale(changed, 4).ok());
+    paste_region(changed, whole_before);
+    CHECK(changed.splat_scale == 1);
+    CHECK((changed.splat == coarse.splat));
+    CHECK((changed.splat_extra == coarse.splat_extra));
+    paste_region(changed, copy_region(fine, {0, 0, 64, 64})); // and redo
+    CHECK(changed.splat_scale == 4);
+    CHECK((changed.splat == fine.splat));
+
+    // Auto paint covers the fine grid and matches the height grid at shared samples.
+    Heightfield hill = *make_flat(65, 0.0f);
+    for (std::uint32_t z = 0; z < 65; ++z)
+        for (std::uint32_t x = 0; x < 65; ++x) hill.heights[hill.index(x, z)] = std::clamp(static_cast<float>(x) / 40.0f, 0.0f, 1.0f);
+    Heightfield hill_fine = hill;
+    REQUIRE(set_splat_scale(hill_fine, 2).ok());
+    auto_paint(hill, size, {});
+    auto_paint(hill_fine, size, {});
+    CHECK(hill_fine.splat.size() == 129u * 129u);
+    bool same = true;
+    for (std::uint32_t z = 0; z < 65; ++z)
+        for (std::uint32_t x = 0; x < 65; ++x) same &= hill_fine.splat[hill_fine.splat_index_at(x, z)] == hill.splat[hill.index(x, z)];
+    CHECK(same);
+
+    // Foliage on layer 9 grows only inside the fine dab.
+    FoliageComponent f;
+    f.layer = 9;
+    f.density = 16.0f;
+    f.min_weight = 0.5f;
+    const float spacing = foliage_spacing(size, f);
+    std::size_t count = 0;
+    for (std::uint32_t cz = 0; cz < 2; ++cz)
+        for (std::uint32_t cx = 0; cx < 2; ++cx)
+            for (const math::Mat4& inst : scatter_chunk(fine, size, f, spacing, cx, cz)) {
+                ++count;
+                const math::Vec3 at = inst.transform_point({0, 0, 0});
+                CHECK(std::hypot(at.x, at.z) < 0.35f);
+            }
+    CHECK(count > 0u);
+}

@@ -75,6 +75,11 @@ bool valid_resolution(std::uint32_t r) noexcept {
     return (q & (q - 1)) == 0;
 }
 
+bool valid_splat_scale(std::uint32_t resolution, std::uint32_t scale) noexcept {
+    if (scale != 1 && scale != 2 && scale != kMaxSplatScale) return false;
+    return valid_resolution(resolution) && std::uint64_t{resolution - 1} * scale + 1 <= kMaxResolution;
+}
+
 float Heightfield::height(std::int32_t x, std::int32_t z) const noexcept {
     if (resolution == 0) return 0.0f;
     const auto last = static_cast<std::int32_t>(resolution) - 1;
@@ -93,8 +98,8 @@ float Heightfield::sample(float u, float v) const noexcept {
 }
 
 bool Heightfield::has_splat_group(std::uint32_t group) const noexcept {
-    if (group == 0) return !splat.empty() && splat.size() == heights.size();
-    return group < kSplatGroups && !splat_extra[group - 1].empty() && splat_extra[group - 1].size() == heights.size();
+    if (group == 0) return !splat.empty() && splat.size() == splat_count();
+    return group < kSplatGroups && !splat_extra[group - 1].empty() && splat_extra[group - 1].size() == splat_count();
 }
 
 std::uint32_t Heightfield::splat_groups() const noexcept {
@@ -105,7 +110,7 @@ std::uint32_t Heightfield::splat_groups() const noexcept {
 
 std::uint32_t Heightfield::splat_word(std::uint32_t group, std::size_t i) const noexcept {
     if (group == 0) return i < splat.size() ? splat[i] : 255u;
-    return has_splat_group(group) && i < heights.size() ? splat_extra[group - 1][i] : 0u;
+    return has_splat_group(group) && i < splat_count() ? splat_extra[group - 1][i] : 0u;
 }
 
 LayerWeights Heightfield::sample_weights(std::size_t i) const noexcept {
@@ -115,14 +120,15 @@ LayerWeights Heightfield::sample_weights(std::size_t i) const noexcept {
 }
 
 bool Heightfield::set_sample_weights(std::size_t i, const LayerWeights& w) {
-    if (i >= heights.size() || splat.size() != heights.size()) return false;
+    const std::size_t n = splat_count();
+    if (i >= n || splat.size() != n) return false;
     const std::array<std::uint32_t, kSplatGroups> words = pack_layer_weights(w);
     bool changed = splat[i] != words[0];
     splat[i] = words[0];
     for (std::uint32_t g = 1; g < kSplatGroups; ++g) {
         if (!has_splat_group(g)) {
             if (words[g] == 0) continue;
-            splat_extra[g - 1].assign(heights.size(), 0u);
+            splat_extra[g - 1].assign(n, 0u);
         }
         std::uint32_t& cell = splat_extra[g - 1][i];
         changed |= cell != words[g];
@@ -151,14 +157,14 @@ float corner_weight(const Heightfield& hf, std::size_t i, std::uint32_t layer) n
 
 float Heightfield::layer_weight(float u, float v, std::uint32_t layer) const noexcept {
     if (resolution == 0 || layer >= kMaxLayers || !std::isfinite(u) || !std::isfinite(v)) return layer == 0 ? 1.0f : 0.0f;
-    const auto last = static_cast<float>(resolution - 1);
+    const auto last = static_cast<float>(splat_resolution() - 1);
     const float x = std::clamp(u, 0.0f, 1.0f) * last, z = std::clamp(v, 0.0f, 1.0f) * last;
-    const auto lim = static_cast<std::int32_t>(resolution) - 1;
+    const auto lim = static_cast<std::int32_t>(splat_resolution()) - 1;
     const auto x0 = std::min(static_cast<std::int32_t>(std::floor(x)), lim), z0 = std::min(static_cast<std::int32_t>(std::floor(z)), lim);
     const auto x1 = std::min(x0 + 1, lim), z1 = std::min(z0 + 1, lim);
     const float tx = x - static_cast<float>(x0), tz = z - static_cast<float>(z0);
     const auto w = [&](std::int32_t sx, std::int32_t sz) {
-        return corner_weight(*this, index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz)), layer);
+        return corner_weight(*this, splat_index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz)), layer);
     };
     return std::lerp(std::lerp(w(x0, z0), w(x1, z0), tx), std::lerp(w(x0, z1), w(x1, z1), tx), tz);
 }
@@ -169,14 +175,14 @@ LayerWeights Heightfield::layer_weights(float u, float v) const noexcept {
         out[0] = 1.0f;
         return out;
     }
-    const auto last = static_cast<float>(resolution - 1);
+    const auto last = static_cast<float>(splat_resolution() - 1);
     const float x = std::clamp(u, 0.0f, 1.0f) * last, z = std::clamp(v, 0.0f, 1.0f) * last;
-    const auto lim = static_cast<std::int32_t>(resolution) - 1;
+    const auto lim = static_cast<std::int32_t>(splat_resolution()) - 1;
     const auto x0 = std::min(static_cast<std::int32_t>(std::floor(x)), lim), z0 = std::min(static_cast<std::int32_t>(std::floor(z)), lim);
     const auto x1 = std::min(x0 + 1, lim), z1 = std::min(z0 + 1, lim);
     const float tx = x - static_cast<float>(x0), tz = z - static_cast<float>(z0);
     const auto at = [&](std::int32_t sx, std::int32_t sz) {
-        return sample_weights(index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz)));
+        return sample_weights(splat_index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz)));
     };
     const LayerWeights a = at(x0, z0), b = at(x1, z0), c = at(x0, z1), d = at(x1, z1);
     for (std::uint32_t l = 0; l < kMaxLayers; ++l) out[l] = std::lerp(std::lerp(a[l], b[l], tx), std::lerp(c[l], d[l], tx), tz);
@@ -189,14 +195,14 @@ math::Vec4 Heightfield::weights(float u, float v) const noexcept {
         const LayerWeights w = layer_weights(u, v);
         return {w[0], w[1], w[2], w[3]};
     }
-    const auto last = static_cast<float>(resolution - 1);
+    const auto last = static_cast<float>(splat_resolution() - 1);
     const float x = std::clamp(u, 0.0f, 1.0f) * last, z = std::clamp(v, 0.0f, 1.0f) * last;
-    const auto lim = static_cast<std::int32_t>(resolution) - 1;
+    const auto lim = static_cast<std::int32_t>(splat_resolution()) - 1;
     const auto x0 = std::min(static_cast<std::int32_t>(std::floor(x)), lim), z0 = std::min(static_cast<std::int32_t>(std::floor(z)), lim);
     const auto x1 = std::min(x0 + 1, lim), z1 = std::min(z0 + 1, lim);
     const float tx = x - static_cast<float>(x0), tz = z - static_cast<float>(z0);
     auto w = [&](std::int32_t sx, std::int32_t sz) {
-        return unpack_weights(splat[index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz))]);
+        return unpack_weights(splat_word(0, splat_index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz))));
     };
     const math::Vec4 a = w(x0, z0), b = w(x1, z0), c = w(x0, z1), d = w(x1, z1);
     math::Vec4 r{};
@@ -357,6 +363,33 @@ LayerWeights unpack_layer_weights(const std::array<std::uint32_t, kSplatGroups>&
     return w;
 }
 
+Status set_splat_scale(Heightfield& hf, std::uint32_t scale) {
+    if (!valid_splat_scale(hf.resolution, scale))
+        return make_error(ErrorCode::InvalidArgument,
+                          std::format("terrain: splat scale {} is not 1, 2 or 4 within {} samples for resolution {}", scale, kMaxResolution,
+                                      hf.resolution));
+    if (scale == hf.splat_scale && hf.has_splat_group(0)) return {};
+    Heightfield next;
+    next.resolution = hf.resolution;
+    next.splat_scale = scale;
+    const std::uint32_t side = next.splat_resolution();
+    next.splat.assign(next.splat_count(), 255u);
+    const bool had = hf.has_splat_group(0);
+    const auto last = static_cast<float>(side - 1);
+    for (std::uint32_t z = 0; z < side; ++z)
+        for (std::uint32_t x = 0; x < side; ++x) {
+            if (!had) break;
+            // Bilinear over the old grid; shared samples land exactly on old samples.
+            const LayerWeights w = hf.layer_weights(static_cast<float>(x) / last, static_cast<float>(z) / last);
+            next.set_sample_weights(next.splat_index(x, z), w);
+        }
+    hf.splat = std::move(next.splat);
+    hf.splat_extra = std::move(next.splat_extra);
+    hf.splat_scale = scale;
+    hf.touch_all();
+    return {};
+}
+
 Result<Heightfield> make_flat(std::uint32_t resolution, float height) {
     if (!valid_resolution(resolution))
         return make_error(ErrorCode::InvalidArgument,
@@ -380,13 +413,18 @@ std::vector<std::uint8_t> serialize(const Heightfield& hf) {
         if (hf.has_foliage_mask(c)) channels |= 1u << (c - 1);
     const auto channel_count = static_cast<std::size_t>(std::popcount(channels));
     const std::uint32_t extra = hf.splat_groups() - 1; // splat groups past the first (ADR-1286)
-    out.reserve(kHeaderBytes + n * (6 + (mask ? 1 : 0) + (holes ? 1 : 0) + channel_count + 4 * std::size_t{extra}) + (channels ? 4 : 0) +
-                (extra ? 4 : 0) + 8);
+    const bool detail = hf.splat_scale != 1;            // finer paint grid (ADR-1289)
+    const std::size_t ns = hf.splat_count();
+    out.reserve(kHeaderBytes + (detail ? 4 : 0) + n * (2 + (mask ? 1 : 0) + (holes ? 1 : 0) + channel_count) + ns * 4 * (1 + std::size_t{extra}) +
+                (channels ? 4 : 0) + (extra ? 4 : 0) + 8);
     out.insert(out.end(), kMagic, kMagic + 4);
     // The lowest version that holds the data, so older readers still open what they can.
-    put_u32(out, extra ? 5u : channels ? 4u : holes ? 3u : mask ? 2u : 1u);
+    put_u32(out, detail ? 6u : extra ? 5u : channels ? 4u : holes ? 3u : mask ? 2u : 1u);
     put_u32(out, hf.resolution);
-    put_u32(out, extra || channels || holes ? (mask ? 1u : 0u) | (holes ? 2u : 0u) | (channels ? 4u : 0u) | (extra ? 8u : 0u) : 0u);
+    put_u32(out, detail || extra || channels || holes
+                     ? (mask ? 1u : 0u) | (holes ? 2u : 0u) | (channels ? 4u : 0u) | (extra ? 8u : 0u) | (detail ? 16u : 0u)
+                     : 0u);
+    if (detail) put_u32(out, hf.splat_scale);
     for (const float h : hf.heights) {
         const float c = std::isfinite(h) ? std::clamp(h, 0.0f, 1.0f) : 0.0f;
         put_u16(out, static_cast<std::uint16_t>(std::lround(c * 65535.0f)));
@@ -403,7 +441,7 @@ std::vector<std::uint8_t> serialize(const Heightfield& hf) {
     if (extra) {
         put_u32(out, extra);
         for (std::uint32_t g = 1; g <= extra; ++g)
-            for (std::size_t i = 0; i < n; ++i) put_u32(out, hf.splat_word(g, i));
+            for (std::size_t i = 0; i < ns; ++i) put_u32(out, hf.splat_word(g, i));
     }
     put_u64(out, fnv1a64(std::span<const std::uint8_t>(out)));
     return out;
@@ -418,10 +456,18 @@ Result<Heightfield> deserialize(std::span<const std::uint8_t> bytes) {
     if (!valid_resolution(res)) return bad(std::format("invalid resolution {}", res));
     const std::size_t n = static_cast<std::size_t>(res) * res;
     const std::uint32_t flags = version >= 3 ? get_u32(bytes.data() + 12) : version == 2 ? 1u : 0u;
-    if (flags & ~(version >= 5 ? 15u : version >= 4 ? 7u : 3u)) return bad(std::format("unknown section flags {:#x}", flags));
+    if (flags & ~(version >= 6 ? 31u : version >= 5 ? 15u : version >= 4 ? 7u : 3u)) return bad(std::format("unknown section flags {:#x}", flags));
     const bool has_mask = (flags & 1u) != 0, has_holes = (flags & 2u) != 0, has_channels = (flags & 4u) != 0;
-    const bool has_extra = (flags & 8u) != 0;
-    const std::size_t base = kHeaderBytes + n * (6 + (has_mask ? 1 : 0) + (has_holes ? 1 : 0));
+    const bool has_extra = (flags & 8u) != 0, has_detail = (flags & 16u) != 0;
+    std::uint32_t scale = 1;
+    if (has_detail) {
+        if (bytes.size() < kHeaderBytes + 4 + 8) return bad("file too small for its splat detail");
+        scale = get_u32(bytes.data() + kHeaderBytes);
+        if (scale == 1 || !valid_splat_scale(res, scale)) return bad(std::format("invalid splat scale {} for resolution {}", scale, res));
+    }
+    const std::size_t side = (std::size_t{res} - 1) * scale + 1, ns = side * side;
+    const std::size_t top = kHeaderBytes + (has_detail ? 4 : 0);
+    const std::size_t base = top + n * (2 + (has_mask ? 1 : 0) + (has_holes ? 1 : 0)) + ns * 4;
     std::uint32_t channels = 0;
     if (has_channels) {
         if (bytes.size() < base + 4 + 8) return bad("file too small for its species channels");
@@ -435,17 +481,18 @@ Result<Heightfield> deserialize(std::span<const std::uint8_t> bytes) {
         extra = get_u32(bytes.data() + extra_at);
         if (extra == 0 || extra >= kSplatGroups) return bad(std::format("invalid splat group count {}", extra));
     }
-    const std::size_t expected = extra_at + (has_extra ? 4 + n * 4 * std::size_t{extra} : 0) + 8;
+    const std::size_t expected = extra_at + (has_extra ? 4 + ns * 4 * std::size_t{extra} : 0) + 8;
     if (bytes.size() != expected) return bad(std::format("size {} does not match resolution {} ({} bytes expected)", bytes.size(), res, expected));
     const std::uint64_t stored = get_u64(bytes.data() + expected - 8);
     if (stored != fnv1a64(bytes.subspan(0, expected - 8))) return bad("checksum mismatch (file is corrupt)");
     Heightfield hf;
     hf.resolution = res;
+    hf.splat_scale = scale;
     hf.heights.resize(n);
-    hf.splat.resize(n);
-    const std::uint8_t* p = bytes.data() + kHeaderBytes;
+    hf.splat.resize(ns);
+    const std::uint8_t* p = bytes.data() + top;
     for (std::size_t i = 0; i < n; ++i, p += 2) hf.heights[i] = static_cast<float>(get_u16(p)) / 65535.0f;
-    for (std::size_t i = 0; i < n; ++i, p += 4) hf.splat[i] = get_u32(p);
+    for (std::size_t i = 0; i < ns; ++i, p += 4) hf.splat[i] = get_u32(p);
     if (has_mask) {
         hf.foliage.assign(p, p + n);
         p += n;
@@ -467,8 +514,8 @@ Result<Heightfield> deserialize(std::span<const std::uint8_t> bytes) {
         p += 4;
         for (std::uint32_t g = 1; g <= extra; ++g) {
             std::vector<std::uint32_t>& dst = hf.splat_extra[g - 1];
-            dst.resize(n);
-            for (std::size_t i = 0; i < n; ++i, p += 4) dst[i] = get_u32(p);
+            dst.resize(ns);
+            for (std::size_t i = 0; i < ns; ++i, p += 4) dst[i] = get_u32(p);
             // A group the file holds only to reach a later one stays unallocated.
             if (std::all_of(dst.begin(), dst.end(), [](std::uint32_t v) { return v == 0; })) dst.clear();
         }
@@ -478,15 +525,17 @@ Result<Heightfield> deserialize(std::span<const std::uint8_t> bytes) {
 }
 
 Result<Heightfield> load_file(const std::filesystem::path& path) {
-    auto bytes = fs::read_binary(path, 32ull * kMaxResolution * kMaxResolution + 64);
+    // Heights and masks (up to 13 bytes a sample) plus 16 bytes per splat sample, whose grid is
+    // at most kMaxResolution a side too.
+    auto bytes = fs::read_binary(path, 29ull * kMaxResolution * kMaxResolution + 64);
     if (!bytes) return std::move(bytes).error();
     return deserialize(*bytes);
 }
 
 Status save_file(const std::filesystem::path& path, const Heightfield& hf) {
     if (!valid_resolution(hf.resolution) || hf.heights.size() != static_cast<std::size_t>(hf.resolution) * hf.resolution ||
-        hf.splat.size() != hf.heights.size() ||
-        std::any_of(hf.splat_extra.begin(), hf.splat_extra.end(), [&](const auto& g) { return !g.empty() && g.size() != hf.heights.size(); }))
+        !valid_splat_scale(hf.resolution, hf.splat_scale) || hf.splat.size() != hf.splat_count() ||
+        std::any_of(hf.splat_extra.begin(), hf.splat_extra.end(), [&](const auto& g) { return !g.empty() && g.size() != hf.splat_count(); }))
         return make_error(ErrorCode::InvalidArgument, "terrain: heightfield is not valid");
     const std::vector<std::uint8_t> bytes = serialize(hf);
     return fs::write_atomic(path, bytes);
@@ -520,11 +569,26 @@ void generate(Heightfield& hf, const GenerateSettings& s) {
 void auto_paint(Heightfield& hf, math::Vec3 size, const AutoPaintSettings& s) {
     if (hf.resolution == 0) return;
     for (auto& g : hf.splat_extra) g.clear(); // every sample gets layers 0..3 only
-    const float cos_start = std::cos(math::radians(s.slope_start)), cos_end = std::cos(math::radians(s.slope_end));
+    const std::uint32_t k = hf.splat_scale, side = hf.splat_resolution();
+    hf.splat.assign(hf.splat_count(), 255u);
+    // Height and slope per height sample, interpolated to the finer splat samples (ADR-1289).
+    std::vector<float> height(hf.heights.size()), up(hf.heights.size());
     for (std::uint32_t z = 0; z < hf.resolution; ++z)
         for (std::uint32_t x = 0; x < hf.resolution; ++x) {
-            const float h = hf.heights[hf.index(x, z)];
-            const float ny = sample_normal(hf, size, static_cast<std::int32_t>(x), static_cast<std::int32_t>(z)).y;
+            height[hf.index(x, z)] = hf.heights[hf.index(x, z)];
+            up[hf.index(x, z)] = sample_normal(hf, size, static_cast<std::int32_t>(x), static_cast<std::int32_t>(z)).y;
+        }
+    const auto lerp_grid = [&](const std::vector<float>& g, std::uint32_t sx, std::uint32_t sz) {
+        const std::uint32_t x0 = std::min(sx / k, hf.resolution - 1), z0 = std::min(sz / k, hf.resolution - 1);
+        const std::uint32_t x1 = std::min(x0 + 1, hf.resolution - 1), z1 = std::min(z0 + 1, hf.resolution - 1);
+        const float tx = static_cast<float>(sx - x0 * k) / static_cast<float>(k), tz = static_cast<float>(sz - z0 * k) / static_cast<float>(k);
+        return std::lerp(std::lerp(g[hf.index(x0, z0)], g[hf.index(x1, z0)], tx), std::lerp(g[hf.index(x0, z1)], g[hf.index(x1, z1)], tx), tz);
+    };
+    const float cos_start = std::cos(math::radians(s.slope_start)), cos_end = std::cos(math::radians(s.slope_end));
+    for (std::uint32_t z = 0; z < side; ++z)
+        for (std::uint32_t x = 0; x < side; ++x) {
+            const float h = lerp_grid(height, x, z);
+            const float ny = lerp_grid(up, x, z);
             const float rock = 1.0f - smoothstep(cos_end, cos_start, ny);
             const float sand = 1.0f - smoothstep(s.low - s.blend, s.low + s.blend, h);
             const float snow = smoothstep(s.high - s.blend, s.high + s.blend, h);
@@ -532,7 +596,7 @@ void auto_paint(Heightfield& hf, math::Vec3 size, const AutoPaintSettings& s) {
             w = w * (1 - sand) + math::Vec4{0, 0, 1, 0} * sand;
             w = w * (1 - snow) + math::Vec4{0, 0, 0, 1} * snow;
             w = w * (1 - rock) + math::Vec4{0, 1, 0, 0} * rock;
-            hf.splat[hf.index(x, z)] = pack_weights(w);
+            hf.splat[hf.splat_index(x, z)] = pack_weights(w);
         }
     hf.touch_all();
 }

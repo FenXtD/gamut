@@ -1211,6 +1211,8 @@ public:
     // Whole-terrain operations (undoable): regenerate the heights, repaint the splat map.
     Status generate_terrain(scene::Entity terrain, const terrain::GenerateSettings& settings);
     Status auto_paint_terrain(scene::Entity terrain, const terrain::AutoPaintSettings& settings = {});
+    // Paint grid samples per height cell, 1, 2 or 4 (ADR-1289): resamples the paint, undoable.
+    Status set_terrain_splat_scale(scene::Entity terrain, std::uint32_t scale);
     // Heightmap interchange (ADR-1278): import resamples any terrain::decode_heightmap file (PNG,
     // raw 16/32-bit, EXR, TIFF/GeoTIFF, PFM) or a whole tile set over the terrain's heights
     // (paint, foliage and holes kept; one undo step). Export writes the current heights in the

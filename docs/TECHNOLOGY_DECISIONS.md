@@ -12891,3 +12891,28 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Alternatives:** (1) A `layer` argument on every query: one more argument on six 3D and 2D query functions in C++ and Luau, and it would still need the raw mask for mixed cases. (2) Applying the matrix of layer 0 to every query by default: changes existing scripts' results.
 - **Evidence:** `gamut_physics_tests` "layer_query_mask: queries see what a body on that layer would touch (ADR-1288)" separates layers 1 and 2: rays and sphere overlaps with layer 2's mask miss a layer-1 ground in 3D and 2D, while layer 0's and layer 3's hit it, and out-of-range layers give every layer. `gamut_script_tests` "script: physics.query_mask follows the project's collision matrix (ADR-1288)" covers names, numbers, the extra mask, raycasts with the result and an unknown name. The API snapshot test covers the new name in 1.4.
 - **Consequences:** Script API 1.4 gains `physics.query_mask` (the version is not released yet, so it is extended in place).
+
+### ADR-1289: Terrain splat detail: a paint grid finer than the heights
+
+- **Status:** Accepted (2026-12-27).
+- **Context:** Terrain paint was stored once per height sample (ADR-0123, ADR-1286). A 1025-sample terrain over 1 km has about a metre per sample, so a road, a path or a sharp sand-to-grass edge blurs over two metres. The only way to get sharper paint was to raise the height resolution, which costs mesh, collision and LOD work everywhere. Unity's terrain sizes its control texture separately from the heightmap for this reason. The texture-array shader (ADR-1286) already reads the weights from a texture by uv, so it works with any grid size.
+- **Decision:**
+  - **Data.** `Heightfield::splat_scale` (1, 2 or 4; `valid_splat_scale`) sets paint samples per height cell. Every `splat` group holds `splat_resolution()^2 = ((resolution - 1) * scale + 1)^2` words. Splat sample (sx, sz) sits at height-grid (sx / scale, sz / scale), so every height vertex keeps its own sample (`splat_index_at`). The grid is capped at kMaxResolution samples a side, like the heights.
+  - **Resampling.** `set_splat_scale` resamples all 16 layers bilinearly. Samples shared with the old grid keep their exact words.
+  - **Editing.** Paint dabs run over the splat grid at the same per-sample strength, and return and touch() the height cells they reached. Other brushes are unchanged. `HeightfieldRegion` holds the rect's splat samples and its scale. A partial region pastes only at the same scale, and a whole-field region also restores its scale, so a detail change is one undo step (`Editor::set_terrain_splat_scale`, "Paint detail" in the terrain tools).
+  - **Other users.** Auto paint interpolates height and slope to the fine samples. Layer sampling, foliage and `sample_at` read the fine grid bilinearly.
+  - **Format.** `.vterrain` version 6: flag 16 with a u32 scale after the header. It is written only for scales above 1.
+  - **GPU.** The weight array is `splat_resolution()` texels a side, and dirty chunk boxes scale by the factor. The vertex colours (the OpenGL ES path) and the chunk LOD error use the samples on height vertices.
+- **Alternatives:**
+  1. A separate control texture of any size: does not line up with the height samples, so sculpt-time auto paint and the vertex colour path would need resampling everywhere.
+  2. Raise the height resolution: costs geometry and collision for what is only paint.
+  3. Per-chunk detail: uneven texel density, and the weight array needs one size.
+- **Evidence:**
+  - `gamut_terrain_tests` "terrain: splat detail paints finer than the height grid, resamples, undoes and saves as version 6 (ADR-1289)" covers several cases. A 0.3 m dab leaves layer 9 at about half weight half a cell away on the height grid and zero at 4x. A dab between height samples changes nothing on the height grid and paints at 4x, reporting cells 32..33. The resample round trip 1 → 2 → 1 is exact. The v6 round trip passes, and bad scales (1, 3, 8 with a valid checksum), truncation, and a v5 header claiming the flag are all rejected. Partial and whole-field undo regions work, including restoring the scale. Auto paint matches the height grid on shared samples, and foliage stays inside the fine dab. The other 36 terrain cases also pass.
+  - `gamut_gpu_tests` (lavapipe Vulkan) "gpu: splat detail draws paint finer than the height grid and re-uploads fine strokes (ADR-1289)": a one-sample blue stripe covers 19 pixel columns on the height grid and 4 at 4x (one splat column between height samples). A 0.2 m stroke afterwards raises the count to 18 after the partial re-upload. The other 16 terrain, surface shader and texture array GPU cases also pass.
+  - `gamut_editor_tests` "editor: terrain strokes sculpt and paint, undo and redo, and are written on save" changes the detail, undoes and redoes it, paints layer 11 at 2x with undo, and saves and reloads as scale 2.
+- **Consequences:**
+  - Paint memory grows with the square of the scale: at 4x each group takes 64 bytes per height sample (64 MiB for a 1025-sample terrain).
+  - The 4x scale stops at 1025-sample terrains and 2x at 2049.
+  - OpenGL ES still shows only the vertex samples.
+  - Luau cannot change the detail.

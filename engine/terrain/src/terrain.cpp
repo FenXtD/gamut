@@ -320,8 +320,8 @@ Result<std::shared_ptr<const scene::ProceduralMesh>> build_chunk(const Heightfie
     const auto weight = [&](std::uint32_t layer) {
         return [&hf, layer](std::int32_t x, std::int32_t z) {
             const auto r = static_cast<std::int32_t>(hf.resolution) - 1;
-            const std::uint32_t packed = hf.splat[hf.index(static_cast<std::uint32_t>(std::clamp(x, 0, r)),
-                                                           static_cast<std::uint32_t>(std::clamp(z, 0, r)))];
+            const std::uint32_t packed = hf.splat[hf.splat_index_at(static_cast<std::uint32_t>(std::clamp(x, 0, r)),
+                                                                    static_cast<std::uint32_t>(std::clamp(z, 0, r)))];
             return static_cast<float>((packed >> (8 * layer)) & 0xFFu) / 255.0f;
         };
     };
@@ -355,8 +355,9 @@ Result<std::shared_ptr<const scene::ProceduralMesh>> build_chunk(const Heightfie
         mesh.normals.push_back(sample_normal(hf, size, sx, sz));
         mesh.uvs.push_back({u, v});
         // Splat bytes go straight into the vertex colour; terrain_surface_code() undoes the
-        // vertex shader's sRGB decode to get the weights back.
-        mesh.colors.push_back(hf.splat[hf.index(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz))]);
+        // vertex shader's sRGB decode to get the weights back. A finer splat grid (ADR-1289) gives
+        // the vertex its own sample; the texture-array shader reads the full grid instead.
+        mesh.colors.push_back(hf.splat[hf.splat_index_at(static_cast<std::uint32_t>(sx), static_cast<std::uint32_t>(sz))]);
     };
     for (std::uint32_t j = 0; j < n; ++j)
         for (std::uint32_t i = 0; i < n; ++i) add(ox + static_cast<std::int32_t>(i), oz + static_cast<std::int32_t>(j), 0.0f);
@@ -772,7 +773,7 @@ void TerrainSystem::update(Scene& scene) {
         std::shared_ptr<Heightfield> hf = world.get<TerrainRuntime>(e)->local ? world.get<TerrainRuntime>(e)->local
                                                                                 : data(comp.data);
         if (hf && (hf->empty() || hf->heights.size() != static_cast<std::size_t>(hf->resolution) * hf->resolution ||
-                   hf->splat.size() != hf->heights.size()))
+                   !valid_splat_scale(hf->resolution, hf->splat_scale) || hf->splat.size() != hf->splat_count()))
             hf = nullptr;
         const math::Vec3 size{std::max(comp.size.x, 0.01f), std::max(comp.size.y, 0.0f), std::max(comp.size.z, 0.01f)};
         auto* rt = world.get<TerrainRuntime>(e);
