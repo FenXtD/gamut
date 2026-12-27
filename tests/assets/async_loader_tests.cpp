@@ -7,6 +7,7 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 
 using namespace gamut;
@@ -237,4 +238,35 @@ TEST_CASE("async loader: upload_bytes prefers the first compressed variant") {
     m.meshes[0].data.indices = {0, 1, 2};
     m.textures.push_back(texture_of(32, "m"));
     CHECK(upload_bytes(LoadPayload{m}) == 3 * sizeof(render::Vertex3D) + 3 * sizeof(std::uint32_t) + 32);
+}
+
+TEST_CASE("async loader: a fetch that throws fails its load instead of hanging or terminating") {
+    // A decoder that throws (std::bad_alloc on a huge image, a third-party exception) used to
+    // leave the slot Loading forever, holding one of the in-flight places, and the exception
+    // kept in the job counter made wait_idle() - and so the destructor - throw (ADR-1314).
+    const Uuid bad = Uuid::generate(), good = Uuid::generate();
+    const LoadFetch fetch = [&](const Uuid& id, LoadType) -> Result<LoadPayload> {
+        if (id == bad) throw std::runtime_error("decoder exploded");
+        return LoadPayload{texture_of(16, "good")};
+    };
+    {
+        jobs::JobSystem js(1);
+        AsyncLoader loader(&js, fetch, {.max_in_flight = 1});
+        (void)loader.request(bad, LoadType::Texture);
+        CHECK_NOTHROW(loader.wait_idle());
+        (void)loader.take(0);
+        REQUIRE(loader.state(bad, LoadType::Texture) == LoadState::Failed);
+        REQUIRE(loader.error(bad, LoadType::Texture));
+        CHECK(loader.error(bad, LoadType::Texture)->message.find("decoder exploded") != std::string::npos);
+        CHECK(loader.stats().loading == 0);
+        // The in-flight place is free again: the next load runs and completes.
+        (void)loader.request(good, LoadType::Texture);
+        CHECK_NOTHROW(loader.wait_idle());
+        const auto got = loader.take(1 << 20);
+        REQUIRE(got.size() == 1);
+        CHECK(got[0].uuid == good);
+    } // the destructor waits again: it must not throw
+    AsyncLoader sync(nullptr, fetch);
+    CHECK(sync.request(bad, LoadType::Texture) == LoadState::Failed);
+    REQUIRE(sync.error(bad, LoadType::Texture));
 }

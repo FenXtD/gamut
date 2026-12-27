@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <exception>
+#include <new>
 #include <optional>
 
 namespace gamut::assets {
@@ -94,9 +96,28 @@ void AsyncLoader::finish(Slot& slot, Result<LoadPayload> result) {
     }
 }
 
+namespace {
+
+// A fetch that throws becomes a failed load (ADR-1314). Letting the exception escape the job left
+// the slot Loading forever, leaked an in-flight place, and the exception kept in the job counter
+// made wait_idle() - and so the destructor - throw.
+Result<LoadPayload> guarded_fetch(const LoadFetch& fetch, const Uuid& uuid, LoadType type) {
+    try {
+        return fetch(uuid, type);
+    } catch (const std::bad_alloc&) {
+        return make_error(ErrorCode::OutOfMemory, "asset fetch ran out of memory");
+    } catch (const std::exception& e) {
+        return make_error(ErrorCode::Unknown, std::string("asset fetch threw: ") + e.what());
+    } catch (...) {
+        return make_error(ErrorCode::Unknown, "asset fetch threw a non-standard exception");
+    }
+}
+
+} // namespace
+
 void AsyncLoader::start(const Key& key, Slot& slot) {
     if (!jobs_) {
-        finish(slot, fetch_(key.uuid, key.type));
+        finish(slot, guarded_fetch(fetch_, key.uuid, key.type));
         return;
     }
     auto job = std::make_shared<Job>();
@@ -109,7 +130,7 @@ void AsyncLoader::start(const Key& key, Slot& slot) {
     jobs_->submit(
         [job, fetch = &fetch_] {
             GAMUT_PROFILE_SCOPE("AsyncLoader::fetch");
-            job->result.emplace((*fetch)(job->uuid, job->type));
+            job->result.emplace(guarded_fetch(*fetch, job->uuid, job->type));
             job->done.store(true, std::memory_order_release);
         },
         &counter_, jobs::Priority::Background);

@@ -13309,3 +13309,19 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **All 130 physics tests pass.** macOS arm64 is checked by CI only; no Apple hardware was used here.
 - **Behaviour change:** two-spacing pairs now resist being folded closer than the contact distance, which in-plane constraints did not cover before. A sheet with a large `self_distance` skips more of its own neighbours than before, as it already did.
 - **Still a limitation:** fast folds can still tunnel (KNOWN_LIMITATIONS, Physics).
+
+### ADR-1314: A throwing asset fetch fails its load
+
+**Status:** Accepted
+
+**Context:** `AsyncLoader` runs a fetch callback (read, decode, cook) for each load on a background job (ADR-1306 carries a job's exception to `JobSystem::wait`).
+- **The defect:** if the fetch threw, for example `std::bad_alloc` decoding a huge image or a third-party decoder exception, the job never set `done`. The slot stayed `Loading` forever and held one of the `max_in_flight` places, so a loader with one place stopped loading anything.
+- **Escalation:** the exception was kept in the loader's job counter, so `wait_idle()` rethrew it. `~AsyncLoader()` calls `wait_idle()`, and an exception leaving a destructor terminates the process.
+- **Synchronous path:** with no job system, the exception left `request()` instead of marking the load failed.
+
+**Decision:** the loader calls the fetch through `guarded_fetch` (`engine/assets/src/async_loader.cpp`). It catches everything and turns it into an error result: `std::bad_alloc` gives `OutOfMemory`, and other exceptions give `Unknown` with the `what()` text. The job then always sets `done`, so the load ends `Failed` like any other failed fetch.
+
+**Consequences:**
+- **Regression test:** `async loader: a fetch that throws fails its load instead of hanging or terminating` (`tests/assets/async_loader_tests.cpp`). Before the fix, `wait_idle()` threw and the load stayed `Loading`. After it, all 161 asset test cases pass (Debug, 2-core Linux).
+- **Behaviour change:** callers that relied on catching an exception from synchronous `request()` now read `error()` instead. No engine caller did.
+- **Not changed:** fetches should still return errors rather than throw. The guard is a safety net and does not make a fetch's own state exception-safe.
