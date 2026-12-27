@@ -4718,3 +4718,51 @@ TEST_CASE("MIMIC: scalp hair follows the expressions of the skin it lies on (ADR
         }
     }
 }
+
+TEST_CASE("MIMIC: carry_hair moves a groom onto a reshaped body without regrowing it (ADR-1385)") {
+    mimic::Params p = mimic::find_preset("average_female")->design.resolve();
+    mimic::HairOptions o;
+    o.style = mimic::HairStyle::Bob;
+    o.texture_size = 256;
+    Body a = mimic::generate(p);
+    REQUIRE(mimic::add_hair(a, o));
+    mimic::Params q = p;
+    q.height_cm = 185.0f;
+    q.identity[20] += 2.0f; // a head component: a different skull
+    q.identity[25] -= 1.5f;
+    Body b = mimic::generate(q);
+    Body grown = b;
+    REQUIRE(mimic::add_hair(grown, o));
+    CHECK_FALSE(mimic::carry_hair(b, grown)); // no hair to carry, and grown has hair already
+    const auto t0 = std::chrono::steady_clock::now();
+    REQUIRE(mimic::carry_hair(a, b));
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    MESSAGE("carry_hair (bob): ", ms, " ms");
+    CHECK_FALSE(mimic::carry_hair(a, b)); // once per body
+    CHECK(validate(b).empty());
+    CHECK(b.hair == a.hair);
+    const BodyPart* ha = groom_part(a, "hair_scalp");
+    const BodyPart* hb = groom_part(b, "hair_scalp");
+    const BodyPart* hg = groom_part(grown, "hair_scalp");
+    REQUIRE(ha);
+    REQUIRE(hb);
+    REQUIRE(hg);
+    CHECK(hb->index_count == ha->index_count);
+    REQUIRE(hb->base_color_texture >= 0);
+    CHECK(b.textures[std::size_t(hb->base_color_texture)].name == "HairCards");
+    const auto centre = [](const Body& x, const BodyPart& h) {
+        Vec3 c{0, 0, 0};
+        for (std::uint32_t i = 0; i < h.index_count; ++i) c = c + x.positions[x.indices[h.first_index + i]];
+        return c * (1.0f / float(h.index_count));
+    };
+    const auto head = [](const Body& x) { return x.joints[std::size_t(joint(x, "Head"))].world_position; };
+    const Vec3 moved = head(b) - head(a);
+    INFO(moved.y);
+    REQUIRE(moved.y > 0.05f); // the taller body's head is higher
+    // The carried groom sits where a groom grown on the new body sits, within a centimetre, and
+    // has moved with the head.
+    const Vec3 cb = centre(b, *hb), cg = centre(grown, *hg), ca = centre(a, *ha);
+    INFO(cb.x, cb.y, cb.z, cg.x, cg.y, cg.z);
+    CHECK(math::length(cb - cg) < 0.01f);
+    CHECK(math::length((cb - ca) - moved) < 0.03f); // the skull also changed shape about the joint
+}

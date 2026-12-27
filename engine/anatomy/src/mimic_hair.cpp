@@ -1734,6 +1734,103 @@ bool hair_scalp(const Body& body, const HairOptions& options, HairScalp& out, fl
     return !out.roots.empty();
 }
 
+bool carry_hair(const Body& from, Body& to) {
+    if (from.model != Model::Mimic || to.model != Model::Mimic || from.subdivision || to.subdivision) return false;
+    const auto is_hair = [](const BodyPart& p) { return p.name == "hair_scalp" || p.name == "hair_strands"; };
+    const BodyPart* from_skin = nullptr;
+    const BodyPart* to_skin = nullptr;
+    bool any = false;
+    for (const BodyPart& p : from.parts) {
+        if (p.name == "skin") from_skin = &p;
+        any |= is_hair(p) && p.index_count > 0;
+    }
+    for (const BodyPart& p : to.parts) {
+        if (p.name == "skin") to_skin = &p;
+        if (is_hair(p)) return false; // already has hair
+    }
+    if (!any || !from_skin || !to_skin || from_skin->index_count != to_skin->index_count ||
+        !std::equal(from.indices.begin() + from_skin->first_index, from.indices.begin() + from_skin->first_index + from_skin->index_count,
+                    to.indices.begin() + to_skin->first_index))
+        return false; // not the same template
+    // Skin vertices (the same indices in both bodies) in a hash grid of `from`.
+    std::vector<char> skin(from.positions.size(), 0);
+    for (std::uint32_t i = 0; i < from_skin->index_count; ++i) {
+        const std::uint32_t v = from.indices[from_skin->first_index + i];
+        if (v >= from.positions.size() || v >= to.positions.size()) return false;
+        skin[v] = 1;
+    }
+    constexpr float kCell = 0.025f;
+    const auto cell = [&](float x) { return std::int64_t(std::floor(x / kCell)); };
+    const auto key = [](std::int64_t x, std::int64_t y, std::int64_t z) {
+        return ((x + (1 << 20)) << 42) | ((y + (1 << 20)) << 21) | (z + (1 << 20));
+    };
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
+    for (std::size_t v = 0; v < skin.size(); ++v)
+        if (skin[v]) {
+            const Vec3 q = from.positions[v];
+            grid[key(cell(q.x), cell(q.y), cell(q.z))].push_back(std::uint32_t(v));
+        }
+    const auto nearest = [&](Vec3 q) {
+        const std::int64_t cx = cell(q.x), cy = cell(q.y), cz = cell(q.z);
+        float best = std::numeric_limits<float>::max();
+        std::uint32_t at = ~0u;
+        // Rings of cells outward until the next ring cannot hold anything nearer (up to 1 m).
+        for (int r = 0; r <= 40; ++r) {
+            if (at != ~0u && float(r - 1) * kCell > std::sqrt(best)) break;
+            for (int dx = -r; dx <= r; ++dx)
+                for (int dy = -r; dy <= r; ++dy)
+                    for (int dz = -r; dz <= r; ++dz) {
+                        if (std::max({std::abs(dx), std::abs(dy), std::abs(dz)}) != r) continue;
+                        const auto it = grid.find(key(cx + dx, cy + dy, cz + dz));
+                        if (it == grid.end()) continue;
+                        for (const std::uint32_t sv : it->second) {
+                            const Vec3 d = from.positions[sv] - q;
+                            const float d2 = math::dot(d, d);
+                            if (d2 < best) best = d2, at = sv;
+                        }
+                    }
+        }
+        return at;
+    };
+    // Copy the hair parts' vertices (renumbered after `to`'s) moved by their nearest skin vertex.
+    std::vector<std::uint32_t> remap(from.positions.size(), ~0u);
+    std::vector<int> tex_remap(from.textures.size(), -1);
+    const bool normals = !from.normals.empty() && to.normals.size() == to.positions.size();
+    for (const BodyPart& p : from.parts) {
+        if (!is_hair(p) || p.index_count == 0) continue;
+        BodyPart q = p;
+        q.first_index = std::uint32_t(to.indices.size());
+        for (std::uint32_t i = 0; i < p.index_count; ++i) {
+            const std::uint32_t v = from.indices[p.first_index + i];
+            if (remap[v] == ~0u) {
+                const std::uint32_t s = nearest(from.positions[v]);
+                const Vec3 d = s == ~0u ? Vec3{0, 0, 0} : to.positions[s] - from.positions[s];
+                remap[v] = std::uint32_t(to.positions.size());
+                to.positions.push_back(from.positions[v] + d);
+                if (normals) to.normals.push_back(from.normals[v]);
+                if (to.uvs.size() + 1 == to.positions.size()) to.uvs.push_back(v < from.uvs.size() ? from.uvs[v] : std::array<float, 2>{0, 0});
+                if (to.skin_joints.size() + 1 == to.positions.size()) to.skin_joints.push_back(from.skin_joints[v]);
+                if (to.skin_weights.size() + 1 == to.positions.size()) to.skin_weights.push_back(from.skin_weights[v]);
+            }
+            to.indices.push_back(remap[v]);
+        }
+        const auto carry_tex = [&](int& t) {
+            if (t < 0 || std::size_t(t) >= from.textures.size()) return void(t = -1);
+            if (tex_remap[std::size_t(t)] < 0) {
+                to.textures.push_back(from.textures[std::size_t(t)]);
+                tex_remap[std::size_t(t)] = int(to.textures.size() - 1);
+            }
+            t = tex_remap[std::size_t(t)];
+        };
+        carry_tex(q.base_color_texture);
+        carry_tex(q.normal_texture);
+        carry_tex(q.orm_texture);
+        to.parts.push_back(std::move(q));
+    }
+    to.hair = from.hair;
+    return true;
+}
+
 } // namespace gamut::anatomy::mimic
 
 namespace gamut::anatomy::detail {

@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <random>
 #include <string>
@@ -69,6 +70,9 @@ struct CreatorState {
     std::optional<anatomy::mimic::Design> mimic_for;
     std::optional<anatomy::mimic::Look> mimic_look_for;
     bool mimic_dressed{false};               // the preview body wears the look's hair and (preview) maps
+    // The last dressed preview body (ADR-1385): while a body slider is held its scalp hair is
+    // carried onto the reshaped body (mimic::carry_hair, about 30 ms) instead of being dropped.
+    std::shared_ptr<const anatomy::Body> mimic_hair_from;
     std::optional<CreatorModel> built_model; // which model the cached preview body is
     anatomy::BodyParams params;
     std::string name{"Hero"};
@@ -985,8 +989,9 @@ void Editor::draw_character_creator() {
     bool body_changed = false;
     std::optional<anatomy::Body> built;
     if (is_mimic) {
-        // While a slider is held the body follows without hair or maps (a MIMIC body takes about
-        // 10 ms); on release it is dressed (hair 0.2-0.3 s, preview maps about 0.2 s more).
+        // While a slider is held the body follows without maps or facial hair (a MIMIC body takes
+        // about 10 ms), carrying the last dressed body's scalp hair along when only the shape
+        // changes (ADR-1385); on release it is dressed (hair 0.2-0.3 s, preview maps about 0.2 s more).
         const bool shape_changed = s.built_model != s.model || !s.mimic_for || !(*s.mimic_for == s.design);
         const bool look_changed = !s.mimic_look_for || !(*s.mimic_look_for == s.look);
         const bool holding = ImGui::IsAnyItemActive();
@@ -996,6 +1001,7 @@ void Editor::draw_character_creator() {
                 quick.hair_style = mimic::HairStyle::None;
                 quick.beard_style = mimic::BeardStyle::None;
                 built = mimic::generate(s.design, quick, false);
+                if (!look_changed && s.mimic_hair_from) (void)mimic::carry_hair(*s.mimic_hair_from, *built);
                 s.mimic_dressed = false;
             } else if (!holding) {
                 mimic::Look shown = s.look;
@@ -1003,6 +1009,7 @@ void Editor::draw_character_creator() {
                 shown.wrinkles = false; // baked on Save only
                 built = mimic::generate(s.design, shown, s.preview_textures);
                 s.mimic_dressed = true;
+                s.mimic_hair_from = s.look.hair_style != mimic::HairStyle::None ? std::make_shared<const anatomy::Body>(*built) : nullptr;
             }
             if (built) {
                 s.mimic_for = s.design;

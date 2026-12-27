@@ -14463,3 +14463,17 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/anatomy/mimic_tests.cpp` (`gamut_anatomy_tests`): on a Bob style, hair rows are sorted and unique, no hair delta exceeds the largest skin delta, at least five rows move hair, and moved hair lies within 30 mm of the skin.
 
 **Consequences:** Fringes and sideburns move with the forehead and temples. Hair still has to be regrown after identity changes, and pose correctives do not move it. Expressions cost about 60-120 ms more with hair on the 2-core sandbox, and nothing extra without hair.
+
+### ADR-1385: MIMIC hair carries onto a reshaped body
+
+**Status:** Accepted
+
+**Context:** Scalp hair is geometry grown on one body (ADR-0622). Any identity, proportion or face change makes a new body, and the hair had to be grown again, which takes 0.2-0.3 s. So the Character Creator dropped the hair while a slider was held and the character went bald on every drag.
+
+**Decision:** `mimic::carry_hair(from, to)` copies the `hair_scalp` and `hair_strands` parts of a dressed body onto a bare body from the same template. It also copies their textures and the groom record (`Body::hair`). Each hair vertex moves by the identity change of its nearest skin vertex, found by an expanding hash-grid search. Skin vertices share indices across bodies of one template, so the change is read directly. It refuses bodies whose skin topology differs, subdivided bodies, a source without hair and a target that already has hair. The Creator keeps the last dressed preview body. While a body slider is held, and the look is unchanged, it carries that body's hair onto each reshaped preview. On release it grows the hair as before.
+
+**Alternatives considered:** Growing the hair on every drag step would take 20-30× the 10 ms body. Binding cards to skin triangles would carry rotation too, but cards keep no root triangle, and the preview is replaced on release.
+
+**Tests:** `tests/anatomy/mimic_tests.cpp` (`gamut_anatomy_tests`): a bob carried from an average female onto a taller body with a different skull keeps its index count, atlas and groom record, validates, and centres within 1 cm of a bob grown on the new body (about 8 mm, about 32 ms on the 2-core sandbox).
+
+**Consequences:** Creator previews keep their hair while shape sliders move. Carried hair is translated only: its normals, skin weights and head collision stay those of the old body until it is grown again. Facial hair is still dropped during the drag.

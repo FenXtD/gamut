@@ -1002,7 +1002,7 @@ and animation export.
   keep up to about 3 mm between the lower lid and the eye, which shows more of the pink socket.
 - `mouthClose` is approximated by MHR's lips-toward shape.
 - Pose correctives (ADR-0621) reach arbitrary animation in Gamut only from GLBs that carry the network (ADR-1378); run-time correction moves positions only (normals stay skinned), and groom roots, crowds and other glTF viewers do not see it.
-- Scalp hair (ADR-0622) is alpha-masked cards in four styles: no strand rendering or hair dynamics, no curly, coily, braided or up styles, no helmet LOD. Hair is grown after the body, follows expressions (ADR-1384) but not correctives, and must be regrown when the identity changes.
+- Scalp hair (ADR-0622) is alpha-masked cards in four styles: no strand rendering or hair dynamics, no curly, coily, braided or up styles, no helmet LOD. Hair is grown after the body, follows expressions (ADR-1384) but not correctives, and must be regrown when the identity changes (or carried onto the new body with `mimic::carry_hair`, ADR-1385).
 - Captured motion (ADR-0623) is read from BVH or FBX (ADR-1140; FBX is sampled at the file's frame rate, so tangent detail between frames is lost), retargeted per joint with no IK, so feet can slide on very different proportions unless contact cleanup pins them (ADR-1142; ankles and the balls of the feet, ADR-1164; contacts from joint height and speed only); root motion extraction (ADR-1161) keeps the hips' raw heading at the first and last frames and uses one smoothing width for travel and heading; twist joints stay at rest; face files' and live packets' head and eye rotations are ignored (eyes turn through the eye-look shapes); the live face receiver (ADR-1162) reads Live Link Face packet version 6 only, over plain UDP with no discovery or authentication; pose correctives apply to captured clips in the engine when the GLB carries the network (ADR-1378).
 - Four baked LODs (ADR-0620), not MetaHuman's eight; the importer ignores them and builds its own.
 - The bust is a sculpted profile, not MHR scan data, faceted at MHR's 1.5 cm chest edges. Its shape controls are size, per-side size
@@ -1135,3 +1135,7 @@ forefoot refinement changes (loading fails if the vertex count no longer matches
 ## Scalp hair and expressions (ADR-1384)
 
 Expression and FACS rows include the `hair_scalp` and `hair_strands` parts. Each hair vertex copies the delta of the nearest skin vertex, at full weight within 5 mm of the skin and fading to zero at 30 mm, so fringes and sideburns move with the forehead and temples while card tips stay still. Only positions move. Bodies without hair pay nothing.
+
+## Carrying hair onto a reshaped body (ADR-1385)
+
+`mimic::carry_hair(from, to)` copies a dressed body's scalp hair (cards, strand ribbons, their atlases and the groom record) onto a bare body made from the same template. Each hair vertex moves by the change of its nearest skin vertex. A bob takes about 30 ms, against 0.2-0.3 s to grow, so the Character Creator keeps the hair on while a body slider is held and grows it again on release. The carried hair is translated only, so grow it again for final output.

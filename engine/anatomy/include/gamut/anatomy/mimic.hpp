@@ -390,6 +390,13 @@ struct HairOptions {
 // records options.shape in body.hair. Returns false for non-MIMIC bodies, HairStyle::None, or a
 // body that already has hair.
 bool add_hair(Body& body, const HairOptions& options = {});
+// Carries the scalp hair of `from` onto `to`, another body from the same template without hair
+// (ADR-1385): the "hair_scalp" and "hair_strands" parts, their textures and the groom record are
+// copied, and every hair vertex moves by the identity change of its nearest skin vertex, so a
+// reshaped body keeps its groom without growing it again. Translation only: normals, skin weights
+// and collision against the new head are not redone (add_hair on the new body does that). Returns
+// false if `from` has no hair, `to` already has hair, or the skins differ in topology.
+bool carry_hair(const Body& from, Body& to);
 // Scalp coverage per body vertex (0..1; skin vertices bound to Head, everything else 0), with
 // body.hair's hairline, recession and crown.
 [[nodiscard]] std::vector<float> scalp_mask(const Body& body);

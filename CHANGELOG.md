@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: `mimic::carry_hair` moves a MIMIC groom onto a reshaped body without growing it again, and the Character Creator keeps the hair on while body sliders are held (ADR-1385).
 - Added: MIMIC scalp hair cards and strand ribbons follow facial expressions, so fringes and sideburns move with the forehead and temples (ADR-1384).
 - Added: MIMIC characters can bake expression wrinkle maps from the Character Creator (Export card, Expression wrinkles), `.gbody` files (`look.wrinkles 1`) and `gamut body --wrinkles` (ADR-1383).
 - Added: A BodyShape on a 3D character (on its entity or its model) resizes the character controller capsule to the body's height, width and weight, including first-person crouching; `PhysicsWorld::set_character_size` resizes height and radius together (ADR-1382).
