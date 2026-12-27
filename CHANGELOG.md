@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: checkpoints keep a vehicle's input, gear, engine speed and wheel spin (new start fields on Vehicle and VehicleWheel), so a restored car keeps driving instead of skidding from neutral; rebuilding a vehicle for an unrelated edit keeps them too (ADR-1293).
 - Fixed: when dynamic resolution returns to a higher render scale, TAA sharpens again within a few frames instead of about twenty; the first frame back is no longer worse than a cold start (`RenderSettings::taa_rescale_recovery`, ADR-1292).
 - Fixed: the striped trail TAA left behind objects moving faster than a pixel per frame over detailed backgrounds is about a fifth lower at High and its brightest stripes half as strong; `RenderSettings::taa_ring_rejection_px` (0 restores the old behaviour) (ADR-1291).
 - Fixed: checkpoints keep a character's walking input, a jump requested that frame and a 2D drop-through in progress, through new `walk`, `jump` and `drop_through` start fields on CharacterController and CharacterController2D; `CharacterState` reports them (ADR-1290).

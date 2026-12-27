@@ -254,6 +254,11 @@ struct VehicleComponent {
     float max_pitch_roll{60.0f};      // degrees the body may tilt from upright (180 = unlimited)
     float anti_roll{1000.0f};         // anti-roll bar stiffness per steered/driven axle (N/m); 0 = none
     bool player_input{false};         // drive from the keyboard and gamepad
+    // State the vehicle starts with when it is created (ADR-1293); save.checkpoint stores the live
+    // values here, as it does `velocity` for characters. The input lasts until set_vehicle_input.
+    float input_forward{0}, input_steer{0}, input_brake{0}, input_handbrake{0};
+    int gear{0};                      // -1 reverse, 0 neutral, 1.. forward gears
+    float engine_rpm{0};              // 0 = idle (min_rpm)
     friend bool operator==(const VehicleComponent&, const VehicleComponent&) = default;
 };
 
@@ -269,6 +274,7 @@ struct VehicleWheelComponent {
     float brake_torque{1500.0f};      // N*m
     float handbrake_torque{0.0f};     // N*m (usually only the rear wheels)
     float grip{1.0f};                 // scales tyre friction
+    float spin_rpm{0};                // rotation speed the wheel starts with (ADR-1293)
     friend bool operator==(const VehicleWheelComponent&, const VehicleWheelComponent&) = default;
 };
 

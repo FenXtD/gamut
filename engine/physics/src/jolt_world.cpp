@@ -2120,6 +2120,26 @@ private:
             v.error.clear();
             const JPH::BodyID id = ib->second.id;
             if (v.c && v.body == id && v.comp == comp && v.wheels == wheels && v.wheel_comps == comps) return;
+            // Start state (ADR-1293): a new vehicle takes the component's; a rebuild for another
+            // edit keeps the live gear, engine speed, wheel spin and input unless those fields changed.
+            const bool had = v.c != nullptr;
+            const bool keep_drive = had && v.comp.gear == comp.gear && v.comp.engine_rpm == comp.engine_rpm;
+            const bool input_edited = had && (v.comp.input_forward != comp.input_forward ||
+                                              v.comp.input_steer != comp.input_steer ||
+                                              v.comp.input_brake != comp.input_brake ||
+                                              v.comp.input_handbrake != comp.input_handbrake);
+            int live_gear = 0;
+            float live_rpm = 0, live_clutch = 0;
+            std::unordered_map<std::uint64_t, std::pair<float, float>> live_spin; // wheel: rad/s, start spin_rpm
+            if (had) {
+                const auto* ctl = static_cast<const JPH::WheeledVehicleController*>(v.c->GetController());
+                live_gear = ctl->GetTransmission().GetCurrentGear();
+                live_clutch = ctl->GetTransmission().GetClutchFriction();
+                live_rpm = ctl->GetEngine().GetCurrentRPM();
+                for (std::size_t i = 0; i < v.wheels.size() && i < v.wheel_comps.size(); ++i)
+                    live_spin[v.wheels[i]] = {v.c->GetWheel(static_cast<JPH::uint>(i))->GetAngularVelocity(),
+                                              v.wheel_comps[i].spin_rpm};
+            }
             // The wheels' Transforms are written by the simulation: keep the authored rest positions
             // across rebuilds of the same wheel set and read them from the scene only for new wheels.
             std::vector<math::Vec3> rest(wheels.size());
@@ -2139,6 +2159,32 @@ private:
             v.rest = std::move(rest);
             v.body = id;
             create_vehicle(v);
+            if (!v.c) return;
+            auto* ctl = static_cast<JPH::WheeledVehicleController*>(v.c->GetController());
+            if (keep_drive) {
+                ctl->GetTransmission().Set(live_gear, live_clutch);
+                ctl->GetEngine().SetCurrentRPM(live_rpm);
+            } else {
+                const int gears = static_cast<int>(ctl->GetTransmission().mGearRatios.size());
+                ctl->GetTransmission().Set(std::clamp(comp.gear, -1, gears), comp.gear != 0 ? 1.0f : 0.0f);
+                if (comp.engine_rpm > 0) ctl->GetEngine().SetCurrentRPM(comp.engine_rpm);
+            }
+            for (std::size_t i = 0; i < v.wheels.size(); ++i) {
+                const auto old = live_spin.find(v.wheels[i]);
+                const bool keep = old != live_spin.end() && old->second.second == v.wheel_comps[i].spin_rpm;
+                const float spin = keep ? old->second.first : v.wheel_comps[i].spin_rpm * 2.0f * JPH::JPH_PI / 60.0f;
+                v.c->GetWheel(static_cast<JPH::uint>(i))->SetAngularVelocity(spin);
+            }
+            const bool start_input = comp.input_forward != 0 || comp.input_steer != 0 || comp.input_brake != 0 ||
+                                     comp.input_handbrake != 0;
+            if (had ? input_edited : start_input) {
+                VehicleInput in;
+                in.forward = comp.input_forward;
+                in.steer = comp.input_steer;
+                in.brake = comp.input_brake;
+                in.handbrake = comp.input_handbrake;
+                set_vehicle_input(e, in);
+            }
         });
         for (auto it = vehicles_.begin(); it != vehicles_.end();) {
             if (it->second.seen != generation_) {

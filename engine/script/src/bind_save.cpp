@@ -166,7 +166,17 @@ void stamp_body_velocities(scene::Scene& s, Value& doc) {
             if (e.is_null()) continue;
             const bool body = w->has_body(e);
             const physics::CharacterState ch = w->character_state(e);
-            if (!body && !ch.valid) continue;
+            // Vehicles keep their input, gear, engine speed and wheel spin (ADR-1293).
+            const physics::VehicleState veh = body ? w->vehicle_state(e) : physics::VehicleState{};
+            float wheel_rpm = 0;
+            bool wheel = false;
+            if (const Entity parent = s.parent(e); !parent.is_null())
+                for (const physics::VehicleWheelState& ws : w->vehicle_state(parent).wheels)
+                    if (ws.wheel == e) {
+                        wheel = true;
+                        wheel_rpm = ws.rpm;
+                    }
+            if (!body && !ch.valid && !wheel) continue;
             for (auto& [ckey, comps] : ent.as_object()) {
                 if (ckey != "components" || !comps.is_object()) continue;
                 for (auto& [name, comp] : comps.as_object()) {
@@ -180,6 +190,16 @@ void stamp_body_velocities(scene::Scene& s, Value& doc) {
                             comp.set("linear_velocity", Value(json::Array{Value(v.x), Value(v.y)}));
                             comp.set("angular_velocity", Value(a.z));
                         }
+                    } else if (veh.valid && name == "Vehicle") {
+                        const physics::VehicleInput in = w->vehicle_input(e);
+                        comp.set("input_forward", Value(in.forward));
+                        comp.set("input_steer", Value(in.steer));
+                        comp.set("input_brake", Value(in.brake));
+                        comp.set("input_handbrake", Value(in.handbrake));
+                        comp.set("gear", Value(veh.gear));
+                        comp.set("engine_rpm", Value(veh.engine_rpm));
+                    } else if (wheel && name == "VehicleWheel") {
+                        comp.set("spin_rpm", Value(wheel_rpm));
                     } else if (ch.valid && name == "CharacterController") {
                         comp.set("velocity", vec3(ch.velocity));
                         comp.set("walk", vec3(ch.walk)); // ADR-1290

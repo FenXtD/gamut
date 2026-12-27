@@ -8,6 +8,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace gamut;
@@ -258,4 +259,49 @@ TEST_CASE("vehicle: make_vehicle turns a box or a model with wheel nodes into a 
         CHECK(s.world().get<VehicleWheelComponent>(s.find_by_name("Mirror")) == nullptr);
     }
     CHECK(make_vehicle(*std::make_unique<Scene>(), Entity{}) == 0);
+}
+
+TEST_CASE("vehicle: start input, gear, engine speed and wheel spin, kept across rebuilds (ADR-1293)") {
+    register_components();
+    VehicleSim v;
+    const Car c = car(v.scene, {0, 0.75f, 0});
+    for (int i = 0; i < 2; ++i) v.scene.world().get<VehicleWheelComponent>(c.wheels[i])->driven = true;
+    // A car already doing 10 m/s in third: body velocity, gear, engine speed, rolling wheels.
+    v.scene.world().get<RigidBodyComponent>(c.chassis)->linear_velocity = {0, 0, 10};
+    auto& vc = *v.scene.world().get<VehicleComponent>(c.chassis);
+    vc.input_forward = 0.5f;
+    vc.gear = 3;
+    vc.engine_rpm = 3000;
+    const float roll_rpm = 10.0f / 0.35f * 60.0f / (2.0f * 3.14159265f);
+    for (const Entity w : c.wheels) v.scene.world().get<VehicleWheelComponent>(w)->spin_rpm = roll_rpm;
+    v.run(kVehicleDt);
+    VehicleState st = v.world->vehicle_state(c.chassis);
+    REQUIRE(st.valid);
+    CHECK(st.gear == 3);
+    CHECK(st.engine_rpm > 2000.0f);
+    CHECK(v.world->vehicle_input(c.chassis).forward == doctest::Approx(0.5f));
+    for (const auto& w : st.wheels) CHECK(w.rpm > 0.8f * roll_rpm); // rolling from the start (driven on further)
+    v.run(0.5f);
+    st = v.world->vehicle_state(c.chassis);
+    CHECK(st.speed > 9.0f);
+    const int gear = st.gear;
+    const float rpm = st.wheels[0].rpm;
+    // An unrelated edit rebuilds the vehicle; gear, wheel spin and input carry over.
+    v.scene.world().get<VehicleWheelComponent>(c.wheels[1])->grip = 1.1f;
+    v.run(kVehicleDt);
+    st = v.world->vehicle_state(c.chassis);
+    // Jolt's shift-delay timer restarts with the constraint, so an automatic shift that was due
+    // can happen one step early: the gear is the same or one lower, never back in first or neutral.
+    CHECK(st.gear >= std::max(1, gear - 1));
+    CHECK(st.gear <= gear);
+    CHECK(st.wheels[0].rpm == doctest::Approx(rpm).epsilon(0.05));
+    CHECK(v.world->vehicle_input(c.chassis).forward == doctest::Approx(0.5f));
+    // set_vehicle_input still overrides the start input; editing the start input applies it again.
+    v.world->set_vehicle_input(c.chassis, {.brake = 1.0f});
+    v.run(kVehicleDt);
+    CHECK(v.world->vehicle_input(c.chassis).brake == 1.0f);
+    v.scene.world().get<VehicleComponent>(c.chassis)->input_forward = 1.0f;
+    v.run(kVehicleDt);
+    CHECK(v.world->vehicle_input(c.chassis).forward == 1.0f);
+    CHECK(v.world->vehicle_input(c.chassis).brake == 0.0f);
 }

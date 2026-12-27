@@ -629,3 +629,67 @@ TEST_CASE("script: checkpoints keep a character's walk input, pending jump and d
     CHECK(w.character_state(r2).grounded);
     CHECK(host->stats().errors == 0);
 }
+
+TEST_CASE("script: checkpoints keep a vehicle's input, gear, engine speed and wheel spin (ADR-1293)") {
+    TempDir d("gamut_save_vehicle");
+    script::register_components();
+    physics::register_components();
+    d.write("scripts/noop.luau", "local M = {}\nreturn M\n");
+    Scene s;
+    const Entity ground = s.create("Ground");
+    s.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    physics::ColliderComponent gc;
+    gc.size = {400, 1, 400};
+    s.world().add<physics::ColliderComponent>(ground, gc);
+    const Entity car = s.create("Car");
+    s.world().get<Transform>(car)->position = {0, 0.75f, 0};
+    physics::ColliderComponent cc;
+    cc.size = {1.8f, 0.6f, 4.0f};
+    s.world().add<physics::ColliderComponent>(car, cc);
+    physics::RigidBodyComponent rb;
+    rb.mass = 1500;
+    s.world().add<physics::RigidBodyComponent>(car, rb);
+    s.world().add<physics::VehicleComponent>(car);
+    const math::Vec3 at[4] = {{0.9f, -0.3f, 1.4f}, {-0.9f, -0.3f, 1.4f}, {0.9f, -0.3f, -1.4f}, {-0.9f, -0.3f, -1.4f}};
+    for (int i = 0; i < 4; ++i) {
+        const Entity w = s.create("Wheel" + std::to_string(i), car);
+        s.world().get<Transform>(w)->position = at[i];
+        physics::VehicleWheelComponent wc;
+        wc.steer_degrees = i < 2 ? 30.0f : 0.0f;
+        s.world().add<physics::VehicleWheelComponent>(w, wc);
+    }
+    scripted(s, "Logic", "scripts/noop.luau");
+    auto host = make_host(d);
+    auto world = physics::PhysicsWorld::create();
+    REQUIRE(world.ok());
+    gameplay::Simulation sim(1.0f / 60.0f);
+    script::add_script_systems(sim, *host);
+    physics::add_physics_systems(sim, **world);
+    physics::PhysicsWorld& w = **world;
+    for (int i = 0; i < 60; ++i) sim.tick(s, 1.0f / 60.0f);
+    w.set_vehicle_input(car, {.forward = 0.8f, .steer = 0.2f});
+    for (int i = 0; i < 240; ++i) sim.tick(s, 1.0f / 60.0f);
+    const physics::VehicleState saved = w.vehicle_state(car);
+    REQUIRE(saved.valid);
+    REQUIRE(saved.gear >= 2);
+    REQUIRE(saved.speed > 5.0f);
+    REQUIRE(host->checkpoint(s, "drive").ok());
+
+    w.set_vehicle_input(car, {.brake = 1.0f, .handbrake = 1.0f}); // diverge: stop the car
+    for (int i = 0; i < 300; ++i) sim.tick(s, 1.0f / 60.0f);
+    REQUIRE(std::abs(w.vehicle_state(car).speed) < 1.0f);
+    REQUIRE(host->restore(s, "drive").ok());
+    const Entity r = s.find_by_name("Car");
+    sim.tick(s, 1.0f / 60.0f);
+    const physics::VehicleState st = w.vehicle_state(r);
+    REQUIRE(st.valid);
+    CHECK(st.gear == saved.gear);
+    CHECK(st.engine_rpm == doctest::Approx(saved.engine_rpm).epsilon(0.15));
+    CHECK(st.speed == doctest::Approx(saved.speed).epsilon(0.05));
+    REQUIRE(st.wheels.size() == 4);
+    for (std::size_t i = 0; i < 4; ++i) CHECK(st.wheels[i].rpm == doctest::Approx(saved.wheels[i].rpm).epsilon(0.1));
+    CHECK(w.vehicle_input(r).forward == doctest::Approx(0.8f));
+    CHECK(w.vehicle_input(r).steer == doctest::Approx(0.2f));
+    CHECK(w.vehicle_input(r).brake == 0.0f);
+    CHECK(host->stats().errors == 0);
+}

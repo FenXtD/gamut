@@ -88,6 +88,12 @@ void register_components() {
             .field(&VehicleComponent::max_pitch_roll, "max_pitch_roll", {.min = 0, .max = 180, .speed = 1, .tooltip = "degrees; 180 = unlimited"})
             .field(&VehicleComponent::anti_roll, "anti_roll", {.min = 0, .max = 1e6f, .speed = 10, .tooltip = "N/m per axle; 0 = none"})
             .field(&VehicleComponent::player_input, "player_input", {.tooltip = "W/S/A/D, arrows, Space handbrake, gamepad"})
+            .field(&VehicleComponent::input_forward, "input_forward", {.min = -1, .max = 1, .speed = 0.01f, .tooltip = "Throttle the vehicle starts with (checkpoints store the live input)", .advanced = true})
+            .field(&VehicleComponent::input_steer, "input_steer", {.min = -1, .max = 1, .speed = 0.01f, .advanced = true})
+            .field(&VehicleComponent::input_brake, "input_brake", {.min = 0, .max = 1, .speed = 0.01f, .advanced = true})
+            .field(&VehicleComponent::input_handbrake, "input_handbrake", {.min = 0, .max = 1, .speed = 0.01f, .advanced = true})
+            .field(&VehicleComponent::gear, "gear", {.min = -1, .max = 16, .tooltip = "Gear it starts in: -1 reverse, 0 neutral", .advanced = true})
+            .field(&VehicleComponent::engine_rpm, "engine_rpm", {.min = 0, .max = 30000, .speed = 10, .tooltip = "Engine speed it starts with; 0 = idle", .advanced = true})
             .commit();
         scene::Schema<VehicleWheelComponent>("VehicleWheel", "Physics 3D")
             .field(&VehicleWheelComponent::radius, "radius", {.min = 0.01f, .max = 10, .speed = 0.01f})
@@ -102,6 +108,7 @@ void register_components() {
             .field(&VehicleWheelComponent::brake_torque, "brake_torque", {.min = 0, .max = 1e6f, .speed = 10, .tooltip = "N*m"})
             .field(&VehicleWheelComponent::handbrake_torque, "handbrake_torque", {.min = 0, .max = 1e6f, .speed = 10, .tooltip = "N*m"})
             .field(&VehicleWheelComponent::grip, "grip", {.min = 0, .max = 10, .speed = 0.01f, .tooltip = "Scales tyre friction"})
+            .field(&VehicleWheelComponent::spin_rpm, "spin_rpm", {.min = -1e5f, .max = 1e5f, .speed = 1, .tooltip = "Rotation speed it starts with (checkpoints store the live spin)", .advanced = true})
             .commit();
         scene::Schema<RagdollComponent>("Ragdoll", "Physics 3D")
             .enumeration(&RagdollComponent::mode, "mode", {"off", "kinematic", "powered", "passive"},
