@@ -420,8 +420,9 @@ void Editor::save_workspace_if_changed() {
     if (!project_) return;
     const std::uint64_t mask = open_panels();
     if (mask == saved_panels_ && !recent_scenes_dirty_) return;
-    if (mask != saved_panels_) save_preferences();
-    saved_panels_ = mask;
+    const bool panels_changed = mask != saved_panels_;
+    saved_panels_ = mask; // save_preferences writes saved_panels_, so update it first
+    if (panels_changed) save_preferences();
     recent_scenes_dirty_ = false;
     save_project_workspace();
 }
