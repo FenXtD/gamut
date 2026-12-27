@@ -100,6 +100,7 @@ struct InputFrame {
     bool pad{false};
     std::uint16_t pad_buttons{0};
     std::array<std::int16_t, gameplay::kGamepadAxisCount> pad_axes{};
+    math::Vec2 mouse_delta{}; // pointer motion during this frame, in pixels (protocol 8, ADR-1272)
     double view{-1}; // server: session time the client displayed when it sampled this frame
 };
 
@@ -107,6 +108,13 @@ std::int16_t quantize_axis(float v) {
     return static_cast<std::int16_t>(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f));
 }
 float axis_value(std::int16_t q) { return static_cast<float>(q) / 32767.0f; }
+
+// Larger per-frame motion is not a real pointer; finite values are clamped rather than refused.
+constexpr float kMaxMouseDelta = 16384.0f;
+math::Vec2 clamp_mouse_delta(math::Vec2 d) {
+    const auto c = [](float v) { return std::isfinite(v) ? std::clamp(v, -kMaxMouseDelta, kMaxMouseDelta) : 0.0f; };
+    return {c(d.x), c(d.y)};
+}
 
 InputFrame sample(const gameplay::InputSource* in, std::uint32_t seq) {
     InputFrame f;
@@ -116,6 +124,7 @@ InputFrame sample(const gameplay::InputSource* in, std::uint32_t seq) {
         if (in->key_down(kKeys[i])) f.keys.set(static_cast<int>(i));
     for (int b = 0; b < 8; ++b)
         if (in->mouse_down(b)) f.mouse |= static_cast<std::uint8_t>(1u << b);
+    f.mouse_delta = clamp_mouse_delta(in->mouse_delta());
     std::array<float, gameplay::kGamepadAxisCount> axes{};
     for (int p = 0; p < gameplay::kMaxGamepads; ++p) {
         if (!in->gamepad_connected(p)) continue;
@@ -141,8 +150,12 @@ public:
         pad_ = f.pad;
         buttons_ = f.pad_buttons;
         axes_ = f.pad_axes;
+        delta_ = f.mouse_delta;
     }
+    // A tick without a fresh frame repeats the held keys but not the pointer motion: the late
+    // frame still brings its own delta, so the total rotation matches the client's (ADR-1272).
     void hold() {
+        delta_ = {};
         prev_ = cur_;
         prev_mouse_ = mouse_;
         prev_buttons_ = buttons_;
@@ -163,7 +176,7 @@ public:
     [[nodiscard]] bool mouse_down(int b) const override { return b >= 0 && b < 8 && ((mouse_ >> b) & 1); }
     [[nodiscard]] bool mouse_pressed(int b) const override { return mouse_down(b) && !((prev_mouse_ >> b) & 1); }
     [[nodiscard]] math::Vec2 mouse_position() const override { return {}; }
-    [[nodiscard]] math::Vec2 mouse_delta() const override { return {}; }
+    [[nodiscard]] math::Vec2 mouse_delta() const override { return delta_; }
     [[nodiscard]] bool mouse_released(int b) const override {
         return b >= 0 && b < 8 && !((mouse_ >> b) & 1) && ((prev_mouse_ >> b) & 1);
     }
@@ -183,6 +196,7 @@ private:
     bool pad_{false};
     std::uint16_t buttons_{0}, prev_buttons_{0};
     std::array<std::int16_t, gameplay::kGamepadAxisCount> axes_{}, prev_axes_{};
+    math::Vec2 delta_{};
 };
 
 std::vector<std::uint8_t> encode_json(const json::Value& v) {
@@ -1259,12 +1273,17 @@ struct NetServer::Impl {
             frames[i].keys.lo = r.u64();
             frames[i].keys.hi = r.u64();
             frames[i].mouse = r.u8();
-            const std::uint8_t pad = r.u8();
-            if (pad > 1) return violation(c, "malformed input");
-            if (pad) {
+            const std::uint8_t flags = r.u8(); // 1: gamepad, 2: mouse motion (protocol 8)
+            if (flags > 3) return violation(c, "malformed input");
+            if (flags & 1) {
                 frames[i].pad = true;
                 frames[i].pad_buttons = static_cast<std::uint16_t>(r.u16() & ((1u << gameplay::kGamepadButtonCount) - 1));
                 for (auto& a : frames[i].pad_axes) a = static_cast<std::int16_t>(r.u16());
+            }
+            if (flags & 2) {
+                const float dx = r.f32(), dy = r.f32();
+                if (!std::isfinite(dx) || !std::isfinite(dy)) return violation(c, "malformed input");
+                frames[i].mouse_delta = clamp_mouse_delta({dx, dy});
             }
         }
         const double client_time = r.f64();
@@ -1387,6 +1406,7 @@ struct NetServer::Impl {
             m.mouse = static_cast<std::uint8_t>(next.mouse | mouse_pressed);
             m.pad_buttons = static_cast<std::uint16_t>(next.pad_buttons | buttons_pressed);
             m.pad = next.pad || f.pad;
+            m.mouse_delta = clamp_mouse_delta(f.mouse_delta + next.mouse_delta); // no rotation is lost
             f = m;
         }
         c.input.apply(f);
@@ -2618,10 +2638,15 @@ struct NetClient::Impl {
             w.u64(h.keys.lo);
             w.u64(h.keys.hi);
             w.u8(h.mouse);
-            w.u8(h.pad ? 1 : 0);
+            const bool moved = h.mouse_delta.x != 0 || h.mouse_delta.y != 0;
+            w.u8(static_cast<std::uint8_t>((h.pad ? 1 : 0) | (moved ? 2 : 0)));
             if (h.pad) {
                 w.u16(h.pad_buttons);
                 for (const auto a : h.pad_axes) w.u16(static_cast<std::uint16_t>(a));
+            }
+            if (moved) {
+                w.f32(h.mouse_delta.x);
+                w.f32(h.mouse_delta.y);
             }
         }
         w.f64(now);

@@ -706,6 +706,63 @@ TEST_CASE("session: offline scripts see an authoritative local world") {
     CHECK(p.position(player).x > 1.5f);
 }
 
+// A first-person player template on a floor, saved once like arena_file.
+fs::Path first_person_file() {
+    static const fs::Path f = [] {
+        register_all();
+        Scene s;
+        const Entity floor = s.create("Floor");
+        s.world().get<Transform>(floor)->position = {0, -0.5f, 0};
+        s.world().add<physics::RigidBodyComponent>(floor).type = physics::BodyType::Static;
+        s.world().add<physics::ColliderComponent>(floor).size = {60, 1, 60};
+        const Entity player = s.create("Player");
+        s.world().add<NetworkIdentityComponent>(player).player_template = true;
+        auto& fp = s.world().add<script::FirstPersonMovementComponent>(player);
+        fp.head_bob = 0;
+        fp.sway = 0;
+        s.update_transforms();
+        const fs::Path file = script_dir() / "first_person.vscene";
+        REQUIRE(s.save_file(file).ok());
+        return file;
+    }();
+    return f;
+}
+
+TEST_CASE("session: mouse look on a client turns its first-person character on the server (ADR-1272)") {
+    ServerOptions so;
+    so.input_buffer = 1; // merge aggressively: merged frames must keep every frame's motion
+    Session s(first_person_file(), so);
+    LinkConditions lossy;
+    lossy.latency_ms = 30;
+    lossy.jitter_ms = 15;
+    lossy.loss = 0.05f;
+    lossy.seed = 11;
+    NetClient& a = s.add_client("alice", lossy);
+    s.step(60);
+    REQUIRE(a.connected());
+    Peer& pa = *s.peers[0];
+    const Entity local = a.local_player();
+    REQUIRE(pa.scene.world().alive(local));
+    REQUIRE(s.server->clients().size() == 1);
+    const Entity remote = s.server_player(s.server->clients()[0].id);
+    REQUIRE(s.server_peer.scene.world().alive(remote));
+    const auto yaw = [](Scene& sc, Entity e) { return sc.world().get<script::FirstPersonMovementComponent>(e)->yaw; };
+    const float start = yaw(s.server_peer.scene, remote);
+    // 250 frames of uneven motion, 3..9 px right each, then the link settles.
+    float x = 0;
+    for (int i = 0; i < 250; ++i) {
+        x += static_cast<float>(3 + (i * 7) % 7);
+        pa.input.set_mouse_position({x, 0});
+        s.step();
+    }
+    s.step(90);
+    const float client_yaw = yaw(pa.scene, local);
+    CHECK(std::abs(client_yaw - start) > 30.0f); // it did turn
+    const float diff = std::remainder(yaw(s.server_peer.scene, remote) - client_yaw, 360.0f);
+    CHECK(std::abs(diff) < 0.5f);
+    CHECK(s.server->client_diagnostics().at(0).input_merges > 0);
+}
+
 TEST_CASE("session: two clients over a lossy, delayed link play together") {
     Session s;
     LinkConditions lossy;

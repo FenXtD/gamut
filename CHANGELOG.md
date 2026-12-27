@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: a client's mouse motion now reaches the server, so networked first-person characters turn there too instead of drifting from their clients; the network protocol is now version 8 (ADR-1272).
 - Added: compile-time checks pin the layout of every published plugin interface struct, so an accidental ABI change fails the build (ADR-1271).
 - Fixed: Studio's preferences again remember the open panels of the last change; they were written one change behind since File > Open Recent (ADR-1211).
 - Fixed: the UDP transport accepted any number of connections from one address and let peers send 32 MiB packets. Servers now accept at most `UdpOptions::max_peers_per_address` peers per address (8 by default), packets are capped at the 256 KiB send limit, and waiting data per peer at `max_waiting_bytes` (ADR-1270).

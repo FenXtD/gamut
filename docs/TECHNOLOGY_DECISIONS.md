@@ -12669,3 +12669,23 @@ constants. An appended field gets a new pin; changing an existing one means a ne
 **Consequences:** An accidental ABI break fails the build on every CI platform. The checks run
 with the C++ compiler that builds the engine; a plugin built with a different C compiler or
 packing pragma is not covered.
+
+### ADR-1272: Mouse motion in network input
+
+**Status:** Accepted
+
+**Context:** Input frames carried keys, mouse buttons and one merged gamepad, and the server's
+`RemoteInput::mouse_delta()` returned zero. First-person movement turns by `mouse_delta()`, so a
+networked first-person character kept its spawn heading on the server while its client turned:
+the server moved it in the wrong direction and reconciliation kept pulling the client back.
+
+**Decision:** Each input frame carries the mouse motion sampled that frame (two `f32`, clamped to
+16384 px and refused when not finite). The per-frame flags byte that marked a gamepad now also
+marks motion (bit 2), so a frame with a still mouse costs nothing extra. When the server merges
+queued frames it sums their motion, and a held tick (no fresh frame) applies none, so the total
+rotation equals the client's. The protocol version is 8.
+
+**Consequences:** Version-7 clients and servers cannot connect to version 8. The pointer position,
+wheel, touch and typed text still stay on the client. Gamepad look, which scales by the frame dt,
+can still differ when client and server frame rates differ, as can everything else tied to the
+per-frame tick; a fixed network tick is still to come. Reconciliation corrects position only.
