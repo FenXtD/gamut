@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: Ridge Run sample (`samples/ridge_run`): a third-person hike over a `gamut terrain` highland (noise plus a brush recipe, slope-painted grass and rock, foliage trees) to light five hilltop beacons; beacons sit on `terrain.height`, the camera stays above hills, checkpoints keep lit beacons. CTests `gamut_sample_ridge_run` (autopilot lights all five, seed 1 in about 38 s) and `gamut_sample_ridge_run_tests` (4 project tests); shipped in release archives. Terrain and foliage is now Usable (ADR-1354).
 - Added: `gamut terrain <project> --out T.vterrain` makes a terrain from fractal noise, a heightmap file or a flat field, applies a JSON list of brush operations (flatten, stamp, erode, paint, plant, clear and the rest) and paints it by height and slope; deterministic, covered by `gamut_cli_terrain` (ADR-1353).
 - Added: audio occlusion through 2D (Box2D) colliders, traced in the XY plane, and an AcousticMaterial `thickness` that scales a wall's transmission by the path through it (mass law, 6 dB per doubling); `PhysicsWorld::raycast_all_2d` reports every 2D collider a ray enters (ADR-1352).
 - Testing: the text formats fuzzer now plays every dialogue that parses through `DialogueRunner` (random and out-of-range choices, NaN, negative and huge waits, stops, variables) and fuzzes UiText rich-text markup; 300,000 inputs ran clean under ASan and UBSan (ADR-1351).

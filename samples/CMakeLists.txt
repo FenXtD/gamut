@@ -39,6 +39,24 @@ if(GAMUT_BUILD_TESTS)
     set_tests_properties(gamut_sample_arena_tests PROPERTIES LABELS samples TIMEOUT 300
         PASS_REGULAR_EXPRESSION "9 passed, 0 failed, 0 skipped, 0 errors")
 
+    # Ridge Run: the autoplay hiker climbs the generated highlands and lights all five beacons
+    # (terrain heightfield collision, `terrain.height` placement, particles, ADR-1354).
+    add_test(NAME gamut_sample_ridge_run
+        COMMAND ${CMAKE_COMMAND}
+            -DGAMUT=$<TARGET_FILE:gamut_cli>
+            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/ridge_run
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/sample_ridge_run
+            -DSCENE=scenes/autoplay.vscene
+            -DFRAMES=7200
+            -DSEED=1
+            "-DEXPECT=All beacons lit in;Beacons 5 / 5"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sample_test.cmake)
+    set_tests_properties(gamut_sample_ridge_run PROPERTIES LABELS samples TIMEOUT 300)
+    add_test(NAME gamut_sample_ridge_run_tests
+        COMMAND gamut_cli test ${CMAKE_CURRENT_SOURCE_DIR}/ridge_run --junit ${CMAKE_CURRENT_BINARY_DIR}/sample_ridge_run_tests.xml)
+    set_tests_properties(gamut_sample_ridge_run_tests PROPERTIES LABELS samples TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "4 passed, 0 failed, 0 skipped, 0 errors")
+
     # Ruin Runner: the autoplay scene's hero runs and jumps through all three platformer levels.
     add_test(NAME gamut_sample_platformer
         COMMAND ${CMAKE_COMMAND}

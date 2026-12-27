@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXECUTABLES = ["gamut", "gamut_editor", "gamut_player"]
 DOCS = ["README.md", "LICENSE", "CHANGELOG.md", ".github/SECURITY.md"]
 GUIDES = ["GETTING_STARTED.md", "USER_GUIDE.md", "DIAGNOSTICS.md", "KNOWN_LIMITATIONS.md", "PLATFORM_SUPPORT.md", "WEB.md"]
-SAMPLES = ["arena", "dungeon_crawler", "platformer"]
+SAMPLES = ["arena", "dungeon_crawler", "platformer", "ridge_run"]
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$")
 
 

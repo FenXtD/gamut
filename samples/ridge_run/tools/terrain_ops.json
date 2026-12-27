@@ -1,0 +1,18 @@
+{ "ops": [
+  { "mode": "flatten", "x": 0, "z": 0, "radius": 16, "height": 0.235, "falloff": 1.0, "amount": 2 },
+  { "mode": "stamp", "shape": "hill", "x": 30, "z": -22, "radius": 22, "stamp_height": 9, "seed": 1 },
+  { "mode": "stamp", "shape": "hill", "x": -36, "z": -40, "radius": 24, "stamp_height": 11, "seed": 2 },
+  { "mode": "stamp", "shape": "hill", "x": -52, "z": 24, "radius": 24, "stamp_height": 8, "seed": 3 },
+  { "mode": "stamp", "shape": "hill", "x": 12, "z": 52, "radius": 22, "stamp_height": 10, "seed": 4 },
+  { "mode": "stamp", "shape": "hill", "x": 56, "z": 34, "radius": 20, "stamp_height": 12, "seed": 5 },
+  { "mode": "stamp", "shape": "mountain", "x": -70, "z": -72, "radius": 40, "stamp_height": 26, "seed": 6 },
+  { "mode": "stamp", "shape": "mountain", "x": 72, "z": -70, "radius": 36, "stamp_height": 22, "seed": 7 },
+  { "mode": "smooth", "x": 0, "z": 0, "radius": 120, "amount": 1, "strength": 0.6 },
+  { "mode": "auto_paint", "slope_start": 22, "slope_end": 34, "low": 0.0, "high": 1.1 },
+  { "mode": "clear", "x": 0, "z": 0, "radius": 10 },
+  { "mode": "clear", "x": 30, "z": -22, "radius": 6 },
+  { "mode": "clear", "x": -36, "z": -40, "radius": 6 },
+  { "mode": "clear", "x": -52, "z": 24, "radius": 6 },
+  { "mode": "clear", "x": 12, "z": 52, "radius": 6 },
+  { "mode": "clear", "x": 56, "z": 34, "radius": 6 }
+] }

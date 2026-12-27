@@ -25,7 +25,7 @@ Per platform (linux-x86_64, windows-x86_64, macos-arm64), built as RelWithDebInf
 
 | Archive | Contents |
 |---|---|
-| `gamut-X.Y.Z-<platform>.tar.gz` (Windows: `.zip`) | `bin/gamut`, `bin/gamut_editor`, `bin/gamut_player` without debug information; `samples/arena`, `samples/dungeon_crawler`, `samples/platformer`; README, LICENSE, THIRD_PARTY_NOTICES.txt, CHANGELOG, SECURITY, RELEASE_NOTES.md; `docs/` (getting started, user guide, diagnostics, known limitations, platform support) |
+| `gamut-X.Y.Z-<platform>.tar.gz` (Windows: `.zip`) | `bin/gamut`, `bin/gamut_editor`, `bin/gamut_player` without debug information; `samples/arena`, `samples/dungeon_crawler`, `samples/platformer`, `samples/ridge_run`; README, LICENSE, THIRD_PARTY_NOTICES.txt, CHANGELOG, SECURITY, RELEASE_NOTES.md; `docs/` (getting started, user guide, diagnostics, known limitations, platform support) |
 | `gamut-X.Y.Z-<platform>-symbols.tar.gz` (Windows: `.zip`) | Linux: `.build-id/aa/rest.debug` (objcopy `--only-keep-debug`; the stripped binaries carry a `.gnu_debuglink`); macOS: `<exe>.dSYM`; Windows: `<exe>.pdb` |
 
 Plus `gamut-X.Y.Z-sbom.cdx.json` (CycloneDX SBOM from `tools/deps/gamut_deps.py sbom`) and `SHA256SUMS.txt` covering every file.

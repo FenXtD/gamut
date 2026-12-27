@@ -1,0 +1,4156 @@
+{
+  "format": "gamut.scene",
+  "version": 1,
+  "name": "Ridge Run (autoplay)",
+  "entities": [
+    {
+      "uuid": "bd1cb825-7599-4d1b-a6b7-5d263720760a",
+      "name": "Main Camera",
+      "components": {
+        "Camera": {
+          "projection": "perspective",
+          "fov_y": 60,
+          "ortho_height": 10,
+          "near": 0.10000000149011612,
+          "far": 500,
+          "primary": true
+        },
+        "Script": {
+          "script": "scripts/hill_camera.luau",
+          "enabled": true,
+          "properties": {}
+        },
+        "Transform": {
+          "position": [
+            0,
+            14,
+            16
+          ],
+          "rotation": [
+            -0.2030324786901474,
+            0,
+            0,
+            0.9791720509529114
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "66878225-023e-46ad-8443-241ec95363a7",
+      "name": "Sun",
+      "components": {
+        "Light": {
+          "type": "directional",
+          "color": [
+            1,
+            0.9599999785423279,
+            0.8999999761581421,
+            1
+          ],
+          "intensity": 4.5,
+          "range": 10,
+          "shadows": true
+        },
+        "Transform": {
+          "position": [
+            0,
+            10,
+            0
+          ],
+          "rotation": [
+            -0.27254608273506165,
+            -0.40307000279426575,
+            -0.1270957738161087,
+            0.8643494248390198
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "1828e431-bbbf-4b49-aecc-0b398b652ca0",
+      "name": "Environment",
+      "components": {
+        "Environment": {
+          "sky_zenith": [
+            0.18000000715255737,
+            0.36000001430511475,
+            0.75,
+            1
+          ],
+          "sky_horizon": [
+            0.6200000047683716,
+            0.7200000286102295,
+            0.8500000238418579,
+            1
+          ],
+          "ground": [
+            0.2199999988079071,
+            0.20000000298023224,
+            0.18000000715255737,
+            1
+          ],
+          "ambient_intensity": 0.6000000238418579,
+          "draw_sky": true,
+          "clear_color": [
+            0.05000000074505806,
+            0.05000000074505806,
+            0.05999999865889549,
+            1
+          ],
+          "tonemapper": "aces",
+          "exposure": 0.6000000238418579,
+          "exposure_compensation": 0,
+          "auto_exposure": false,
+          "auto_exposure_min_ev": -4,
+          "auto_exposure_max_ev": 6,
+          "saturation": 1,
+          "contrast": 1,
+          "vignette": 0.25,
+          "lens_distortion": 0,
+          "chromatic_aberration": 0,
+          "film_grain": 0,
+          "white_balance": 6500,
+          "white_balance_tint": 0,
+          "bloom_intensity": 0.03999999910593033,
+          "bloom_threshold": 1,
+          "ao_intensity": 1,
+          "ao_radius": 0.6000000238418579,
+          "contact_shadow_length": 0.30000001192092896,
+          "contact_shadow_thickness": 0.25,
+          "shadow_distance": 60,
+          "wind": [
+            2.799999952316284,
+            0,
+            1
+          ],
+          "fog": "exponential_squared",
+          "fog_color": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "fog_start": 12,
+          "fog_end": 400,
+          "fog_density": 0.006,
+          "fog_max_opacity": 1,
+          "fog_from_sky": true,
+          "coverage_amount": 0,
+          "coverage_color": [
+            0.8600000143051147,
+            0.8899999856948853,
+            0.949999988079071,
+            1
+          ],
+          "coverage_roughness": 0.800000011920929,
+          "coverage_slope": 0.550000011920929,
+          "lightmap": "scenes/main.vlightmap",
+          "environment_map": "79c5cde0-59c5-42b1-8c8f-69f900975ee9",
+          "environment_intensity": 1,
+          "environment_rotation": 0,
+          "sky_blur": 0,
+          "physical_sky": false,
+          "atmosphere_density": 1,
+          "atmosphere_haze": 1,
+          "atmosphere_intensity": 1,
+          "atmosphere_tints_sun": true,
+          "volumetric_fog": false,
+          "volumetric_density": 0.019999999552965164,
+          "volumetric_height": 0,
+          "volumetric_falloff": 0.10000000149011612,
+          "volumetric_albedo": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "volumetric_anisotropy": 0.6000000238418579,
+          "volumetric_distance": 80,
+          "volumetric_sun": 1,
+          "volumetric_ambient": 1,
+          "volumetric_local_lights": 1,
+          "volumetric_temporal": 0.8999999761581421,
+          "volumetric_noise": 0,
+          "volumetric_noise_scale": 6,
+          "volumetric_wind": [
+            0.6000000238418579,
+            0,
+            0.25
+          ],
+          "volumetric_self_shadow": 0,
+          "clouds": false,
+          "cloud_coverage": 0.5,
+          "cloud_density": 0.029999999329447746,
+          "cloud_bottom": 1500,
+          "cloud_thickness": 2000,
+          "cloud_size": 4000,
+          "cloud_detail": 0.3499999940395355,
+          "cloud_wind": [
+            10,
+            0,
+            4
+          ],
+          "cloud_anisotropy": 0.6000000238418579,
+          "cloud_sun": 1,
+          "cloud_ambient": 1,
+          "cloud_distance": 30000,
+          "cloud_shadows": 1,
+          "precipitation": "none",
+          "precipitation_intensity": 1,
+          "precipitation_wind": [
+            0,
+            0,
+            0
+          ],
+          "precipitation_radius": 15,
+          "precipitation_size": 0,
+          "precipitation_speed": 0,
+          "precipitation_color": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "precipitation_opacity": 0,
+          "precipitation_brightness": 1,
+          "wetness": 0,
+          "puddles": 0,
+          "puddle_size": 3,
+          "precipitation_ripples": 1,
+          "precipitation_splashes": 1
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "da55aebe-8362-5594-9bed-86b5c097beaf",
+      "name": "Highlands",
+      "components": {
+        "Terrain": {
+          "data": "9518c760-dc89-555e-9804-9084231f1063",
+          "size": [
+            160,
+            40,
+            160
+          ],
+          "layer0_texture": "89bf7840-f653-4a02-8a4b-5d25f024f8ad",
+          "layer0_normal": "85c17507-08f7-4d5c-95db-8b077e147c6f",
+          "layer0_tint": [
+            0.85,
+            0.95,
+            0.8,
+            1
+          ],
+          "layer0_tiling": 48,
+          "layer0_hex": true,
+          "layer1_texture": "f8c194c6-3aa4-465d-a97a-63cb67181eed",
+          "layer1_normal": "86df8765-b674-45ea-9073-8ee93a3cd2df",
+          "layer1_tint": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "layer1_tiling": 32,
+          "layer1_projection": true
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "2fef6712-daaa-5df2-9861-71f68ae47454",
+      "name": "Tree Foliage",
+      "parent": "da55aebe-8362-5594-9bed-86b5c097beaf",
+      "components": {
+        "Foliage": {
+          "layer": 0,
+          "min_weight": 0.5,
+          "density": 0.012,
+          "min_scale": 0.7,
+          "max_scale": 1.15,
+          "max_slope": 28,
+          "offset": -0.1,
+          "draw_distance": 300,
+          "fade_distance": 40,
+          "impostor_distance": 60,
+          "max_instances": 4000,
+          "min_distance": 0.5,
+          "seed": 5
+        },
+        "Tree": {
+          "kind": "branched",
+          "single_mesh": true
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "af5e5106-fcff-5bc4-969f-f6313b914fce",
+      "name": "Beacon 1",
+      "components": {
+        "MeshRenderer": {
+          "primitive": "cylinder",
+          "base_color": [
+            0.2,
+            0.18,
+            0.16,
+            1
+          ],
+          "metallic": 1,
+          "roughness": 0.5,
+          "cast_shadows": true,
+          "visible": true
+        },
+        "Transform": {
+          "position": [
+            30,
+            0,
+            -22
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.9,
+            1.2,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "c13ea585-dcc9-591d-97db-99bbc7bbb593",
+      "name": "Flame",
+      "components": {
+        "ParticleEmitter": {
+          "emitting": false,
+          "loop": true,
+          "world_space": true,
+          "duration": 0,
+          "rate": 70,
+          "burst": 0,
+          "max_particles": 128,
+          "lifetime_min": 0.44999998807907104,
+          "lifetime_max": 0.8500000238418579,
+          "shape": "cone",
+          "radius": 0.20000000298023224,
+          "angle": 12,
+          "box": [
+            1,
+            1,
+            1
+          ],
+          "ring_outward": false,
+          "start_delay": 0,
+          "prewarm": false,
+          "rate_over_distance": 0,
+          "inherit_velocity": 0,
+          "tint_min": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "tint_max": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "force_fields": true,
+          "lights": 0,
+          "light_max": 4,
+          "light_range": 2,
+          "light_intensity": 2,
+          "light_particle_color": true,
+          "light_color": [
+            1,
+            0.6000000238418579,
+            0.30000001192092896,
+            1
+          ],
+          "light_size_range": false,
+          "speed_min": 0.5,
+          "speed_max": 1.100000023841858,
+          "gravity": [
+            0,
+            1.2000000476837158,
+            0
+          ],
+          "drag": 1.2000000476837158,
+          "size_start": 0.5,
+          "size_end": 0.07999999821186066,
+          "size_variation": 0.30000001192092896,
+          "color_start": [
+            1,
+            0.550000011920929,
+            0.1599999964237213,
+            1
+          ],
+          "color_end": [
+            0.800000011920929,
+            0.07999999821186066,
+            0.019999999552965164,
+            0
+          ],
+          "color_over_life": [],
+          "size_over_life": [],
+          "speed_over_life": [],
+          "spin_over_life": [],
+          "intensity": 2.5,
+          "spin_min": -90,
+          "spin_max": 90,
+          "blend": "additive",
+          "texture": null,
+          "builtin_texture": "soft_disc",
+          "softness": 0.15000000596046448,
+          "lit": false,
+          "layer": 0,
+          "seed": 0,
+          "flipbook_columns": 1,
+          "flipbook_rows": 1,
+          "flipbook_frames": 0,
+          "flipbook_fps": 0,
+          "flipbook_random_start": false,
+          "flipbook_blend": false,
+          "velocity_stretch": 0,
+          "trail_lifetime": 0,
+          "trail_min_distance": 0.05000000074505806,
+          "trail_max_points": 16,
+          "trail_width": 1,
+          "trail_width_end": 0,
+          "trail_alpha_end": 0,
+          "trail_billboards": true,
+          "mesh_primitive": "",
+          "mesh_asset": null,
+          "mesh_index": 0,
+          "mesh_material": null,
+          "mesh_cast_shadows": true,
+          "turbulence": 0,
+          "turbulence_frequency": 0.5,
+          "turbulence_speed": 1,
+          "gpu": false,
+          "collision": false,
+          "bounce": 0.4000000059604645,
+          "friction": 0.20000000298023224,
+          "collision_kill": false,
+          "collision_life_loss": 0,
+          "collision_thickness": 0.5,
+          "sub_emitter": null,
+          "sub_emitter_trigger": "death",
+          "sub_emitter_count": 8,
+          "sub_emitter_inherit_velocity": 0,
+          "cull_distance": 0,
+          "lod_distance": 0,
+          "lod_rate": 15,
+          "lod_spawn_scale": 0.5,
+          "offscreen": "simulate"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0.7,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.1,
+            0.9,
+            1.1
+          ]
+        }
+      },
+      "parent": "af5e5106-fcff-5bc4-969f-f6313b914fce"
+    },
+    {
+      "uuid": "53d1497e-b40c-5fb1-8793-14bf3875d147",
+      "name": "Glow",
+      "parent": "af5e5106-fcff-5bc4-969f-f6313b914fce",
+      "components": {
+        "Light": {
+          "type": "point",
+          "color": [
+            1,
+            0.62,
+            0.3,
+            1
+          ],
+          "intensity": 0,
+          "range": 14,
+          "shadows": false
+        },
+        "Transform": {
+          "position": [
+            0,
+            1.6,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "2082bb52-1a9d-5cbc-9632-828e3b3074ed",
+      "name": "Beacon 2",
+      "components": {
+        "MeshRenderer": {
+          "primitive": "cylinder",
+          "base_color": [
+            0.2,
+            0.18,
+            0.16,
+            1
+          ],
+          "metallic": 1,
+          "roughness": 0.5,
+          "cast_shadows": true,
+          "visible": true
+        },
+        "Transform": {
+          "position": [
+            -36,
+            0,
+            -40
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.9,
+            1.2,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "6df60c01-2e45-5da5-ba55-d311d7be0725",
+      "name": "Flame",
+      "components": {
+        "ParticleEmitter": {
+          "emitting": false,
+          "loop": true,
+          "world_space": true,
+          "duration": 0,
+          "rate": 70,
+          "burst": 0,
+          "max_particles": 128,
+          "lifetime_min": 0.44999998807907104,
+          "lifetime_max": 0.8500000238418579,
+          "shape": "cone",
+          "radius": 0.20000000298023224,
+          "angle": 12,
+          "box": [
+            1,
+            1,
+            1
+          ],
+          "ring_outward": false,
+          "start_delay": 0,
+          "prewarm": false,
+          "rate_over_distance": 0,
+          "inherit_velocity": 0,
+          "tint_min": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "tint_max": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "force_fields": true,
+          "lights": 0,
+          "light_max": 4,
+          "light_range": 2,
+          "light_intensity": 2,
+          "light_particle_color": true,
+          "light_color": [
+            1,
+            0.6000000238418579,
+            0.30000001192092896,
+            1
+          ],
+          "light_size_range": false,
+          "speed_min": 0.5,
+          "speed_max": 1.100000023841858,
+          "gravity": [
+            0,
+            1.2000000476837158,
+            0
+          ],
+          "drag": 1.2000000476837158,
+          "size_start": 0.5,
+          "size_end": 0.07999999821186066,
+          "size_variation": 0.30000001192092896,
+          "color_start": [
+            1,
+            0.550000011920929,
+            0.1599999964237213,
+            1
+          ],
+          "color_end": [
+            0.800000011920929,
+            0.07999999821186066,
+            0.019999999552965164,
+            0
+          ],
+          "color_over_life": [],
+          "size_over_life": [],
+          "speed_over_life": [],
+          "spin_over_life": [],
+          "intensity": 2.5,
+          "spin_min": -90,
+          "spin_max": 90,
+          "blend": "additive",
+          "texture": null,
+          "builtin_texture": "soft_disc",
+          "softness": 0.15000000596046448,
+          "lit": false,
+          "layer": 0,
+          "seed": 0,
+          "flipbook_columns": 1,
+          "flipbook_rows": 1,
+          "flipbook_frames": 0,
+          "flipbook_fps": 0,
+          "flipbook_random_start": false,
+          "flipbook_blend": false,
+          "velocity_stretch": 0,
+          "trail_lifetime": 0,
+          "trail_min_distance": 0.05000000074505806,
+          "trail_max_points": 16,
+          "trail_width": 1,
+          "trail_width_end": 0,
+          "trail_alpha_end": 0,
+          "trail_billboards": true,
+          "mesh_primitive": "",
+          "mesh_asset": null,
+          "mesh_index": 0,
+          "mesh_material": null,
+          "mesh_cast_shadows": true,
+          "turbulence": 0,
+          "turbulence_frequency": 0.5,
+          "turbulence_speed": 1,
+          "gpu": false,
+          "collision": false,
+          "bounce": 0.4000000059604645,
+          "friction": 0.20000000298023224,
+          "collision_kill": false,
+          "collision_life_loss": 0,
+          "collision_thickness": 0.5,
+          "sub_emitter": null,
+          "sub_emitter_trigger": "death",
+          "sub_emitter_count": 8,
+          "sub_emitter_inherit_velocity": 0,
+          "cull_distance": 0,
+          "lod_distance": 0,
+          "lod_rate": 15,
+          "lod_spawn_scale": 0.5,
+          "offscreen": "simulate"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0.7,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.1,
+            0.9,
+            1.1
+          ]
+        }
+      },
+      "parent": "2082bb52-1a9d-5cbc-9632-828e3b3074ed"
+    },
+    {
+      "uuid": "2d7591e4-ab96-5150-b696-b2979397bd6a",
+      "name": "Glow",
+      "parent": "2082bb52-1a9d-5cbc-9632-828e3b3074ed",
+      "components": {
+        "Light": {
+          "type": "point",
+          "color": [
+            1,
+            0.62,
+            0.3,
+            1
+          ],
+          "intensity": 0,
+          "range": 14,
+          "shadows": false
+        },
+        "Transform": {
+          "position": [
+            0,
+            1.6,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "1077f139-c9ed-5d85-b1a9-49fffb93bf42",
+      "name": "Beacon 3",
+      "components": {
+        "MeshRenderer": {
+          "primitive": "cylinder",
+          "base_color": [
+            0.2,
+            0.18,
+            0.16,
+            1
+          ],
+          "metallic": 1,
+          "roughness": 0.5,
+          "cast_shadows": true,
+          "visible": true
+        },
+        "Transform": {
+          "position": [
+            -52,
+            0,
+            24
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.9,
+            1.2,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "ffb3e3b7-2342-58bb-a39f-e22dfb2e4f76",
+      "name": "Flame",
+      "components": {
+        "ParticleEmitter": {
+          "emitting": false,
+          "loop": true,
+          "world_space": true,
+          "duration": 0,
+          "rate": 70,
+          "burst": 0,
+          "max_particles": 128,
+          "lifetime_min": 0.44999998807907104,
+          "lifetime_max": 0.8500000238418579,
+          "shape": "cone",
+          "radius": 0.20000000298023224,
+          "angle": 12,
+          "box": [
+            1,
+            1,
+            1
+          ],
+          "ring_outward": false,
+          "start_delay": 0,
+          "prewarm": false,
+          "rate_over_distance": 0,
+          "inherit_velocity": 0,
+          "tint_min": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "tint_max": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "force_fields": true,
+          "lights": 0,
+          "light_max": 4,
+          "light_range": 2,
+          "light_intensity": 2,
+          "light_particle_color": true,
+          "light_color": [
+            1,
+            0.6000000238418579,
+            0.30000001192092896,
+            1
+          ],
+          "light_size_range": false,
+          "speed_min": 0.5,
+          "speed_max": 1.100000023841858,
+          "gravity": [
+            0,
+            1.2000000476837158,
+            0
+          ],
+          "drag": 1.2000000476837158,
+          "size_start": 0.5,
+          "size_end": 0.07999999821186066,
+          "size_variation": 0.30000001192092896,
+          "color_start": [
+            1,
+            0.550000011920929,
+            0.1599999964237213,
+            1
+          ],
+          "color_end": [
+            0.800000011920929,
+            0.07999999821186066,
+            0.019999999552965164,
+            0
+          ],
+          "color_over_life": [],
+          "size_over_life": [],
+          "speed_over_life": [],
+          "spin_over_life": [],
+          "intensity": 2.5,
+          "spin_min": -90,
+          "spin_max": 90,
+          "blend": "additive",
+          "texture": null,
+          "builtin_texture": "soft_disc",
+          "softness": 0.15000000596046448,
+          "lit": false,
+          "layer": 0,
+          "seed": 0,
+          "flipbook_columns": 1,
+          "flipbook_rows": 1,
+          "flipbook_frames": 0,
+          "flipbook_fps": 0,
+          "flipbook_random_start": false,
+          "flipbook_blend": false,
+          "velocity_stretch": 0,
+          "trail_lifetime": 0,
+          "trail_min_distance": 0.05000000074505806,
+          "trail_max_points": 16,
+          "trail_width": 1,
+          "trail_width_end": 0,
+          "trail_alpha_end": 0,
+          "trail_billboards": true,
+          "mesh_primitive": "",
+          "mesh_asset": null,
+          "mesh_index": 0,
+          "mesh_material": null,
+          "mesh_cast_shadows": true,
+          "turbulence": 0,
+          "turbulence_frequency": 0.5,
+          "turbulence_speed": 1,
+          "gpu": false,
+          "collision": false,
+          "bounce": 0.4000000059604645,
+          "friction": 0.20000000298023224,
+          "collision_kill": false,
+          "collision_life_loss": 0,
+          "collision_thickness": 0.5,
+          "sub_emitter": null,
+          "sub_emitter_trigger": "death",
+          "sub_emitter_count": 8,
+          "sub_emitter_inherit_velocity": 0,
+          "cull_distance": 0,
+          "lod_distance": 0,
+          "lod_rate": 15,
+          "lod_spawn_scale": 0.5,
+          "offscreen": "simulate"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0.7,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.1,
+            0.9,
+            1.1
+          ]
+        }
+      },
+      "parent": "1077f139-c9ed-5d85-b1a9-49fffb93bf42"
+    },
+    {
+      "uuid": "4366cc82-b31c-59d0-9675-f3aff4e1f4c7",
+      "name": "Glow",
+      "parent": "1077f139-c9ed-5d85-b1a9-49fffb93bf42",
+      "components": {
+        "Light": {
+          "type": "point",
+          "color": [
+            1,
+            0.62,
+            0.3,
+            1
+          ],
+          "intensity": 0,
+          "range": 14,
+          "shadows": false
+        },
+        "Transform": {
+          "position": [
+            0,
+            1.6,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "e45f375a-f855-5568-a09c-aa3fae4ca349",
+      "name": "Beacon 4",
+      "components": {
+        "MeshRenderer": {
+          "primitive": "cylinder",
+          "base_color": [
+            0.2,
+            0.18,
+            0.16,
+            1
+          ],
+          "metallic": 1,
+          "roughness": 0.5,
+          "cast_shadows": true,
+          "visible": true
+        },
+        "Transform": {
+          "position": [
+            12,
+            0,
+            52
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.9,
+            1.2,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "00ddb94a-8628-5010-a884-edea37aabba5",
+      "name": "Flame",
+      "components": {
+        "ParticleEmitter": {
+          "emitting": false,
+          "loop": true,
+          "world_space": true,
+          "duration": 0,
+          "rate": 70,
+          "burst": 0,
+          "max_particles": 128,
+          "lifetime_min": 0.44999998807907104,
+          "lifetime_max": 0.8500000238418579,
+          "shape": "cone",
+          "radius": 0.20000000298023224,
+          "angle": 12,
+          "box": [
+            1,
+            1,
+            1
+          ],
+          "ring_outward": false,
+          "start_delay": 0,
+          "prewarm": false,
+          "rate_over_distance": 0,
+          "inherit_velocity": 0,
+          "tint_min": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "tint_max": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "force_fields": true,
+          "lights": 0,
+          "light_max": 4,
+          "light_range": 2,
+          "light_intensity": 2,
+          "light_particle_color": true,
+          "light_color": [
+            1,
+            0.6000000238418579,
+            0.30000001192092896,
+            1
+          ],
+          "light_size_range": false,
+          "speed_min": 0.5,
+          "speed_max": 1.100000023841858,
+          "gravity": [
+            0,
+            1.2000000476837158,
+            0
+          ],
+          "drag": 1.2000000476837158,
+          "size_start": 0.5,
+          "size_end": 0.07999999821186066,
+          "size_variation": 0.30000001192092896,
+          "color_start": [
+            1,
+            0.550000011920929,
+            0.1599999964237213,
+            1
+          ],
+          "color_end": [
+            0.800000011920929,
+            0.07999999821186066,
+            0.019999999552965164,
+            0
+          ],
+          "color_over_life": [],
+          "size_over_life": [],
+          "speed_over_life": [],
+          "spin_over_life": [],
+          "intensity": 2.5,
+          "spin_min": -90,
+          "spin_max": 90,
+          "blend": "additive",
+          "texture": null,
+          "builtin_texture": "soft_disc",
+          "softness": 0.15000000596046448,
+          "lit": false,
+          "layer": 0,
+          "seed": 0,
+          "flipbook_columns": 1,
+          "flipbook_rows": 1,
+          "flipbook_frames": 0,
+          "flipbook_fps": 0,
+          "flipbook_random_start": false,
+          "flipbook_blend": false,
+          "velocity_stretch": 0,
+          "trail_lifetime": 0,
+          "trail_min_distance": 0.05000000074505806,
+          "trail_max_points": 16,
+          "trail_width": 1,
+          "trail_width_end": 0,
+          "trail_alpha_end": 0,
+          "trail_billboards": true,
+          "mesh_primitive": "",
+          "mesh_asset": null,
+          "mesh_index": 0,
+          "mesh_material": null,
+          "mesh_cast_shadows": true,
+          "turbulence": 0,
+          "turbulence_frequency": 0.5,
+          "turbulence_speed": 1,
+          "gpu": false,
+          "collision": false,
+          "bounce": 0.4000000059604645,
+          "friction": 0.20000000298023224,
+          "collision_kill": false,
+          "collision_life_loss": 0,
+          "collision_thickness": 0.5,
+          "sub_emitter": null,
+          "sub_emitter_trigger": "death",
+          "sub_emitter_count": 8,
+          "sub_emitter_inherit_velocity": 0,
+          "cull_distance": 0,
+          "lod_distance": 0,
+          "lod_rate": 15,
+          "lod_spawn_scale": 0.5,
+          "offscreen": "simulate"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0.7,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.1,
+            0.9,
+            1.1
+          ]
+        }
+      },
+      "parent": "e45f375a-f855-5568-a09c-aa3fae4ca349"
+    },
+    {
+      "uuid": "448db1ac-a855-5262-9ca7-ec2434dd1a9d",
+      "name": "Glow",
+      "parent": "e45f375a-f855-5568-a09c-aa3fae4ca349",
+      "components": {
+        "Light": {
+          "type": "point",
+          "color": [
+            1,
+            0.62,
+            0.3,
+            1
+          ],
+          "intensity": 0,
+          "range": 14,
+          "shadows": false
+        },
+        "Transform": {
+          "position": [
+            0,
+            1.6,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "42ff1397-212a-5b6d-8207-d41aaa51d8d4",
+      "name": "Beacon 5",
+      "components": {
+        "MeshRenderer": {
+          "primitive": "cylinder",
+          "base_color": [
+            0.2,
+            0.18,
+            0.16,
+            1
+          ],
+          "metallic": 1,
+          "roughness": 0.5,
+          "cast_shadows": true,
+          "visible": true
+        },
+        "Transform": {
+          "position": [
+            56,
+            0,
+            34
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.9,
+            1.2,
+            0.9
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "726cf3c8-4df7-5c52-90af-ef0ca0df27e9",
+      "name": "Flame",
+      "components": {
+        "ParticleEmitter": {
+          "emitting": false,
+          "loop": true,
+          "world_space": true,
+          "duration": 0,
+          "rate": 70,
+          "burst": 0,
+          "max_particles": 128,
+          "lifetime_min": 0.44999998807907104,
+          "lifetime_max": 0.8500000238418579,
+          "shape": "cone",
+          "radius": 0.20000000298023224,
+          "angle": 12,
+          "box": [
+            1,
+            1,
+            1
+          ],
+          "ring_outward": false,
+          "start_delay": 0,
+          "prewarm": false,
+          "rate_over_distance": 0,
+          "inherit_velocity": 0,
+          "tint_min": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "tint_max": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "force_fields": true,
+          "lights": 0,
+          "light_max": 4,
+          "light_range": 2,
+          "light_intensity": 2,
+          "light_particle_color": true,
+          "light_color": [
+            1,
+            0.6000000238418579,
+            0.30000001192092896,
+            1
+          ],
+          "light_size_range": false,
+          "speed_min": 0.5,
+          "speed_max": 1.100000023841858,
+          "gravity": [
+            0,
+            1.2000000476837158,
+            0
+          ],
+          "drag": 1.2000000476837158,
+          "size_start": 0.5,
+          "size_end": 0.07999999821186066,
+          "size_variation": 0.30000001192092896,
+          "color_start": [
+            1,
+            0.550000011920929,
+            0.1599999964237213,
+            1
+          ],
+          "color_end": [
+            0.800000011920929,
+            0.07999999821186066,
+            0.019999999552965164,
+            0
+          ],
+          "color_over_life": [],
+          "size_over_life": [],
+          "speed_over_life": [],
+          "spin_over_life": [],
+          "intensity": 2.5,
+          "spin_min": -90,
+          "spin_max": 90,
+          "blend": "additive",
+          "texture": null,
+          "builtin_texture": "soft_disc",
+          "softness": 0.15000000596046448,
+          "lit": false,
+          "layer": 0,
+          "seed": 0,
+          "flipbook_columns": 1,
+          "flipbook_rows": 1,
+          "flipbook_frames": 0,
+          "flipbook_fps": 0,
+          "flipbook_random_start": false,
+          "flipbook_blend": false,
+          "velocity_stretch": 0,
+          "trail_lifetime": 0,
+          "trail_min_distance": 0.05000000074505806,
+          "trail_max_points": 16,
+          "trail_width": 1,
+          "trail_width_end": 0,
+          "trail_alpha_end": 0,
+          "trail_billboards": true,
+          "mesh_primitive": "",
+          "mesh_asset": null,
+          "mesh_index": 0,
+          "mesh_material": null,
+          "mesh_cast_shadows": true,
+          "turbulence": 0,
+          "turbulence_frequency": 0.5,
+          "turbulence_speed": 1,
+          "gpu": false,
+          "collision": false,
+          "bounce": 0.4000000059604645,
+          "friction": 0.20000000298023224,
+          "collision_kill": false,
+          "collision_life_loss": 0,
+          "collision_thickness": 0.5,
+          "sub_emitter": null,
+          "sub_emitter_trigger": "death",
+          "sub_emitter_count": 8,
+          "sub_emitter_inherit_velocity": 0,
+          "cull_distance": 0,
+          "lod_distance": 0,
+          "lod_rate": 15,
+          "lod_spawn_scale": 0.5,
+          "offscreen": "simulate"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0.7,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1.1,
+            0.9,
+            1.1
+          ]
+        }
+      },
+      "parent": "42ff1397-212a-5b6d-8207-d41aaa51d8d4"
+    },
+    {
+      "uuid": "4a6da22a-eeb3-5e2f-96d4-99358b3c8fe5",
+      "name": "Glow",
+      "parent": "42ff1397-212a-5b6d-8207-d41aaa51d8d4",
+      "components": {
+        "Light": {
+          "type": "point",
+          "color": [
+            1,
+            0.62,
+            0.3,
+            1
+          ],
+          "intensity": 0,
+          "range": 14,
+          "shadows": false
+        },
+        "Transform": {
+          "position": [
+            0,
+            1.6,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "10efb840-c3f7-4037-a80c-8af65cb3a2fa",
+      "name": "Player",
+      "components": {
+        "CharacterController": {
+          "radius": 0.699999988079071,
+          "height": 1.399999976158142,
+          "max_slope": 50,
+          "step_height": 0.3499999940395355,
+          "gravity_scale": 1,
+          "mass": 70,
+          "push_force": 400,
+          "air_control": 0.30000001192092896,
+          "layer": 0,
+          "mask": 65535,
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "walk": [
+            0,
+            0,
+            0
+          ],
+          "jump": 0
+        },
+        "FoliageBender": {
+          "radius": 0.699999988079071,
+          "enabled": true
+        },
+        "Perceptible": {
+          "team": 1,
+          "height": 1,
+          "enabled": true
+        },
+        "Script": {
+          "script": "scripts/hiker.luau",
+          "enabled": true,
+          "properties": {
+            "autopilot": true
+          }
+        },
+        "Transform": {
+          "position": [
+            0,
+            4,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "4739707b-7d5e-434d-96d0-53e2bc35d19d",
+      "name": "Robot",
+      "parent": "10efb840-c3f7-4037-a80c-8af65cb3a2fa",
+      "components": {
+        "Animator": {
+          "model": "d3c0dd7a-09e5-4bf7-b5e0-590c03cb3d60",
+          "clip_source": null,
+          "bone_map": "",
+          "clip": "Idle",
+          "controller": "anim/characters/gamut_locomotion.vanim",
+          "playing": true,
+          "loop": true,
+          "speed": 1,
+          "crossfade": 0.20000000298023224,
+          "time": 0,
+          "apply_root_motion": true,
+          "detail_lod_tier": 2,
+          "detail_fade": 0.30000001192092896
+        },
+        "Expression": {
+          "enabled": true,
+          "emotion": "neutral",
+          "intensity": 1,
+          "blend_time": 0.3499999940395355,
+          "asymmetry": 0.10000000149011612,
+          "idle_motion": true,
+          "speech_mouth": 0.5,
+          "head": true,
+          "gaze": true,
+          "weight": 1,
+          "seed": 0
+        },
+        "Eyes": {
+          "enabled": true,
+          "weight": 1,
+          "blink": true,
+          "blink_rate": 17,
+          "blink_duration": 0.23999999463558197,
+          "partial_blinks": 0.15000000596046448,
+          "double_blinks": 0.07999999821186066,
+          "gaze_blinks": 0.5,
+          "own_blinks": true,
+          "look": true,
+          "target": null,
+          "attend_tag": "",
+          "attention_range": 6,
+          "wander": 12,
+          "micro_saccades": true,
+          "eye_yaw_limit": 32,
+          "eye_pitch_limit": 24,
+          "head_follow": 0.44999998807907104,
+          "head_speed": 0.2800000011920929,
+          "lids_follow": 0.6000000238418579,
+          "gaze_aversion": 0.25,
+          "speaking_aversion": 0.550000011920929,
+          "eye_left": "Eye.L",
+          "eye_right": "Eye.R",
+          "head_bone": "Head",
+          "neck_bone": "Neck",
+          "seed": 0
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.8529411554336548,
+            0.8529411554336548,
+            0.8529411554336548
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "d46ef7db-acf4-4e27-93ca-923d6daec167",
+      "name": "Dust",
+      "parent": "10efb840-c3f7-4037-a80c-8af65cb3a2fa",
+      "components": {
+        "ParticleEmitter": {
+          "emitting": false,
+          "loop": true,
+          "world_space": true,
+          "duration": 0,
+          "rate": 20,
+          "burst": 0,
+          "max_particles": 64,
+          "lifetime_min": 0.44999998807907104,
+          "lifetime_max": 0.800000011920929,
+          "shape": "cone",
+          "radius": 0.3499999940395355,
+          "angle": 80,
+          "box": [
+            1,
+            1,
+            1
+          ],
+          "ring_outward": false,
+          "start_delay": 0,
+          "prewarm": false,
+          "rate_over_distance": 0,
+          "inherit_velocity": 0,
+          "tint_min": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "tint_max": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "force_fields": true,
+          "lights": 0,
+          "light_max": 4,
+          "light_range": 2,
+          "light_intensity": 2,
+          "light_particle_color": true,
+          "light_color": [
+            1,
+            0.6000000238418579,
+            0.30000001192092896,
+            1
+          ],
+          "light_size_range": false,
+          "speed_min": 0.800000011920929,
+          "speed_max": 1.7999999523162842,
+          "gravity": [
+            0,
+            0.4000000059604645,
+            0
+          ],
+          "drag": 3,
+          "size_start": 0.25,
+          "size_end": 0.699999988079071,
+          "size_variation": 0.4000000059604645,
+          "color_start": [
+            0.6200000047683716,
+            0.6000000238418579,
+            0.5600000023841858,
+            0.44999998807907104
+          ],
+          "color_end": [
+            0.6200000047683716,
+            0.6000000238418579,
+            0.5600000023841858,
+            0
+          ],
+          "color_over_life": [],
+          "size_over_life": [],
+          "speed_over_life": [],
+          "spin_over_life": [],
+          "intensity": 1,
+          "spin_min": -60,
+          "spin_max": 60,
+          "blend": "alpha",
+          "texture": null,
+          "builtin_texture": "soft_disc",
+          "softness": 0.25,
+          "lit": false,
+          "layer": 0,
+          "seed": 0,
+          "flipbook_columns": 1,
+          "flipbook_rows": 1,
+          "flipbook_frames": 0,
+          "flipbook_fps": 0,
+          "flipbook_random_start": false,
+          "flipbook_blend": false,
+          "velocity_stretch": 0,
+          "trail_lifetime": 0,
+          "trail_min_distance": 0.05000000074505806,
+          "trail_max_points": 16,
+          "trail_width": 1,
+          "trail_width_end": 0,
+          "trail_alpha_end": 0,
+          "trail_billboards": true,
+          "mesh_primitive": "",
+          "mesh_asset": null,
+          "mesh_index": 0,
+          "mesh_material": null,
+          "mesh_cast_shadows": true,
+          "turbulence": 0,
+          "turbulence_frequency": 0.5,
+          "turbulence_speed": 1,
+          "gpu": false,
+          "collision": false,
+          "bounce": 0.4000000059604645,
+          "friction": 0.20000000298023224,
+          "collision_kill": false,
+          "collision_life_loss": 0,
+          "collision_thickness": 0.5,
+          "sub_emitter": null,
+          "sub_emitter_trigger": "death",
+          "sub_emitter_count": 8,
+          "sub_emitter_inherit_velocity": 0,
+          "cull_distance": 0,
+          "lod_distance": 0,
+          "lod_rate": 15,
+          "lod_spawn_scale": 0.5,
+          "offscreen": "simulate"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0.05000000074505806,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "acad9311-d2d1-4c42-8ca1-a3c92c31efd2",
+      "name": "Rig",
+      "parent": "4739707b-7d5e-434d-96d0-53e2bc35d19d",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "b4a76b3b-edbf-45ac-aaf1-7a050ccef1f5",
+      "name": "MannequinM_Body",
+      "parent": "acad9311-d2d1-4c42-8ca1-a3c92c31efd2",
+      "components": {
+        "MeshRenderer": {
+          "mesh": "d3c0dd7a-09e5-4bf7-b5e0-590c03cb3d60",
+          "mesh_index": 0,
+          "base_color": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "metallic": 0,
+          "roughness": 0.5,
+          "cast_shadows": true,
+          "visible": true
+        },
+        "SkinnedMesh": {
+          "skeleton": "4739707b-7d5e-434d-96d0-53e2bc35d19d",
+          "skin": 0,
+          "method": "linear"
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "f016ac70-2e4b-4d16-a0ed-764c004bc79a",
+      "name": "Socket.Root",
+      "parent": "acad9311-d2d1-4c42-8ca1-a3c92c31efd2",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "6e437586-7a7f-46f2-89a4-01224609c186",
+      "name": "Hips",
+      "parent": "acad9311-d2d1-4c42-8ca1-a3c92c31efd2",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0.9786011576652527,
+            0.0031535890884697437
+          ],
+          "rotation": [
+            -0.17401912808418274,
+            -4.022060521504938e-19,
+            -4.022060521504938e-19,
+            0.984742283821106
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "cb152f5d-52d3-4bc5-8d9d-5e334f8e0087",
+      "name": "Spine",
+      "parent": "6e437586-7a7f-46f2-89a4-01224609c186",
+      "components": {
+        "Transform": {
+          "position": [
+            -1.8495763631574843e-35,
+            0.09621281176805496,
+            -2.7582906212251838e-18
+          ],
+          "rotation": [
+            0.17513857781887054,
+            6.739742520014421e-19,
+            7.895318488641946e-19,
+            0.9845438003540039
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "12235a5f-2f98-453e-9915-3e914d74ac14",
+      "name": "UpperLeg.L",
+      "parent": "6e437586-7a7f-46f2-89a4-01224609c186",
+      "components": {
+        "Transform": {
+          "position": [
+            0.1121833324432373,
+            -0.001059102127328515,
+            -0.012141041457653046
+          ],
+          "rotation": [
+            -0.9906754493713379,
+            -0.013801058754324913,
+            -0.01972576417028904,
+            0.13409903645515442
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "309442d1-3dd7-4ebc-bc2e-5b3afa9b34d9",
+      "name": "UpperLeg.R",
+      "parent": "6e437586-7a7f-46f2-89a4-01224609c186",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.1121833324432373,
+            -0.001059102127328515,
+            -0.012141041457653046
+          ],
+          "rotation": [
+            -0.9906754493713379,
+            0.013801058754324913,
+            0.01972576417028904,
+            0.13409903645515442
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "df6faf05-bfe4-4a03-b3d3-e4f608f13558",
+      "name": "Socket.Hip.L",
+      "parent": "6e437586-7a7f-46f2-89a4-01224609c186",
+      "components": {
+        "Transform": {
+          "position": [
+            0.17950314283370972,
+            -0.018788693472743034,
+            -0.006854559760540724
+          ],
+          "rotation": [
+            0.17401912808418274,
+            4.022060521504938e-19,
+            4.022060521504938e-19,
+            0.984742283821106
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "70b9f91b-52dc-4e5b-9719-3baf15a658e8",
+      "name": "Socket.Hip.R",
+      "parent": "6e437586-7a7f-46f2-89a4-01224609c186",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.17950314283370972,
+            -0.018788693472743034,
+            -0.006854559760540724
+          ],
+          "rotation": [
+            0.17401912808418274,
+            4.022060521504938e-19,
+            4.022060521504938e-19,
+            0.984742283821106
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "6e293e1c-6591-46d2-8ab1-936515e448f4",
+      "name": "Chest",
+      "parent": "cb152f5d-52d3-4bc5-8d9d-5e334f8e0087",
+      "components": {
+        "Transform": {
+          "position": [
+            2.450386815037936e-36,
+            0.13414506614208221,
+            7.334756075295506e-18
+          ],
+          "rotation": [
+            0.057032544165849686,
+            -3.535526843874084e-19,
+            -3.1462075677335245e-19,
+            0.9983723759651184
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "3c828567-bf88-416e-a4f4-95fa82368b40",
+      "name": "LowerLeg.L",
+      "parent": "12235a5f-2f98-453e-9915-3e914d74ac14",
+      "components": {
+        "Transform": {
+          "position": [
+            -2.506457965275252e-18,
+            0.44024959206581116,
+            8.605539753726431e-17
+          ],
+          "rotation": [
+            0.05369943007826805,
+            0.0019460935145616531,
+            -3.576267044991255e-05,
+            0.9985552430152893
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "43d9abc7-e495-4f8a-982a-3cdfb2423467",
+      "name": "UpperLegTwist.L",
+      "parent": "12235a5f-2f98-453e-9915-3e914d74ac14",
+      "components": {
+        "Transform": {
+          "position": [
+            -1.253228982637626e-18,
+            0.22012479603290558,
+            4.3027698768632156e-17
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "02a6e833-1302-44b4-8d5e-3b88d9cbf6b9",
+      "name": "LowerLeg.R",
+      "parent": "309442d1-3dd7-4ebc-bc2e-5b3afa9b34d9",
+      "components": {
+        "Transform": {
+          "position": [
+            2.506457965275252e-18,
+            0.44024959206581116,
+            8.605539753726431e-17
+          ],
+          "rotation": [
+            0.05369943007826805,
+            -0.0019460935145616531,
+            3.576267044991255e-05,
+            0.9985552430152893
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "fe455e0c-7539-4263-abda-f1947bee110e",
+      "name": "UpperLegTwist.R",
+      "parent": "309442d1-3dd7-4ebc-bc2e-5b3afa9b34d9",
+      "components": {
+        "Transform": {
+          "position": [
+            1.253228982637626e-18,
+            0.22012479603290558,
+            4.3027698768632156e-17
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "4091ea85-32c8-435c-b058-dbd7972e32d2",
+      "name": "Neck",
+      "parent": "6e293e1c-6591-46d2-8ab1-936515e448f4",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0.35694605112075806,
+            2.2549663145328456e-17
+          ],
+          "rotation": [
+            0.11991145461797714,
+            0,
+            0,
+            0.9927846193313599
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "0089b4cf-9913-4f91-8b73-7aaf6d437150",
+      "name": "Shoulder.L",
+      "parent": "6e293e1c-6591-46d2-8ab1-936515e448f4",
+      "components": {
+        "Transform": {
+          "position": [
+            0.023549383506178856,
+            0.2817574143409729,
+            0.020038118585944176
+          ],
+          "rotation": [
+            -0.6193056702613831,
+            -0.5124132037162781,
+            -0.4559881091117859,
+            0.38205772638320923
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "7558ed47-8d3c-4af2-a458-42f39d2f5e0a",
+      "name": "Shoulder.R",
+      "parent": "6e293e1c-6591-46d2-8ab1-936515e448f4",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.023549383506178856,
+            0.2817574143409729,
+            0.020038118585944176
+          ],
+          "rotation": [
+            -0.6193056702613831,
+            0.5124132037162781,
+            0.4559881091117859,
+            0.38205772638320923
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "ff97c285-f064-4437-81df-a08fb837e4f8",
+      "name": "Socket.Back",
+      "parent": "6e293e1c-6591-46d2-8ab1-936515e448f4",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0.07166416198015213,
+            -0.07595078647136688
+          ],
+          "rotation": [
+            -0.058167558163404465,
+            0,
+            0,
+            0.9983068704605103
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "e0076d8a-9af7-44c7-a7ee-f05629279580",
+      "name": "Foot.L",
+      "parent": "3c828567-bf88-416e-a4f4-95fa82368b40",
+      "components": {
+        "Transform": {
+          "position": [
+            -5.2887438552996805e-18,
+            0.45993006229400635,
+            4.9671772267335685e-17
+          ],
+          "rotation": [
+            -0.5617522597312927,
+            0.17935654520988464,
+            -0.2047627866268158,
+            0.7812411785125732
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "2524438f-e014-4e7b-9c4f-4b9665dc4abc",
+      "name": "Foot.R",
+      "parent": "02a6e833-1302-44b4-8d5e-3b88d9cbf6b9",
+      "components": {
+        "Transform": {
+          "position": [
+            5.2887438552996805e-18,
+            0.45993006229400635,
+            4.9671772267335685e-17
+          ],
+          "rotation": [
+            -0.5617522597312927,
+            -0.17935654520988464,
+            0.2047627866268158,
+            0.7812411785125732
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "ac2a9494-eda2-4f94-adc7-079fb371c97f",
+      "name": "Head",
+      "parent": "4091ea85-32c8-435c-b058-dbd7972e32d2",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0.10663370043039322,
+            -2.06262068320691e-17
+          ],
+          "rotation": [
+            -0.19783826172351837,
+            -3.441219206755089e-19,
+            -2.3897834677904e-19,
+            0.980234682559967
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "84efd14f-788e-476a-8657-b0a1f23e284a",
+      "name": "UpperArm.L",
+      "parent": "0089b4cf-9913-4f91-8b73-7aaf6d437150",
+      "components": {
+        "Transform": {
+          "position": [
+            -1.8863925006804476e-17,
+            0.17218470573425293,
+            4.281480646719877e-18
+          ],
+          "rotation": [
+            -0.29888108372688293,
+            -0.31414756178855896,
+            0.15929952263832092,
+            0.8869075775146484
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "8160896e-9da9-498d-802a-6ea3c8ab6fc9",
+      "name": "UpperArm.R",
+      "parent": "7558ed47-8d3c-4af2-a458-42f39d2f5e0a",
+      "components": {
+        "Transform": {
+          "position": [
+            1.8863925006804476e-17,
+            0.17218470573425293,
+            4.281480646719877e-18
+          ],
+          "rotation": [
+            -0.29888108372688293,
+            0.31414756178855896,
+            -0.15929952263832092,
+            0.8869075775146484
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "ded6001c-4af7-47c8-991d-0061fc6bec3d",
+      "name": "Toe.L",
+      "parent": "e0076d8a-9af7-44c7-a7ee-f05629279580",
+      "components": {
+        "Transform": {
+          "position": [
+            -3.966363793544025e-17,
+            0.1512519270181656,
+            1.1785309378652955e-16
+          ],
+          "rotation": [
+            0,
+            0.9425957798957825,
+            -0.1626308113336563,
+            0.2916581928730011
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "3502e062-570f-4bc2-8cce-cae9a318f79c",
+      "name": "Toe.R",
+      "parent": "2524438f-e014-4e7b-9c4f-4b9665dc4abc",
+      "components": {
+        "Transform": {
+          "position": [
+            3.966363793544025e-17,
+            0.1512519270181656,
+            1.1785309378652955e-16
+          ],
+          "rotation": [
+            0,
+            -0.9425957798957825,
+            0.1626308113336563,
+            0.2916581928730011
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "ecc59ded-84e7-4e59-944c-3e3820cf989d",
+      "name": "Jaw",
+      "parent": "ac2a9494-eda2-4f94-adc7-079fb371c97f",
+      "components": {
+        "Transform": {
+          "position": [
+            1.9444542333322908e-21,
+            0.007286731153726578,
+            0.010947629809379578
+          ],
+          "rotation": [
+            0.9619438648223877,
+            3.700825706101794e-19,
+            -1.9639101756523272e-19,
+            0.27324724197387695
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "cc00cd84-ef51-426e-8b6e-539df189ca4c",
+      "name": "Eye.L",
+      "parent": "ac2a9494-eda2-4f94-adc7-079fb371c97f",
+      "components": {
+        "Transform": {
+          "position": [
+            0.027927013114094734,
+            0.0361182875931263,
+            0.07654265314340591
+          ],
+          "rotation": [
+            0,
+            -0.692282497882843,
+            -0.7216266989707947,
+            4.189636715356583e-19
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "2bd9ab8e-7fa1-454d-8684-6a9e2c4de220",
+      "name": "Eye.R",
+      "parent": "ac2a9494-eda2-4f94-adc7-079fb371c97f",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.027927013114094734,
+            0.0361182875931263,
+            0.07654265314340591
+          ],
+          "rotation": [
+            0,
+            -0.692282497882843,
+            -0.7216266989707947,
+            4.189636715356583e-19
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "1780a195-4e40-4724-8304-6c1dcfbf5522",
+      "name": "Socket.Head",
+      "parent": "ac2a9494-eda2-4f94-adc7-079fb371c97f",
+      "components": {
+        "Transform": {
+          "position": [
+            -8.196153996163767e-20,
+            0.14117127656936646,
+            0.005862257909029722
+          ],
+          "rotation": [
+            0.020749514922499657,
+            2.9625204804887606e-19,
+            2.9625204804887606e-19,
+            0.9997847080230713
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "3772e3bb-6e3d-401a-b645-a66c03db8ec7",
+      "name": "Socket.Face",
+      "parent": "ac2a9494-eda2-4f94-adc7-079fb371c97f",
+      "components": {
+        "Transform": {
+          "position": [
+            4.070149312650562e-20,
+            0.034873586148023605,
+            0.10651682317256927
+          ],
+          "rotation": [
+            0.020749514922499657,
+            2.9625204804887606e-19,
+            2.9625204804887606e-19,
+            0.9997847080230713
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "1c172384-9d78-4d8d-857b-65f9d61ac0b8",
+      "name": "LowerArm.L",
+      "parent": "84efd14f-788e-476a-8657-b0a1f23e284a",
+      "components": {
+        "Transform": {
+          "position": [
+            -4.855920110856206e-17,
+            0.26056578755378723,
+            2.826900000439568e-17
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "71d09d11-ed36-474a-a5ef-65b0d92109f0",
+      "name": "UpperArmTwist.L",
+      "parent": "84efd14f-788e-476a-8657-b0a1f23e284a",
+      "components": {
+        "Transform": {
+          "position": [
+            -3.233355377624444e-17,
+            0.13028289377689362,
+            8.5244816785244e-18
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "fa4b16d4-7234-43b8-98bd-417b5a3a4f78",
+      "name": "LowerArm.R",
+      "parent": "8160896e-9da9-498d-802a-6ea3c8ab6fc9",
+      "components": {
+        "Transform": {
+          "position": [
+            4.855920110856206e-17,
+            0.26056578755378723,
+            2.826900000439568e-17
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "d66e378f-7b82-424e-b0af-e185128acd68",
+      "name": "UpperArmTwist.R",
+      "parent": "8160896e-9da9-498d-802a-6ea3c8ab6fc9",
+      "components": {
+        "Transform": {
+          "position": [
+            3.233355377624444e-17,
+            0.13028289377689362,
+            8.5244816785244e-18
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "66d19c99-25a3-4698-89a1-80889e216a7b",
+      "name": "Hand.L",
+      "parent": "1c172384-9d78-4d8d-857b-65f9d61ac0b8",
+      "components": {
+        "Transform": {
+          "position": [
+            -4.8166333330991226e-17,
+            0.2765612304210663,
+            6.129129082843137e-17
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "aa0e2a59-8cd1-467d-b4f9-3e4c5ea759fb",
+      "name": "LowerArmTwist.L",
+      "parent": "1c172384-9d78-4d8d-857b-65f9d61ac0b8",
+      "components": {
+        "Transform": {
+          "position": [
+            -1.5795008502744143e-16,
+            0.13828061521053314,
+            -3.18625802965139e-17
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "a3342c12-7a49-431e-bf92-af4ffa72491b",
+      "name": "Hand.R",
+      "parent": "fa4b16d4-7234-43b8-98bd-417b5a3a4f78",
+      "components": {
+        "Transform": {
+          "position": [
+            4.8166333330991226e-17,
+            0.2765612304210663,
+            6.129129082843137e-17
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "01e01d51-ddaa-43fa-8712-847033c14385",
+      "name": "LowerArmTwist.R",
+      "parent": "fa4b16d4-7234-43b8-98bd-417b5a3a4f78",
+      "components": {
+        "Transform": {
+          "position": [
+            1.5795008502744143e-16,
+            0.13828061521053314,
+            -3.18625802965139e-17
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "12345c38-3e12-41be-b9b0-51b8d3a1aed8",
+      "name": "Thumb1.L",
+      "parent": "66d19c99-25a3-4698-89a1-80889e216a7b",
+      "components": {
+        "Transform": {
+          "position": [
+            0.014681123197078705,
+            0.04250103235244751,
+            -0.023743433877825737
+          ],
+          "rotation": [
+            -0.3634786903858185,
+            -0.5643225908279419,
+            0.4316759705543518,
+            0.6025604605674744
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "49d6097a-d5fa-44a9-9a64-0480156a9f58",
+      "name": "Index1.L",
+      "parent": "66d19c99-25a3-4698-89a1-80889e216a7b",
+      "components": {
+        "Transform": {
+          "position": [
+            0.01490970328450203,
+            0.11702804267406464,
+            -0.02597748301923275
+          ],
+          "rotation": [
+            -0.1340854912996292,
+            -0.14924360811710358,
+            0.08231260627508163,
+            0.9762029051780701
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "f9440409-5a30-4721-ac73-16ffa23c3312",
+      "name": "Middle1.L",
+      "parent": "66d19c99-25a3-4698-89a1-80889e216a7b",
+      "components": {
+        "Transform": {
+          "position": [
+            -2.2408340992034996e-17,
+            0.11635466665029526,
+            1.9475519190669033e-17
+          ],
+          "rotation": [
+            -0.028831129893660545,
+            -0.15839365124702454,
+            0.1825760304927826,
+            0.9699207544326782
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "0fd3f56f-c239-4121-9790-0739807189f0",
+      "name": "Ring1.L",
+      "parent": "66d19c99-25a3-4698-89a1-80889e216a7b",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.013759423047304153,
+            0.10965285450220108,
+            0.017193123698234558
+          ],
+          "rotation": [
+            0.0486234575510025,
+            -0.13285194337368011,
+            0.21422582864761353,
+            0.9664850831031799
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "82aed286-9afe-44dd-8602-9ce3cdaa9eb0",
+      "name": "Pinky1.L",
+      "parent": "66d19c99-25a3-4698-89a1-80889e216a7b",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.031652212142944336,
+            0.09868624061346054,
+            0.02951284870505333
+          ],
+          "rotation": [
+            0.08064081519842148,
+            -0.1591441035270691,
+            0.2754135727882385,
+            0.9446256756782532
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "75f3e7f2-90a7-4c04-8981-a7c5d1103578",
+      "name": "Socket.Hand.L",
+      "parent": "66d19c99-25a3-4698-89a1-80889e216a7b",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.01915111020207405,
+            0.0872659981250763,
+            -0.016069689765572548
+          ],
+          "rotation": [
+            1.3657522183836896e-16,
+            -0.9063078165054321,
+            -5.831923750497324e-17,
+            0.4226182699203491
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "a97d3928-a52e-4860-85ee-085664477a11",
+      "name": "Thumb1.R",
+      "parent": "a3342c12-7a49-431e-bf92-af4ffa72491b",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.014681123197078705,
+            0.04250103235244751,
+            -0.023743433877825737
+          ],
+          "rotation": [
+            -0.3634786903858185,
+            0.5643225908279419,
+            -0.4316759705543518,
+            0.6025604605674744
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "6d43fb8b-4fec-4f0b-b9cb-39505421ff83",
+      "name": "Index1.R",
+      "parent": "a3342c12-7a49-431e-bf92-af4ffa72491b",
+      "components": {
+        "Transform": {
+          "position": [
+            -0.01490970328450203,
+            0.11702804267406464,
+            -0.02597748301923275
+          ],
+          "rotation": [
+            -0.1340854912996292,
+            0.14924360811710358,
+            -0.08231260627508163,
+            0.9762029051780701
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "40257f6f-afe4-4dbb-9209-a8c2a761b061",
+      "name": "Middle1.R",
+      "parent": "a3342c12-7a49-431e-bf92-af4ffa72491b",
+      "components": {
+        "Transform": {
+          "position": [
+            2.2408340992034996e-17,
+            0.11635466665029526,
+            1.9475519190669033e-17
+          ],
+          "rotation": [
+            -0.028831129893660545,
+            0.15839365124702454,
+            -0.1825760304927826,
+            0.9699207544326782
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "e43a8434-dd9a-462b-b57a-26bc7f291eba",
+      "name": "Ring1.R",
+      "parent": "a3342c12-7a49-431e-bf92-af4ffa72491b",
+      "components": {
+        "Transform": {
+          "position": [
+            0.013759423047304153,
+            0.10965285450220108,
+            0.017193123698234558
+          ],
+          "rotation": [
+            0.0486234575510025,
+            0.13285194337368011,
+            -0.21422582864761353,
+            0.9664850831031799
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "4f2e66f8-a269-403b-a4da-b48e377e0493",
+      "name": "Pinky1.R",
+      "parent": "a3342c12-7a49-431e-bf92-af4ffa72491b",
+      "components": {
+        "Transform": {
+          "position": [
+            0.031652212142944336,
+            0.09868624061346054,
+            0.02951284870505333
+          ],
+          "rotation": [
+            0.08064081519842148,
+            0.1591441035270691,
+            -0.2754135727882385,
+            0.9446256756782532
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "eb2ec7a7-9657-4a77-86ca-a3c543e19374",
+      "name": "Socket.Hand.R",
+      "parent": "a3342c12-7a49-431e-bf92-af4ffa72491b",
+      "components": {
+        "Transform": {
+          "position": [
+            0.01915111020207405,
+            0.0872659981250763,
+            -0.016069689765572548
+          ],
+          "rotation": [
+            1.3657522183836896e-16,
+            0.9063078165054321,
+            5.831923750497324e-17,
+            0.4226182699203491
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "6f1c01cf-d7d7-4b39-96be-24d73e7ba44c",
+      "name": "Thumb2.L",
+      "parent": "12345c38-3e12-41be-b9b0-51b8d3a1aed8",
+      "components": {
+        "Transform": {
+          "position": [
+            -4.689876775737441e-19,
+            0.0348542295396328,
+            9.011415608174153e-18
+          ],
+          "rotation": [
+            0.036912575364112854,
+            0.3510633111000061,
+            -0.19261781871318817,
+            0.915582001209259
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "d24929c5-3686-4dc3-baf9-9545d1e5ebd2",
+      "name": "Index2.L",
+      "parent": "49d6097a-d5fa-44a9-9a64-0480156a9f58",
+      "components": {
+        "Transform": {
+          "position": [
+            -3.287776944632561e-19,
+            0.02933523803949356,
+            1.5451585983956063e-18
+          ],
+          "rotation": [
+            -0.007274821866303682,
+            -0.11563608795404434,
+            0.10634805262088776,
+            0.9875553250312805
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "8ff346f8-d639-4b3a-9134-08ae852f4ed0",
+      "name": "Middle2.L",
+      "parent": "f9440409-5a30-4721-ac73-16ffa23c3312",
+      "components": {
+        "Transform": {
+          "position": [
+            -3.493900892402519e-18,
+            0.03822258859872818,
+            7.603424338252729e-18
+          ],
+          "rotation": [
+            -0.04526888206601143,
+            -0.04449167847633362,
+            0.03768909350037575,
+            0.9972716569900513
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "1472002b-ae8c-4953-acf1-9a9114811a90",
+      "name": "Ring2.L",
+      "parent": "0fd3f56f-c239-4121-9790-0739807189f0",
+      "components": {
+        "Transform": {
+          "position": [
+            -2.742527453882067e-18,
+            0.033668894320726395,
+            6.84780684280442e-18
+          ],
+          "rotation": [
+            -0.059743426740169525,
+            -0.04359397664666176,
+            0.04056280851364136,
+            0.9964361190795898
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "cfd0e386-ce7b-46d0-ba77-f2998141f9dc",
+      "name": "Pinky2.L",
+      "parent": "82aed286-9afe-44dd-8602-9ce3cdaa9eb0",
+      "components": {
+        "Transform": {
+          "position": [
+            -6.143111619840642e-19,
+            0.024140017107129097,
+            1.8780465791720325e-18
+          ],
+          "rotation": [
+            -0.05259256809949875,
+            -0.0518527626991272,
+            0.06752722710371017,
+            0.9949800968170166
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "4a7a320d-708d-445c-84bd-d91cc02b9a1b",
+      "name": "Thumb2.R",
+      "parent": "a97d3928-a52e-4860-85ee-085664477a11",
+      "components": {
+        "Transform": {
+          "position": [
+            4.689876775737441e-19,
+            0.0348542295396328,
+            9.011415608174153e-18
+          ],
+          "rotation": [
+            0.036912575364112854,
+            -0.3510633111000061,
+            0.19261781871318817,
+            0.915582001209259
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "56a70740-de08-4e4c-a5ec-46bd83947362",
+      "name": "Index2.R",
+      "parent": "6d43fb8b-4fec-4f0b-b9cb-39505421ff83",
+      "components": {
+        "Transform": {
+          "position": [
+            3.287776944632561e-19,
+            0.02933523803949356,
+            1.5451585983956063e-18
+          ],
+          "rotation": [
+            -0.007274821866303682,
+            0.11563608795404434,
+            -0.10634805262088776,
+            0.9875553250312805
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "2551a30d-f653-475c-93ea-2cf8043f27ff",
+      "name": "Middle2.R",
+      "parent": "40257f6f-afe4-4dbb-9209-a8c2a761b061",
+      "components": {
+        "Transform": {
+          "position": [
+            3.493900892402519e-18,
+            0.03822258859872818,
+            7.603424338252729e-18
+          ],
+          "rotation": [
+            -0.04526888206601143,
+            0.04449167847633362,
+            -0.03768909350037575,
+            0.9972716569900513
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "7b8b4875-9449-4b96-835c-52f3622ef59b",
+      "name": "Ring2.R",
+      "parent": "e43a8434-dd9a-462b-b57a-26bc7f291eba",
+      "components": {
+        "Transform": {
+          "position": [
+            2.742527453882067e-18,
+            0.033668894320726395,
+            6.84780684280442e-18
+          ],
+          "rotation": [
+            -0.059743426740169525,
+            0.04359397664666176,
+            -0.04056280851364136,
+            0.9964361190795898
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "762b49bc-c2c7-4cdf-ae56-b4febabb5086",
+      "name": "Pinky2.R",
+      "parent": "4f2e66f8-a269-403b-a4da-b48e377e0493",
+      "components": {
+        "Transform": {
+          "position": [
+            6.143111619840642e-19,
+            0.024140017107129097,
+            1.8780465791720325e-18
+          ],
+          "rotation": [
+            -0.05259256809949875,
+            0.0518527626991272,
+            -0.06752722710371017,
+            0.9949800968170166
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "184bdc57-1e4d-4f35-9b60-2c0033b6002c",
+      "name": "Thumb3.L",
+      "parent": "6f1c01cf-d7d7-4b39-96be-24d73e7ba44c",
+      "components": {
+        "Transform": {
+          "position": [
+            -8.387069090998596e-19,
+            0.041279278695583344,
+            1.6867749591534358e-17
+          ],
+          "rotation": [
+            0.14895008504390717,
+            0.013011220842599869,
+            0.004409644287079573,
+            0.9887492656707764
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "a5ffa42a-cc21-49cc-bfec-af2e37cf3828",
+      "name": "Index3.L",
+      "parent": "d24929c5-3686-4dc3-baf9-9545d1e5ebd2",
+      "components": {
+        "Transform": {
+          "position": [
+            -6.787276970902663e-19,
+            0.026285452768206596,
+            3.1988275767265313e-18
+          ],
+          "rotation": [
+            -0.006071047857403755,
+            -0.06926275044679642,
+            0.06334090977907181,
+            0.9955670237541199
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "c8dc6e25-354c-4b3c-a439-03a6c01f98f6",
+      "name": "Middle3.L",
+      "parent": "8ff346f8-d639-4b3a-9134-08ae852f4ed0",
+      "components": {
+        "Transform": {
+          "position": [
+            -1.396330711621417e-18,
+            0.031110171228647232,
+            5.839910427465708e-18
+          ],
+          "rotation": [
+            -5.984712697681971e-05,
+            -0.06240430846810341,
+            0.06914468109607697,
+            0.9956529140472412
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "2b8b3e7b-c96e-4ee7-a00b-cbfb8355f77b",
+      "name": "Ring3.L",
+      "parent": "1472002b-ae8c-4953-acf1-9a9114811a90",
+      "components": {
+        "Transform": {
+          "position": [
+            2.634572577426866e-19,
+            0.028133567422628403,
+            7.181322033280315e-19
+          ],
+          "rotation": [
+            0.01443025004118681,
+            -0.05212533473968506,
+            0.07097195833921432,
+            0.9960108995437622
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "b786a70d-c3d3-45c5-8265-aa65e6c3a09b",
+      "name": "Pinky3.L",
+      "parent": "cfd0e386-ce7b-46d0-ba77-f2998141f9dc",
+      "components": {
+        "Transform": {
+          "position": [
+            -2.0994976150059274e-19,
+            0.01767057552933693,
+            -6.635170346975467e-19
+          ],
+          "rotation": [
+            0.011211590841412544,
+            0.0029142010025680065,
+            -0.002880466403439641,
+            0.9999287724494934
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "fb688d7b-39dd-4ba5-b2ea-7eebfe74deea",
+      "name": "Thumb3.R",
+      "parent": "4a7a320d-708d-445c-84bd-d91cc02b9a1b",
+      "components": {
+        "Transform": {
+          "position": [
+            8.387069090998596e-19,
+            0.041279278695583344,
+            1.6867749591534358e-17
+          ],
+          "rotation": [
+            0.14895008504390717,
+            -0.013011220842599869,
+            -0.004409644287079573,
+            0.9887492656707764
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "58d4e3ac-d592-4edd-badb-0739d6204bf9",
+      "name": "Index3.R",
+      "parent": "56a70740-de08-4e4c-a5ec-46bd83947362",
+      "components": {
+        "Transform": {
+          "position": [
+            6.787276970902663e-19,
+            0.026285452768206596,
+            3.1988275767265313e-18
+          ],
+          "rotation": [
+            -0.006071047857403755,
+            0.06926275044679642,
+            -0.06334090977907181,
+            0.9955670237541199
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "88078959-911b-4a35-a961-b33edec317b4",
+      "name": "Middle3.R",
+      "parent": "2551a30d-f653-475c-93ea-2cf8043f27ff",
+      "components": {
+        "Transform": {
+          "position": [
+            1.396330711621417e-18,
+            0.031110171228647232,
+            5.839910427465708e-18
+          ],
+          "rotation": [
+            -5.984712697681971e-05,
+            0.06240430846810341,
+            -0.06914468109607697,
+            0.9956529140472412
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "496d3daf-38bd-409c-bbd1-cdf49454426d",
+      "name": "Ring3.R",
+      "parent": "7b8b4875-9449-4b96-835c-52f3622ef59b",
+      "components": {
+        "Transform": {
+          "position": [
+            -2.634572577426866e-19,
+            0.028133567422628403,
+            7.181322033280315e-19
+          ],
+          "rotation": [
+            0.01443025004118681,
+            0.05212533473968506,
+            -0.07097195833921432,
+            0.9960108995437622
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "809897e3-1fb5-46be-8c83-9ae027235138",
+      "name": "Pinky3.R",
+      "parent": "762b49bc-c2c7-4cdf-ae56-b4febabb5086",
+      "components": {
+        "Transform": {
+          "position": [
+            2.0994976150059274e-19,
+            0.01767057552933693,
+            -6.635170346975467e-19
+          ],
+          "rotation": [
+            0.011211590841412544,
+            -0.0029142010025680065,
+            0.002880466403439641,
+            0.9999287724494934
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "0e997e57-f09c-5e01-a1f5-8c0680028258",
+      "name": "Ridge",
+      "components": {
+        "Script": {
+          "script": "scripts/ridge.luau",
+          "enabled": true,
+          "properties": {}
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "uuid": "13d337cb-0e02-4f96-b86c-53763c2d31dc",
+      "name": "HUD",
+      "components": {
+        "Script": {
+          "script": "scripts/hud.luau",
+          "enabled": true,
+          "properties": {}
+        },
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "UiCanvas": {
+          "visible": true,
+          "scale_mode": "scale_with_screen",
+          "reference_size": [
+            1280,
+            720
+          ],
+          "match": 1,
+          "sort_order": 0,
+          "keyboard_navigation": false,
+          "blocks_input": false,
+          "use_safe_area": false
+        }
+      }
+    },
+    {
+      "uuid": "4b07cd71-e71f-4613-9302-93c84b34fc12",
+      "name": "Help Button",
+      "parent": "13d337cb-0e02-4f96-b86c-53763c2d31dc",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "UiButton": {
+          "interactable": true,
+          "action": "toggle_help",
+          "normal": [
+            0.1599999964237213,
+            0.20000000298023224,
+            0.30000001192092896,
+            0.9200000166893005
+          ],
+          "hovered": [
+            0.23999999463558197,
+            0.3199999928474426,
+            0.5,
+            0.949999988079071
+          ],
+          "pressed": [
+            0.10000000149011612,
+            0.12999999523162842,
+            0.20000000298023224,
+            1
+          ],
+          "disabled": [
+            0.20000000298023224,
+            0.20000000298023224,
+            0.2199999988079071,
+            0.5
+          ]
+        },
+        "UiPanel": {
+          "color": [
+            0.05999999865889549,
+            0.07000000029802322,
+            0.10000000149011612,
+            0.75
+          ],
+          "corner_radius": 10,
+          "border_color": [
+            1,
+            1,
+            1,
+            0.15000000596046448
+          ],
+          "border_width": 1.5
+        },
+        "UiRect": {
+          "anchor_min": [
+            1,
+            0
+          ],
+          "anchor_max": [
+            1,
+            0
+          ],
+          "pivot": [
+            1,
+            0
+          ],
+          "position": [
+            -24,
+            24
+          ],
+          "size": [
+            164,
+            52
+          ],
+          "visible": true,
+          "opacity": 1,
+          "clip_children": false
+        },
+        "UiText": {
+          "text": "Controls",
+          "key": "hud.controls",
+          "plural": "none",
+          "count": 0,
+          "font_size": 22,
+          "color": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "align": "center",
+          "vertical_align": "middle",
+          "wrap": false,
+          "bold": true,
+          "shadow_color": [
+            0,
+            0,
+            0,
+            0.44999998807907104
+          ],
+          "shadow_offset": [
+            0,
+            2
+          ],
+          "font": "",
+          "rich": false,
+          "direction": "auto"
+        }
+      }
+    },
+    {
+      "uuid": "0ff7741e-9df5-4cb2-a11c-adcf2b42b621",
+      "name": "Controls Panel",
+      "parent": "13d337cb-0e02-4f96-b86c-53763c2d31dc",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "UiPanel": {
+          "color": [
+            0.05999999865889549,
+            0.07000000029802322,
+            0.10000000149011612,
+            0.75
+          ],
+          "corner_radius": 10,
+          "border_color": [
+            1,
+            1,
+            1,
+            0.15000000596046448
+          ],
+          "border_width": 1.5
+        },
+        "UiRect": {
+          "anchor_min": [
+            1,
+            0
+          ],
+          "anchor_max": [
+            1,
+            0
+          ],
+          "pivot": [
+            1,
+            0
+          ],
+          "position": [
+            -24,
+            88
+          ],
+          "size": [
+            470,
+            178
+          ],
+          "visible": true,
+          "opacity": 1,
+          "clip_children": false
+        }
+      }
+    },
+    {
+      "uuid": "d3ddee83-39e6-4b93-8f6f-d0a2a20ff22d",
+      "name": "Save Status",
+      "parent": "13d337cb-0e02-4f96-b86c-53763c2d31dc",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "UiPanel": {
+          "color": [
+            0.05999999865889549,
+            0.07000000029802322,
+            0.10000000149011612,
+            0.75
+          ],
+          "corner_radius": 10,
+          "border_color": [
+            1,
+            1,
+            1,
+            0.15000000596046448
+          ],
+          "border_width": 1.5
+        },
+        "UiRect": {
+          "anchor_min": [
+            0.5,
+            1
+          ],
+          "anchor_max": [
+            0.5,
+            1
+          ],
+          "pivot": [
+            0.5,
+            1
+          ],
+          "position": [
+            0,
+            -32
+          ],
+          "size": [
+            420,
+            56
+          ],
+          "visible": false,
+          "opacity": 1,
+          "clip_children": false
+        },
+        "UiText": {
+          "text": "Saved",
+          "key": "",
+          "plural": "none",
+          "count": 0,
+          "font_size": 24,
+          "color": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "align": "center",
+          "vertical_align": "middle",
+          "wrap": false,
+          "bold": true,
+          "shadow_color": [
+            0,
+            0,
+            0,
+            0.44999998807907104
+          ],
+          "shadow_offset": [
+            0,
+            2
+          ],
+          "font": "",
+          "rich": false,
+          "direction": "auto"
+        }
+      }
+    },
+    {
+      "uuid": "2c85e369-8b82-419c-9299-52677fa3b9b1",
+      "name": "Controls Text",
+      "parent": "0ff7741e-9df5-4cb2-a11c-adcf2b42b621",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "UiRect": {
+          "anchor_min": [
+            0,
+            0
+          ],
+          "anchor_max": [
+            1,
+            1
+          ],
+          "pivot": [
+            0.5,
+            0.5
+          ],
+          "position": [
+            0,
+            0
+          ],
+          "size": [
+            -40,
+            -32
+          ],
+          "visible": true,
+          "opacity": 1,
+          "clip_children": false
+        },
+        "UiText": {
+          "text": "WASD, arrows or left stick   walk\nShift or left stick   sprint\nSpace or A button   jump\nWalk up to a beacon to light it\nF5 / F9 or LB / RB   quick save / load\nH or View button   show / hide this panel",
+          "key": "",
+          "plural": "none",
+          "count": 0,
+          "font_size": 22,
+          "color": [
+            0.9200000166893005,
+            0.9399999976158142,
+            1,
+            1
+          ],
+          "align": "left",
+          "vertical_align": "top",
+          "wrap": false,
+          "bold": false,
+          "shadow_color": [
+            0,
+            0,
+            0,
+            0.44999998807907104
+          ],
+          "shadow_offset": [
+            0,
+            2
+          ],
+          "font": "",
+          "rich": false,
+          "direction": "auto"
+        }
+      }
+    },
+    {
+      "uuid": "e1118fda-9364-52c1-9bea-e5dc951785ef",
+      "name": "Status Text",
+      "parent": "13d337cb-0e02-4f96-b86c-53763c2d31dc",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "UiPanel": {
+          "color": [
+            0.05999999865889549,
+            0.07000000029802322,
+            0.10000000149011612,
+            0.75
+          ],
+          "corner_radius": 10,
+          "border_color": [
+            1,
+            1,
+            1,
+            0.15000000596046448
+          ],
+          "border_width": 1.5
+        },
+        "UiRect": {
+          "anchor_min": [
+            0,
+            0
+          ],
+          "anchor_max": [
+            0,
+            0
+          ],
+          "pivot": [
+            0,
+            0
+          ],
+          "position": [
+            24,
+            24
+          ],
+          "size": [
+            520,
+            52
+          ],
+          "visible": true,
+          "opacity": 1,
+          "clip_children": false
+        },
+        "UiText": {
+          "text": "Beacons 0 / 5",
+          "key": "",
+          "plural": "none",
+          "count": 0,
+          "font_size": 24,
+          "color": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "align": "center",
+          "vertical_align": "middle",
+          "wrap": false,
+          "bold": true,
+          "shadow_color": [
+            0,
+            0,
+            0,
+            0.44999998807907104
+          ],
+          "shadow_offset": [
+            0,
+            2
+          ],
+          "font": "",
+          "rich": false,
+          "direction": "auto"
+        }
+      }
+    },
+    {
+      "uuid": "39d0c0a7-f467-551a-ace5-6afe69d7cb2d",
+      "name": "Banner",
+      "parent": "13d337cb-0e02-4f96-b86c-53763c2d31dc",
+      "components": {
+        "Transform": {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        },
+        "UiPanel": {
+          "color": [
+            0.05999999865889549,
+            0.07000000029802322,
+            0.10000000149011612,
+            0.75
+          ],
+          "corner_radius": 10,
+          "border_color": [
+            1,
+            1,
+            1,
+            0.15000000596046448
+          ],
+          "border_width": 1.5
+        },
+        "UiRect": {
+          "anchor_min": [
+            0.5,
+            1
+          ],
+          "anchor_max": [
+            0.5,
+            1
+          ],
+          "pivot": [
+            0.5,
+            1
+          ],
+          "position": [
+            0,
+            -110
+          ],
+          "size": [
+            620,
+            80
+          ],
+          "visible": true,
+          "opacity": 1,
+          "clip_children": false
+        },
+        "UiText": {
+          "text": "Ridge Run",
+          "key": "",
+          "plural": "none",
+          "count": 0,
+          "font_size": 34,
+          "color": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "align": "center",
+          "vertical_align": "middle",
+          "wrap": false,
+          "bold": true,
+          "shadow_color": [
+            0,
+            0,
+            0,
+            0.44999998807907104
+          ],
+          "shadow_offset": [
+            0,
+            2
+          ],
+          "font": "",
+          "rich": false,
+          "direction": "auto"
+        }
+      }
+    }
+  ]
+}

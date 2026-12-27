@@ -14012,3 +14012,20 @@ A `.vterrain` could only be made in Studio (Create > Terrain and the Terrain Too
 - **Sample terrains:** a sample can be regenerated from a short recipe file instead of a binary edited by hand.
 - **No scene editing:** the command writes the asset only. Adding the Terrain entity is up to the scene (or generator) that uses it.
 
+
+### ADR-1354: Ridge Run terrain sample; Terrain and foliage becomes Usable
+
+**Status:** Accepted
+
+**Context:** Terrain and foliage was Experimental although its feature set (LOD chunks, collision, navmesh, 16 paint layers, foliage scatter, impostors, `gamut terrain`) is broad. The Usable definition needs a template or sample that uses the module, and none did: no shipped game walked on a terrain, so problems that only show up in play (character collision on slopes, objects placed on generated ground, cameras behind hills) were never exercised end to end.
+
+**Decision:**
+- **A terrain sample, Ridge Run.** `samples/ridge_run` is a third-person hike: five signal beacons stand on hilltops of a 160 x 160 m, 129-sample terrain, and walking up to one lights its fire and glow. The highlands come from `gamut terrain` (ADR-1353) with fractal noise and `tools/terrain_ops.json` (a valley floor, a hill stamp under each beacon, two corner mountains, a smoothing pass, slope auto-paint, foliage clears), so the CLI is exercised by a real project. Grass and triplanar rock layers, a branched procedural tree scattered by `Foliage`, and exponential fog complete the scene.
+- **Generated, like the other 3D samples.** `tools/generate_ridge_run.py` rebuilds everything except the four game scripts from a fresh 3D template project (character, animations, textures, sky, audio, HUD), with stable ids, so the sample tracks template changes.
+- **Scripts read the terrain.** Beacons and the hiker are dropped onto `terrain.height` at start, so reshaping the terrain keeps them on the ground; the follow camera keeps 2.5 m above the ground under it; the autopilot walks straight at the nearest unlit beacon and jumps, then side-steps, when it stops making progress.
+- **Recipe tuned for walkable slopes.** The first recipe flattened the valley 5 m below the noise surface and stamped a mesa; both left cliffs steeper than the controller's 50 degree limit and the autopilot stalled. The valley is now flattened to the surrounding ground level and the mesa is a hill.
+- **Tests.** CTest `gamut_sample_ridge_run` runs the autoplay scene for 7200 frames and expects "All beacons lit in" and "Beacons 5 / 5" (seed 1 lights all five in about 38 s); `gamut_sample_ridge_run_tests` runs four project tests (beacons on hilltops at `terrain.height`, lighting updates fire, glow and HUD, a checkpoint restores lit and unlit beacons, the autopilot lights all five). With the glow update removed from the rules, two of the four project tests fail.
+- **Release.** The sample ships in release archives next to the arena, dungeon crawler and platformer.
+- **Maturity.** Terrain and foliage moves from Experimental to Usable; the "no terrain vegetation sample" limitation is removed.
+
+**Consequences:** The terrain stack now has an end-to-end, CI-run game on generated ground. The sample does not use navmesh agents, terrain holes, run-time `terrain.brush`, impostor bakes in tests or more than two paint layers; those remain covered only by unit tests. The autopilot relies on direct lines between beacons being walkable, so a recipe change that adds steep ground on those lines will fail the CTest, which is intended.
