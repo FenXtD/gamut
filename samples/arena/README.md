@@ -66,6 +66,22 @@ gamut check /tmp/arena_template              # writes the template's .meta files
 python3 samples/arena/tools/generate_arena.py /tmp/arena_template samples/arena
 ```
 
+The announcer is not part of the generator. Her body and prefab come from the CLI:
+
+```sh
+gamut body --preset athletic_female --name Announcer --color 0.55,0.38,0.27 \
+    --out samples/arena/assets/models/characters/gamut_anatomy_announcer.glb
+gamut prefab samples/arena assets/models/characters/gamut_anatomy_announcer.glb \
+    --out assets/prefabs/announcer.vprefab --name Announcer --character
+```
+
+## Tests
+
+`tests/arena.test.luau` and `tests/autoplay.test.luau` are project tests (Window > Test Runner in
+Studio, or `gamut test samples/arena`). They check the wave 1 robots (shape, hand rigs), the player's
+relaxed reach, walking, quick save and load, the announcer's reactions, later waves' bigger robots and
+their grabs. CTest runs them as `gamut_sample_arena_tests`.
+
 ## Art
 
 The robot model, ground texture, energy shader, impact sound and HUD script come from the

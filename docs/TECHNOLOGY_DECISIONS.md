@@ -13913,3 +13913,20 @@ ADR-1335 left Gamut Anatomy Experimental because no template or sample used it. 
 - **Fresh ids:** the prefab's entity UUIDs are new on each run, so regenerating a prefab changes every id (scenes that override parts of an earlier version lose those overrides).
 - **Coverage:** the sample uses one preset with the default face; it does not use poses, measurements, MIMIC bodies or the Character Creator. A CLI smoke test (`gamut_cli_prefab`) covers the command and its errors.
 
+### ADR-1348: Project tests in the Robot Arena
+
+**Status:** Accepted
+
+**Context:**
+Project tests (ADR-0850) were Experimental. They had a runner, Studio's Test Runner and CI support, but no template or sample shipped tests, so nothing showed how a game uses them, and the Usable definition requires that.
+
+**Decision:**
+- **Arena tests:** `samples/arena/tests/arena.test.luau` (main scene, five cases: wave 1 spawns three robots with an unchanged BodyShape and hand IK rigs; the player's hand rig starts at weight 0 with no foot rig; holding D walks the player more than a metre; the announcer stands on the wall with Eyes and Expression and is surprised by wave 1; F5, walk, F9 puts the player back within 0.1 m). `tests/autoplay.test.luau` (autoplay scene, two cases: some robot reaches with weight above 0.5 in waves 1-2, and wave 3 robots are 1.1x taller and more muscular; the announcer nods when a robot is destroyed and the score rises).
+- **CTest:** `gamut_sample_arena_tests` runs `gamut test` on the sample and requires all seven cases to pass.
+- **Maturity:** Project tests become Usable.
+
+**Consequences:**
+- **Living example:** the sample shows waits, `wait_until`, held keys, save slots and checks on components from Luau.
+- **Coupling:** the cases pin the sample's tuning (three robots in wave 1, 5% growth per wave); changing those means updating the tests.
+- **Coverage:** no case uses `.vcapture` replays, `T.fps` or the mouse.
+

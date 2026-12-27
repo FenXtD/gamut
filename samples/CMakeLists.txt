@@ -32,6 +32,12 @@ if(GAMUT_BUILD_TESTS)
             "-DEXPECT=Arena cleared!;Wave 5 / 5    Robots 0;IK Target Hand.R;\"Announcer\",[^}]*\"Animator\": {[^}]*},[^}]*\"emotion\": \"happy\""
             -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sample_test.cmake)
     set_tests_properties(gamut_sample_arena PROPERTIES LABELS samples TIMEOUT 300)
+    # The arena's own project tests (tests/*.test.luau, ADR-1348): robots, hand rigs, the
+    # announcer, movement and quick save/load, through `gamut test`.
+    add_test(NAME gamut_sample_arena_tests
+        COMMAND gamut_cli test ${CMAKE_CURRENT_SOURCE_DIR}/arena --junit ${CMAKE_CURRENT_BINARY_DIR}/sample_arena_tests.xml)
+    set_tests_properties(gamut_sample_arena_tests PROPERTIES LABELS samples TIMEOUT 300
+        PASS_REGULAR_EXPRESSION "7 passed, 0 failed, 0 skipped, 0 errors")
 
     # Ruin Runner: the autoplay scene's hero runs and jumps through all three platformer levels.
     add_test(NAME gamut_sample_platformer

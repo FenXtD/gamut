@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: the Robot Arena sample has project tests (`gamut test samples/arena`): wave 1 robots and their hand rigs, walking, quick save and load, the announcer's reactions and the bigger later waves; CTest runs them, and Project tests become Usable (ADR-1348).
 - Added: `gamut prefab <project> <model> --out P.vprefab [--name] [--clip] [--character]` makes a prefab of an imported model without Studio; the Robot Arena gets a Gamut Anatomy announcer on the north wall who reacts to the fight with facial expressions and gestures (ADR-1347).
 - Changed: floating bodies tilt with the wave plane fitted across their footprint instead of the slope under their centre, so long rafts and planks no longer rock as if each wave crest were a ramp (a 12 m raft on 12 m swell: 18 degrees instead of 52); `WaterContact::surface` still reports the exact height at the centre (ADR-1346).
 - Added: Water volumes turn with their entity's yaw: queries, buoyancy (3D and 2D), the drawn grid and its culling follow the rotated rectangle (ADR-1345).
