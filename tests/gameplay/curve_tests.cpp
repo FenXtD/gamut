@@ -136,6 +136,9 @@ TEST_CASE("curve: bad files fail with the file and the reason") {
     CHECK(parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "bounce"}]}]})").find("unknown interp 'bounce'") != std::string::npos);
     CHECK(parse_error(R"({"channels": [{"post": "mirror", "keys": []}]})").find("unknown post 'mirror'") != std::string::npos);
     CHECK(parse_error(R"({"channels": [{"keys": [{"t": 1, "v": 0}, {"t": 1, "v": 2}]}]})").find("same time") != std::string::npos);
+    // Finite as a double but infinite as a float (ADR-1318).
+    CHECK(parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 1e39}]}]})").find("finite number") != std::string::npos);
+    CHECK(parse_error(R"({"channels": [{"keys": [{"t": -1e300, "v": 0}]}]})").find("finite number") != std::string::npos);
 }
 
 TEST_CASE("curve: insert keeps keys ordered and replaces a key at the same time") {

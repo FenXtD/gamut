@@ -1075,6 +1075,8 @@ TEST_CASE("ai: utility trees round-trip through tree_to_json and reject bad cons
         R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "curve": "points", "points": [[0, 0]]}]}}})",
         R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "curve": "points", "points": [[0, 0], [1]]}]}}})",
         R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "curve": "points", "points": [[0, 0], "x"]}]}}})",
+        // Finite doubles that overflow to infinite floats (ADR-1318).
+        R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "curve": "points", "points": [[0, 0], [1, 1e39]]}]}}})",
     };
     for (const char* b : bad) CHECK_FALSE(BehaviorTree::parse(b).ok());
 }

@@ -190,7 +190,7 @@ Status parse_utility(const json::Value& v, Node& n, const std::string& path) {
             for (std::size_t p = 0; p < pts->size(); ++p) {
                 const json::Value& xy = (*pts)[p];
                 if (!xy.is_array() || xy.size() != 2 || !xy[0].is_number() || !xy[1].is_number() ||
-                    !std::isfinite(xy[0].as_number()) || !std::isfinite(xy[1].as_number()))
+                    !std::isfinite(xy[0].as_float()) || !std::isfinite(xy[1].as_float())) // as floats (ADR-1318)
                     return make_error(ErrorCode::ParseError, std::format("{}/points/{}: must be [x, y] numbers", at, p));
                 k.points.push_back({static_cast<float>(xy[0].as_number()), static_cast<float>(xy[1].as_number())});
             }

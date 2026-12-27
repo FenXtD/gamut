@@ -69,7 +69,7 @@ json::Value write_key(const CurveKey& k) {
 Result<float> number_field(const json::Value& o, std::string_view field, float fallback, const std::string& where) {
     const json::Value* v = o.find(field);
     if (!v) return fallback;
-    if (!v->is_number() || !std::isfinite(v->as_number()))
+    if (!v->is_number() || !std::isfinite(v->as_float())) // finite as a float (ADR-1318)
         return make_error(ErrorCode::ParseError, std::format("{}: '{}' must be a finite number", where, field));
     return v->as_float();
 }

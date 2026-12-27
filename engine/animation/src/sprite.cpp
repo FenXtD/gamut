@@ -154,7 +154,7 @@ Result<SpriteSheet> parse_sprite_sheet(const Value& doc) {
                 return bad(std::format("frame {} ({},{} {}x{}) is outside the {}x{} texture", i, fr.x, fr.y, fr.w, fr.h, s.width, s.height));
             if (const Value* pv = f.find("pivot"); pv && !pv->is_null()) {
                 if (!pv->is_array() || pv->size() != 2 || !(*pv)[0].is_number() || !(*pv)[1].is_number() ||
-                    !std::isfinite((*pv)[0].as_number()) || !std::isfinite((*pv)[1].as_number()))
+                    !std::isfinite((*pv)[0].as_float()) || !std::isfinite((*pv)[1].as_float())) // as floats (ADR-1318)
                     return bad(std::format("frame {}: 'pivot' must be [x, y]", i));
                 fr.has_pivot = true;
                 fr.pivot = {(*pv)[0].as_float(), (*pv)[1].as_float()};

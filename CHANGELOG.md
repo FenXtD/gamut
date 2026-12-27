@@ -15,6 +15,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 - Security: PNG, JPEG and the other stb image formats are rejected above 16384 x 16384 pixels before decoding, as WebP and KTX2 already were. A few kilobytes of greyscale PNG could expand to more than 1 GiB of memory (ADR-1316).
 - Tools: `tools/fuzz/run.sh` builds and runs AddressSanitizer and UBSan mutation fuzzers for the heightmap, IES, JSON and ZIP decoders. A campaign of 17 million mutations found no defects (ADR-1317).
 - Fixed: scene and prefab files with numbers beyond the float range (such as `1e39`) are rejected. Before, they loaded as infinite positions, scales, rotations or colours (ADR-1318).
+- Fixed: gameplay curves, sprite-sheet pivots and behaviour-tree utility curves with numbers beyond the float range (such as `1e39`) are rejected instead of loading as infinity (ADR-1319).
 
 ## [0.3.0-rc.1] - 2026-12-27
 

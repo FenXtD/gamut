@@ -13394,3 +13394,21 @@ and clothes (`.mhclo`) are not fuzzed yet, and font coverage stops at parsing an
 - **Regression test:** `scene: unknown components survive load/save; invalid files are rejected` now loads `1e39` and `-1e300` in a Transform's position, scale and rotation and in a Light's colour, and expects each load to fail. It also checks that `3.4e38` (just under the float maximum) still loads. All four cases loaded before the fix, and all 59 scene test cases pass after it (Debug, 2-core Linux).
 - **Behaviour change:** a bounded scalar field given a number beyond the float range, which used to be clamped to its maximum, is now rejected. No shipped project or template contains such a number.
 - **Not changed:** NaN produced at run time (a script dividing by zero, a game's own C++ code) is not filtered here. Systems that index by a float keep their own guards (ADR-1315).
+
+### ADR-1319: Curve, sprite pivot and utility-curve numbers must be finite as floats
+
+**Status:** Accepted
+
+**Context:** ADR-1318 fixed scene files that checked finiteness on the JSON double and then narrowed the value to a float. An audit of the other JSON readers found the same pattern in three more untrusted formats:
+- **Gameplay curves** (`.vcurve`, `engine/gameplay/src/curve.cpp`): key time, value and slopes.
+- **Sprite sheets** (`engine/animation/src/sprite.cpp`): frame pivots.
+- **Behaviour-tree utility curves** (`engine/ai/src/behavior_tree.cpp`): `points` response-curve points.
+
+In each, a number such as `1e39` passed the check and loaded as infinity. Sequencer key times, controller numbers and AI query numbers already checked the float and were not affected.
+
+**Decision:** check `std::isfinite` on the float value in all three readers. A non-finite value fails the load with the existing message.
+
+**Consequences:**
+- **Regression tests:** `tests/gameplay/curve_tests.cpp` (a value of `1e39` and a time of `-1e300`), `tests/animation/sprite_atlas_tests.cpp` (a pivot of `1e39`) and `tests/ai/ai_tests.cpp` (a curve point of `1e39`). All four checks failed with the engine changes reverted. With the fix, the ai (22), gameplay (66) and animation (165) test cases all pass (Debug, 2-core Linux).
+- **Not changed:** values computed at run time are not filtered here, as in ADR-1318.
+

@@ -65,6 +65,9 @@ TEST_CASE("sprite atlas: packed .vsheet frames parse, map to uvs and round-trip"
         "clips":{"both":{"frames":["a","b",0],"fps":4},"range":{"from":"a","to":"b"}}})");
     auto s = parse_sprite_sheet(doc);
     REQUIRE(s.ok());
+    // A pivot that is finite as a double but infinite as a float is rejected (ADR-1318).
+    CHECK_FALSE(parse_sprite_sheet(parse(R"({"format":"gamut.spritesheet","version":2,"texture":null,"width":64,"height":32,
+        "frames":[{"name":"a","x":0,"y":0,"w":16,"h":32,"pivot":[1e39,0]}]})")).ok());
     CHECK(s->packed());
     CHECK(s->frame_count() == 2);
     const math::Vec4 uv = s->frame_uv(1);
