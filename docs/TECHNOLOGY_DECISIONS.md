@@ -14645,9 +14645,9 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 
 **Status:** Accepted
 
-**Context:** Several Luau bindings converted script numbers to integers with `static_cast` after `std::clamp`. `std::clamp` returns NaN unchanged, and converting NaN, or a value outside the target range, to an integer is undefined behaviour. The affected sites were the `priority` and `max_instances` play options, `apply_effect`'s `max_stacks`, `entity:emit_particles(count)` and `entity:remove_effect(id)`, where `id` was cast without any check, so `-1`, `1e300` and `0/0` were undefined too.
+**Context:** Several Luau bindings converted script numbers to integers with `static_cast` after `std::clamp`. `std::clamp` returns NaN unchanged, and converting NaN, or a value outside the target range, to an integer is undefined behaviour. The affected sites were the `priority` and `max_instances` play options, `apply_effect`'s `max_stacks`, `entity:emit_particles(count)`, `terrain.brush`'s `layer` (its range test let NaN through) and `entity:remove_effect(id)`, where `id` was cast without any check, so `-1`, `1e300` and `0/0` were undefined too.
 
-**Decision:** A NaN play option keeps its default, a NaN `max_stacks` becomes 1 and a NaN particle count emits nothing. `remove_effect` accepts only whole numbers from 1 to 2^53; any other number removes nothing and returns 0.
+**Decision:** A NaN play option keeps its default, a NaN `max_stacks` becomes 1 and a NaN particle count emits nothing. `terrain.brush` rejects a NaN `layer` like any out-of-range layer. `remove_effect` accepts only whole numbers from 1 to 2^53; any other number removes nothing and returns 0.
 
 **Tests:** the end of `script: gameplay events, tags, timers, attributes, abilities and items` in tests/script/script_tests.cpp.
 

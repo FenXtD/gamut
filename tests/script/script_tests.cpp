@@ -2434,6 +2434,7 @@ function M:update()
     assert(not pcall(terrain.brush, 0, 0, { mode = "stamp", shape = "castle" }), "unknown stamp shape")
     assert(not pcall(terrain.brush, 0, 0, { mode = "flatten" }), "flatten needs height")
     assert(not pcall(terrain.brush, 0, 0, { layer = 16 }), "bad layer")
+    assert(not pcall(terrain.brush, 0, 0, { layer = 0/0 }), "NaN layer") -- ADR-1399
     assert(not pcall(terrain.brush, 0, 0, { radius = 0 }), "bad radius")
     assert(not pcall(terrain.brush, 0, 0, { entity = self.entity }), "needs a Terrain")
     self.entity.name = "dug"

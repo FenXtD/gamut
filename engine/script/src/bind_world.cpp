@@ -144,7 +144,7 @@ int terrain_brush(lua_State* L) {
         b.falloff = std::clamp(opt_field_number(L, 3, "falloff", b.falloff), 0.0f, 1.0f);
         amount = opt_field_number(L, 3, "amount", amount);
         const float layer = opt_field_number(L, 3, "layer", 0.0f);
-        if (layer < 0.0f || layer >= static_cast<float>(terrain::kMaxLayers))
+        if (!(layer >= 0.0f && layer < static_cast<float>(terrain::kMaxLayers))) // NaN too (ADR-1399)
             luaL_error(L, "terrain.brush: layer must be 0..%d", static_cast<int>(terrain::kMaxLayers) - 1);
         b.layer = static_cast<std::uint32_t>(layer);
         const float channel = opt_field_number(L, 3, "channel", 0.0f);
