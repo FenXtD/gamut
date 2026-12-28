@@ -165,6 +165,12 @@ LiveFaceParse parse_live_face(std::span<const std::uint8_t> bytes) {
         out.error = "truncated frame time";
         return out;
     }
+    // A sub-frame is a fraction of one frame. NaN or a huge value would make seconds() NaN or far
+    // in the future, and the smoother and recorder would then drop every later frame (ADR-1400).
+    if (!(f.sub_frame >= 0.0f && f.sub_frame <= 1.0f)) {
+        out.error = std::format("sub-frame {} is not between 0 and 1", f.sub_frame);
+        return out;
+    }
     if (count != kLiveFaceShapes && count != kLiveFaceShapes + kLiveFaceRotations) {
         out.error = std::format("{} channels (expected {} or {})", count, kLiveFaceShapes, kLiveFaceShapes + kLiveFaceRotations);
         return out;
@@ -223,7 +229,7 @@ bool LiveFaceRecorder::add(const LiveFaceFrame& f) {
         subject_ = f.subject;
     }
     const double t = s - t0_;
-    if (!times_.empty() && t <= times_.back()) {
+    if (!std::isfinite(t) || (!times_.empty() && t <= times_.back())) {
         ++dropped_;
         return false;
     }
@@ -315,7 +321,7 @@ void LiveFaceSmoother::reset() noexcept {
 void LiveFaceSmoother::apply(LiveFaceFrame& frame) noexcept {
     if (!frame.tracked) return;
     const double t = frame.seconds();
-    if (primed_ && t <= last_) return;
+    if (!std::isfinite(t) || (primed_ && t <= last_)) return;
     const double dt = primed_ ? t - last_ : 0.0;
     primed_ = true;
     last_ = t;

@@ -14652,3 +14652,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** the end of `script: gameplay events, tags, timers, attributes, abilities and items` in tests/script/script_tests.cpp.
 
 **Consequences:** Script mistakes such as `0/0` give defined results on every platform and in sanitizer builds. Valid arguments behave as before.
+
+### ADR-1400: Live Link Face packets reject a bad sub-frame
+
+**Status:** Accepted
+
+**Context:** `parse_live_face` checked each channel value but took the sub-frame as sent. If a packet's sub-frame was NaN, `LiveFaceFrame::seconds()` was NaN. `LiveFaceSmoother` then stored NaN as its last time, every later frame got a NaN time step, and the smoothed weights stayed broken until a reset. `LiveFaceRecorder` also wrote NaN times into the track. A huge sub-frame put the clock far in the future, so every later real frame was dropped as out of order. One corrupt or hostile packet on the LAN was enough.
+
+**Decision:** The parser rejects a sub-frame outside [0, 1], including NaN, with "sub-frame X is not between 0 and 1". As a second guard, the recorder and smoother skip any frame whose time is not finite.
+
+**Tests:** In `tests/anatomy/live_face_tests.cpp`, "untracked, foreign and malformed packets" patches the sub-frame to NaN, 2.6e10 and -1.5, and expects each packet to be rejected.
+
+**Consequences:** Senders that follow the format (sub-frame in [0, 1)) are unaffected.

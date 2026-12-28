@@ -115,6 +115,16 @@ TEST_CASE("Live face: untracked, foreign and malformed packets") {
     const LiveFaceParse w = parse_live_face(wild);
     REQUIRE(w.frame);
     CHECK(w.frame->weights[expr("eyeBlinkLeft")] == 0.0f);
+    // A NaN or out-of-range sub-frame is a bad frame time, not a frame (ADR-1400).
+    for (const std::uint8_t hi : {std::uint8_t(0x7F), std::uint8_t(0x50), std::uint8_t(0xBF)}) { // NaN, 2.6e10, -1.5
+        auto t = bytes;
+        const std::size_t sub_at = count_at - 12;
+        t[sub_at] = hi;
+        t[sub_at + 1] = 0xC0;
+        t[sub_at + 2] = 0;
+        t[sub_at + 3] = 0;
+        CHECK_FALSE(parse_live_face(t).frame);
+    }
 }
 
 TEST_CASE("Live face: recorder builds a face track and a CSV that parse_face reads back") {
