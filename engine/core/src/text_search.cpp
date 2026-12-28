@@ -2,6 +2,7 @@
 #include "gamut/core/text_search.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
@@ -259,19 +260,241 @@ const std::vector<char32_t>& fold_class(char32_t c) {
     return it == classes.end() ? none : it->second;
 }
 
-// A case-insensitive regular expression whose letters fold like a plain search (ADR-1447).
-// std::regex works on bytes and its icase flag folds ASCII only, so every letter outside a
-// [character class] whose fold class reaches beyond ASCII ("é", "Σ", and "k", "s" and "i" for
-// the Kelvin sign, long s and Turkish i) becomes a group of its spellings: "é" turns into
-// "(?:É|é)". The group also keeps a following quantifier on the whole letter, not on its last
-// byte. Escapes and classes are copied unchanged, and groups are non-capturing, so $1..$9
-// still name the user's groups.
-std::string fold_regex_pattern(std::string_view pattern) {
+// "\xNN" for one byte of a std::regex pattern.
+void append_byte(std::string& out, unsigned v) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    out += "\\x";
+    out += kHex[(v >> 4) & 15];
+    out += kHex[v & 15];
+}
+
+// UTF-8 encoding of `c`, into `b`; returns the length.
+int utf8_bytes(char32_t c, unsigned b[4]) {
+    if (c < 0x80) return b[0] = c, 1;
+    if (c < 0x800) return b[0] = 0xC0 | (c >> 6), b[1] = 0x80 | (c & 0x3F), 2;
+    if (c < 0x10000) return b[0] = 0xE0 | (c >> 12), b[1] = 0x80 | ((c >> 6) & 0x3F), b[2] = 0x80 | (c & 0x3F), 3;
+    b[0] = 0xF0 | (c >> 18), b[1] = 0x80 | ((c >> 12) & 0x3F), b[2] = 0x80 | ((c >> 6) & 0x3F), b[3] = 0x80 | (c & 0x3F);
+    return 4;
+}
+
+// Byte-range alternatives matching exactly the UTF-8 encodings of [lo, hi] (ADR-1455), as RE2
+// and Rust's regex do it: the range is split until each piece is one byte range per position.
+void utf8_range(std::vector<std::string>& alts, char32_t lo, char32_t hi) {
+    static constexpr char32_t kMax[] = {0x7F, 0x7FF, 0xFFFF};
+    for (const char32_t m : kMax)
+        if (lo <= m && hi > m) {
+            utf8_range(alts, lo, m);
+            utf8_range(alts, m + 1, hi);
+            return;
+        }
+    unsigned a[4], b[4];
+    const int n = utf8_bytes(lo, a);
+    utf8_bytes(hi, b);
+    for (int k = 1; k < n; ++k) {
+        const char32_t mask = (char32_t{1} << (6 * k)) - 1;
+        if ((lo & ~mask) != (hi & ~mask)) {
+            if ((lo & mask) != 0) {
+                utf8_range(alts, lo, lo | mask);
+                utf8_range(alts, (lo | mask) + 1, hi);
+                return;
+            }
+            if ((hi & mask) != mask) {
+                utf8_range(alts, lo, (hi & ~mask) - 1);
+                utf8_range(alts, hi & ~mask, hi);
+                return;
+            }
+        }
+    }
+    std::string seq;
+    for (int k = 0; k < n; ++k) {
+        if (a[k] == b[k]) {
+            append_byte(seq, a[k]);
+        } else {
+            seq += '[';
+            append_byte(seq, a[k]);
+            seq += '-';
+            append_byte(seq, b[k]);
+            seq += ']';
+        }
+    }
+    alts.push_back(std::move(seq));
+}
+
+// `\xNN` or `\uNNNN` at pattern[at] (the backslash): the code point it names and the
+// escape's length, or 0 (ADR-1455). ECMAScript means code points by them; std::regex on bytes
+// would match a single byte, so they are rewritten like the letter itself.
+std::size_t hex_escape(std::string_view pattern, std::size_t at, char32_t& c) {
+    if (at + 1 >= pattern.size()) return 0;
+    const std::size_t digits = pattern[at + 1] == 'x' ? 2 : pattern[at + 1] == 'u' ? 4 : 0;
+    if (!digits || at + 2 + digits > pattern.size()) return 0;
+    char32_t v = 0;
+    for (std::size_t k = 0; k < digits; ++k) {
+        const char h = pattern[at + 2 + k];
+        const int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+        if (d < 0) return 0;
+        v = v * 16 + static_cast<char32_t>(d);
+    }
+    if (v >= 0xD800 && v < 0xE000) return 0; // a lone surrogate: left to std::regex
+    c = v;
+    return 2 + digits;
+}
+
+// One whole code point of UTF-8 text, never a line break. A search never starts inside a
+// letter: a lone continuation byte (malformed text) is not matched.
+constexpr std::string_view kAnyCodePoint = "(?:[^\\n\\r\\x80-\\xff]|[\\xc0-\\xff][\\x80-\\xbf]*)";
+
+// Rewrites one [character class] starting at pattern[i] == '[' (ADR-1455). A class with no
+// letter outside ASCII (and, folding, none whose case reaches outside ASCII) is copied as it
+// is. Otherwise its ASCII part stays a class and its other code points, ranges and their case
+// variants become UTF-8 byte sequences, so "[é]" and "[À-ÿ]" match whole letters; "[^é]"
+// becomes "not one of those, then one whole code point".
+void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std::string& out) {
+    const std::size_t open = i++;
+    bool negated = false;
+    if (i < pattern.size() && pattern[i] == '^') negated = true, ++i;
+    std::string ascii;                       // class body for the ASCII part, as written
+    std::vector<std::pair<char32_t, char32_t>> wide; // ranges at or above U+0080
+    std::vector<std::pair<char32_t, char32_t>> all;  // every literal range, for folding
+    bool closed = false;
+    auto literal = [&](std::size_t& at, bool& is_cp) -> char32_t {
+        is_cp = true;
+        if (pattern[at] == '\\') {
+            if (at + 1 >= pattern.size()) return is_cp = false, 0;
+            const unsigned char e = static_cast<unsigned char>(pattern[at + 1]);
+            if (e >= 0x80) {
+                ++at;
+                return decode(pattern, at);
+            }
+            char32_t h = 0;
+            if (const std::size_t len = hex_escape(pattern, at, h)) {
+                at += len;
+                return h;
+            }
+            if (std::isalnum(e)) { // \d \w \s \xNN \uNNNN \cX ...: left to std::regex
+                is_cp = false;
+                return 0;
+            }
+            at += 2;
+            return e;
+        }
+        return decode(pattern, at);
+    };
+    while (i < pattern.size()) {
+        if (pattern[i] == ']') {
+            closed = true;
+            ++i;
+            break;
+        }
+        if (pattern[i] == '[' && i + 1 < pattern.size() && (pattern[i + 1] == ':' || pattern[i + 1] == '=' || pattern[i + 1] == '.')) {
+            const std::size_t end = pattern.find(std::string{pattern[i + 1], ']'}, i + 2);
+            const std::size_t stop = end == std::string_view::npos ? pattern.size() : end + 2;
+            ascii.append(pattern.substr(i, stop - i));
+            i = stop;
+            continue;
+        }
+        const std::size_t start = i;
+        bool is_cp = false;
+        std::size_t at = i;
+        const char32_t lo = literal(at, is_cp);
+        if (!is_cp) { // an escape std::regex reads: copied with its next character
+            const std::size_t len = std::min<std::size_t>(2, pattern.size() - i);
+            ascii.append(pattern.substr(i, len));
+            i += len;
+            continue;
+        }
+        char32_t hi = lo;
+        if (at + 1 < pattern.size() && pattern[at] == '-' && pattern[at + 1] != ']') {
+            std::size_t at2 = at + 1;
+            bool is_cp2 = false;
+            const char32_t h = literal(at2, is_cp2);
+            if (is_cp2 && h >= lo) hi = h, at = at2;
+        }
+        i = at;
+        all.emplace_back(lo, hi);
+        if (hi < 0x80) {
+            ascii.append(pattern.substr(start, at - start));
+        } else {
+            if (lo < 0x80) {
+                append_byte(ascii, lo);
+                ascii += '-';
+                append_byte(ascii, 0x7F);
+            }
+            wide.emplace_back(std::max<char32_t>(lo, 0x80), hi);
+        }
+    }
+    if (fold_case) {
+        // Case variants of every letter in the class, the ASCII ones for std::regex's icase.
+        for (const auto& [lo, hi] : all) {
+            if (hi - lo > 0x30000) continue; // a whole-plane range already covers its cases
+            for (char32_t c = lo; c <= hi; ++c) {
+                if (c >= 0xD800 && c < 0xE000) continue;
+                for (const char32_t v : fold_class(c)) {
+                    if (v >= lo && v <= hi) continue;
+                    if (v >= 0x80) wide.emplace_back(v, v);
+                    else if (c >= 0x80) append_byte(ascii, v);
+                }
+            }
+        }
+    }
+    if (!closed) { // unterminated: std::regex reports it
+        out.append(pattern.substr(open, i - open));
+        return;
+    }
+    if (wide.empty()) {
+        if (!negated) out.append(pattern.substr(open, i - open)); // nothing outside ASCII
+        else out += "(?:[^" + ascii + "\\x80-\\xff]|[\\xc0-\\xff][\\x80-\\xbf]*)"; // [^a] takes é whole
+        return;
+    }
+    std::sort(wide.begin(), wide.end());
+    std::vector<std::pair<char32_t, char32_t>> merged;
+    for (const auto& r : wide) {
+        if (!merged.empty() && r.first <= merged.back().second + 1) merged.back().second = std::max(merged.back().second, r.second);
+        else merged.push_back(r);
+    }
+    if (!ascii.empty() && ascii[0] == '^') ascii.insert(0, 1, '\\'); // a literal ^, not a negation
+    std::vector<std::string> alts;
+    if (!ascii.empty()) alts.push_back("[" + ascii + "]");
+    for (const auto& [lo, hi] : merged) {
+        if (lo <= 0xD7FF && hi >= 0xE000) { // UTF-8 has no surrogates
+            utf8_range(alts, lo, 0xD7FF);
+            utf8_range(alts, 0xE000, std::min<char32_t>(hi, 0x10FFFF));
+        } else {
+            utf8_range(alts, lo, std::min<char32_t>(hi, 0x10FFFF));
+        }
+    }
+    std::string set = "(?:";
+    for (std::size_t k = 0; k < alts.size(); ++k) {
+        if (k) set += '|';
+        set += alts[k];
+    }
+    set += ')';
+    if (negated) out += "(?:(?!" + set + ")" + std::string{kAnyCodePoint} + ")";
+    else out += set;
+}
+
+// A regular expression that reads UTF-8 by code point (ADR-1447, ADR-1455). std::regex works
+// on bytes and its icase flag folds ASCII only. Outside a [character class], a letter outside
+// ASCII becomes a group, so a following quantifier takes the whole letter, and with `fold_case`
+// the group lists every spelling that folds like it, as a plain search does: "é" turns into
+// "(?:É|é)", and "k", "s" and "i" reach the Kelvin sign, long s and Turkish i. "." matches one
+// whole code point. A class that names letters outside ASCII is rewritten by rewrite_class.
+// Escapes are copied unchanged and groups are non-capturing, so $1..$9 still name the user's
+// groups.
+std::string regex_pattern(std::string_view pattern, bool fold_case) {
     std::string out;
     out.reserve(pattern.size() * 2);
-    bool in_class = false;
     for (std::size_t i = 0; i < pattern.size();) {
         const char b = pattern[i];
+        char32_t esc = 0;
+        if (const std::size_t len = b == '\\' ? hex_escape(pattern, i, esc) : 0; len && esc >= 0x80) {
+            // \u00e9 is é: written out as the letter, folded and grouped like one.
+            std::string letter;
+            append_utf8(letter, esc);
+            const std::string sub = regex_pattern(letter, fold_case);
+            out += sub.front() == '(' ? sub : "(?:" + sub + ")";
+            i += len;
+            continue;
+        }
         if (b == '\\') {
             out += b;
             ++i;
@@ -282,42 +505,36 @@ std::string fold_regex_pattern(std::string_view pattern) {
             }
             continue;
         }
-        if (in_class) {
-            if (b == ']') in_class = false;
-            out += b;
-            ++i;
+        if (b == '[') {
+            rewrite_class(pattern, i, fold_case, out);
             continue;
         }
-        if (b == '[') {
-            in_class = true;
-            out += b;
+        if (b == '.') {
+            out += kAnyCodePoint;
             ++i;
-            // "[]" and "[^]" are complete classes in ECMAScript, so a ']' right after the
-            // bracket closes them; nothing more to skip.
             continue;
         }
         const std::size_t start = i;
         const char32_t c = decode(pattern, i);
-        const std::vector<char32_t>& spellings = fold_class(c);
-        const bool wide = c >= 0x80 || std::any_of(spellings.begin(), spellings.end(), [](char32_t x) { return x >= 0x80; });
         if (c >= 0xDC80 && c < 0xDD00) { // a malformed byte: copied as is
             out.append(pattern.substr(start, i - start));
             continue;
         }
+        static const std::vector<char32_t> kNone;
+        const std::vector<char32_t>& spellings = fold_case ? fold_class(c) : kNone;
+        const bool wide = c >= 0x80 || std::any_of(spellings.begin(), spellings.end(), [](char32_t x) { return x >= 0x80; });
         if (!wide) {
             out.append(pattern.substr(start, i - start));
             continue;
         }
-        if (spellings.size() < 2) {
-            out += "(?:";
-            out.append(pattern.substr(start, i - start));
-            out += ')';
-            continue;
-        }
         out += "(?:";
-        for (std::size_t k = 0; k < spellings.size(); ++k) {
-            if (k) out += '|';
-            append_utf8(out, spellings[k]);
+        if (spellings.size() < 2) {
+            out.append(pattern.substr(start, i - start));
+        } else {
+            for (std::size_t k = 0; k < spellings.size(); ++k) {
+                if (k) out += '|';
+                append_utf8(out, spellings[k]);
+            }
         }
         out += ')';
     }
@@ -431,7 +648,7 @@ Result<Matcher> compile(const Options& o) {
         auto flags = std::regex::ECMAScript;
         if (!o.match_case) flags |= std::regex::icase;
         try {
-            m.re.emplace(o.match_case ? o.query : fold_regex_pattern(o.query), flags);
+            m.re.emplace(regex_pattern(o.query, !o.match_case), flags);
         } catch (const std::regex_error& e) {
             return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", e.what()));
         }

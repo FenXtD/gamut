@@ -15370,3 +15370,17 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Evidence:** `script_tests` "behaviours: an Interactable's children are highlighted and a script's colour is kept (ADR-1454)": a child sprite and a grandchild mesh are tinted, a child with its own Interactable is not, a red set by a script while lit stays after focus moves on while the rest is restored, and the next highlight starts from the red. The existing "a focused Interactable is highlighted and gets its colour back after" case still passes.
 
 **Consequences:** Composite objects light up as a whole. A colour driven every frame by something else, such as an animation track, may land on the highlight's exact value and be overwritten on restore, or differ and not be restored. Each highlight start walks the object's subtree once.
+
+### ADR-1455: Find in Files regular expressions read whole letters in classes, `.` and `\u` escapes
+
+**Status:** Accepted
+
+**Context:** Find in Files runs `std::regex` on UTF-8 bytes. ADR-1447 grouped letters outside character classes so they fold and take quantifiers whole, but inside `[...]` a letter beyond ASCII was its bytes: `[é]` matched either byte of any two-byte letter starting `\xC3`, and `[À-ÿ]` was a byte range that did not mean what it says. `.` matched one byte, so `^.{4}$` failed on four accented letters, `[^a]` could take half a letter, and `\u00e9` matched the Latin-1 byte, never the UTF-8 `é`.
+
+**Decision:** `regex_pattern(pattern, fold_case)` rewrites the user's pattern before compiling it. A class that names code points beyond ASCII keeps its ASCII part as a class and turns the rest into UTF-8 byte sequences: the code points and ranges are merged, and each range is split, as RE2 and Rust's regex do, until each piece is one byte range per byte position. Without Match Case every member's case variants are added (so `[α-ω]` reaches `Δ`, and a folded `[a-z]` reaches the Kelvin sign). A negated class becomes "not one of these, then one whole code point". `.` becomes one whole code point other than a line break. `\xNN` and `\uNNNN` name code points, as ECMAScript defines them, inside and outside classes. A class with only ASCII content is unchanged, unless it is negated. The groups stay non-capturing, so `$1`..`$9` are unchanged.
+
+**Alternatives considered:** Switching to a Unicode-aware engine such as RE2 or PCRE2 (a new dependency, and it would also change the lookahead and backreferences users already rely on). Decoding lines to UTF-32 for `std::wregex` (its icase and classes still depend on the locale, and every column would need mapping back to bytes).
+
+**Evidence:** `core_tests` "text search: character classes and . read whole letters beyond ASCII (ADR-1455)": single letters, two-, three- and four-byte ranges, a range from ASCII past it, folded and case-sensitive classes, ASCII parts next to wide ones (`\d`, a literal `^`, `\]`), negated classes, `.` with a counted repeat, the Kelvin sign through `[a-z]`, `\u` and `\x` escapes, and an unterminated class still reported. The ADR-1447 case still passes. `tools/fuzz/text_formats_fuzz.cpp` gains a `regex` target that runs mutated patterns, with and without Match Case, over a mixed-script line and checks each match lies inside it.
+
+**Consequences:** Classes and `.` mean letters, not bytes. Rewritten classes and `.` are alternations, so such patterns search more slowly than before. `\w`, `\s`, `\b` and POSIX classes remain ASCII.

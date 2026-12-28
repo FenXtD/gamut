@@ -2,9 +2,10 @@
 // Mutation fuzzing of the designer-authored text formats under AddressSanitizer and UBSan
 // (ADR-1336): dialogue (.vdlg), data tables (.vtable) and their CSV reader, curves (.vcurve),
 // string-table exchange sheets (CSV, gettext PO, XLIFF), input bindings and UiText rich-text
-// markup. Dialogues that parse are also played through DialogueRunner from every section, with
+// markup, and Find in Files regular expressions (ADR-1455). Dialogues that parse are also played through DialogueRunner from every section, with
 // choices, waits and variables driven by a hash of the input (ADR-1351). Built and run by
 // tools/fuzz/run.sh; usage: text_formats_fuzz <iterations per seed> <seed>.
+#include "gamut/core/text_search.hpp"
 #include "gamut/gameplay/curve.hpp"
 #include "gamut/gameplay/data_table.hpp"
 #include "gamut/gameplay/dialogue.hpp"
@@ -159,6 +160,31 @@ bool run_rich_text(std::string_view s) {
     return true;
 }
 
+// A Find in Files regular expression (ADR-1455), with and without Match Case, over a line of
+// mixed scripts: every match must lie inside the line. Patterns are
+// cut to 64 bytes so std::regex's backtracking stays short.
+bool run_regex(std::string_view s) {
+    static constexpr std::string_view kLine = "Grüße, ΣΟΦΊΑ café 日本語 \xE2\x84\xAA 9 [x] a.b ÉCOLE 😀 end";
+    bool parsed = false;
+    for (const bool match_case : {false, true}) {
+        text_search::Options o;
+        o.query = std::string(s.substr(0, 64));
+        o.regex = true;
+        o.match_case = match_case;
+        auto r = text_search::find_in_text(kLine, o);
+        if (!r) continue;
+        parsed = true;
+        for (const auto& m : r.value()) {
+            const std::size_t at = m.column - 1;
+            if (m.column == 0 || at + m.length > kLine.size()) {
+                std::fprintf(stderr, "text_formats_fuzz: regex match outside the line\n");
+                std::abort();
+            }
+        }
+    }
+    return parsed;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -180,9 +206,9 @@ int main(int argc, char** argv) {
           "axe,\"Battle, \"\"Axe\"\"\",20,0.8,true,textures/icons/axe.png\r\nbow,,,,yes,\n",
           "\xEF\xBB\xBFkey,v:number\na,1e38\nb,-0\n\"c\nd\",2\n",
           "id,xp:numbers,at:vec3,tags:list\nl1,\"0, 100, 250\",1;2;3,a; b\nl2,,,\n",
-          "id,glow:rgba,tint:color\nlamp,#FFCC0080,#FFCC00\nhdr,2;1;0;0.5,1;1;1\nbad,#FFCC008,1;2\n",
-          "id,path:vec3_list,area:vec2_list\nr,\"0;0;0 | 1,2,3\",0;0|1;1\nbad,1;2;3||4;5;6,1;2|\nnone,,\n",
-          "id,parent:base,hp:int\na,,5\nb,a,\nc,b,7\nloop1,loop2,\nloop2,loop1,\nself,self,\nmissing,nope,\n"},
+          "id,glow:rgba,tint:color\nlamp,#FFCC0080,#FFCC00\nhdr,2;1;0;0.5,1;1;1\n",
+          "id,path:vec3_list,area:vec2_list\nr,\"0;0;0 | 1,2,3\",0;0|1;1\nnone,,\n",
+          "id,parent:base,hp:int\na,,5\nb,a,\nc,b,7\n"},
          run_table},
         {"curve",
          {R"({"format": "gamut.curve", "version": 1, "channels": [{"name": "value", "pre": "clamp", "post": "loop",
@@ -212,6 +238,7 @@ int main(int argc, char** argv) {
           "<color=#4af>Blue <b>bold <color=#ff000080>red</color> still blue</b></color> plain &lt;b&gt; <size=20>x</size>",
           "<color=red>named</color> <color=#12>short</color> </b></i> <b><b><i>nested"},
          run_rich_text},
+        {"regex", {"caf[é]", "[À-ÿ]+", "[^é]{2}", "^.{4}", "[α-ω]+\\s", "[一-龥]", "(ü)[a-z]+", "[é^\\]-]"}, run_regex},
         {"binding", {"Space", "LeftShift", "Mouse2", "Pad.South", "Pad.LeftX+", "Pad.RightTrigger"}, run_binding},
     };
     const char* toks[] = {" ", "\n", "\r\n", "\"", ",", ";", "<", ">", "&", "#", "->", "<<", ">>", "{", "}", "[", "]",

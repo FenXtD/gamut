@@ -335,11 +335,58 @@ TEST_CASE("text search: regular expressions fold letters beyond ASCII (ADR-1447)
     CHECK(ts::find_in_text("axb", re("a\\.b")).value().empty());
     CHECK(ts::find_in_text("x1", re("[a-z]\\d")).value().size() == 1);
     CHECK(ts::find_in_text("SKY", re("\\bsky\\b")).value().size() == 1);
-    // Match Case leaves the pattern alone.
+    // Match Case keeps letters' case.
     auto exact = re("école");
     exact.match_case = true;
     CHECK(ts::find_in_text("ÉCOLE", exact).value().empty());
     CHECK(ts::find_in_text("école", exact).value().size() == 1);
     // Letters without a case still match and still take a quantifier.
     CHECK(ts::find_in_text("→→", re("^→+$")).value().size() == 1);
+}
+
+TEST_CASE("text search: character classes and . read whole letters beyond ASCII (ADR-1455)") {
+    auto re = [](std::string q, bool match_case = false) {
+        auto o = query(std::move(q));
+        o.regex = true;
+        o.match_case = match_case;
+        return o;
+    };
+    auto first = [](std::string_view text, const ts::Options& o) {
+        auto m = ts::find_in_text(text, o).value();
+        return m.empty() ? std::string{"-"} : std::string{text.substr(m[0].column - 1, m[0].length)};
+    };
+    // A letter in a class is one letter, folded like a plain search unless Match Case is on.
+    CHECK(first("cafe café", re("caf[é]")) == "café");
+    CHECK(first("CAFÉ", re("caf[é]")) == "CAFÉ");
+    CHECK(first("CAFÉ", re("CAF[é]", true)) == "-");
+    CHECK(first("CAFÉ", re("CAF[É]", true)) == "CAFÉ");
+    CHECK(first("x é", re("[éa]")) == "é");
+    // Ranges cover the code points between, of any length, and take a quantifier whole.
+    CHECK(first("Grüße, Welt", re("[À-ÿ]+", true)) == "üß");
+    CHECK(first("price: 5€", re("[€-₿]")) == "€");
+    CHECK(first("Δx = 1", re("[α-ω]")) == "Δ"); // folded: Greek capitals too
+    CHECK(first("Δx = 1", re("[α-ω]", true)) == "-");
+    CHECK(first("日本語のテキスト", re("[\u4e00-\u9fff]+", true)) == "日本語");
+    CHECK(first("a😀b", re("[\U0001F600-\U0001F64F]", true)) == "😀");
+    CHECK(first("-azé", re("[a-é]+", true)) == "azé"); // a range from ASCII past it
+    // ASCII parts of the class still work next to them.
+    CHECK(first("x9é", re("[\\dé]+", true)) == "9é");
+    CHECK(first("a^é", re("[é^]+", true)) == "^é");
+    CHECK(first("a]é", re("[\\]é]+", true)) == "]é");
+    // A negated class takes one whole letter that is not in it.
+    CHECK(first("ééü", re("[^é]", true)) == "ü");
+    CHECK(first("éa", re("^[^a]a$", true)) == "éa");
+    // . is one whole letter, so "^.{4}$" fits four letters of any length.
+    CHECK(first("Ωµé→", re("^.{4}$", true)) == "Ωµé→");
+    CHECK(first("née", re("n.e", true)) == "née");
+    // Case-blind [a-z] also reaches the Kelvin sign, as a plain search does.
+    CHECK(first("\u212A", re("^[a-z]$")) == "\u212A");
+    // \xNN and \uNNNN name code points, as in ECMAScript, not bytes.
+    CHECK(first("CAFÉ", re("caf\\u00e9")) == "CAFÉ");
+    CHECK(first("café", re("caf\\xe9", true)) == "café");
+    CHECK(first("Grüße", re("[\\u00c0-\\u00ff]+", true)) == "üß");
+    CHECK(first("a\u20ac", re("\\u20ac+$", true)) == "\u20ac");
+    CHECK(first("x-a", re("\\x2da", true)) == "-a");
+    // A broken class is still reported.
+    CHECK_FALSE(ts::find_in_text("x", re("[é")).ok());
 }

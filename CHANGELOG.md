@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: Find in Files regular expressions match whole letters in `[...]` classes and ranges (`[é]`, `[À-ÿ]`), with `.` and with `\u00e9` escapes, folded without Match Case (ADR-1455).
 - Changed: an Interactable's highlight also tints its children's sprites and meshes, and a colour a script sets while it is highlighted is kept when focus moves on (ADR-1454).
 - Added: Edit > Rename Selected reads Find as a regular expression with Regex on (`$1` groups in the replacement), finds either case with Match case off, and can turn names lower, UPPER or Title Case (ADR-1453).
 - Added: traffic turn lanes: on multi-lane approaches only the kerb lane turns towards the kerb and only the inner lane turns across traffic (`turn_lanes` on TrafficNetwork, on by default), and routed cars change lanes ahead of a junction to reach the lane for their turn (ADR-1452).
