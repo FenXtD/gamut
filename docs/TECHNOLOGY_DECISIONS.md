@@ -15569,3 +15569,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 
 **Consequences:** Arms and spines get anatomical twist distribution without extra joints. The caps limit only the twist IK adds, not twist already present in the animation.
 
+### ADR-1469: Queue typed text that does not fit in one input frame
+
+**Status:** Accepted
+
+**Context:** Protocol 10 sends up to 64 bytes of typed text with each input frame. Anything more typed in the same frame was cut at a character boundary, so a paste into a chat box, or a burst of composed characters, lost everything after the first few words. The server also cut text when it merged backed-up frames.
+
+**Decision:** The client keeps a queue of typed text that has not been sent yet (`NetClient::queued_text`). Each frame's typing joins the back of the queue, and the frame takes as much of the front as fits in 64 bytes, at a character boundary. The queue holds at most 4 KiB, and typing past that in one go is dropped. When the server merges frames it joins their text up to the same 4 KiB, not 64 bytes. The wire format does not change, so the protocol stays at 10. Input redundancy already resends each frame, text included, in the next packets, so a lost packet does not lose a slice of the queue.
+
+**Alternatives considered:** Raising the per-frame cap, which only moves the cut point and makes every input packet larger in the worst case. A separate reliable text message, which would arrive out of step with the key presses typed around it.
+
+**Evidence:** "session: touches and text are clamped before they are sent": 80 bytes of 'é' typed in one frame now arrive whole over two frames, and a 1.1 KB paste of 100 lines with euro signs arrives byte for byte within 40 ticks. The server records no violations. All net test cases pass.
+
+**Consequences:** Long pastes reach the server a few frames late but complete. Scripts that read `input.text()` on the server see the text spread over consecutive frames, the same as fast typing.
+

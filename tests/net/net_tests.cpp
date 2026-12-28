@@ -933,7 +933,8 @@ TEST_CASE("session: touches and text are clamped before they are sent (ADR-1465)
     CHECK(remote_input()->touch(9).id == 10);
     CHECK(remote_input()->touch(0).position == math::Vec2{65536, -5}); // clamped like the pointer
     CHECK(remote_input()->touch(0).pressure == 1.0f);
-    // A frame carries at most 64 bytes, cut at a character boundary.
+    // A frame carries at most 64 bytes, cut at a character boundary; the rest follows in the
+    // next frames, so a paste arrives whole and in order.
     std::string longer;
     for (int i = 0; i < 40; ++i) longer += "\xc3\xa9"; // 80 bytes of 'é'
     pa.input.add_text(longer);
@@ -942,7 +943,16 @@ TEST_CASE("session: touches and text are clamped before they are sent (ADR-1465)
         s.step();
         received += std::string(remote_input()->text_input());
     }
-    CHECK(received == longer.substr(0, 64));
+    CHECK(received == longer);
+    std::string paste;
+    for (int i = 0; i < 100; ++i) paste += "line " + std::to_string(i) + " \xe2\x82\xac\n"; // ~1.1 KB with euro signs
+    pa.input.add_text(paste);
+    received.clear();
+    for (int i = 0; i < 40; ++i) {
+        s.step();
+        received += std::string(remote_input()->text_input());
+    }
+    CHECK(received == paste);
     CHECK(s.server->client_diagnostics().at(0).violations == 0);
 }
 

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: text typed or pasted faster than 64 bytes a frame is no longer cut in a network session; the client queues it and sends it over the next frames (ADR-1469).
 - Added: `IKConstraint.twist_limits` caps how much of the shared twist each joint above the end takes, per joint (ADR-1468).
 - Added: controller states pick which clips report markers with `"events"`: the leading clip (default), all weighted clips, or none, with a Marker Events combo in Studio (ADR-1467).
 - Added: one-shot blend states with `sync_markers` line their clips up by markers through their single pass and finish together (ADR-1466).

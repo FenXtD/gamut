@@ -129,9 +129,11 @@ math::Vec2 clamp_pointer(math::Vec2 p) {
     const auto c = [](float v) { return std::isfinite(v) ? std::clamp(v, -kMaxPointer, kMaxPointer) : 0.0f; };
     return {c(p.x), c(p.y)};
 }
-// Touch and text limits (ADR-1465): ten fingers, 64 bytes of typed text per frame.
+// Touch and text limits (ADR-1465): ten fingers, 64 bytes of typed text per frame. Text past
+// that waits on the client and goes out in the next frames (ADR-1469), up to kMaxQueuedText.
 constexpr std::size_t kMaxNetTouches = 10;
 constexpr std::size_t kMaxNetText = 64;
+constexpr std::size_t kMaxQueuedText = 4096;
 // Length of the longest prefix of `s` that is whole, valid UTF-8 and at most `max` bytes. Returns
 // s.size() when all of it is.
 std::size_t utf8_prefix(std::string_view s, std::size_t max) {
@@ -152,16 +154,25 @@ std::size_t utf8_prefix(std::string_view s, std::size_t max) {
     }
     return i;
 }
-std::string clamp_text(std::string_view s) { return std::string(s.substr(0, utf8_prefix(s, kMaxNetText))); }
+std::string clamp_text(std::string_view s, std::size_t max = kMaxNetText) { return std::string(s.substr(0, utf8_prefix(s, max))); }
 gameplay::Touch clamp_touch(gameplay::Touch t) {
     t.position = clamp_pointer(t.position);
     t.pressure = std::isfinite(t.pressure) ? std::clamp(t.pressure, 0.0f, 1.0f) : 0.0f;
     return t;
 }
 
-InputFrame sample(const gameplay::InputSource* in, std::uint32_t seq) {
+// `queued` is the client's typed text not sent yet: this frame's typing joins it and the frame
+// carries as much of the front as fits.
+InputFrame sample(const gameplay::InputSource* in, std::uint32_t seq, std::string& queued) {
     InputFrame f;
     f.seq = seq;
+    if (in) {
+        const std::string_view typed = in->text_input();
+        queued.append(typed.substr(0, utf8_prefix(typed, kMaxQueuedText - std::min(queued.size(), kMaxQueuedText))));
+    }
+    const std::size_t take = utf8_prefix(queued, kMaxNetText);
+    f.text = queued.substr(0, take);
+    queued.erase(0, take);
     if (!in) return f;
     for (std::size_t i = 0; i < kKeyCount; ++i)
         if (in->key_down(kKeys[i])) f.keys.set(static_cast<int>(i));
@@ -173,7 +184,6 @@ InputFrame sample(const gameplay::InputSource* in, std::uint32_t seq) {
     const int touches = std::clamp(in->touch_count(), 0, static_cast<int>(kMaxNetTouches));
     for (int i = 0; i < touches; ++i) f.touches[static_cast<std::size_t>(i)] = clamp_touch(in->touch(i));
     f.touch_count = static_cast<std::uint8_t>(touches);
-    f.text = clamp_text(in->text_input());
     std::array<float, gameplay::kGamepadAxisCount> axes{};
     for (int p = 0; p < gameplay::kMaxGamepads; ++p) {
         if (!in->gamepad_connected(p)) continue;
@@ -1519,7 +1529,7 @@ struct NetServer::Impl {
             m.pad = next.pad || f.pad;
             m.mouse_delta = clamp_mouse_delta(f.mouse_delta + next.mouse_delta); // no rotation is lost
             m.wheel = clamp_wheel(f.wheel + next.wheel);                        // nor any scrolling
-            m.text = clamp_text(f.text + next.text);                            // nor typing (ADR-1465)
+            m.text = clamp_text(f.text + next.text, kMaxQueuedText);            // nor typing
             f = m;
         }
         c.input.apply(f);
@@ -2118,6 +2128,7 @@ struct NetClient::Impl {
     double now{0}, last_heard{0};
     std::uint32_t seq{0};
     std::uint32_t server_tick{0};
+    std::string queued_text; // typed but not sent yet (more than one frame holds)
 
     struct Sample {
         double t;
@@ -2741,7 +2752,7 @@ struct NetClient::Impl {
         if (state == State::Reconnecting) try_rejoin();
         if (state != State::Connected) return;
         // Sample this tick's input, remember it for reconciliation and send the newest frames.
-        const InputFrame f = sample(input, ++seq);
+        const InputFrame f = sample(input, ++seq, queued_text);
         history.push_back({seq, f, {}, false});
         while (history.size() > 256) history.pop_front();
         ByteWriter w;
