@@ -15111,3 +15111,15 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Tests:** tests/tools/release_tests.py stages a demos folder through `package(..., demos=...)` and checks that `samples/arena` ships without its `.gamut` cache; `gamut_cli_determinism`, `gamut_reference_scenes`, `gamut_parser_fuzz` and the CI "Demo project play-throughs" step cover the moved duties.
 
 **Consequences:** A change that breaks a demo fails the engine's CI, and the fix lands in gamut-demo-projects. The two repositories have to move together. The demos' history before December 2026 stays in this repository's history (`git log -- samples/`). Usable labels in docs/KNOWN_LIMITATIONS.md that cite a sample game now point at that repository.
+
+### ADR-1436: Scripts retime traffic signals and spawn traffic
+
+**Status:** Accepted
+
+**Context:** Traffic was script-readable since ADR-0473 (`traffic.stats`, `nearest_road`, `route_time`), but a game could not react to it: there was no way to lengthen a green on a jammed avenue, run a rush hour, or add cars to a quiet district. Signal timing was fixed when the lane graph was built, and only the network component spawned agents. Building an authored network's graph was also private to Play, so tools could not inspect it before.
+
+**Decision:** `traffic::set_signal_timing(scene, node, green, amber, all_red)` retimes one intersection (or all with `kNone`) on a copy of the shared graph, so other scenes using the same graph are unaffected. Green is clamped to 1..600 s, amber and all-red to 0..60 s, and NaN keeps a value. The free-flow times (which include the expected red wait) and the cached route tables are dropped, so routing follows the new waits at once, while the observed congestion delays are kept. `authored_road_network` and `authored_lane_settings` expose what Play builds from a `TrafficNetworkComponent`. Script API 1.9 adds `traffic.signals()`, `traffic.set_signal_timing(green, amber?, all_red?, node?)` and `traffic.spawn(count, {seed, template}?)`; spawned cars are children of the network's entity, and a template entity is duplicated under each one.
+
+**Tests:** `traffic_tests` "signals are retimed while traffic runs and routing follows the new waits" (count, node filter, clamping, NaN, cycle and lane travel times, agents keep driving); `script_tests` "traffic.signals, traffic.set_signal_timing and traffic.spawn" (nil and empty without traffic, world-space positions, argument errors, template copies, parent); the frozen 1.9 snapshot.
+
+**Consequences:** Retiming copies the lane graph, which costs memory proportional to the network for each call; scripts should retime on events rather than every frame. Roads still cannot be added or removed at run time, and the phases of a signal stay as built.

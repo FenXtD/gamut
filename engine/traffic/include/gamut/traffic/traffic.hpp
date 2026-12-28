@@ -260,6 +260,8 @@ void register_components();
 // Makes `graph` the scene's traffic network (replacing any previous one) and resets the clock.
 // `frame` is the entity whose local space the graph is in (its agents' parent); null = world.
 void set_traffic_graph(scene::Scene& scene, std::shared_ptr<const LaneGraph> graph, Entity frame = {});
+// The scene's graph, or null. Valid until the graph is replaced: set_traffic_graph and
+// set_signal_timing (which swaps in a retimed copy) invalidate it.
 [[nodiscard]] const LaneGraph* traffic_graph(const scene::Scene& scene);
 [[nodiscard]] const TrafficStats* traffic_stats(const scene::Scene& scene);
 
@@ -284,6 +286,14 @@ inline constexpr float kCongestionRefresh = 2.0f;
 // Current estimate of the seconds a car needs to drive `lane` end to end (free-flow time plus
 // observed delay); infinity for an invalid lane.
 [[nodiscard]] float lane_travel_time(scene::Scene& scene, std::uint32_t lane);
+
+// Retimes the signal at intersection `node` (kNone = every signal) to `green`, `amber` and
+// `all_red` seconds per approach while traffic runs (ADR-1436). The clock, the agents, their
+// routes and the observed congestion are kept; the expected red-light waits that routing uses
+// are recomputed. Values are clamped (green 1-600 s, amber and all-red 0-60 s; NaN keeps the
+// signal's current value). The light shown may jump to another phase at once, as the cycle
+// length changes. Returns how many signals changed (0 without a graph or such a signal).
+std::uint32_t set_signal_timing(scene::Scene& scene, std::uint32_t node, float green, float amber, float all_red);
 
 // Advances every agent by `dt` and writes their Transforms (what the "traffic.update" system runs).
 void update_traffic(scene::Scene& scene, float dt);
@@ -313,6 +323,12 @@ struct TrafficNetworkComponent {
 using NetworkLoader = std::function<Result<std::string>(std::string_view path)>;
 // Reads .vroads files relative to an assets folder (paths are sanitized).
 [[nodiscard]] NetworkLoader directory_loader(std::filesystem::path assets_root);
+
+// The road network a TrafficNetworkComponent describes (its .vroads asset through `loader`, or
+// its grid) and the lane graph settings it asks for. build_authored_network uses these, and
+// a tool can build the same graph before Play (ADR-1436).
+[[nodiscard]] Result<RoadNetwork> authored_road_network(const TrafficNetworkComponent& c, const NetworkLoader& loader);
+[[nodiscard]] LaneGraphSettings authored_lane_settings(const TrafficNetworkComponent& c);
 
 // Builds the scene's network from its first TrafficNetworkComponent if one is waiting (what the
 // "traffic.update" system does before advancing agents). Returns false and logs on a load error.

@@ -376,7 +376,8 @@ void open_gamut_libs(lua_State* L) {
     register_lib(L, "world", world_fns);
     const luaL_Reg traffic_fns[] = {{"available", traffic_available}, {"stats", traffic_stats},
                                     {"nearest_road", traffic_nearest_road}, {"route_time", traffic_route_time},
-                                    {nullptr, nullptr}};
+                                    {"signals", traffic_signals},           {"set_signal_timing", traffic_set_signal_timing},
+                                    {"spawn", traffic_spawn},               {nullptr, nullptr}};
     register_lib(L, "traffic", traffic_fns);
     const luaL_Reg net_fns[] = {{"role", net_role},
                                 {"is_server", net_is_server},

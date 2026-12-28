@@ -845,3 +845,59 @@ TEST_CASE("traffic: cars slow for a bend and speed up after it (ADR-0304)") {
     CHECK(worst_in_bend < slowest_bend + 1.0f);
     CHECK(top_after > worst_in_bend + 3.0f);
 }
+
+TEST_CASE("traffic: signals are retimed while traffic runs and routing follows the new waits (ADR-1436)") {
+    scene::Scene s;
+    CHECK(set_signal_timing(s, kNone, 20, 3, 1) == 0); // no traffic yet
+    set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(3, 3, 60.0f))));
+    const std::vector<scene::Entity> cars = spawn_traffic(s, 12, 4);
+    REQUIRE(cars.size() == 12);
+    for (int f = 0; f < 120; ++f) update_traffic(s, 1.0f / 30.0f);
+    const LaneGraph* before = traffic_graph(s);
+    REQUIRE(before);
+    REQUIRE(before->signals.size() == 5);
+    std::uint32_t signalled = kNone;
+    for (std::uint32_t i = 0; i < before->lanes.size() && signalled == kNone; ++i)
+        if (before->lanes[i].signal != kNone) signalled = i;
+    REQUIRE(signalled != kNone);
+    const float wait_before = lane_travel_time(s, signalled);
+    const std::uint32_t node = before->signals[1].node;
+    const float amber_before = before->signals[1].amber;
+    const float green0_before = before->signals[0].green;
+    // Retiming replaces the graph with a retimed copy: `before` must not be used past here.
+
+    // One intersection: only its signal changes; NaN keeps amber, all-red is clamped to 60 s.
+    CHECK(set_signal_timing(s, node, 30, NAN, 500) == 1);
+    const LaneGraph* one = traffic_graph(s);
+    CHECK(one->signals[1].green == doctest::Approx(30));
+    CHECK(one->signals[1].amber == doctest::Approx(amber_before));
+    CHECK(one->signals[1].all_red == doctest::Approx(60));
+    CHECK(one->signals[0].green == doctest::Approx(green0_before));
+    CHECK(set_signal_timing(s, 999999, 30, 3, 1) == 0); // no such intersection
+
+    // Every signal, with out-of-range values clamped: a 0.1 s green becomes 1 s.
+    CHECK(set_signal_timing(s, kNone, 0.1f, 2, 0) == 5);
+    for (const Signal& sg : traffic_graph(s)->signals) {
+        CHECK(sg.green == doctest::Approx(1));
+        CHECK(sg.amber == doctest::Approx(2));
+        CHECK(sg.all_red == doctest::Approx(0));
+        CHECK(sg.cycle() == doctest::Approx(static_cast<float>(sg.phases) * 3.0f));
+    }
+    // Shorter cycles mean shorter expected red waits on the signalled connectors.
+    CHECK(lane_travel_time(s, signalled) < wait_before);
+    // Long greens mean long waits for the other approaches.
+    CHECK(set_signal_timing(s, kNone, 90, 3, 1) == 5);
+    CHECK(lane_travel_time(s, signalled) > wait_before);
+
+    // The agents keep driving on the retimed graph.
+    for (int f = 0; f < 300; ++f) update_traffic(s, 1.0f / 30.0f);
+    std::size_t agents = 0;
+    s.world().each<TrafficAgentComponent>([&](const TrafficAgentComponent&) { ++agents; });
+    CHECK(agents == 12);
+    for (const scene::Entity c : cars) {
+        const auto* t = s.world().get<scene::Transform>(c);
+        REQUIRE(t);
+        CHECK(std::isfinite(t->position.x));
+        CHECK(std::isfinite(t->position.z));
+    }
+}

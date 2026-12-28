@@ -14,6 +14,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <mutex>
 #include <string>
@@ -794,8 +795,9 @@ void ensure_congestion(TrafficWorld& tw) {
     const LaneGraph& g = *tw.graph;
     if (tw.free_time.size() == g.lanes.size()) return;
     tw.free_time.assign(g.lanes.size(), 0.0f);
-    tw.delay.assign(g.lanes.size(), 0.0f);
-    tw.last_exit.assign(g.lanes.size(), tw.time);
+    // A retimed signal (ADR-1436) recomputes only the free-flow times; observed delays stay.
+    if (tw.delay.size() != g.lanes.size()) tw.delay.assign(g.lanes.size(), 0.0f);
+    if (tw.last_exit.size() != g.lanes.size()) tw.last_exit.assign(g.lanes.size(), tw.time);
     for (std::size_t i = 0; i < g.lanes.size(); ++i) {
         const Lane& l = g.lanes[i];
         float t = l.length / std::max(l.speed_limit, 0.5f);
@@ -957,6 +959,27 @@ float lane_travel_time(scene::Scene& scene, std::uint32_t lane) {
     if (!tw || !tw->graph || lane >= tw->graph->lanes.size()) return std::numeric_limits<float>::infinity();
     ensure_congestion(*tw);
     return lane_cost(*tw, lane);
+}
+
+std::uint32_t set_signal_timing(scene::Scene& scene, std::uint32_t node, float green, float amber, float all_red) {
+    auto* tw = scene.world().resource<TrafficWorld>();
+    if (!tw || !tw->graph || tw->graph->signals.empty()) return 0;
+    const auto pick = [](float v, float current, float lo, float hi) { return std::isnan(v) ? current : std::clamp(v, lo, hi); };
+    auto next = std::make_shared<LaneGraph>(*tw->graph);
+    std::uint32_t changed = 0;
+    for (Signal& sg : next->signals) {
+        if (node != kNone && sg.node != node) continue;
+        sg.green = pick(green, sg.green, 1.0f, 600.0f);
+        sg.amber = pick(amber, sg.amber, 0.0f, 60.0f);
+        sg.all_red = pick(all_red, sg.all_red, 0.0f, 60.0f);
+        ++changed;
+    }
+    if (changed == 0) return 0;
+    tw->graph = std::move(next);
+    // Expected red waits feed the free-flow times and the travel-time tables built on them.
+    tw->free_time.clear();
+    tw->fastest.clear();
+    return changed;
 }
 
 std::vector<Entity> spawn_traffic(scene::Scene& scene, std::uint32_t count, std::uint32_t seed, Entity parent) {
@@ -1469,6 +1492,26 @@ NetworkLoader directory_loader(std::filesystem::path assets_root) {
     };
 }
 
+Result<RoadNetwork> authored_road_network(const TrafficNetworkComponent& c, const NetworkLoader& loader) {
+    if (c.network.empty())
+        return grid_network(std::clamp<std::uint32_t>(c.columns, 1, 64), std::clamp<std::uint32_t>(c.rows, 1, 64),
+                            std::max(c.block, 10.0f), std::clamp<std::uint32_t>(c.lanes, 1, 4), Vec3{},
+                            std::max(c.speed_limit, 1.0f));
+    if (!loader) return make_error(ErrorCode::InvalidArgument, std::format("no loader for network '{}'", c.network));
+    auto text = loader(c.network);
+    if (!text) return make_error(text.error().code, std::format("cannot read '{}': {}", c.network, text.error().message));
+    auto parsed = parse_road_network(std::string_view(*text));
+    if (!parsed) return make_error(parsed.error().code, std::format("'{}': {}", c.network, parsed.error().message));
+    return parsed;
+}
+
+LaneGraphSettings authored_lane_settings(const TrafficNetworkComponent& c) {
+    LaneGraphSettings settings;
+    settings.left_hand = c.left_hand;
+    settings.green = std::max(c.green, 1.0f);
+    return settings;
+}
+
 bool build_authored_network(scene::Scene& scene, const NetworkLoader& loader) {
     auto& w = scene.world();
     Entity owner{};
@@ -1481,34 +1524,14 @@ bool build_authored_network(scene::Scene& scene, const NetworkLoader& loader) {
     });
     if (!net_c) return true;
     net_c->built = true;
-    RoadNetwork net;
-    if (!net_c->network.empty()) {
-        if (!loader) {
-            GAMUT_LOG_WARN("traffic", "no loader for network '{}'", net_c->network);
-            return false;
-        }
-        auto text = loader(net_c->network);
-        if (!text) {
-            GAMUT_LOG_WARN("traffic", "cannot read '{}': {}", net_c->network, text.error().message);
-            return false;
-        }
-        auto parsed = parse_road_network(std::string_view(*text));
-        if (!parsed) {
-            GAMUT_LOG_WARN("traffic", "'{}': {}", net_c->network, parsed.error().message);
-            return false;
-        }
-        net = std::move(parsed).value();
-    } else {
-        // The graph lives in the owner's local space: agents are its children.
-        net = grid_network(std::clamp<std::uint32_t>(net_c->columns, 1, 64), std::clamp<std::uint32_t>(net_c->rows, 1, 64),
-                           std::max(net_c->block, 10.0f), std::clamp<std::uint32_t>(net_c->lanes, 1, 4), Vec3{},
-                           std::max(net_c->speed_limit, 1.0f));
+    auto net = authored_road_network(*net_c, loader);
+    if (!net) {
+        GAMUT_LOG_WARN("traffic", "{}", net.error().message);
+        return false;
     }
-    LaneGraphSettings settings;
-    settings.left_hand = net_c->left_hand;
-    settings.green = std::max(net_c->green, 1.0f);
+    const LaneGraphSettings settings = authored_lane_settings(*net_c);
     const std::uint32_t vehicles = net_c->vehicles, seed = net_c->seed;
-    set_traffic_graph(scene, std::make_shared<LaneGraph>(build_lane_graph(net, settings)), owner);
+    set_traffic_graph(scene, std::make_shared<LaneGraph>(build_lane_graph(*net, settings)), owner);
     // Copy the template before spawning so the agents become its siblings' children (not its).
     const std::vector<Entity> kids = scene.children(owner);
     const Entity templ = kids.empty() ? Entity{} : kids.front();

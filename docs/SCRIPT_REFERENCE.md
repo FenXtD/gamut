@@ -536,6 +536,9 @@ For scenes that stream a `.vworld` ([Known limitations](KNOWN_LIMITATIONS.md) li
 - `traffic.stats() -> {agents, updated, stopped, waiting_at_light, routed, arrivals, congested_lanes, mean_speed}?`
 - `traffic.nearest_road(position) -> {lane, distance, point, direction, speed_limit, light, travel_time}?`
 - `traffic.route_time(from, to) -> number?`: estimated seconds to drive between the nearest roads.
+- `traffic.signals() -> {{node, position, phases, green, amber, all_red, cycle}}?`: every signalled intersection, with its world-space position and timing in seconds; nil without traffic (ADR-1436).
+- `traffic.set_signal_timing(green, amber?, all_red?, node?) -> number`: retimes the signals while traffic runs and returns how many changed. Green is clamped to 1..600 s, amber and all-red to 0..60 s; nil amber or all-red keeps each signal's value, and no `node` retimes every intersection. Non-finite values are errors. Routing picks up the new red waits at once.
+- `traffic.spawn(count, {seed = 1, template?}?) -> {Entity}`: adds up to 10000 cars, spread over the driving lanes like the network's own, as children of the network's entity. With `template`, each car gets a copy of that entity (meshes, scripts) as its child. Empty without traffic.
 
 ## sequencer
 

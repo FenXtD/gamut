@@ -1021,6 +1021,9 @@ int traffic_available(lua_State* L);
 int traffic_stats(lua_State* L);
 int traffic_nearest_road(lua_State* L);
 int traffic_route_time(lua_State* L);
+int traffic_signals(lua_State* L);           // ADR-1436
+int traffic_set_signal_timing(lua_State* L); // ADR-1436
+int traffic_spawn(lua_State* L);             // ADR-1436
 int world_available(lua_State* L);
 int world_name(lua_State* L);
 int world_cells(lua_State* L);

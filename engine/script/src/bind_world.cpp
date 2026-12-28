@@ -1109,4 +1109,93 @@ int traffic_route_time(lua_State* L) {
     return 1;
 }
 
+// traffic.signals() -> {{node, position, phases, green, amber, all_red, cycle}} for every
+// signalled intersection (ADR-1436), positions in world space; nil without traffic.
+int traffic_signals(lua_State* L) {
+    auto& s = scene_of(L);
+    const traffic::LaneGraph* g = traffic::traffic_graph(s);
+    if (!g || g->lanes.empty()) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const math::Mat4 to_world = traffic_to_world(s);
+    lua_createtable(L, static_cast<int>(g->signals.size()), 0);
+    int i = 0;
+    for (const traffic::Signal& sg : g->signals) {
+        // The intersection's position: the end of any driving lane that stops at it.
+        math::Vec3 at{};
+        for (const traffic::Lane& l : g->lanes)
+            if (!l.connector && l.node == sg.node && !l.points.empty()) {
+                at = l.points.back();
+                break;
+            }
+        lua_createtable(L, 0, 7);
+        lua_pushinteger(L, static_cast<int>(sg.node));
+        lua_setfield(L, -2, "node");
+        push_vec3(L, transform_point(to_world, at));
+        lua_setfield(L, -2, "position");
+        lua_pushinteger(L, static_cast<int>(sg.phases));
+        lua_setfield(L, -2, "phases");
+        lua_pushnumber(L, sg.green);
+        lua_setfield(L, -2, "green");
+        lua_pushnumber(L, sg.amber);
+        lua_setfield(L, -2, "amber");
+        lua_pushnumber(L, sg.all_red);
+        lua_setfield(L, -2, "all_red");
+        lua_pushnumber(L, sg.cycle());
+        lua_setfield(L, -2, "cycle");
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+// traffic.set_signal_timing(green, amber?, all_red?, node?) -> number of signals retimed
+// (ADR-1436). nil amber or all_red keeps each signal's value; no node retimes every signal.
+int traffic_set_signal_timing(lua_State* L) {
+    auto& s = scene_of(L);
+    const auto finite = [&](int idx, const char* what) {
+        const double v = luaL_checknumber(L, idx);
+        if (!std::isfinite(v)) luaL_argerror(L, idx, what);
+        return static_cast<float>(v);
+    };
+    const float green = finite(1, "green must be a finite number of seconds");
+    const float amber = lua_isnoneornil(L, 2) ? NAN : finite(2, "amber must be a finite number of seconds");
+    const float all_red = lua_isnoneornil(L, 3) ? NAN : finite(3, "all_red must be a finite number of seconds");
+    const std::uint32_t node =
+        lua_isnoneornil(L, 4) ? traffic::kNone : static_cast<std::uint32_t>(check_whole(L, 4, 0, 4294967294.0));
+    lua_pushinteger(L, static_cast<int>(traffic::set_signal_timing(s, node, green, amber, all_red)));
+    return 1;
+}
+
+// traffic.spawn(count, {seed, template}?) -> {Entity}: more cars on the network (ADR-1436),
+// spread evenly over the driving lanes like the network's own. They become children of the
+// network's entity; with `template`, each car gets a copy of that entity (meshes, scripts) as
+// its child. At most 10000 per call; empty without traffic.
+int traffic_spawn(lua_State* L) {
+    auto& s = scene_of(L);
+    const auto count = static_cast<std::uint32_t>(check_whole(L, 1, 0, 10000));
+    std::uint32_t seed = 1;
+    Entity templ{};
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_getfield(L, 2, "seed");
+        if (!lua_isnil(L, -1)) seed = check_bits32(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "template");
+        if (!lua_isnil(L, -1)) templ = check_live(L, -1, s);
+        lua_pop(L, 1);
+    }
+    const auto* tw = s.world().resource<traffic::TrafficWorld>();
+    const Entity frame = tw && !tw->frame.is_null() && s.world().alive(tw->frame) ? tw->frame : Entity{};
+    const std::vector<Entity> cars = traffic::spawn_traffic(s, count, seed, frame);
+    lua_createtable(L, static_cast<int>(cars.size()), 0);
+    int i = 0;
+    for (const Entity car : cars) {
+        if (!templ.is_null()) s.set_parent(s.duplicate(templ), car);
+        push_entity(L, car);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
 } // namespace gamut::script::detail

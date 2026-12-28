@@ -3622,6 +3622,64 @@ return st.agents == 1 and st.routed == 1
     CHECK(q->as_bool());
 }
 
+TEST_CASE("script: traffic.signals, traffic.set_signal_timing and traffic.spawn (ADR-1436)") {
+    TempDir d("gamut_script_traffic_control");
+    traffic::register_components();
+    auto host = make_host(d);
+    Scene s;
+    // No traffic: nothing to list, retime or spawn on.
+    auto none = host->eval(R"lua(
+return traffic.signals() == nil and traffic.set_signal_timing(20) == 0 and #traffic.spawn(5) == 0
+)lua", &s);
+    if (!none.ok()) MESSAGE(none.error().message);
+    REQUIRE(none.ok());
+    CHECK(none->as_bool());
+
+    // The network lives under a frame entity moved 1000 m along X: positions come back in world space.
+    const Entity frame = s.create("City");
+    s.world().get<scene::Transform>(frame)->position = {1000, 0, 0};
+    const Entity car_body = s.create("Car Body");
+    traffic::set_traffic_graph(s, std::make_shared<traffic::LaneGraph>(traffic::build_lane_graph(traffic::grid_network(3, 3, 60.0f))),
+                               frame);
+    auto q = host->eval(R"lua(
+local list = traffic.signals()
+assert(#list == 5, "five signalled intersections")
+for _, sg in list do
+    assert(math.abs(sg.position.x - 1000) < 130, "world-space position " .. tostring(sg.position))
+    assert(sg.phases >= 2 and sg.green > 0 and sg.amber >= 0 and sg.all_red >= 0)
+    assert(math.abs(sg.cycle - sg.phases * (sg.green + sg.amber + sg.all_red)) < 1e-3)
+end
+-- One intersection, then all of them; nil keeps amber and all-red.
+assert(traffic.set_signal_timing(25, nil, nil, list[1].node) == 1)
+local one = traffic.signals()[1]
+assert(one.green == 25 and one.amber == list[1].amber and one.all_red == list[1].all_red)
+assert(traffic.set_signal_timing(8, 2, 0.5) == 5)
+for _, sg in traffic.signals() do assert(sg.green == 8 and sg.amber == 2 and sg.all_red == 0.5) end
+assert(traffic.set_signal_timing(0) == 5 and traffic.signals()[1].green == 1, "green is clamped to 1 s")
+assert(not pcall(traffic.set_signal_timing, 0 / 0), "NaN green is refused")
+assert(not pcall(traffic.set_signal_timing, 10, math.huge), "infinite amber is refused")
+-- Spawning: children of the network's frame, each with a copy of the template.
+local body = scene.find("Car Body")
+local cars = traffic.spawn(4, { seed = 7, template = body })
+assert(#cars == 4)
+for _, car in cars do
+    assert(car.parent == scene.find("City"), "cars are children of the network entity")
+    local kids = car:children()
+    assert(#kids == 1 and kids[1].name == "Car Body")
+end
+assert(not pcall(traffic.spawn, 10001), "at most 10000 cars per call")
+assert(not pcall(traffic.spawn, 1, { template = 12345 }), "the template must be a live entity")
+return true
+)lua", &s);
+    if (!q.ok()) MESSAGE(q.error().message);
+    REQUIRE(q.ok());
+    CHECK(q->as_bool());
+    CHECK(s.world().alive(car_body)); // the template itself is left as it was
+    std::size_t agents = 0;
+    s.world().each<traffic::TrafficAgentComponent>([&](const traffic::TrafficAgentComponent&) { ++agents; });
+    CHECK(agents == 4);
+}
+
 TEST_CASE("script: accessibility settings, subtitles, announcements and names (ADR-0609)") {
     gameui::register_components();
     TempDir d("gamut_script_access");
