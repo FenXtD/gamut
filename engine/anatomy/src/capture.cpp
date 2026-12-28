@@ -264,6 +264,10 @@ BvhResult parse_bvh(std::string_view text) {
     }
     if (t.next() != "Frame" || t.next() != "Time:") return fail("expected 'Frame Time:'");
     if (!to_double(t.next(), b.frame_time) || b.frame_time <= 0) return fail("Frame Time must be positive");
+    // Each value takes at least a character and a separator: a short file claiming millions of
+    // frames fails here instead of first allocating up to 800 MB (ADR-1416).
+    if (std::uint64_t(b.frames) * channels > (t.text.size() - t.at + 1) / 2)
+        return fail(std::format("frame data is truncated ({} frames of {} channels declared)", b.frames, channels));
     b.values.resize(std::size_t(b.frames) * channels);
     for (std::size_t i = 0; i < b.values.size(); ++i)
         if (!to_float(t.next(), b.values[i]))

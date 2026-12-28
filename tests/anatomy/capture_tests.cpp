@@ -162,6 +162,15 @@ TEST_CASE("Capture: BVH files parse, and malformed ones report why") {
     const auto short_motion = capture::parse_bvh(make_bvh(test_frames()).substr(0, text.size() - 40));
     CHECK_FALSE(short_motion.bvh);
     CHECK(short_motion.error.find("frame") != std::string::npos);
+    // A tiny file claiming 30 million frames is rejected before its values are allocated (ADR-1416).
+    const auto huge = capture::parse_bvh("HIERARCHY\nROOT Hips\n{\nOFFSET 0 0 0\nCHANNELS 6 Xposition Yposition Zposition "
+                                         "Zrotation Xrotation Yrotation\n}\nMOTION\nFrames: 30000000\nFrame Time: 0.1\n0 0 0 0 0 0\n");
+    CHECK_FALSE(huge.bvh);
+    CHECK(huge.error.find("truncated") != std::string::npos);
+    // Exactly enough single-character values still parse.
+    const auto exact = capture::parse_bvh("HIERARCHY\nROOT Hips\n{\nOFFSET 0 0 0\nCHANNELS 1 Xposition\n}\nMOTION\nFrames: 2\nFrame Time: 0.1\n1 2");
+    REQUIRE_MESSAGE(exact.bvh, exact.error);
+    CHECK(exact.bvh->values.size() == 2);
 }
 
 TEST_CASE("Capture: a T-pose BVH drives a MIMIC body's limbs, spine and root") {

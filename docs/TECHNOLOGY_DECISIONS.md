@@ -14855,3 +14855,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** `Anatomy: write_glb skips clip accessors whose bounds overflow (ADR-1415)` builds a GLB with a good clip and three hostile ones (a 2^62 count, a -16 view offset and a zero stride with a 2^40 count). Only the good clip is kept. Under AddressSanitizer and UBSan the old code wrote through the empty buffer.
 
 **Consequences:** Malformed clip sources can no longer corrupt memory. The shipped starter GLBs have no explicit strides, so their clips copy as before.
+
+### ADR-1416: BVH motion size is checked against the file before allocating
+
+**Status:** Accepted
+
+**Context:** `capture::parse_bvh` capped `Frames × channels` at 200 million and then resized the value array before reading any values. A few-hundred-byte file declaring 30 million frames of six channels allocated about 720 MB, only to fail on the first missing value.
+
+**Decision:** Each value needs at least one character and one separator. Before allocating, the parser rejects a declared count above half the remaining text, with "frame data is truncated (N frames of C channels declared)". The 200 million cap stays.
+
+**Tests:** `Capture: BVH files parse, and malformed ones report why` adds a 30-million-frame header with one row of data, which the old code failed with a missing-value error after allocating. It also adds a file with exactly enough single-character values, which still parses. All 1102 capture assertions pass.
+
+**Consequences:** Truncated or hostile BVH files fail without a large allocation. Well-formed files parse as before.
