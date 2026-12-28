@@ -15806,3 +15806,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** local TSan `gamut_core_tests` (139 cases, 656 376 assertions) ran in 17.4 s at -O0 and 6.3 s at -O1, all passing. The template-bake case ran in 167 s single-threaded and 95 s on two worker threads (2-core machine, 65 assertions pass). `ctest -R gamut_export_tests` lists four shards and all four pass. CI timings are to be confirmed on the next run.
 
 **Consequences:** sanitizer stack traces may omit inlined frames. A developer who needs -O0 sets `-DGAMUT_SANITIZE_OPT=-O0`. The first sanitizer run after this change misses the compiler cache.
+
+### ADR-1485: lightmap BVH traversal tests each box once
+
+**Status:** Accepted
+
+**Context:** Sampling the template bake with gdb showed most of the time in `Bvh::closest` and `slab` (engine/render/src/lightmap.cpp). The traversal tested both child boxes when it opened a node, pushed them, and tested the popped node's box again.
+
+**Decision:** stack entries carry the entry distance measured when the parent was opened. A popped node is skipped when that distance is beyond the closest hit so far, and its box is not tested again. The traversal order (near child first) and the leaves are unchanged, so the bake finds the same hits.
+
+**Alternatives considered:** a wide (4-ary) BVH with SIMD box tests (larger change, a candidate later); Embree (a large dependency for the editor-only baker).
+
+**Evidence:** "bake lighting: 3D templates mark their scenery static and bake it on creation" went from 95 s to 81 s on two worker threads (clang Debug). `gamut_render_tests`: 66 674 assertions pass, including the 28 lightmap, bake and probe cases (2 809 assertions).
+
+**Consequences:** none for the output. `occluded` already tested each box once.

@@ -133,13 +133,22 @@ public:
         Hit h;
         h.t = tmax;
         if (nodes_.empty()) return h;
-        std::uint32_t stack[64];
+        // Each entry keeps the distance at which the ray enters the node, measured when its
+        // parent was opened (ADR-1484): a popped node is skipped once a closer hit was found,
+        // instead of testing its box a second time.
+        struct Entry {
+            std::uint32_t node;
+            float tnear;
+        };
+        Entry stack[64];
         int sp = 0;
-        stack[sp++] = 0;
+        float t_root = 0;
+        if (!slab(r, nodes_[0].bmin, nodes_[0].bmax, h.t, t_root)) return h;
+        stack[sp++] = {0, t_root};
         while (sp > 0) {
-            const BvhNode& n = nodes_[stack[--sp]];
-            float tn = 0;
-            if (!slab(r, n.bmin, n.bmax, h.t, tn)) continue;
+            const Entry e = stack[--sp];
+            if (e.tnear > h.t) continue;
+            const BvhNode& n = nodes_[e.node];
             if (n.count > 0) {
                 for (std::uint32_t i = n.first; i < n.first + n.count; ++i) {
                     float t = 0, u = 0, v = 0;
@@ -153,27 +162,26 @@ public:
                 }
                 continue;
             }
-            const std::uint32_t self = static_cast<std::uint32_t>(&n - nodes_.data());
-            const std::uint32_t l = self + 1, rr = n.first;
+            const std::uint32_t l = e.node + 1, rr = n.first;
             float tl = 0, tr = 0;
             const bool hl = slab(r, nodes_[l].bmin, nodes_[l].bmax, h.t, tl);
             const bool hr = slab(r, nodes_[rr].bmin, nodes_[rr].bmax, h.t, tr);
-            if (sp > 60) { // never expected (depth is bounded by the build), but stay safe
-                if (hl) stack[sp++] = l;
+            if (sp > 61) { // never expected: the build bounds the depth at 48
+                if (hl) stack[sp++] = {l, tl};
                 continue;
             }
             if (hl && hr) {
                 if (tl < tr) {
-                    stack[sp++] = rr;
-                    stack[sp++] = l;
+                    stack[sp++] = {rr, tr};
+                    stack[sp++] = {l, tl};
                 } else {
-                    stack[sp++] = l;
-                    stack[sp++] = rr;
+                    stack[sp++] = {l, tl};
+                    stack[sp++] = {rr, tr};
                 }
             } else if (hl) {
-                stack[sp++] = l;
+                stack[sp++] = {l, tl};
             } else if (hr) {
-                stack[sp++] = rr;
+                stack[sp++] = {rr, tr};
             }
         }
         return h;

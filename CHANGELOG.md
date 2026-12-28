@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: lightmap baking skips BVH nodes already farther than the closest hit instead of testing their boxes twice; the 3D template bake case runs 15% faster (ADR-1485).
 - Changed: Studio's New Project bakes a 3D template's lighting on every core instead of one, and sanitized Debug builds compile at -O1 so the CI sanitizer lanes run about 3x faster; the export test suite runs as four parallel shards (ADR-1484).
 - Added: Edit > Select Similar By Material, Tags or Components in Studio selects every object with the same material asset, all of the selected object's tags, or the same kinds of components (ADR-1483).
 - Added: renaming a key in the String Tables window also renames it in scripts (`loc.text("...")` and the other `loc.*` calls), in UiText and TextRender components of scenes and prefabs, and in the open scene, with undo (ADR-1482).
