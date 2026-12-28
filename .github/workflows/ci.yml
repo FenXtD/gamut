@@ -147,6 +147,12 @@ jobs:
         exclude:
           - os: ubuntu-latest
             build_type: Release
+          # ADR-1473: hosted macOS arm64 runners are capacity-limited, and with three macOS jobs
+          # per run one was usually never picked up ("not acquired") and cancelled after 15
+          # minutes, failing the run. Debug asserts run on Linux and Windows; macOS Release still
+          # runs every suite, and sdl-preview covers the Metal timing path.
+          - os: macos-latest
+            build_type: Debug
         include:
           - os: ubuntu-latest
             build_type: Release
@@ -193,7 +199,14 @@ jobs:
           # Bounded: Makefile generators treat a bare --parallel as an unlimited `make -j`, and
           # linking every Debug test binary at once ran the Linux runner out of memory (exit 143).
           jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-          cmake --build build --config ${{ matrix.build_type }} --parallel "$jobs"
+          if ! cmake --build build --config ${{ matrix.build_type }} --parallel "$jobs"; then
+            # ADR-1473: MSVC's CL.exe intermittently crashes (exit -1073741819, an access
+            # violation) on the very large editor test sources while four projects compile at
+            # once. One retry with two jobs rebuilds only what failed; a real error fails again.
+            [ "$RUNNER_OS" = "Windows" ] || exit 1
+            echo "::warning::build failed; retrying once with 2 parallel jobs (ADR-1473)"
+            cmake --build build --config ${{ matrix.build_type }} --parallel 2
+          fi
           if command -v ccache > /dev/null; then ccache -s; fi
       - name: Save compiler cache
         if: runner.os != 'Windows'
@@ -439,12 +452,15 @@ jobs:
           if [ "${{ matrix.sanitize }}" = "address,undefined" ]; then export GAMUT_FUZZ_ITERATIONS=1000; fi
           # Anatomy and groom geometry runs ~26x slower here: their cases over 2 s in Release
           # (tests/sanitizer_slow_cases.txt) are skipped so the job fits its limit; every other
-          # job runs them. Both binaries run beside ctest, so the two cores stay busy.
+          # job runs them. Both binaries run beside ctest.
           slow=$(grep -v '^#' tests/sanitizer_slow_cases.txt | paste -sd, -)
           ./build/bin/gamut_anatomy_tests -tce="$slow" > anatomy.log 2>&1 & anatomy=$!
           ./build/bin/gamut_groom_tests -tce="$slow" > groom.log 2>&1 & groom=$!
           rc=0
-          ctest --test-dir build --output-on-failure --parallel 2 -E '^gamut_(anatomy|groom)_tests$' || rc=1
+          # ADR-1473: one test process per core (the runner has four; --parallel 2 left half idle
+          # and the lane ran 80-110 minutes), and a 45-minute cap per test (tools/ci/ctest.sh), so
+          # a hang fails that test instead of running into the job limit with no report.
+          tools/ci/ctest.sh --test-dir build -E '^gamut_(anatomy|groom)_tests$' || rc=1
           wait $anatomy || { rc=1; cat anatomy.log; }
           wait $groom || { rc=1; cat groom.log; }
           tail -n 3 anatomy.log groom.log

@@ -11,6 +11,22 @@ namespace ts = gamut::text_search;
 
 namespace {
 
+// ThreadSanitizer keeps its own fixed-size shadow call stack (64K frames per thread), whatever the
+// thread's real stack size, and std::regex recurses several frames per character: the
+// 12,000-character line overflowed it, the crash handler deadlocked inside TSan and the CI lane
+// hung until its timeout (ADR-1473). TSan builds check the same behaviour on a shorter line.
+#if defined(__SANITIZE_THREAD__)
+constexpr std::size_t kLongRegexLine = 2000;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+constexpr std::size_t kLongRegexLine = 2000;
+#else
+constexpr std::size_t kLongRegexLine = 12000;
+#endif
+#else
+constexpr std::size_t kLongRegexLine = 12000;
+#endif
+
 struct Folder {
     fs::Path root;
     Folder() {
@@ -237,12 +253,12 @@ TEST_CASE("text search: regular expressions on long lines do not overflow the st
     // ~1,000 characters with ".*x").
     auto o = query("((a|b)|(c|(d|a)))*x");
     o.regex = true;
-    const std::string line = std::string(12000, 'a') + "x";
+    const std::string line = std::string(kLongRegexLine, 'a') + "x";
     auto m = ts::find_in_text("first\n" + line + "\nlast", o);
     REQUIRE(m.ok());
     REQUIRE(m->size() == 1);
     CHECK((*m)[0].line == 2);
-    CHECK((*m)[0].length == 12001);
+    CHECK((*m)[0].length == kLongRegexLine + 1);
 
     // ECMAScript semantics are kept: the first alternative wins, not the longest.
     auto alt = query("a|ab");

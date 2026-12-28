@@ -52,6 +52,8 @@ git tag -a v0.3.0 -m "Gamut 0.3.0" && git push origin v0.3.0
    - **CI still running:** `ci.yml` also runs on `v*` tags, so the tagged commit always gets a run that a later push to `main` cannot supersede. After its build, the release waits up to 100 minutes for a queued or running CI or pre-release run on the commit and takes the short path if it passes. You can push the tag right after the release commit.
    - **No green run found:** the run failed or was cancelled, or none finished in time. The full suite runs, as before.
    - **Forcing the full suite:** set the repository variable `RELEASE_FULL_TESTS=1`.
+   - **A runner that never starts:** hosted macOS arm64 runners are sometimes not assigned at all, and the job is cancelled after 15 minutes with no step run (this stopped v0.3.0). The draft is still created from the platforms that built, and its notes name the missing one. Re-run that job; its archives are added to the draft. A build or test failure still blocks the draft (ADR-1473).
+   - **Compiler cache:** Linux and macOS builds use ccache, sharing the pre-release pipeline's cache, so a release no longer compiles everything from scratch (ADR-1473).
    - **Limitation:** in the short path the GPU suites ran on CI's Release and Debug builds, not on the RelWithDebInfo binaries that are packaged.
 6. The maintainer downloads at least one archive per platform, verifies `sha256sum -c SHA256SUMS.txt`, starts the editor from the archive, and publishes the draft.
 7. Afterwards: record in the release notes what was verified and on which machines.

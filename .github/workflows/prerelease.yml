@@ -238,12 +238,13 @@ jobs:
           if [ "${{ matrix.sanitize }}" = "address,undefined" ]; then export GAMUT_FUZZ_ITERATIONS=1000; fi
           # Anatomy and groom geometry runs ~26x slower here: their cases over 2 s in Release
           # (tests/sanitizer_slow_cases.txt) are skipped so the job fits its limit; every other
-          # job runs them. Both binaries run beside ctest, so the two cores stay busy.
+          # job runs them. Both binaries run beside ctest.
           slow=$(grep -v '^#' tests/sanitizer_slow_cases.txt | paste -sd, -)
           ./build/bin/gamut_anatomy_tests -tce="$slow" > anatomy.log 2>&1 & anatomy=$!
           ./build/bin/gamut_groom_tests -tce="$slow" > groom.log 2>&1 & groom=$!
           rc=0
-          ctest --test-dir build --output-on-failure --parallel 2 -E '^gamut_(anatomy|groom)_tests$' || rc=1
+          # One test process per core and a 45-minute cap per test, as in ci.yml (ADR-1473).
+          tools/ci/ctest.sh --test-dir build -E '^gamut_(anatomy|groom)_tests$' || rc=1
           wait $anatomy || { rc=1; cat anatomy.log; }
           wait $groom || { rc=1; cat groom.log; }
           tail -n 3 anatomy.log groom.log

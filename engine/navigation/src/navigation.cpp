@@ -1834,8 +1834,8 @@ void NavigationSystem::cross_links(Scene& scene, float dt) {
         a.reserved_time += dt;
         if (a.reserved_time > kReserveSeconds || !a.has_destination || a.reached) a.reserved_link = Entity{};
     }
-    for (bool released = true; released;) {
-        released = false;
+    // Release queued agents one at a time, oldest first, until no link has room for its head.
+    for (;;) {
         Impl::Agent* head = nullptr;
         for (auto& [e, a] : im.agents) {
             if (a.waiting_link.is_null()) continue;
@@ -1853,7 +1853,6 @@ void NavigationSystem::cross_links(Scene& scene, float dt) {
         }
         head->waiting_link = Entity{};
         if (head->has_destination && !head->reached) (void)im.request(*head);
-        released = true;
     }
     for (auto& [e, a] : im.agents) {
         // Detour has just started a link: take the agent out of the crowd and move it ourselves, so

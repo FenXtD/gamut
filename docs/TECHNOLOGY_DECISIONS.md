@@ -15625,3 +15625,30 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 
 **Consequences:** One text element can mix faces. A run in a project font has no bold of its own: `<b>` inside `<font>` keeps that face's weight, as `UiText.bold` already does for project fonts. There is no Studio picker for the tag, so paths are typed by hand.
 
+
+### ADR-1473: CI runs that finish: the TSan hang, sanitizer parallelism, test caps and runner capacity
+
+**Status:** Accepted
+
+**Context:** No Gamut CI run on `main` had passed since 35935bd (2026-12-28 02:03 UTC). Every run took over two hours and failed, and because the running run on `main` is never cancelled, each push waited for the previous run before it even started (run 52266858983 was queued for 1 h 53 min). Four causes, measured from runs 52231188603, 52244656586 and 52265235144:
+
+1. The TSan lane hit its 120-minute job limit on every run. `gamut_core_tests` started three minutes into the Test step and never finished. Reproduced locally (GCC 15, `-DGAMUT_SANITIZE=thread`): the ADR-1431 case runs `((a|b)|(c|(d|a)))*x` over a 12,000-character line on the 128 MiB search thread. ThreadSanitizer keeps its own fixed-size shadow call stack per thread, independent of the real stack (raising the thread stack to 1 GiB changed nothing), and `std::regex` recursion overflowed it. The SEGV went to doctest's crash handler, which calls `sigaction` from inside the handler and deadlocks in TSan's interceptor, so the test hung instead of failing.
+2. Both sanitizer lanes ran ctest with `--parallel 2` on a four-core runner: 64-90 minutes for ASan+UBSan.
+3. Hosted macOS arm64 runners are capacity-limited. With three macOS jobs per run, at least one was "not acquired by Runner of type hosted" and cancelled after 15 minutes, failing the run; the same thing cancelled the macOS job of the v0.3.0 release, so no 0.3.0 release was drafted although Linux and Windows packaged.
+4. MSVC's CL.exe crashed (exit -1073741819, an access violation) compiling `gamut_editor_tests` in one of three Windows Release runs, with no source error.
+
+Two clang-tidy findings (a dead store in the NavLink queue, an intentionally concatenated fuzz seed) also failed every run.
+
+**Decision:**
+- TSan builds run the ADR-1431 case on a 2,000-character line (other builds keep 12,000); the stack-overflow guard it tests is unchanged. TSan builds compile doctest with `DOCTEST_CONFIG_NO_POSIX_SIGNALS`, so a crash reaches TSan's own handler, which reports it and exits.
+- `tools/ci/ctest.sh` passes `--timeout` (45 minutes by default, `GAMUT_CTEST_TIMEOUT`) for tests without their own TIMEOUT. The longest test on any lane took 21 minutes in run 52265235144.
+- The sanitizer lanes in `ci.yml` and `prerelease.yml` run ctest through `tools/ci/ctest.sh` (one process per core).
+- The macOS Debug job is dropped. Debug asserts run on Linux and Windows; macOS Release still runs every suite and sdl-preview covers the Metal timing path.
+- A failed Windows build is retried once with two parallel jobs. A real compile error fails the retry too.
+- `release.yml` uses ccache on Linux and macOS, sharing the pre-release cache key prefix (same RelWithDebInfo configuration). Its publish job drafts the release when every build either succeeded or was never started. A build failure still blocks it. The draft names any missing platform, and a re-run of that job adds its archives to the draft, never to a published release.
+
+**Alternatives considered:** Replacing `std::regex` with a non-recursive matcher. That is the real fix for the recursion and is still open, but it is a large change to Find in Files and does not belong in a CI repair. Raising the job limit, which would only make the failure slower. Skipping the long-line case under TSan entirely, which would drop coverage that a shorter line keeps. Cancelling superseded runs on `main`, which ADR-1331 rejected because no commit ever finished CI.
+
+**Evidence:** Local TSan build of `gamut_core_tests`: before, the ADR-1431 case hung (gdb: doctest `FatalConditionHandler::handleSignal` blocked in TSan's `sigaction` interceptor while `std::regex`'s `_M_dfs` recursed on the search thread). After, all 128 cases and 656,211 assertions pass in 6.6 s. With the 12,000-character line restored and `DOCTEST_CONFIG_NO_POSIX_SIGNALS` set, the binary exits after 0.2 s with "ThreadSanitizer: SEGV" instead of hanging.
+
+**Consequences:** The TSan lane should finish within its limit again, and a future hang fails one named test within 45 minutes. macOS Debug coverage is gone until hosted macOS capacity allows it again. A drafted release can lack a platform, and its notes say so.

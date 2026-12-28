@@ -19,11 +19,19 @@ concurrency:
   cancel-in-progress: false
 env:
   TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  # Compiler cache on Linux and macOS (ADR-1473): release builds compiled everything from scratch
+  # and took 100+ minutes. The keys share the pre-release pipeline's prefix (same RelWithDebInfo
+  # configuration), so a release starts from the newest pre-release or release objects.
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 500M
+  CCACHE_COMPRESS: 'true'
   LINUX_DEPS: >-
     ninja-build libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
     libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev
     libdecor-0-dev libasound2-dev libpulse-dev libdrm-dev libgbm-dev libudev-dev
-    mesa-vulkan-drivers libvulkan1 xvfb binutils
+    mesa-vulkan-drivers libvulkan1 xvfb binutils ccache
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -101,11 +109,23 @@ jobs:
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - name: Install ccache
+        if: runner.os == 'macOS'
+        run: brew install ccache
+      - name: Compiler cache
+        if: runner.os != 'Windows'
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: prerelease-ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: prerelease-ccache-${{ matrix.os }}-
       - name: Configure (RelWithDebInfo, optimised with debug info to split off)
         shell: bash
         run: |
-          gen=(); if [ "$RUNNER_OS" = "Linux" ]; then gen=(-G Ninja); fi
-          tools/ci/retry.sh cmake -S . -B build "${gen[@]}" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGAMUT_BUILD_TESTS=ON \
+          gen=(); launch=()
+          if [ "$RUNNER_OS" = "Linux" ]; then gen=(-G Ninja); fi
+          if [ "$RUNNER_OS" != "Windows" ]; then launch=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
+          tools/ci/retry.sh cmake -S . -B build "${gen[@]}" "${launch[@]}" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGAMUT_BUILD_TESTS=ON \
             -DGAMUT_WARNINGS_AS_ERRORS=ON -DGAMUT_BUILD_BENCHMARKS=OFF
       - name: Build
         shell: bash
@@ -113,7 +133,20 @@ jobs:
           # Bounded: Makefile generators (macOS) treat a bare --parallel as an unlimited `make -j`,
           # which swapped the macOS runner for over two hours (dry run 50450903614); CI does the same.
           jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
-          cmake --build build --config RelWithDebInfo --parallel "$jobs"
+          if command -v ccache > /dev/null; then ccache -z; fi
+          if ! cmake --build build --config RelWithDebInfo --parallel "$jobs"; then
+            # MSVC's CL.exe intermittently crashes on the large editor test sources (ADR-1473).
+            [ "$RUNNER_OS" = "Windows" ] || exit 1
+            echo "::warning::build failed; retrying once with 2 parallel jobs (ADR-1473)"
+            cmake --build build --config RelWithDebInfo --parallel 2
+          fi
+          if command -v ccache > /dev/null; then ccache -s; fi
+      - name: Save compiler cache
+        if: runner.os != 'Windows'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: prerelease-ccache-${{ matrix.os }}-${{ github.sha }}
       - name: Test
         shell: bash
         env:
@@ -200,7 +233,13 @@ jobs:
 
   publish:
     needs: [check, web, build]
-    if: github.event_name == 'push'
+    # ADR-1473: a platform whose runner was never assigned (hosted macOS arm64 capacity: v0.3.0's
+    # macOS job was cancelled after 15 minutes with no step run) no longer blocks the draft. Any
+    # build failure still does. The draft names the missing platforms, and the maintainer decides
+    # whether to publish it or re-run the missing job first.
+    if: >-
+      always() && github.event_name == 'push' && needs.check.result == 'success' &&
+      needs.web.result == 'success' && needs.build.result != 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -223,5 +262,22 @@ jobs:
         run: |
           v="${{ needs.check.outputs.version }}"
           python3 tools/release/release.py notes "$v" > notes.md
+          missing=()
+          for p in linux-x86_64 windows-x86_64 macos-arm64; do
+            ls dist/gamut-"$v"-"$p".* > /dev/null 2>&1 || missing+=("$p")
+          done
+          if [ ${#missing[@]} -eq 3 ]; then echo "::error::no platform was built"; exit 1; fi
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::warning::no archive for: ${missing[*]}"
+            printf '\n> **Not built in this run:** %s (the runner was never assigned). Re-run the missing job before publishing.\n' "${missing[*]}" >> notes.md
+          fi
           pre=(); case "$v" in *-*) pre=(--prerelease);; esac
-          gh release create "$TAG" dist/* --draft "${pre[@]}" --title "Gamut $v" --notes-file notes.md --verify-tag
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            # A re-run of a platform that was missing (ADR-1473) adds its archives to the draft;
+            # a published release is never changed.
+            [ "$draft" = "true" ] || { echo "::error::$TAG is already published"; exit 1; }
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" dist/* --draft "${pre[@]}" --title "Gamut $v" --notes-file notes.md --verify-tag
+          fi

@@ -2,6 +2,12 @@
 add_library(gamut_doctest_main STATIC doctest_main.cpp)
 target_include_directories(gamut_doctest_main PUBLIC ${PROJECT_SOURCE_DIR}/third_party/doctest)
 target_compile_features(gamut_doctest_main PUBLIC cxx_std_20)
+if(GAMUT_SANITIZE MATCHES "thread" AND NOT MSVC)
+    # doctest's crash handler calls sigaction from inside the signal handler, which deadlocks in
+    # ThreadSanitizer's interceptor: a crashing test hung the TSan lane until its 120-minute job
+    # timeout instead of failing (ADR-1473). TSan's own handler reports the crash and exits.
+    target_compile_definitions(gamut_doctest_main PRIVATE DOCTEST_CONFIG_NO_POSIX_SIGNALS)
+endif()
 
 gamut_add_test(gamut_core_tests
     SOURCES

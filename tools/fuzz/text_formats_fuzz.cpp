@@ -202,6 +202,7 @@ int main(int argc, char** argv) {
           "Guard: Go.\n<<endif>>\n-> END\n"},
          run_dialogue},
         {"table",
+         // NOLINTNEXTLINE(bugprone-suspicious-missing-comma): one CSV seed split over two lines
          {"id,name,damage:int,speed:number,two_handed:bool,icon:asset\nsword,Short Sword,12,1.5,false,textures/icons/sword.png\n"
           "axe,\"Battle, \"\"Axe\"\"\",20,0.8,true,textures/icons/axe.png\r\nbow,,,,yes,\n",
           "\xEF\xBB\xBFkey,v:number\na,1e38\nb,-0\n\"c\nd\",2\n",
