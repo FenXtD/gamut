@@ -1795,6 +1795,11 @@ public:
     bool store_selection_set(int slot);
     std::size_t recall_selection_set(int slot, bool additive = false);
     [[nodiscard]] std::vector<int> selection_set_slots() const;
+    // Selection set names (ADR-1494): optional, per slot and scene, shown in the Edit menu and the
+    // notifications. An empty name clears it; clearing the set clears its name. Names are trimmed
+    // and at most 64 bytes. Returns false for a bad slot or no project.
+    bool name_selection_set(int slot, std::string_view name);
+    [[nodiscard]] std::string selection_set_name(int slot) const;
     // Selects from the primary selection to `to` in hierarchy order (Shift+click); `to` becomes primary.
     void select_range(scene::Entity to);
     // ADR-1246. Select All (Ctrl+A) selects every entity that can be picked (not hidden or locked
@@ -4067,6 +4072,7 @@ private:
     void hide_editor_hidden(HiddenDrawables& out);
     std::unordered_set<Uuid, UuidHash> editor_hidden_, editor_locked_;
     std::unordered_set<Uuid, UuidHash> isolation_hid_, isolation_showed_; // ADR-1490
+    std::array<std::string, 9> selection_set_name_edit_; // Edit > Selection Sets > Name Sets (ADR-1494)
     std::string visibility_project_; // root folder of the project the sets belong to
     std::string visibility_key_;
     render::Camera2D last_cam2d_;

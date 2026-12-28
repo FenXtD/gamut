@@ -1064,13 +1064,27 @@ void Editor::draw_menu_bar() {
             const std::vector<int> used = selection_set_slots();
             for (int i = 1; i <= 9; ++i) {
                 const bool set = std::find(used.begin(), used.end(), i) != used.end();
-                const std::string go = "Select Set " + std::to_string(i), keys = "Alt+" + std::to_string(i);
+                const std::string nm = set ? selection_set_name(i) : std::string();
+                const std::string go = "Select Set " + std::to_string(i) + (nm.empty() ? "" : ": " + nm) + "###selset" + std::to_string(i),
+                                  keys = "Alt+" + std::to_string(i);
                 if (ImGui::MenuItem(go.c_str(), keys.c_str(), false, set)) (void)recall_selection_set(i);
             }
             ImGui::Separator();
             for (int i = 1; i <= 9; ++i) {
                 const std::string st = "Store Set " + std::to_string(i), keys = "Alt+Shift+" + std::to_string(i);
                 if (ImGui::MenuItem(st.c_str(), keys.c_str())) (void)store_selection_set(i);
+            }
+            if (!used.empty() && ImGui::BeginMenu("Name Sets")) { // ADR-1494
+                for (const int i : used) {
+                    std::string& buf = selection_set_name_edit_[static_cast<std::size_t>(i - 1)];
+                    if (ImGui::IsWindowAppearing()) buf = selection_set_name(i);
+                    const std::string label = "Set " + std::to_string(i) + "##selsetname" + std::to_string(i);
+                    ImGui::SetNextItemWidth(180);
+                    if (ImGui::InputText(label.c_str(), &buf, ImGuiInputTextFlags_EnterReturnsTrue) ||
+                        ImGui::IsItemDeactivatedAfterEdit())
+                        (void)name_selection_set(i, buf);
+                }
+                ImGui::EndMenu();
             }
             ImGui::EndMenu();
         }

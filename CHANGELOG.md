@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: selection sets can be named (Edit > Selection Sets > Name Sets); names show in the menu and in the store and recall notices, and go when the set is cleared (ADR-1494).
 - CI: MSVC Release builds compile the Studio tests without inlining (/Ob0) as well as without optimisation, avoiding a CL.exe crash on studio_ux_c_tests.cpp (ADR-1493).
 - Find in Files and `gamut find`: regular expressions match Unicode scripts with `\p{Greek}`, `\p{Script=Cyrillic}`, `\p{sc=Han}` (and `\P{...}`), also inside `[...]` (ADR-1491).
 - Studio: View > End Isolation undoes Hide Unselected only, so objects hidden by hand before or during the isolation stay hidden (ADR-1490).

@@ -8,7 +8,9 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <format>
 #include <string>
 
 namespace gamut::editor {
@@ -25,6 +27,17 @@ json::Value read_root(const project::Project& p) {
     return root;
 }
 
+bool write_root(const project::Project& p, const json::Value& root) {
+    std::error_code ec;
+    std::filesystem::create_directories(sets_file(p).parent_path(), ec);
+    return fs::write_text_atomic(sets_file(p), json::stringify(root, true) + "\n").ok();
+}
+
+// "2" or "2 (Lights)" for notifications and menus.
+std::string set_label(int slot, const std::string& name) {
+    return name.empty() ? std::to_string(slot) : std::format("{} ({})", slot, name);
+}
+
 } // namespace
 
 bool Editor::store_selection_set(int slot) {
@@ -33,9 +46,15 @@ bool Editor::store_selection_set(int slot) {
     json::Value scenes = root["scenes"].is_object() ? root["scenes"] : json::Value::object();
     const std::string key = camera_bookmark_scene_key();
     json::Value slots = scenes[key].is_object() ? scenes[key] : json::Value::object();
+    const std::string label = set_label(slot, selection_set_name(slot));
     if (selection_.empty()) {
         auto& o = slots.as_object();
         std::erase_if(o, [&](const auto& kv) { return kv.first == std::to_string(slot); });
+        if (slots["names"].is_object()) { // the name goes with the set (ADR-1494)
+            json::Value names = slots["names"];
+            std::erase_if(names.as_object(), [&](const auto& kv) { return kv.first == std::to_string(slot); });
+            slots.set("names", std::move(names));
+        }
     } else {
         json::Value ids = json::Value::array();
         for (const Uuid& u : selection_) ids.push(u.to_string()); // keeps the primary first
@@ -43,15 +62,13 @@ bool Editor::store_selection_set(int slot) {
     }
     scenes.set(key, std::move(slots));
     root.set("scenes", std::move(scenes));
-    std::error_code ec;
-    std::filesystem::create_directories(sets_file(*project_).parent_path(), ec);
-    if (!fs::write_text_atomic(sets_file(*project_), json::stringify(root, true) + "\n").ok()) {
+    if (!write_root(*project_, root)) {
         notify("Could not save selection set", true);
         return false;
     }
     const std::string n = std::to_string(slot);
-    notify(selection_.empty() ? "Selection set " + n + " cleared"
-                              : "Selection set " + n + " stored: " + std::to_string(selection_.size()) +
+    notify(selection_.empty() ? "Selection set " + label + " cleared"
+                              : "Selection set " + label + " stored: " + std::to_string(selection_.size()) +
                                     " objects (Alt+" + n + " selects them)");
     return true;
 }
@@ -74,7 +91,7 @@ std::size_t Editor::recall_selection_set(int slot, bool additive) {
         ++found;
     }
     if (found < ids.size())
-        notify("Selection set " + std::to_string(slot) + ": " + std::to_string(ids.size() - found) +
+        notify("Selection set " + set_label(slot, selection_set_name(slot)) + ": " + std::to_string(ids.size() - found) +
                " objects no longer exist");
     return found;
 }
@@ -87,6 +104,36 @@ std::vector<int> Editor::selection_set_slots() const {
     for (int i = 1; i <= 9; ++i)
         if (slots[std::to_string(i)].is_array() && slots[std::to_string(i)].size() > 0) out.push_back(i);
     return out;
+}
+
+bool Editor::name_selection_set(int slot, std::string_view name) {
+    if (slot < 1 || slot > 9 || !project_) return false;
+    while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.remove_prefix(1);
+    while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.remove_suffix(1);
+    std::size_t cut = std::min<std::size_t>(name.size(), 64);
+    while (cut > 0 && cut < name.size() && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut; // no cut letter
+    const std::string n(name.substr(0, cut));
+    json::Value root = read_root(*project_);
+    json::Value scenes = root["scenes"].is_object() ? root["scenes"] : json::Value::object();
+    const std::string key = camera_bookmark_scene_key();
+    json::Value slots = scenes[key].is_object() ? scenes[key] : json::Value::object();
+    json::Value names = slots["names"].is_object() ? slots["names"] : json::Value::object();
+    if (n.empty()) std::erase_if(names.as_object(), [&](const auto& kv) { return kv.first == std::to_string(slot); });
+    else names.set(std::to_string(slot), n);
+    slots.set("names", std::move(names));
+    scenes.set(key, std::move(slots));
+    root.set("scenes", std::move(scenes));
+    if (!write_root(*project_, root)) {
+        notify("Could not save selection set name", true);
+        return false;
+    }
+    return true;
+}
+
+std::string Editor::selection_set_name(int slot) const {
+    if (slot < 1 || slot > 9 || !project_) return {};
+    const json::Value root = read_root(*project_);
+    return std::string(root["scenes"][camera_bookmark_scene_key()]["names"][std::to_string(slot)].as_string_or(""));
 }
 
 void Editor::selection_set_shortcuts() {

@@ -15918,3 +15918,17 @@ Alternatives considered: splitting studio_ux_c_tests.cpp (the crash moved betwee
 Evidence: the CI log of job 161788445323 (Windows Release, run 52313064921) shows the crash on studio_ux_c_tests.cpp and on its retry. The Windows Debug job of the same run compiled every editor test file. Whether /Ob0 fixes the crash is checked by the next Windows Release CI run.
 
 Consequences: Studio tests run unoptimised in Windows Release builds. None of them measures speed.
+
+### ADR-1494: named selection sets
+
+Status: Accepted
+
+Context: selection sets (ADR-1243) were nine unnamed slots, so after a few days nobody remembered whether Alt+4 held the street lights or the spawn points. Maya's quick select sets and Unreal's actor groups are named.
+
+Decision: each scene's entry in .gamut/selection_sets.json gains an optional `names` object (slot to name). `Editor::name_selection_set(slot, name)` trims the name and caps it at 64 bytes without cutting a UTF-8 letter; an empty name removes it. Clearing a set (storing an empty selection) removes its name too. Edit > Selection Sets shows "Select Set 4: Street lights" and gains a Name Sets submenu with one text field per stored set. The store and recall notices show the name.
+
+Alternatives considered: naming in a popup when storing (it would interrupt Alt+Shift+N, which is meant to be instant); unlimited slots in a panel (a larger feature, and slots keep their number keys).
+
+Evidence: the studio selection sets test (tests/editor/studio_ux_c_tests.cpp) checks trimming, the 64-byte cap, that a letter is not cut, that a name is not a set, removal with an empty name, removal when the set is cleared and a bad slot; clang-tidy is clean on editor/src/selection_sets.cpp and editor/src/panels.cpp.
+
+Consequences: old files without `names` read as before. Older Studio builds ignore the extra key.

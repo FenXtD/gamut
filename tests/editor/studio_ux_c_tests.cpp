@@ -2004,6 +2004,24 @@ TEST_CASE("studio: selection sets store and recall the selection per scene (ADR-
     CHECK_FALSE(ed.store_selection_set(0));
     CHECK_FALSE(ed.store_selection_set(10));
     CHECK(ed.recall_selection_set(10) == 0);
+
+    // Names (ADR-1494): trimmed, per slot, cleared with the set.
+    CHECK(ed.selection_set_name(2).empty());
+    REQUIRE(ed.name_selection_set(2, "  Street lights "));
+    CHECK(ed.selection_set_name(2) == "Street lights");
+    CHECK(ed.selection_set_slots() == std::vector<int>{2}); // a name is not a set
+    CHECK(ed.recall_selection_set(2) == 2);
+    REQUIRE(ed.name_selection_set(2, std::string(70, 'x')));
+    CHECK(ed.selection_set_name(2).size() == 64);
+    REQUIRE(ed.name_selection_set(2, std::string(63, 'x') + "ж")); // not cut inside a letter
+    CHECK(ed.selection_set_name(2) == std::string(63, 'x'));
+    REQUIRE(ed.name_selection_set(2, ""));
+    CHECK(ed.selection_set_name(2).empty());
+    REQUIRE(ed.name_selection_set(2, "Lights"));
+    ed.clear_selection();
+    REQUIRE(ed.store_selection_set(2)); // clearing the set drops its name
+    CHECK(ed.selection_set_name(2).empty());
+    CHECK_FALSE(ed.name_selection_set(0, "x"));
     (void)ic;
 }
 
