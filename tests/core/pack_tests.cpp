@@ -358,6 +358,7 @@ TEST_CASE("fs: mounted packs overlay a folder") {
     REQUIRE(w.add_text("shadowed.txt", "pack").ok());
     REQUIRE(w.add_text("scenes/main.vscene", "{\"a\":1}").ok());
     REQUIRE(w.add_text("assets/scripts/x.luau", "return {}").ok());
+    REQUIRE(w.add_text("..data/v.txt", "dots").ok()); // a name, not a parent step (ADR-1395)
     REQUIRE(w.write(dir.path / "game.vpak").ok());
     auto p = pack::Pack::open(dir.path / "game.vpak");
     REQUIRE(p.ok());
@@ -376,6 +377,8 @@ TEST_CASE("fs: mounted packs overlay a folder") {
     CHECK(fs::read_text(game / "scenes" / "main.vscene").value() == "{\"a\":1}");
     CHECK(fs::read_text(game / "assets" / "scripts" / ".." / "scripts" / "x.luau").value() == "return {}");
     CHECK_FALSE(fs::read_text(game / "nope.txt").ok());
+    CHECK(fs::is_virtual(game / "..data" / "v.txt"));
+    CHECK(fs::read_text(game / "..data" / "v.txt").value() == "dots");
 
     const auto scenes = fs::list_files(game / "scenes");
     REQUIRE(scenes.size() == 2);

@@ -14592,3 +14592,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** the clipboard section of `ui widgets: text fields select, use the clipboard, move by words and repeat held keys` in tests/gameui/gameui_tests.cpp.
 
 **Consequences:** A text field's contents are always valid UTF-8, so the shaper, save data and the JSON writer never receive invalid text from player input.
+
+### ADR-1395: Only a whole `..` component leaves a folder
+
+**Status:** Accepted
+
+**Context:** Three "is this path under that root" checks tested the relative path with `starts_with("..")`. That matched ordinary names such as `..data` or `..out` as well as real parent steps. As a result, a mounted pack's `..data/v.txt` was never served from the pack (fs.cpp), an export folder `<project>/..out` passed the "must be outside the project folder" guard (export.cpp), and a project folder named `..x` in a repository was reported as outside Git (ci.cpp). project.cpp already used the exact test.
+
+**Decision:** A relative path escapes only when it is `..` or begins with `../`, the same test as `Project::relative`.
+
+**Tests:** `fs: mounted packs overlay a folder` in tests/core/pack_tests.cpp now reads a pack file under `..data/`.
+
+**Consequences:** Names starting with two dots behave like any other name. Paths that really leave the root are still rejected.

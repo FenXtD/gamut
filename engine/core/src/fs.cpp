@@ -65,7 +65,8 @@ std::string relative_under(const Path& p, const Path& root) {
     const Path rel = p.lexically_relative(root);
     if (rel.empty()) return {};
     std::string s = rel.generic_string();
-    if (s == "." || s.starts_with("..")) return {};
+    // Only a whole ".." component leaves the root; "..data" is an ordinary name (ADR-1395).
+    if (s == "." || s == ".." || s.starts_with("../")) return {};
     if (s.ends_with("/.")) s.resize(s.size() - 2);
     return s;
 }

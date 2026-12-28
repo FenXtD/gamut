@@ -172,7 +172,7 @@ Result<CiWrite> write_ci_recipe(const fs::Path& project_root, CiOptions options,
         if (!ec && !s.empty()) {
             const fs::Path rel = std::filesystem::relative(root, repo, ec);
             const std::string r = ec ? std::string() : rel.generic_string();
-            if (!ec && !r.empty() && !r.starts_with("..")) {
+            if (!ec && !r.empty() && r != ".." && !r.starts_with("../")) { // ADR-1395
                 w.repository = repo;
                 w.project_dir = r;
                 w.in_git = true;

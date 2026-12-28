@@ -125,7 +125,7 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     std::error_code ec;
     const fs::Path out = sfs::absolute(o.output, ec).lexically_normal();
     if (const std::string inside = out.lexically_relative(proj->root()).generic_string();
-        !inside.empty() && !inside.starts_with(".."))
+        !inside.empty() && inside != ".." && !inside.starts_with("../")) // "..out" is inside (ADR-1395)
         return make_error(ErrorCode::InvalidArgument, "export folder must be outside the project folder");
     if (sfs::exists(out, ec)) {
         if (!sfs::is_directory(out, ec)) return make_error(ErrorCode::AlreadyExists, out.string() + " exists and is not a folder");
