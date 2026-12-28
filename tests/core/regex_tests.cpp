@@ -151,3 +151,18 @@ TEST_CASE("regex: \\p{...} and \\P{...} match one whole code point of a category
     CHECK(all("\\p{L", "x") == "ERR");
     CHECK(all("[\\p{L}]", "x") == "ERR"); // inside a class only through Find in Files' rewrite
 }
+
+TEST_CASE("regex: \\p{Greek}, \\p{sc=Latn} and other Unicode scripts (ADR-1491)") {
+    CHECK(all("\\p{Greek}+", "abc αβγ ж") == "4:6");
+    CHECK(all("\\p{sc=Grek}+", "Ωmega") == "0:2");
+    CHECK(all("\\p{Script=Cyrillic}", "aж") == "1:2");
+    CHECK(all("\\p{Latin}+", "Grüße, ж") == "0:7");
+    CHECK(all("\\p{Han}+", "a一龥b") == "1:6");
+    CHECK(all("\\p{Arabic}", "x٣") == "1:2"); // Arabic-Indic digits are Arabic script
+    CHECK(all("\\p{Common}", "a1") == "1:1");
+    CHECK(all("\\p{old italic}", "\xf0\x90\x8c\x80") == "0:4"); // loose names: U+10300
+    CHECK(all("\\p{Unknown}", "\xf3\xb0\x80\x80") == "0:4");    // unassigned (plane 15 private use is Unknown)
+    CHECK(all("\\P{Greek}", "αa") == "2:1");
+    CHECK(all("\\p{Greek}", "ΑΒ", true) == "0:2 2:2");
+    CHECK(all("\\p{Klingon}", "x") == "ERR");
+}

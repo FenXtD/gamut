@@ -499,7 +499,8 @@ TEST_CASE("text search: [[:alpha:]], [[:upper:]] and \\p{L} know every script (A
     CHECK(first("été!", re("[^[:alpha:]]")) == "!");
     CHECK(first("a1ж", re("[\\p{L}0-9]+$")) == "a1ж");
     CHECK(first("Straße 12", re("\\p{L}+")) == "Straße");
+    CHECK(first("abc αβγ", re("[\\p{Greek} ]+$")) == " αβγ"); // scripts too (ADR-1491)
     CHECK(first("Straße 12", re("\\P{L}+")) == " 12");
     CHECK(first("ǅemal", re("\\p{Lt}")) == "ǅ");
-    CHECK_FALSE(ts::find_in_text("x", re("\\p{Greek}")).ok()); // scripts are not supported yet
+    CHECK_FALSE(ts::find_in_text("x", re("\\p{Klingon}")).ok()); // not a property
 }

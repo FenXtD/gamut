@@ -41,6 +41,9 @@ Inst inst(Op op, std::uint32_t a = 0, std::uint32_t b = 0) {
     return i;
 }
 
+// Prop values from here on are scripts (ADR-1491): kScriptProp + unicode::script_named(...).
+constexpr int kScriptProp = 0x100;
+
 enum class Kind : std::uint8_t { Empty, Byte, Class, Prop, Cat, Alt, Group, Repeat, Bol, Eol, WordB, Backref, Look };
 
 struct Node {
@@ -449,12 +452,15 @@ private:
             if (peek(2) != '{') return fail("\\p needs a {property}");
             const std::size_t close = p_.find('}', i_ + 3);
             if (close == std::string_view::npos) return fail("unterminated \\p{...}");
-            const auto cat = unicode::category_named(p_.substr(i_ + 3, close - i_ - 3));
-            if (!cat) return fail("unknown Unicode property (L, Lu, Ll, Lt and Nd are supported)");
+            const std::string_view name = p_.substr(i_ + 3, close - i_ - 3);
+            const auto cat = unicode::category_named(name);
+            const auto script = cat ? std::nullopt : unicode::script_named(name); // ADR-1491
+            if (!cat && !script)
+                return fail("unknown Unicode property (L, Lu, Ll, Lt, Nd and scripts such as Greek or sc=Latn are supported)");
             i_ = close + 1;
             Node n;
             n.kind = Kind::Prop;
-            n.a = static_cast<int>(*cat);
+            n.a = cat ? static_cast<int>(*cat) : kScriptProp + *script;
             n.f1 = negated;
             return add(std::move(n));
         }
@@ -604,7 +610,7 @@ public:
             Inst p = inst(Op::Prop, static_cast<std::uint32_t>(n.a), 0);
             p.flag = n.f1;
             const auto cat = static_cast<unicode::Category>(n.a);
-            p.flag2 = prog_.icase && (cat == unicode::Category::UppercaseLetter || cat == unicode::Category::LowercaseLetter ||
+            p.flag2 = prog_.icase && n.a < kScriptProp && (cat == unicode::Category::UppercaseLetter || cat == unicode::Category::LowercaseLetter ||
                                       cat == unicode::Category::TitlecaseLetter);
             code.push_back(p);
             return true;
@@ -800,7 +806,8 @@ public:
                 bool in_cat = false;
                 if (len > 0) {
                     using unicode::Category;
-                    in_cat = in.flag2 ? unicode::in_category(c, Category::UppercaseLetter) ||
+                    in_cat = static_cast<int>(in.a) >= kScriptProp ? static_cast<int>(unicode::script_of(c)) == static_cast<int>(in.a) - kScriptProp
+                           : in.flag2 ? unicode::in_category(c, Category::UppercaseLetter) ||
                                             unicode::in_category(c, Category::LowercaseLetter) ||
                                             unicode::in_category(c, Category::TitlecaseLetter)
                                       : unicode::in_category(c, static_cast<Category>(in.a));

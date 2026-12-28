@@ -46,6 +46,7 @@ gamut_add_module(core
         src/text_search.cpp
         src/unicode_case.cpp
         src/unicode_category.cpp
+        src/unicode_script.cpp
         src/text_diff.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/build_info.cpp
     DEPS Threads::Threads ${CMAKE_DL_LIBS}

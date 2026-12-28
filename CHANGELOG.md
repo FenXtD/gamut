@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Find in Files and `gamut find`: regular expressions match Unicode scripts with `\p{Greek}`, `\p{Script=Cyrillic}`, `\p{sc=Han}` (and `\P{...}`), also inside `[...]` (ADR-1491).
 - Studio: View > End Isolation undoes Hide Unselected only, so objects hidden by hand before or during the isolation stay hidden (ADR-1490).
 - Studio: Select Similar By Material also works on sprites (same texture and normal map) and terrains (same layer textures) (ADR-1489).
 - Studio: Edit > Transform > Distribute Gaps X/Y/Z spaces the selection so the gaps between their bounds are equal, keeping the two outermost objects in place; one undo step (ADR-1488).
