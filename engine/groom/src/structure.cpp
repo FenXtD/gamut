@@ -8,6 +8,12 @@
 
 namespace gamut::groom {
 namespace {
+// ceil(x) as a sample count in [0, cap]: NaN and infinite inputs no longer reach an undefined
+// float-to-int cast, and the count cannot outgrow the curve resampler (ADR-1412).
+std::uint32_t sample_count(float x, std::uint32_t cap = 4096) {
+    const float c = std::ceil(x);
+    return c > 0.0f ? static_cast<std::uint32_t>(std::min(c, static_cast<float>(cap))) : 0u;
+}
 
 using math::Vec3;
 constexpr float kTau = 2.0f * std::numbers::pi_v<float>;
@@ -274,7 +280,7 @@ CurveBuffer braid(const BraidSpec& spec) {
     if (!(length > 1e-4f)) return out;
     const float pitch = std::max(spec.pitch, 0.002f);
     const std::uint32_t per_cycle = std::clamp<std::uint32_t>(spec.samples_per_cycle, 4, 64);
-    const auto samples = static_cast<std::uint32_t>(std::ceil(length / pitch * static_cast<float>(per_cycle))) + 1;
+    const auto samples = sample_count(length / pitch * static_cast<float>(per_cycle)) + 1;
     const BraidGeometry g = build_braid(spec, samples);
     if (g.count == 0) return out;
     const std::uint32_t fibres = std::clamp<std::uint32_t>(spec.fibres, 1, 4096);
@@ -289,7 +295,7 @@ CurveBuffer braid(const BraidSpec& spec) {
         on_head = i;
     }
     const float tail = std::max(spec.tail, 0.0f);
-    const auto tail_samples = static_cast<std::uint32_t>(std::ceil(tail / pitch * static_cast<float>(per_cycle) * 0.5f)) + 1;
+    const auto tail_samples = sample_count(tail / pitch * static_cast<float>(per_cycle) * 0.5f) + 1;
     const float lock_width = 2.0f * std::max(spec.strand_radius, 1e-4f) / std::sqrt(static_cast<float>(fibres));
     std::uint32_t lead = kNoLeader;
     if (spec.bundle) {
@@ -414,7 +420,7 @@ CurveBuffer gather(const GatherSpec& spec) {
         bs.pitch = std::max(tie_r * 3.6f, 0.01f);
         bs.end_width = 0.55f;
         bs.head = head;
-        const auto per = static_cast<std::uint32_t>(std::ceil(arc_length(tail_axis) / bs.pitch * 10.0f)) + 1;
+        const auto per = sample_count(arc_length(tail_axis) / bs.pitch * 10.0f) + 1;
         plait = build_braid(bs, per);
     }
     std::uint32_t lead = kNoLeader;

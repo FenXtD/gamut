@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: very long or infinite braid tails no longer allocate millions of points per fibre or cast out-of-range sample counts, and a NaN groom LOD fraction keeps no strands (ADR-1412).
 - Fixed: sprite frame lookup, crowd baking and retargeting no longer cast out-of-range time × rate values to integers (ADR-1411).
 - Fixed: IES files with numbers that overflow a float, a lamp count beyond 1,000,000 or an overflowing candela multiplier are refused instead of baking a black or NaN cookie (ADR-1410).
 - Fixed: `gamut-compute` rejects malformed or out-of-range numbers for `--priority`, `--max-runtime`, `--attempts`, `--wait`, `--timeout` and `--poll` instead of silently truncating or wrapping them (ADR-1409).

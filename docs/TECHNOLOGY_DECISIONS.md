@@ -14807,3 +14807,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** `sprite_animation_tests` covers times of ±1e30 on looping and one-shot clips and an infinite fps.
 
 **Consequences:** Corrupt sprite sheets, crowd inputs and imported clip durations no longer trigger undefined behaviour.
+
+### ADR-1412: Groom structure sample counts are capped and NaN-safe
+
+**Status:** Accepted
+
+**Context:** `braid()` sized its curves with `static_cast<std::uint32_t>(ceil(length / pitch * per_cycle))`, and the loose tail after the band used the same formula. `build_braid` already capped the body at 4096 samples, but the tail count went uncapped into `hanging()`, which allocates that many points for each fibre. A 1000 m tail at the finest pitch asked for about 16 million points per fibre, across up to 4096 fibres. An infinite length or tail made the cast undefined behaviour. Elsewhere, groom LOD reduction clamped `lod.strands` with `std::clamp`, which passes NaN through to the same kind of cast.
+
+**Decision:** A `sample_count` helper returns `ceil(x)` clamped to 0 to 4096, with NaN treated as 0. It is used for the braid body, the braid tail and ponytail plaits. A NaN LOD strand fraction keeps no strands.
+
+**Tests:** `groom structures (ADR-1116): braid fibres stay in their bundles…` builds a 1000 m tail at a 2 mm pitch and 64 samples per cycle, and checks that the points stay bounded. It also builds an infinite tail.
+
+**Consequences:** Hostile or mistyped groom specs no longer exhaust memory or trigger undefined behaviour. Ordinary braids have far fewer than 4096 samples and are unchanged.

@@ -503,7 +503,7 @@ void deform_strands(const Layer& layer, std::span<const Vec3> guides, const Lod&
     out.points.clear();
     out.colors.clear();
     if (layer.strands.empty() || guides.size() < layer.guides.size() * per_guide) return;
-    const float keep = std::clamp(lod.strands, 0.0f, 1.0f);
+    const float keep = lod.strands > 0.0f ? std::min(lod.strands, 1.0f) : 0.0f; // NaN keeps none (ADR-1412)
     const auto n = static_cast<std::size_t>(std::ceil(static_cast<float>(layer.strands.size()) * keep));
     if (n == 0) return;
     const std::uint32_t full = strand_segments(st);
@@ -712,7 +712,7 @@ void pack_gpu_strands(const Layer& layer, std::vector<Vec4>& out) {
 GpuDeformParams gpu_deform_params(const Layer& layer, const Lod& lod) {
     const Style& st = layer.style;
     GpuDeformParams p;
-    const float keep = std::clamp(lod.strands, 0.0f, 1.0f);
+    const float keep = lod.strands > 0.0f ? std::min(lod.strands, 1.0f) : 0.0f; // NaN keeps none (ADR-1412)
     const auto n = static_cast<std::uint32_t>(std::ceil(static_cast<float>(layer.strands.size()) * keep));
     if (layer.strands.empty() || n == 0) return p;
     const std::uint32_t full = strand_segments(st);

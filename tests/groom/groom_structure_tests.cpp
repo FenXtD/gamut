@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 using namespace gamut;
@@ -132,6 +133,20 @@ TEST_CASE("groom structures (ADR-1116): braid fibres stay in their bundles, outs
     CHECK(min_head_distance(hanging, h) >= h.clearance * 0.99f);
     // The braid lies on the head down to the nape: that part is held.
     for (const float t : hanging.ties) CHECK(t > 0.3f);
+
+    {
+        // An absurd tail at the finest pitch is capped like the braid body instead of allocating
+        // millions of points per fibre; an infinite tail no longer reaches an undefined cast (ADR-1412).
+        BraidSpec big = b;
+        big.pitch = 0.002f;
+        big.samples_per_cycle = 64;
+        big.tail = 1000.0f;
+        const CurveBuffer capped = braid(big);
+        CHECK(capped.count() == hanging.count());
+        CHECK(capped.points.size() <= capped.count() * (2 * 4097 + 64));
+        big.tail = std::numeric_limits<float>::infinity();
+        CHECK(braid(big).count() >= 1);
+    }
 
     b.feed = 0.6f;
     const CurveBuffer french = braid(b);
