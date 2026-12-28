@@ -14604,3 +14604,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `fs: mounted packs overlay a folder` in tests/core/pack_tests.cpp now reads a pack file under `..data/`.
 
 **Consequences:** The editor export dialog, the script debugger's path mapping and the CLI sprite-sheet texture lookup use the same test. Names starting with two dots behave like any other name. Paths that really leave the root are still rejected.
+
+### ADR-1396: CLI body options reject bad numbers instead of aborting
+
+**Status:** Accepted
+
+**Context:** `gamut body` read `--sex` and `--height`, and `gamut human` read `--gender` and `--height`, with `std::stof`. That function throws `std::invalid_argument` on text that is not a number, and the CLI has no top-level handler, so a typo such as `--sex abc` terminated the process with an uncaught exception and no explanation.
+
+**Decision:** These options go through `float_option`, which uses `cli::Parser::get_number` (the whole value must be one finite number, ADR-1392). A bad value fails the command with "--<name> must be a number". The other `std::stof` and `std::stoi` calls in the CLI were already inside try blocks.
+
+**Tests:** tests/cli/cli_smoke.cmake runs `gamut body --sex abc` and expects exit code 1 with the message.
+
+**Consequences:** The command fails cleanly. Valid values behave as before.

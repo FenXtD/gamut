@@ -59,6 +59,13 @@ if(rc EQUAL 0 OR NOT "${out}${err}" MATCHES "--mocap-feet needs --mocap")
     message(FATAL_ERROR "body --mocap-feet without --mocap should be rejected: ${rc}\n${out}\n${err}")
 endif()
 
+# A non-numeric value is an error message, not an uncaught std::stof exception (ADR-1396).
+execute_process(COMMAND "${GAMUT_CLI}" body --out "${WORK}/bad_sex.glb" --sex abc RESULT_VARIABLE rc
+                OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 1 OR NOT "${out}${err}" MATCHES "--sex must be a number")
+    message(FATAL_ERROR "body --sex abc should be rejected cleanly: ${rc}\n${out}\n${err}")
+endif()
+
 set(run_gpu OFF)
 if("$ENV{GAMUT_REQUIRE_GPU}" STREQUAL "1" AND NOT "$ENV{GAMUT_NO_GPU}" STREQUAL "1")
     set(run_gpu ON)

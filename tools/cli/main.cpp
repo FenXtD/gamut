@@ -14,6 +14,8 @@
 #include "gamut/core/cli.hpp"
 #include <charconv>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <cstdlib>
 #include "gamut/core/crash.hpp"
 #include "gamut/core/log.hpp"
@@ -178,6 +180,14 @@ constexpr const char* kUsage =
 int error(const std::string& message) {
     std::fprintf(stderr, "gamut: %s\n", message.c_str());
     return 1;
+}
+
+// A float option, or nullopt when it is set but is not one finite number. std::stof threw on bad
+// text and nothing caught it, so `--sex abc` aborted the program (ADR-1396).
+std::optional<float> float_option(const cli::Parser& p, std::string_view name) {
+    const double v = p.get_number(name, std::numeric_limits<double>::quiet_NaN());
+    if (!std::isfinite(v) || std::fabs(v) > static_cast<double>(std::numeric_limits<float>::max())) return std::nullopt;
+    return static_cast<float>(v);
 }
 
 std::vector<std::string> rest(int argc, char** argv) {
@@ -716,8 +726,10 @@ int cmd_body(const std::vector<std::string>& a) {
             }
         }
     }
-    if (p.has("sex")) params.sex = std::stof(p.get("sex"));
-    if (p.has("height")) params.height_cm = std::stof(p.get("height"));
+    for (const char* n : {"sex", "height"})
+        if (p.has(n) && !float_option(p, n)) return error(std::format("--{} must be a number", n));
+    if (p.has("sex")) params.sex = *float_option(p, "sex");
+    if (p.has("height")) params.height_cm = *float_option(p, "height");
     anatomy::mimic::Params mimic_params;
     std::optional<anatomy::mimic::Look> heritage_look; // --heritage: the person's appearance (ADR-0792)
     if (p.has("heritage") && !mimic_model) return error("--heritage needs --model mimic");
@@ -743,7 +755,7 @@ int cmd_body(const std::vector<std::string>& a) {
             const std::string spread = p.get("spread");
             mix.variation = std::strtof(spread.c_str(), &stop);
             if (spread.empty() || *stop != 0 || !(mix.variation >= 0.0f && mix.variation <= 2.0f)) return error("--spread must be 0 .. 2");
-            if (p.has("sex")) mix.sex = std::clamp(std::stof(p.get("sex")), 0.0f, 1.0f) * 2.0f - 1.0f;
+            if (p.has("sex")) mix.sex = std::clamp(*float_option(p, "sex"), 0.0f, 1.0f) * 2.0f - 1.0f;
             design = anatomy::mimic::heritage_design(mix);
             heritage_look = anatomy::mimic::heritage_look(mix);
         } else if (p.has("blend") || p.has("parents")) {
@@ -794,7 +806,7 @@ int cmd_body(const std::vector<std::string>& a) {
                 const std::string spread = p.get("spread");
                 io.variation = std::strtof(spread.c_str(), &stop);
                 if (spread.empty() || *stop != 0 || !(io.variation >= 0.0f && io.variation <= 2.0f)) return error("--spread must be 0 .. 2");
-                if (p.has("sex")) io.sex = std::clamp(std::stof(p.get("sex")), 0.0f, 1.0f) * 2.0f - 1.0f;
+                if (p.has("sex")) io.sex = std::clamp(*float_option(p, "sex"), 0.0f, 1.0f) * 2.0f - 1.0f;
                 std::uint64_t seed = 1;
                 if (p.has("seed")) {
                     const std::string sd = p.get("seed");
@@ -1267,10 +1279,12 @@ int cmd_human(const std::vector<std::string>& a) {
         if (!parsed) return error(parsed.error().message);
         spec = std::move(parsed).value();
     }
-    if (p.has("gender")) spec.phenotype.gender = std::clamp(std::stof(p.get("gender")), 0.0f, 1.0f);
+    for (const char* n : {"gender", "height"})
+        if (p.has(n) && !float_option(p, n)) return error(std::format("--{} must be a number", n));
+    if (p.has("gender")) spec.phenotype.gender = std::clamp(*float_option(p, "gender"), 0.0f, 1.0f);
     assets::HumanModelOptions o;
     o.name = p.get("name");
-    o.height = std::stof(p.get("height"));
+    o.height = float_option(p, "height").value_or(0.0f);
     o.eyes = !p.has("no-eyes");
     std::optional<assets::CookedModel> clips;
     if (!p.has("no-clips")) {
