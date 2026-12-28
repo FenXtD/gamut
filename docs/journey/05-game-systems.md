@@ -243,7 +243,7 @@ function Quest:load_state(s) self.stage, self.found = s.stage, s.found end
 Saves are checksummed and written atomically, and saves of 4 KB or more are compressed. When your
 data shape changes between versions, raise `save_version` in `gamut.project` and register an
 upgrade with `save.migrate(1, function(data) data.coins = data.gold; return data end)`. Old saves
-then load. The Robot Arena's HUD (`samples/arena/assets/scripts/hud.luau`) is a complete
+then load. The Robot Arena demo's HUD ([`arena/assets/scripts/hud.luau`](https://github.com/FenXtD/gamut-demo-projects/blob/main/arena/assets/scripts/hud.luau)) is a complete
 quick save and quick load with on-screen messages.
 
 ## Many levels: scene transitions

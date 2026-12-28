@@ -217,6 +217,25 @@ jobs:
             Release/rest) select=(-LE editor) ;;
           esac
           tools/ci/ctest.sh --test-dir build -C ${{ matrix.build_type }} "${select[@]}"
+      # The demo games live in their own repository (ADR-1435); their headless play-throughs
+      # still gate every engine build, with the gamut CLI this job just built.
+      - name: Demo projects
+        if: matrix.part != 'editor'
+        uses: actions/checkout@v7
+        with:
+          repository: FenXtD/gamut-demo-projects
+          path: demos
+      - name: Demo project play-throughs
+        if: matrix.part != 'editor'
+        shell: bash
+        run: |
+          exe=""
+          for c in build/bin/gamut build/bin/gamut.exe build/bin/${{ matrix.build_type }}/gamut.exe; do
+            if [ -f "$c" ]; then exe=$c; break; fi
+          done
+          [ -n "$exe" ] || { echo "gamut CLI not found in build/bin"; exit 1; }
+          cmake -S demos -B build-demos -DGAMUT_CLI="$PWD/$exe"
+          ctest --test-dir build-demos --output-on-failure --parallel 2
       - name: GPU backend report
         if: matrix.part != 'editor'
         shell: bash
@@ -340,7 +359,7 @@ jobs:
       - name: Per-pass GPU times in gamut run --profile
         if: runner.os == 'Linux'
         run: |
-          SDL_VIDEO_DRIVER=offscreen GAMUT_SYSTEM_FONTS=0 ./build/bin/gamut run samples/arena --frames 60 --width 640 \
+          SDL_VIDEO_DRIVER=offscreen GAMUT_SYSTEM_FONTS=0 ./build/bin/gamut run tests/reference_scenes --frames 60 --width 640 \
             --height 360 --quality medium --no-hot-reload --profile profile.json
           python3 -c "import json; g = json.load(open('profile.json'))['gpu']; assert g['frames'] > 0 and g['passes'], g; print({p['name']: round(p['mean_ms'], 3) for p in g['passes']})"
 

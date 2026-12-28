@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Measures anti-aliasing and upscaling choices for the Low quality tier (ADR-0188).
 
-Renders samples/reference_scenes with `gamut run` at Low supersampled (render scale 2 with 4x
+Renders tests/reference_scenes with `gamut run` at Low supersampled (render scale 2 with 4x
 MSAA, the reference: the same features, so only anti-aliasing and resolution differ) and at Low
 with each candidate configuration, then scores every candidate against the reference with
 `gamut compare` (FLIP, worst tile, temporal change) and records median frame time from
@@ -69,7 +69,7 @@ def main():
     ap.add_argument("--candidates", default=",".join(CANDIDATES), help="comma-separated subset of the candidates")
     args = ap.parse_args()
     root = pathlib.Path(__file__).resolve().parents[2]
-    project = root / "samples" / "reference_scenes"
+    project = root / "tests" / "reference_scenes"
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     results = {}

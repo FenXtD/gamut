@@ -7,7 +7,7 @@ Used by .github/workflows/studio.yml; also runs locally:
 
 Each shot is `name:template:extra args`, extra args separated by commas. The LAYOUTS environment
 variable (space-separated shots) overrides the default list. A template with a slash in it is a
-project folder instead (e.g. `monument:samples/monument:--quality,ultra`), copied and opened as is.
+project folder instead (e.g. `monument:../gamut-demo-projects/monument:--quality,ultra`), copied and opened as is.
 """
 from __future__ import annotations
 

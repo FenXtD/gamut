@@ -1,9 +1,0 @@
-{
-  "gamut_meta": 1,
-  "uuid": "1b22adf5-d2c6-5989-ae39-9d052b00512a",
-  "importer": "gltf",
-  "settings": {
-    "texture_compression": "auto",
-    "rgba8_max_size": 256
-  }
-}

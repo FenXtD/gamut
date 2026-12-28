@@ -8,7 +8,7 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "GAMUT_BUILD_TESTS": "ON" } },
     { "name": "studio", "displayName": "Studio, player and CLI only (fastest first build)", "generator": "Ninja", "binaryDir": "${sourceDir}/build/studio",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "GAMUT_BUILD_TESTS": "OFF", "GAMUT_BUILD_SAMPLES": "OFF", "GAMUT_BUILD_BENCHMARKS": "OFF" } },
-    { "name": "engine", "displayName": "Engine libraries only: no Studio, player, CLI, tests, samples or benchmarks", "generator": "Ninja", "binaryDir": "${sourceDir}/build/engine",
+    { "name": "engine", "displayName": "Engine libraries only: no Studio, player, CLI, tests or benchmarks", "generator": "Ninja", "binaryDir": "${sourceDir}/build/engine",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "GAMUT_BUILD_TOOLS": "OFF", "GAMUT_BUILD_TESTS": "OFF", "GAMUT_BUILD_SAMPLES": "OFF", "GAMUT_BUILD_BENCHMARKS": "OFF" } },
     { "name": "release-lto", "displayName": "Release with link-time optimisation", "generator": "Ninja", "binaryDir": "${sourceDir}/build/release-lto",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "GAMUT_BUILD_TESTS": "ON", "GAMUT_LTO": "ON" } },

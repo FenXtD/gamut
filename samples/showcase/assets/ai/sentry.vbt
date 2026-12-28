@@ -1,6 +1,0 @@
-{
-  "root": {"type": "utility", "name": "Decide", "children": [
-    {"type": "action", "name": "Engage", "action": "track", "utility": {"considerations": [
-      {"key": "target", "input": "distance", "curve": "linear", "min": 0, "max": 12, "invert": true}]}},
-    {"type": "action", "name": "Patrol", "action": "scan", "utility": {"weight": 0.2}}]}
-}

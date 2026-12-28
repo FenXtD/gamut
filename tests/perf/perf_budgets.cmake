@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Performance regression gate (roadmap priority 3, docs/PERFORMANCE_STRATEGY.md).
 #
-# Runs every template and sample for a fixed number of 1/60 s frames at a fixed size and
+# Runs every template for a fixed number of 1/60 s frames at a fixed size and
 # quality tier, reads the deterministic counters `gamut run --profile` writes for the last
 # frame (draw calls, render passes, triangles, batches, entities, GPU memory) and fails when
 # one leaves the [min, max] range in budgets.json. CPU frame time p95 is checked against a
 # generous per-case ceiling only (it depends on the machine; lavapipe renders on the CPU).
 #
 #   cmake -DGAMUT_CLI=<gamut> -DSOURCE_DIR=<repo> -DBUDGETS=<budgets.json> -DWORK=<dir>
-#         [-DCASES=template-3d;sample-arena] -P perf_budgets.cmake
+#         [-DCASES=template-3d;template-2d] -P perf_budgets.cmake
 #
 # Without a GPU (GAMUT_REQUIRE_GPU unset or GAMUT_NO_GPU=1) the test prints
 # GAMUT_PERF_SKIPPED and CTest reports it as skipped. Measured values of every run are

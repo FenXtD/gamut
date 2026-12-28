@@ -183,7 +183,8 @@ endif()
 
 add_executable(gamut_editor app/main.cpp)
 target_link_libraries(gamut_editor PRIVATE gamut_editor_core GAMUT::Platform)
-# Development builds find the bundled samples in the source tree (GAMUT_SAMPLES_DIR overrides).
-target_compile_definitions(gamut_editor PRIVATE GAMUT_SOURCE_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/samples")
+# Development builds find a gamut-demo-projects checkout cloned next to the source tree
+# (GAMUT_SAMPLES_DIR overrides).
+target_compile_definitions(gamut_editor PRIVATE GAMUT_SOURCE_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/../gamut-demo-projects")
 gamut_configure_target(gamut_editor)
 gamut_windows_gui_app(gamut_editor "Gamut Studio")

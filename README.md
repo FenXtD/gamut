@@ -62,7 +62,7 @@ engine where a first-timer and a graphics programmer can open the same project a
 something done. It is young and pre-release, and [Known limitations](docs/KNOWN_LIMITATIONS.md)
 says honestly, subsystem by subsystem, what is solid and what is not.
 
-[![Screenshot of Gamut Studio playing the Monument sample: a steel sculpture of the Gamut mark stands on a stone plinth at the end of a jetty, over a still lake with rocks and a hazy afternoon sky, with the Hierarchy, Assets and Inspector panels around the viewport](docs/images/showcase.jpg)](samples/monument)
+[![Screenshot of Gamut Studio playing the Monument demo: a steel sculpture of the Gamut mark stands on a stone plinth at the end of a jetty, over a still lake with rocks and a hazy afternoon sky, with the Hierarchy, Assets and Inspector panels around the viewport](docs/images/showcase.jpg)](https://github.com/FenXtD/gamut-demo-projects/tree/main/monument)
 
 ## Getting the engine
 
@@ -113,7 +113,10 @@ first level to a shipped game, and keep the [User guide](docs/USER_GUIDE.md) and
 [script reference](docs/SCRIPT_REFERENCE.md) at hand. The script reference is also available from
 inside Gamut Studio.
 
-Playable demos live in [`samples/`](samples/). The [Monument](samples/monument/) is the scene
-pictured above ([in-game frame](docs/images/monument.jpg)); the [Foundry](samples/showcase/) shows a
-character walking through a lit hangar. `gamut new --template` creates a project from any of the
-built-in templates (`gamut templates` lists them).
+Playable demos live in their own repository, [gamut-demo-projects](https://github.com/FenXtD/gamut-demo-projects), the way Godot keeps
+[godot-demo-projects](https://github.com/godotengine/godot-demo-projects). The
+[Monument](https://github.com/FenXtD/gamut-demo-projects/tree/main/monument) is the scene pictured above
+([in-game frame](docs/images/monument.jpg)); the [Foundry](https://github.com/FenXtD/gamut-demo-projects/tree/main/showcase) shows a
+character walking through a lit hangar. Release packages include the demo games in `samples/`.
+`gamut new --template` creates a project from any of the built-in templates (`gamut templates`
+lists them).

@@ -165,12 +165,17 @@ jobs:
         with:
           name: prerelease-web-player
           path: web-player
+      - name: Demo projects for samples/
+        uses: actions/checkout@v7
+        with:
+          repository: FenXtD/gamut-demo-projects
+          path: demos
       - name: Package with separate symbols
         shell: bash
         run: |
           python tools/release/release.py package --build build --config RelWithDebInfo \
             --version "${{ needs.gate.outputs.version }}" --platform ${{ matrix.platform }} --out dist \
-            --web-player web-player
+            --web-player web-player --demos demos
           mv dist/SHA256SUMS.txt dist/SHA256SUMS-${{ matrix.platform }}.txt
       - name: Packaged CLI runs
         shell: bash

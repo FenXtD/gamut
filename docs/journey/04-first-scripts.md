@@ -269,7 +269,7 @@ end
 ```
 
 For rigid bodies use `entity.velocity`, `add_force`, `add_impulse` and `add_torque`. The Robot
-Arena sample (`samples/arena/assets/scripts/player.luau`) walks relative to the camera, uses the
+Arena demo ([`arena/assets/scripts/player.luau`](https://github.com/FenXtD/gamut-demo-projects/blob/main/arena/assets/scripts/player.luau)) walks relative to the camera, uses the
 navmesh for an autopilot and cross-fades animations, and the whole thing is about 150 lines.
 
 ## Visual scripts

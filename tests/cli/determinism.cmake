@@ -1,5 +1,6 @@
-# Fixed-step runs must repeat exactly: `gamut simulate` of the arena sample (AI, navigation,
-# physics and math.random-driven spawns) twice from the same scene must print identical state.
+# Fixed-step runs must repeat exactly: `gamut simulate` of a fresh 3D-template project (character
+# controller, dynamic physics, navmesh following and a behaviour tree) three times from the same
+# scene must print identical state.
 # Regression test for scripts that were seeded from the clock (math.random) in fixed-frame runs.
 foreach(v GAMUT_CLI SOURCE_DIR WORK)
     if(NOT DEFINED ${v})
@@ -8,23 +9,24 @@ foreach(v GAMUT_CLI SOURCE_DIR WORK)
 endforeach()
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
-file(COPY "${SOURCE_DIR}/samples/arena" DESTINATION "${WORK}")
-set(project "${WORK}/arena")
-file(REMOVE_RECURSE "${project}/.gamut")
-execute_process(COMMAND "${GAMUT_CLI}" import "${project}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
+# The 3D template: a CharacterController player shoving dynamic crates, a companion following it
+# over the automatic navmesh and a behaviour-tree sentry. Holding W and Space keeps the player
+# walking and jumping into the crates for the whole run.
+set(project "${WORK}/determinism_3d")
+execute_process(COMMAND "${GAMUT_CLI}" new "${project}" --template 3d --no-bake RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE out)
 if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "gamut import failed (${rc}):\n${out}")
+    message(FATAL_ERROR "gamut new failed (${rc}):\n${out}")
 endif()
 set(previous "")
 foreach(run 1 2 3)
-    execute_process(COMMAND "${GAMUT_CLI}" simulate "${project}" --scene scenes/autoplay.vscene --frames 240
-                            --print "Player,Enemy Robot"
+    execute_process(COMMAND "${GAMUT_CLI}" simulate "${project}" --frames 240 --hold W,Space
+                            --print "Player,Buddy,Sentry,Crate 1,Crate 2"
                     RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
     if(NOT rc EQUAL 0)
         message(FATAL_ERROR "gamut simulate run ${run} failed (${rc}):\n${out}\n${err}")
     endif()
-    string(REGEX MATCHALL "[^\n]*Robot:[^\n]*|[^\n]*Player:[^\n]*" state "${out}")
-    if(NOT state)
+    string(REGEX MATCHALL "(Player|Buddy|Sentry|Crate [12]): [^\n]*" state "${out}")
+    if(NOT state OR state MATCHES "not found")
         message(FATAL_ERROR "gamut simulate printed no entity state:\n${out}")
     endif()
     if(run GREATER 1 AND NOT state STREQUAL previous)

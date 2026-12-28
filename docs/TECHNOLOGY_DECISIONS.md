@@ -15092,3 +15092,22 @@ All three give the same results as before for in-range inputs.
 **Tests:** `gamut_deps.py check` in the CI `dependencies` job covers all 31 pinned dependencies plus the 8 vendored asset and header components that the manifest did not list before.
 
 **Consequences:** Adding or bumping a dependency now also needs its holders in dependencies.json and a `copyright --write`. Holders are curated by hand, so they are only as complete as that review. Components with many contributors (glslang, harfbuzz, SPIRV-Cross) list the main holders plus "various other contributors", and the upstream notices stay authoritative.
+
+### ADR-1435: The demo games live in gamut-demo-projects, outside the engine repository
+
+**Status:** Accepted
+
+**Context:** `samples/` held six complete games (Robot Arena, Dungeon Crawler, Ruin Runner, Ridge Run, the Monument and the Foundry), the rendering reference scenes and a C++ render showcase: 29 MB and about a fifth of the files in the repository. Every engine clone downloaded them, and game content sat next to engine code. Godot keeps its demos in the separate godot-demo-projects repository, and the engine repository holds only the engine, its tests and its documentation. The samples also carried real test duties: their headless play-throughs, a determinism test, perf budgets, parser fuzz seeds, the CI `--profile` step and the rendering goldens.
+
+**Decision:** The six games moved to https://github.com/FenXtD/gamut-demo-projects with their play-through tests as a standalone CMake project (`-DGAMUT_CLI=<gamut>`). The engine keeps everything a test needs:
+- the reference scenes are rendering test data and moved to `tests/reference_scenes`;
+- the parser fuzz seeds (two scenes, prefabs, materials, a tileset, a texture and two clips) were copied to `tests/fixtures/fuzz_seeds`;
+- `gamut_cli_determinism` replays a fresh 3D-template project (character controller, crates, navmesh companion, behaviour-tree sentry) with W and Space held, instead of the arena;
+- the CI `--profile` step renders the reference scenes;
+- the perf budgets keep their four template cases.
+
+Every non-editor build-and-test job checks out gamut-demo-projects and runs its play-throughs with the CLI it just built, so the games still gate engine changes. The release workflows check it out too, and `release.py package --demos` ships the four games in `samples/` as before. Studio's Samples page also finds a `gamut-demo-projects` checkout next to the source tree. `GAMUT_BUILD_SAMPLES` stays as an option with no effect, so existing command lines and generated CI files still configure. The C++ render showcase was dropped: the templates and `gamut run` cover what it showed.
+
+**Tests:** tests/tools/release_tests.py stages a demos folder through `package(..., demos=...)` and checks that `samples/arena` ships without its `.gamut` cache; `gamut_cli_determinism`, `gamut_reference_scenes`, `gamut_parser_fuzz` and the CI "Demo project play-throughs" step cover the moved duties.
+
+**Consequences:** A change that breaks a demo fails the engine's CI, and the fix lands in gamut-demo-projects. The two repositories have to move together. The demos' history before December 2026 stays in this repository's history (`git log -- samples/`). Usable labels in docs/KNOWN_LIMITATIONS.md that cite a sample game now point at that repository.

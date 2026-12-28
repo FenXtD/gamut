@@ -15,7 +15,7 @@
                                            separate archive, write SHA256SUMS.txt
 
 Packaging produces, in --out:
-  gamut-<version>-<platform>.tar.gz|zip          bin/ (stripped), samples/, data/makehuman/, LICENSE, notices, docs
+  gamut-<version>-<platform>.tar.gz|zip          bin/ (stripped), samples/ (with --demos), data/makehuman/, LICENSE, COPYRIGHT.txt, notices, docs
   gamut-<version>-<platform>-symbols.tar.gz|zip  Linux: .build-id/aa/rest.debug
                                                   macOS: <exe>.dSYM, Windows: <exe>.pdb
   SHA256SUMS.txt (appended, one line per archive)
@@ -36,8 +36,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 EXECUTABLES = ["gamut", "gamut_editor", "gamut_player"]
-DOCS = ["README.md", "LICENSE", "CHANGELOG.md", ".github/SECURITY.md"]
+DOCS = ["README.md", "LICENSE", "COPYRIGHT.txt", "CHANGELOG.md", ".github/SECURITY.md"]
 GUIDES = ["GETTING_STARTED.md", "USER_GUIDE.md", "DIAGNOSTICS.md", "KNOWN_LIMITATIONS.md", "PLATFORM_SUPPORT.md", "WEB.md"]
+# Demo projects shipped in samples/ when --demos points at a gamut-demo-projects checkout.
 SAMPLES = ["arena", "dungeon_crawler", "platformer", "ridge_run"]
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$")
 
@@ -293,7 +294,8 @@ def sha256(path: Path) -> str:
 
 
 def package(build: Path, config: str, version: str, platform: str, out: Path, executables: list[str],
-            require_all: bool, root: Path = ROOT, web_player: Path | None = None) -> list[Path]:
+            require_all: bool, root: Path = ROOT, web_player: Path | None = None,
+            demos: Path | None = None) -> list[Path]:
     kind = "windows" if platform.startswith("windows") else "macos" if platform.startswith("macos") else "linux"
     name = f"gamut-{version}-{platform}"
     stage = out / name
@@ -345,9 +347,11 @@ def package(build: Path, config: str, version: str, platform: str, out: Path, ex
         shutil.copy2(notices, stage / "THIRD_PARTY_NOTICES.txt")
     elif require_all:
         raise ReleaseError(f"{notices} is missing (configure the build first)")
-    for s in SAMPLES:
-        if (root / "samples" / s).is_dir():
-            shutil.copytree(root / "samples" / s, stage / "samples" / s,
+    # The demo projects live in https://github.com/FenXtD/gamut-demo-projects; the release
+    # workflows check it out and pass it as --demos so Studio's Samples page has them.
+    for s in SAMPLES if demos is not None else []:
+        if (demos / s).is_dir():
+            shutil.copytree(demos / s, stage / "samples" / s,
                             ignore=shutil.ignore_patterns(".gamut", "*.vpak", "build"))
     # MakeHuman CC0 character data for .mhm assets and `gamut human` (ADR-0431).
     makehuman = root / "third_party" / "makehuman"
@@ -400,6 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--exe", action="append", help="executable to ship (default: gamut, gamut_editor, gamut_player)")
     p.add_argument("--allow-missing", action="store_true", help="skip executables that were not built")
     p.add_argument("--web-player", type=Path, help="folder with gamut_web.{html,js,wasm} to ship as bin/web (ADR-0902)")
+    p.add_argument("--demos", type=Path, help="gamut-demo-projects checkout whose projects ship in samples/")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "prepare":
@@ -425,7 +430,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             args.out.mkdir(parents=True, exist_ok=True)
             for a in package(args.build, args.config, args.version, args.platform, args.out,
-                             args.exe or EXECUTABLES, not args.allow_missing, web_player=args.web_player):
+                             args.exe or EXECUTABLES, not args.allow_missing, web_player=args.web_player,
+                             demos=args.demos):
                 print(f"wrote {a} ({a.stat().st_size} bytes)")
     except ReleaseError as e:
         print(f"release: {e}", file=sys.stderr)

@@ -591,7 +591,7 @@ add_test(NAME gamut_cli_plugins
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/plugins_smoke.cmake)
 set_tests_properties(gamut_cli_plugins PROPERTIES LABELS "cli" TIMEOUT 300)
 
-# Fixed-step determinism of a full sample (headless; no GPU needed).
+# Fixed-step determinism of a full template project (headless; no GPU needed).
 add_test(NAME gamut_cli_determinism
     COMMAND ${CMAKE_COMMAND}
         -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
@@ -618,14 +618,6 @@ add_test(NAME gamut_reference_scenes
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/reference_scenes.cmake)
 set_tests_properties(gamut_reference_scenes PROPERTIES LABELS "cli;gpu" SKIP_REGULAR_EXPRESSION "GAMUT_REFERENCE_SKIPPED"
     TIMEOUT 600)
-# Both render projects from samples/, which a sparse Studio checkout leaves out (docs/MODULES.md).
-if(NOT EXISTS ${PROJECT_SOURCE_DIR}/samples/arena)
-    set_tests_properties(gamut_cli_determinism PROPERTIES DISABLED TRUE)
-endif()
-if(NOT EXISTS ${PROJECT_SOURCE_DIR}/samples/reference_scenes)
-    set_tests_properties(gamut_reference_scenes PROPERTIES DISABLED TRUE)
-endif()
-
 # Device loss: the player recreates the device and keeps running (ADR-0157); with recovery off
 # it and the editor exit cleanly with a clear message when GPU operations keep failing
 # (injected with GAMUT_GPU_FAIL); the editor autosaves unsaved edits first.
@@ -639,7 +631,7 @@ add_test(NAME gamut_device_loss
 set_tests_properties(gamut_device_loss PROPERTIES LABELS "cli;gpu" SKIP_REGULAR_EXPRESSION "GAMUT_DEVICE_LOSS_SKIPPED"
     TIMEOUT 300)
 
-# Performance regression gate: deterministic per-frame counters of every template and sample
+# Performance regression gate: deterministic per-frame counters of every template
 # against tests/perf/budgets.json (skipped without a GPU; see docs/PERFORMANCE_STRATEGY.md).
 add_test(NAME gamut_perf_budgets
     COMMAND ${CMAKE_COMMAND}

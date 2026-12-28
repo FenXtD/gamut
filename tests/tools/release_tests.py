@@ -53,9 +53,9 @@ def fake_root(tmp: Path, version: str = "0.3.0", changelog: str = CHANGELOG) -> 
     (root / "README.md").write_text("readme\n")
     (root / "docs").mkdir()
     (root / "docs" / "USER_GUIDE.md").write_text("guide\n")
-    (root / "samples" / "arena" / ".gamut").mkdir(parents=True)
-    (root / "samples" / "arena" / "gamut.project").write_text("{}\n")
-    (root / "samples" / "arena" / ".gamut" / "cache.bin").write_text("cache\n")
+    (root / "demos" / "arena" / ".gamut").mkdir(parents=True)
+    (root / "demos" / "arena" / "gamut.project").write_text("{}\n")
+    (root / "demos" / "arena" / ".gamut" / "cache.bin").write_text("cache\n")
     (root / "third_party" / "makehuman").mkdir(parents=True)
     (root / "third_party" / "makehuman" / "base.obj.gz").write_bytes(b"obj")
     (root / "third_party" / "makehuman" / "LICENSE.ASSETS.md").write_text("CC0\n")
@@ -208,7 +208,8 @@ class PackageTests(unittest.TestCase):
         out.mkdir()
         with self.assertRaisesRegex(release.ReleaseError, "gamut_editor not found"):
             release.package(build, "RelWithDebInfo", "0.3.0", "linux-x86_64", out, release.EXECUTABLES, True, root)
-        made = release.package(build, "RelWithDebInfo", "0.3.0", "linux-x86_64", out, release.EXECUTABLES, False, root)
+        made = release.package(build, "RelWithDebInfo", "0.3.0", "linux-x86_64", out, release.EXECUTABLES, False, root,
+                               demos=root / "demos")
         self.assertEqual([m.name for m in made], ["gamut-0.3.0-linux-x86_64.tar.gz", "gamut-0.3.0-linux-x86_64-symbols.tar.gz"])
 
         stage = out / "gamut-0.3.0-linux-x86_64"

@@ -1,6 +1,6 @@
 # Modules: download and build only what you need
 
-Gamut is 36 engine modules plus Studio, samples, content and docs. You do not need all of them.
+Gamut is 36 engine modules plus Studio, content and docs. You do not need all of them.
 If you work on physics, audio or the MIMIC human, you can download and build just that module and
 the modules it depends on. ADR-1139 in [TECHNOLOGY_DECISIONS.md](TECHNOLOGY_DECISIONS.md) records the design.
 
@@ -23,7 +23,7 @@ With `--depth 1` (no history) a physics checkout from GitHub is 4 MB in all, git
 | Component | Contents |
 |---|---|
 | `studio` | Gamut Studio, the player app and the `gamut` CLI (pulls every module) |
-| `samples`, `benchmarks` | sample games and benchmark programs (every module) |
+| `benchmarks` | benchmark programs (every module) |
 | `content` | the bundled asset library |
 | `docs` | documentation |
 | `tests` | all integration tests and fixtures |

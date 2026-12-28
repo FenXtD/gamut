@@ -140,8 +140,9 @@ which doesn't exist before a player ever finds them.
 
 1. Open each template once with `gamut new` and `gamut run`. Fifteen minutes, and you'll know which
    one is closest to the game in your head.
-2. Open the `samples/` folder in the launcher's Samples page. Ruin Runner (`platformer`), the
-   dungeon crawler and Robot Arena are complete scripted games, and the code is commented for you
-   to steal from.
+2. Clone [gamut-demo-projects](https://github.com/FenXtD/gamut-demo-projects) next to your `gamut` folder (release packages already have
+   it as `samples/`) and open the launcher's Samples page. Ruin Runner (`platformer`), the dungeon
+   crawler and Robot Arena are complete scripted games, and the code is commented for you to steal
+   from.
 
 Next: [2. Your first game, no code](02-first-game-without-code.md).

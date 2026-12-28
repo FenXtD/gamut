@@ -382,8 +382,8 @@ std::vector<json::Value> scene_seeds() {
         scene::Scene s;
         if (project::build_template_scene(t.id, s).ok()) out.push_back(s.save());
     }
-    out.push_back(load_json_file("samples/arena/scenes/main.vscene"));
-    out.push_back(load_json_file("samples/dungeon_crawler/scenes/main.vscene"));
+    out.push_back(load_json_file("tests/fixtures/fuzz_seeds/arena.vscene"));
+    out.push_back(load_json_file("tests/fixtures/fuzz_seeds/dungeon.vscene"));
     return out;
 }
 
@@ -454,8 +454,8 @@ TEST_CASE("fuzz: scene::Scene::load") {
 
 TEST_CASE("fuzz: prefabs") {
     project::register_components();
-    const std::vector<json::Value> seeds = {load_json_file("samples/arena/assets/prefabs/enemy_robot.vprefab"),
-                                            load_json_file("samples/arena/assets/prefabs/health_orb.vprefab")};
+    const std::vector<json::Value> seeds = {load_json_file("tests/fixtures/fuzz_seeds/enemy_robot.vprefab"),
+                                            load_json_file("tests/fixtures/fuzz_seeds/health_orb.vprefab")};
     const auto target = [](const json::Value& doc, bool& ok) {
         auto p = scene::parse_prefab(doc);
         ok = p.ok();
@@ -472,9 +472,9 @@ TEST_CASE("fuzz: prefabs") {
 }
 
 TEST_CASE("fuzz: materials, tilesets and sprite sheets") {
-    const std::vector<json::Value> materials = {load_json_file("samples/arena/assets/materials/ground.vmat"),
-                                                load_json_file("samples/arena/assets/materials/health_orb.vmat"),
-                                                load_json_file("samples/arena/assets/materials/gate_glow.vmat")};
+    const std::vector<json::Value> materials = {load_json_file("tests/fixtures/fuzz_seeds/ground.vmat"),
+                                                load_json_file("tests/fixtures/fuzz_seeds/health_orb.vmat"),
+                                                load_json_file("tests/fixtures/fuzz_seeds/gate_glow.vmat")};
     fuzz_json("material", materials, [](const json::Value& doc, bool& ok) {
         auto m = assets::MaterialAsset::from_json(doc);
         ok = m.ok();
@@ -482,7 +482,7 @@ TEST_CASE("fuzz: materials, tilesets and sprite sheets") {
         return verdict(m);
     });
 
-    const std::vector<json::Value> tilesets = {load_json_file("samples/dungeon_crawler/assets/tilesets/dungeon.vtileset")};
+    const std::vector<json::Value> tilesets = {load_json_file("tests/fixtures/fuzz_seeds/dungeon.vtileset")};
     const auto tileset = [](const json::Value& doc, bool& ok) {
         auto t = tilemap::parse_tileset(doc);
         ok = t.ok();
@@ -668,7 +668,7 @@ TEST_CASE("fuzz: cooked textures and models") {
     assets::ModelImportSettings settings;
     settings.optimize_meshes = false;
     auto robot = assets::import_gltf(source_path("tests/fixtures/robot.gltf"), settings,
-                                     source_path("samples/arena/assets"));
+                                     source_path("tests/fixtures"));
     REQUIRE_MESSAGE(robot.ok(), (robot.ok() ? std::string{} : robot.error().message));
     model_seeds.push_back(assets::serialize(mh, *robot)); // skins, nodes and animation clips
 
@@ -780,7 +780,7 @@ TEST_CASE("fuzz: image decoding") {
     auto png = render::encode_png(test_image(16, 8));
     REQUIRE(png.ok());
     seeds.push_back(*png);
-    seeds.push_back(read_file(source_path("samples/dungeon_crawler/assets/textures/dungeon_tiles.png")));
+    seeds.push_back(read_file(source_path("tests/fixtures/fuzz_seeds/dungeon_tiles.png")));
     if (seeds.back().empty()) seeds.pop_back();
     render::ImageF hdr;
     hdr.width = 8;
@@ -858,7 +858,7 @@ TEST_CASE("fuzz: audio clip decoding") {
     for (std::size_t i = 0; i < tone.size(); ++i) tone[i] = 0.5f * std::sin(static_cast<float>(i) * 0.05f);
     seeds.push_back(audio::encode_wav(tone.data(), 960, 1, 48000));
     seeds.push_back(audio::encode_wav(tone.data(), 480, 2, 22050));
-    for (const char* sample : {"samples/arena/assets/audio/impact.wav", "samples/dungeon_crawler/assets/audio/coin.wav"}) {
+    for (const char* sample : {"tests/fixtures/fuzz_seeds/impact.wav", "tests/fixtures/fuzz_seeds/coin.wav"}) {
         Bytes b = read_file(source_path(sample));
         if (!b.empty()) seeds.push_back(std::move(b));
     }

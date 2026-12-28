@@ -1,4 +1,4 @@
-# Perceptual reference scenes (ADR-0104/0105/0140): renders samples/reference_scenes (exterior, interior, effects,
+# Perceptual reference scenes (ADR-0104/0105/0140): renders tests/reference_scenes (exterior, interior, effects,
 # photoreal)
 # at ultra, 320x180, frames 15 and 30, and scores them against the committed software-renderer
 # goldens (lavapipe/llvmpipe) with FLIP + worst tile + temporal error. Also checks the
@@ -14,7 +14,7 @@ if(NOT "$ENV{GAMUT_REQUIRE_GPU}" STREQUAL "1" OR "$ENV{GAMUT_NO_GPU}" STREQUAL "
     message(STATUS "GAMUT_REFERENCE_SKIPPED: needs GAMUT_REQUIRE_GPU=1")
     return()
 endif()
-set(project "${SOURCE_DIR}/samples/reference_scenes")
+set(project "${SOURCE_DIR}/tests/reference_scenes")
 set(golden "${project}/golden/lavapipe_ultra_320x180")
 # Tolerances: the same driver reproduces the goldens bit-exactly (measured FLIP 0.0000), so the
 # limits are tight enough to catch local regressions, measured on these scenes: exterior with

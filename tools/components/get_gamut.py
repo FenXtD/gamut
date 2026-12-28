@@ -176,7 +176,7 @@ def main(argv):
     s.add_argument("--ref", default="main")
     s.set_defaults(fn=cmd_list)
     s = sub.add_parser("clone", help="sparse-clone the selected modules")
-    s.add_argument("names", nargs="+", help="modules or components (studio, samples, docs, all...)")
+    s.add_argument("names", nargs="+", help="modules or components (studio, content, docs, all...)")
     s.add_argument("--dest", default="gamut")
     s.add_argument("--repo", default=DEFAULT_REPO)
     s.add_argument("--ref", default=None, help="branch or tag (default: the repository default)")

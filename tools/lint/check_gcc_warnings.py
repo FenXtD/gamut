@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OWNED = ("engine/", "editor/", "tools/", "apps/", "tests/", "samples/")
+OWNED = ("engine/", "editor/", "tools/", "apps/", "tests/")
 SKIP = ("/generated/", "/third_party/", "_deps/")
 # Clang-only options that GCC rejects or that change its diagnostics.
 DROP_PREFIXES = ("-Wno-shadow-field", "-Wno-gnu-zero", "-fcolor-diagnostics", "-fdiagnostics-color")

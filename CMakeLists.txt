@@ -13,9 +13,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 # A game that adds Gamut with add_subdirectory or FetchContent gets the engine only: Gamut's own
-# tests, samples and benchmarks are a third of a full build's compile time (docs/BUILDING.md).
+# tests and benchmarks are a third of a full build's compile time (docs/BUILDING.md).
 option(GAMUT_BUILD_TESTS "Build Gamut automated tests" ${PROJECT_IS_TOP_LEVEL})
-option(GAMUT_BUILD_SAMPLES "Build Gamut sample applications" ${PROJECT_IS_TOP_LEVEL})
+# No effect since the demo projects moved to https://github.com/FenXtD/gamut-demo-projects;
+# kept so existing -DGAMUT_BUILD_SAMPLES=OFF command lines and generated CI files still configure.
+option(GAMUT_BUILD_SAMPLES "No effect (the samples moved to gamut-demo-projects)" OFF)
 option(GAMUT_BUILD_BENCHMARKS "Build Gamut benchmark executables" ${PROJECT_IS_TOP_LEVEL})
 option(GAMUT_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
 option(GAMUT_WITH_GRAPHICS "Build platform, RHI, renderer and graphical tools (requires SDL3)" ON)
@@ -157,10 +159,7 @@ if(GAMUT_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
-# Sparse checkouts (docs/MODULES.md) may leave out benchmarks and samples.
+# Sparse checkouts (docs/MODULES.md) may leave out the benchmarks.
 if(GAMUT_BUILD_BENCHMARKS AND GAMUT_ALL_MODULES AND EXISTS ${PROJECT_SOURCE_DIR}/benchmarks/CMakeLists.txt)
     add_subdirectory(benchmarks)
-endif()
-if(GAMUT_WITH_GRAPHICS AND GAMUT_BUILD_SAMPLES AND GAMUT_ALL_MODULES AND EXISTS ${PROJECT_SOURCE_DIR}/samples/CMakeLists.txt)
-    add_subdirectory(samples)
 endif()

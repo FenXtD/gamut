@@ -762,13 +762,6 @@
         "assets/brand"
       ]
     },
-    "samples": {
-      "summary": "sample games",
-      "modules": "all",
-      "paths": [
-        "samples"
-      ]
-    },
     "benchmarks": {
       "summary": "benchmark executables",
       "modules": "all",

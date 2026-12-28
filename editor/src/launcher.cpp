@@ -943,9 +943,10 @@ void Editor::draw_launcher_samples() {
     const auto& list = samples();
     if (list.empty()) {
         (void)kit::empty_state(kit::Icon::Rocket, "No samples found",
-                               "Samples ship in the samples folder of the Gamut source and release packages, which "
-                               "the Studio finds next to its bin folder. If you moved the Studio, set "
-                               "GAMUT_SAMPLES_DIR to that samples folder.");
+                               "Samples ship in the samples folder of Gamut release packages, which the Studio "
+                               "finds next to its bin folder. From source, clone "
+                               "github.com/FenXtD/gamut-demo-projects next to the gamut folder, or set "
+                               "GAMUT_SAMPLES_DIR to any folder of projects.");
         return;
     }
     const float width = std::min(ImGui::GetContentRegionAvail().x, 980.0f);
