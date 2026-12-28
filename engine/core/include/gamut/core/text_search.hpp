@@ -44,6 +44,9 @@ struct Report {
     std::size_t files_matched{0};
     std::size_t files_skipped{0}; // binary or over max_file_bytes
     bool truncated{false};        // stopped at max_matches
+    // Regular-expression searches skip lines over 16 KiB (and lines the matcher gives up on)
+    // rather than overflow the stack (ADR-1431); plain searches never skip.
+    std::size_t lines_skipped{0};
 };
 
 // Checks the query (empty, or an invalid regular expression) without searching.
@@ -62,6 +65,7 @@ struct ReplaceReport {
     std::vector<std::string> files; // rewritten, relative like Match::file
     std::size_t replacements{0};
     std::vector<std::string> errors; // files that could not be written; the others are kept
+    std::size_t lines_skipped{0};    // left unchanged, as in Report (ADR-1431)
 };
 // Replaces in every matching file under `root`; `only` (relative paths) limits it to those files.
 [[nodiscard]] Result<ReplaceReport> replace_in_files(const fs::Path& root, const Options& options, std::string_view replacement,

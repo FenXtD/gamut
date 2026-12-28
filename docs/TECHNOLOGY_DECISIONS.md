@@ -15044,3 +15044,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** "editor: unsaved edits are autosaved and recovered after a crash" in tests/editor/editor_tests.cpp checks the `~` name of a nested scene, that `\` and `/` agree, and that `~`, `:` and `%7E` paths get their own copies. "studio prefab mode: unsaved prefab edits are autosaved and recovered after a crash (ADR-1428)" in tests/editor/studio_ux_tests.cpp checks the same for prefabs.
 
 **Consequences:** A copy of a path containing `~`, `%` or `:` that was written before this change is not offered; such names were already ambiguous.
+
+### ADR-1431: Regular-expression Find in Files runs on a deep stack and skips lines over 16 KiB
+
+**Status:** Accepted
+
+**Context:** Find in Files and `gamut find --regex` matched each line with std::regex. libstdc++, libc++ and MSVC all match recursively, using stack for every character consumed: "(a|b)*c" needs about 400 bytes per character in a debug build and nested groups twice that. Studio runs the search on a std::async worker, whose default stack is 512 KiB on macOS, 1 MiB on Windows and 8 MiB on Linux. An ordinary query such as ".*x" over a minified JSON asset or a long string-table line therefore overflowed the stack and killed the editor: about 1,000 characters were enough on macOS, 4,000 on Windows and 20,000 on Linux. libstdc++'s non-recursive `__polynomial` mode was rejected because it returns leftmost-longest alternation matches ("a|ab" matches "ab"), which would silently change Replace results.
+
+**Decision:** find_in_text, find_in_files, replace_in_text and replace_in_files run regular-expression queries on a thread with a 128 MiB reserved stack. The thread uses pthread with a set stack size or Windows CreateThread with STACK_SIZE_PARAM_IS_A_RESERVATION. It falls back to the calling thread if none can be started, and plain searches are unchanged. Lines longer than 16 KiB are not matched by a regular expression. Neither are lines whose matching throws std::regex_error (MSVC's error_stack or error_complexity). Both kinds count in the new Report::lines_skipped and ReplaceReport::lines_skipped, and replace leaves them unchanged. Studio's panel, the Replace All summary and `gamut find` (stderr, plus `lines_skipped` in JSON output) show the count. Replace in files compiles the query once instead of once per file.
+
+**Tests:** tests/core/text_search_tests.cpp "text search: regular expressions on long lines do not overflow the stack (ADR-1431)". It covers a 12,000-character line with a nested group, which crashed the old code. It also covers ECMAScript first-alternative semantics, a 20 KiB line skipped and counted by regex search but found by plain search, and a regex replace that leaves that line unchanged.
+
+**Consequences:** Regular-expression searches cannot match inside lines over 16 KiB; users turn Regex off to search them as plain text. Each regex search reserves address space for one large thread stack. That space is committed only as it is used.

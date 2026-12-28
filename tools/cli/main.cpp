@@ -4027,12 +4027,16 @@ int cmd_find(const std::vector<std::string>& a) {
         out.set("files_searched", json::Value(static_cast<double>(r->files_searched)));
         out.set("files_matched", json::Value(static_cast<double>(r->files_matched)));
         out.set("truncated", json::Value(r->truncated));
+        out.set("lines_skipped", json::Value(static_cast<double>(r->lines_skipped)));
         std::printf("%s\n", json::stringify(out, true).c_str());
     } else {
         for (const auto& m : r->matches) std::printf("%s:%u:%u: %s\n", m.file.c_str(), m.line, m.column, m.text.c_str());
         std::fprintf(stderr, "%zu match%s in %zu of %zu files%s\n", r->matches.size(), r->matches.size() == 1 ? "" : "es",
                      r->files_matched, r->files_searched, r->truncated ? " (stopped at --max)" : "");
     }
+    if (r->lines_skipped > 0)
+        std::fprintf(stderr, "skipped %zu line%s too long for a regular expression (over 16 KiB)\n", r->lines_skipped,
+                     r->lines_skipped == 1 ? "" : "s");
     if (p.has("replace")) {
         if (!p.has("write")) {
             std::fprintf(stderr, "preview only: add --write to replace them\n");

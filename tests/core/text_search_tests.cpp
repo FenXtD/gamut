@@ -230,3 +230,44 @@ TEST_CASE("text search: full case folding and more scripts (ADR-1374)") {
     CHECK(*replaced == "Weg Ende");
     CHECK(count == 1);
 }
+
+TEST_CASE("text search: regular expressions on long lines do not overflow the stack (ADR-1431)") {
+    // std::regex recursed once per character: this 12,000-character line needed more than the
+    // 8 MiB main-thread stack and crashed Find in Files (a 512 KiB macOS worker thread died at
+    // ~1,000 characters with ".*x").
+    auto o = query("((a|b)|(c|(d|a)))*x");
+    o.regex = true;
+    const std::string line = std::string(12000, 'a') + "x";
+    auto m = ts::find_in_text("first\n" + line + "\nlast", o);
+    REQUIRE(m.ok());
+    REQUIRE(m->size() == 1);
+    CHECK((*m)[0].line == 2);
+    CHECK((*m)[0].length == 12001);
+
+    // ECMAScript semantics are kept: the first alternative wins, not the longest.
+    auto alt = query("a|ab");
+    alt.regex = true;
+    alt.match_case = true;
+    CHECK(ts::find_in_text("xab", alt).value().at(0).length == 1);
+
+    // Lines over 16 KiB are skipped and reported by regular expressions, never by plain search.
+    Folder f;
+    const std::string huge = std::string(20000, 'a') + "needle";
+    f.put("min.json", "needle\n" + huge + "\n");
+    auto re = query("need+le");
+    re.regex = true;
+    auto r = ts::find_in_files(f.root, re);
+    REQUIRE(r.ok());
+    CHECK(r->matches.size() == 1);
+    CHECK(r->lines_skipped == 1);
+    auto plain = ts::find_in_files(f.root, query("needle"));
+    REQUIRE(plain.ok());
+    CHECK(plain->matches.size() == 2);
+    CHECK(plain->lines_skipped == 0);
+
+    auto rep = ts::replace_in_files(f.root, re, "pin");
+    REQUIRE(rep.ok());
+    CHECK(rep->replacements == 1);
+    CHECK(rep->lines_skipped == 1);
+    CHECK(f.get("min.json") == "pin\n" + huge + "\n");
+}

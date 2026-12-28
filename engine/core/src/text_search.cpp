@@ -2,6 +2,7 @@
 #include "gamut/core/text_search.hpp"
 
 #include <algorithm>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -10,12 +11,88 @@
 #include <system_error>
 #include <utility>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif !defined(__EMSCRIPTEN__)
+#include <pthread.h>
+#define GAMUT_TEXT_SEARCH_PTHREAD 1
+#endif
+
 namespace gamut::text_search {
 
 namespace {
 
 constexpr std::size_t kContext = 400; // bytes of a long line kept around a match
 constexpr std::size_t kSniff = 8192;  // bytes checked for NUL to tell binary files
+// std::regex matches recursively, one stack frame chain per character consumed (ADR-1431):
+// "(a|b)*c" needs about 400 bytes of stack per character of the line in a debug build and
+// nested groups more. Regular expressions therefore run on a thread with a large stack and
+// skip lines longer than this, reporting them, instead of overflowing the stack.
+constexpr std::size_t kMaxRegexLine = 16 * 1024;
+constexpr std::size_t kRegexStack = 128u << 20;
+
+// Runs fn() on a thread with a kRegexStack stack and returns its result; runs it in place
+// when no such thread can be started.
+template <typename Fn> auto on_deep_stack(Fn&& fn) -> decltype(fn()) {
+    using R = decltype(fn());
+    struct Job {
+        Fn* fn;
+        std::optional<R> result;
+        std::exception_ptr error;
+        void run() {
+            try {
+                result.emplace((*fn)());
+            } catch (...) {
+                error = std::current_exception();
+            }
+        }
+    } job{&fn, std::nullopt, nullptr};
+    bool ran = false;
+#if defined(_WIN32)
+    auto entry = [](LPVOID p) -> DWORD {
+        static_cast<Job*>(p)->run();
+        return 0;
+    };
+    if (HANDLE h = CreateThread(nullptr, kRegexStack, entry, &job, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)) {
+        WaitForSingleObject(h, INFINITE);
+        CloseHandle(h);
+        ran = true;
+    }
+#elif defined(GAMUT_TEXT_SEARCH_PTHREAD)
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) == 0) {
+        pthread_t t;
+        auto entry = [](void* p) -> void* {
+            static_cast<Job*>(p)->run();
+            return nullptr;
+        };
+        if (pthread_attr_setstacksize(&attr, kRegexStack) == 0 && pthread_create(&t, &attr, entry, &job) == 0) {
+            pthread_join(t, nullptr);
+            ran = true;
+        }
+        pthread_attr_destroy(&attr);
+    }
+#endif
+    if (!ran) job.run();
+    if (job.error) std::rethrow_exception(job.error);
+    return std::move(*job.result);
+}
+
+thread_local bool t_deep = false; // this thread already runs on_deep_stack
+
+// Marks the thread as deep for the call it wraps.
+struct DeepScope {
+    DeepScope() noexcept { t_deep = true; }
+    ~DeepScope() { t_deep = false; }
+    DeepScope(const DeepScope&) = delete;
+    DeepScope& operator=(const DeepScope&) = delete;
+};
 
 bool word_char(char c) noexcept {
     const auto u = static_cast<unsigned char>(c);
@@ -179,14 +256,27 @@ struct Matcher {
     std::u32string folded_needle; // when !match_case (ADR-1201)
     bool match_case{false};
     bool whole_word{false};
+    mutable std::size_t lines_skipped{0}; // regular expression: lines too long or too complex to match
 
     // Calls fn(pos, len, regex match or nullptr) for each match in `line`, left to right, not
     // overlapping. Stops when fn returns false.
     template <typename Fn> bool each(std::string_view line, Fn&& fn) const {
         if (re) {
-            std::cregex_iterator it(line.data(), line.data() + line.size(), *re), end;
-            for (; it != end; ++it) {
-                const auto& m = *it;
+            if (line.size() > kMaxRegexLine) {
+                ++lines_skipped;
+                return true;
+            }
+            // The matches are found before any is reported, so a line whose matching fails
+            // (MSVC throws error_stack or error_complexity) reports none rather than some.
+            std::vector<std::cmatch> found;
+            try {
+                std::cregex_iterator it(line.data(), line.data() + line.size(), *re), end;
+                for (; it != end; ++it) found.push_back(*it);
+            } catch (const std::regex_error&) {
+                ++lines_skipped;
+                return true;
+            }
+            for (const auto& m : found) {
                 const auto pos = static_cast<std::size_t>(m.position(0));
                 const auto len = static_cast<std::size_t>(m.length(0));
                 if (len == 0) continue; // empty matches ("x*") would flood the results
@@ -340,6 +430,26 @@ Result<std::optional<std::string>> read_searchable(const std::filesystem::path& 
     return std::optional<std::string>(std::move(*text));
 }
 
+// `text` with every match of `m` replaced; `count` receives the number of replacements.
+std::string replace_with(const Matcher& m, std::string_view text, std::string_view replacement, std::size_t& count) {
+    std::string out;
+    out.reserve(text.size());
+    std::size_t copied = 0;
+    count = 0;
+    each_line(text, [&](std::uint32_t, std::size_t offset, std::string_view line) {
+        return m.each(line, [&](std::size_t pos, std::size_t len, const std::cmatch* rm) {
+            out.append(text.substr(copied, offset + pos - copied));
+            if (rm) out += rm->format(std::string(replacement));
+            else out.append(replacement);
+            copied = offset + pos + len;
+            ++count;
+            return true;
+        });
+    });
+    out.append(text.substr(copied));
+    return out;
+}
+
 } // namespace
 
 Status validate(const Options& options) {
@@ -349,6 +459,10 @@ Status validate(const Options& options) {
 }
 
 Result<std::vector<Match>> find_in_text(std::string_view text, const Options& options, std::string_view file) {
+    if (options.regex && !t_deep) return on_deep_stack([&] {
+        DeepScope deep;
+        return find_in_text(text, options, file);
+    });
     auto matcher = compile(options);
     if (!matcher) return std::move(matcher).error();
     std::vector<Match> out;
@@ -362,6 +476,10 @@ Result<std::vector<Match>> find_in_text(std::string_view text, const Options& op
 }
 
 Result<Report> find_in_files(const fs::Path& root, const Options& options, const std::atomic<bool>* cancel) {
+    if (options.regex && !t_deep) return on_deep_stack([&] {
+        DeepScope deep;
+        return find_in_files(root, options, cancel);
+    });
     auto matcher = compile(options);
     if (!matcher) return std::move(matcher).error();
     auto files = list_text_candidates(root, options, cancel);
@@ -389,33 +507,31 @@ Result<Report> find_in_files(const fs::Path& root, const Options& options, const
         if (report.matches.size() > before) ++report.files_matched;
         if (report.truncated) break;
     }
+    report.lines_skipped = matcher->lines_skipped;
     return report;
 }
 
 Result<std::string> replace_in_text(std::string_view text, const Options& options, std::string_view replacement, std::size_t* count) {
+    if (options.regex && !t_deep) return on_deep_stack([&] {
+        DeepScope deep;
+        return replace_in_text(text, options, replacement, count);
+    });
     auto matcher = compile(options);
     if (!matcher) return std::move(matcher).error();
-    std::string out;
-    out.reserve(text.size());
-    std::size_t copied = 0, n = 0;
-    each_line(text, [&](std::uint32_t, std::size_t offset, std::string_view line) {
-        return matcher->each(line, [&](std::size_t pos, std::size_t len, const std::cmatch* m) {
-            out.append(text.substr(copied, offset + pos - copied));
-            if (m) out += m->format(std::string(replacement));
-            else out.append(replacement);
-            copied = offset + pos + len;
-            ++n;
-            return true;
-        });
-    });
-    out.append(text.substr(copied));
+    std::size_t n = 0;
+    std::string out = replace_with(*matcher, text, replacement, n);
     if (count) *count = n;
     return out;
 }
 
 Result<ReplaceReport> replace_in_files(const fs::Path& root, const Options& options, std::string_view replacement,
                                        const std::vector<std::string>& only) {
-    if (auto st = validate(options); !st) return std::move(st).error();
+    if (options.regex && !t_deep) return on_deep_stack([&] {
+        DeepScope deep;
+        return replace_in_files(root, options, replacement, only);
+    });
+    auto matcher = compile(options);
+    if (!matcher) return std::move(matcher).error();
     auto files = list_text_candidates(root, options, nullptr);
     if (!files) return std::move(files).error();
     ReplaceReport report;
@@ -424,16 +540,16 @@ Result<ReplaceReport> replace_in_files(const fs::Path& root, const Options& opti
         auto text = read_searchable(path, options.max_file_bytes);
         if (!text || !*text) continue;
         std::size_t n = 0;
-        auto replaced = replace_in_text(**text, options, replacement, &n);
-        if (!replaced) return std::move(replaced).error();
-        if (n == 0 || *replaced == **text) continue;
-        if (auto st = fs::write_text_atomic(path, *replaced); !st) {
+        const std::string replaced = replace_with(*matcher, **text, replacement, n);
+        if (n == 0 || replaced == **text) continue;
+        if (auto st = fs::write_text_atomic(path, replaced); !st) {
             report.errors.push_back(std::format("{}: {}", rel, st.error().message));
             continue;
         }
         report.files.push_back(rel);
         report.replacements += n;
     }
+    report.lines_skipped = matcher->lines_skipped;
     return report;
 }
 
