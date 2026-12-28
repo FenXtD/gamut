@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <limits>
 
 using namespace gamut;
 using namespace gamut::animation;
@@ -123,6 +124,12 @@ TEST_CASE("sprite sheet: frame uv and clip timing") {
     CHECK(clip_frame_at(once, 0.15f) == 1);
     CHECK(clip_frame_at(once, 5.0f) == 2); // clamps on the last frame
     CHECK(clip_frame_at(once, -1.0f) == 0);
+    // time * fps beyond int64, or an infinite fps, stays in range instead of an undefined cast (ADR-1411).
+    CHECK(clip_frame_at(once, 1e30f) == 2);
+    CHECK(clip_frame_at(once, -1e30f) == 0);
+    CHECK(clip_frame_at(loop, 1e30f) < 4);
+    const SpriteClip fast{.name = "f", .frames = {0, 1, 2}, .fps = std::numeric_limits<float>::infinity(), .loop = true};
+    CHECK(clip_frame_at(fast, 0.5f) == 0);
 }
 
 TEST_CASE("sprite animator: drives Sprite texture and uv") {

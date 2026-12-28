@@ -14787,3 +14787,23 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `ies: numbers that overflow a float or an int are refused, not turned into inf or NaN`.
 
 **Consequences:** Damaged or hostile IES files produce a clear import error instead of a black or corrupt cookie. Real profiles are far inside these limits.
+
+### ADR-1411: Animation frame counts are clamped before integer casts
+
+**Status:** Accepted
+
+**Context:** Three animation paths turned time × rate straight into an integer:
+- `clip_frame_at` used `static_cast<std::int64_t>(floor(time * fps))`. An infinite fps from a sprite sheet passed the `fps > 0` check, and a long time with a high fps exceeded int64. Both are undefined behaviour.
+- The crowd bake cast `ceil(duration * fps)` before applying its frame cap. A large finite duration times fps overflows a float.
+- Retargeting cast `ceil(clip.duration * rate)` to `size_t`. A NaN, negative or huge imported duration made that cast undefined.
+
+**Decision:**
+- `clip_frame_at` rejects non-finite fps, wraps looping clips with `fmod` in double and clamps one-shot clips in double before the cast.
+- The crowd bake's `frames_for` keeps the float product as before, then caps it in double.
+- Retarget clamps the key-grid span to 0 to 1e7 and uses 0 for non-finite values.
+
+All three give the same results as before for in-range inputs.
+
+**Tests:** `sprite_animation_tests` covers times of ±1e30 on looping and one-shot clips and an infinite fps.
+
+**Consequences:** Corrupt sprite sheets, crowd inputs and imported clip durations no longer trigger undefined behaviour.

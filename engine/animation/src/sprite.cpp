@@ -299,15 +299,16 @@ Status save_sprite_sheet_file(const std::filesystem::path& path, const SpriteShe
 
 std::uint32_t clip_frame_at(const SpriteClip& clip, float time) noexcept {
     const auto n = static_cast<std::int64_t>(clip.frames.size());
-    if (n <= 1 || !(clip.fps > 0) || !std::isfinite(time)) return 0;
-    auto i = static_cast<std::int64_t>(std::floor(static_cast<double>(time) * clip.fps));
+    if (n <= 1 || !(clip.fps > 0) || !std::isfinite(clip.fps) || !std::isfinite(time)) return 0;
+    // In double and wrapped or clamped before the cast: time * fps can exceed int64 (ADR-1411).
+    const double f = std::floor(static_cast<double>(time) * clip.fps);
+    if (!std::isfinite(f)) return 0;
     if (clip.loop) {
-        i %= n;
-        if (i < 0) i += n;
-    } else {
-        i = std::clamp<std::int64_t>(i, 0, n - 1);
+        double w = std::fmod(f, static_cast<double>(n));
+        if (w < 0) w += static_cast<double>(n);
+        return static_cast<std::uint32_t>(std::clamp<std::int64_t>(static_cast<std::int64_t>(w), 0, n - 1));
     }
-    return static_cast<std::uint32_t>(i);
+    return static_cast<std::uint32_t>(std::clamp(f, 0.0, static_cast<double>(n - 1)));
 }
 
 } // namespace gamut::animation

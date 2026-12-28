@@ -158,7 +158,9 @@ Clip retarget_clip(const AnimationSet& source, const Clip& clip, const Animation
     std::sort(times.begin(), times.end());
     times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return std::abs(a - b) < 1e-5f; }), times.end());
     const float rate = std::max(options.max_sample_rate, 1.0f);
-    const auto cap = static_cast<std::size_t>(std::ceil(clip.duration * rate)) + 2;
+    // Clamped in double: a NaN, negative or huge duration made this cast undefined (ADR-1411).
+    const double span = std::ceil(clip.duration * rate);
+    const auto cap = static_cast<std::size_t>(std::isfinite(span) ? std::clamp(span, 0.0, 1e7) : 0.0) + 2;
     if (times.size() > cap) {
         times.clear();
         const std::size_t steps = cap - 1;

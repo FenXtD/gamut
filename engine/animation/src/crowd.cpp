@@ -9,6 +9,15 @@
 #include <mutex>
 
 namespace gamut::animation {
+namespace {
+// ceil(duration * fps) + 1 frames, at most `cap`. Clamped in double first: a huge or NaN fps
+// made the integer cast undefined (ADR-1411).
+std::uint64_t frames_for(float duration, float fps, std::uint32_t cap) {
+    const double q = std::ceil(duration * fps); // float product, as before; inf when it overflows
+    if (!(q >= 0.0)) return 1;
+    return static_cast<std::uint64_t>(std::min(q + 1.0, static_cast<double>(cap)));
+}
+} // namespace
 
 using namespace math;
 
@@ -55,7 +64,7 @@ Result<CrowdBake> bake_crowd(const CrowdBakeInput& in) {
     std::size_t total = 1; // the bind pose
     for (const Clip& c : in.clips) {
         const float d = std::isfinite(c.duration) ? std::max(c.duration, 0.0f) : 0.0f;
-        const auto n = d > 0.0f ? std::min<std::uint64_t>(static_cast<std::uint64_t>(std::ceil(d * in.fps)) + 1, cap) : 1;
+        const auto n = d > 0.0f ? frames_for(d, in.fps, cap) : 1;
         total += n;
     }
     const std::size_t bytes = total * in.joints.size() * sizeof(Mat4);
@@ -93,7 +102,7 @@ Result<CrowdBake> bake_crowd(const CrowdBakeInput& in) {
         bc.duration = std::isfinite(c.duration) ? std::max(c.duration, 0.0f) : 0.0f;
         bc.first_frame = frame;
         bc.frames = bc.duration > 0.0f
-                        ? static_cast<std::uint32_t>(std::min<std::uint64_t>(static_cast<std::uint64_t>(std::ceil(bc.duration * in.fps)) + 1, cap))
+                        ? static_cast<std::uint32_t>(frames_for(bc.duration, in.fps, cap))
                         : 1;
         for (std::uint32_t k = 0; k < bc.frames; ++k) {
             const float t = bc.frames > 1 ? bc.duration * static_cast<float>(k) / static_cast<float>(bc.frames - 1) : 0.0f;
