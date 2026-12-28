@@ -722,3 +722,55 @@ TEST_CASE("ik: two-bone twist is shared with the middle bone and limited") {
     CHECK(near(end, 30.0f, 3.0f));
     CHECK(near(mid, 15.0f, 3.0f));
 }
+
+TEST_CASE("ik: chain twist is limited and spread up the chain (ADR-1463)") {
+    // Top -> J1 -> J2 -> End hanging straight down; the target sits at the end, turned about the chain.
+    const auto run = [](float max_twist, float share, float out[4], Vec3& end_pos, Vec3& end_before) {
+        Scene s;
+        const Entity top = s.create("Top");
+        const Entity j1 = s.create("J1", top);
+        const Entity j2 = s.create("J2", j1);
+        const Entity end = s.create("End", j2);
+        for (const Entity e : {j1, j2, end}) s.world().get<Transform>(e)->position = {0, -0.25f, 0};
+        s.update_transforms();
+        end_before = world_pos(s, end);
+        const Entity target = s.create("Target");
+        s.world().get<Transform>(target)->position = end_before;
+        s.world().get<Transform>(target)->rotation = Quat::axis_angle({0, 1, 0}, kPi / 2);
+        s.update_transforms();
+        IkConstraintComponent ik;
+        ik.solver = IkSolver::Chain;
+        ik.chain_length = 3;
+        ik.target = s.uuid(target);
+        ik.match_rotation = true;
+        ik.max_twist = max_twist;
+        ik.twist_share = share;
+        s.world().add<IkConstraintComponent>(end, ik);
+        (void)apply_ik(s);
+        s.update_transforms();
+        const Entity joints[4] = {top, j1, j2, end};
+        for (int i = 0; i < 4; ++i) {
+            const Vec3 x = world_dir(s, joints[i], {1, 0, 0});
+            out[i] = std::atan2(-x.z, x.x) * 180.0f / kPi;
+        }
+        end_pos = world_pos(s, end);
+    };
+    float yaw[4];
+    Vec3 pos, rest;
+    run(180.0f, 0.0f, yaw, pos, rest); // no rules: the end takes the whole turn
+    CHECK(near(yaw[0], 0.0f, 1.0f));
+    CHECK(near(yaw[1], 0.0f, 1.0f));
+    CHECK(near(yaw[2], 0.0f, 1.0f));
+    CHECK(near(yaw[3], 90.0f, 1.0f));
+    run(180.0f, 0.6f, yaw, pos, rest); // J2 takes 60 %, J1 30 %, the top none
+    CHECK(near(yaw[0], 0.0f, 1.0f));
+    CHECK(near(yaw[1], 27.0f, 1.0f));
+    CHECK(near(yaw[2], 54.0f, 1.0f));
+    CHECK(near(yaw[3], 90.0f, 1.0f));
+    CHECK(near(pos, rest, 1e-4f)); // twisting moves no joint
+    run(40.0f, 0.6f, yaw, pos, rest); // limited to 40 degrees, shared the same way
+    CHECK(near(yaw[1], 12.0f, 1.0f));
+    CHECK(near(yaw[2], 24.0f, 1.0f));
+    CHECK(near(yaw[3], 40.0f, 1.0f));
+    CHECK(near(pos, rest, 1e-4f));
+}

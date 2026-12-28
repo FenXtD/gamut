@@ -353,9 +353,9 @@ void register_ik_components() {
             .field(&IkConstraintComponent::joint_limits, "joint_limits",
                    {.tooltip = "chain: (joint, degrees) keys from the top of the chain, interpolated; empty = max_bend"})
             .field(&IkConstraintComponent::max_twist, "max_twist",
-                   {.min = 0, .max = 180, .speed = 0.5f, .tooltip = "two_bone: largest twist of the end joint about its bone, degrees (180 = free)"})
+                   {.min = 0, .max = 180, .speed = 0.5f, .tooltip = "two_bone and chain with match_rotation: largest twist of the end joint about its bone, degrees (180 = free)"})
             .field(&IkConstraintComponent::twist_share, "twist_share",
-                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "two_bone: share of the end joint's twist given to the middle bone"})
+                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "two_bone: share of the end joint's twist given to the middle bone; chain: given to the bones above, fading toward the top"})
             .commit();
         scene::Schema<FullBodyIkComponent>("FullBodyIK", "Animation")
             .field(&FullBodyIkComponent::enabled, "enabled")
@@ -631,13 +631,16 @@ IkStats apply_ik(Scene& scene) {
             }
             rotations_from_positions(before, after, world_rot);
             if (c.match_rotation && has_target_rot) {
-                const bool twist_rules = c.solver == IkSolver::TwoBone && n == 3 && (c.max_twist < 180.0f || c.twist_share > 0.0f);
-                const Vec3 bone = after[2] - after[1];
+                const bool twist_rules = n >= 2 && (c.max_twist < 180.0f || c.twist_share > 0.0f);
+                const Vec3 bone = after[n - 1] - after[n - 2];
                 if (twist_rules && length(bone) > kEps) {
-                    // Swing-twist split of the end's turn away from the solved limb, about the bone
-                    // (ADR-0975): the twist is limited and partly handed to the middle bone.
+                    // Swing-twist split of the end's turn away from the solved chain, about the last
+                    // bone (ADR-0975; chains since ADR-1463): the twist is limited and `twist_share` of
+                    // it is handed to the bones above, the bone just above the end taking all of the
+                    // share and each one higher up a linearly smaller part (the top bone none, unless
+                    // it is the only one), each about its own solved bone so no joint moves.
                     const Vec3 axis = normalize(bone);
-                    Quat delta = normalize(target_rot * world_rot[2].conjugate());
+                    Quat delta = normalize(target_rot * world_rot[n - 1].conjugate());
                     if (delta.w < 0) delta = {-delta.x, -delta.y, -delta.z, -delta.w};
                     const float p = delta.x * axis.x + delta.y * axis.y + delta.z * axis.z;
                     const float twist = 2.0f * std::atan2(p, delta.w); // (-pi, pi]
@@ -646,8 +649,15 @@ IkStats apply_ik(Scene& scene) {
                     const float lim = std::clamp(c.max_twist, 0.0f, 180.0f) * std::numbers::pi_v<float> / 180.0f;
                     const float kept = std::clamp(twist, -lim, lim);
                     const float share = std::clamp(c.twist_share, 0.0f, 1.0f);
-                    world_rot[1] = normalize(Quat::axis_angle(axis, kept * share) * world_rot[1]);
-                    world_rot[2] = normalize(swing * Quat::axis_angle(axis, kept) * world_rot[2]);
+                    // Bones above the end: joint i owns the bone after[i] -> after[i + 1].
+                    const std::size_t inner = n - 2; // joints 1..n-2 (joint 0 only when n == 2)
+                    for (std::size_t i = (n == 2 ? 0 : 1); i + 1 < n && share > 0.0f; ++i) {
+                        const Vec3 own = after[i + 1] - after[i];
+                        if (length(own) <= kEps) continue;
+                        const float part = n == 2 ? share : share * static_cast<float>(i) / static_cast<float>(inner);
+                        world_rot[i] = normalize(Quat::axis_angle(normalize(own), kept * part) * world_rot[i]);
+                    }
+                    world_rot[n - 1] = normalize(swing * Quat::axis_angle(axis, kept) * world_rot[n - 1]);
                 } else {
                     world_rot[n - 1] = target_rot;
                 }

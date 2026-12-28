@@ -365,7 +365,7 @@ An `IKConstraint` component on the end of a chain (a hand, foot or head) bends i
 | `iterations`, `tolerance` | FABRIK limits |
 | `max_bend` | Chain: largest bend at each joint in degrees (a cone around the bone before it; the first bone around its animated direction). 180 = free. Stops tails and spines folding back on themselves; limited chains may miss a target outside the cones and converge more slowly (ADR-0161) |
 | `max_extension` | Two-bone reach fraction (0.999 avoids a locked straight knee) |
-| `max_twist`, `twist_share` | Two-bone with `match_rotation`: the end joint's twist about its bone is limited to `max_twist` degrees (180 = free), and `twist_share` of it is given to the middle bone so wrists do not candy-wrap. The IK rig uses 120 degrees and 0.5 on hands (ADR-0975) |
+| `max_twist`, `twist_share` | Two-bone or chain with `match_rotation`: the end joint's twist about its bone is limited to `max_twist` degrees (180 = free), and `twist_share` of it is given to the bones above so wrists do not candy-wrap. Two-bone gives it to the middle bone. A chain gives the bone just above the end the full share and each higher bone a linearly smaller part, with none for the top bone (ADR-1463), so a tail or tentacle that matches a target's roll twists along its length. The IK rig uses 120 degrees and 0.5 on hands (ADR-0975) |
 
 Unreachable targets stretch the chain straight toward them. Chains are solved parents first, so a spine chain can feed an arm's two-bone constraint.
 

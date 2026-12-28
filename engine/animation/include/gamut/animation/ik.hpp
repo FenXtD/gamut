@@ -147,7 +147,9 @@ struct IkConstraintComponent {
     std::vector<math::Vec2> joint_limits;
     // TwoBone with match_rotation (ADR-0975): the end joint's twist about its bone, relative to the
     // solved limb, is limited to `max_twist` degrees (180 = free), and `twist_share` of it is given
-    // to the middle bone (forearm, shin) so the wrist does not candy-wrap.
+    // to the middle bone (forearm, shin) so the wrist does not candy-wrap. Chain with match_rotation
+    // (ADR-1463): the same limit about the last bone; the bone above the end takes `twist_share`
+    // and each higher bone a linearly smaller part, down to none at the top of the chain.
     float max_twist{180.0f};
     float twist_share{0.0f};
 };

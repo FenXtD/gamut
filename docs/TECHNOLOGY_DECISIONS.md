@@ -15484,3 +15484,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 **Evidence:** `animation_tests` "sync markers: a cross-fade between synced states keeps the feet together (ADR-1462)": a Walk (1 s, `foot_l` 0, `foot_r` 0.5) and a Run (0.6 s, markers at phases 0.3 and 0.7) moving different nodes fade into each other over 0.5 s; at every frame with the fade weight between 0.05 and 0.95, the run phase recovered from the blended pose is within 0.003 of the phase the walk's marker position maps to, and the same holds when fading back to the walk. "sync markers: without the flag, or with a transition offset, cross-fades start where they are told (ADR-1462)": the run starts at 0, or at the 0.25 offset, and advances on its own clock. The controller parse test now round-trips `sync_markers` on a clip state. All 173 animation test cases pass.
 
 **Consequences:** Walk, run and idle states with matching marker names blend without crossed feet. Inertial transitions (which only keep the new state) and transitions with an `offset` are not aligned, and one-shot and ping-pong clips still have no marker sync.
+
+### ADR-1463: Twist limits and twist sharing for chain IK
+
+**Status:** Accepted
+
+**Context:** IK limits were swing cones only. Two-bone constraints with `match_rotation` got a twist limit and a twist share for the forearm in ADR-0975. A FABRIK chain with `match_rotation` (a tail tip following a prop, a tentacle gripping a handle, a spine whose chest copies a target) still set the end joint straight to the target rotation. Every bit of roll then landed on the last joint, which candy-wrapped the skin there and could not be limited.
+
+**Decision:** The two-bone rule now applies to chains. With `match_rotation` and either `max_twist` < 180 or `twist_share` > 0, the end joint's turn away from the solved chain is split into swing and twist about the last bone, and the twist is clamped to `max_twist`. The bones above get a share, each about its own solved bone so that no joint position changes. Joint i of an n-joint chain (joint 0 at the top) gets `twist_share × i / (n − 2)`, so the bone just above the end takes the full share, which fades linearly to none at the top. A one-bone chain gives its single bone the share. Two-bone constraints work out the same as before, since their middle bone is i = 1 of 3. The defaults (180, 0) keep the old behaviour. Studio's inspector tooltips and the reflected fields already cover chains, so files, scripts and the inspector need no new fields.
+
+**Alternatives considered:** Per-joint twist ranges keyed like `joint_limits` (more data for a case where an even spread is what riggers set by hand). An even share on every bone (the top of a tail or spine would roll as much as the tip). Limiting the twist inside FABRIK (FABRIK moves positions only, so it never adds twist; the twist comes only from matching the target's rotation).
+
+**Evidence:** `animation_tests` "ik: chain twist is limited and spread up the chain (ADR-1463)": a straight four-joint chain whose target is turned 90° about the chain. With the defaults only the end turns 90°. With share 0.6 the joints turn 0°, 27°, 54° and 90° and the end stays where it was. With `max_twist` 40 they turn 12°, 24° and 40°. The two-bone twist test still passes unchanged. All animation test cases pass.
+
+**Consequences:** Tails, tentacles and spines that copy a target's roll spread it along their length and can be limited. The twist already in the animated pose is not limited, and there are no separate twist ranges per joint.
