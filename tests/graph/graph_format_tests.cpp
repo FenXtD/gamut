@@ -151,6 +151,13 @@ TEST_CASE("graph format: damaged files load or fail without crashing and validat
         CHECK_FALSE(graph::parse_graph(doc_with(R"("nodes": [{"id": 4294967296, "type": "event.start"}])")).ok());
         CHECK_FALSE(graph::parse_graph(doc_with(R"("nodes": [{"type": "event.start"}])")).ok());
     }
+    SUBCASE("a huge or negative Sequence output count is clamped, not cast out of range (ADR-1405)") {
+        auto g = graph::parse_graph(doc_with(R"("nodes": [{"id": 1, "type": "flow.sequence", "config": {"outputs": 1e30}},
+                                                      {"id": 2, "type": "flow.sequence", "config": {"outputs": -1e30}}])"));
+        REQUIRE(g.ok());
+        CHECK(g->output_pins(*g->node(1)).size() == static_cast<std::size_t>(graph::kMaxSequenceOutputs));
+        CHECK(g->output_pins(*g->node(2)).size() == 2);
+    }
     SUBCASE("next_id never hands out an id already in the file") {
         auto g = graph::parse_graph(doc_with(R"("next_id": 1, "nodes": [{"id": 40, "type": "event.start"}],
                                                "comments": [{"id": 41, "text": "x"}])"));

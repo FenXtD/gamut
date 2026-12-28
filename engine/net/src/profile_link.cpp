@@ -234,8 +234,8 @@ void ProfileClient::update(double now) {
                 hello_ = true;
                 if (const json::Value* t = v->find("target")) target_ = t->as_string_or("");
                 const json::Value* ver = v->find("version");
-                if (ver && static_cast<int>(ver->as_number()) != kProfileLinkVersion)
-                    status_ = std::format("the player speaks profile link version {}, Studio {}", static_cast<int>(ver->as_number()),
+                if (ver && ver->as_int() != kProfileLinkVersion)
+                    status_ = std::format("the player speaks profile link version {}, Studio {}", ver->as_int(),
                                           kProfileLinkVersion);
             } else if (type == "report") {
                 if (const json::Value* r = v->find("report")) {

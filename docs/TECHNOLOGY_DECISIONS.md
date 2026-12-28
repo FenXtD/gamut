@@ -14715,3 +14715,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `gamut_world_tests -tc="partition*"`: an extra prop at x = 1e30 leaves the two cells and four moved entities unchanged and is found in the persistent scene. Without the fix this check fails.
 
 **Consequences:** Partitioning never loses content to an unreachable cell. Worlds within ±2^30 cells are unaffected.
+
+### ADR-1405: JSON numbers become integers through the saturating as_int
+
+**Status:** Accepted
+
+**Context:** Several readers turned a JSON number into an integer with `static_cast<int>(v.as_number())`: the graph Sequence node's `outputs`, the profile link `version` sent by a player over the network, the asset library's `bytes` per file, the editor's `camera_speed` preference and the script debugger's `line`. A value outside the integer range, such as `1e30` or a negative byte count, makes that cast undefined behaviour. On x86 it gives INT_MIN, so a Sequence with `"outputs": 1e30` showed 2 outputs instead of the maximum of 16.
+
+**Decision:** Each reader now uses `json::Value::as_int`, which saturates at the int64 limits, then clamps to its own range. Byte counts are clamped at zero first.
+
+**Tests:** `graph format: damaged files load or fail without crashing` checks that `outputs` of `1e30` gives 16 pins and `-1e30` gives 2.
+
+**Consequences:** Hand-edited or hostile files and packets can no longer trigger undefined behaviour on these paths. In-range values behave exactly as before.

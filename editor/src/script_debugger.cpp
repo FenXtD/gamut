@@ -119,7 +119,7 @@ void Editor::load_breakpoints() {
     if (const json::Value* list = root.find("breakpoints"); list && list->is_array())
         for (const json::Value& v : list->as_array()) {
             const std::string path = v["path"].as_string_or("");
-            const int line = static_cast<int>(v["line"].as_number(0));
+            const int line = static_cast<int>(std::clamp<std::int64_t>(v["line"].as_int(0), INT32_MIN, INT32_MAX));
             if (path.empty() || line <= 0) continue;
             breakpoints_[path].push_back({line, v["condition"].as_string_or(""), v["hit_condition"].as_string_or(""),
                                           v["log_message"].as_string_or("")});

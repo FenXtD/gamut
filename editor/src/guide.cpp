@@ -375,7 +375,7 @@ void Editor::load_preferences() {
     game_view_landscape_ = (*doc)["game_view_landscape"].as_bool(false);
     device_frame_visible_ = (*doc)["device_frame"].as_bool(true);
     if (const json::Value& cs = (*doc)["camera_speed"]; cs.is_number())
-        camera_.speed = std::clamp(static_cast<int>(cs.as_float(4.0f)), 1, kCameraSpeedSteps);
+        camera_.speed = static_cast<int>(std::clamp<std::int64_t>(cs.as_int(4), 1, kCameraSpeedSteps));
     if (const json::Value& a = (*doc)["autosave_seconds"]; a.is_number()) {
         autosave_seconds_ = std::clamp(a.as_float(autosave_seconds_), 0.0f, 3600.0f);
         autosave_preference_set_ = true;

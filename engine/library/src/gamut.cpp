@@ -60,7 +60,7 @@ public:
             f.url = base_ + path;
             const std::size_t slash = path.rfind('/');
             f.relative = slash == std::string::npos ? path : path.substr(slash + 1);
-            f.bytes = static_cast<std::uint64_t>(files[i]["bytes"].as_number(0));
+            f.bytes = static_cast<std::uint64_t>(std::max<std::int64_t>(files[i]["bytes"].as_int(0), 0)); // saturating (ADR-1405)
             f.md5 = files[i]["md5"].as_string_or("");
             if (p.primary.empty()) p.primary = f.relative;
             p.files.push_back(std::move(f));
@@ -102,7 +102,7 @@ public:
             }
             std::uint64_t total = 0;
             const json::Value& files = e["files"];
-            for (std::size_t f = 0; f < files.size(); ++f) total += static_cast<std::uint64_t>(files[f]["bytes"].as_number(0));
+            for (std::size_t f = 0; f < files.size(); ++f) total += static_cast<std::uint64_t>(std::max<std::int64_t>(files[f]["bytes"].as_int(0), 0));
             const std::string first_path = files.size() ? files[0]["path"].as_string_or("") : "";
             const std::string variant = first_path.ends_with(".obj") ? "obj" : first_path.ends_with(".fbx") ? "fbx" : "glb";
             const std::string format = variant == "obj" ? "OBJ" : variant == "fbx" ? "FBX" : "GLB";

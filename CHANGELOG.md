@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: out-of-range JSON numbers in graph Sequence outputs, profile link versions, library byte counts, editor camera speed and debugger lines are clamped instead of cast with undefined behaviour (ADR-1405).
 - Fixed: world partitioning keeps content with a non-finite or extremely distant position in the persistent scene instead of an unreachable cell (ADR-1404).
 - Fixed: dialogue text no longer shows "-0" or six-digit scientific numbers such as 1.23457e+06 (ADR-1403).
 - Fixed: data tables reject `+-5` numbers and vector cells ending in a separator, and the unknown-type error lists every column type (ADR-1402).

@@ -663,7 +663,7 @@ namespace {
 int sequence_outputs(const GraphNode& n) {
     const Value& v = n.config["outputs"];
     if (!v.is_number()) return 3;
-    return std::clamp(static_cast<int>(v.as_number()), 2, kMaxSequenceOutputs);
+    return static_cast<int>(std::clamp<std::int64_t>(v.as_int(), 2, kMaxSequenceOutputs)); // as_int saturates (ADR-1405)
 }
 
 // A data reroute takes the type of the output feeding it (Any when unlinked). Chains of reroutes
