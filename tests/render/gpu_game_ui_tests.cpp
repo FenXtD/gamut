@@ -6,6 +6,7 @@
 #include "gamut/text/text.hpp"
 
 #include <algorithm>
+#include <map>
 #include <imgui.h>
 
 using namespace gamut;
@@ -523,3 +524,58 @@ TEST_CASE("gpu ui: drawn rich text reports its <link> spans (ADR-1458)") {
     CHECK(gameui::link_at(s, {14, top + 8}) == nullptr);
 }
 
+TEST_CASE("gpu ui: <size> runs draw wider and make only their own line taller") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    gameui::register_components();
+    scene::Scene s;
+    const scene::Entity cam = s.create("Camera");
+    s.world().add<scene::CameraComponent>(cam).projection = scene::CameraComponent::Projection::Orthographic;
+    const scene::Entity canvas = s.create("HUD");
+    s.world().add<gameui::UiCanvasComponent>(canvas).reference_size = {static_cast<float>(W), static_cast<float>(H)};
+    const scene::Entity label = rect(s, canvas, "Label", {4, 4}, {static_cast<float>(W) - 8, static_cast<float>(H) - 8});
+    auto& t = s.world().add<gameui::UiTextComponent>(label);
+    t.rich = true;
+    t.font_size = 20;
+    t.align = gameui::TextAlign::Left;
+    t.vertical_align = gameui::VerticalAlign::Top;
+    // The links mark out each run: "a" at the base size and "b" at twice it on the first line,
+    // "c" at the base size on the second.
+    t.text = "<link=a>mmm</link> <size=40><link=b>mmm</link></size>\n<link=c>mmm</link>";
+    s.update_transforms();
+    gameui::layout(s);
+
+    runtime::GpuAssetCache assets(ctx, nullptr);
+    auto view = runtime::SceneView::create(ctx, rhi::Format::RGBA8_UNORM);
+    REQUIRE(view.ok());
+    auto target = test::make_target(W, H);
+    runtime::SceneViewOptions o;
+    auto cmd = dev.begin_commands();
+    auto st = (*view)->render(cmd, s, assets, target, W, H, o);
+    REQUIRE_MESSAGE(st.ok(), (st.ok() ? "" : st.error().message));
+    cmd.submit_and_wait();
+    struct Box {
+        float x0{1e9f}, y0{1e9f}, x1{-1e9f}, y1{-1e9f};
+    };
+    std::map<std::string, Box> boxes;
+    for (float y = 0; y < H; y += 1)
+        for (float x = 0; x < W; x += 1)
+            if (const gameui::LinkSpan* l = gameui::link_at(s, {x, y})) {
+                Box& b = boxes[l->id];
+                b.x0 = std::min(b.x0, x);
+                b.y0 = std::min(b.y0, y);
+                b.x1 = std::max(b.x1, x);
+                b.y1 = std::max(b.y1, y);
+            }
+    REQUIRE(boxes.size() == 3);
+    const Box &a = boxes["a"], &b = boxes["b"], &c = boxes["c"];
+    MESSAGE("a " << a.x1 - a.x0 << "x" << a.y1 - a.y0 << ", b " << b.x1 - b.x0 << "x" << b.y1 - b.y0 << ", c "
+                 << c.x1 - c.x0 << "x" << c.y1 - c.y0 << " at " << c.y0);
+    CHECK((b.x1 - b.x0) == doctest::Approx(2.0f * (a.x1 - a.x0)).epsilon(0.08));
+    CHECK((c.x1 - c.x0) == doctest::Approx(a.x1 - a.x0).epsilon(0.05));
+    // Link boxes are as tall as their line: the first line holds 40 px text, the second 20 px.
+    CHECK((a.y1 - a.y0) == doctest::Approx(39.0f).epsilon(0.08));
+    CHECK((c.y1 - c.y0) == doctest::Approx(19.0f).epsilon(0.12));
+    CHECK(c.y0 - a.y0 == doctest::Approx(40.0f).epsilon(0.06));
+}

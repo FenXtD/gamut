@@ -303,6 +303,7 @@ struct TextRun {
     bool strike{false};    // <s>: a line through the middle of the text
     std::string link;      // <link=id> (ADR-1458): the innermost link's id, empty outside links
     float scale{1};        // <size>: the run's size over the text's own size
+    std::string font;      // <font>: a project font's asset path, empty for the text's own font
 };
 // Splits UiText markup into runs (see UiTextComponent::rich). Explicit colours keep their own
 // alpha multiplied by `opacity`; text outside tags uses `base`. `base_size` is the text's font

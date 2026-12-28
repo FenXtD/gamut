@@ -1408,6 +1408,7 @@ bool size_scale(std::string_view v, float base, float enclosing, float& out) {
 std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bool bold, float opacity, float base_size) {
     std::vector<TextRun> runs;
     std::vector<float> sizes{1.0f}; // <size> scales, innermost last
+    std::vector<std::string> fonts; // <font> asset paths, innermost last
     std::vector<math::Color> colors{base};
     std::vector<std::string> links; // <link> ids, innermost last (ADR-1458)
     const int bold_floor = bold ? 1 : 0;
@@ -1417,10 +1418,11 @@ std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bo
     auto flush = [&] {
         if (cur.empty()) return;
         const TextRun style{{}, colors.back(), bold_depth > 0, italic_depth > 0, underline_depth > 0, strike_depth > 0,
-                            links.empty() ? std::string{} : links.back(), sizes.back()};
+                            links.empty() ? std::string{} : links.back(), sizes.back(),
+                            fonts.empty() ? std::string{} : fonts.back()};
         if (!runs.empty() && runs.back().bold == style.bold && runs.back().italic == style.italic &&
             runs.back().underline == style.underline && runs.back().strike == style.strike && same(runs.back().color, style.color) &&
-            runs.back().link == style.link && runs.back().scale == style.scale)
+            runs.back().link == style.link && runs.back().scale == style.scale && runs.back().font == style.font)
             runs.back().text += cur;
         else {
             runs.push_back(style);
@@ -1460,6 +1462,13 @@ std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bo
                 } else if (float sc = 1; tag.size() > 5 && tag.substr(0, 5) == "size=" && size_scale(tag.substr(5), base_size, sizes.back(), sc)) {
                     flush();
                     if (sizes.size() < 64) sizes.push_back(sc);
+                } else if (std::string_view path; tag.size() > 5 && tag.substr(0, 5) == "font=" && link_id(tag.substr(5), path) &&
+                                                  path.size() <= 260) {
+                    flush();
+                    if (fonts.size() < 64) fonts.emplace_back(path);
+                } else if (tag == "/font") {
+                    flush();
+                    if (!fonts.empty()) fonts.pop_back();
                 } else if (tag == "/size") {
                     flush();
                     if (sizes.size() > 1) sizes.pop_back();

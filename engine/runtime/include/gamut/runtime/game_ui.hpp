@@ -62,7 +62,10 @@ public:
 
 private:
     GameUiRenderer() = default;
-    text::FontStack& stack_for(const gameui::DrawItem& item, bool bold, GameUiStats& stats);
+    // The built-in stack for `bold`, or the project font at asset path `font` (loaded once).
+    text::FontStack& stack_for(const std::string& font, bool bold, GameUiStats& stats);
+    // The stack a rich-text run is laid out with: its <font>, else the text's own font.
+    text::FontStack& run_stack(const gameui::TextRun& run, const gameui::DrawItem& item, text::FontStack& regular, GameUiStats& stats);
     void upload_atlas(rhi::CommandBuffer& cmd, GameUiStats& stats);
     const text::Layout& layout_for(const gameui::DrawItem& item, GameUiStats& stats);
     // Draws `layout` in item.rect (alignment, vertical alignment, caret scrolling); `colors` maps

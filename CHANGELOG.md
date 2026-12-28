@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: a `<font>` rich-text tag that sets a project font per run (ADR-1472).
 - Added: a `<size>` rich-text tag in pixels, percent or relative steps, with lines growing to fit larger runs (ADR-1471).
 - Added: IME composition in UI text fields (drawn underlined at the caret, with the candidate list opened beside the field), `input.composition()` for scripts (script API 1.12), `t:compose()` for project tests, and composition in network input (protocol 11) (ADR-1470).
 - Fixed: text typed or pasted faster than 64 bytes a frame is no longer cut in a network session; the client queues it and sends it over the next frames (ADR-1469).

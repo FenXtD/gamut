@@ -1425,6 +1425,16 @@ TEST_CASE("ui rich text: bold, italic, underline, strikethrough and colour tags 
     CHECK(runs[1].scale == doctest::Approx(0.25f));
     CHECK(runs[2].text == "<size=abc>z<size=0>w<size=>v");
     CHECK(runs[2].scale == 1.0f);
+    // <font> names a project font by asset path, bare or quoted, and nests like the others.
+    runs = parse_rich_text("a<font=fonts/Title.ttf>T<font=\"fonts/My Hand.otf\">h</font>t</font>a<font=>x", white, false);
+    REQUIRE(runs.size() == 5);
+    CHECK(runs[0].font.empty());
+    CHECK(runs[1].font == "fonts/Title.ttf");
+    CHECK(runs[2].font == "fonts/My Hand.otf");
+    CHECK(runs[3].text == "t");
+    CHECK(runs[3].font == "fonts/Title.ttf");
+    CHECK(runs[4].text == "a<font=>x");
+    CHECK(runs[4].font.empty());
 
     register_components();
     Scene s;

@@ -180,33 +180,39 @@ constexpr float kItalicSlant = 0.2f; // horizontal shift per pixel above the bas
 
 } // namespace
 
-text::FontStack& GameUiRenderer::stack_for(const gameui::DrawItem& item, bool bold, GameUiStats& stats) {
+text::FontStack& GameUiRenderer::stack_for(const std::string& font_path, bool bold, GameUiStats& stats) {
     text::FontStack& fallback = bold ? bold_ : medium_;
-    if (item.font.empty()) return fallback;
-    auto it = fonts_.find(item.font);
+    if (font_path.empty()) return fallback;
+    auto it = fonts_.find(font_path);
     if (it == fonts_.end()) {
         ProjectFont pf;
         if (const auto* db = assets_ ? assets_->database() : nullptr) {
-            if (auto path = fs::resolve_under(db->assets_dir(), item.font)) {
+            if (auto path = fs::resolve_under(db->assets_dir(), font_path)) {
                 if (auto bytes = fs::read_binary(*path, 64ull << 20)) {
-                    auto font = text::Font::create({reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size()}, item.font);
+                    auto font = text::Font::create({reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size()}, font_path);
                     if (font) {
                         pf.stack.add(std::move(font).value());
                         for (const auto& f : medium_.faces()) pf.stack.add(f);
                     } else {
-                        GAMUT_LOG_WARN("ui", "font '{}': {}", item.font, font.error().message);
+                        GAMUT_LOG_WARN("ui", "font '{}': {}", font_path, font.error().message);
                     }
                 }
             }
         }
-        if (pf.stack.empty()) GAMUT_LOG_WARN("ui", "font '{}' could not be loaded; using the built-in font", item.font);
-        it = fonts_.emplace(item.font, std::move(pf)).first;
+        if (pf.stack.empty()) GAMUT_LOG_WARN("ui", "font '{}' could not be loaded; using the built-in font", font_path);
+        it = fonts_.emplace(font_path, std::move(pf)).first;
     }
     if (it->second.stack.empty()) {
         ++stats.missing;
         return fallback;
     }
     return it->second.stack;
+}
+
+text::FontStack& GameUiRenderer::run_stack(const gameui::TextRun& run, const gameui::DrawItem& item, text::FontStack& regular,
+                                           GameUiStats& stats) {
+    if (!run.font.empty()) return stack_for(run.font, run.bold, stats);
+    return item.font.empty() ? (run.bold ? bold_ : medium_) : regular;
 }
 
 const text::Layout& GameUiRenderer::layout_for(const gameui::DrawItem& d, GameUiStats& stats) {
@@ -216,12 +222,18 @@ const text::Layout& GameUiRenderer::layout_for(const gameui::DrawItem& d, GameUi
     opt.direction = to_text(d.direction);
     std::string key;
     key.reserve(d.text.size() + 32);
-    text::FontStack& regular = stack_for(d, d.bold, stats);
+    text::FontStack& regular = stack_for(d.font, d.bold, stats);
     const auto make_key = [&] {
         key.clear();
         append_bytes(key, reinterpret_cast<std::uintptr_t>(&regular)); // font stack identity
         // Faces appended for system fallback change the layout (ADR-0498).
-        append_bytes(key, regular.revision() + medium_.revision() + bold_.revision());
+        std::uint64_t revisions = regular.revision() + medium_.revision() + bold_.revision();
+        if (d.rich) {
+            GameUiStats uncounted; // fonts are counted once, when the layout is built
+            for (const gameui::TextRun& r : runs_)
+                if (!r.font.empty()) revisions += run_stack(r, d, regular, uncounted).revision();
+        }
+        append_bytes(key, revisions);
         append_bytes(key, opt.size);
         append_bytes(key, opt.wrap_width);
         append_bytes(key, opt.direction);
@@ -234,10 +246,8 @@ const text::Layout& GameUiRenderer::layout_for(const gameui::DrawItem& d, GameUi
     if (it == layouts_.end() && system_fonts_) {
         // New text only: characters no face covers are looked up among installed fonts once.
         std::size_t added = 0;
-        if (d.rich && d.font.empty()) {
-            for (const gameui::TextRun& r : runs_) added += (r.bold ? bold_ : medium_).extend_from_system(r.text, *system_fonts_);
-        } else if (d.rich) {
-            for (const gameui::TextRun& r : runs_) added += regular.extend_from_system(r.text, *system_fonts_);
+        if (d.rich) {
+            for (const gameui::TextRun& r : runs_) added += run_stack(r, d, regular, stats).extend_from_system(r.text, *system_fonts_);
         } else {
             added = regular.extend_from_system(d.text, *system_fonts_);
         }
@@ -255,12 +265,11 @@ const text::Layout& GameUiRenderer::layout_for(const gameui::DrawItem& d, GameUi
             std::vector<text::StyleSpan> spans;
             std::vector<const text::FontStack*> stacks;
             std::vector<float> scales;
-            const bool custom = !d.font.empty();
             for (const gameui::TextRun& r : runs_) {
                 const auto b = static_cast<std::uint32_t>(plain.size());
                 plain += r.text;
                 const auto style = static_cast<std::uint16_t>(std::min<std::size_t>(stacks.size(), 0xFFFE));
-                stacks.push_back(custom ? &regular : (r.bold ? &bold_ : &medium_));
+                stacks.push_back(&run_stack(r, d, regular, stats));
                 scales.push_back(r.scale);
                 spans.push_back({b, static_cast<std::uint32_t>(plain.size()), style});
             }
