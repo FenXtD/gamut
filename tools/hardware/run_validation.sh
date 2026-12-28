@@ -128,8 +128,8 @@ if command -v xvfb-run >/dev/null; then
     step "Create 3D starter project" smoke-new.log "$bin/gamut" new "$out/smoke3d" --template 3d
     step "Windowed player, 300 frames" smoke-run.log \
         xvfb-run -a "$bin/gamut" run "$out/smoke3d" --frames 300 --screenshot "$out/player.png"
-    step "Render showcase, 300 frames at 1920x1080" showcase.log \
-        xvfb-run -a "$bin/gamut_render_showcase" --frames 300 --width 1920 --height 1080 --screenshot "$out/showcase.png"
+    step "Windowed player, 300 frames at 1920x1080" showcase.log \
+        xvfb-run -a "$bin/gamut" run "$out/smoke3d" --frames 300 --width 1920 --height 1080 --screenshot "$out/showcase.png"
     rm -rf "$out/smoke3d"
 fi
 mkdir -p "$out/test_output"

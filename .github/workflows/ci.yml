@@ -287,7 +287,11 @@ jobs:
         run: GAMUT_REQUIRE_GPU=1 GAMUT_GPU_DRIVER=gles SDL_VIDEO_DRIVER=offscreen ./build/bin/gamut_gpu_tests
       - name: Windowed swapchain smoke test
         if: runner.os == 'Linux' && matrix.part != 'editor'
-        run: xvfb-run -a ./build/bin/gamut_render_showcase --frames 20 --screenshot build/showcase.png --width 640 --height 360
+        # The player's window at a size other than the project's (the render showcase moved out with
+        # the samples, ADR-1435).
+        run: |
+          ./build/bin/gamut new build/swapchain3d --template 3d
+          xvfb-run -a ./build/bin/gamut run build/swapchain3d --frames 20 --screenshot build/showcase.png --width 640 --height 360
       - name: Editor and player smoke test
         if: runner.os == 'Linux' && matrix.part != 'editor'
         run: |

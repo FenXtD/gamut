@@ -22,7 +22,7 @@ The script installs the build packages (the same list CI uses, plus `vulkan-tool
 | `vulkaninfo.txt`, `glxinfo.txt` | Driver and device reports |
 | `gpu-vulkan.log`, `gpu-gles.log`, `gpu-backend.txt` | The GPU suite on Vulkan and on the OpenGL ES backend, and the backend the engine picked |
 | `ctest.log` | The whole test suite |
-| `player.png`, `showcase.png`, `test_output/` | A 300-frame windowed player run, the render showcase at 1920x1080 and the pixel-checked test images |
+| `player.png`, `showcase.png`, `test_output/` | A 300-frame windowed player run, the same project at 1920x1080 and the pixel-checked test images |
 | `bench/*.json` | `gamut.bench.v1` results from every benchmark executable |
 
 Options: `--skip-deps`, `--skip-build` (reuse `--build-dir`), `--bench-reps N`, `--out DIR`.
