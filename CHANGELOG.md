@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: script calls given NaN or out-of-range numbers (`entity:remove_effect`, `apply_effect` `max_stacks`, `emit_particles`, audio `priority` and `max_instances`) no longer perform undefined float-to-integer casts (ADR-1399).
 - Fixed: `Color::rgba8` packs a NaN channel as 0 instead of an undefined float-to-integer cast (ADR-1398).
 - Fixed: asset library descriptions decode numeric HTML references above U+FFFF (emoji such as `&#x1F600;`) instead of showing them raw, and leave surrogate references as text instead of writing invalid UTF-8 (ADR-1397).
 - Fixed: `gamut body --sex`/`--height` and `gamut human --gender`/`--height` report "must be a number" for a non-numeric value instead of aborting with an uncaught exception (ADR-1396).

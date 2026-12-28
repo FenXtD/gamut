@@ -3061,6 +3061,18 @@ return { left = r:timer_left("ping"), tags = #r:tags(), fx = r:effect("burn") ==
     REQUIRE(q.ok());
     CHECK(q.value()["fx"].as_bool());
     CHECK(q.value()["tags"].as_number() >= 2); // Heard.hello + Cooldown.shout
+
+    // NaN, negative, fractional and huge numbers are handled without undefined casts (ADR-1399).
+    auto odd = host->eval(R"lua(
+local r = scene.find("Receiver")
+local id = r:apply_effect{ name = "odd", max_stacks = 0/0, duration = 5 }
+local bad = r:remove_effect(0/0) + r:remove_effect(-1) + r:remove_effect(1e300) + r:remove_effect(id + 0.5)
+return { bad = bad, good = r:remove_effect(id) }
+)lua", &s);
+    if (!odd.ok()) MESSAGE(odd.error().message);
+    REQUIRE(odd.ok());
+    CHECK(odd.value()["bad"].as_number() == 0);
+    CHECK(odd.value()["good"].as_number() == 1);
 }
 
 TEST_CASE("script: water queries and floating body state") {

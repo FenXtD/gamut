@@ -2,6 +2,7 @@
 // Script bindings: audio.* and entity audio methods.
 #include "script_internal.hpp"
 #include "gamut/audio/microphone.hpp"
+#include <cmath>
 
 namespace gamut::script::detail {
 
@@ -41,10 +42,13 @@ int audio_play(lua_State* L) {
         if (!lua_isnil(L, -1)) o.position = check_vec3(L, -1);
         lua_pop(L, 1);
         lua_getfield(L, 2, "priority");
-        if (!lua_isnil(L, -1)) o.priority = static_cast<std::int32_t>(std::clamp(luaL_checknumber(L, -1), 0.0, 255.0));
+        // NaN survives std::clamp and its integer cast is undefined: it keeps the default (ADR-1399).
+        if (const double v = lua_isnil(L, -1) ? std::nan("") : luaL_checknumber(L, -1); v == v)
+            o.priority = static_cast<std::int32_t>(std::clamp(v, 0.0, 255.0));
         lua_pop(L, 1);
         lua_getfield(L, 2, "max_instances");
-        if (!lua_isnil(L, -1)) o.max_instances = static_cast<std::uint32_t>(std::clamp(luaL_checknumber(L, -1), 0.0, 1024.0));
+        if (const double v = lua_isnil(L, -1) ? std::nan("") : luaL_checknumber(L, -1); v == v)
+            o.max_instances = static_cast<std::uint32_t>(std::clamp(v, 0.0, 1024.0));
         lua_pop(L, 1);
         // Per-source filters (ADR-0390): Hz, Hz, drive 0..1; 0 or absent = off.
         lua_getfield(L, 2, "highpass");

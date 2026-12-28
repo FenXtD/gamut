@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <cmath>
 
 namespace gamut::script::detail {
 
@@ -187,7 +188,8 @@ int entity_apply_effect(lua_State* L) {
     else if (stacking == "stack") fx.stacking = gameplay::Stacking::Stack;
     else if (stacking == "independent") fx.stacking = gameplay::Stacking::Independent;
     else luaL_error(L, "apply_effect: unknown stacking '%s' (refresh, stack, independent)", stacking.c_str());
-    fx.max_stacks = static_cast<std::uint32_t>(std::clamp(opt_field_number(L, 2, "max_stacks", 1), 1.0f, 1e6f));
+    const float stacks = opt_field_number(L, 2, "max_stacks", 1);
+    fx.max_stacks = stacks == stacks ? static_cast<std::uint32_t>(std::clamp(stacks, 1.0f, 1e6f)) : 1u; // NaN: ADR-1399
     const Entity source = lua_isnoneornil(L, 3) ? Entity{} : check_live(L, 3, s);
     lua_pushnumber(L, static_cast<double>(gameplay::apply_effect(s, e, fx, source)));
     return 1;
@@ -198,7 +200,13 @@ int entity_remove_effect(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
     std::size_t n = 0;
-    if (lua_type(L, 2) == LUA_TNUMBER) n = gameplay::remove_effect(s, e, static_cast<std::uint64_t>(lua_tonumber(L, 2))) ? 1 : 0;
+    if (lua_type(L, 2) == LUA_TNUMBER) {
+        // Ids are positive integers; anything else (negative, fractional, NaN, huge) matches none
+        // instead of an undefined cast (ADR-1399).
+        const double id = lua_tonumber(L, 2);
+        if (id >= 1.0 && id <= 9007199254740992.0 && id == std::floor(id))
+            n = gameplay::remove_effect(s, e, static_cast<std::uint64_t>(id)) ? 1 : 0;
+    }
     else n = gameplay::remove_effects(s, e, luaL_checkstring(L, 2));
     lua_pushinteger(L, static_cast<int>(n));
     return 1;
