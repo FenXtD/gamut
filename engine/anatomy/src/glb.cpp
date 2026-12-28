@@ -99,11 +99,17 @@ int copy_accessor(const SourceGlb& src, std::int64_t index, Writer& w, Fn&& rewr
     const Value& v = src.doc["bufferViews"][std::size_t(a["bufferView"].as_int())];
     const int comp = int(a["componentType"].as_int());
     const std::string type = a["type"].as_string_or("SCALAR");
-    const std::size_t count = std::size_t(a["count"].as_int());
     const std::size_t elem = component_size(comp) * type_width(type);
-    const std::size_t stride = v.find("byteStride") ? std::size_t(v["byteStride"].as_int()) : elem;
-    const std::size_t off = std::size_t(v["byteOffset"].as_int() + a["byteOffset"].as_int());
-    if (elem == 0 || off + stride * (count ? count - 1 : 0) + elem > src.bin.size()) return -1;
+    // Bounds in checked arithmetic (ADR-1415): a negative offset or a huge count used to wrap
+    // `off + stride * (count - 1) + elem` past the check, then overrun `bytes` or the source.
+    const std::int64_t count_i = a["count"].as_int(), stride_i = v.find("byteStride") ? v["byteStride"].as_int() : std::int64_t(elem),
+                       view_off = v["byteOffset"].as_int(), acc_off = a["byteOffset"].as_int();
+    // glTF requires byteStride >= the element size, which also bounds count by the buffer size.
+    if (elem == 0 || count_i < 0 || stride_i < std::int64_t(elem) || view_off < 0 || acc_off < 0) return -1;
+    const std::uint64_t size = src.bin.size(), count = std::uint64_t(count_i), stride = std::uint64_t(stride_i);
+    if (std::uint64_t(view_off) > size || std::uint64_t(acc_off) > size - std::uint64_t(view_off)) return -1;
+    const std::uint64_t off = std::uint64_t(view_off) + std::uint64_t(acc_off);
+    if (count && (elem > size - off || count - 1 > (size - off - elem) / stride)) return -1;
     std::vector<std::uint8_t> bytes(elem * count);
     for (std::size_t i = 0; i < count; ++i) std::memcpy(bytes.data() + i * elem, src.bin.data() + off + i * stride, elem);
     if (comp == 5126 && type == "VEC3") {

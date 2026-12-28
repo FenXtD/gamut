@@ -14843,3 +14843,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** `profiler: report frame counts from a remote JSON saturate instead of overflowing (ADR-1414)` checks that 1e300 gives INT64_MAX, a negative or non-number gives 0 and 12.9 gives 12. It failed on the old code.
 
 **Consequences:** A malformed or hostile remote report no longer triggers undefined behaviour. Well-formed reports read the same as before.
+
+### ADR-1415: Anatomy GLB clip copying checks accessor bounds without overflow
+
+**Status:** Accepted
+
+**Context:** `anatomy::write_glb` copies animation clips from a `clips_from` GLB (the starter mannequin in the editor, but any bytes through the public API). The helper `copy_accessor` checked `off + stride * (count - 1) + elem > bin.size()` in `size_t`. A 2^62 `count` wrapped that sum and also wrapped the copy buffer's size `elem * count` to 0, and then `count` elements were written into it (a heap overrun). A negative `byteOffset` wrapped `off` and read before the binary chunk. A `byteStride` of 0 let a huge `count` through to a huge allocation.
+
+**Decision:** Counts, strides and offsets are read as int64 and rejected when negative. `byteStride` must be at least the element size, as glTF requires, and an absent stride means tightly packed. The range check is done in uint64 by subtraction and division, so it cannot wrap. With a stride of at least the element size, `count * elem` is bounded by the buffer size. A rejected accessor drops its channel as before.
+
+**Tests:** `Anatomy: write_glb skips clip accessors whose bounds overflow (ADR-1415)` builds a GLB with a good clip and three hostile ones (a 2^62 count, a -16 view offset and a zero stride with a 2^40 count). Only the good clip is kept. Under AddressSanitizer and UBSan the old code wrote through the empty buffer.
+
+**Consequences:** Malformed clip sources can no longer corrupt memory. The shipped starter GLBs have no explicit strides, so their clips copy as before.

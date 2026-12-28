@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: copying clips into an anatomy GLB no longer overruns memory on accessors with huge counts, negative offsets or a zero stride (ADR-1415).
 - Fixed: profiler reports received over the profile link no longer cast an out-of-range frame count to an integer (ADR-1414).
 - Fixed: reparenting a bone in a clip with a huge or infinite duration no longer hangs, overflows the sample count or divides by zero when max_bake_samples is 1 (ADR-1413).
 - Fixed: very long or infinite braid tails no longer allocate millions of points per fibre or cast out-of-range sample counts, and a NaN groom LOD fraction keeps no strands (ADR-1412).

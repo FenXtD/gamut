@@ -561,3 +561,49 @@ TEST_CASE("Anatomy: expression shapes are ARKit-named, mirrored and local to the
     CHECK(!t0j.find("bufferView"));
     CHECK(write_glb(b, "Face", {}, {0.8f, 0.7f, 0.6f}, false, {}, false).size() < glb.size());
 }
+
+TEST_CASE("Anatomy: write_glb skips clip accessors whose bounds overflow (ADR-1415)") {
+    // A clip source whose accessors wrap the old `off + stride * (count - 1) + elem` check: a 2^62
+    // count (the copy buffer wrapped to 0 bytes and was then overrun), a negative byteOffset (read
+    // before the binary chunk) and a zero byteStride with a huge count. Only "Good" may survive.
+    const auto glb_of = [](const std::string& text, const std::vector<std::uint8_t>& bin) {
+        std::string j = text;
+        while (j.size() % 4) j.push_back(' ');
+        std::vector<std::uint8_t> out(28 + j.size() + bin.size());
+        const auto put = [&](std::size_t at, std::uint32_t v) { std::memcpy(out.data() + at, &v, 4); };
+        std::memcpy(out.data(), "glTF", 4);
+        put(4, 2), put(8, std::uint32_t(out.size())), put(12, std::uint32_t(j.size())), put(16, 0x4E4F534Au);
+        std::memcpy(out.data() + 20, j.data(), j.size());
+        put(20 + j.size(), std::uint32_t(bin.size())), put(24 + j.size(), 0x004E4942u);
+        std::memcpy(out.data() + 28 + j.size(), bin.data(), bin.size());
+        return out;
+    };
+    std::vector<std::uint8_t> bin(40, 0);
+    const float keys[10] = {0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::memcpy(bin.data(), keys, sizeof keys);
+    const std::string doc = R"({"asset":{"version":"2.0"},"nodes":[{"name":"Hips","translation":[0,1,0]}],
+      "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":32},
+                     {"buffer":0,"byteOffset":-16,"byteLength":8},{"buffer":0,"byteOffset":0,"byteLength":8,"byteStride":0}],
+      "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
+                   {"bufferView":1,"componentType":5126,"count":2,"type":"VEC4"},
+                   {"bufferView":0,"componentType":5126,"count":4611686018427387904,"type":"SCALAR"},
+                   {"bufferView":2,"componentType":5126,"count":2,"type":"SCALAR"},
+                   {"bufferView":3,"componentType":5126,"count":1099511627776,"type":"SCALAR"}],
+      "animations":[
+        {"name":"Good","samplers":[{"input":0,"output":1}],"channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]},
+        {"name":"Wrap","samplers":[{"input":2,"output":1}],"channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]},
+        {"name":"Before","samplers":[{"input":3,"output":1}],"channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]},
+        {"name":"Stride0","samplers":[{"input":4,"output":1}],"channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]}]})";
+    const Body b = generate(find_preset("average_female")->params);
+    const std::vector<std::uint8_t> glb = write_glb(b, "Clips", glb_of(doc, bin), {0.8f, 0.7f, 0.6f}, false, {}, false);
+    REQUIRE(glb.size() > 20);
+    std::uint32_t jl = 0;
+    std::memcpy(&jl, glb.data() + 12, 4);
+    const auto out = json::parse(std::string_view(reinterpret_cast<const char*>(glb.data() + 20), jl));
+    REQUIRE(out);
+    std::vector<std::string> names;
+    if (const json::Value* anims = out->find("animations"))
+        for (std::size_t i = 0; i < anims->size(); ++i) names.push_back((*anims)[i]["name"].as_string_or(""));
+    CHECK(std::find(names.begin(), names.end(), "Good") != names.end());
+    for (const char* bad : {"Wrap", "Before", "Stride0"}) CHECK(std::find(names.begin(), names.end(), bad) == names.end());
+}
