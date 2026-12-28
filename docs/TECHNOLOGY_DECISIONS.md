@@ -14751,3 +14751,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `cloth self-collision ignores NaN and far-out particles instead of spreading NaN`. Standalone UBSan runs of both hashes failed on the old code and passed on the new.
 
 **Consequences:** One bad particle can no longer contaminate a sheet, and large groom scenes no longer hit undefined behaviour. Results for ordinary inputs are unchanged.
+
+### ADR-1408: Numeric text is parsed whole, not by prefix
+
+**Status:** Accepted
+
+**Context:** `library::html_unescape` decoded numeric references with `std::stoul`, which skips leading spaces, accepts a sign and stops at the first non-digit. So `&#65abc;` became "A", `&# 65;` decoded, and `&#-1;` wrapped to ULONG_MAX. The editor's `gpu_capture N` console command used the same call and cast the result to uint32. `-1` and `4294967297` wrapped, with `4294967297` becoming 1 frame, and `3abc` was taken as 3.
+
+**Decision:** Both now use `std::from_chars` and require it to consume the whole string. A reference that is not entirely digits stays as written. `gpu_capture` rejects anything outside 1 to 10 with its usage message.
+
+**Tests:** `library_tests` covers `&#65abc;`, `&# 65;`, `&#-1;`, `&#x;` and `&#65;&#x41;`.
+
+**Consequences:** Malformed references are kept verbatim, as browsers do, instead of being half-decoded. Console typos produce the usage message instead of a surprise frame count.

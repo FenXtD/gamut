@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: library HTML references such as `&#65abc;` are no longer half-decoded, and `gpu_capture` rejects wrapped or partly numeric frame counts (ADR-1408).
 - Fixed: a NaN cloth particle no longer spreads NaN to its neighbours through self-collision, and the cloth and groom spatial hashes no longer overflow on far-out positions (ADR-1407).
 - Fixed: entities or viewers at huge coordinates no longer overflow the network interest grid, and a tiny fixed clock step no longer overflows the step count (ADR-1406).
 - Fixed: out-of-range JSON numbers in graph Sequence outputs, profile link versions, library byte counts, editor camera speed and debugger lines are clamped instead of cast with undefined behaviour (ADR-1405).

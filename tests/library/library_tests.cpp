@@ -52,6 +52,12 @@ TEST_CASE("library: helpers") {
     CHECK(html_unescape("&#xD800;") == "&#xD800;");
     CHECK(html_unescape("&#x110000;") == "&#x110000;");
     CHECK(html_unescape("&#xE9;") == "\xC3\xA9");
+    // The whole reference must be digits; trailing junk, spaces and signs stay as written (ADR-1408).
+    CHECK(html_unescape("&#65abc;") == "&#65abc;");
+    CHECK(html_unescape("&# 65;") == "&# 65;");
+    CHECK(html_unescape("&#-1;") == "&#-1;");
+    CHECK(html_unescape("&#x;") == "&#x;");
+    CHECK(html_unescape("&#65;&#x41;") == "AA");
     CHECK(slugify("City Kit (Roads)") == "city-kit-roads");
     CHECK(slugify("../../etc") == "etc");
     CHECK_FALSE(slugify("!!!").empty());

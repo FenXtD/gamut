@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <format>
 
 namespace gamut::library {
@@ -230,13 +231,13 @@ std::string html_unescape(std::string_view s) {
         else if (ent == "nbsp") rep = " ";
         else if (ent == "middot") rep = "\xC2\xB7";
         else if (!ent.empty() && ent[0] == '#') {
+            // The whole reference must be digits: "&#65abc;", "&# 65;" or "&#-1;" stay as written (ADR-1408).
+            const bool hex = ent.size() > 1 && (ent[1] == 'x' || ent[1] == 'X');
+            const std::string_view digits = ent.substr(hex ? 2 : 1);
             unsigned long cp = 0;
-            try {
-                cp = ent.size() > 1 && (ent[1] == 'x' || ent[1] == 'X') ? std::stoul(std::string(ent.substr(2)), nullptr, 16)
-                                                                         : std::stoul(std::string(ent.substr(1)));
-            } catch (...) {
+            if (const auto r = std::from_chars(digits.data(), digits.data() + digits.size(), cp, hex ? 16 : 10);
+                digits.empty() || r.ec != std::errc{} || r.ptr != digits.data() + digits.size())
                 cp = 0;
-            }
             // Every Unicode scalar value, including U+10000 and above (emoji), but no surrogates,
             // which have no UTF-8 form (ADR-1397). Anything else stays as written.
             if (cp > 0 && cp < 0x80) rep = std::string(1, static_cast<char>(cp));

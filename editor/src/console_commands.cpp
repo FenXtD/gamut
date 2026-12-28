@@ -12,6 +12,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <charconv>
 #include <format>
 
 namespace gamut::editor {
@@ -84,11 +85,10 @@ void Editor::register_console_vars() {
             }
             std::uint32_t frames = 1;
             if (!a.empty()) {
-                try {
-                    frames = static_cast<std::uint32_t>(std::stoul(a[0]));
-                } catch (...) {
+                // Whole-string parse: "-1", "3abc" and "4294967297" used to wrap or truncate (ADR-1408).
+                const auto parsed = std::from_chars(a[0].data(), a[0].data() + a[0].size(), frames);
+                if (parsed.ec != std::errc{} || parsed.ptr != a[0].data() + a[0].size() || frames < 1 || frames > 10)
                     return make_error(ErrorCode::InvalidArgument, "usage: gpu_capture [frames 1-10 | open]");
-                }
             }
             if (auto st = capture_gpu_frame(frames); !st) return st.error();
             return std::format("capturing {} frame{} into {}", frames, frames == 1 ? "" : "s", gpu_capture_dir().string());
