@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: in Find in Files regular expressions, `\s` matches Unicode spaces such as no-break and ideographic space, and `\S`, `\W` and `\D` match whole letters instead of single bytes of one (ADR-1478).
 - Changed: Studio Batch Rename uses the same regular-expression engine as Find in Files, so lookbehind works and long names cannot overflow the stack (ADR-1477).
 - Fixed: Cancel in Find in Files stops inside a large file at the next line, instead of reading the whole file first (ADR-1476).
 - Fixed: CI no longer turns red when the macOS runner is busy (the SDL-preview macOS check runs weekly after the macOS build), and the two largest editor test files are split so MSVC stops crashing on them (ADR-1475).
