@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace gamut;
@@ -70,6 +71,12 @@ TEST_CASE("traffic: grid network, validation and JSON round trip") {
     CHECK_FALSE(parse_road_network(std::string_view(
                     R"({"format":"gamut.roads","version":1,"nodes":[{"position":[0,0,0]}],"roads":[{"a":0,"b":3}]})"))
                     .ok());
+    // ADR-1422: node 2^32 used to wrap to node 0 and 2^32 + 2 lanes to 2, so both loaded.
+    const std::string two = R"({"format":"gamut.roads","version":1,"nodes":[{"position":[0,0,0]},{"position":[50,0,0]}],"roads":[)";
+    CHECK(parse_road_network(std::string_view(two + R"({"a":1,"b":0}]})")).ok());
+    CHECK_FALSE(parse_road_network(std::string_view(two + R"({"a":1,"b":4294967296}]})")).ok());
+    CHECK_FALSE(parse_road_network(std::string_view(two + R"({"a":0,"b":1,"lanes":4294967298}]})")).ok());
+    CHECK_FALSE(parse_road_network(std::string_view(two + R"({"a":0,"b":1,"lanes_back":4294967297}]})")).ok());
 }
 
 TEST_CASE("traffic: lane graph topology, lane sides and signals") {

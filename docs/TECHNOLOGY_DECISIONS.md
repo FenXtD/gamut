@@ -14934,3 +14934,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** "human: obj uv indices before the start of the list are refused (ADR-1421)" in tests/human/human_tests.cpp refuses `-4294967295`, `-3`, `3` and `0` with two uvs, keeps relative indices and uv-less corners, and writes a hand-made mesh with a bad uv index safely. On the old code it overflowed the heap under AddressSanitizer. All 13 human test cases pass, including the vendored MakeHuman base mesh.
 
 **Consequences:** Damaged .obj files are refused instead of corrupting memory when re-exported. Valid MakeHuman meshes load unchanged.
+
+### ADR-1422: Road network files refuse node indices and lane counts past uint32
+
+**Status:** Accepted
+
+**Context:** `traffic::parse_road_network` read a road's `a`, `b`, `lanes` and `lanes_back` as 64-bit integers and narrowed them to `std::uint32_t`, rejecting only negatives. Values of 2^32 and above wrapped: `"b": 4294967296` became node 0 and loaded as a valid road to the wrong junction, and `"lanes": 4294967298` became 2 lanes and passed validate()'s eight-lane limit.
+
+**Decision:** Node indices above `UINT32_MAX` are refused with the existing "needs nodes a and b" error. Lane counts saturate at `UINT32_MAX`, so validate() reports them as more than 8 lanes.
+
+**Tests:** "traffic: grid network, validation and JSON round trip" in tests/traffic/traffic_tests.cpp loads a valid two-node road and refuses `b` = 2^32, `lanes` = 2^32 + 2 and `lanes_back` = 2^32 + 1. All three loaded on the old code. All 17 traffic test cases pass.
+
+**Consequences:** Damaged or hand-edited road files fail with a clear error instead of loading roads to the wrong node or with a wrapped lane count. Valid files are unchanged.

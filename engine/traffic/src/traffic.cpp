@@ -158,11 +158,15 @@ Result<RoadNetwork> parse_road_network(const json::Value& doc) {
         const json::Value& r = roads[i];
         Road road;
         const std::int64_t a = r["a"].as_int(-1), b = r["b"].as_int(-1);
-        if (a < 0 || b < 0) return make_error(ErrorCode::ParseError, "road network: road " + std::to_string(i) + " needs nodes a and b");
+        // Indices and lane counts past uint32 used to wrap (node 2^32 became node 0, 2^32 + 2
+        // lanes became 2); they are refused or saturate so validate() reports them (ADR-1422).
+        constexpr std::int64_t kU32 = std::numeric_limits<std::uint32_t>::max();
+        if (a < 0 || b < 0 || a > kU32 || b > kU32)
+            return make_error(ErrorCode::ParseError, "road network: road " + std::to_string(i) + " needs nodes a and b");
         road.a = static_cast<std::uint32_t>(a);
         road.b = static_cast<std::uint32_t>(b);
-        road.lanes = static_cast<std::uint32_t>(std::max<std::int64_t>(r["lanes"].as_int(1), 0));
-        road.lanes_back = static_cast<std::uint32_t>(std::max<std::int64_t>(r["lanes_back"].as_int(1), 0));
+        road.lanes = static_cast<std::uint32_t>(std::clamp<std::int64_t>(r["lanes"].as_int(1), 0, kU32));
+        road.lanes_back = static_cast<std::uint32_t>(std::clamp<std::int64_t>(r["lanes_back"].as_int(1), 0, kU32));
         road.lane_width = r["lane_width"].as_float(3.5f);
         road.speed_limit = r["speed_limit"].as_float(13.9f);
         const json::Value& shape = r["shape"];
