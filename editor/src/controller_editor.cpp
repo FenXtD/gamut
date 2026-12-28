@@ -512,6 +512,18 @@ void Editor::draw_controller_editor(Entity e, const std::string& path) {
                 x.states[static_cast<std::size_t>(si)].root_motion = root;
                 return Status{};
             });
+        if (st.motion != MotionType::Clip) {
+            ImGui::SameLine();
+            bool sync = st.sync_markers;
+            if (ImGui::Checkbox("Sync Markers", &sync))
+                apply([&](Controller& x) {
+                    x.states[static_cast<std::size_t>(si)].sync_markers = sync;
+                    return Status{};
+                });
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Line the clips up by the markers they share (foot_l, foot_r...) instead of by "
+                                  "normalized time, so feet plant together while blending (ADR-1456)");
+        }
         ImGui::PopID();
     }
     draw_controller_events(whole, st);

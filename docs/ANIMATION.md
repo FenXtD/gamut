@@ -59,6 +59,17 @@ Parameter values are runtime state: they are not saved with the scene, and a loa
 
 A state needs exactly one of `clip`, `blend1d` or `blend2d`. Blend spaces are phase-synced: every clip in the space plays at the same normalized time, and one cycle lasts the weighted sum of the clips' durations (each divided by its point `speed`), so a walk and a run blended together keep their footfalls aligned.
 
+That holds only when every clip plants its feet at the same fraction of its cycle. When they do not (a walk starting on the left contact, a run exported from the passing pose), add `"sync_markers": true` to the blend state (ADR-1456; the **Sync Markers** checkbox in the controller editor) and give the clips markers with the same names, from the clip or the controller's `markers` list:
+
+```json
+"markers": [ { "clip": "Walk", "name": "foot_l", "at": 0.0 }, { "clip": "Walk", "name": "foot_r", "at": 0.5 },
+             { "clip": "Run",  "name": "foot_l", "at": 0.3 }, { "clip": "Run",  "name": "foot_r", "at": 0.7 } ],
+"states": [ { "name": "Move", "sync_markers": true, "blend1d": { "parameter": "speed",
+              "points": [ { "clip": "Walk", "at": 0 }, { "clip": "Run", "at": 1 } ] } } ]
+```
+
+The clips then line up by those markers: while the walk goes from `foot_l` to `foot_r`, the run goes from its own `foot_l` to its own `foot_r`, and that stretch lasts the weighted time both clips take for it. Markers count as shared when every clip of the blend has them the same number of times and in the same cyclic order; others still fire events but do not steer the sync. If nothing matches (or a clip is missing), the state logs a warning and blends by phase. Root motion and events follow the synced clips. With sync on, a transition's `exit_time` and `offset` measure the blend's marker cycle, which starts where the first point's clip starts.
+
 ### Transitions
 
 | Field | Meaning |

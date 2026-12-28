@@ -79,6 +79,13 @@ struct ControllerState {
     // Root motion: the root node's horizontal (XZ) travel and yaw are taken out of the pose and
     // moved onto the Animator's entity instead (or reported to scripts), see docs/ANIMATION.md.
     bool root_motion{false};
+    // Sync markers (ADR-1456): a looping blend space lines its clips up by the markers they share
+    // (foot_l, foot_r...) instead of by normalized phase, so a walk whose left foot lands at 0.0
+    // and a run whose left foot lands at 0.3 still plant together while blending. Playback moves
+    // from one shared marker to the next at the blend's weighted segment length, and each clip
+    // samples its own time between those markers. Clips without a matching marker sequence fall
+    // back to phase sync (with a warning). Ignored by single-clip, one-shot and ping-pong states.
+    bool sync_markers{false};
     // Where Studio's controller graph draws the state (ADR-0492); editor layout only, ignored at
     // run time. Saved as "graph": [x, y]; unset states are laid out automatically.
     std::optional<math::Vec2> graph;

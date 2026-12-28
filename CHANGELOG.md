@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: blend spaces can line their clips up by sync markers (`"sync_markers": true` on a blend state, the Sync Markers checkbox in the controller editor): clips that plant the same named foot at different points of their cycle now plant it together while blending, with root motion and events following (ADR-1456).
 - Fixed: Find in Files regular expressions match whole letters in `[...]` classes and ranges (`[é]`, `[À-ÿ]`), with `.` and with `\u00e9` escapes, folded without Match Case (ADR-1455).
 - Changed: an Interactable's highlight also tints its children's sprites and meshes, and a colour a script sets while it is highlighted is kept when focus moves on (ADR-1454).
 - Added: Edit > Rename Selected reads Find as a regular expression with Regex on (`$1` groups in the replacement), finds either case with Match case off, and can turn names lower, UPPER or Title Case (ADR-1453).

@@ -114,6 +114,14 @@ struct ControllerRun {
     std::vector<std::vector<std::int32_t>> clips; // state -> point -> set clip index (-1 missing)
     std::vector<std::uint8_t> loops; // state -> loops (ADR-0588: the state's flag or its clip's)
     std::vector<std::vector<std::vector<PhaseMarker>>> markers; // state -> point -> markers by phase
+    // Sync markers (ADR-1456), per state: empty unless the state lines its clips up by markers.
+    struct SyncTable {
+        // point -> phases of the K shared markers in sync order, unwrapped (strictly increasing,
+        // within one cycle of the first), so sync segment j of point k runs phases[k][j] -> [j + 1].
+        std::vector<std::vector<float>> phases;
+        float origin{0}; // sync position (cycles) where point 0's clip is at time 0
+    };
+    std::vector<SyncTable> sync;
     std::vector<std::vector<float>> thresholds;   // Blend1D states
     std::vector<std::vector<Vec2>> points;        // Blend2D states
     Playback cur, prev;
@@ -336,6 +344,122 @@ std::vector<PhaseMarker> resolve_markers(const Clip& clip, const Controller& own
     return out;
 }
 
+// ---- sync markers (ADR-1456) ----
+
+// Phase (unwrapped cycles) of the clip whose sync table is `t` at sync position `n` (cycles):
+// sync segment j covers n in [j/K, (j+1)/K) of each cycle and maps linearly onto the clip's
+// phases t[j] -> t[j+1] (t[K] = t[0] + 1). Monotonic in n, so differences stay continuous.
+float sync_phase(const std::vector<float>& t, float n) noexcept {
+    const std::size_t k = t.size();
+    const float cycles = std::floor(n);
+    const float s = (n - cycles) * static_cast<float>(k);
+    const std::size_t j = std::min(static_cast<std::size_t>(std::max(s, 0.0f)), k - 1);
+    const float f = s - static_cast<float>(j);
+    const float a = t[j], b = j + 1 < k ? t[j + 1] : t[0] + 1.0f;
+    return cycles + a + (b - a) * f;
+}
+
+// Sync table for one state: the markers every clip of the blend shares, in the same cyclic
+// order and count, become the sync segments. Anything else falls back to phase sync (logged).
+void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
+    ControllerRun::SyncTable& out = r.sync[i];
+    out = {};
+    if (!st.sync_markers || st.motion == MotionType::Clip || r.loops[i] != 1) return;
+    const auto& points = r.markers[i];
+    const auto& clips = r.clips[i];
+    const auto fallback = [&](std::string_view why) {
+        GAMUT_LOG_WARN("animation", "controller {}: state '{}': sync markers off ({}); clips blend by phase", r.path, st.name, why);
+    };
+    if (points.size() < 2) return;
+    for (const std::int32_t ci : clips)
+        if (ci < 0) return; // a missing clip was logged already
+    // Names every clip has, each the same number of times in every clip.
+    std::vector<std::string> shared;
+    for (const PhaseMarker& m : points[0]) {
+        if (std::find(shared.begin(), shared.end(), m.name) != shared.end()) continue;
+        const auto count = [&](const std::vector<PhaseMarker>& ms) {
+            return std::count_if(ms.begin(), ms.end(), [&](const PhaseMarker& x) { return x.name == m.name; });
+        };
+        const auto n0 = count(points[0]);
+        bool everywhere = true;
+        for (std::size_t k = 1; k < points.size() && everywhere; ++k) everywhere = count(points[k]) == n0;
+        if (everywhere) shared.push_back(m.name);
+    }
+    if (shared.empty()) return fallback("the clips share no marker name the same number of times");
+    // Each clip's shared markers in phase order (a marker at the very end of a loop is its start).
+    std::vector<std::vector<std::pair<float, const std::string*>>> seq(points.size());
+    for (std::size_t k = 0; k < points.size(); ++k) {
+        for (const PhaseMarker& m : points[k])
+            if (std::find(shared.begin(), shared.end(), m.name) != shared.end())
+                seq[k].push_back({m.phase >= 1.0f ? 0.0f : m.phase, &m.name});
+        std::stable_sort(seq[k].begin(), seq[k].end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+    const std::size_t K = seq[0].size();
+    out.phases.assign(points.size(), {});
+    for (std::size_t k = 0; k < points.size(); ++k) {
+        // The rotation of clip k's sequence that names the same markers as clip 0's, preferring
+        // the one whose first marker lies closest in phase (repeated patterns such as L R L R).
+        std::size_t best = K;
+        float best_gap = 2.0f;
+        for (std::size_t rot = 0; rot < K; ++rot) {
+            bool same = true;
+            for (std::size_t j = 0; j < K && same; ++j) same = *seq[k][(j + rot) % K].second == *seq[0][j].second;
+            if (!same) continue;
+            float gap = std::fabs(seq[k][rot].first - seq[0][0].first);
+            gap = std::min(gap, 1.0f - gap);
+            if (gap < best_gap) {
+                best_gap = gap;
+                best = rot;
+            }
+        }
+        if (best == K) {
+            out = {};
+            return fallback(std::format("clip {} has the shared markers in a different order", k));
+        }
+        std::vector<float>& t = out.phases[k];
+        t.reserve(K);
+        for (std::size_t j = 0; j < K; ++j) {
+            float p = seq[k][(j + best) % K].first;
+            while (!t.empty() && p < t.back()) p += 1.0f;
+            t.push_back(p);
+        }
+        constexpr float kMinGap = 1e-4f;
+        for (std::size_t j = 0; j < K; ++j) {
+            const float next = j + 1 < K ? t[j + 1] : t[0] + 1.0f;
+            if (!(next - t[j] > kMinGap)) {
+                out = {};
+                return fallback(std::format("clip {} has two shared markers at the same time", k));
+            }
+        }
+    }
+    // Origin: the sync position where point 0's clip is at time 0, so entering the state at
+    // normalized time 0 starts its first clip from the beginning as without sync.
+    const std::vector<float>& t0 = out.phases[0];
+    const float x = t0[0] > 0.0f ? 1.0f : 0.0f; // phase 0 inside [t0[0], t0[0] + 1)
+    for (std::size_t j = 0; j < K; ++j) {
+        const float a = t0[j], b = j + 1 < K ? t0[j + 1] : t0[0] + 1.0f;
+        if (x >= a && x < b) {
+            out.origin = (static_cast<float>(j) + (x - a) / (b - a)) / static_cast<float>(K);
+            break;
+        }
+    }
+}
+
+// The sync table of a playback's state, or null when it blends by phase.
+const ControllerRun::SyncTable* sync_of(const ControllerRun& r, std::int32_t state) noexcept {
+    const auto i = static_cast<std::size_t>(state);
+    if (state < 0 || i >= r.sync.size() || r.sync[i].phases.empty()) return nullptr;
+    return &r.sync[i];
+}
+
+// Unwrapped phase of point `k` of a playback at normalized time `norm`: its sync-marker phase,
+// or `norm` itself without sync.
+float point_cycle(const ControllerRun& r, std::int32_t state, std::size_t k, float norm) noexcept {
+    const ControllerRun::SyncTable* sy = sync_of(r, state);
+    if (!sy || k >= sy->phases.size()) return norm;
+    return sync_phase(sy->phases[k], norm + sy->origin);
+}
+
 // Resolves clip names against the model (serial: logs each missing clip once per binding).
 // Resolves one machine's clip names; marks the nodes its clips animate in `animated`. Markers come
 // from the clips and from `owner` (the base controller, whose markers layers share).
@@ -370,6 +494,8 @@ void resolve_run_clips(ControllerRun& r, const AnimationSet* set, std::vector<st
                                set->clips[static_cast<std::size_t>(r.clips[i][0])].loop == ClipLoop::PingPong;
         r.loops[i] = ping_pong ? 2 : loop ? 1 : 0;
     }
+    r.sync.assign(c.states.size(), {});
+    for (std::size_t i = 0; i < c.states.size(); ++i) resolve_sync(r, i, c.states[i]);
 }
 
 // Whether state `state` of run `r` loops: resolved per model by resolve_run_clips (ADR-0588).
@@ -555,8 +681,8 @@ bool accumulate_root(ControllerRun& r, const AnimationSet& set, const Playback& 
         const Clip& clip = set.clips[static_cast<std::size_t>(clips[k])];
         const RootSample start = root_at(clip, rest, root, 0);
         const bool pp = state_ping_pong(r, pb.state);
-        const RootSample p0 = root_cycle(clip, rest, root, pb.last, state_loops(r, pb.state), pp);
-        const RootSample p1 = root_cycle(clip, rest, root, pb.norm, state_loops(r, pb.state), pp);
+        const RootSample p0 = root_cycle(clip, rest, root, point_cycle(r, pb.state, k, pb.last), state_loops(r, pb.state), pp);
+        const RootSample p1 = root_cycle(clip, rest, root, point_cycle(r, pb.state, k, pb.norm), state_loops(r, pb.state), pp);
         Vec3 d = p1.pos - p0.pos;
         d.y = 0; // vertical motion stays in the pose
         // Express the travel relative to where the character faced at p0 (its yaw so far has
@@ -627,6 +753,83 @@ float state_weights(ControllerRun& r, const AnimationSet* set, std::int32_t stat
     return d;
 }
 
+// Moves a synced playback (ADR-1456) by `seconds` of state time (negative: backward). Sync
+// segment j lasts the weighted sum of every clip's time between shared markers j and j + 1, so
+// the blend steps from one footfall to the next at the speed its weights give, and each clip
+// covers its own stretch between the same two markers. r.weights must be current.
+float advance_synced(const ControllerRun& r, const AnimationSet* set, std::int32_t state, const ControllerRun::SyncTable& sy,
+                     float norm, float seconds) {
+    const std::size_t K = sy.phases[0].size();
+    const ControllerState& st = r.ctrl->states[static_cast<std::size_t>(state)];
+    const auto& clips = r.clips[static_cast<std::size_t>(state)];
+    std::array<float, 64> seg_buf{};
+    std::vector<float> seg_heap;
+    float* seg = seg_buf.data();
+    if (K > seg_buf.size()) {
+        seg_heap.assign(K, 0.0f);
+        seg = seg_heap.data();
+    }
+    float cycle = 0;
+    for (std::size_t j = 0; j < K; ++j) {
+        float dj = 0;
+        for (std::size_t k = 0; k < r.weights.size() && k < clips.size() && k < sy.phases.size(); ++k) {
+            const float w = r.weights[k];
+            if (!(w > 0)) continue;
+            const std::vector<float>& t = sy.phases[k];
+            const float span = (j + 1 < K ? t[j + 1] : t[0] + 1.0f) - t[j];
+            const float speed = st.points.empty() ? 1.0f : st.points[k].speed;
+            const float cd = clip_duration(set, clips[k]);
+            dj += w * span * (speed > 0 ? cd / speed : cd);
+        }
+        seg[j] = dj;
+        cycle += dj;
+    }
+    if (!(cycle > 0) || !std::isfinite(seconds) || seconds == 0.0f) return norm;
+    // Position as a whole sync segment index g and the fraction u through it.
+    const double pos = (static_cast<double>(norm) + sy.origin) * static_cast<double>(K);
+    auto g = static_cast<std::int64_t>(std::floor(pos));
+    double u = pos - static_cast<double>(g);
+    double rem = seconds;
+    if (std::fabs(rem) >= cycle) { // whole cycles first
+        const double whole = std::trunc(rem / cycle);
+        g += static_cast<std::int64_t>(whole) * static_cast<std::int64_t>(K);
+        rem -= whole * cycle;
+    }
+    const auto seg_of = [&](std::int64_t gi) {
+        const std::int64_t m = gi % static_cast<std::int64_t>(K);
+        return seg[static_cast<std::size_t>(m < 0 ? m + static_cast<std::int64_t>(K) : m)];
+    };
+    for (std::size_t guard = 0; rem != 0.0 && guard < 4 * K + 4; ++guard) {
+        const double dj = seg_of(g);
+        if (rem > 0) {
+            const double need = (1.0 - u) * dj;
+            if (dj <= 0 || rem >= need) {
+                rem -= need;
+                ++g;
+                u = 0;
+            } else {
+                u += rem / dj;
+                rem = 0;
+            }
+        } else {
+            if (u <= 0) {
+                --g;
+                u = 1;
+                continue;
+            }
+            const double need = u * dj;
+            if (dj <= 0 || -rem >= need) {
+                rem += need;
+                u = 0;
+            } else {
+                u += rem / dj;
+                rem = 0;
+            }
+        }
+    }
+    return static_cast<float>((static_cast<double>(g) + u) / static_cast<double>(K) - sy.origin);
+}
+
 void advance_playback(ControllerRun& r, const AnimationSet* set, const AnimatorComponent& a, Playback& pb, float dt) {
     if (pb.state < 0) return;
     pb.last = pb.norm;
@@ -636,6 +839,14 @@ void advance_playback(ControllerRun& r, const AnimationSet* set, const AnimatorC
     if (!st.speed_parameter.empty()) rate *= param_or(r, st.speed_parameter, 1.0f);
     if (!std::isfinite(rate)) rate = 0;
     const float delta = d > 0 ? dt * rate / d : 0.0f;
+    if (const ControllerRun::SyncTable* sy = sync_of(r, pb.state)) {
+        pb.norm = advance_synced(r, set, pb.state, *sy, pb.norm, dt * rate);
+        if (std::fabs(pb.norm) > 1024.0f) {
+            pb.norm = frac(pb.norm);
+            pb.last = pb.norm;
+        }
+        return;
+    }
     if (state_loops(r, pb.state)) {
         pb.norm += delta;
         if (std::fabs(pb.norm) > 1024.0f) { // keep float precision (an even count keeps a ping-pong's direction)
@@ -759,8 +970,11 @@ void collect_events(ControllerRun& r, const AnimationSet& set, Playback& pb, flo
                                out);
         return;
     }
-    fire_markers(r.markers[si][static_cast<std::size_t>(lead)], pb.last, pb.norm, state_loops(r, pb.state), inclusive, weight, clip.name,
-                 st.name, layer, out);
+    // Synced blends (ADR-1456): the leader's markers at its own phases, so a shared footfall
+    // fires once however the weights move.
+    const auto lk = static_cast<std::size_t>(lead);
+    fire_markers(r.markers[si][lk], point_cycle(r, pb.state, lk, pb.last), point_cycle(r, pb.state, lk, pb.norm),
+                 state_loops(r, pb.state), inclusive, weight, clip.name, st.name, layer, out);
 }
 
 // Plain clip playback: the clip's own markers passed while its time moved by `delta` from `t0`.
@@ -802,10 +1016,13 @@ void sample_state(ControllerRun& r, const AnimationSet& set, const Playback& pb,
             ++contributors;
             only = i;
         }
+    // Synced blends (ADR-1456): each clip at its own phase between the shared markers.
+    const bool synced = phase_override < 0 && sync_of(r, pb.state) != nullptr;
+    const auto clip_phase = [&](std::size_t k) { return synced ? frac(point_cycle(r, pb.state, k, pb.norm)) : phase; };
     if (contributors == 1) {
         if (const std::int32_t ci = clips[only]; ci >= 0) {
             const Clip& clip = set.clips[static_cast<std::size_t>(ci)];
-            channels += sample(clip, phase * clip.duration, out, set.nodes, r.max_lod);
+            channels += sample(clip, clip_phase(only) * clip.duration, out, set.nodes, r.max_lod);
         }
         return;
     }
@@ -819,7 +1036,7 @@ void sample_state(ControllerRun& r, const AnimationSet& set, const Playback& pb,
         for (std::size_t i = 0; i < n; ++i) tmp[i] = base(i);
         if (const std::int32_t ci = clips[k]; ci >= 0) {
             const Clip& clip = set.clips[static_cast<std::size_t>(ci)];
-            channels += sample(clip, phase * clip.duration, tmp, set.nodes, r.max_lod);
+            channels += sample(clip, clip_phase(k) * clip.duration, tmp, set.nodes, r.max_lod);
         }
         for (std::size_t i = 0; i < n; ++i) {
             NodePose& o = out[i];
