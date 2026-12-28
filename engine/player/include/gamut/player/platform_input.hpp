@@ -21,6 +21,10 @@ public:
     // Multiplies positions and deltas after the origin is removed: the editor's game view shows a
     // fixed-resolution image scaled to fit, so the game still sees its own pixel coordinates.
     void set_mouse_scale(math::Vec2 scale) noexcept { scale_ = scale; }
+    // A game position back in the platform's mouse coordinates (the inverse of the two above).
+    [[nodiscard]] math::Vec2 to_platform(math::Vec2 game) const noexcept {
+        return {game.x / (scale_.x != 0 ? scale_.x : 1.0f) + origin_.x, game.y / (scale_.y != 0 ? scale_.y : 1.0f) + origin_.y};
+    }
     // The platform whose system clipboard text fields copy to and paste from (none: no clipboard).
     void set_clipboard_platform(platform::Platform* platform) noexcept { platform_ = platform; }
 
@@ -58,6 +62,10 @@ public:
     }
 
     std::string_view text_input() const override { return enabled_ ? std::string_view(state_->text_input()) : std::string_view{}; }
+    std::string_view text_composition() const override {
+        return enabled_ ? std::string_view(state_->composition()) : std::string_view{};
+    }
+    std::size_t text_composition_cursor() const override { return enabled_ ? state_->composition_cursor() : 0; }
 
     std::string clipboard_text() const override { return enabled_ && platform_ ? platform_->clipboard() : std::string{}; }
     void set_clipboard_text(std::string_view utf8) const override {

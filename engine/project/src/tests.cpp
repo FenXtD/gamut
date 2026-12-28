@@ -188,6 +188,11 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
                     s.input().add_text(q["text"].as_string_or(""));
                     continue;
                 }
+                if (op == "compose") { // an IME reading, kept until the next compose
+                    const std::string text = q["text"].as_string_or("");
+                    s.input().set_composition(text, static_cast<std::size_t>(std::max(0.0, q["cursor"].as_number(0))));
+                    continue;
+                }
                 const std::string control = q["control"].as_string_or("");
                 auto b = gameplay::parse_binding(control);
                 if (!b) {

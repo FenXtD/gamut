@@ -298,7 +298,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 
 ## input
 
-Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input inside a script reads the client that owns the entity: on the server that is the keys, mouse buttons, motion, wheel and pointer position (in the client's window pixels), one merged gamepad, up to ten touches and the text it typed that the client sent. Typing is sent 64 bytes a frame; a longer burst, such as a paste, arrives over the next few frames in order.
+Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input inside a script reads the client that owns the entity: on the server that is the keys, mouse buttons, motion, wheel and pointer position (in the client's window pixels), one merged gamepad, up to ten touches, the text it typed and what its IME is composing, as the client sent them. Typing is sent 64 bytes a frame; a longer burst, such as a paste, arrives over the next few frames in order.
 
 - `input.down(key) -> boolean`: held.
 - `input.pressed(key) -> boolean`: went down this frame.
@@ -310,6 +310,7 @@ Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input
 - `input.mouse_delta() -> dx, dy`: movement this frame.
 - `input.mouse_wheel() -> number`: wheel notches this frame (positive away from the user).
 - `input.text() -> string`: UTF-8 text typed this frame (`""` when none), for custom name entry or chat boxes.
+- `input.composition() -> (string, number)`: what an input method is composing (a pinyin or kana reading before it is converted; `""` when nothing is) and how many bytes of it come before its cursor. It is not typed yet: the converted text arrives through `input.text()` on the frame the composition clears. Show it at your own caret in a custom text box. UI text fields already do. In a network session the server sees the client's composition too.
 - `input.capture_mouse(on = true)`: hides and locks the cursor for mouse look; Escape releases it.
 - `input.mouse_captured() -> boolean`
 - `input.touch_count() -> number`
@@ -648,7 +649,7 @@ The context `t`:
 - `t:wait_until(fn, frames = T.timeout, message?)`: calls `fn` every frame until it returns a truthy value; fails after `frames` frames.
 - `t:press(control, frames = 1)`: holds a control for that many frames, then releases it. `t:hold(control)` and `t:release(control)` keep it down until released. Controls are binding names: `Space`, `A`, `Left`, `Mouse.Left`, `Pad.South`, `Pad.LeftX+` / `Pad.LeftX-`. Input changes take effect on the next frame.
 - `t:axis(control, value)`: sets a gamepad stick or trigger (`Pad.LeftX`, `Pad.RightY`, `Pad.LeftTrigger`) to an analog value from -1 to 1; it stays until `t:release(control)` or `t:axis(control, 0)`.
-- `t:mouse_to(x, y)`, `t:mouse_by(dx, dy)`: move the mouse to a window position or by an offset in pixels, so `input.mouse_position()` and `input.mouse_delta()` see it; `t:scroll(notches)` turns the wheel and `t:type(text)` types UTF-8 text (`input.text()`, UI text fields) for one frame.
+- `t:mouse_to(x, y)`, `t:mouse_by(dx, dy)`: move the mouse to a window position or by an offset in pixels, so `input.mouse_position()` and `input.mouse_delta()` see it; `t:scroll(notches)` turns the wheel and `t:type(text)` types UTF-8 text (`input.text()`, UI text fields) for one frame. `t:compose(text, cursor?)` sets what an IME is composing (`input.composition()`, drawn in the edited field) until the next `t:compose`, with the cursor a byte offset that defaults to the end. `t:compose("")` ends it.
 - `t:log(...)`: adds a line to the case's output (shown with failures, in the Test Runner and in JUnit `system-out`).
 - `t.frame`, `t.time`: frames and game seconds since the case started.
 

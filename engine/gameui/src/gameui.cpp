@@ -69,6 +69,12 @@ struct UiFrame {
     std::array<std::uint32_t, 4> held{}; // updates Backspace/Delete/Left/Right have been held (key repeat)
     std::uint32_t blink{0};       // updates since the last edit (caret blink phase)
     TextHistory history;          // undo / redo for the edited field (ADR-0287)
+    // What the IME is composing for the edited field (drawn at the caret, not part of the text)
+    // and its cursor as a byte offset into it.
+    std::string composition;
+    std::size_t composition_cursor{0};
+    // Where the renderer drew the edited field's caret line, for the IME candidate window.
+    std::optional<TextInputArea> input_area;
     // Pointer selection (ADR-0280): caret stops reported by the renderer per field, whether the
     // pointer is dragging a selection, and multi-click detection (updates, position, count).
     std::unordered_map<std::uint64_t, std::vector<CaretStop>> stops;
@@ -455,9 +461,18 @@ void edit_text(Scene& scene, UiFrame& f, const gameplay::InputSource& in) {
     const std::string_view typed_text = in.text_input();
     insert(typed_text);
     typed = changed;
+    // While an IME composes, its keys (Backspace in the reading, arrows through the candidates,
+    // Enter to convert, Escape to cancel) belong to it, not to the field.
+    const bool composing = !in.text_composition().empty();
+    f.composition = ti->password ? std::string{} : std::string(in.text_composition());
+    f.composition_cursor = std::min(in.text_composition_cursor(), f.composition.size());
+    if (composing) {
+        fire = {};
+        f.blink = 0;
+    }
     // Undo (Ctrl+Z) and redo (Ctrl+Y, Ctrl+Shift+Z) restore text, caret and selection.
     bool restored = false;
-    if (ctrl && !changed) {
+    if (ctrl && !changed && !composing) {
         const bool redo = in.key_pressed("Y") || (shift && in.key_pressed("Z"));
         const bool undo = !redo && in.key_pressed("Z");
         auto& from = undo ? hist.undo : hist.redo;
@@ -472,7 +487,7 @@ void edit_text(Scene& scene, UiFrame& f, const gameplay::InputSource& in) {
             changed = restored = true;
         }
     }
-    if (ctrl && !restored) {
+    if (ctrl && !restored && !composing) {
         // Clipboard and select-all. Password fields never copy their text out.
         if (in.key_pressed("A")) a = 0, c = t.size(), moved = true;
         if ((in.key_pressed("C") || in.key_pressed("X")) && a != c && !ti->password)
@@ -520,8 +535,8 @@ void edit_text(Scene& scene, UiFrame& f, const gameplay::InputSource& in) {
         if (!shift && a != c) move_to(sel_hi());
         else move_to(ctrl ? next_word(t, c) : next_cp(t, c));
     }
-    if (in.key_pressed("Home")) move_to(0);
-    if (in.key_pressed("End")) move_to(t.size());
+    if (!composing && in.key_pressed("Home")) move_to(0);
+    if (!composing && in.key_pressed("End")) move_to(t.size());
     if (changed && !restored) {
         // One kind of edit per step: plain typing, or single-character Backspace/Delete. Word
         // deletes (Ctrl), selection replacement, cut and paste are steps of their own.
@@ -545,6 +560,7 @@ void edit_text(Scene& scene, UiFrame& f, const gameplay::InputSource& in) {
     if (changed || moved) f.blink = 0;
     const Entity field = f.editing;
     if (changed) emit(scene, field, ti->action, UiEventKind::Changed, 0, t);
+    if (composing) return;
     if (in.key_pressed("Enter")) {
         emit(scene, field, ti->action, UiEventKind::Submitted, 0, t);
         f.editing = {};
@@ -1132,6 +1148,10 @@ void update(Scene& scene, const gameplay::InputSource* input) {
         // Text editing takes the keyboard; otherwise focused sliders step with Left/Right.
         const bool typing = !f.editing.is_null();
         if (typing) edit_text(scene, f, *input);
+        if (f.editing.is_null()) {
+            f.composition.clear();
+            f.input_area.reset();
+        }
         if (!typing && !f.focus.is_null()) {
             if (const auto* sl = w.get<UiSliderComponent>(f.focus)) {
                 const float step = sl->step > 0 ? sl->step : (sl->max_value - sl->min_value) / 20.0f;
@@ -1288,6 +1308,12 @@ bool set_value(Scene& scene, Entity widget, float value) {
 }
 
 void set_link_spans(Scene& scene, std::vector<LinkSpan> spans) { frame_of(scene).links = std::move(spans); }
+
+void set_text_input_area(Scene& scene, std::optional<TextInputArea> area) {
+    UiFrame& f = frame_of(scene);
+    f.input_area = f.editing.is_null() ? std::nullopt : area;
+}
+std::optional<TextInputArea> text_input_area(Scene& scene) { return frame_of(scene).input_area; }
 
 const LinkSpan* link_at(Scene& scene, math::Vec2 p) {
     const UiFrame& f = frame_of(scene);
@@ -1544,7 +1570,15 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
                 const std::size_t anchor = std::min(f.anchor, ti->text.size());
                 d.caret = drawn(caret);
                 d.caret_visible = (f.blink / 30) % 2 == 0;
-                if (anchor != caret) {
+                if (!f.composition.empty() && !ti->password) {
+                    // The IME's reading sits at the caret, underlined, with the caret at its cursor;
+                    // the selection it will replace is not highlighted meanwhile.
+                    d.text.insert(caret, f.composition);
+                    d.composition_begin = static_cast<int>(caret);
+                    d.composition_end = static_cast<int>(caret + f.composition.size());
+                    d.caret = static_cast<int>(caret + f.composition_cursor);
+                    d.color = with_opacity(ti->color, st->opacity);
+                } else if (anchor != caret) {
                     d.selection_begin = drawn(std::min(anchor, caret));
                     d.selection_end = drawn(std::max(anchor, caret));
                     d.selection_color = with_opacity(ti->selection_color, st->opacity);

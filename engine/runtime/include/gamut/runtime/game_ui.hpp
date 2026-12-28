@@ -13,6 +13,7 @@
 #include "gamut/text/text.hpp"
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -93,6 +94,7 @@ private:
     std::vector<gameui::TextRun> runs_;
     std::vector<std::pair<scene::Entity, std::vector<gameui::CaretStop>>> caret_stops_; // this frame's text fields
     std::vector<gameui::LinkSpan> link_spans_; // this frame's rich-text links (ADR-1458)
+    std::optional<gameui::TextInputArea> input_area_; // the edited field's caret line, for the IME
     std::vector<gameui::DrawItem> items_;
 };
 

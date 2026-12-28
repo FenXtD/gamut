@@ -223,6 +223,7 @@ struct Rect {
     float x{0}, y{0}, w{0}, h{0};
     [[nodiscard]] bool contains(math::Vec2 p) const noexcept { return p.x >= x && p.y >= y && p.x < x + w && p.y < y + h; }
     [[nodiscard]] Rect intersect(const Rect& o) const noexcept;
+    friend bool operator==(const Rect&, const Rect&) = default;
 };
 
 // Runtime state written by layout/update (not serialized).
@@ -283,6 +284,10 @@ struct DrawItem {
     int selection_begin{-1};    // text fields: selected byte range [begin, end) of `text`, else -1
     int selection_end{-1};
     math::Color selection_color;
+    // Text fields while an IME composes: the composed reading's byte range in `text` (drawn
+    // underlined at the caret; not part of the field's text yet), else -1.
+    int composition_begin{-1};
+    int composition_end{-1};
     bool scroll_to_caret{false};// single-line field: shift left so the caret stays visible
     TextDirection direction{TextDirection::Auto};
 };
@@ -397,6 +402,18 @@ struct LinkSpan {
     Rect rect;
 };
 void set_link_spans(scene::Scene& scene, std::vector<LinkSpan> spans);
+
+// The caret line of the field being edited, in the renderer's pixels, so hosts can tell the
+// platform where to open the IME candidate list (Window::set_text_input_area). `cursor` is the
+// caret's x offset inside `rect`. The game UI renderer reports it each frame it draws the field;
+// it is empty when nothing is edited or nothing has been drawn.
+struct TextInputArea {
+    Rect rect;
+    float cursor{0};
+    friend bool operator==(const TextInputArea&, const TextInputArea&) = default;
+};
+void set_text_input_area(scene::Scene& scene, std::optional<TextInputArea> area);
+[[nodiscard]] std::optional<TextInputArea> text_input_area(scene::Scene& scene);
 // The link under screen point `p` (topmost text first), or nullptr.
 [[nodiscard]] const LinkSpan* link_at(scene::Scene& scene, math::Vec2 p);
 // A link of a rich text by its text entity and id (ADR-1461); a null `text` means none.

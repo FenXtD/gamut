@@ -308,7 +308,14 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
             for (float& x : xs) x += shift;
         }
     }
-    if (field && d.text.size() <= kMaxCaretStopBytes) {
+    if (d.caret >= 0 && field) {
+        // The IME candidate list opens under this line, next to the caret.
+        const float ly = std::floor(top + L.line_height * static_cast<float>(caret_line) + 0.5f);
+        input_area_ = gameui::TextInputArea{{d.rect.x, ly, d.rect.w, L.line_height}, xs[caret_line] + caret_px - d.rect.x};
+    }
+    // While an IME composes, the drawn text holds its reading too, so this frame's stops would not
+    // match the field's text; the last frame's stay in use.
+    if (field && d.composition_begin < 0 && d.text.size() <= kMaxCaretStopBytes) {
         // Every caret position of a text field, for pointer placement and drag selection (ADR-0280).
         std::vector<gameui::CaretStop> stops;
         for (std::uint32_t off = 0;;) {
@@ -394,6 +401,24 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
         }
     }
     pass(0, 0, nullptr);
+    if (d.composition_begin >= 0 && d.composition_end > d.composition_begin) {
+        // The IME's reading: underlined per line between the visual caret positions of its ends.
+        const auto b = static_cast<std::uint32_t>(d.composition_begin), e = static_cast<std::uint32_t>(d.composition_end);
+        const std::size_t lb = text::line_of(L, b), le = text::line_of(L, e);
+        const float thick = std::max(1.0f, std::round(L.em * 0.06f));
+        const ImU32 col = to_imgui(d.color);
+        for (std::size_t i = lb; i <= le && i < L.lines.size(); ++i) {
+            const float x0 = i == lb ? text::caret_x(L, i, b) : 0.0f;
+            const float x1 = i == le ? text::caret_x(L, i, e) : L.lines[i].width;
+            const float y = std::floor(top + L.line_height * static_cast<float>(i) + 0.5f) + std::round(L.ascent + L.em * 0.1f);
+            const float l = std::max(std::floor(xs[i] + std::min(x0, x1) + 0.5f), d.rect.x);
+            const float r = std::min(std::floor(xs[i] + std::max(x0, x1) + 0.5f), d.rect.x + d.rect.w);
+            if (r > l) {
+                dl->AddRectFilled({l, y}, {r, y + thick}, col);
+                ++stats.decorations;
+            }
+        }
+    }
     if (d.rich) {
         // <link> spans (ADR-1458): per line, each visual stretch of glyphs from one link, as tall as
         // the line, clipped like the text.
@@ -450,8 +475,10 @@ Result<GameUiStats> GameUiRenderer::render(rhi::CommandBuffer& cmd, scene::Scene
     gameui::build_draw_list(scene, items_);
     caret_stops_.clear();
     link_spans_.clear();
+    input_area_.reset();
     if (items_.empty()) {
         gameui::set_link_spans(scene, {});
+        gameui::set_text_input_area(scene, {});
         return stats;
     }
     assets_ = &assets;
@@ -574,6 +601,7 @@ Result<GameUiStats> GameUiRenderer::render(rhi::CommandBuffer& cmd, scene::Scene
     }
     for (auto& [field, stops] : caret_stops_) gameui::set_caret_stops(scene, field, std::move(stops));
     gameui::set_link_spans(scene, std::move(link_spans_));
+    gameui::set_text_input_area(scene, input_area_);
     dl->PopTexture();
     dl->Flags = imgui_flags;
     shared->TexUvWhitePixel = imgui_white;

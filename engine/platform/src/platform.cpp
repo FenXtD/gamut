@@ -138,6 +138,23 @@ Key key_from_name(std::string_view name) noexcept {
     return Key::Unknown;
 }
 
+void InputState::set_composition(std::string_view utf8, int cursor) {
+    composition_.assign(utf8);
+    // Code points to bytes; a cursor past the end (or negative) sits at the end.
+    std::size_t at = composition_.size();
+    if (cursor >= 0) {
+        int seen = 0;
+        for (std::size_t i = 0; i < composition_.size(); ++i) {
+            if ((static_cast<unsigned char>(composition_[i]) & 0xC0) == 0x80) continue;
+            if (seen++ == cursor) {
+                at = i;
+                break;
+            }
+        }
+    }
+    composition_cursor_ = at;
+}
+
 void InputState::begin_frame() noexcept {
     prev_keys_ = keys_;
     key_pressed_ = {};
@@ -201,6 +218,11 @@ bool Window::set_icon(std::span<const std::uint8_t> rgba, int width, int height)
     return ok;
 }
 void Window::set_relative_mouse(bool enabled) { SDL_SetWindowRelativeMouseMode(static_cast<SDL_Window*>(handle_), enabled); }
+void Window::set_text_input_area(math::Vec2 position, math::Vec2 size, int cursor) {
+    const SDL_Rect r{static_cast<int>(position.x), static_cast<int>(position.y), std::max(1, static_cast<int>(size.x)),
+                     std::max(1, static_cast<int>(size.y))};
+    SDL_SetTextInputArea(static_cast<SDL_Window*>(handle_), &r, cursor);
+}
 void Window::set_text_input(bool enabled) {
     if (enabled) SDL_StartTextInput(static_cast<SDL_Window*>(handle_));
     else SDL_StopTextInput(static_cast<SDL_Window*>(handle_));
@@ -546,7 +568,11 @@ std::vector<Event> Platform::poll_events() {
         case SDL_EVENT_TERMINATING: out.push_back({EventType::AppTerminating}); break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: input_.set_key(map_scancode(e.key.scancode), e.type == SDL_EVENT_KEY_DOWN); break;
-        case SDL_EVENT_TEXT_INPUT: input_.add_text(e.text.text); break;
+        case SDL_EVENT_TEXT_INPUT:
+            input_.add_text(e.text.text);
+            input_.set_composition({}, 0); // committed: the composition is gone
+            break;
+        case SDL_EVENT_TEXT_EDITING: input_.set_composition(e.edit.text ? e.edit.text : "", e.edit.start); break;
         case SDL_EVENT_MOUSE_MOTION:
             input_.set_mouse_position({e.motion.x, e.motion.y});
             break;

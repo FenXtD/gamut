@@ -76,6 +76,10 @@ public:
     [[nodiscard]] virtual Touch touch(int /*index*/) const { return {}; }
     // UTF-8 text typed this frame (platform text input events; empty when text input is off).
     [[nodiscard]] virtual std::string_view text_input() const { return {}; }
+    // Text an input method is still composing, shown in the field but not yet typed; empty when
+    // nothing is being composed. The cursor is a byte offset into it.
+    [[nodiscard]] virtual std::string_view text_composition() const { return {}; }
+    [[nodiscard]] virtual std::size_t text_composition_cursor() const { return 0; }
     // System clipboard for text fields (Ctrl+C/X/V). Sources without one keep it empty and drop
     // writes; `set_clipboard_text` is const because UI systems only see a const InputSource.
     [[nodiscard]] virtual std::string clipboard_text() const { return {}; }
@@ -127,6 +131,15 @@ public:
     // UTF-8 text typed this frame (cleared by end_frame).
     void add_text(std::string_view utf8) { text_ += utf8; }
     [[nodiscard]] std::string_view text_input() const override { return text_; }
+    // IME composition (kept across end_frame, like a real IME's). `cursor` is a byte offset,
+    // clamped to the text.
+    void set_composition(std::string_view utf8, std::size_t cursor) {
+        composition_.assign(utf8);
+        composition_cursor_ = std::min(cursor, composition_.size());
+    }
+    void set_composition(std::string_view utf8) { set_composition(utf8, utf8.size()); }
+    [[nodiscard]] std::string_view text_composition() const override { return composition_; }
+    [[nodiscard]] std::size_t text_composition_cursor() const override { return composition_cursor_; }
     // An in-memory clipboard (kept across end_frame).
     [[nodiscard]] std::string clipboard_text() const override { return clipboard_; }
     void set_clipboard_text(std::string_view utf8) const override { clipboard_.assign(utf8); }
@@ -157,6 +170,8 @@ public:
 
 private:
     std::string text_;
+    std::string composition_;
+    std::size_t composition_cursor_{0};
     mutable std::string clipboard_;
     struct Pad {
         bool connected{false};

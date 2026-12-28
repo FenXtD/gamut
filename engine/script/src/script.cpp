@@ -255,7 +255,7 @@ void open_gamut_libs(lua_State* L) {
                                   {"mouse_down", input_mouse_down},
                                   {"mouse_pressed", input_mouse_pressed},
                                   {"mouse_position", input_mouse_position},
-                                  {"mouse_wheel", input_mouse_wheel}, {"mouse_delta", input_mouse_delta}, {"text", input_text},
+                                  {"mouse_wheel", input_mouse_wheel}, {"mouse_delta", input_mouse_delta}, {"text", input_text}, {"composition", input_composition},
                                   {"capture_mouse", input_capture_mouse}, {"mouse_captured", input_mouse_captured},
                                   {"touch_count", input_touch_count}, {"touch", input_touch},
                                   {"axis", input_axis},

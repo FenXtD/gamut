@@ -201,6 +201,17 @@ int input_text(lua_State* L) {
     return 1;
 }
 
+// input.composition() -> text, cursor: what an input method is composing (a pinyin or kana
+// reading before conversion; "" when none) and the bytes before its cursor. It is not typed yet:
+// the converted text arrives through input.text() and the composition clears.
+int input_composition(lua_State* L) {
+    const auto* in = host_of(L).input;
+    const std::string_view t = in ? in->text_composition() : std::string_view{};
+    lua_pushlstring(L, t.data(), t.size());
+    lua_pushinteger(L, in ? static_cast<int>(std::min(in->text_composition_cursor(), t.size())) : 0);
+    return 2;
+}
+
 // input.touch_count() -> fingers currently on the screen
 int input_touch_count(lua_State* L) {
     const auto* in = host_of(L).input;

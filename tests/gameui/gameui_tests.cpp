@@ -1569,3 +1569,74 @@ TEST_CASE("ui: layout stops at 256 levels instead of overflowing the stack (ADR-
     CHECK(s.world().get<UiStateComponent>(chain[100])->order > 0);   // laid out and drawn
     CHECK(s.world().get<UiStateComponent>(chain[100000])->order == 0); // past the limit
 }
+
+TEST_CASE("ui widgets: text fields show an IME composition at the caret and leave its keys alone") {
+    register_components();
+    Scene s;
+    const Entity c = canvas(s);
+    const Entity field = element(s, c, "Chat", corner({0, 0}, {0, 0}, {10, 10}, {300, 44}));
+    UiTextInputComponent ti;
+    ti.action = "chat";
+    ti.text = "ab";
+    s.world().add<UiTextInputComponent>(field, ti);
+    gameplay::ManualInput in;
+    auto step = [&] {
+        update(s, &in);
+        in.end_frame();
+    };
+    step();
+    REQUIRE(begin_editing(s, field));
+    set_text_selection(s, 1, 1); // caret between a and b
+    const auto drawn = [&] {
+        std::vector<DrawItem> items;
+        build_draw_list(s, items);
+        for (const auto& d : items)
+            if (d.kind == DrawItem::Kind::Text && d.entity == field) return d;
+        return DrawItem{};
+    };
+    // A pinyin reading: drawn at the caret, underlined range, caret at the IME's cursor, but not
+    // part of the text and no Changed event.
+    in.set_composition("ni hao", 2);
+    step();
+    auto& text = s.world().get<UiTextInputComponent>(field)->text;
+    CHECK(text == "ab");
+    CHECK(events(s).empty());
+    DrawItem d = drawn();
+    CHECK(d.text == "ani haob");
+    CHECK(d.composition_begin == 1);
+    CHECK(d.composition_end == 7);
+    CHECK(d.caret == 3);
+    // Its keys belong to the IME: Backspace, arrows, Enter and Escape leave the field alone.
+    for (const char* key : {"Backspace", "Left", "Home", "Enter", "Escape"}) {
+        in.set_key(key, true);
+        step();
+        in.set_key(key, false);
+        step();
+    }
+    CHECK(editing(s) == field);
+    CHECK(text == "ab");
+    CHECK(text_selection(s).caret == 1);
+    // Committing: the converted text is typed at the caret and the composition is gone.
+    in.set_composition("");
+    in.add_text("\xe4\xbd\xa0\xe5\xa5\xbd"); // 你好
+    step();
+    CHECK(text == "a\xe4\xbd\xa0\xe5\xa5\xbd" "b");
+    REQUIRE(events(s).size() == 1);
+    CHECK(events(s)[0].kind == UiEventKind::Changed);
+    d = drawn();
+    CHECK(d.composition_begin == -1);
+    CHECK(d.text == text);
+    // Password fields never draw what is being composed.
+    s.world().get<UiTextInputComponent>(field)->password = true;
+    in.set_composition("secret");
+    step();
+    d = drawn();
+    CHECK(d.composition_begin == -1);
+    CHECK(d.text.find("secret") == std::string::npos);
+    // Nothing edited: no area for the IME's candidate list.
+    in.set_composition("");
+    end_editing(s);
+    step();
+    set_text_input_area(s, TextInputArea{{0, 0, 10, 10}, 1});
+    CHECK_FALSE(text_input_area(s).has_value());
+}

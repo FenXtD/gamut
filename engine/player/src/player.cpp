@@ -466,6 +466,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     PlatformInput input((*plat)->input());
     input.set_clipboard_platform((*plat).get());
     bool text_input_on = false;
+    std::optional<gameui::TextInputArea> ime_area; // last area given to the window
     gameplay::Simulation sim;
     // Smooth fixed-step motion on real-time displays (ADR-0432); captures and network sessions
     // keep the exact simulated poses.
@@ -1125,7 +1126,18 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             want_text != text_input_on) {
             (*window)->set_text_input(want_text);
             text_input_on = want_text;
+            ime_area.reset();
         }
+        // The IME candidate list follows the edited field's caret. The UI draws in framebuffer
+        // pixels; the window wants logical points.
+        if (text_input_on)
+            if (const auto area = gameui::text_input_area(scene); area && area != ime_area) {
+                const math::Vec2 pts = (*window)->size(), px = (*window)->pixel_size();
+                const float sx = px.x > 0 ? pts.x / px.x : 1.0f, sy = px.y > 0 ? pts.y / px.y : 1.0f;
+                (*window)->set_text_input_area({area->rect.x * sx, area->rect.y * sy}, {area->rect.w * sx, area->rect.h * sy},
+                                               static_cast<int>(area->cursor * sx));
+                ime_area = area;
+            }
         if (replay) {
             if (!replay->end_tick(scene)) GAMUT_LOG_WARN("player", "replay diverged at {}", replay->mismatch());
         } else if (!o.record.empty()) {

@@ -698,7 +698,19 @@ void Editor::frame(float dt) {
         if (want_text != game_text_input_ && (want_text || !ImGui::GetIO().WantTextInput)) {
             window_->set_text_input(want_text);
             game_text_input_ = want_text;
+            game_ime_area_.reset();
         }
+        // Open the IME candidate list at the game field's caret, mapped from the game view's
+        // pixels to the window like the mouse is mapped the other way.
+        if (game_text_input_ && input_)
+            if (const auto area = gameui::text_input_area(*play_scene_); area && area != game_ime_area_) {
+                const float fb = std::max(ImGui::GetIO().DisplayFramebufferScale.x, 1e-3f);
+                const math::Vec2 a = input_->to_platform({area->rect.x, area->rect.y});
+                const math::Vec2 b = input_->to_platform({area->rect.x + area->rect.w, area->rect.y + area->rect.h});
+                const math::Vec2 c = input_->to_platform({area->rect.x + area->cursor, area->rect.y});
+                window_->set_text_input_area({a.x / fb, a.y / fb}, {(b.x - a.x) / fb, (b.y - a.y) / fb}, static_cast<int>((c.x - a.x) / fb));
+                game_ime_area_ = area;
+            }
     }
     if (stopped) {
         // the game is stopped in the debugger

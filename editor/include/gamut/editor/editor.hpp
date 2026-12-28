@@ -4075,6 +4075,7 @@ private:
     std::string entity_clipboard_; // ADR-1247
     bool hierarchy_focused_{false}; // Ctrl+A / Ctrl+I select entities only from here or the viewport
     bool game_text_input_{false}; // platform text input started for a game text field in play mode
+    std::optional<gameui::TextInputArea> game_ime_area_; // last IME area given to the window for it
     math::Vec2 drag_origin_;
     bool lmb_dragged_{false};
 

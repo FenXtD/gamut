@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: IME composition in UI text fields (drawn underlined at the caret, with the candidate list opened beside the field), `input.composition()` for scripts (script API 1.12), `t:compose()` for project tests, and composition in network input (protocol 11) (ADR-1470).
 - Fixed: text typed or pasted faster than 64 bytes a frame is no longer cut in a network session; the client queues it and sends it over the next frames (ADR-1469).
 - Added: `IKConstraint.twist_limits` caps how much of the shared twist each joint above the end takes, per joint (ADR-1468).
 - Added: controller states pick which clips report markers with `"events"`: the leading clip (default), all weighted clips, or none, with a Marker Events combo in Studio (ADR-1467).

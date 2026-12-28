@@ -107,6 +107,10 @@ struct InputFrame {
     std::uint8_t touch_count{0};
     std::array<gameplay::Touch, 10> touches{}; // kMaxNetTouches
     std::string text;
+    // IME composition: the reading being composed and the bytes before its cursor (protocol 11,
+    // ADR-1470). State, not an event: every frame carries it while it lasts.
+    std::string composition;
+    std::uint8_t composition_cursor{0};
     double view{-1}; // server: session time the client displayed when it sampled this frame
 };
 
@@ -134,6 +138,7 @@ math::Vec2 clamp_pointer(math::Vec2 p) {
 constexpr std::size_t kMaxNetTouches = 10;
 constexpr std::size_t kMaxNetText = 64;
 constexpr std::size_t kMaxQueuedText = 4096;
+constexpr std::size_t kMaxNetComposition = 128; // a long reading; the cursor fits in a byte
 // Length of the longest prefix of `s` that is whole, valid UTF-8 and at most `max` bytes. Returns
 // s.size() when all of it is.
 std::size_t utf8_prefix(std::string_view s, std::size_t max) {
@@ -174,6 +179,11 @@ InputFrame sample(const gameplay::InputSource* in, std::uint32_t seq, std::strin
     f.text = queued.substr(0, take);
     queued.erase(0, take);
     if (!in) return f;
+    {
+        const std::string_view comp = in->text_composition();
+        f.composition = std::string(comp.substr(0, utf8_prefix(comp, kMaxNetComposition)));
+        f.composition_cursor = static_cast<std::uint8_t>(utf8_prefix(f.composition, std::min(in->text_composition_cursor(), f.composition.size())));
+    }
     for (std::size_t i = 0; i < kKeyCount; ++i)
         if (in->key_down(kKeys[i])) f.keys.set(static_cast<int>(i));
     for (int b = 0; b < 8; ++b)
@@ -215,6 +225,8 @@ public:
         touch_count_ = f.touch_count;
         touches_ = f.touches;
         text_ = f.text;
+        composition_ = f.composition;
+        composition_cursor_ = f.composition_cursor;
     }
     // A tick without a fresh frame repeats the held keys but not the pointer motion: the late
     // frame still brings its own delta, so the total rotation matches the client's (ADR-1272).
@@ -251,6 +263,8 @@ public:
         return i >= 0 && i < touch_count_ ? touches_[static_cast<std::size_t>(i)] : gameplay::Touch{};
     }
     [[nodiscard]] std::string_view text_input() const override { return text_; }
+    [[nodiscard]] std::string_view text_composition() const override { return composition_; }
+    [[nodiscard]] std::size_t text_composition_cursor() const override { return composition_cursor_; }
     [[nodiscard]] bool mouse_released(int b) const override {
         return b >= 0 && b < 8 && !((mouse_ >> b) & 1) && ((prev_mouse_ >> b) & 1);
     }
@@ -273,6 +287,8 @@ private:
     math::Vec2 delta_{};
     float wheel_{0};
     math::Vec2 pointer_{};
+    std::string composition_; // held, like the keys, until a frame changes it
+    std::size_t composition_cursor_{0};
     std::uint8_t touch_count_{0};
     std::array<gameplay::Touch, kMaxNetTouches> touches_{};
     std::string text_;
@@ -1366,7 +1382,7 @@ struct NetServer::Impl {
             // 1: gamepad, 2: mouse motion (protocol 8), 4: wheel, 8: pointer position (protocol 9),
             // 16: touches, 32: typed text (protocol 10)
             const std::uint8_t flags = r.u8();
-            if (flags > 63) return violation(c, "malformed input");
+            if (flags > 127) return violation(c, "malformed input");
             if (flags & 1) {
                 frames[i].pad = true;
                 frames[i].pad_buttons = static_cast<std::uint16_t>(r.u16() & ((1u << gameplay::kGamepadButtonCount) - 1));
@@ -1405,6 +1421,15 @@ struct NetServer::Impl {
                 std::string text = r.str(kMaxNetText);
                 if (text.empty() || utf8_prefix(text, kMaxNetText) != text.size()) return violation(c, "malformed input");
                 frames[i].text = std::move(text);
+            }
+            if (flags & 64) {
+                std::string comp = r.str(kMaxNetComposition);
+                const std::uint8_t cursor = r.u8();
+                if (comp.empty() || utf8_prefix(comp, kMaxNetComposition) != comp.size() || cursor > comp.size() ||
+                    utf8_prefix(comp, cursor) != cursor)
+                    return violation(c, "malformed input");
+                frames[i].composition = std::move(comp);
+                frames[i].composition_cursor = cursor;
             }
         }
         const double client_time = r.f64();
@@ -2771,8 +2796,9 @@ struct NetClient::Impl {
             const bool pointed = h.pointer.x != 0 || h.pointer.y != 0; // absent = (0, 0)
             const bool touched = h.touch_count > 0;
             const bool typed = !h.text.empty();
+            const bool composing = !h.composition.empty();
             w.u8(static_cast<std::uint8_t>((h.pad ? 1 : 0) | (moved ? 2 : 0) | (scrolled ? 4 : 0) | (pointed ? 8 : 0) |
-                                           (touched ? 16 : 0) | (typed ? 32 : 0)));
+                                           (touched ? 16 : 0) | (typed ? 32 : 0) | (composing ? 64 : 0)));
             if (h.pad) {
                 w.u16(h.pad_buttons);
                 for (const auto a : h.pad_axes) w.u16(static_cast<std::uint16_t>(a));
@@ -2796,6 +2822,10 @@ struct NetClient::Impl {
                 }
             }
             if (typed) w.str(h.text);
+            if (composing) {
+                w.str(h.composition);
+                w.u8(h.composition_cursor);
+            }
         }
         w.f64(now);
         w.u32(snapshot_ack);

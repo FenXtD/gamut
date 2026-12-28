@@ -909,6 +909,46 @@ TEST_CASE("session: a client's touches and typed text reach the server (ADR-1465
     CHECK(s.server->client_diagnostics().at(0).violations == 0);
 }
 
+TEST_CASE("session: an IME composition reaches the server and clears on commit") {
+    Session s(first_person_file(), ServerOptions{});
+    NetClient& a = s.add_client("alice");
+    s.step(60);
+    REQUIRE(a.connected());
+    Peer& pa = *s.peers[0];
+    const Entity remote = s.server_player(s.server->clients()[0].id);
+    auto* routing = s.server_peer.scene.world().resource<gameplay::InputRouting>();
+    REQUIRE(routing);
+    const auto remote_input = [&] { return routing->route(remote, nullptr); };
+    CHECK(remote_input()->text_composition().empty());
+    // A kana reading with the cursor after its first character (3 bytes in).
+    pa.input.set_composition("\xe3\x81\xab\xe3\x81\xbb\xe3\x82\x93", 3); // にほん
+    s.step(10);
+    CHECK(remote_input()->text_composition() == "\xe3\x81\xab\xe3\x81\xbb\xe3\x82\x93");
+    CHECK(remote_input()->text_composition_cursor() == 3);
+    CHECK(remote_input()->text_input().empty()); // composing is not typing
+    s.step(10);
+    CHECK(remote_input()->text_composition_cursor() == 3); // held while it lasts
+    // Conversion commits the text and ends the composition in the same frame.
+    pa.input.set_composition("");
+    pa.input.add_text("\xe6\x97\xa5\xe6\x9c\xac"); // 日本
+    std::string received;
+    for (int i = 0; i < 10; ++i) {
+        s.step();
+        received += std::string(remote_input()->text_input());
+    }
+    CHECK(received == "\xe6\x97\xa5\xe6\x9c\xac");
+    CHECK(remote_input()->text_composition().empty());
+    // An over-long reading is cut at a character boundary; a cursor past it sits at its end.
+    std::string longer;
+    for (int i = 0; i < 60; ++i) longer += "\xc3\xa9"; // 120 bytes
+    longer += longer;                                   // 240 bytes
+    pa.input.set_composition(longer, longer.size());
+    s.step(10);
+    CHECK(remote_input()->text_composition() == longer.substr(0, 128));
+    CHECK(remote_input()->text_composition_cursor() == 128);
+    CHECK(s.server->client_diagnostics().at(0).violations == 0);
+}
+
 TEST_CASE("session: touches and text are clamped before they are sent (ADR-1465)") {
     Session s(first_person_file(), ServerOptions{});
     NetClient& a = s.add_client("alice");

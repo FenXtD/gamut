@@ -74,6 +74,12 @@ public:
     [[nodiscard]] math::Vec2 mouse_delta() const noexcept { return mouse_delta_; }
     [[nodiscard]] float wheel() const noexcept { return wheel_; }
     [[nodiscard]] const std::string& text_input() const noexcept { return text_; }
+    // Text an input method is still composing (a pinyin or kana reading not yet converted),
+    // empty when nothing is being composed. It is not typed text: when the IME commits, the
+    // result arrives through text_input() and the composition clears. The cursor is a byte
+    // offset into it. Kept across frames until the IME changes it.
+    [[nodiscard]] const std::string& composition() const noexcept { return composition_; }
+    [[nodiscard]] std::size_t composition_cursor() const noexcept { return composition_cursor_; }
     [[nodiscard]] const GamepadState& gamepad(std::size_t i) const noexcept { return pads_[i < kMaxGamepads ? i : 0]; }
     // Gamepad buttons/axes as they were before this frame's events (for press/release edges).
     [[nodiscard]] bool gamepad_button_prev(std::size_t pad, GamepadButton b) const noexcept {
@@ -106,6 +112,8 @@ public:
     void add_mouse_motion(math::Vec2 rel) noexcept { mouse_delta_ += rel; }
     void add_wheel(float w) noexcept { wheel_ += w; }
     void add_text(const std::string& t) { text_ += t; }
+    // `cursor` is in code points, as SDL reports it; stored as a byte offset.
+    void set_composition(std::string_view utf8, int cursor);
     GamepadState& gamepad_mut(std::size_t i) noexcept { return pads_[i < kMaxGamepads ? i : 0]; }
     std::vector<TouchPoint>& touches_mut() noexcept { return touches_; }
 
@@ -119,6 +127,8 @@ private:
     math::Vec2 mouse_pos_{}, mouse_delta_{};
     float wheel_{0};
     std::string text_;
+    std::string composition_;
+    std::size_t composition_cursor_{0};
     std::array<GamepadState, kMaxGamepads> pads_{};
     std::array<std::array<bool, static_cast<std::size_t>(GamepadButton::Count)>, kMaxGamepads> prev_pad_buttons_{};
     std::array<std::array<float, static_cast<std::size_t>(GamepadAxis::Count)>, kMaxGamepads> prev_pad_axes_{};
@@ -178,6 +188,9 @@ public:
     bool set_icon(std::span<const std::uint8_t> rgba, int width, int height);
     void set_relative_mouse(bool enabled);
     void set_text_input(bool enabled);
+    // Where the text being edited is, in window coordinates, so the IME puts its candidate list
+    // next to it instead of in a corner of the screen. `cursor` is the caret's x offset in the rect.
+    void set_text_input_area(math::Vec2 position, math::Vec2 size, int cursor);
     [[nodiscard]] void* native() const noexcept { return handle_; } // SDL_Window*, for engine backends only
 
 private:

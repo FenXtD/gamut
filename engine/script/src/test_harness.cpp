@@ -205,6 +205,16 @@ function Context:type(text: string)
     table.insert(H.state.input, { op = "type", text = text })
 end
 
+function Context:compose(text: string, cursor: number?)
+    if type(text) ~= "string" then
+        error("compose() needs a string (\"\" ends the composition)", 2)
+    end
+    if cursor ~= nil and type(cursor) ~= "number" then
+        error("compose() cursor must be a byte offset", 2)
+    end
+    table.insert(H.state.input, { op = "compose", text = text, cursor = cursor or #text })
+end
+
 function Context:log(...: any)
     local parts = {}
     for i = 1, select("#", ...) do
