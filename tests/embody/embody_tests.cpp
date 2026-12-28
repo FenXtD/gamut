@@ -333,6 +333,53 @@ TEST_CASE("embody: quadruped push sweep (measurement, opt-in)") {
     }
 }
 
+TEST_CASE("embody: get_up_after stands a fallen body back up by itself, then it balances again (ADR-1448)") {
+    World w;
+    Body b = humanoid(w.scene);
+    embody::EmbodiedComponent ec;
+    ec.get_up_after = 1.0f;
+    w.scene.world().add<embody::EmbodiedComponent>(b.root, ec);
+    w.run(1.0f);
+    embody::Controller* c = w.bodies.find(b.root);
+    REQUIRE(c);
+    REQUIRE(c->ready());
+    c->hit(*w.physics, static_cast<std::size_t>(c->bone_index(b["Chest"])), {0, 0, -250});
+    bool down = false, rising = false;
+    for (int i = 0; i < 60 * 8 && !rising; ++i) {
+        w.run(1.0f / 60.0f);
+        down |= c->strategy() == Strategy::Down;
+        rising = c->strategy() == Strategy::GettingUp;
+    }
+    REQUIRE(down);
+    REQUIRE(rising);
+    CHECK(c->getting_up());
+    CHECK(std::strcmp(embody::strategy_name(c->strategy()), "getting_up") == 0);
+    CHECK(w.scene.world().get<physics::RagdollComponent>(b.root)->mode == physics::RagdollComponent::Mode::Kinematic);
+    w.run(1.5f); // the 0.8 s blend ends, the ragdoll is powered again
+    CHECK_FALSE(c->getting_up());
+    CHECK(c->telemetry().get_ups == 1);
+    CHECK(w.scene.world().get<physics::RagdollComponent>(b.root)->mode == physics::RagdollComponent::Mode::Powered);
+    w.run(2.0f);
+    const Strategy s = c->strategy();
+    CHECK((s == Strategy::Ankle || s == Strategy::Hip || s == Strategy::Step));
+    CHECK(world_pos(w.scene, b["Head"]).y > 1.5f);
+    CHECK(c->telemetry().falls == 1); // the stale lying perception does not count a second fall
+    // Balancing for real again: a moderate push is absorbed.
+    c->hit(*w.physics, static_cast<std::size_t>(c->bone_index(b["Chest"])), {0, 0, -40});
+    w.run(3.0f);
+    CHECK(world_pos(w.scene, b["Head"]).y > 1.5f);
+    CHECK(c->telemetry().falls == 1);
+}
+
+TEST_CASE("embody: with get_up_after 0 a fallen body stays down") {
+    Rig r(Drive::Embodied);
+    r.w.run(1.0f);
+    r.c->hit(*r.w.physics, static_cast<std::size_t>(r.c->bone_index(r.b["Chest"])), {0, 0, -250});
+    r.w.run(6.0f);
+    CHECK(r.c->strategy() == Strategy::Down);
+    CHECK(r.c->telemetry().get_ups == 0);
+}
+
 TEST_CASE("embody: the Embodied component round-trips through its schema") {
     embody::register_components();
     const auto* schema = scene::find_schema("Embodied");
@@ -343,6 +390,8 @@ TEST_CASE("embody: the Embodied component round-trips through its schema") {
     c.can_step = false;
     c.fatigue_scale = 2.5f;
     c.heal_rate = 0.01f;
+    c.get_up_after = 2.5f;
+    c.get_up_blend = 1.2f;
     embody::EmbodiedComponent back;
     REQUIRE(schema->load(&back, schema->save(&c)).ok());
     CHECK(back == c);

@@ -24,6 +24,10 @@ void register_components() {
                    {.min = 0, .max = 100, .speed = 0.05f, .tooltip = "Multiplies how fast muscles tire; 0 = never", .advanced = true})
             .field(&EmbodiedComponent::heal_rate, "heal_rate",
                    {.min = 0, .max = 10, .speed = 0.005f, .tooltip = "Injury healed per second", .advanced = true})
+            .field(&EmbodiedComponent::get_up_after, "get_up_after",
+                   {.min = 0, .max = 60, .speed = 0.05f, .tooltip = "s lying down before standing back up by itself; 0 = stays down"})
+            .field(&EmbodiedComponent::get_up_blend, "get_up_blend",
+                   {.min = 0.05f, .max = 5, .speed = 0.01f, .tooltip = "s to blend from the lying pose to the animation when getting up", .advanced = true})
             .commit();
     });
 }

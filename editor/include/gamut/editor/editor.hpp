@@ -2302,7 +2302,7 @@ public:
         bool running{false};  // its controller is built and stepping (Play)
         std::string strategy; // embody::strategy_name: "ankle", "hip", "step", "fall", "down", ...
         int steps{0}, total_steps{0};
-        std::uint32_t falls{0}, contacts{0};
+        std::uint32_t falls{0}, contacts{0}, get_ups{0};
         float margin{0}, tilt{0}; // m from the support edge (negative = outside), rad from upright
         std::vector<EmbodyBone> bones;
     };

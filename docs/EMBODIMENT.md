@@ -181,5 +181,7 @@ are scaled for gameplay rather than taken from physiology.
 1. Friction read from the ground contact instead of a constant, and crossover steps.
 2. Walking from the same ladder (SIMBICON-style gait cycle with balance feedback).
 3. Muscle-like torque-angle curves.
-4. A Studio panel that draws the support polygon, XCoM and strategy.
-5. Self-righting and get-up for any morphology.
+4. Viewport drawing of the support polygon and XCoM (the Embodiment panel, ADR-1444, shows the
+   strategy, margin and joint strengths as numbers).
+5. Self-righting for any morphology: the self-driven get-up (`get_up_after`, ADR-1448) blends a
+   kinematic ragdoll to its animation rather than pushing itself up with its limbs.

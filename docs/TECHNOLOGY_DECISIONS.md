@@ -15276,3 +15276,15 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Evidence:** `core_tests` "text search: regular expressions fold letters beyond ASCII (ADR-1447)": `école` finds `ÉCOLE`, `Σ` finds `ς` and `σ`, `\d+ k` finds the Kelvin sign, `istanbul` finds `İstanbul` and `ıstanbul`, `é+!` matches all of `ÉÉé!` (7 bytes from column 1), `^ö{2}$` matches `ÖÖ`, `(ü)(ber)` replaced with `$2-$1` turns `ÜBER` into `BER-Ü`, escapes and classes still work, and Match Case still tells `ÉCOLE` from `école`. All 9 text search cases pass (158 assertions).
 
 **Consequences:** Regex and plain search now agree on case outside classes. Inside `[...]`, non-ASCII letters still match byte by byte and only ASCII folds (KNOWN_LIMITATIONS). Patterns grow (an `i` becomes four alternatives), which costs some speed and stack on very long lines; the 16 KiB line limit of ADR-1431 still applies.
+
+### ADR-1448: Self-driven get-up for embodied characters
+
+**Status:** Accepted
+
+**Context:** An embodied body (ADR-1311) that fell stayed Down until a script called `ragdoll_get_up` (ADR-0158) and then `embody_reset`. Limitations listed "no self-driven get-up". Building it exposed a bug in that script path: `reset_balance` kept the delayed perception history, so the first strategy choices after standing up still saw the body lying down (margin about -1 m), declared a fall and collapsed the powered ragdoll again.
+
+**Decision:** `EmbodiedComponent::get_up_after` (s, default 0 = stays down, saved) and `get_up_blend` (0.8 s). `Embodiment` times how long each managed body has been Down; past `get_up_after` it calls `PhysicsWorld::begin_ragdoll_get_up` and `Controller::begin_get_up`, and the strategy reads the new `Strategy::GettingUp` ("getting_up") while the kinematic ragdoll blends to its animation. When the blend ends it switches a ragdoll that was Powered back to Powered and calls `end_get_up`, which counts `Telemetry::get_ups` and resumes balancing. `reset_balance` now clears the perception history, which fixes the script path as well. Scripts read `get_ups` in `embody_state()`, and the Embodiment panel (ADR-1444) edits the delay and shows the count.
+
+**Tests:** `embody_tests` "get_up_after stands a fallen body back up by itself, then it balances again" (a 250 N s push fells it; getting up while kinematic; powered and balancing afterwards with the head above 1.5 m and a single fall; a later 40 N s push is absorbed) and "with get_up_after 0 a fallen body stays down"; the schema round-trip covers both fields; the script embody test reads `get_ups`.
+
+**Consequences:** The get-up is the animation blend of ADR-0158, not a physical push-up with the limbs, so without a get-up clip the body rises into its rest pose. A failed start (a ragdoll neither Powered nor Passive) is retried after another `get_up_after`.

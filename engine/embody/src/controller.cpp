@@ -158,6 +158,7 @@ const char* strategy_name(Strategy s) {
     case Strategy::Step: return "step";
     case Strategy::Fall: return "fall";
     case Strategy::Down: return "down";
+    case Strategy::GettingUp: return "getting_up";
     }
     return "?";
 }
@@ -197,6 +198,17 @@ void Controller::reset_balance() {
     telemetry_.steps = 0;
     swing_ = {};
     down_timer_ = 0;
+    // Forget what was perceived before (ADR-1448): after a get-up the delayed history still
+    // shows the body lying down and would make the next strategy choice a fall.
+    std::fill(history_.begin(), history_.end(), Perception{});
+    history_head_ = 0;
+}
+
+void Controller::end_get_up() {
+    if (!getting_up_) return;
+    getting_up_ = false;
+    ++telemetry_.get_ups;
+    reset_balance();
 }
 
 void Controller::reset_telemetry() {
@@ -699,7 +711,7 @@ void Controller::update(scene::Scene& scene, physics::PhysicsWorld& world, float
     }
     const auto* rc = scene.world().get<physics::RagdollComponent>(root_);
     if (!rc || rc->mode != physics::RagdollComponent::Mode::Powered) {
-        telemetry_.strategy = Strategy::Inactive;
+        telemetry_.strategy = getting_up_ ? Strategy::GettingUp : Strategy::Inactive;
         return;
     }
     if (telemetry_.strategy == Strategy::Inactive) telemetry_.strategy = Strategy::Ankle;
@@ -734,7 +746,8 @@ void Controller::update(scene::Scene& scene, physics::PhysicsWorld& world, float
     case Strategy::Down:
         fall_reactions();
         break;
-    case Strategy::Inactive: break;
+    case Strategy::Inactive:
+    case Strategy::GettingUp: break;
     }
     // Delayed reactions to hits: a short startle stiffening (Euphoria-style flinch).
     for (auto it = reflexes_.begin(); it != reflexes_.end();) {
@@ -806,6 +819,37 @@ void Embodiment::update(scene::Scene& scene, physics::PhysicsWorld& world, float
     sync(scene);
     std::erase_if(controllers_, [&](const std::unique_ptr<Controller>& c) { return !scene.world().alive(c->root()); });
     for (auto& c : controllers_) c->update(scene, world, dt);
+    drive_get_ups(scene, world, dt);
+}
+
+void Embodiment::drive_get_ups(scene::Scene& scene, physics::PhysicsWorld& world, float dt) {
+    using Mode = physics::RagdollComponent::Mode;
+    for (Managed& m : managed_) {
+        Controller* c = find(m.root);
+        auto* rc = scene.world().get<physics::RagdollComponent>(m.root);
+        if (!c || !rc) continue;
+        if (c->getting_up()) {
+            // The blend ends with the ragdoll kinematic on its animation: power it again and balance.
+            if (world.ragdoll_state(m.root).getting_up) continue;
+            if (m.resume_powered && rc->mode == Mode::Kinematic) rc->mode = Mode::Powered;
+            m.resume_powered = false;
+            c->end_get_up();
+            m.down_for = 0;
+            continue;
+        }
+        if (!(m.config.get_up_after > 0) || c->strategy() != Strategy::Down) {
+            m.down_for = 0;
+            continue;
+        }
+        m.down_for += dt;
+        if (m.down_for < m.config.get_up_after) continue;
+        m.down_for = 0;
+        const bool powered = rc->mode == Mode::Powered;
+        const physics::RagdollGetUp g = world.begin_ragdoll_get_up(scene, m.root, std::clamp(m.config.get_up_blend, 0.05f, 5.0f));
+        if (!g.started) continue; // retried after another get_up_after
+        m.resume_powered = powered;
+        c->begin_get_up();
+    }
 }
 
 namespace {

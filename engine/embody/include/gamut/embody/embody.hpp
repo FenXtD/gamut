@@ -121,7 +121,9 @@ struct Profile {
 
 // ---- controller ----
 
-enum class Strategy : std::uint8_t { Inactive, Ankle, Hip, Step, Fall, Down };
+// GettingUp: a self-driven get-up (EmbodiedComponent::get_up_after, ADR-1448) is blending the
+// kinematic ragdoll back to its animation; balancing resumes when it ends.
+enum class Strategy : std::uint8_t { Inactive, Ankle, Hip, Step, Fall, Down, GettingUp };
 [[nodiscard]] const char* strategy_name(Strategy s);
 
 // What the controller perceives (after the sensory delay).
@@ -144,6 +146,7 @@ struct Telemetry {
     float min_margin{0};          // lowest margin since reset_telemetry
     float max_tilt{0};
     std::uint32_t falls{0};
+    std::uint32_t get_ups{0};     // self-driven get-ups finished (ADR-1448)
     double cost_us{0};            // last update's CPU time (microseconds)
 };
 
@@ -166,6 +169,11 @@ public:
     // Back to balancing after a get-up (physics::PhysicsWorld::begin_ragdoll_get_up).
     void reset_balance();
     void reset_telemetry();
+    // Self-driven get-up (ADR-1448, run by Embodiment for EmbodiedComponent::get_up_after): while
+    // getting up the strategy reads GettingUp; end_get_up counts it and resumes balancing.
+    void begin_get_up() { getting_up_ = true; telemetry_.strategy = Strategy::GettingUp; }
+    void end_get_up();
+    [[nodiscard]] bool getting_up() const { return getting_up_; }
 
     [[nodiscard]] Entity root() const { return root_; }
     [[nodiscard]] bool ready() const { return built_; }
@@ -251,6 +259,7 @@ private:
     float flinch_{0};                     // remaining flinch time
     math::Vec3 fall_dir_;
     float down_timer_{0};
+    bool getting_up_{false};
     float stable_timer_{0};
     Telemetry telemetry_;
 };
@@ -269,6 +278,11 @@ struct EmbodiedComponent {
     bool protect_head{true};     // reach the falling direction with the arms (bodies with arms)
     float fatigue_scale{1};      // multiplies the fatigue rate; 0 = never tires
     float heal_rate{0};          // injury recovered per second
+    // Self-driven get-up (ADR-1448): after lying Down this long (s) the body stands back up by
+    // itself through PhysicsWorld::begin_ragdoll_get_up over get_up_blend seconds, then balances
+    // again. 0 = it stays down until a script calls ragdoll_get_up and embody_reset.
+    float get_up_after{0};
+    float get_up_blend{0.8f};
     friend bool operator==(const EmbodiedComponent&, const EmbodiedComponent&) = default;
 };
 
@@ -293,7 +307,10 @@ private:
     struct Managed {
         Entity root;
         EmbodiedComponent config;
+        float down_for{0};           // s lying Down, for get_up_after
+        bool resume_powered{false};  // the get-up switched a Powered ragdoll to Kinematic
     };
+    void drive_get_ups(scene::Scene& scene, physics::PhysicsWorld& world, float dt);
     std::vector<std::unique_ptr<Controller>> controllers_;
     std::vector<Managed> managed_;
 };

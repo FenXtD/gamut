@@ -48,6 +48,7 @@ const char* strategy_text(const std::string& s) {
     if (s == "step") return "Stepping to catch itself";
     if (s == "fall") return "Falling (protecting itself)";
     if (s == "down") return "Down";
+    if (s == "getting_up") return "Getting up";
     return "Not active";
 }
 
@@ -75,6 +76,7 @@ Editor::EmbodyStatus Editor::embody_status(Entity e) {
     st.steps = t.steps;
     st.total_steps = t.total_steps;
     st.falls = t.falls;
+    st.get_ups = t.get_ups;
     st.contacts = p.contacts;
     st.margin = p.margin;
     st.tilt = p.tilt;
@@ -214,6 +216,8 @@ void Editor::draw_embodiment_panel() {
         drag("Reflex latency", &c->reflex_latency, 0.005f, 0.0f, 0.5f, "%.3f s", "Delay before the body reacts; 0 = the species default");
         drag("Fatigue", &c->fatigue_scale, 0.05f, 0.0f, 10.0f, "x%.2f", "How fast muscles tire; 0 = never");
         drag("Healing", &c->heal_rate, 0.005f, 0.0f, 1.0f, "%.3f /s", "Injury recovered per second");
+        drag("Get up after", &c->get_up_after, 0.05f, 0.0f, 60.0f, c->get_up_after > 0 ? "%.1f s" : "never",
+             "Seconds lying down before it stands back up by itself (ADR-1448); 0 = stays down");
         kit::end_props();
         if (bool v = c->enabled; ImGui::Checkbox("Enabled", &v)) edit("Enabled", [&] { c->enabled = v; });
     }
@@ -227,7 +231,7 @@ void Editor::draw_embodiment_panel() {
         ImGui::TextColored(tk::kTextMuted, playing ? "Waiting for the ragdoll: the body needs a powered Ragdoll to balance."
                                                    : "Press Play to watch it balance and try pushes.");
     } else {
-        const bool upright = st.strategy == "ankle" || st.strategy == "hip" || st.strategy == "step";
+        const bool upright = st.strategy == "getting_up" || st.strategy == "ankle" || st.strategy == "hip" || st.strategy == "step";
         ImGui::TextColored(upright ? tk::kSuccess : tk::kWarning, "%s", strategy_text(st.strategy));
         kit::begin_props();
         const auto row = [](const char* k, const std::string& v) {
@@ -239,7 +243,7 @@ void Editor::draw_embodiment_panel() {
         row("Lean", std::format("{:.0f} deg", st.tilt * 57.29578f));
         row("Feet on ground", std::format("{}", st.contacts));
         row("Steps", std::format("{} now, {} in total", st.steps, st.total_steps));
-        row("Falls", std::format("{}", st.falls));
+        row("Falls", std::format("{} ({} got up)", st.falls, st.get_ups));
         kit::end_props();
 
         ImGui::Spacing();

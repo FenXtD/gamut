@@ -137,7 +137,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:ragdoll_state() -> {valid, mode, bodies, awake, center_of_mass, velocity, pose_error}`
 - `entity:ragdoll_root() -> Entity?`: the Ragdoll whose bone this entity is.
 - `entity:ragdoll_get_up(blend_seconds = 0.4) -> {face_up, position, rotation} | nil, reason`: recovers a fallen ragdoll onto the ground.
-- `entity:embody_state() -> {strategy, steps, total_steps, falls, margin, tilt, center_of_mass, velocity, contacts}?`: an Embodied body's balance; `strategy` is `"ankle"`, `"hip"`, `"step"`, `"fall"`, `"down"` or `"inactive"`, `margin` is metres from the extrapolated centre of mass to the edge of the feet (negative = outside). API 1.5; experimental.
+- `entity:embody_state() -> {strategy, steps, total_steps, falls, margin, tilt, center_of_mass, velocity, contacts, get_ups}?`: an Embodied body's balance; `strategy` is `"ankle"`, `"hip"`, `"step"`, `"fall"`, `"down"`, `"getting_up"` (a self-driven get-up from `get_up_after`, ADR-1448) or `"inactive"`, `get_ups` counts finished self-driven get-ups, `margin` is metres from the extrapolated centre of mass to the edge of the feet (negative = outside). API 1.5; experimental.
 - `entity:embody_hit(bone, impulse)`: pushes one of the body's bones; it reacts after its reflex latency.
 - `entity:embody_injure(bone, amount)`: weakens a bone's joint (0 healthy, 1 no strength).
 - `entity:embody_injury(bone) -> number`: a bone's current injury.

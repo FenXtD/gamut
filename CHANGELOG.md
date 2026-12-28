@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: embodied characters can get back up by themselves: `get_up_after` on Embodied (seconds lying down, 0 = stay down) starts the ragdoll get-up, the strategy reads `getting_up` while it blends, and the body balances again afterwards; `embody_state().get_ups` counts them and the Embodiment panel edits the delay. Fixed: `embody_reset` after a script get-up no longer reads the stale lying perception and falls straight back over (ADR-1448).
 - Changed: Find in Files and `gamut find` regular expressions without Match Case fold letters beyond ASCII like plain searches (`école` finds `ÉCOLE`, `σ` finds `Σ`), and a quantifier after a non-ASCII letter repeats the whole letter (ADR-1447).
 - Added: data tables have `vec2_list` and `vec3_list` column types (vectors separated by `|`); scripts get an array of vectors (ADR-1445).
 - Changed: Studio notifications group a repeated message into its earlier row even when other messages came in between, and a notification can carry up to three buttons (ADR-1446).

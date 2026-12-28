@@ -32,7 +32,7 @@ std::size_t check_bone(lua_State* L, scene::Scene& s, embody::Controller& c, int
 } // namespace
 
 // entity:embody_state() -> {strategy, steps, total_steps, falls, margin, tilt, center_of_mass,
-// velocity, contacts} or nil when the entity is not embodied (yet).
+// velocity, contacts, get_ups} or nil when the entity is not embodied (yet).
 int entity_embody_state(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
@@ -43,7 +43,7 @@ int entity_embody_state(lua_State* L) {
     }
     const auto& t = c->telemetry();
     const auto& p = c->truth();
-    lua_createtable(L, 0, 9);
+    lua_createtable(L, 0, 10);
     lua_pushstring(L, embody::strategy_name(t.strategy));
     lua_setfield(L, -2, "strategy");
     lua_pushinteger(L, t.steps);
@@ -62,6 +62,8 @@ int entity_embody_state(lua_State* L) {
     lua_setfield(L, -2, "velocity");
     lua_pushinteger(L, static_cast<int>(p.contacts));
     lua_setfield(L, -2, "contacts");
+    lua_pushinteger(L, static_cast<int>(t.get_ups));
+    lua_setfield(L, -2, "get_ups");
     return 1;
 }
 

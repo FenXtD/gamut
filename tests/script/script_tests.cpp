@@ -3841,11 +3841,12 @@ local none = scene.find("Ground"):embody_state() == nil
 root:embody_injure(scene.find("LowerLeg.L"), 0.5)
 local inj = root:embody_injury(scene.find("LowerLeg.L"))
 local bad = pcall(function() root:embody_injure(scene.find("Ground"), 0.5) end)
-return { strategy = st.strategy, margin = st.margin, cy = st.center_of_mass.y, contacts = st.contacts,
+return { get_ups = st.get_ups, strategy = st.strategy, margin = st.margin, cy = st.center_of_mass.y, contacts = st.contacts,
          none = none, inj = inj, bad = bad }
 )lua", &s);
     REQUIRE(q.ok());
     CHECK((q.value()["strategy"].as_string() == "ankle" || q.value()["strategy"].as_string() == "hip"));
+    CHECK(q.value()["get_ups"].as_number() == 0.0);
     CHECK(q.value()["margin"].as_number() > 0.0);
     CHECK(q.value()["cy"].as_number() > 0.8);
     CHECK(q.value()["contacts"].as_number() >= 2);
