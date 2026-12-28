@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: traffic turn lanes: on multi-lane approaches only the kerb lane turns towards the kerb and only the inner lane turns across traffic (`turn_lanes` on TrafficNetwork, on by default), and routed cars change lanes ahead of a junction to reach the lane for their turn (ADR-1452).
 - Changed: an Interactable with Line Of Sight is offered when any corner of its bounds is in view, not only its centre, so one half behind a wall or crate can still be used (ADR-1451).
 - Added: the Curve Editor's key bar sets the slopes of every selected key at once (one Slope for User keys, otherwise In and Out), as one undo step (ADR-1450).
 - Added: data tables can have a `base` column (`parent:base`) naming another row; empty cells then read that row's value, through any number of steps, in scripts and in the Data Table Editor, which shows inherited values greyed (ADR-1449).

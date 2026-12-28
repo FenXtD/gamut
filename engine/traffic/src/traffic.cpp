@@ -37,6 +37,11 @@ constexpr float kSafeBraking = 4.0f;     // m/s^2 the car cut in front of may ha
 constexpr float kChangeThreshold = 0.2f; // m/s^2 gain a change must bring
 constexpr float kKerbBias = 0.3f;        // m/s^2 preference for the kerb-side lane
 constexpr float kChangeGap = 1.0f;       // m bumper gap needed in the target lane, front and back
+// Route-driven lane changes (ADR-1452): the route cost of a lane change, and the MOBIL bonus
+// for a change towards the lane the route needs (a penalty for one away from it).
+constexpr float kLaneChangeMetres = 15.0f;
+constexpr float kLaneChangeSeconds = 1.5f;
+constexpr float kRouteBias = 3.0f;       // m/s^2
 constexpr float kAgentHalfWidth = 1.0f;  // m: an obstacle closer than this plus its radius to a lane is in the way (ADR-0290)
 
 Vec3 flat(Vec3 v) noexcept { return {v.x, 0, v.z}; }
@@ -561,11 +566,25 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
         const bool dead_end = list.size() == 1;
         for (std::uint32_t pi = 0; pi < list.size(); ++pi) {
             const std::uint32_t in_road = list[pi].road;
-            for (const std::uint32_t in_lane : arriving(in_road, n)) {
+            const auto& ins = arriving(in_road, n);
+            const auto in_count = static_cast<std::uint32_t>(ins.size());
+            for (const std::uint32_t in_lane : ins) {
                 for (const Incident& outgoing : list) {
                     if (outgoing.road == in_road && !(dead_end && settings.u_turns_at_dead_ends)) continue;
                     const auto& outs = leaving(outgoing.road, n);
                     if (outs.empty()) continue;
+                    if (settings.turn_lanes && list.size() >= 3 && in_count >= 2) {
+                        // Turn lanes (ADR-1452): which way this movement turns, seen from the
+                        // approach (towards the kerb is right in right-hand traffic).
+                        const Lane& from = g.lanes[in_lane];
+                        const Vec3 fwd = safe_normalize(flat(from.points.back() - from.points[from.points.size() - 2]), {0, 0, 1});
+                        const float kerbward = math::dot(outgoing.out, math::cross(fwd, kUp)) * side;
+                        const float ahead = math::dot(outgoing.out, fwd);
+                        const bool straight = ahead > 0.0f && std::abs(kerbward) < 0.5f;
+                        const bool to_kerb = !straight && kerbward > 0.0f && outgoing.road != in_road;
+                        if (to_kerb && from.index != 0) continue;
+                        if (!straight && !to_kerb && from.index + 1 != in_count) continue;
+                    }
                     const std::uint32_t idx = std::min<std::uint32_t>(g.lanes[in_lane].index, static_cast<std::uint32_t>(outs.size() - 1));
                     const std::uint32_t out_lane = outs[idx];
                     const Lane& li = g.lanes[in_lane];
@@ -715,6 +734,7 @@ void register_components() {
             .field(&N::seed, "seed")
             .field(&N::left_hand, "left_hand", {.label = "Drive On Left"})
             .field(&N::green, "green", {.min = 1, .max = 120, .speed = 0.1f, .label = "Green Seconds", .tooltip = "Green time per approach at signalled intersections"})
+            .field(&N::turn_lanes, "turn_lanes", {.label = "Turn Lanes", .tooltip = "Turn towards the kerb from the kerb lane and across traffic from the inner lane only; any lane goes straight"})
             .commit();
     });
 }
@@ -957,6 +977,16 @@ const std::vector<float>& route_table(TrafficWorld& tw, std::uint32_t goal, bool
         const auto [d, l] = open.top();
         open.pop();
         if (d > dist[l]) continue;
+        // A lane change (ADR-1452): neighbours share their start, so reaching this lane's start
+        // from a neighbour's costs the change. Lets routes use turn lanes.
+        for (const std::uint32_t nb : {g.lanes[l].inner, g.lanes[l].outer}) {
+            if (nb == kNone || nb >= g.lanes.size()) continue;
+            const float nd = d + (fastest ? kLaneChangeSeconds : kLaneChangeMetres);
+            if (nd < dist[nb]) {
+                dist[nb] = nd;
+                open.push({nd, nb});
+            }
+        }
         for (const std::uint32_t p : g.lanes[l].prev) {
             const float nd = d + (fastest ? lane_cost(tw, p) : g.lanes[p].length);
             if (nd < dist[p]) {
@@ -1352,7 +1382,26 @@ void update_traffic(scene::Scene& scene, float dt) {
         const auto& c = *agents[self].c;
         const Snap& me = snap[self];
         const Lane& lane = g.lanes[me.lane];
-        if (lane.connector || (lane.inner == kNone && lane.outer == kNone) || lane.length - me.distance < me.speed * kChangeTime + 10.0f) return kNone;
+        if (lane.connector || (lane.inner == kNone && lane.outer == kNone)) return kNone;
+        // Route need (ADR-1452): the route table includes lane changes, so a neighbour that is
+        // cheaper by about a change is the lane the route needs, and one dearer by about a change
+        // leaves it.
+        const std::vector<float>* table = nullptr;
+        if (c.route && !c.arrived && c.goal_lane < g.lanes.size()) table = &route_table(tw, c.goal_lane, c.avoid_traffic);
+        const float change_cost = c.avoid_traffic ? kLaneChangeSeconds : kLaneChangeMetres;
+        const auto route_gain = [&](std::uint32_t target) -> float {
+            if (!table || target >= table->size()) return 0.0f;
+            const float here = (*table)[me.lane], there = (*table)[target];
+            if (there + 0.5f * change_cost < here) return kRouteBias;
+            if (there > here + 0.5f * change_cost) return -kRouteBias;
+            return 0.0f;
+        };
+        const bool needed = route_gain(lane.outer) > 0 || route_gain(lane.inner) > 0;
+        // Late changes only when the route needs them (5 m before the junction at the latest).
+        if (lane.length - me.distance < (needed ? 5.0f : me.speed * kChangeTime + 10.0f)) return kNone;
+        // Nor right after a junction: cars still on the connectors into the target lane are not
+        // visible to the gap checks below (ADR-1452).
+        if (me.distance - me.length < 10.0f) return kNone;
         const float v0 = desired(c, me.lane);
         const Around own = around(me.lane, me.distance, self);
         const float rear = me.distance - me.length;
@@ -1364,7 +1413,7 @@ void update_traffic(scene::Scene& scene, float dt) {
             blocked = own_gap < car_gap;
         }
         // Cars waiting in a queue stay in it; only an obstacle makes a stopped car pull out.
-        if (me.speed < 1.0f && !blocked) return kNone;
+        if (me.speed < 1.0f && !blocked && !needed) return kNone;
         const float a_old = idm_accel(c, me.speed, v0, own_gap, own_speed);
         float old_follower_gain = 0;
         if (own.follow >= 0) {
@@ -1407,7 +1456,7 @@ void update_traffic(scene::Scene& scene, float dt) {
             }
             const float a_new = idm_accel(c, me.speed, desired(c, target), lead_gap, lead_speed);
             const float gain = a_new - a_old + p * (new_follower_gain + old_follower_gain) +
-                               (target == lane.outer ? kKerbBias : -kKerbBias);
+                               (target == lane.outer ? kKerbBias : -kKerbBias) + route_gain(target);
             if (gain > best_gain) {
                 best_gain = gain;
                 best = target;
@@ -1592,6 +1641,7 @@ Result<RoadNetwork> authored_road_network(const TrafficNetworkComponent& c, cons
 LaneGraphSettings authored_lane_settings(const TrafficNetworkComponent& c) {
     LaneGraphSettings settings;
     settings.left_hand = c.left_hand;
+    settings.turn_lanes = c.turn_lanes;
     settings.green = std::max(c.green, 1.0f);
     return settings;
 }

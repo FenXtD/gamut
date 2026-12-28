@@ -102,6 +102,11 @@ struct LaneGraphSettings {
     float connector_spacing{1.0f};  // m between points on curved connector lanes
     float curve_spacing{2.0f};      // m between points on curved roads (ADR-0304)
     bool u_turns_at_dead_ends{true};
+    // Turn lanes (ADR-1452): at intersections with 3+ roads, an approach with 2+ lanes turns
+    // towards the kerb only from its kerb lane and away from it (and U-turns) only from its
+    // innermost lane; every lane may go straight. Routed cars change lanes ahead of the junction
+    // to reach the lane their route needs. Off = every lane may turn every way (before ADR-1452).
+    bool turn_lanes{true};
     // Signal timing for intersections with 3+ roads, seconds per approach.
     float green{12.0f};
     float amber{3.0f};
@@ -341,6 +346,7 @@ struct TrafficNetworkComponent {
     std::uint32_t seed{1};
     bool left_hand{false};
     float green{12.0f};           // seconds of green per approach
+    bool turn_lanes{true};        // LaneGraphSettings::turn_lanes (ADR-1452)
     bool built{false};            // runtime: set once the network is active
 };
 

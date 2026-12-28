@@ -1060,3 +1060,88 @@ TEST_CASE("traffic: an arrived car pulls over to the kerb and the cars behind dr
     CHECK(in_lane.side < 0.01f);
     CHECK_FALSE(in_lane.bus_past);
 }
+
+namespace {
+
+// Turn of connector `c` seen from its approach lane: +1 towards the kerb, -1 away, 0 straight.
+int turn_of(const LaneGraph& g, const Lane& c, bool left_hand) {
+    const Lane& in = g.lanes[c.prev[0]];
+    const Lane& out = g.lanes[c.next[0]];
+    Vec3 f = in.points.back() - in.points[in.points.size() - 2];
+    Vec3 o = out.points[1] - out.points[0];
+    f = math::normalize(Vec3{f.x, 0, f.z});
+    o = math::normalize(Vec3{o.x, 0, o.z});
+    const float kerbward = math::dot(o, math::cross(f, Vec3{0, 1, 0})) * (left_hand ? -1.0f : 1.0f);
+    return std::abs(kerbward) < 0.5f ? 0 : kerbward > 0 ? 1 : -1;
+}
+
+} // namespace
+
+TEST_CASE("traffic: turn lanes turn towards the kerb from the kerb lane and across from the inner lane (ADR-1452)") {
+    for (const bool left_hand : {false, true}) {
+        CAPTURE(left_hand);
+        LaneGraphSettings st;
+        st.left_hand = left_hand;
+        const LaneGraph g = build_lane_graph(grid_network(3, 3, 150.0f, 2), st);
+        int approaches = 0;
+        for (const Lane& l : g.lanes) {
+            if (l.connector || l.node != 4) continue; // the centre crossroads
+            ++approaches;
+            std::vector<int> turns;
+            for (const std::uint32_t n : l.next) turns.push_back(turn_of(g, g.lanes[n], left_hand));
+            std::sort(turns.begin(), turns.end());
+            if (l.index == 0) CHECK(turns == std::vector<int>{0, 1}); // straight or towards the kerb
+            else CHECK(turns == std::vector<int>{-1, 0});             // straight or across traffic
+        }
+        CHECK(approaches == 8); // 4 roads x 2 lanes
+        // The setting off, or single-lane approaches, keep every turn on every lane.
+        st.turn_lanes = false;
+        const LaneGraph all = build_lane_graph(grid_network(3, 3, 150.0f, 2), st);
+        for (const Lane& l : all.lanes)
+            if (!l.connector && l.node == 4) CHECK(l.next.size() == 3);
+        LaneGraphSettings one_st;
+        one_st.left_hand = left_hand;
+        const LaneGraph one = build_lane_graph(grid_network(3, 3, 150.0f, 1), one_st);
+        for (const Lane& l : one.lanes)
+            if (!l.connector && l.node == 4) CHECK(l.next.size() == 3);
+    }
+}
+
+TEST_CASE("traffic: a routed car in the kerb lane moves over to turn across traffic (ADR-1452)") {
+    scene::Scene s;
+    register_components();
+    set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(3, 3, 150.0f, 2))));
+    const LaneGraph& g = *traffic_graph(s);
+    std::uint32_t start = kNone; // the kerb lane of an approach to the centre crossroads
+    for (std::uint32_t i = 0; i < g.lanes.size() && start == kNone; ++i)
+        if (!g.lanes[i].connector && g.lanes[i].node == 4 && g.lanes[i].index == 0) start = i;
+    REQUIRE(start != kNone);
+    // The road across traffic: where the inner lane's turn away from the kerb leads, 50 m along.
+    const std::uint32_t inner = g.lanes[start].inner;
+    REQUIRE(inner != kNone);
+    std::uint32_t exit_lane = kNone;
+    for (const std::uint32_t n : g.lanes[inner].next)
+        if (turn_of(g, g.lanes[n], false) == -1) exit_lane = g.lanes[n].next[0];
+    REQUIRE(exit_lane != kNone);
+
+    const scene::Entity e = s.create("Car");
+    TrafficAgentComponent c;
+    c.lane = start;
+    c.distance = 20;
+    c.speed = 8;
+    c.route = true;
+    c.destination = g.point_at(exit_lane, 50.0f);
+    c.avoid_traffic = false;
+    s.world().add<TrafficAgentComponent>(e, c);
+    const auto* a = s.world().get<TrafficAgentComponent>(e);
+    std::uint32_t through = kNone; // the junction connector it drove
+    for (int f = 0; f < 30 * 120 && !a->arrived; ++f) {
+        update_traffic(s, kDt);
+        if (g.lanes[a->lane].connector && g.lanes[a->lane].node == 4) through = a->lane;
+    }
+    REQUIRE(a->arrived);
+    REQUIRE(through != kNone);
+    CHECK(turn_of(g, g.lanes[through], false) == -1);    // the turn across traffic ...
+    CHECK(g.lanes[g.lanes[through].prev[0]].index == 1); // ... from the inner lane
+    CHECK(g.lanes[through].next[0] == exit_lane);         // straight onto the destination road
+}
