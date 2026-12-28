@@ -19,7 +19,9 @@
 // Since ADR-1441 also rgba (`#RRGGBBAA` or `#RRGGBB`, sRGB decoded to linear with straight
 // alpha, or four linear numbers `1;0.5;0;0.8`; alpha from 0 to 1, 1 when `#RRGGBB` leaves it out).
 // Since ADR-1445 also vec2_list and vec3_list (vectors separated by `|`, each written like a
-// vec2 or vec3 cell: `0;0;0 | 4;0;2.5`). The first
+// vec2 or vec3 cell: `0;0;0 | 4;0;2.5`). Since ADR-1449 a table may have one base column
+// (`parent:base`) naming another row: an empty cell of the row reads the base row's value,
+// and that row's base in turn, so variants list only what differs. The first
 // column is the row key: a string, unique and not empty. An empty cell is the column's default
 // (empty, 0, false, no asset). Column names are identifiers (`[A-Za-z_][A-Za-z0-9_]*`) so a
 // script reads `row.damage`.
@@ -40,7 +42,7 @@ namespace gamut::gameplay {
 
 inline constexpr std::string_view kDataTableExtension = ".vtable";
 
-enum class DataType : std::uint8_t { String, Int, Number, Bool, Asset, Vec2, Vec3, Color, List, Numbers, Rgba, Vec2List, Vec3List };
+enum class DataType : std::uint8_t { String, Int, Number, Bool, Asset, Vec2, Vec3, Color, List, Numbers, Rgba, Vec2List, Vec3List, Base };
 [[nodiscard]] const char* to_string(DataType type) noexcept;
 [[nodiscard]] std::optional<DataType> parse_data_type(std::string_view name) noexcept;
 
@@ -83,7 +85,15 @@ public:
     [[nodiscard]] std::size_t column(std::string_view name) const noexcept; // npos when absent
     [[nodiscard]] std::size_t row(std::string_view key) const noexcept;     // npos when absent
     [[nodiscard]] const DataRow* find(std::string_view key) const noexcept;
+    // The cell's value; an empty cell in a table with a base column reads the base row's
+    // value (ADR-1449), following bases until a row has the cell or has no base.
     [[nodiscard]] DataValue value(std::size_t row, std::size_t column) const;
+    // The base column, npos when the table has none (or more than one, which is a problem).
+    [[nodiscard]] std::size_t base_column() const noexcept;
+    // The row whose text `value(row, column)` reads: `row` itself when its cell is not empty,
+    // otherwise its nearest base with the cell set; npos when none has it (the default). The
+    // key and base columns are never inherited.
+    [[nodiscard]] std::size_t source_row(std::size_t row, std::size_t column) const noexcept;
 
     // Every problem in the table (header, keys, cells), each "line N: ..." with N the 1-based
     // line of the row in the written file (header = line 1). Empty when the table is valid.

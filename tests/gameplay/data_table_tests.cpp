@@ -81,7 +81,7 @@ TEST_CASE("data table: errors name the file line") {
     CHECK(error_of("") == "items.vtable:1: the table has no header line");
     CHECK(parse_data_table("id,hp:float,n:integer,b:boolean\na,1.5,2,true\n"));
     CHECK(error_of("id,hp:colour\n").find("unknown type 'colour'") != std::string::npos);
-    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list, numbers, rgba, vec2_list or vec3_list") != std::string::npos);
+    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list, numbers, rgba, vec2_list, vec3_list or base") != std::string::npos);
     // A sign after the optional '+' is not a number (ADR-1402).
     CHECK(error_of("id,hp:int\na,+-5\n").find("whole number") != std::string::npos);
     CHECK(error_of("id,f:number\na,+-2.5\n").find("expects a number") != std::string::npos);
@@ -269,4 +269,54 @@ TEST_CASE("data table: vec2_list and vec3_list cells (ADR-1445)") {
     auto again = parse_data_table(write_data_table(*t), "ai.vtable");
     REQUIRE(again.ok());
     CHECK(*again == *t);
+}
+
+TEST_CASE("data table: rows inherit empty cells from a base row (ADR-1449)") {
+    const DataTable t = parse_ok("id,parent:base,name,damage:int,speed:number,tags:list\n"
+                                 "sword,,Sword,10,1.5,melee\n"
+                                 "fire_sword,sword,Fire Sword,14,,\n"
+                                 "big_fire_sword,fire_sword,,20,0.8,\n"
+                                 "loner,,Loner,,,\n");
+    CHECK(t.base_column() == 1);
+    CHECK(t.columns[1].type == DataType::Base);
+    const std::size_t name = t.column("name"), damage = t.column("damage"), speed = t.column("speed"), tags = t.column("tags");
+    // fire_sword sets name and damage, inherits speed and tags.
+    CHECK(std::get<std::string>(t.value(1, name)) == "Fire Sword");
+    CHECK(std::get<std::int64_t>(t.value(1, damage)) == 14);
+    CHECK(std::get<double>(t.value(1, speed)) == doctest::Approx(1.5));
+    CHECK(std::get<std::vector<std::string>>(t.value(1, tags)) == std::vector<std::string>{"melee"});
+    // Two steps: big_fire_sword inherits name from fire_sword and tags from sword.
+    CHECK(std::get<std::string>(t.value(2, name)) == "Fire Sword");
+    CHECK(std::get<double>(t.value(2, speed)) == doctest::Approx(0.8));
+    CHECK(std::get<std::vector<std::string>>(t.value(2, tags)) == std::vector<std::string>{"melee"});
+    CHECK(t.source_row(2, name) == 1);
+    CHECK(t.source_row(2, tags) == 0);
+    CHECK(t.source_row(2, damage) == 2);
+    // The key and base cells are the row's own.
+    CHECK(std::get<std::string>(t.value(2, 0)) == "big_fire_sword");
+    CHECK(std::get<std::string>(t.value(2, 1)) == "fire_sword");
+    CHECK(std::get<std::string>(t.value(0, 1)).empty());
+    // A row without a base keeps the column default.
+    CHECK(std::get<std::int64_t>(t.value(3, damage)) == 0);
+    CHECK(t.source_row(3, damage) == DataTable::npos);
+    CHECK(t.problems().empty());
+    // The base type round-trips.
+    CHECK(write_data_table(t).starts_with("id,parent:base,name,"));
+    CHECK(parse_ok(write_data_table(t)) == t);
+}
+
+TEST_CASE("data table: base rows must exist, differ and not loop (ADR-1449)") {
+    CHECK(error_of("id,parent:base\na,b\n") == "items.vtable:2: parent 'b' is not a row of this table");
+    CHECK(error_of("id,parent:base\na,a\n") == "items.vtable:2: parent 'a' is the row itself");
+    CHECK(error_of("id,parent:base\na,b\nb,c\nc,a\n") == "items.vtable:2: parent 'b' leads back to 'a'");
+    CHECK(error_of("id,p:base,q:base\na,,\n").find("second base column") != std::string::npos);
+    CHECK(error_of("id:base\na\n").find("must be a string column") != std::string::npos);
+    // A loop built by editing rows directly reads defaults rather than hanging.
+    DataTable t = parse_ok("id,parent:base,hp:int\na,,5\nb,a,\n");
+    t.rows[0].cells[1] = "b";
+    t.rows[0].cells[2].clear();
+    t.reindex();
+    CHECK_FALSE(t.problems().empty());
+    CHECK(std::get<std::int64_t>(t.value(1, 2)) == 0);
+    CHECK(t.source_row(1, 2) == DataTable::npos);
 }

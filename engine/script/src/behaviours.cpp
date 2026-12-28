@@ -2172,13 +2172,12 @@ float view_angle(Scene& s, Entity p, const Box& target) {
 
 bool can_use(const InteractableComponent& c) { return c.enabled && !(c.once && c.uses > 0) && c.cooldown_left <= 0; }
 
-// Nothing solid between the player's view point and the object's centre (ADR-1340). Triggers,
-// the player and its children, and the object and its children do not block.
-bool in_sight(Scene& s, physics::PhysicsWorld* pw, Entity p, Entity e, const Box& target) {
-    if (!pw) return true;
+// Nothing solid between the player's view point and `point` (ADR-1340). Triggers, the player
+// and its children, and the object and its children do not block.
+bool clear_to(Scene& s, physics::PhysicsWorld* pw, Entity p, Entity e, const Box& target, Vec3 point) {
     Vec3 from = player_view(s, p).first;
-    if (target.flat) from.z = target.c.z;
-    const Vec3 to = target.c - from;
+    if (target.flat) from.z = target.c.z, point.z = target.c.z;
+    const Vec3 to = point - from;
     float left = math::length(to);
     if (left < 1e-4f) return true;
     const Vec3 dir = to / left;
@@ -2199,6 +2198,23 @@ bool in_sight(Scene& s, physics::PhysicsWorld* pw, Entity p, Entity e, const Box
         skip = he;
     }
     return true;
+}
+
+// The object is in sight when the player sees its centre or, failing that, any corner of its
+// bounds pulled in to 80 % (ADR-1451), so an object half behind a wall is still offered. 2D
+// objects try the four corners of their rectangle, 3D ones the eight of their box.
+bool in_sight(Scene& s, physics::PhysicsWorld* pw, Entity p, Entity e, const Box& target) {
+    if (!pw) return true;
+    if (clear_to(s, pw, p, e, target, target.c)) return true;
+    constexpr float kInset = 0.8f;
+    const Vec3 h = target.h * kInset;
+    if (math::dot(h, h) < 1e-8f) return false;
+    const int corners = target.flat ? 4 : 8;
+    for (int i = 0; i < corners; ++i) {
+        const Vec3 corner = target.c + Vec3{(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, target.flat ? 0.0f : ((i & 4) ? h.z : -h.z)};
+        if (clear_to(s, pw, p, e, target, corner)) return true;
+    }
+    return false;
 }
 
 // The built-in highlight (ADR-1340): on while focused and usable, the old colour back after.

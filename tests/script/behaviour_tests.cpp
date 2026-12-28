@@ -2395,6 +2395,63 @@ TEST_CASE("behaviours: a first-person player cannot focus an Interactable throug
     CHECK(g.scene.world().get<InteractableComponent>(panel)->focused);
 }
 
+TEST_CASE("behaviours: an Interactable half behind a wall is still focused (ADR-1451)") {
+    Game g;
+    const Entity ground = g.scene.create("Ground");
+    g.scene.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    physics::ColliderComponent gc;
+    gc.size = {80, 1, 80};
+    g.scene.world().add<physics::ColliderComponent>(ground, gc);
+    const Entity hero = g.scene.create("Player");
+    auto& fp = g.scene.world().add<FirstPersonMovementComponent>(hero);
+    fp.head_bob = 0;
+    fp.sway = 0;
+    const Entity panel = g.scene.create("Panel");
+    g.scene.world().get<Transform>(panel)->position = {0, 1.5f, -2.5f};
+    g.scene.world().add<scene::MeshRendererComponent>(panel).primitive = "cube";
+    auto& ic = g.scene.world().add<InteractableComponent>(panel);
+    ic.max_angle = 45;
+    // The wall hides the centre and the left half of the panel; its right edge shows.
+    const Entity wall = g.scene.create("Wall");
+    g.scene.world().get<Transform>(wall)->position = {-0.75f, 1.5f, -1.2f};
+    physics::ColliderComponent wc;
+    wc.size = {1.7f, 3, 0.1f};
+    g.scene.world().add<physics::ColliderComponent>(wall, wc);
+    g.run(20);
+    CHECK(g.scene.world().get<InteractableComponent>(panel)->focused);
+    // Widened to cover the whole panel, it hides it.
+    g.scene.world().remove<physics::ColliderComponent>(wall);
+    g.scene.world().get<Transform>(wall)->position = {0, 1.5f, -1.2f};
+    wc.size = {4, 3, 0.1f};
+    g.scene.world().add<physics::ColliderComponent>(wall, wc);
+    g.run(5);
+    CHECK_FALSE(g.scene.world().get<InteractableComponent>(panel)->focused);
+}
+
+TEST_CASE("behaviours: a 2D Interactable whose top shows over a low wall is focused (ADR-1451)") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    g.player_2d({0, 0.6f});
+    const Entity chest = g.sprite("Chest", {1.8f, 0.6f});
+    auto& ic = g.scene.world().add<InteractableComponent>(chest);
+    ic.prompt = "open";
+    ic.highlight = 0;
+    const Entity wall = g.scene.create("Wall");
+    physics::Collider2DComponent wc;
+    wc.size = {0.1f, 3};
+    g.scene.world().get<Transform>(wall)->position = {0.9f, 1.5f, 0};
+    g.scene.world().add<physics::Collider2DComponent>(wall, wc);
+    g.run(5);
+    CHECK_FALSE(g.scene.world().get<InteractableComponent>(chest)->focused); // a full-height wall hides it
+    // A low wall up to the chest's middle hides its centre but not its upper corners.
+    g.scene.world().remove<physics::Collider2DComponent>(wall);
+    g.scene.world().get<Transform>(wall)->position = {0.9f, 0.3f, 0};
+    wc.size = {0.1f, 0.6f};
+    g.scene.world().add<physics::Collider2DComponent>(wall, wc);
+    g.run(3);
+    CHECK(g.scene.world().get<InteractableComponent>(chest)->focused);
+}
+
 TEST_CASE("behaviours: a focused Interactable is highlighted and gets its colour back after") {
     Game g;
     g.ground_2d({0, -0.5f}, {40, 1});

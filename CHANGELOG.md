@@ -9,6 +9,9 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: an Interactable with Line Of Sight is offered when any corner of its bounds is in view, not only its centre, so one half behind a wall or crate can still be used (ADR-1451).
+- Added: the Curve Editor's key bar sets the slopes of every selected key at once (one Slope for User keys, otherwise In and Out), as one undo step (ADR-1450).
+- Added: data tables can have a `base` column (`parent:base`) naming another row; empty cells then read that row's value, through any number of steps, in scripts and in the Data Table Editor, which shows inherited values greyed (ADR-1449).
 - Added: embodied characters can get back up by themselves: `get_up_after` on Embodied (seconds lying down, 0 = stay down) starts the ragdoll get-up, the strategy reads `getting_up` while it blends, and the body balances again afterwards; `embody_state().get_ups` counts them and the Embodiment panel edits the delay. Fixed: `embody_reset` after a script get-up no longer reads the stale lying perception and falls straight back over (ADR-1448).
 - Changed: Find in Files and `gamut find` regular expressions without Match Case fold letters beyond ASCII like plain searches (`école` finds `ÉCOLE`, `σ` finds `Σ`), and a quantifier after a non-ASCII letter repeats the whole letter (ADR-1447).
 - Added: data tables have `vec2_list` and `vec3_list` column types (vectors separated by `|`); scripts get an array of vectors (ADR-1445).

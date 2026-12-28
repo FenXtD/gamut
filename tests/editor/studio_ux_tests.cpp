@@ -7507,6 +7507,49 @@ TEST_CASE("studio curve editor: several keys are selected, moved, deleted and pa
     CHECK(std::isfinite(keys()[1].in_slope));
     CHECK_FALSE(h.ed->curve_set_keys_tangent(0, {}, gameplay::CurveTangent::Flat).ok());
     CHECK_FALSE(h.ed->curve_set_keys_interp(9, {0}, gameplay::CurveInterp::Linear).ok());
+    // Slopes for several keys at once (ADR-1450): one undo step, Broken unless a User key keeps
+    // equal sides, and the unchanged side keeps each key's own slope.
+    {
+        const float keep2 = keys()[2].out_slope;
+        REQUIRE(h.ed->curve_set_keys_slopes(0, {1, 2}, 0.75f, std::nullopt).ok());
+        CHECK(keys()[1].in_slope == 0.75f);
+        CHECK(keys()[2].in_slope == 0.75f);
+        CHECK(keys()[2].out_slope == keep2);
+        CHECK(keys()[1].tangent == gameplay::CurveTangent::Broken);
+        REQUIRE(h.ed->undo_curve());
+        CHECK(keys()[1].in_slope != 0.75f);
+        REQUIRE(h.ed->curve_set_keys_tangent(0, {1, 2, 3}, gameplay::CurveTangent::User).ok());
+        REQUIRE(h.ed->curve_set_keys_slopes(0, {1, 2, 3}, -2.0f, -2.0f).ok());
+        for (std::size_t i : {1, 2, 3}) {
+            CHECK(keys()[i].tangent == gameplay::CurveTangent::User);
+            CHECK(keys()[i].in_slope == -2.0f);
+            CHECK(keys()[i].out_slope == -2.0f);
+        }
+        // An Auto key given one side becomes Broken with its other side kept as it was drawn.
+        REQUIRE(h.ed->curve_set_keys_tangent(0, {4}, gameplay::CurveTangent::Flat).ok());
+        REQUIRE(h.ed->curve_set_keys_slopes(0, {3, 4}, std::nullopt, 1.0f).ok());
+        CHECK(keys()[3].tangent == gameplay::CurveTangent::Broken);
+        CHECK(keys()[3].in_slope == -2.0f);
+        CHECK(keys()[4].tangent == gameplay::CurveTangent::Broken);
+        CHECK(keys()[4].in_slope == 0.0f);
+        CHECK(keys()[4].out_slope == 1.0f);
+        // Merged edits (a field drag) are one undo step together.
+        const float before = keys()[1].out_slope;
+        REQUIRE(h.ed->curve_set_keys_slopes(0, {1, 2}, std::nullopt, 3.0f, true).ok());
+        REQUIRE(h.ed->curve_set_keys_slopes(0, {1, 2}, std::nullopt, 4.0f, true).ok());
+        CHECK(keys()[1].out_slope == 4.0f);
+        REQUIRE(h.ed->undo_curve());
+        CHECK(keys()[1].out_slope == before);
+        CHECK_FALSE(h.ed->curve_set_keys_slopes(0, {1}, std::numeric_limits<float>::quiet_NaN(), std::nullopt).ok());
+        CHECK_FALSE(h.ed->curve_set_keys_slopes(0, {}, 1.0f, std::nullopt).ok());
+        CHECK_FALSE(h.ed->curve_set_keys_slopes(9, {0}, 1.0f, std::nullopt).ok());
+        // The key bar draws the shared fields for a mixed and an all-User selection.
+        h.ed->curve_select_keys({1, 2, 3});
+        h.frames(1);
+        REQUIRE(h.ed->curve_set_keys_tangent(0, {1, 2, 3}, gameplay::CurveTangent::User).ok());
+        h.frames(1);
+        h.ed->curve_select_keys({});
+    }
     // Easing segments (ADR-1391) are set like the others; values past the last mode are refused.
     REQUIRE(h.ed->curve_set_keys_interp(0, {1, 2}, gameplay::CurveInterp::EaseOutBounce).ok());
     CHECK(keys()[1].interp == gameplay::CurveInterp::EaseOutBounce);

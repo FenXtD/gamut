@@ -15288,3 +15288,45 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Tests:** `embody_tests` "get_up_after stands a fallen body back up by itself, then it balances again" (a 250 N s push fells it; getting up while kinematic; powered and balancing afterwards with the head above 1.5 m and a single fall; a later 40 N s push is absorbed) and "with get_up_after 0 a fallen body stays down"; the schema round-trip covers both fields; the script embody test reads `get_ups`.
 
 **Consequences:** The get-up is the animation blend of ADR-0158, not a physical push-up with the limbs, so without a get-up clip the body rises into its rest pose. A failed start (a ragdoll neither Powered nor Passive) is retried after another `get_up_after`.
+
+### ADR-1449: Data-table rows inherit empty cells from a base row
+
+**Status:** Accepted
+
+**Context:** Data tables (ADR-1153) hold rows such as enemy variants or weapon tiers that differ from a shared parent in one or two cells. Every row had to repeat every value, so a balance change to the parent meant editing each variant. Unreal's data-table row inheritance (via composite tables) and Unity ScriptableObject variants cover this case.
+
+**Decision:** A new column type `base` (`parent:base` in the header) names another row of the same table. At most one base column is allowed per table, and it cannot be the key column. `DataTable::value` returns an empty cell's value from the base row, following the chain of base rows, and `source_row(row, col)` says which row the value came from. `problems()` reports a base that is not a row of the table, a row that is its own base, a chain that leads back to itself, and a second base column. Scripts see an empty base cell as nil and every other cell with its inherited value. The Data Table Editor offers `base` in its type list, shows inherited values as a grey hint in empty cells, and puts a tooltip on a bad base.
+
+**Alternatives considered:** Inheriting across tables (this needs table references and load order, so it is left for later). A per-cell "inherit" marker (an empty cell is already the natural spelling, at the cost of not being able to inherit an explicitly empty value). Copying parent values in when the table is saved (that would bake the values in and lose later parent edits).
+
+**Evidence:** `gameplay_tests` "data table: rows inherit empty cells from a base row (ADR-1449)" and "data table: base rows must exist, differ and not loop (ADR-1449)". `script_tests` "script: data API rows inherit from their base row (ADR-1449)". A `base` column seed in `tools/fuzz/text_formats_fuzz.cpp`.
+
+**Consequences:** Variant rows only list what they change. Inheritance stays within one table, and an explicitly empty value cannot override a parent's value.
+
+### ADR-1450: The Curve Editor sets slopes for several keys at once
+
+**Status:** Accepted
+
+**Context:** The Curve Editor's multi-key bar (ADR-1218) moved several keys and set their modes together, but slopes were typed one key at a time, which is slow when flattening or steepening a run of keys.
+
+**Decision:** `Editor::curve_set_keys_slopes(channel, keys, in, out)` sets the incoming and/or outgoing slope of every listed key as one undo step. A side left as nullopt keeps each key's own slope. A User key given both sides equal stays User; otherwise a key becomes Broken, and its unchanged side keeps the slope it was drawn with (for example 0 for a Flat key). The bar shows one Slope field when every selected key is User, and separate In and Out fields otherwise.
+
+**Alternatives considered:** Adding an offset to each key's slope (less predictable than one number for all, and it can still be done one key at a time). Setting handle weights here too (they stay per key, and this is documented).
+
+**Evidence:** `editor_tests` "studio curve editor: several keys are selected, moved, deleted and pasted together (ADR-1218)" now checks one side set on two keys with the other kept, undo, three User keys set to −2 on both sides staying User, and Auto and Flat keys becoming Broken with their other side kept.
+
+**Consequences:** Slopes for a run of keys are one edit. The bar sets an absolute value rather than an offset, and handle weights are still set one key at a time.
+
+### ADR-1451: Interactable line of sight checks the corners of the object's bounds
+
+**Status:** Accepted
+
+**Context:** An Interactable with Line Of Sight (ADR-1340) cast one ray to the object's centre. A chest half behind a crate, or a lever whose top shows over a low wall, was not offered even though the player could plainly see it.
+
+**Decision:** `in_sight` first tries the centre and then each corner of the object's bounds pulled in to 80 %: four corners for 2D objects and eight for 3D ones. The object is in sight if any ray is clear. The same rules decide what blocks a ray: triggers, the player and the object, and their children, never block.
+
+**Alternatives considered:** A dense grid of rays (more cost per frame for little gain). Using the full corners (a ray that grazes a neighbouring wall at the very edge would offer objects that are really hidden). Shape casts (they report contact with the object's own neighbours too often).
+
+**Evidence:** `script_tests` "behaviours: an Interactable half behind a wall is still focused (ADR-1451)" and "behaviours: a 2D Interactable whose top shows over a low wall is focused (ADR-1451)". The existing Interactable cases still pass, including those where a wall hides the whole object (57 behaviour cases, 721 assertions).
+
+**Consequences:** A hidden 3D object costs up to nine rays per check. A sliver showing through a gap narrower than the corner pattern is not offered, and only the entity's own bounds are used, not its children's.

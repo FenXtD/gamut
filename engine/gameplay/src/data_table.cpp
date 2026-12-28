@@ -219,6 +219,7 @@ const char* to_string(DataType type) noexcept {
     case DataType::Rgba: return "rgba";
     case DataType::Vec2List: return "vec2_list";
     case DataType::Vec3List: return "vec3_list";
+    case DataType::Base: return "base";
     }
     return "string";
 }
@@ -226,7 +227,7 @@ const char* to_string(DataType type) noexcept {
 std::optional<DataType> parse_data_type(std::string_view name) noexcept {
     for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
                              DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers, DataType::Rgba, DataType::Vec2List,
-                             DataType::Vec3List})
+                             DataType::Vec3List, DataType::Base})
         if (name == to_string(t)) return t;
     if (name == "float") return DataType::Number;
     if (name == "integer") return DataType::Int;
@@ -274,7 +275,8 @@ Status check_data_cell(DataType type, std::string_view text) {
         if (!to_color(text))
             return make_error(ErrorCode::InvalidArgument, std::format("expects a colour such as #FF8800 or 1;0.5;0, got '{}'", text));
         return {};
-    case DataType::List: return {};
+    case DataType::List:
+    case DataType::Base: return {}; // any key; problems() checks that the row exists
     case DataType::Numbers:
         if (!to_numbers(text))
             return make_error(ErrorCode::InvalidArgument, std::format("expects numbers separated by ; such as 10;25;60, got '{}'", text));
@@ -298,7 +300,8 @@ Status check_data_cell(DataType type, std::string_view text) {
 DataValue data_value(DataType type, std::string_view text) {
     switch (type) {
     case DataType::String:
-    case DataType::Asset: return std::string(text);
+    case DataType::Asset:
+    case DataType::Base: return std::string(text);
     case DataType::Int: return to_int(text).value_or(0);
     case DataType::Number: return to_number(text).value_or(0.0);
     case DataType::Bool: return to_bool(text).value_or(false);
@@ -352,7 +355,38 @@ DataValue DataTable::value(std::size_t row_index, std::size_t column_index) cons
     if (column_index >= columns.size()) return std::string{};
     const DataType t = columns[column_index].type;
     if (row_index >= rows.size() || column_index >= rows[row_index].cells.size()) return data_value(t, {});
-    return data_value(t, rows[row_index].cells[column_index]);
+    const std::size_t from = source_row(row_index, column_index);
+    if (from == npos) return data_value(t, {});
+    return data_value(t, rows[from].cells[column_index]);
+}
+
+std::size_t DataTable::base_column() const noexcept {
+    std::size_t found = npos;
+    for (std::size_t c = 1; c < columns.size(); ++c)
+        if (columns[c].type == DataType::Base) {
+            if (found != npos) return npos; // two base columns: a problem, inherit nothing
+            found = c;
+        }
+    return found;
+}
+
+std::size_t DataTable::source_row(std::size_t row_index, std::size_t column_index) const noexcept {
+    if (row_index >= rows.size() || column_index >= columns.size()) return npos;
+    const std::size_t base = base_column();
+    std::size_t r = row_index;
+    // At most one step per row, so a loop of bases (a problem) ends with the default.
+    for (std::size_t steps = 0; steps <= rows.size(); ++steps) {
+        const DataRow& here = rows[r];
+        if (column_index >= here.cells.size()) return npos;
+        if (!here.cells[column_index].empty()) return r;
+        if (base == npos || column_index == 0 || column_index == base || base >= here.cells.size()) return npos;
+        const std::string& parent = here.cells[base];
+        if (parent.empty()) return npos;
+        const std::size_t next = row(parent);
+        if (next == npos || next == r) return npos;
+        r = next;
+    }
+    return npos;
 }
 
 std::vector<std::string> DataTable::problems() const {
@@ -382,6 +416,46 @@ std::vector<std::string> DataTable::problems() const {
         for (std::size_t c = 1; c < columns.size(); ++c)
             if (auto st = check_data_cell(columns[c].type, row.cells[c]); !st)
                 out.push_back(std::format("line {}: {} {}", line, columns[c].name, st.error().message));
+    }
+    // Base rows (ADR-1449): one base column, naming rows that exist, without loops.
+    std::size_t bases = 0;
+    std::size_t base = npos;
+    for (std::size_t c = 0; c < columns.size(); ++c)
+        if (columns[c].type == DataType::Base) {
+            if (c == 0) continue; // reported above: the key column must be a string column
+            if (++bases == 2) out.push_back(std::format("line 1: column '{}' is a second base column; a table has at most one", columns[c].name));
+            if (base == npos) base = c;
+        }
+    if (bases == 1) {
+        std::unordered_map<std::string_view, std::size_t> keys;
+        for (std::size_t r = 0; r < rows.size(); ++r)
+            if (rows[r].cells.size() == columns.size() && !rows[r].key().empty()) keys.emplace(rows[r].key(), r);
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            if (rows[r].cells.size() != columns.size()) continue;
+            const std::string& parent = rows[r].cells[base];
+            if (parent.empty()) continue;
+            const std::size_t line = r + 2;
+            if (parent == rows[r].key()) {
+                out.push_back(std::format("line {}: {} '{}' is the row itself", line, columns[base].name, parent));
+                continue;
+            }
+            if (!keys.contains(parent)) {
+                out.push_back(std::format("line {}: {} '{}' is not a row of this table", line, columns[base].name, parent));
+                continue;
+            }
+            // Walk the bases; coming back to this row is a loop.
+            std::size_t at = keys.at(parent);
+            for (std::size_t steps = 0; steps < rows.size(); ++steps) {
+                if (at == r) {
+                    out.push_back(std::format("line {}: {} '{}' leads back to '{}'", line, columns[base].name, parent, rows[r].key()));
+                    break;
+                }
+                const std::string& next = rows[at].cells[base];
+                const auto it = next.empty() ? keys.end() : keys.find(next);
+                if (it == keys.end() || it->second == at) break;
+                at = it->second;
+            }
+        }
     }
     return out;
 }
@@ -463,7 +537,7 @@ Result<DataTable> parse_data_table(std::string_view text, std::string_view name)
             const auto parsed = parse_data_type(type);
             if (!parsed)
                 return make_error(ErrorCode::InvalidArgument,
-                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list, numbers, rgba, vec2_list or vec3_list)", name, lines[0], col.name, type));
+                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list, numbers, rgba, vec2_list, vec3_list or base)", name, lines[0], col.name, type));
             col.type = *parsed;
         }
         t.columns.push_back(std::move(col));

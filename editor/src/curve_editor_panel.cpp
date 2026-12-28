@@ -468,6 +468,37 @@ Status Editor::curve_set_keys_tangent(std::size_t channel, const std::vector<std
     return {};
 }
 
+Status Editor::curve_set_keys_slopes(std::size_t channel, const std::vector<std::size_t>& keys, std::optional<float> in, std::optional<float> out,
+                                     bool merge) {
+    if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
+    if ((in && !std::isfinite(*in)) || (out && !std::isfinite(*out))) return make_error(ErrorCode::InvalidArgument, "slopes must be finite numbers");
+    if (!in && !out) return {};
+    CurveChannel& ch = cv_curve_->channels[channel];
+    const std::vector<std::size_t> sel = clean_keys(keys, ch.keys.size());
+    if (sel.empty()) return make_error(ErrorCode::InvalidArgument, "no keys to change");
+    // Slopes come from the curve before any key changes (Auto slopes depend on the neighbours).
+    std::vector<gameplay::CurveSlopes> slopes;
+    for (std::size_t i : sel) slopes.push_back(ch.slopes(i));
+    bool any = false;
+    for (std::size_t n = 0; n < sel.size(); ++n) {
+        const CurveKey& k = ch.keys[sel[n]];
+        const float ni = in.value_or(slopes[n].in), no = out.value_or(slopes[n].out);
+        const CurveTangent nt = k.tangent == CurveTangent::User && ni == no ? CurveTangent::User : CurveTangent::Broken;
+        any |= k.tangent != nt || k.in_slope != ni || k.out_slope != no;
+    }
+    if (!any) return {};
+    if (!merge || !cv_field_edit_) cv_checkpoint();
+    if (merge) cv_field_edit_ = true;
+    for (std::size_t n = 0; n < sel.size(); ++n) {
+        CurveKey& k = ch.keys[sel[n]];
+        const float ni = in.value_or(slopes[n].in), no = out.value_or(slopes[n].out);
+        k.tangent = k.tangent == CurveTangent::User && ni == no ? CurveTangent::User : CurveTangent::Broken;
+        k.in_slope = ni;
+        k.out_slope = no;
+    }
+    return {};
+}
+
 Status Editor::curve_remove_keys(std::size_t channel, const std::vector<std::size_t>& keys) {
     if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
     auto& list = cv_curve_->channels[channel].keys;
@@ -1091,6 +1122,31 @@ void Editor::draw_curve_editor() {
         ImGui::SetNextItemWidth(90);
         if (ImGui::Combo("Tangent", &tangent, kTangentLabels, 4) && tangent >= 0)
             if (auto st = curve_set_keys_tangent(cv_channel_, cv_sel_, static_cast<CurveTangent>(tangent)); !st) notify(st.error().message, true);
+        // Slopes for every selected key at once (ADR-1450): the fields show the primary key's.
+        // All User keys share one Slope field; otherwise In and Out set each side, making the
+        // keys Broken.
+        const bool all_user = std::ranges::all_of(cv_sel_, [&](std::size_t i) { return ch.keys[i].tangent == CurveTangent::User; });
+        const gameplay::CurveSlopes ps = ch.slopes(*cv_key_);
+        if (all_user) {
+            float sl = ps.out;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(70);
+            if (ImGui::DragFloat("Slope", &sl, 0.01f, 0, 0, "%.3g"))
+                if (auto st = curve_set_keys_slopes(cv_channel_, cv_sel_, sl, sl, true); !st) notify(st.error().message, true);
+            kit::tooltip("Gives every selected key this slope");
+        } else {
+            float si = ps.in, so = ps.out;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(70);
+            if (ImGui::DragFloat("In", &si, 0.01f, 0, 0, "%.3g"))
+                if (auto st = curve_set_keys_slopes(cv_channel_, cv_sel_, si, std::nullopt, true); !st) notify(st.error().message, true);
+            kit::tooltip("Gives every selected key this arriving slope (the keys become Broken)");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(70);
+            if (ImGui::DragFloat("Out", &so, 0.01f, 0, 0, "%.3g"))
+                if (auto st = curve_set_keys_slopes(cv_channel_, cv_sel_, std::nullopt, so, true); !st) notify(st.error().message, true);
+            kit::tooltip("Gives every selected key this leaving slope (the keys become Broken)");
+        }
         ImGui::SameLine();
         ImGui::TextColored(tk::kTextMuted, "%zu keys", cv_sel_.size());
     } else if (cv_key_ && *cv_key_ < ch.keys.size()) {

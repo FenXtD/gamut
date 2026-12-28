@@ -123,6 +123,19 @@ TEST_CASE("script: data API gives arrays of vectors for vec2_list and vec3_list 
     CHECK(eval_str(*host, "local c = data.columns('data/routes') return c[2].type .. ' ' .. c[3].type") == "vec3_list vec2_list");
 }
 
+TEST_CASE("script: data API rows inherit from their base row (ADR-1449)") {
+    DataDir d;
+    d.write("data/weapons.vtable", "id,parent:base,name,damage:int,speed:number\n"
+                                   "sword,,Sword,10,1.5\n"
+                                   "fire_sword,sword,Fire Sword,14,\n");
+    auto host = host_for(d);
+    CHECK(eval_str(*host, "local r = data.get('data/weapons', 'fire_sword') return r.name .. ':' .. r.damage .. ':' .. r.speed .. ':' .. r.parent") ==
+          "Fire Sword:14:1.5:sword");
+    CHECK(eval_str(*host, "local r = data.get('data/weapons', 'sword') return tostring(r.parent) .. ':' .. r.speed") == "nil:1.5");
+    CHECK(eval_str(*host, "local rows = data.rows('data/weapons') return rows[2].speed .. ''") == "1.5");
+    CHECK(eval_str(*host, "local c = data.columns('data/weapons') return c[2].type") == "base");
+}
+
 TEST_CASE("script: data API gives arrays of numbers for numbers cells (ADR-1372)") {
     DataDir d;
     d.write("data/levels.vtable", "id,xp:numbers\n"

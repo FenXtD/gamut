@@ -60,7 +60,8 @@ void push_row(lua_State* L, const gameplay::DataTable& t, std::size_t row) {
     for (std::size_t c = 0; c < t.columns.size(); ++c) {
         const gameplay::DataValue v = t.value(row, c);
         if (const auto* s = std::get_if<std::string>(&v)) {
-            if (t.columns[c].type == gameplay::DataType::Asset && s->empty()) continue; // no asset: nil
+            // No asset or no base row (ADR-1449): nil.
+            if ((t.columns[c].type == gameplay::DataType::Asset || t.columns[c].type == gameplay::DataType::Base) && s->empty()) continue;
             lua_pushlstring(L, s->data(), s->size());
         } else if (const auto* i = std::get_if<std::int64_t>(&v)) {
             lua_pushnumber(L, static_cast<double>(*i));

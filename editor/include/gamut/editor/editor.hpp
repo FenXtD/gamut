@@ -3146,6 +3146,12 @@ public:
     // changes keep each key's current slopes, as the key field does.
     Status curve_set_keys_interp(std::size_t channel, const std::vector<std::size_t>& keys, gameplay::CurveInterp interp);
     Status curve_set_keys_tangent(std::size_t channel, const std::vector<std::size_t>& keys, gameplay::CurveTangent tangent);
+    // Sets the in and/or out slope of several keys (ADR-1450); a side left nullopt keeps each
+    // key's current slope. Keys whose two slopes end up equal and that were User stay User; the
+    // others become Broken so each side keeps its number. One undo step, or with `merge` part of
+    // the field edit in progress (a drag of the key bar). Refused for non-finite slopes.
+    Status curve_set_keys_slopes(std::size_t channel, const std::vector<std::size_t>& keys, std::optional<float> in, std::optional<float> out,
+                                 bool merge = false);
     // Opens a result: scripts and shaders in the Script Editor (or code editor) at the match,
     // assets in the Assets panel.
     Status open_find_result(const text_search::Match& m);

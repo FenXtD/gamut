@@ -33,7 +33,8 @@ constexpr gameplay::DataType kTypes[] = {gameplay::DataType::String, gameplay::D
                                          gameplay::DataType::Bool, gameplay::DataType::Asset, gameplay::DataType::Vec2,
                                          gameplay::DataType::Vec3, gameplay::DataType::Color, gameplay::DataType::List,
                                          gameplay::DataType::Numbers, gameplay::DataType::Rgba,
-                                         gameplay::DataType::Vec2List, gameplay::DataType::Vec3List};
+                                         gameplay::DataType::Vec2List, gameplay::DataType::Vec3List,
+                                         gameplay::DataType::Base};
 constexpr int kTypeCount = static_cast<int>(std::size(kTypes)); // index = DataType value
 
 std::string fresh_key(const gameplay::DataTable& t, std::string_view base) {
@@ -636,6 +637,14 @@ void Editor::draw_data_table_editor() {
                     bool bad = !gameplay::check_data_cell(type, cell);
                     if (c == 0) bad = cell.empty() || key_counts[cell] > 1;
                     else if (type == gameplay::DataType::Asset && !cell.empty() && !bad && !db_->find_path(cell)) bad = true;
+                    else if (type == gameplay::DataType::Base && !cell.empty() && (cell == t.rows[r].key() || t.row(cell) == gameplay::DataTable::npos))
+                        bad = true;
+                    // An empty cell of a row with a base shows the value it inherits, greyed (ADR-1449).
+                    std::string inherited;
+                    if (cell.empty() && c > 0 && type != gameplay::DataType::Base) {
+                        const std::size_t from = t.source_row(r, c);
+                        if (from != gameplay::DataTable::npos && from != r) inherited = t.rows[from].cells[c];
+                    }
                     if (bad) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ui::with_alpha(tk::kDanger, 0.25f)));
                     else if (in_range(r, c)) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ui::with_alpha(tk::kAccent, 0.22f)));
                     // A click puts the anchor here; Shift-click selects the range from the anchor.
@@ -658,7 +667,7 @@ void Editor::draw_data_table_editor() {
                         bool typed = false;
                         {
                             const kit::MonoFont mono; // cells are data: keys, numbers and paths line up
-                            typed = ImGui::InputText("##v", &edit);
+                            typed = inherited.empty() ? ImGui::InputText("##v", &edit) : ImGui::InputTextWithHint("##v", inherited.c_str(), &edit);
                         }
                         if (ImGui::IsItemActivated() && clicked_cell()) {
                             ImGui::ClearActiveID();
@@ -684,6 +693,8 @@ void Editor::draw_data_table_editor() {
                         if (bad && ImGui::IsItemHovered()) {
                             if (c == 0) ImGui::SetTooltip(cell.empty() ? "The key is empty" : "This key is used by another row");
                             else if (auto st = gameplay::check_data_cell(type, cell); !st) ImGui::SetTooltip("%s", st.error().message.c_str());
+                            else if (type == gameplay::DataType::Base)
+                                ImGui::SetTooltip(cell == t.rows[r].key() ? "A row cannot be its own base" : "No row has the key %s", cell.c_str());
                             else ImGui::SetTooltip("No asset at %s", cell.c_str());
                         }
                     }
