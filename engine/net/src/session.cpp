@@ -651,8 +651,13 @@ struct NetServer::Impl {
     static std::uint64_t cell_key(std::int64_t x, std::int64_t z) {
         return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(z);
     }
-    [[nodiscard]] std::int64_t cell_of(float v) const {
-        return static_cast<std::int64_t>(std::floor(static_cast<double>(v) / static_cast<double>(interest_cell)));
+    // True when `v` maps to a cell index well inside int64 (|cell| < 2^30); positions beyond that
+    // are handled by the brute-force paths instead of an out-of-range float cast (ADR-1406).
+    [[nodiscard]] bool cellable(double v) const {
+        return std::isfinite(v) && std::abs(v / static_cast<double>(interest_cell)) < 1073741824.0;
+    }
+    [[nodiscard]] std::int64_t cell_of(double v) const {
+        return static_cast<std::int64_t>(std::floor(v / static_cast<double>(interest_cell)));
     }
     // Caches positions and radii for this tick and rebuilds the interest grid (ADR-0594). The
     // cell is ServerOptions::interest_cell, or the median relevancy radius when that is 0, so a
@@ -689,7 +694,7 @@ struct NetServer::Impl {
             if (!tr.i_xf || tr.i_radius <= 0) {
                 interest_always.push_back(id);
             } else if (!std::isfinite(tr.i_radius) || tr.i_radius > 2 * interest_cell ||
-                       !std::isfinite(tr.i_pos.x) || !std::isfinite(tr.i_pos.z)) {
+                       !cellable(tr.i_pos.x) || !cellable(tr.i_pos.z)) {
                 interest_wide.push_back(id);
             } else {
                 interest_cells[cell_key(cell_of(tr.i_pos.x), cell_of(tr.i_pos.z))].push_back(id);
@@ -705,7 +710,9 @@ struct NetServer::Impl {
     // The net ids relevant to `c` this tick, ascending (the order `tracked` iterates in).
     void interest_query(const Client& c, std::vector<std::uint32_t>& out) {
         out.clear();
-        if (!c.i_viewer || !std::isfinite(c.i_view.x) || !std::isfinite(c.i_view.z)) {
+        const double reach = interest_reach;
+        if (!c.i_viewer || !cellable(c.i_view.x - reach) || !cellable(c.i_view.x + reach) || !cellable(c.i_view.z - reach) ||
+            !cellable(c.i_view.z + reach)) {
             for (const auto& [id, tr] : tracked)
                 if (relevant(c, tr)) out.push_back(id);
             return;
@@ -719,8 +726,8 @@ struct NetServer::Impl {
         };
         for (const std::uint32_t id : interest_wide) test(id);
         if (interest_reach > 0) {
-            const std::int64_t x0 = cell_of(c.i_view.x - interest_reach), x1 = cell_of(c.i_view.x + interest_reach);
-            const std::int64_t z0 = cell_of(c.i_view.z - interest_reach), z1 = cell_of(c.i_view.z + interest_reach);
+            const std::int64_t x0 = cell_of(c.i_view.x - reach), x1 = cell_of(c.i_view.x + reach);
+            const std::int64_t z0 = cell_of(c.i_view.z - reach), z1 = cell_of(c.i_view.z + reach);
             for (std::int64_t x = x0; x <= x1; ++x)
                 for (std::int64_t z = z0; z <= z1; ++z)
                     if (auto it = interest_cells.find(cell_key(x, z)); it != interest_cells.end())

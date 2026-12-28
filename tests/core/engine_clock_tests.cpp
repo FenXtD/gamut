@@ -34,3 +34,14 @@ TEST_CASE("engine clock: invalid configuration rejected") {
     CHECK_THROWS_AS(EngineClock(0.0, 8), std::invalid_argument);
     CHECK_THROWS_AS(EngineClock(0.01, 0), std::invalid_argument);
 }
+
+TEST_CASE("engine clock: a tiny step with a long frame stays bounded (ADR-1406)") {
+    // One second over a 1e-300 s step is 1e300 steps, far beyond uint64; it must clamp, not overflow.
+    EngineClock clock(1e-300, 4);
+    clock.reset(Clock::time_point{});
+    const auto r = clock.advance(Clock::time_point{} + std::chrono::seconds(1));
+    CHECK(r.steps == 4);
+    CHECK(r.dropped_seconds == doctest::Approx(1.0));
+    CHECK(r.interpolation_alpha >= 0.0);
+    CHECK(r.interpolation_alpha < 1.0);
+}

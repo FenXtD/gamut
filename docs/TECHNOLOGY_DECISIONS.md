@@ -14727,3 +14727,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `graph format: damaged files load or fail without crashing` checks that `outputs` of `1e30` gives 16 pins and `-1e30` gives 2.
 
 **Consequences:** Hand-edited or hostile files and packets can no longer trigger undefined behaviour on these paths. In-range values behave exactly as before.
+
+### ADR-1406: Interest-grid cells and clock step counts stay in range
+
+**Status:** Accepted
+
+**Context:** The server's interest grid (ADR-0594) turned positions into cells with `static_cast<std::int64_t>(std::floor(v / cell))`. It only checked that the position was finite, so an entity or viewer at a finite but huge coordinate such as `1e30` overflowed int64, which is undefined behaviour. `EngineClock::advance` had the same problem: a valid but tiny fixed step, such as `1e-300` s, made `floor(accumulator / step)` exceed uint64, and the dropped time it reported was wrong.
+
+**Decision:** The grid only places an entity in a cell when its cell index is below 2^30. Anything further out joins the brute-force "wide" list. A viewer whose search range leaves that span uses the full brute-force scan. Both paths are already exact, so the grid only ever saves work. The clock keeps the step quotient in double and clamps it to `max_steps_per_advance` before converting to an integer.
+
+**Tests:** `interest grid: positions too far out for a cell index use the brute-force path` and `engine clock: a tiny step with a long frame stays bounded`.
+
+**Consequences:** Positions that are out of range but finite no longer trigger undefined behaviour on the server tick. Relevancy results for ordinary worlds are unchanged.

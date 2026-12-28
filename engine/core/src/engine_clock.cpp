@@ -24,12 +24,14 @@ ClockAdvance EngineClock::advance(const Clock::time_point now) noexcept {
         return {0, accumulator_seconds_ / fixed_step_seconds_, 0.0};
 
     accumulator_seconds_ += elapsed;
-    const auto available = static_cast<std::uint64_t>(std::floor(accumulator_seconds_ / fixed_step_seconds_));
-    const auto steps = static_cast<std::uint32_t>(std::min<std::uint64_t>(available, max_steps_per_advance_));
+    // Kept in double: with a tiny step the quotient can exceed uint64, and that cast is undefined (ADR-1406).
+    const double available = std::floor(accumulator_seconds_ / fixed_step_seconds_);
+    const auto steps = available >= static_cast<double>(max_steps_per_advance_) ? max_steps_per_advance_
+                                                                                 : static_cast<std::uint32_t>(available);
     accumulator_seconds_ -= static_cast<double>(steps) * fixed_step_seconds_;
     double dropped = 0.0;
-    if (available > max_steps_per_advance_) {
-        dropped = static_cast<double>(available - max_steps_per_advance_) * fixed_step_seconds_;
+    if (available > static_cast<double>(max_steps_per_advance_)) {
+        dropped = (available - static_cast<double>(max_steps_per_advance_)) * fixed_step_seconds_;
         accumulator_seconds_ = std::fmod(accumulator_seconds_, fixed_step_seconds_);
     }
     return {steps, accumulator_seconds_ / fixed_step_seconds_, dropped};

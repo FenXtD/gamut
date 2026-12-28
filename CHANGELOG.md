@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: entities or viewers at huge coordinates no longer overflow the network interest grid, and a tiny fixed clock step no longer overflows the step count (ADR-1406).
 - Fixed: out-of-range JSON numbers in graph Sequence outputs, profile link versions, library byte counts, editor camera speed and debugger lines are clamped instead of cast with undefined behaviour (ADR-1405).
 - Fixed: world partitioning keeps content with a non-finite or extremely distant position in the persistent scene instead of an unreachable cell (ADR-1404).
 - Fixed: dialogue text no longer shows "-0" or six-digit scientific numbers such as 1.23457e+06 (ADR-1403).

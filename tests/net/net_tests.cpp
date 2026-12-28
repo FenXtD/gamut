@@ -3048,6 +3048,38 @@ TEST_CASE("interest grid: queries match a brute-force scan for mixed radii and c
     }
 }
 
+TEST_CASE("interest grid: positions too far out for a cell index use the brute-force path (ADR-1406)") {
+    ServerOptions so;
+    so.spawn_spacing = 0;
+    so.interest_cell = 3.0f;
+    so.snapshot_budget = 60000;
+    Session s(interest_file("far", 4, 5.0f, 10.0f), so);
+    s.add_client("viewer");
+    s.step(60);
+    Scene& srv = s.server_peer.scene;
+    const Entity player = s.server_player(1);
+    REQUIRE(player != scene::kNullEntity);
+    std::vector<Entity> markers;
+    for (int i = 0; i < 16; ++i) {
+        const Entity m = s.server_peer.find("Marker " + std::to_string(i));
+        REQUIRE(m != scene::kNullEntity);
+        srv.world().get<NetworkIdentityComponent>(m)->relevancy_radius = 4.0f;
+        markers.push_back(m);
+    }
+    srv.world().get<Transform>(player)->position = {10000, 1, 10000};
+    s.step(3);
+    const std::uint32_t others = s.server->client_diagnostics()[0].relevant_entities;
+    // A marker at 1e30 used to overflow the int64 cell cast; it must still be found next to the viewer.
+    srv.world().get<Transform>(markers[0])->position = {1e30f, 0, 1e30f};
+    srv.world().get<Transform>(markers[1])->position = {-1e30f, 0, 5};
+    srv.world().get<Transform>(player)->position = {1e30f, 1, 1e30f};
+    s.step(3);
+    CHECK(s.server->client_diagnostics()[0].relevant_entities == others + 1);
+    srv.world().get<Transform>(player)->position = {10000, 1, 10000};
+    s.step(3);
+    CHECK(s.server->client_diagnostics()[0].relevant_entities == others);
+}
+
 TEST_CASE("interest soak: 100 clients over a 200 m world stay within budget and converge (ADR-0506)") {
     const char* env = std::getenv("GAMUT_NET_SOAK_SECONDS"); // NOLINT(concurrency-mt-unsafe)
     const int seconds = env != nullptr && *env != '\0' ? std::max(3, std::atoi(env)) : 6;
