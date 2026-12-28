@@ -85,6 +85,13 @@ TEST_CASE("export: executable names are file-system safe") {
     CHECK(player::executable_base_name("../../etc") == "etc");
     CHECK(player::executable_base_name("***") == "Game");
     CHECK(player::executable_base_name("v1.2-beta") == "v1.2-beta");
+    // Windows device names cannot be file names, with any extension or case (ADR-1389).
+    CHECK(player::executable_base_name("Con") == "Con_");
+    CHECK(player::executable_base_name("nul") == "nul_");
+    CHECK(player::executable_base_name("COM1") == "COM1_");
+    CHECK(player::executable_base_name("lpt9.v2") == "lpt9_.v2");
+    CHECK(player::executable_base_name("Console") == "Console");
+    CHECK(player::executable_base_name("COM0") == "COM0");
     CHECK(player::third_party_notices().find("Jolt Physics") != std::string_view::npos);
     CHECK(player::third_party_notices().find("Box2D") != std::string_view::npos);
     CHECK(player::third_party_notices().find("Recast & Detour") != std::string_view::npos);

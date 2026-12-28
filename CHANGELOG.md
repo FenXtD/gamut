@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: games named like a Windows device (Con, Aux, Nul, COM1...) export with a usable executable name such as `Con_.exe` (ADR-1389).
 - Fixed: a NaN or infinite number no longer makes a saved JSON file (scene, prefab, settings) unreadable; it is written as null (ADR-1388).
 - Fixed: importing a glTF with `MSFT_lod` levels no longer reads freed memory while collecting level extras (ADR-1369).
 - Added: The Studio Face panel connects a Live Link Face phone to the selected character (Live face, Connect Live Link Face), live while editing through the face preview (ADR-1387).

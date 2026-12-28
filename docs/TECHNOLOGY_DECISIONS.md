@@ -14515,3 +14515,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/core/json_tests.cpp` (`gamut_core_tests`): NaN, +inf and -inf values and a NaN inside a numeric array stringify (compact and pretty) to a document that parses, with those entries null and finite neighbours intact.
 
 **Consequences:** A document with a stray non-finite value stays readable. Readers that already reject or default non-number fields (scene components, viewports, brush ops) report or default that one field instead of failing on the whole file. The NaN itself is not preserved.
+
+### ADR-1389: Exported executables avoid Windows device names
+
+**Status:** Accepted
+
+**Context:** `player::executable_base_name` (used by `gamut export`, export presets and the Studio Export dialog) keeps letters, digits, '-' and inner dots. A game called "Con", "Aux" or "Nul", or "COM1", became `Con.exe` and so on. Windows reserves those device names with any extension and in any case, so the export could not create its executable.
+
+**Decision:** When the part of the name before its first dot is CON, PRN, AUX, NUL, COM1-9 or LPT1-9 (ignoring case), an underscore is appended to that part: "Con" becomes `Con_`, "lpt9.v2" becomes `lpt9_.v2`. Every platform gets the same name, so presets and the Export dialog agree across machines.
+
+**Tests:** `tests/export/export_tests.cpp` (`gamut_export_tests`): reserved names gain the underscore; "Console" and "COM0" are unchanged.
+
+**Consequences:** Such games export on Windows. Their executable name differs from the project name by one underscore; an explicit `executable_name` goes through the same rule.

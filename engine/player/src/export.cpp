@@ -95,7 +95,19 @@ std::string executable_base_name(std::string_view project_name) {
         out.push_back(c);
     }
     if (out.size() > 64) out.resize(64);
-    return out.empty() ? std::string("Game") : out;
+    if (out.empty()) return "Game";
+    // Windows reserves device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9) with any extension, in
+    // any case, so "Con.exe" cannot be created; suffix the part before the first dot (ADR-1389).
+    const std::string_view stem = std::string_view(out).substr(0, out.find('.'));
+    const auto starts = [&](std::string_view name) { // case-insensitive prefix of the stem
+        return stem.size() >= name.size() && std::equal(name.begin(), name.end(), stem.begin(), [](char n, char c) {
+                   return n == std::toupper(static_cast<unsigned char>(c));
+               });
+    };
+    const bool device = (stem.size() == 3 && (starts("CON") || starts("PRN") || starts("AUX") || starts("NUL"))) ||
+                        (stem.size() == 4 && (starts("COM") || starts("LPT")) && stem[3] >= '1' && stem[3] <= '9');
+    if (device) out.insert(stem.size(), "_");
+    return out;
 }
 
 std::string resolve_export_target(std::string_view target, bool include_player) {
