@@ -15722,3 +15722,31 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** `tests/core/text_search_tests.cpp` "\s, \S, \W and \D read whole letters beyond ASCII" (17 checks, including classes, negated classes and an escaped backslash), with the rest of the text search suite, passes under ThreadSanitizer.
 
 **Consequences:** patterns using these escapes on non-ASCII text match what a browser's JavaScript would. `[[:alpha:]]` and the other POSIX names still know ASCII only.
+
+### ADR-1479: Unicode case mapping, and Batch Rename finds like Find in Files
+
+**Status:** Accepted
+
+**Context:** Studio's Batch Rename changed case and matched case-blind for ASCII letters only (ADR-1453): `café` in UPPER CASE became `CAFé`, and with Match Case off `é` did not find `É`. Find in Files already folds every cased script (ADR-1443, ADR-1447), but the engine had no upper, lower or title case mapping.
+
+**Decision:** a new `gamut/core/unicode_case.hpp` maps code points and UTF-8 strings with Unicode 16's simple uppercase, lowercase and titlecase mappings from UnicodeData.txt, packed into ranges by `tools/unicode/case_mapping.py` like the folding table. Title case maps the first letter after a separator with the titlecase mapping (`ǆ` gives `ǅ`). Malformed bytes are copied. Batch Rename's Find step now calls `text_search::replace_in_text` with one query, so plain and regular-expression finding fold like Find in Files. A new `Options::empty_matches` keeps Batch Rename's empty matches (`^` prefixes a name); Find in Files leaves it off.
+
+**Alternatives considered:** full case mapping from SpecialCasing.txt (`ß` to `SS`; it changes a name's length and needs language rules for Turkish and Lithuanian); ICU (a large dependency for three tables); keeping Batch Rename's own matcher (a second, weaker copy of the folding rules).
+
+**Evidence:** `tests/core/unicode_case_tests.cpp` (2 cases, 28 checks: Latin, Greek final sigma, Cyrillic, Armenian, Cherokee, Deseret outside the BMP, the Kelvin sign, digraph title case, malformed and overlong bytes) and the core suite (139 cases) pass under ThreadSanitizer. The Batch Rename case in `tests/editor/studio_ux_c_tests.cpp` passes with new checks for `CAFÉ`, Cyrillic lower case, case-blind `é` and `дом`, and `x*` between letters.
+
+**Consequences:** Batch Rename's case options work for every cased script. `ß` stays `ß` in UPPER CASE and there is no Turkish-specific `i`. With Match Case off a plain find uses full folding, so `ss` also finds `ß`, as in Find in Files.
+
+### ADR-1480: The MIMIC generate() budget runs with the serial anatomy timing cases
+
+**Status:** Accepted
+
+**Context:** CI run 52297703088 failed its ubuntu Release "rest" job on one check: "MIMIC: generation and expressions fit the interactive budget" measured `generate()` at 50.53 ms against its 50 ms budget, while other suites ran on the same two cores. The expression-evaluator timing cases already run alone for this reason (`gamut_anatomy_timing_tests`, RUN_SERIAL).
+
+**Decision:** that case joins the `_anatomy_timing` filter in tests/CMakeLists.txt, so it runs in the serial timing test and is excluded from the parallel `gamut_anatomy_tests`. The budget stays at 50 ms.
+
+**Alternatives considered:** a wider budget (hides real regressions); more repeats (still measures a contended core).
+
+**Evidence:** `ctest -N -V -R anatomy` lists the case in `-tc=` of the timing test and `-tce=` of the main test.
+
+**Consequences:** the Release test step runs this case serially, which adds about a second. The case is unchanged.

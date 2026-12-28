@@ -22,6 +22,10 @@ struct Options {
     bool match_case{false};
     bool whole_word{false}; // the match starts and ends at a word boundary (letters, digits, _)
     bool regex{false};      // ECMAScript syntax with lookbehind (gamut::regex, ADR-1474), one line at a time
+    // Regular expressions: also report and replace empty matches ("^" or "x*" before each
+    // letter). Off for Find in Files, where they would flood the results; Studio's Batch Rename
+    // turns it on so "^" prefixes a name (ADR-1479).
+    bool empty_matches{false};
     // File name filters: "*.luau", "*.vscene" or a bare extension "luau"; empty searches every
     // text file.
     std::vector<std::string> include;

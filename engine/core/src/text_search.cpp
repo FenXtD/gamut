@@ -549,6 +549,7 @@ struct Matcher {
     std::u32string folded_needle; // when !match_case (ADR-1201)
     bool match_case{false};
     bool whole_word{false};
+    bool empty_matches{false};
     mutable std::size_t lines_skipped{0}; // regular expression: lines too complex to match
 
     // Calls fn(pos, len, regex match or nullptr, start of its "$`") for each match in `line`, left to right, not
@@ -568,7 +569,7 @@ struct Matcher {
             }
             for (std::size_t k = 0; k < found.size(); ++k) {
                 const std::size_t pos = found[k].position(), len = found[k].length();
-                if (len == 0) continue; // empty matches ("x*") would flood the results
+                if (len == 0 && !empty_matches) continue; // empty matches ("x*") would flood the results
                 if (whole_word && !at_word_edges(line, pos, len)) continue;
                 const std::size_t prefix_from = k > 0 ? found[k - 1].end() : 0; // "$`" as std::regex_iterator gives it
                 if (!fn(pos, len, &found[k], prefix_from)) return false;
@@ -608,6 +609,7 @@ Result<Matcher> compile(const Options& o) {
     Matcher m;
     m.match_case = o.match_case;
     m.whole_word = o.whole_word;
+    m.empty_matches = o.empty_matches;
     if (o.regex) {
         auto re = regex::Regex::compile(regex_pattern(o.query, !o.match_case), !o.match_case);
         if (!re) return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", re.error().message));

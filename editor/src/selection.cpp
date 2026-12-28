@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Multi-selection: viewport box select, hierarchy range select and multi-entity inspector edits
 // (a change made on the primary selection is applied to every selected entity, field by field).
-#include "gamut/core/regex.hpp"
+#include "gamut/core/text_search.hpp"
+#include "gamut/core/unicode_case.hpp"
 #include "gamut/editor/editor.hpp"
 
 #include "gamut/scene/prefab.hpp"
@@ -163,79 +164,38 @@ void Editor::apply_multi_edit(Entity primary, const json::Value& before) {
 // ---- batch rename (ADR-1242) ----------------------------------------------------------------------
 
 namespace {
-char ascii_lower(char c) noexcept { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
-char ascii_upper(char c) noexcept { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; }
-
-// Where `needle` next occurs in `hay` from `from`, ASCII letters in either case (ADR-1453).
-std::size_t find_any_case(std::string_view hay, std::string_view needle, std::size_t from) noexcept {
-    if (needle.size() > hay.size()) return std::string_view::npos;
-    for (std::size_t i = from; i + needle.size() <= hay.size(); ++i) {
-        std::size_t k = 0;
-        while (k < needle.size() && ascii_lower(hay[i + k]) == ascii_lower(needle[k])) ++k;
-        if (k == needle.size()) return i;
-    }
-    return std::string_view::npos;
+// The rename's Find step as a one-line Find in Files query (ADR-1479): plain text or ECMAScript
+// with lookbehind (gamut::regex, ADR-1474, ADR-1477), and with Match Case off the same Unicode
+// case folding, so "é" finds "É" and "straße" finds "STRASSE".
+text_search::Options rename_query(const Editor::BatchRename& r) {
+    text_search::Options o;
+    o.query = r.find;
+    o.match_case = r.match_case;
+    o.regex = r.regex;
+    o.empty_matches = true;
+    return o;
 }
-
-// The rename's expression, with gamut::regex (ADR-1474, ADR-1477): the same ECMAScript syntax,
-// lookbehind included, as Find in Files.
-Result<regex::Regex> rename_regex(const Editor::BatchRename& r) { return regex::Regex::compile(r.find, !r.match_case); }
 
 void change_case(std::string& s, Editor::RenameCase c) {
     using RC = Editor::RenameCase;
-    if (c == RC::Lower) {
-        for (char& ch : s) ch = ascii_lower(ch);
-    } else if (c == RC::Upper) {
-        for (char& ch : s) ch = ascii_upper(ch);
-    } else if (c == RC::Title) {
-        bool start = true;
-        for (char& ch : s) {
-            const bool sep = ch == ' ' || ch == '_' || ch == '-' || ch == '.';
-            ch = start ? ascii_upper(ch) : ascii_lower(ch);
-            start = sep;
-        }
-    }
+    if (c == RC::Lower) s = unicode::lower(s);
+    else if (c == RC::Upper) s = unicode::upper(s);
+    else if (c == RC::Title) s = unicode::title(s, " _-.");
 }
 } // namespace
 
 Status Editor::batch_rename_check(const BatchRename& r) {
     if (!r.regex || r.find.empty()) return {};
-    if (auto re = rename_regex(r); !re)
-        return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", re.error().message));
-    return {};
+    return text_search::validate(rename_query(r)); // "invalid regular expression: ..."
 }
 
 std::string Editor::batch_rename_name(const BatchRename& r, std::string_view old_name, int index) {
     std::string base(old_name);
-    if (!r.find.empty() && r.regex) {
-        // An invalid expression changes nothing (the dialog shows batch_rename_check's message).
-        if (const auto re = rename_regex(r)) {
-            // Every match is replaced, empty ones too ("^" prefixes), as std::regex_replace did.
-            std::string out;
-            std::size_t copied = 0;
-            const auto done = re->each(base, [&](const regex::Captures& m) {
-                out.append(base, copied, m.position() - copied);
-                out += re->format(r.replace, base, m, copied);
-                copied = m.end();
-                return true;
-            });
-            if (done != regex::Outcome::GaveUp) {
-                out.append(base, copied);
-                base = std::move(out);
-            }
-        }
-    } else if (!r.find.empty()) {
-        std::string out;
-        for (std::size_t i = 0;;) {
-            const std::size_t at = r.match_case ? base.find(r.find, i) : find_any_case(base, r.find, i);
-            if (at == std::string::npos) {
-                out.append(base, i);
-                break;
-            }
-            out.append(base, i, at - i).append(r.replace);
-            i = at + r.find.size();
-        }
-        base = std::move(out);
+    if (!r.find.empty()) {
+        // Every match is replaced, empty ones too ("^" prefixes). An invalid expression, or one
+        // that gives up on the name, changes nothing (the dialog shows batch_rename_check's message).
+        std::size_t count = 0;
+        if (auto out = text_search::replace_in_text(base, rename_query(r), r.replace, &count)) base = std::move(*out);
     }
     change_case(base, r.letter_case);
     const long long n = static_cast<long long>(r.start) + static_cast<long long>(r.step) * index;

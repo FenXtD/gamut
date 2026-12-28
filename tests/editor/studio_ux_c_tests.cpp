@@ -1912,8 +1912,13 @@ TEST_CASE("studio: batch rename numbers and rewrites the selection in one undo s
     CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Title}, "old_TREE-trunk.big oak", 0) == "Old_Tree-Trunk.Big Oak");
     // The case change applies to {name} only, before the pattern adds its text and number.
     CHECK(editor::Editor::batch_rename_name(R{.pattern = "SM_{name}_##", .letter_case = RC::Lower}, "Crate", 0) == "SM_crate_01");
-    // Letters outside ASCII are kept as they are.
-    CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Upper}, "café", 0) == "CAFé");
+    // Letters beyond ASCII change case and fold too (ADR-1479).
+    CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Upper}, "café", 0) == "CAFÉ");
+    CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Title}, "élan_ÉTÉ", 0) == "Élan_Été");
+    CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Lower}, "ДОМ_01", 0) == "дом_01");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "é", .replace = "e", .match_case = false}, "CAFÉ_é", 0) == "CAFe_e");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "дом", .replace = "Home", .regex = true, .match_case = false}, "ДОМ_1", 0) == "Home_1");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "x*", .replace = "-", .regex = true}, "ab", 0) == "-a-b-");
 
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;
