@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: curve keys can ease to the next key with any of the thirty standard easings (`ease_in_sine` to `ease_in_out_bounce`: sine, quad, cubic, quart, quint, expo, circ, back, elastic and bounce, each in, out and in-out); the Curve Editor lists them in the Segment pickers and an Easing submenu, and `curve.sample` follows them (ADR-1388).
 - Added: The Studio Face panel connects a Live Link Face phone to the selected character (Live face, Connect Live Link Face), live while editing through the face preview (ADR-1387).
 - Fixed: MIMIC lashes with mascara keep their coated length and width through blinks and other lid expressions (ADR-1386).
 - Added: `mimic::carry_hair` moves a MIMIC groom onto a reshaped body without growing it again, and the Character Creator keeps the hair on while body sliders are held (ADR-1385).

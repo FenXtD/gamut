@@ -14503,3 +14503,21 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/editor/editor_tests.cpp` (`gamut_editor_tests`, GPU): a character without an Animator refuses. A connected character on a free port receives a loopback packet, gets its face performance, and keeps it while the panel draws. Ending the preview or closing the panel disconnects and leaves no component.
 
 **Consequences:** A phone's face can be tried on any Studio character in a click, on an unauthenticated UDP port, as with `face-listen`. Head and eye rotations are still not applied, the stream is not recorded from the Studio, and one character listens at a time.
+
+### ADR-1388: Easing segments in curve assets
+
+**Status:** Accepted
+
+**Context:** Curve assets (ADR-1158) had three segment modes: constant, linear and cubic. Known limitations listed "no per-key easing presets". The Curve Editor's Preset menu replaced a whole channel with an ease-in or ease-out cubic, but a designer who wanted one key to bounce, overshoot or ease exponentially into the next had to approximate it with extra keys and hand-tuned slopes. The standard easing functions (Robert Penner's, as named on easings.net, in CSS's predefined shapes and in most tweening libraries) are what UI and gameplay programmers expect to name.
+
+**Decision:**
+- **Modes.** `CurveInterp` gains thirty easing values after `Cubic`: In, Out and InOut of sine, quad, cubic, quart, quint, expo, circ, back, elastic and bounce. In `.vcurve` they are `interp` strings such as `ease_out_bounce`, so the file version stays 1 and older files load unchanged. A file using an easing is a load error in an older build ("unknown interp"), not silently a different curve.
+- **Evaluation.** An easing segment is `v0 + (v1 - v0) * ease(s)`, s the fraction of the segment's time, in double precision with exact 0 and 1 at the ends. It ignores the key's tangent, slopes and weights, which stay in the file so switching back to Cubic restores the shape. The formulas are easings.net's, including its own in-out forms for back (overshoot 1.70158 x 1.525) and elastic (period 4.5). `curve_ease(interp, s)` exposes the shape for tools and tests; `is_curve_easing` tells easings from the plain modes.
+- **Studio.** The Segment pickers in the key bar list all thirty-three modes; the key's right-click menu keeps Constant, Linear and Cubic at the top and adds an Easing submenu by family, then In, Out or In Out. The canvas already draws segments by sampling `evaluate`, so easings are drawn as they sample, and slope handles are shown only beside cubic segments, as before. `Editor::curve_set_keys_interp` refuses values past the last mode.
+- **Scripts** need no change: `curve.sample` and `curve.evaluate` go through `CurveChannel::evaluate`.
+
+**Alternatives considered:** Easing as a separate key field beside `interp` (`"ease": "bounce", "ease_mode": "out"`) would have let one key carry both a cubic shape and an easing, but only one of them can shape the segment, so it would add a field whose meaning depends on another. Baking easings into cubic keys (as Preset does) cannot represent bounce, elastic or expo shapes.
+
+**Evidence:** `gamut_gameplay_tests -tc="curve*"`: twenty-three modes match independently written easings.net formulas at s = 0.25, 0.5 and 0.75 within 1e-5 relative; every easing is 0 at 0 and 1 at 1, within 2e-3 of them at 1e-6 from each end, clamps outside [0, 1], and the in-out forms are symmetric about the middle; in a channel, an easing runs between the keys' values over the segment time, ignores a user slope and a weight, overshoots for back and falls for a falling segment; every mode's name parses back to itself, `ease_out_bounce` round-trips through write and parse, and an unknown easing name fails naming it and listing an example. `studio_ux_tests` sets an easing on two keys, undoes it, and refuses a mode past the last. The text-format fuzzer gets a seed with easings.
+
+**Consequences:** One word on a key gives the common game-feel shapes. Back and elastic leave the keys' value range by design, so a curve that must stay in range should not use them. Back and elastic have fixed overshoot, amplitude and period, there are no steps(n) or cubic-bezier easings, and sequencer tracks still have no easing segments.
