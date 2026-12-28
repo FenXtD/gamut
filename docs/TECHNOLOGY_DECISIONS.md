@@ -15555,3 +15555,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 
 **Consequences:** Blend states can carry clip-specific markers. On a blend synced only by phase, `"all"` plays a shared name once per clip when the clips mark it at different phases. That is the price of the mode, and the guide says so.
 
+### ADR-1468: Per-joint caps on shared IK twist
+
+**Status:** Accepted
+
+**Context:** With `match_rotation`, a two-bone limb or a chain hands `twist_share` of the end joint's twist to the bones above it, in a fixed linear falloff. Real joints differ. A forearm turns about 80 degrees, an upper arm much less, and a neck chain should keep most of a head turn out of the lower vertebrae. One share for the whole chain could not express that.
+
+**Decision:** `IkConstraintComponent::twist_limits` holds `(joint, degrees)` keys counted from the top of the chain. They are sampled and interpolated exactly like `joint_limits`, with `scene::sample_curve`. In `apply_ik`, each joint above the end clamps the twist it would take from the share to its cap. The end joint's world rotation is unchanged, so the end still matches the target within `max_twist`. Whatever a capped joint gives up stays in the end joint's local twist. The field is reflected, so it saves with scenes, shows in the inspector and is readable and writable from scripts like the other IK fields.
+
+**Alternatives considered:** Redistributing the capped excess to the other joints, which makes one joint's cap move every other joint and is hard to predict while tuning. Signed min/max ranges per joint, which would double the data for a case (asymmetric twist) that the end joint's limit already covers in practice.
+
+**Evidence:** "ik: per-joint twist caps hold back the shared twist": a four-joint chain whose target is turned 90 degrees, with `twist_share` 0.6 and caps of 10 degrees on J1 and 30 on J2, ends with J1 at 10 degrees (27 uncapped), J2 at 30 (54 uncapped) and the end at 90, and no joint moves. All IK test cases pass.
+
+**Consequences:** Arms and spines get anatomical twist distribution without extra joints. The caps limit only the twist IK adds, not twist already present in the animation.
+

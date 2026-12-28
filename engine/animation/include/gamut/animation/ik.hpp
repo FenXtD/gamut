@@ -152,6 +152,11 @@ struct IkConstraintComponent {
     // and each higher bone a linearly smaller part, down to none at the top of the chain.
     float max_twist{180.0f};
     float twist_share{0.0f};
+    // Per-joint caps on that shared twist, as (joint, degrees) keys counted from the top of the
+    // chain like joint_limits and interpolated the same way. A joint above the end never takes
+    // more than its cap, so a stiff upper arm or neck can sit beside a forearm that turns freely;
+    // what a capped joint does not take stays with the end joint. Empty = no caps.
+    std::vector<math::Vec2> twist_limits;
 };
 
 struct IkStats {

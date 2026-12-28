@@ -774,3 +774,40 @@ TEST_CASE("ik: chain twist is limited and spread up the chain (ADR-1463)") {
     CHECK(near(yaw[3], 40.0f, 1.0f));
     CHECK(near(pos, rest, 1e-4f));
 }
+
+TEST_CASE("ik: per-joint twist caps hold back the shared twist") {
+    // The chain of the test above, with J1 capped at 10 degrees and J2 at 30.
+    Scene s;
+    const Entity top = s.create("Top");
+    const Entity j1 = s.create("J1", top);
+    const Entity j2 = s.create("J2", j1);
+    const Entity end = s.create("End", j2);
+    for (const Entity e : {j1, j2, end}) s.world().get<Transform>(e)->position = {0, -0.25f, 0};
+    s.update_transforms();
+    const Vec3 rest = world_pos(s, end);
+    const Entity target = s.create("Target");
+    s.world().get<Transform>(target)->position = rest;
+    s.world().get<Transform>(target)->rotation = Quat::axis_angle({0, 1, 0}, kPi / 2);
+    s.update_transforms();
+    IkConstraintComponent ik;
+    ik.solver = IkSolver::Chain;
+    ik.chain_length = 3;
+    ik.target = s.uuid(target);
+    ik.match_rotation = true;
+    ik.twist_share = 0.6f;
+    ik.twist_limits = {{1, 10}, {2, 30}};
+    s.world().add<IkConstraintComponent>(end, ik);
+    (void)apply_ik(s);
+    s.update_transforms();
+    float yaw[4];
+    const Entity joints[4] = {top, j1, j2, end};
+    for (int i = 0; i < 4; ++i) {
+        const Vec3 x = world_dir(s, joints[i], {1, 0, 0});
+        yaw[i] = std::atan2(-x.z, x.x) * 180.0f / kPi;
+    }
+    CHECK(near(yaw[0], 0.0f, 1.0f));
+    CHECK(near(yaw[1], 10.0f, 1.0f)); // would take 27 uncapped
+    CHECK(near(yaw[2], 30.0f, 1.0f)); // would take 54
+    CHECK(near(yaw[3], 90.0f, 1.0f)); // the end still matches the target
+    CHECK(near(world_pos(s, end), rest, 1e-4f));
+}

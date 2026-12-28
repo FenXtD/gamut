@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: `IKConstraint.twist_limits` caps how much of the shared twist each joint above the end takes, per joint (ADR-1468).
 - Added: controller states pick which clips report markers with `"events"`: the leading clip (default), all weighted clips, or none, with a Marker Events combo in Studio (ADR-1467).
 - Added: one-shot blend states with `sync_markers` line their clips up by markers through their single pass and finish together (ADR-1466).
 - Added: network input frames carry touches and typed text, so server scripts read remote players' fingers and typing (protocol 10, ADR-1465).

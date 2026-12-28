@@ -356,6 +356,8 @@ void register_ik_components() {
                    {.min = 0, .max = 180, .speed = 0.5f, .tooltip = "two_bone and chain with match_rotation: largest twist of the end joint about its bone, degrees (180 = free)"})
             .field(&IkConstraintComponent::twist_share, "twist_share",
                    {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "two_bone: share of the end joint's twist given to the middle bone; chain: given to the bones above, fading toward the top"})
+            .field(&IkConstraintComponent::twist_limits, "twist_limits",
+                   {.tooltip = "(joint, degrees) keys from the top of the chain: the most shared twist each joint above the end takes; empty = no caps"})
             .commit();
         scene::Schema<FullBodyIkComponent>("FullBodyIK", "Animation")
             .field(&FullBodyIkComponent::enabled, "enabled")
@@ -655,7 +657,13 @@ IkStats apply_ik(Scene& scene) {
                         const Vec3 own = after[i + 1] - after[i];
                         if (length(own) <= kEps) continue;
                         const float part = n == 2 ? share : share * static_cast<float>(i) / static_cast<float>(inner);
-                        world_rot[i] = normalize(Quat::axis_angle(normalize(own), kept * part) * world_rot[i]);
+                        float angle = kept * part;
+                        if (!c.twist_limits.empty()) {
+                            const float cap = std::clamp(scene::sample_curve(c.twist_limits, static_cast<float>(i), scene::kMaxListLength, 180.0f),
+                                                         0.0f, 180.0f) * std::numbers::pi_v<float> / 180.0f;
+                            angle = std::clamp(angle, -cap, cap);
+                        }
+                        world_rot[i] = normalize(Quat::axis_angle(normalize(own), angle) * world_rot[i]);
                     }
                     world_rot[n - 1] = normalize(swing * Quat::axis_angle(axis, kept) * world_rot[n - 1]);
                 } else {
