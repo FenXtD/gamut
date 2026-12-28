@@ -15862,3 +15862,17 @@ Alternatives considered: a fixed-gap value prompt (needs a dialog and is a diffe
 Evidence: the studio Align and Distribute test (tests/editor/studio_ux_c_tests.cpp) checks a scaled outer object moves the middle object to the gap-equal position and that undo restores it; clang-tidy is clean on the touched files.
 
 Consequences: rotated objects use their axis-aligned world box, as Align does.
+
+### ADR-1489: Select Similar By Material for sprites and terrains
+
+Status: Accepted
+
+Context: Select Similar By Material (ADR-1483) looked at mesh renderers only, so in 2D scenes and on terrains it reported that the object had no mesh, although sprites and terrains have an obvious "what is it drawn with".
+
+Decision: the material key of an object is its mesh renderer's material asset, otherwise its sprite's texture and normal map, otherwise its terrain's sixteen layer textures. The key includes the kind, so a sprite never matches a mesh or a terrain. Tints and tiling are not compared.
+
+Alternatives considered: comparing sprite tints as well (two sprites of one sheet tinted differently would stop matching, which is rarely what "same material" means); a separate "By Texture" mode (one more menu item for the same idea).
+
+Evidence: the studio Select All / Select Similar test (tests/editor/studio_ux_c_tests.cpp) checks that two sprites sharing a texture select each other and not a third sprite or the meshes; clang-tidy is clean on editor/src/selection.cpp.
+
+Consequences: a mesh still wins when an object has both a mesh renderer and a sprite.

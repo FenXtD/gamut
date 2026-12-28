@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: Select Similar By Material also works on sprites (same texture and normal map) and terrains (same layer textures) (ADR-1489).
 - Studio: Edit > Transform > Distribute Gaps X/Y/Z spaces the selection so the gaps between their bounds are equal, keeping the two outermost objects in place; one undo step (ADR-1488).
 - Added: renaming a string key in the String Tables window also renames the `#id=` tags of dialogue lines and choices that use it (ADR-1487).
 - Added: Find in Files and Batch Rename regular expressions match letters of every script with `[[:alpha:]]`, `[[:alnum:]]`, `[[:upper:]]` and `[[:lower:]]`, and support the Unicode properties `\p{L}`, `\p{Lu}`, `\p{Ll}`, `\p{Lt}`, `\p{Nd}` and their `\P{...}` negations (ADR-1486).

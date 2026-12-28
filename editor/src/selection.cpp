@@ -7,10 +7,12 @@
 #include "gamut/gameplay/framework.hpp"
 
 #include "gamut/scene/prefab.hpp"
+#include "gamut/terrain/terrain.hpp"
 
 #include <algorithm>
 #include <format>
 #include <functional>
+#include <optional>
 #include <unordered_set>
 
 namespace gamut::editor {
@@ -335,14 +337,25 @@ std::size_t Editor::select_similar(SimilarBy by) {
     const Entity ref = s.find(selection_.front());
     auto& w = s.world();
     std::function<bool(Entity)> same;
-    if (by == SimilarBy::Material) { // ADR-1483
-        const auto* mr = w.get<MeshRendererComponent>(ref);
-        if (!mr) {
-            notify("Select Similar By Material needs a mesh; the selected object has none");
+    if (by == SimilarBy::Material) { // ADR-1483, ADR-1489
+        // What an object is drawn with: a mesh's material, a sprite's texture and normal map, or a
+        // terrain's layer textures. The kind is part of the key, so a sprite never matches a mesh.
+        auto look = [&w](Entity e) -> std::optional<std::vector<Uuid>> {
+            if (const auto* m = w.get<MeshRendererComponent>(e)) return std::vector<Uuid>{Uuid(), m->material_asset};
+            if (const auto* sp = w.get<SpriteComponent>(e)) return std::vector<Uuid>{Uuid(), Uuid(), sp->texture_asset, sp->normal_map_asset};
+            if (const auto* t = w.get<terrain::TerrainComponent>(e)) {
+                std::vector<Uuid> v{Uuid(), Uuid(), Uuid(), t->layer0_texture, t->layer1_texture, t->layer2_texture, t->layer3_texture};
+                for (const terrain::TerrainLayer& l : t->extra_layers) v.push_back(l.texture);
+                return v;
+            }
+            return std::nullopt;
+        };
+        auto want = look(ref);
+        if (!want) {
+            notify("Select Similar By Material needs a mesh, sprite or terrain; the selected object has none");
             return selection_.size();
         }
-        const Uuid mat = mr->material_asset;
-        same = [&w, mat](Entity e) { const auto* m = w.get<MeshRendererComponent>(e); return m && m->material_asset == mat; };
+        same = [look, want = std::move(*want)](Entity e) { const auto v = look(e); return v && *v == want; };
     } else if (by == SimilarBy::Tags) {
         const auto* tc = w.get<gameplay::TagsComponent>(ref);
         std::vector<std::string> want = tc ? gameplay::split_tags(tc->tags) : std::vector<std::string>{};

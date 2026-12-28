@@ -2172,6 +2172,20 @@ TEST_CASE("studio: Select All, Invert Selection and Select Similar respect hidde
     CHECK(ed.select_similar(editor::Editor::SimilarBy::Material) == 2);
     CHECK(has(sphere));
     CHECK_FALSE(has(cube_child));
+    // Sprites match by texture and normal map, never a mesh (ADR-1489).
+    const Uuid tex = Uuid::generate();
+    const scene::Entity spr1 = s.create("Spr1"), spr2 = s.create("Spr2"), spr3 = s.create("Spr3");
+    s.world().add<scene::SpriteComponent>(spr1).texture_asset = tex;
+    s.world().add<scene::SpriteComponent>(spr2).texture_asset = tex;
+    s.world().add<scene::SpriteComponent>(spr3).texture_asset = Uuid::generate();
+    ed.select(spr1, false);
+    CHECK(ed.select_similar(editor::Editor::SimilarBy::Material) == 2);
+    CHECK(has(spr2));
+    CHECK_FALSE(has(spr3));
+    CHECK_FALSE(has(cube));
+    s.destroy(spr1);
+    s.destroy(spr2);
+    s.destroy(spr3);
     s.world().add<gameplay::TagsComponent>(sphere).tags = "Enemy Boss";
     s.world().add<gameplay::TagsComponent>(cube_child).tags = "Enemy";
     s.world().add<gameplay::TagsComponent>(cube).tags = "Enemy Boss Loud";
