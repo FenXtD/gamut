@@ -2480,14 +2480,39 @@ return M
     // terrain.reset from a script.
     d.write("scripts/reset.luau", R"lua(
 local M = {}
-function M:update() if not self.done then self.done = true; assert(terrain.reset()); assert(not terrain.reset()) end end
+-- After the reset, one noise brush per tick (a reset takes effect on the next tick): brush seeds are whole
+-- uint32 values, so 2^24 and 2^24 + 1 give different noise and past 2^32 they clamp (ADR-1428).
+local seeds = { 4, 4, 16777216, 16777217, 5e9, 4294967295, -3, 0 }
+function M:update()
+    self.step = (self.step or 0) + 1
+    if self.step == 1 then
+        assert(terrain.reset()); assert(not terrain.reset())
+        self.got = {}
+    elseif self.step <= #seeds + 1 then
+        assert(terrain.brush(0, 0, { mode = "noise", radius = 6, scale = 3, seed = seeds[self.step - 1] }) > 0, "noise")
+        local t = {}
+        for dx = -4, 4 do t[#t + 1] = tostring(terrain.height(dx, 0)) end
+        self.got[self.step - 1] = table.concat(t, ",")
+        assert(terrain.reset())
+    elseif self.step == #seeds + 2 then
+        local g = self.got
+        assert(g[1] == g[2], "the same seed gives the same noise")
+        assert(g[1] ~= g[3], "a different seed gives different noise")
+        assert(g[3] ~= g[4], "seeds past 2^24 are told apart")
+        assert(g[5] == g[6], "seeds past 2^32 clamp")
+        assert(g[7] == g[8], "negative seeds are 0")
+        assert(not pcall(terrain.brush, 0, 0, { mode = "noise", seed = 0 / 0 }), "NaN seed")
+        self.entity.name = "seeds checked"
+    end
+end
 return M
 )lua");
     s.world().remove<script::ScriptComponent>(digger);
-    scripted(s, "Resetter", "scripts/reset.luau");
-    for (int i = 0; i < 3; ++i) sim.tick(s, 0.02f);
+    const Entity resetter = scripted(s, "Resetter", "scripts/reset.luau");
+    for (int i = 0; i < 14; ++i) sim.tick(s, 0.02f);
     for (const auto& err : host->recent_errors()) MESSAGE(err);
     CHECK(host->stats().errors == 0);
+    CHECK(s.world().get<scene::Name>(resetter)->value == "seeds checked");
     CHECK_FALSE(terrain::has_edits(s, ground));
     CHECK(terrain::height_at(s, ground, 4, -3).value_or(0) == doctest::Approx(10.0f));
 }
@@ -3701,8 +3726,8 @@ function M:update() if not self.done then self.done = true; assert(terrain.reset
 return M
 )lua");
     s.world().remove<script::ScriptComponent>(painter);
-    scripted(s, "Resetter", "scripts/reset.luau");
-    for (int i = 0; i < 3; ++i) sim.tick(s, 0.02f);
+    const Entity resetter = scripted(s, "Resetter", "scripts/reset.luau");
+    for (int i = 0; i < 14; ++i) sim.tick(s, 0.02f);
     for (const auto& err : host->recent_errors()) MESSAGE(err);
     CHECK(host->stats().errors == 0);
     CHECK_FALSE(terrain::has_edits(s, ground));

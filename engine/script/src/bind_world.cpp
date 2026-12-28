@@ -153,7 +153,15 @@ int terrain_brush(lua_State* L) {
         b.channel = static_cast<std::uint32_t>(channel);
         b.scale = opt_field_number(L, 3, "scale", b.scale);
         b.step = opt_field_number(L, 3, "step", b.step);
-        b.seed = static_cast<std::uint32_t>(std::max(0.0f, opt_field_number(L, 3, "seed", static_cast<float>(b.seed))));
+        // Read as a double and clamped to uint32: through a float, seeds past 2^24 collapsed onto their
+        // neighbours and seeds past 2^32 were an undefined cast (ADR-1428).
+        lua_getfield(L, 3, "seed");
+        if (!lua_isnil(L, -1)) {
+            const double seed = luaL_checknumber(L, -1);
+            if (!std::isfinite(seed)) luaL_error(L, "terrain.brush: seed must be finite");
+            b.seed = seed >= 4294967295.0 ? 0xffffffffu : seed > 0.0 ? static_cast<std::uint32_t>(seed) : 0u;
+        }
+        lua_pop(L, 1);
         if (!(b.scale > 0.0f) || !std::isfinite(b.scale)) luaL_error(L, "terrain.brush: scale must be > 0");
         if (!(b.step > 0.0f) || !std::isfinite(b.step)) luaL_error(L, "terrain.brush: step must be > 0");
         lua_getfield(L, 3, "depth");

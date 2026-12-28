@@ -15020,3 +15020,15 @@ All three give the same results as before for in-range inputs.
 **Evidence:** `studio prefab mode: unsaved prefab edits are autosaved and recovered after a crash` in tests/editor/studio_ux_tests.cpp covers writing, undo-to-clean removal, the fatal-error write, recovery of a child added before the crash, removal on save, stale-copy removal and Discard; the ADR-1277 scene autosave test still passes.
 
 **Consequences:** Recovery restores the stage state, not its undo history. Safe mode neither offers nor writes prefab copies.
+
+### ADR-1428: Read terrain.brush seeds as whole uint32 values
+
+**Status:** Accepted
+
+**Context:** `terrain.brush` read its `seed` field through the float helper it uses for radii and strengths, then cast it to uint32 after clamping only below. Seeds above 2^24 were rounded onto their neighbours, so 16777216 and 16777217 painted the same noise, and seeds past 2^32 were an undefined cast.
+
+**Decision:** Read the seed as a double, keep refusing non-finite values, map negatives to 0 as before, and clamp to 2^32-1 before the cast.
+
+**Tests:** The reset stage of "script: terrain.brush digs, levels and paints a private copy; terrain.reset restores it (ADR-0406)" in tests/script/script_tests.cpp paints one noise brush per tick. It checks that the same seed repeats, that 2^24 and 2^24 + 1 differ, that 5e9 equals 2^32 - 1, that -3 equals 0, and that NaN is refused.
+
+**Consequences:** Every uint32 seed gives its own pattern. Seeds up to 2^24 behave as before.
