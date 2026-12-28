@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 
 #if defined(_WIN32)
@@ -266,6 +267,8 @@ Status set_windows_executable_icon(const fs::Path& exe, std::span<const std::uin
 
 namespace {
 
+constexpr std::size_t kMaxVersionText = 1024; // UTF-16 units per version string value
+
 // One VS_VERSIONINFO-style node: wLength, wValueLength, wType, key (UTF-16, NUL), padding to
 // 32 bits, value, padding, children. `value_units` is the value length in WCHARs for text
 // values and in bytes for binary ones.
@@ -275,18 +278,31 @@ struct VersionNode {
         b.push_back(static_cast<std::uint8_t>(v));
         b.push_back(static_cast<std::uint8_t>(v >> 8));
     }
-    static void put_text(std::vector<std::uint8_t>& b, std::string_view utf8) {
-        // UTF-8 to UTF-16 (invalid bytes become U+FFFD).
+    // UTF-8 to UTF-16, NUL-terminated, at most `max_units` code units before the NUL (a pair is
+    // never split). Invalid bytes, overlong forms, surrogates and code points past U+10FFFF
+    // become U+FFFD one byte at a time (ADR-1433): unchecked continuation bytes swallowed the
+    // next character ("\xC3A") and code points past U+10FFFF overflowed the surrogate pair.
+    static void put_text(std::vector<std::uint8_t>& b, std::string_view utf8, std::size_t max_units = std::numeric_limits<std::size_t>::max()) {
+        std::size_t units = 0;
         for (std::size_t i = 0; i < utf8.size();) {
             const auto c = static_cast<unsigned char>(utf8[i]);
-            std::uint32_t cp = 0xFFFD;
+            std::uint32_t cp = c;
             std::size_t n = 1;
-            if (c < 0x80) cp = c;
-            else if ((c >> 5) == 6 && i + 1 < utf8.size()) cp = ((c & 0x1Fu) << 6) | (utf8[i + 1] & 0x3Fu), n = 2;
-            else if ((c >> 4) == 14 && i + 2 < utf8.size())
-                cp = ((c & 0x0Fu) << 12) | ((utf8[i + 1] & 0x3Fu) << 6) | (utf8[i + 2] & 0x3Fu), n = 3;
-            else if ((c >> 3) == 30 && i + 3 < utf8.size())
-                cp = ((c & 0x07u) << 18) | ((utf8[i + 1] & 0x3Fu) << 12) | ((utf8[i + 2] & 0x3Fu) << 6) | (utf8[i + 3] & 0x3Fu), n = 4;
+            if (c >= 0x80) {
+                n = c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+                bool ok = n != 0 && i + n <= utf8.size();
+                for (std::size_t k = 1; ok && k < n; ++k) ok = (static_cast<unsigned char>(utf8[i + k]) & 0xC0) == 0x80;
+                if (ok) {
+                    cp = n == 2 ? c & 0x1Fu : n == 3 ? c & 0x0Fu : c & 0x07u;
+                    for (std::size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(utf8[i + k]) & 0x3Fu);
+                    static constexpr std::uint32_t kMin[5] = {0, 0, 0x80, 0x800, 0x10000};
+                    ok = cp >= kMin[n] && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF);
+                }
+                if (!ok) cp = 0xFFFD, n = 1;
+            }
+            const std::size_t need = cp >= 0x10000 ? 2 : 1;
+            if (units + need > max_units) break;
+            units += need;
             i += n;
             if (cp >= 0x10000) {
                 cp -= 0x10000;
@@ -320,8 +336,10 @@ struct VersionNode {
         return n;
     }
     static VersionNode text(std::string_view key, std::string_view value) {
+        // wLength is 16 bits: eight values of at most 1024 units keep the whole resource far
+        // below 64 KiB, where a long name made it wrap and export reject it (ADR-1433).
         std::vector<std::uint8_t> v;
-        put_text(v, value);
+        put_text(v, value, kMaxVersionText);
         return make(key, 1, v, static_cast<std::uint32_t>(v.size() / 2), {});
     }
 };

@@ -901,6 +901,37 @@ TEST_CASE("export: Windows version resources name the game (ADR-1375)") {
     CHECK(strings[u"InternalName"] == u"Cafe Quest");
     CHECK(strings[u"CompanyName"] == u"Tiny Studio");
     CHECK_FALSE(strings.contains(u"LegalCopyright")); // empty values are left out
+    // Malformed UTF-8 becomes U+FFFD without eating the next character, and a code point past
+    // U+10FFFF or an encoded surrogate is not turned into a broken pair (ADR-1433). A very long
+    // name is cut so every 16-bit length still holds the resource's size.
+    {
+        player::WindowsVersionInfo bad;
+        bad.product_name = std::string("\xC3" "A\xF4\x90\x80\x80" "B\xED\xA0\x80" "C\xC0\xAF" "D\xF0\x9F\x8E", 17);
+        bad.company_name = std::string(40000, 'x');
+        bad.original_filename = "\xE2\x82\xAC.exe"; // the euro sign
+        const auto r2 = player::make_windows_version_info(bad);
+        const auto r16 = [&](std::size_t at) { return static_cast<std::uint32_t>(r2[at] | (r2[at + 1] << 8)); };
+        REQUIRE(r2.size() > 92);
+        CHECK(r16(0) == r2.size());
+        CHECK(r2.size() < 65536);
+        // The values sit in the bytes as NUL-terminated UTF-16 after their keys.
+        const auto value_of = [&](std::u16string_view key) {
+            std::u16string all;
+            for (std::size_t at = 0; at + 1 < r2.size(); at += 2) all.push_back(static_cast<char16_t>(r16(at)));
+            std::u16string k(key);
+            k.push_back(0);
+            const auto at = all.find(k);
+            if (at == std::u16string::npos) return std::u16string();
+            std::size_t p = at + k.size();
+            while (p < all.size() && all[p] == 0) ++p; // padding to 32 bits
+            return all.substr(p, all.find(char16_t(0), p) - p);
+        };
+        CHECK(value_of(u"ProductName") == u"\uFFFDA\uFFFD\uFFFD\uFFFD\uFFFDB\uFFFD\uFFFD\uFFFDC\uFFFD\uFFFDD\uFFFD\uFFFD\uFFFD");
+        const std::u16string company = value_of(u"CompanyName");
+        CHECK(company.size() == 1024);
+        CHECK(company.find_first_not_of(u'x') == std::u16string::npos);
+        CHECK(value_of(u"OriginalFilename") == u"\u20AC.exe");
+    }
     // A version without numbers keeps 0.0.0.0.
     vi.version = "dev";
     const auto dev = player::make_windows_version_info(vi);

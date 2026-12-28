@@ -15068,3 +15068,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** tests/script/script_tests.cpp "script: physics.query_mask follows the project's collision matrix (ADR-1288)". It covers raycasts with `bit32.bnot` masks hitting and missing, `0xFFFFFFFF` and -1 as every layer, an inverted mask through query_mask, an error for a `math.huge` mask, and errors for net.send targets 70000, -1, 1.5 and NaN. "script: navigation queries and agents (nav.*, set_destination, nav_state)" covers four seeds past 2^31 giving distinct points, a seed of 2^32 + 3 matching seed 3, and an error for a `math.huge` seed.
 
 **Consequences:** Scripts that passed a huge or non-finite mask or seed now get an argument error. A script that sent to -1 to broadcast must pass nil instead, as documented.
+
+### ADR-1433: Windows version resources decode UTF-8 strictly and cap string values
+
+**Status:** Accepted
+
+**Context:** `make_windows_version_info` in engine/player/src/bundle.cpp converted the project's company, product and file names to UTF-16 with a lenient decoder. It accepted overlong forms, surrogates and truncated sequences, and could read past a bad lead byte's continuation bytes. Every VS_VERSIONINFO node stores its length in a 16-bit wLength, so a long value (a 40,000-character company name) wrapped the length: the root claimed 14,928 bytes for an 80,464-byte resource, and the exported executable's version block was rejected as "not a version resource".
+
+**Decision:** `put_text` is now a validating UTF-8 decoder. Each bad continuation byte, overlong form, surrogate or code point past U+10FFFF becomes one U+FFFD, and decoding resumes at the next byte. String values are capped at `kMaxVersionText` = 1024 UTF-16 units, and the cap never splits a surrogate pair, so the whole resource always fits in 16-bit lengths.
+
+**Tests:** "export: Windows version resources name the game (ADR-1375)" now checks that malformed UTF-8 becomes U+FFFD characters, that a 40,000-character company name is cut to 1024 characters, that a multibyte file name "€.exe" survives, and that the root length equals the resource size and stays below 65,536.
+
+**Consequences:** Version strings longer than 1024 characters are truncated in Explorer's Details tab. Project names with invalid UTF-8 show replacement characters rather than random characters.
