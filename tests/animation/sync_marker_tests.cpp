@@ -108,9 +108,11 @@ TEST_CASE("sync markers: parse, validate and round-trip") {
         "points": [{"clip": "x", "at": 0}]}}], "parameters": [{"name": "s", "type": "float"}]})");
     REQUIRE_FALSE(not_bool);
     CHECK(not_bool.error().message.find("sync_markers") != std::string::npos);
+    // Single-clip states take the flag too: their cross-fades line up (ADR-1462).
     auto single = Controller::parse(R"({"states": [{"name": "A", "clip": "x", "sync_markers": true}]})");
-    REQUIRE_FALSE(single);
-    CHECK(single.error().message.find("blend space") != std::string::npos);
+    REQUIRE(single);
+    CHECK((*single)->states[0].sync_markers);
+    CHECK(json::stringify((*single)->to_json()).find("sync_markers") != std::string::npos);
 }
 
 TEST_CASE("sync markers: blended clips plant the same foot together") {
@@ -226,5 +228,128 @@ TEST_CASE("sync markers: mismatched markers fall back to phase sync") {
         rig.system.update(rig.scene, 0.0f);
         rig.system.update(rig.scene, 0.2f);
         CHECK(near(rig.run_phase(), rig.walk_phase()));
+    }
+}
+
+// ---- cross-fades between synced states (ADR-1462) ----
+
+namespace {
+
+// Two single-clip states: Walk (1 s, foot_l 0.0, foot_r 0.5) moves Hips, Run (0.6 s, foot_l at
+// phase 0.3, foot_r at 0.7) moves Spine, and node Weight sits at x = 0 in Walk and 1 in Run, so its x is the
+// cross-fade weight. "fast" switches Walk -> Run over `fade` seconds; "slow" goes back.
+std::string fade_controller(bool sync, float fade, float offset = 0.0f) {
+    const std::string flag = sync ? R"("sync_markers": true, )" : "";
+    return R"({
+  "version": 1,
+  "parameters": [ { "name": "fast", "type": "bool" } ],
+  "default_state": "Walk",
+  "states": [
+    { "name": "Walk", )" + flag + R"("clip": "Walk" },
+    { "name": "Run", )" + flag + R"("clip": "Run" }
+  ],
+  "transitions": [
+    { "from": "Walk", "to": "Run", "duration": )" + std::to_string(fade) + R"(, "offset": )" + std::to_string(offset) +
+           R"(, "conditions": [ { "parameter": "fast", "op": "true" } ] },
+    { "from": "Run", "to": "Walk", "duration": )" + std::to_string(fade) + R"(, "conditions": [ { "parameter": "fast", "op": "false" } ] }
+  ]
+})";
+}
+
+Clip weight_clip(std::string name, float duration, std::uint32_t node, std::vector<ClipMarker> markers, float weight) {
+    Clip c = phase_clip(std::move(name), duration, node, std::move(markers));
+    Channel w{.node = 2, .path = Path::Translation, .interpolation = Interpolation::Linear, .times = {0, duration}};
+    w.values = {weight, 0, 0, weight, 0, 0};
+    c.channels.push_back(std::move(w));
+    return c;
+}
+
+struct FadeRig {
+    Scene scene;
+    Entity root, hips, spine, weight;
+    Uuid model = Uuid::generate();
+    std::string doc;
+    AnimationSystem system{AnimationSettings{.controllers = [this](std::string_view) -> Result<std::string> { return doc; }}};
+    explicit FadeRig(std::string d) : doc(std::move(d)) {
+        auto set = std::make_shared<AnimationSet>();
+        set->nodes.push_back({.name = "Hips", .parent = -1});
+        set->nodes.push_back({.name = "Spine", .parent = 0});
+        set->nodes.push_back({.name = "Weight", .parent = 0});
+        set->clips.push_back(weight_clip("Walk", 1.0f, 0, {{"foot_l", 0.0f}, {"foot_r", 0.5f}}, 0.0f));
+        set->clips.push_back(weight_clip("Run", 0.6f, 1, {{"foot_l", 0.18f}, {"foot_r", 0.42f}}, 1.0f)); // phases 0.3, 0.7
+        system.add_set(model, set);
+        root = scene.create("Character");
+        hips = scene.create("Hips", root);
+        spine = scene.create("Spine", hips);
+        weight = scene.create("Weight", hips);
+        auto& a = scene.world().add<AnimatorComponent>(root);
+        a.model = model;
+        a.controller = "c.vanim";
+        a.crossfade = 0;
+    }
+    float x(Entity e) { return scene.world().get<scene::Transform>(e)->position.x; }
+    float fade() { return x(weight); }
+    // Phases of both clips, recovered from the blended pose (valid while the weight is inside 0..1).
+    float walk_phase() { return x(hips) / (1.0f - fade()); }
+    float run_phase() { return x(spine) / fade(); }
+    void fast(bool on) { REQUIRE(system.set_parameter(scene, root, "fast", on ? 1.0f : 0.0f)); }
+};
+
+} // namespace
+
+TEST_CASE("sync markers: a cross-fade between synced states keeps the feet together (ADR-1462)") {
+    FadeRig rig(fade_controller(true, 0.5f));
+    rig.system.update(rig.scene, 0.0f);
+    for (int f = 0; f < 21; ++f) rig.system.update(rig.scene, 1.0f / 60.0f); // Walk at 0.35
+    const float walk_before = rig.x(rig.hips);
+    CHECK(near(walk_before, 0.35f, 2e-3f));
+    rig.fast(true);
+    float worst = 0;
+    int samples = 0;
+    for (int f = 0; f < 40; ++f) {
+        rig.system.update(rig.scene, 1.0f / 60.0f);
+        const float w = rig.fade();
+        if (w < 0.05f || w > 0.95f) continue;
+        ++samples;
+        worst = std::max(worst, wrap_dist(rig.run_phase(), expected_run(rig.walk_phase())));
+    }
+    CHECK(samples > 20);
+    CHECK(worst < 3e-3f); // Run entered between foot_l and foot_r where Walk was, and Walk followed it
+    // After the fade Run plays at its own speed from where it entered.
+    for (int f = 0; f < 10; ++f) rig.system.update(rig.scene, 1.0f / 60.0f);
+    CHECK(near(rig.fade(), 1.0f));
+
+    SUBCASE("back to Walk lines up the same way") {
+        rig.fast(false);
+        float back = 0;
+        for (int f = 0; f < 30; ++f) {
+            rig.system.update(rig.scene, 1.0f / 60.0f);
+            const float w = rig.fade();
+            if (w < 0.05f || w > 0.95f) continue;
+            back = std::max(back, wrap_dist(rig.run_phase(), expected_run(rig.walk_phase())));
+        }
+        CHECK(back < 3e-3f);
+    }
+}
+
+TEST_CASE("sync markers: without the flag, or with a transition offset, cross-fades start where they are told (ADR-1462)") {
+    {
+        FadeRig plain(fade_controller(false, 0.5f));
+        plain.system.update(plain.scene, 0.0f);
+        for (int f = 0; f < 21; ++f) plain.system.update(plain.scene, 1.0f / 60.0f);
+        plain.fast(true);
+        plain.system.update(plain.scene, 1.0f / 60.0f);
+        plain.system.update(plain.scene, 1.0f / 60.0f);
+        // Run started at 0 and moved one frame (1/36 of its cycle).
+        CHECK(near(plain.run_phase(), 1.0f / 36.0f, 2e-3f));
+    }
+    {
+        FadeRig offset(fade_controller(true, 0.5f, 0.25f));
+        offset.system.update(offset.scene, 0.0f);
+        for (int f = 0; f < 21; ++f) offset.system.update(offset.scene, 1.0f / 60.0f);
+        offset.fast(true);
+        offset.system.update(offset.scene, 1.0f / 60.0f);
+        offset.system.update(offset.scene, 1.0f / 60.0f);
+        CHECK(near(offset.run_phase(), 0.25f + 1.0f / 36.0f, 2e-3f));
     }
 }

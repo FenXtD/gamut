@@ -120,6 +120,11 @@ struct ControllerRun {
         // within one cycle of the first), so sync segment j of point k runs phases[k][j] -> [j + 1].
         std::vector<std::vector<float>> phases;
         float origin{0}; // sync position (cycles) where point 0's clip is at time 0
+        // Names of the K shared markers in sync order (point 0's), for cross-fades (ADR-1462).
+        std::vector<std::string> names;
+        // A single-clip state (ADR-1462): the table only lines up cross-fades; the state still
+        // plays and samples by its clip's own phase (phases[0] are the clip's marker phases).
+        bool cross_only{false};
     };
     std::vector<SyncTable> sync;
     std::vector<std::vector<float>> thresholds;   // Blend1D states
@@ -364,12 +369,30 @@ float sync_phase(const std::vector<float>& t, float n) noexcept {
 void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
     ControllerRun::SyncTable& out = r.sync[i];
     out = {};
-    if (!st.sync_markers || st.motion == MotionType::Clip || r.loops[i] != 1) return;
+    if (!st.sync_markers || r.loops[i] != 1) return;
     const auto& points = r.markers[i];
     const auto& clips = r.clips[i];
     const auto fallback = [&](std::string_view why) {
         GAMUT_LOG_WARN("animation", "controller {}: state '{}': sync markers off ({}); clips blend by phase", r.path, st.name, why);
     };
+    if (st.motion == MotionType::Clip) {
+        // One clip (ADR-1462): its markers in phase order line up cross-fades with other states.
+        if (points.size() != 1 || clips.empty() || clips[0] < 0 || points[0].empty()) return;
+        std::vector<std::pair<float, const std::string*>> seq;
+        for (const PhaseMarker& m : points[0]) seq.push_back({m.phase >= 1.0f ? 0.0f : m.phase, &m.name});
+        std::stable_sort(seq.begin(), seq.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (std::size_t j = 0; j + 1 < seq.size(); ++j)
+            if (!(seq[j + 1].first - seq[j].first > 1e-4f)) return fallback("the clip has two markers at the same time");
+        if (seq.size() > 1 && !(seq.front().first + 1.0f - seq.back().first > 1e-4f))
+            return fallback("the clip has two markers at the same time");
+        out.cross_only = true;
+        out.phases.assign(1, {});
+        for (const auto& [ph, name] : seq) {
+            out.phases[0].push_back(ph);
+            out.names.push_back(*name);
+        }
+        return;
+    }
     if (points.size() < 2) return;
     for (const std::int32_t ci : clips)
         if (ci < 0) return; // a missing clip was logged already
@@ -418,6 +441,8 @@ void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
         }
         std::vector<float>& t = out.phases[k];
         t.reserve(K);
+        if (k == 0)
+            for (std::size_t j = 0; j < K; ++j) out.names.push_back(*seq[0][j].second);
         for (std::size_t j = 0; j < K; ++j) {
             float p = seq[k][(j + best) % K].first;
             while (!t.empty() && p < t.back()) p += 1.0f;
@@ -448,8 +473,96 @@ void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
 // The sync table of a playback's state, or null when it blends by phase.
 const ControllerRun::SyncTable* sync_of(const ControllerRun& r, std::int32_t state) noexcept {
     const auto i = static_cast<std::size_t>(state);
-    if (state < 0 || i >= r.sync.size() || r.sync[i].phases.empty()) return nullptr;
+    if (state < 0 || i >= r.sync.size() || r.sync[i].phases.empty() || r.sync[i].cross_only) return nullptr;
     return &r.sync[i];
+}
+
+// ---- marker sync across states (ADR-1462) ----
+
+// The marker table of a state for cross-fades (blend spaces and single clips), or null.
+const ControllerRun::SyncTable* markers_of(const ControllerRun& r, std::int32_t state) noexcept {
+    const auto i = static_cast<std::size_t>(state);
+    if (state < 0 || i >= r.sync.size() || r.sync[i].phases.empty() || r.sync[i].names.empty()) return nullptr;
+    return &r.sync[i];
+}
+
+float wrap01(float x) noexcept {
+    const float f = x - std::floor(x);
+    return f >= 1.0f ? 0.0f : f;
+}
+
+// Where a playback at normalized time `norm` is between its markers: segment j (from marker j
+// to the next) and the fraction u through it.
+std::pair<std::size_t, float> marker_position(const ControllerRun::SyncTable& sy, float norm) noexcept {
+    const std::size_t K = sy.names.size();
+    if (!sy.cross_only) {
+        const float pos = wrap01(norm + sy.origin) * static_cast<float>(K);
+        const std::size_t j = std::min(static_cast<std::size_t>(std::max(pos, 0.0f)), K - 1);
+        return {j, std::clamp(pos - static_cast<float>(j), 0.0f, 1.0f)};
+    }
+    const std::vector<float>& t = sy.phases[0];
+    float p = wrap01(norm);
+    if (p < t[0]) p += 1.0f;
+    std::size_t j = K - 1;
+    for (std::size_t k = 0; k + 1 < K; ++k)
+        if (p < t[k + 1]) {
+            j = k;
+            break;
+        }
+    const float a = t[j], b = j + 1 < K ? t[j + 1] : t[0] + 1.0f;
+    return {j, std::clamp((p - a) / (b - a), 0.0f, 1.0f)};
+}
+
+// Normalized time (0..1) of the point u through marker segment j.
+float norm_at_marker(const ControllerRun::SyncTable& sy, std::size_t j, float u) noexcept {
+    const std::size_t K = sy.names.size();
+    if (!sy.cross_only) return wrap01((static_cast<float>(j) + u) / static_cast<float>(K) - sy.origin);
+    const std::vector<float>& t = sy.phases[0];
+    const float a = t[j], b = j + 1 < K ? t[j + 1] : t[0] + 1.0f;
+    return wrap01(a + (b - a) * u);
+}
+
+// Normalized time (0..1) in state `to` at the same place between the same two markers as state
+// `from` at `from_norm`: the segment of `to` that starts with the same marker, preferring one
+// that also ends with the same marker, and among those the one nearest `near` (cyclic). Empty
+// when either state has no marker table or `to` has no marker of that name.
+std::optional<float> align_by_markers(const ControllerRun& r, std::int32_t from, float from_norm, std::int32_t to,
+                                      float near) noexcept {
+    const ControllerRun::SyncTable* a = markers_of(r, from);
+    const ControllerRun::SyncTable* b = markers_of(r, to);
+    if (!a || !b) return std::nullopt;
+    const auto [ja, u] = marker_position(*a, from_norm);
+    const std::string& start = a->names[ja];
+    const std::string& end = a->names[(ja + 1) % a->names.size()];
+    const std::size_t KB = b->names.size();
+    std::optional<float> best;
+    int best_rank = -1;
+    float best_gap = 2.0f;
+    for (std::size_t j = 0; j < KB; ++j) {
+        if (b->names[j] != start) continue;
+        const int rank = b->names[(j + 1) % KB] == end ? 1 : 0;
+        const float n = norm_at_marker(*b, j, u);
+        float gap = std::fabs(n - wrap01(near));
+        gap = std::min(gap, 1.0f - gap);
+        if (rank > best_rank || (rank == best_rank && gap < best_gap)) {
+            best_rank = rank;
+            best_gap = gap;
+            best = n;
+        }
+    }
+    return best;
+}
+
+// During a cross-fade between two marker-synced states, the fading-out playback follows the
+// incoming one, so their feet stay together for the whole fade (ADR-1462).
+void follow_markers(const ControllerRun& r, const Playback& leader, Playback& follower, float step) noexcept {
+    const auto m = align_by_markers(r, leader.state, leader.norm, follower.state, follower.norm);
+    if (!m) return;
+    // The cycle nearest where the follower's own advance put it, never moving against the step.
+    float n = *m + std::round(follower.norm - *m);
+    if (step > 0) n = std::max(n, follower.last);
+    else if (step < 0) n = std::min(n, follower.last);
+    follower.norm = n;
 }
 
 // Unwrapped phase of point `k` of a playback at normalized time `norm`: its sync-marker phase,
@@ -1087,7 +1200,12 @@ void enter_run(ControllerRun& r, const std::vector<NodePose>& last_out, std::siz
         r.fading = r.frozen = false;
         r.inertia.reset();
     }
-    r.cur = {to, offset, false, offset};
+    // Marker-synced states (ADR-1462) enter where the state they leave is between its markers,
+    // unless the transition sets its own offset.
+    float start = offset;
+    if (offset == 0.0f && r.cur.state >= 0 && r.cur.state != to)
+        if (const auto m = align_by_markers(r, r.cur.state, r.cur.norm, to, 0.0f)) start = *m;
+    r.cur = {to, start, false, start};
 }
 
 void enter_state(AnimatorState& s, AnimatorComponent& a, std::int32_t to, float fade, float offset,
@@ -1327,6 +1445,7 @@ void evaluate_layer(AnimatorState& s, LayerRun& lr, const ControllerLayer& def, 
     };
     follow_base(r.cur);
     if (r.fading && !r.frozen) follow_base(r.prev);
+    if (r.fading && !r.frozen && !def.sync) follow_markers(r, r.cur, r.prev, step);
     float weight = std::clamp(lr.weight, 0.0f, 1.0f);
     if (!def.weight_parameter.empty()) weight *= std::clamp(param_or(base, def.weight_parameter, 1.0f), 0.0f, 1.0f);
     if (a.playing) {
@@ -1391,7 +1510,10 @@ void evaluate_controller(Scene& scene, Work& w, float dt) {
     const AnimationSet& set = *s.set;
     const float step = a.playing ? dt : 0.0f;
     advance_playback(r, &set, a, r.cur, step);
-    if (r.fading && !r.frozen) advance_playback(r, &set, a, r.prev, step);
+    if (r.fading && !r.frozen) {
+        advance_playback(r, &set, a, r.prev, step);
+        follow_markers(r, r.cur, r.prev, step);
+    }
     if (a.playing) {
         const float pre = r.fading && r.fade_duration > 0.0f
                               ? std::clamp((r.fade_elapsed + std::abs(dt)) / r.fade_duration, 0.0f, 1.0f)

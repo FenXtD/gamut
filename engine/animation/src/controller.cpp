@@ -312,9 +312,7 @@ Result<std::shared_ptr<const Controller>> parse_machine(const json::Value& doc, 
         }
         if (const json::Value* sm = sv.find("sync_markers")) {
             if (!sm->is_bool()) return fail(where, "\"sync_markers\" must be true or false");
-            s.sync_markers = sm->as_bool();
-            if (s.sync_markers && s.motion == MotionType::Clip)
-                return fail(where, "\"sync_markers\" needs a blend space (blend1d or blend2d)");
+            s.sync_markers = sm->as_bool(); // single clips too: cross-fades line up (ADR-1462)
         }
         if (const json::Value* g = sv.find("graph")) {
             auto pos = read_graph_pos(*g, where);
@@ -588,7 +586,7 @@ json::Value Controller::to_json() const {
         if (!s.loop) o.set("loop", false);
         else if (s.loop_explicit) o.set("loop", true);
         if (s.root_motion) o.set("root_motion", true);
-        if (s.sync_markers && s.motion != MotionType::Clip) o.set("sync_markers", true);
+        if (s.sync_markers) o.set("sync_markers", true);
         if (s.graph) o.set("graph", graph_pos(*s.graph));
         ss.push(std::move(o));
     }

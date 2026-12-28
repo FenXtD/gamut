@@ -512,7 +512,7 @@ void Editor::draw_controller_editor(Entity e, const std::string& path) {
                 x.states[static_cast<std::size_t>(si)].root_motion = root;
                 return Status{};
             });
-        if (st.motion != MotionType::Clip) {
+        {
             ImGui::SameLine();
             bool sync = st.sync_markers;
             if (ImGui::Checkbox("Sync Markers", &sync))
@@ -521,8 +521,12 @@ void Editor::draw_controller_editor(Entity e, const std::string& path) {
                     return Status{};
                 });
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Line the clips up by the markers they share (foot_l, foot_r...) instead of by "
-                                  "normalized time, so feet plant together while blending (ADR-1456)");
+                ImGui::SetTooltip(st.motion == MotionType::Clip
+                                      ? "Cross-fades to and from other synced states start at the same place between "
+                                        "the markers they share (foot_l, foot_r...), so feet stay together (ADR-1462)"
+                                      : "Line the clips up by the markers they share (foot_l, foot_r...) instead of by "
+                                        "normalized time, so feet plant together while blending and cross-fading "
+                                        "(ADR-1456, ADR-1462)");
         }
         ImGui::PopID();
     }

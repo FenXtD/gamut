@@ -70,6 +70,8 @@ That holds only when every clip plants its feet at the same fraction of its cycl
 
 The clips then line up by those markers: while the walk goes from `foot_l` to `foot_r`, the run goes from its own `foot_l` to its own `foot_r`, and that stretch lasts the weighted time both clips take for it. Markers count as shared when every clip of the blend has them the same number of times and in the same cyclic order; others still fire events but do not steer the sync. If nothing matches (or a clip is missing), the state logs a warning and blends by phase. Root motion and events follow the synced clips. With sync on, a transition's `exit_time` and `offset` measure the blend's marker cycle, which starts where the first point's clip starts.
 
+A single-clip state can turn on `sync_markers` too (ADR-1462). It has no blend to sync, but a cross-fade between two states that both have sync markers lines them up: the destination starts at the same place between its markers as the source was (from `foot_l` 70% of the way to `foot_r` in the walk to the same spot in the run, preferring the stretch with the same marker names), and while the fade runs the old state follows the new one by markers instead of its own clock, so both feet stay planted together. A transition with a non-zero `offset` starts at that offset as before, and a state without the flag is not moved. The destination keeps its own speed; only the old state is steered.
+
 ### Transitions
 
 | Field | Meaning |
