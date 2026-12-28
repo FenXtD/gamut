@@ -1965,7 +1965,8 @@ function Walker:start()
 end
 function Walker:update(dt)
     local st = self.entity:nav_state()
-    if st.reached and not self.done then
+    -- link_waiting (ADR-1457) is always present: false, not nil, when not queued at a NavLink
+    if st.reached and not self.done and st.link_waiting == false then
         self.done = true
         self.entity.name = "Arrived:" .. tostring(self.ok)
     end

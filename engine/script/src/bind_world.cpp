@@ -431,7 +431,7 @@ int entity_stop(lua_State* L) {
     return 0;
 }
 
-// entity:nav_state() -> {active, has_destination, reached, partial, destination, velocity, remaining_distance, on_link, link_tag, link_progress}
+// entity:nav_state() -> {active, has_destination, reached, partial, destination, velocity, remaining_distance, on_link, link_tag, link_progress, link_waiting}
 // ---- AI: blackboards, perception, noises -----------------------------------------------------
 
 void push_ai_value(lua_State* L, const ai::Value& v) {
@@ -765,6 +765,8 @@ int entity_nav_state(lua_State* L) {
         lua_pushnumber(L, st.link_progress);
         lua_setfield(L, -2, "link_progress");
     }
+    lua_pushboolean(L, st.link_waiting); // ADR-1457: queued at a full link
+    lua_setfield(L, -2, "link_waiting");
     return 1;
 }
 

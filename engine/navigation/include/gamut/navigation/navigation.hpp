@@ -82,6 +82,10 @@ struct NavLinkComponent {
     float arc_height{0.0f};
     float duration{0.0f};
     std::string tag;
+    // ADR-1457: how many agents may cross at once (both directions together), like a ladder one
+    // climber wide. 0 = no limit. Agents that reach a full link wait at its start in arrival order,
+    // standing in the crowd so others steer around them, and report AgentState::link_waiting.
+    std::uint32_t capacity{0};
     friend bool operator==(const NavLinkComponent&, const NavLinkComponent&) = default;
 };
 
@@ -129,6 +133,8 @@ struct AgentState {
     Entity link;
     std::string link_tag;
     float link_progress{0};
+    // ADR-1457: waiting at the start of `link` because it is at capacity (on_link stays false).
+    bool link_waiting{false};
 };
 
 struct RaycastResult {

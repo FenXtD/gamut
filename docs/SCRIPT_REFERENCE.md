@@ -257,7 +257,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 
 - `entity:set_destination(point) -> boolean`: a NavAgent (3D) or NavAgent2D walks there.
 - `entity:stop()`: the agent stops.
-- `entity:nav_state() -> {active, has_destination, reached, partial, destination, velocity, remaining_distance, on_link, link_tag, link_progress}` (`link_tag` and `link_progress`, 0 to 1, only while `on_link`, ADR-1240)
+- `entity:nav_state() -> {active, has_destination, reached, partial, destination, velocity, remaining_distance, on_link, link_tag, link_progress, link_waiting}` (`link_tag` and `link_progress`, 0 to 1, only while `on_link`, ADR-1240; `link_waiting` while queued at a NavLink that is at its `capacity`, ADR-1457)
 - `entity:bb_get(key) -> value`: a behaviour tree blackboard value.
 - `entity:bb_set(key, value?)`: nil erases the key.
 - `entity:blackboard() -> table`

@@ -30,6 +30,20 @@
 #include <random>
 #include <unordered_map>
 
+// dtCrowd::removeAgent leaves the slot's off-mesh animation running (Detour 1.6.0 resets it only
+// when a crossing ends), so the next agent added to that slot was dragged along the old link and
+// had its velocity zeroed, stopping it short of its goal. dtCrowd keeps the animations private;
+// this explicit instantiation reaches them through a member pointer (access checks do not apply to
+// explicit instantiations), so remove_from_crowd can clear the slot first.
+namespace {
+dtCrowdAgentAnimation* dtCrowd::*crowd_anims();
+template <dtCrowdAgentAnimation* dtCrowd::*Member>
+struct CrowdAnimsAccess {
+    friend dtCrowdAgentAnimation* dtCrowd::*crowd_anims() { return Member; }
+};
+template struct CrowdAnimsAccess<&dtCrowd::m_agentAnims>;
+} // namespace
+
 namespace gamut::navigation {
 
 using scene::Scene;
@@ -783,7 +797,14 @@ struct NavigationSystem::Impl {
             float t{0}, duration{0}, arc{0};
         };
         std::optional<Crossing> crossing;
+        // Link capacity (ADR-1457): queued for a full link (in the crowd, standing, no target), or
+        // let through and holding a place on it until Detour starts the crossing.
+        Entity waiting_link;
+        std::uint64_t wait_seq{0};
+        Entity reserved_link;
+        float reserved_time{0};
     };
+    std::uint64_t next_wait_seq{1};
 
     NavigationSettings settings;
     dtNavMesh* mesh{nullptr};
@@ -905,12 +926,15 @@ struct NavigationSystem::Impl {
         a.idx = crowd->addAgent(snapped, &params);
         if (a.idx < 0) return false;
         a.written = scene.world_matrix(e).transform_point({});
-        if (a.has_destination && !a.reached) request(a);
+        if (a.has_destination && !a.reached && a.waiting_link.is_null()) request(a);
         return true;
     }
 
     void remove_from_crowd(Agent& a) {
-        if (crowd && a.idx >= 0) crowd->removeAgent(a.idx);
+        if (crowd && a.idx >= 0) {
+            (crowd->*crowd_anims())[a.idx].active = false; // see crowd_anims above
+            crowd->removeAgent(a.idx);
+        }
         a.idx = -1;
     }
 
@@ -1538,6 +1562,7 @@ bool NavigationSystem::set_destination(Scene& scene, Entity agent, math::Vec3 de
     a.destination = destination;
     a.has_destination = true;
     a.reached = false;
+    a.waiting_link = a.reserved_link = Entity{}; // a new walk leaves any link queue (ADR-1457)
     if (a.crossing) return true; // asked for once the link is crossed
     if (a.idx < 0) return im.add_to_crowd(scene, agent, a) && a.idx >= 0;
     return im.request(a);
@@ -1549,6 +1574,7 @@ void NavigationSystem::stop(Scene& scene, Entity agent) {
     if (it == im.agents.end()) return;
     it->second.has_destination = false;
     it->second.reached = false;
+    it->second.waiting_link = it->second.reserved_link = Entity{};
     if (im.crowd && it->second.idx >= 0) im.crowd->resetMoveTarget(it->second.idx);
     if (it->second.character) {
         if (auto* w = physics::world_of(scene)) w->move_character(agent, {});
@@ -1571,6 +1597,10 @@ AgentState NavigationSystem::agent_state(Entity agent) const {
         s.partial = ca->partial;
         s.remaining_distance = a.has_destination && !a.reached ? math::length(a.destination - vec(ca->npos)) : 0.0f;
         s.on_link = ca->state == DT_CROWDAGENT_STATE_OFFMESH;
+    }
+    if (!a.waiting_link.is_null()) {
+        s.link_waiting = true;
+        s.link = a.waiting_link;
     }
     if (a.crossing) {
         s.active = s.on_link = true;
@@ -1653,6 +1683,21 @@ void NavigationSystem::update(Scene& scene, float dt) {
         }
     });
 
+    // Detour pushes agents apart within their whole collision range (12 radii) while the goal pull
+    // fades over the last two radii, so two agents with goals a couple of metres apart settled
+    // where the pushes balanced, short of both goals, and never arrived. Separation is for keeping
+    // spacing on the way: drop it within slow-down range of the goal (collisions still keep agents
+    // from overlapping).
+    for (auto& [e, a] : im.agents) {
+        if (a.idx < 0 || !a.params.avoidance) continue;
+        dtCrowdAgent* ca = im.crowd->getEditableAgent(a.idx);
+        if (!ca || ca->state != DT_CROWDAGENT_STATE_WALKING) continue;
+        const bool heading = a.has_destination && !a.reached && ca->targetState == DT_CROWDAGENT_TARGET_VALID;
+        const float near = 2.0f * ca->params.radius + std::max(a.params.stopping_distance, 0.0f);
+        const bool arriving = heading && dtVdist2D(ca->npos, ca->targetPos) < near;
+        if (arriving) ca->params.updateFlags &= static_cast<unsigned char>(~DT_CROWD_SEPARATION);
+        else ca->params.updateFlags |= DT_CROWD_SEPARATION;
+    }
     im.crowd->update(dt, nullptr);
     cross_links(scene, dt);
 
@@ -1726,6 +1771,47 @@ void NavigationSystem::cross_links(Scene& scene, float dt) {
         const Entity parent = scene.parent(e);
         t->position = parent.is_null() ? p : math::inverse(scene.world_matrix(parent)).transform_point(p);
     };
+    // Link capacity (ADR-1457). A place is held from release until the crossing starts (or for a
+    // few seconds, if the agent's new path skips the link); queued agents go in arrival order.
+    constexpr float kReserveSeconds = 3.0f;
+    const auto capacity_of = [&](Entity le) -> std::uint32_t {
+        const NavLinkComponent* l = w.alive(le) ? w.get<NavLinkComponent>(le) : nullptr;
+        return l && l->enabled ? l->capacity : 0u;
+    };
+    const auto occupied = [&](Entity le, const Impl::Agent* except) {
+        std::uint32_t n = 0;
+        for (const auto& [oe, o] : im.agents) {
+            if (&o == except) continue;
+            if ((o.crossing && o.crossing->link == le) || o.reserved_link == le) ++n;
+        }
+        return n;
+    };
+    for (auto& [e, a] : im.agents) {
+        if (a.reserved_link.is_null()) continue;
+        a.reserved_time += dt;
+        if (a.reserved_time > kReserveSeconds || !a.has_destination || a.reached) a.reserved_link = Entity{};
+    }
+    for (bool released = true; released;) {
+        released = false;
+        Impl::Agent* head = nullptr;
+        for (auto& [e, a] : im.agents) {
+            if (a.waiting_link.is_null()) continue;
+            const std::uint32_t cap = capacity_of(a.waiting_link);
+            if (cap != 0 && occupied(a.waiting_link, nullptr) >= cap) continue;
+            bool first = true; // nobody queued for this link before it
+            for (const auto& [oe, o] : im.agents)
+                if (o.waiting_link == a.waiting_link && o.wait_seq < a.wait_seq) first = false;
+            if (first && (!head || a.wait_seq < head->wait_seq)) head = &a;
+        }
+        if (!head) break;
+        if (capacity_of(head->waiting_link) != 0) {
+            head->reserved_link = head->waiting_link;
+            head->reserved_time = 0;
+        }
+        head->waiting_link = Entity{};
+        if (head->has_destination && !head->reached) (void)im.request(*head);
+        released = true;
+    }
     for (auto& [e, a] : im.agents) {
         // Detour has just started a link: take the agent out of the crowd and move it ourselves, so
         // the crossing can arc and take the link's own time (dtCrowd only lerps in a straight line).
@@ -1750,6 +1836,21 @@ void NavigationSystem::cross_links(Scene& scene, float dt) {
                 }
             });
             if (c.link.is_null()) continue; // no link component (edited away): let Detour finish it
+            if (const std::uint32_t cap = capacity_of(c.link); cap != 0 && a.reserved_link != c.link) {
+                bool queued = false;
+                for (const auto& [oe, o] : im.agents) queued |= &o != &a && o.waiting_link == c.link;
+                if (queued || occupied(c.link, &a) >= cap) {
+                    // Full: stand at the start, back in the crowd without a target, and queue.
+                    im.remove_from_crowd(a);
+                    a.waiting_link = c.link;
+                    a.wait_seq = im.next_wait_seq++;
+                    place(e, a, pos);
+                    (void)im.add_to_crowd(scene, e, a);
+                    a.written = scene.world_matrix(e).transform_point({});
+                    continue;
+                }
+            }
+            a.reserved_link = Entity{};
             if (c.duration <= 0) {
                 const float dx = c.to.x - c.from.x, dz = c.to.z - c.from.z;
                 c.duration = std::sqrt(dx * dx + dz * dz) / std::max(a.params.speed, 0.01f) * 0.5f;
@@ -1888,6 +1989,8 @@ void register_components() {
             .field(&NavLinkComponent::duration, "duration", {.min = 0, .max = 60, .speed = 0.01f,
                                                              .tooltip = "Seconds to cross; 0 = its length at twice the agent's speed"})
             .field(&NavLinkComponent::tag, "tag", {.tooltip = "Reported to scripts and animation while crossing, e.g. jump or ladder"})
+            .field(&NavLinkComponent::capacity, "capacity", {.min = 0, .max = 64,
+                                                             .tooltip = "How many agents may cross at once; the rest wait at the start in turn. 0 = no limit"})
             .commit();
         scene::Schema<NavAreaComponent>("NavArea", "Navigation")
             .field(&NavAreaComponent::size, "size", {.min = 0, .max = 10000, .speed = 0.05f, .tooltip = "Box size (local to the entity, m)"})

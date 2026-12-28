@@ -798,6 +798,140 @@ TEST_CASE("navigation: NavLinks cross with a jump arc, their own duration and a 
     CHECK(horizontal(s.world().get<Transform>(agent)->position, {-5, 0, 2}) <= 0.25f);
 }
 
+namespace {
+// Agents at (-6, 0, z) for each z, each sent to (6, 0, 3z) across gap_level's link. Returns the most
+// agents seen on the link in one frame; counts frames in which someone waited.
+struct LinkRun {
+    int most_on_link{0};
+    int wait_frames{0};
+    bool all_reached{false};
+    bool wait_reported_link{true};
+};
+LinkRun run_link_crowd(std::uint32_t capacity, std::initializer_list<float> zs) {
+    Scene s;
+    const Entity link = gap_level(s);
+    auto* l = s.world().get<NavLinkComponent>(link);
+    l->duration = 1.0f;
+    l->capacity = capacity;
+    std::vector<Entity> agents;
+    for (float z : zs) {
+        const Entity a = s.create("Agent");
+        s.world().get<Transform>(a)->position = {-6, 0, z};
+        s.world().add<NavAgentComponent>(a);
+        agents.push_back(a);
+    }
+    NavigationSystem nav;
+    gameplay::Simulation sim;
+    add_navigation_systems(sim, nav);
+    sim.tick(s, 1.0f / 60.0f);
+    std::size_t i = 0;
+    for (float z : zs) REQUIRE(nav.set_destination(s, agents[i++], {6, 0, z * 3.0f}));
+    LinkRun r;
+    for (int f = 0; f < 60 * 30; ++f) {
+        sim.tick(s, 1.0f / 60.0f);
+        int on = 0;
+        bool waiting = false, done = true;
+        for (Entity a : agents) {
+            const AgentState st = nav.agent_state(a);
+            on += st.on_link ? 1 : 0;
+            if (st.link_waiting) {
+                waiting = true;
+                r.wait_reported_link &= st.link == link && !st.on_link;
+            }
+            done &= st.reached;
+        }
+        r.most_on_link = std::max(r.most_on_link, on);
+        r.wait_frames += waiting ? 1 : 0;
+        if (done) {
+            r.all_reached = true;
+            break;
+        }
+    }
+    return r;
+}
+} // namespace
+
+TEST_CASE("navigation: NavLink capacity queues agents at the start (ADR-1457)") {
+    SUBCASE("one at a time") {
+        const LinkRun r = run_link_crowd(1, {-0.6f, 0.6f, 0.0f});
+        MESSAGE("most on link " << r.most_on_link << ", wait frames " << r.wait_frames);
+        CHECK(r.most_on_link == 1);
+        CHECK(r.wait_frames > 30); // somebody stood waiting for a one-second crossing
+        CHECK(r.wait_reported_link);
+        CHECK(r.all_reached);      // everyone crosses in turn
+    }
+    SUBCASE("two at a time") {
+        const LinkRun r = run_link_crowd(2, {-0.6f, 0.6f, 0.0f});
+        CHECK(r.most_on_link <= 2);
+        CHECK(r.all_reached);
+    }
+    SUBCASE("0 keeps the old behaviour: no limit, nobody waits") {
+        const LinkRun r = run_link_crowd(0, {-0.6f, 0.6f, 0.0f});
+        CHECK(r.wait_frames == 0);
+        CHECK(r.all_reached);
+    }
+}
+
+TEST_CASE("navigation: agents with goals a few metres apart all arrive (separation fades at the goal, ADR-1457)") {
+    Scene s;
+    (void)gap_level(s);
+    NavigationSystem nav;
+    gameplay::Simulation sim;
+    add_navigation_systems(sim, nav);
+    std::vector<Entity> agents;
+    for (float z : {-1.5f, 0.0f, 1.5f}) {
+        const Entity a = s.create("Agent");
+        s.world().get<Transform>(a)->position = {-8, 0, z};
+        s.world().add<NavAgentComponent>(a);
+        agents.push_back(a);
+    }
+    sim.tick(s, 1.0f / 60.0f);
+    for (std::size_t i = 0; i < agents.size(); ++i)
+        REQUIRE(nav.set_destination(s, agents[i], {-3, 0, -1.5f + 1.5f * static_cast<float>(i)}));
+    bool all = false;
+    for (int f = 0; f < 60 * 10 && !all; ++f) {
+        sim.tick(s, 1.0f / 60.0f);
+        all = true;
+        for (Entity a : agents) all &= nav.agent_state(a).reached;
+    }
+    CHECK(all); // before: the side agents settled ~0.27 m out, pushed apart by the middle one
+    for (std::size_t i = 0; i < agents.size(); ++i)
+        CHECK(horizontal(s.world().get<Transform>(agents[i])->position, {-3, 0, -1.5f + 1.5f * static_cast<float>(i)}) <= 0.25f);
+}
+
+TEST_CASE("navigation: agents waiting at a full NavLink leave the queue on stop or a new destination (ADR-1457)") {
+    Scene s;
+    const Entity link = gap_level(s);
+    auto* l = s.world().get<NavLinkComponent>(link);
+    l->duration = 3.0f;
+    l->capacity = 1;
+    const Entity first = s.create("First");
+    s.world().get<Transform>(first)->position = {-3, 0, 0};
+    s.world().add<NavAgentComponent>(first);
+    const Entity second = s.create("Second");
+    s.world().get<Transform>(second)->position = {-6, 0, 1};
+    s.world().add<NavAgentComponent>(second);
+    NavigationSystem nav;
+    gameplay::Simulation sim;
+    add_navigation_systems(sim, nav);
+    sim.tick(s, 1.0f / 60.0f);
+    REQUIRE(nav.set_destination(s, first, {6, 0, 0}));
+    REQUIRE(nav.set_destination(s, second, {6, 0, 0}));
+    bool waited = false;
+    for (int f = 0; f < 60 * 10 && !waited; ++f) {
+        sim.tick(s, 1.0f / 60.0f);
+        waited = nav.agent_state(second).link_waiting;
+    }
+    REQUIRE(waited);
+    CHECK(nav.agent_state(first).on_link);
+    // Turned back: it walks off to its new goal without waiting for the link.
+    REQUIRE(nav.set_destination(s, second, {-6, 0, -2}));
+    CHECK_FALSE(nav.agent_state(second).link_waiting);
+    for (int f = 0; f < 60 * 10 && !nav.agent_state(second).reached; ++f) sim.tick(s, 1.0f / 60.0f);
+    CHECK(nav.agent_state(second).reached);
+    CHECK(horizontal(s.world().get<Transform>(second)->position, {-6, 0, -2}) <= 0.25f);
+}
+
 TEST_CASE("navigation: CharacterController agents cross a NavLink without falling into the gap (ADR-0417)") {
     auto world = physics::PhysicsWorld::create({});
     REQUIRE(world.ok());
@@ -1091,10 +1225,12 @@ TEST_CASE("navigation: NavLink costs send agents to a cheaper crossing (ADR-1236
     const Entity e = s.create("Ladder");
     NavLinkComponent l;
     l.cost = 4.5f;
+    l.capacity = 2;
     s.world().add<NavLinkComponent>(e, l);
     Scene t;
     REQUIRE(t.load(s.save()).ok());
     const auto* back = t.world().get<NavLinkComponent>(t.find_by_name("Ladder"));
     REQUIRE(back);
     CHECK(back->cost == 4.5f);
+    CHECK(back->capacity == 2u); // ADR-1457
 }
