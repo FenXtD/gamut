@@ -834,6 +834,10 @@ float red_time(const LaneGraph& g, const Lane& lane) {
     return std::max(sg.cycle() - sg.green, 0.0f);
 }
 
+// Seconds each car in a queue adds for the cars behind it (about 1800 cars an hour leave a
+// queue); also the cost of one route reservation (ADR-1438).
+constexpr float kSaturationHeadway = 2.0f;
+
 // Free-flow time of every lane (ADR-0303): length over the speed limit, plus on a signalled
 // connector the mean wait of a car arriving at a random moment, red^2 / (2 cycle).
 void ensure_congestion(TrafficWorld& tw) {
@@ -843,6 +847,7 @@ void ensure_congestion(TrafficWorld& tw) {
     // A retimed signal (ADR-1436) recomputes only the free-flow times; observed delays stay.
     if (tw.delay.size() != g.lanes.size()) tw.delay.assign(g.lanes.size(), 0.0f);
     if (tw.last_exit.size() != g.lanes.size()) tw.last_exit.assign(g.lanes.size(), tw.time);
+    if (tw.committed.size() != g.lanes.size()) tw.committed.assign(g.lanes.size(), 0);
     for (std::size_t i = 0; i < g.lanes.size(); ++i) {
         const Lane& l = g.lanes[i];
         float t = l.length / std::max(l.speed_limit, 0.5f);
@@ -899,7 +904,7 @@ void refresh_congestion(scene::Scene& scene, TrafficWorld& tw, TrafficStats& sta
         for (std::size_t i = 0; i < g.lanes.size(); ++i) {
             const Lane& l = g.lanes[i];
             const Acc& a = acc[i];
-            float observed = 2.0f * static_cast<float>(a.stopped);
+            float observed = kSaturationHeadway * static_cast<float>(a.stopped);
             if (a.moving > 0 && l.length > 0) {
                 const float v = std::max(a.moving_speed / static_cast<float>(a.moving), 1.0f);
                 const float vf = std::max(l.speed_limit, 0.5f);
@@ -916,6 +921,8 @@ void refresh_congestion(scene::Scene& scene, TrafficWorld& tw, TrafficStats& sta
             if (tw.delay[i] < 0.05f) tw.delay[i] = 0;
         }
         tw.fastest.clear();
+        // The observation now counts the cars that reserved; start reserving afresh.
+        std::fill(tw.committed.begin(), tw.committed.end(), 0u);
     }
     std::uint32_t congested = 0;
     for (std::size_t i = 0; i < g.lanes.size(); ++i)
@@ -958,15 +965,23 @@ const std::vector<float>& route_table(TrafficWorld& tw, std::uint32_t goal, bool
     return cache.emplace(goal, std::move(dist)).first->second;
 }
 
-std::uint32_t best_next(const LaneGraph& g, const std::vector<float>& table, std::uint32_t lane) {
+// With `committed` (ADR-1438), each car that already chose a lane adds the saturation headway
+// to it, and the choice made here is counted for the cars after it.
+std::uint32_t best_next(const LaneGraph& g, const std::vector<float>& table, std::uint32_t lane,
+                        std::vector<std::uint32_t>* committed = nullptr) {
     if (lane >= g.lanes.size()) return kNone;
     std::uint32_t best = kNone;
     float best_d = std::numeric_limits<float>::infinity();
-    for (const std::uint32_t n : g.lanes[lane].next)
-        if (n < table.size() && table[n] < best_d) {
-            best_d = table[n];
+    const bool reserve = committed && committed->size() == g.lanes.size();
+    for (const std::uint32_t n : g.lanes[lane].next) {
+        if (n >= table.size() || !std::isfinite(table[n])) continue;
+        const float d = table[n] + (reserve ? kSaturationHeadway * static_cast<float>((*committed)[n]) : 0.0f);
+        if (d < best_d) {
+            best_d = d;
             best = n;
         }
+    }
+    if (reserve && best != kNone && g.lanes[lane].next.size() > 1) ++(*committed)[best];
     return best;
 }
 
@@ -1088,7 +1103,8 @@ void update_traffic(scene::Scene& scene, float dt) {
     // agent's deterministic turn sequence.
     auto next_for = [&](const TrafficAgentComponent& c, std::uint32_t seed) {
         if (c.route && c.goal_lane < g.lanes.size()) {
-            if (const std::uint32_t n = best_next(g, route_table(tw, c.goal_lane, c.avoid_traffic), c.lane); n != kNone) return n;
+            const std::vector<float>& table = route_table(tw, c.goal_lane, c.avoid_traffic);
+            if (const std::uint32_t n = best_next(g, table, c.lane, c.avoid_traffic ? &tw.committed : nullptr); n != kNone) return n;
         }
         return choose_next(g, c.lane, seed, c.turns);
     };

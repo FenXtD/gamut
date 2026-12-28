@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: traffic-avoiding cars that route at the same moment no longer all take the same way; each choice at a junction counts the saturation headway against that way for the cars after it, so a crowd spreads over equal routes (ADR-1438).
 - Added: View > Traffic Lanes in Studio draws every Traffic Network's lanes with direction arrows, built from its `.vroads` or grid while editing and with live signal colours in Play; it rebuilds when the network's settings or file change (ADR-1437).
 - Added: scripts can list and retime traffic signals while traffic runs (`traffic.signals`, `traffic.set_signal_timing`) and spawn more cars, optionally dressed with a template entity (`traffic.spawn`); script API 1.9. Tools can also build an authored road network's lane graph before Play (ADR-1436).
 - Changed: the demo games moved out of `samples/` into the separate [gamut-demo-projects](https://github.com/FenXtD/gamut-demo-projects) repository, as Godot does with its demos; CI still runs their play-throughs on every build and release packages still ship them in `samples/`. The rendering reference scenes moved to `tests/reference_scenes` (ADR-1435).

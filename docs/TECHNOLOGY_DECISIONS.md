@@ -15135,3 +15135,15 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Tests:** `traffic_tests` "overlay lines show lanes, direction arrows and live lights" (line counts, frame transform, lift, grey versus live light colours, the clock); `editor_tests` (Show > Bounds case) the overlay is empty without a network, follows the entity's transform and grows when the grid's columns change.
 
 **Consequences:** The overlay is read-only: there is still no road editor. Very large networks cost one lane-graph build per settings change while the overlay is on.
+
+### ADR-1438: Traffic route choices reserve their lane for the next cars
+
+**Status:** Accepted
+
+**Context:** Congestion-aware routing (ADR-0303) refreshes its delay estimate every 2 s. Between refreshes every car sees the same costs, so when a crowd routes at once (a spawn wave, a stadium emptying, a blocked road) all of them pick the same way, it jams, the next refresh sends the next crowd the other way, and routes flip back and forth. Limitations listed "no reservations, so many cars may take the same detour at once".
+
+**Decision:** `TrafficWorld::committed` counts, per lane, the traffic-avoiding cars that chose it at a junction since the last refresh. `best_next` adds the saturation headway (2 s, the cost the congestion estimate gives each queued car) for each of them, and counts its own choice when there was more than one way. The counts reset at each refresh, when the observed delay takes over. Cars routing by shortest distance (`avoid_traffic = false`) neither reserve nor see reservations. Agents decide in entity order on one thread, so the result stays deterministic.
+
+**Tests:** `traffic_tests` "a crowd routing at once spreads over two equal ways" (12 cars: shortest-distance routing sends all 12 one way, traffic-avoiding cars split 6 and 6); the ADR-0303 detour test is unchanged.
+
+**Consequences:** Choices are spread one junction at a time; there are still no booked time slots along a whole route, and a way that is 2 s quicker takes one more car before the next is preferred.

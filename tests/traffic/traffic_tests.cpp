@@ -938,3 +938,59 @@ TEST_CASE("traffic: overlay lines show lanes, direction arrows and live lights (
     update_traffic(s, 0.5f);
     CHECK(traffic_time(s) == doctest::Approx(0.5));
 }
+
+TEST_CASE("traffic: a crowd routing at once spreads over two equal ways (ADR-1438)") {
+    // S - A, then two equally long ways A - C - B and A - D - B, then B - E.
+    RoadNetwork net;
+    const auto S = net.add_node({-100, 0, 0}), A = net.add_node({0, 0, 0}), B = net.add_node({200, 0, 0});
+    const auto E = net.add_node({320, 0, 0}), C = net.add_node({0, 0, 100}), D = net.add_node({0, 0, -100});
+    const auto C2 = net.add_node({200, 0, 100}), D2 = net.add_node({200, 0, -100});
+    const auto sa = net.add_road({S, A});
+    (void)net.add_road({B, E});
+    const auto ac = net.add_road({A, C}), ad = net.add_road({A, D});
+    (void)net.add_road({C, C2});
+    (void)net.add_road({C2, B});
+    (void)net.add_road({D, D2});
+    (void)net.add_road({D2, B});
+    const auto count_ways = [&](bool avoid) {
+        scene::Scene s;
+        register_components();
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(net)));
+        const LaneGraph& g = *traffic_graph(s);
+        std::uint32_t start = kNone;
+        for (std::uint32_t i = 0; i < g.lanes.size(); ++i)
+            if (!g.lanes[i].connector && g.lanes[i].road == sa && g.lanes[i].node == A) start = i;
+        REQUIRE(start != kNone);
+        std::vector<scene::Entity> cars;
+        for (int k = 0; k < 12; ++k) {
+            const scene::Entity e = s.create("Car " + std::to_string(k));
+            TrafficAgentComponent c;
+            c.lane = start;
+            c.distance = 5.0f + 7.0f * static_cast<float>(k);
+            c.route = true;
+            c.destination = {300, 0, 0};
+            c.avoid_traffic = avoid;
+            s.world().add<TrafficAgentComponent>(e, c);
+            cars.push_back(e);
+        }
+        update_traffic(s, kDt);
+        std::pair<int, int> ways{0, 0};
+        for (const scene::Entity e : cars) {
+            const auto* c = s.world().get<TrafficAgentComponent>(e);
+            REQUIRE(c->next < g.lanes.size());
+            const std::uint32_t road = g.lanes[g.lanes[c->next].next.front()].road;
+            if (road == ac) ++ways.first;
+            if (road == ad) ++ways.second;
+        }
+        return ways;
+    };
+    // Shortest-distance routing has no reservations: every car takes the same way.
+    const auto plain = count_ways(false);
+    CHECK(plain.first + plain.second == 12);
+    CHECK((plain.first == 12 || plain.second == 12));
+    // Traffic-avoiding cars count the ones that chose before them and split evenly.
+    const auto spread = count_ways(true);
+    CHECK(spread.first + spread.second == 12);
+    CHECK(spread.first == 6);
+    CHECK(spread.second == 6);
+}

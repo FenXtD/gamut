@@ -265,6 +265,10 @@ struct TrafficWorld {
     std::vector<double> last_exit;
     double congestion_at{-1e9};
     std::unordered_map<std::uint32_t, std::vector<float>> fastest;
+    // Route reservations (ADR-1438): traffic-avoiding cars that chose each lane since the last
+    // refresh. Each counts the saturation headway (2 s) for the cars choosing after it, so a
+    // crowd routing at once spreads over equal ways instead of all taking the same one.
+    std::vector<std::uint32_t> committed;
     double time{0};
     TrafficStats stats;
 };
