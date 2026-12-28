@@ -383,7 +383,13 @@ target_compile_definitions(gamut_editor_tests PRIVATE GAMUT_TEST_OUTPUT_DIR="${C
     GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 if(MSVC)
     # The Studio UX test translation unit exceeds MSVC's default section limit in RelWithDebInfo.
+    # /MP2: without it MSBuild hands every source of this target to one CL.exe process, which
+    # crashed (exit -1073741819) in Release while generating code for all of them (ADR-1475);
+    # with it each file gets its own compiler process, two at a time.
     target_compile_options(gamut_editor_tests PRIVATE /bigobj)
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+        target_compile_options(gamut_editor_tests PRIVATE /MP2)
+    endif()
 endif()
 # One process per source-file group, so the two long groups run in parallel under ctest -j2 and each
 # starts from a fresh device. Before the RHI bounded headless submits in flight (ADR-0249), one
