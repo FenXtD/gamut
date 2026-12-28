@@ -49,6 +49,8 @@ HOST_PROXIES = {
     "tools/fuzz/heightmap_fuzz.cpp": ["engine/terrain/src/heightmap_io.cpp"],
     "tools/fuzz/ies_fuzz.cpp": ["engine/assets/src/ies.cpp"],
     "tools/fuzz/json_zip_fuzz.cpp": ["engine/core/src/zip.cpp"],
+    # text_formats_fuzz drives the gameplay and gameui text parsers (ADR-1336).
+    "tools/fuzz/text_formats_fuzz.cpp": ["engine/gameplay/src/curve.cpp", "engine/gameui/src/gameui.cpp"],
 }
 # Extra include folders for proxied files whose platform SDK headers are missing on hosts.
 PROXY_STUB_INCLUDES = {

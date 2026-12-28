@@ -189,6 +189,7 @@ int main(int argc, char** argv) {
         {"sheets",
          {"\xEF\xBB\xBFkey,note,en,fr\r\nmenu.play,Main menu,Play,Jouer\r\ncoins.one,,\"1 coin\",\"1 pi\xC3\xA8\x63\x65\"\r\n",
           "key;de;es\nhello;Hallo;Hola\n",
+          // NOLINTNEXTLINE(bugprone-suspicious-missing-comma): one PO file, split over several lines on purpose
           "msgid \"\"\nmsgstr \"\"\n\"Language: fr\\n\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n"
           "\"Plural-Forms: nplurals=2; plural=(n > 1);\\n\"\n\n#. note\nmsgctxt \"menu.play\"\nmsgid \"Play\"\nmsgstr \"Jouer\"\n\n"
           "#, fuzzy\nmsgctxt \"a\"\nmsgid \"A\"\nmsgstr \"B\"\n\nmsgctxt \"coins\"\nmsgid \"coin\"\nmsgid_plural \"coins\"\n"
