@@ -1038,6 +1038,8 @@ void Editor::draw_menu_bar() {
         if (ImGui::MenuItem("Hide Selected in Studio", shortcuts_.label(ShortcutAction::HideSelected).c_str(), false, editing && !selection_.empty())) toggle_hide_selected();
         if (ImGui::MenuItem("Hide Unselected", shortcuts_.label(ShortcutAction::HideUnselected).c_str(), false, editing && !selection_.empty())) (void)hide_unselected();
         kit::tooltip("Work on the selection alone: hide everything else in Studio only (the game is not changed)");
+        if (ImGui::MenuItem("End Isolation", nullptr, false, editing && isolating())) (void)end_isolation();
+        kit::tooltip("Show what Hide Unselected hid, keeping objects you hid yourself hidden");
         if (ImGui::MenuItem("Show All Hidden", shortcuts_.label(ShortcutAction::ShowAllHidden).c_str(), false, editing)) show_all_editor_hidden();
         if (ImGui::MenuItem("Lock / Unlock Selected", shortcuts_.label(ShortcutAction::ToggleLockSelected).c_str(), false,
                             editing && !selection_.empty()))

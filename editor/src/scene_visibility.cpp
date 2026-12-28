@@ -59,24 +59,30 @@ void Editor::sync_scene_visibility() {
     visibility_key_ = key;
     editor_hidden_.clear();
     editor_locked_.clear();
+    isolation_hid_.clear();
+    isolation_showed_.clear();
     if (!project_) return;
     const json::Value root = read_root(*project_);
     const json::Value& scene = root["scenes"][key];
     read_set(scene["hidden"], editor_hidden_);
     read_set(scene["locked"], editor_locked_);
+    read_set(scene["isolation_hid"], isolation_hid_);
+    read_set(scene["isolation_showed"], isolation_showed_);
 }
 
 void Editor::save_scene_visibility() {
     if (!project_) return;
     json::Value root = read_root(*project_);
     json::Value scenes = root["scenes"].is_object() ? root["scenes"] : json::Value::object();
-    if (editor_hidden_.empty() && editor_locked_.empty()) {
+    if (editor_hidden_.empty() && editor_locked_.empty() && isolation_showed_.empty()) {
         auto& o = scenes.as_object();
         std::erase_if(o, [&](const auto& kv) { return kv.first == visibility_key_; });
     } else {
         json::Value v = json::Value::object();
         v.set("hidden", write_set(editor_hidden_));
         v.set("locked", write_set(editor_locked_));
+        if (!isolation_hid_.empty()) v.set("isolation_hid", write_set(isolation_hid_));
+        if (!isolation_showed_.empty()) v.set("isolation_showed", write_set(isolation_showed_));
         scenes.set(visibility_key_, std::move(v));
     }
     root.set("scenes", std::move(scenes));
@@ -90,7 +96,9 @@ void Editor::set_editor_hidden(scene::Entity e, bool hidden) {
     sync_scene_visibility();
     const Uuid id = active_scene().uuid(e);
     if (id.is_nil()) return;
-    if (hidden ? editor_hidden_.insert(id).second : editor_hidden_.erase(id) > 0) save_scene_visibility();
+    // Set by hand now, even to what it already was: End Isolation leaves it alone (ADR-1490).
+    const bool forgot = (isolation_hid_.erase(id) + isolation_showed_.erase(id)) > 0;
+    if ((hidden ? editor_hidden_.insert(id).second : editor_hidden_.erase(id) > 0) || forgot) save_scene_visibility();
 }
 
 void Editor::set_editor_locked(scene::Entity e, bool locked) {
@@ -134,8 +142,10 @@ bool Editor::is_editor_unpickable(scene::Entity e) {
 
 void Editor::show_all_editor_hidden() {
     sync_scene_visibility();
-    if (editor_hidden_.empty()) return;
+    if (editor_hidden_.empty() && isolation_showed_.empty()) return;
     editor_hidden_.clear();
+    isolation_hid_.clear();
+    isolation_showed_.clear();
     save_scene_visibility();
 }
 
@@ -147,7 +157,12 @@ void Editor::toggle_hide_selected() {
     bool changed = false;
     for (const Uuid& id : selection_) {
         if (s.find(id).is_null()) continue;
-        changed |= all_hidden ? editor_hidden_.erase(id) > 0 : editor_hidden_.insert(id).second;
+        const bool c = all_hidden ? editor_hidden_.erase(id) > 0 : editor_hidden_.insert(id).second;
+        if (c) {
+            isolation_hid_.erase(id);
+            isolation_showed_.erase(id);
+        }
+        changed |= c;
     }
     if (changed) {
         save_scene_visibility();
@@ -181,6 +196,12 @@ std::size_t Editor::hide_unselected() {
     Scene& s = active_scene();
     const std::unordered_set<Uuid, UuidHash> selected(selection_.begin(), selection_.end());
     std::size_t hid = 0;
+    const auto hide = [this](const Uuid& id) -> std::size_t {
+        if (!editor_hidden_.insert(id).second) return 0;
+        // Shown by an earlier isolation and hidden again by this one: back to how it was.
+        if (isolation_showed_.erase(id) == 0) isolation_hid_.insert(id);
+        return 1;
+    };
     // True when `e`'s subtree holds a selected entity; hides the topmost subtrees that do not.
     const auto visit = [&](const auto& self, Entity e) -> bool {
         if (selected.contains(s.uuid(e))) return true;
@@ -190,20 +211,42 @@ std::size_t Editor::hide_unselected() {
         for (std::size_t i = 0; i < kids.size(); ++i) any |= (keep[i] = self(self, kids[i]) ? 1 : 0) != 0;
         if (!any) return false;
         for (std::size_t i = 0; i < kids.size(); ++i)
-            if (!keep[i]) hid += editor_hidden_.insert(s.uuid(kids[i])).second ? 1 : 0;
+            if (!keep[i]) hid += hide(s.uuid(kids[i]));
         return true;
     };
     for (const Entity r : s.roots())
-        if (!visit(visit, r)) hid += editor_hidden_.insert(s.uuid(r)).second ? 1 : 0;
+        if (!visit(visit, r)) hid += hide(s.uuid(r));
     // The selection and its ancestors must be visible, or isolating would show nothing.
     bool shown = false;
     for (const Uuid& id : selection_)
-        for (Entity e = s.find(id); !e.is_null(); e = s.parent(e)) shown |= editor_hidden_.erase(s.uuid(e)) > 0;
+        for (Entity e = s.find(id); !e.is_null(); e = s.parent(e))
+            if (editor_hidden_.erase(s.uuid(e)) > 0) {
+                shown = true;
+                if (isolation_hid_.erase(s.uuid(e)) == 0) isolation_showed_.insert(s.uuid(e));
+            }
     if (hid || shown) {
         save_scene_visibility();
         notify("Showing only the selection in Studio (" + shortcuts_.label(ShortcutAction::ShowAllHidden) + " shows all)");
     }
     return hid;
+}
+
+bool Editor::isolating() {
+    sync_scene_visibility();
+    return !isolation_hid_.empty() || !isolation_showed_.empty();
+}
+
+std::size_t Editor::end_isolation() {
+    sync_scene_visibility();
+    if (isolation_hid_.empty() && isolation_showed_.empty()) return 0;
+    std::size_t shown = 0;
+    for (const Uuid& id : isolation_hid_) shown += editor_hidden_.erase(id);
+    for (const Uuid& id : isolation_showed_) editor_hidden_.insert(id);
+    isolation_hid_.clear();
+    isolation_showed_.clear();
+    save_scene_visibility();
+    notify(std::format("Isolation ended: {} shown again", shown));
+    return shown;
 }
 
 void Editor::unlock_all_editor_locked() {

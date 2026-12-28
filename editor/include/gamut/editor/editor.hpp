@@ -1779,6 +1779,11 @@ public:
     // selected, an ancestor of the selection or inside it, so the selection is worked on alone; the
     // selection is shown if it was hidden. Alt+H shows all again. Returns how many entities it hid.
     std::size_t hide_unselected();
+    // End Isolation (ADR-1490): undoes Hide Unselected only, showing the objects it hid and hiding
+    // again the ones it showed; objects hidden by hand before or after stay as they are. The
+    // record is kept per scene with the hidden set. Returns how many objects it showed.
+    std::size_t end_isolation();
+    [[nodiscard]] bool isolating();
     void unlock_all_editor_locked();
     // Ctrl+L (ADR-1263): locks the selection in Studio so viewport clicks and box select pass
     // through it, or unlocks it when all of it is locked already. Returns how many changed.
@@ -4061,6 +4066,7 @@ private:
     };
     void hide_editor_hidden(HiddenDrawables& out);
     std::unordered_set<Uuid, UuidHash> editor_hidden_, editor_locked_;
+    std::unordered_set<Uuid, UuidHash> isolation_hid_, isolation_showed_; // ADR-1490
     std::string visibility_project_; // root folder of the project the sets belong to
     std::string visibility_key_;
     render::Camera2D last_cam2d_;

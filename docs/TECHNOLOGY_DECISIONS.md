@@ -15876,3 +15876,17 @@ Alternatives considered: comparing sprite tints as well (two sprites of one shee
 Evidence: the studio Select All / Select Similar test (tests/editor/studio_ux_c_tests.cpp) checks that two sprites sharing a texture select each other and not a third sprite or the meshes; clang-tidy is clean on editor/src/selection.cpp.
 
 Consequences: a mesh still wins when an object has both a mesh renderer and a sprite.
+
+### ADR-1490: End Isolation in Studio
+
+Status: Accepted
+
+Context: Hide Unselected (ADR-1245) isolates the selection, but the only way back was Show All Hidden (Alt+H), which also showed every object hidden by hand before the isolation, so hiding clutter had to be redone after each isolation.
+
+Decision: Hide Unselected records, per scene and beside the hidden set in .gamut/scene_visibility.json, which objects it hid and which hidden ones it showed (the selection and its ancestors). View > End Isolation and the command palette entry show the former and hide the latter again, then forget the record. Hiding or showing an object by hand removes it from the record, so End Isolation leaves that choice alone. Show All Hidden clears the record too.
+
+Alternatives considered: making Shift+H a toggle like Blender's local view (it would change what pressing it twice with a new selection does); storing a snapshot of the whole hidden set (later hand edits would be lost on restore).
+
+Evidence: the studio Hide Unselected test (tests/editor/studio_ux_c_tests.cpp) checks that End Isolation shows the isolated-away objects, hides the previously hidden selection again, keeps objects hidden by hand during the isolation and returns 0 when nothing is isolated; clang-tidy is clean on editor/src/scene_visibility.cpp.
+
+Consequences: End Isolation has no default shortcut (it can be bound in Keyboard Shortcuts if the action list gains it later).

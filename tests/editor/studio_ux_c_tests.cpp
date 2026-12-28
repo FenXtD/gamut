@@ -2104,7 +2104,24 @@ TEST_CASE("studio: Hide Unselected isolates the selection in Studio only (ADR-12
     CHECK(ed.hide_unselected() == 0); // already isolated
     CHECK(ed.undo_stack().size() == depth); // Studio-only: not a scene edit
     CHECK(ed.dirty() == dirty);
+    // End Isolation (ADR-1490): back to the state before, so the lamp is hidden again, and an
+    // object hidden by hand during the isolation stays hidden.
+    CHECK(ed.isolating());
+    const scene::Entity rug = ed.create_entity(editor::Primitive::Cube, room);
+    ed.set_editor_hidden(rug, true);
+    ed.set_editor_hidden(chair, true); // already hidden by isolating: now by hand, so it stays
+    CHECK(ed.end_isolation() >= 1);
+    CHECK_FALSE(ed.isolating());
+    CHECK_FALSE(ed.is_editor_hidden(other));
+    CHECK(ed.editor_hidden_self(lamp));
+    CHECK(ed.editor_hidden_self(rug));
+    CHECK(ed.end_isolation() == 0);
+    ed.set_editor_hidden(chair, false);
+    ed.set_editor_hidden(lamp, false);
+    ed.select(lamp, false);
+    CHECK(ed.hide_unselected() >= 2);
     ed.show_all_editor_hidden();
+    CHECK_FALSE(ed.isolating());
     CHECK_FALSE(ed.is_editor_hidden(chair));
     CHECK_FALSE(ed.is_editor_hidden(other));
     ed.clear_selection();
