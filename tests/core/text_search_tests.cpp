@@ -3,8 +3,11 @@
 #include "doctest.h"
 #include "gamut/core/text_search.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <string>
+#include <thread>
 
 using namespace gamut;
 namespace ts = gamut::text_search;
@@ -279,6 +282,29 @@ TEST_CASE("text search: regular expressions match lines of any length (ADR-1431,
     CHECK(erep->replacements == 1);
     CHECK(erep->lines_skipped == 1);
     CHECK(f.get("min.json") == "z\n" + std::string(5000, 'a') + "\n");
+}
+
+TEST_CASE("text search: Cancel stops inside a big file (ADR-1476)") {
+    // Every line exhausts the regular expression's step budget, so the file alone would take
+    // far longer than the cancel deadline below if Cancel were only checked between files.
+    Folder f;
+    std::string text;
+    for (int i = 0; i < 4000; ++i) text += std::string(40, 'a') + "\n";
+    f.put("slow.txt", text);
+    auto o = query("(a*)*b");
+    o.regex = true;
+    std::atomic<bool> stop{false};
+    const auto start = std::chrono::steady_clock::now();
+    std::thread canceller([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(400)); // reading has started
+        stop = true;
+    });
+    auto r = ts::find_in_files(f.root, o, &stop);
+    canceller.join();
+    const auto took = std::chrono::steady_clock::now() - start;
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().code == ErrorCode::Cancelled);
+    CHECK(took < std::chrono::seconds(20));
 }
 
 TEST_CASE("text search: regular expressions support lookbehind (ADR-1474)") {

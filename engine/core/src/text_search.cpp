@@ -728,7 +728,13 @@ Result<Report> find_in_files(const fs::Path& root, const Options& options, const
         }
         ++report.files_searched;
         const std::size_t before = report.matches.size();
+        bool cancelled = false;
         each_line(**text, [&](std::uint32_t n, std::size_t, std::string_view line) {
+            // Cancel also stops inside a big file, between lines (ADR-1476).
+            if (cancel && cancel->load(std::memory_order_relaxed)) {
+                cancelled = true;
+                return false;
+            }
             return matcher->each(line, [&](std::size_t pos, std::size_t len, const regex::Captures*, std::size_t) {
                 if (report.matches.size() >= options.max_matches) {
                     report.truncated = true;
@@ -738,6 +744,7 @@ Result<Report> find_in_files(const fs::Path& root, const Options& options, const
                 return true;
             });
         });
+        if (cancelled) return make_error(ErrorCode::Cancelled, "search cancelled");
         if (report.matches.size() > before) ++report.files_matched;
         if (report.truncated) break;
     }

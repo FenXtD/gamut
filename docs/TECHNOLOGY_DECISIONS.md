@@ -15680,3 +15680,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** run 52291653763's job list (sdl-preview macOS: started 12:08:20, cancelled 12:23:22, zero steps); the CL.exe crash logs cited in ADR-1473; the editor test target builds from the split files, and the case count per shard group is unchanged (142 Studio UX and 78 editor cases).
 
 **Consequences:** a push run needs one macOS runner. Metal timing under the SDL preview is checked weekly rather than per push. Smaller test files compile in parallel and use less memory per CL.exe process.
+
+### ADR-1476: Find in Files checks Cancel between lines
+
+**Status:** Accepted
+
+**Context:** `text_search::find_in_files` checked its cancel flag only between files (ADR-1355). Studio's Cancel button and a new search therefore waited for the current file to be read to the end. A file can be up to 8 MiB, and a regular expression can spend its full step budget (ADR-1474, about 25 ms per line in a release build) on every line, so one minified or generated file could keep a cancelled search running for minutes.
+
+**Decision:** the line loop of `find_in_files` checks the flag before each line (one relaxed atomic load) and returns `Cancelled` as soon as it is set. Matches found earlier in the file are discarded with the rest of the cancelled report, as before.
+
+**Alternatives considered:** checking every N lines (saves nothing measurable, and a slow regular expression makes even 64 lines take seconds); checking inside the regular-expression engine (more plumbing for a delay already bounded by the per-line budget).
+
+**Evidence:** `tests/core/text_search_tests.cpp` "Cancel stops inside a big file": 4,000 lines that each exhaust the budget, cancelled after 400 ms, return `Cancelled` in 1.2 s under ThreadSanitizer. Without the check the file takes about 90 s in a release build.
+
+**Consequences:** Cancel takes effect within one line. A line the engine is backtracking on still runs to its budget first.
