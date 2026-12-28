@@ -196,6 +196,20 @@ TEST_CASE("localization: CLDR plural categories for representative languages") {
     CHECK(cat("lv", 21) == One);
     CHECK(cat("ro", 15) == Few);
     CHECK(cat("ro", 20) == Other);
+    // CLDR 44 samples corrected by ADR-1390.
+    CHECK(cat("ro", 101) == Few);
+    CHECK(cat("ro", 1001) == Few);
+    CHECK(cat("ro", 120) == Other);
+    CHECK(cat("is", 0.1) == One);
+    CHECK(cat("is", 10.1) == One);
+    CHECK(cat("is", 0.2) == Other);
+    CHECK(cat("is", 1.8) == Other);
+    CHECK(cat("hy", 1.5) == One);
+    CHECK(cat("hy", 1000000) == Other);
+    CHECK(cat("si", 0.1) == One);
+    CHECK(cat("si", 0.5) == Other);
+    CHECK(cat("pa", 0) == One);
+    CHECK(cat("pa", 0.5) == Other);
     CHECK(cat("sr", 21) == One);
     CHECK(cat("hr", 3) == Few);
     // Unknown languages use the English rule; non-finite numbers are other; sign is ignored.

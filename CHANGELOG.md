@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: plural forms for Romanian (101, 1001...), Icelandic decimals, Armenian millions and Sinhala and Punjabi decimals follow CLDR (ADR-1390).
 - Fixed: games named like a Windows device (Con, Aux, Nul, COM1...) export with a usable executable name such as `Con_.exe` (ADR-1389).
 - Fixed: a NaN or infinite number no longer makes a saved JSON file (scene, prefab, settings) unreadable; it is written as null (ADR-1388).
 - Fixed: importing a glTF with `MSFT_lod` levels no longer reads freed memory while collecting level extras (ADR-1369).

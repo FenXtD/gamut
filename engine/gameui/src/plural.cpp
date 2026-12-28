@@ -73,7 +73,7 @@ enum class Rule : std::uint8_t {
     OneN1,     // el hu tr bg nb ta te ml sw ka ... : one n = 1
     Romance,   // es it ca pt-PT : one, many (multiples of a million)
     French,    // fr pt : one i = 0,1; many
-    Hindi,     // hi bn gu kn fa am zu pa si : one i = 0 or n = 1
+    Hindi,     // hi bn gu kn fa am as zu : one i = 0 or n = 1
     EastSlavic, // ru uk be
     Serbian,   // sr hr bs sh
     Polish,
@@ -90,6 +90,9 @@ enum class Rule : std::uint8_t {
     Icelandic,
     Macedonian,
     Danish,
+    Armenian,  // hy ff kab : one i = 0,1 (no "many", unlike French)
+    Sinhala,   // si : one n = 0,1 or i = 0 and f = 1
+    ZeroOne,   // pa ak ln mg ti wa : one n = 0..1
 };
 
 struct LangRule {
@@ -108,7 +111,7 @@ constexpr std::array kRules{
     LangRule{"fi", Rule::OneI1V0},   LangRule{"fil", Rule::Filipino},  LangRule{"fr", Rule::French},
     LangRule{"fy", Rule::OneI1V0},   LangRule{"ga", Rule::Irish},      LangRule{"gl", Rule::OneI1V0},
     LangRule{"gu", Rule::Hindi},     LangRule{"he", Rule::Hebrew},     LangRule{"hi", Rule::Hindi},
-    LangRule{"hr", Rule::Serbian},   LangRule{"hu", Rule::OneN1},      LangRule{"hy", Rule::French},
+    LangRule{"hr", Rule::Serbian},   LangRule{"hu", Rule::OneN1},      LangRule{"hy", Rule::Armenian},
     LangRule{"id", Rule::Other},     LangRule{"is", Rule::Icelandic},  LangRule{"it", Rule::Romance},
     LangRule{"iw", Rule::Hebrew},    LangRule{"ja", Rule::Other},      LangRule{"jv", Rule::Other},
     LangRule{"ka", Rule::OneN1},     LangRule{"kk", Rule::OneN1},      LangRule{"km", Rule::Other},
@@ -118,9 +121,9 @@ constexpr std::array kRules{
     LangRule{"mr", Rule::OneN1},     LangRule{"ms", Rule::Other},      LangRule{"my", Rule::Other},
     LangRule{"nb", Rule::OneN1},     LangRule{"ne", Rule::OneN1},      LangRule{"nl", Rule::OneI1V0},
     LangRule{"nn", Rule::OneN1},     LangRule{"no", Rule::OneN1},      LangRule{"or", Rule::OneN1},
-    LangRule{"pa", Rule::Hindi},     LangRule{"pl", Rule::Polish},     LangRule{"ps", Rule::OneN1},
+    LangRule{"pa", Rule::ZeroOne},     LangRule{"pl", Rule::Polish},     LangRule{"ps", Rule::OneN1},
     LangRule{"pt", Rule::French},    LangRule{"ro", Rule::Romanian},   LangRule{"ru", Rule::EastSlavic},
-    LangRule{"sh", Rule::Serbian},   LangRule{"si", Rule::Hindi},      LangRule{"sk", Rule::Czech},
+    LangRule{"sh", Rule::Serbian},   LangRule{"si", Rule::Sinhala},      LangRule{"sk", Rule::Czech},
     LangRule{"sl", Rule::Slovenian}, LangRule{"sq", Rule::OneN1},      LangRule{"sr", Rule::Serbian},
     LangRule{"sv", Rule::OneI1V0},   LangRule{"sw", Rule::OneI1V0},    LangRule{"ta", Rule::OneN1},
     LangRule{"te", Rule::OneN1},     LangRule{"th", Rule::Other},      LangRule{"tl", Rule::Filipino},
@@ -199,7 +202,8 @@ PluralCategory apply(Rule rule, const Operands& o) noexcept {
         return C::Other;
     case Rule::Romanian:
         if (o.i == 1 && o.v == 0) return C::One;
-        if (o.v != 0 || o.i == 0 || in(i100, 2, 19)) return C::Few;
+        // few: v != 0 or n = 0 or n != 1 and n % 100 = 1..19 (so 101 and 1001 are few).
+        if (o.v != 0 || o.i == 0 || in(i100, 1, 19)) return C::Few;
         return C::Other;
     case Rule::Slovenian:
         if (o.v != 0) return C::Few;
@@ -231,8 +235,9 @@ PluralCategory apply(Rule rule, const Operands& o) noexcept {
         return C::Other;
     }
     case Rule::Icelandic:
-        // one: t = 0 and i % 10 = 1 and i % 100 != 11, or t != 0 (t: f without trailing zeros = f here)
-        if ((o.f == 0 && i10 == 1 && i100 != 11) || o.f != 0) return C::One;
+        // one: t = 0 and i % 10 = 1 and i % 100 != 11, or t % 10 = 1 and t % 100 != 11
+        // (t: f without trailing zeros, which is f here).
+        if ((o.f == 0 && i10 == 1 && i100 != 11) || (f10 == 1 && f100 != 11)) return C::One;
         return C::Other;
     case Rule::Macedonian:
         if ((o.v == 0 && i10 == 1 && i100 != 11) || (f10 == 1 && f100 != 11)) return C::One;
@@ -240,6 +245,9 @@ PluralCategory apply(Rule rule, const Operands& o) noexcept {
     case Rule::Danish:
         if (o.n_is(1) || (o.f != 0 && o.i <= 1)) return C::One;
         return C::Other;
+    case Rule::Armenian: return o.i <= 1 ? C::One : C::Other;
+    case Rule::ZeroOne: return o.n_is(0) || o.n_is(1) ? C::One : C::Other;
+    case Rule::Sinhala: return o.n_is(0) || o.n_is(1) || (o.i == 0 && o.f == 1) ? C::One : C::Other;
     }
     return C::Other;
 }

@@ -14527,3 +14527,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/export/export_tests.cpp` (`gamut_export_tests`): reserved names gain the underscore; "Console" and "COM0" are unchanged.
 
 **Consequences:** Such games export on Windows. Their executable name differs from the project name by one underscore; an explicit `executable_name` goes through the same rule.
+
+### ADR-1390: Plural rules corrected against CLDR 44
+
+**Status:** Accepted
+
+**Context:** A check of `gameui::plural_category` against the CLDR 44 `plurals.xml` samples found five cardinal rules that picked the wrong form. Romanian "few" tested `n % 100 = 2..19` instead of `1..19` (101 and 1001 read as other). Icelandic treated every fraction as one, but CLDR's one needs the fraction digits to end in 1 but not 11 (0.2 and 1.8 are other). Armenian borrowed the French rule, with its "many" for millions, which Armenian does not have. Sinhala and Punjabi borrowed the Hindi rule (`i = 0 or n = 1`), but Sinhala's one is `n = 0,1 or i = 0 and f = 1` and Punjabi's is `n = 0..1`, so 0.5 is other in both.
+
+**Decision:** Romanian and Icelandic use the CLDR conditions. Armenian, Sinhala and Punjabi get their own rules (`Armenian`, `Sinhala`, `ZeroOne`).
+
+**Tests:** `tests/script/localization_tests.cpp` (`gamut_script_tests`), "localization: CLDR plural categories for representative languages": the CLDR samples above.
+
+**Consequences:** Romanian counts such as 101 and Icelandic, Sinhala and Punjabi decimals pick the right translation. Armenian strings no longer need a "many" form for millions; an existing one is unused. Ordinal rules are unchanged.
