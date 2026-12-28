@@ -32,6 +32,7 @@ constexpr float kLateralAccel = 3.0f; // m/s^2 used to cap connector speeds by c
 constexpr float kMaxSubstep = 0.1f;   // s
 // MOBIL lane changes (ADR-0289).
 constexpr float kChangeTime = 3.0f;      // s to move across one lane
+constexpr float kParkTime = 2.5f;        // s to pull over to the kerb after arriving (ADR-1439)
 constexpr float kSafeBraking = 4.0f;     // m/s^2 the car cut in front of may have to brake, at most
 constexpr float kChangeThreshold = 0.2f; // m/s^2 gain a change must bring
 constexpr float kKerbBias = 0.3f;        // m/s^2 preference for the kerb-side lane
@@ -693,6 +694,8 @@ void register_components() {
             .field(&C::turns, "turns")
             .field(&C::change_from, "change_from")
             .field(&C::change_progress, "change_progress")
+            .field(&C::park_offset, "park_offset", {.label = "Park Offset", .tooltip = "Metres an arrived car pulls over towards the kerb; 0 stops it in its lane"})
+            .field(&C::parked, "parked")
             .field(&C::arrived, "arrived")
             .commit();
         using O = TrafficObstacleComponent;
@@ -1139,6 +1142,13 @@ void update_traffic(scene::Scene& scene, float dt) {
             c.arrived = false;
             c.next = kNone; // re-plan
         }
+        if (!std::isfinite(c.parked)) c.parked = 0;
+        // Parked at the kerb (ADR-1439): out of traffic until the destination changes.
+        if (c.route && c.arrived && c.parked >= 1.0f && c.park_offset > 0) {
+            ++stats.parked;
+            ++stats.routed;
+            return;
+        }
         if (c.next == kNone || std::find(g.lanes[c.lane].next.begin(), g.lanes[c.lane].next.end(), c.next) == g.lanes[c.lane].next.end())
             c.next = next_for(c, seed);
         if (c.route && c.goal_lane != kNone) ++stats.routed;
@@ -1425,7 +1435,7 @@ void update_traffic(scene::Scene& scene, float dt) {
         if (c.change_from != kNone) {
             c.change_progress = std::min(1.0f, c.change_progress + std::max(tick.dt, 0.0f) / kChangeTime);
             if (c.change_progress >= 1.0f) c.change_from = kNone;
-        } else if (c.change_lanes) {
+        } else if (c.change_lanes && c.parked <= 0.0f && !(c.route && c.arrived)) {
             if (const std::uint32_t target = choose_change(i); target != kNone) {
                 auto& from_list = on_lane[c.lane];
                 from_list.erase(std::remove(from_list.begin(), from_list.end(), i), from_list.end());
@@ -1515,6 +1525,12 @@ void update_traffic(scene::Scene& scene, float dt) {
             ++stats.arrivals;
             arrivals.push_back({a.entity, c.lane, c.distance});
         }
+        // Pull over after arriving; ease back into the lane when driving on again.
+        {
+            const bool park = c.route && c.arrived && c.park_offset > 0 && !g.lanes[c.lane].connector;
+            const float step = std::max(tick.dt, 0.0f) / kParkTime;
+            c.parked = park ? std::min(1.0f, c.parked + step) : std::max(0.0f, c.parked - step);
+        }
         if (c.speed < 0.5f) ++stats.stopped;
         stats.mean_speed += c.speed;
         if (auto* tr = w.get<scene::Transform>(a.entity)) {
@@ -1528,6 +1544,13 @@ void update_traffic(scene::Scene& scene, float dt) {
                 tr->position = from + side * smoothstep01(k);
                 const float lateral = 6.0f * k * (1.0f - k) / kChangeTime; // d(smoothstep)/dt per unit offset
                 t = safe_normalize(t * std::max(c.speed, 0.5f) + side * lateral, t);
+            }
+            if (c.parked > 0 && !g.lanes[c.lane].connector) {
+                // Towards the kerb: the side lanes are offset to (ADR-1439).
+                const Lane& pl = g.lanes[c.lane];
+                const Vec3 kerb = safe_normalize(math::cross(flat(t), kUp), {1, 0, 0}) * (g.settings.left_hand ? -1.0f : 1.0f);
+                const float off = static_cast<float>(pl.index) * pl.width + std::max(c.park_offset, 0.0f);
+                tr->position = tr->position + kerb * (off * smoothstep01(c.parked));
             }
             const float pitch = -std::atan2(t.y, std::max(math::length(flat(t)), 1e-6f));
             tr->rotation = math::Quat::euler(pitch, std::atan2(t.x, t.z), 0);

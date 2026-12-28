@@ -15147,3 +15147,15 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Tests:** `traffic_tests` "a crowd routing at once spreads over two equal ways" (12 cars: shortest-distance routing sends all 12 one way, traffic-avoiding cars split 6 and 6); the ADR-0303 detour test is unchanged.
 
 **Consequences:** Choices are spread one junction at a time; there are still no booked time slots along a whole route, and a way that is 2 s quicker takes one more car before the next is preferred.
+
+### ADR-1439: Arrived traffic cars park at the kerb
+
+**Status:** Accepted
+
+**Context:** A routed car (ADR-0291) stopped in its lane at the destination and stayed there, so every car behind it queued for good: a taxi dropping a passenger closed the street. The congestion estimate already ignored arrived cars, so routing sent new cars into the blocked lane. Limitations listed "a car stops in its lane at the destination rather than parking at the kerb".
+
+**Decision:** `TrafficAgentComponent::park_offset` (1.75 m, half a standard lane) is how far an arrived car pulls over from the kerb lane's centre, plus a lane width for each lane further in. Over 2.5 s (`parked` goes 0 to 1, saved) the car slides along a smoothstep towards the side the lanes are offset to, which follows `left_hand`; lane changes are off meanwhile. Once parked it leaves the simulation: it is no longer anyone's leader, so the cars behind drive past, and `TrafficStats::parked` (and `traffic.stats().parked`) counts it while `agents` does not. A new destination or turning `route` off puts it back in traffic, easing back into the lane while it drives off. `park_offset = 0` keeps the old stop-in-lane behaviour.
+
+**Tests:** `traffic_tests` "an arrived car pulls over to the kerb and the cars behind drive past" (offset and side, a following car passes, the parked count, driving on after a new destination; with 0 the follower stays queued); the routing tests are unchanged.
+
+**Consequences:** There are no parking spaces: a car parks on the shoulder wherever its destination is, including near a junction, and a parked car is not an obstacle for passing traffic beyond its 0.05 m overlap with a 3.5 m lane.

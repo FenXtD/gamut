@@ -994,3 +994,69 @@ TEST_CASE("traffic: a crowd routing at once spreads over two equal ways (ADR-143
     CHECK(spread.first == 6);
     CHECK(spread.second == 6);
 }
+
+TEST_CASE("traffic: an arrived car pulls over to the kerb and the cars behind drive past (ADR-1439)") {
+    // One long straight two-way road along +X, 400 m.
+    RoadNetwork net;
+    const auto A = net.add_node({0, 0, 0}), B = net.add_node({400, 0, 0});
+    const auto ab = net.add_road({A, B});
+    const auto run = [&](float park_offset) {
+        scene::Scene s;
+        register_components();
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(net)));
+        const LaneGraph& g = *traffic_graph(s);
+        std::uint32_t lane = kNone;
+        for (std::uint32_t i = 0; i < g.lanes.size(); ++i)
+            if (!g.lanes[i].connector && g.lanes[i].road == ab && g.lanes[i].node == B) lane = i;
+        REQUIRE(lane != kNone);
+        const scene::Entity taxi = s.create("Taxi"), bus = s.create("Bus");
+        TrafficAgentComponent tc;
+        tc.lane = lane;
+        tc.distance = 40.0f;
+        tc.route = true;
+        tc.destination = {150, 0, 0};
+        tc.park_offset = park_offset;
+        s.world().add<TrafficAgentComponent>(taxi, tc);
+        TrafficAgentComponent bc;
+        bc.lane = lane;
+        bc.distance = 10.0f;
+        s.world().add<TrafficAgentComponent>(bus, bc);
+        for (int f = 0; f < 30 * 30; ++f) update_traffic(s, kDt);
+        auto* t = s.world().get<TrafficAgentComponent>(taxi);
+        const auto* b = s.world().get<TrafficAgentComponent>(bus);
+        CHECK(t->arrived);
+        struct Out {
+            bool bus_past;
+            float side;
+            std::uint32_t parked;
+        } out{};
+        out.bus_past = b->lane != lane || b->distance > t->distance + 1.0f;
+        // Sideways distance of the taxi from its lane's centre line.
+        const Vec3 p = s.world().get<scene::Transform>(taxi)->position;
+        const Vec3 on_lane = g.point_at(lane, t->distance - 0.5f * t->length);
+        out.side = math::length(p - on_lane);
+        out.parked = traffic_stats(s)->parked;
+        if (park_offset > 0) {
+            // Towards the kerb, on the side the lane is offset to (+Z for +X driving).
+            CHECK(on_lane.z > 0.0f);
+            CHECK(p.z > on_lane.z);
+            // A new destination: it eases back into the lane and drives on.
+            t->destination = {350, 0, 0};
+            for (int f = 0; f < 30 * 20; ++f) update_traffic(s, kDt);
+            CHECK_FALSE(t->arrived);
+            CHECK(t->parked == 0.0f);
+            CHECK(t->distance > 200.0f);
+            CHECK(traffic_stats(s)->parked == 0);
+        }
+        return out;
+    };
+    const auto parked = run(1.75f);
+    CHECK(parked.parked == 1);
+    CHECK(parked.side == doctest::Approx(1.75f).epsilon(0.02));
+    CHECK(parked.bus_past);
+    // park_offset 0: the old behaviour, stopped in the lane with the bus queued behind.
+    const auto in_lane = run(0.0f);
+    CHECK(in_lane.parked == 0);
+    CHECK(in_lane.side < 0.01f);
+    CHECK_FALSE(in_lane.bus_past);
+}

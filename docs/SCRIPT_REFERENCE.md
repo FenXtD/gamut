@@ -533,7 +533,7 @@ For scenes that stream a `.vworld` ([Known limitations](KNOWN_LIMITATIONS.md) li
 ## traffic
 
 - `traffic.available() -> boolean`
-- `traffic.stats() -> {agents, updated, stopped, waiting_at_light, routed, arrivals, congested_lanes, mean_speed}?`
+- `traffic.stats() -> {agents, updated, stopped, waiting_at_light, routed, arrivals, parked, congested_lanes, mean_speed}?`: `parked` counts arrived cars pulled over at the kerb (ADR-1439); `agents` counts only the cars in traffic.
 - `traffic.nearest_road(position) -> {lane, distance, point, direction, speed_limit, light, travel_time}?`
 - `traffic.route_time(from, to) -> number?`: estimated seconds to drive between the nearest roads.
 - `traffic.signals() -> {{node, position, phases, green, amber, all_red, cycle}}?`: every signalled intersection, with its world-space position and timing in seconds; nil without traffic (ADR-1436).

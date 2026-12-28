@@ -1045,6 +1045,7 @@ int traffic_stats(lua_State* L) {
     num("waiting_at_light", st->waiting_at_light);
     num("routed", st->routed);
     num("arrivals", st->arrivals);
+    num("parked", st->parked);
     num("congested_lanes", st->congested_lanes);
     num("mean_speed", st->mean_speed);
     return 1;

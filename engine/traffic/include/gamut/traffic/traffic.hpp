@@ -204,6 +204,10 @@ struct TrafficAgentComponent {
     // (speed limits, expected red-light waits and the traffic currently on each lane) instead of
     // the shortest driving distance. The choice is made each time the car enters a lane.
     bool avoid_traffic{true};
+    // Kerb parking (ADR-1439): on arrival the car pulls over this far sideways from the kerb
+    // lane's centre (plus a lane width per lane further in) over 2.5 s, then stops taking part
+    // in traffic, so cars behind drive past. 0 = stop in the lane, holding up the cars behind.
+    float park_offset{1.75f};
     // Runtime
     std::uint32_t lane{kNone};
     float distance{0};            // m along the lane (front bumper)
@@ -213,6 +217,7 @@ struct TrafficAgentComponent {
     std::uint32_t change_from{kNone}; // lane being left during a lane change
     float change_progress{1.0f};  // 0..1 sideways progress of the change; 1 = settled in `lane`
     bool arrived{false};          // reached `destination` (routing)
+    float parked{0};              // 0..1 progress of pulling over to the kerb after arriving (ADR-1439)
     // Routing runtime (not saved: re-resolved from `destination` after a load).
     std::uint32_t goal_lane{kNone};
     float goal_distance{0};
@@ -231,6 +236,7 @@ struct TrafficStats {
     std::uint32_t held_by_obstacle{0}; // agents whose nearest leader is an obstacle
     std::uint32_t routed{0};           // agents driving to a destination
     std::uint32_t arrivals{0};         // agents that reached their destination this frame
+    std::uint32_t parked{0};           // arrived agents parked at the kerb, out of traffic (ADR-1439)
     std::uint32_t congested_lanes{0};  // lanes whose estimated delay is over max(5 s, half their free time) (ADR-0303)
     float mean_speed{0};               // m/s over agents
     double update_ms{0};
