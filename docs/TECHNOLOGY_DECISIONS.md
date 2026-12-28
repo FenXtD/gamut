@@ -14922,3 +14922,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** "script: input.touch reports fingers in touch order" in tests/script/procedural_bridge_tests.cpp now also checks that `input.touch(0)` and `input.touch(-2147483648)` return nil. Under UBSan the old code reports a signed overflow there.
 
 **Consequences:** Scripts get nil for every out-of-range finger index without undefined behaviour. In-range behaviour is unchanged.
+
+### ADR-1421: Refuse OBJ uv indices outside the uv list
+
+**Status:** Accepted
+
+**Context:** `human::parse_obj` rejected a face's uv index only when it was past the end of the list. A negative index more negative than the list stayed negative after the relative shift, and the result was narrowed to `std::int32_t`. For `f 1/-4294967295 ...` the narrowing wrapped to a positive index past the uv list. An explicit `0`, or `-N` one before the start, silently became "no uv". `write_obj` then used the corner's uv as an index into its uv table and `mesh.uvs` without a bounds check, so a hostile or damaged MakeHuman .obj produced a heap-buffer overflow (reported by AddressSanitizer).
+
+**Decision:** A written uv index must resolve to 1 .. uv count, or the face is refused with "uv index out of range". A corner without a uv (`f 1 2 3`, `f 1//3`) still has none. `write_obj` also skips any corner uv outside the mesh's uv list, so meshes edited in code cannot overrun it.
+
+**Tests:** "human: obj uv indices before the start of the list are refused (ADR-1421)" in tests/human/human_tests.cpp refuses `-4294967295`, `-3`, `3` and `0` with two uvs, keeps relative indices and uv-less corners, and writes a hand-made mesh with a bad uv index safely. On the old code it overflowed the heap under AddressSanitizer. All 13 human test cases pass, including the vendored MakeHuman base mesh.
+
+**Consequences:** Damaged .obj files are refused instead of corrupting memory when re-exported. Valid MakeHuman meshes load unchanged.

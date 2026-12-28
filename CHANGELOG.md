@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: MakeHuman .obj faces with a uv index before the start of the uv list are refused instead of overflowing the heap on export (ADR-1421).
 - Fixed: `input.touch` no longer overflows a signed integer for the lowest index a script can pass (ADR-1420).
 - Fixed: tissue masks read vertex indices above 16777216 as the wrong vertex, or failed to load (ADR-1419).
 - Fixed: retargeting a BVH with a huge frame time or frame rate no longer allocates gigabytes or casts an out-of-range frame count (ADR-1418).

@@ -430,3 +430,23 @@ TEST_CASE("human: skin complexion clamps bad input and round-trips through .mhm"
     CHECK(back->skin == spec.skin);
     CHECK_FALSE(parse_mhm("skinComplexion melanin\n").ok());
 }
+
+TEST_CASE("human: obj uv indices before the start of the list are refused (ADR-1421)") {
+    const std::string head = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\n";
+    // -4294967295 shifted by the two uvs is -4294967292; narrowed to int32 it became uv 3, past
+    // the list, and write_obj then wrote outside its uv table.
+    for (const char* f : {"f 1/-4294967295 2/1 3/2\n", "f 1/-3 2/1 3/2\n", "f 1/3 2/1 3/2\n", "f 1/0 2/1 3/2\n"})
+        CHECK_FALSE(parse_obj(head + f).ok());
+    auto ok = parse_obj(head + "f 1/-1 2/-2 3\n"); // relative indices and a corner without uv still work
+    REQUIRE(ok.ok());
+    CHECK(ok->corners[0].uv == 1);
+    CHECK(ok->corners[1].uv == 0);
+    CHECK(ok->corners[2].uv == -1);
+    // A mesh built by hand with a bad uv index writes the corner without it instead of reading
+    // or writing past the uv list.
+    BaseMesh m = ok.value();
+    m.corners[0].uv = 7;
+    const std::string text = write_obj(m, m.positions, "");
+    CHECK(text.find("vt") != std::string::npos);
+    CHECK(parse_obj(text).ok());
+}

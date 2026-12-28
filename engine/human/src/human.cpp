@@ -457,16 +457,20 @@ Result<BaseMesh> parse_obj(std::string_view text) {
                 rest = e == std::string_view::npos ? std::string_view{} : trim(rest.substr(e));
                 const std::size_t s1 = tok.find('/');
                 std::int64_t vi = 0, ti = 0;
+                bool has_uv = false;
                 const std::string_view a = tok.substr(0, s1);
                 if (std::from_chars(a.data(), a.data() + a.size(), vi).ec != std::errc{}) return bad("bad face index");
                 if (s1 != std::string_view::npos) {
                     const std::string_view b = tok.substr(s1 + 1, tok.find('/', s1 + 1) - s1 - 1);
                     if (!b.empty() && std::from_chars(b.data(), b.data() + b.size(), ti).ec != std::errc{}) return bad("bad uv index");
+                    has_uv = !b.empty();
                 }
                 if (vi < 0) vi += static_cast<std::int64_t>(m.positions.size()) + 1;
                 if (ti < 0) ti += static_cast<std::int64_t>(m.uvs.size()) + 1;
                 if (vi < 1 || vi > static_cast<std::int64_t>(m.positions.size())) return bad("face index out of range");
-                if (ti > static_cast<std::int64_t>(m.uvs.size())) return bad("uv index out of range");
+                // A written uv index must name a uv: one before the start of the list used to pass
+                // and wrapped when narrowed to int32, naming a uv that does not exist (ADR-1421).
+                if (has_uv ? ti < 1 || ti > static_cast<std::int64_t>(m.uvs.size()) : ti != 0) return bad("uv index out of range");
                 m.corners.push_back({static_cast<std::uint32_t>(vi - 1), static_cast<std::int32_t>(ti - 1)});
                 ++face.count;
             }
@@ -527,7 +531,7 @@ std::string write_obj(const BaseMesh& mesh, std::span<const Vec3> positions, std
     for (std::uint32_t f : faces)
         for (std::uint32_t c = 0; c < mesh.faces[f].count; ++c) {
             const std::int32_t t = mesh.corners[mesh.faces[f].first + c].uv;
-            if (t < 0 || uv_remap[static_cast<std::size_t>(t)] >= 0) continue;
+            if (t < 0 || static_cast<std::size_t>(t) >= mesh.uvs.size() || uv_remap[static_cast<std::size_t>(t)] >= 0) continue;
             uv_remap[static_cast<std::size_t>(t)] = ++nt;
             std::snprintf(buf, sizeof buf, "vt %.6f %.6f\n", static_cast<double>(mesh.uvs[static_cast<std::size_t>(t)].x),
                           static_cast<double>(mesh.uvs[static_cast<std::size_t>(t)].y));
@@ -540,7 +544,7 @@ std::string write_obj(const BaseMesh& mesh, std::span<const Vec3> positions, std
             const auto& corner = mesh.corners[mesh.faces[f].first + c];
             const std::int64_t vi = corner.position < remap.size() ? remap[corner.position] : -1;
             if (vi < 0) continue;
-            if (corner.uv >= 0) std::snprintf(buf, sizeof buf, " %lld/%lld", static_cast<long long>(vi),
+            if (corner.uv >= 0 && static_cast<std::size_t>(corner.uv) < uv_remap.size()) std::snprintf(buf, sizeof buf, " %lld/%lld", static_cast<long long>(vi),
                                               static_cast<long long>(uv_remap[static_cast<std::size_t>(corner.uv)]));
             else std::snprintf(buf, sizeof buf, " %lld", static_cast<long long>(vi));
             out += buf;
