@@ -5,6 +5,7 @@
 #include "gamut/core/profiler.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <filesystem>
@@ -309,4 +310,15 @@ TEST_CASE("frame reports round-trip through JSON (ADR-0964)") {
     CHECK(back.custom[0].max == doctest::Approx(9.0));
     REQUIRE(back.counters.size() == 1);
     CHECK(back.counters[0].first == "frame.triangles");
+}
+
+TEST_CASE("profiler: report frame counts from a remote JSON saturate instead of overflowing (ADR-1414)") {
+    // profile_link feeds remote JSON here; 1e300 used to be an undefined double-to-size_t cast.
+    const auto huge = profiler::report_from_value(*json::parse(R"({"frames": 1e300, "gpu": {"frames": 1e300}})"));
+    CHECK(huge.frames == static_cast<std::size_t>(INT64_MAX));
+    CHECK(huge.gpu_frames == static_cast<std::size_t>(INT64_MAX));
+    const auto neg = profiler::report_from_value(*json::parse(R"({"frames": -7, "gpu": {"frames": "x"}})"));
+    CHECK(neg.frames == 0);
+    CHECK(neg.gpu_frames == 0);
+    CHECK(profiler::report_from_value(*json::parse(R"({"frames": 12.9})")).frames == 12);
 }

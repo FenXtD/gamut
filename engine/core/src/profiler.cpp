@@ -435,6 +435,11 @@ FrameReport report_from_value(const json::Value& v) {
         const json::Value* f = o ? o->find(key) : nullptr;
         return f ? f->as_number() : 0.0;
     };
+    // Frame counts saturate (as_int) rather than casting a hostile 1e300 or inf (ADR-1414).
+    const auto count = [](const json::Value* o, std::string_view key) {
+        const json::Value* f = o ? o->find(key) : nullptr;
+        return f ? static_cast<std::size_t>(std::max<std::int64_t>(0, f->as_int())) : std::size_t{0};
+    };
     const auto scopes = [&](const json::Value* arr, std::vector<ScopeStats>& out) {
         if (!arr || !arr->is_array()) return;
         for (const json::Value& e : arr->as_array()) {
@@ -448,7 +453,7 @@ FrameReport report_from_value(const json::Value& v) {
             out.push_back(std::move(s));
         }
     };
-    r.frames = static_cast<std::size_t>(std::max(0.0, num(&v, "frames")));
+    r.frames = count(&v, "frames");
     const json::Value* frame = v.find("frame");
     r.mean_ms = num(frame, "mean_ms");
     r.p50_ms = num(frame, "p50_ms");
@@ -458,7 +463,7 @@ FrameReport report_from_value(const json::Value& v) {
     r.last_ms = num(frame, "last_ms");
     scopes(v.find("scopes"), r.scopes);
     if (const json::Value* gpu = v.find("gpu")) {
-        r.gpu_frames = static_cast<std::size_t>(std::max(0.0, num(gpu, "frames")));
+        r.gpu_frames = count(gpu, "frames");
         r.gpu_mean_ms = num(gpu, "mean_ms");
         r.gpu_p95_ms = num(gpu, "p95_ms");
         r.gpu_max_ms = num(gpu, "max_ms");

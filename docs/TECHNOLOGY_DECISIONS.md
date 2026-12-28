@@ -14831,3 +14831,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** `skeleton: re-baking a clip with a huge or infinite duration stays within max_bake_samples (ADR-1413)` reparents a bone in a three-node model with durations of 1e9, 1e30 and infinity, and `max_bake_samples` of 1 and 64. Finite cases succeed with 2 to `max_bake_samples` keys. The infinite case is rejected cleanly. The old code ran past a two-minute timeout on the first case.
 
 **Consequences:** Skeleton edits on hostile or mistyped clips finish quickly. Ordinary clips (under about 136 s at 30 Hz with the default 4096 cap) sample exactly as before.
+
+### ADR-1414: Profiler report frame counts saturate
+
+**Status:** Accepted
+
+**Context:** `profiler::report_from_value` reads a `FrameReport` from JSON. `profile_link` uses it for reports that arrive over the network from a running game. `frames` and `gpu.frames` were `static_cast<std::size_t>(std::max(0.0, number))`, so a value such as 1e300 was an undefined double-to-integer cast.
+
+**Decision:** Both counts use `json::Value::as_int`, which truncates and saturates to the int64 range with NaN as 0 (ADR-1405), and are clamped to at least 0.
+
+**Tests:** `profiler: report frame counts from a remote JSON saturate instead of overflowing (ADR-1414)` checks that 1e300 gives INT64_MAX, a negative or non-number gives 0 and 12.9 gives 12. It failed on the old code.
+
+**Consequences:** A malformed or hostile remote report no longer triggers undefined behaviour. Well-formed reports read the same as before.
