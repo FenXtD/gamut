@@ -29,7 +29,7 @@ public:
         double d = 0.0;
         if (!next(d)) return false;
         v = static_cast<float>(d);
-        return true;
+        return std::isfinite(v); // 1e300 is a finite double but an infinite float (ADR-1410)
     }
 
 private:
@@ -134,6 +134,7 @@ Result<IesProfile> parse_ies(std::string_view text) {
         return bad("truncated header numbers");
     if (type != 1.0) return bad(std::format("photometric type {} is not supported (only Type C)", type));
     if (nv < 1 || nh < 1 || nv > 1024 || nh > 1024) return bad("angle counts out of range");
+    if (lamps < 0 || lamps > 1e6) return bad("lamp count out of range");
     IesProfile p;
     p.lamps = static_cast<int>(lamps);
     p.lumens_per_lamp = static_cast<float>(lumens);
@@ -148,9 +149,11 @@ Result<IesProfile> parse_ies(std::string_view text) {
     if (p.vertical.front() < 0.0f || p.vertical.back() > 180.0f) return bad("vertical angles outside 0..180");
     p.candela.resize(p.vertical.size() * p.horizontal.size());
     const float scale = static_cast<float>(multiplier * (ballast > 0.0 ? ballast : 1.0));
+    if (!std::isfinite(scale)) return bad("candela multiplier out of range");
     for (float& c : p.candela) {
         if (!n.next(c)) return bad("truncated candela values");
         c = std::max(c * scale, 0.0f);
+        if (!std::isfinite(c)) return bad("candela value out of range"); // inf would zero the cookie and NaN its pixels
         p.peak_candela = std::max(p.peak_candela, c);
     }
     return p;

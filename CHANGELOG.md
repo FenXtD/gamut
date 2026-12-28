@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: IES files with numbers that overflow a float, a lamp count beyond 1,000,000 or an overflowing candela multiplier are refused instead of baking a black or NaN cookie (ADR-1410).
 - Fixed: `gamut-compute` rejects malformed or out-of-range numbers for `--priority`, `--max-runtime`, `--attempts`, `--wait`, `--timeout` and `--poll` instead of silently truncating or wrapping them (ADR-1409).
 - Fixed: library HTML references such as `&#65abc;` are no longer half-decoded, and `gpu_capture` rejects wrapped or partly numeric frame counts (ADR-1408).
 - Fixed: a NaN cloth particle no longer spreads NaN to its neighbours through self-collision, and the cloth and groom spatial hashes no longer overflow on far-out positions (ADR-1407).

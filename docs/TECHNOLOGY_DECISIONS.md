@@ -14775,3 +14775,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `compute: the command line runs a local job end to end` rejects `1h`, `-5`, an empty string and a 20-digit number for `--max-runtime`, `--attempts` and `wait --timeout`.
 
 **Consequences:** Typos no longer submit jobs with surprise limits. Valid commands behave as before.
+
+### ADR-1410: IES numbers must fit the types they are stored in
+
+**Status:** Accepted
+
+**Context:** The LM-63 reader (ADR-0235) rejected non-finite doubles, but it then stored angles and candela values as floats. `1e300` passed the check and became infinity. The lamp count went through `static_cast<int>` unchecked, which is undefined behaviour for `1e30`. A multiplier that overflowed a float, or a candela value times the multiplier that did, produced infinity. A zero candela times an infinite scale produced NaN. An infinite peak made the baked cookie black, and a NaN candela reached `lround` as a NaN pixel.
+
+**Decision:** Float reads also fail when the converted float is not finite. The lamp count must be 0 to 1,000,000. The scale and each scaled candela value must be finite, otherwise the file is refused with a message naming the field.
+
+**Tests:** `ies: numbers that overflow a float or an int are refused, not turned into inf or NaN`.
+
+**Consequences:** Damaged or hostile IES files produce a clear import error instead of a black or corrupt cookie. Real profiles are far inside these limits.

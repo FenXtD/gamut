@@ -126,3 +126,17 @@ TEST_CASE("ies: .ies files import as sRGB 256 x 256 cookie textures (ADR-0235)")
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("ies: numbers that overflow a float or an int are refused, not turned into inf or NaN (ADR-1410)") {
+    const auto with = [](const char* header, const char* candela) {
+        return std::string("IESNA:LM-63-2002\nTILT=NONE\n") + header + "\n1.0 1.0 15\n0 30 60 90\n0\n" + candela + "\n";
+    };
+    CHECK(parse_ies(with("1 1200 2.0 4 1 1 2 0.1 0.1 0.05", "500 400 100 0")).ok());
+    CHECK_FALSE(parse_ies(with("1e30 1200 2.0 4 1 1 2 0.1 0.1 0.05", "500 400 100 0")).ok()); // lamp count
+    CHECK_FALSE(parse_ies(with("1 1200 1e300 4 1 1 2 0.1 0.1 0.05", "500 400 100 0")).ok()); // multiplier
+    CHECK_FALSE(parse_ies(with("1 1200 2.0 4 1 1 2 0.1 0.1 0.05", "1e300 400 100 0")).ok()); // candela as float
+    CHECK_FALSE(parse_ies(with("1 1200 1e30 4 1 1 2 0.1 0.1 0.05", "1e30 400 100 0")).ok()); // product overflows
+    const auto ok = parse_ies(with("1 1200 1e30 4 1 1 2 0.1 0.1 0.05", "0 0 0 0"));
+    REQUIRE(ok.ok());
+    for (const float c : ok->candela) CHECK(c == 0.0f);
+}
