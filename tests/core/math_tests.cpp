@@ -95,3 +95,10 @@ TEST_CASE("math: floor_to_int and ceil_to_int saturate instead of overflowing (A
     CHECK(floor_to_int(-3e9f, kMin, kMax) == kMin);
     CHECK(floor_to_int(-2147483648.0f, kMin, kMax) == kMin);
 }
+
+TEST_CASE("math: rgba8 packs a NaN channel as 0 instead of an undefined cast") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(Color{nan, 1.0f, 0.0f, 1.0f}.rgba8() == 0xff00ff00u);
+    CHECK(Color{nan, nan, nan, nan}.rgba8() == 0u);
+    CHECK(Color{2.0f, -1.0f, 0.5f, 1.0f}.rgba8() == 0xff8000ffu);
+}

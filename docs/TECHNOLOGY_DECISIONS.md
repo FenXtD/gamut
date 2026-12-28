@@ -14628,3 +14628,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `html_unescape` checks in tests/library/library_tests.cpp.
 
 **Consequences:** Library text shows emoji and supplementary characters correctly and is always valid UTF-8.
+
+### ADR-1398: rgba8 maps NaN channels to 0
+
+**Status:** Accepted
+
+**Context:** `math::Color::rgba8` clamped each channel with `saturate` and cast it to `std::uint32_t`. `saturate(NaN)` returns NaN, and converting NaN to an integer is undefined behaviour (UBSan: "nan is outside the range of representable values"). A colour computed as `0/0` in a script or by a bad blend reached it and produced platform-dependent packed values.
+
+**Decision:** A NaN channel packs as 0, the same as a shader's `saturate`. Other values are unchanged.
+
+**Tests:** `math: rgba8 packs a NaN channel as 0 instead of an undefined cast` in tests/core/math_tests.cpp.
+
+**Consequences:** Packed colours are defined on every platform and sanitizer builds stay clean.

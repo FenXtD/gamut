@@ -149,7 +149,9 @@ Frustum Frustum::from_matrix(const Mat4& vp) noexcept {
 }
 
 std::uint32_t Color::rgba8() const noexcept {
-    auto q = [](float v) { return static_cast<std::uint32_t>(saturate(v) * 255.0f + 0.5f); };
+    // NaN would survive saturate() and its cast to an integer is undefined, so it becomes 0
+    // (ADR-1398), as in a shader's saturate.
+    auto q = [](float v) { return static_cast<std::uint32_t>((v == v ? saturate(v) : 0.0f) * 255.0f + 0.5f); };
     return q(r) | (q(g) << 8) | (q(b) << 16) | (q(a) << 24);
 }
 
