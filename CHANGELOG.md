@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: one-shot blend states with `sync_markers` line their clips up by markers through their single pass and finish together (ADR-1466).
 - Added: network input frames carry touches and typed text, so server scripts read remote players' fingers and typing (protocol 10, ADR-1465).
 - Fixed: walking agents avoid agents that are crossing a NavLink instead of walking through them at the link's ends (ADR-1464).
 - Added: chain IK with `match_rotation` honours `max_twist` and spreads `twist_share` along the chain, so the end's roll is limited and does not candy-wrap (ADR-1463).

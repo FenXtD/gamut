@@ -125,6 +125,9 @@ struct ControllerRun {
         // A single-clip state (ADR-1462): the table only lines up cross-fades; the state still
         // plays and samples by its clip's own phase (phases[0] are the clip's marker phases).
         bool cross_only{false};
+        // A one-shot state (ADR-1466): every clip's start is an extra marker named "" at phase 0,
+        // the single pass runs norm 0 -> 1 through the K segments, and it never wraps.
+        bool one_shot{false};
     };
     std::vector<SyncTable> sync;
     std::vector<std::vector<float>> thresholds;   // Blend1D states
@@ -369,8 +372,17 @@ float sync_phase(const std::vector<float>& t, float n) noexcept {
 void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
     ControllerRun::SyncTable& out = r.sync[i];
     out = {};
-    if (!st.sync_markers || r.loops[i] != 1) return;
-    const auto& points = r.markers[i];
+    if (!st.sync_markers || r.loops[i] == 2) return;
+    const bool one_shot = r.loops[i] == 0;
+    // One-shots (ADR-1466): the start and end of every clip already line up, so markers there do
+    // not steer the sync; the start becomes the first marker, named "".
+    std::vector<std::vector<PhaseMarker>> trimmed;
+    if (one_shot) {
+        trimmed = r.markers[i];
+        for (auto& ms : trimmed)
+            std::erase_if(ms, [](const PhaseMarker& m) { return !(m.phase > 1e-4f && m.phase < 1.0f - 1e-4f) || m.name.empty(); });
+    }
+    const auto& points = one_shot ? trimmed : r.markers[i];
     const auto& clips = r.clips[i];
     const auto fallback = [&](std::string_view why) {
         GAMUT_LOG_WARN("animation", "controller {}: state '{}': sync markers off ({}); clips blend by phase", r.path, st.name, why);
@@ -378,7 +390,9 @@ void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
     if (st.motion == MotionType::Clip) {
         // One clip (ADR-1462): its markers in phase order line up cross-fades with other states.
         if (points.size() != 1 || clips.empty() || clips[0] < 0 || points[0].empty()) return;
+        static const std::string kStart;
         std::vector<std::pair<float, const std::string*>> seq;
+        if (one_shot) seq.push_back({0.0f, &kStart});
         for (const PhaseMarker& m : points[0]) seq.push_back({m.phase >= 1.0f ? 0.0f : m.phase, &m.name});
         std::stable_sort(seq.begin(), seq.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         for (std::size_t j = 0; j + 1 < seq.size(); ++j)
@@ -386,6 +400,7 @@ void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
         if (seq.size() > 1 && !(seq.front().first + 1.0f - seq.back().first > 1e-4f))
             return fallback("the clip has two markers at the same time");
         out.cross_only = true;
+        out.one_shot = one_shot;
         out.phases.assign(1, {});
         for (const auto& [ph, name] : seq) {
             out.phases[0].push_back(ph);
@@ -411,7 +426,9 @@ void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
     if (shared.empty()) return fallback("the clips share no marker name the same number of times");
     // Each clip's shared markers in phase order (a marker at the very end of a loop is its start).
     std::vector<std::vector<std::pair<float, const std::string*>>> seq(points.size());
+    static const std::string kStart;
     for (std::size_t k = 0; k < points.size(); ++k) {
+        if (one_shot) seq[k].push_back({0.0f, &kStart});
         for (const PhaseMarker& m : points[k])
             if (std::find(shared.begin(), shared.end(), m.name) != shared.end())
                 seq[k].push_back({m.phase >= 1.0f ? 0.0f : m.phase, &m.name});
@@ -457,6 +474,7 @@ void resolve_sync(ControllerRun& r, std::size_t i, const ControllerState& st) {
             }
         }
     }
+    out.one_shot = one_shot; // every clip starts with the "" marker at 0, so the origin is 0
     // Origin: the sync position where point 0's clip is at time 0, so entering the state at
     // normalized time 0 starts its first clip from the beginning as without sync.
     const std::vector<float>& t0 = out.phases[0];
@@ -555,6 +573,8 @@ std::optional<float> align_by_markers(const ControllerRun& r, std::int32_t from,
 
 // During a cross-fade between two marker-synced states, the fading-out playback follows the
 // incoming one, so their feet stay together for the whole fade (ADR-1462).
+bool state_loops(const ControllerRun& r, std::int32_t state) noexcept;
+
 void follow_markers(const ControllerRun& r, const Playback& leader, Playback& follower, float step) noexcept {
     const auto m = align_by_markers(r, leader.state, leader.norm, follower.state, follower.norm);
     if (!m) return;
@@ -562,6 +582,7 @@ void follow_markers(const ControllerRun& r, const Playback& leader, Playback& fo
     float n = *m + std::round(follower.norm - *m);
     if (step > 0) n = std::max(n, follower.last);
     else if (step < 0) n = std::min(n, follower.last);
+    if (!state_loops(r, follower.state)) n = std::clamp(n, 0.0f, 1.0f); // a one-shot never wraps (ADR-1466)
     follower.norm = n;
 }
 
@@ -954,6 +975,12 @@ void advance_playback(ControllerRun& r, const AnimationSet* set, const AnimatorC
     const float delta = d > 0 ? dt * rate / d : 0.0f;
     if (const ControllerRun::SyncTable* sy = sync_of(r, pb.state)) {
         pb.norm = advance_synced(r, set, pb.state, *sy, pb.norm, dt * rate);
+        if (sy->one_shot) { // one pass through the markers, then hold (ADR-1466)
+            const float step = pb.norm - pb.last;
+            pb.norm = std::clamp(pb.norm, 0.0f, 1.0f);
+            if ((step > 0 && pb.norm >= 1.0f) || (step < 0 && pb.norm <= 0.0f) || d <= 0) pb.finished = true;
+            return;
+        }
         if (std::fabs(pb.norm) > 1024.0f) {
             pb.norm = frac(pb.norm);
             pb.last = pb.norm;
@@ -1131,7 +1158,12 @@ void sample_state(ControllerRun& r, const AnimationSet& set, const Playback& pb,
         }
     // Synced blends (ADR-1456): each clip at its own phase between the shared markers.
     const bool synced = phase_override < 0 && sync_of(r, pb.state) != nullptr;
-    const auto clip_phase = [&](std::size_t k) { return synced ? frac(point_cycle(r, pb.state, k, pb.norm)) : phase; };
+    const bool synced_once = synced && sync_of(r, pb.state)->one_shot; // 1 is the last frame, not the first
+    const auto clip_phase = [&](std::size_t k) {
+        if (!synced) return phase;
+        const float c = point_cycle(r, pb.state, k, pb.norm);
+        return synced_once ? std::clamp(c, 0.0f, 1.0f) : frac(c);
+    };
     if (contributors == 1) {
         if (const std::int32_t ci = clips[only]; ci >= 0) {
             const Clip& clip = set.clips[static_cast<std::size_t>(ci)];

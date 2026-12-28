@@ -15526,3 +15526,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 **Evidence:** `net_tests` "session: a client's touches and typed text reach the server (ADR-1465)": a client sends 30 ms ± 15 ms latency with 5% loss and an input buffer of 1, so frames get merged. It drags two fingers for 120 frames and types "héllo wörld ✓!" a piece at a time. The server reads exactly that text once, nothing on held ticks, the last finger positions, ids and pressure, and no fingers after they lift, with merges and no violations. "session: touches and text are clamped before they are sent (ADR-1465)": fourteen fingers arrive as ten with clamped positions and pressure, text with invalid bytes arrives as its valid start, and 80 bytes of "é" arrive as the first 64. All 63 net test cases pass.
 
 **Consequences:** Touch-controlled and text-entry gameplay works for remote players. Clients need protocol 10. A single frame (or a merge of frames) carries at most 64 bytes of text, so a paste of a long string loses its tail. IME composition text is not sent.
+
+### ADR-1466: Marker sync for one-shot states
+
+**Status:** Accepted
+
+**Context:** Sync markers (ADR-1456, ADR-1462) only worked on looping states. The sync table treats the markers as a cycle that wraps from the last marker back to the first. A one-shot blend, such as a jump or a vault made from a short and a long take, or a landing blended by fall height, played its clips by normalized time, so the takeoff and contact frames drifted apart whenever the takes put them at different fractions.
+
+**Decision:** One-shot states with `sync_markers` get a table too. Markers on a clip's first or last frame (within 1e-4 of phase 0 or 1) are dropped, since those frames line up anyway, and so are unnamed markers. Every clip then gets an extra marker named "" at phase 0. With that marker first, the existing machinery handles a single pass with no other change. The origin is 0, segment j runs between the same two markers in every clip, and the last segment ends at phase 1 where the cycle would wrap. The playback runs norm 0 to 1, clamped. The state finishes when the pass reaches the end in its direction, and the clips sample phase 1 there instead of wrapping to 0. A one-shot state that fades out while following another by markers is clamped the same way. Single-clip one-shots get the same "" start in their cross-fade table, so a fade out of a landing lines up with a run by its markers. Ping-pong clip states still have no table.
+
+**Alternatives considered:** A separate one-shot sync path (it would duplicate the segment timing and event code that the looping one already gets right). Treating the end of the clip as a marker named "" as well (the wrap of the cycle already puts it there).
+
+**Evidence:** `animation_tests` "sync markers: a one-shot blend plays once through its markers and holds the last frame (ADR-1466)": a 50/50 one-shot blend of Walk (foot_l at 0, ignored, foot_r at 0.5) and Run (foot_r at 0.7) keeps the run's phase on the marker map of the walk's phase (worst error 1.2e-7) and ends after exactly the 0.8 s of weighted segment time. Both clips then hold phase 1. Without the flag the same blend plays by phase. All animation test cases pass.
+
+**Consequences:** One-shot jumps, vaults and landings made of several takes keep their key frames together. Ping-pong clip states take no part in marker sync.

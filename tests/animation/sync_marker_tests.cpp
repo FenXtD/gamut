@@ -353,3 +353,31 @@ TEST_CASE("sync markers: without the flag, or with a transition offset, cross-fa
         CHECK(near(offset.run_phase(), 0.25f + 1.0f / 36.0f, 2e-3f));
     }
 }
+
+TEST_CASE("sync markers: a one-shot blend plays once through its markers and holds the last frame (ADR-1466)") {
+    // Walk's foot_l sits on its first frame, so only foot_r steers: Walk 0 -> 0.5 -> 1 runs with
+    // Run 0 -> 0.7 -> 1. The pass lasts 0.5 * (0.5 + 0.42) + 0.5 * (0.5 + 0.18) = 0.8 s.
+    SyncRig rig(controller(true, R"("loop": false, )"));
+    rig.system.update(rig.scene, 0.0f);
+    const auto expected_run = [](float walk) { return walk < 0.5f ? walk / 0.5f * 0.7f : 0.7f + (walk - 0.5f) / 0.5f * 0.3f; };
+    float worst = 0, elapsed = 0, ended_at = -1;
+    for (int f = 0; f < 120; ++f) {
+        (void)rig.step(0.01f);
+        elapsed += 0.01f;
+        const float w = rig.walk_phase(), run = rig.run_phase();
+        worst = std::max(worst, std::abs(run - expected_run(w)));
+        if (ended_at < 0 && w >= 1.0f - 1e-4f) ended_at = elapsed;
+    }
+    MESSAGE("worst " << worst << ", pass ended at " << ended_at << " s");
+    CHECK(worst < 2e-3f);
+    CHECK(near(ended_at, 0.8f, 0.015f));
+    CHECK(near(rig.walk_phase(), 1.0f)); // both clips hold their last frame, not their first
+    CHECK(near(rig.run_phase(), 1.0f));
+
+    SUBCASE("without sync markers the one-shot blends by phase") {
+        SyncRig plain(controller(false, R"("loop": false, )"));
+        plain.system.update(plain.scene, 0.0f);
+        for (int f = 0; f < 30; ++f) (void)plain.step(0.01f);
+        CHECK(near(plain.run_phase(), plain.walk_phase(), 2e-3f));
+    }
+}
