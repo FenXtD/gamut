@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <limits>
 #include <string>
 
 namespace gamut::anatomy::capture {
@@ -561,9 +562,24 @@ Clip retarget(const Body& body, const Bvh& bvh, const RetargetOptions& options, 
     }
     // Frames to sample.
     const double src_fps = 1.0 / bvh.frame_time;
-    const double fps = options.fps > 0 ? double(options.fps) : src_fps;
+    double fps = options.fps > 0 ? double(options.fps) : src_fps;
     const double duration = double(bvh.frames - 1) * bvh.frame_time;
-    const std::size_t frames = std::size_t(std::floor(duration * fps + 1e-6)) + 1;
+    // Key times are floats, and the frame count must fit a sane allocation (ADR-1418): a huge
+    // Frame Time or fps used to cast an out-of-range double to size_t or ask for terabytes.
+    if (!(duration < double(std::numeric_limits<float>::max())) || !std::isfinite(fps)) {
+        rep.warning = "motion duration or frame rate out of range";
+        return clip;
+    }
+    const std::size_t limit = std::clamp<std::size_t>((std::size_t{1} << 26) / J, 2, std::size_t{1} << 20);
+    const double want = std::floor(duration * fps + 1e-6) + 1;
+    std::size_t frames = 0;
+    if (want <= double(limit)) {
+        frames = std::size_t(want);
+    } else { // resample the whole motion at the rate that fits
+        frames = limit;
+        fps = double(limit - 1) / duration;
+        rep.warning += std::string(rep.warning.empty() ? "" : "; ") + std::format("resampled to {} frames ({:.3g} fps)", limit, fps);
+    }
     clip.times.resize(frames);
     clip.rotations.resize(frames * J);
     clip.root_translation.resize(frames);

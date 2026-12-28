@@ -173,6 +173,33 @@ TEST_CASE("Capture: BVH files parse, and malformed ones report why") {
     CHECK(exact.bvh->values.size() == 2);
 }
 
+TEST_CASE("Capture: retargeting a motion with a huge frame time stays bounded (ADR-1418)") {
+    const Body b = mimic::generate();
+    const auto bvh = [](const char* frame_time) {
+        return capture::parse_bvh(std::string("HIERARCHY\nROOT Hips\n{\nOFFSET 0 0 0\nCHANNELS 6 Xposition Yposition Zposition "
+                                              "Zrotation Xrotation Yrotation\n}\nMOTION\nFrames: 3\nFrame Time: ") +
+                                  frame_time + "\n0 0 0 0 0 0\n0 0 0 0 0 90\n0 0 0 0 0 0\n");
+    };
+    // 200 000 s at 30 fps would be 6 million frames of every joint: resampled to fit instead.
+    const auto slow = bvh("100000");
+    REQUIRE_MESSAGE(slow.bvh, slow.error);
+    capture::RetargetOptions o;
+    o.fps = 30;
+    capture::RetargetReport rep;
+    const capture::Clip clip = capture::retarget(b, *slow.bvh, o, &rep);
+    const std::size_t limit = std::clamp<std::size_t>((std::size_t{1} << 26) / b.joints.size(), 2, std::size_t{1} << 20);
+    CHECK(clip.frames() == limit);
+    REQUIRE(!clip.times.empty());
+    CHECK(clip.times.back() == doctest::Approx(200000.0f));
+    CHECK(rep.warning.find("resampled") != std::string::npos);
+    // A duration past the float range is refused rather than cast.
+    const auto absurd = bvh("1e300");
+    REQUIRE_MESSAGE(absurd.bvh, absurd.error);
+    const capture::Clip none = capture::retarget(b, *absurd.bvh, {}, &rep);
+    CHECK(none.frames() == 0);
+    CHECK(rep.warning.find("out of range") != std::string::npos);
+}
+
 TEST_CASE("Capture: a T-pose BVH drives a MIMIC body's limbs, spine and root") {
     const Body b = mimic::generate();
     const capture::BvhResult r = capture::parse_bvh(make_bvh(test_frames()));

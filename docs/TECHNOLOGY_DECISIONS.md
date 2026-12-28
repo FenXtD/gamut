@@ -14886,3 +14886,15 @@ All three give the same results as before for in-range inputs.
 **Evidence:** `gamut_gameplay_tests -tc="curve*"`: steps(4) at 0.3 is 0.25, 0.5, 1/3 and 0.4 for end, start, none and both (CSS's definition), every jump mode is monotone, stays in [0, 1], reaches 1 at the end and treats NaN as 0; a four-step channel from 10 to 30 holds 10, 15 and 25 where expected. cubic-bezier(0, 0, 1, 1) is the identity, ease-in-out is symmetric through 0.5, CSS `ease` at 0.5 is 0.8024, an overshooting curve exceeds 1, and points computed directly from the Bezier's parameter are reproduced within 1e-4. Parameters round trip, those of other modes are dropped, and eleven malformed files fail. `studio_ux_tests` sets both modes, draws their fields and undoes them. The text-format fuzzer gets a seed with both.
 
 **Consequences:** Stepped and CSS-timed curves are one key each and match what a browser does with the same numbers. CSS `linear()` easings, spring easings and per-key overshoot for back and elastic are still missing, and sequencer tracks still have no easing segments.
+
+### ADR-1418: Capture retargeting bounds the resampled frame count
+
+**Status:** Accepted
+
+**Context:** `capture::retarget` sampled `floor(duration × fps) + 1` frames and allocated that many times and `frames × joints` rotations. `duration` is `(Frames − 1) × Frame Time` from the BVH, and `fps` comes from the options or the file. A Frame Time of 100 000 s at 30 fps asked for six million frames of every joint (gigabytes). A Frame Time of 1e300 cast an out-of-range double to `size_t` and wrote infinite float key times.
+
+**Decision:** A duration at or beyond the float range, or a non-finite fps, returns an empty clip with the warning "motion duration or frame rate out of range". Otherwise the count is capped at 2^26 ÷ joints, clamped to 2 to 2^20 frames. A motion over the cap is resampled across its whole duration at the rate that fits, with a "resampled to N frames" warning.
+
+**Tests:** `Capture: retargeting a motion with a huge frame time stays bounded (ADR-1418)` retargets a 200 000 s, three-frame BVH at 30 fps onto a MIMIC body and gets the capped frame count, a last key at 200 000 s and the warning. A 1e300 frame time gives an empty clip. Both failed on the old code. All 1110 capture assertions pass.
+
+**Consequences:** Hostile or mistyped motion files can no longer exhaust memory or trigger undefined behaviour during retargeting. Ordinary captures, which are far below the cap, are unchanged.
