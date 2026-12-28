@@ -1,0 +1,26 @@
+# Optional local checks, run by https://pre-commit.com: `pip install pre-commit`, then
+# `pre-commit install --hook-type pre-commit --hook-type commit-msg`. They are the same gates CI
+# runs, so a commit that passes here passes the fast CI lint jobs. `.githooks/` (enabled with
+# `git config core.hooksPath .githooks`) is the dependency-free alternative for the commit-msg
+# check alone.
+default_install_hook_types: [pre-commit, commit-msg]
+repos:
+  - repo: local
+    hooks:
+      - id: check-docs
+        name: docs lint (tools/lint/check_docs.py)
+        entry: python3 tools/lint/check_docs.py
+        language: system
+        pass_filenames: false
+        files: \.(md|txt)$|^docs/|^CHANGELOG\.md$
+      - id: dependency-audit
+        name: dependency audit and COPYRIGHT.txt (tools/deps/gamut_deps.py check)
+        entry: python3 tools/deps/gamut_deps.py check
+        language: system
+        pass_filenames: false
+        files: ^(cmake/GamutDependencies\.cmake|tools/deps/|third_party/|docs/THIRD_PARTY_AND_LICENSES\.md|COPYRIGHT\.txt)
+      - id: commit-attribution
+        name: commit attribution (tools/lint/check_commit_attribution.py)
+        entry: python3 tools/lint/check_commit_attribution.py --message-file
+        language: system
+        stages: [commit-msg]

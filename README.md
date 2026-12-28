@@ -54,7 +54,8 @@ nearby fields, and the catalog records each case.
 
 Gamut is completely free and open source under the permissive [Apache License 2.0](LICENSE).
 No strings attached, no royalties, nothing. Your games are yours, down to the last line of engine
-code.
+code. The third-party libraries and assets Gamut uses, with their copyright holders and licence
+texts, are listed in [`COPYRIGHT.txt`](COPYRIGHT.txt).
 
 Gamut was started by [Fahim](https://github.com/FenXtD) in November 2026 with one goal: a single
 engine where a first-timer and a graphics programmer can open the same project and both get

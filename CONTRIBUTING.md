@@ -122,6 +122,10 @@ are created. Install it with:
 chmod +x .githooks/commit-msg && git config --local core.hooksPath .githooks
 ~~~
 
+If you use [pre-commit](https://pre-commit.com), `pre-commit install` enables
+[`.pre-commit-config.yaml`](.pre-commit-config.yaml) instead: the same attribution check plus the
+docs lint and the dependency audit, which also keeps [`COPYRIGHT.txt`](COPYRIGHT.txt) current.
+
 The `Commit attribution` workflow checks all commits introduced by each push and pull request.
 GitHub web/API commits skip local hooks, so the workflow is the server-side check. To make it
 merge-blocking, require the `Commit attribution` status check in the repository's branch protection

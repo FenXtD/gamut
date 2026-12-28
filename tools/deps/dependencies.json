@@ -158,5 +158,179 @@
     "OSV-2020-824": "draco 1.5.9 metadata decoder (OSS-Fuzz, no upstream fix); not reachable: engine/assets/src/importers.cpp rejects Draco bitstreams with the metadata flag before decoding (ADR-0950)",
     "OSV-2020-828": "draco 1.5.9 metadata decoder (OSS-Fuzz, no upstream fix); not reachable: engine/assets/src/importers.cpp rejects Draco bitstreams with the metadata flag before decoding (ADR-0950)",
     "OSV-2021-1082": "draco 1.5.9 metadata decoder (OSS-Fuzz, no upstream fix); not reachable: engine/assets/src/importers.cpp rejects Draco bitstreams with the metadata flag before decoding (ADR-0950)"
-  }
+  },
+  "copyright": {
+    "SDL3": [
+      "1997-2026 Sam Lantinga <slouken@libsdl.org>"
+    ],
+    "luau": [
+      "2019-2026 Roblox Corporation",
+      "1994-2019 Lua.org, PUC-Rio"
+    ],
+    "JoltPhysics": [
+      "2021 Jorrit Rouwe"
+    ],
+    "box2d": [
+      "2022 Erin Catto"
+    ],
+    "miniaudio": [
+      "2025 David Reid"
+    ],
+    "recastnavigation": [
+      "2009 Mikko Mononen"
+    ],
+    "enet": [
+      "2002-2024 Lee Salzman"
+    ],
+    "monocypher": [
+      "2017-2023 Loup Vaillant",
+      "2017-2019 Michael Savage",
+      "2017-2023 Fabio Scotoni"
+    ],
+    "noise_c": [
+      "2016 Southern Storm Software, Pty Ltd."
+    ],
+    "libdeflate": [
+      "2016 Eric Biggers",
+      "2024 Google LLC"
+    ],
+    "glslang": [
+      "2002-2020 The Khronos Group Inc.",
+      "2013-2018 LunarG, Inc.",
+      "2015-2018 Google, Inc.",
+      "2002 NVIDIA Corporation",
+      "various other contributors"
+    ],
+    "spirv_cross": [
+      "2015-2021 Arm Limited",
+      "2015-2021 Hans-Kristian Arntzen",
+      "various other contributors"
+    ],
+    "bc7enc_rdo": [
+      "2020-2021 Richard Geldreich, Jr.",
+      "2005-2016 Lode Vandevenne"
+    ],
+    "astcenc": [
+      "2020-2026 Arm Limited"
+    ],
+    "meshoptimizer": [
+      "2016-2026 Arseny Kapoulkine"
+    ],
+    "draco": [
+      "2016 The Draco Authors"
+    ],
+    "libwebp": [
+      "2010 Google Inc."
+    ],
+    "basisu": [
+      "2016-2026 Binomial LLC"
+    ],
+    "xatlas": [
+      "2018-2020 Jonathan Young"
+    ],
+    "vhacd": [
+      "2011 Khaled Mamou"
+    ],
+    "zstd": [
+      "Meta Platforms, Inc. and affiliates"
+    ],
+    "harfbuzz": [
+      "2010-2022 Google, Inc.",
+      "2015-2020 Ebrahim Byagowi",
+      "2019-2020 Facebook, Inc.",
+      "2012-2015 Mozilla Foundation",
+      "2008-2010 Nokia Corporation and/or its subsidiary(-ies)",
+      "various other contributors"
+    ],
+    "sheenbidi": [
+      "2014-2026 Muhammad Tayyab Akram"
+    ],
+    "doctest": [
+      "2016-2023 Viktor Kirilov"
+    ],
+    "stb": [
+      "2017 Sean Barrett"
+    ],
+    "cgltf": [
+      "2018-2021 Johannes Kuhlmann"
+    ],
+    "ufbx": [
+      "2020 Samuli Raivio"
+    ],
+    "Dear ImGui": [
+      "2014-2026 Omar Cornut"
+    ],
+    "Inter (font)": [
+      "2016 The Inter Project Authors"
+    ],
+    "Noto Sans Bengali and Noto Sans Arabic (fonts)": [
+      "2022 The Noto Project Authors"
+    ]
+  },
+  "copyright_extra": [
+    {
+      "name": "JetBrains Mono (font)",
+      "path": "third_party/fonts/jetbrains-mono",
+      "license": "OFL-1.1",
+      "copyright": [
+        "2020 The JetBrains Mono Project Authors"
+      ]
+    },
+    {
+      "name": "ImGuiColorTextEdit",
+      "path": "third_party/imgui_color_text_edit",
+      "license": "MIT",
+      "copyright": [
+        "2024-2026 Johan A. Goossens"
+      ]
+    },
+    {
+      "name": "RenderDoc in-application API header",
+      "path": "third_party/renderdoc",
+      "license": "MIT",
+      "copyright": [
+        "2015-2026 Baldur Karlsson"
+      ]
+    },
+    {
+      "name": "NVIDIA FLIP",
+      "path": "third_party/flip",
+      "license": "BSD-3-Clause",
+      "copyright": [
+        "2020-2025 NVIDIA CORPORATION & AFFILIATES"
+      ]
+    },
+    {
+      "name": "Humanoit (adapted spectral skin model)",
+      "path": "third_party/humanoit",
+      "license": "MIT",
+      "copyright": [
+        "2026 Avetis Zakharyan and Humanoit contributors"
+      ]
+    },
+    {
+      "name": "GNM head assets",
+      "path": "third_party/gnm",
+      "license": "Apache-2.0",
+      "copyright": [
+        "2026 Google LLC"
+      ]
+    },
+    {
+      "name": "Momentum Human Rig (MHR) assets",
+      "path": "third_party/mhr",
+      "license": "Apache-2.0",
+      "copyright": [
+        "Meta Platforms, Inc. and affiliates"
+      ]
+    },
+    {
+      "name": "MakeHuman assets",
+      "path": "third_party/makehuman",
+      "license": "CC0-1.0",
+      "copyright": [
+        "MakeHuman Community"
+      ]
+    }
+  ]
 }

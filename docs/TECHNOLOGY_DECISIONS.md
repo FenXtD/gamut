@@ -15080,3 +15080,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** "export: Windows version resources name the game (ADR-1375)" now checks that malformed UTF-8 becomes U+FFFD characters, that a 40,000-character company name is cut to 1024 characters, that a multibyte file name "€.exe" survives, and that the root length equals the resource size and stays below 65,536.
 
 **Consequences:** Version strings longer than 1024 characters are truncated in Explorer's Details tab. Project names with invalid UTF-8 show replacement characters rather than random characters.
+
+### ADR-1434: COPYRIGHT.txt is generated from the dependency manifest
+
+**Status:** Accepted
+
+**Context:** Gamut's licence record was the human-readable table in docs/THIRD_PARTY_AND_LICENSES.md. That table gives versions, hashes and SPDX identifiers but not the copyright holders, and it has no licence texts. A distributor or packager has to open every upstream archive to collect the notices that the MIT, BSD, Zlib and OFL licences require to travel with the binaries. Godot ships a COPYRIGHT.txt in the machine-readable Debian copyright format for this, and Gamut had nothing equivalent. A hand-written copy would go stale whenever a pin changes.
+
+**Decision:** `python3 tools/deps/gamut_deps.py copyright --write` writes COPYRIGHT.txt in Debian copyright-format 1.0. It has one `Files:` stanza for Gamut itself (Apache-2.0), one for every fetched dependency (path `build/*/_deps/<name>-src/*`, with the pinned URL and SHA-256), one for every vendored `third_party/` component, and one standalone `License:` paragraph with the full text for each SPDX identifier used. Holders come from the new `copyright` and `copyright_extra` keys in tools/deps/dependencies.json, curated from each upstream LICENSE/NOTICE file. Licence texts are the SPDX reference texts, vendored in tools/deps/licenses/, so generation is offline and deterministic. `gamut_deps.py check`, which CI and the release workflows already run, now also fails when a dependency has no holders, a licence text is missing, or COPYRIGHT.txt differs from the generated output. An optional .pre-commit-config.yaml runs the docs lint, this check and the commit-attribution check locally.
+
+**Tests:** `gamut_deps.py check` in the CI `dependencies` job covers all 31 pinned dependencies plus the 8 vendored asset and header components that the manifest did not list before.
+
+**Consequences:** Adding or bumping a dependency now also needs its holders in dependencies.json and a `copyright --write`. Holders are curated by hand, so they are only as complete as that review. Components with many contributors (glslang, harfbuzz, SPIRV-Cross) list the main holders plus "various other contributors", and the upstream notices stay authoritative.
