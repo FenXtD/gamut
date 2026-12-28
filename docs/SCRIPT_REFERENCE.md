@@ -23,12 +23,12 @@ A script is a `.luau` file in `assets/` that returns a table. Each entity with a
 - `M:on_collision_exit(other)`: the contact ended.
 - `M:on_trigger_enter(other)`: `other` entered this trigger collider (or this entity entered a trigger).
 - `M:on_trigger_exit(other)`: it left.
-- `M:on_interact(by)`: the player `by` (nil when a script used it without one) used this entity's Interactable (ADR-1339); `on_event("interacted", {by, by_name, uses}, by)` arrives just before.
+- `M:on_interact(by)`: the player `by` (nil when a script used it without one) used this entity's Interactable; `on_event("interacted", {by, by_name, uses}, by)` arrives just before.
 - `M:on_event(name, payload, sender)`: an event from `events.emit` or a Behaviour (`collected`, `died`, `game_won`, ... listed in the [User guide](USER_GUIDE.md#make-a-game-without-code)); `sender` is nil when the sender is gone. Events emitted inside a handler arrive next frame.
 - `M:on_click(button, action)`: a `UiButton` on this entity or a descendant was clicked; `action` is the button's action string.
 - `M:on_value_changed(widget, action, value)`: a slider (number), toggle (boolean) or text field (string) on this entity or a descendant changed.
 - `M:on_submit(widget, action, text)`: Enter was pressed in a `UiTextInput`.
-- `M:on_link_clicked(text, link)`: a `<link=id>` span of a rich `UiText` on this entity or a descendant was clicked; `link` is the id (ADR-1458, API 1.10).
+- `M:on_link_clicked(text, link)`: a `<link=id>` span of a rich `UiText` on this entity or a descendant was clicked; `link` is the id (API 1.10).
 - `M:on_net_message(name, value, sender)`: a `net.send` message arrived; `sender` is the client id (0 for the server).
 - `M:on_sequence_event(name, payload, player)`: an event key of a playing sequence; `payload` is a string and `player` the SequencePlayer entity.
 - `M:on_task_abort(action)`: a behaviour tree interrupted the Luau action leaf `action`. Action leaves themselves call `self:<action>(dt, first)`, which returns `"running"`, `"success"` or `"failure"`.
@@ -79,7 +79,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:find_descendant(name) -> Entity?`: the first node with that name anywhere below.
 - `entity:set_parent(parent?, keep_world = false) -> boolean`: reparents (nil makes it a root); `keep_world` keeps the world transform.
 - `entity:attach(item, socket, keep_world = false) -> Entity?`: parents `item` under a socket node such as `"Socket.Hand.R"`; returns the socket, or nil when there is none.
-- `entity:make_ik_rig(options?) -> table`: builds the one-step humanoid IK rig on a character (ADR-1344): two-bone constraints for hands and feet with targets and poles, a look-at for the head, full-body IK on the hips. Options `hands`, `feet`, `head`, `poles`, `full_body` (booleans, default true) and `weight` (0..1). Targets live under the character's `IK Rig` child as `IK Target <bone>`, `IK Pole <bone>` and `IK Look <bone>`; move them to pose the character. Returns `constraints`, `targets`, `skipped` (joints that already had a constraint) and `full_body`.
+- `entity:make_ik_rig(options?) -> table`: builds the one-step humanoid IK rig on a character: two-bone constraints for hands and feet with targets and poles, a look-at for the head, full-body IK on the hips. Options `hands`, `feet`, `head`, `poles`, `full_body` (booleans, default true) and `weight` (0..1). Targets live under the character's `IK Rig` child as `IK Target <bone>`, `IK Pole <bone>` and `IK Look <bone>`; move them to pose the character. Returns `constraints`, `targets`, `skipped` (joints that already had a constraint) and `full_body`.
 - `entity:remove_ik_rig() -> integer`: removes the rig `make_ik_rig` (or Studio) built; returns the constraints removed.
 - `entity:translate(offset)`: adds `offset` to the local position.
 - `entity:rotate(axis, degrees)`: rotates about a local axis.
@@ -116,7 +116,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:give_item(other, item, count) -> number`: moves items to another entity's Inventory and returns how many moved.
 - `entity:talk(section?) -> boolean`: starts the entity's Conversation on the next update; false without one or when already talking.
 - `entity:is_talking() -> boolean`
-- `entity:interact(by?) -> boolean`: uses the entity's Interactable now, in reach or not (ADR-1339): counts the use, starts its cooldown, plays its sound and sends `interacted` (and `interacted_with` to `by`); false without one, or when disabled, used up (`once`) or cooling down.
+- `entity:interact(by?) -> boolean`: uses the entity's Interactable now, in reach or not: counts the use, starts its cooldown, plays its sound and sends `interacted` (and `interacted_with` to `by`); false without one, or when disabled, used up (`once`) or cooling down.
 - `entity:interact_focus() -> Entity?`: on a player, the Interactable it would use now.
 - `entity:interactable_state() -> {enabled, focused, uses, hold, cooldown}?`: `hold` is 0..1 of `hold_time`, `cooldown` the seconds left; nil without an Interactable. Switch one on and off with `entity:set("Interactable", { enabled = false })`.
 
@@ -138,7 +138,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:ragdoll_state() -> {valid, mode, bodies, awake, center_of_mass, velocity, pose_error}`
 - `entity:ragdoll_root() -> Entity?`: the Ragdoll whose bone this entity is.
 - `entity:ragdoll_get_up(blend_seconds = 0.4) -> {face_up, position, rotation} | nil, reason`: recovers a fallen ragdoll onto the ground.
-- `entity:embody_state() -> {strategy, steps, total_steps, falls, margin, tilt, center_of_mass, velocity, contacts, get_ups}?`: an Embodied body's balance; `strategy` is `"ankle"`, `"hip"`, `"step"`, `"fall"`, `"down"`, `"getting_up"` (a self-driven get-up from `get_up_after`, ADR-1448) or `"inactive"`, `get_ups` counts finished self-driven get-ups, `margin` is metres from the extrapolated centre of mass to the edge of the feet (negative = outside). API 1.5; experimental.
+- `entity:embody_state() -> {strategy, steps, total_steps, falls, margin, tilt, center_of_mass, velocity, contacts, get_ups}?`: an Embodied body's balance; `strategy` is `"ankle"`, `"hip"`, `"step"`, `"fall"`, `"down"`, `"getting_up"` (a self-driven get-up from `get_up_after`) or `"inactive"`, `get_ups` counts finished self-driven get-ups, `margin` is metres from the extrapolated centre of mass to the edge of the feet (negative = outside). API 1.5; experimental.
 - `entity:embody_hit(bone, impulse)`: pushes one of the body's bones; it reacts after its reflex latency.
 - `entity:embody_injure(bone, amount)`: weakens a bone's joint (0 healthy, 1 no strength).
 - `entity:embody_injury(bone) -> number`: a bone's current injury.
@@ -157,7 +157,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:play_animation(clip, fade?, restart = false) -> boolean`: cross-fades the Animator to a clip.
 - `entity:animation() -> {valid, clip, time, duration, playing, looping, finished, blend, controlled, state, normalized_time}`
 - `entity:animation_clips() -> {string}`: empty until the model has loaded.
-- `entity:motion_matching() -> {active, error, clip, time, cost, speed, rate, database_frames, switches}?`: what motion matching is playing on this Animator entity (ADR-1360): the clip and time, the cost of the last match, the desired speed in m/s, the playback rate, the pose database size and the switches since the component started. nil without a MotionMatching component; `active` is false while it is disabled or the model is loading, and `error` says why a database could not be built.
+- `entity:motion_matching() -> {active, error, clip, time, cost, speed, rate, database_frames, switches}?`: what motion matching is playing on this Animator entity: the clip and time, the cost of the last match, the desired speed in m/s, the playback rate, the pose database size and the switches since the component started. nil without a MotionMatching component; `active` is false while it is disabled or the model is loading, and `error` says why a database could not be built.
 - `entity:set_anim_param(name, value) -> boolean`: a number or boolean controller parameter.
 - `entity:anim_param(name) -> number | boolean | nil`
 - `entity:anim_trigger(name) -> boolean`: sets a trigger parameter.
@@ -188,7 +188,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:set_emotion(name | mix, intensity?) -> boolean`: `"happy"`, `"sad 0.5"` or `"happy 0.6, surprised 0.3"`; unknown names are an error.
 - `entity:emotion() -> {emotion, dominant, settle, reaction}?`
 - `entity:react(name, intensity?, duration?) -> boolean`: `nod`, `shake`, `brow_flash`, `think`, `hesitate`, `wince`, `laugh`, `gasp` or `listen`.
-- `entity:set_face_weights(weights) -> boolean`: one frame of captured face weights, `{eyeBlinkLeft = 1, jawOpen = 0.4}` with ARKit blend shape names, for the FacePerformance layer on the character's Animator (added when missing; ADR-1165, ADR-1193).
+- `entity:set_face_weights(weights) -> boolean`: one frame of captured face weights, `{eyeBlinkLeft = 1, jawOpen = 0.4}` with ARKit blend shape names, for the FacePerformance layer on the character's Animator (added when missing).
 - `entity:face_performance() -> {active, age, frames, meshes, targets, fade}?`
 
 ### Sprites and tilemaps
@@ -209,7 +209,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 
 ### Rendering and particles
 
-- `entity:set_visible(visible)`: the UiCanvas, UiRect, MeshRenderer, Sprite, Light, Light2D, TextRender, ParticleEmitter (hiding stops emission), Decal, FogVolume, LineRenderer or TrailRenderer of the entity, the first it has in that order (ADR-1055, ADR-1368).
+- `entity:set_visible(visible)`: the UiCanvas, UiRect, MeshRenderer, Sprite, Light, Light2D, TextRender, ParticleEmitter (hiding stops emission), Decal, FogVolume, LineRenderer or TrailRenderer of the entity, the first it has in that order.
 - `entity:visible() -> boolean`
 - `entity:set_material(path?)`: the MeshRenderer's `.vmat` (nil uses the mesh's own).
 - `entity:material() -> string?`
@@ -258,7 +258,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 
 - `entity:set_destination(point) -> boolean`: a NavAgent (3D) or NavAgent2D walks there.
 - `entity:stop()`: the agent stops.
-- `entity:nav_state() -> {active, has_destination, reached, partial, destination, velocity, remaining_distance, on_link, link_tag, link_progress, link_waiting}` (`link_tag` and `link_progress`, 0 to 1, only while `on_link`, ADR-1240; `link_waiting` while queued at a NavLink that is at its `capacity`, ADR-1457)
+- `entity:nav_state() -> {active, has_destination, reached, partial, destination, velocity, remaining_distance, on_link, link_tag, link_progress, link_waiting}` (`link_tag` and `link_progress`, 0 to 1, only while `on_link`; `link_waiting` while queued at a NavLink that is at its `capacity`)
 - `entity:bb_get(key) -> value`: a behaviour tree blackboard value.
 - `entity:bb_set(key, value?)`: nil erases the key.
 - `entity:blackboard() -> table`
@@ -298,7 +298,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 
 ## input
 
-Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input inside a script reads the client that owns the entity: on the server that is the keys, mouse buttons, motion, wheel and pointer position (in the client's window pixels), one merged gamepad, up to ten touches and the text it typed (at most 64 bytes a frame) that the client sent (ADR-1272, ADR-1459, ADR-1465).
+Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input inside a script reads the client that owns the entity: on the server that is the keys, mouse buttons, motion, wheel and pointer position (in the client's window pixels), one merged gamepad, up to ten touches and the text it typed (at most 64 bytes a frame) that the client sent.
 
 - `input.down(key) -> boolean`: held.
 - `input.pressed(key) -> boolean`: went down this frame.
@@ -309,7 +309,7 @@ Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input
 - `input.mouse_position() -> x, y`: window pixels.
 - `input.mouse_delta() -> dx, dy`: movement this frame.
 - `input.mouse_wheel() -> number`: wheel notches this frame (positive away from the user).
-- `input.text() -> string`: UTF-8 text typed this frame (`""` when none), for custom name entry or chat boxes (ADR-1056).
+- `input.text() -> string`: UTF-8 text typed this frame (`""` when none), for custom name entry or chat boxes.
 - `input.capture_mouse(on = true)`: hides and locks the cursor for mouse look; Escape releases it.
 - `input.mouse_captured() -> boolean`
 - `input.touch_count() -> number`
@@ -369,9 +369,9 @@ Needs a physics world in the scene (`physics.available()`); otherwise queries ra
 - `physics.gravity2d() -> vector`
 - `physics.set_gravity2d(g)`
 - `physics.layer(name) -> number`: a collision layer named in Project Settings > Physics.
-- `physics.mask(name_or_number, ...) -> number`: a bitmask for the `mask` arguments; no arguments gives every layer. Masks are read as 32-bit patterns the way `bit32` reads them, so `bit32.bnot(physics.mask("Enemies"))` means every layer except Enemies and `-1` means every layer (ADR-1432).
+- `physics.mask(name_or_number, ...) -> number`: a bitmask for the `mask` arguments; no arguments gives every layer. Masks are read as 32-bit patterns the way `bit32` reads them, so `bit32.bnot(physics.mask("Enemies"))` means every layer except Enemies and `-1` means every layer.
 - `physics.layer_name(i) -> string?`
-- `physics.query_mask(layer, mask = all) -> number`: the layers `layer` (name or number) collides with in the project's collision matrix, intersected with `mask`, so a raycast or overlap sees what a body on that layer would touch (ADR-1288).
+- `physics.query_mask(layer, mask = all) -> number`: the layers `layer` (name or number) collides with in the project's collision matrix, intersected with `mask`, so a raycast or overlap sees what a body on that layer would touch.
 
 ## audio
 
@@ -393,9 +393,9 @@ Buses are `"Master"`, `"Music"`, `"Sfx"`, `"Ui"`, `"Ambient"` and `"Voice"`. Wit
 - `audio.reverb_damping() -> number`
 - `audio.set_reverb_impulse(clip) -> boolean, string?`: convolution reverb with an impulse response clip (mono or stereo, at most 10 s at 96 kHz), scaled to the algorithmic reverb's loudness; `""` goes back to the algorithmic reverb. A failed load returns false and the reason and keeps the current reverb.
 - `audio.reverb_impulse() -> string`: the impulse clip, `""` for the algorithmic reverb.
-- `audio.set_ducking(target, trigger?, {depth, attack, release, lookahead}?)`: turns `target` down while `trigger` plays; a nil trigger removes it. `lookahead` (seconds, up to 0.25) holds back sounds started on `trigger` so the ducking begins first (ADR-1234).
+- `audio.set_ducking(target, trigger?, {depth, attack, release, lookahead}?)`: turns `target` down while `trigger` plays; a nil trigger removes it. `lookahead` (seconds, up to 0.25) holds back sounds started on `trigger` so the ducking begins first.
 - `audio.ducking(target) -> {trigger, depth, attack, release, gain}?`
-- `audio.define_snapshot(name, {[bus] = {volume?, lowpass?, reverb_send?}})`: defines or replaces a mix snapshot (ADR-1238); `volume` multiplies the bus (0..4), `lowpass` filters it at least that much (Hz), `reverb_send` sends at least that much. The project mix can define them too.
+- `audio.define_snapshot(name, {[bus] = {volume?, lowpass?, reverb_send?}})`: defines or replaces a mix snapshot; `volume` multiplies the bus (0..4), `lowpass` filters it at least that much (Hz), `reverb_send` sends at least that much. The project mix can define them too.
 - `audio.start_snapshot(name, fade?) -> boolean`: fades a snapshot in over `fade` seconds (default 0.5, 0 = at once); false when it is not defined. Active snapshots combine and leave the bus settings above unchanged.
 - `audio.stop_snapshot(name, fade?)`: fades it back out.
 - `audio.snapshot_weight(name) -> number`: how far it is faded in, 0 to 1.
@@ -421,7 +421,7 @@ Buses are `"Master"`, `"Music"`, `"Sfx"`, `"Ui"`, `"Ambient"` and `"Voice"`. Wit
 - `ui.pointer_over_ui() -> boolean`: the pointer is over a UI element (ignore game clicks then).
 - `ui.focus(entity?)`: gives keyboard and gamepad focus to a widget (nil clears it).
 - `ui.focused() -> Entity?`
-- `ui.focused_link() -> Entity?, string?`: the rich-text link with keyboard focus, as its text entity and link id (nil when none; API 1.11, ADR-1461).
+- `ui.focused_link() -> Entity?, string?`: the rich-text link with keyboard focus, as its text entity and link id (nil when none; API 1.11).
 - `ui.hovered_link() -> Entity?, string?`: the link under the pointer (API 1.11).
 - `ui.focus_link(text?, id) -> boolean`: focuses a drawn link of `text`, clearing widget focus; false when that link was not drawn last frame; nil clears link focus (API 1.11).
 - `ui.click(entity) -> boolean`: clicks a button as if pressed.
@@ -436,9 +436,9 @@ String tables are `assets/localization/*.vstrings`.
 - `loc.plural_category(count, locale?) -> string`: CLDR category (`"one"`, `"few"`, `"other"`, ...).
 - `loc.ordinal(key, count, params?) -> string`: ordinal forms for ranks (1st, 2nd).
 - `loc.ordinal_category(count, locale?) -> string`
-- `loc.plural_range(key, start, end, params?) -> string`: the form of `key` for the range start..end (CLDR plural ranges: in Russian 1-2 is `few`, 1-5 `many`), then `key.other`, then `key`; `{start}` and `{end}` are filled unless `params` sets them (ADR-1194).
+- `loc.plural_range(key, start, end, params?) -> string`: the form of `key` for the range start..end (CLDR plural ranges: in Russian 1-2 is `few`, 1-5 `many`), then `key.other`, then `key`; `{start}` and `{end}` are filled unless `params` sets them.
 - `loc.plural_range_category(start, end, locale?) -> string`
-- `loc.select(key, choice, params?) -> string`: `key.<choice>`, then `key.other`, then `key`, in the current locale and then the fallback; for grammatical gender (`"invite": {"female": ..., "male": ..., "other": ...}`) or any game-defined choice (ADR-1196).
+- `loc.select(key, choice, params?) -> string`: `key.<choice>`, then `key.other`, then `key`, in the current locale and then the fallback; for grammatical gender (`"invite": {"female": ..., "male": ..., "other": ...}`) or any game-defined choice.
 - `loc.locale() -> string`
 - `loc.set_locale(code) -> boolean`: for the rest of the session; false when there is no table.
 - `loc.locales() -> {string}`
@@ -475,7 +475,7 @@ The navmesh is built on first use from static colliders and terrain.
 - `terrain.height(x, z, terrain?) -> number?`
 - `terrain.sample(x, z, terrain?) -> {entity, height, normal, weights}?`
 - `terrain.raycast(origin, direction, max_distance = 1000) -> {entity, point, normal, distance}?`: exact against the heightfields.
-- `terrain.brush(x, z, {mode, radius = 4, strength = 1, falloff = 0.5, amount, depth, height, layer, scale = 8, step = 2, seed = 1, channel = 0, entity}) -> number`: sculpts or paints a run-time copy; `mode` is `"raise"`, `"lower"`, `"smooth"`, `"flatten"`, `"paint"`, `"plant"`, `"clear"`, `"hole"`, `"fill"`, `"noise"` (bumps `scale` metres across), `"erode"` (water and slope erosion) or `"terrace"` (flat steps `step` metres apart). For `"plant"` and `"clear"`, `channel` picks the density mask: 0 is shared by every Foliage layer, 1-8 belong to the layers whose `density_channel` matches (ADR-0955).
+- `terrain.brush(x, z, {mode, radius = 4, strength = 1, falloff = 0.5, amount, depth, height, layer, scale = 8, step = 2, seed = 1, channel = 0, entity}) -> number`: sculpts or paints a run-time copy; `mode` is `"raise"`, `"lower"`, `"smooth"`, `"flatten"`, `"paint"`, `"plant"`, `"clear"`, `"hole"`, `"fill"`, `"noise"` (bumps `scale` metres across), `"erode"` (water and slope erosion) or `"terrace"` (flat steps `step` metres apart). For `"plant"` and `"clear"`, `channel` picks the density mask: 0 is shared by every Foliage layer, 1-8 belong to the layers whose `density_channel` matches.
 - `terrain.reset(terrain?) -> boolean`: drops run-time edits.
 - `terrain.paint_detail(terrain?) -> integer?`: paint samples per height cell (1, 2 or 4), or nil while the terrain is not loaded.
 - `terrain.set_paint_detail(scale, terrain?) -> boolean`: resamples the paint of the run-time copy to 1, 2 or 4 samples per height cell; `terrain.reset` restores the saved detail. Without `terrain` it needs exactly one loaded terrain.
@@ -487,7 +487,7 @@ The navmesh is built on first use from static colliders and terrain.
 
 ## spline
 
-Curves made with the Spline component (ADR-0596). `entity` is the entity with the Spline; distances are metres along the curve, in world space. All return nil when the entity has no Spline or it has fewer than two points.
+Curves made with the Spline component. `entity` is the entity with the Spline; distances are metres along the curve, in world space. All return nil when the entity has no Spline or it has fewer than two points.
 
 - `spline.length(entity) -> number?`
 - `spline.sample(entity, distance) -> {position, tangent, right, up, distance}?`: the point `distance` metres from the start (wrapped on closed splines, clamped on open ones), the unit direction of travel and the right and up directions around it.
@@ -495,7 +495,7 @@ Curves made with the Spline component (ADR-0596). `entity` is the entity with th
 
 ## accessibility
 
-Player accessibility options for the in-game UI (ADR-0609). Games usually wire these to a settings menu and save them with `save`.
+Player accessibility options for the in-game UI. Games usually wire these to a settings menu and save them with `save`.
 
 - `accessibility.settings() -> table`: the options in force: `text_scale` (0.5..3), `subtitles`, `subtitle_size` (pixels at 720 lines), `subtitle_background` (0..1), `subtitle_speaker`, `color_vision` (`"none"`, `"protanopia"`, `"deuteranopia"`, `"tritanopia"`, `"achromatopsia"`), `color_filter` (`"correct"` adjusts colours for the player, `"simulate"` shows how a HUD looks to them), `color_strength` (0..1), `high_contrast`, `announce_focus`.
 - `accessibility.set(options) -> table`: changes only the keys given (`accessibility.set{text_scale = 1.5, color_vision = "deuteranopia"}`), clamping numbers into range; unknown keys or wrong types raise an error. Returns the settings now in force.
@@ -506,7 +506,7 @@ Player accessibility options for the in-game UI (ADR-0609). Games usually wire t
 
 ## profiler
 
-Custom counters and timed scopes for the Profiler panel (ADR-0602). Names are 1 to 64 characters. Counters show under Counters in Studio's Profiler and in `--profile` JSON reports (`custom_counters`); they are removed when the script host goes (Play stops). At most 256 counters exist at once across the process.
+Custom counters and timed scopes for the Profiler panel. Names are 1 to 64 characters. Counters show under Counters in Studio's Profiler and in `--profile` JSON reports (`custom_counters`); they are removed when the script host goes (Play stops). At most 256 counters exist at once across the process.
 
 - `profiler.set(name, value) -> boolean`: a value counter that keeps the last number set (enemies alive, queue length). False when the counter limit is reached.
 - `profiler.add(name, delta = 1) -> boolean`: a per-frame counter: everything added in a frame is summed, sampled at the end of the frame, then reset to 0 (spawns per frame, raycasts per frame).
@@ -527,7 +527,7 @@ For scenes that stream a `.vworld` ([Known limitations](KNOWN_LIMITATIONS.md) li
 - `world.cell_at(position) -> name, id | nil`
 - `world.cell_of(entity) -> name, id | nil`
 - `world.stats() -> {active, loading, waiting, failed, entities, loads, unloads, pressure}?`
-- `world.pin(cell) -> boolean`: a pinned cell loads first and stays loaded with no streaming source near it and under memory pressure (ADR-0713). Applies at the next streaming update; `false` without a world.
+- `world.pin(cell) -> boolean`: a pinned cell loads first and stays loaded with no streaming source near it and under memory pressure. Applies at the next streaming update; `false` without a world.
 - `world.unpin(cell) -> boolean`: removes the pin; the cell then streams by distance again.
 - `world.is_pinned(cell) -> boolean`
 - `world.set_layer(name, enabled) -> boolean`: turns a data layer declared in the `.vworld` on or off; a cell streams only while all of its layers are on, and turning one off unloads its cells (their state is kept). Errors on an undeclared layer.
@@ -537,10 +537,10 @@ For scenes that stream a `.vworld` ([Known limitations](KNOWN_LIMITATIONS.md) li
 ## traffic
 
 - `traffic.available() -> boolean`
-- `traffic.stats() -> {agents, updated, stopped, waiting_at_light, routed, arrivals, parked, congested_lanes, mean_speed}?`: `parked` counts arrived cars pulled over at the kerb (ADR-1439); `agents` counts only the cars in traffic.
+- `traffic.stats() -> {agents, updated, stopped, waiting_at_light, routed, arrivals, parked, congested_lanes, mean_speed}?`: `parked` counts arrived cars pulled over at the kerb; `agents` counts only the cars in traffic.
 - `traffic.nearest_road(position) -> {lane, distance, point, direction, speed_limit, light, travel_time}?`
 - `traffic.route_time(from, to) -> number?`: estimated seconds to drive between the nearest roads.
-- `traffic.signals() -> {{node, position, phases, green, amber, all_red, cycle}}?`: every signalled intersection, with its world-space position and timing in seconds; nil without traffic (ADR-1436).
+- `traffic.signals() -> {{node, position, phases, green, amber, all_red, cycle}}?`: every signalled intersection, with its world-space position and timing in seconds; nil without traffic.
 - `traffic.set_signal_timing(green, amber?, all_red?, node?) -> number`: retimes the signals while traffic runs and returns how many changed. Green is clamped to 1..600 s, amber and all-red to 0..60 s; nil amber or all-red keeps each signal's value, and no `node` retimes every intersection. Non-finite values are errors. Routing picks up the new red waits at once.
 - `traffic.spawn(count, {seed = 1, template?}?) -> {Entity}`: adds up to 10000 cars, spread over the driving lanes like the network's own, as children of the network's entity. With `template`, each car gets a copy of that entity (meshes, scripts) as its child. Empty without traffic.
 
@@ -581,9 +581,9 @@ Available when the host has a save folder (`save.available()`); otherwise calls 
 
 ## data
 
-Rows of the project's data tables (`.vtable` files: CSV with typed columns, see the user guide). `path` is relative to assets/, with or without `.vtable`. A missing or invalid table raises an error naming the file and line; tables are read on first use and again when the file changes. Each row is built once and every call returns its own copy (nested lists and `rgba` tables included), so changing a returned row changes nothing else (ADR-1460).
+Rows of the project's data tables (`.vtable` files: CSV with typed columns, see the user guide). `path` is relative to assets/, with or without `.vtable`. A missing or invalid table raises an error naming the file and line; tables are read on first use and again when the file changes. Each row is built once and every call returns its own copy (nested lists and `rgba` tables included), so changing a returned row changes nothing else.
 
-- `data.get(path, key) -> row | nil`: the row as a table of `column = value` (numbers, booleans, strings; `vec2`, `vec3` and `color` cells as vectors, a `list` cell as an array of strings, ADR-1358, a `numbers` cell as an array of numbers, ADR-1372, an `rgba` cell as `{color = vector, alpha = number}`, ADR-1441, and a `vec2_list` or `vec3_list` cell as an array of vectors, ADR-1445; an empty asset or `base` cell is nil, and an empty cell of a row with a base reads the base row's value, ADR-1449).
+- `data.get(path, key) -> row | nil`: the row as a table of `column = value` (numbers, booleans, strings; `vec2`, `vec3` and `color` cells as vectors, a `list` cell as an array of strings, a `numbers` cell as an array of numbers, an `rgba` cell as `{color = vector, alpha = number}`, and a `vec2_list` or `vec3_list` cell as an array of vectors; an empty asset or `base` cell is nil, and an empty cell of a row with a base reads the base row's value).
 - `data.rows(path) -> {row}`: every row, in file order.
 - `data.keys(path) -> {string}`: the row keys, in file order.
 - `data.columns(path) -> {{name, type}}`: the columns, key column first; `type` is `string`, `int`, `number`, `bool` or `asset`.
@@ -631,11 +631,11 @@ Helper processes declared by the project, spoken to with one JSON message per li
 
 ## Testing your game
 
-Project tests (ADR-0850; how to run them is in the [User Guide](USER_GUIDE.md#testing-your-game)). A file `tests/<name>.test.luau` returns a table; each `test_<name>` function in it is a case, called as `T:test_name(t)` in a fresh copy of the game, in source order. Every other script API works inside a case. Cases run inside a coroutine: the waiting functions let the game advance frames and then continue.
+Project tests (how to run them is in the [User Guide](USER_GUIDE.md#testing-your-game)). A file `tests/<name>.test.luau` returns a table; each `test_<name>` function in it is a case, called as `T:test_name(t)` in a fresh copy of the game, in source order. Every other script API works inside a case. Cases run inside a coroutine: the waiting functions let the game advance frames and then continue.
 
 - `T.scene = "scenes/level1.vscene"`: the scene every case of the file starts in (default: the startup scene).
 - `T.timeout = 600`: frames a case may run before it fails with "timed out after N frames" (default 600, `gamut test --timeout`).
-- `T.fps = 30`: simulated frames per game second for the file's cases, 1-1000 (default 60, `gamut test --fps`), to test frame-rate dependent code (ADR-1056).
+- `T.fps = 30`: simulated frames per game second for the file's cases, 1-1000 (default 60, `gamut test --fps`), to test frame-rate dependent code.
 - `T:setup(t)` / `T:teardown(t)`: run before and after each case (teardown also after a failure). `self` is a fresh table per case that reads through to `T`.
 
 The context `t`:
@@ -647,8 +647,8 @@ The context `t`:
 - `t:wait(frames = 1)`, `t:wait_seconds(seconds)`: let the game run (fixed frames of 1/`T.fps` s, 1/60 s by default).
 - `t:wait_until(fn, frames = T.timeout, message?)`: calls `fn` every frame until it returns a truthy value; fails after `frames` frames.
 - `t:press(control, frames = 1)`: holds a control for that many frames, then releases it. `t:hold(control)` and `t:release(control)` keep it down until released. Controls are binding names: `Space`, `A`, `Left`, `Mouse.Left`, `Pad.South`, `Pad.LeftX+` / `Pad.LeftX-`. Input changes take effect on the next frame.
-- `t:axis(control, value)`: sets a gamepad stick or trigger (`Pad.LeftX`, `Pad.RightY`, `Pad.LeftTrigger`) to an analog value from -1 to 1; it stays until `t:release(control)` or `t:axis(control, 0)` (ADR-1056).
-- `t:mouse_to(x, y)`, `t:mouse_by(dx, dy)`: move the mouse to a window position or by an offset in pixels, so `input.mouse_position()` and `input.mouse_delta()` see it; `t:scroll(notches)` turns the wheel and `t:type(text)` types UTF-8 text (`input.text()`, UI text fields) for one frame (ADR-1056).
+- `t:axis(control, value)`: sets a gamepad stick or trigger (`Pad.LeftX`, `Pad.RightY`, `Pad.LeftTrigger`) to an analog value from -1 to 1; it stays until `t:release(control)` or `t:axis(control, 0)`.
+- `t:mouse_to(x, y)`, `t:mouse_by(dx, dy)`: move the mouse to a window position or by an offset in pixels, so `input.mouse_position()` and `input.mouse_delta()` see it; `t:scroll(notches)` turns the wheel and `t:type(text)` types UTF-8 text (`input.text()`, UI text fields) for one frame.
 - `t:log(...)`: adds a line to the case's output (shown with failures, in the Test Runner and in JUnit `system-out`).
 - `t.frame`, `t.time`: frames and game seconds since the case started.
 

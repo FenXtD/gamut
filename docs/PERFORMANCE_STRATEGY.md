@@ -61,7 +61,7 @@ The gate runs only where a GPU is required (`GAMUT_REQUIRE_GPU=1`, i.e. the Linu
 
 ## Iteration times
 
-Unity 6.6 makes Fast Enter Play Mode the default, and 6.7 adds a Fast Build Profile. Iteration speed is now something competitors advertise. Gamut measures only the shared cooked cache (ADR-0180). The engine has no timers for the numbers below, so until it does they are measured as wall-clock time from outside the process.
+Unity 6.6 makes Fast Enter Play Mode the default, and 6.7 adds a Fast Build Profile. Iteration speed is now something competitors advertise. Gamut measures only the shared cooked cache. The engine has no timers for the numbers below, so until it does they are measured as wall-clock time from outside the process.
 
 | Metric | Definition | How to measure now |
 |---|---|---|
@@ -88,7 +88,7 @@ Release CLI built at c5b6238 (GCC, `GAMUT_WITH_GRAPHICS=ON`), 2 vCPU Intel Xeon 
 | Export, `--target all` (two runs) | 5.25 s / 5.17 s, pack 73.1 MB | 0.06 s, pack 0.19 MB |
 | Export, `--target desktop` | 3.64 s, 42.8 MB | not measured |
 
-The 3D pack is dominated by the two starter characters (ADR-0179): each 20 MB `.glb` cooks to about 178 MB with every texture variant, so `--target all` ships 356 MB of payload compressed to 73 MB. See KNOWN_LIMITATIONS.
+The 3D pack is dominated by the two starter characters: each 20 MB `.glb` cooks to about 178 MB with every texture variant, so `--target all` ships 356 MB of payload compressed to 73 MB. See KNOWN_LIMITATIONS.
 
 ### Startup and memory (2026-11-22, commit 60ad501)
 

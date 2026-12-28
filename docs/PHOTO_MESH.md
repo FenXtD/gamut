@@ -3,7 +3,7 @@
 One photo in, one closed and textured model out, offline, with no machine learning. It will not
 replace photogrammetry, but it is very good at turning a prop photo into a placeholder in seconds.
 
-`gamut photo` turns one picture into a textured, closed 3D model (ADR-0264). It runs offline, with no machine learning and no network.
+`gamut photo` turns one picture into a textured, closed 3D model. It runs offline, with no machine learning and no network.
 
 ```sh
 gamut photo hero.png --out hero.glb --width 1.8 --mask-png hero_mask.png --depth-png hero_depth.png

@@ -5,7 +5,7 @@ He has never complained.
 
 The 3D and multiplayer templates ship one starter character, **Mannequin M** (`mannequin_m`).
 It carries the 60-joint skeleton layout, the clip library, the animation controller and the
-gameplay scripts every Gamut humanoid shares. Mannequin F was retired (ADR-0689): MIMIC
+gameplay scripts every Gamut humanoid shares. Mannequin F was retired: MIMIC
 (docs/MIMIC.md) is the way to make a feminine or any other body. Any humanoid that passes
 `gamut character-check` can replace them.
 
@@ -103,7 +103,7 @@ clip with its length, loop flag and layer.
 
 `assets/anim/characters/gamut_locomotion.vanim` drives both characters. Parameters: `speed`
 (m/s), `grounded` (default true), triggers `jump` and `interact`, and the int `expression` for the
-`Face` layer (ADR-0222).
+`Face` layer.
 
 - `Locomotion`: 1D blend of Idle (0), Walk (2.5) and Run (5).
 - `jump` from Locomotion, Land or Interact enters `Jump`; after it, `Fall` loops while airborne.
@@ -123,7 +123,7 @@ through the [sockets](#sockets); `Socket.Back` sits behind the back plate, clear
 To hide armour in a script, untick Visible on `<Name>_Body[1]` (the Armor primitive) or call
 `set_visible(false)` on it.
 
-Measured on both characters (ADR-0222, `gamut_asset_tests -tc="character equipment*"`): over
+Measured on both characters (`gamut_asset_tests -tc="character equipment*"`): over
 369 poses of all 41 clips, the distance from each of the seven body sockets to the skinned surface
 that carries it changes by at most 2.3 mm (`Socket.Hip.L` in `Crouch_Walk_Left`), so worn and held
 props stay on the deforming armour; a prop attached with `attach_to_socket` follows its socket
@@ -190,7 +190,7 @@ have no head variants.
 
 ## Custom bodies (Gamut Anatomy)
 
-`gamut body` makes a new skinned body on the same skeleton, UVs and clip library as the mannequins (ADR-0600):
+`gamut body` makes a new skinned body on the same skeleton, UVs and clip library as the mannequins:
 
 ```sh
 gamut body --list                                        # presets and sliders
@@ -203,7 +203,7 @@ Sliders are grouped like Humanoit's body panel: Body (height in cm, sex 0 = fema
 
 Every body is the embedded template deformed through its skin weights, so it keeps the template's topology, UVs and weights. A body takes about 4 ms to generate, and the result passes `gamut character-check`. From C++, call `gamut::anatomy::generate(params)` and `write_glb(body, name, clips_from, colour)`.
 
-To use a body in a game without opening Studio, put the GLB in a project and make a prefab of it with `gamut prefab` (ADR-1347). The prefab is what dropping the model into a scene and choosing Create Prefab makes. `--character` sets the body up like a starter character (Idle clip, natural eyes and facial expressions), so scripts can call `set_emotion`, `react` and `set_gaze` on an instance:
+To use a body in a game without opening Studio, put the GLB in a project and make a prefab of it with `gamut prefab`. The prefab is what dropping the model into a scene and choosing Create Prefab makes. `--character` sets the body up like a starter character (Idle clip, natural eyes and facial expressions), so scripts can call `set_emotion`, `react` and `set_gaze` on an instance:
 
 ```sh
 gamut body --preset athletic_female --name Announcer --out mygame/assets/models/announcer.glb
@@ -214,13 +214,13 @@ gamut prefab mygame assets/models/announcer.glb --out assets/prefabs/announcer.v
 
 ### Poses
 
-Every body also carries seven pose presets as clips (ADR-0603): `Pose_APose` (the rest pose), `Pose_TPose`, `Pose_Relaxed`, `Pose_Contrapposto`, `Pose_Stride`, `Pose_Squat` and `Pose_Reach`. Each pose is a few rotations about axes of the rest pose (Y up, +Z forward), so it fits every body. The hips are then moved so the lowest foot joint stays at floor height and the feet stay where they stood. `gamut body --pose squat --out squat.glb` also writes the pose into the joint nodes, so viewers that do not play animations show it (the bind pose stays the rest pose). `--no-poses` leaves the clips out. In Studio, the Character Creator's Pose card picks the pose that is shown. From C++, `anatomy::pose(skeleton, "stride")` returns the local joint transforms.
+Every body also carries seven pose presets as clips: `Pose_APose` (the rest pose), `Pose_TPose`, `Pose_Relaxed`, `Pose_Contrapposto`, `Pose_Stride`, `Pose_Squat` and `Pose_Reach`. Each pose is a few rotations about axes of the rest pose (Y up, +Z forward), so it fits every body. The hips are then moved so the lowest foot joint stays at floor height and the feet stay where they stood. `gamut body --pose squat --out squat.glb` also writes the pose into the joint nodes, so viewers that do not play animations show it (the bind pose stays the rest pose). `--no-poses` leaves the clips out. In Studio, the Character Creator's Pose card picks the pose that is shown. From C++, `anatomy::pose(skeleton, "stride")` returns the local joint transforms.
 
 ### Face
 
-Bodies have a sculpted face (ADR-0606): eye sockets, a brow ridge, a nose with its wings, cheekbones, lips, a chin and temples, built as smooth fields over the head's front, so every body gets them. The Face slider group shapes them: `nose_length`, `nose_width`, `nose_bridge`, `brow_ridge`, `cheekbones`, `eye_depth`, `lip_fullness`, `mouth_width` and `chin`, each from -1 to 1 like the other sliders.
+Bodies have a sculpted face: eye sockets, a brow ridge, a nose with its wings, cheekbones, lips, a chin and temples, built as smooth fields over the head's front, so every body gets them. The Face slider group shapes them: `nose_length`, `nose_width`, `nose_bridge`, `brow_ridge`, `cheekbones`, `eye_depth`, `lip_fullness`, `mouth_width` and `chin`, each from -1 to 1 like the other sliders.
 
-Each saved body also carries 43 face expression shapes as glTF morph targets with ARKit names, so the Face layer, eye blinks and lip-sync drive them like any ARKit rig. The set covers the brows, cheeks, eye squint, wide and blink, the jaw (`jawOpen`, `jawForward`, `jawLeft`, `jawRight`), every mouth shape and the nose sneer. Left means the character's left. The template has no eyeballs, lids, mouth opening or tongue, so the eye-look shapes and `tongueOut` (ADR-0617) are written empty and left out of the file, a blink fills the eye socket and `jawOpen` lowers the jaw without parting the lips. From C++, `anatomy::expressions(body)` returns the shapes, `apply_expressions` applies weights on the CPU and `expression_weights("smile")` gives a named mix (neutral, smile, open, surprise, frown, angry, pucker, blink, puff). `write_glb(..., face_shapes = false)` leaves them out, saving about 400 KB.
+Each saved body also carries 43 face expression shapes as glTF morph targets with ARKit names, so the Face layer, eye blinks and lip-sync drive them like any ARKit rig. The set covers the brows, cheeks, eye squint, wide and blink, the jaw (`jawOpen`, `jawForward`, `jawLeft`, `jawRight`), every mouth shape and the nose sneer. Left means the character's left. The template has no eyeballs, lids, mouth opening or tongue, so the eye-look shapes and `tongueOut` are written empty and left out of the file, a blink fills the eye socket and `jawOpen` lowers the jaw without parting the lips. From C++, `anatomy::expressions(body)` returns the shapes, `apply_expressions` applies weights on the CPU and `expression_weights("smile")` gives a named mix (neutral, smile, open, surprise, frown, angry, pucker, blink, puff). `write_glb(..., face_shapes = false)` leaves them out, saving about 400 KB.
 
 From the command line, `gamut body --expression smile` (any preset from `gamut body --list`) or `--expression jawOpen=0.4,mouthSmileLeft=1` (ARKit shape names, weights 0 to 1) saves that mix as the mesh's default weights, so viewers without animation show it; the shapes stay in the file at full range. `--no-face` leaves the shapes out (about 400 KB smaller).
 
@@ -230,11 +230,11 @@ The Character Creator's Preview card, at the top of the panel, shows the body be
 
 ### MIMIC Human
 
-`gamut::anatomy::mimic::generate` makes a second kind of body (ADR-0610): a scan-derived human from
+`gamut::anatomy::mimic::generate` makes a second kind of body: a scan-derived human from
 Meta's Momentum Human Rig with a sculpted face, eyelids and a mouth cavity, 45 identity components
 and 72 FACS expression shapes. It is rigged on the same 60-joint skeleton, in the same A-pose, so
 every clip, pose preset, socket and `write_glb` option above works on it, and `expressions(body)`
-returns all 52 ARKit-named shapes, including eye-look and `tongueOut` (ADR-0617). It is not yet in
+returns all 52 ARKit-named shapes, including eye-look and `tongueOut`. It is not yet in
 the Character Creator. See [MIMIC](MIMIC.md) for the API, the bake and its
 verification.
 

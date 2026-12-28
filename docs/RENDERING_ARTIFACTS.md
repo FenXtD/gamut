@@ -38,14 +38,14 @@ no scene is rendered with a test-only path.
 - **Resolution.** 128x128 output (a quarter of 512x512 references), small enough for lavapipe CI and still
   several pixels per feature.
 - **Configurations.** The engine's quality presets (`QualityTier` Low, Medium, High, Ultra) applied through the
-  same settings the runtime uses, at render scale 1.0 and 0.5 (Low at 0.5 switches to TAAU, ADR-0188). Only SSAO,
+  same settings the runtime uses, at render scale 1.0 and 0.5 (Low at 0.5 switches to TAAU). Only SSAO,
   bloom, auto exposure and contact shadows are turned off, so the numbers isolate anti-aliasing and history.
 - **Legacy toggles.** Each fix that changes behaviour keeps the old path behind a setting
   (`taa_cut_detection`, `alpha_tested_motion`, `taa_lock_luma_ratio = 0`), and the suite runs both, so
   before/after is measured in the same binary. D4 and D5 (shader-only) are compared against the baseline run of
   the previous revision instead.
 - **Performance.** Per-pass GPU time from SDL_GPU timestamps where the build has them (SDL preview builds,
-  ADR-0500; `perf.gpu_ms_median`, -1 when unavailable, as on lavapipe), CPU wall time per frame, and texture and
+ ; `perf.gpu_ms_median`, -1 when unavailable, as on lavapipe), CPU wall time per frame, and texture and
   buffer memory of the renderer (`mem.texture_mb`, `mem.buffer_mb`).
 
 ### Metrics
@@ -68,9 +68,9 @@ no scene is rendered with a test-only path.
 ## Audit
 
 What was inspected: `engine/render/shaders/taa.frag`, `taa_upscale.frag` (TAA and TAAU), FXAA and MSAA selection
-(ADR-0152, ADR-0188), the motion-vector pass and its batching in `scene_renderer.cpp`, the depth-history
-disocclusion test (ADR-0147), thin-feature locks (ADR-0148), the reactive mask (ADR-0143), the planar reflection and
-SSR history (ADR-0199, ADR-0250, ADR-0260), the runtime's camera extraction (`engine/runtime/src/scene_rendering.cpp`),
+, the motion-vector pass and its batching in `scene_renderer.cpp`, the depth-history
+disocclusion test, thin-feature locks, the reactive mask, the planar reflection and
+SSR history, the runtime's camera extraction (`engine/runtime/src/scene_rendering.cpp`),
 the existing GPU tests that cover TAA (`gpu: taa keeps sub-pixel wires`, the reference-scene FLIP tests) and
 [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 
@@ -83,9 +83,9 @@ or camera; Low = minor or edge case):
 | D2 | Alpha-tested draws (foliage, fences, cut-outs) wrote no motion vectors, so moving alpha-tested geometry was reprojected with camera motion only and smeared | High | moving cut-out `object_mae` 60.1 (High) / 60.6 (Low half) vs 3.3 / 5.2 for the same object opaque | Fixed |
 | D3 | Thin-feature locks keep unclipped history even when the scene behind the wire changes (light off, untracked object leaving), so the old background ghosts on the wire for the lock's lifetime | Medium | `lock_excess_f3` 30.8 / 30.3, `lock_ghost_max_f3` 155 / 167 | Reduced |
 | D4 | Depth disocclusion was disabled for orthographic cameras (the linear-depth decode assumed perspective), so surfaces uncovered by a moving occluder kept the occluder's history | Medium (2D/isometric/CAD views) | ortho `revealed_mae` 4.8 / 9.3, `revealed_max` 109-127, vs perspective 0.37 / 2.5 | Reduced |
-| D7 | Background pixels beside a moving object take its dilated motion and fetch history from another part of the background; D5's footprint did not cover them, so the wrong value stayed inside the clip box and faded at the blend rate | High | tracked `ghost_mae` 23.4 / 38.3, `ghost_max` 114 / 129 (after D5) | Reduced (ADR-1291) |
+| D7 | Background pixels beside a moving object take its dilated motion and fetch history from another part of the background; D5's footprint did not cover them, so the wrong value stayed inside the clip box and faded at the blend rate | High | tracked `ghost_mae` 23.4 / 38.3, `ghost_max` 114 / 129 (after D5) | Reduced |
 | D5 | Behind moving objects the 3x3 farthest-depth disocclusion footprint finds background beside the object's trailing edge and keeps its history: a striped trail along the whole path on high-contrast backgrounds | High | tracked `ghost_mae` 29.1 / 46.8, `ghost_energy` 0.24 / 0.41 | Reduced; residual in "Remaining" |
-| D9 | Under slow camera motion every frame resamples the history at a fractional offset; the filter's loss at Nyquist compounds and fine texture settles towards grey inside the clip box | Medium | dolly `dolly_mae` 7.57 at High vs 4.57 without TAA (near band 22.5 vs 12) | Reduced (ADR-1298) |
+| D9 | Under slow camera motion every frame resamples the history at a fractional offset; the filter's loss at Nyquist compounds and fine texture settles towards grey inside the clip box | Medium | dolly `dolly_mae` 7.57 at High vs 4.57 without TAA (near band 22.5 vs 12) | Reduced |
 | D10 | Standard depth (1 at the far plane) in a 32-bit float buffer with a 0.1 m near plane: float precision is spent near the camera, so a layer 1 cm in front of a surface (road, decal, poster) is lost at a few hundred metres | Medium (open worlds, decals) | `depth_precision/coplanar_1cm` `fight_250m` 1.0 (every pixel shows the back layer) at Medium and High; 25 m and 100 m clean; 450 m correct only by draw-order tie | Open: reversed-Z, see "Remaining" |
 
 Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan stair-stepping, reflections of moving objects, glass and rain residue at low presets.
@@ -136,7 +136,7 @@ The depth history marks texels a moving object covered (negative lock channel). 
 reprojects to was one, the disocclusion footprint counts only the moving taps, so the background beside the object
 no longer vetoes the test. Locks read the lifetime as `max(g, 0)`.
 
-### D7: the dilated ring behind moving objects (ADR-1291)
+### D7: the dilated ring behind moving objects
 
 A pixel trace through the trail (row 64, High) showed it is not slow convergence of the object's own history: at
 the trailing edge, each frame, the background pixel next to the object takes the object's motion (closest-depth
@@ -146,14 +146,14 @@ plain background around it and kept the value; the box accepted it and it faded 
 that took a dilated object motion longer than `taa_ring_rejection_px` (1 history pixel) are now marked like covered
 texels. `tracked_ring_legacy` (threshold 0) is measured in the same run.
 
-### D8: upscaler sample weighting (ADR-1296)
+### D8: upscaler sample weighting
 
 The half-resolution trail trace showed the whole background, moved over or not, converging to grey: the upscaler
 let every frame in at no less than 30 % of the blend, so samples about an output pixel away averaged fine detail
 out. Frames now count by their nearest sample's kernel weight (5 % floor), normalised to the old mean weight so the
 response to change is unchanged. `perspective_spatial_legacy` is measured in the same run.
 
-### D9: history resampling under sub-pixel motion (ADR-1298)
+### D9: history resampling under sub-pixel motion
 
 The dolly's per-band trace showed the near and mid ground two times worse than without TAA, and the frames a
 washed-out checker. Locks, disocclusion and depth dilation had no effect; a full 16-tap Catmull-Rom filter measured
@@ -171,9 +171,9 @@ run.
 - Tent-filtering uncovered pixels (FSR 2-style spatial fallback for history-less pixels): tracked `ghost_mae`
   23.3 to 34.6 (High), because the 4-texel checker is resolvable and the filter blurs it.
 - Jitter-aware reconstruction of history-less pixels (a 3x3 Gaussian at the pixel centre, as the upscaler does):
-  tracked `ghost_mae` 23.4 to 24.7, `static_mae` 6.0 to 7.7 (High) (ADR-1291).
+  tracked `ghost_mae` 23.4 to 24.7, `static_mae` 6.0 to 7.7 (High).
 - Rectification-driven current weight (more weight the further history was clipped): no change, the wrong ring
-  value lies inside the box (ADR-1291).
+  value lies inside the box.
 - A per-pixel sample count (1/n accumulation for young history) packed into the depth history: no change on the
   trail (23.3 to 23.1), converged `static_mae` 6.0 to 6.3. Diagnostics showed the trail is not stale history: forcing
   full rejection wherever a mover was last frame left `ghost_mae` unchanged (23.37).
@@ -216,7 +216,7 @@ Measured, not fixed (numbers from the same baseline):
   aliasing as detail, and against the supersampled reference High is the more accurate (`far_mae` 3.39 vs 3.91).
   The ratio is only meaningful together with the error. Half resolution (0.08-0.12) is genuinely softer.
 - Dynamic resolution at High: the upscaler at 0.7 settles at a mean error of 17.2 (8.3 native). The recovery after
-  the scale rises is fixed (ADR-1292: `mae_restore_f0` 15.7 to 11.8, `mae_restore_f5` 12.2 to 8.9). Low and Medium at
+  the scale rises is fixed (`mae_restore_f0` 15.7 to 11.8, `mae_restore_f5` 12.2 to 8.9). Low and Medium at
   0.7 have no TAA and upscale bilinearly: 27.7 and 28.8.
 - Dolly over fine texture: High `dolly_mae` 5.31 after D9, still above Medium without TAA (4.57); half resolution
   9.65.

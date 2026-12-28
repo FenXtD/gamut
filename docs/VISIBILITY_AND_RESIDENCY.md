@@ -31,11 +31,11 @@ Physics is not scheduled by relevance on purpose: Jolt and Box2D put resting bod
 
 ### Risks that were measured or reasoned, not assumed
 
-- Over-unloading near the player would break triggers and scripted sequences. The cell a source stands in is never unloaded, whatever the pressure; unloaded cells keep their state (ADR-0090), so nothing is lost when they come back.
+- Over-unloading near the player would break triggers and scripted sequences. The cell a source stands in is never unloaded, whatever the pressure; unloaded cells keep their state, so nothing is lost when they come back.
 - Prefetch on a teleport would request cells on the far side of the map. The look-ahead is capped at twice the load radius.
 - Changing the default budget could change desktop behaviour. "auto" resolves to unlimited on desktop, so desktop runs are unchanged.
 
-## What changed (ADR-0302)
+## What changed
 
 - **Device-aware budgets.** `rendering.asset_budget_mb` gains -1, "auto", the new default. `render::residency_policy` turns the device profile into a budget: on phones a sixth of system RAM, 256 MB to 1536 MB in 64 MB steps (512 MB when RAM is unknown, three quarters of it at the Low tier) with texture streaming on; on desktop no budget. An explicit 0 still means unlimited and is now saved, so a project can opt out.
 - **Pressure-aware streaming.** `world::residency_pressure` maps the cache's fill to 0 below 85 % of the budget, rising to 1 at the budget, and 1 when the cache reports it could not get under it. The player passes it to `WorldStreamer::set_pressure` every frame. At full pressure load radii shrink to `pressure_min_scale` (0.5) and prefetch stops; the source's own cell stays.
@@ -57,8 +57,8 @@ These numbers are conservative engineering defaults, not measurements: the budge
 
 ### Failure and fallback paths
 
-- Over budget with every asset in use: nothing visible is evicted (ADR-0088); with streaming on, the largest in-use textures drop mip levels instead; the world keeps fewer cells until the fill falls.
-- A cell's assets late or missing: the cell waits up to `max_wait_updates` and then activates anyway (ADR-0090), so gameplay never blocks on art.
+- Over budget with every asset in use: nothing visible is evicted; with streaming on, the largest in-use textures drop mip levels instead; the world keeps fewer cells until the fill falls.
+- A cell's assets late or missing: the cell waits up to `max_wait_updates` and then activates anyway, so gameplay never blocks on art.
 - A cell that fails to read stays Failed and is logged once.
 
 ## Validation

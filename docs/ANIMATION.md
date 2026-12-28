@@ -53,13 +53,13 @@ Parameter values are runtime state: they are not saved with the scene, and a loa
 | `blend2d` | `{ "x": "<param>", "y": "<param>", "points": [ { "clip", "at": [x, y], "speed"? } ] }`. Gradient-band weights (see below). |
 | `speed` | Playback rate of the state (default 1, must be ≥ 0). The Animator's `speed` multiplies it. |
 | `speed_parameter` | Optional float/int parameter multiplied into the rate (for example a walk cycle that speeds up with movement). |
-| `loop` | `true` loops; `false` holds the last frame and marks the state finished. When left out, a `clip` state takes the clip's own loop flag from its model's import settings (Loop or Once, ADR-0588) and otherwise loops; blend states loop. |
-| `graph` | `[x, y]`: where Studio's controller graph draws the state (ADR-0492). Editor layout only, ignored by the game. States without it are laid out on a grid. A machine can also carry `"any_state_graph": [x, y]` for its Any State node. |
+| `loop` | `true` loops; `false` holds the last frame and marks the state finished. When left out, a `clip` state takes the clip's own loop flag from its model's import settings (Loop or Once) and otherwise loops; blend states loop. |
+| `graph` | `[x, y]`: where Studio's controller graph draws the state. Editor layout only, ignored by the game. States without it are laid out on a grid. A machine can also carry `"any_state_graph": [x, y]` for its Any State node. |
 | `root_motion` | `true` makes the state move the character instead of animating its root node in place (see Root motion). Default `false`. |
 
 A state needs exactly one of `clip`, `blend1d` or `blend2d`. Blend spaces are phase-synced: every clip in the space plays at the same normalized time, and one cycle lasts the weighted sum of the clips' durations (each divided by its point `speed`), so a walk and a run blended together keep their footfalls aligned.
 
-That holds only when every clip plants its feet at the same fraction of its cycle. When they do not (a walk starting on the left contact, a run exported from the passing pose), add `"sync_markers": true` to the blend state (ADR-1456; the **Sync Markers** checkbox in the controller editor) and give the clips markers with the same names, from the clip or the controller's `markers` list:
+That holds only when every clip plants its feet at the same fraction of its cycle. When they do not (a walk starting on the left contact, a run exported from the passing pose), add `"sync_markers": true` to the blend state (the **Sync Markers** checkbox in the controller editor) and give the clips markers with the same names, from the clip or the controller's `markers` list:
 
 ```json
 "markers": [ { "clip": "Walk", "name": "foot_l", "at": 0.0 }, { "clip": "Walk", "name": "foot_r", "at": 0.5 },
@@ -70,9 +70,9 @@ That holds only when every clip plants its feet at the same fraction of its cycl
 
 The clips then line up by those markers: while the walk goes from `foot_l` to `foot_r`, the run goes from its own `foot_l` to its own `foot_r`, and that stretch lasts the weighted time both clips take for it. Markers count as shared when every clip of the blend has them the same number of times and in the same cyclic order; others still fire events but do not steer the sync. If nothing matches (or a clip is missing), the state logs a warning and blends by phase. Root motion and events follow the synced clips. With sync on, a transition's `exit_time` and `offset` measure the blend's marker cycle, which starts where the first point's clip starts.
 
-A blend with `"loop": false` syncs by markers the same way, once (ADR-1466). Every clip's first and last frame already line up, so a marker sitting on either one is ignored. The others split the single pass into stretches, and the state finishes on every clip's last frame together. A one-shot jump blended from a short and a long take, for example, leaves the ground in both at its `takeoff` marker.
+A blend with `"loop": false` syncs by markers the same way, once. Every clip's first and last frame already line up, so a marker sitting on either one is ignored. The others split the single pass into stretches, and the state finishes on every clip's last frame together. A one-shot jump blended from a short and a long take, for example, leaves the ground in both at its `takeoff` marker.
 
-A single-clip state can turn on `sync_markers` too (ADR-1462). It has no blend to sync, but a cross-fade between two states that both have sync markers lines them up: the destination starts at the same place between its markers as the source was (from `foot_l` 70% of the way to `foot_r` in the walk to the same spot in the run, preferring the stretch with the same marker names), and while the fade runs the old state follows the new one by markers instead of its own clock, so both feet stay planted together. A transition with a non-zero `offset` starts at that offset as before, and a state without the flag is not moved. The destination keeps its own speed; only the old state is steered.
+A single-clip state can turn on `sync_markers` too. It has no blend to sync, but a cross-fade between two states that both have sync markers lines them up: the destination starts at the same place between its markers as the source was (from `foot_l` 70% of the way to `foot_r` in the walk to the same spot in the run, preferring the stretch with the same marker names), and while the fade runs the old state follows the new one by markers instead of its own clock, so both feet stay planted together. A transition with a non-zero `offset` starts at that offset as before, and a state without the flag is not moved. The destination keeps its own speed; only the old state is steered.
 
 ### Transitions
 
@@ -124,7 +124,7 @@ end
 
 ### Markers and events
 
-A marker is a named point in a clip: a footstep, the frame a sword hits, the moment a hand lets go. Each time playback passes a marker, the Animator reports an animation event for that update, and scripts read it with `entity:anim_events()` (ADR-0321).
+A marker is a named point in a clip: a footstep, the frame a sword hits, the moment a hand lets go. Each time playback passes a marker, the Animator reports an animation event for that update, and scripts read it with `entity:anim_events()`.
 
 Markers come from two places. A `Clip` can carry its own `markers` (C++, procedural clips, retargeted clips keep them). A controller can also add markers by clip name:
 
@@ -198,7 +198,7 @@ Visual scripts have matching nodes in the Animation category: Play Animation, Se
 
 ## Inertialized transitions
 
-An inertial transition (`"blend": "inertial"`, ADR-0262) samples only the destination state. When it fires, the animator compares the destination's first pose with the last two output poses and keeps the difference per joint, translation and rotation, with its velocity. That offset is decayed by a critically damped spring with a half-life of 0.2 x `duration`, so the character carries the old motion's momentum into the new one instead of easing out of it. Bollo's GDC 2018 talk on Gears of War and Unreal's Inertialization node use the same idea.
+An inertial transition (`"blend": "inertial"`) samples only the destination state. When it fires, the animator compares the destination's first pose with the last two output poses and keeps the difference per joint, translation and rotation, with its velocity. That offset is decayed by a critically damped spring with a half-life of 0.2 x `duration`, so the character carries the old motion's momentum into the new one instead of easing out of it. Bollo's GDC 2018 talk on Gears of War and Unreal's Inertialization node use the same idea.
 
 ```json
 { "from": "run", "to": "stop", "duration": 0.25, "blend": "inertial",
@@ -213,7 +213,7 @@ An inertial transition (`"blend": "inertial"`, ADR-0262) samples only the destin
 
 ## Layers
 
-`"layers"` adds state machines on top of the controller's own (the base layer). Each layer shares the controller's parameters and is applied in order after the base, before inverse kinematics (ADR-0074).
+`"layers"` adds state machines on top of the controller's own (the base layer). Each layer shares the controller's parameters and is applied in order after the base, before inverse kinematics.
 
 ```json
 "layers": [
@@ -236,9 +236,9 @@ An inertial transition (`"blend": "inertial"`, ADR-0262) samples only the destin
 | `blend` | `override` (default): replaces the masked nodes the layer's clips animate. `additive`: adds the layer clip's change from its reference pose |
 | `reference` | Additive only: `first_frame` (default; each state's pose at normalized time 0, as in Unity) or `rest` (the model's rest pose) |
 | `mask` | Node names; each includes its descendants. Empty or absent (and no `mask_weights`): every node |
-| `mask_weights` | Weighted mask (ADR-0159): `{ "Spine": 0.3, "Chest": 0.6, "Neck": 1 }` gives each listed subtree that share of the layer weight, so an aim layer can turn the lower spine a little and the chest fully. With no `mask`, the weighted names are the mask. A node may appear in only one of `mask`, `exclude` and `mask_weights` |
+| `mask_weights` | Weighted mask: `{ "Spine": 0.3, "Chest": 0.6, "Neck": 1 }` gives each listed subtree that share of the layer weight, so an aim layer can turn the lower spine a little and the chest fully. With no `mask`, the weighted names are the mask. A node may appear in only one of `mask`, `exclude` and `mask_weights` |
 | `exclude` | Node names whose subtrees the layer never touches. The nearest listed ancestor decides, so `"mask": ["Spine"], "exclude": ["LeftArm"]` covers the spine and right arm |
-| `sync` | `true`: the layer's looping states take the base layer's normalized time instead of their own (ADR-0160), so a limp or carry upper-body cycle stays in step with locomotion at any speed. One-shot states keep their own clock |
+| `sync` | `true`: the layer's looping states take the base layer's normalized time instead of their own, so a limp or carry upper-body cycle stays in step with locomotion at any speed. One-shot states keep their own clock |
 | `default_state`, `states`, `transitions` | As at the top level. A layer state with no `clip` or blend space is empty: the layer has no influence while it is there, and fades out of and into it blend with the base pose |
 
 Layers cannot declare parameters, nested layers, `root_node` or root-motion states; errors name the element (`layers[0].transitions[1]: unknown state "Shot"`). A trigger consumed by any layer's transition is consumed for all. Nodes outside the mask, and nodes the layer's clips do not animate, keep the pose from the layers below. `gamut check` checks layer clips like the base layer's. Unknown mask node names are logged once and ignored. The Studio Animation window's Layers section shows each layer's state, a weight slider and its mask with the weight of every listed bone.
@@ -247,7 +247,7 @@ Luau: `entity:set_anim_layer_weight(name, weight)` → `true` when the layer exi
 
 ## Twist drivers
 
-A controller can list twist drivers after its layers (ADR-0182). Each makes a twist joint take a
+A controller can list twist drivers after its layers. Each makes a twist joint take a
 share of another joint's roll about the twist joint's bone axis, so skin weighted across a
 forearm twist bone keeps its volume when a clip rolls the wrist instead of collapsing at the
 wrist ("candy wrapper"):
@@ -271,7 +271,7 @@ wrist ("candy wrapper"):
 
 ## Skinning methods
 
-`SkinnedMeshComponent::method` picks how joints blend on each vertex (ADR-0206):
+`SkinnedMeshComponent::method` picks how joints blend on each vertex:
 
 - `linear` (default): linear blend skinning. Cheapest; twisted forearms collapse past about
   120 degrees of roll and bent elbows and knees lose some volume.
@@ -284,7 +284,7 @@ Both run in every skinned vertex shader (lit, depth, shadow, motion vectors) fro
 `normalize_skin_weights`, `limit_skin_influences`, `weight_heatmap_colors` and
 `measure_deformation` (volume, triangle area extremes, collapsed and flipped triangles).
 
-Measured (ADR-0206): a tube twisted 170 degrees keeps 100% of its mid width with
+Measured: a tube twisted 170 degrees keeps 100% of its mid width with
 DQS against 9% with LBS (3 px against 14 px wide on screen); Mannequin M's body in an extreme pose has 4
 collapsed triangles with DQS against 22 with LBS.
 
@@ -301,7 +301,7 @@ result with the original. Rules:
 - Reparenting keeps the bone's world rest transform and re-bakes its clip channels.
 - Removing a bone hands its weights to the nearest ancestor joint (or a named one) and keeps its
   skin slot (`compact_joints` renumbers instead, which the compatibility check reports).
-- Moving (`"op": "move"`, ADR-0208) sets the rest translation, rotation and scale of a socket, IK
+- Moving (`"op": "move"`) sets the rest translation, rotation and scale of a socket, IK
   target, pole or helper. A node that deforms, carries a deforming joint or carries meshes is
   refused; a clip that animates the node is reported because it overrides the new rest transform.
 - The 21 core starter joints are protected by passing them as `protected_bones`; `force` overrides.
@@ -327,7 +327,7 @@ Using migrations:
   with roles, joints and weighted vertex counts, the skinning method (one undo step), a
   deformation check (collapsed triangles with each method for a chosen roll and bend) and "Add
   child bone", which writes the next `.vrig` migration next to the model and re-imports it.
-- Studio viewport (ADR-0208): View > Bones draws the selected character's bones from each bone to
+- Studio viewport: View > Bones draws the selected character's bones from each bone to
   its parent in the current pose (sockets yellow with a cross, IK targets and poles cyan,
   mechanical orange, face pink, secondary green, the card's selected bone white); View > Skin
   Weights draws the selected bone's weights as blue-to-red ticks on the CPU-skinned vertices
@@ -340,7 +340,7 @@ Using migrations:
 
 ## Reference rigs
 
-`assets/reference_rigs.hpp` (ADR-0207) builds test rigs in code: `make_reference_rig(ReferenceRig::Quadruped)` (a 38-joint creature with a seven-joint tail, jaw, ears, four legs and a jiggle belly; clips Walk, Sit, Shake) and `ReferenceRig::Mech` (a 13-joint loader whose parts are each rigid on one joint; clips Work, Spin). `complex_humanoid_extension()` returns the 19 bone edits that turn a starter mannequin into a more complex humanoid without changing existing deformation. `gamut skeleton quadruped --deformation` inspects them like any model.
+`assets/reference_rigs.hpp` builds test rigs in code: `make_reference_rig(ReferenceRig::Quadruped)` (a 38-joint creature with a seven-joint tail, jaw, ears, four legs and a jiggle belly; clips Walk, Sit, Shake) and `ReferenceRig::Mech` (a 13-joint loader whose parts are each rigid on one joint; clips Work, Spin). `complex_humanoid_extension()` returns the 19 bone edits that turn a starter mannequin into a more complex humanoid without changing existing deformation. `gamut skeleton quadruped --deformation` inspects them like any model.
 
 They are what the deformation tests run on. `gpu_rig_deformation_tests` draws each pose GPU-skinned with linear and dual quaternion palettes and compares the image with the same pose skinned on the CPU and drawn as a static mesh; on Vulkan and GLES the images match pixel for pixel. Measured on them:
 
@@ -355,7 +355,7 @@ So neither method wins everywhere: use dual quaternions where limbs twist (forea
 
 ## Inverse kinematics
 
-An `IKConstraint` component on the end of a chain (a hand, foot or head) bends its ancestors toward a target after the clips and controller have been sampled, every frame, before transforms propagate (ADR-0073).
+An `IKConstraint` component on the end of a chain (a hand, foot or head) bends its ancestors toward a target after the clips and controller have been sampled, every frame, before transforms propagate.
 
 | Field | Meaning |
 | --- | --- |
@@ -365,9 +365,9 @@ An `IKConstraint` component on the end of a chain (a hand, foot or head) bends i
 | `pole` | Optional entity the middle joint bends toward (two_bone) |
 | `match_rotation` | Also copy the target entity's rotation to the end |
 | `iterations`, `tolerance` | FABRIK limits |
-| `max_bend` | Chain: largest bend at each joint in degrees (a cone around the bone before it; the first bone around its animated direction). 180 = free. Stops tails and spines folding back on themselves; limited chains may miss a target outside the cones and converge more slowly (ADR-0161) |
+| `max_bend` | Chain: largest bend at each joint in degrees (a cone around the bone before it; the first bone around its animated direction). 180 = free. Stops tails and spines folding back on themselves; limited chains may miss a target outside the cones and converge more slowly |
 | `max_extension` | Two-bone reach fraction (0.999 avoids a locked straight knee) |
-| `max_twist`, `twist_share` | Two-bone or chain with `match_rotation`: the end joint's twist about its bone is limited to `max_twist` degrees (180 = free), and `twist_share` of it is given to the bones above so wrists do not candy-wrap. Two-bone gives it to the middle bone. A chain gives the bone just above the end the full share and each higher bone a linearly smaller part, with none for the top bone (ADR-1463), so a tail or tentacle that matches a target's roll twists along its length. The IK rig uses 120 degrees and 0.5 on hands (ADR-0975) |
+| `max_twist`, `twist_share` | Two-bone or chain with `match_rotation`: the end joint's twist about its bone is limited to `max_twist` degrees (180 = free), and `twist_share` of it is given to the bones above so wrists do not candy-wrap. Two-bone gives it to the middle bone. A chain gives the bone just above the end the full share and each higher bone a linearly smaller part, with none for the top bone, so a tail or tentacle that matches a target's roll twists along its length. The IK rig uses 120 degrees and 0.5 on hands |
 
 Unreachable targets stretch the chain straight toward them. Chains are solved parents first, so a spine chain can feed an arm's two-bone constraint.
 
@@ -375,7 +375,7 @@ Visual scripts: Set IK Target. Luau: `entity:set_ik_target(vector | entity | nil
 
 ### Full-body IK
 
-A `FullBodyIK` component on the hips lets the body help the limbs (ADR-0975). Before the limbs solve, the hips move toward any hand target that is out of reach, by the distance the arm falls short (`hips_weight`, at most `max_hips_offset` metres). Leg constraints, limbs whose top joint is a direct child of the hips, keep their targets in reach when `pin_feet` is on, so the character crouches or leans instead of lifting a planted foot. Whatever the hips cannot close, the spine leans for (`spine_weight`, at most `max_spine_angle` degrees shared over the joints from the hips' child to the joint the arms hang from, skipping a clavicle). Add IK Rig puts one on the joint the hands and feet share. The motion is undone each frame before foot placement runs, so it never accumulates on rigs nothing re-animates.
+A `FullBodyIK` component on the hips lets the body help the limbs. Before the limbs solve, the hips move toward any hand target that is out of reach, by the distance the arm falls short (`hips_weight`, at most `max_hips_offset` metres). Leg constraints, limbs whose top joint is a direct child of the hips, keep their targets in reach when `pin_feet` is on, so the character crouches or leans instead of lifting a planted foot. Whatever the hips cannot close, the spine leans for (`spine_weight`, at most `max_spine_angle` degrees shared over the joints from the hips' child to the joint the arms hang from, skipping a clavicle). Add IK Rig puts one on the joint the hands and feet share. The motion is undone each frame before foot placement runs, so it never accumulates on rigs nothing re-animates.
 
 | Field | Meaning |
 | --- | --- |
@@ -397,7 +397,7 @@ end
 
 ## Foot placement and foot locking
 
-`FootPlacement` on a character root and `FootContact` on each foot bone (each with a `two_bone` `IKConstraint` that has no target entity) plant the feet on the ground under them and stop planted feet from sliding (ADR-0163). Studio: select a character and press Add Foot Placement on the Inspector's "Feet on the ground" card, or run "Entity: Add Foot Placement"; code: `animation::make_humanoid_foot_placement(scene, root)` (finds the Hips/Pelvis bone and both feet; returns the number of feet).
+`FootPlacement` on a character root and `FootContact` on each foot bone (each with a `two_bone` `IKConstraint` that has no target entity) plant the feet on the ground under them and stop planted feet from sliding. Studio: select a character and press Add Foot Placement on the Inspector's "Feet on the ground" card, or run "Entity: Add Foot Placement"; code: `animation::make_humanoid_foot_placement(scene, root)` (finds the Hips/Pelvis bone and both feet; returns the number of feet).
 
 | `FootPlacement` field | Meaning |
 | --- | --- |
@@ -413,19 +413,19 @@ end
 
 ## Retargeting
 
-Set an Animator's `clip_source` to another model to play that model's clips on this one (ADR-0075). The clips are converted once, the first time they are needed, and merged with the model's own clips; a clip the model already has keeps the model's version. Controllers, `play_animation` and the Animation window use the merged list.
+Set an Animator's `clip_source` to another model to play that model's clips on this one. The clips are converted once, the first time they are needed, and merged with the model's own clips; a clip the model already has keeps the model's version. Controllers, `play_animation` and the Animation window use the merged list.
 
 Bones are matched by name: exact names first, then names compared without a namespace prefix (`mixamorig:`, `Armature|`), case, underscores, dots, dashes or spaces, so `mixamorig:Left_Arm` drives `LeftArm`. For every matched bone the clip's change of world-space rotation from the rest pose is applied to the target bone's own rest, so rigs whose bones point along different axes, or that sit under an extra rotated `Armature` node, still move the same way. Only the root bone (the first matched bone whose source moves) is translated, with its travel scaled by the ratio of the two rigs' root heights; every other bone keeps the target's own lengths. Bones with no match keep their rest pose.
 
-When names do not line up, give the Animator an explicit `bone_map` (ADR-1067): `"Target=Source"` pairs separated by `;`, such as `"Pelvis=mixamorig:Hips; Chest=mixamorig:Spine2"`. Listed bones take their source bone before name matching, and a source name the clip source does not have (for example `-`) leaves that bone unmapped. In Studio, open the Animation window's Retargeting section to pick the clip source, see how many bones match, and choose a source bone for any model bone; each change is undoable.
+When names do not line up, give the Animator an explicit `bone_map`: `"Target=Source"` pairs separated by `;`, such as `"Pelvis=mixamorig:Hips; Chest=mixamorig:Spine2"`. Listed bones take their source bone before name matching, and a source name the clip source does not have (for example `-`) leaves that bone unmapped. In Studio, open the Animation window's Retargeting section to pick the clip source, see how many bones match, and choose a source bone for any model bone; each change is undoable.
 
-The [Gamut Library](../library/README.md) (ADR-0279) ships 302 CC0 clips on the Gamut humanoid skeleton in five GLB packs (interaction and doors, reactions, combat, locomotion, emotes); install one from the Asset Store and use it as a `clip_source`.
+The [Gamut Library](../library/README.md) ships 302 CC0 clips on the Gamut humanoid skeleton in five GLB packs (interaction and doors, reactions, combat, locomotion, emotes); install one from the Asset Store and use it as a `clip_source`.
 
 Rest poses should be similar (both T-pose or both A-pose); there is no automatic pose correction and no IK for foot contact (add an `IKConstraint`). `gamut check` warns when no bone of the clip source matches the model. C++: `gamut/animation/retarget.hpp` (`map_bones`, `retarget_clip`, `retarget_set`, `RetargetOptions::bone_map` for explicit mappings).
 
 ## Clip keys
 
-Imported skeletal clips can carry bone key layers (ADR-1070), like Unreal's additive layer tracks: keyed offsets added to one bone's animated local pose, saved in the model's `.meta` clip list and baked into the clip on every import. A key has a time, a translation (metres, parent space, added) and a rotation (pitch, yaw, roll in degrees, applied after the clip's own rotation). Offsets are linear between keys and hold before the first and after the last.
+Imported skeletal clips can carry bone key layers, like Unreal's additive layer tracks: keyed offsets added to one bone's animated local pose, saved in the model's `.meta` clip list and baked into the clip on every import. A key has a time, a translation (metres, parent space, added) and a rotation (pitch, yaw, roll in degrees, applied after the clip's own rotation). Offsets are linear between keys and hold before the first and after the last.
 
 ```json
 "clips": [{"source": "Walk", "name": "Walk", "layers": [
@@ -436,9 +436,9 @@ In Studio, the Animation window's Clip Keys section shows a dopesheet for one bo
 
 ## Morph targets
 
-glTF morph targets (blend shapes) import with their names (`mesh.extras.targetNames`, else `target0`, `target1`, …), default weights (`mesh.weights`, overridden per node by `node.weights`) and `weights` animation channels (ADR-0076). Position and normal deltas are applied; tangent deltas are ignored.
+glTF morph targets (blend shapes) import with their names (`mesh.extras.targetNames`, else `target0`, `target1`, …), default weights (`mesh.weights`, overridden per node by `node.weights`) and `weights` animation channels. Position and normal deltas are applied; tangent deltas are ignored.
 
-Animated weights blend like bones: each target becomes a weight node named `<node>/<target>` under its mesh node, so cross-fades, blend spaces, override and additive layers, and masks that include the mesh node all mix morph weights too. The Animator writes them into a `MorphWeights` component on the mesh node's entity. The renderer applies morph targets on the CPU and uploads a morphed copy only of primitives whose weighted targets move vertices: a glTF mesh's targets are shared by all its primitives, so on the starter mannequins only the visor primitive (6,559 vertices) is morphed for a face expression, not the body and armour (ADR-0222). Weights are not clamped (glTF allows negative and above-1 values).
+Animated weights blend like bones: each target becomes a weight node named `<node>/<target>` under its mesh node, so cross-fades, blend spaces, override and additive layers, and masks that include the mesh node all mix morph weights too. The Animator writes them into a `MorphWeights` component on the mesh node's entity. The renderer applies morph targets on the CPU and uploads a morphed copy only of primitives whose weighted targets move vertices: a glTF mesh's targets are shared by all its primitives, so on the starter mannequins only the visor primitive (6,559 vertices) is morphed for a face expression, not the body and armour. Weights are not clamped (glTF allows negative and above-1 values).
 
 Set weights from code by name or index. They persist until an animation that animates that target overwrites them:
 
@@ -454,13 +454,13 @@ Visual scripts: Set Morph Weight. C++: `AnimationSystem::morph_targets`, `set_mo
 
 ## Lip sync
 
-Type a line and a character says it (ADR-0349). Add a **LipSync** component to the character root, or call `speak` from a script:
+Type a line and a character says it. Add a **LipSync** component to the character root, or call `speak` from a script:
 
 ```lua
 local hero = scene.find("Mannequin M")
 hero:speak("Hello there. Is anyone home?")        -- natural pace
 hero:speak("We have to go, now!", 1.6)             -- fit the line to a 1.6 s voice clip
-hero:speak("Who is there?", { voice = "audio/who.ogg" }) -- play the clip, mouth follows its loudness (ADR-0395)
+hero:speak("Who is there?", { voice = "audio/who.ogg" }) -- play the clip, mouth follows its loudness
 radio:speak("", { voice = true })                  -- its own AudioSource clip, from the recording alone
 if hero:is_speaking() then print(hero:speech().viseme) end
 hero:stop_speaking()
@@ -482,7 +482,7 @@ Recorded voice: in C++, `analyse_voice(pcm, sample_rate)` gives a loudness envel
 
 ## Corrective shapes
 
-A corrective is a morph target whose weight follows one joint's angle (ADR-0220). Use it where linear blend skinning loses volume, such as a forearm that twists or an elbow or knee that bends, without switching the whole mesh to dual quaternion skinning. List correctives in a model's import settings and every re-import applies them; the source file is unchanged:
+A corrective is a morph target whose weight follows one joint's angle. Use it where linear blend skinning loses volume, such as a forearm that twists or an elbow or knee that bends, without switching the whole mesh to dual quaternion skinning. List correctives in a model's import settings and every re-import applies them; the source file is unchanged:
 
 ```json
 "correctives": [
@@ -500,7 +500,7 @@ The renderer evaluates the drivers from the posed skeleton every frame and adds 
 
 ## Skeleton LOD
 
-Distant characters do not need finger curls, toe roll, eye and jaw motion or face shapes. When an animated entity also has a `SimulationLodComponent` (ADR-0165; tiers at 30/80/200 m by default), `AnimatorComponent::detail_lod_tier` (default 2, so beyond 80 m) chooses the tier at which detail nodes are eased back to their rest pose over `detail_fade` seconds (default 0.3) and then are no longer sampled. -1 never reduces; 0 always does. Coming back into range eases them in again, so nothing snaps.
+Distant characters do not need finger curls, toe roll, eye and jaw motion or face shapes. When an animated entity also has a `SimulationLodComponent` (tiers at 30/80/200 m by default), `AnimatorComponent::detail_lod_tier` (default 2, so beyond 80 m) chooses the tier at which detail nodes are eased back to their rest pose over `detail_fade` seconds (default 0.3) and then are no longer sampled. -1 never reduces; 0 always does. Coming back into range eases them in again, so nothing snaps.
 
 - Detail nodes are tagged when the animation set is built from a model (`AnimationSet::Node::lod = 1`): joints whose bone roles are only finger, toe, face, eye, jaw, tongue or secondary, and morph-weight channels. Sockets, IK targets and poles, mechanical, spine, head, neck, hand, arm, leg, foot and root bones always stay, so attachments and IK keep their positions.
 - the starter mannequins: 35 of 96 animation nodes are detail joints (30 finger joints, both toes, jaw and eyes) plus 26 face morph weights; the reference quadruped has 6 of 41, the mechanical loader none.
@@ -509,7 +509,7 @@ Distant characters do not need finger curls, toe roll, eye and jaw motion or fac
 
 ## Spring bones
 
-Spring bones (ADR-0263) give hair, tails, ears, cloth strips and antennae secondary motion without physics bodies. Put a `SpringBone` component on the first joint of a chain; that joint and its descendants (up to `max_depth`) then follow the animated pose loosely. Each bone's tail is a Verlet particle that is pulled back toward its animated direction, slowed by drag, pushed by gravity and wind, kept at the bone's length and pushed out of `SpringCollider` spheres and capsules. The bone is then rotated toward the tail, so lengths never change. Parameter names follow VRM 1.0 (`VRMC_springBone`).
+Spring bones give hair, tails, ears, cloth strips and antennae secondary motion without physics bodies. Put a `SpringBone` component on the first joint of a chain; that joint and its descendants (up to `max_depth`) then follow the animated pose loosely. Each bone's tail is a Verlet particle that is pulled back toward its animated direction, slowed by drag, pushed by gravity and wind, kept at the bone's length and pushed out of `SpringCollider` spheres and capsules. The bone is then rotated toward the tail, so lengths never change. Parameter names follow VRM 1.0 (`VRMC_springBone`).
 
 | SpringBone field | Meaning |
 |---|---|
@@ -574,7 +574,7 @@ drag the sliders, or pick a preset from a script.
 | `shoulders`, `hips` | shoulder width (collarbone length), hip width and girth |
 | `chest`, `waist` | chest and waist girth |
 | `muscle`, `weight` | 0..1, 0.5 average: thicker limbs, chest and neck with muscle; waist, hips and thighs with weight |
-| `face_width`, `face_length` | 0.75..1.25: width and height of the head and face; eyes, jaw and head sockets move with it (ADR-0410) |
+| `face_width`, `face_length` | 0.75..1.25: width and height of the head and face; eyes, jaw and head sockets move with it |
 | `jaw`, `chin` | 0.75..1.25: jaw width and chin length (forward and down), on the skin the Jaw joint carries |
 | `eyes` | 0.85..1.15: eyeball size; the eyes stay in their sockets |
 
@@ -600,7 +600,7 @@ In C++, `animation::build_body_rig` and `animation::apply_body_shape`
 
 ## Eyes
 
-An `Eyes` component on a character root gives it living eyes (ADR-0362). Starter characters have
+An `Eyes` component on a character root gives it living eyes. Starter characters have
 one already.
 
 | Eyes field | Meaning |
@@ -614,7 +614,7 @@ one already.
 | `eye_yaw_limit`, `eye_pitch_limit` | how far the eyes turn in the head, degrees |
 | `head_follow`, `head_speed` | share of the turn taken by neck and head, and how fast they settle |
 | `lids_follow` | eyelids droop when looking down and open when looking up |
-| `look_shapes` | aim the eyes with `eyeLook*` blend shapes (ARKit or `_L`/`_R` names) instead of the eye joints, for faces whose look shapes turn the eyeballs and carry the lids, such as MIMIC (ADR-1366); `lids_follow` is then off |
+| `look_shapes` | aim the eyes with `eyeLook*` blend shapes (ARKit or `_L`/`_R` names) instead of the eye joints, for faces whose look shapes turn the eyeballs and carry the lids, such as MIMIC; `lids_follow` is then off |
 | `look_up_degrees`, `look_down_degrees`, `look_side_degrees` | the eyeball turn of each `eyeLook*` shape at weight 1 (22, 25, 28: MIMIC's) |
 | `gaze_aversion`, `speaking_aversion` | share of time spent looking away from the person it attends to while listening (0.25) and while its lip sync speaks (0.55); 0 stares |
 | `eye_left`, `eye_right`, `head_bone`, `neck_bone` | joint names (`Eye.L`, `Eye.R`, `Head`, `Neck`) |
@@ -634,13 +634,13 @@ self.entity:set_gaze(nil)                   -- back to attend_tag and idle glanc
 A Conversation turns the speaker toward the listener and the listener toward the speaker
 (`gaze`, on by default).
 
-Nobody stares without a break (ADR-0408). While a character looks at a `target` or an attended
+Nobody stares without a break. While a character looks at a `target` or an attended
 entity it now and then looks away for about a second, mostly down and to one side, then comes
 back; it looks away more while it speaks. Expression emotions change how often: `shy`,
 `thinking`, `sad`, `afraid` and `worried` look away more (`thinking` looks up and aside), `angry`,
 `determined`, `contempt` and `listening` hold the gaze. `g.averted` reports a look-away.
 
-Eyeballs are shaded as eyes (ADR-0412). Any skinned mesh whose vertices bound to an eye joint
+Eyeballs are shaded as eyes. Any skinned mesh whose vertices bound to an eye joint
 (`Eye.L`, `LeftEye`, `eye_r`, ...) form a ball 5-40 mm across draws with the built-in eye shader. The
 iris is seen through the cornea, so it sits behind the surface and shifts as you move around the
 face. It is lit as a shallow bowl, so light pools on the side away from the lamp, while the
@@ -651,7 +651,7 @@ The iris is assumed to cover 30° from the eyeball's centre and to face the mode
 ## Expression
 
 An `Expression` component on a character root shows emotions on the face, head and eyes
-(ADR-0364). Starter characters have one already.
+. Starter characters have one already.
 
 | Expression field | Meaning |
 |---|---|
@@ -674,7 +674,7 @@ local e = self.entity:emotion()                  -- { emotion, dominant, settle,
 ```
 
 Expression, Eyes and lip sync write blend shapes through shared face channels in that order
-(ADR-0363): Expression adds to the animated pose, Eyes owns the blink, lip sync owns the mouth
+: Expression adds to the animated pose, Eyes owns the blink, lip sync owns the mouth
 while speaking and keeps `speech_mouth` of the emotion. A Conversation sets each speaker's
 emotion from the line (`Guard (angry): Halt!`), gives neutral listeners `listening` and restores
 everyone's emotion at the end.
@@ -682,7 +682,7 @@ everyone's emotion at the end.
 ## Face performance
 
 A `FacePerformance` component on a character root plays captured face weights on its face meshes
-(ADR-1165): a live phone through the Live Link Face receiver (ADR-1162), a recorded take, or any
+: a live phone through the Live Link Face receiver, a recorded take, or any
 other tracker. Hand it a frame whenever one arrives:
 
 ```cpp
@@ -713,7 +713,7 @@ eye-look shapes).
 ## Motion matching
 
 Add a `MotionMatching` component to an Animator entity and the character chooses its animation
-frame by frame from a pose database instead of a state machine (ADR-0366, like Unreal 5 Pose
+frame by frame from a pose database instead of a state machine (like Unreal 5 Pose
 Search). The database is built from `clips` (comma-separated; empty means every clip whose name
 starts with Idle, Walk, Run, Sprint or Jog). Clips named ...Start or ...Stop play once; the others
 loop. In-place clips are fine: their speed comes from the planted foot.
@@ -735,10 +735,10 @@ speed so feet slide less.
 Characters with the same model share one database. `AnimationSystem::motion_matching_status`
 reports the clip and time playing, the match cost, the speed, the playback rate and the number of
 switches; `AnimationStats::motion_matching` counts characters, searches and switches per update.
-Disabling the component hands the character back to its clip or controller. Scripts read the same status with `entity:motion_matching()` and switch the component with `entity:set("MotionMatching", { enabled = ... })`; the Ridge Run sample animates its hiker this way on the ground and hands over to the controller for jumps (ADR-1360).
+Disabling the component hands the character back to its clip or controller. Scripts read the same status with `entity:motion_matching()` and switch the component with `entity:set("MotionMatching", { enabled = ... })`; the Ridge Run sample animates its hiker this way on the ground and hands over to the controller for jumps.
 
 ## Editor
 
 Window > Animation opens the Animation window for the selected entity's Animator. It shows the controller path, the states (the current one highlighted with its normalized time; click one to enter it), the previous state and fade progress during a cross-fade, the current clip weights as bars (missing clips flagged) and a control per parameter: float sliders spanning the blend thresholds, int drags, bool checkboxes and trigger buttons. Preview runs the controller on the edit scene through `AnimationSystem::update_entity`; Pause and Restart control it, End Preview restores the Animator and the skeleton transforms. A preview is ended (and restored) before saving, autosave skips while one runs, and play mode, scene switches and closing the project end it. Root-motion states are tagged `[root motion]`, and the window shows the root node and how far it moves per frame. Controller edits hot reload into the preview. `gamut_editor <project> --select <entity> --show animation-preview` opens it from the command line.
 
-The window's Edit tab (ADR-0488) edits the controller itself: states, blend spaces and their points, transitions with fade, exit time and conditions, and parameters. It uses the operations in `gamut/animation/controller_edit.hpp`, which keep names and indices consistent on rename and delete and refuse edits that would make the controller invalid. Edits have their own undo history. Save refuses a controller that would not load, writes the file, and reloads it in the preview and the play session. `--show animation-edit` opens the tab.
+The window's Edit tab edits the controller itself: states, blend spaces and their points, transitions with fade, exit time and conditions, and parameters. It uses the operations in `gamut/animation/controller_edit.hpp`, which keep names and indices consistent on rename and delete and refuse edits that would make the controller invalid. Edits have their own undo history. Save refuses a controller that would not load, writes the file, and reloads it in the preview and the play session. `--show animation-edit` opens the tab.

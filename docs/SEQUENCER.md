@@ -144,7 +144,7 @@ auto doc = sequence->to_json();               // deterministic; Sequence::parse 
 
 Window > Sequencer (or the command palette entry "Sequencer") opens the timeline panel.
 
-Selecting keys: click a key to select it, Ctrl- or Shift-click to add or remove keys, or drag on empty lane space to draw a box across tracks; Ctrl+A selects every key and Esc clears. Dragging any selected key moves the whole selection (spacing kept, the earliest key stops at 0 s), and Delete removes it; each is one undo step (ADR-0464).
+Selecting keys: click a key to select it, Ctrl- or Shift-click to add or remove keys, or drag on empty lane space to draw a box across tracks; Ctrl+A selects every key and Esc clears. Dragging any selected key moves the whole selection (spacing kept, the earliest key stops at 0 s), and Delete removes it; each is one undo step.
 
 - New creates `sequences/Sequence.vseq`; Open or drop a `.vseq` from the asset browser onto the panel. Assign attaches the open sequence to the selected entity's `SequencePlayer` (undoable) and uses it as the preview player.
 - + Track adds transform, animation, audio, camera-cut or event tracks. The track context menu sets the target entity name, toggles relative (offset) transforms and removes the track.
@@ -156,7 +156,7 @@ Selecting keys: click a key to select it, Ctrl- or Shift-click to add or remove 
 
 ### Export Video
 
-The toolbar's Export Video... records the saved scene to `.mp4`, `.webm`, `.mov`, `.mkv` or `.gif` with sound (ADR-0462). It runs `gamut run --video` (ADR-0436) in the background, which needs ffmpeg on `PATH` or in `GAMUT_FFMPEG`. Pick the file (project-relative paths land in the project), a frame rate that divides 60, the length (0 = the sequence's duration) and the size (0 = the project's window size). The recording starts at the scene's beginning, so the sequence only appears if an enabled SequencePlayer plays it on start; the dialog warns otherwise. Save the scene and the sequence first. The same recording from a terminal:
+The toolbar's Export Video... records the saved scene to `.mp4`, `.webm`, `.mov`, `.mkv` or `.gif` with sound. It runs `gamut run --video` in the background, which needs ffmpeg on `PATH` or in `GAMUT_FFMPEG`. Pick the file (project-relative paths land in the project), a frame rate that divides 60, the length (0 = the sequence's duration) and the size (0 = the project's window size). The recording starts at the scene's beginning, so the sequence only appears if an enabled SequencePlayer plays it on start; the dialog warns otherwise. Save the scene and the sequence first. The same recording from a terminal:
 
 ```sh
 gamut run MyGame --scene scenes/main.vscene --frames 300 --video build/videos/intro.mp4 --video-fps 30

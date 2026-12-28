@@ -11,7 +11,7 @@ How Gamut versions are numbered, what a release contains, and the exact steps to
 - Tags are `vX.Y.Z` (pre-releases `vX.Y.Z-rc.N`, published as GitHub pre-releases). Every tag is cut from `main`.
 - Before 1.0.0: a minor version (0.3.0) may change public C++ headers and the Lua API; a patch version (0.2.1) only fixes bugs and never changes file formats incompatibly.
 - File formats (`gamut.project`, `.vscene`, `.vmat`, `.vpak`, save games, network protocol) carry their own version numbers. A release must open everything the previous release wrote (migrations on load, tested); anything that cannot be migrated is listed under "Changed" with the manual step. Exported games embed the player they were exported with, so shipped games never change underneath their players.
-- Native plugins use a versioned C ABI (`engine/plugin/include/gamut/plugin/gamut_plugin.h`, ADR-0078). It is at `GAMUT_PLUGIN_API_MAJOR 1`, `MINOR 1`, and the host loads a plugin only when the majors match and the plugin's minor is no higher than the host's (see [PLUGINS.md](PLUGINS.md)). Binary compatibility is promised for that C ABI, not for the C++ engine headers.
+- Native plugins use a versioned C ABI (`engine/plugin/include/gamut/plugin/gamut_plugin.h`). It is at `GAMUT_PLUGIN_API_MAJOR 1`, `MINOR 1`, and the host loads a plugin only when the majors match and the plugin's minor is no higher than the host's (see [PLUGINS.md](PLUGINS.md)). Binary compatibility is promised for that C ABI, not for the C++ engine headers.
 
 ## Changelog rules
 
@@ -34,12 +34,12 @@ Symbol archives are what turn crash-report frames into function names (`tools/cr
 
 ## Cutting a release
 
-Three commands (ADR-1312):
+Three commands:
 
 ```sh
 python3 tools/release/release.py prepare 0.3.0     # or 0.3.0-rc.1
 git commit -am "chore(release): Gamut 0.3.0" && git push origin main
-# then tag; the release workflow waits for Gamut CI on that commit (ADR-1331):
+# then tag; the release workflow waits for Gamut CI on that commit:
 git tag -a v0.3.0 -m "Gamut 0.3.0" && git push origin v0.3.0
 ```
 
@@ -49,7 +49,7 @@ git tag -a v0.3.0 -m "Gamut 0.3.0" && git push origin v0.3.0
 4. Tag and push the tag.
 5. The release workflow checks the tag again and runs the shader, dependency and advisory gates. It builds on Linux, Windows and macOS while the web player builds (they no longer wait for it), packages each platform and smoke-runs the packaged CLI (`version`, `new`, `check`). It drafts the GitHub release.
    - **Tests on the release build:** when a green Gamut CI or pre-release run exists for the tagged commit, those runs have already passed the GPU, editor and Studio suites on the same three runners, so the release build runs every other suite (`ctest -LE gpu`) instead of the whole hour again.
-   - **CI still running:** `ci.yml` also runs on `v*` tags, so the tagged commit always gets a run that a later push to `main` cannot supersede. After its build, the release waits up to 100 minutes for a queued or running CI or pre-release run on the commit and takes the short path if it passes (ADR-1331). You can push the tag right after the release commit.
+   - **CI still running:** `ci.yml` also runs on `v*` tags, so the tagged commit always gets a run that a later push to `main` cannot supersede. After its build, the release waits up to 100 minutes for a queued or running CI or pre-release run on the commit and takes the short path if it passes. You can push the tag right after the release commit.
    - **No green run found:** the run failed or was cancelled, or none finished in time. The full suite runs, as before.
    - **Forcing the full suite:** set the repository variable `RELEASE_FULL_TESTS=1`.
    - **Limitation:** in the short path the GPU suites ran on CI's Release and Debug builds, not on the RelWithDebInfo binaries that are packaged.
@@ -60,9 +60,9 @@ Dry run: Actions → "Gamut release" → Run workflow with a tag name builds and
 
 ## Pre-release builds
 
-`.github/workflows/prerelease.yml` (ADR-1303) gives testers packaged builds of work that is not on `main` yet. `ci.yml` and `release.yml` are not involved.
+`.github/workflows/prerelease.yml` gives testers packaged builds of work that is not on `main` yet. `ci.yml` and `release.yml` are not involved.
 
-- **When it runs:** by hand from `main` (Actions → "Gamut pre-release" → Run workflow; untick publish for a build-only run), or on a push to a `prerelease/**` branch. Until 2026-12-27 it also ran on every push to `systems-excellence`, which has since been merged into `main` (ADR-1312).
+- **When it runs:** by hand from `main` (Actions → "Gamut pre-release" → Run workflow; untick publish for a build-only run), or on a push to a `prerelease/**` branch. Until 2026-12-27 it also ran on every push to `systems-excellence`, which has since been merged into `main`.
 - **Version:** `python3 tools/release/release.py prerelease --run <N>` gives `<next minor>-pre.<YYYYMMDD>.<run>`, for example `0.3.0-pre.20261227.4`. This is a SemVer pre-release of the next minor, so it sorts before 0.3.0 and after every 0.2.x.
 - **Tag:** `pre-<version>`. It never starts with `v`, so `release.yml` does not run.
 - **Sanitizers:** the same ASan+UBSan and TSan runs as `ci.yml`. Publishing waits for them.

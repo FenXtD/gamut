@@ -3,11 +3,11 @@
 Hair is famously hard. This page covers strand hair from guides to rendering, and it is honest about
 which parts still look like a haystack.
 
-Strand hair for every region from one system (ADR-0367). Part of [Gamut MIMIC](DIGITAL_HUMANS.md).
+Strand hair for every region from one system. Part of [Gamut MIMIC](DIGITAL_HUMANS.md).
 
 ## Audit (2026-12-18)
 
-- No strand, guide or groom code existed. Character hair is alpha-tested, double-sided hair cards with anisotropic shading (ADR-0232), baked into each character's `_Hair` mesh.
+- No strand, guide or groom code existed. Character hair is alpha-tested, double-sided hair cards with anisotropic shading, baked into each character's `_Hair` mesh.
 - Reusable pieces: camera-facing ribbon expansion in a vertex shader (`render/shaders/ribbon.vert`, `SceneRenderer::submit_ribbons`), the job system for parallel deform, skinned bone transforms for root attachment, and the TAA resolve for sub-pixel strands.
 - Status: foundation only. Hair cards remain the shipped look until strands are rendered, simulated and validated together.
 
@@ -30,27 +30,27 @@ Strands are stored shuffled so any prefix is spread evenly over the surface. `Lo
 
 ## Simulation
 
-`GuideSim` (ADR-0368) simulates guides only; render strands follow. Each step: `sim.step(dt, attachment, settings, spheres, capsules, jobs)`, then `deform_strands(layer, sim.positions(), lod, out)`.
+`GuideSim` simulates guides only; render strands follow. Each step: `sim.step(dt, attachment, settings, spheres, capsules, jobs)`, then `deform_strands(layer, sim.positions(), lod, out)`.
 
 | Setting | Effect |
 |---|---|
 | `gravity`, `wind`, `wind_turbulence`, `drag` | external forces; wind gusts per guide |
-| `wind_eddy`, `wind_eddy_scale` | ADR-1126: divergence-free eddies carried by the wind, sampled per point (`wind_at`) |
-| `volume`, `volume_tolerance` | ADR-1129: points denser than at rest are pushed down the grid density gradient, so hair keeps its volume |
+| `wind_eddy`, `wind_eddy_scale` |: divergence-free eddies carried by the wind, sampled per point (`wind_at`) |
+| `volume`, `volume_tolerance` |: points denser than at rest are pushed down the grid density gradient, so hair keeps its volume |
 | `damping` | velocity loss per second |
 | `global_stiffness`, `global_tip` | pull toward the styled pose, fading to the tip |
 | `local_stiffness` | how strongly each segment keeps its styled bend |
 | `length_damping` | DFTL correction that removes the follow-the-leader jitter |
 | `collision_margin`, `friction` | contact with head spheres, body capsules and the head distance field |
-| `substeps`, `iterations` | quality versus cost; `substeps` are per 1/60 s and fixed in length, so hair moves the same at any frame rate (ADR-1000) |
+| `substeps`, `iterations` | quality versus cost; `substeps` are per 1/60 s and fixed in length, so hair moves the same at any frame rate |
 | `kinematic` | follow the styled pose exactly (lashes, brows, far LOD) |
-| `rest_blend` | seconds over which a kinematic step eases a moving groom into its rest pose (default 0.15, ADR-0997; 0 snaps) |
-| `follow`, `follow_angular`, `follow_linear` | share of the head's motion carried to the whole guide each substep (velocity shock propagation, ADR-0981); above the speed thresholds it ramps to 1 so whips and dashes stay on the head |
-| `hair_friction`, `grid_cell` | grid hair-hair friction: motion across the strand pulled toward the local average, so the groom moves as a mass (ADR-0981) |
+| `rest_blend` | seconds over which a kinematic step eases a moving groom into its rest pose (default 0.15; 0 snaps) |
+| `follow`, `follow_angular`, `follow_linear` | share of the head's motion carried to the whole guide each substep (velocity shock propagation); above the speed thresholds it ramps to 1 so whips and dashes stay on the head |
+| `hair_friction`, `grid_cell` | grid hair-hair friction: motion across the strand pulled toward the local average, so the groom moves as a mass |
 
-`settle_rest(settings)` (ADR-0981) makes the grown pose the equilibrium under gravity (sag-free styling): it solves for the shape targets, not the lengths, so the hair still swings. The runtime runs it for each simulated layer when a groom is built. On a skinned mesh the runtime also fits up to 8 body capsules (neck, chest, shoulders, upper arms) to the skin joints near the groom and passes them to `step` each frame.
+`settle_rest(settings)` makes the grown pose the equilibrium under gravity (sag-free styling): it solves for the shape targets, not the lengths, so the hair still swings. The runtime runs it for each simulated layer when a groom is built. On a skinned mesh the runtime also fits up to 8 body capsules (neck, chest, shoulders, upper arms) to the skin joints near the groom and passes them to `step` each frame.
 
-Head collisions on a mesh groom use a signed distance field of the head selection (ADR-0992): `build_distance_field(surface)` once, then `sim.set_field(&field, head_to_world)` before each step. The field follows the head's shape (long axis, flat back, brow, ears) where a fitted sphere either lets hair sink in or holds it off; an open selection (cut at the neck) does not push hair hanging below the cut. Each point remembers its last sample and skips the field while it provably stays clear of the margin, so the field costs about 0.2 ms per step on the default scalp. The `Groom` component builds the field on a background job (ADR-0994, about 54 ms for the 4 000-triangle default head on the 2-core sandbox, `groom/field_build`); the hair collides with the fitted head sphere until it is ready.
+Head collisions on a mesh groom use a signed distance field of the head selection: `build_distance_field(surface)` once, then `sim.set_field(&field, head_to_world)` before each step. The field follows the head's shape (long axis, flat back, brow, ears) where a fitted sphere either lets hair sink in or holds it off; an open selection (cut at the neck) does not push hair hanging below the cut. Each point remembers its last sample and skips the field while it provably stays clear of the margin, so the field costs about 0.2 ms per step on the default scalp. The `Groom` component builds the field on a background job (about 54 ms for the 4 000-triangle default head on the 2-core sandbox, `groom/field_build`); the hair collides with the fitted head sphere until it is ready.
 
 ## Structures
 
@@ -74,7 +74,7 @@ ADR-1120. Render strands resample their guides, so `Style::render_segments` (0 =
 
 ## Curl types
 
-ADR-1119. `apply_curl(style, CurlType::V)` sets a style's curl from the De La Mettrie hair shape types (I straight to VIII tightest), or `apply_curl(style, CurlMeasure{cd, i})` from a measured curve diameter (metres) and curl index. It raises the render strands' `render_segments` (ADR-1120; up to 255, the guides keep `segments`) and returns the points per turn the strands get; below about 6 the curl aliases. At 6 cm types II-VII fit; type VIII (about 79 turns) needs hair under about 2.5 cm or accepts a looser look. `curl_measure(style)` and `curl_type_of(measure)` go the other way.
+ADR-1119. `apply_curl(style, CurlType::V)` sets a style's curl from the De La Mettrie hair shape types (I straight to VIII tightest), or `apply_curl(style, CurlMeasure{cd, i})` from a measured curve diameter (metres) and curl index. It raises the render strands' `render_segments` (up to 255, the guides keep `segments`) and returns the points per turn the strands get; below about 6 the curl aliases. At 6 cm types II-VII fit; type VIII (about 79 turns) needs hair under about 2.5 cm or accepts a looser look. `curl_measure(style)` and `curl_type_of(measure)` go the other way.
 
 ADR-1124. Wavy hair waves in a plane: `Style::curl_flatness` (0 a round helix, 1 a flat S-wave) shrinks the curl's second axis, on the CPU deform and the GPU shader alike (`style2.z`). `natural_flatness(CurlType)` gives a starting value (II 0.85, III 0.65, IV 0.35, coils 0); set it after `apply_curl`, whose measure is the helix's. Documents keep it as `curl_flatness`.
 
@@ -84,9 +84,9 @@ ADR-1125. Real hair clumps at more than one scale: wet or oiled hair, curls and 
 
 ## MIMIC hairstyles
 
-`mimic_groom(body, hair)` (ADR-1127) grows the MIMIC Human hairstyle's locks, takes the skin above the hairline as the scalp and returns a groom with `strands_per_cm2` strands per cm² (150 by default). The style comes from `hair_texture`: clumping, sub-clumps, curl flatness and afro strand curl follow the MIMIC curl, and the root and tip colours follow the hair shape. Guides keep at least six points per curl turn, up to `kMaxGuideSegments` (128).
+`mimic_groom(body, hair)` grows the MIMIC Human hairstyle's locks, takes the skin above the hairline as the scalp and returns a groom with `strands_per_cm2` strands per cm² (150 by default). The style comes from `hair_texture`: clumping, sub-clumps, curl flatness and afro strand curl follow the MIMIC curl, and the root and tip colours follow the hair shape. Guides keep at least six points per curl turn, up to `kMaxGuideSegments` (128).
 
-`mimic_face_groom(body)` (ADR-1128) does the same for the face. Each brow hair and lash becomes one strand on its exact path, and each beard card becomes a lock of strands. `card_curves` reads any ribbon card part back as curves.
+`mimic_face_groom(body)` does the same for the face. Each brow hair and lash becomes one strand on its exact path, and each beard card becomes a lock of strands. `card_curves` reads any ribbon card part back as curves.
 
 ## Rendering
 
@@ -104,7 +104,7 @@ ADR-0369. Strands render through the existing skinned-instance path:
 | `hair_shadow_density` | how fast light dies inside the hair volume (1/m) |
 | `roughness` | longitudinal width of the highlights |
 
-Strands thinner than a pixel are drawn one pixel wide and keep their true share of it through a per-strand dither that TAA resolves. Without TAA (Low and Medium tiers) the runtime draws them solid instead, and `RenderSettings::hair_detail` lowers strand counts on those tiers (ADR-0371).
+Strands thinner than a pixel are drawn one pixel wide and keep their true share of it through a per-strand dither that TAA resolves. Without TAA (Low and Medium tiers) the runtime draws them solid instead, and `RenderSettings::hair_detail` lowers strand counts on those tiers.
 
 ## Scene component
 
@@ -114,7 +114,7 @@ ADR-0370. Add **Groom** (category Character) to an entity; for a character, add 
 |---|---|
 | `regions` | comma-separated: scalp, eyebrows, eyelashes, moustache, beard, sideburns, body |
 | `seed` | changes the random growth |
-| `surface` | `head`: grow on a procedural head sphere; `mesh`: grow on this entity's skinned mesh (ADR-0974) |
+| `surface` | `head`: grow on a procedural head sphere; `mesh`: grow on this entity's skinned mesh |
 | `bind_joint`, `bind_weight` | mesh mode: grow on triangles skinned to this joint and its children with at least this weight |
 | `face_forward` | mesh mode: the face direction in the mesh's bind space, used by the region masks |
 | `head_radius` | size of the procedural head the groom grows on (metres) |
@@ -122,69 +122,69 @@ ADR-0370. Add **Groom** (category Character) to an entity; for a character, add 
 | `root_color`, `tip_color` | override the preset colours when alpha is above 0 |
 | `curl` | curl radius in millimetres (not applied to brows and lashes) |
 | `simulate`, `stiffness`, `wind`, `gravity` | guide simulation; brows and lashes always follow the head |
-| `scene_wind` | how much the scene wind, its gusts and wind zones add to `wind` (default 1, 0 = only `wind`; ADR-0999) |
+| `scene_wind` | how much the scene wind, its gusts and wind zones add to `wind` (default 1, 0 = only `wind`) |
 | `quality` | LOD bias: 2 keeps full detail twice as far away |
 | `sim_pixels` | below this projected head height (pixels, default 24) the hair follows its rest pose instead of simulating; 0 keeps simulating at any size |
 | `roughness`, `shift`, `scatter` | hair shading |
 
-Masks come from `region_mask(surface, region, head_sphere, forward)` until heads carry painted masks. The LOD keeps every strand while the head is 600 px or more tall and falls with the square of its size below that (`select_lod`). The strands it drops thin out first: the last 10 % of the kept prefix fades to zero width at its fractional end (ADR-0998), so a moving camera changes detail without popping strands. The simulation has its own LOD (ADR-0995, `select_sim_lod`): below 100 px it runs half the substeps, with the stiffness compounded for the longer substep so each frame pulls as far (0.86 to 0.59 ms per step on the default scalp, `groom/sim_step_half`), and below `sim_pixels` the guides follow their rest pose, easing into it over about 0.15 s rather than popping (ADR-0997). `quality` and the `hair_detail` render setting scale both thresholds, and a tier is left only 25 % past its threshold. Hair that can neither show in the view nor shadow it (ADR-0996: its guide box, padded by the farthest a strand strays, is outside the view frustum, and swept along the sun direction it stays behind one plane of the view frustum cut at the sun's shadow distance) keeps simulating but is not rebuilt or drawn; when it comes back the GPU path writes both palette regions so it reappears without a motion streak.
+Masks come from `region_mask(surface, region, head_sphere, forward)` until heads carry painted masks. The LOD keeps every strand while the head is 600 px or more tall and falls with the square of its size below that (`select_lod`). The strands it drops thin out first: the last 10 % of the kept prefix fades to zero width at its fractional end, so a moving camera changes detail without popping strands. The simulation has its own LOD (`select_sim_lod`): below 100 px it runs half the substeps, with the stiffness compounded for the longer substep so each frame pulls as far (0.86 to 0.59 ms per step on the default scalp, `groom/sim_step_half`), and below `sim_pixels` the guides follow their rest pose, easing into it over about 0.15 s rather than popping. `quality` and the `hair_detail` render setting scale both thresholds, and a tier is left only 25 % past its threshold. Hair that can neither show in the view nor shadow it (its guide box, padded by the farthest a strand strays, is outside the view frustum, and swept along the sun direction it stays behind one plane of the view frustum cut at the sun's shadow distance) keeps simulating but is not rebuilt or drawn; when it comes back the GPU path writes both palette regions so it reappears without a motion streak.
 
 ## Skin binding
 
-ADR-0974. With `surface = mesh`, put the Groom on the entity that has the character's skinned `MeshRenderer` (not on the head joint). The runtime selects the triangles skinned to `bind_joint` and its children, grows the regions on them, and binds each guide root to its triangle with barycentric coordinates and a rest frame. Every frame it skins those vertices on the CPU and moves each root with its triangle, so a beard follows the jaw and scalp hair follows the head. Morph targets apply before skinning (ADR-0991): the runtime keeps each target's deltas for the vertices the roots read only, and each frame adds them with the weights the mesh renderer uses (the entity's `MorphWeights`, else its parent's, else glTF node weights, else the mesh defaults). Facial hair and brows follow expressions, and scalp hair follows brow and forehead shapes. Corrective shapes driven by joint rotations (ADR-0220) add the weights the renderer derives from the posed joints (ADR-0993). A mesh without a skin uses the entity transform. If the mesh, joint or geometry cannot be found, the groom is skipped with one warning.
+ADR-0974. With `surface = mesh`, put the Groom on the entity that has the character's skinned `MeshRenderer` (not on the head joint). The runtime selects the triangles skinned to `bind_joint` and its children, grows the regions on them, and binds each guide root to its triangle with barycentric coordinates and a rest frame. Every frame it skins those vertices on the CPU and moves each root with its triangle, so a beard follows the jaw and scalp hair follows the head. Morph targets apply before skinning: the runtime keeps each target's deltas for the vertices the roots read only, and each frame adds them with the weights the mesh renderer uses (the entity's `MorphWeights`, else its parent's, else glTF node weights, else the mesh defaults). Facial hair and brows follow expressions, and scalp hair follows brow and forehead shapes. Corrective shapes driven by joint rotations add the weights the renderer derives from the posed joints. A mesh without a skin uses the entity transform. If the mesh, joint or geometry cannot be found, the groom is skipped with one warning.
 
 ## Implementation plan
 
 | Step | Status |
 |---|---|
-| Foundation: regions, growth, interpolation, LOD, `.vgroom` (ADR-0367) | done |
-| Guide simulation (ADR-0368) | done |
-| Strand rendering and hair shading (ADR-0369) | done |
-| Physically fitted strand shading: absorption from colour, fitted TT/TRT lobes, dual scattering (ADR-0984) | done |
-| Runtime: `Groom` scene component, head-joint attachment, per-frame sim, screen-size LOD, parallel deform, serialization (ADR-0370) | done |
-| Quality-tier budgets and solid strands without TAA (ADR-0371) | done |
-| Card fallback: cards and a strand-baked atlas from the groom, posed by the guides (`make_cards`, ADR-1133) | done |
-| Clump-strand tier: one card-wide strand per clump on the same guides (`clump_strand_layer`, ADR-1133) | done |
+| Foundation: regions, growth, interpolation, LOD, `.vgroom` | done |
+| Guide simulation | done |
+| Strand rendering and hair shading | done |
+| Physically fitted strand shading: absorption from colour, fitted TT/TRT lobes, dual scattering | done |
+| Runtime: `Groom` scene component, head-joint attachment, per-frame sim, screen-size LOD, parallel deform, serialization | done |
+| Quality-tier budgets and solid strands without TAA | done |
+| Card fallback: cards and a strand-baked atlas from the groom, posed by the guides (`make_cards`) | done |
+| Clump-strand tier: one card-wide strand per clump on the same guides (`clump_strand_layer`) | done |
 | Low tiers at runtime: cards and clump strands chosen by screen size | next |
 | All-region proof on a head: scalp, brows, lashes, moustache, beard, sideburns, body | planned |
-| Skin binding: grow on the character mesh, roots follow skinned triangles (ADR-0974) | done |
-| Studio Hair panel: looks, regions, colours, shape, sim and shading controls, per-region cost and warnings (ADR-0568) | done |
-| Layers from authored curves; MIMIC Human hair locks as engine guides (ADR-1110) | done |
-| Substep-consistent solver: DFTL and bend reactions summed per substep, energy-free hair friction (ADR-1111) | done |
-| Flyaways: sparse break-away layer with lift, wander, frizz and loose sim settings (ADR-1112) | done |
-| Curve widths deal strands as locks; MIMIC lock widths drive hair density (ADR-1113) | done |
-| MIMIC fibre roots cover lock patches; parting is a line (ADR-1114) | done |
-| MIMIC baby hairs at the hairline; parting slopes into the mass (ADR-1115) | done |
-| Hair structures: plaits, rope twists, French and Dutch braids, ponytails, braided tails, buns, locs; tied guides in the simulation (ADR-1116) | done |
-| Leader guides: woven fibres ride a simulated core (ADR-1117) | done |
-| Structures on a MIMIC Human's real scalp: scalp export, skin clearance, scalp spines (ADR-1118) | done |
-| Measured curl types I-VIII (curve diameter, curl index) with `apply_curl` (ADR-1119) | done |
-| Render strands finer than guides (`render_segments` up to 255, 256-point strands) with curl-aware LOD (ADR-1120) | done |
-| Planar S-waves: `curl_flatness` 0 helix .. 1 flat wave, CPU and GPU (ADR-1124) | done |
-| Two-level clumping: sub-clumps toward seed strands inside guide clumps, CPU and GPU (ADR-1125) | done |
-| Wind eddies: divergence-free travelling turbulence sampled per point (ADR-1126) | done |
-| MIMIC hairstyle to strand groom in one call (`mimic_groom`, ADR-1127) | done |
-| MIMIC brows, lashes and beard as strand layers (`mimic_face_groom`, ADR-1128) | done |
-| Volume preservation on the friction grid (ADR-1129) | done |
-| Behaviour presets per hair type and length; wet hair for motion, shape and shading (ADR-1109) | done |
-| Guide brushes: comb, cut, length, lift, smooth, puff, clump, curl, straighten, frizz, relax, density paint (ADR-1108) | done |
+| Skin binding: grow on the character mesh, roots follow skinned triangles | done |
+| Studio Hair panel: looks, regions, colours, shape, sim and shading controls, per-region cost and warnings | done |
+| Layers from authored curves; MIMIC Human hair locks as engine guides | done |
+| Substep-consistent solver: DFTL and bend reactions summed per substep, energy-free hair friction | done |
+| Flyaways: sparse break-away layer with lift, wander, frizz and loose sim settings | done |
+| Curve widths deal strands as locks; MIMIC lock widths drive hair density | done |
+| MIMIC fibre roots cover lock patches; parting is a line | done |
+| MIMIC baby hairs at the hairline; parting slopes into the mass | done |
+| Hair structures: plaits, rope twists, French and Dutch braids, ponytails, braided tails, buns, locs; tied guides in the simulation | done |
+| Leader guides: woven fibres ride a simulated core | done |
+| Structures on a MIMIC Human's real scalp: scalp export, skin clearance, scalp spines | done |
+| Measured curl types I-VIII (curve diameter, curl index) with `apply_curl` | done |
+| Render strands finer than guides (`render_segments` up to 255, 256-point strands) with curl-aware LOD | done |
+| Planar S-waves: `curl_flatness` 0 helix .. 1 flat wave, CPU and GPU | done |
+| Two-level clumping: sub-clumps toward seed strands inside guide clumps, CPU and GPU | done |
+| Wind eddies: divergence-free travelling turbulence sampled per point | done |
+| MIMIC hairstyle to strand groom in one call (`mimic_groom`) | done |
+| MIMIC brows, lashes and beard as strand layers (`mimic_face_groom`) | done |
+| Volume preservation on the friction grid | done |
+| Behaviour presets per hair type and length; wet hair for motion, shape and shading | done |
+| Guide brushes: comb, cut, length, lift, smooth, puff, clump, curl, straighten, frizz, relax, density paint | done |
 | Studio: in-panel preview, viewport brush tool, live LOD readout | planned |
-| Head follow, grid hair friction, sag-free styling, body capsules (ADR-0981) | done |
-| Roots follow morph targets and expressions (ADR-0991) | done |
-| Volume preservation (grid pressure solve) | tried, not adopted (ADR-0991); per-point rest-density targets adopted in ADR-1129 |
-| GPU interpolation from guides (ADR-0982) | done |
+| Head follow, grid hair friction, sag-free styling, body capsules | done |
+| Roots follow morph targets and expressions | done |
+| Volume preservation (grid pressure solve) | tried, not adopted; per-point rest-density targets adopted in ADR-1129 |
+| GPU interpolation from guides | done |
 | Release benchmarks per tier on GPU hardware | planned |
-| Deep opacity map for strand sun shadows (ADR-0986) | done |
-| Anti-aliased strands: exact pixel coverage, order-independent blending (ADR-0988) | done |
+| Deep opacity map for strand sun shadows | done |
+| Anti-aliased strands: exact pixel coverage, order-independent blending | done |
 | Strand visibility buffer / software raster for far, dense hair | next |
 
 ## Shading
 
-Strands use `hair_bsdf` in `pbr.frag` (ADR-0984), a real-time fit of the Chiang et al. 2016 fibre model. The base colour is treated as the hair's multiple-scattered albedo and inverted to an absorption coefficient, so dark hair absorbs instead of being tinted. R is the cuticle reflection; TT is evaluated at the fibre centre (Frostbite 2019) with a Gaussian azimuthal lobe whose height and width are polynomials of the half difference angle and azimuthal roughness; TRT uses a narrowing sharpness term. Multiple scattering follows Zinke et al. 2008 dual scattering, with the strand shadow factor converted to an optical depth for the forward-scattered spread and fitted average forward and backward attenuations. `tools/groom/fit_hair_bsdf.py` regenerates the fits (`fit`), compares the model with the numerically integrated reference in `hair_reference.py` (`check`) and renders a hair-ball comparison (`render out.png`). Azimuthal L1 error against the reference fell from 27-65 % (previous Karis 2016 fits) to 7-18 % across blond, brown and black hair at roughness 0.25-0.7.
+Strands use `hair_bsdf` in `pbr.frag`, a real-time fit of the Chiang et al. 2016 fibre model. The base colour is treated as the hair's multiple-scattered albedo and inverted to an absorption coefficient, so dark hair absorbs instead of being tinted. R is the cuticle reflection; TT is evaluated at the fibre centre (Frostbite 2019) with a Gaussian azimuthal lobe whose height and width are polynomials of the half difference angle and azimuthal roughness; TRT uses a narrowing sharpness term. Multiple scattering follows Zinke et al. 2008 dual scattering, with the strand shadow factor converted to an optical depth for the forward-scattered spread and fitted average forward and backward attenuations. `tools/groom/fit_hair_bsdf.py` regenerates the fits (`fit`), compares the model with the numerically integrated reference in `hair_reference.py` (`check`) and renders a hair-ball comparison (`render out.png`). Azimuthal L1 error against the reference fell from 27-65 % (previous Karis 2016 fits) to 7-18 % across blond, brown and black hair at roughness 0.25-0.7.
 
-Sun shadows from strands go through a deep opacity map (ADR-0986): one sun-space map fitted to the hair in view holds the first hair's depth and the fibre count in three layers behind it (0-1 cm, 1-4 cm, the rest). Strand fragments and every other lit surface read the number of fibres n between them and the sun and take exp(-0.7 n) of its light; the hair BSDF's dual scattering uses the same n. `RenderSettings::hair_opacity_map` turns it off (strands then cast into the cascades), `hair_opacity_resolution` sets the map size. Under spot and point lights, whose shadows hold strand depth, hair takes three taps moved 2 mm, 1 cm and 3 cm toward the light (at least 1.5, 3 and 6 texels) and combines them with the same density, so hair behind hair stays lit while hair behind a solid object is shadowed (ADR-1004).
+Sun shadows from strands go through a deep opacity map: one sun-space map fitted to the hair in view holds the first hair's depth and the fibre count in three layers behind it (0-1 cm, 1-4 cm, the rest). Strand fragments and every other lit surface read the number of fibres n between them and the sun and take exp(-0.7 n) of its light; the hair BSDF's dual scattering uses the same n. `RenderSettings::hair_opacity_map` turns it off (strands then cast into the cascades), `hair_opacity_resolution` sets the map size. Under spot and point lights, whose shadows hold strand depth, hair takes three taps moved 2 mm, 1 cm and 3 cm toward the light (at least 1.5, 3 and 6 texels) and combines them with the same density, so hair behind hair stays lit while hair behind a solid object is shadowed.
 
-Strands are anti-aliased without dither (ADR-0988). Each ribbon is drawn a pixel wider than the hair, and every fragment computes the share of its pixel the fibre covers (a box filter across the strand). Fully covered fragments draw opaque in the forward pass and write depth. The rest go through four passes: the nearest strand's view distance (`hair_front`), the product of (1 - coverage) over all strands in the pixel (`hair_coverage`), the shaded colour summed with a weight of coverage times 2^(-distance behind the nearest strand / 4 mm) (`hair_accumulate`), and a composite of the weighted mean colour over the scene by the total coverage (`hair_resolve`). The weight scheme follows McGuire and Bavoil 2013, with the outer hair layer dominating as in Frostbite 2019. Thin hair is then smooth and stable from frame to frame without TAA. `RenderSettings::strand_blend` turns it off; GLES, MSAA, debug views and planar reflections keep the dithered coverage.
+Strands are anti-aliased without dither. Each ribbon is drawn a pixel wider than the hair, and every fragment computes the share of its pixel the fibre covers (a box filter across the strand). Fully covered fragments draw opaque in the forward pass and write depth. The rest go through four passes: the nearest strand's view distance (`hair_front`), the product of (1 - coverage) over all strands in the pixel (`hair_coverage`), the shaded colour summed with a weight of coverage times 2^(-distance behind the nearest strand / 4 mm) (`hair_accumulate`), and a composite of the weighted mean colour over the scene by the total coverage (`hair_resolve`). The weight scheme follows McGuire and Bavoil 2013, with the outer hair layer dominating as in Frostbite 2019. Thin hair is then smooth and stable from frame to frame without TAA. `RenderSettings::strand_blend` turns it off; GLES, MSAA, debug views and planar reflections keep the dithered coverage.
 
 ## Format
 
@@ -192,6 +192,6 @@ Strands are anti-aliased without dither (ADR-0988). Each ribbon is drawn a pixel
 
 ## Performance
 
-A full scalp (about 20 000 strands, 13 points each) deforms in about 21 ms single-threaded at -O2 on the CPU reference path. With ADR-0981 (head follow and grid hair friction on), 224 guides x 13 points step in 0.93 ms per frame and the full-scalp deform takes 17.5 ms (Release, `gamut_groom_tests`, 2-core x86-64 sandbox, GCC 15.2, single thread); the sag-free solve runs 360 such steps per layer at load, about 0.3 s. `deform_strands` processes 8 strands at a time in structure-of-arrays form so the per-point frame (two square roots and a division, most of the cost) vectorises across strands, and blends without per-weight branches: a 24 457-strand, 13-point scalp on 280 guides went from 21.2 ms to 10.6 ms single-threaded (Release -O3, same sandbox, `/tmp` benchmark of `deform_strands` over 20 frames), with positions within 1.5e-7 m of the scalar path. On devices with compute, the runtime expands render strands from the simulated guides on the GPU (`strand_deform.comp`, ADR-0982) straight into the strand palette, so only guide points are uploaded each frame and `deform_strands` remains the reference and fallback path.
+A full scalp (about 20 000 strands, 13 points each) deforms in about 21 ms single-threaded at -O2 on the CPU reference path. With ADR-0981 (head follow and grid hair friction on), 224 guides x 13 points step in 0.93 ms per frame and the full-scalp deform takes 17.5 ms (Release, `gamut_groom_tests`, 2-core x86-64 sandbox, GCC 15.2, single thread); the sag-free solve runs 360 such steps per layer at load, about 0.3 s. `deform_strands` processes 8 strands at a time in structure-of-arrays form so the per-point frame (two square roots and a division, most of the cost) vectorises across strands, and blends without per-weight branches: a 24 457-strand, 13-point scalp on 280 guides went from 21.2 ms to 10.6 ms single-threaded (Release -O3, same sandbox, `/tmp` benchmark of `deform_strands` over 20 frames), with positions within 1.5e-7 m of the scalar path. On devices with compute, the runtime expands render strands from the simulated guides on the GPU (`strand_deform.comp`) straight into the strand palette, so only guide points are uploaded each frame and `deform_strands` remains the reference and fallback path.
 
-`gamut_bench_groom` tracks these costs on the default scalp (372 guides x 13 points, 24 457 strands): `groom/sim_step` (one 60 Hz step with the head swaying and the head sphere), `groom/sim_step_144hz` (one 144 Hz frame: 0.36 ms, where 2 substeps per frame cost 0.85 ms before ADR-1000), `groom/deform_full`, `groom/deform_lod50` (half the strands, 6 segments) and `groom/cook_scalp`, each serial and on the job system. On the 2-core sandbox (Release, GCC 15.2) the step went from 1.70 ms to 1.55 ms single-threaded when the substep stopped re-placing the rest pose on every constraint iteration and applied the local-shape rotation directly (Rodrigues) instead of building a quaternion per point, then to 1.10 ms (0.80 ms on two threads) when the substep began stepping 8 guides at a time in structure-of-arrays form, bit-identical to the one-guide-at-a-time loop (checked on all 4 380 steps the groom tests take), to 0.89 ms (0.65 ms on two threads) once the row loops actually vectorised, and to 0.83 ms (0.53 ms on two threads) when the hair-friction grid computed each point's cell and trilinear weights once for the splat and the gather and ran the gather on the job system: each is a small kernel over restrict-qualified rows (a store to the current row could otherwise alias the parent row), selects are replaced by exact 0/1 blends, the near-identity snap of the local-shape rotation is a clamp-based mask, and the groom module builds with `-fno-math-errno` so square roots carry no errno branch. Integration, the shape pulls, the length fix and the head-follow transform run 4 lanes per SSE instruction; every lane is tested against every collider at once and only lanes inside one take the scalar contact response, and degenerate lanes take the scalar fallbacks; full deform went from 13.4 ms to 9.9 ms serial (7.1 ms to 5.5 ms on two threads) when each strand began blending its three guides' knots once and interpolating the blend, one lerp per point instead of three (the same value up to rounding; the GPU shader still blends per point), and the cook takes 43 ms.
+`gamut_bench_groom` tracks these costs on the default scalp (372 guides x 13 points, 24 457 strands): `groom/sim_step` (one 60 Hz step with the head swaying and the head sphere), `groom/sim_step_144hz` (one 144 Hz frame: 0.36 ms, where two substeps per frame used to cost 0.85 ms), `groom/deform_full`, `groom/deform_lod50` (half the strands, 6 segments) and `groom/cook_scalp`, each serial and on the job system. On the 2-core sandbox (Release, GCC 15.2) the step went from 1.70 ms to 1.55 ms single-threaded when the substep stopped re-placing the rest pose on every constraint iteration and applied the local-shape rotation directly (Rodrigues) instead of building a quaternion per point, then to 1.10 ms (0.80 ms on two threads) when the substep began stepping 8 guides at a time in structure-of-arrays form, bit-identical to the one-guide-at-a-time loop (checked on all 4 380 steps the groom tests take), to 0.89 ms (0.65 ms on two threads) once the row loops actually vectorised, and to 0.83 ms (0.53 ms on two threads) when the hair-friction grid computed each point's cell and trilinear weights once for the splat and the gather and ran the gather on the job system: each is a small kernel over restrict-qualified rows (a store to the current row could otherwise alias the parent row), selects are replaced by exact 0/1 blends, the near-identity snap of the local-shape rotation is a clamp-based mask, and the groom module builds with `-fno-math-errno` so square roots carry no errno branch. Integration, the shape pulls, the length fix and the head-follow transform run 4 lanes per SSE instruction; every lane is tested against every collider at once and only lanes inside one take the scalar contact response, and degenerate lanes take the scalar fallbacks; full deform went from 13.4 ms to 9.9 ms serial (7.1 ms to 5.5 ms on two threads) when each strand began blending its three guides' knots once and interpolating the blend, one lerp per point instead of three (the same value up to rounding; the GPU shader still blends per point), and the cook takes 43 ms.

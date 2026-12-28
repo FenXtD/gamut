@@ -3,7 +3,7 @@
 If you can write a screenplay, you can write a Gamut conversation. No node graph spaghetti required
 (though you can still make some if you miss it).
 
-Gamut conversations are written as screenplays in `.vdlg` text files (ADR-0350). The format is
+Gamut conversations are written as screenplays in `.vdlg` text files. The format is
 close to Yarn Spinner and Ink, so a writer can type a whole scene without a node editor.
 
 ```text
@@ -44,13 +44,13 @@ Guard (frown): Watch your tongue.
 | plain text, or `: text` | Narration (no speaker). Start with `:` when the text itself contains a colon. |
 | `#key=value` at the end of a line | Tags: voice clip, duration, camera, anything the game reads. |
 | `{expr}` | Replaced by the value of an expression. |
-| `#id=key` at the end of a line or choice | The line's string id: with a translation for `key` in the active locale, that text is shown instead (see Localization). A key has at most 16 dot-separated parts (ADR-1330). |
+| `#id=key` at the end of a line or choice | The line's string id: with a translation for `key` in the active locale, that text is shown instead (see Localization). A key has at most 16 dot-separated parts. |
 | `# name` | Starts a section. Lines before the first section form `start`. A section ends the conversation unless it jumps. |
 | `-> name`, `-> END` | Jump to a section, or end. |
 | `* text -> name` | A choice. Consecutive `*` lines form one choice group. Without `->` the conversation continues after the group. |
 | `* [if cond] text` | A choice offered only when `cond` is true. |
-| `* [once] text` | A choice offered until it has been picked once (ADR-1237); combine as `* [once if cond] text`. When every choice of a group is used up the conversation continues after it. |
-| `* [fallback] -> name` | Never shown; taken at once when no other choice of the group can be offered (ADR-1239). May have `[if]`, `[once]`, commands and content. |
+| `* [once] text` | A choice offered until it has been picked once; combine as `* [once if cond] text`. When every choice of a group is used up the conversation continues after it. |
+| `* [fallback] -> name` | Never shown; taken at once when no other choice of the group can be offered. May have `[if]`, `[once]`, commands and content. |
 | lines indented under `* text` | The choice's content: lines, branches, jumps and further (more indented) choices that play when it is picked. Afterwards the conversation follows the choice's `-> name`, or continues after the whole group. |
 | `<<set x = expr>>` | Set a variable; also `+=`, `-=`, `*=`, `/=`. After a choice (same line or indented below) it runs when that choice is picked. |
 | `<<event name>>` | Fire a game event. |
@@ -61,7 +61,7 @@ Guard (frown): Watch your tongue.
 
 ### Nested choices
 
-Indent lines under a choice to make them its content (ADR-0481). Choices inside the content form
+Indent lines under a choice to make them its content. Choices inside the content form
 a nested group; when it ends, the outer content carries on:
 
 ```text
@@ -90,7 +90,7 @@ Guard: Farewell.
 ### Once-only choices
 
 Hub conversations loop back to a menu of questions; mark the questions `[once]` so each disappears
-after it has been asked (ADR-1237), as Ink's `*` choices and Yarn Spinner's `<<once>>` do:
+after it has been asked, as Ink's `*` choices and Yarn Spinner's `<<once>>` do:
 
 ```text
 # hub
@@ -111,7 +111,7 @@ Guard: What now?
   `&&`).
 
 When every question has been asked, a `[fallback]` choice says what happens instead of showing an
-empty menu (ADR-1239), like Ink's choices without text:
+empty menu, like Ink's choices without text:
 
 ```text
 # hub
@@ -195,7 +195,7 @@ Variables persist across `start()` calls; save them with `variables()` and resto
 
 ## Conversations without code
 
-Add a **Conversation** behaviour to a character (ADR-0351) and set **Dialogue** to a `.vdlg` file
+Add a **Conversation** behaviour to a character and set **Dialogue** to a `.vdlg` file
 (or type the screenplay into **Script**). When the player comes within **Range** and presses
 Interact (E), the conversation plays in a dialogue box at the bottom of the screen: the speaker's
 name, the line typed out at **Text Speed**, and the choices (W/S or the arrow keys pick, E selects;
@@ -204,7 +204,7 @@ movement, looking, jumping, shooting and its own scripts' input are held (untick
 let it walk during the conversation).
 
 Set **Auto Advance** to a number of seconds and each line, once typed out, moves on by itself after
-that long (E still skips ahead); choices always wait for the player (ADR-1337). Narrators, barks
+that long (E still skips ahead); choices always wait for the player. Narrators, barks
 and briefings use it: the Dungeon Crawler demo's Keeper ([`dungeon_crawler`](https://github.com/FenXtD/gamut-demo-projects/tree/main/dungeon_crawler)) briefs the
 hero on every floor with `keeper:talk()` and Auto Advance, so the headless autoplay never waits.
 

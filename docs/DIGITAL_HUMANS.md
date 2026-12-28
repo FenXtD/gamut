@@ -29,7 +29,7 @@ These are foundations, not a finished digital-human solution. A generic morph ta
 
 ### 1. Strand-based hair and groom pipeline
 
-**Progress (2026-12-18):** audit done (no strand code existed; hair is ADR-0232 cards). Groom foundation landed as `engine/groom` (ADR-0367, [GROOM.md](GROOM.md)), guide simulation (ADR-0368) and strand rendering with hair shading (ADR-0369). Scene integration, LOD fallbacks, Studio and validation are open.
+**Progress (2026-12-18):** audit done (no strand code existed; hair is ADR-0232 cards). Groom foundation landed as `engine/groom` ([GROOM.md](GROOM.md)), guide simulation and strand rendering with hair shading. Scene integration, LOD fallbacks, Studio and validation are open.
 
 **Immediate engineering priority for Gamut MIMIC.** Build one reusable, first-class grooming system rather than treating hair as an ordinary static mesh or implementing separate one-off effects. The same groom representation, authoring pipeline, rendering technology, and quality controls must support scalp hair, eyebrows, eyelashes, moustaches, beards, sideburns, and body hair (including fine/short hair where appropriate). These are different groom regions and presets over a shared system, not unrelated features.
 
@@ -54,7 +54,7 @@ These are foundations, not a finished digital-human solution. A generic morph ta
 
 Treat the eyes as a complete animated and rendered subsystem.
 
-Progress: the `Eyes` component (ADR-0362, [ANIMATION.md](ANIMATION.md#eyes)) covers the blink controller (irregular, partial, double and gaze-linked blinks), saccades with micro-saccades and smooth pursuit, independent eye aim with convergence, head-eye coordination, lids that follow vertical gaze and conversation gaze. It fades out with skeleton LOD. Open: lid deformation that wraps the eyeball, eye materials, and attention and avoidance rules.
+Progress: the `Eyes` component ([ANIMATION.md](ANIMATION.md#eyes)) covers the blink controller (irregular, partial, double and gaze-linked blinks), saccades with micro-saccades and smooth pursuit, independent eye aim with convergence, head-eye coordination, lids that follow vertical gaze and conversation gaze. It fades out with skeleton LOD. Open: lid deformation that wraps the eyeball, eye materials, and attention and avoidance rules.
 
 - Natural blink controller: irregular timing, varied blink duration, partial blinks, double blinks, gaze-linked blinks, and authored overrides. Avoid a perfectly periodic timer.
 - Eyelid deformation must follow the eyeball and gaze direction, including upper/lower lid movement, eye closure, blink compression, and plausible contact at closure.
@@ -65,7 +65,7 @@ Progress: the `Eyes` component (ADR-0362, [ANIMATION.md](ANIMATION.md#eyes)) cov
 
 ### 4. Expressive facial performance and reactions
 
-Progress: the `Expression` component (ADR-0364, [ANIMATION.md](ANIMATION.md#expression)) adds 17 FACS-based emotion profiles over brows, eyes, cheeks, nose, mouth, head pose and gaze, weighted mixes, asymmetry, breathing-linked idle motion and micro expressions, and reactions (nod, shake, brow flash, think, hesitate, wince, laugh, gasp, listen). Expression, Eyes and lip sync share one face-channel resolver with a fixed order (ADR-0363), and lip sync keeps part of the emotion's mouth. Conversations drive it from line emotions. Studio: the Face panel (ADR-0569) sets emotions and mixes, plays reactions and lines and previews the face live while editing; strand hair has the Hair panel (ADR-0568). Open: authored pose libraries and expression tracks and animation-event control.
+Progress: the `Expression` component ([ANIMATION.md](ANIMATION.md#expression)) adds 17 FACS-based emotion profiles over brows, eyes, cheeks, nose, mouth, head pose and gaze, weighted mixes, asymmetry, breathing-linked idle motion and micro expressions, and reactions (nod, shake, brow flash, think, hesitate, wince, laugh, gasp, listen). Expression, Eyes and lip sync share one face-channel resolver with a fixed order, and lip sync keeps part of the emotion's mouth. Conversations drive it from line emotions. Studio: the Face panel sets emotions and mixes, plays reactions and lines and previews the face live while editing; strand hair has the Hair panel. Open: authored pose libraries and expression tracks and animation-event control.
 
 - Build an expression layer that can combine authored poses, animation clips, morph targets, procedural controls, and gameplay-driven signals.
 - Support subtle idle motion and micro-behaviours: small gaze shifts, blinks, asymmetry, breathing-linked facial movement, listening responses, and restrained expression changes.

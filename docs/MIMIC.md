@@ -3,8 +3,8 @@
 MIMIC Human is the base body every Gamut digital human starts from. It is measured, validated and
 tested to the millimetre, and it is still not as good-looking as it wants to be.
 
-MIMIC Human (ADR-0610) is Gamut's high-fidelity digital-human base model. It sits beside the
-Gamut Anatomy mannequin generator (ADR-0600) and produces the same `anatomy::Body`, so skinning,
+MIMIC Human is Gamut's high-fidelity digital-human base model. It sits beside the
+Gamut Anatomy mannequin generator and produces the same `anatomy::Body`, so skinning,
 poses, measurements, validation, face expressions, GLB export and the starter clips work on it
 unchanged.
 
@@ -16,9 +16,9 @@ TECHNOLOGY_REGISTRY.md). It doesn't stand for anything yet. Suggestions welcome.
 | | |
 |---|---|
 | Source | Meta's Momentum Human Rig (MHR) v1.2.2, LOD1, Apache-2.0 ([upstream](https://github.com/facebookresearch/MHR), [paper](https://arxiv.org/html/2511.15586)); see [third_party/mhr/NOTICE](../third_party/mhr/NOTICE) |
-| Surface | 26,809 positions (27,989 after UV seam splits), 53,614 triangles (MHR LOD1's 18,439 positions with the forefoot refined for the toes, ADR-0642, and reshaped from the MakeHuman CC0 forefoot, ADR-0647, the fingertips for the nails, ADR-0643, and the navel and nipples, ADR-0646), one closed, manifold surface with a sculpted mouth cavity and eyelids |
+| Surface | 26,809 positions (27,989 after UV seam splits), 53,614 triangles (MHR LOD1's 18,439 positions with the forefoot refined for the toes, and reshaped from the MakeHuman CC0 forefoot, the fingertips for the nails, and the navel and nipples), one closed, manifold surface with a sculpted mouth cavity and eyelids |
 | Identity | 45 components learned from scans: body 0-19, head 20-39, hands 40-44 (roughly unit variance; -3..3 covers the population) |
-| Face | 72 FACS-style expression shapes; all 52 ARKit shapes are built from them (ADR-0617) |
+| Face | 72 FACS-style expression shapes; all 52 ARKit shapes are built from them |
 | Skeleton | Gamut's 60-joint starter layout (Humanoid, fingers with three joints each, eyes, jaw, twist joints); MHR's 127-joint skin is remapped onto it |
 | Rest pose | The starter A-pose. Elbow, knee and finger hinge axes match the starter clips, so every starter clip, controller, socket and ragdoll drives a MIMIC body |
 | Joints | A regressor places each joint from the surface, so the skeleton follows identity changes (MHR's own skeleton does not) |
@@ -77,7 +77,7 @@ exactly (under 1e-6 m), except that groin vertices skinned to both legs blend th
 parameter for both sides, so lengths stay symmetric, apart from the per-side hand and finger
 proportions.
 
-`p.asymmetry` (0-2, default 0) and `p.asymmetry_seed` add natural left-right asymmetry (ADR-0648): a
+`p.asymmetry` (0-2, default 0) and `p.asymmetry_seed` add natural left-right asymmetry: a
 seeded pattern of per-side face-shape offsets, blended at the facial midline, plus per-side girth
 offsets added to `girth_side` (the dominant arm, right in about 9 of 10 patterns, is 0.4-2 % larger;
 thighs, calves, ankles and the bust differ slightly). At strength 1 the face mirror RMS is 0.6-1.0 mm,
@@ -88,7 +88,7 @@ STRENGTH[,SEED]`.
 `Girth::Bust` (`girth.bust` in `.gbody`) is not radial. MHR's 20 body components change bust
 projection by at most 1.7 cm over ±2σ, so Gamut adds two mounds, each centred on the body's own
 bust point (the most forward point 5-14 cm off the midline, 2-16 cm above the Chest joint). Positive
-values grow a breast (ADR-0644): the footprint is narrower towards the sternum than towards the armpit
+values grow a breast: the footprint is narrower towards the sternum than towards the armpit
 and is centred 1.5 cm below the bust point. The upper pole is a straight to slightly concave slope, and the
 convex lower pole ends at an inframammary fold. It is
 masked away from the arms, neck and back, and fades on surfaces that face down. A surface distance
@@ -96,22 +96,22 @@ masked away from the arms, neck and back, and fades on surfaces that face down. 
 never moves through it. +0.5 (the clamp) projects about 6 cm and adds about 7 cm of chest; −0.3
 flattens about 1.8 cm with a \((1-r^2)^2\) field. The `bust` slider drives it (+1 is about 5.4 cm) and
 so does the feminine side of `frame` (−1 reaches the clamp). The female presets (frame −0.6) stand
-4.0-4.6 cm in front of the sternum (ADR-0646), inside the published 4.3 ± 1.1 cm for young women
+4.0-4.6 cm in front of the sternum, inside the published 4.3 ± 1.1 cm for young women
 (female_chest.jpg). Generation with a bust takes about 1.5 ms instead of 0.7 ms.
 
-The chest is refined to about 1 cm edges at load (ADR-0687), but the new positions are edge
+The chest is refined to about 1 cm edges at load, but the new positions are edge
 midpoints of MHR's 15-36 mm template facets, and the identity shapes are linear, so the refined
 surface keeps those facets. Before the girths and the bust, a Taubin smoothing (16 pairs of a
 shrinking and an inflating Laplacian step, λ 0.5 and μ −0.53) runs over the front chest from 4 to
-31 cm below the neck and 15 cm either side of the midline, faded at the edges (ADR-0724). Its band
+31 cm below the neck and 15 cm either side of the midline, faded at the edges. Its band
 and weights are fixed on the template, so it is the same linear operator on every body and costs
 about 0.8 ms. Without it the old edges shaded as ridges and creases across the lower poles
 (chest_facets.jpg).
 
 MIMIC is one body. The presets are saved slider positions (`leading_male` and `leading_female` also store a designed head
-identity and face shapes, ADR-0665, comparisons: man, woman), and every slider reshapes the same mesh,
+identity and face shapes, comparisons: man, woman), and every slider reshapes the same mesh,
 so detail is checked across slider settings rather than built per body. Surface landmarks
-(ADR-0645, `mimic_body_detail.cpp`) add what the scan average smooths away: the jugular notch,
+(`mimic_body_detail.cpp`) add what the scan average smooths away: the jugular notch,
 sternocleidomastoid, clavicles and the fossae above and below them, the spinal furrow, C7, erector
 spinae, sacral dimples, the scapula's medial border, inferior angle and spine, the olecranon, the
 patella and its tendon with the hollows beside them, vastus medialis, and the malleoli with the
@@ -122,7 +122,7 @@ so sliders that add fat soften them (gone at 1.25 times the mean depth). The jug
 13 mm deep on the mean body and 8.5 mm on slim_female, and the heavy presets are unchanged
 (landmarks.jpg). The pass costs about 1.5 ms.
 
-The navel and the nipple-areola complexes (ADR-0646) sit on patches refined at load (three more
+The navel and the nipple-areola complexes sit on patches refined at load (three more
 levels around each site) and are sculpted as height fields: the navel as a funnel in a shallow dish
 with a hood over the upper rim on feminine settings and the lower rim on masculine ones (8-11 mm deep
 on the presets, deeper with soft tissue), the nipple as a flat-topped cylinder on a low areola dome
@@ -146,15 +146,15 @@ together:
 | Jaw | `jaw_width` (5 mm per side), `chin_projection` (5 mm), `chin_height` (5 mm, down), `chin_width` (2.6 mm) |
 | Mouth | `upper_lip`, `lower_lip` (2.4 mm pout), `mouth_width` (2.6 mm per corner) |
 | Brow | `brow_ridge` (2.9 mm), `forehead` (4 mm) |
-| Eyes | `eye_spacing` (3 mm per eye), `eye_height` (3 mm), `eye_depth` (3 mm back), `eye_tilt` (canthal tilt, 1/6 rad, 3 mm peak), `eye_size` (8 % larger eyeball and eye region), `eye_open` (lid aperture: upper lid up 2.5 mm, lower lid down, eyeball unchanged; ADR-0679) |
-| Eyelids | `lid_fold` (+1: a full upper lid, 2.6 mm forward over the crease, with an epicanthic fold over the inner canthus and the baked crease gone, as in many East Asian faces; -1: a hollow, deep-set lid, 2.4 mm back, with a higher, deeper crease; ADR-0734) |
-| Nose detail | `nostril_flare` (2.4 mm per side), `nose_tip` (2.6 mm up, rotating the tip), `nose_hump` (3 mm; ADR-0735) |
-| Mouth detail | `mouth_corners` (2 mm up), `mouth_height` (3 mm up), `philtrum` (1 mm deeper; ADR-0735) |
-| Face detail | `cheek_hollow` (3 mm in), `chin_cleft` (1.2 mm), `temples` (2.8 mm out), `double_chin` (3.2 mm; ADR-0735) |
-| Age | `face_age` (+1: soft tissue of about 75 — jowls 3.6 mm down beside the chin, the malar pad 3 mm lower, thinner lips set back with a longer upper lip and down-turned corners, lower-lid bags, a lower outer brow, hollow temples and a drooping nose tip; -1 lifts and fills the same regions; 4.2 mm peak; ADR-0793). Pair it with `look.age` (ADR-0720) for the skin |
-| Ears | `ear_size` (15 % larger about the ear's root, 6.4 mm peak), `ear_protrusion` (+1 turns the ear 15 degrees off the head, -1 lays it flatter; about 10 mm peak; ADR-0733) |
+| Eyes | `eye_spacing` (3 mm per eye), `eye_height` (3 mm), `eye_depth` (3 mm back), `eye_tilt` (canthal tilt, 1/6 rad, 3 mm peak), `eye_size` (8 % larger eyeball and eye region), `eye_open` (lid aperture: upper lid up 2.5 mm, lower lid down, eyeball unchanged) |
+| Eyelids | `lid_fold` (+1: a full upper lid, 2.6 mm forward over the crease, with an epicanthic fold over the inner canthus and the baked crease gone, as in many East Asian faces; -1: a hollow, deep-set lid, 2.4 mm back, with a higher, deeper crease) |
+| Nose detail | `nostril_flare` (2.4 mm per side), `nose_tip` (2.6 mm up, rotating the tip), `nose_hump` (3 mm) |
+| Mouth detail | `mouth_corners` (2 mm up), `mouth_height` (3 mm up), `philtrum` (1 mm deeper) |
+| Face detail | `cheek_hollow` (3 mm in), `chin_cleft` (1.2 mm), `temples` (2.8 mm out), `double_chin` (3.2 mm) |
+| Age | `face_age` (+1: soft tissue of about 75 — jowls 3.6 mm down beside the chin, the malar pad 3 mm lower, thinner lips set back with a longer upper lip and down-turned corners, lower-lid bags, a lower outer brow, hollow temples and a drooping nose tip; -1 lifts and fills the same regions; 4.2 mm peak). Pair it with `look.age` for the skin |
+| Ears | `ear_size` (15 % larger about the ear's root, 6.4 mm peak), `ear_protrusion` (+1 turns the ear 15 degrees off the head, -1 lays it flatter; about 10 mm peak) |
 
-`p.face_side` (ADR-0723) sets the sides apart, as `girth_side` does for the limbs: the face's left
+`p.face_side` sets the sides apart, as `girth_side` does for the limbs: the face's left
 half (+x) takes `face + face_side` and its right half `face - face_side`, each -0.5 .. 0.5, blended
 across the midline (`face_side.<name>` in `.gbody`, `faceside=name:v,...` in `mimic_look`). The
 eye-region shapes move each eye joint on its own side; the eyeball's size stays shared.
@@ -166,17 +166,17 @@ ellipse in the face plane gated by depth so the field follows the surface. The e
 of the head and the joints never move; the eyes, lashes, brows and mouth interior are fitted
 afterwards and follow. In `.gbody` it is `face.<name>`; on the command line
 `gamut body --model mimic --face-shape nose_width=0.5,chin_projection=-0.3`. The four eye shapes
-(ADR-0631) are different: they move the eye joints, and each eye's lids and socket move with the
+ are different: they move the eye joints, and each eye's lids and socket move with the
 eyeball as one piece (a rigid 17 mm core blending out by 30 mm), so the lids keep clearing the eye.
-`eye_size` (ADR-0636) scales the same region about the eye joint and grows the eyeball with it, so
+`eye_size` scales the same region about the eye joint and grows the eyeball with it, so
 the lids still rest on it. The lid fold is one control (no separate crease height or epicanthus strength), and the ears have size and protrusion only (no pointed ear).
 
-The `face_character` slider (ADR-0639, -1 feminine .. +1 masculine) changes the face's sex
+The `face_character` slider (-1 feminine .. +1 masculine) changes the face's sex
 characteristics on its own, independent of the body's Frame: head shape from MHR's identity space
 plus the eye, nose, jaw, chin, lip, cheekbone and brow-ridge face shapes and the brow groom. The
 female presets carry -0.5.
 
-### GNM head shape (ADR-1361)
+### GNM head shape
 
 `p.gnm` carries Google's GNM v4.0 head space onto MIMIC's head, so its 113 scan-learned skull and
 face components can be combined with MHR's identity and every MIMIC face system.
@@ -190,7 +190,7 @@ scale and offset in closed form. Each MIMIC head position (Head, Jaw and eye ski
 is then tied to its closest point on GNM's skin. `mimic::gnm_fit()` reports the result: 5,749
 positions, 95.5 % of them trusted (within 3 mm with agreeing normals, fading out at 12 mm), 1.44 mm
 RMS, scale 1.014 and pitch -0.19°. The match also compares how each point moves under jawDrop and
-the two eye closures in both models (ADR-1362), so where the closed lips and lids touch, lower lip
+the two eye closures in both models, so where the closed lips and lids touch, lower lip
 binds to lower lip and upper lid to upper lid.
 
 For a body, every tied position moves by GNM's offset at its point, rotated and scaled to the
@@ -212,7 +212,7 @@ head, Reset GNM and a slider per head component), and on the command line
 prints the names and the fit). The design tools treat them as part of the Head feature: `mix()`,
 `inherit()` and `exaggerate()` blend them, and `random()` leaves them at 0.
 
-### GNM expressions (ADR-1362)
+### GNM expressions
 
 `p.facs_source = mimic::FacsSource::Gnm` makes the face move like GNM. `facs()` and so
 `expressions()`, the GLB morph targets, live faces and the face rig take their skin shapes from
@@ -234,9 +234,9 @@ with `p.gnm` for a GNM head that also moves like GNM.
 
 ### Brows
 
-`p.brows` (a `BrowShape`, ADR-0630) grooms the strand eyebrows: `density` (0.2 .. 1.6 times 650
+`p.brows` (a `BrowShape`) grooms the strand eyebrows: `density` (0.2 .. 1.6 times 650
 hairs per brow), `thickness` (0.5 .. 1.4), `arch` (-1 flat .. 1 high; 4 mm rise at 0), `length`
-(0.6 .. 1.5 times the hair length), `height` (-1 .. 1: the whole brow 5 mm lower .. higher, ADR-0690)
+(0.6 .. 1.5 times the hair length), `height` (-1 .. 1: the whole brow 5 mm lower .. higher)
 and `tail` (-1 .. 1: the lateral end 3 mm higher .. lower). The painted brow under the strands follows the same arc. In
 `.gbody` it is `brow.<name>`, in the Creator the Brows card, and on the command line
 `gamut body --model mimic --brows density=0.6,arch=0.5`.
@@ -251,7 +251,7 @@ same hair count. The painted under-tone follows each side's arc. In `.gbody` it 
 `--brow-side arch=0.3,height=0.2`. The design tools treat it as an asymmetry channel: Mirror
 symmetric clears it, Flip negates it and `random()` leaves it at 0.
 
-### Genitals (ADR-0790)
+### Genitals
 
 `p.genitals` (a `Genitals`) adds anatomical female external genitalia, the perineum and the anal
 verge. It is **off by default** (`vulva` 0): the groin keeps the scan template's smooth surface.
@@ -264,7 +264,7 @@ published adult averages (labia majora about 80 mm, labia minora about 42 mm lon
 on are built on a refined-groin variant of the template (62,798 vertices instead of 55,745), so
 their topology differs from the same body with it off; bodies without it are unchanged.
 
-### Render subdivision (ADR-0791)
+### Render subdivision
 
 `subdivide(body, levels, &stencil)` turns the 25-40 mm cage into a smooth render mesh, as the
 SubD levels of Character Creator and Daz Genesis do. Level 1 quadruples the skin, eye sockets and mouth
@@ -307,14 +307,14 @@ other measurement moves more than 15 % of that (shoulder width 7 %, arm length 1
 `bodybuilder`, `tall_lean`, `petite`, `stocky`, `long_limbed`). `mimic::random(seed, spread)` is a
 reproducible Generate: identity components drawn from \(N(0, 0.8\,\mathrm{spread})\) and clamped to
 ±2.5σ, plus small symmetric proportion changes, face shapes from \(N(0, 0.3\,\mathrm{spread})\)
-clamped to ±0.8, a brow groom around the default (ADR-0630), and natural asymmetry at strength 1
-with its own pattern seed (ADR-0648). These later draws come after the body's, so a seed's identity
+clamped to ±0.8, a brow groom around the default, and natural asymmetry at strength 1
+with its own pattern seed. These later draws come after the body's, so a seed's identity
 and proportions are what they were before face shapes existed.
-`mimic::random_look(seed, keep)` (ADR-0632) is the matching random appearance: skin tone, warmth,
+`mimic::random_look(seed, keep)` is the matching random appearance: skin tone, warmth,
 flush, freckles, stubble, iris and hair colours weighted by the tone, and a hair style, length and
 density (`gamut body --random-look SEED`).
 
-### Creator and CLI coverage (ADR-1363)
+### Creator and CLI coverage
 
 Every MIMIC control is reachable from the Creator and from `gamut body --model mimic`:
 
@@ -323,14 +323,14 @@ Every MIMIC control is reachable from the Creator and from `gamut body --model m
 | Detail sliders (`areola`, `nipple`, `navel`, `landmarks`, `ptosis`) | Detail card | `--slider` |
 | Limb asymmetry sliders (`upper_arm_side` ... `hand_side`) | Limb sides card | `--slider` |
 | `SkinDetail` fields no slider drives (`cleavage`, `bust_height`, `glutes`) | rows in the Detail card | `--detail name=value` |
-| Per-side face shapes (`face_side`, ADR-0723) | Face card, Per side checkbox: a left-minus-right row under each shape (rows already set always show) | `--face-side name=value` |
-| Genitals (ADR-0790, adults only) | Anatomical detail card, collapsed; the shape rows appear once Anatomical detail is above 0 | `--genitals name=value` |
+| Per-side face shapes (`face_side`) | Face card, Per side checkbox: a left-minus-right row under each shape (rows already set always show) | `--face-side name=value` |
+| Genitals (adults only) | Anatomical detail card, collapsed; the shape rows appear once Anatomical detail is above 0 | `--genitals name=value` |
 
 `mimic::detail_controls()` lists the ten `SkinDetail` fields with their `.gbody` names, labels and
 whether a slider also drives them (`slider`). `gamut body --list --model mimic` prints it and the
 genital controls.
 
-### Heritage (ADR-0792)
+### Heritage
 
 `mimic::heritage_design(mix)` and `mimic::heritage_look(mix, keep)` make a whole person from a mix
 of ancestral regions, for users who do not sculpt. `mimic::heritages()` lists 15: West, East,
@@ -368,7 +368,7 @@ file.
 
 ### Eyes
 
-Every MIMIC body has open eyes (ADR-0611). The skin's flat eye covers are removed. Each opening is
+Every MIMIC body has open eyes. The skin's flat eye covers are removed. Each opening is
 closed behind the lids by a socket, and a procedural eyeball sits in it. The eyeball has a
 sclera, an iris with a pupil, and a clear corneal lens. It is skinned to `Eye.L` or `Eye.R`, so
 turning those joints aims the eyes. All of this geometry is Gamut's own; none of it comes from
@@ -389,7 +389,7 @@ MHR or MetaHuman.
 
 ### Mouth
 
-Every MIMIC body has an open mouth with teeth, gums and a tongue (ADR-0612). All of it is
+Every MIMIC body has an open mouth with teeth, gums and a tongue. All of it is
 procedural Gamut geometry built from tables of human dental anatomy; nothing is taken from MHR,
 MetaHuman or Humanoit's meshes.
 
@@ -447,14 +447,14 @@ FACS mix behind one ARKit shape.
 
 ## Materials
 
-`mimic::bake_materials(body, look, options)` (ADR-0613) paints the skin and eyes for a body and
+`mimic::bake_materials(body, look, options)` paints the skin and eyes for a body and
 binds the maps to its parts; `write_glb` then embeds them as PNGs.
 
-Whether or not maps are baked, `write_glb` gives MIMIC materials glTF extension profiles (ADR-0619):
+Whether or not maps are baked, `write_glb` gives MIMIC materials glTF extension profiles:
 `KHR_materials_diffuse_transmission` (subsurface light) on the skin, sclera, caruncle, mouth
 cavity, gums, tongue and teeth, and `KHR_materials_clearcoat` (a wet film) on the sclera, cornea,
 tear line, caruncle and mouth parts. They are listed as used, not required, so other viewers show
-the base material. The eye occlusion (ADR-0618) is three dark translucent parts,
+the base material. The eye occlusion is three dark translucent parts,
 `eye_occlusion`, `eye_occlusion_mid` and `eye_occlusion_outer`, after the caruncle.
 
 ```cpp
@@ -473,26 +473,26 @@ All of it is generated from 3D noise and landmarks found on the body; no image d
 2048² the face has about 0.4 mm per texel, so pores fade out; use 4096² for close-ups (about 9 s
 on a 2-core machine). Review with `tools/anatomy/review/mimic_look.cpp`.
 
-### Limb muscles (ADR-0698)
+### Limb muscles
 
 Arms and legs carry muscle bellies and the grooves between them: the deltoid's three heads, biceps,
 brachialis and triceps, the forearm extensors and flexors, the quadriceps, sartorius line, IT band,
 hamstrings and adductors, and the calf's gastrocnemius heads, soleus and tibialis. They are placed
 around bones from the body's joints and gated by skin weights. `SkinDetail::muscle` (`detail.muscle`,
 -1..1) sets the definition; the Muscle slider drives it, and torso fat fades it. The back carries the
-trapezius, infraspinatus, teres major and latissimus dorsi as landmarks (ADR-0699).
+trapezius, infraspinatus, teres major and latissimus dorsi as landmarks.
 
-### Skin age (ADR-0720)
+### Skin age
 
 `SkinLook::age` (`look.age`, 0..1, `age=` in `mimic_look`) ages the skin maps: 0 is a young adult
 (the bake is unchanged), 1 about 75. The bake composes the body's own expression wrinkle maps
-(ADR-0696) into the base normal map at fixed fractions (forehead about half, crow's feet 0.65, smile
+ into the base normal map at fixed fractions (forehead about half, crow's feet 0.65, smile
 lines 0.55, frown and lip lines 0.4), raises crease strength by up to 60 %, coarsens pores and fine
 lines, darkens under the eyes, adds solar lentigines on the face and the backs of the hands and makes
 the colour slightly sallower and more mottled. Shape does not change: there are no jowls, eye bags,
 thinner lips or loose neck skin. Comparison: docs/images/mimic/skin_age_2026-12-24.jpg.
 
-### Creases, veins and moles (ADR-0697)
+### Creases, veins and moles
 
 The skin bake also carries the body's fine detail: palm lines and the fine palmar crease network,
 finger, wrist, inner-elbow, knee and ankle creases, loose wrinkles over the knuckles, elbow and
@@ -501,7 +501,7 @@ moles. They are placed from the body's joints and gated by skin weights, so they
 and never paint across limbs. `SkinLook::creases` (0..2) scales their depth and `SkinLook::moles`
 (0..3) the mole density; 0 for both gives the plain skin.
 
-### Wrinkle maps (ADR-0696)
+### Wrinkle maps
 
 `mimic::bake_wrinkles(body)` (or `BakeOptions::wrinkles = true`) adds expression wrinkles as
 MetaHuman-style animated maps: `SkinNormalWM1..3` and `SkinColorCM1..3` (the skin maps with
@@ -512,7 +512,7 @@ region weights with `mimic::wrinkle_weights` and blends
 `lerp(lerp(lerp(base, WM1, f1), WM2, f2), WM3, f3)`; `mimic::compose_wrinkles` does it on the CPU.
 The GLB lists the textures and regions in the skin material's `extras.gamut_wrinkles`.
 Gamut's importer reads them, and the renderer blends the maps on the GPU every frame from the
-face's morph weights (ADR-1381): a built-in surface shader on the skin takes the sixteen region
+face's morph weights: a built-in surface shader on the skin takes the sixteen region
 weights (`assets::wrinkle_shader_params`) and samples WM, CM and the masks from three texture
 arrays. Faces at rest cost four mask fetches; OpenGL ES and crowds draw without wrinkles.
 
@@ -530,7 +530,7 @@ Review: `mimic_look out.ppm wrinkles=1 expr=browInnerUp:1`.
 
 ## Hair
 
-`mimic::add_hair(body, options)` (ADR-0622) grows hair cards on the body's own scalp. Call it after
+`mimic::add_hair(body, options)` grows hair cards on the body's own scalp. Call it after
 `generate` and before `bake_materials` and `build_lods`:
 
 ```cpp
@@ -556,8 +556,8 @@ shade as one mass, and short cards end in the atlas's staggered tips. Review ren
 Since ADR-0638 the groom is parametric. `HairOptions::style` takes twelve styles (`Crop`,
 `SidePart`, `Bob`, `Long`, `Buzz`, `SlickBack`, `Curly`, `Afro`, `Wavy`, `Ponytail`, `Pixie` or
 `None`) and `HairOptions::shape` (a `HairShape`, also `Look::hair`) adjusts any of them with 20
-controls (21 since ADR-0640) listed by `mimic::hair_controls()`: length per region (`top`, `fringe`, `sides`, `back`,
-`fade`), combing (`part`, `sweep`, `volume`, `gravity`, and `frame` to bring side hair forward round the face, ADR-0640), texture (`curl`, `curl_size`,
+controls (21 in all) listed by `mimic::hair_controls()`: length per region (`top`, `fringe`, `sides`, `back`,
+`fade`), combing (`part`, `sweep`, `volume`, `gravity`, and `frame` to bring side hair forward round the face), texture (`curl`, `curl_size`,
 `frizz`, `width`), hairline (`hairline`, `recession`, `crown`) and colour (`grey`, `roots`, `tips`).
 A negative `sweep` combs forward into bangs cut above the eyes. In `.gbody` files they are
 `hair.<control> value`.
@@ -571,35 +571,35 @@ moves rigidly with its root triangle, so the beard follows the jaw and mouth exp
 
 Face and tongue joints: `gamut body --model mimic --face-joints` adds the 52 face joints of
 ADR-1122 (brows, lids, cheeks, nose, lips, chin, jaw line) and a four-joint tongue chain,
-TongueRoot > Tongue1 > Tongue2 > TongueTip under Jaw (ADR-1131), so faces and speech can be posed
+TongueRoot > Tongue1 > Tongue2 > TongueTip under Jaw, so faces and speech can be posed
 with bones as well as with the FACS shapes. The rest pose is unchanged. Bodies carry up to eight
-skin influences per vertex (ADR-1132); the GLB writes the second four as `JOINTS_1`/`WEIGHTS_1`.
+skin influences per vertex; the GLB writes the second four as `JOINTS_1`/`WEIGHTS_1`.
 Add `--face-detail` for 27 more face joints (a second lip ring, inner lip corners, cheekbones,
-temples, nose wings, lid creases, under-eyes, philtrum, chin tip, jaw angles; ADR-1135): 79 face
+temples, nose wings, lid creases, under-eyes, philtrum, chin tip, jaw angles): 79 face
 joints, 143 joints in the body, and the ARKit joint fit captures 62 % of the shapes' motion
-instead of 56 %. The tongue chain joins that fit, so `tongueOut` is a bone pose (ADR-1134).
+instead of 56 %. The tongue chain joins that fit, so `tongueOut` is a bone pose.
 
 Strand hair: the cards above are for real-time LODs. For the engine's strand groom,
-`groom::mimic_groom(body, hair)` (ADR-1127) and `groom::mimic_face_groom(body)` (ADR-1128) build the
+`groom::mimic_groom(body, hair)` and `groom::mimic_face_groom(body)` build the
 same hairstyle, brows, lashes and beard as simulated strands. From the command line,
 `gamut body out.glb --model mimic --hair afro --beard short --groom out.vgroom` writes them as one
-`.vgroom` (ADR-1130; `--groom-density` sets the scalp strands per cm², 150 by default).
+`.vgroom` (`--groom-density` sets the scalp strands per cm², 150 by default).
 
 ## Live expressions
 
-`ExpressionEvaluator ev(body, shapes); ev.evaluate(weights);` (ADR-0624) is the per-frame path for
+`ExpressionEvaluator ev(body, shapes); ev.evaluate(weights);` is the per-frame path for
 captured faces, lip sync and previews. It evaluates all 52 ARKit channels in about 0.9 ms on one
 core, or 0.5 ms with `ev.evaluate(weights, &job_system)`. Results are within 2 µm of
 `apply_expressions`, and `ev.touched()` lists the vertices that can change.
 
-### Face rig contract (ADR-0730)
+### Face rig contract
 
-What the engine's face layers (Expression, Eyes, LipSync; ADR-0362..0364) and any other driver
+What the engine's face layers (Expression, Eyes, LipSync;..0364) and any other driver
 can rely on, for every MIMIC body:
 
 | Part | Contract |
 |---|---|
-| Morph targets | The 52 ARKit names of `anatomy::expression_names()` on the skin mesh (GLB `extras.targetNames`), ARKit spelling: `eyeBlinkLeft`, `mouthSmileRight`, `jawOpen`, `tongueOut`. Left means the character's left (+X). Pose correctives follow as `corrective_<pose>`, unless the GLB carries the run-time network (ADR-1378). |
+| Morph targets | The 52 ARKit names of `anatomy::expression_names()` on the skin mesh (GLB `extras.targetNames`), ARKit spelling: `eyeBlinkLeft`, `mouthSmileRight`, `jawOpen`, `tongueOut`. Left means the character's left (+X). Pose correctives follow as `corrective_<pose>`, unless the GLB carries the run-time network. |
 | Range and neutral | Weights 0..1; 0 is the neutral face. Shapes add linearly (`apply_expressions`, `ExpressionEvaluator`). |
 | Joints | `Head`, `Neck`, `Jaw`, `Eye.L`, `Eye.R` of the 60-joint starter layout. The body faces +Z with +Y up; joint rest rotations are the starter layout's. |
 | Gaze | Turn `Eye.L` / `Eye.R`: the sclera, iris, pupil and cornea are skinned to them. `eyeLook*` shapes also turn the eyeball and add lid follow; use one or the other, not both. |
@@ -609,22 +609,22 @@ can rely on, for every MIMIC body:
 What each layer drives on MIMIC (`gamut_mimic_face_rig_tests`):
 
 - Expression: every channel. `nasolabialDeepen` and `mouthPlatysma` have no ARKit shape, so on a
-  face without targets of those names they drive ARKit shapes instead (ADR-1366): nasolabial as
+  face without targets of those names they drive ARKit shapes instead: nasolabial as
   0.5 `cheekSquint`, 0.35 `mouthUpperUp` and 0.15 `noseSneer`, platysma as 0.6 `mouthStretch`,
   0.4 `mouthLowerDown` and 0.3 `mouthFrown`, per side. Change the emotion with `set_emotion`.
 - Eyes: `eyeBlink*` and `eyeWide*`, and the eye, head and neck joints. With
-  `EyesComponent::look_shapes` (ADR-1366) it aims the eyes through `eyeLook*` instead and leaves
+  `EyesComponent::look_shapes` it aims the eyes through `eyeLook*` instead and leaves
   the eye joints at rest, so MIMIC's sculpted lid follow moves with a gaze it drives: each eye's
   pitch over `look_up_degrees` (22) or `look_down_degrees` (25) and yaw over `look_side_degrees`
   (28, out for the eye on the side it turns to, in for the other) become the weights, and the
   generic `lids_follow` droop is off. Use it on MIMIC characters.
 - LipSync: `jawOpen`, `mouthClose`, `mouthFunnel`, `mouthPucker`, both rolls, `tongueOut` and
   the sided smile, stretch, upper-up, lower-down and press shapes (the ARKit `Left`/`Right`
-  names since ADR-0730; before, only `_L`/`_R` names matched and these ten stayed at 0).
+  names now; before, only `_L`/`_R` names matched and these ten stayed at 0).
 
 ## Soft tissue
 
-`tissue::Simulator sim(body, tissue::default_profile());` (ADR-0625, `gamut/anatomy/tissue.hpp`)
+`tissue::Simulator sim(body, tissue::default_profile());` (`gamut/anatomy/tissue.hpp`)
 adds secondary motion after skinning: call `sim.step(dt, positions, normals)` each frame with the
 skinned vertices and it adds a small, damped lag to belly, hips, chest, thighs, calves, upper arms
 and jowls (3 to 12 mm in the conservative default). A few dozen springs are spread smoothly over
@@ -634,19 +634,19 @@ tissue depth, frequency, damping, inertia, gravity sag, maximum offset and handl
 stylised characters can opt in to different motion. `set_quality(Off/Low/Medium/High)` and
 `set_significance(0..1)` scale or fade it per character.
 
-Regions can be limited and switched (ADR-0742). `mask belly` in a region multiplies its coverage by a
+Regions can be limited and switched. `mask belly` in a region multiplies its coverage by a
 named per-vertex mask passed to `Simulator(body, profile, masks)`. Masks are text (`tissue::to_text` /
 `parse_mask`) or built with `tissue::sphere_mask(body, name, centre, radius, feather)`. A region whose
 mask is missing binds nothing (`stats().missing_masks`). `enabled 0` ships a region off for opt-in, and
 `sim.set_region_enabled("abdomen", true)` fades it in or out over about 0.25 s.
 
-Distance and budgets (ADR-0743): pass the character's projected height each frame,
+Distance and budgets: pass the character's projected height each frame,
 `sim.set_view_pixels(tissue::projected_pixels(1.8f, distance, fov, viewport_h))`. The profile's
 `view_pixels 60 240` fades the response below 240 px and stops simulating under 60 px, restarting only
 above 69 px. `budget_frames 30` turns `budget_ms` into a hard limit: after 30 steps over it the character
 fades out (`stats().budget_off`) until `reset_budget()` or `set_quality()`.
 
-Review scenes (ADR-0744): `tools/anatomy/review/mimic_tissue.cpp OUT_DIR [seed=N]` runs rest, walk, a dead
+Review scenes: `tools/anatomy/review/mimic_tissue.cpp OUT_DIR [seed=N]` runs rest, walk, a dead
 reversal, a jump and a head shake with jaw chatter under off, conservative and lively profiles. On the mean
 body, the conservative profile peaks at 11-12 mm at stops and landings (the cap) and settles in about
 0.3 s, the face moves 1.3 mm, and a step costs 0.2-0.35 ms. Rows are scenes and columns are profiles:
@@ -654,7 +654,7 @@ body, the conservative profile peaks at 11-12 mm at stops and landings (the cap)
 
 
 
-Tissue does not sink into the rest of the body (ADR-0627). A profile names colliders, joint chains
+Tissue does not sink into the rest of the body. A profile names colliders, joint chains
 whose skinned skin is sampled each step, and each region lists the colliders it may touch:
 
 ```
@@ -673,7 +673,7 @@ off each other; contacts flatten into a soft patch. `sim.stats()` reports collid
 
 ## Captured motion
 
-`gamut::anatomy::capture` (ADR-0623, `gamut/anatomy/capture.hpp`) puts recorded performances on
+`gamut::anatomy::capture` (`gamut/anatomy/capture.hpp`) puts recorded performances on
 any generated body:
 
 ```cpp
@@ -700,13 +700,13 @@ gamut body hero.glb --model mimic --mocap take.bvh --face take.csv --clip-name T
 RGB MoCap (a free Blender add-on that turns one video into a BVH and a face track) is the
 cheapest way to get both files; its BVH and Live Link CSV or TXT face export load unchanged.
 
-FBX takes (Mixamo, Rokoko, Blender, Maya, MotionBuilder) load the same way (ADR-1140):
+FBX takes (Mixamo, Rokoko, Blender, Maya, MotionBuilder) load the same way:
 `capture::parse_fbx(bytes, {.take = "Take 001"})` returns a `Bvh` whose rest pose is the file's
 static pose, in metres with +Y up, so `retarget()` and its options apply unchanged. On the command
 line `--mocap take.fbx` picks the first animated take, or the one named by `--mocap-take`.
 
 Captured feet slide: the actor's proportions differ from the body's and retargeting turns joints
-only. `capture::fix_foot_contacts(body, clip)` (ADR-1142) finds the frames where each foot is
+only. `capture::fix_foot_contacts(body, clip)` finds the frames where each foot is
 planted (ankle within 4 cm of its lowest point in the clip and slower than 0.3 m/s, with 1.5×
 hysteresis before it lifts) and pins the ankle there with two-bone leg IK, easing in and out over
 0.1 s and lowering the hips where a pin is out of reach. Only the hips height and the thigh, shin and
@@ -720,7 +720,7 @@ gamut body hero.glb --model mimic --mocap take.bvh --mocap-feet
 It prints how many contacts it pinned, the largest slide before and after, and how far it lowered
 the hips.
 
-The balls of the feet are pinned too (ADR-1164, `ContactOptions::toes`, on by default):
+The balls of the feet are pinned too (`ContactOptions::toes`, on by default):
 `detect_toe_contacts` finds the spans where each `Toe` joint is planted, with the same thresholds
 measured against its own lowest height, and while one is planted the ankle is aimed where the
 ball stays on its pin. A flat foot is held either way; at heel-off the ankle's contact ends but the
@@ -729,7 +729,7 @@ through the blend, pushing the ball into the floor. A second line reports the to
 their slide.
 
 For `root_motion` states, split the travel off the hips with
-`capture::extract_root_motion(body, clip)` (ADR-1161). It puts a trajectory on the floor under the
+`capture::extract_root_motion(body, clip)`. It puts a trajectory on the floor under the
 hips (their path at y = 0 and their heading, smoothed over 0.3 s, with the first and last frames
 exactly under the hips) and leaves the sway and pelvis twist on the hips, so the world pose of every
 joint is unchanged. The GLB writes the trajectory on the character's root node, the parent of
@@ -751,7 +751,7 @@ left relative to it. `--in-place` (which removes the travel) and `--mocap-root` 
 
 Live Link Face on an iPhone streams one UDP packet per tracked frame (port 11111 by default).
 `capture::LiveFaceReceiver` listens for them and `capture::LiveFaceRecorder` turns them into the
-same `FaceTrack` a CSV file gives (ADR-1162), so a live take plays on a clip through `add_face`:
+same `FaceTrack` a CSV file gives, so a live take plays on a clip through `add_face`:
 
 ```cpp
 using namespace gamut::anatomy::capture;
@@ -780,7 +780,7 @@ and the current `jawOpen`); `--subject` picks one phone when several stream to t
 `--frames N` stops after N recorded frames.
 
 In the Studio, select the character and open the Face panel's Live face section. Pick the port
-and press Connect Live Link Face (ADR-1387). While editing, it runs through the face preview, so
+and press Connect Live Link Face. While editing, it runs through the face preview, so
 nothing is saved; during Play it drives the running character. The panel shows the packets
 received, the subject and how many blend shapes the stream drives.
 
@@ -792,14 +792,14 @@ but not applied to the head or eye joints yet.
 
 Phone tracking jitters a little while the face is still. `capture::LiveFaceSmoother` filters
 each frame in place before it is shown or recorded, and `capture::smooth_face(track)` does the
-same to a recorded track (ADR-1163). Both use the One Euro filter, whose cutoff rises with speed:
+same to a recorded track. Both use the One Euro filter, whose cutoff rises with speed:
 on a test channel with sensor noise it removes about three quarters of the jitter at rest and
 keeps 96 % of a blink's height, two frames behind at 60 fps. Lower `min_cutoff` for a calmer
 face, raise `beta` if fast moves look late.
 
 ## LODs
 
-`mimic::build_lods(body)` (ADR-0620) adds four levels to `body.lods`: index lists over the same
+`mimic::build_lods(body)` adds four levels to `body.lods`: index lists over the same
 vertices (skin, UVs and expressions are shared), one range per part. `write_glb` then exports them
 as the optional `MSFT_lod` extension with suggested screen coverage; from the command line,
 `gamut body --model mimic --lods`. Review one level with `mimic_look lod=N`.
@@ -814,7 +814,7 @@ as the optional `MSFT_lod` extension with suggested screen coverage; from the co
 
 The errors above are at rest. The levels share LOD 0's morph targets, so a shape can stretch a
 collapsed edge: on a rest-only bake, LOD1 reaches 4.7 mm in `tongueOut`. Pass the expressions to keep
-LOD 1-3 within their error in every shape (ADR-0745); `gamut body --lods` does this:
+LOD 1-3 within their error in every shape; `gamut body --lods` does this:
 
 ```cpp
 const auto shapes = expressions(body);
@@ -827,10 +827,10 @@ auto worst = mimic::lod_expression_errors(body, shapes, 0); // per shape, metres
 The worst expression error is then 0.81 mm at LOD1, 1.89 mm at LOD2 and 4.54 mm at LOD3, with the same
 triangle counts.
 
-The Character Creator's Save with "Baked LODs" passes the expressions the same way (ADR-1369).
+The Character Creator's Save with "Baked LODs" passes the expressions the same way.
 
 Each level node in the GLB carries its measured `max_error` in metres as `extras.gamut_lod_error`.
-Gamut's glTF importer reads `MSFT_lod` (ADR-1369). A level whose primitives reuse LOD 0's
+Gamut's glTF importer reads `MSFT_lod`. A level whose primitives reuse LOD 0's
 `POSITION` accessors, as MIMIC's do, becomes LOD 0's own `MeshLod` list (that primitive's indices
 in each level), and the level is not imported as a mesh. The renderer then switches at the measured
 error rather than at levels the importer simplified itself. Files from other tools without
@@ -855,37 +855,37 @@ The bake checks both `.npz` inputs against pinned SHA-256 digests and is determi
 committed asset has SHA-256 `471f6dad0ab3a16bfd7959f86112834a4e0c461baf782743d924fac243624a92`
 and a rebuild must reproduce it byte for byte. `--report` prints joints and shape statistics.
 
-The Lower belly slider (`Params::belly`, -1..1, ADR-0650) pulls the front midline between the pubis
+The Lower belly slider (`Params::belly`, -1..1) pulls the front midline between the pubis
 and the lower ribs back towards the chord between them (negative) or adds a forward belly of up to
 3 cm (positive), fading off at the flanks; the slim, athletic and average female presets use -0.7,
 -0.8 and -0.5. It is saved as `belly` in `.gbody`.
 
-Hair grows under `HairOptions::down` (ADR-0684), which defaults to straight down. A body shown in one fixed pose can grow its hair under the posed head's down (world down in the head's rest frame), so it hangs straight once posed. `generate(design, look, textures, hair_down)` takes a callback that sees the bare body.
+Hair grows under `HairOptions::down`, which defaults to straight down. A body shown in one fixed pose can grow its hair under the posed head's down (world down in the head's rest frame), so it hangs straight once posed. `generate(design, look, textures, hair_down)` takes a callback that sees the bare body.
 
-Head size (`Params::head_size`, -1..1, ADR-0681, `.gbody` `head_size`) scales the head about the
+Head size (`Params::head_size`, -1..1, `.gbody` `head_size`) scales the head about the
 Head joint by 0.85 to 1.15 times, with its eyes, mouth, lashes, brows and expressions, blended down
 the neck by the skin weights; hair, beard and accessories are fitted after it. `Body::head_scale`
 records the factor. Stylised characters (+1) have larger heads than MHR's scans.
 
-Cleavage (`detail.cleavage`, -1..1, ADR-0680) moves each breast mound towards the midline and up, the
+Cleavage (`detail.cleavage`, -1..1) moves each breast mound towards the midline and up, the
 shape a push-up top gives, or sets the mounds apart; the sternum does not move.
 
-Bust height (`detail.bust_height`, -1..1, ADR-0682) moves the whole breast with its fold up to 2.5 cm higher
+Bust height (`detail.bust_height`, -1..1) moves the whole breast with its fold up to 2.5 cm higher
 or lower, fading towards the sternum and under the arms.
 
-Buttocks (`detail.glutes`, -1..1, ADR-0732): every body's cheeks are rounded medially so they meet in
+Buttocks (`detail.glutes`, -1..1): every body's cheeks are rounded medially so they meet in
 a narrow intergluteal cleft, and their underside rounds into the gluteal fold over a slight undercut
 of the thigh (18 mm peak on the feminine form, 12 mm on the masculine one). The control scales the
 projection 0.4 to 1.6 times; skin in front of the Hips joint does not move.
 
-Pose presets are fitted to each body with `anatomy::pose(body, id)` (ADR-0649): an arm that hangs
+Pose presets are fitted to each body with `anatomy::pose(body, id)`: an arm that hangs
 beside the body (relaxed, contrapposto, stride, the free arm in reach) opens just enough, at most 20°
 per side, for the forearm and hand to clear the hips and thighs by 4 mm, so wide-hipped and full
 bodies keep their hands at their sides instead of in them. `pose(joints, id)` is the unfitted preset.
 The GLB pose clips and correctives, the Character Creator preview, `mimic_inspect` and `mimic_look`
 (`posefit=0` turns it off) use the fitted form.
 
-Pose correctives (ADR-0621) are a second asset from the same inputs:
+Pose correctives are a second asset from the same inputs:
 
 ```sh
 python3 tools/anatomy/bake_mimic_correctives.py --assets mhr   # about 30 s, NumPy only
@@ -913,7 +913,7 @@ The bake:
    h = 1e-3) into linear vertex and joint bases, except the hand scales, which are stored as
    wrist-subtree weights plus a blend-band residual and applied exactly (format version 2).
 
-## Run-time pose correctives (ADR-1378)
+## Run-time pose correctives
 
 The default GLB corrects only the pose presets (one `corrective_<pose>` target each). With the
 network stored, Gamut corrects every pose: clips, captured motion, IK and edited poses.
@@ -932,7 +932,7 @@ round-trips ...`).
 
 ## Verification
 
-### Anatomical foundation inspection (ADR-0641)
+### Anatomical foundation inspection
 
 `tools/anatomy/review/mimic_inspect.cpp` renders every inspection view and writes a report on
 geometry, topology, UVs, normals, weights, skeleton, symmetry and pose deformation;
@@ -978,40 +978,40 @@ pinned measurements solve within tolerance; measurement sliders hit their own ta
 local girths move only their limb; the bust projects two symmetric mounds and the arms stay put; length sliders lengthen what they name; body sliders at both
 extremes stay valid; presets and seeded Generate are valid and reproducible; `.gbody` round-trips
 every parameter; and generation and expressions stay inside their time budgets (skipped under
-sanitizers). `ExpressionEvaluator` (ADR-0624) matches `apply_expressions` within 2 µm and drives all 52
-channels in under 1 ms. Ten soft-tissue cases (ADR-0625, ADR-0627, ADR-0742, ADR-0743, ADR-0744) cover rest stability, collision, gravity sag, impulse and decay,
+sanitizers). `ExpressionEvaluator` matches `apply_expressions` within 2 µm and drives all 52
+channels in under 1 ms. Ten soft-tissue cases cover rest stability, collision, gravity sag, impulse and decay,
 damping, frame-rate independence, determinism, teleports, seams, compression, identities, asymmetric
-bodies, transitions, profiles, quality tiers, significance, budgets, masks, per-region enablement, the projected-size fade, an abrupt reversal and a jump landing. Six capture cases (ADR-0623) cover BVH and face-track import, retargeting
+bodies, transitions, profiles, quality tiers, significance, budgets, masks, per-region enablement, the projected-size fade, an abrupt reversal and a jump landing. Six capture cases cover BVH and face-track import, retargeting
 and animation export.
 
 ## Limits
 
-- Soft tissue (ADR-0625) collides only with the character's own limbs and torso (ADR-0627); it
+- Soft tissue collides only with the character's own limbs and torso; it
   cannot undo penetration that skinning already creates (crossed legs), has no GPU path and no
   editor, CLI or GLB-bake hook yet.
 
-- Eyelashes are lid-margin ribbons (ADR-0614, 160 per eye, double-sided, fixed dark colour); the
-  tear line and caruncle (ADR-0615) are simple geometry; no plica. The eye occlusion (ADR-0618)
+- Eyelashes are lid-margin ribbons (160 per eye, double-sided, fixed dark colour); the
+  tear line and caruncle are simple geometry; no plica. The eye occlusion
   fades in three steps (three translucent bands), not continuously.
-- Brows are 650 opaque strands each (ADR-0616) with a fixed shape and density; no brow styles yet. The eye-look shapes
-  (ADR-0617) duplicate the eye joints, so drive one or the other. `tongueOut` on a closed jaw parts the
-  lips around the tongue (ADR-0740), vertically only.
+- Brows are 650 opaque strands each with a fixed shape and density; no brow styles yet. The eye-look shapes
+  duplicate the eye joints, so drive one or the other. `tongueOut` on a closed jaw parts the
+  lips around the tongue, vertically only.
 - The mouth is checked at full expression weights. Lip shapes' cavity rows are also re-conformed over
-  the open jaw (ADR-0741), so `jawOpen` + a lip shape keeps the cavity out of the gums, except
+  the open jaw, so `jawOpen` + a lip shape keeps the cavity out of the gums, except
   `jawOpen` + `mouthClose`, whose cavity edges still graze the gum fronts (5-6 triangles). Lip skin
   is not re-conformed in blends. Teeth have no wear, gaps or individual variation.
-- Skin and eye textures are procedural (`mimic::bake_materials`, ADR-0613); so are the teeth,
+- Skin and eye textures are procedural (`mimic::bake_materials`); so are the teeth,
   gums, tongue and mouth cavity. The socket is a flat colour, and the brows are painted into the
   skin map. Lids are conformed to the eye at full expression weights, but
   blends of several expressions are not re-checked. Identities with a low lower lid (scleral show)
   keep up to about 3 mm between the lower lid and the eye, which shows more of the pink socket.
 - `mouthClose` is approximated by MHR's lips-toward shape.
-- Pose correctives (ADR-0621) reach arbitrary animation in Gamut only from GLBs that carry the network (ADR-1378); run-time correction moves positions only (normals stay skinned), and groom roots, crowds and other glTF viewers do not see it.
-- Scalp hair (ADR-0622) is alpha-masked cards in four styles: no strand rendering or hair dynamics, no curly, coily, braided or up styles, no helmet LOD. Hair is grown after the body, follows expressions (ADR-1384) but not correctives, and must be regrown when the identity changes (or carried onto the new body with `mimic::carry_hair`, ADR-1385).
-- Captured motion (ADR-0623) is read from BVH or FBX (ADR-1140; FBX is sampled at the file's frame rate, so tangent detail between frames is lost), retargeted per joint with no IK, so feet can slide on very different proportions unless contact cleanup pins them (ADR-1142; ankles and the balls of the feet, ADR-1164; contacts from joint height and speed only); root motion extraction (ADR-1161) keeps the hips' raw heading at the first and last frames and uses one smoothing width for travel and heading; twist joints stay at rest; face files' and live packets' head and eye rotations are ignored (eyes turn through the eye-look shapes); the live face receiver (ADR-1162) reads Live Link Face packet version 6 only, over plain UDP with no discovery or authentication; pose correctives apply to captured clips in the engine when the GLB carries the network (ADR-1378).
-- Four baked LODs (ADR-0620), not MetaHuman's eight; the importer ignores them and builds its own.
+- Pose correctives reach arbitrary animation in Gamut only from GLBs that carry the network; run-time correction moves positions only (normals stay skinned), and groom roots, crowds and other glTF viewers do not see it.
+- Scalp hair is alpha-masked cards in four styles: no strand rendering or hair dynamics, no curly, coily, braided or up styles, no helmet LOD. Hair is grown after the body, follows expressions but not correctives, and must be regrown when the identity changes (or carried onto the new body with `mimic::carry_hair`).
+- Captured motion is read from BVH or FBX (FBX is sampled at the file's frame rate, so tangent detail between frames is lost), retargeted per joint with no IK, so feet can slide on very different proportions unless contact cleanup pins them (ankles and the balls of the feet; contacts from joint height and speed only); root motion extraction keeps the hips' raw heading at the first and last frames and uses one smoothing width for travel and heading; twist joints stay at rest; face files' and live packets' head and eye rotations are ignored (eyes turn through the eye-look shapes); the live face receiver reads Live Link Face packet version 6 only, over plain UDP with no discovery or authentication; pose correctives apply to captured clips in the engine when the GLB carries the network.
+- Four baked LODs, not MetaHuman's eight; the importer ignores them and builds its own.
 - The bust is a sculpted profile, not MHR scan data, faceted at MHR's 1.5 cm chest edges. Its shape controls are size, per-side size
-  (`girth_side`), ptosis (ADR-0657) and cleavage (ADR-0680); there is no firmness control, and it keeps its standing form in every pose, with no volume preservation under pose (pose correctives, ADR-0621, restore volume but are not bust-specific).
+  (`girth_side`), ptosis and cleavage; there is no firmness control, and it keeps its standing form in every pose, with no volume preservation under pose (pose correctives, restore volume but are not bust-specific).
 - Every slider at its extreme at once leaves the plausible range: MHR's identity extremes give an
   under-chest crease and a groin bulge. Single sliders at their limits stay plausible.
 - `mimic::solve` drags live for a few pins (under 20 ms per step), but many far-off pins take up to
@@ -1019,18 +1019,18 @@ and animation export.
 - Without `--textures`, exported MIMIC GLBs have no textures, so character-check reports two
   warnings for each of the twelve materials; with it, the skin, eye and mouth materials are
   textured, and the socket, pupil, cornea and the parts without normal maps still warn.
-- Render subdivision (ADR-0791) smooths only what the cage has: it adds no forefoot or landmark
+- Render subdivision smooths only what the cage has: it adds no forefoot or landmark
   detail, has no semi-sharp creases or adaptive levels, and template-indexed calls (expressions,
   correctives) must run on the cage and be mapped across with the stencil.
-- The genitals (ADR-0790) are one parametric layout with seven controls, not scan data. There is no
+- The genitals are one parametric layout with seven controls, not scan data. There is no
   pubic hair, no internal anatomy and no male genitalia, they do not respond to pose, and there is no
   Creator card or CLI flag yet (`.gbody` and the C++ API only).
-- Selectable in `gamut body --model mimic` and in the Character Creator (Model: MIMIC Human, ADR-0626).
+- Selectable in `gamut body --model mimic` and in the Character Creator (Model: MIMIC Human).
 
-## Character Creator and looks (ADR-0626)
+## Character Creator and looks
 
 The editor's Character Creator has a Model switch: Mannequin or MIMIC Human. MIMIC Human shows
-presets, Randomize (with a Variety spread and a Look too switch that also draws a random appearance, ADR-0632), body sliders with measurements and lengths, the 45
+presets, Randomize (with a Variety spread and a Look too switch that also draws a random appearance), body sliders with measurements and lengths, the 45
 identity components, a Skin & eyes card (tone, warmth, flush, freckles, stubble, brows, pores, seed, iris
 and hair colours), a Hair card (style, length, density, seed) and an Export card (saved map size,
 baked LODs). While a slider is held the preview follows the bare body (about 10 ms); on release it
@@ -1052,10 +1052,10 @@ API: `mimic::Look`, `write_look`, `parse_look`, `generate(design, look, textures
 `preview_colors(body)` and `preview_indices(body, masked)` in `gamut/anatomy/mimic.hpp`.
 
 `look.wrinkles 1` (Creator: Export card, Expression wrinkles; `gamut body --textures N --wrinkles`)
-also bakes the expression wrinkle maps with the saved textures (ADR-1383), which Gamut blends as the
-face moves (ADR-1381). The preview never bakes them.
+also bakes the expression wrinkle maps with the saved textures, which Gamut blends as the
+face moves. The preview never bakes them.
 
-## Fitting a face to a photo (ADR-0670)
+## Fitting a face to a photo
 
 `mimic::fit_photo` (`gamut/anatomy/mimic_fit.hpp`) fits the head identity components, the 21 face shapes, optional expression channels and the head pose to the 478 MediaPipe Face Mesh landmarks of a picture.
 
@@ -1068,7 +1068,7 @@ python3 tools/anatomy/fit/likeness.py photo.landmarks fit.landmarks  # % of eye 
 
 The landmark table (`src/mimic_landmarks.inc`) is regenerated with `tools/anatomy/fit/bake_landmarks.py` when the head topology changes. Landmarks only constrain shape; skin, eyes, makeup and hair come from the look.
 
-`photo_fit` matches landmarks on a neutral head. `tools/anatomy/fit/likeness_tune.py` (ADR-0683) refines a finished design as it is shown, with its hair, glasses, makeup, pose and lighting. It tries each `face.*` line at plus and minus a step, renders it with `mimic_look recipe=`, scores it with the likeness metric, and keeps a change when the overall score falls by at least 0.02. The step halves after a pass that brings no improvement. The best design is written after every improvement.
+`photo_fit` matches landmarks on a neutral head. `tools/anatomy/fit/likeness_tune.py` refines a finished design as it is shown, with its hair, glasses, makeup, pose and lighting. It tries each `face.*` line at plus and minus a step, renders it with `mimic_look recipe=`, scores it with the likeness metric, and keeps a change when the overall score falls by at least 0.02. The step halves after a pass that brings no improvement. The best design is written after every improvement.
 
 ```sh
 python3 tools/anatomy/fit/likeness_tune.py face.gbody photo.jpg --model face_landmarker.task \
@@ -1076,9 +1076,9 @@ python3 tools/anatomy/fit/likeness_tune.py face.gbody photo.jpg --model face_lan
     --look-args "corr=0 light=portrait w=800 h=1000 ss=1 dist=2.0 ty=-0.22 size=512"
 ```
 
-## Makeup and groom side-sweep (ADR-0671, ADR-0672)
+## Makeup and groom side-sweep
 
-`SkinLook::makeup` (`mimic::Makeup`) paints liner (with width, wing and lower liner), eye shadow, lipstick with gloss, blush and mascara into the skin albedo/roughness. The masks follow the real eyelid rims of the generated head (taken from the lash rig) and the lip landmarks, so they track the face shape. `mimic::makeup_controls()` lists the sliders. In `.gbody` the keys are `makeup.<name> = value` and `makeup.<name>_color = r g b`. `mimic::apply_mascara` darkens and thickens the lashes, and records the amount in `Body::mascara` so expression rows regrow the lashes with the same coat (ADR-1386).
+`SkinLook::makeup` (`mimic::Makeup`) paints liner (with width, wing and lower liner), eye shadow, lipstick with gloss, blush and mascara into the skin albedo/roughness. The masks follow the real eyelid rims of the generated head (taken from the lash rig) and the lip landmarks, so they track the face shape. `mimic::makeup_controls()` lists the sliders. In `.gbody` the keys are `makeup.<name> = value` and `makeup.<name>_color = r g b`. `mimic::apply_mascara` darkens and thickens the lashes, and records the amount in `Body::mascara` so expression rows regrow the lashes with the same coat.
 
 `HairShape::bang_side` (-1..1) sweeps the fringe toward one side and lets it hang lower there. `HairShape::tuck` (0..1) combs the side hair behind the ear on the side opposite the sweep.
 
@@ -1086,7 +1086,7 @@ python3 tools/anatomy/fit/likeness_tune.py face.gbody photo.jpg --model face_lan
 mimic_look hair=bob groom=fringe:1.15,bang_side:-0.7,tuck:1 makeup=liner:0.95,wing:0.35,lipstick:0.85,mascara:0.9 lip_rgb=0.45,0.10,0.09
 ```
 
-## Accessories (ADR-0673)
+## Accessories
 
 `mimic::add_glasses`, `add_earring`, `add_choker` and `add_necklace` (`gamut/anatomy/mimic.hpp`) fit glasses and jewellery to the body they are worn on, and `Look::accessories` adds them in `generate(Design, Look)`. Glasses are centred on the eyes and pushed forward until they clear the face, and their temples hook behind the ears. The choker and chain follow the neck section cut from the skin. Metal parts set `BodyPart::metallic`.
 
@@ -1101,7 +1101,7 @@ accessory.necklace 1
 
 `mimic_look acc="glasses;earring;choker;necklace;glasses.wire_mm:1.0"` previews them.
 
-## Design tools (ADR-0794)
+## Design tools
 
 Make people from other people. Every tool returns an ordinary `Design`, and a `FeatureMask` (`parse_features("nose,eyes")`, `face`, `all`) limits it to chosen features.
 
@@ -1118,13 +1118,13 @@ gamut body son.gbody --features nose --reroll 9,0.6 --exaggerate 1.3 --out son_v
 
 ## Portrait renders
 
-The Nova relic (ADR-0674) was removed (ADR-0688). `mimic_look recipe=FILE.gbody` renders a full recipe (design, hair, makeup, accessories) as `mimic::generate` makes it, for face-likeness work in the T-pose.
+The Nova relic was removed. `mimic_look recipe=FILE.gbody` renders a full recipe (design, hair, makeup, accessories) as `mimic::generate` makes it, for face-likeness work in the T-pose.
 
 `light=portrait` renders a soft key-light shadow map (the fringe, glasses and bust cast shadows); `shadow=0` turns it off, `shadow=1` turns it on for other rigs, and `keydir=x,y,z` points the key elsewhere. Only the key is shadowed. The fill and rims are not.
 
 Hair is shaded with two shifted Kajiya-Kay lobes whose shift and strength vary with a fibre pattern across the card (u), so highlights break into strands as on real hair rather than lighting a whole card segment at once.
 
-## Forefoot transfer bake (ADR-0647)
+## Forefoot transfer bake
 
 The toes take a per-vertex displacement baked from the MakeHuman CC0 base mesh
 (`engine/anatomy/src/mimic_mh_feet.inc`). Re-run it whenever the MHR template or the ADR-0642
@@ -1137,10 +1137,10 @@ forefoot refinement changes (loading fails if the vertex count no longer matches
 3. Rebuild and run `gamut_anatomy_tests`; the two vertex-19000 parity references include the
    transfer delta and must be updated with it.
 
-## Scalp hair and expressions (ADR-1384)
+## Scalp hair and expressions
 
 Expression and FACS rows include the `hair_scalp` and `hair_strands` parts. Each hair vertex copies the delta of the nearest skin vertex, at full weight within 5 mm of the skin and fading to zero at 30 mm, so fringes and sideburns move with the forehead and temples while card tips stay still. Only positions move. Bodies without hair pay nothing.
 
-## Carrying hair onto a reshaped body (ADR-1385)
+## Carrying hair onto a reshaped body
 
 `mimic::carry_hair(from, to)` copies a dressed body's scalp hair (cards, strand ribbons, their atlases and the groom record) onto a bare body made from the same template. Each hair vertex moves by the change of its nearest skin vertex. A bob takes about 30 ms, against 0.2-0.3 s to grow, so the Character Creator keeps the hair on while a body slider is held and grows it again on release. The carried hair is translated only, so grow it again for final output.

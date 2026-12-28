@@ -3,7 +3,7 @@
 Send someone a link and they play your game. That is the idea. It works in headless Chromium today,
 and nowhere else has been tried yet.
 
-Gamut games can be exported as a folder that runs in a web browser (ADR-0902). Players open a link; nothing is installed.
+Gamut games can be exported as a folder that runs in a web browser. Players open a link; nothing is installed.
 
 Status: **experimental**. The player has run the 2D and No-Code 3D templates in headless Chromium on SwiftShader (CPU WebGL 2) only. It has never been run on a real GPU, on Firefox or Safari, on a phone, or uploaded to itch.io. See "Limits" below.
 
@@ -56,7 +56,7 @@ The output is `build/web/bin/web/gamut_web.{html,js,wasm}`. Copy that `web` fold
 ## How it works
 
 - `apps/web/main.cpp` runs the normal player (`player::run`) on `/game/game.vpak`. `apps/web/shell.html` downloads the pack with a progress bar and writes it into Emscripten's in-memory file system before `main` starts.
-- Rendering uses the OpenGL ES 3.0 back end (ADR-0144) on WebGL 2. Shaders are the GLSL ES 3.00 that back end generates.
+- Rendering uses the OpenGL ES 3.0 back end on WebGL 2. Shaders are the GLSL ES 3.00 that back end generates.
 - There are no threads. The job system runs jobs inline, packs and navigation build on one thread, and the frame loop yields to the browser with `emscripten_sleep(0)` (ASYNCIFY) every frame.
 - `fs::user_data_dir()` is `/persist/gamut`, an IDBFS mount that the page loads before `main` and writes back to IndexedDB every 3 s, so saves survive a reload.
 - The texture profile is `web`: levels above 2048 px are dropped, ASTC variants are removed, and large model textures are compressed to BC7. Where the browser has no `EXT_texture_compression_bptc` (most phones), the back end decodes BC7 on the CPU at load.

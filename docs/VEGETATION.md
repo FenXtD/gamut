@@ -15,19 +15,19 @@ What exists today, with its decision record:
 
 | Feature | Status |
 |---|---|
-| Deterministic scatter per terrain chunk, rebuilt only where the terrain changed | Done (ADR-0063) |
-| Natural placement: blue-noise minimum spacing, noise clumping into patches, soft slope and height edges | Done (ADR-0967); patches are one shared noise per layer, no per-instance colour variation yet |
-| Spacing between species (priority and footprint, trees clear grass from their trunks) | Done (ADR-0968); origins only, no shade falloff |
-| Procedural grass tufts as the default species | Done (ADR-0969); vertex-coloured blades, no alpha cards; sways and bends with the starter leaves material (ADR-0976) |
-| Cluster dissolve before the draw distance (screen-door dither, smoothed by TAA) | Done (ADR-0407) |
-| Shared painted density, Plant and Clear brushes | Done (ADR-0409) |
-| Per-species density channels and the Terrain Tools species palette | Done (ADR-0955) |
-| Scene wind read by every vertex function; starter foliage shader bends and flutters with it | Done (ADR-0807, ADR-0243) |
-| Procedural broadleaf and conifer trees with wind | Done, blob crowns without leaf cards (ADR-0243) |
-| Branched procedural trees with individual leaves | Done (ADR-0959); growth presets Oak, Birch, Pine, Willow, Bush and branch density, gnarliness, droop, twist, leaf size and leaf density controls (ADR-0977); flat-colour geometry leaves, no textured leaf cards |
-| Procedural trees as a foliage species (Add Tree Foliage) | Done (ADR-0962); one merged mesh and material per species |
-| Octahedral impostors for far trees | Done (ADR-0956); baked on Background jobs in the Player and Studio (ADR-0958, ADR-0963), no parallax |
-| Local wind zones, gusts, character interaction (grass bending) | Done (ADR-0976): WindZone (directional or spherical, Unity-style main/turbulence/pulse), gust bands rolling along the wind, FoliageBender pushes grass aside; 4 zones and 16 benders near the camera |
+| Deterministic scatter per terrain chunk, rebuilt only where the terrain changed | Done |
+| Natural placement: blue-noise minimum spacing, noise clumping into patches, soft slope and height edges | Done; patches are one shared noise per layer, no per-instance colour variation yet |
+| Spacing between species (priority and footprint, trees clear grass from their trunks) | Done; origins only, no shade falloff |
+| Procedural grass tufts as the default species | Done; vertex-coloured blades, no alpha cards; sways and bends with the starter leaves material |
+| Cluster dissolve before the draw distance (screen-door dither, smoothed by TAA) | Done |
+| Shared painted density, Plant and Clear brushes | Done |
+| Per-species density channels and the Terrain Tools species palette | Done |
+| Scene wind read by every vertex function; starter foliage shader bends and flutters with it | Done |
+| Procedural broadleaf and conifer trees with wind | Done, blob crowns without leaf cards |
+| Branched procedural trees with individual leaves | Done; growth presets Oak, Birch, Pine, Willow, Bush and branch density, gnarliness, droop, twist, leaf size and leaf density controls; flat-colour geometry leaves, no textured leaf cards |
+| Procedural trees as a foliage species (Add Tree Foliage) | Done; one merged mesh and material per species |
+| Octahedral impostors for far trees | Done; baked on Background jobs in the Player and Studio, no parallax |
+| Local wind zones, gusts, character interaction (grass bending) | Done: WindZone (directional or spherical, Unity-style main/turbulence/pulse), gust bands rolling along the wind, FoliageBender pushes grass aside; 4 zones and 16 benders near the camera |
 | Biome presets, seasonal variants | Missing |
 | Collision for scattered trees | Missing |
 

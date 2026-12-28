@@ -16,7 +16,7 @@ clients all run an `AiSystem` after navigation.
 | `Perceptible` | `team` (bits), `height` (aim point), `enabled` | Can be noticed |
 | `SimulationLod` | `bias` (m), `always_full` | Far agents tick on fewer frames with the summed delta (see below) |
 
-### Simulation LOD (ADR-0165)
+### Simulation LOD
 
 Add `SimulationLod` to agents in large worlds and `SimulationLodSource` to the player (without a
 source the primary camera is used). Each frame `simlod.assign` places the agent in a tier by its
@@ -66,7 +66,7 @@ the root finishes the tree starts again on the next tick.
 
 ## Environment queries
 
-A `query` node (Studio: "Find Best Point", ADR-0460) looks for a good spot instead of a random one:
+A `query` node (Studio: "Find Best Point") looks for a good spot instead of a random one:
 
 ```json
 {"type": "query", "key": "cover", "radius": 8, "tests": [
@@ -76,12 +76,12 @@ A `query` node (Studio: "Find Best Point", ADR-0460) looks for a good spot inste
 ```
 
 - Candidates: `generator` is `ring` (the default: the centre plus `rings` circles out to `radius`, with `per_ring` points on the outer one) or `grid` (every `spacing` metres inside `radius`). `around` is `self` or a blackboard key holding a position or an entity. At most 1,024 candidates; with a navmesh, points are snapped to it (`"project": false` turns that off) and dropped when they are off the mesh.
-- Tests: `distance` (straight line from `from`, between `min` and `max`), `visible` (a physics ray between points `eye_height` above `from` and the candidate; `want: false` keeps hidden points) and `reachable` (a complete navmesh path from `from`, with its length between `min` and `max`), `angle` (degrees at `from` between the candidate and `toward`) and `facing` (degrees between where `from`, `self` or a blackboard entity, faces along +Z and the candidate: 0 in front, 180 behind; `{"test": "facing", "from": "target", "min": 120}` keeps points behind the target, ADR-1233). `from` defaults to `self`.
+- Tests: `distance` (straight line from `from`, between `min` and `max`), `visible` (a physics ray between points `eye_height` above `from` and the candidate; `want: false` keeps hidden points) and `reachable` (a complete navmesh path from `from`, with its length between `min` and `max`), `angle` (degrees at `from` between the candidate and `toward`) and `facing` (degrees between where `from`, `self` or a blackboard entity, faces along +Z and the candidate: 0 in front, 180 behind; `{"test": "facing", "from": "target", "min": 120}` keeps points behind the target). `from` defaults to `self`.
 - Scoring: every test filters. A `distance`, `reachable`, `angle` or `facing` test with `"prefer": "near"` or `"far"` also adds `weight` (default 1) times its value scaled to 0..1 across the surviving points. The highest total wins, and ties go to the earlier candidate.
-- Time slicing (ADR-1167): `"per_tick": N` tests at most N candidates per tick, and the node stays Running until it has tested them all (0, the default, tests every candidate in one tick). Projection onto the navmesh, line-of-sight rays and path searches are the expensive part, so a grid of 1,024 points with `"per_tick": 64` spreads its rays over 16 ticks. The positions of `around` and every test's `from` are read when the query starts, so the result describes the world as it was then. A sliced result matches the one-tick result for the same positions. If a reactive parent pre-empts the node, the partial run is dropped and the query starts over the next time the node runs. In Studio it is "Points tested per tick".
+- Time slicing: `"per_tick": N` tests at most N candidates per tick, and the node stays Running until it has tested them all (0, the default, tests every candidate in one tick). Projection onto the navmesh, line-of-sight rays and path searches are the expensive part, so a grid of 1,024 points with `"per_tick": 64` spreads its rays over 16 ticks. The positions of `around` and every test's `from` are read when the query starts, so the result describes the world as it was then. A sliced result matches the one-tick result for the same positions. If a reactive parent pre-empts the node, the partial run is dropped and the query starts over the next time the node runs. In Studio it is "Points tested per tick".
 - The node succeeds after writing `key` and `<key>_score`. It fails when a key it reads is unset or no point passes. Pair it with `move_to` on the same key.
 - Scripts run the same query with `ai.query(entity, spec)`, which runs at once (ignoring `per_tick`) and returns the point and its score, or `nil` and a reason. `spec` takes the node's fields, and `around` and each test's `from` may also be a vector or an entity: `local p = ai.query(self.entity, {radius = 6, tests = {{test = "visible", from = player, want = false}}})`. C++ calls `AiSystem::query(scene, entity, query)`, or slices a query itself with `query_begin` and `query_step(query, world, progress, budget)`. Visual scripts have Find Cover (the nearest point hidden from a position or entity) and Find Point Away (the reachable point farthest from it) in the Navigation category; both output `found` and `point`.
-- Debugging: with Window > AI Debugger open, the viewport shows each tree's last query: grey crosses for rejected candidates, green for the ones that passed, and a large green marker joined to the entity for the best point. Queries run from Luau, visual scripts or `AiSystem::query` are drawn the same way in violet for a second after they run (ADR-1168), also for entities with no tree.
+- Debugging: with Window > AI Debugger open, the viewport shows each tree's last query: grey crosses for rejected candidates, green for the ones that passed, and a large green marker joined to the entity for the best point. Queries run from Luau, visual scripts or `AiSystem::query` are drawn the same way in violet for a second after they run, also for entities with no tree.
 
 ## Perception
 
@@ -151,7 +151,7 @@ The 3D template's `Sentry` (`assets/ai/sentry.vbt` + `scripts/sentry.luau`) swee
 is in sight and tracks the player once its `Perception` sees it, using two script tasks under a
 utility selector: tracking scores higher the closer the target is, sweeping is a 0.2 fallback.
 
-## Utility selectors (ADR-0494)
+## Utility selectors
 
 A `utility` composite chooses between options by score instead of by order, in the style of
 the Infinite Axis Utility System (Dave Mark, GDC 2013 and 2015) and the utility selectors in
@@ -174,7 +174,7 @@ Unreal's StateTree. Each child may carry a `utility` block:
 | `input` | `value` (a number or bool; default) or `distance` (metres from the entity to the position or entity in `key`) |
 | `min`, `max` | Input mapped to 0 and 1 (clamped); `max < min` counts down |
 | `curve` | `linear`, `power` (`exponent`), `logistic` (`steepness`, `midpoint`), `step` (`midpoint`) or `points` (`points`) |
-| `points` | For `points` curves: 2 to 16 `[x, y]` pairs in 0..1 (x is the normalised input, y the score), joined by straight lines and flat before the first and after the last; sorted by x on load, and two points at the same x make a jump (ADR-1166) |
+| `points` | For `points` curves: 2 to 16 `[x, y]` pairs in 0..1 (x is the normalised input, y the score), joined by straight lines and flat before the first and after the last; sorted by x on load, and two points at the same x make a jump |
 | `invert` | Use 1 - y, so high inputs give low scores |
 
 A child's score is `weight` (default 1) times the product of its considerations. Each factor is
@@ -197,7 +197,7 @@ the result.
 Add `"smooth": true` (the Smooth checkbox in the editor) to join the points with a smooth curve
 instead of straight lines. It still passes through every point and never rises above or dips
 below the points on either side, so a peak drawn at 1 stays the highest score and a plateau stays
-flat (ADR-1232).
+flat.
 
 Each tick (or every `seconds` while a child runs) the children are re-scored. The running child's
 score is multiplied by `1 + momentum` when ranking, so near-equal options do not flip every tick.

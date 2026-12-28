@@ -22,7 +22,7 @@ Dependencies point inward toward Gamut-owned contracts. Public APIs should not e
 
 The modules below group into named Gamut technologies (Gamut RenderFlow, Gamut Simulation Core,
 Gamut Audio Runtime and others). docs/TECHNOLOGY_CATALOG.md lists each one with its modules, dependencies, maturity,
-evidence and limitations ([TECHNOLOGY_CATALOG.md](TECHNOLOGY_CATALOG.md), ADR-1304). The names are
+evidence and limitations ([TECHNOLOGY_CATALOG.md](TECHNOLOGY_CATALOG.md)). The names are
 umbrella identities, not module or namespace names. A technology never covers an external API, solver or library.
 
 ## Module map
@@ -35,26 +35,26 @@ Every engine module is a static library `gamut_<name>` (alias `GAMUT::<Name>`) u
 | 1 | `platform` | SDL3 windows, input, lifecycle, clipboard |
 | 1 | `ecs` | Archetype world, queries, command buffers |
 | 1 | `shadercompiler` | GLSL to SPIR-V/MSL at run time (glslang, SPIRV-Cross) |
-| 1 | `text` | Text shaping (HarfBuzz), bidirectional and script runs (SheenBidi), line layout, carets and a glyph atlas for UI text (ADR-0224) |
+| 1 | `text` | Text shaping (HarfBuzz), bidirectional and script runs (SheenBidi), line layout, carets and a glyph atlas for UI text |
 | 1 | `graph` | Typed node-graph documents, validation, serialization, compilers to Luau source and GLSL surface functions (no Luau or GPU dependency) |
-| 1 | `anatomy` | Gamut Anatomy: parametric bodies from one embedded template deformed through its skin weights, sockets, tape measurements, GLB writer (ADR-0600, ADR-0601) |
-| 1 | `compute` | Remote and local compute jobs: job store, scheduler, local and Kaggle providers, image QA (ADR-0508, docs/REMOTE_COMPUTE.md) |
+| 1 | `anatomy` | Gamut Anatomy: parametric bodies from one embedded template deformed through its skin weights, sockets, tape measurements, GLB writer |
+| 1 | `compute` | Remote and local compute jobs: job store, scheduler, local and Kaggle providers, image QA (docs/REMOTE_COMPUTE.md) |
 | 2 | `rhi` | Device, resources, pipelines, swapchain on SDL_GPU |
-| 2 | `human` | Gamut MIMIC human generator: MakeHuman-compatible macro and detail targets on the hm08 base mesh, `.mhm` and `.target` files (ADR-0423) |
+| 2 | `human` | Gamut MIMIC human generator: MakeHuman-compatible macro and detail targets on the hm08 base mesh, `.mhm` and `.target` files |
 | 2 | `scene` | Entities with UUIDs, hierarchy, transforms, reflection and serialization |
 | 3 | `render` | Render graph, SceneRenderer (3D), SpriteBatch (2D), built-in shaders |
 | 3 | `gameplay` | Fixed-step Simulation, systems, input sources, gameplay components |
-| 3 | `world` | World streaming: `.vworld` descriptors, cells loaded additively around streaming sources on background jobs, cell state persistence, scene partitioning (6h, ADR-0090) |
+| 3 | `world` | World streaming: `.vworld` descriptors, cells loaded additively around streaming sources on background jobs, cell state persistence, scene partitioning (6h) |
 | 4 | `ui` | Dear ImGui on the RHI (editor and debug UI) |
 | 4 | `physics`, `animation`, `particles`, `audio`, `gameui` | Jolt/Box2D bodies and characters; clips and skinning; CPU emitters; miniaudio; in-game UI components |
-| 4 | `groom` | Gamut MIMIC Groom: strand hair for every region (scalp, brows, lashes, beard, body) from one representation: guides grown on a mesh, interpolated render strands, LOD by strand prefix, `.vgroom` (ADR-0367); the `Groom` scene component (depends on `scene`, ADR-0370); MIMIC hairstyles become grooms with `mimic_groom` (depends on `anatomy`, ADR-1127); hair cards and their atlas from the strands (`make_cards`, ADR-1133) |
-| 4 | `plugin` | Native plugin host: `.vplugin` manifests, dependency resolution, versioned C ABI (`gamut_plugin.h`), lifecycle (ADR-0078) |
-| 5 | `navigation`, `traffic`, `tilemap`, `terrain`, `sequencer`, `net`, `embody` | Navmesh (single or tiled) and agents; lane-graph road traffic with signals and IDM drivers (ADR-0167); tile sets and colliders; heightfields and foliage; timeline playback with curves and property tracks; transport, replication, sessions; experimental physically controlled characters and creatures on powered ragdolls (balance, stepping, falls, fatigue, injury, ADR-1311) |
+| 4 | `groom` | Gamut MIMIC Groom: strand hair for every region (scalp, brows, lashes, beard, body) from one representation: guides grown on a mesh, interpolated render strands, LOD by strand prefix, `.vgroom`; the `Groom` scene component (depends on `scene`); MIMIC hairstyles become grooms with `mimic_groom` (depends on `anatomy`); hair cards and their atlas from the strands (`make_cards`) |
+| 4 | `plugin` | Native plugin host: `.vplugin` manifests, dependency resolution, versioned C ABI (`gamut_plugin.h`), lifecycle |
+| 5 | `navigation`, `traffic`, `tilemap`, `terrain`, `sequencer`, `net`, `embody` | Navmesh (single or tiled) and agents; lane-graph road traffic with signals and IDM drivers; tile sets and colliders; heightfields and foliage; timeline playback with curves and property tracks; transport, replication, sessions; experimental physically controlled characters and creatures on powered ragdolls (balance, stepping, falls, fatigue, injury) |
 | 6 | `ai` | Behaviour trees, blackboard, perception |
-| 6 | `procgen` | Procedural cities from a seed: road grid, blocks, lots, building massing, street furniture, per-cell meshes, static colliders, a traffic lane graph and sidewalk pedestrians (ADR-0202) |
+| 6 | `procgen` | Procedural cities from a seed: road grid, blocks, lots, building massing, street furniture, per-cell meshes, static colliders, a traffic lane graph and sidewalk pedestrians |
 | 6 | `assets` | Asset database, importers, cooker, GPU-ready model/texture data; providers that hand cooked data to lower layers (animation sets, tilesets, height fields, collision meshes for physics) |
 | 7 | `script` | Luau ScriptHost and the scripting API over every gameplay system; loads `.vgraph` through `graph` |
-| 7 | `library` | Asset Store: licence-checked search and install from open asset providers (Poly Haven, ambientCG, Sketchfab and others) into `assets/library/`, provenance and `CREDITS.md` (ADR-0174). Host tools only: built with `GAMUT_BUILD_TOOLS` and linked by the Studio and the CLI, never by shipped games |
+| 7 | `library` | Asset Store: licence-checked search and install from open asset providers (Poly Haven, ambientCG, Sketchfab and others) into `assets/library/`, provenance and `CREDITS.md`. Host tools only: built with `GAMUT_BUILD_TOOLS` and linked by the Studio and the CLI, never by shipped games |
 | 8 | `runtime` | Scene to renderer extraction, SceneView, GPU asset cache, surface shaders (material graphs through `graph`), hot reload |
 | 8 | `project` | Project manifest, templates, component registration for every module |
 | 9 | `player` | Game loop for `gamut run`, the exported player and the web player; export; project validation (`gamut check`, editor Problems panel); diagnostics bundles (`gamut diagnose`) |
@@ -100,7 +100,7 @@ Source assets are immutable inputs. Importers validate and convert to versioned 
 Studio is a client of project, asset and runtime services, not the owner of game state. Scene edits are undoable commands. Specialized tools share serialization, validation, graph execution, undo, diagnostics and preview infrastructure. Asset import and preview run asynchronously and report errors. Build/package tools provide actionable diagnostics.
 
 ## Extensibility and safety
-Version plugin APIs; define module lifetime, capability permissions, ABI compatibility and failure isolation before promising binary compatibility. Native plugins (implemented, `engine/plugin`, ADR-0078, docs/PLUGINS.md) follow this: a C ABI of frozen, named interface structs under one major.minor API version, manifests with dependencies, init in dependency order, per-plugin failure isolation and reverse-order shutdown; capability permissions do not exist yet, so native plugins are trusted code. Mod content is untrusted. Validate paths, sizes, references, decompression limits, script execution and package signatures. Keep project, scene, asset, network and save schemas versioned and migratable.
+Version plugin APIs; define module lifetime, capability permissions, ABI compatibility and failure isolation before promising binary compatibility. Native plugins (implemented, `engine/plugin`, docs/PLUGINS.md) follow this: a C ABI of frozen, named interface structs under one major.minor API version, manifests with dependencies, init in dependency order, per-plugin failure isolation and reverse-order shutdown; capability permissions do not exist yet, so native plugins are trusted code. Mod content is untrusted. Validate paths, sizes, references, decompression limits, script execution and package signatures. Keep project, scene, asset, network and save schemas versioned and migratable.
 
 ## Validation
 Every subsystem needs unit tests, integration tests, reference-project use, performance evidence where relevant, platform/fallback documentation, dependency/license review and migration strategy.

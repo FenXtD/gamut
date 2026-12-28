@@ -1,9 +1,9 @@
 # Embodiment: physically controlled characters and creatures (EXPERIMENTAL)
 
-`engine/embody` (A.R.C. stage 3, [ADR-1311](TECHNOLOGY_DECISIONS.md), on the per-bone ragdoll control of ADR-1310) turns a Powered ragdoll
-(ADR-0091) into a body that stands, balances, steps, falls with protective reactions, tires and
+`engine/embody` (A.R.C. stage 3, [ADR-1311](TECHNOLOGY_DECISIONS.md), on the per-bone ragdoll control of) turns a Powered ragdoll
+ into a body that stands, balances, steps, falls with protective reactions, tires and
 limps. It is **experimental**: the C++ API, the Embodied component and the Luau calls may change
-(ADR-1321), there is no dedicated Studio panel yet, and the results below are measured regression baselines, not
+, there is no dedicated Studio panel yet, and the results below are measured regression baselines, not
 claims of human-level realism.
 
 ## What it does today
@@ -108,7 +108,7 @@ vertical damping, anatomical hips).
 
 Findings: the 90 ms biological delay costs 30-70 N s of robustness, and stepping now adds
 10-40 N s over feet-in-place balance in every direction. Two causes held sideways stepping back
-(ADR-1323): the balance force was shared equally between the feet, so the unloaded trailing
+: the balance force was shared equally between the feet, so the unloaded trailing
 foot slid 70 cm under the body and knocked the stance foot away, and a lunging leg straightening
 under its drives launched the body (hips 38 cm up, feet off the floor). Before ADR-1311's
 tuning, stepping at a 1 cm margin cut
@@ -129,7 +129,7 @@ standing, with the back still above 0.4 m 3 s later. Reproduce with
 |---|---|---|---|---|
 | Passive ragdoll | 0 | 0 | 0 | 0 |
 | Embodied | 200 (3.2 m, 5 steps) | 140 (1.1 m, 1 step) | 90 (0.6 m, 3 steps) | 100 (0.9 m, 3 steps) |
-| Embodied, rig limb axes swapped (before ADR-1324) | 100 | 180 | 80 | 90 |
+| Embodied, rig limb axes swapped (before) | 100 | 180 | 80 | 90 |
 
 The criterion only asks that the body is still up. With four feet down it often skids across the
 floor rather than stepping, so these numbers are not a measure of a natural recovery.
@@ -181,7 +181,7 @@ are scaled for gameplay rather than taken from physiology.
 1. Friction read from the ground contact instead of a constant, and crossover steps.
 2. Walking from the same ladder (SIMBICON-style gait cycle with balance feedback).
 3. Muscle-like torque-angle curves.
-4. Viewport drawing of the support polygon and XCoM (the Embodiment panel, ADR-1444, shows the
+4. Viewport drawing of the support polygon and XCoM (the Embodiment panel, shows the
    strategy, margin and joint strengths as numbers).
-5. Self-righting for any morphology: the self-driven get-up (`get_up_after`, ADR-1448) blends a
+5. Self-righting for any morphology: the self-driven get-up (`get_up_after`) blends a
    kinematic ragdoll to its animation rather than pushing itself up with its limbs.
