@@ -23,6 +23,7 @@ public:
 
     [[nodiscard]] bool has(std::string_view name) const;
     [[nodiscard]] std::string get(std::string_view name) const;
+    // The option as a number; `fallback` when it is unset, not entirely one number, or not finite.
     [[nodiscard]] double get_number(std::string_view name, double fallback) const;
     [[nodiscard]] const std::vector<std::string>& extra() const noexcept { return extra_; }
     [[nodiscard]] std::string help() const;

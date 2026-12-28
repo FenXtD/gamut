@@ -47,3 +47,16 @@ TEST_CASE("cli: --help and -h are built in") {
     CHECK(own.has("help"));
     CHECK_FALSE(own.help_requested());
 }
+
+TEST_CASE("cli: get_number takes only a whole, finite number") {
+    for (const char* bad : {"30x", "0x10", "nan", "inf", "-inf", "1e999", " 5", "abc"}) {
+        cli::Parser p("gamut");
+        p.option("n", "number");
+        REQUIRE(p.parse(std::vector<std::string>{"--n", bad}).ok());
+        CHECK_MESSAGE(p.get_number("n", -7) == -7, bad);
+    }
+    cli::Parser p("gamut");
+    p.option("n", "number");
+    REQUIRE(p.parse(std::vector<std::string>{"--n=-2.5e1"}).ok());
+    CHECK(p.get_number("n", 0) == -25);
+}

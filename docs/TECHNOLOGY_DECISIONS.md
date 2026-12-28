@@ -14556,3 +14556,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Evidence:** `gamut_gameplay_tests -tc="curve*"`: twenty-three modes match independently written easings.net formulas at s = 0.25, 0.5 and 0.75 within 1e-5 relative; every easing is 0 at 0 and 1 at 1, within 2e-3 of them at 1e-6 from each end, clamps outside [0, 1], and the in-out forms are symmetric about the middle; in a channel, an easing runs between the keys' values over the segment time, ignores a user slope and a weight, overshoots for back and falls for a falling segment; every mode's name parses back to itself, `ease_out_bounce` round-trips through write and parse, and an unknown easing name fails naming it and listing an example. `studio_ux_tests` sets an easing on two keys, undoes it, and refuses a mode past the last. The text-format fuzzer gets a seed with easings.
 
 **Consequences:** One word on a key gives the common game-feel shapes. Back and elastic leave the keys' value range by design, so a curve that must stay in range should not use them. Back and elastic have fixed overshoot, amplitude and period, there are no steps(n) or cubic-bezier easings, and sequencer tracks still have no easing segments.
+
+### ADR-1392: Command-line numbers must be whole and finite
+
+**Status:** Accepted
+
+**Context:** `cli::Parser::get_number`, behind about fifty numeric options of `gamut` and `gamut_editor`, accepted any prefix that parsed as a number. So `--fps 30x` read as 30 and `--port 0x10` as 0, and `nan`, `inf` and `-inf` came through as non-finite values. Many callers clamp and cast, for example `static_cast<std::uint32_t>(std::clamp(p.get_number("padding", 2), 0.0, 64.0))`. `std::clamp` returns NaN unchanged, and converting NaN or infinity to an integer is undefined behaviour.
+
+**Decision:** `get_number` returns the value only when the whole option text is one finite number. Otherwise it returns the caller's fallback, as it already did for text such as `abc` and for out-of-range values.
+
+**Tests:** `tests/core/cli_tests.cpp` (`gamut_core_tests`): `30x`, `0x10`, `nan`, `inf`, `-inf`, `1e999`, ` 5` and `abc` give the fallback, and `--n=-2.5e1` gives -25.
+
+**Consequences:** A mistyped number falls back to the option's default instead of a partial or non-finite value. Options still do not report a bad number as an error, and negative values given to unsigned options are left to each caller.

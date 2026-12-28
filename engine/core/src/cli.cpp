@@ -3,6 +3,7 @@
 #include "gamut/core/charconv.hpp"
 
 #include <charconv>
+#include <cmath>
 #include <format>
 
 namespace gamut::cli {
@@ -100,8 +101,10 @@ double Parser::get_number(std::string_view name, double fallback) const {
     const std::string s = get(name);
     double d = fallback;
     if (s.empty()) return fallback;
+    // The whole value must be one finite number (ADR-1392): "30x" is not 30, and NaN or
+    // infinity would reach callers that clamp and cast to an integer, which is undefined.
     const auto res = gamut::from_chars_double(s.data(), s.data() + s.size(), d);
-    return res.ec == std::errc() ? d : fallback;
+    return res.ec == std::errc() && res.ptr == s.data() + s.size() && std::isfinite(d) ? d : fallback;
 }
 
 std::string Parser::help() const {
