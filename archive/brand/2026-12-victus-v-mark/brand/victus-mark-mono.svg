@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51 39" width="204" height="156" role="img" aria-label="VICTUS">
-  <title>VICTUS</title>
-  <!-- Single-colour mark: the extrusion is dropped, the steps and slab remain. Inherits currentColor. -->
-  <g fill="currentColor">
-    <path d="M0 0h12v9h4v9h4v9h4v9H12v-9H8v-9H4V9H0z"/>
-    <path d="M36 0h12L36 36H24z"/>
-  </g>
-</svg>

@@ -13,8 +13,8 @@ colours.
 </p>
 
 All files are in [`assets/brand/`](../assets/brand/) and are licensed with the repository
-(Apache-2.0). Earlier logos and mascots are kept in [`archive/brand/`](../archive/brand/) for
-reference only.
+(Apache-2.0). Earlier logos and mascots were removed from the tree; they remain in git history
+(commit `42f3ada3`, folder `archive/brand/`).
 
 ## Which version to use
 
