@@ -445,3 +445,36 @@ TEST_CASE("text search: character classes and . read whole letters beyond ASCII 
     // A broken class is still reported.
     CHECK_FALSE(ts::find_in_text("x", re("[é")).ok());
 }
+
+TEST_CASE("text search: \\s, \\S, \\W and \\D read whole letters beyond ASCII (ADR-1478)") {
+    auto re = [](std::string q) {
+        auto o = query(std::move(q));
+        o.regex = true;
+        o.match_case = true;
+        return o;
+    };
+    auto first = [](std::string_view text, const ts::Options& o) {
+        auto m = ts::find_in_text(text, o).value();
+        return m.empty() ? std::string{"-"} : std::string{text.substr(m[0].column - 1, m[0].length)};
+    };
+    // \s knows ECMAScript's spaces: no-break, ideographic, thin and the others.
+    CHECK(first("a\u00a0b", re("a\\sb")) == "a\u00a0b");
+    CHECK(first("日本\u3000語", re("\\s")) == "\u3000");
+    CHECK(first("1\u2009000", re("\\d\\s\\d")) == "1\u20090");
+    CHECK(first("a\u00a0b", re("a[\\s]b")) == "a\u00a0b");
+    CHECK(first("x\u00a0y", re("[^\\s]+$")) == "y");
+    // \S, \W and \D take a whole letter, never part of one.
+    CHECK(first("é", re("^\\S$")) == "é");
+    CHECK(first("x\u3000y", re("x\\Sy")) == "-");
+    CHECK(first("ab日本", re("\\W+")) == "日本");
+    CHECK(first("日", re("^\\W$")) == "日");
+    CHECK(first("12€3", re("\\D")) == "€");
+    CHECK(first("é", re("^[\\W]$")) == "é");
+    CHECK(first("é", re("^[\\S]$")) == "é");
+    CHECK(first("\u3000", re("^[\\S]$")) == "-");
+    CHECK(first("a\u3000", re("[^\\S]")) == "\u3000");
+    CHECK(first("é_a", re("[^\\W]+")) == "_a");
+    // \w, \d and \b stay ASCII, as in ECMAScript.
+    CHECK(first("café", re("\\w+$")) == "-");
+    CHECK(first("x\\sy", re("\\\\s")) == "\\s"); // an escaped backslash is not \s
+}

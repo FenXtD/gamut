@@ -15708,3 +15708,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** `tests/editor/studio_ux_c_tests.cpp` "batch rename numbers and rewrites the selection" passes, including new checks for lookbehind (`(?<=_)\d+`), an empty match at `^`, and the rejection of `a**`.
 
 **Consequences:** Find in Files and Batch Rename share one syntax and one error message set. Patterns that libstdc++ accepted but ECMAScript rejects, such as `a**`, now show an error.
+
+### ADR-1478: Find in Files \s, \S, \W and \D read whole code points
+
+**Status:** Accepted
+
+**Context:** Find in Files rewrites a regular expression so that gamut::regex, which matches bytes, reads UTF-8 by code point (ADR-1447, ADR-1455). The escapes were copied unchanged, so `\s` missed the no-break space, ideographic space and the other Unicode spaces that ECMAScript's `\s` includes, and `\S`, `\W` and `\D` matched single bytes: `^\W$` did not match `日`, and `\W` could start or end a match inside a letter, which Replace then cut in two.
+
+**Decision:** outside a class, `\s` becomes ASCII `\s` or one of ECMAScript's wide spaces (U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF) as UTF-8; `\S` becomes one whole code point that is not one of those; `\W` and `\D` become a non-word (non-digit) ASCII byte or one whole multi-byte code point. Inside a class the same code points are added to the class's wide ranges, and the ASCII part is guarded with `(?=[\x00-\x7f])` when it holds `\S`, `\W` or `\D`, so negated classes such as `[^\S]` are right too. `\w`, `\d` and `\b` stay ASCII, which is ECMAScript's meaning.
+
+**Alternatives considered:** teaching gamut::regex code points (a larger change to a new engine whose byte model text_search already builds on); Unicode `\w` like Python (not ECMAScript, and would change what existing patterns match).
+
+**Evidence:** `tests/core/text_search_tests.cpp` "\s, \S, \W and \D read whole letters beyond ASCII" (17 checks, including classes, negated classes and an escaped backslash), with the rest of the text search suite, passes under ThreadSanitizer.
+
+**Consequences:** patterns using these escapes on non-ASCII text match what a browser's JavaScript would. `[[:alpha:]]` and the other POSIX names still know ASCII only.

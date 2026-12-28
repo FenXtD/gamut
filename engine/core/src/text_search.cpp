@@ -266,6 +266,34 @@ std::size_t hex_escape(std::string_view pattern, std::size_t at, char32_t& c) {
 // letter: a lone continuation byte (malformed text) is not matched.
 constexpr std::string_view kAnyCodePoint = "(?:[^\\n\\r\\x80-\\xff]|[\\xc0-\\xff][\\x80-\\xbf]*)";
 
+// ECMAScript's \s beyond ASCII (ADR-1478): no-break space, ogham space mark, the U+2000 spaces,
+// line and paragraph separators, narrow no-break space, medium mathematical space, ideographic
+// space and the byte order mark. gamut::regex's own \s covers the ASCII ones.
+constexpr std::pair<char32_t, char32_t> kWideSpaces[] = {{0x00A0, 0x00A0}, {0x1680, 0x1680}, {0x2000, 0x200A}, {0x2028, 0x2029},
+                                                         {0x202F, 0x202F}, {0x205F, 0x205F}, {0x3000, 0x3000}, {0xFEFF, 0xFEFF}};
+
+// Every code point at or above U+0080 that is not a space: what \S adds beyond ASCII.
+void add_wide_non_spaces(std::vector<std::pair<char32_t, char32_t>>& wide) {
+    char32_t from = 0x80;
+    for (const auto& [lo, hi] : kWideSpaces) {
+        if (lo > from) wide.emplace_back(from, lo - 1);
+        from = hi + 1;
+    }
+    wide.emplace_back(from, 0x10FFFF);
+}
+
+// UTF-8 byte alternatives for the wide spaces, joined with '|'.
+std::string wide_space_alternatives() {
+    std::vector<std::string> alts;
+    for (const auto& [lo, hi] : kWideSpaces) utf8_range(alts, lo, hi);
+    std::string out;
+    for (std::size_t k = 0; k < alts.size(); ++k) {
+        if (k) out += '|';
+        out += alts[k];
+    }
+    return out;
+}
+
 // Rewrites one [character class] starting at pattern[i] == '[' (ADR-1455). A class with no
 // letter outside ASCII (and, folding, none whose case reaches outside ASCII) is copied as it
 // is. Otherwise its ASCII part stays a class and its other code points, ranges and their case
@@ -279,6 +307,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
     std::vector<std::pair<char32_t, char32_t>> wide; // ranges at or above U+0080
     std::vector<std::pair<char32_t, char32_t>> all;  // every literal range, for folding
     bool closed = false;
+    bool bytes_beyond_ascii = false; // \S \W \D in the ASCII part also match lone bytes >= 0x80
     auto literal = [&](std::size_t& at, bool& is_cp) -> char32_t {
         is_cp = true;
         if (pattern[at] == '\\') {
@@ -293,6 +322,9 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
                 at += len;
                 return h;
             }
+            if (e == 's') wide.insert(wide.end(), std::begin(kWideSpaces), std::end(kWideSpaces));
+            if (e == 'S') add_wide_non_spaces(wide), bytes_beyond_ascii = true;
+            if (e == 'W' || e == 'D') wide.emplace_back(0x80, 0x10FFFF), bytes_beyond_ascii = true;
             if (std::isalnum(e)) { // \d \w \s \xNN \uNNNN \cX ...: left to gamut::regex
                 is_cp = false;
                 return 0;
@@ -376,7 +408,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
     }
     if (!ascii.empty() && ascii[0] == '^') ascii.insert(0, 1, '\\'); // a literal ^, not a negation
     std::vector<std::string> alts;
-    if (!ascii.empty()) alts.push_back("[" + ascii + "]");
+    if (!ascii.empty()) alts.push_back(bytes_beyond_ascii ? "(?=[\\x00-\\x7f])[" + ascii + "]" : "[" + ascii + "]");
     for (const auto& [lo, hi] : merged) {
         if (lo <= 0xD7FF && hi >= 0xE000) { // UTF-8 has no surrogates
             utf8_range(alts, lo, 0xD7FF);
@@ -417,6 +449,18 @@ std::string regex_pattern(std::string_view pattern, bool fold_case) {
             out += sub.front() == '(' ? sub : "(?:" + sub + ")";
             i += len;
             continue;
+        }
+        if (b == '\\' && i + 1 < pattern.size()) {
+            // Whole code points for the escapes that reach beyond ASCII (ADR-1478).
+            const char e = pattern[i + 1];
+            if (e == 's' || e == 'S' || e == 'W' || e == 'D') {
+                static const std::string spaces = wide_space_alternatives();
+                if (e == 's') out += "(?:\\s|" + spaces + ")";
+                else if (e == 'S') out += "(?:(?!\\s|" + spaces + ")(?:[^\\x80-\\xff]|[\\xc0-\\xff][\\x80-\\xbf]*))";
+                else out += std::string{"(?:[^\\"} + (e == 'W' ? 'w' : 'd') + "\\x80-\\xff]|[\\xc0-\\xff][\\x80-\\xbf]*)";
+                i += 2;
+                continue;
+            }
         }
         if (b == '\\') {
             out += b;
