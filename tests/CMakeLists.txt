@@ -31,6 +31,7 @@ gamut_add_test(gamut_core_tests
         core/profiler_tests.cpp
         core/regex_tests.cpp
         core/text_search_tests.cpp
+        core/unicode_case_tests.cpp
         core/text_diff_tests.cpp
         core/zip_tests.cpp
     DEPS GAMUT::Core
@@ -744,8 +745,9 @@ gamut_add_test(gamut_anatomy_tests
 target_compile_definitions(gamut_anatomy_tests PRIVATE GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 # The expression evaluator's per-frame budgets include a run on two job workers, which only means
 # something when no other suite competes for the cores; like gamut_perf_budgets it runs alone
-# (RUN_SERIAL) and the rest of the suite runs in parallel as usual.
-set(_anatomy_timing "MIMIC: the expression evaluator*")
+# (RUN_SERIAL) and the rest of the suite runs in parallel as usual. The generate() budget joins it
+# (ADR-1480): beside other suites it missed 50 ms by half a millisecond on a CI runner.
+set(_anatomy_timing "MIMIC: the expression evaluator*,MIMIC: generation and expressions fit the interactive budget")
 # GAMUT_TEST_SKIP_SLOW_CASES (ADR-1331): CI's Debug jobs skip the anatomy and groom cases listed in
 # tests/sanitizer_slow_cases.txt, as the sanitizer jobs already did; the Release jobs and the
 # release build still run every case. They took 46 minutes of the Windows Debug test step.
