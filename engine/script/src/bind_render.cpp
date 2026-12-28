@@ -1828,7 +1828,7 @@ int entity_emit_particles(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
     const double n = luaL_checknumber(L, 2);
-    const auto count = n == n ? static_cast<std::uint32_t>(std::clamp(n, 0.0, 65536.0)) : 0u; // NaN: ADR-1399
+    const auto count = std::isnan(n) ? 0u : static_cast<std::uint32_t>(std::clamp(n, 0.0, 65536.0)); // NaN: ADR-1399
     lua_pushboolean(L, particles::emit(s, e, count));
     return 1;
 }

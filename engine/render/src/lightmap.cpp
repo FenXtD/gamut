@@ -1560,8 +1560,8 @@ float lightmap_directional_scale(math::Vec4 texel, Vec3 normal) noexcept {
 math::Vec4 sample_lightmap(const ImageF& atlas, Vec2 uv) noexcept {
     if (atlas.empty() || atlas.width == 0 || atlas.height == 0) return {0, 0, 0, 0};
     // ADR-1334: a NaN coordinate passes math::clamp unchanged; sample the atlas corner instead.
-    const float fx = math::clamp(uv.x == uv.x ? uv.x : 0.0f, 0.0f, 1.0f) * static_cast<float>(atlas.width) - 0.5f;
-    const float fy = math::clamp(uv.y == uv.y ? uv.y : 0.0f, 0.0f, 1.0f) * static_cast<float>(atlas.height) - 0.5f;
+    const float fx = math::clamp(std::isnan(uv.x) ? 0.0f : uv.x, 0.0f, 1.0f) * static_cast<float>(atlas.width) - 0.5f;
+    const float fy = math::clamp(std::isnan(uv.y) ? 0.0f : uv.y, 0.0f, 1.0f) * static_cast<float>(atlas.height) - 0.5f;
     const int x0 = static_cast<int>(std::floor(fx)), y0 = static_cast<int>(std::floor(fy));
     const float tx = fx - static_cast<float>(x0), ty = fy - static_cast<float>(y0);
     auto at = [&](int x, int y) {

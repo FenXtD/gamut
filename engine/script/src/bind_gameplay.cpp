@@ -189,7 +189,7 @@ int entity_apply_effect(lua_State* L) {
     else if (stacking == "independent") fx.stacking = gameplay::Stacking::Independent;
     else luaL_error(L, "apply_effect: unknown stacking '%s' (refresh, stack, independent)", stacking.c_str());
     const float stacks = opt_field_number(L, 2, "max_stacks", 1);
-    fx.max_stacks = stacks == stacks ? static_cast<std::uint32_t>(std::clamp(stacks, 1.0f, 1e6f)) : 1u; // NaN: ADR-1399
+    fx.max_stacks = std::isnan(stacks) ? 1u : static_cast<std::uint32_t>(std::clamp(stacks, 1.0f, 1e6f)); // NaN: ADR-1399
     const Entity source = lua_isnoneornil(L, 3) ? Entity{} : check_live(L, 3, s);
     lua_pushnumber(L, static_cast<double>(gameplay::apply_effect(s, e, fx, source)));
     return 1;

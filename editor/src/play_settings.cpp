@@ -7,6 +7,7 @@
 #include "gamut/core/json.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <string>
 
@@ -27,7 +28,7 @@ void Editor::load_play_settings() {
     if (!doc || !doc->is_object()) return;
     play_locale_ = (*doc)["language"].as_string_or("");
     const float scale = (*doc)["time_scale"].as_float(1.0f);
-    play_time_scale_ = scale == scale ? std::clamp(scale, 0.05f, 4.0f) : 1.0f;
+    play_time_scale_ = std::isnan(scale) ? 1.0f : std::clamp(scale, 0.05f, 4.0f);
 }
 
 void Editor::save_play_settings() const {
