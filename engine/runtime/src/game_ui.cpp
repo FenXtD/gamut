@@ -38,7 +38,7 @@ std::shared_ptr<text::Font> builtin(std::span<const unsigned char> data, const c
 // Rich-text runs with the colour-vision filter (ADR-0609) on their explicit <color> tags: the
 // base colour arrives filtered already.
 std::vector<gameui::TextRun> rich_runs(scene::Scene& scene, const gameui::DrawItem& d) {
-    std::vector<gameui::TextRun> runs = gameui::parse_rich_text(d.text, d.color, d.bold, d.opacity);
+    std::vector<gameui::TextRun> runs = gameui::parse_rich_text(d.text, d.color, d.bold, d.opacity, d.markup_size > 0 ? d.markup_size : d.font_size);
     if (gameui::accessibility(scene).color_vision != gameui::ColorVision::None)
         for (gameui::TextRun& r : runs)
             if (r.color.r != d.color.r || r.color.g != d.color.g || r.color.b != d.color.b) r.color = gameui::filter_color(scene, r.color);
@@ -254,16 +254,18 @@ const text::Layout& GameUiRenderer::layout_for(const gameui::DrawItem& d, GameUi
             std::string plain;
             std::vector<text::StyleSpan> spans;
             std::vector<const text::FontStack*> stacks;
+            std::vector<float> scales;
             const bool custom = !d.font.empty();
             for (const gameui::TextRun& r : runs_) {
                 const auto b = static_cast<std::uint32_t>(plain.size());
                 plain += r.text;
                 const auto style = static_cast<std::uint16_t>(std::min<std::size_t>(stacks.size(), 0xFFFE));
                 stacks.push_back(custom ? &regular : (r.bold ? &bold_ : &medium_));
+                scales.push_back(r.scale);
                 spans.push_back({b, static_cast<std::uint32_t>(plain.size()), style});
             }
             if (stacks.empty()) stacks.push_back(&regular);
-            layout = text::layout_text(stacks, plain, opt, spans);
+            layout = text::layout_text(stacks, plain, opt, spans, scales);
         } else {
             layout = text::layout_text(regular, d.text, opt);
         }
@@ -310,8 +312,9 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
     }
     if (d.caret >= 0 && field) {
         // The IME candidate list opens under this line, next to the caret.
-        const float ly = std::floor(top + L.line_height * static_cast<float>(caret_line) + 0.5f);
-        input_area_ = gameui::TextInputArea{{d.rect.x, ly, d.rect.w, L.line_height}, xs[caret_line] + caret_px - d.rect.x};
+        const text::Line& cl = L.lines[caret_line];
+        const float ly = std::floor(top + cl.top + 0.5f);
+        input_area_ = gameui::TextInputArea{{d.rect.x, ly, d.rect.w, cl.height}, xs[caret_line] + caret_px - d.rect.x};
     }
     // While an IME composes, the drawn text holds its reading too, so this frame's stops would not
     // match the field's text; the last frame's stay in use.
@@ -320,8 +323,8 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
         std::vector<gameui::CaretStop> stops;
         for (std::uint32_t off = 0;;) {
             const std::size_t li = text::line_of(L, off);
-            const float y0 = std::floor(top + L.line_height * static_cast<float>(li) + 0.5f);
-            stops.push_back({off, xs[li] + text::caret_x(L, li, off), y0, y0 + L.line_height});
+            const float y0 = std::floor(top + L.lines[li].top + 0.5f);
+            stops.push_back({off, xs[li] + text::caret_x(L, li, off), y0, y0 + L.lines[li].height});
             if (off >= d.text.size()) break;
             do ++off;
             while (off < d.text.size() && (static_cast<unsigned char>(d.text[off]) & 0xC0) == 0x80);
@@ -333,10 +336,10 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
     const auto pass = [&](float ox, float oy, const ImU32* override_color) {
         for (std::size_t i = 0; i < L.lines.size(); ++i) {
             const float x0 = std::floor(xs[i] + 0.5f);
-            const float baseline = std::floor(top + L.line_height * static_cast<float>(i) + 0.5f) + std::round(L.ascent);
+            const float baseline = std::floor(top + L.lines[i].top + 0.5f) + std::round(L.lines[i].ascent);
             const auto& glyphs = L.lines[i].glyphs;
             for (const text::Glyph& g : glyphs) {
-                const text::AtlasGlyph* a = atlas_.glyph(*L.faces[g.face], g.id, L.em);
+                const text::AtlasGlyph* a = atlas_.glyph(*L.faces[g.face], g.id, L.em * g.scale);
                 if (!a || a->empty) continue;
                 const ImU32 col = override_color ? *override_color : (g.style < colors.size() ? colors[g.style] : base);
                 if ((col >> IM_COL32_A_SHIFT & 0xFF) == 0) continue;
@@ -354,11 +357,9 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
                 ++stats.glyphs;
             }
             // Underline and strikethrough: one bar per visual run of glyphs sharing the decoration
-            // and colour, spanning their advances.
+            // and colour, spanning their advances, sized to the run's text.
             if (decor.empty()) continue;
-            const float thick = std::max(1.0f, std::round(L.em * 0.06f));
             for (const std::uint8_t bit : {kDecorUnderline, kDecorStrike}) {
-                const float y = bit == kDecorUnderline ? std::round(baseline + L.em * 0.1f) : std::round(baseline - L.em * 0.28f);
                 for (std::size_t k = 0; k < glyphs.size();) {
                     const std::uint16_t st = glyphs[k].style;
                     if (st >= decor.size() || !(decor[st] & bit)) {
@@ -366,6 +367,9 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
                         continue;
                     }
                     const ImU32 col = override_color ? *override_color : (st < colors.size() ? colors[st] : base);
+                    const float em = L.em * glyphs[k].scale;
+                    const float thick = std::max(1.0f, std::round(em * 0.06f));
+                    const float y = bit == kDecorUnderline ? std::round(baseline + em * 0.1f) : std::round(baseline - em * 0.28f);
                     const float l = x0 + glyphs[k].x;
                     float r = l;
                     while (k < glyphs.size() && glyphs[k].style < decor.size() && (decor[glyphs[k].style] & bit) &&
@@ -394,10 +398,10 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
         for (std::size_t i = lb; i <= le && i < L.lines.size(); ++i) {
             const float x0 = i == lb ? text::caret_x(L, i, b) : 0.0f;
             const float x1 = i == le ? text::caret_x(L, i, e) : L.lines[i].width;
-            const float ly = std::floor(top + L.line_height * static_cast<float>(i) + 0.5f);
+            const float ly = std::floor(top + L.lines[i].top + 0.5f);
             const float l = std::max(std::floor(xs[i] + std::min(x0, x1) + 0.5f), d.rect.x);
             const float r = std::min(std::floor(xs[i] + std::max(x0, x1) + 0.5f), d.rect.x + d.rect.w);
-            if (r > l) dl->AddRectFilled({l, ly}, {r, ly + L.line_height}, sc);
+            if (r > l) dl->AddRectFilled({l, ly}, {r, ly + L.lines[i].height}, sc);
         }
     }
     pass(0, 0, nullptr);
@@ -410,7 +414,7 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
         for (std::size_t i = lb; i <= le && i < L.lines.size(); ++i) {
             const float x0 = i == lb ? text::caret_x(L, i, b) : 0.0f;
             const float x1 = i == le ? text::caret_x(L, i, e) : L.lines[i].width;
-            const float y = std::floor(top + L.line_height * static_cast<float>(i) + 0.5f) + std::round(L.ascent + L.em * 0.1f);
+            const float y = std::floor(top + L.lines[i].top + 0.5f) + std::round(L.lines[i].ascent + L.em * 0.1f);
             const float l = std::max(std::floor(xs[i] + std::min(x0, x1) + 0.5f), d.rect.x);
             const float r = std::min(std::floor(xs[i] + std::max(x0, x1) + 0.5f), d.rect.x + d.rect.w);
             if (r > l) {
@@ -425,7 +429,7 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
         for (std::size_t i = 0; i < L.lines.size(); ++i) {
             const auto& glyphs = L.lines[i].glyphs;
             const float x0 = std::floor(xs[i] + 0.5f);
-            const float ly = std::floor(top + L.line_height * static_cast<float>(i) + 0.5f);
+            const float ly = std::floor(top + L.lines[i].top + 0.5f);
             for (std::size_t k = 0; k < glyphs.size();) {
                 const std::uint16_t st = glyphs[k].style;
                 if (st >= runs_.size() || runs_[st].link.empty()) {
@@ -439,14 +443,16 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
                     r = std::max(r, x0 + glyphs[k].x + glyphs[k].advance);
                     ++k;
                 }
-                const gameui::Rect box = gameui::Rect{l, ly, r - l, L.line_height}.intersect(d.clip);
+                const gameui::Rect box = gameui::Rect{l, ly, r - l, L.lines[i].height}.intersect(d.clip);
                 if (box.w > 0 && box.h > 0) link_spans_.push_back({d.entity, id, box});
             }
         }
     }
     if (d.caret >= 0 && d.caret_visible) {
         const float fs = d.font_size;
-        const float ly = std::floor(top + L.line_height * static_cast<float>(caret_line) + 0.5f);
+        // Sits on the baseline like base-size text, however tall the line is.
+        const text::Line& cl = L.lines[caret_line];
+        const float ly = std::floor(top + cl.top + 0.5f) + std::round(cl.ascent - L.ascent);
         const float cx = std::floor(xs[caret_line] + caret_px + 0.5f), cw = std::max(1.0f, std::floor(fs * 0.07f));
         dl->AddRectFilled({cx, ly + fs * 0.1f}, {cx + cw, ly + fs * 0.95f}, to_imgui(math::Color{d.color.r, d.color.g, d.color.b, d.opacity}));
     }
@@ -501,7 +507,7 @@ Result<GameUiStats> GameUiRenderer::render(rhi::CommandBuffer& cmd, scene::Scene
         if (d.rich) runs_ = rich_runs(scene, d);
         const text::Layout& layout = layout_for(d, scratch);
         for (const text::Line& line : layout.lines)
-            for (const text::Glyph& g : line.glyphs) (void)atlas_.glyph(*layout.faces[g.face], g.id, layout.em);
+            for (const text::Glyph& g : line.glyphs) (void)atlas_.glyph(*layout.faces[g.face], g.id, layout.em * g.scale);
     }
     if (const auto* desc = gpu_->device().describe(atlas_texture_);
         !desc || desc->width != atlas_.width() || desc->height != atlas_.height()) {

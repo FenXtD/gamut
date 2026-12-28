@@ -129,10 +129,14 @@ struct Shaper {
     const std::vector<std::shared_ptr<Font>>& faces;
     std::string_view text;
     float em;
+    const std::vector<float>& style_scale; // per style, 1 when unsized
     hb_buffer_t* buf{hb_buffer_create()};
     ~Shaper() { hb_buffer_destroy(buf); }
 
-    float scale(std::uint16_t face) const { return em / static_cast<float>(faces[face]->units_per_em()); }
+    float size_of(std::uint16_t style) const { return style < style_scale.size() ? style_scale[style] : 1.0f; }
+    float scale(std::uint16_t face, std::uint16_t style) const {
+        return em * size_of(style) / static_cast<float>(faces[face]->units_per_em());
+    }
 
     // Shapes [it.begin, it.end) with the whole text as context, appending glyphs at pen `x`.
     float shape(const Item& it, float x, std::vector<Glyph>* out) {
@@ -145,7 +149,7 @@ struct Shaper {
         unsigned count = 0;
         const hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buf, &count);
         const hb_glyph_position_t* pos = hb_buffer_get_glyph_positions(buf, &count);
-        const float s = scale(it.face);
+        const float s = scale(it.face, it.style);
         for (unsigned g = 0; g < count; ++g) {
             const float adv = static_cast<float>(pos[g].x_advance) * s;
             if (out) {
@@ -157,6 +161,7 @@ struct Shaper {
                 gl.x = x + static_cast<float>(pos[g].x_offset) * s;
                 gl.y = -static_cast<float>(pos[g].y_offset) * s;
                 gl.advance = adv;
+                gl.scale = size_of(it.style);
                 out->push_back(gl);
             }
             x += adv;
@@ -297,11 +302,11 @@ float Layout::width() const noexcept {
 
 Layout layout_text(const FontStack& fonts, std::string_view text, const LayoutOptions& options) {
     const FontStack* stacks[] = {&fonts};
-    return layout_text(stacks, text, options, {});
+    return layout_text(stacks, text, options, {}, {});
 }
 
 Layout layout_text(std::span<const FontStack* const> stacks, std::string_view text, const LayoutOptions& options,
-                   std::span<const StyleSpan> spans) {
+                   std::span<const StyleSpan> spans, std::span<const float> scales) {
     Layout L;
     L.size = std::max(options.size, 0.0f);
     L.line_height = options.line_height > 0 ? options.line_height : L.size;
@@ -362,7 +367,10 @@ Layout layout_text(std::span<const FontStack* const> stacks, std::string_view te
             if (!found && !is_mark(c) && c >= 0x20 && !is_space(c)) ++L.missing;
         }
     }
-    Shaper shaper{L.faces, text, L.em};
+    std::vector<float> style_scale(nstyles, 1.0f);
+    for (std::size_t s = 0; s < nstyles && s < scales.size(); ++s)
+        if (std::isfinite(scales[s]) && scales[s] > 0) style_scale[s] = std::clamp(scales[s], 0.1f, 10.0f);
+    Shaper shaper{L.faces, text, L.em, style_scale};
     const SBLevel base_level = options.direction == Direction::LeftToRight   ? SBLevel{0}
                                : options.direction == Direction::RightToLeft ? SBLevel{1}
                                                                              : SBLevel{SBLevelDefaultLTR};
@@ -506,6 +514,17 @@ Layout layout_text(std::span<const FontStack* const> stacks, std::string_view te
         }
         if (pe >= text.size()) break;
         pb = pe + 1;
+    }
+    // Line metrics: the largest text on a line sets its height, with the base size as a floor
+    // (the extra leading of an explicit line height is kept, not scaled).
+    float y = 0;
+    for (Line& line : L.lines) {
+        float m = 1.0f;
+        for (const Glyph& g : line.glyphs) m = std::max(m, g.scale);
+        line.top = y;
+        line.ascent = L.ascent * m;
+        line.height = L.line_height + L.size * (m - 1.0f);
+        y += line.height;
     }
     return L;
 }
@@ -763,7 +782,7 @@ TextBitmap rasterize_text(const FontStack& fonts, std::string_view text, const L
     const Layout layout = layout_text(fonts, text, options);
     out.missing = layout.missing;
     out.lines = static_cast<std::uint32_t>(layout.lines.size());
-    if (layout.lines.empty() || layout.line_height <= 0) return out;
+    if (layout.lines.empty() || layout.height() <= 0) return out;
     if (std::all_of(layout.lines.begin(), layout.lines.end(), [](const Line& l) { return l.glyphs.empty(); })) return out;
     const float widest = layout.width();
     const double w = std::ceil(static_cast<double>(widest)) + 2.0 * padding;
@@ -776,16 +795,16 @@ TextBitmap rasterize_text(const FontStack& fonts, std::string_view text, const L
     GlyphAtlas atlas(512, 512, 4096, 4096);
     for (const Line& line : layout.lines)
         for (const Glyph& g : line.glyphs)
-            if (g.face < layout.faces.size() && layout.faces[g.face]) (void)atlas.glyph(*layout.faces[g.face], g.id, layout.em);
+            if (g.face < layout.faces.size() && layout.faces[g.face]) (void)atlas.glyph(*layout.faces[g.face], g.id, layout.em * g.scale);
     const std::span<const std::uint8_t> src = atlas.pixels();
     const auto aw = static_cast<float>(atlas.width()), ah = static_cast<float>(atlas.height());
     for (std::size_t li = 0; li < layout.lines.size(); ++li) {
         const Line& line = layout.lines[li];
         const float shift = align == TextAlign::Center ? (widest - line.width) * 0.5f : align == TextAlign::Right ? widest - line.width : 0.0f;
-        const float baseline = static_cast<float>(padding) + layout.ascent + layout.line_height * static_cast<float>(li);
+        const float baseline = static_cast<float>(padding) + line.top + line.ascent;
         for (const Glyph& g : line.glyphs) {
             if (g.face >= layout.faces.size() || !layout.faces[g.face]) continue;
-            const AtlasGlyph* ag = atlas.glyph(*layout.faces[g.face], g.id, layout.em);
+            const AtlasGlyph* ag = atlas.glyph(*layout.faces[g.face], g.id, layout.em * g.scale);
             if (!ag || ag->empty) continue;
             const int sx0 = static_cast<int>(std::lround(ag->u0 * aw)), sy0 = static_cast<int>(std::lround(ag->v0 * ah));
             const int sx1 = static_cast<int>(std::lround(ag->u1 * aw)), sy1 = static_cast<int>(std::lround(ag->v1 * ah));

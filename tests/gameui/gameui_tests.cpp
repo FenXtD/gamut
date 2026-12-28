@@ -1408,6 +1408,23 @@ TEST_CASE("ui rich text: bold, italic, underline, strikethrough and colour tags 
     CHECK(runs[5].text == "red");
     CHECK(runs[5].underline);
     CHECK(runs[5].color.g == doctest::Approx(0.23f));
+    // <size> takes pixels against the text's own size, a percentage or a relative step, and nests.
+    runs = parse_rich_text("a<size=40>B<size=50%>c</size><size=+10>d</size></size>e", white, false, 1.0f, 20.0f);
+    REQUIRE(runs.size() == 5);
+    CHECK(runs[0].scale == 1.0f);
+    CHECK(runs[1].text == "B");
+    CHECK(runs[1].scale == doctest::Approx(2.0f));
+    CHECK(runs[2].scale == doctest::Approx(0.5f));
+    CHECK(runs[3].scale == doctest::Approx(2.5f));
+    CHECK(runs[4].text == "e");
+    CHECK(runs[4].scale == 1.0f);
+    // Sizes are held to 0.25x..4x; bad values stay literal and a stray closer is ignored.
+    runs = parse_rich_text("<size=1000>x</size><size=1>y</size><size=abc>z<size=0>w<size=>v</size>", white, false, 1.0f, 20.0f);
+    REQUIRE(runs.size() == 3);
+    CHECK(runs[0].scale == doctest::Approx(4.0f));
+    CHECK(runs[1].scale == doctest::Approx(0.25f));
+    CHECK(runs[2].text == "<size=abc>z<size=0>w<size=>v");
+    CHECK(runs[2].scale == 1.0f);
 
     register_components();
     Scene s;

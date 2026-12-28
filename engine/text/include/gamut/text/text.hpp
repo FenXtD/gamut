@@ -160,6 +160,7 @@ struct Glyph {
     std::uint32_t cluster{0};  // byte offset into the laid-out text of the cluster's first character
     float x{0}, y{0};          // pen position of the glyph origin relative to the line's left edge and baseline
     float advance{0};
+    float scale{1};            // size relative to Layout::em: draw at em * scale (rich text <size>)
 };
 
 struct Line {
@@ -167,6 +168,11 @@ struct Line {
     float width{0};              // advance width in pixels
     std::uint32_t begin{0}, end{0}; // byte range of the line's characters (end excludes the trailing break)
     bool rtl{false};             // paragraph base direction
+    // Vertical metrics, in pixels from the layout's top: lines holding larger text grow so it
+    // fits, and never shrink below the base size.
+    float top{0};                // the line's top edge
+    float ascent{0};             // baseline below `top`
+    float height{0};             // distance to the next line's top
 };
 
 struct Layout {
@@ -180,7 +186,7 @@ struct Layout {
     float em{0};                 // em size in pixels used for every face
     std::uint32_t missing{0};    // characters no face in the stack could draw (.notdef)
     [[nodiscard]] float width() const noexcept;
-    [[nodiscard]] float height() const noexcept { return line_height * static_cast<float>(lines.size()); }
+    [[nodiscard]] float height() const noexcept { return lines.empty() ? 0.0f : lines.back().top + lines.back().height; }
 };
 
 // Shapes and lays out UTF-8 `text`. Invalid UTF-8 is replaced with U+FFFD per byte; an empty
@@ -196,9 +202,11 @@ struct StyleSpan {
 // Styled layout: characters in a span use stacks[span.style] (others use stacks[0]); runs of
 // different styles are shaped separately but wrapped and bidi-reordered as one paragraph, so a
 // bold word inside Arabic text lands in the right place. Sizes come from stacks[0]'s primary
-// face. Null or empty stacks fall back to stacks[0].
+// face. Null or empty stacks fall back to stacks[0]. `scales`, when given, sizes style s at
+// options.size * scales[s] (missing, non-finite or non-positive entries count as 1; the rest are
+// kept within 0.1 to 10).
 [[nodiscard]] Layout layout_text(std::span<const FontStack* const> stacks, std::string_view text, const LayoutOptions& options,
-                                 std::span<const StyleSpan> spans);
+                                 std::span<const StyleSpan> spans, std::span<const float> scales = {});
 
 // Horizontal position (pixels from the line's left edge) of a caret before byte `offset` in the
 // line that contains it. Offsets inside a cluster snap to the cluster start; offsets at the end

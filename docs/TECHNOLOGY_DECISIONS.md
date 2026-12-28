@@ -15597,3 +15597,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 
 **Consequences:** CJK players can type into game UI and custom script text boxes. The composition's own attributes (which clause is selected) are not shown, because SDL 3 reports one cursor and no clause ranges. Plugins do not see the composition, since the plugin C ABI has no field for it.
 
+### ADR-1471: Per-run text size in rich text
+
+**Status:** Accepted
+
+**Context:** Rich text could make a run bold, italic, underlined, struck or coloured, but not bigger or smaller. A dialogue box with a large speaker name, a price with a small currency sign, or a tutorial line with a large key glyph needed separate text elements placed by hand, and those fall apart once the text wraps or is translated.
+
+**Decision:** The markup parser accepts `<size=N>` in canvas units (the unit of the text's own `font_size`), `<size=N%>`, and `<size=+N>` / `<size=-N>` measured from the enclosing size. Tags nest up to 64 deep, `</size>` closes the innermost one, and the result is clamped to 0.25x to 4x the text's size. Values that do not parse as plain decimals (`abc`, `0`, an empty value) leave the tag as literal text, like other unknown markup. Each `TextRun` carries a `scale`. `text::layout_text` takes an optional scale per style: shaping uses `em * scale` for that style, so advances and wrapping see the real width, and each `Glyph` records its scale. Lines now carry their own `top`, `ascent` and `height`. The largest scale on a line raises the baseline and the height, keeping any extra leading from `line_height` as it is. The base size is a floor, so a line of small print keeps its slot, which is what CSS line boxes do with their strut. `Layout::height()` sums the lines. The game UI renderer draws each glyph from the atlas at its own size, sizes underline and strikethrough bars to the run, and uses the per-line metrics for selection, IME underlines, link hit boxes, caret stops and the caret, which sits on the baseline of a taller line. The world-space text rasteriser uses the same per-line metrics.
+
+**Alternatives considered:** Scaling glyph quads after layout, which blurs glyphs and leaves wrapping measured at the wrong width. Pixel values against the on-screen size, which would change a tag's meaning whenever the canvas scales. A uniform line height set by the largest run in the text, which spaces every line of a paragraph for one heading word.
+
+**Evidence:** "text: sized styles scale their glyphs and grow only their own lines": a run at scale 2 has twice the advance of the same run unscaled. Its line's ascent doubles and its height goes from 20 to 40 while the next line stays at 20, so the layout is 60 tall against 40. A half-size run keeps a 26 px line at 26, a double run on it gives 46, NaN and negative scales count as 1, and 1e9 is held at 10. The rich-text parsing case checks pixels, percent, relative steps, nesting, both clamps, literal bad values and a stray closer. The text and game UI suites pass, and the renderer compiles warning-free. The drawing itself runs only in the GPU test binary, which was not run for this change.
+
+**Consequences:** Rich text can mix sizes within a paragraph, and wrapping, alignment, links and selection follow the real glyph sizes. Vertical alignment within a line is baseline-only, with no `<voffset>` or sub/superscript tag. Each size is its own set of atlas entries, so many distinct sizes cost atlas space.
+

@@ -278,6 +278,7 @@ struct DrawItem {
     math::Color shadow_color;
     math::Vec2 shadow_offset;   // pixels
     bool rich{false};           // parse markup with parse_rich_text
+    float markup_size{0};       // rich text: the font size in canvas units, the unit of <size=N>
     float opacity{1};           // element opacity (rich text multiplies explicit colours by it)
     int caret{-1};              // text fields being edited: caret byte offset into `text`, else -1
     bool caret_visible{false};  // the caret is in its blink-on phase (scrolling follows it either way)
@@ -301,10 +302,13 @@ struct TextRun {
     bool underline{false}; // <u>
     bool strike{false};    // <s>: a line through the middle of the text
     std::string link;      // <link=id> (ADR-1458): the innermost link's id, empty outside links
+    float scale{1};        // <size>: the run's size over the text's own size
 };
 // Splits UiText markup into runs (see UiTextComponent::rich). Explicit colours keep their own
-// alpha multiplied by `opacity`; text outside tags uses `base`.
-[[nodiscard]] std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bool bold, float opacity = 1.0f);
+// alpha multiplied by `opacity`; text outside tags uses `base`. `base_size` is the text's font
+// size, which `<size=N>` pixel values are measured against.
+[[nodiscard]] std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bool bold, float opacity = 1.0f,
+                                                   float base_size = 16.0f);
 
 struct UiStats {
     std::uint32_t canvases{0}, elements{0}, visible{0}, buttons{0}, clicks{0};

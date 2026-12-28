@@ -1383,8 +1383,31 @@ bool link_id(std::string_view v, std::string_view& out) {
 }
 } // namespace
 
-std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bool bold, float opacity) {
+namespace {
+// The value of a <size=...> tag as a scale of `base`: pixels ("24"), a percentage ("150%") or
+// pixels added to the enclosing size ("+4", "-2"). Results outside 0.25x to 4x are clamped.
+bool size_scale(std::string_view v, float base, float enclosing, float& out) {
+    if (v.empty() || v.size() > 12 || !(base > 0)) return false;
+    bool percent = false, relative = false;
+    if (v.back() == '%') {
+        percent = true;
+        v.remove_suffix(1);
+    }
+    if (!percent && (v.front() == '+' || v.front() == '-')) relative = true;
+    if (v.size() > 1 && v.front() == '+') v.remove_prefix(1); // from_chars takes no plus sign
+    float n = 0;
+    const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), n, std::chars_format::fixed);
+    if (ec != std::errc{} || end != v.data() + v.size() || !std::isfinite(n)) return false;
+    const float scale = percent ? n / 100.0f : relative ? enclosing + n / base : n / base;
+    if (!(scale > 0)) return false;
+    out = std::clamp(scale, 0.25f, 4.0f);
+    return true;
+}
+} // namespace
+
+std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bool bold, float opacity, float base_size) {
     std::vector<TextRun> runs;
+    std::vector<float> sizes{1.0f}; // <size> scales, innermost last
     std::vector<math::Color> colors{base};
     std::vector<std::string> links; // <link> ids, innermost last (ADR-1458)
     const int bold_floor = bold ? 1 : 0;
@@ -1394,10 +1417,10 @@ std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bo
     auto flush = [&] {
         if (cur.empty()) return;
         const TextRun style{{}, colors.back(), bold_depth > 0, italic_depth > 0, underline_depth > 0, strike_depth > 0,
-                            links.empty() ? std::string{} : links.back()};
+                            links.empty() ? std::string{} : links.back(), sizes.back()};
         if (!runs.empty() && runs.back().bold == style.bold && runs.back().italic == style.italic &&
             runs.back().underline == style.underline && runs.back().strike == style.strike && same(runs.back().color, style.color) &&
-            runs.back().link == style.link)
+            runs.back().link == style.link && runs.back().scale == style.scale)
             runs.back().text += cur;
         else {
             runs.push_back(style);
@@ -1434,6 +1457,12 @@ std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bo
                     flush();
                     c.a *= opacity;
                     colors.push_back(c);
+                } else if (float sc = 1; tag.size() > 5 && tag.substr(0, 5) == "size=" && size_scale(tag.substr(5), base_size, sizes.back(), sc)) {
+                    flush();
+                    if (sizes.size() < 64) sizes.push_back(sc);
+                } else if (tag == "/size") {
+                    flush();
+                    if (sizes.size() > 1) sizes.pop_back();
                 } else if (tag == "/link") {
                     flush();
                     if (!links.empty()) links.pop_back();
@@ -1610,6 +1639,7 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
             d.text = shown;
             d.font = txt->font;
             d.font_size = std::max(1.0f, txt->font_size * st->scale);
+            d.markup_size = txt->font_size;
             d.align = txt->align;
             d.vertical_align = txt->vertical_align;
             d.wrap = txt->wrap;

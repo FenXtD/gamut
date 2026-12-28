@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -325,6 +326,48 @@ TEST_CASE("text: styled spans shape per style but reorder as one paragraph") {
     const StyleSpan bad[] = {{0, 9999, 7}, {5, 2, 1}, {100, 200, 1}};
     const Layout b = layout_text(stacks, t, {.size = 24}, bad);
     CHECK(b.lines.size() == 1);
+}
+
+TEST_CASE("text: sized styles scale their glyphs and grow only their own lines") {
+    const FontStack* stacks[] = {&stack(), &stack()};
+    // "big" at twice the size on the first line, plain text on the second.
+    const std::string t = "aa big\naa";
+    const StyleSpan spans[] = {{3, 6, 1}};
+    const float scales[] = {1.0f, 2.0f};
+    const Layout plain = layout_text(stacks, t, {.size = 20}, spans);
+    const Layout l = layout_text(stacks, t, {.size = 20}, spans, scales);
+    REQUIRE(l.lines.size() == 2);
+    REQUIRE(plain.lines.size() == 2);
+    float big = 0, big_plain = 0;
+    for (const auto& g : l.lines[0].glyphs) {
+        CHECK(g.scale == doctest::Approx(g.style == 1 ? 2.0f : 1.0f));
+        if (g.style == 1) big += g.advance;
+    }
+    for (const auto& g : plain.lines[0].glyphs)
+        if (g.style == 1) big_plain += g.advance;
+    CHECK(big == doctest::Approx(big_plain * 2.0f).epsilon(0.02));
+    // The first line holds the larger text: its baseline and height grow, the second stays.
+    CHECK(l.lines[0].top == 0.0f);
+    CHECK(l.lines[0].ascent == doctest::Approx(l.ascent * 2.0f));
+    CHECK(l.lines[0].height == doctest::Approx(40.0f));
+    CHECK(l.lines[1].top == doctest::Approx(40.0f));
+    CHECK(l.lines[1].height == doctest::Approx(20.0f));
+    CHECK(l.height() == doctest::Approx(60.0f));
+    CHECK(plain.height() == doctest::Approx(40.0f));
+    // Smaller text never shrinks a line; extra leading from line_height is kept as is.
+    const float small[] = {1.0f, 0.5f};
+    const Layout s = layout_text(stacks, t, {.size = 20, .line_height = 26}, spans, small);
+    CHECK(s.lines[0].height == doctest::Approx(26.0f));
+    const Layout tall = layout_text(stacks, t, {.size = 20, .line_height = 26}, spans, scales);
+    CHECK(tall.lines[0].height == doctest::Approx(46.0f));
+    // Nonsense scales count as 1 and huge ones are held at 10.
+    const float bad[] = {std::numeric_limits<float>::quiet_NaN(), -3.0f};
+    const Layout b = layout_text(stacks, t, {.size = 20}, spans, bad);
+    for (const auto& line : b.lines)
+        for (const auto& g : line.glyphs) CHECK(g.scale == 1.0f);
+    const float huge[] = {1.0f, 1e9f};
+    const Layout h = layout_text(stacks, t, {.size = 20}, spans, huge);
+    CHECK(h.lines[0].height == doctest::Approx(200.0f));
 }
 
 TEST_CASE("text: deterministic fuzz of text, options and corrupted fonts") {
