@@ -82,6 +82,8 @@ constexpr SystemInfo kSystems[] = {
      "AI Debugger"},
     {"AI & Navigation", "Navigation", "navigation", "Recast nav meshes, agents with avoidance, off-mesh links", Maturity::Usable,
      {"NavMeshSurface", "NavAgent", "NavLink", nullptr}, Panel::Navigation, "Navigation"},
+    {"AI & Navigation", "Embodiment", "embody", "Powered ragdolls that balance, step and fall with protective reactions", Maturity::Experimental,
+     {"Embodied", nullptr}, Panel::Embodiment, "Embodiment"},
     {"World", "Terrain", "terrain", "Heightfield terrain with sculpting, painting, holes and foliage scatter", Maturity::Experimental,
      {nullptr}, Panel::TerrainTools, "Terrain Tools"},
     {"World", "Tilemaps", "tilemap", "Square-grid tilemaps painted from tilesets, with collision", Maturity::Usable, {nullptr}, Panel::TilePalette, "Tile Palette"},

@@ -844,6 +844,7 @@ void Editor::draw_workspace(float) {
     draw_reference_viewer();
     draw_data_table_editor();
     draw_curve_editor();
+    draw_embodiment_panel();
     draw_frame_debugger();
     draw_plugins_panel();
     draw_plugin_panels();

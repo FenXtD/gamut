@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: Window > Debug > Embodiment, a Studio panel for embodied characters: lists them, edits their Embodied settings with undo, and in Play shows how each one is balancing (ankle, hip, step, falling, down), its stability margin, lean, steps and falls and the strength left in every joint, with buttons to push it from any side, injure a joint, heal it and reset its balance (ADR-1444).
 - Changed: Find in Files without Match Case folds every cased script by Unicode 16's simple case folding (Cherokee, Glagolitic, Coptic, Greek Extended, Deseret, Adlam and more), and Turkish `İ` and `ı` match `i` (ADR-1443).
 - Added: back easing keys take an `overshoot` and elastic easing keys an `elastic: [amplitude, period]`, set from the Curve Editor's key bar (ADR-1442).
 - Added: routed traffic cars pull over to the kerb when they arrive (`park_offset`, 1.75 m by default) and stop holding up the cars behind; they ease back into the lane when given a new destination, and `traffic.stats().parked` counts them (ADR-1439).

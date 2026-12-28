@@ -43,6 +43,9 @@
 #include <filesystem>
 #include <set>
 
+#include "../embody/embody_rig.hpp"
+#include "gamut/embody/embody.hpp"
+
 using namespace gamut;
 using namespace gamut::scene;
 using gamut::test::channel;
@@ -5323,6 +5326,58 @@ TEST_CASE("editor: Face panel connects a Live Link Face stream to the character 
     h.frames(1);
     CHECK_FALSE(ed.live_face_link().connected);
     CHECK_FALSE(ed.face_previewing());
+}
+
+TEST_CASE("editor: Embodiment panel shows live balance, pushes, injures and heals an embodied body (ADR-1444)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Embody", "Embody", "empty").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    embody_test::ground(s);
+    const embody_test::Body b = embody_test::humanoid(s);
+    s.world().add<embody::EmbodiedComponent>(b.root);
+    const Uuid id = s.uuid(b.root);
+    REQUIRE(ed.embodied_entities().size() == 1);
+    // Editing: listed, but nothing runs and the live calls explain why.
+    CHECK(ed.embody_status(b.root).embodied);
+    CHECK_FALSE(ed.embody_status(b.root).running);
+    CHECK_FALSE(ed.embody_heal(b.root).ok());
+    ed.show_panel(editor::Panel::Embodiment);
+    ed.select(b.root);
+    h.frames(2); // the panel draws in edit mode
+
+    ed.play();
+    h.frames(90);
+    Scene& play = ed.active_scene();
+    const Entity root = play.find(id);
+    REQUIRE_FALSE(root.is_null());
+    auto st = ed.embody_status(root);
+    REQUIRE(st.running);
+    CHECK((st.strategy == "ankle" || st.strategy == "hip"));
+    CHECK(st.margin > 0.0f);
+    REQUIRE_FALSE(st.bones.empty());
+    REQUIRE(ed.embody_injure(root, 1, 0.5f).ok());
+    CHECK(ed.embody_status(root).bones[1].injury == doctest::Approx(0.5f));
+    CHECK(ed.embody_status(root).bones[1].strength < 0.75f);
+    CHECK_FALSE(ed.embody_injure(root, 9999, 0.5f).ok());
+    REQUIRE(ed.embody_heal(root).ok());
+    CHECK(ed.embody_status(root).bones[1].injury == doctest::Approx(0.0f));
+    CHECK_FALSE(ed.embody_push(root, {0, 0, 0}, 60).ok());
+    // A firm shove from behind leaves the ankle strategy (hip, a step or a fall).
+    REQUIRE(ed.embody_push(root, {0, 0, 1}, 150).ok());
+    bool reacted = false;
+    for (int i = 0; i < 60 && !reacted; ++i) {
+        h.frames(1);
+        const auto now = ed.embody_status(root);
+        reacted = now.total_steps >= 1 || now.strategy != "ankle";
+    }
+    CHECK(reacted);
+    REQUIRE(ed.embody_reset(root).ok());
+    CHECK(ed.embody_status(root).total_steps == 0);
+    ed.stop();
 }
 
 TEST_CASE("editor: Navigation panel makes ground walkable, tunes the agent size in undo steps and tests paths (ADR-0570)") {

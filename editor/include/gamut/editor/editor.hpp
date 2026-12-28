@@ -353,6 +353,7 @@ enum class Panel : std::uint8_t {
     ReferenceViewer, // ADR-1152
     DataTableEditor, // ADR-1154
     CurveEditor,     // ADR-1159
+    Embodiment,      // ADR-1444
     Count
 };
 static_assert(static_cast<int>(Panel::Count) <= 64, "open-panel masks are 64-bit");
@@ -2286,6 +2287,33 @@ public:
     [[nodiscard]] const NavPathTest& nav_path_test() const noexcept { return nav_path_; }
     void clear_nav_path_test() noexcept { nav_path_ = {}; }
     [[nodiscard]] std::vector<std::string> nav_problems();
+
+    // Embodiment panel (ADR-1444): the Embodied characters of the scene and, during Play, the
+    // live balance of one: its strategy, stability margin and the strength left in each joint
+    // (injury and fatigue), with a push, an injury and healing to try. The calls fail with a
+    // message when the entity has no running controller (it needs Embodied and a Ragdoll, in Play).
+    struct EmbodyBone {
+        scene::Entity bone;
+        std::string name;
+        float injury{0}, capacity{1}, strength{1};
+    };
+    struct EmbodyStatus {
+        bool embodied{false}; // has an Embodied component
+        bool running{false};  // its controller is built and stepping (Play)
+        std::string strategy; // embody::strategy_name: "ankle", "hip", "step", "fall", "down", ...
+        int steps{0}, total_steps{0};
+        std::uint32_t falls{0}, contacts{0};
+        float margin{0}, tilt{0}; // m from the support edge (negative = outside), rad from upright
+        std::vector<EmbodyBone> bones;
+    };
+    [[nodiscard]] std::vector<scene::Entity> embodied_entities();
+    [[nodiscard]] EmbodyStatus embody_status(scene::Entity e);
+    // A push of `strength` N s on the upper trunk, in the body's frame: `direction` x is to its
+    // left, z to its front (normalized; the vertical part is dropped).
+    Status embody_push(scene::Entity e, math::Vec3 direction, float strength);
+    Status embody_injure(scene::Entity e, std::size_t bone, float amount);
+    Status embody_heal(scene::Entity e);
+    Status embody_reset(scene::Entity e);
     // Physics panel (ADR-0571). make_physical gives an object a collider fitted to its mesh and,
     // for props and platforms, a body, as one undo step (Solid: a static collider; Prop: a
     // dynamic body; Trigger: an overlap-only zone; Platform: a kinematic body scripts move).
@@ -3791,6 +3819,10 @@ private:
     void dt_checkpoint();
     void draw_data_table_editor();
     bool show_curve_editor_{false};
+    bool show_embodiment_{false};
+    void draw_embodiment_panel();
+    float embody_push_strength_{60.0f};
+    std::vector<EntityState> embody_drag_before_;
     std::string cv_path_, cv_error_, cv_new_channel_;
     std::string cv_points_text_, cv_points_error_; // the key bar's CSS linear() field while it is edited (ADR-1440)
     bool cv_points_editing_{false};

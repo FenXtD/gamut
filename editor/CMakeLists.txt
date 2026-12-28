@@ -47,6 +47,7 @@ add_library(gamut_editor_core STATIC
     src/face_panel.cpp
     src/navigation_panel.cpp
     src/prefab_stage.cpp
+    src/embodiment_panel.cpp
     src/physics_panel.cpp
     src/gameplay_panel.cpp
     src/vcs_panel.cpp

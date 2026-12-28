@@ -180,6 +180,11 @@ public:
     [[nodiscard]] float capacity(std::size_t bone) const; // fatigue residual capacity, 0..1
     [[nodiscard]] float strength(std::size_t bone) const; // final motor strength scale
     [[nodiscard]] std::size_t bone_count() const { return bones_.size(); }
+    // The entity of simulated bone `i` (null past bone_count), and the body's up and facing
+    // directions found when it was built (ADR-1440).
+    [[nodiscard]] Entity bone(std::size_t i) const { return i < bones_.size() ? bones_[i].bone : Entity{}; }
+    [[nodiscard]] math::Vec3 up() const { return up_; }
+    [[nodiscard]] math::Vec3 front() const { return front_; }
     [[nodiscard]] int bone_index(Entity bone) const;
 
 private:

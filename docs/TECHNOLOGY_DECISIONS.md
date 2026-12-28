@@ -15222,3 +15222,15 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Evidence:** `tests/core/text_search_tests.cpp` "Turkish i, Cherokee and every other cased script fold (ADR-1443)" checks İ, ı and their match length, Cherokee in both directions, Glagolitic, Coptic, Greek Extended, Latin Extended-D, circled letters, Roman numerals, the ohm, angstrom and kelvin signs, Deseret, Osage, Adlam, Warang Citi, uncased text and Match Case. The earlier folding tests (ADR-1201, ADR-1374, ADR-1401) still pass.
 
 **Consequences:** A search for `ı` also finds `i` and `I`, which Turkish readers may not expect. Other multi-letter folds (Greek letters with iota subscript, Armenian and Latin letters beyond ADR-1374's list) still match by their simple fold only. Regular expressions still fold ASCII only. Updating Unicode means running the generator and pasting its output.
+
+### ADR-1444: Embodiment panel in Studio
+
+**Status:** Accepted
+
+**Context:** Embodied characters (ADR-1310 to ADR-1324) were only visible through the generic inspector and scripts: nothing showed during Play whether a body was standing on its ankles, catching itself with a step or falling, how close it was to the edge of its feet, or which joints injury and fatigue had weakened. Trying a push meant writing a script. Limitations listed "No dedicated Studio panel".
+
+**Decision:** `Panel::Embodiment` (Window > Debug > Embodiment, and in the Systems catalogue) lists the scene's Embodied entities and offers "Embody" for a selected ragdoll. Its settings (species, stepping, head protection, reflex latency, fatigue, healing, enabled) are edited with undo while editing. During Play it shows the selected body's strategy in plain words, the signed stability margin, lean, ground contacts, steps and falls, and a table of bones with their final strength (injury and fatigue), each with an Injure button that takes 0.25. Push buttons hit the highest trunk bone (the chest on a humanoid) from behind, the front, the left or the right in the body's own frame (`Controller::front`, `up`) with a 5-300 N s slider (60 by default); Heal and Reset balance call the controller. The same operations are Editor API calls (`embodied_entities`, `embody_status`, `embody_push`, `embody_injure`, `embody_heal`, `embody_reset`) that fail with a message when the entity has no running controller. `Controller::bone(i)` exposes the bone entities.
+
+**Tests:** `editor_tests` "Embodiment panel shows live balance, pushes, injures and heals an embodied body" (edit-mode listing and errors, panel drawn, a standing body in Play with a positive margin, an injury of 0.5 lowers strength and heal clears it, bad bone and zero push rejected, a 150 N s push from behind leaves the ankle strategy, reset clears the step count).
+
+**Consequences:** The panel is a view on the existing controller and adds no simulation behaviour. Pushes always land on the upper trunk; aimed hits on limbs and requested steps stay in scripts.

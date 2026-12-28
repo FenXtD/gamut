@@ -119,6 +119,8 @@ const char* window_id(Panel p) noexcept {
         return "Data Table Editor";
     case Panel::CurveEditor:
         return "Curve Editor";
+    case Panel::Embodiment:
+        return "Embodiment";
     case Panel::Count:
         break;
     }
@@ -199,6 +201,8 @@ const char* panel_hint(Panel p) noexcept {
         return "Edit scripts and shaders inside Studio: errors while you type, autocomplete for the engine API, breakpoints and hot reload on save";
     case Panel::DataTableEditor:
         return "Edit data tables (.vtable) as a grid of typed cells that scripts read by key";
+    case Panel::Embodiment:
+        return "Balance of embodied characters during Play: how they stand, step and fall, the strength left in each joint, and pushes and injuries to try";
     case Panel::CurveEditor:
         return "Shape curve assets (.vcurve): drag keys and tangents, pick presets and wrap modes; scripts sample them with curve.eval";
     case Panel::ReferenceViewer:
@@ -382,6 +386,8 @@ bool* Editor::panel_flag(Panel p) noexcept {
         return &show_data_table_;
     case Panel::CurveEditor:
         return &show_curve_editor_;
+    case Panel::Embodiment:
+        return &show_embodiment_;
     default:
         return nullptr;
     }
@@ -803,7 +809,7 @@ std::span<const Editor::WindowMenuGroup> Editor::window_menu_groups() {
           Panel::ProjectSettings, Panel::History, Panel::VersionControl}},
         {"Debug",
          {Panel::Systems, Panel::TestRunner, Panel::Profiler, Panel::FrameDebugger, Panel::ScriptDebugger,
-          Panel::Network, Panel::AiDebugger, Panel::Navigation, Panel::Physics}},
+          Panel::Network, Panel::AiDebugger, Panel::Navigation, Panel::Physics, Panel::Embodiment}},
         {"Learn", {Panel::GettingStarted, Panel::Help}},
     };
     return groups;
