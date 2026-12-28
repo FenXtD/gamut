@@ -308,6 +308,15 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
     std::vector<std::pair<char32_t, char32_t>> all;  // every literal range, for folding
     bool closed = false;
     bool bytes_beyond_ascii = false; // \S \W \D in the ASCII part also match lone bytes >= 0x80
+    std::vector<std::string> props;  // \p{...} alternatives: Unicode categories (ADR-1486)
+    // [:alpha:], [:alnum:], [:upper:] and [:lower:] beyond ASCII, by general category.
+    auto posix_props = [&](std::string_view name) {
+        const bool cased = fold_case && (name == "upper" || name == "lower");
+        if (name == "alpha" || name == "alnum") props.emplace_back("\\p{L}");
+        if (name == "alnum") props.emplace_back("\\p{Nd}");
+        if (name == "upper" || cased) props.emplace_back("\\p{Lu}"), props.emplace_back("\\p{Lt}");
+        if (name == "lower" || cased) props.emplace_back("\\p{Ll}");
+    };
     auto literal = [&](std::size_t& at, bool& is_cp) -> char32_t {
         is_cp = true;
         if (pattern[at] == '\\') {
@@ -321,6 +330,14 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
             if (const std::size_t len = hex_escape(pattern, at, h)) {
                 at += len;
                 return h;
+            }
+            if (e == 'p' || e == 'P') { // \p{L}: kept whole as an alternative
+                const std::size_t close = pattern.find('}', at);
+                if (close != std::string_view::npos && at + 2 < pattern.size() && pattern[at + 2] == '{') {
+                    props.emplace_back(pattern.substr(at, close + 1 - at));
+                    at = close + 1;
+                    return is_cp = false, 1;
+                }
             }
             if (e == 's') wide.insert(wide.end(), std::begin(kWideSpaces), std::end(kWideSpaces));
             if (e == 'S') add_wide_non_spaces(wide), bytes_beyond_ascii = true;
@@ -344,6 +361,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
             const std::size_t end = pattern.find(std::string{pattern[i + 1], ']'}, i + 2);
             const std::size_t stop = end == std::string_view::npos ? pattern.size() : end + 2;
             ascii.append(pattern.substr(i, stop - i));
+            if (pattern[i + 1] == ':' && end != std::string_view::npos) posix_props(pattern.substr(i + 2, end - i - 2));
             i = stop;
             continue;
         }
@@ -351,6 +369,10 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
         bool is_cp = false;
         std::size_t at = i;
         const char32_t lo = literal(at, is_cp);
+        if (!is_cp && lo == 1) { // a \p{...} already taken into props
+            i = at;
+            continue;
+        }
         if (!is_cp) { // an escape gamut::regex reads: copied with its next character
             const std::size_t len = std::min<std::size_t>(2, pattern.size() - i);
             ascii.append(pattern.substr(i, len));
@@ -395,7 +417,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
         out.append(pattern.substr(open, i - open));
         return;
     }
-    if (wide.empty()) {
+    if (wide.empty() && props.empty()) {
         if (!negated) out.append(pattern.substr(open, i - open)); // nothing outside ASCII
         else out += "(?:[^" + ascii + "\\x80-\\xff]|[\\xc0-\\xff][\\x80-\\xbf]*)"; // [^a] takes é whole
         return;
@@ -409,6 +431,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
     if (!ascii.empty() && ascii[0] == '^') ascii.insert(0, 1, '\\'); // a literal ^, not a negation
     std::vector<std::string> alts;
     if (!ascii.empty()) alts.push_back(bytes_beyond_ascii ? "(?=[\\x00-\\x7f])[" + ascii + "]" : "[" + ascii + "]");
+    alts.insert(alts.end(), props.begin(), props.end());
     for (const auto& [lo, hi] : merged) {
         if (lo <= 0xD7FF && hi >= 0xE000) { // UTF-8 has no surrogates
             utf8_range(alts, lo, 0xD7FF);

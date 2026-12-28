@@ -4,6 +4,8 @@
 // backtrack stack; only lookaround nesting (bounded by the pattern, not the subject) recurses.
 #include "gamut/core/regex.hpp"
 
+#include "gamut/core/unicode_category.hpp"
+
 #include <algorithm>
 #include <bitset>
 #include <cstdint>
@@ -20,12 +22,12 @@ constexpr std::size_t kMaxProgram = 200000; // instructions, after counted repet
 constexpr int kMaxDepth = 250;               // group nesting
 constexpr int kInfinite = -1;
 
-enum class Op : std::uint8_t { Char, Class, Split, Jmp, Save, Bol, Eol, WordB, NotWordB, Backref, Look, LoopSet, LoopCheck, Match };
+enum class Op : std::uint8_t { Char, Class, Prop, Split, Jmp, Save, Bol, Eol, WordB, NotWordB, Backref, Look, LoopSet, LoopCheck, Match };
 
 struct Inst {
     Op op{Op::Match};
-    bool flag{false};   // Look: negative
-    bool flag2{false};  // Look: behind
+    bool flag{false};   // Look: negative; Prop: negated (\P)
+    bool flag2{false};  // Look: behind; Prop: any cased letter (icase \p{Lu}, \p{Ll}, \p{Lt})
     std::uint32_t a{0}; // Char: byte; Class: set; Split: first; Jmp: target; Save/LoopSet/LoopCheck: slot; Backref: group; Look: continue at
     std::uint32_t b{0}; // Split: second; Look behind: longest body match (kUnbounded when it has none)
 };
@@ -39,12 +41,12 @@ Inst inst(Op op, std::uint32_t a = 0, std::uint32_t b = 0) {
     return i;
 }
 
-enum class Kind : std::uint8_t { Empty, Byte, Class, Cat, Alt, Group, Repeat, Bol, Eol, WordB, Backref, Look };
+enum class Kind : std::uint8_t { Empty, Byte, Class, Prop, Cat, Alt, Group, Repeat, Bol, Eol, WordB, Backref, Look };
 
 struct Node {
     Kind kind{Kind::Empty};
-    int a{0}, b{0};                 // Byte: byte; Class: set; Group: capture (-1 none); Repeat: min, max; Backref: group
-    bool f1{false}, f2{false};      // Repeat: greedy; WordB: negated; Look: negative, behind
+    int a{0}, b{0};                 // Byte: byte; Class: set; Prop: unicode::Category; Group: capture (-1 none); Repeat: min, max; Backref: group
+    bool f1{false}, f2{false};      // Repeat: greedy; WordB, Prop: negated; Look: negative, behind
     std::vector<int> kids;
 };
 
@@ -55,6 +57,29 @@ int hex(char c) noexcept {
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
+}
+
+// The code point of the well-formed UTF-8 sequence at `pos` and its length in `len`; `len` is 0
+// for a malformed or truncated sequence, an overlong form or a surrogate (ADR-1486).
+char32_t decode_utf8(std::string_view s, std::size_t pos, std::size_t& len) noexcept {
+    len = 0;
+    const auto b0 = static_cast<unsigned char>(s[pos]);
+    if (b0 < 0x80) return len = 1, b0;
+    std::size_t need = 0;
+    char32_t c = 0, min = 0;
+    if (b0 >= 0xC2 && b0 <= 0xDF) need = 1, c = b0 & 0x1F, min = 0x80;
+    else if (b0 >= 0xE0 && b0 <= 0xEF) need = 2, c = b0 & 0x0F, min = 0x800;
+    else if (b0 >= 0xF0 && b0 <= 0xF4) need = 3, c = b0 & 0x07, min = 0x10000;
+    else return 0;
+    if (pos + need >= s.size()) return 0;
+    for (std::size_t k = 1; k <= need; ++k) {
+        const auto b = static_cast<unsigned char>(s[pos + k]);
+        if ((b & 0xC0) != 0x80) return 0;
+        c = (c << 6) | (b & 0x3F);
+    }
+    if (c < min || c > 0x10FFFF || (c >= 0xD800 && c < 0xE000)) return 0;
+    len = need + 1;
+    return c;
 }
 
 Set digit_set() {
@@ -350,6 +375,7 @@ private:
             is_set = true;
             return true;
         }
+        if ((e == 'p' || e == 'P') && in_class) return bad("\\p{...} inside [...] is not supported; use (?:\\p{L}|[...])");
         switch (e) {
         case 't': byte = '\t'; return true;
         case 'n': byte = '\n'; return true;
@@ -416,6 +442,20 @@ private:
             Node n;
             n.kind = Kind::Backref;
             n.a = g;
+            return add(std::move(n));
+        }
+        if (peek(1) == 'p' || peek(1) == 'P') { // ADR-1486: one whole code point of a category
+            const bool negated = peek(1) == 'P';
+            if (peek(2) != '{') return fail("\\p needs a {property}");
+            const std::size_t close = p_.find('}', i_ + 3);
+            if (close == std::string_view::npos) return fail("unterminated \\p{...}");
+            const auto cat = unicode::category_named(p_.substr(i_ + 3, close - i_ - 3));
+            if (!cat) return fail("unknown Unicode property (L, Lu, Ll, Lt and Nd are supported)");
+            i_ = close + 1;
+            Node n;
+            n.kind = Kind::Prop;
+            n.a = static_cast<int>(*cat);
+            n.f1 = negated;
             return add(std::move(n));
         }
         Set s;
@@ -560,6 +600,15 @@ public:
             return true;
         }
         case Kind::Class: code.push_back(inst(Op::Class, static_cast<std::uint32_t>(n.a), 0)); return true;
+        case Kind::Prop: {
+            Inst p = inst(Op::Prop, static_cast<std::uint32_t>(n.a), 0);
+            p.flag = n.f1;
+            const auto cat = static_cast<unicode::Category>(n.a);
+            p.flag2 = prog_.icase && (cat == unicode::Category::UppercaseLetter || cat == unicode::Category::LowercaseLetter ||
+                                      cat == unicode::Category::TitlecaseLetter);
+            code.push_back(p);
+            return true;
+        }
         case Kind::Cat:
             for (const int k : n.kids)
                 if (!emit(k)) return false;
@@ -649,6 +698,7 @@ private:
         switch (n.kind) {
         case Kind::Byte:
         case Kind::Class: return 1;
+        case Kind::Prop: return 4; // one UTF-8 code point
         case Kind::Cat: {
             std::uint64_t t = 0;
             for (const int k : n.kids) t = sum(t, longest(k));
@@ -684,6 +734,7 @@ void first_bytes(const Regex::Program& p, std::size_t pc, std::vector<bool>& see
         switch (in.op) {
         case Op::Char: out.set(in.a); break;
         case Op::Class: out |= p.sets[in.a]; break;
+        case Op::Prop: out.set(); break; // any lead byte (a negated one takes malformed bytes too)
         case Op::Split:
             todo.push_back(in.a);
             todo.push_back(in.b);
@@ -743,6 +794,27 @@ public:
                     ++pc;
                 }
                 break;
+            case Op::Prop: {
+                std::size_t len = 0;
+                const char32_t c = pos < n ? decode_utf8(s_, pos, len) : 0;
+                bool in_cat = false;
+                if (len > 0) {
+                    using unicode::Category;
+                    in_cat = in.flag2 ? unicode::in_category(c, Category::UppercaseLetter) ||
+                                            unicode::in_category(c, Category::LowercaseLetter) ||
+                                            unicode::in_category(c, Category::TitlecaseLetter)
+                                      : unicode::in_category(c, static_cast<Category>(in.a));
+                }
+                // \P takes a malformed byte as one code point, but never the inside of a letter:
+                // a lone continuation byte is not matched, so a search cannot start mid-letter.
+                if (in.flag && pos < n && len == 0 && (static_cast<unsigned char>(s_[pos]) & 0xC0) != 0x80) len = 1;
+                ok = pos < n && len > 0 && in_cat != in.flag;
+                if (ok) {
+                    pos += len;
+                    ++pc;
+                }
+                break;
+            }
             case Op::Split:
                 stack.push_back({in.b, pos, 0});
                 pc = in.a;

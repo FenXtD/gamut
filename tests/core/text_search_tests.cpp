@@ -478,3 +478,28 @@ TEST_CASE("text search: \\s, \\S, \\W and \\D read whole letters beyond ASCII (A
     CHECK(first("café", re("\\w+$")) == "-");
     CHECK(first("x\\sy", re("\\\\s")) == "\\s"); // an escaped backslash is not \s
 }
+
+TEST_CASE("text search: [[:alpha:]], [[:upper:]] and \\p{L} know every script (ADR-1486)") {
+    auto re = [](std::string q, bool match_case = true) {
+        auto o = query(std::move(q));
+        o.regex = true;
+        o.match_case = match_case;
+        return o;
+    };
+    auto first = [](std::string_view text, const ts::Options& o) {
+        auto m = ts::find_in_text(text, o).value();
+        return m.empty() ? std::string{"-"} : std::string{text.substr(m[0].column - 1, m[0].length)};
+    };
+    CHECK(first("1 Grüße!", re("[[:alpha:]]+")) == "Grüße");
+    CHECK(first("— Ελλάδα", re("[[:alpha:]]+")) == "Ελλάδα");
+    CHECK(first("x: 日本語。", re("[[:alpha:]]{3}")) == "日本語");
+    CHECK(first("№ ٣٤ x", re("[[:alnum:]]+")) == "٣٤"); // Arabic-Indic digits are Nd
+    CHECK(first("été Été", re("[[:upper:]][[:lower:]]+")) == "Été");
+    CHECK(first("ÉTÉ", re("^[[:lower:]]+$", false)) == "ÉTÉ"); // case-blind: lower takes upper too
+    CHECK(first("été!", re("[^[:alpha:]]")) == "!");
+    CHECK(first("a1ж", re("[\\p{L}0-9]+$")) == "a1ж");
+    CHECK(first("Straße 12", re("\\p{L}+")) == "Straße");
+    CHECK(first("Straße 12", re("\\P{L}+")) == " 12");
+    CHECK(first("ǅemal", re("\\p{Lt}")) == "ǅ");
+    CHECK_FALSE(ts::find_in_text("x", re("\\p{Greek}")).ok()); // scripts are not supported yet
+}

@@ -134,3 +134,20 @@ TEST_CASE("regex: replacement formats") {
     CHECK(re->format("$0", s, m) == "me@host");
     CHECK(re->format("$12", s, m) == "me2"); // no group 12: group 1, then "2"
 }
+
+TEST_CASE("regex: \\p{...} and \\P{...} match one whole code point of a category (ADR-1486)") {
+    CHECK(all("\\p{L}+", "12 Grüße!") == "3:7");
+    CHECK(all("\\p{Lu}", "aÉb") == "1:2");
+    CHECK(all("\\p{Lu}", "aéb", true) == "0:1 1:2 3:1"); // case-blind: any cased letter
+    CHECK(all("\\p{Ll}", "AÉ") == "");
+    CHECK(all("\\p{Nd}+", "x٣٤y") == "1:4");
+    CHECK(all("\\p{gc=Letter}", "ж") == "0:2");
+    CHECK(all("\\P{L}", "a€") == "1:3");
+    CHECK(all("\\P{L}", "a\xff") == "1:1"); // a malformed byte is one code point that is no letter
+    CHECK(all("\\p{L}", "\xc3") == "");      // a truncated letter is not one
+    CHECK(all("\\P{L}", "\xa9") == "");      // nor the inside of one
+    CHECK(all("(?<=\\p{L})1", "ж1 21") == "2:1");
+    CHECK(all("\\p{Foo}", "x") == "ERR");
+    CHECK(all("\\p{L", "x") == "ERR");
+    CHECK(all("[\\p{L}]", "x") == "ERR"); // inside a class only through Find in Files' rewrite
+}

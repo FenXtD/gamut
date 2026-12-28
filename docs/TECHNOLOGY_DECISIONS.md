@@ -15820,3 +15820,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** "bake lighting: 3D templates mark their scenery static and bake it on creation" went from 95 s to 81 s on two worker threads (clang Debug). `gamut_render_tests`: 66 674 assertions pass, including the 28 lightmap, bake and probe cases (2 809 assertions).
 
 **Consequences:** none for the output. `occluded` already tested each box once.
+
+### ADR-1486: Unicode letter classes and \p{...} in regular expressions
+
+**Status:** Accepted
+
+**Context:** In Find in Files and Batch Rename regular expressions, `[[:alpha:]]` and the other POSIX classes matched ASCII only, so `[[:alpha:]]+` stopped at the `ü` in "Grüße". Find in Files' known limitations listed this. ECMAScript writes letters of every script as `\p{L}` (with the `u` flag), and gamut::regex (ADR-1474) had no property escapes. A class rewritten into UTF-8 byte alternatives (ADR-1455) would need about 1 500 alternatives for the 677 letter ranges, and they would be tried at every position.
+
+**Decision:** a new `gamut::unicode` table (engine/core/unicode_category.hpp/.cpp) holds the general categories L, Lu, Ll, Lt and Nd from Unicode 16. tools/unicode/letter_ranges.py generates it from UnicodeData.txt, including the First/Last blocks such as CJK and Hangul. gamut::regex gets `\p{...}`/`\P{...}` with a `Prop` instruction: it decodes one well-formed UTF-8 code point and looks it up by binary search. `\P` takes a malformed byte as one code point, but never a lone continuation byte, so a search does not start inside a letter. Case-blind `\p{Lu}`, `\p{Ll}` and `\p{Lt}` match any cased letter, as ECMAScript's `/iu` does. Find in Files' class rewrite adds `\p{L}` for `[:alpha:]`; `\p{L}` and `\p{Nd}` for `[:alnum:]`; `\p{Lu}` and `\p{Lt}` for `[:upper:]`; and `\p{Ll}` for `[:lower:]` (both case sets when case-blind). It also lifts `\p{...}` written inside `[...]` into alternatives. gamut::regex alone rejects `\p` inside a class rather than reading it as the letter p.
+
+**Alternatives considered:** byte alternatives for every range (a very large pattern and slow matching); ICU (a large dependency for two lookups); script properties such as `\p{Greek}` (they need Scripts.txt, a candidate later).
+
+**Evidence:** `tests/core/regex_tests.cpp` "\\p{...} and \\P{...} match one whole code point of a category" (14 checks: letters, case-blind cased letters, Arabic-Indic digits, `gc=` names, malformed, truncated and continuation bytes, lookbehind, errors). `tests/core/text_search_tests.cpp` "[[:alpha:]], [[:upper:]] and \\p{L} know every script" (12 checks: Latin, Greek, CJK, Arabic-Indic digits, case-blind lower, negated classes, `[\\p{L}0-9]`). Full TSan `gamut_core_tests`: 656 402 assertions pass. clang-tidy and the GCC warning check are clean.
+
+**Consequences:** `\w`, `\d` and `\b` stay ASCII, as in ECMAScript. Only the five categories are known. The tables are regenerated with the script when Unicode changes.
