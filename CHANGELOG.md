@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: scenes and prefabs whose paths differ only by `/`, `~` or `:` no longer share one autosave copy, which let one overwrite or discard the other's crash recovery (ADR-1430).
 - Fixed: `terrain.brush` seeds above 2^24 no longer collapse onto their neighbours, and seeds past 2^32 clamp instead of an undefined cast (ADR-1429).
 - Added: unsaved edits in prefab mode are autosaved to `.gamut/autosave/prefabs/` (also when the GPU fails), and the copy is removed on Save prefab, Discard or undoing every edit; after a crash, opening the project names the prefabs with recovered changes and opening one offers Recover or Discard (ADR-1428).
 - Fixed: `entity:add_item` with a stack size of `math.huge` or past 2^32 gives one large stack instead of an undefined cast that fell back to the default stack (ADR-1427).

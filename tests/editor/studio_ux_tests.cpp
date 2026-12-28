@@ -5385,6 +5385,9 @@ TEST_CASE("studio prefab mode: unsaved prefab edits are autosaved and recovered 
     const std::string prefab = ed.scene_path();
     const auto copy = ed.prefab_autosave_path(prefab);
     CHECK(copy.string().find("prefabs") != std::string::npos);
+    // "a/b" and "a~b" are different prefabs with different copies (ADR-1430).
+    CHECK(ed.prefab_autosave_path("prefabs/a~b.vprefab") != ed.prefab_autosave_path("prefabs/a/b.vprefab"));
+    CHECK(ed.prefab_autosave_path("prefabs/a:b.vprefab") != ed.prefab_autosave_path("prefabs/a/b.vprefab"));
     CHECK_FALSE(ed.prefab_recovery_available());
 
     // No edits: nothing is written.

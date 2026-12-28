@@ -15032,3 +15032,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** The reset stage of "script: terrain.brush digs, levels and paints a private copy; terrain.reset restores it (ADR-0406)" in tests/script/script_tests.cpp paints one noise brush per tick. It checks that the same seed repeats, that 2^24 and 2^24 + 1 differ, that 5e9 equals 2^32 - 1, that -3 equals 0, and that NaN is refused.
 
 **Consequences:** Every uint32 seed gives its own pattern. Seeds up to 2^24 behave as before.
+
+### ADR-1430: Autosave copies get an injective file name
+
+**Status:** Accepted
+
+**Context:** Scene autosaves (ADR-1277) and prefab autosaves (ADR-1428) are named after the asset path with `/`, `\` and `:` all replaced by `~`. So `scenes/a/b.vscene`, `scenes/a~b.vscene` and `scenes/a:b.vscene` shared one copy. Autosaving one overwrote the other's crash copy, opening one could offer the other's edits, and Discard on one deleted the other's copy.
+
+**Decision:** `/` and `\` still become `~` (on Windows they name the same file), while `~`, `%` and `:` are percent-escaped (`%7E`, `%25`, `%3A`). The mapping is injective, and paths without those three characters keep their old file names, so existing copies are still found.
+
+**Tests:** "editor: unsaved edits are autosaved and recovered after a crash" in tests/editor/editor_tests.cpp checks the `~` name of a nested scene, that `\` and `/` agree, and that `~`, `:` and `%7E` paths get their own copies. "studio prefab mode: unsaved prefab edits are autosaved and recovered after a crash (ADR-1428)" in tests/editor/studio_ux_tests.cpp checks the same for prefabs.
+
+**Consequences:** A copy of a path containing `~`, `%` or `:` that was written before this change is not offered; such names were already ambiguous.

@@ -2997,6 +2997,12 @@ TEST_CASE("editor: unsaved edits are autosaved and recovered after a crash") {
     const std::string scene = h.ed->scene_path();
     const auto copy = h.ed->autosave_path(scene);
     CHECK(copy.parent_path() == h.ed->project()->root() / ".gamut" / "autosave");
+    // Distinct scenes get distinct copies; '/' and '\\' name the same file (ADR-1430).
+    CHECK(h.ed->autosave_path("scenes/a/b.vscene").filename() == "scenes~a~b.vscene");
+    CHECK(h.ed->autosave_path("scenes\\a\\b.vscene") == h.ed->autosave_path("scenes/a/b.vscene"));
+    CHECK(h.ed->autosave_path("scenes/a~b.vscene") != h.ed->autosave_path("scenes/a/b.vscene"));
+    CHECK(h.ed->autosave_path("scenes/a:b.vscene") != h.ed->autosave_path("scenes/a/b.vscene"));
+    CHECK(h.ed->autosave_path("scenes/a%7Eb.vscene") != h.ed->autosave_path("scenes/a~b.vscene"));
     const std::size_t base = saved_entities(h.ed->edit_scene());
     CHECK_FALSE(h.ed->recovery_available());
 

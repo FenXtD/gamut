@@ -17,11 +17,28 @@ namespace gamut::editor {
 
 namespace sfs = std::filesystem;
 
+namespace {
+// File name of the autosave copy of a project-relative path. Separators become '~' as they always
+// have ('\\' too: on Windows it names the same file as '/'), and '~', '%' and ':' are escaped, so
+// "a/b", "a~b" and "a:b" no longer share one copy that each overwrites and each one's Discard
+// deletes (ADR-1430). Paths without those three characters keep their old file names.
+std::string autosave_key(std::string_view path) {
+    std::string key;
+    key.reserve(path.size());
+    for (const char c : path) {
+        if (c == '/' || c == '\\') key += '~';
+        else if (c == '~') key += "%7E";
+        else if (c == '%') key += "%25";
+        else if (c == ':') key += "%3A";
+        else key += c;
+    }
+    return key;
+}
+} // namespace
+
 fs::Path Editor::autosave_path(std::string_view scene_path) const {
     if (!project_) return {};
-    std::string key = scene_path.empty() ? std::string("untitled") : std::string(scene_path);
-    for (char& c : key)
-        if (c == '/' || c == '\\' || c == ':') c = '~';
+    std::string key = scene_path.empty() ? std::string("untitled") : autosave_key(scene_path);
     if (!key.ends_with(project::kSceneExtension)) key += project::kSceneExtension;
     return project_->root() / ".gamut" / "autosave" / key;
 }
@@ -163,10 +180,7 @@ void Editor::discard_autosave() {
 
 fs::Path Editor::prefab_autosave_path(std::string_view prefab_path) const {
     if (!project_) return {};
-    std::string key(prefab_path);
-    for (char& c : key)
-        if (c == '/' || c == '\\' || c == ':') c = '~';
-    return project_->root() / ".gamut" / "autosave" / "prefabs" / (key + std::string(project::kSceneExtension));
+    return project_->root() / ".gamut" / "autosave" / "prefabs" / (autosave_key(prefab_path) + std::string(project::kSceneExtension));
 }
 
 Status Editor::autosave_prefab_now() {
