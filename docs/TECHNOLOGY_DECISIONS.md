@@ -15194,3 +15194,31 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Evidence:** `tests/gameplay/data_table_tests.cpp` "rgba cells carry alpha (ADR-1441)" checks parsing, rejection of 3 or 5 components, out-of-range alpha, negative colour, short hex, straight alpha, sRGB decoding of the colour part, defaults and a write/parse round trip; `tests/script/data_table_script_tests.cpp` checks the script table and the reported column type. A fuzz seed covers `rgba` and `color` cells.
 
 **Consequences:** Existing `color` columns are unchanged. Studio edits `rgba` cells as text, with no colour picker. Table files that use `rgba` do not load in older builds, which report an unknown column type.
+
+### ADR-1442: Back overshoot and elastic amplitude and period per curve key
+
+**Status:** Accepted
+
+**Context:** Curve easing segments (ADR-1391) use easings.net's fixed Penner formulas, so a back ease always swings about 10% past its ends and an elastic ease always wobbles with the same size and speed. Animators tune these numbers in every tweening library (Penner's `s`, `a` and `p`; GSAP's `back.out(2)` and `elastic.out(1, 0.3)`). Known limitations listed "no custom overshoot, amplitude or period for back and elastic".
+
+**Decision:** `CurveKey` gains `overshoot` (Penner's s, default 1.70158, range 0 to 10) used by the three back easings, and `elastic` = [amplitude, period] (Penner's a and p, defaults 1 and 0.3, ranges 1 to 5 and 0.05 to 2) used by the three elastic easings. Back in is (s + 1)x^3 - s x^2; in-out uses s times 1.525 on each half, as easings.net does. Elastic in is -a 2^(10(x-1)) sin((x - 1 - s0) 2pi / p) with s0 = p / 2pi asin(1/a); in-out uses Penner's form with the period times 1.5. Out is 1 - in(1 - x). With the default numbers the existing fixed formulas run unchanged. Files write the fields only on keys of their family and only when they differ from the defaults; the parser keeps them only for their family, as with `steps`, `bezier` and `spring`. `Curve::problems` rejects values outside the ranges. `curve_ease(interp, s, overshoot, elastic)` exposes the shaped form; the Curve Editor key bar shows an Overshoot field for back keys and an Elastic pair for elastic keys.
+
+**Alternatives considered:** One generic `ease_params` array shared by all families is harder to read in a file and to validate. Allowing an amplitude below 1 does nothing in Penner's formula (it resets to 1), so it is rejected rather than silently ignored.
+
+**Evidence:** `tests/gameplay/curve_tests.cpp` "back and elastic keys take an overshoot, amplitude and period (ADR-1442)" checks hand-computed values for back in, out and in-out and elastic in, agreement with the fixed formulas at the defaults, exact ends for any shape, a larger swing with a larger amplitude, evaluation through keys, the file round trip, and rejection of bad values. A fuzz seed covers both fields.
+
+**Consequences:** Old files load unchanged. Amplitude and period do not apply to bounce or the other families. A large amplitude with a short period starts with a small step at the segment's start (up to amplitude x 2^-10), as Penner's formula does.
+
+### ADR-1443: Find in Files folds every cased script and the Turkish i
+
+**Status:** Accepted
+
+**Context:** Plain Find in Files folded case by hand-written rules for Latin, Greek, Cyrillic, Armenian, Georgian and fullwidth Latin (ADR-1201, ADR-1374, ADR-1401). Cherokee, Glagolitic, Coptic, Greek Extended, Latin Extended-C to -E, Deseret, Osage, Adlam and other cased scripts compared exactly, and Turkish `İ` and `ı` matched only themselves, so "istanbul" did not find "İstanbul". Known limitations listed "not Turkish dotted and dotless i, Cherokee or other scripts".
+
+**Decision:** Replace the rules with a table generated from Unicode 16's CaseFolding.txt: its C and S mappings (1,484 code points) are packed into 210 ranges {first, last, delta, step} by `tools/unicode/case_folding.py` and looked up by binary search after an ASCII fast path. Every mapping of the old rules is in the table with the same target (checked by dumping both over U+0000 to U+1FFFF), so no earlier match changes. `İ` (U+0130) and `ı` (U+0131) fold to plain `i`, a search-only choice: Unicode's default folding leaves `ı` alone and makes `İ` two letters, and the Turkic folding (`I` to `ı`) would stop `I` finding `i` in every other language. The full folds of ADR-1374 (`ß`, ligatures, Armenian ech-yiwn) are unchanged.
+
+**Alternatives considered:** Unicode's default folding of `İ` to `i` plus a combining dot would need the dot to be matched or skipped, and still leaves `ı` unmatched. A per-search language switch adds a setting for one letter pair. ICU's case folding is a large dependency for one table.
+
+**Evidence:** `tests/core/text_search_tests.cpp` "Turkish i, Cherokee and every other cased script fold (ADR-1443)" checks İ, ı and their match length, Cherokee in both directions, Glagolitic, Coptic, Greek Extended, Latin Extended-D, circled letters, Roman numerals, the ohm, angstrom and kelvin signs, Deseret, Osage, Adlam, Warang Citi, uncased text and Match Case. The earlier folding tests (ADR-1201, ADR-1374, ADR-1401) still pass.
+
+**Consequences:** A search for `ı` also finds `i` and `I`, which Turkish readers may not expect. Other multi-letter folds (Greek letters with iota subscript, Armenian and Latin letters beyond ADR-1374's list) still match by their simple fold only. Regular expressions still fold ASCII only. Updating Unicode means running the generator and pasting its output.

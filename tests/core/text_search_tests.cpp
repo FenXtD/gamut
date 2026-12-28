@@ -271,3 +271,37 @@ TEST_CASE("text search: regular expressions on long lines do not overflow the st
     CHECK(rep->lines_skipped == 1);
     CHECK(f.get("min.json") == "pin\n" + huge + "\n");
 }
+
+TEST_CASE("text search: Turkish i, Cherokee and every other cased script fold (ADR-1443)") {
+    // Dotted capital İ and dotless ı fold to plain i, so either spelling finds the other.
+    CHECK(ts::find_in_text("city = \"İstanbul\"", query("istanbul")).value().size() == 1);
+    CHECK(ts::find_in_text("city = \"istanbul\"", query("İSTANBUL")).value().size() == 1);
+    CHECK(ts::find_in_text("light = \"ışık\"", query("IŞIK")).value().size() == 1);
+    CHECK(ts::find_in_text("LIGHT = \"IŞIK\"", query("ışık")).value().size() == 1);
+    auto m = ts::find_in_text("Kadıköy", query("KADIKÖY"));
+    REQUIRE(m.value().size() == 1);
+    CHECK(m.value()[0].length == 9); // ı and ö are two bytes each
+    // Cherokee small letters fold to the capitals (Unicode folds Cherokee upward).
+    CHECK(ts::find_in_text("ᏣᎳᎩ", query("ꮳꮃꭹ")).value().size() == 1);
+    CHECK(ts::find_in_text("ꮳꮃꭹ", query("ᏣᎳᎩ")).value().size() == 1);
+    CHECK(ts::find_in_text("Ᏸ", query("ᏸ")).value().size() == 1);
+    // Glagolitic, Coptic, Greek Extended, Latin Extended-D, circled letters and Roman numerals.
+    CHECK(ts::find_in_text("ⰀⰁⰂ", query("ⰰⰱⰲ")).value().size() == 1);
+    CHECK(ts::find_in_text("ⲀⲂⲄ", query("ⲁⲃⲅ")).value().size() == 1);
+    CHECK(ts::find_in_text("ἈἘἨ", query("ἀἐἠ")).value().size() == 1);
+    CHECK(ts::find_in_text("ꜲꝎ", query("ꜳꝏ")).value().size() == 1);
+    CHECK(ts::find_in_text("ⒶⒷ", query("ⓐⓑ")).value().size() == 1);
+    CHECK(ts::find_in_text("Ⅻ", query("ⅻ")).value().size() == 1);
+    CHECK(ts::find_in_text("\u2126 \u212B \u212A", query("ω å k")).value().size() == 1); // ohm, angstrom and kelvin signs
+    // Scripts outside the Basic Multilingual Plane: Deseret, Osage, Adlam, Warang Citi.
+    CHECK(ts::find_in_text("\U00010400\U00010401", query("\U00010428\U00010429")).value().size() == 1);
+    CHECK(ts::find_in_text("\U000104B0", query("\U000104D8")).value().size() == 1);
+    CHECK(ts::find_in_text("\U0001E900\U0001E901", query("\U0001E922\U0001E923")).value().size() == 1);
+    CHECK(ts::find_in_text("\U000118A0", query("\U000118C0")).value().size() == 1);
+    // Letters without case still compare exactly, and Match Case keeps İ and i apart.
+    CHECK(ts::find_in_text("日本語", query("日本語")).value().size() == 1);
+    CHECK(ts::find_in_text("ꭰ", query("ꭱ")).value().empty());
+    auto exact = query("istanbul");
+    exact.match_case = true;
+    CHECK(ts::find_in_text("İstanbul", exact).value().empty());
+}

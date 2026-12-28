@@ -107,12 +107,28 @@ inline constexpr std::array<CurvePoint, 2> kCurveDefaultPoints{{{0.0f, 0.0f}, {1
 inline constexpr float kCurveMinDamping = 0.01f, kCurveMaxDamping = 20.0f;
 inline constexpr float kCurveMinFrequency = 0.05f, kCurveMaxFrequency = 100.0f;
 inline constexpr std::array<float, 2> kCurveDefaultSpring{0.4f, 2.0f};
+// Back and elastic easings (ADR-1442) take per-key shapes: the back overshoot (Penner's s, 1.70158
+// by default; in-out uses it times 1.525 as easings.net does) and the elastic amplitude and period
+// (Penner's a and p, 1 and 0.3 by default; in-out uses the period times 1.5). The amplitude is at
+// least 1 (a smaller one is the default wave), so the swing past the target grows with it.
+inline constexpr float kCurveDefaultOvershoot = 1.70158f;
+inline constexpr float kCurveMinOvershoot = 0.0f, kCurveMaxOvershoot = 10.0f;
+inline constexpr std::array<float, 2> kCurveDefaultElastic{1.0f, 0.3f};
+inline constexpr float kCurveMinAmplitude = 1.0f, kCurveMaxAmplitude = 5.0f;
+inline constexpr float kCurveMinPeriod = 0.05f, kCurveMaxPeriod = 2.0f;
+[[nodiscard]] constexpr bool is_curve_back(CurveInterp i) noexcept { return i >= CurveInterp::EaseInBack && i <= CurveInterp::EaseInOutBack; }
+[[nodiscard]] constexpr bool is_curve_elastic(CurveInterp i) noexcept {
+    return i >= CurveInterp::EaseInElastic && i <= CurveInterp::EaseInOutElastic;
+}
 // True for the easing segments (everything after Cubic, including the parametric ones).
 [[nodiscard]] constexpr bool is_curve_easing(CurveInterp i) noexcept { return i > CurveInterp::Cubic; }
 // The easing's progress at `s` in [0, 1] (s is clamped): 0 at s = 0 and 1 at s = 1. Constant gives
 // 0 until s reaches 1, Linear gives s, and Cubic (which needs slopes) gives the smoothstep.
 // Steps and CubicBezier use their defaults here (one jump-end step; CSS `ease`).
 [[nodiscard]] float curve_ease(CurveInterp i, float s) noexcept;
+// The same with a back overshoot and an elastic [amplitude, period] (ADR-1442), clamped to their
+// ranges; other easings ignore them. curve_ease(i, s) is this with the defaults.
+[[nodiscard]] float curve_ease(CurveInterp i, float s, float overshoot, const std::array<float, 2>& elastic) noexcept;
 // CSS steps(n, jump) at `s` in [0, 1] (clamped); n is raised to 1 (2 for None) and capped at kCurveMaxSteps.
 [[nodiscard]] float curve_steps(std::uint32_t n, CurveStepJump jump, float s) noexcept;
 // CSS cubic-bezier(x1, y1, x2, y2) at `s` in [0, 1] (clamped); x1 and x2 are clamped to [0, 1].
@@ -170,6 +186,8 @@ struct CurveKey {
     std::array<float, 4> bezier{kCurveDefaultBezier}; // CubicBezier segments: x1, y1, x2, y2
     std::vector<CurvePoint> points = std::vector<CurvePoint>(kCurveDefaultPoints.begin(), kCurveDefaultPoints.end()); // Points segments (ADR-1440)
     std::array<float, 2> spring{kCurveDefaultSpring};    // Spring segments: damping ratio, oscillations
+    float overshoot{kCurveDefaultOvershoot};            // back easings: how far past the ends they swing (ADR-1442)
+    std::array<float, 2> elastic{kCurveDefaultElastic}; // elastic easings: amplitude, period
     [[nodiscard]] bool weighted() const noexcept { return in_weight != kCurveDefaultWeight || out_weight != kCurveDefaultWeight; }
     bool operator==(const CurveKey&) const = default;
 };

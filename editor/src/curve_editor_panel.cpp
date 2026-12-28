@@ -1187,6 +1187,29 @@ void Editor::draw_curve_editor() {
             kit::tooltip("Damping and oscillations. Damping below 1 rings past the next key, 1 settles fastest without overshoot, above 1 "
                          "creeps in. Oscillations is how many times the undamped spring would swing in this segment");
         }
+        // Back overshoot and elastic amplitude and period (ADR-1442).
+        if (gameplay::is_curve_back(k.interp)) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(80);
+            float ov = k.overshoot;
+            if (ImGui::DragFloat("Overshoot", &ov, 0.01f, gameplay::kCurveMinOvershoot, gameplay::kCurveMaxOvershoot, "%.3g", ImGuiSliderFlags_AlwaysClamp)) {
+                k.overshoot = std::isfinite(ov) ? ov : gameplay::kCurveDefaultOvershoot;
+                changed = true;
+            }
+            kit::tooltip("How far back eases swing past their ends; 1.70158 is the standard back (about 10%), 0 is a plain cubic");
+        }
+        if (gameplay::is_curve_elastic(k.interp)) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(150);
+            std::array<float, 2> el = k.elastic;
+            if (ImGui::DragFloat2("Elastic", el.data(), 0.01f, 0, 0, "%.3g")) {
+                el[0] = std::clamp(std::isfinite(el[0]) ? el[0] : gameplay::kCurveDefaultElastic[0], gameplay::kCurveMinAmplitude, gameplay::kCurveMaxAmplitude);
+                el[1] = std::clamp(std::isfinite(el[1]) ? el[1] : gameplay::kCurveDefaultElastic[1], gameplay::kCurveMinPeriod, gameplay::kCurveMaxPeriod);
+                k.elastic = el, changed = true;
+            }
+            kit::tooltip("Amplitude and period. Amplitude 1 is the standard wave and larger swings further past the key; the period is "
+                         "the length of one wobble as a fraction of the segment (0.3 by default, 1.5 times that for in-out)");
+        }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90);
         if (ImGui::Combo("Tangent", &tangent, kTangentLabels, 4)) {

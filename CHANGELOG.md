@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: Find in Files without Match Case folds every cased script by Unicode 16's simple case folding (Cherokee, Glagolitic, Coptic, Greek Extended, Deseret, Adlam and more), and Turkish `İ` and `ı` match `i` (ADR-1443).
+- Added: back easing keys take an `overshoot` and elastic easing keys an `elastic: [amplitude, period]`, set from the Curve Editor's key bar (ADR-1442).
 - Added: routed traffic cars pull over to the kerb when they arrive (`park_offset`, 1.75 m by default) and stop holding up the cars behind; they ease back into the lane when given a new destination, and `traffic.stats().parked` counts them (ADR-1439).
 - Changed: traffic-avoiding cars that route at the same moment no longer all take the same way; each choice at a junction counts the saturation headway against that way for the cars after it, so a crowd spreads over equal routes (ADR-1438).
 - Added: View > Traffic Lanes in Studio draws every Traffic Network's lanes with direction arrows, built from its `.vroads` or grid while editing and with live signal colours in Play; it rebuilds when the network's settings or file change (ADR-1437).

@@ -4,6 +4,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
@@ -645,4 +646,74 @@ TEST_CASE("curve: points and spring fields parse, round trip and bad values fail
     bad.channels[0].keys[0].interp = CurveInterp::Spring;
     bad.channels[0].keys[0].spring = {0.5f, 0.0f};
     CHECK_FALSE(bad.problems().empty());
+}
+
+TEST_CASE("curve: back and elastic keys take an overshoot, amplitude and period (ADR-1442)") {
+    // Penner's back in, (s + 1) x^3 - s x^2: with s = 2.5 at x = 0.5 it is 3.5 / 8 - 2.5 / 4.
+    CHECK(curve_ease(CurveInterp::EaseInBack, 0.5f, 2.5f, kCurveDefaultElastic) == doctest::Approx(-0.1875).epsilon(1e-6));
+    // Overshoot 0 is a plain cubic; out is mirrored.
+    CHECK(curve_ease(CurveInterp::EaseOutBack, 0.4f, 0.0f, kCurveDefaultElastic) == doctest::Approx(1 - 0.6 * 0.6 * 0.6).epsilon(1e-6));
+    // In-out uses s * 1.525 on each half: s = 2 at x = 0.25 is half of back_in(0.5, 3.05).
+    CHECK(curve_ease(CurveInterp::EaseInOutBack, 0.25f, 2.0f, kCurveDefaultElastic) == doctest::Approx(-0.128125).epsilon(1e-6));
+    // Elastic in with a = 2, p = 0.5 at x = 0.75: s0 = p / 2pi * asin(1 / 2) = 1/24, and the sine
+    // lands on 5pi/6, so the value is -2 * 2^-2.5 * 0.5.
+    CHECK(curve_ease(CurveInterp::EaseInElastic, 0.75f, kCurveDefaultOvershoot, {2.0f, 0.5f}) ==
+          doctest::Approx(-std::pow(2.0, -2.5)).epsilon(1e-5));
+    // The default shapes give the fixed easings, and the ends stay exact for any shape.
+    for (const CurveInterp i : {CurveInterp::EaseInBack, CurveInterp::EaseOutBack, CurveInterp::EaseInOutBack, CurveInterp::EaseInElastic,
+                                CurveInterp::EaseOutElastic, CurveInterp::EaseInOutElastic}) {
+        for (const float x : {0.1f, 0.3f, 0.5f, 0.7f, 0.9f}) {
+            CAPTURE(x);
+            // The shaped path with almost-default numbers matches the fixed formulas.
+            CHECK(curve_ease(i, x, std::nextafter(kCurveDefaultOvershoot, 2.0f), {1.0f, std::nextafter(0.3f, 1.0f)}) ==
+                  doctest::Approx(curve_ease(i, x)).epsilon(1e-4));
+        }
+        CHECK(curve_ease(i, 0, 4.0f, {3.0f, 0.2f}) == 0.0f);
+        CHECK(curve_ease(i, 1, 4.0f, {3.0f, 0.2f}) == 1.0f);
+    }
+    // A bigger amplitude swings further past the target on elastic out.
+    float peak1 = 0, peak3 = 0;
+    for (int j = 1; j < 200; ++j) {
+        const float x = static_cast<float>(j) / 200.0f;
+        peak1 = std::max(peak1, curve_ease(CurveInterp::EaseOutElastic, x));
+        peak3 = std::max(peak3, curve_ease(CurveInterp::EaseOutElastic, x, kCurveDefaultOvershoot, {3.0f, 0.3f}));
+    }
+    CHECK(peak3 > peak1 + 0.2f);
+
+    // Keys carry the shapes into evaluate, files and back; other families drop them.
+    const Curve c = parse_ok(R"({"channels": [{"keys": [
+        {"t": 0, "v": 0, "interp": "ease_in_back", "overshoot": 2.5},
+        {"t": 1, "v": 1, "interp": "ease_out_elastic", "elastic": [2, 0.5]},
+        {"t": 2, "v": 0, "interp": "ease_in_sine", "overshoot": 4, "elastic": [3, 1]},
+        {"t": 3, "v": 1, "interp": "ease_in_out_back"},
+        {"t": 4, "v": 0}]}]})");
+    const auto& k = c.channels[0].keys;
+    CHECK(k[0].overshoot == 2.5f);
+    CHECK(k[1].elastic == std::array<float, 2>{2.0f, 0.5f});
+    CHECK(k[2].overshoot == kCurveDefaultOvershoot);
+    CHECK(k[2].elastic == kCurveDefaultElastic);
+    CHECK(c.channels[0].evaluate(0.5f) == doctest::Approx(-0.1875).epsilon(1e-6));
+    CHECK(c.channels[0].evaluate(1.25f) == doctest::Approx(1 + (0 - 1) * curve_ease(CurveInterp::EaseOutElastic, 0.25f, 0, {2.0f, 0.5f})).epsilon(1e-6));
+    const std::string text = write_curve(c);
+    auto count = [&](std::string_view word) {
+        std::size_t n = 0;
+        for (std::size_t at = text.find(word); at != std::string::npos; at = text.find(word, at + 1)) ++n;
+        return n;
+    };
+    CHECK(count("\"overshoot\"") == 1); // the default in-out back writes none
+    CHECK(count("\"elastic\"") == 1);
+    CHECK(parse_ok(text) == c);
+
+    for (const char* bad : {
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_in_back", "overshoot": "big"}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_in_back", "overshoot": -1}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_in_back", "overshoot": 11}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_in_elastic", "elastic": [2]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_in_elastic", "elastic": [0.5, 0.3]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_in_elastic", "elastic": [1, 0]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_in_elastic", "elastic": [6, 0.3]}]}]})",
+         }) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse_curve(bad, "c.vcurve").ok());
+    }
 }

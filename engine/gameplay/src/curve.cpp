@@ -78,6 +78,15 @@ double ease_out_bounce(double s) noexcept {
     s -= 2.625 / d;
     return n * s * s + 0.984375;
 }
+// Penner's elastic in with amplitude a >= 1 and period p (a = 1, p = 0.3 is easings.net's form).
+double elastic_in(double s, double a, double p) noexcept {
+    if (s <= 0) return 0;
+    if (s >= 1) return 1;
+    const double s0 = p / (2 * kPi) * std::asin(1 / a);
+    const double t = s - 1;
+    return -a * std::pow(2.0, 10 * t) * std::sin((t - s0) * 2 * kPi / p);
+}
+double back_in(double s, double c1) noexcept { return (c1 + 1) * s * s * s - c1 * s * s; }
 double ease_in_family(int family, double s) noexcept {
     switch (family) {
     case 0: return 1 - std::cos(s * kPi / 2);                                // sine
@@ -119,7 +128,7 @@ float evaluate_inside(const CurveChannel& c, float t) noexcept {
     case CurveInterp::CubicBezier: return a.value + (b.value - a.value) * curve_cubic_bezier(a.bezier, s);
     case CurveInterp::Points: return a.value + (b.value - a.value) * curve_points(a.points, s);
     case CurveInterp::Spring: return a.value + (b.value - a.value) * curve_spring(a.spring[0], a.spring[1], s);
-    default: return a.value + (b.value - a.value) * curve_ease(a.interp, s); // easings (ADR-1391)
+    default: return a.value + (b.value - a.value) * curve_ease(a.interp, s, a.overshoot, a.elastic); // easings (ADR-1391, ADR-1442)
     }
     const float m0 = c.slopes(i).out;
     const float m1 = c.slopes(i + 1).in;
@@ -175,6 +184,13 @@ json::Value write_key(const CurveKey& k) {
             pts.push(std::move(xy));
         }
         o.set("points", std::move(pts));
+    }
+    if (is_curve_back(k.interp) && k.overshoot != kCurveDefaultOvershoot) o.set("overshoot", k.overshoot); // ADR-1442
+    if (is_curve_elastic(k.interp) && k.elastic != kCurveDefaultElastic) {
+        json::Value el = json::Value::array();
+        el.push(k.elastic[0]);
+        el.push(k.elastic[1]);
+        o.set("elastic", std::move(el));
     }
     if (k.interp == CurveInterp::Spring) {
         json::Value sp = json::Value::array();
@@ -373,7 +389,16 @@ std::string format_css_linear(const std::vector<CurvePoint>& points) {
     return out;
 }
 
-float curve_ease(CurveInterp i, float s) noexcept {
+float curve_ease(CurveInterp i, float s) noexcept { return curve_ease(i, s, kCurveDefaultOvershoot, kCurveDefaultElastic); }
+
+float curve_ease(CurveInterp i, float s, float overshoot, const std::array<float, 2>& elastic) noexcept {
+    const bool shaped = overshoot != kCurveDefaultOvershoot || elastic != kCurveDefaultElastic;
+    const double c1 = std::isfinite(overshoot) ? std::clamp(static_cast<double>(overshoot), double{kCurveMinOvershoot}, double{kCurveMaxOvershoot})
+                                               : double{kCurveDefaultOvershoot};
+    const double amp = std::isfinite(elastic[0]) ? std::clamp(static_cast<double>(elastic[0]), double{kCurveMinAmplitude}, double{kCurveMaxAmplitude})
+                                                 : 1.0;
+    const double period = std::isfinite(elastic[1]) ? std::clamp(static_cast<double>(elastic[1]), double{kCurveMinPeriod}, double{kCurveMaxPeriod})
+                                                    : 0.3;
     const double x = std::isfinite(s) ? std::clamp(static_cast<double>(s), 0.0, 1.0) : 0.0;
     switch (i) {
     case CurveInterp::Constant: return x >= 1 ? 1.0f : 0.0f;
@@ -389,11 +414,28 @@ float curve_ease(CurveInterp i, float s) noexcept {
     if (n < 0 || n >= 30) return static_cast<float>(x);
     const int family = n / 3;
     double y = 0;
+    // Shaped back and elastic keys (ADR-1442); the defaults keep the fixed formulas below exactly.
+    auto ease_in = [&](double v) {
+        if (shaped && family == 7) return back_in(v, c1);
+        if (shaped && family == 8) return elastic_in(v, amp, period);
+        return ease_in_family(family, v);
+    };
     switch (n % 3) {
-    case 0: y = ease_in_family(family, x); break;
-    case 1: y = 1 - ease_in_family(family, 1 - x); break;
+    case 0: y = ease_in(x); break;
+    case 1: y = 1 - ease_in(1 - x); break;
     default:
-        if (family == 7) { // back: easings.net's in-out overshoots by c1 * 1.525, not c1
+        if (shaped && family == 7) {
+            const double c2 = c1 * 1.525;
+            const double u = x < 0.5 ? 2 * x : 2 - 2 * x;
+            const double b = back_in(u, c2);
+            y = x < 0.5 ? 0.5 * b : 1 - 0.5 * b;
+        } else if (shaped && family == 8) { // Penner's in-out: the period is 1.5 times longer
+            const double p = period * 1.5;
+            const double s0 = p / (2 * kPi) * std::asin(1 / amp);
+            const double t = 2 * x - 1;
+            const double w = std::sin((t - s0) * 2 * kPi / p);
+            y = t < 0 ? -0.5 * amp * std::pow(2.0, 10 * t) * w : 0.5 * amp * std::pow(2.0, -10 * t) * w + 1;
+        } else if (family == 7) { // back: easings.net's in-out overshoots by c1 * 1.525, not c1
             constexpr double c2 = 1.70158 * 1.525;
             const double u = x < 0.5 ? 2 * x : 2 - 2 * x;
             const double in = (c2 + 1) * u * u * u - c2 * u * u;
@@ -574,6 +616,12 @@ std::vector<std::string> Curve::problems() const {
             else if (k.interp == CurveInterp::Spring && !spring_valid(k.spring))
                 out.push_back(std::format("channel '{}': key {} needs a spring damping of {} to {} and {} to {} oscillations", c.name, i + 1,
                                           kCurveMinDamping, kCurveMaxDamping, kCurveMinFrequency, kCurveMaxFrequency));
+            else if (is_curve_back(k.interp) && !(k.overshoot >= kCurveMinOvershoot && k.overshoot <= kCurveMaxOvershoot))
+                out.push_back(std::format("channel '{}': key {} needs a back overshoot of {} to {}", c.name, i + 1, kCurveMinOvershoot, kCurveMaxOvershoot));
+            else if (is_curve_elastic(k.interp) && !(k.elastic[0] >= kCurveMinAmplitude && k.elastic[0] <= kCurveMaxAmplitude &&
+                                                     k.elastic[1] >= kCurveMinPeriod && k.elastic[1] <= kCurveMaxPeriod))
+                out.push_back(std::format("channel '{}': key {} needs an elastic amplitude of {} to {} and a period of {} to {}", c.name, i + 1,
+                                          kCurveMinAmplitude, kCurveMaxAmplitude, kCurveMinPeriod, kCurveMaxPeriod));
             else if (i > 0 && !(k.time - c.keys[i - 1].time > kSameTime))
                 out.push_back(std::format("channel '{}': keys {} and {} are at the same time {} (move or delete one)", c.name, i, i + 1, k.time));
         }
@@ -675,6 +723,21 @@ Result<Curve> parse_curve(std::string_view text, std::string_view name) {
                             return make_error(ErrorCode::ParseError, std::format("{}: point {} must be two finite numbers [x, y]", kw, j + 1));
                         k.points.push_back({e[0].as_float(), e[1].as_float()});
                     }
+                }
+            }
+            // Back overshoot and elastic amplitude and period (ADR-1442), likewise kept only for their family.
+            if (is_curve_back(k.interp)) {
+                if (const json::Value* ov = ko.find("overshoot")) {
+                    if (!ov->is_number() || !std::isfinite(ov->as_float())) return make_error(ErrorCode::ParseError, kw + ": 'overshoot' must be a number");
+                    k.overshoot = ov->as_float();
+                }
+            }
+            if (is_curve_elastic(k.interp)) {
+                if (const json::Value* el = ko.find("elastic")) {
+                    if (!el->is_array() || el->size() != 2 || !(*el)[0].is_number() || !(*el)[1].is_number() ||
+                        !std::isfinite((*el)[0].as_float()) || !std::isfinite((*el)[1].as_float()))
+                        return make_error(ErrorCode::ParseError, kw + ": 'elastic' must be two numbers [amplitude, period]");
+                    k.elastic = {(*el)[0].as_float(), (*el)[1].as_float()};
                 }
             }
             if (k.interp == CurveInterp::Spring) {
