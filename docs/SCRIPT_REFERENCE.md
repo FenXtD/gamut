@@ -298,7 +298,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 
 ## input
 
-Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input inside a script reads the client that owns the entity: on the server that is the keys, mouse buttons, motion, wheel and pointer position (in the client's window pixels) and one merged gamepad the client sent, not touch or typed text (ADR-1272, ADR-1459).
+Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input inside a script reads the client that owns the entity: on the server that is the keys, mouse buttons, motion, wheel and pointer position (in the client's window pixels), one merged gamepad, up to ten touches and the text it typed (at most 64 bytes a frame) that the client sent (ADR-1272, ADR-1459, ADR-1465).
 
 - `input.down(key) -> boolean`: held.
 - `input.pressed(key) -> boolean`: went down this frame.

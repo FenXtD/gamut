@@ -103,6 +103,10 @@ struct InputFrame {
     math::Vec2 mouse_delta{}; // pointer motion during this frame, in pixels (protocol 8, ADR-1272)
     float wheel{0};           // wheel notches scrolled this frame (protocol 9, ADR-1459)
     math::Vec2 pointer{};     // pointer position in the client's window pixels (protocol 9, ADR-1459)
+    // Fingers down, in touch order, and UTF-8 text typed this frame (protocol 10, ADR-1465).
+    std::uint8_t touch_count{0};
+    std::array<gameplay::Touch, 10> touches{}; // kMaxNetTouches
+    std::string text;
     double view{-1}; // server: session time the client displayed when it sampled this frame
 };
 
@@ -125,6 +129,35 @@ math::Vec2 clamp_pointer(math::Vec2 p) {
     const auto c = [](float v) { return std::isfinite(v) ? std::clamp(v, -kMaxPointer, kMaxPointer) : 0.0f; };
     return {c(p.x), c(p.y)};
 }
+// Touch and text limits (ADR-1465): ten fingers, 64 bytes of typed text per frame.
+constexpr std::size_t kMaxNetTouches = 10;
+constexpr std::size_t kMaxNetText = 64;
+// Length of the longest prefix of `s` that is whole, valid UTF-8 and at most `max` bytes. Returns
+// s.size() when all of it is.
+std::size_t utf8_prefix(std::string_view s, std::size_t max) {
+    std::size_t i = 0;
+    while (i < s.size()) {
+        const auto b = static_cast<unsigned char>(s[i]);
+        std::size_t n = b < 0x80 ? 1 : (b >> 5) == 0x6 ? 2 : (b >> 4) == 0xE ? 3 : (b >> 3) == 0x1E ? 4 : 0;
+        if (n == 0 || i + n > s.size() || i + n > max) break;
+        bool ok = true;
+        for (std::size_t k = 1; k < n; ++k) ok &= (static_cast<unsigned char>(s[i + k]) & 0xC0) == 0x80;
+        if (!ok) break;
+        // No overlong forms, surrogates or code points past U+10FFFF.
+        std::uint32_t cp = n == 1 ? b : b & (0x7F >> n);
+        for (std::size_t k = 1; k < n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3F);
+        static constexpr std::uint32_t kMin[5]{0, 0, 0x80, 0x800, 0x10000};
+        if (cp < kMin[n] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) break;
+        i += n;
+    }
+    return i;
+}
+std::string clamp_text(std::string_view s) { return std::string(s.substr(0, utf8_prefix(s, kMaxNetText))); }
+gameplay::Touch clamp_touch(gameplay::Touch t) {
+    t.position = clamp_pointer(t.position);
+    t.pressure = std::isfinite(t.pressure) ? std::clamp(t.pressure, 0.0f, 1.0f) : 0.0f;
+    return t;
+}
 
 InputFrame sample(const gameplay::InputSource* in, std::uint32_t seq) {
     InputFrame f;
@@ -137,6 +170,10 @@ InputFrame sample(const gameplay::InputSource* in, std::uint32_t seq) {
     f.mouse_delta = clamp_mouse_delta(in->mouse_delta());
     f.wheel = clamp_wheel(in->mouse_wheel());
     f.pointer = clamp_pointer(in->mouse_position());
+    const int touches = std::clamp(in->touch_count(), 0, static_cast<int>(kMaxNetTouches));
+    for (int i = 0; i < touches; ++i) f.touches[static_cast<std::size_t>(i)] = clamp_touch(in->touch(i));
+    f.touch_count = static_cast<std::uint8_t>(touches);
+    f.text = clamp_text(in->text_input());
     std::array<float, gameplay::kGamepadAxisCount> axes{};
     for (int p = 0; p < gameplay::kMaxGamepads; ++p) {
         if (!in->gamepad_connected(p)) continue;
@@ -165,13 +202,18 @@ public:
         delta_ = f.mouse_delta;
         wheel_ = f.wheel;
         pointer_ = f.pointer;
+        touch_count_ = f.touch_count;
+        touches_ = f.touches;
+        text_ = f.text;
     }
     // A tick without a fresh frame repeats the held keys but not the pointer motion: the late
     // frame still brings its own delta, so the total rotation matches the client's (ADR-1272).
-    // The wheel works the same way; the pointer stays where it was (ADR-1459).
+    // The wheel works the same way; the pointer stays where it was (ADR-1459). Fingers stay down
+    // and typed text is not typed again (ADR-1465).
     void hold() {
         delta_ = {};
         wheel_ = 0;
+        text_.clear();
         prev_ = cur_;
         prev_mouse_ = mouse_;
         prev_buttons_ = buttons_;
@@ -194,6 +236,11 @@ public:
     [[nodiscard]] math::Vec2 mouse_position() const override { return pointer_; }
     [[nodiscard]] math::Vec2 mouse_delta() const override { return delta_; }
     [[nodiscard]] float mouse_wheel() const override { return wheel_; }
+    [[nodiscard]] int touch_count() const override { return touch_count_; }
+    [[nodiscard]] gameplay::Touch touch(int i) const override {
+        return i >= 0 && i < touch_count_ ? touches_[static_cast<std::size_t>(i)] : gameplay::Touch{};
+    }
+    [[nodiscard]] std::string_view text_input() const override { return text_; }
     [[nodiscard]] bool mouse_released(int b) const override {
         return b >= 0 && b < 8 && !((mouse_ >> b) & 1) && ((prev_mouse_ >> b) & 1);
     }
@@ -216,6 +263,9 @@ private:
     math::Vec2 delta_{};
     float wheel_{0};
     math::Vec2 pointer_{};
+    std::uint8_t touch_count_{0};
+    std::array<gameplay::Touch, kMaxNetTouches> touches_{};
+    std::string text_;
 };
 
 std::vector<std::uint8_t> encode_json(const json::Value& v) {
@@ -1303,9 +1353,10 @@ struct NetServer::Impl {
             frames[i].keys.lo = r.u64();
             frames[i].keys.hi = r.u64();
             frames[i].mouse = r.u8();
-            // 1: gamepad, 2: mouse motion (protocol 8), 4: wheel, 8: pointer position (protocol 9)
+            // 1: gamepad, 2: mouse motion (protocol 8), 4: wheel, 8: pointer position (protocol 9),
+            // 16: touches, 32: typed text (protocol 10)
             const std::uint8_t flags = r.u8();
-            if (flags > 15) return violation(c, "malformed input");
+            if (flags > 63) return violation(c, "malformed input");
             if (flags & 1) {
                 frames[i].pad = true;
                 frames[i].pad_buttons = static_cast<std::uint16_t>(r.u16() & ((1u << gameplay::kGamepadButtonCount) - 1));
@@ -1325,6 +1376,25 @@ struct NetServer::Impl {
                 const float px = r.f32(), py = r.f32();
                 if (!std::isfinite(px) || !std::isfinite(py)) return violation(c, "malformed input");
                 frames[i].pointer = clamp_pointer({px, py});
+            }
+            if (flags & 16) {
+                const std::uint8_t n = r.u8();
+                if (n == 0 || n > kMaxNetTouches) return violation(c, "malformed input");
+                for (std::uint8_t t = 0; t < n; ++t) {
+                    gameplay::Touch touch;
+                    touch.id = r.u64();
+                    const float tx = r.f32(), ty = r.f32(), pressure = r.f32();
+                    if (!std::isfinite(tx) || !std::isfinite(ty) || !std::isfinite(pressure)) return violation(c, "malformed input");
+                    touch.position = {tx, ty};
+                    touch.pressure = pressure;
+                    frames[i].touches[t] = clamp_touch(touch);
+                }
+                frames[i].touch_count = n;
+            }
+            if (flags & 32) {
+                std::string text = r.str(kMaxNetText);
+                if (text.empty() || utf8_prefix(text, kMaxNetText) != text.size()) return violation(c, "malformed input");
+                frames[i].text = std::move(text);
             }
         }
         const double client_time = r.f64();
@@ -1449,6 +1519,7 @@ struct NetServer::Impl {
             m.pad = next.pad || f.pad;
             m.mouse_delta = clamp_mouse_delta(f.mouse_delta + next.mouse_delta); // no rotation is lost
             m.wheel = clamp_wheel(f.wheel + next.wheel);                        // nor any scrolling
+            m.text = clamp_text(f.text + next.text);                            // nor typing (ADR-1465)
             f = m;
         }
         c.input.apply(f);
@@ -2687,7 +2758,10 @@ struct NetClient::Impl {
             const bool moved = h.mouse_delta.x != 0 || h.mouse_delta.y != 0;
             const bool scrolled = h.wheel != 0;
             const bool pointed = h.pointer.x != 0 || h.pointer.y != 0; // absent = (0, 0)
-            w.u8(static_cast<std::uint8_t>((h.pad ? 1 : 0) | (moved ? 2 : 0) | (scrolled ? 4 : 0) | (pointed ? 8 : 0)));
+            const bool touched = h.touch_count > 0;
+            const bool typed = !h.text.empty();
+            w.u8(static_cast<std::uint8_t>((h.pad ? 1 : 0) | (moved ? 2 : 0) | (scrolled ? 4 : 0) | (pointed ? 8 : 0) |
+                                           (touched ? 16 : 0) | (typed ? 32 : 0)));
             if (h.pad) {
                 w.u16(h.pad_buttons);
                 for (const auto a : h.pad_axes) w.u16(static_cast<std::uint16_t>(a));
@@ -2701,6 +2775,16 @@ struct NetClient::Impl {
                 w.f32(h.pointer.x);
                 w.f32(h.pointer.y);
             }
+            if (touched) {
+                w.u8(h.touch_count);
+                for (std::size_t k = 0; k < h.touch_count; ++k) {
+                    w.u64(h.touches[k].id);
+                    w.f32(h.touches[k].position.x);
+                    w.f32(h.touches[k].position.y);
+                    w.f32(h.touches[k].pressure);
+                }
+            }
+            if (typed) w.str(h.text);
         }
         w.f64(now);
         w.u32(snapshot_ack);

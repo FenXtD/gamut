@@ -854,6 +854,98 @@ TEST_CASE("session: a client's wheel and pointer position reach the server (ADR-
     CHECK(s.server->client_diagnostics().at(0).violations == 0);
 }
 
+TEST_CASE("session: a client's touches and typed text reach the server (ADR-1465)") {
+    ServerOptions so;
+    so.input_buffer = 1; // merged frames must keep every frame's typing
+    Session s(first_person_file(), so);
+    LinkConditions lossy;
+    lossy.latency_ms = 30;
+    lossy.jitter_ms = 15;
+    lossy.loss = 0.05f;
+    lossy.seed = 29;
+    NetClient& a = s.add_client("alice", lossy);
+    s.step(60);
+    REQUIRE(a.connected());
+    Peer& pa = *s.peers[0];
+    REQUIRE(s.server->clients().size() == 1);
+    const Entity remote = s.server_player(s.server->clients()[0].id);
+    auto* routing = s.server_peer.scene.world().resource<gameplay::InputRouting>();
+    REQUIRE(routing);
+    const auto remote_input = [&] { return routing->route(remote, nullptr); };
+    REQUIRE(remote_input() != nullptr);
+    CHECK(remote_input()->touch_count() == 0);
+    CHECK(remote_input()->text_input().empty());
+    // Two fingers drag while the player types a line with multi-byte characters, one piece a frame.
+    const std::vector<std::string> pieces{"h", "é", "llo", " ", "wörld", " ", "\xe2\x9c\x93", "!"};
+    std::string sent, received;
+    for (int i = 0; i < 120; ++i) {
+        const float fi = static_cast<float>(i);
+        pa.input.set_touches({{7, {10.0f + fi, 20.0f}, 0.5f}, {9, {300.0f, 40.0f + fi}, 1.0f}});
+        if (i % 9 == 0 && static_cast<std::size_t>(i / 9) < pieces.size()) {
+            pa.input.add_text(pieces[static_cast<std::size_t>(i / 9)]);
+            sent += pieces[static_cast<std::size_t>(i / 9)];
+        }
+        s.step();
+        received += std::string(remote_input()->text_input());
+    }
+    for (int i = 0; i < 90; ++i) {
+        s.step();
+        received += std::string(remote_input()->text_input());
+    }
+    CHECK(sent == "héllo wörld \xe2\x9c\x93!");
+    CHECK(received == sent); // nothing lost to loss or merging, nothing typed twice
+    CHECK(remote_input()->text_input().empty()); // a held tick types nothing
+    REQUIRE(remote_input()->touch_count() == 2); // fingers stay down until the client lifts them
+    CHECK(remote_input()->touch(0).id == 7);
+    CHECK(remote_input()->touch(0).position == math::Vec2{129, 20});
+    CHECK(remote_input()->touch(0).pressure == doctest::Approx(0.5f));
+    CHECK(remote_input()->touch(1).id == 9);
+    CHECK(remote_input()->touch(1).position == math::Vec2{300, 159});
+    CHECK(remote_input()->touch(2).id == 0);
+    pa.input.set_touches({});
+    s.step(30);
+    CHECK(remote_input()->touch_count() == 0);
+    CHECK(s.server->client_diagnostics().at(0).input_merges > 0);
+    CHECK(s.server->client_diagnostics().at(0).violations == 0);
+}
+
+TEST_CASE("session: touches and text are clamped before they are sent (ADR-1465)") {
+    Session s(first_person_file(), ServerOptions{});
+    NetClient& a = s.add_client("alice");
+    s.step(60);
+    REQUIRE(a.connected());
+    Peer& pa = *s.peers[0];
+    const Entity remote = s.server_player(s.server->clients()[0].id);
+    auto* routing = s.server_peer.scene.world().resource<gameplay::InputRouting>();
+    REQUIRE(routing);
+    const auto remote_input = [&] { return routing->route(remote, nullptr); };
+    std::vector<gameplay::Touch> many;
+    for (std::uint64_t i = 0; i < 14; ++i) many.push_back({i + 1, {1e9f, -5.0f}, 7.0f});
+    pa.input.set_touches(many);
+    std::string received;
+    pa.input.add_text("ok\xff\xfe tail"); // invalid UTF-8: only the valid start is sent
+    for (int i = 0; i < 11; ++i) {
+        s.step();
+        received += std::string(remote_input()->text_input());
+    }
+    CHECK(received == "ok");
+    REQUIRE(remote_input()->touch_count() == 10); // ten fingers at most
+    CHECK(remote_input()->touch(9).id == 10);
+    CHECK(remote_input()->touch(0).position == math::Vec2{65536, -5}); // clamped like the pointer
+    CHECK(remote_input()->touch(0).pressure == 1.0f);
+    // A frame carries at most 64 bytes, cut at a character boundary.
+    std::string longer;
+    for (int i = 0; i < 40; ++i) longer += "\xc3\xa9"; // 80 bytes of 'é'
+    pa.input.add_text(longer);
+    received.clear();
+    for (int i = 0; i < 11; ++i) {
+        s.step();
+        received += std::string(remote_input()->text_input());
+    }
+    CHECK(received == longer.substr(0, 64));
+    CHECK(s.server->client_diagnostics().at(0).violations == 0);
+}
+
 TEST_CASE("session: the message rate limit holds per second on a server running at 30 fps (ADR-1273)") {
     ServerOptions so;
     so.message_rate = 20;

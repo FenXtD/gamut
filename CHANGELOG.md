@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: network input frames carry touches and typed text, so server scripts read remote players' fingers and typing (protocol 10, ADR-1465).
 - Fixed: walking agents avoid agents that are crossing a NavLink instead of walking through them at the link's ends (ADR-1464).
 - Added: chain IK with `match_rotation` honours `max_twist` and spreads `twist_share` along the chain, so the end's roll is limited and does not candy-wrap (ADR-1463).
 - Added: cross-fades between states with sync markers line up by markers: the new state starts at the matching marker position and the old one follows it through the fade; single-clip states can turn on `sync_markers` (ADR-1462).
