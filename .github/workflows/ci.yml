@@ -333,10 +333,13 @@ jobs:
     # stable pin. This lane builds the GPU suite against the pinned 3.6 preview so API breaks
     # surface before 3.6.0, and requires real per-pass timings on lavapipe. On the virtual Apple
     # GPU timing is reported, not required (no Metal timestamp run has been verified yet).
+    # The hosted macOS pool gives this repository one runner at a time: a second macOS job in the
+    # same run waited 15 minutes, was cancelled and turned the run red (ADR-1475). Pushes therefore
+    # run the Linux lane only; the weekly and manual runs add macOS after build-and-test.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -380,6 +383,39 @@ jobs:
           SDL_VIDEO_DRIVER=offscreen GAMUT_SYSTEM_FONTS=0 ./build/bin/gamut run tests/reference_scenes --frames 60 --width 640 \
             --height 360 --quality medium --no-hot-reload --profile profile.json
           python3 -c "import json; g = json.load(open('profile.json'))['gpu']; assert g['frames'] > 0 and g['passes'], g; print({p['name']: round(p['mean_ms'], 3) for p in g['passes']})"
+
+  sdl-preview-macos:
+    # The macOS half of sdl-preview, run once build-and-test has released the macOS runner.
+    needs: build-and-test
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Ninja and ccache
+        run: brew install ninja ccache
+      - name: Compiler cache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-sdl-preview-macos-latest-${{ github.sha }}
+          restore-keys: ccache-sdl-preview-macos-latest-
+      - name: Configure
+        run: |
+          tools/ci/retry.sh cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGAMUT_SDL_PREVIEW=ON -DGAMUT_BUILD_TESTS=ON \
+            -DGAMUT_WARNINGS_AS_ERRORS=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build
+        run: |
+          ccache -z
+          cmake --build build --parallel --target gamut_gpu_tests gamut
+          ccache -s
+      - name: GPU timing (SDL 3.6 preview, reported)
+        run: |
+          export GAMUT_SYSTEM_FONTS=0
+          status=0
+          ./build/bin/gamut_gpu_tests -tc="rhi gpu timing*" -s > gpu_timing.log 2>&1 || status=$?
+          grep -E "MESSAGE|ERROR|test cases|Status" gpu_timing.log || true
+          exit $status
 
   headless:
     # GAMUT_WITH_GRAPHICS=OFF must build the headless core (TECHNOLOGY_DECISIONS) on a machine

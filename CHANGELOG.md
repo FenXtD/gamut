@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: CI no longer turns red when the macOS runner is busy (the SDL-preview macOS check runs weekly after the macOS build), and the two largest editor test files are split so MSVC stops crashing on them (ADR-1475).
 - Changed: regular-expression Find in Files, Replace in Files and `gamut find --regex` use Gamut's own non-recursive engine. Lines of any length are searched (no more 16 KiB cap), lookbehind `(?<=...)` and `(?<!...)` works, and a runaway pattern gives up on a line within milliseconds instead of hanging (ADR-1474).
 - Fixed: Gamut CI finishes again. The thread-sanitizer lane no longer hangs on the long-line regex case. Sanitizer tests use every core, and a hung test now fails by name after 45 minutes. A Windows compiler crash is retried once, and a release is still drafted when the macOS runner never starts (ADR-1473).
 - Added: a `<font>` rich-text tag that sets a project font per run (ADR-1472).

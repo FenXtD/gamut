@@ -361,8 +361,11 @@ gamut_add_test(gamut_editor_tests
     SOURCES
         render/gpu_fixture.cpp
         editor/editor_tests.cpp
+        editor/editor_b_tests.cpp
         editor/gizmo_tests.cpp
         editor/studio_ux_tests.cpp
+        editor/studio_ux_b_tests.cpp
+        editor/studio_ux_c_tests.cpp
         editor/studio2_tests.cpp
         editor/studio3_tests.cpp
         editor/asset_store_tests.cpp
@@ -388,9 +391,11 @@ endif()
 # crashed inside the driver; the split also keeps a margin below that limit.
 # The groups are split further into shards (ADR-1312): on lavapipe the two long groups took 34 and
 # 26 minutes as single processes and set the length of the whole Linux test step.
-gamut_add_sharded_test(gamut_editor_tests gamut_editor_tests "*editor_tests.cpp" 4 editor/editor_tests.cpp)
-gamut_add_sharded_test(gamut_studio_tests gamut_editor_tests "*studio_ux_tests.cpp,*studio2_tests.cpp,*studio3_tests.cpp" 3
-    editor/studio_ux_tests.cpp editor/studio2_tests.cpp editor/studio3_tests.cpp)
+gamut_add_sharded_test(gamut_editor_tests gamut_editor_tests "*editor_tests.cpp,*editor_b_tests.cpp" 4 editor/editor_tests.cpp
+    editor/editor_b_tests.cpp)
+gamut_add_sharded_test(gamut_studio_tests gamut_editor_tests
+    "*studio_ux_tests.cpp,*studio_ux_b_tests.cpp,*studio_ux_c_tests.cpp,*studio2_tests.cpp,*studio3_tests.cpp" 3
+    editor/studio_ux_tests.cpp editor/studio_ux_b_tests.cpp editor/studio_ux_c_tests.cpp editor/studio2_tests.cpp editor/studio3_tests.cpp)
 gamut_add_sharded_test(gamut_editor_tools_tests gamut_editor_tests
     "*gizmo_tests.cpp,*asset_store_tests.cpp,*code_editor_tests.cpp,*shortcut_tests.cpp,*viewport_tests.cpp" 1)
 set(GAMUT_EDITOR_CTEST_NAMES ${gamut_editor_tests_SHARDS} ${gamut_studio_tests_SHARDS} ${gamut_editor_tools_tests_SHARDS})

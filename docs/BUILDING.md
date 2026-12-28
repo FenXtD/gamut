@@ -67,4 +67,4 @@ As a subproject, Gamut builds its libraries only. `GAMUT_BUILD_TESTS`, `GAMUT_BU
 
 1. **`editor.hpp` is one 3,400-line header.** Every change to it recompiles the whole Studio (about 125 files). Splitting it by panel would make most Studio edits recompile one or two files. This is the biggest remaining win for Studio work.
 2. **Generated shader library.** `engine/render/generated/builtin_shaders.cpp` is about 105,000 lines and is rebuilt whenever a shader changes.
-3. **Large test files.** `studio_ux_tests.cpp` and `editor_tests.cpp` take about 55 s each. Splitting them would let them build in parallel.
+3. **Large test files.** `studio_ux_tests.cpp` and `editor_tests.cpp` took about 55 s each and crashed MSVC's compiler in about one Windows Release run in three; they are now five files of under 3,300 lines (ADR-1475) that build in parallel.
