@@ -87,8 +87,8 @@ public:
             for (std::size_t t = 0; t < tags.size(); ++t) a.tags.push_back(tags[t].as_string_or(""));
             a.author = e["author"].as_string_or("Gamut");
             a.description = e["description"].as_string_or("");
-            if (const double n = e["clipCount"].as_number(0); n > 0)
-                a.description += std::format(" {} clips, {:.0f} s of animation.", static_cast<int>(n), e["seconds"].as_number(0));
+            if (const std::int64_t n = e["clipCount"].as_int(0); n > 0) // saturating (ADR-1405)
+                a.description += std::format(" {} clips, {:.0f} s of animation.", n, e["seconds"].as_number(0));
             a.page_url = info_.homepage;
             const std::string preview = e["preview"].as_string_or("");
             if (!preview.empty() && preview.find("..") == std::string::npos) a.thumbnail_url = base_ + preview;
