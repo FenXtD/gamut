@@ -109,6 +109,20 @@ TEST_CASE("script: data API gives rgba cells as a colour vector and an alpha (AD
     CHECK(eval_str(*host, "return data.columns('data/fx')[2].type") == "rgba");
 }
 
+TEST_CASE("script: data API gives arrays of vectors for vec2_list and vec3_list cells (ADR-1445)") {
+    DataDir d;
+    d.write("data/routes.vtable", "id,path:vec3_list,area:vec2_list\n"
+                                  "patrol,0;0;0 | 10;0;0 | 10;0;10,1;2\n"
+                                  "idle,,\n");
+    auto host = host_for(d);
+    CHECK(eval_str(*host, "local r = data.get('data/routes', 'patrol') return #r.path .. ':' .. typeof(r.path[2]) .. ':' .. r.path[3].x .. ',' .. r.path[3].z") ==
+          "3:vector:10,10");
+    CHECK(eval_str(*host, "local r = data.get('data/routes', 'patrol') return #r.area .. ':' .. r.area[1].x .. ',' .. r.area[1].y .. ',' .. r.area[1].z") ==
+          "1:1,2,0");
+    CHECK(eval_str(*host, "local r = data.get('data/routes', 'idle') return #r.path .. ',' .. #r.area") == "0,0");
+    CHECK(eval_str(*host, "local c = data.columns('data/routes') return c[2].type .. ' ' .. c[3].type") == "vec3_list vec2_list");
+}
+
 TEST_CASE("script: data API gives arrays of numbers for numbers cells (ADR-1372)") {
     DataDir d;
     d.write("data/levels.vtable", "id,xp:numbers\n"

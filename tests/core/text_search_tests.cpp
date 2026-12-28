@@ -305,3 +305,41 @@ TEST_CASE("text search: Turkish i, Cherokee and every other cased script fold (A
     exact.match_case = true;
     CHECK(ts::find_in_text("İstanbul", exact).value().empty());
 }
+
+TEST_CASE("text search: regular expressions fold letters beyond ASCII (ADR-1447)") {
+    auto re = [](std::string q) {
+        auto o = query(std::move(q));
+        o.regex = true;
+        return o;
+    };
+    // Letters outside ASCII fold like a plain search.
+    CHECK(ts::find_in_text("name = \"ÉCOLE\"", re("école")).value().size() == 1);
+    CHECK(ts::find_in_text("ΣΟΦΊΑ", re("σοφία")).value().size() == 1);
+    CHECK(ts::find_in_text("final ς and σ", re("Σ")).value().size() == 2);
+    CHECK(ts::find_in_text("Straße STRAẞE", re("straße")).value().size() == 2);
+    // ASCII letters reach the Kelvin sign, long s and the Turkish i, as in plain search.
+    CHECK(ts::find_in_text("273 \u212A", re("\\d+ k")).value().size() == 1);
+    CHECK(ts::find_in_text("İstanbul ıstanbul", re("istanbul")).value().size() == 2);
+    // A quantifier after a letter applies to the whole letter, not its last byte.
+    auto m = ts::find_in_text("ÉÉé!", re("é+!"));
+    REQUIRE(m.value().size() == 1);
+    CHECK(m.value()[0].column == 1);
+    CHECK(m.value()[0].length == 7);
+    CHECK(ts::find_in_text("ÖÖ", re("^ö{2}$")).value().size() == 1);
+    // Escapes, classes and the user's groups are kept.
+    auto g = re("(ü)(ber)");
+    std::size_t n = 0;
+    CHECK(ts::replace_in_text("ÜBER", g, "$2-$1", &n).value() == "BER-Ü");
+    CHECK(n == 1);
+    CHECK(ts::find_in_text("a.b", re("a\\.b")).value().size() == 1);
+    CHECK(ts::find_in_text("axb", re("a\\.b")).value().empty());
+    CHECK(ts::find_in_text("x1", re("[a-z]\\d")).value().size() == 1);
+    CHECK(ts::find_in_text("SKY", re("\\bsky\\b")).value().size() == 1);
+    // Match Case leaves the pattern alone.
+    auto exact = re("école");
+    exact.match_case = true;
+    CHECK(ts::find_in_text("ÉCOLE", exact).value().empty());
+    CHECK(ts::find_in_text("école", exact).value().size() == 1);
+    // Letters without a case still match and still take a quantifier.
+    CHECK(ts::find_in_text("→→", re("^→+$")).value().size() == 1);
+}

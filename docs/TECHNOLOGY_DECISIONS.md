@@ -15234,3 +15234,45 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Tests:** `editor_tests` "Embodiment panel shows live balance, pushes, injures and heals an embodied body" (edit-mode listing and errors, panel drawn, a standing body in Play with a positive margin, an injury of 0.5 lowers strength and heal clears it, bad bone and zero push rejected, a 150 N s push from behind leaves the ankle strategy, reset clears the step count).
 
 **Consequences:** The panel is a view on the existing controller and adds no simulation behaviour. Pushes always land on the upper trunk; aimed hits on limbs and requested steps stay in scripts.
+
+### ADR-1445: Lists of vectors in data tables
+
+**Status:** Accepted
+
+**Context:** Data table cells could hold one vec2 or vec3 (ADR-1358) or a list of strings or numbers (ADR-1358, ADR-1372), but not a list of vectors, so a patrol path, spawn points or a polygon needed one column per point or a string parsed in script. Known limitations listed "no lists of vectors".
+
+**Decision:** Add the column types `vec2_list` and `vec3_list`. A cell is vectors separated by `|`, each written like a vec2 or vec3 cell (numbers separated by `;`, `,` or spaces), with spaces around the bars ignored: `0;0;0 | 10;0;0 | 10;0;10`. A blank cell is an empty list; an empty item (`1;2;3||4;5;6`), a leading or trailing bar or an item with the wrong count of numbers is an error. `|` was chosen because `;`, `,` and spaces already separate numbers and `,` would force CSV quoting. The value is `std::vector<DataVector>` in `DataValue` (vec2s have z = 0, as for `vec2`). Scripts get an array of vectors. Studio lists the types and checks cells with the usual message.
+
+**Alternatives considered:** A flat `numbers` list read three at a time leaves the grouping to every script and hides mistakes. Nested brackets (`[[0,0,0],[1,0,0]]`) need CSV quoting in every cell. A single `vectors` type with the component count inferred from the first item makes a short item ambiguous.
+
+**Evidence:** `tests/gameplay/data_table_tests.cpp` "vec2_list and vec3_list cells (ADR-1445)" checks parsing with every separator, empty cells, wrong counts, empty items, leading and trailing bars, defaults for invalid cells and a write/parse round trip; `tests/script/data_table_script_tests.cpp` checks the arrays of vectors scripts get and the column types. A fuzz seed covers both types.
+
+**Consequences:** Tables that use the new types do not load in older builds. There are still no lists of colours or nested rows. Studio edits these cells as text.
+
+### ADR-1446: Notification history groups every repeat and allows several buttons
+
+**Status:** Accepted
+
+**Context:** The notification history (ADR-1148) grouped a message only into the latest row (ADR-1199), so two alternating messages (a failing shader compile and a save, say) filled the list with one row per message. A notification could carry one button (ADR-1212), so an export could offer Show in Folder but not also Open. Known limitations listed both.
+
+**Decision:** `notify` looks for an earlier row with the same text and severity anywhere in the 200-row history, newest first. When it finds one, the row's count goes up, its time becomes now, and it moves to the end, so the history stays ordered by latest time and A, B, A, B keeps two rows. Rows remember `first_at`, shown in the count's tooltip. `Notification::actions` replaces the single label and action with up to `kMaxNotificationActions` (3) buttons, given in order by `notify(message, {{label, run}, ...})`; buttons without a label or action are dropped and extras are cut. `run_notification_action(from_newest, button)` runs one. The old one-button overload stays. A plain repeat keeps the row's buttons; a repeat with buttons replaces them, so the newest file wins.
+
+**Alternatives considered:** Grouping only within a time window keeps more history order but still splits bursts that straddle the window. Keeping every occurrence and collapsing in the view would need the 200-row cap to count occurrences rather than rows.
+
+**Evidence:** `tests/editor/studio_ux_tests.cpp` "studio notification history" now checks that an error repeated after other messages joins its row (count 6, moved to the end, info row kept separate), that A, B, A, B, A, B gives two rows of three, three-button notifications run by index with empty and fourth buttons dropped, and the repeat rules for buttons.
+
+**Consequences:** The history no longer shows every occurrence in order; a message that recurs over a long session is one row with its first and latest times. Unread counts still count every message.
+
+### ADR-1447: Case-insensitive regular expressions fold letters beyond ASCII
+
+**Status:** Accepted
+
+**Context:** Find in Files and `gamut find` fold every cased script in plain searches (ADR-1201, ADR-1374, ADR-1443), but with Regex on and Match Case off they used `std::regex::icase`, which folds through the C locale: ASCII only. `école` missed `ÉCOLE`, `σ` missed `Σ`, and because `std::regex` reads UTF-8 as bytes, `é+` repeated only the last byte of `é`.
+
+**Decision:** Before compiling a case-insensitive expression, `fold_regex_pattern` (engine/core/src/text_search.cpp) rewrites every letter outside a `[...]` class whose fold class reaches beyond ASCII into a non-capturing group of all its spellings: `é` becomes `(?:É|é)`, and `k`, `s` and `i` also take the Kelvin sign, long s and Turkish `İ`/`ı`, as plain search does. The fold classes are the inverse of the existing `fold()` table, built once. Other non-ASCII characters are wrapped in `(?:...)` alone so a quantifier applies to the whole character. Escapes and classes are copied unchanged; the groups do not capture, so `$1`..`$9` in Replace still number the user's groups. Match Case compiles the pattern as written.
+
+**Alternatives considered:** A custom `regex_traits` with `translate_nocase` (it maps one `char` at a time, so it cannot see a multi-byte letter). Folding the line before matching (byte offsets of the match would shift when a fold changes length, such as the Kelvin sign to `k`). A different regex engine such as RE2 or PCRE2 (a new dependency for one flag; ADR-1431 already notes the `std::regex` limits).
+
+**Evidence:** `core_tests` "text search: regular expressions fold letters beyond ASCII (ADR-1447)": `école` finds `ÉCOLE`, `Σ` finds `ς` and `σ`, `\d+ k` finds the Kelvin sign, `istanbul` finds `İstanbul` and `ıstanbul`, `é+!` matches all of `ÉÉé!` (7 bytes from column 1), `^ö{2}$` matches `ÖÖ`, `(ü)(ber)` replaced with `$2-$1` turns `ÜBER` into `BER-Ü`, escapes and classes still work, and Match Case still tells `ÉCOLE` from `école`. All 9 text search cases pass (158 assertions).
+
+**Consequences:** Regex and plain search now agree on case outside classes. Inside `[...]`, non-ASCII letters still match byte by byte and only ASCII folds (KNOWN_LIMITATIONS). Patterns grow (an `i` becomes four alternatives), which costs some speed and stack on very long lines; the 16 KiB line limit of ADR-1431 still applies.

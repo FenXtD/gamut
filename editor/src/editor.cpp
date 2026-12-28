@@ -177,12 +177,20 @@ void Editor::notify(std::string message, bool error) {
     status_line_ = message;
     status_time_ = 4.0;
     const auto now = std::chrono::system_clock::now();
-    if (!notifications_.empty() && notifications_.back().error == error && notifications_.back().text == message) {
-        Notification& last = notifications_.back(); // grouped repeat (ADR-1199)
-        ++last.count;
-        last.at = now;
+    // A repeat of any row is grouped into it and moves to the end (ADR-1199, ADR-1446); search
+    // from the newest, where repeats usually are.
+    const auto same = std::find_if(notifications_.rbegin(), notifications_.rend(),
+                                   [&](const Notification& n) { return n.error == error && n.text == message; });
+    if (same != notifications_.rend()) {
+        Notification row = std::move(*same);
+        notifications_.erase(std::next(same).base());
+        ++row.count;
+        row.at = now;
+        notifications_.push_back(std::move(row));
     } else {
-        notifications_.push_back({message, error, now});
+        Notification row{message, error, now};
+        row.first_at = now;
+        notifications_.push_back(std::move(row));
         if (notifications_.size() > 200) notifications_.pop_front();
     }
     ++unread_notifications_;
@@ -192,10 +200,16 @@ void Editor::notify(std::string message, bool error) {
 }
 
 void Editor::notify(std::string message, std::string action_label, std::function<void()> action, bool error) {
+    std::vector<NotificationAction> actions;
+    actions.push_back({std::move(action_label), std::move(action)});
+    notify(std::move(message), std::move(actions), error);
+}
+
+void Editor::notify(std::string message, std::vector<NotificationAction> actions, bool error) {
+    std::erase_if(actions, [](const NotificationAction& a) { return a.label.empty() || !a.run; });
+    if (actions.size() > kMaxNotificationActions) actions.resize(kMaxNotificationActions);
     notify(std::move(message), error);
-    Notification& n = notifications_.back();
-    n.action_label = std::move(action_label);
-    n.action = std::move(action);
+    if (!actions.empty()) notifications_.back().actions = std::move(actions);
 }
 
 void Editor::notify_file(std::string message, const fs::Path& file) {
@@ -204,11 +218,11 @@ void Editor::notify_file(std::string message, const fs::Path& file) {
     });
 }
 
-bool Editor::run_notification_action(std::size_t from_newest) {
+bool Editor::run_notification_action(std::size_t from_newest, std::size_t button) {
     if (from_newest >= notifications_.size()) return false;
     const Notification& n = notifications_[notifications_.size() - 1 - from_newest];
-    if (!n.action) return false;
-    const auto action = n.action; // the action may notify, which can drop this row
+    if (button >= n.actions.size()) return false;
+    const auto action = n.actions[button].run; // the action may notify, which can move or drop this row
     action();
     return true;
 }

@@ -9,6 +9,9 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: Find in Files and `gamut find` regular expressions without Match Case fold letters beyond ASCII like plain searches (`école` finds `ÉCOLE`, `σ` finds `Σ`), and a quantifier after a non-ASCII letter repeats the whole letter (ADR-1447).
+- Added: data tables have `vec2_list` and `vec3_list` column types (vectors separated by `|`); scripts get an array of vectors (ADR-1445).
+- Changed: Studio notifications group a repeated message into its earlier row even when other messages came in between, and a notification can carry up to three buttons (ADR-1446).
 - Added: Window > Debug > Embodiment, a Studio panel for embodied characters: lists them, edits their Embodied settings with undo, and in Play shows how each one is balancing (ankle, hip, step, falling, down), its stability margin, lean, steps and falls and the strength left in every joint, with buttons to push it from any side, injure a joint, heal it and reset its balance (ADR-1444).
 - Changed: Find in Files without Match Case folds every cased script by Unicode 16's simple case folding (Cherokee, Glagolitic, Coptic, Greek Extended, Deseret, Adlam and more), and Turkish `İ` and `ı` match `i` (ADR-1443).
 - Added: back easing keys take an `overshoot` and elastic easing keys an `elastic: [amplitude, period]`, set from the Curve Editor's key bar (ADR-1442).

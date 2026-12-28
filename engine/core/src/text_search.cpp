@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include <regex>
+#include <unordered_map>
 #include <system_error>
 #include <utility>
 
@@ -219,6 +220,110 @@ std::size_t fold_full(char32_t c, char32_t out[3]) noexcept {
     }
 }
 
+void append_utf8(std::string& out, char32_t c) {
+    if (c < 0x80) {
+        out += static_cast<char>(c);
+    } else if (c < 0x800) {
+        out += static_cast<char>(0xC0 | (c >> 6));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+        out += static_cast<char>(0xE0 | (c >> 12));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (c >> 18));
+        out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+}
+
+// Every code point that folds like `c` (ADR-1447), `c` included, in code point order: for
+// "é" that is É and é, for "k" k, K and the Kelvin sign. Built once from fold().
+const std::vector<char32_t>& fold_class(char32_t c) {
+    static const auto classes = [] {
+        std::unordered_map<char32_t, std::vector<char32_t>> by_fold;
+        for (char32_t x = 0; x < 0x1F000; ++x) {
+            if (x >= 0xD800 && x < 0xE000) continue;
+            const char32_t f = fold(x);
+            if (f != x) by_fold[f].push_back(x);
+        }
+        for (auto& [f, members] : by_fold) {
+            members.push_back(f);
+            std::sort(members.begin(), members.end());
+        }
+        return by_fold;
+    }();
+    static const std::vector<char32_t> none;
+    const auto it = classes.find(fold(c));
+    return it == classes.end() ? none : it->second;
+}
+
+// A case-insensitive regular expression whose letters fold like a plain search (ADR-1447).
+// std::regex works on bytes and its icase flag folds ASCII only, so every letter outside a
+// [character class] whose fold class reaches beyond ASCII ("é", "Σ", and "k", "s" and "i" for
+// the Kelvin sign, long s and Turkish i) becomes a group of its spellings: "é" turns into
+// "(?:É|é)". The group also keeps a following quantifier on the whole letter, not on its last
+// byte. Escapes and classes are copied unchanged, and groups are non-capturing, so $1..$9
+// still name the user's groups.
+std::string fold_regex_pattern(std::string_view pattern) {
+    std::string out;
+    out.reserve(pattern.size() * 2);
+    bool in_class = false;
+    for (std::size_t i = 0; i < pattern.size();) {
+        const char b = pattern[i];
+        if (b == '\\') {
+            out += b;
+            ++i;
+            if (i < pattern.size()) {
+                const std::size_t start = i;
+                decode(pattern, i);
+                out.append(pattern.substr(start, i - start));
+            }
+            continue;
+        }
+        if (in_class) {
+            if (b == ']') in_class = false;
+            out += b;
+            ++i;
+            continue;
+        }
+        if (b == '[') {
+            in_class = true;
+            out += b;
+            ++i;
+            // "[]" and "[^]" are complete classes in ECMAScript, so a ']' right after the
+            // bracket closes them; nothing more to skip.
+            continue;
+        }
+        const std::size_t start = i;
+        const char32_t c = decode(pattern, i);
+        const std::vector<char32_t>& spellings = fold_class(c);
+        const bool wide = c >= 0x80 || std::any_of(spellings.begin(), spellings.end(), [](char32_t x) { return x >= 0x80; });
+        if (c >= 0xDC80 && c < 0xDD00) { // a malformed byte: copied as is
+            out.append(pattern.substr(start, i - start));
+            continue;
+        }
+        if (!wide) {
+            out.append(pattern.substr(start, i - start));
+            continue;
+        }
+        if (spellings.size() < 2) {
+            out += "(?:";
+            out.append(pattern.substr(start, i - start));
+            out += ')';
+            continue;
+        }
+        out += "(?:";
+        for (std::size_t k = 0; k < spellings.size(); ++k) {
+            if (k) out += '|';
+            append_utf8(out, spellings[k]);
+        }
+        out += ')';
+    }
+    return out;
+}
+
 // Folded code points of `text`, for a case-insensitive needle.
 std::u32string folded(std::string_view text) {
     std::u32string out;
@@ -326,7 +431,7 @@ Result<Matcher> compile(const Options& o) {
         auto flags = std::regex::ECMAScript;
         if (!o.match_case) flags |= std::regex::icase;
         try {
-            m.re.emplace(o.query, flags);
+            m.re.emplace(o.match_case ? o.query : fold_regex_pattern(o.query), flags);
         } catch (const std::regex_error& e) {
             return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", e.what()));
         }

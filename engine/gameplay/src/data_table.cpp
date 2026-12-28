@@ -152,6 +152,24 @@ std::optional<DataRgba> to_rgba(std::string_view s) {
     return v;
 }
 
+// Vectors of `n` numbers separated by '|' (ADR-1445), each read by to_vector; nullopt on a bad or
+// empty item ("1;2||3;4", a trailing '|'). A blank cell is an empty list.
+std::optional<std::vector<DataVector>> to_vector_list(std::string_view s, std::size_t n) {
+    std::vector<DataVector> out;
+    if (trim(s).empty()) return out;
+    std::size_t i = 0;
+    while (true) {
+        const std::size_t bar = s.find('|', i);
+        const std::string_view item = trim(s.substr(i, bar == std::string_view::npos ? std::string_view::npos : bar - i));
+        if (item.empty()) return std::nullopt;
+        auto v = to_vector(item, n);
+        if (!v) return std::nullopt;
+        out.push_back(*v);
+        if (bar == std::string_view::npos) return out;
+        i = bar + 1;
+    }
+}
+
 std::vector<std::string> to_list(std::string_view s) {
     std::vector<std::string> out;
     if (trim(s).empty()) return out;
@@ -199,13 +217,16 @@ const char* to_string(DataType type) noexcept {
     case DataType::List: return "list";
     case DataType::Numbers: return "numbers";
     case DataType::Rgba: return "rgba";
+    case DataType::Vec2List: return "vec2_list";
+    case DataType::Vec3List: return "vec3_list";
     }
     return "string";
 }
 
 std::optional<DataType> parse_data_type(std::string_view name) noexcept {
     for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
-                             DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers, DataType::Rgba})
+                             DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers, DataType::Rgba, DataType::Vec2List,
+                             DataType::Vec3List})
         if (name == to_string(t)) return t;
     if (name == "float") return DataType::Number;
     if (name == "integer") return DataType::Int;
@@ -258,6 +279,13 @@ Status check_data_cell(DataType type, std::string_view text) {
         if (!to_numbers(text))
             return make_error(ErrorCode::InvalidArgument, std::format("expects numbers separated by ; such as 10;25;60, got '{}'", text));
         return {};
+    case DataType::Vec2List:
+    case DataType::Vec3List:
+        if (!to_vector_list(text, type == DataType::Vec2List ? 2 : 3))
+            return make_error(ErrorCode::InvalidArgument, type == DataType::Vec2List
+                                                              ? std::format("expects vec2s separated by | such as 0;0 | 4;2.5, got '{}'", text)
+                                                              : std::format("expects vec3s separated by | such as 0;0;0 | 4;0;2.5, got '{}'", text));
+        return {};
     case DataType::Rgba:
         if (!trim(text).empty() && !to_rgba(text))
             return make_error(ErrorCode::InvalidArgument,
@@ -280,6 +308,8 @@ DataValue data_value(DataType type, std::string_view text) {
     case DataType::List: return to_list(text);
     case DataType::Numbers: return to_numbers(text).value_or(std::vector<double>{});
     case DataType::Rgba: return to_rgba(text).value_or(DataRgba{0, 0, 0, 0});
+    case DataType::Vec2List: return to_vector_list(text, 2).value_or(std::vector<DataVector>{});
+    case DataType::Vec3List: return to_vector_list(text, 3).value_or(std::vector<DataVector>{});
     }
     return std::string(text);
 }
@@ -433,7 +463,7 @@ Result<DataTable> parse_data_table(std::string_view text, std::string_view name)
             const auto parsed = parse_data_type(type);
             if (!parsed)
                 return make_error(ErrorCode::InvalidArgument,
-                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list, numbers or rgba)", name, lines[0], col.name, type));
+                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list, numbers, rgba, vec2_list or vec3_list)", name, lines[0], col.name, type));
             col.type = *parsed;
         }
         t.columns.push_back(std::move(col));

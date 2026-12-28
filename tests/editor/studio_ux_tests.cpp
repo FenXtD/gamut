@@ -7003,9 +7003,26 @@ TEST_CASE("studio notification history: messages are kept with their time and un
     CHECK(h.ed->unread_notification_errors() == 5);
     h.ed->notify("Shader compile failed");
     h.ed->notify("Saved scene");
+    // ADR-1446: a repeat of an earlier row groups into it too, and the row moves to the end.
     h.ed->notify("Shader compile failed", true);
-    REQUIRE(h.ed->notifications().size() == 4);
-    CHECK(h.ed->notifications().back().count == 1);
+    REQUIRE(h.ed->notifications().size() == 3);
+    CHECK(h.ed->notifications().back().count == 6);
+    CHECK(h.ed->notifications().back().error);
+    CHECK(h.ed->notifications().back().first_at <= h.ed->notifications().back().at);
+    CHECK(h.ed->notifications()[0].text == "Shader compile failed");
+    CHECK_FALSE(h.ed->notifications()[0].error); // the info message keeps its own row
+    CHECK(h.ed->notifications()[1].text == "Saved scene");
+    h.ed->clear_notifications();
+    for (int i = 0; i < 3; ++i) {
+        h.ed->notify("A");
+        h.ed->notify("B");
+    }
+    REQUIRE(h.ed->notifications().size() == 2); // A, B, A, B, A, B keeps two rows
+    CHECK(h.ed->notifications()[0].text == "A");
+    CHECK(h.ed->notifications()[0].count == 3);
+    CHECK(h.ed->notifications()[1].text == "B");
+    CHECK(h.ed->notifications()[1].count == 3);
+    CHECK(h.ed->unread_notifications() == 6);
     h.frames(1); // the grouped row and the status bar's repeat count draw
     h.ed->clear_notifications();
     CHECK(h.ed->notifications().empty());
@@ -7014,7 +7031,8 @@ TEST_CASE("studio notification history: messages are kept with their time and un
     // ADR-1212: a notification can carry one button; it runs from the history and status bar.
     int runs = 0;
     h.ed->notify("Exported the game", "Show in Folder", [&runs] { ++runs; });
-    CHECK(h.ed->notifications().back().action_label == "Show in Folder");
+    REQUIRE(h.ed->notifications().back().actions.size() == 1);
+    CHECK(h.ed->notifications().back().actions[0].label == "Show in Folder");
     CHECK(h.ed->run_notification_action(0));
     CHECK(runs == 1);
     h.ed->notify("plain message");
@@ -7022,6 +7040,26 @@ TEST_CASE("studio notification history: messages are kept with their time and un
     CHECK(h.ed->run_notification_action(1)); // the earlier one still has its button
     CHECK(runs == 2);
     CHECK_FALSE(h.ed->run_notification_action(10000));
+    // ADR-1446: several buttons, run by index; empty ones are dropped and at most three are kept.
+    int opened = 0, shown = 0;
+    h.ed->notify("Built the player", {{"Open", [&opened] { ++opened; }}, {"", [] {}}, {"Show in Folder", [&shown] { ++shown; }},
+                                      {"Copy Path", [] {}}, {"Fourth", [] {}}});
+    const auto& acts = h.ed->notifications().back().actions;
+    REQUIRE(acts.size() == 3);
+    CHECK(acts[0].label == "Open");
+    CHECK(acts[1].label == "Show in Folder");
+    CHECK(acts[2].label == "Copy Path");
+    CHECK(h.ed->run_notification_action(0, 1));
+    CHECK(shown == 1);
+    CHECK(h.ed->run_notification_action(0, 0));
+    CHECK(opened == 1);
+    CHECK_FALSE(h.ed->run_notification_action(0, 3));
+    // A plain repeat keeps the buttons; a repeat with buttons replaces them.
+    h.ed->notify("Built the player");
+    CHECK(h.ed->notifications().back().actions.size() == 3);
+    h.ed->notify("Built the player", "Run", [] {});
+    REQUIRE(h.ed->notifications().back().actions.size() == 1);
+    CHECK(h.ed->notifications().back().actions[0].label == "Run");
     h.frames(1);
 }
 

@@ -3326,22 +3326,33 @@ public:
     // A notification with one button (ADR-1212), such as Show in Folder after an export: the
     // button sits beside the message in the status bar while it is fresh and in the history.
     void notify(std::string message, std::string action_label, std::function<void()> action, bool error = false);
+    // A notification with up to kMaxNotificationActions buttons in order (ADR-1446), such as
+    // Open and Show in Folder; extra buttons and buttons without a label or action are dropped.
+    struct NotificationAction {
+        std::string label;
+        std::function<void()> run;
+    };
+    static constexpr std::size_t kMaxNotificationActions = 3;
+    void notify(std::string message, std::vector<NotificationAction> actions, bool error = false);
     // Shows `file` in the system file manager from the notification (the common action).
     void notify_file(std::string message, const fs::Path& file);
-    // Runs the action of the notification `from_newest` rows back (0 = newest); false without one.
-    bool run_notification_action(std::size_t from_newest = 0);
+    // Runs button `button` (0 = the first) of the notification `from_newest` rows back (0 =
+    // newest); false when there is no such row or button.
+    bool run_notification_action(std::size_t from_newest = 0, std::size_t button = 0);
     // Notification history (ADR-1148): the last 200 notify() messages with their time, newest
     // last, for the status bar's Notifications popup. Unread counts what arrived since the
-    // popup was last opened (mark_notifications_read). A message that repeats the latest one
-    // (same text and severity) is grouped into it (ADR-1199): its count goes up and its time
-    // moves to the newest repeat, so a burst of identical messages takes one row.
+    // popup was last opened (mark_notifications_read). A message that repeats any row of the
+    // history (same text and severity) is grouped into it (ADR-1199; since ADR-1446 not only
+    // the latest row): its count goes up, its time moves to the newest repeat and the row moves
+    // to the end, so A, B, A, B keeps two rows. A repeat with buttons replaces the row's
+    // buttons; a repeat without keeps them.
     struct Notification {
         std::string text;
         bool error{false};
         std::chrono::system_clock::time_point at{};
         std::uint32_t count{1};
-        std::string action_label; // empty: no button (ADR-1212)
-        std::function<void()> action;
+        std::vector<NotificationAction> actions; // empty: no buttons (ADR-1212, ADR-1446)
+        std::chrono::system_clock::time_point first_at{}; // the first of the grouped repeats
     };
     [[nodiscard]] const std::deque<Notification>& notifications() const noexcept { return notifications_; }
     [[nodiscard]] std::size_t unread_notifications() const noexcept { return unread_notifications_; }

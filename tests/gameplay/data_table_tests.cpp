@@ -81,7 +81,7 @@ TEST_CASE("data table: errors name the file line") {
     CHECK(error_of("") == "items.vtable:1: the table has no header line");
     CHECK(parse_data_table("id,hp:float,n:integer,b:boolean\na,1.5,2,true\n"));
     CHECK(error_of("id,hp:colour\n").find("unknown type 'colour'") != std::string::npos);
-    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list, numbers or rgba") != std::string::npos);
+    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list, numbers, rgba, vec2_list or vec3_list") != std::string::npos);
     // A sign after the optional '+' is not a number (ADR-1402).
     CHECK(error_of("id,hp:int\na,+-5\n").find("whole number") != std::string::npos);
     CHECK(error_of("id,f:number\na,+-2.5\n").find("expects a number") != std::string::npos);
@@ -236,6 +236,37 @@ TEST_CASE("data table: rgba cells carry alpha (ADR-1441)") {
     CHECK(t->columns[1].type == DataType::Rgba);
     CHECK(std::get<DataRgba>(t->value(0, 1))[3] == doctest::Approx(128.0 / 255.0));
     auto again = parse_data_table(write_data_table(*t), "fx.vtable");
+    REQUIRE(again.ok());
+    CHECK(*again == *t);
+}
+
+TEST_CASE("data table: vec2_list and vec3_list cells (ADR-1445)") {
+    using Vecs = std::vector<DataVector>;
+    CHECK(parse_data_type("vec2_list") == DataType::Vec2List);
+    CHECK(parse_data_type("vec3_list") == DataType::Vec3List);
+    CHECK(to_string(DataType::Vec3List) == std::string_view("vec3_list"));
+    CHECK(check_data_cell(DataType::Vec3List, ""));
+    CHECK(check_data_cell(DataType::Vec3List, "   "));
+    CHECK(check_data_cell(DataType::Vec3List, "0;0;0"));
+    CHECK(check_data_cell(DataType::Vec3List, "0;0;0 | 4, 0, 2.5|-1 2 3"));
+    CHECK(check_data_cell(DataType::Vec2List, "1;2|3;4"));
+    CHECK_FALSE(check_data_cell(DataType::Vec3List, "0;0"));          // too few numbers
+    CHECK_FALSE(check_data_cell(DataType::Vec2List, "1;2|3;4;5"));    // too many in one item
+    CHECK_FALSE(check_data_cell(DataType::Vec3List, "1;2;3||4;5;6")); // an empty item
+    CHECK_FALSE(check_data_cell(DataType::Vec3List, "1;2;3|"));       // a trailing bar
+    CHECK_FALSE(check_data_cell(DataType::Vec3List, "| 1;2;3"));
+    CHECK_FALSE(check_data_cell(DataType::Vec3List, "1;2;x"));
+    CHECK(check_data_cell(DataType::Vec2List, "1;2;3").error().message.find("vec2s separated by |") != std::string::npos);
+    CHECK(std::get<Vecs>(data_value(DataType::Vec3List, "0;0;0 | 4, 0, 2.5|-1 2 3")) == Vecs{{0, 0, 0}, {4, 0, 2.5}, {-1, 2, 3}});
+    CHECK(std::get<Vecs>(data_value(DataType::Vec2List, "1;2|3;4")) == Vecs{{1, 2, 0}, {3, 4, 0}});
+    CHECK(std::get<Vecs>(data_value(DataType::Vec3List, "")).empty());
+    CHECK(std::get<Vecs>(data_value(DataType::Vec3List, "1;2;3|")).empty()); // invalid reads as the default
+    auto t = parse_data_table("id,path:vec3_list,area:vec2_list\npatrol,\"0;0;0 | 10;0;0 | 10;0;10\",0;0|5;5\nidle,,\n", "ai.vtable");
+    REQUIRE(t.ok());
+    CHECK(t->columns[1].type == DataType::Vec3List);
+    CHECK(std::get<Vecs>(t->value(0, 1)).size() == 3);
+    CHECK(std::get<Vecs>(t->value(1, 2)).empty());
+    auto again = parse_data_table(write_data_table(*t), "ai.vtable");
     REQUIRE(again.ok());
     CHECK(*again == *t);
 }

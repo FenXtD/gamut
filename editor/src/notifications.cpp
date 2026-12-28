@@ -61,9 +61,15 @@ void Editor::draw_notifications_button() {
     kit::tooltip(unread_notification_errors_
                      ? "Notifications, with errors you have not seen - click for the history"
                      : "Latest notification - click for the history");
-    if (last.action && fresh) { // ADR-1212
-        ImGui::SameLine();
-        if (ImGui::SmallButton((last.action_label + "##notification_action").c_str())) (void)run_notification_action(0);
+    if (fresh) { // ADR-1212, ADR-1446
+        std::size_t pressed = last.actions.size();
+        for (std::size_t b = 0; b < last.actions.size(); ++b) {
+            ImGui::PushID(static_cast<int>(b));
+            ImGui::SameLine();
+            if (ImGui::SmallButton((last.actions[b].label + "##notification_action").c_str())) pressed = b;
+            ImGui::PopID();
+        }
+        if (pressed < last.actions.size()) (void)run_notification_action(0, pressed); // after the loop: it may notify
     }
     if (open) {
         ImGui::OpenPopup("Notifications");
@@ -90,27 +96,27 @@ void Editor::draw_notifications_button() {
     if (ImGui::BeginChild("##list", ImVec2(0, std::min(ImGui::GetFontSize() * 24.0f,
                                                        ImGui::GetTextLineHeightWithSpacing() * (float(notifications_.size()) * 1.2f + 1.0f))))) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 46.0f);
-        std::size_t run = notifications_.size(); // run after the loop: an action may notify
+        std::size_t run = notifications_.size(), run_button = 0; // run after the loop: an action may notify
         for (auto it = notifications_.rbegin(); it != notifications_.rend(); ++it) { // newest first
             ImGui::TextColored(tk::kTextMuted, "%s", clock_time(it->at).c_str());
             ImGui::SameLine();
             if (it->count > 1) {
                 ImGui::TextColored(tk::kTextMuted, "x%u", it->count);
-                kit::tooltip("Repeated messages - the time is the latest one");
+                kit::tooltip(std::format("Repeated {} times since {} - the time is the latest one", it->count, clock_time(it->first_at)).c_str());
                 ImGui::SameLine();
             }
             if (it->error) ImGui::TextColored(tk::kDanger, "%s", it->text.c_str());
             else ImGui::TextUnformatted(it->text.c_str());
-            if (it->action) {
-                const auto row = static_cast<std::size_t>(it - notifications_.rbegin());
-                ImGui::PushID(static_cast<int>(row));
+            const auto row = static_cast<std::size_t>(it - notifications_.rbegin());
+            for (std::size_t b = 0; b < it->actions.size(); ++b) {
+                ImGui::PushID(static_cast<int>(row * kMaxNotificationActions + b));
                 ImGui::SameLine();
-                if (ImGui::SmallButton(it->action_label.c_str())) run = row;
+                if (ImGui::SmallButton(it->actions[b].label.c_str())) run = row, run_button = b;
                 ImGui::PopID();
             }
         }
         ImGui::PopTextWrapPos();
-        if (run < notifications_.size()) (void)run_notification_action(run);
+        if (run < notifications_.size()) (void)run_notification_action(run, run_button);
     }
     ImGui::EndChild();
     ImGui::EndPopup();
