@@ -154,7 +154,7 @@ int terrain_brush(lua_State* L) {
         b.scale = opt_field_number(L, 3, "scale", b.scale);
         b.step = opt_field_number(L, 3, "step", b.step);
         // Read as a double and clamped to uint32: through a float, seeds past 2^24 collapsed onto their
-        // neighbours and seeds past 2^32 were an undefined cast (ADR-1428).
+        // neighbours and seeds past 2^32 were an undefined cast (ADR-1429).
         lua_getfield(L, 3, "seed");
         if (!lua_isnil(L, -1)) {
             const double seed = luaL_checknumber(L, -1);

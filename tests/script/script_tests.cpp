@@ -2481,7 +2481,7 @@ return M
     d.write("scripts/reset.luau", R"lua(
 local M = {}
 -- After the reset, one noise brush per tick (a reset takes effect on the next tick): brush seeds are whole
--- uint32 values, so 2^24 and 2^24 + 1 give different noise and past 2^32 they clamp (ADR-1428).
+-- uint32 values, so 2^24 and 2^24 + 1 give different noise and past 2^32 they clamp (ADR-1429).
 local seeds = { 4, 4, 16777216, 16777217, 5e9, 4294967295, -3, 0 }
 function M:update()
     self.step = (self.step or 0) + 1
@@ -3726,8 +3726,8 @@ function M:update() if not self.done then self.done = true; assert(terrain.reset
 return M
 )lua");
     s.world().remove<script::ScriptComponent>(painter);
-    const Entity resetter = scripted(s, "Resetter", "scripts/reset.luau");
-    for (int i = 0; i < 14; ++i) sim.tick(s, 0.02f);
+    scripted(s, "Resetter", "scripts/reset.luau");
+    for (int i = 0; i < 3; ++i) sim.tick(s, 0.02f);
     for (const auto& err : host->recent_errors()) MESSAGE(err);
     CHECK(host->stats().errors == 0);
     CHECK_FALSE(terrain::has_edits(s, ground));

@@ -15021,7 +15021,7 @@ All three give the same results as before for in-range inputs.
 
 **Consequences:** Recovery restores the stage state, not its undo history. Safe mode neither offers nor writes prefab copies.
 
-### ADR-1428: Read terrain.brush seeds as whole uint32 values
+### ADR-1429: Read terrain.brush seeds as whole uint32 values
 
 **Status:** Accepted
 
