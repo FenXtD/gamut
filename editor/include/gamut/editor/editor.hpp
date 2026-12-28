@@ -2029,6 +2029,19 @@ public:
     // so the next session offers to recover them, logs `reason`, and returns a one-line summary
     // of what was kept for the error message.
     [[nodiscard]] std::string save_for_fatal_error(std::string_view reason);
+    // Prefab mode (ADR-1428): unsaved edits of the open prefab are autosaved on the same interval
+    // to <project>/.gamut/autosave/prefabs/; Save prefab and Discard remove the copy. Opening a
+    // prefab whose copy is newer than the prefab file offers to recover it, and opening a project
+    // names the prefabs that have one.
+    [[nodiscard]] fs::Path prefab_autosave_path(std::string_view prefab_path) const;
+    [[nodiscard]] Status autosave_prefab_now();
+    [[nodiscard]] bool prefab_recovery_available() const noexcept { return prefab_recovery_.has_value(); }
+    [[nodiscard]] std::string prefab_recovery_path() const { return prefab_recovery_ ? prefab_recovery_->scene : std::string(); }
+    // Replaces the open prefab stage with the autosaved copy, left unsaved for review.
+    [[nodiscard]] Status recover_prefab_autosave();
+    void discard_prefab_autosave();
+    // Prefab asset paths that have an autosaved copy waiting, sorted.
+    [[nodiscard]] std::vector<std::string> prefab_autosaves() const;
 
     // ---- Studio preferences, interface size and guidance (guide.cpp) ----
     // Interface size as a multiple of 100 % (on top of the display scale). Applied from the next
@@ -3885,6 +3898,14 @@ private:
         std::int64_t age_s{0};
     };
     std::optional<Recovery> recovery_;
+    std::optional<Recovery> prefab_recovery_; // `scene` holds the prefab's asset path (ADR-1428)
+    float prefab_autosave_timer_{0.0f};
+    std::uint64_t prefab_autosaved_revision_{0};
+    std::string prefab_autosave_written_; // the prefab path this session autosaved, "" = none
+    void update_prefab_autosave(float dt);
+    void remove_prefab_autosave(std::string_view prefab_path);
+    void check_prefab_recovery();
+    void draw_prefab_recovery_modal();
     float autosave_seconds_{30.0f};
     float autosave_timer_{0.0f};
     std::uint64_t autosaved_revision_{0};

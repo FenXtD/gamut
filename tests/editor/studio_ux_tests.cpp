@@ -5367,6 +5367,91 @@ TEST_CASE("studio prefab mode: autosave keeps protecting the scene set aside for
     CHECK_FALSE(std::filesystem::exists(copy));
 }
 
+TEST_CASE("studio prefab mode: unsaved prefab edits are autosaved and recovered after a crash (ADR-1428)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "PrefabAuto", "PrefabAuto", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    ed.set_autosave_interval(0.5f);
+    const scene::Entity lamp = ed.create_entity(editor::Primitive::Cube);
+    ed.rename(lamp, "Lamp");
+    const auto asset = ed.create_prefab(lamp);
+    REQUIRE(asset);
+    REQUIRE(ed.save_scene().ok());
+    REQUIRE(ed.open_prefab(*asset).ok());
+    const std::string prefab = ed.scene_path();
+    const auto copy = ed.prefab_autosave_path(prefab);
+    CHECK(copy.string().find("prefabs") != std::string::npos);
+    CHECK_FALSE(ed.prefab_recovery_available());
+
+    // No edits: nothing is written.
+    h.frames(3, 0.25f);
+    CHECK_FALSE(std::filesystem::exists(copy));
+    // An edit is autosaved; undoing every edit removes the stale copy.
+    (void)ed.create_entity(editor::Primitive::Sphere, ed.prefab_stage_root());
+    h.frames(3, 0.25f);
+    REQUIRE(std::filesystem::exists(copy));
+    CHECK(ed.prefab_autosaves() == std::vector<std::string>{prefab});
+    ed.undo();
+    REQUIRE_FALSE(ed.dirty());
+    h.frames(2, 0.25f);
+    CHECK_FALSE(std::filesystem::exists(copy));
+    CHECK(ed.prefab_autosaves().empty());
+
+    // A fatal error writes the copy at once, as a crash would leave it.
+    const scene::Entity shade = ed.create_entity(editor::Primitive::Sphere, ed.prefab_stage_root());
+    ed.rename(shade, "Shade");
+    const std::string summary = ed.save_for_fatal_error("test");
+    CHECK(summary.find(prefab) != std::string::npos);
+    REQUIRE(std::filesystem::exists(copy));
+    const auto saved = fs::read_text(copy);
+    REQUIRE(saved);
+    // Simulate the crash: leave prefab mode without touching the copy, then reopen the prefab.
+    REQUIRE(fs::write_text_atomic(h.dir / "keep.vscene", *saved).ok());
+    REQUIRE(ed.close_prefab(false).ok());
+    CHECK_FALSE(std::filesystem::exists(copy)); // Discard drops it
+    std::filesystem::create_directories(copy.parent_path());
+    REQUIRE(fs::write_text_atomic(copy, *saved).ok());
+    std::filesystem::last_write_time(copy, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
+    REQUIRE(ed.open_prefab(*asset).ok());
+    REQUIRE(ed.prefab_recovery_available());
+    CHECK(ed.prefab_recovery_path() == prefab);
+    h.frames(2); // the Recover Prefab Changes modal draws
+    REQUIRE(ed.recover_prefab_autosave().ok());
+    CHECK(ed.editing_prefab());
+    CHECK(ed.dirty());
+    REQUIRE_FALSE(ed.prefab_stage_root().is_null());
+    bool found = false;
+    for (const scene::Entity c : ed.edit_scene().children(ed.prefab_stage_root()))
+        if (const auto* n = ed.edit_scene().world().get<scene::Name>(c); n && n->value == "Shade") found = true;
+    CHECK(found);
+    CHECK(std::filesystem::exists(copy)); // kept until the prefab is saved
+    REQUIRE(ed.save_prefab().ok());
+    CHECK_FALSE(std::filesystem::exists(copy));
+    REQUIRE(ed.close_prefab(false).ok());
+
+    // A copy older than the prefab file is stale and is removed instead of offered.
+    std::filesystem::create_directories(copy.parent_path());
+    REQUIRE(fs::write_text_atomic(copy, *saved).ok());
+    std::filesystem::last_write_time(copy, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
+    REQUIRE(ed.open_prefab(*asset).ok());
+    CHECK_FALSE(ed.prefab_recovery_available());
+    CHECK_FALSE(std::filesystem::exists(copy));
+    // Discard from the offer deletes the copy.
+    REQUIRE(ed.close_prefab(false).ok());
+    REQUIRE(fs::write_text_atomic(copy, *saved).ok());
+    std::filesystem::last_write_time(copy, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
+    REQUIRE(ed.open_prefab(*asset).ok());
+    REQUIRE(ed.prefab_recovery_available());
+    ed.discard_prefab_autosave();
+    CHECK_FALSE(ed.prefab_recovery_available());
+    CHECK_FALSE(std::filesystem::exists(copy));
+    REQUIRE(ed.close_prefab(false).ok());
+}
+
 TEST_CASE("studio: quit asks about every unsaved document, including the scene set aside for a prefab (ADR-1266)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;

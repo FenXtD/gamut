@@ -94,6 +94,7 @@ Status Editor::open_prefab(const Uuid& asset) {
     frame_selected();
     update_title();
     notify("Editing prefab " + path);
+    check_prefab_recovery(); // unsaved edits a crash left behind (ADR-1428)
     return {};
 }
 
@@ -132,6 +133,7 @@ Status Editor::save_prefab() {
     }
     GAMUT_TRY_STATUS(write_prefab_asset(asset, *applied));
     undo_.mark_saved();
+    remove_prefab_autosave(prefab_stage_->path); // ADR-1428
     update_title();
     notify("Saved prefab " + prefab_stage_->path);
     return {};
@@ -141,6 +143,10 @@ Status Editor::close_prefab(bool save) {
     if (!prefab_stage_) return {};
     if (save && dirty()) GAMUT_TRY_STATUS(save_prefab());
     const Uuid asset = prefab_stage_->asset;
+    // Discard drops the autosaved copy too, unless the recovery offer is still open (ADR-1428).
+    if (prefab_recovery_) prefab_recovery_.reset();
+    else if (!save) remove_prefab_autosave(prefab_stage_->path);
+    prefab_autosave_written_.clear();
     end_sequence_preview();
     end_animation_preview();
     end_ik_posing();

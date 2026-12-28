@@ -15006,3 +15006,17 @@ All three give the same results as before for in-range inputs.
 **Tests:** "script: gameplay events, tags, timers, attributes, abilities and items" in tests/script/script_tests.cpp adds 500 gems with `math.huge`, 500 ore with `5e9` and 5 dust with NaN. It checks that every item is added and that the gems and the ore each fit in one slot.
 
 **Consequences:** A huge stack size acts as an unlimited stack. Stack sizes in range behave as before.
+
+### ADR-1428: Prefab stage autosave and crash recovery
+
+**Status:** Accepted
+
+**Context:** Autosave (ADR-1277) protected the scene set aside while a prefab is open, but not the prefab stage itself, so a crash in prefab mode lost every unsaved prefab edit. KNOWN_LIMITATIONS listed this under Prefab mode.
+
+**Decision:** The prefab stage gets its own autosave slot, `.gamut/autosave/prefabs/<path key>.vscene`, written on the scene autosave interval while the stage has unsaved edits and immediately by `save_for_fatal_error`. The stage scene keeps its "Prefab: <path>" name, so a copy names its prefab without a sidecar file. Save prefab, Discard and undoing every edit remove the copy. Opening a prefab whose copy is newer than the prefab file opens a Recover Prefab Changes modal; Recover loads the copy as the stage (its root is the entity instancing the prefab) and leaves it unsaved, Discard deletes it, and an older copy is removed as stale. Opening a project lists leftover copies as notifications with an Open action.
+
+**Alternatives considered:** Writing prefab edits into the scene autosave (mixes two documents and the scene copy would no longer open as that scene); autosaving straight into the prefab asset (changes instances in other scenes without the user saving); storing the undo history (the undo stack is not serialised anywhere else either).
+
+**Evidence:** `studio prefab mode: unsaved prefab edits are autosaved and recovered after a crash` in tests/editor/studio_ux_tests.cpp covers writing, undo-to-clean removal, the fatal-error write, recovery of a child added before the crash, removal on save, stale-copy removal and Discard; the ADR-1277 scene autosave test still passes.
+
+**Consequences:** Recovery restores the stage state, not its undo history. Safe mode neither offers nor writes prefab copies.

@@ -303,6 +303,14 @@ Status Editor::open_project(const fs::Path& path) {
     test_problems_.clear();
     if (safe_mode_) notify("Safe mode: " + safe_mode_reason_, true);
     else check_project();
+    if (!safe_mode_) // prefabs with unsaved edits a crash left behind (ADR-1428)
+        for (const std::string& prefab : prefab_autosaves())
+            if (const assets::AssetRecord* rec = db_ ? db_->find_path(prefab) : nullptr) {
+                const Uuid id = rec->uuid;
+                notify("Unsaved changes to the prefab " + prefab + " were autosaved", "Open", [this, id] {
+                    if (auto st = open_prefab(id); !st) notify(st.error().message, true);
+                });
+            }
     load_breakpoints();
     load_play_settings(); // Play > Language and Time Scale (ADR-1059)
     load_extra_viewports(); // Viewport 2-4 and Quad View (ADR-1065)
