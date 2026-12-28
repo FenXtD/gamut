@@ -2164,6 +2164,32 @@ TEST_CASE("studio: Select All, Invert Selection and Select Similar respect hidde
     CHECK(ed.select_similar() == 2);
     CHECK(has(lamp));
 
+    // Select Similar By (ADR-1483): material, tags, component types.
+    const Uuid mat = Uuid::generate();
+    s.world().get<scene::MeshRendererComponent>(cube)->material_asset = mat;
+    s.world().get<scene::MeshRendererComponent>(sphere)->material_asset = mat;
+    ed.select(cube, false);
+    CHECK(ed.select_similar(editor::Editor::SimilarBy::Material) == 2);
+    CHECK(has(sphere));
+    CHECK_FALSE(has(cube_child));
+    s.world().add<gameplay::TagsComponent>(sphere).tags = "Enemy Boss";
+    s.world().add<gameplay::TagsComponent>(cube_child).tags = "Enemy";
+    s.world().add<gameplay::TagsComponent>(cube).tags = "Enemy Boss Loud";
+    ed.select(sphere, false);
+    CHECK(ed.select_similar(editor::Editor::SimilarBy::Tags) == 2); // cube has both; cube_child lacks Boss
+    CHECK(has(cube));
+    CHECK_FALSE(has(cube_child));
+    ed.select(lamp2, false); // its parts aside, a prefab root has no tags
+    CHECK(ed.select_similar(editor::Editor::SimilarBy::Tags) == 1);
+    ed.select(cube_child, false); // mesh + tags, like the cube and the sphere (values do not matter)
+    CHECK(ed.select_similar(editor::Editor::SimilarBy::Components) == 3);
+    CHECK(has(sphere));
+    s.world().remove<gameplay::TagsComponent>(cube_child);
+    ed.select(cube_child, false); // without tags it no longer matches the tagged ones
+    (void)ed.select_similar(editor::Editor::SimilarBy::Components);
+    CHECK_FALSE(has(sphere));
+    CHECK_FALSE(has(cube));
+
     // Nothing is a scene edit.
     CHECK_FALSE(ed.undo_stack().next_undo() == nullptr);
     const std::size_t depth = ed.undo_stack().size();

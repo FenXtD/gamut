@@ -1797,6 +1797,9 @@ public:
     // entities that are not selected. Select Similar (Shift+G, as in Blender; Unreal's "Select All
     // With Same Mesh") adds every pickable entity sharing the primary's prefab, mesh asset and
     // index (or primitive), sprite texture or light type. Each returns the new selection size.
+    // Edit > Select Similar By (ADR-1483) picks the criterion instead: the same material asset
+    // (mesh renderers; an empty slot matches meshes using their own material), every authored tag
+    // of the primary, or the same set of component types.
     // Transform tools (ADR-1248), each one undo step on the top-level selected objects:
     // Move to View (Ctrl+Alt+F) puts the primary at the camera's focus point, the rest keeping
     // their offsets; Align With View gives them the viewport camera's position and rotation (3D;
@@ -1853,7 +1856,8 @@ public:
     [[nodiscard]] std::string copy_selected_text();
     [[nodiscard]] bool can_paste_entities() const;
     std::size_t invert_selection();
-    std::size_t select_similar();
+    enum class SimilarBy : std::uint8_t { Kind, Material, Tags, Components };
+    std::size_t select_similar(SimilarBy by = SimilarBy::Kind);
     // Selects pickable entities whose bounds centre projects inside the viewport-pixel rectangle
     // a..b (prefab parts select their instance). Returns how many were added.
     std::size_t box_select(math::Vec2 a, math::Vec2 b, math::Vec2 viewport_size, bool additive = false);

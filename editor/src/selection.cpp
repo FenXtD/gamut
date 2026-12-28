@@ -4,6 +4,7 @@
 #include "gamut/core/text_search.hpp"
 #include "gamut/core/unicode_case.hpp"
 #include "gamut/editor/editor.hpp"
+#include "gamut/gameplay/framework.hpp"
 
 #include "gamut/scene/prefab.hpp"
 
@@ -327,15 +328,43 @@ std::size_t Editor::invert_selection() {
     return selection_.size();
 }
 
-std::size_t Editor::select_similar() {
+std::size_t Editor::select_similar(SimilarBy by) {
     prune_selection();
     if (selection_.empty()) return 0;
     Scene& s = active_scene();
     const Entity ref = s.find(selection_.front());
     auto& w = s.world();
-    // The first kind the primary has decides what "similar" means.
     std::function<bool(Entity)> same;
-    if (const auto* pi = w.get<PrefabInstance>(ref)) {
+    if (by == SimilarBy::Material) { // ADR-1483
+        const auto* mr = w.get<MeshRendererComponent>(ref);
+        if (!mr) {
+            notify("Select Similar By Material needs a mesh; the selected object has none");
+            return selection_.size();
+        }
+        const Uuid mat = mr->material_asset;
+        same = [&w, mat](Entity e) { const auto* m = w.get<MeshRendererComponent>(e); return m && m->material_asset == mat; };
+    } else if (by == SimilarBy::Tags) {
+        const auto* tc = w.get<gameplay::TagsComponent>(ref);
+        std::vector<std::string> want = tc ? gameplay::split_tags(tc->tags) : std::vector<std::string>{};
+        if (want.empty()) {
+            notify("Select Similar By Tags needs tags; the selected object has none");
+            return selection_.size();
+        }
+        same = [&w, want = std::move(want)](Entity e) {
+            const auto* t = w.get<gameplay::TagsComponent>(e);
+            if (!t) return false;
+            const std::vector<std::string> have = gameplay::split_tags(t->tags);
+            return std::ranges::all_of(want, [&](const std::string& x) { return std::ranges::find(have, x) != have.end(); });
+        };
+    } else if (by == SimilarBy::Components) {
+        auto types = [&w](Entity e) {
+            std::vector<ecs::ComponentId> ids = w.components_of(e);
+            std::sort(ids.begin(), ids.end());
+            return ids;
+        };
+        same = [types, want = types(ref)](Entity e) { return types(e) == want; };
+    // Otherwise the first kind the primary has decides what "similar" means.
+    } else if (const auto* pi = w.get<PrefabInstance>(ref)) {
         const Uuid prefab = pi->prefab;
         same = [&w, prefab](Entity e) { const auto* p = w.get<PrefabInstance>(e); return p && p->prefab == prefab; };
     } else if (const auto* mr = w.get<MeshRendererComponent>(ref)) {

@@ -970,6 +970,15 @@ void Editor::draw_menu_bar() {
         if (ImGui::MenuItem("Select Similar", shortcuts_.label(ShortcutAction::SelectSimilar).c_str(), false, editing && !selection_.empty()))
             (void)select_similar();
         kit::tooltip("Add every object that uses the same prefab, mesh, sprite or light type as the selected one");
+        if (ImGui::BeginMenu("Select Similar By", editing && !selection_.empty())) { // ADR-1483
+            if (ImGui::MenuItem("Material")) (void)select_similar(SimilarBy::Material);
+            kit::tooltip("Add every mesh that uses the same material asset as the selected one");
+            if (ImGui::MenuItem("Tags")) (void)select_similar(SimilarBy::Tags);
+            kit::tooltip("Add every object that has all of the selected one's tags");
+            if (ImGui::MenuItem("Components")) (void)select_similar(SimilarBy::Components);
+            kit::tooltip("Add every object with exactly the same kinds of components");
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Previous Selection", shortcuts_.label(ShortcutAction::SelectionBack).c_str(), false,
                             editing && can_step_selection_history(false)))
             (void)selection_history_step(false);

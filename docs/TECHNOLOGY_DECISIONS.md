@@ -15778,3 +15778,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** `tests/editor/editor_b_tests.cpp` "renaming a string key updates scripts, scenes and the open scene" (16 checks): `loc.text` and `:set_text_key` literals change, `print("menu.start")` and the longer key `menu.start.more` do not, a scene's UiText key changes and a Name with the same text does not, a prefab's TextRender changes and an unrelated prefab keeps its bytes, the open scene's UiText changes, String Tables undo restores the files and Edit > Undo the open scene. The existing String Tables case still passes.
 
 **Consequences:** a scene or prefab that is rewritten is saved in Gamut's standard JSON layout. Visual scripts (`.vgraph`), dialogue `#id=` tags and computed keys are not renamed; `gamut check` still reports those.
+
+### ADR-1483: Select Similar By material, tags or components
+
+**Status:** Accepted
+
+**Context:** Studio's Select Similar (Shift+G) picks its criterion from the primary object: prefab, then mesh, sprite texture or light type. Level designers also need "every mesh with this material", "every enemy tagged like this one" and "every object built the same way", which competing editors offer (Blender's Select Grouped, Unity's search by type). Known limitations listed "no material, tag or component criteria".
+
+**Decision:** `Editor::select_similar(SimilarBy)` takes an optional criterion: `Kind` (the old behaviour, the default), `Material` (mesh renderers with the same `material_asset`, where an empty slot matches meshes using their own material), `Tags` (objects that carry every authored tag of the primary, exact names) and `Components` (the same sorted set of component types). The Edit menu gains a Select Similar By submenu. As before, the primary stays primary, hidden and locked objects and prefab parts are skipped, and selecting is not an undo step.
+
+**Alternatives considered:** cycling Shift+G through the criteria (hidden and hard to predict); hierarchical tag matching like `tag:` search (tag:Status would then gather unrelated objects; the search box already offers it); comparing component values (rarely wanted and expensive).
+
+**Evidence:** `tests/editor/studio_ux_c_tests.cpp` "select all, invert and select similar" now also checks material, tags (subset rule) and component-set matching (40 checks pass).
+
+**Consequences:** sprite and terrain materials are not part of Material yet; Components ignores values.
