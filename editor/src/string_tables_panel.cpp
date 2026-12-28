@@ -7,7 +7,13 @@
 #include "widgets.hpp"
 
 #include "gamut/core/fs.hpp"
+#include "gamut/core/json.hpp"
+#include "gamut/editor/undo.hpp"
 #include "gamut/gameplay/dialogue.hpp"
+#include "gamut/gameplay/gameplay.hpp"
+#include "gamut/gameui/gameui.hpp"
+#include "gamut/scene/prefab.hpp"
+#include "gamut/script/script.hpp"
 #include "gamut/gameui/localization.hpp"
 #include "gamut/ui/style.hpp"
 
@@ -132,6 +138,72 @@ Status Editor::add_string_key(std::string_view key, std::string_view text) {
     return set_translation(def, key, std::string(text));
 }
 
+namespace {
+// UiText and TextRender "key" fields equal to `from` in a scene or prefab document (ADR-1482).
+// Entities are a flat list in these files, so the walk is shallow.
+std::size_t rename_document_keys(json::Value& v, std::string_view from, std::string_view to) {
+    std::size_t n = 0;
+    if (v.is_object()) {
+        for (auto& [name, child] : v.as_object()) {
+            if ((name == "UiText" || name == "TextRender") && child.is_object()) {
+                if (const json::Value& k = child["key"]; k.is_string() && k.as_string() == from) {
+                    child.set("key", json::Value(to));
+                    ++n;
+                }
+            }
+            n += rename_document_keys(child, from, to);
+        }
+    } else if (v.is_array()) {
+        for (json::Value& child : v.as_array()) n += rename_document_keys(child, from, to);
+    }
+    return n;
+}
+
+// The renamed text of one project file, or nullopt when it does not use `from`.
+std::optional<std::string> renamed_references(const fs::Path& path, const std::string& text, std::string_view from, std::string_view to) {
+    const std::string ext = path.extension().string();
+    if (ext == ".luau") {
+        std::size_t n = 0;
+        std::string out = script::rename_localization_references(text, from, to, &n);
+        return n ? std::optional<std::string>(std::move(out)) : std::nullopt;
+    }
+    if (text.find(from) == std::string::npos) return std::nullopt;
+    auto doc = json::parse(text);
+    if (!doc || rename_document_keys(*doc, from, to) == 0) return std::nullopt;
+    std::string out = json::stringify(*doc, true);
+    if (!text.empty() && text.back() == '\n') out += '\n';
+    return out;
+}
+
+bool same_file(const fs::Path& a, const fs::Path& b) {
+    std::error_code ec;
+    return std::filesystem::equivalent(a, b, ec) && !ec;
+}
+} // namespace
+
+std::size_t Editor::rename_string_key_in_open_scene(std::string_view from, std::string_view to) {
+    using scene::Entity;
+    scene::Scene& s = active_scene();
+    std::vector<Entity> hits;
+    s.world().each<gameui::UiTextComponent>([&](Entity e, const gameui::UiTextComponent& t) {
+        if (t.key == from) hits.push_back(e);
+    });
+    s.world().each<gameplay::TextRenderComponent>([&](Entity e, const gameplay::TextRenderComponent& t) {
+        if (t.key == from && std::ranges::find(hits, e) == hits.end()) hits.push_back(e);
+    });
+    if (hits.empty()) return 0;
+    std::vector<Uuid> ids;
+    for (const Entity e : hits) ids.push_back(s.uuid(e));
+    auto before = capture(s, ids);
+    for (const Entity e : hits) {
+        if (auto* t = s.world().get<gameui::UiTextComponent>(e); t && t->key == from) t->key = std::string(to);
+        if (auto* t = s.world().get<gameplay::TextRenderComponent>(e); t && t->key == from) t->key = std::string(to);
+        mark_prefab_overrides(e, before);
+    }
+    record_edit(std::format("Rename string key {}", from), std::move(before));
+    return hits.size();
+}
+
 Status Editor::rename_string_key(std::string_view from, std::string_view to) {
     if (!db_ || !project_) return make_error(ErrorCode::InvalidArgument, "no project is open");
     if (!string_tables_loaded_) reload_string_tables();
@@ -151,7 +223,50 @@ Status Editor::rename_string_key(std::string_view from, std::string_view to) {
         edit.files.push_back(std::move(f));
     }
     if (edit.files.empty()) return make_error(ErrorCode::NotFound, std::format("no table has '{}'", from));
-    return write_string_tables(std::move(edit));
+    // References (ADR-1482): scripts' literal loc.* keys and UiText / TextRender keys in scenes
+    // and prefabs on disk are rewritten in the same undo step. The scene open in Studio is edited
+    // in memory instead (its own undo step), so unsaved edits are neither lost nor overwritten.
+    std::optional<fs::Path> open_file;
+    if (!scene_path_.empty())
+        if (auto p = project_->resolve(scene_path_)) open_file = *p;
+    std::size_t files = 0;
+    std::error_code ec;
+    const fs::Path root = project_->root();
+    for (auto it = std::filesystem::recursive_directory_iterator(root, ec); !ec && it != std::filesystem::recursive_directory_iterator();
+         it.increment(ec)) {
+        std::error_code fe;
+        const std::string name = it->path().filename().string();
+        if (it->is_directory(fe)) {
+            if (name.starts_with('.') || (it.depth() == 0 && name == "build")) it.disable_recursion_pending();
+            continue;
+        }
+        const std::string ext = it->path().extension().string();
+        if (ext != ".luau" && ext != ".vscene" && ext != scene::kPrefabExtension) continue;
+        if (open_file && same_file(it->path(), *open_file)) continue;
+        auto text = read_file(it->path());
+        if (!text) continue;
+        auto next = renamed_references(it->path(), *text, from, to);
+        if (!next) continue;
+        edit.files.push_back(StringTableEdit::File{it->path(), std::move(text), std::move(next)});
+        ++files;
+    }
+    GAMUT_TRY_STATUS(write_string_tables(std::move(edit)));
+    if (prefab_stage_ && prefab_stage_->scene) {
+        // The scene behind prefab mode: its file was rewritten above, and its copy in memory
+        // follows so that saving it later keeps the new key.
+        auto& w = prefab_stage_->scene->world();
+        w.each<gameui::UiTextComponent>([&](scene::Entity, gameui::UiTextComponent& t) {
+            if (t.key == from) t.key = std::string(to);
+        });
+        w.each<gameplay::TextRenderComponent>([&](scene::Entity, gameplay::TextRenderComponent& t) {
+            if (t.key == from) t.key = std::string(to);
+        });
+    }
+    const std::size_t in_scene = rename_string_key_in_open_scene(from, to);
+    if (files || in_scene)
+        notify(std::format("Renamed '{}' to '{}' in {} file{} and {} object{} of the open scene", from, to, files, files == 1 ? "" : "s", in_scene,
+                           in_scene == 1 ? "" : "s"));
+    return {};
 }
 
 Status Editor::remove_string_key(std::string_view key) {

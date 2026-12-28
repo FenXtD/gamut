@@ -384,5 +384,10 @@ void add_script_systems(gameplay::Simulation& sim, ScriptHost& host);
 // or entity:set_text_key (ADR-0301; `gamut check` verifies the string tables have them).
 // Computed keys and loc.has (which asks whether a key exists) are not listed.
 [[nodiscard]] std::vector<std::string> localization_references(std::string_view source);
+// `source` with every literal key equal to `from` in those calls replaced by `to` (ADR-1482), for
+// renaming a string-table key; other strings, comments and computed keys are left alone.
+// `count` receives the number of replacements.
+[[nodiscard]] std::string rename_localization_references(std::string_view source, std::string_view from, std::string_view to,
+                                                         std::size_t* count = nullptr);
 
 } // namespace gamut::script

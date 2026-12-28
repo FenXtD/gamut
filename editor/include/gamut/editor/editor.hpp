@@ -1941,9 +1941,15 @@ public:
     // Adds `key` to the default locale's table with `text` (creating that table if needed).
     Status add_string_key(std::string_view key, std::string_view text);
     // Renames `from` to `to` in every table (plural forms and the note included), as one undo
-    // step (ADR-1172). Scenes and scripts that use `from` are not changed; `gamut check` reports
-    // them as missing keys.
+    // step (ADR-1172), together with the files that use it (ADR-1482): literal keys passed to
+    // loc.text / loc.plural / loc.ordinal / loc.plural_range / loc.select and :set_text_key in
+    // .luau scripts, and UiText / TextRender keys in scenes and prefabs. The open scene (and, in
+    // prefab mode, the prefab) is changed in memory as its own undo step instead; the scene behind
+    // prefab mode is rewritten on disk and updated in memory.
     Status rename_string_key(std::string_view from, std::string_view to);
+    // The open scene's UiText and TextRender keys `from` set to `to`, as one undo step; returns
+    // how many objects changed.
+    std::size_t rename_string_key_in_open_scene(std::string_view from, std::string_view to);
     // Removes `key` from every table, as one undo step.
     Status remove_string_key(std::string_view key);
     // Creates assets/localization/<code>.vstrings with display `name`; fails if it exists or the

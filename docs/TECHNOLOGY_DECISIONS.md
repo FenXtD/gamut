@@ -15764,3 +15764,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** no test in tests/editor checks timing under `NDEBUG`. The Windows Debug job already runs the whole editor suite unoptimised.
 
 **Consequences:** the Windows Release editor tests run somewhat slower and no longer catch an MSVC optimiser miscompile of the test code. Engine and editor code still compile optimised.
+
+### ADR-1482: Renaming a string key updates the scripts, scenes and prefabs that use it
+
+**Status:** Accepted
+
+**Context:** The String Tables window renamed a key in every table (ADR-1172) but left every use of the old key in place, so `gamut check` then listed each UiText, TextRender and `loc.text("...")` that used it as missing, and the user had to fix them by hand or with Find in Files.
+
+**Decision:** `Editor::rename_string_key` also walks the project (skipping dot folders and a top-level `build`) and rewrites, in the same String Tables undo step: in `.luau` scripts, literal first arguments equal to the key in `loc.text`, `loc.plural`, `loc.ordinal`, `loc.plural_range`, `loc.select` and `:set_text_key` (the calls `gamut check` reads, through a new `script::rename_localization_references`); in `.vscene` and `.vprefab` files, `key` fields of `UiText` and `TextRender` components equal to the key. Other strings and files that do not use the key are not touched. The open scene or prefab is changed in memory as its own Edit > Undo step, so unsaved edits are kept. In prefab mode the scene behind the stage is rewritten on disk and updated in memory. A notification reports how many files and objects changed.
+
+**Alternatives considered:** a plain project-wide text replace (also changes names, comments and unrelated strings); asking before each file (slower for the common case, and undo already covers it); leaving references to `gamut check` (the previous behaviour).
+
+**Evidence:** `tests/editor/editor_b_tests.cpp` "renaming a string key updates scripts, scenes and the open scene" (16 checks): `loc.text` and `:set_text_key` literals change, `print("menu.start")` and the longer key `menu.start.more` do not, a scene's UiText key changes and a Name with the same text does not, a prefab's TextRender changes and an unrelated prefab keeps its bytes, the open scene's UiText changes, String Tables undo restores the files and Edit > Undo the open scene. The existing String Tables case still passes.
+
+**Consequences:** a scene or prefab that is rewritten is saved in Gamut's standard JSON layout. Visual scripts (`.vgraph`), dialogue `#id=` tags and computed keys are not renamed; `gamut check` still reports those.

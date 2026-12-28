@@ -1217,9 +1217,10 @@ Status check_syntax(std::string_view source, std::string_view chunk_name) {
 
 namespace {
 
-// The first argument of every `call(` in `source` that is a plain string literal. `method` calls
-// (":name") may follow any expression; others must not be part of a longer name.
-void literal_first_args(std::string_view source, std::string_view kCall, bool method, std::vector<std::string>& out) {
+// Calls fn(offset, length) for the contents of the first argument of every `call(` in `source`
+// that is a plain string literal. `method` calls (":name") may follow any expression; others must
+// not be part of a longer name.
+template <typename Fn> void each_literal_first_arg(std::string_view source, std::string_view kCall, bool method, Fn&& fn) {
     for (std::size_t at = source.find(kCall); at != std::string_view::npos; at = source.find(kCall, at + 1)) {
         if (at > 0 && !method) {
             const char before = source[at - 1];
@@ -1237,9 +1238,18 @@ void literal_first_args(std::string_view source, std::string_view kCall, bool me
         const std::string_view path = source.substr(i, end - i);
         if (path.find('\\') != std::string_view::npos || path.find('\n') != std::string_view::npos || path.empty())
             continue; // escapes: leave to runtime
-        if (std::find(out.begin(), out.end(), path) == out.end()) out.emplace_back(path);
+        fn(i, end - i);
     }
 }
+
+void literal_first_args(std::string_view source, std::string_view kCall, bool method, std::vector<std::string>& out) {
+    each_literal_first_arg(source, kCall, method, [&](std::size_t at, std::size_t len) {
+        const std::string_view path = source.substr(at, len);
+        if (std::find(out.begin(), out.end(), path) == out.end()) out.emplace_back(path);
+    });
+}
+
+constexpr std::string_view kLocCalls[] = {"loc.text", "loc.plural", "loc.ordinal", "loc.plural_range", "loc.select"};
 
 } // namespace
 
@@ -1251,8 +1261,28 @@ std::vector<std::string> scene_references(std::string_view source) {
 
 std::vector<std::string> localization_references(std::string_view source) {
     std::vector<std::string> out;
-    for (const std::string_view call : {"loc.text", "loc.plural", "loc.ordinal", "loc.plural_range", "loc.select"}) literal_first_args(source, call, false, out);
+    for (const std::string_view call : kLocCalls) literal_first_args(source, call, false, out);
     literal_first_args(source, ":set_text_key", true, out);
+    return out;
+}
+
+std::string rename_localization_references(std::string_view source, std::string_view from, std::string_view to, std::size_t* count) {
+    std::vector<std::size_t> starts; // literal contents equal to `from`
+    auto take = [&](std::size_t at, std::size_t len) {
+        if (source.substr(at, len) == from) starts.push_back(at);
+    };
+    for (const std::string_view call : kLocCalls) each_literal_first_arg(source, call, false, take);
+    each_literal_first_arg(source, ":set_text_key", true, take);
+    std::sort(starts.begin(), starts.end());
+    starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+    if (count) *count = starts.size();
+    std::string out;
+    std::size_t copied = 0;
+    for (const std::size_t at : starts) {
+        out.append(source.substr(copied, at - copied)).append(to);
+        copied = at + from.size();
+    }
+    out.append(source.substr(copied));
     return out;
 }
 

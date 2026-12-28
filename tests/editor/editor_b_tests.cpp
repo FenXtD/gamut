@@ -3293,3 +3293,60 @@ TEST_CASE("editor: String Tables > Dialogue Strings assigns ids and fills the de
     CHECK(*fs::read_text(assets / "dialogue" / "gate.vdlg") == screenplay);
     CHECK_FALSE(std::ranges::binary_search(ed.string_table_keys(), std::string("gate.who")));
 }
+
+TEST_CASE("editor: renaming a string key updates scripts, scenes and the open scene (ADR-1482)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "KeyRefs", "KeyRefs", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    const auto root = ed.project()->root();
+    const auto read = [](const std::filesystem::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    const auto write = [](const std::filesystem::path& p, std::string_view text) {
+        std::filesystem::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary | std::ios::trunc) << text;
+    };
+    std::filesystem::remove_all(root / "assets" / "localization");
+    ed.reload_string_tables();
+    REQUIRE(ed.add_string_key("menu.start", "Start").ok());
+
+    const std::string script = "local a = loc.text(\"menu.start\")\nprint(\"menu.start\")\nself.entity:set_text_key('menu.start')\n"
+                               "local b = loc.text(\"menu.start.more\")\n";
+    write(root / "assets" / "scripts" / "hud_keys.luau", script);
+    write(root / "scenes" / "menu_keys.vscene",
+          "{\n  \"entities\": [\n    {\"components\": {\"UiText\": {\"text\": \"\", \"key\": \"menu.start\"}}},\n"
+          "    {\"components\": {\"Name\": {\"value\": \"menu.start\"}}}\n  ]\n}\n");
+    write(root / "assets" / "ui" / "button_keys.vprefab", "{\"entities\": [{\"components\": {\"TextRender\": {\"key\": \"menu.start\"}}}]}");
+    write(root / "assets" / "ui" / "other.vprefab", "{\"entities\": [{\"components\": {\"TextRender\": {\"key\": \"menu.other\"}}}]}");
+    const std::string other_before = read(root / "assets" / "ui" / "other.vprefab");
+
+    // The open scene's UiText is edited in memory, as an undo step of its own.
+    auto& s = ed.active_scene();
+    const auto label = ed.create_entity(editor::Primitive::Empty);
+    s.world().add<gameui::UiTextComponent>(label).key = "menu.start";
+
+    REQUIRE(ed.rename_string_key("menu.start", "title.play").ok());
+    const std::string renamed = read(root / "assets" / "scripts" / "hud_keys.luau");
+    CHECK(renamed.find("loc.text(\"title.play\")") != std::string::npos);
+    CHECK(renamed.find("set_text_key('title.play')") != std::string::npos);
+    CHECK(renamed.find("print(\"menu.start\")") != std::string::npos);    // not a loc call
+    CHECK(renamed.find("loc.text(\"menu.start.more\")") != std::string::npos); // another key
+    const std::string scene_text = read(root / "scenes" / "menu_keys.vscene");
+    CHECK(scene_text.find("\"key\": \"title.play\"") != std::string::npos);
+    CHECK(scene_text.find("\"value\": \"menu.start\"") != std::string::npos); // a Name is not a key
+    CHECK(read(root / "assets" / "ui" / "button_keys.vprefab").find("title.play") != std::string::npos);
+    CHECK(read(root / "assets" / "ui" / "other.vprefab") == other_before); // untouched, not reformatted
+    REQUIRE(s.world().get<gameui::UiTextComponent>(label));
+    CHECK(s.world().get<gameui::UiTextComponent>(label)->key == "title.play");
+
+    // Undo in the String Tables window restores the tables and the files; Edit > Undo the scene.
+    REQUIRE(ed.string_tables_undo());
+    CHECK(read(root / "assets" / "scripts" / "hud_keys.luau") == script);
+    CHECK(read(root / "scenes" / "menu_keys.vscene").find("\"key\": \"menu.start\"") != std::string::npos);
+    ed.undo();
+    CHECK(s.world().get<gameui::UiTextComponent>(label)->key == "menu.start");
+}
