@@ -14819,3 +14819,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** `groom structures (ADR-1116): braid fibres stay in their bundles…` builds a 1000 m tail at a 2 mm pitch and 64 samples per cycle, and checks that the points stay bounded. It also builds an infinite tail.
 
 **Consequences:** Hostile or mistyped groom specs no longer exhaust memory or trigger undefined behaviour. Ordinary braids have far fewer than 4096 samples and are unchanged.
+
+### ADR-1413: Skeleton re-bake sample counts are capped
+
+**Status:** Accepted
+
+**Context:** Reparenting a bone (`apply_skeleton_edits`, `BoneEdit::Op::Reparent`) re-bakes its channels at `bake_rate` samples per second over the clip's duration. The count was `static_cast<std::uint32_t>(ceil(clip.duration * bake_rate))`. The duration comes from glTF key times or the FBX playback duration, so a corrupt or very long clip either overflowed the cast (undefined behaviour) or inserted billions of times into a `std::set` before they were thinned to `max_bake_samples`. An infinite duration computed `0 * inf`, which put NaN into the set and broke its ordering. A `max_bake_samples` of 1 divided by zero when thinning.
+
+**Decision:** The uniform sample count is computed in double and capped at `max_bake_samples`, because extra samples would be thinned away anyway. Uniform sampling is skipped for a non-finite duration, and validation then rejects the clip as before. `max_bake_samples` is treated as at least 2.
+
+**Tests:** `skeleton: re-baking a clip with a huge or infinite duration stays within max_bake_samples (ADR-1413)` reparents a bone in a three-node model with durations of 1e9, 1e30 and infinity, and `max_bake_samples` of 1 and 64. Finite cases succeed with 2 to `max_bake_samples` keys. The infinite case is rejected cleanly. The old code ran past a two-minute timeout on the first case.
+
+**Consequences:** Skeleton edits on hostile or mistyped clips finish quickly. Ordinary clips (under about 136 s at 30 Hz with the default 4096 cap) sample exactly as before.

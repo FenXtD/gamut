@@ -218,18 +218,23 @@ std::size_t rebake_for_reparent(CookedModel& m, std::int32_t bone, std::int32_t 
         std::set<float> times{0.0f, clip.duration};
         for (const auto& ch : clip.channels)
             for (const float t : ch.times) times.insert(t);
-        if (o.bake_rate > 0 && clip.duration > 0) {
-            const auto n = static_cast<std::uint32_t>(std::ceil(clip.duration * o.bake_rate));
+        // Keeps at least two samples (the thinning below divides by max_samples - 1).
+        const std::uint32_t max_samples = std::max(o.max_bake_samples, 2u);
+        if (o.bake_rate > 0 && clip.duration > 0 && std::isfinite(clip.duration)) {
+            // Uniform samples beyond max_samples are thinned away below, so cap the count in double:
+            // a huge or infinite duration must not overflow the cast or fill the set (ADR-1413).
+            const double want = std::ceil(static_cast<double>(clip.duration) * static_cast<double>(o.bake_rate));
+            const auto n = static_cast<std::uint32_t>(std::min(want, static_cast<double>(max_samples)));
             for (std::uint32_t i = 0; i <= n; ++i) times.insert(clip.duration * static_cast<float>(i) / static_cast<float>(std::max(n, 1u)));
         }
         std::vector<float> ts(times.begin(), times.end());
-        if (ts.size() > o.max_bake_samples) {
+        if (ts.size() > max_samples) {
             warnings.push_back(std::format("clip '{}': re-baked '{}' with {} of {} samples", clip.name,
-                                           m.nodes[static_cast<std::size_t>(bone)].name, o.max_bake_samples, ts.size()));
+                                           m.nodes[static_cast<std::size_t>(bone)].name, max_samples, ts.size()));
             std::vector<float> keep;
-            for (std::uint32_t i = 0; i < o.max_bake_samples; ++i)
+            for (std::uint32_t i = 0; i < max_samples; ++i)
                 keep.push_back(ts[static_cast<std::size_t>(std::llround(static_cast<double>(i) * static_cast<double>(ts.size() - 1) /
-                                                                       static_cast<double>(o.max_bake_samples - 1)))]);
+                                                                       static_cast<double>(max_samples - 1)))]);
             ts = std::move(keep);
         }
         const auto make_channel = [&](animation::Path path) {

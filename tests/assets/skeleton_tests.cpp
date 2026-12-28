@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <map>
 
 using namespace gamut;
@@ -423,4 +424,46 @@ TEST_CASE("skeleton: moving a socket changes only that socket, round-trips as JS
     CookedModel missing = mannequin_m;
     const BoneEdit nobody[1] = {{.op = BoneEdit::Op::Move, .bone = "NoSuchSocket"}};
     CHECK_FALSE(apply_skeleton_edits(missing, nobody, {}).ok());
+}
+
+TEST_CASE("skeleton: re-baking a clip with a huge or infinite duration stays within max_bake_samples (ADR-1413)") {
+    // Root -> A, Root -> B; the clip rotates A. Reparenting B under A re-bakes B's channels. A
+    // corrupt duration used to overflow the uint32 sample count (undefined) or fill the sample
+    // set with billions of times (an infinite one put NaN in it); max_bake_samples of 1 divided by zero.
+    CookedModel base;
+    base.nodes.resize(3);
+    base.nodes[0].name = "Root";
+    base.nodes[1].name = "A";
+    base.nodes[1].parent = 0;
+    base.nodes[1].translation = {0, 1, 0};
+    base.nodes[2].name = "B";
+    base.nodes[2].parent = 0;
+    base.nodes[2].translation = {1, 0, 0};
+    base.skins.push_back({.name = "skin", .joints = {0, 1, 2}, .inverse_bind = {Mat4{}, Mat4{}, Mat4{}}});
+    animation::Channel ch;
+    ch.node = 1;
+    ch.path = animation::Path::Rotation;
+    ch.times = {0.0f, 1.0f};
+    const Quat q1 = Quat::axis_angle({0, 0, 1}, 1.0f);
+    ch.values = {0, 0, 0, 1, q1.x, q1.y, q1.z, q1.w};
+    const BoneEdit edit[1] = {{.op = BoneEdit::Op::Reparent, .bone = "B", .parent = "A"}};
+    for (const float duration : {1e9f, 1e30f, std::numeric_limits<float>::infinity()})
+        for (const std::uint32_t max_samples : {1u, 64u}) {
+            CookedModel m = base;
+            m.animations.push_back({.name = "spin", .duration = duration, .channels = {ch}});
+            SkeletonEditOptions o;
+            o.max_bake_samples = max_samples;
+            auto r = apply_skeleton_edits(m, edit, o);
+            if (!std::isfinite(duration)) { // rejected by validation, not sampled (0 * inf is NaN)
+                CHECK_FALSE(r.ok());
+                continue;
+            }
+            REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+            CHECK(r->channels_rebaked > 0);
+            for (const animation::Channel& c : m.animations[0].channels)
+                if (c.node == 2) {
+                    CHECK(c.times.size() >= 2);
+                    CHECK(c.times.size() <= std::max(max_samples, 2u));
+                }
+        }
 }
