@@ -795,6 +795,10 @@ struct NavigationSystem::Impl {
             std::string tag;
             math::Vec3 init, from, to;
             float t{0}, duration{0}, arc{0};
+            // Stand-in crowd slot (ADR-1464): placed at the crossing agent and given its velocity
+            // each frame, with Detour's own movement off, so walking agents avoid it. -1 = none.
+            int ghost{-1};
+            math::Vec3 last;
         };
         std::optional<Crossing> crossing;
         // Link capacity (ADR-1457): queued for a full link (in the crowd, standing, no target), or
@@ -880,7 +884,10 @@ struct NavigationSystem::Impl {
         dtFreeNavMeshQuery(query);
         dtFreeNavMesh(mesh);
         crowd = nullptr, query = nullptr, mesh = nullptr;
-        for (auto& [e, a] : agents) a.idx = -1;
+        for (auto& [e, a] : agents) {
+            a.idx = -1;
+            if (a.crossing) a.crossing->ghost = -1;
+        }
     }
 
     [[nodiscard]] dtPolyRef nearest_poly(math::Vec3 p, math::Vec3 extent, float* out) const {
@@ -936,6 +943,42 @@ struct NavigationSystem::Impl {
             crowd->removeAgent(a.idx);
         }
         a.idx = -1;
+        drop_ghost(a);
+    }
+
+    // The crossing agent's stand-in (ADR-1464). It sits in the crowd in the off-mesh state with no
+    // animation, so dtCrowd neither moves nor steers it but lists it as a neighbour of walking agents
+    // (their avoidance, separation and collision push-apart all see it).
+    void place_ghost(Agent& a, math::Vec3 p, float dt) {
+        if (!crowd || !a.crossing) return;
+        Agent::Crossing& c = *a.crossing;
+        if (c.ghost < 0) {
+            dtCrowdAgentParams params = agent_params(a.params);
+            params.updateFlags = 0;
+            params.maxSpeed = 0;
+            params.separationWeight = 0;
+            c.ghost = crowd->addAgent(&p.x, &params);
+            if (c.ghost < 0) return; // crowd full: nobody avoids this crossing
+            (crowd->*crowd_anims())[c.ghost].active = false;
+            c.last = p;
+        }
+        dtCrowdAgent* g = crowd->getEditableAgent(c.ghost);
+        g->state = DT_CROWDAGENT_STATE_OFFMESH;
+        const math::Vec3 v = dt > 0 ? (p - c.last) * (1.0f / dt) : math::Vec3{};
+        dtVcopy(g->npos, &p.x);
+        dtVset(g->vel, v.x, 0, v.z);
+        dtVcopy(g->dvel, g->vel);
+        dtVset(g->nvel, v.x, 0, v.z);
+        c.last = p;
+    }
+
+    void drop_ghost(Agent& a) {
+        if (!a.crossing || a.crossing->ghost < 0) return;
+        if (crowd) {
+            (crowd->*crowd_anims())[a.crossing->ghost].active = false;
+            crowd->removeAgent(a.crossing->ghost);
+        }
+        a.crossing->ghost = -1;
     }
 
     bool request(Agent& a) {
@@ -1858,6 +1901,7 @@ void NavigationSystem::cross_links(Scene& scene, float dt) {
             c.init = pos;
             im.remove_from_crowd(a);
             a.crossing = std::move(c);
+            im.place_ghost(a, pos, 0.0f);
             continue; // moves from the next frame, as Detour would
         }
         if (!a.crossing) continue;
@@ -1865,6 +1909,7 @@ void NavigationSystem::cross_links(Scene& scene, float dt) {
         c.t += dt;
         if (c.t >= c.duration || !w.alive(e)) {
             const math::Vec3 end = c.to;
+            im.drop_ghost(a);
             a.crossing.reset();
             place(e, a, end);
             (void)im.add_to_crowd(scene, e, a); // re-requests the destination from the far end
@@ -1880,6 +1925,7 @@ void NavigationSystem::cross_links(Scene& scene, float dt) {
             p = c.from + (c.to - c.from) * u;
             p.y += 4.0f * c.arc * u * (1.0f - u);
         }
+        im.place_ghost(a, p, dt);
         place(e, a, p);
         a.written = scene.world_matrix(e).transform_point({});
     }

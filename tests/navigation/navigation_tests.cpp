@@ -872,6 +872,55 @@ TEST_CASE("navigation: NavLink capacity queues agents at the start (ADR-1457)") 
     }
 }
 
+TEST_CASE("navigation: walking agents avoid an agent crossing a NavLink (ADR-1464)") {
+    // The link starts 2 m back from the gap edge, so the first part of the crossing is over the
+    // West platform where another agent walks across its line.
+    Scene s;
+    const Entity link = gap_level(s);
+    auto* l = s.world().get<NavLinkComponent>(link);
+    l->start = {-3.5f, 0, 0};
+    l->end = {3.5f, 0, 0};
+    l->duration = 3.0f;
+    const Entity jumper = s.create("Jumper");
+    s.world().get<Transform>(jumper)->position = {-6, 0, 0};
+    s.world().add<NavAgentComponent>(jumper);
+    const Entity walker = s.create("Walker");
+    s.world().get<Transform>(walker)->position = {-2.6f, 0, -1.6f};
+    NavAgentComponent slow;
+    slow.speed = 1.5f;
+    s.world().add<NavAgentComponent>(walker, slow);
+    NavigationSystem nav;
+    gameplay::Simulation sim;
+    add_navigation_systems(sim, nav);
+    sim.tick(s, 1.0f / 60.0f);
+    REQUIRE(nav.set_destination(s, jumper, {6, 0, 0}));
+    bool started = false;
+    float closest = 1e9f;
+    int crossing_frames = 0;
+    for (int f = 0; f < 60 * 15; ++f) {
+        sim.tick(s, 1.0f / 60.0f);
+        const bool on = nav.agent_state(jumper).on_link;
+        if (on && !started) {
+            started = true;
+            REQUIRE(nav.set_destination(s, walker, {-2.6f, 0, 2.5f})); // walks across the link's line
+        }
+        if (!on) continue;
+        ++crossing_frames;
+        const math::Vec3 a = s.world().get<Transform>(jumper)->position;
+        const math::Vec3 b = s.world().get<Transform>(walker)->position;
+        if (a.x < -1.0f) closest = std::min(closest, horizontal(a, b)); // while the jumper is over the platform
+    }
+    MESSAGE("closest approach while crossing: " << closest << " m over " << crossing_frames << " frames");
+    REQUIRE(started);
+    CHECK(closest > 0.8f); // two 0.4 m agents; before ADR-1464 the walker came within 0.45 m
+    for (int f = 0; f < 60 * 15 && !(nav.agent_state(walker).reached && nav.agent_state(jumper).reached); ++f)
+        sim.tick(s, 1.0f / 60.0f);
+    CHECK(nav.agent_state(walker).reached);
+    CHECK(nav.agent_state(jumper).reached);
+    CHECK(horizontal(s.world().get<Transform>(walker)->position, {-2.6f, 0, 2.5f}) <= 0.25f);
+    CHECK(horizontal(s.world().get<Transform>(jumper)->position, {6, 0, 0}) <= 0.25f);
+}
+
 TEST_CASE("navigation: agents with goals a few metres apart all arrive (separation fades at the goal, ADR-1457)") {
     Scene s;
     (void)gap_level(s);

@@ -15498,3 +15498,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 **Evidence:** `animation_tests` "ik: chain twist is limited and spread up the chain (ADR-1463)": a straight four-joint chain whose target is turned 90° about the chain. With the defaults only the end turns 90°. With share 0.6 the joints turn 0°, 27°, 54° and 90° and the end stays where it was. With `max_twist` 40 they turn 12°, 24° and 40°. The two-bone twist test still passes unchanged. All animation test cases pass.
 
 **Consequences:** Tails, tentacles and spines that copy a target's roll spread it along their length and can be limited. The twist already in the animated pose is not limited, and there are no separate twist ranges per joint.
+
+### ADR-1464: Agents crossing a NavLink stay visible to the crowd
+
+**Status:** Accepted
+
+**Context:** Since ADR-1240 an agent crossing a NavLink is taken out of the DetourCrowd and moved along the link by the navigation system, so the crossing can arc and take the link's own time. Out of the crowd, it was invisible to every other agent. Walkers crossed through it at the link's ends, where agents step on and land, and on any part of a link that runs over walkable ground (a ladder's foot, a long jump's run-up), so the two bodies overlapped.
+
+**Decision:** When a crossing starts, the system adds a stand-in agent to the crowd with no update flags, no speed and no separation. It keeps the stand-in in the off-mesh state with Detour's off-mesh animation cleared, so dtCrowd never steers, moves or re-paths it. Each frame the stand-in is placed at the crossing agent's navmesh position, and its velocity is the frame's motion. dtCrowd lists every active agent as a neighbour, so walking agents avoid it, separate from it and are pushed out of it, as they would be for a walking agent. The stand-in is removed when the crossing ends, when the agent is removed, and with the crowd on rebuilds. If it was lost to a rebuild, the next frame adds it again. When the crowd is full, no stand-in is made and the crossing is invisible as before.
+
+**Alternatives considered:** Keeping the crossing agent itself in the crowd and overriding Detour's off-mesh animation (Detour would still finish the crossing on its own clock and put the agent back to walking mid-arc). Custom avoidance against crossing agents outside dtCrowd (a second avoidance pass that dtCrowd's velocity sampling would not know about). Registering the crossing as a dtTileCache obstacle (it would rebuild navmesh tiles every frame).
+
+**Evidence:** `navigation_tests` "navigation: walking agents avoid an agent crossing a NavLink (ADR-1464)": a link that starts 2.5 m before the gap is crossed in 3 s while a slower agent walks across its line. With the stand-in, the closest approach while the jumper is over the platform is 1.62 m. With the stand-in disabled in the same run it was 0.45 m (the radii add up to 0.8 m). Both agents then reach their goals. All 47 navigation test cases pass, including the capacity and crossing tests.
+
+**Consequences:** Crowds keep clear of jumping and climbing agents. The stand-in uses one of the crowd's `max_agents` slots per crossing. The crossing agent itself still does not avoid anyone while on the link.
