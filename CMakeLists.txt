@@ -108,6 +108,17 @@ if(GAMUT_FAST_LINKER AND NOT MSVC AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPT
     endif()
 endif()
 set(GAMUT_SANITIZE "" CACHE STRING "Sanitizers for Gamut targets: '', 'address,undefined', 'thread'")
+# Sanitized Debug builds compile at -O1 (ADR-1484), as the AddressSanitizer and ThreadSanitizer
+# documentation recommends: at -O0 every math helper stays an instrumented call and the CI lanes
+# ran 60-120 minutes. Asserts stay on (Debug keeps NDEBUG undefined); GAMUT_SANITIZE_OPT=-O0
+# restores the old flags for stepping through a report in a debugger.
+set(GAMUT_SANITIZE_OPT "-O1" CACHE STRING "Optimization level for sanitized Debug builds (non-MSVC)")
+if(GAMUT_SANITIZE AND NOT MSVC AND GAMUT_SANITIZE_OPT)
+    foreach(_lang C CXX)
+        string(REGEX REPLACE "(^| )-O[0-9sgz]*" "" _flags "${CMAKE_${_lang}_FLAGS_DEBUG}")
+        set(CMAKE_${_lang}_FLAGS_DEBUG "${_flags} ${GAMUT_SANITIZE_OPT}")
+    endforeach()
+endif()
 
 include(GamutTargets)
 include(GamutDependencies)

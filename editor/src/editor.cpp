@@ -339,7 +339,8 @@ Status Editor::create_project(const fs::Path& directory, std::string_view name, 
     if (!p) return std::move(p).error();
     // 3D templates ship with baked static lighting and light probes (ADR-0134); a failed bake
     // only costs the baked look, so the project still opens.
-    if (auto baked = player::bake_template_lighting(*p); !baked)
+    // On the worker threads (ADR-1484): single-threaded it took minutes in Debug builds.
+    if (auto baked = player::bake_template_lighting(*p, &workers()); !baked)
         GAMUT_LOG_WARN("editor", "baking the template's lighting failed: {}", baked.error().message);
     return open_project(directory);
 }

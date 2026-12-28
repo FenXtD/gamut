@@ -4,6 +4,7 @@
 #include "doctest.h"
 #include "gamut/core/fs.hpp"
 #include "gamut/gameplay/gameplay.hpp"
+#include "gamut/core/jobs.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/player/bake_lighting.hpp"
 #include "gamut/project/project.hpp"
@@ -76,6 +77,7 @@ TEST_CASE("bake lighting: only meshes nothing can move are static for lighting")
 TEST_CASE("bake lighting: 3D templates mark their scenery static and bake it on creation") {
     project::register_components();
     TempDir tmp("gamut_template_bake");
+    jobs::JobSystem workers(0); // as gamut new and Studio do (ADR-1484); one thread took minutes
     for (const char* id : {"3d", "nocode3d", "multiplayer"}) {
         CAPTURE(id);
         // Every Static Lighting renderer in a template really is static.
@@ -94,7 +96,7 @@ TEST_CASE("bake lighting: 3D templates mark their scenery static and bake it on 
 
         auto p = project::Project::create(tmp.path / id, "Baked", id);
         REQUIRE(p.ok());
-        auto baked = player::bake_template_lighting(*p);
+        auto baked = player::bake_template_lighting(*p, &workers);
         REQUIRE_MESSAGE(baked.ok(), (baked.ok() ? "" : baked.error().message));
         CHECK(*baked);
         auto bytes = fs::read_binary(p->root() / "scenes" / "main.vlightmap");

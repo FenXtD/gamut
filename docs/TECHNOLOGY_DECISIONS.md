@@ -15792,3 +15792,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** `tests/editor/studio_ux_c_tests.cpp` "select all, invert and select similar" now also checks material, tags (subset rule) and component-set matching (40 checks pass).
 
 **Consequences:** sprite and terrain materials are not part of Material yet; Components ignores values.
+
+### ADR-1484: faster sanitizer lanes and threaded template bakes
+
+**Status:** Accepted
+
+**Context:** The two sanitizer CI lanes took 60-120 minutes against a 120-minute limit. In the last green AddressSanitizer run (job 161630048788) ctest took 1 984 s of wall time at four processes. `gamut_export_tests` alone took 903 s, twice the next test (`gamut_cli_smoke`, 398 s). Inside it, one case ("3D templates mark their scenery static and bake it on creation") took 167 s of the shard's 173 s in a local clang Debug build. It baked three templates on one thread, and so did Studio's New Project (`Editor::create_project` passed no job system to `bake_template_lighting`, while `gamut new` did). Both sanitizer lanes also compiled at -O0, where every inline vector helper stays an instrumented call. The AddressSanitizer and ThreadSanitizer documentation recommend -O1 or higher.
+
+**Decision:** sanitized non-MSVC Debug builds replace the -O level in `CMAKE_<LANG>_FLAGS_DEBUG` with `GAMUT_SANITIZE_OPT`, default `-O1`. This covers dependencies too. Asserts stay on. `gamut_export_tests` is registered as four `gamut_add_sharded_test` shards, so each also gets its own temporary and config directories. Studio's New Project and the test pass the editor's or a local `jobs::JobSystem` to `bake_template_lighting`.
+
+**Alternatives considered:** a cheaper bake quality only for tests (the case would no longer check the shipped settings); -O2 (TSan reports get harder to read, and -O1 already removes most of the overhead); more parallel ctest processes (the runner has four cores, already in use).
+
+**Evidence:** local TSan `gamut_core_tests` (139 cases, 656 376 assertions) ran in 17.4 s at -O0 and 6.3 s at -O1, all passing. The template-bake case ran in 167 s single-threaded and 95 s on two worker threads (2-core machine, 65 assertions pass). `ctest -R gamut_export_tests` lists four shards and all four pass. CI timings are to be confirmed on the next run.
+
+**Consequences:** sanitizer stack traces may omit inlined frames. A developer who needs -O0 sets `-DGAMUT_SANITIZE_OPT=-O0`. The first sanitizer run after this change misses the compiler cache.
