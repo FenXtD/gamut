@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: Studio Batch Rename uses the same regular-expression engine as Find in Files, so lookbehind works and long names cannot overflow the stack (ADR-1477).
 - Fixed: Cancel in Find in Files stops inside a large file at the next line, instead of reading the whole file first (ADR-1476).
 - Fixed: CI no longer turns red when the macOS runner is busy (the SDL-preview macOS check runs weekly after the macOS build), and the two largest editor test files are split so MSVC stops crashing on them (ADR-1475).
 - Changed: regular-expression Find in Files, Replace in Files and `gamut find --regex` use Gamut's own non-recursive engine. Lines of any length are searched (no more 16 KiB cap), lookbehind `(?<=...)` and `(?<!...)` works, and a runaway pattern gives up on a line within milliseconds instead of hanging (ADR-1474).

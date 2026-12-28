@@ -1903,6 +1903,10 @@ TEST_CASE("studio: batch rename numbers and rewrites the selection in one undo s
     CHECK_FALSE(editor::Editor::batch_rename_check(R{.find = "(", .regex = true}).ok());
     CHECK(editor::Editor::batch_rename_check(R{.find = "(", .regex = false}).ok());
     CHECK(editor::Editor::batch_rename_check(R{.find = "a+", .regex = true}).ok());
+    // gamut::regex (ADR-1477): lookbehind, and empty matches such as "^" still insert text.
+    CHECK(editor::Editor::batch_rename_name(R{.find = "(?<=_)\\d+", .replace = "LOD", .regex = true}, "Rock_2 v3", 0) == "Rock_LOD v3");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "^", .replace = "SM_", .regex = true}, "Crate", 0) == "SM_Crate");
+    CHECK_FALSE(editor::Editor::batch_rename_check(R{.find = "a**", .regex = true}).ok());
     CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Lower}, "Big ROCK", 0) == "big rock");
     CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Upper}, "Big rock", 0) == "BIG ROCK");
     CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Title}, "old_TREE-trunk.big oak", 0) == "Old_Tree-Trunk.Big Oak");

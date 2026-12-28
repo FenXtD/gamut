@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Multi-selection: viewport box select, hierarchy range select and multi-entity inspector edits
 // (a change made on the primary selection is applied to every selected entity, field by field).
+#include "gamut/core/regex.hpp"
 #include "gamut/editor/editor.hpp"
 
 #include "gamut/scene/prefab.hpp"
 
-#include <regex>
 #include <algorithm>
 #include <format>
 #include <functional>
@@ -177,15 +177,9 @@ std::size_t find_any_case(std::string_view hay, std::string_view needle, std::si
     return std::string_view::npos;
 }
 
-std::optional<std::regex> rename_regex(const Editor::BatchRename& r) {
-    try {
-        auto flags = std::regex::ECMAScript;
-        if (!r.match_case) flags |= std::regex::icase;
-        return std::regex(r.find, flags);
-    } catch (const std::regex_error&) {
-        return std::nullopt;
-    }
-}
+// The rename's expression, with gamut::regex (ADR-1474, ADR-1477): the same ECMAScript syntax,
+// lookbehind included, as Find in Files.
+Result<regex::Regex> rename_regex(const Editor::BatchRename& r) { return regex::Regex::compile(r.find, !r.match_case); }
 
 void change_case(std::string& s, Editor::RenameCase c) {
     using RC = Editor::RenameCase;
@@ -206,13 +200,8 @@ void change_case(std::string& s, Editor::RenameCase c) {
 
 Status Editor::batch_rename_check(const BatchRename& r) {
     if (!r.regex || r.find.empty()) return {};
-    try {
-        auto flags = std::regex::ECMAScript;
-        if (!r.match_case) flags |= std::regex::icase;
-        (void)std::regex(r.find, flags);
-    } catch (const std::regex_error& e) {
-        return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", e.what()));
-    }
+    if (auto re = rename_regex(r); !re)
+        return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", re.error().message));
     return {};
 }
 
@@ -221,10 +210,18 @@ std::string Editor::batch_rename_name(const BatchRename& r, std::string_view old
     if (!r.find.empty() && r.regex) {
         // An invalid expression changes nothing (the dialog shows batch_rename_check's message).
         if (const auto re = rename_regex(r)) {
-            try {
-                base = std::regex_replace(base, *re, r.replace);
-            } catch (const std::regex_error&) {
-                base = std::string(old_name);
+            // Every match is replaced, empty ones too ("^" prefixes), as std::regex_replace did.
+            std::string out;
+            std::size_t copied = 0;
+            const auto done = re->each(base, [&](const regex::Captures& m) {
+                out.append(base, copied, m.position() - copied);
+                out += re->format(r.replace, base, m, copied);
+                copied = m.end();
+                return true;
+            });
+            if (done != regex::Outcome::GaveUp) {
+                out.append(base, copied);
+                base = std::move(out);
             }
         }
     } else if (!r.find.empty()) {

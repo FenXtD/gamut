@@ -15694,3 +15694,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** `tests/core/text_search_tests.cpp` "Cancel stops inside a big file": 4,000 lines that each exhaust the budget, cancelled after 400 ms, return `Cancelled` in 1.2 s under ThreadSanitizer. Without the check the file takes about 90 s in a release build.
 
 **Consequences:** Cancel takes effect within one line. A line the engine is backtracking on still runs to its budget first.
+
+### ADR-1477: Studio Batch Rename uses the Gamut regular-expression engine
+
+**Status:** Accepted
+
+**Context:** Batch Rename (ADR-1242, ADR-1453) compiled its Find text with `std::regex`, while Find in Files moved to `gamut::regex` (ADR-1474). The two boxes accepted different syntax (no lookbehind in Batch Rename), and `std::regex` recursion can overflow the stack on long names or nested patterns, the same failure that hung the ThreadSanitizer lane (ADR-1473).
+
+**Decision:** `selection.cpp` compiles the Find text with `regex::Regex::compile` (case-blind when Match Case is off), replaces every match with `each` and `format` (`$1`, `$&`, `$$` as before), and reports the engine's compile error in the dialog. A name whose search runs out of steps is left unchanged.
+
+**Alternatives considered:** keeping `std::regex` here only (two dialects in one editor, and the stack risk stays); routing Batch Rename through `text_search` (that API is line- and file-oriented).
+
+**Evidence:** `tests/editor/studio_ux_c_tests.cpp` "batch rename numbers and rewrites the selection" passes, including new checks for lookbehind (`(?<=_)\d+`), an empty match at `^`, and the rejection of `a**`.
+
+**Consequences:** Find in Files and Batch Rename share one syntax and one error message set. Patterns that libstdc++ accepted but ECMAScript rejects, such as `a**`, now show an error.
