@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cloth tests (ADR-0205): Jolt soft-body sheets driven through PhysicsWorld::step at 60 Hz.
 #include "gamut/physics/physics.hpp"
+#include "../../engine/physics/src/internal.hpp"
 #include "gamut/scene/reflect.hpp"
 
 #include <doctest.h>
@@ -317,4 +318,23 @@ TEST_CASE("cloths with self_collision stack on each other instead of passing thr
     MESSAGE("particle pairs of two dropped sheets within 3 cm: without " << apart << ", with " << stacked);
     CHECK(apart > 20);
     CHECK(stacked == 0);
+}
+
+TEST_CASE("cloth self-collision ignores NaN and far-out particles instead of spreading NaN (ADR-1407)") {
+    detail::ClothParticles p;
+    detail::ClothSelfScratch scratch;
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const math::Vec3 pts[] = {{0, 0, 0}, {0.06f, 0, 0}, {nan, 0, 0}, {1e30f, 1e30f, -1e30f}, {-1e30f, 3e38f, 1e30f}};
+    for (const math::Vec3 v : pts) {
+        p.rest.push_back(v * 100.0f);
+        p.pos.push_back(v);
+        p.vel.push_back({});
+        p.pinned.push_back(0);
+        p.owner.push_back(static_cast<std::uint32_t>(p.owner.size()));
+        p.radius.push_back(0.05f);
+    }
+    CHECK(detail::cloth_self_collide(p, scratch) == 1); // only the real pair 0-1
+    CHECK(p.pos[0].x == doctest::Approx(-0.02f));
+    CHECK(p.pos[1].x == doctest::Approx(0.08f));
+    CHECK(std::isfinite(p.pos[0].x));
 }

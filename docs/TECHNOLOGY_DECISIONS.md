@@ -14739,3 +14739,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `interest grid: positions too far out for a cell index use the brute-force path` and `engine clock: a tiny step with a long frame stays bounded`.
 
 **Consequences:** Positions that are out of range but finite no longer trigger undefined behaviour on the server tick. Relevancy results for ordinary worlds are unchanged.
+
+### ADR-1407: Cloth and groom spatial hashes survive NaN and far-out positions
+
+**Status:** Accepted
+
+**Context:** Cloth self-collision (ADR-1284) turned each particle position into an int64 cell with an unchecked cast, then hashed the cells with signed multiplication. A NaN position, or one far enough out that the cell exceeds about 1e11, made either step undefined behaviour. The pair test also used `len2 >= distance * distance`, which is false for NaN. A NaN particle therefore "resolved" against its neighbours and wrote NaN into their positions. The groom guide grid cast `floor(v / cell)` to int32, which overflows at realistic scales such as a 1 mm guide spacing at 3 km. Its neighbour loop then overflowed when it added ±1.
+
+**Decision:** Cloth cells saturate at ±4e18, and NaN maps to cell 0. The hash multiplies in uint64, which keeps the same buckets for in-range cells. The pair test is `!(len2 < distance * distance)`, so NaN pairs are skipped. Groom cells saturate at ±2^30, and NaN maps to 0. The distance checks after each lookup keep both grids exact.
+
+**Tests:** `cloth self-collision ignores NaN and far-out particles instead of spreading NaN`. Standalone UBSan runs of both hashes failed on the old code and passed on the new.
+
+**Consequences:** One bad particle can no longer contaminate a sheet, and large groom scenes no longer hit undefined behaviour. Results for ordinary inputs are unchanged.

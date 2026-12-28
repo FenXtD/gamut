@@ -137,7 +137,10 @@ std::optional<Sample> sample_surface(const Surface& s, const Prepared& p, Rng& r
 struct Grid {
     float cell;
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> cells;
-    static std::int32_t c(float v, float cell) { return static_cast<std::int32_t>(std::floor(v / cell)); }
+    static std::int32_t c(float v, float cell) { // saturating: v / cell can exceed int32 or be NaN (ADR-1407)
+        const double q = std::floor(static_cast<double>(v) / static_cast<double>(cell));
+        return std::isfinite(q) ? static_cast<std::int32_t>(std::clamp(q, -1073741824.0, 1073741824.0)) : 0;
+    }
     static std::uint64_t key(std::int32_t x, std::int32_t y, std::int32_t z) {
         return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x) & 0x1FFFFF) << 42) |
                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(y) & 0x1FFFFF) << 21) |

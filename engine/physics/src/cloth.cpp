@@ -105,7 +105,9 @@ float cloth_spacing(const ClothComponent& c, math::Vec3 scale) {
 
 namespace {
 std::uint32_t cell_hash(std::int64_t x, std::int64_t y, std::int64_t z, std::uint32_t buckets) {
-    const auto h = static_cast<std::uint64_t>((x * 92837111) ^ (y * 689287499) ^ (z * 283923481));
+    // Unsigned: wrapping is defined, and the bucket for in-range cells is unchanged (ADR-1407).
+    const auto u = [](std::int64_t v) { return static_cast<std::uint64_t>(v); };
+    const std::uint64_t h = (u(x) * 92837111u) ^ (u(y) * 689287499u) ^ (u(z) * 283923481u);
     return static_cast<std::uint32_t>(h % buckets);
 }
 } // namespace
@@ -126,7 +128,11 @@ std::uint32_t cloth_self_collide(ClothParticles& p, ClothSelfScratch& s) {
     s.entries.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
         auto& c = s.cells[i];
-        for (int a = 0; a < 3; ++a) c[a] = static_cast<std::int64_t>(std::floor(p.pos[i][a] * inv));
+        // NaN or huge positions saturate instead of an undefined cast; the distance test rejects them (ADR-1407).
+        for (int a = 0; a < 3; ++a) {
+            const double v = std::floor(static_cast<double>(p.pos[i][a]) * inv);
+            c[a] = std::isfinite(v) ? static_cast<std::int64_t>(std::clamp(v, -4.0e18, 4.0e18)) : 0;
+        }
         ++s.cell_start[cell_hash(c[0], c[1], c[2], buckets)];
     }
     for (std::uint32_t b = 1; b <= buckets; ++b) s.cell_start[b] += s.cell_start[b - 1];
@@ -161,7 +167,7 @@ std::uint32_t cloth_self_collide(ClothParticles& p, ClothSelfScratch& s) {
                 const float distance = ri + rj;
                 const math::Vec3 d = p.pos[j] - p.pos[i];
                 const float len2 = math::dot(d, d);
-                if (len2 >= distance * distance || len2 < 1e-14f) continue;
+                if (!(len2 < distance * distance) || len2 < 1e-14f) continue; // NaN-safe: a NaN particle must not spread (ADR-1407)
                 if (p.owner[i] == p.owner[j]) {
                     // Rest neighbours closer than 1.5 contact distances (edge and diagonal
                     // neighbours at the default distance, 1 and 1.41 spacings) are the
