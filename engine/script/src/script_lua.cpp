@@ -3,6 +3,8 @@
 #include "script_internal.hpp"
 #include "gamut/script/api.hpp"
 
+#include <cmath>
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -207,6 +209,23 @@ Entity check_live(lua_State* L, int idx, scene::Scene& s) {
 math::Vec3 check_vec3(lua_State* L, int idx) {
     const float* f = luaL_checkvector(L, idx);
     return {f[0], f[1], f[2]};
+}
+
+std::uint32_t check_bits32(lua_State* L, int idx) {
+    const double d = luaL_checknumber(L, idx);
+    if (!std::isfinite(d)) luaL_argerror(L, idx, "expected a finite number");
+    double w = std::fmod(std::trunc(d), 4294967296.0);
+    if (w < 0) w += 4294967296.0;
+    return static_cast<std::uint32_t>(w);
+}
+
+std::uint32_t opt_bits32(lua_State* L, int idx, std::uint32_t def) { return lua_isnoneornil(L, idx) ? def : check_bits32(L, idx); }
+
+double check_whole(lua_State* L, int idx, double lo, double hi) {
+    const double d = luaL_checknumber(L, idx);
+    if (!(d >= lo && d <= hi) || d != std::floor(d))
+        luaL_error(L, "bad argument #%d (expected a whole number from %.0f to %.0f)", idx, lo, hi);
+    return d;
 }
 
 

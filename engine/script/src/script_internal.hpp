@@ -662,6 +662,14 @@ Entity opt_entity(lua_State* L, int idx);
 Entity check_entity(lua_State* L, int idx);
 Entity check_live(lua_State* L, int idx, scene::Scene& s);
 math::Vec3 check_vec3(lua_State* L, int idx);
+// Luau numbers as 32-bit values (ADR-1432). luaL_checkinteger converts through int, so a
+// number past 2^31 (any bit32 result with the top bit, such as bit32.bnot(mask)) was an
+// undefined cast that gave 0x80000000 on x86. These reject NaN and infinity.
+// A bit pattern taken modulo 2^32, the way bit32 reads it: -1 is every bit.
+std::uint32_t check_bits32(lua_State* L, int idx);
+std::uint32_t opt_bits32(lua_State* L, int idx, std::uint32_t def);
+// A whole number in [lo, hi]; anything else is an argument error.
+double check_whole(lua_State* L, int idx, double lo, double hi);
 void push_vec3(lua_State* L, math::Vec3 v);
 math::Quat from_euler_degrees(math::Vec3 d);
 math::Vec3 euler_degrees(math::Quat q);

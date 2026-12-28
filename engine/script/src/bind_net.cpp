@@ -63,7 +63,8 @@ int net_send(lua_State* L) {
     auto& s = scene_of(L);
     const char* name = luaL_checkstring(L, 1);
     const Value v = lua_isnoneornil(L, 2) ? Value{} : to_json(L, 2);
-    const auto to = lua_isnoneornil(L, 3) ? net::kAllClients : static_cast<std::uint16_t>(luaL_checkinteger(L, 3));
+    // A client id; one past 65535 wrapped onto another client and -1 onto every client (ADR-1432).
+    const auto to = lua_isnoneornil(L, 3) ? net::kAllClients : static_cast<std::uint16_t>(check_whole(L, 3, 0, 65535));
     auto* c = net::context_of(s);
     if (!c) {
         lua_pushboolean(L, false);
@@ -154,7 +155,7 @@ int net_rewind_raycast(lua_State* L) {
     q.origin = check_vec3(L, 1);
     q.direction = check_vec3(L, 2);
     q.max_distance = static_cast<float>(luaL_optnumber(L, 3, 1000.0));
-    q.mask = static_cast<std::uint32_t>(luaL_optinteger(L, 4, physics::kAllLayers));
+    q.mask = opt_bits32(L, 4, physics::kAllLayers); // ADR-1432
     q.shooter = opt_entity(L, 5);
     q.world = physics::world_of(s);
     const auto hit = net::rewind_raycast(s, q);

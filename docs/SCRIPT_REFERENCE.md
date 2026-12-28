@@ -368,7 +368,7 @@ Needs a physics world in the scene (`physics.available()`); otherwise queries ra
 - `physics.gravity2d() -> vector`
 - `physics.set_gravity2d(g)`
 - `physics.layer(name) -> number`: a collision layer named in Project Settings > Physics.
-- `physics.mask(name_or_number, ...) -> number`: a bitmask for the `mask` arguments; no arguments gives every layer.
+- `physics.mask(name_or_number, ...) -> number`: a bitmask for the `mask` arguments; no arguments gives every layer. Masks are read as 32-bit patterns the way `bit32` reads them, so `bit32.bnot(physics.mask("Enemies"))` means every layer except Enemies and `-1` means every layer (ADR-1432).
 - `physics.layer_name(i) -> string?`
 - `physics.query_mask(layer, mask = all) -> number`: the layers `layer` (name or number) collides with in the project's collision matrix, intersected with `mask`, so a raycast or overlap sees what a body on that layer would touch (ADR-1288).
 
@@ -552,7 +552,7 @@ Offline every entity is local and has authority, so the same scripts run in sing
 - `net.id() -> number`: this machine's client id (0 for the server).
 - `net.connected() -> boolean`
 - `net.local_player() -> Entity?`: the entity this machine's input drives.
-- `net.send(name, value?, to?) -> ok, error`: a message to the server, or from the server to one client (`to`) or all.
+- `net.send(name, value?, to?) -> ok, error`: a message to the server, or from the server to one client (`to`, a whole number 0..65535; anything else is an error) or all.
 - `net.clients() -> {{id, name, player, rtt_ms, send_kbps, relevant, deferred}}`
 - `net.stats() -> table`: transport and replication diagnostics.
 - `net.rewind_raycast(origin, direction, max_distance = 1000, mask = all, shooter?) -> {entity, root, point, normal, distance, rewind_ms, clamped}?`: lag-compensated hit test against networked colliders.

@@ -385,7 +385,8 @@ int nav_random_point(lua_State* L) {
     const auto* n = nav_of(L);
     static std::uint32_t counter = 0x9e3779b9u; // successive calls without a seed give different points
     counter = counter * 1664525u + 1013904223u;
-    const auto seed = lua_isnoneornil(L, 1) ? counter : static_cast<std::uint32_t>(luaL_checkinteger(L, 1));
+    // Seeds past 2^31 were an undefined cast and all gave one point on x86 (ADR-1432).
+    const auto seed = lua_isnoneornil(L, 1) ? counter : check_bits32(L, 1);
     const auto r = n ? n->random_point(seed) : std::nullopt;
     if (r) push_vec3(L, *r);
     else lua_pushnil(L);

@@ -23,7 +23,7 @@ physics::PhysicsWorld& check_physics(lua_State* L) {
 
 
 std::uint32_t opt_mask(lua_State* L, int idx) {
-    return static_cast<std::uint32_t>(luaL_optinteger(L, idx, physics::kAllLayers));
+    return opt_bits32(L, idx, physics::kAllLayers); // bit32.bnot(...) masks work (ADR-1432)
 }
 
 

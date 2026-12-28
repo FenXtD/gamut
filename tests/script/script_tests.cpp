@@ -740,7 +740,13 @@ local top = vector.create(0, 10, 0)
 return { ghost = physics.query_mask("Ghosts"), def = physics.query_mask(0),
          masked = physics.query_mask("Default", physics.mask("World", 5)),
          ghost_hit = physics.raycast(top, down, 100, physics.query_mask("Ghosts")) == nil,
-         default_hit = physics.raycast(top, down, 100, physics.query_mask(0)) ~= nil }
+         default_hit = physics.raycast(top, down, 100, physics.query_mask(0)) ~= nil,
+         -- bit32 masks with the top bit (everything but a layer) became 0x80000000 and hit nothing (ADR-1432).
+         not_ghosts_hit = physics.raycast(top, down, 100, bit32.bnot(physics.mask("Ghosts"))) ~= nil,
+         not_world_hit = physics.raycast(top, down, 100, bit32.bnot(physics.mask("World"))) == nil,
+         all_bits = physics.query_mask(0, 0xFFFFFFFF), minus_one = physics.query_mask(0, -1),
+         not_world = physics.query_mask(0, bit32.bnot(physics.mask("World"))),
+         bad_mask = not pcall(physics.raycast, top, down, 100, math.huge) }
 )lua", &s);
     REQUIRE(q.ok());
     CHECK(q.value()["ghost"].as_number() == (0xFFFF & ~(1 << 1)));
@@ -748,6 +754,15 @@ return { ghost = physics.query_mask("Ghosts"), def = physics.query_mask(0),
     CHECK(q.value()["masked"].as_number() == ((1 << 1) | (1 << 5)));
     CHECK(q.value()["ghost_hit"].as_bool());
     CHECK(q.value()["default_hit"].as_bool());
+    CHECK(q.value()["not_ghosts_hit"].as_bool());
+    CHECK(q.value()["not_world_hit"].as_bool());
+    CHECK(q.value()["all_bits"].as_number() == 0xFFFF);
+    CHECK(q.value()["minus_one"].as_number() == 0xFFFF);
+    CHECK(q.value()["not_world"].as_number() == (0xFFFF & ~(1 << 1)));
+    CHECK(q.value()["bad_mask"].as_bool());
+    // A client id past 65535 wrapped onto another client, and -1 onto every client (ADR-1432).
+    for (const char* to : {"70000", "-1", "1.5", "0/0"})
+        CHECK_FALSE(host.value()->eval(std::string("return net.send('hello', 1, ") + to + ")", &s).ok());
     CHECK_FALSE(host.value()->eval("return physics.query_mask('Nope')", &s).ok());
 }
 
@@ -1984,9 +1999,18 @@ local hit, at, normal = nav.raycast(vector.create(-4, 0, 0), vector.create(4, 0,
 local free = nav.raycast(vector.create(-4, 0, 0), vector.create(-4, 0, 4))
 local r = nav.random_point(3)
 local r2 = nav.random_point(3)
+-- Seeds past 2^31 were an undefined cast that gave every one the same point (ADR-1432).
+local big = { nav.random_point(3000000000), nav.random_point(3000000001), nav.random_point(3500000000), nav.random_point(4000000000) }
+local distinct = 0
+for i = 1, #big do
+    local seen = false
+    for j = 1, i - 1 do seen = seen or big[j] == big[i] end
+    if not seen then distinct += 1 end
+end
 return { available = nav.available(), corners = #path, partial = partial, near_y = near.y,
          hit = hit, hit_x = at.x, normal_x = normal.x, free = free,
-         same = r == r2, rx = r.x, off = nav.nearest(vector.create(50, 0, 50)) == nil,
+         same = r == r2, rx = r.x, distinct = distinct, wrapped = nav.random_point(4294967296 + 3) == r,
+         bad_seed = not pcall(nav.random_point, math.huge), off = nav.nearest(vector.create(50, 0, 50)) == nil,
          none = nav.find_path(vector.create(50, 0, 50), vector.create(0, 0, 0)) == nil }
 )lua", &s);
     if (!q.ok()) MESSAGE(q.error().message);
@@ -2000,6 +2024,9 @@ return { available = nav.available(), corners = #path, partial = partial, near_y
     CHECK(q.value()["normal_x"].as_number() < -0.5);
     CHECK_FALSE(q.value()["free"].as_bool());
     CHECK(q.value()["same"].as_bool());
+    CHECK(q.value()["distinct"].as_number() >= 3);
+    CHECK(q.value()["wrapped"].as_bool()); // seeds are taken modulo 2^32, like bit32
+    CHECK(q.value()["bad_seed"].as_bool());
     CHECK(std::fabs(q.value()["rx"].as_number()) <= 6.0);
     CHECK(q.value()["off"].as_bool());
     CHECK(q.value()["none"].as_bool());

@@ -15056,3 +15056,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** tests/core/text_search_tests.cpp "text search: regular expressions on long lines do not overflow the stack (ADR-1431)". It covers a 12,000-character line with a nested group, which crashed the old code. It also covers ECMAScript first-alternative semantics, a 20 KiB line skipped and counted by regex search but found by plain search, and a regex replace that leaves that line unchanged.
 
 **Consequences:** Regular-expression searches cannot match inside lines over 16 KiB; users turn Regex off to search them as plain text. Each regex search reserves address space for one large thread stack. That space is committed only as it is used.
+
+### ADR-1432: Script masks, seeds and client ids are read as full 32-bit values
+
+**Status:** Accepted
+
+**Context:** Luau's luaL_checkinteger and luaL_optinteger return a 32-bit `int` converted with `(int)d`. Several bindings cast that result to an unsigned type, so any argument of 2^31 or more was an undefined conversion. On x86 it gave 0x80000000; on ARM it saturates to 0x7FFFFFFF. That affected every result of `bit32` with the top bit set, including the usual "every layer except" idiom `bit32.bnot(physics.mask("Enemies"))`. The raycast and overlap `mask` arguments (physics.raycast, raycast2d, overlap_sphere, overlap_box, overlap_circle, overlap_box2d, query_mask and net.rewind_raycast) therefore became 0x80000000. That value masked to nothing against the 16 layers, so the query silently hit nothing and `0xFFFFFFFF` meant no layers. `nav.random_point(seed)` gave one point for every seed past 2^31. `net.send(name, value, to)` truncated `to` to 16 bits, so client 65541 received a message meant for client 5 and -1 broadcast to every client.
+
+**Decision:** New helpers in script_lua.cpp. check_bits32 and opt_bits32 read a number as a double, reject NaN and infinity, and take it modulo 2^32 like `bit32`, so -1 is every bit. check_whole accepts only a whole number in a range. Masks and nav seeds use check_bits32 and opt_bits32. The net.send target must be a whole number from 0 to 65535 (65535 remains the broadcast id); anything else is a script error.
+
+**Tests:** tests/script/script_tests.cpp "script: physics.query_mask follows the project's collision matrix (ADR-1288)". It covers raycasts with `bit32.bnot` masks hitting and missing, `0xFFFFFFFF` and -1 as every layer, an inverted mask through query_mask, an error for a `math.huge` mask, and errors for net.send targets 70000, -1, 1.5 and NaN. "script: navigation queries and agents (nav.*, set_destination, nav_state)" covers four seeds past 2^31 giving distinct points, a seed of 2^32 + 3 matching seed 3, and an error for a `math.huge` seed.
+
+**Consequences:** Scripts that passed a huge or non-finite mask or seed now get an argument error. A script that sent to -1 to broadcast must pass nil instead, as documented.

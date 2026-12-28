@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: script layer masks with the top bit set (`bit32.bnot(physics.mask(...))`, `0xFFFFFFFF`) no longer make raycasts and overlaps hit nothing, `nav.random_point` seeds past 2^31 no longer all give one point, and `net.send` refuses client ids that wrapped onto another client (ADR-1432).
 - Fixed: regular-expression Find in Files no longer crashes Studio on long lines; it runs on a deep stack and reports lines over 16 KiB it skips (ADR-1431).
 - Fixed: scenes and prefabs whose paths differ only by `/`, `~` or `:` no longer share one autosave copy, which let one overwrite or discard the other's crash recovery (ADR-1430).
 - Fixed: `terrain.brush` seeds above 2^24 no longer collapse onto their neighbours, and seeds past 2^32 clamp instead of an undefined cast (ADR-1429).
