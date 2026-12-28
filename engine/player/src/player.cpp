@@ -93,6 +93,8 @@ Result<std::vector<PlayerOptions::ScriptedKey>> parse_scripted_keys(std::string_
         // from_chars, not strtoull: strtoull accepts "-3" (wrapping to 2^64 - 3) and saturates on overflow.
         const std::string_view range = item.substr(at + 1);
         const char* const stop = range.data() + range.size();
+        // from_chars takes an explicit end, so the view need not be null terminated.
+        // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
         auto [end, ec] = std::from_chars(range.data(), stop, k.from);
         if (ec == std::errc::result_out_of_range) return bad("frame number out of range");
         if (ec != std::errc{}) return bad("missing frame number");

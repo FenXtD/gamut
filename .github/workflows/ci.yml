@@ -235,7 +235,8 @@ jobs:
           done
           [ -n "$exe" ] || { echo "gamut CLI not found in build/bin"; exit 1; }
           cmake -S demos -B build-demos -DGAMUT_CLI="$PWD/$exe"
-          ctest --test-dir build-demos --output-on-failure --parallel 2
+          # -C: the Visual Studio generator is multi-config, so its tests need the configuration.
+          ctest --test-dir build-demos -C ${{ matrix.build_type }} --output-on-failure --parallel 2
       - name: GPU backend report
         if: matrix.part != 'editor'
         shell: bash
