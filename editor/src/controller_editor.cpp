@@ -30,6 +30,7 @@ using namespace scene;
 namespace sfs = std::filesystem;
 using animation::Controller;
 using animation::MotionType;
+using animation::MarkerEvents;
 using animation::ParamType;
 
 namespace {
@@ -523,10 +524,23 @@ void Editor::draw_controller_editor(Entity e, const std::string& path) {
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(st.motion == MotionType::Clip
                                       ? "Cross-fades to and from other synced states start at the same place between "
-                                        "the markers they share (foot_l, foot_r...), so feet stay together (ADR-1462)"
+                                        "the markers they share (foot_l, foot_r...), so feet stay together"
                                       : "Line the clips up by the markers they share (foot_l, foot_r...) instead of by "
-                                        "normalized time, so feet plant together while blending and cross-fading "
-                                        "(ADR-1456, ADR-1462)");
+                                        "normalized time, so feet plant together while blending and cross-fading");
+        }
+        {
+            static constexpr const char* kEventModes[] = {"Leading Clip", "All Clips", "None"};
+            int mode = static_cast<int>(st.events);
+            ImGui::SetNextItemWidth(130.0f);
+            if (ImGui::Combo("Marker Events", &mode, kEventModes, 3))
+                apply([&](Controller& x) {
+                    x.states[static_cast<std::size_t>(si)].events = static_cast<MarkerEvents>(mode);
+                    return Status{};
+                });
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Leading Clip: the heaviest clip's markers speak for the blend, one footstep per foot.\n"
+                                  "All Clips: every weighted clip reports its markers at its weight; a name two clips\n"
+                                  "share fires once per update.\nNone: this state fires no events.");
         }
         ImGui::PopID();
     }

@@ -1091,8 +1091,8 @@ std::int32_t leader_point(const ControllerRun& r, std::size_t state) {
     return lead;
 }
 
-// Events of one controller playback over its latest advance (pb.last -> pb.norm), from the
-// leader clip of its blend. Clears pb.fresh.
+// Events of one controller playback over its latest advance (pb.last -> pb.norm): from the
+// leading clip of its blend, from every weighted clip, or none, as the state asks. Clears pb.fresh.
 void collect_events(ControllerRun& r, const AnimationSet& set, Playback& pb, float weight, std::string_view layer,
                     std::vector<AnimationEvent>& out) {
     const bool inclusive = pb.fresh;
@@ -1100,21 +1100,29 @@ void collect_events(ControllerRun& r, const AnimationSet& set, Playback& pb, flo
     if (pb.state < 0 || !(weight > 0.0f)) return;
     const auto si = static_cast<std::size_t>(pb.state);
     if (si >= r.markers.size() || si >= r.clips.size()) return;
-    (void)state_weights(r, &set, pb.state);
-    const std::int32_t lead = leader_point(r, si);
-    if (lead < 0 || static_cast<std::size_t>(lead) >= r.markers[si].size()) return;
     const ControllerState& st = r.ctrl->states[si];
-    const Clip& clip = set.clips[static_cast<std::size_t>(r.clips[si][static_cast<std::size_t>(lead)])];
-    if (state_ping_pong(r, pb.state)) {
-        fire_markers_ping_pong(r.markers[si][static_cast<std::size_t>(lead)], pb.last, pb.norm, inclusive, weight, clip.name, st.name, layer,
-                               out);
+    if (st.events == MarkerEvents::None) return;
+    (void)state_weights(r, &set, pb.state);
+    const bool ping_pong = state_ping_pong(r, pb.state);
+    auto fire_point = [&](std::size_t k, float w) {
+        if (k >= r.markers[si].size() || k >= r.clips[si].size() || r.clips[si][k] < 0) return;
+        const Clip& clip = set.clips[static_cast<std::size_t>(r.clips[si][k])];
+        if (ping_pong) {
+            fire_markers_ping_pong(r.markers[si][k], pb.last, pb.norm, inclusive, w, clip.name, st.name, layer, out);
+            return;
+        }
+        // Each clip's markers at its own phases; on a synced blend a shared footfall lands in
+        // the same update for every clip, and push_event keeps one per name.
+        fire_markers(r.markers[si][k], point_cycle(r, pb.state, k, pb.last), point_cycle(r, pb.state, k, pb.norm),
+                     state_loops(r, pb.state), inclusive, w, clip.name, st.name, layer, out);
+    };
+    if (st.events == MarkerEvents::All) {
+        for (std::size_t k = 0; k < r.weights.size(); ++k)
+            if (r.weights[k] > 0.0f) fire_point(k, weight * r.weights[k]);
         return;
     }
-    // Synced blends (ADR-1456): the leader's markers at its own phases, so a shared footfall
-    // fires once however the weights move.
-    const auto lk = static_cast<std::size_t>(lead);
-    fire_markers(r.markers[si][lk], point_cycle(r, pb.state, lk, pb.last), point_cycle(r, pb.state, lk, pb.norm),
-                 state_loops(r, pb.state), inclusive, weight, clip.name, st.name, layer, out);
+    const std::int32_t lead = leader_point(r, si);
+    if (lead >= 0) fire_point(static_cast<std::size_t>(lead), weight);
 }
 
 // Plain clip playback: the clip's own markers passed while its time moved by `delta` from `t0`.

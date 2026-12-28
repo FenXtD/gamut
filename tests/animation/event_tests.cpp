@@ -298,3 +298,53 @@ TEST_CASE("clip markers: retargeting keeps a clip's markers") {
     REQUIRE(walk >= 0);
     CHECK(merged->clips[static_cast<std::size_t>(walk)].markers == src->clips[0].markers);
 }
+
+TEST_CASE("animation events: a blend state can report every clip's markers, or none") {
+    auto with_events = [](const char* mode) {
+        std::string doc = kController;
+        const std::string move = R"("name": "Move", )";
+        doc.insert(doc.find(move) + move.size(), std::string(R"("events": ")") + mode + "\", ");
+        return doc;
+    };
+    {
+        const std::string doc = with_events("all");
+        auto c = Controller::parse(doc);
+        REQUIRE(c);
+        CHECK((*c)->states[0].events == MarkerEvents::All);
+        auto again = Controller::from_json((*c)->to_json());
+        REQUIRE(again);
+        CHECK((*again)->states[0].events == MarkerEvents::All);
+        CHECK((*again)->states[1].events == MarkerEvents::Leading);
+        CHECK_FALSE(Controller::parse(with_events("loudest")).ok());
+    }
+    {
+        const std::string doc = with_events("all");
+        Rig rig(doc.c_str());
+        // Walk 0.75, Run 0.25: both clips speak, each at its own weight and its own phases.
+        REQUIRE(rig.system.set_parameter(rig.scene, rig.root, "speed", 0.25f));
+        std::map<std::string, int> count;
+        std::map<std::string, float> weight;
+        for (int f = 0; f < 100; ++f)
+            for (const AnimationEvent& e : rig.step(0.01f)) {
+                ++count[e.clip + "/" + e.name];
+                weight[e.clip] = e.weight;
+                CHECK(e.state == "Move");
+            }
+        // Cycle 0.75 * 1 s + 0.25 * 0.5 s = 0.875 s, so one second runs from phase 0 to 1.14.
+        // Walk marks 0 and 0.5 (passes 0, 0.5, 1.0); Run marks 0.1 and 0.6 (0.1, 0.6, 1.1).
+        CHECK(count["Walk/foot_l"] == 2);
+        CHECK(count["Walk/foot_r"] == 1);
+        CHECK(count["Run/foot_l"] == 2);
+        CHECK(count["Run/foot_r"] == 1);
+        CHECK(weight["Walk"] == doctest::Approx(0.75f));
+        CHECK(weight["Run"] == doctest::Approx(0.25f));
+    }
+    {
+        const std::string doc = with_events("none");
+        Rig rig(doc.c_str());
+        REQUIRE(rig.system.set_parameter(rig.scene, rig.root, "speed", 0.25f));
+        int fired = 0;
+        for (int f = 0; f < 100; ++f) fired += static_cast<int>(rig.step(0.01f).size());
+        CHECK(fired == 0);
+    }
+}

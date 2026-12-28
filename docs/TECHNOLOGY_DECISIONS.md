@@ -15540,3 +15540,18 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 **Evidence:** `animation_tests` "sync markers: a one-shot blend plays once through its markers and holds the last frame (ADR-1466)": a 50/50 one-shot blend of Walk (foot_l at 0, ignored, foot_r at 0.5) and Run (foot_r at 0.7) keeps the run's phase on the marker map of the walk's phase (worst error 1.2e-7) and ends after exactly the 0.8 s of weighted segment time. Both clips then hold phase 1. Without the flag the same blend plays by phase. All animation test cases pass.
 
 **Consequences:** One-shot jumps, vaults and landings made of several takes keep their key frames together. Ping-pong clip states take no part in marker sync.
+
+### ADR-1467: Per-state choice of which clips fire marker events
+
+**Status:** Accepted
+
+**Context:** A blend space fired only the markers of its heaviest clip. That is right for footsteps, which every clip of a locomotion blend carries, but it threw away markers only one clip has: a breath on the run, a gear rattle on the walk. It also left no way to keep a state quiet, short of deleting its markers from clips other states share.
+
+**Decision:** `ControllerState::events` (`MarkerEvents::Leading`, `All` or `None`) is saved in `.vanim` as `"events": "all"` or `"none"` and left out for the default. `collect_events` in the animator fires the leading clip for `Leading`, every clip with blend weight above zero for `All` (weight = state weight times clip weight, each clip at its own phase, so synced blends line up), and nothing for `None`. The existing one-per-name-per-layer rule in `push_event` keeps the heavier copy of a shared name, so `All` on a marker-synced blend still steps once per foot. Studio's state inspector gets a Marker Events combo. Scripts see the result through `entity:anim_events()` as before, so the script API does not change.
+
+**Alternatives considered:** A global Animator setting, which cannot treat a locomotion blend and an idle blend differently. A weight threshold (fire clips above 0.5), which drops a light clip's unique markers exactly when they matter less but still hides them. Unreal's "highest weighted / all / none" notify modes are the closest model and the one followed.
+
+**Evidence:** "animation events: a blend state can report every clip's markers, or none": a Walk 0.75 / Run 0.25 blend with `"all"` fires Walk's foot_l twice and foot_r once and Run's foot_l twice and foot_r once over one second (phase 0 to 1.14), at weights 0.75 and 0.25. `"none"` fires nothing in 100 updates, an unknown mode fails to parse, and the field round-trips through `to_json`. All 176 animation test cases pass.
+
+**Consequences:** Blend states can carry clip-specific markers. On a blend synced only by phase, `"all"` plays a shared name once per clip when the clips mark it at different phases. That is the price of the mode, and the guide says so.
+

@@ -64,6 +64,13 @@ struct BlendPoint {
     }
 };
 
+// Which clips of a state report their markers as animation events. Leading: the clip with the
+// largest blend weight speaks for the whole blend, so a walk/run blend steps once per foot. All:
+// every clip with weight reports, scaled by that weight; a name two clips share still fires
+// once per update (the heavier one). None: the state is silent.
+enum class MarkerEvents : std::uint8_t { Leading, All, None };
+[[nodiscard]] std::string_view marker_events_name(MarkerEvents m) noexcept;
+
 struct ControllerState {
     std::string name;
     MotionType motion{MotionType::Clip};
@@ -86,6 +93,8 @@ struct ControllerState {
     // samples its own time between those markers. Clips without a matching marker sequence fall
     // back to phase sync (with a warning). Ignored by single-clip, one-shot and ping-pong states.
     bool sync_markers{false};
+    // Saved as "events": "all" or "none"; omitted for the default.
+    MarkerEvents events{MarkerEvents::Leading};
     // Where Studio's controller graph draws the state (ADR-0492); editor layout only, ignored at
     // run time. Saved as "graph": [x, y]; unset states are laid out automatically.
     std::optional<math::Vec2> graph;

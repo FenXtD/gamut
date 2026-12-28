@@ -119,6 +119,15 @@ std::string_view param_type_name(ParamType t) noexcept {
     return "float";
 }
 
+std::string_view marker_events_name(MarkerEvents m) noexcept {
+    switch (m) {
+    case MarkerEvents::All: return "all";
+    case MarkerEvents::None: return "none";
+    case MarkerEvents::Leading: break;
+    }
+    return "leading";
+}
+
 std::string_view condition_op_name(ConditionOp op) noexcept {
     for (const auto& o : kOps)
         if (o.op == op) return o.name;
@@ -313,6 +322,13 @@ Result<std::shared_ptr<const Controller>> parse_machine(const json::Value& doc, 
         if (const json::Value* sm = sv.find("sync_markers")) {
             if (!sm->is_bool()) return fail(where, "\"sync_markers\" must be true or false");
             s.sync_markers = sm->as_bool(); // single clips too: cross-fades line up (ADR-1462)
+        }
+        if (const json::Value* ev = sv.find("events")) {
+            const std::string_view v = ev->is_string() ? std::string_view(ev->as_string()) : std::string_view{};
+            if (v == "leading") s.events = MarkerEvents::Leading;
+            else if (v == "all") s.events = MarkerEvents::All;
+            else if (v == "none") s.events = MarkerEvents::None;
+            else return fail(where, "\"events\" must be \"leading\", \"all\" or \"none\"");
         }
         if (const json::Value* g = sv.find("graph")) {
             auto pos = read_graph_pos(*g, where);
@@ -587,6 +603,7 @@ json::Value Controller::to_json() const {
         else if (s.loop_explicit) o.set("loop", true);
         if (s.root_motion) o.set("root_motion", true);
         if (s.sync_markers) o.set("sync_markers", true);
+        if (s.events != MarkerEvents::Leading) o.set("events", std::string(marker_events_name(s.events)));
         if (s.graph) o.set("graph", graph_pos(*s.graph));
         ss.push(std::move(o));
     }
