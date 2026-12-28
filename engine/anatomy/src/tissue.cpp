@@ -502,11 +502,16 @@ MaskResult parse_mask(std::string_view text) {
             m.name = std::string(f[1]);
             named = true;
         } else if (f[0] == "v") {
-            float idx = 0, w = 0;
-            if (f.size() != 3 || !to_float(f[1], idx) || idx < 0 || idx != std::floor(idx) || idx > 4.0e9f ||
-                !to_float(f[2], w) || w < 0 || w > 1)
+            // The index is read as an integer: through a float, indices above 2^24 (16777216) would
+            // round to a neighbouring vertex (ADR-1419).
+            std::uint32_t v = 0;
+            float w = 0;
+            const auto index_ok = [&] {
+                const auto r = std::from_chars(f[1].data(), f[1].data() + f[1].size(), v);
+                return r.ec == std::errc{} && r.ptr == f[1].data() + f[1].size();
+            };
+            if (f.size() != 3 || !index_ok() || !to_float(f[2], w) || w < 0 || w > 1)
                 return fail("v needs a vertex index and a weight 0 .. 1");
-            const auto v = std::uint32_t(idx);
             if (!m.vertices.empty() && v <= m.vertices.back()) return fail("vertex indices must ascend");
             m.vertices.push_back(v);
             m.weights.push_back(w);

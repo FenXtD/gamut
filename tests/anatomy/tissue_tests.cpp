@@ -833,3 +833,18 @@ TEST_CASE("Tissue: an abrupt reversal and a jump landing stay bounded and settle
                        << late * 1000 << " mm");
     }
 }
+
+TEST_CASE("Tissue: mask vertex indices above 2^24 round-trip exactly (ADR-1419)") {
+    // Read through a float, 16777217 became 16777216, so this mask failed with "must ascend" and
+    // a lone high index named the wrong vertex.
+    const tissue::Mask m{"dense", {16777216u, 16777217u, 4294967295u}, {1.0f, 0.5f, 0.25f}};
+    const auto back = tissue::parse_mask(tissue::to_text(m));
+    REQUIRE(back.mask);
+    CHECK(back.mask->vertices == m.vertices);
+    const auto lone = tissue::parse_mask("tissue_mask 1\nname a\nv 16777219 1\n");
+    REQUIRE(lone.mask);
+    CHECK(lone.mask->vertices == std::vector<std::uint32_t>{16777219u});
+    CHECK_FALSE(tissue::parse_mask("tissue_mask 1\nname a\nv 4294967296 1\n").mask); // past uint32
+    CHECK_FALSE(tissue::parse_mask("tissue_mask 1\nname a\nv -1 1\n").mask);
+    CHECK_FALSE(tissue::parse_mask("tissue_mask 1\nname a\nv 2.5 1\n").mask);
+}

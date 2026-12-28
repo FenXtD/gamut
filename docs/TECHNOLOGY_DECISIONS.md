@@ -14898,3 +14898,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** `Capture: retargeting a motion with a huge frame time stays bounded (ADR-1418)` retargets a 200 000 s, three-frame BVH at 30 fps onto a MIMIC body and gets the capped frame count, a last key at 200 000 s and the warning. A 1e300 frame time gives an empty clip. Both failed on the old code. All 1110 capture assertions pass.
 
 **Consequences:** Hostile or mistyped motion files can no longer exhaust memory or trigger undefined behaviour during retargeting. Ordinary captures, which are far below the cap, are unchanged.
+
+### ADR-1419: Read tissue mask vertex indices as integers
+
+**Status:** Accepted
+
+**Context:** `tissue::parse_mask` read each `v <index> <weight>` index through a 32-bit float and then cast it to `std::uint32_t`. Floats hold integers exactly only up to 2^24 (16777216). Above that, `to_text` wrote the true index but the parser read back a neighbouring one: 16777217 became 16777216, so a mask with 16777216 and 16777217 failed with "vertex indices must ascend", and a lone high index silently named the wrong vertex. The `idx > 4.0e9f` guard also rejected valid indices between 4.0e9 and 2^32 - 1.
+
+**Decision:** The index is parsed with `std::from_chars` straight into `std::uint32_t`, and the whole token must be consumed. Negative, fractional, exponent-form and out-of-range indices are rejected with the existing "v needs a vertex index and a weight 0 .. 1" error. Weights are parsed as before.
+
+**Tests:** "Tissue: mask vertex indices above 2^24 round-trip exactly (ADR-1419)" in tests/anatomy/tissue_tests.cpp round-trips 16777216, 16777217 and 4294967295, and checks that 2^32, -1 and 2.5 are rejected. It failed on the old code. The existing mask and profile tests still pass. An ad-hoc mutation fuzz of the anatomy text parsers (BVH, face CSV, MIMIC design and look, body params, tissue profile and mask: 160000 inputs under ASan and UBSan) found nothing else.
+
+**Consequences:** Masks on meshes with more than 16.7 million vertices load the vertices they were saved with. Hand-written masks that spelt an index as `3.0` or `1e3` are now rejected; `to_text` never wrote that form.

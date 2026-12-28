@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: tissue masks read vertex indices above 16777216 as the wrong vertex, or failed to load (ADR-1419).
 - Fixed: retargeting a BVH with a huge frame time or frame rate no longer allocates gigabytes or casts an out-of-range frame count (ADR-1418).
 - Added: curve keys can step to the next key like CSS `steps(n, jump)` (`"interp": "steps"`, `steps`, `jump`: start, end, none or both) or follow a CSS `cubic-bezier(x1, y1, x2, y2)` (`"interp": "cubic_bezier"`, `bezier`); the Curve Editor shows their parameters beside the Segment picker with the CSS ease presets, and `curve.sample` follows them (ADR-1417).
 - Fixed: a small BVH file declaring millions of frames is rejected before its motion is allocated (ADR-1416).
