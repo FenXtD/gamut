@@ -15848,3 +15848,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** `tests/gameplay/dialogue_tests.cpp` "rename_dialogue_id renames #id tags of lines and choices only" (10 checks: a line and a choice renamed, a comment, prose and a longer key kept, CRLF preserved, unknown keys and unparsable screenplays unchanged). `tests/editor/editor_b_tests.cpp` "renaming a string key updates scripts, scenes, dialogue and the open scene" (23 checks, including a `.vdlg` file).
 
 **Consequences:** `speaker.<Name>` keys follow speaker names and are not renamed through dialogue. Studio has no screenplay editor window, so there is no in-memory copy to update.
+
+### ADR-1488: Distribute Gaps in Studio
+
+Status: Accepted
+
+Context: Distribute along an axis spaced object centres evenly, so objects of different sizes ended up with uneven gaps between them. Level designers lining up fences, shelves or UI-like 3D props want equal empty space, which other editors offer as "distribute spacing".
+
+Decision: `Editor::distribute_selected(axis, equal_gaps)` gains an equal-gaps mode. It sorts the selected roots by their world-bound minimum on the axis, keeps the first and last in place, and moves the rest so each gap equals `(span - sum of sizes) / (n - 1)`. Overlapping selections give a negative gap and overlap evenly. It is one undo step labelled "Distribute Gaps" and is reachable from Edit > Transform and the command palette.
+
+Alternatives considered: a fixed-gap value prompt (needs a dialog and is a different feature); distributing by pivots only (already exists).
+
+Evidence: the studio Align and Distribute test (tests/editor/studio_ux_c_tests.cpp) checks a scaled outer object moves the middle object to the gap-equal position and that undo restores it; clang-tidy is clean on the touched files.
+
+Consequences: rotated objects use their axis-aligned world box, as Align does.

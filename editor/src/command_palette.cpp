@@ -146,6 +146,7 @@ std::vector<EditorCommand> Editor::commands() {
         add("Edit: Align " + ax + " Center", {}, many, [this, a] { (void)align_selected(a, AlignEdge::Center); });
         add("Edit: Align " + ax + " Max", {}, many, [this, a] { (void)align_selected(a, AlignEdge::Max); });
         add("Edit: Distribute " + ax, {}, selection_.size() >= 3 && play_state_ == PlayState::Editing, [this, a] { (void)distribute_selected(a); });
+        add("Edit: Distribute Gaps " + ax, {}, selection_.size() >= 3 && play_state_ == PlayState::Editing, [this, a] { (void)distribute_selected(a, true); });
     }
     add("Edit: Select All", shortcuts_.label(ShortcutAction::SelectAll), play_state_ == PlayState::Editing, [this] { (void)select_all(); });
     add("Edit: Invert Selection", shortcuts_.label(ShortcutAction::InvertSelection), play_state_ == PlayState::Editing, [this] { (void)invert_selection(); });

@@ -155,7 +155,7 @@ std::size_t Editor::align_selected(int axis, AlignEdge edge) {
     return n;
 }
 
-std::size_t Editor::distribute_selected(int axis) {
+std::size_t Editor::distribute_selected(int axis, bool equal_gaps) {
     if (axis < 0 || axis > 2) return 0;
     Scene& s = active_scene();
     s.update_transforms();
@@ -170,9 +170,29 @@ std::size_t Editor::distribute_selected(int axis) {
     std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     const float lo = order.front().first, hi = order.back().first;
     const float step = (hi - lo) / static_cast<float>(order.size() - 1);
-    const std::size_t n = transform_roots(s, roots, "Distribute", [&](std::vector<Entity>&) {
+    // Equal gaps (ADR-1488): the outermost two keep their places, and the free space between
+    // their bounds, less every object's size along the axis, is shared out evenly.
+    std::vector<float> lo_edge, size;
+    float gap = 0;
+    if (equal_gaps) {
+        float used = 0;
+        for (const auto& [c, e] : order) {
+            const math::Aabb b = subtree_world_bounds(e);
+            lo_edge.push_back(axis_of(b.min, axis));
+            size.push_back(axis_of(b.max, axis) - axis_of(b.min, axis));
+            used += size.back();
+        }
+        const float span = lo_edge.back() + size.back() - lo_edge.front();
+        gap = (span - used) / static_cast<float>(order.size() - 1);
+    }
+    const std::size_t n = transform_roots(s, roots, equal_gaps ? "Distribute Gaps" : "Distribute", [&](std::vector<Entity>&) {
+        float edge = equal_gaps ? lo_edge.front() + size.front() + gap : 0.0f;
         for (std::size_t i = 1; i + 1 < order.size(); ++i) {
-            const float d = lo + step * static_cast<float>(i) - order[i].first;
+            float d = lo + step * static_cast<float>(i) - order[i].first;
+            if (equal_gaps) {
+                d = edge - lo_edge[i];
+                edge += size[i] + gap;
+            }
             math::Vec3 p = s.world_matrix(order[i].second).transform_point({});
             add_axis(p, axis, d);
             set_world_position(s, order[i].second, p);

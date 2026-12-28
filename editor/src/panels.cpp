@@ -1019,6 +1019,11 @@ void Editor::draw_menu_bar() {
                 if (ImGui::MenuItem(item.c_str(), nullptr, false, selection_.size() >= 3)) (void)distribute_selected(a);
             }
             kit::tooltip("Space three or more objects evenly between the outermost two");
+            for (int a = 0; a < 3; ++a) { // ADR-1488
+                const std::string item = std::string("Distribute Gaps ") + kAxes[a];
+                if (ImGui::MenuItem(item.c_str(), nullptr, false, selection_.size() >= 3)) (void)distribute_selected(a, true);
+            }
+            kit::tooltip("Leave the same space between neighbouring objects, the outermost two staying put");
             ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Frame Selected", shortcuts_.label(ShortcutAction::FrameSelected).c_str(), false, !selection_.empty())) frame_selected();

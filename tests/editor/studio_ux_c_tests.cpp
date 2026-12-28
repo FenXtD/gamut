@@ -2344,6 +2344,22 @@ TEST_CASE("studio: Move to View, Align With View, Align and Distribute move the 
     CHECK(ed.distribute_selected(0) == 3);
     CHECK(pos(b).x == doctest::Approx(5.0f));
     CHECK(pos(c).x == doctest::Approx(10.0f));
+    // Equal gaps (ADR-1488): with c three wide (8.5..11.5) the free 6 m of -0.5..11.5 leave 3 m
+    // gaps, so b (2 wide) spans 3.5..5.5; by centres it would sit at 5.
+    ed.undo();
+    CHECK(pos(b).x == doctest::Approx(3.0f));
+    place(c, {10, 0, 0}, 3);
+    s.update_transforms();
+    CHECK(ed.distribute_selected(0, true) == 3);
+    CHECK(pos(b).x == doctest::Approx(4.5f));
+    CHECK(pos(a).x == doctest::Approx(0.0f));
+    CHECK(pos(c).x == doctest::Approx(10.0f));
+    CHECK(ed.undo_stack().next_undo() != nullptr);
+    ed.undo();
+    place(c, {10, 0, 0}, 1);
+    s.update_transforms();
+    CHECK(ed.distribute_selected(0) == 3); // back to where the steps below expect b
+    CHECK(pos(b).x == doctest::Approx(5.0f));
     ed.select(a, false);
     ed.select(d, true);
     CHECK(ed.align_selected(1, E::Center) == 2);

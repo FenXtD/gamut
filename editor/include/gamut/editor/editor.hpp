@@ -1805,12 +1805,14 @@ public:
     // their offsets; Align With View gives them the viewport camera's position and rotation (3D;
     // aim a camera or light from where you look); Align moves each object's world bounds so its
     // min, centre or max on `axis` (0 = X, 1 = Y, 2 = Z) matches the primary's; Distribute spaces
-    // three or more objects' centres evenly between the outermost two. Return how many were handled.
+    // three or more objects' centres evenly between the outermost two, or with `equal_gaps`
+    // (ADR-1488) leaves the same space between neighbouring objects' bounds. Return how many were
+    // handled.
     enum class AlignEdge : std::uint8_t { Min, Center, Max };
     std::size_t move_selected_to_view();
     std::size_t align_selected_with_view();
     std::size_t align_selected(int axis, AlignEdge edge);
-    std::size_t distribute_selected(int axis);
+    std::size_t distribute_selected(int axis, bool equal_gaps = false);
     // Hierarchy walking and reset (ADR-1249). Select Parent ([) replaces each selected object with
     // its parent (top-level objects stay); Select Children (]) replaces each with its direct
     // children, or every descendant when `whole_hierarchy` (Edit menu), keeping childless ones.
