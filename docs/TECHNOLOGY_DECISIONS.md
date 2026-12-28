@@ -15429,3 +15429,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 
 **Consequences:** Clickable words work in wrapped, aligned and translated text. Links are reachable only by the pointer (touch included): keyboard and gamepad focus skip them, and there is no hover state for scripts. Headless runs without the game UI renderer have no link spans, so tests that need a link report its spans by hand. Per-run `<size>` and `<font>` tags still need a mixed-size layout in the text engine.
 
+### ADR-1459: Wheel and pointer position in network input
+
+**Status:** Accepted
+
+**Context:** Input frames carried keys, mouse buttons, mouse motion (ADR-1272) and one merged gamepad. On the server, a client's `mouse_position()` was always (0, 0) and `mouse_wheel()` always 0, so server-side scripts that zoom, cycle weapons or scroll an inventory by the wheel, or read where the player pointed, did nothing for remote players. KNOWN_LIMITATIONS listed it ("not the pointer position, wheel, touch or text").
+
+**Decision:** The protocol becomes version 9. Two more bits in each frame's flags byte mark the wheel (bit 4: one `f32` of notches, clamped to ±1024) and the pointer position (bit 8: two `f32` in the client's window pixels, clamped to ±65536). Absent fields mean 0 and (0, 0), so a still wheel and a pointer at the origin cost nothing. Non-finite values and unknown flag bits are violations. The server sums the wheel of frames it merges to catch up, as it sums mouse motion, and a held tick (no fresh frame) scrolls nothing, so the total scrolling matches the client's. The pointer keeps the newest frame's position and stays put through held ticks. `RemoteInput` returns both, so the routed input that server scripts read for an owned entity reports them.
+
+**Alternatives considered:** Normalising the pointer to the client's viewport (the server has no window to scale it back to, and scripts on the client read window pixels, so the same script would see different numbers). Sending the pointer only when it changes (with redundant frames and loss, an absent field would be ambiguous). Quantising both to 16 bits (it saves two to six bytes on frames that use them and would round sub-pixel motion that `f32` keeps).
+
+**Evidence:** `net_tests` "session: a client's wheel and pointer position reach the server (ADR-1459)": over a link with 30 ms latency, 15 ms jitter and 5 % loss, and `input_buffer = 1` so the server merges frames, 200 frames of uneven scrolling in both directions sum to the same total on the server, a held tick scrolls nothing, the server ends at the client's last pointer position, frames were merged and there were no violations. The existing malformed-traffic, fuzz and mouse-look tests still pass.
+
+**Consequences:** Server scripts see the wheel and the pointer of each remote player. Version-8 clients cannot join a version-9 server. The pointer position is in the client's own window pixels, so a server that turns it into a world ray needs the client's camera (it is not replicated). Touch, typed text and multiple gamepads are still not sent.
+

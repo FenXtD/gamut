@@ -811,6 +811,49 @@ TEST_CASE("session: mouse look on a client turns its first-person character on t
     CHECK(s.server->client_diagnostics().at(0).input_merges > 0);
 }
 
+TEST_CASE("session: a client's wheel and pointer position reach the server (ADR-1459)") {
+    ServerOptions so;
+    so.input_buffer = 1; // merged frames must keep every frame's scrolling
+    Session s(first_person_file(), so);
+    LinkConditions lossy;
+    lossy.latency_ms = 30;
+    lossy.jitter_ms = 15;
+    lossy.loss = 0.05f;
+    lossy.seed = 23;
+    NetClient& a = s.add_client("alice", lossy);
+    s.step(60);
+    REQUIRE(a.connected());
+    Peer& pa = *s.peers[0];
+    REQUIRE(s.server->clients().size() == 1);
+    const Entity remote = s.server_player(s.server->clients()[0].id);
+    auto* routing = s.server_peer.scene.world().resource<gameplay::InputRouting>();
+    REQUIRE(routing);
+    const auto remote_input = [&] { return routing->route(remote, nullptr); };
+    REQUIRE(remote_input() != nullptr);
+    CHECK(remote_input()->mouse_wheel() == 0.0f);
+    CHECK(remote_input()->mouse_position() == math::Vec2{0, 0});
+    // 200 frames: the pointer wanders and the wheel turns unevenly in both directions.
+    float sent = 0, received = 0;
+    for (int i = 0; i < 200; ++i) {
+        pa.input.set_mouse_position({100.0f + static_cast<float>(i), 50.0f + static_cast<float>(i % 13)});
+        const float notches = (i % 5 == 0) ? 1.0f : (i % 7 == 0 ? -2.0f : (i % 11 == 0 ? 0.5f : 0.0f));
+        pa.input.add_mouse_wheel(notches);
+        sent += notches;
+        s.step();
+        received += remote_input()->mouse_wheel();
+    }
+    for (int i = 0; i < 90; ++i) {
+        s.step();
+        received += remote_input()->mouse_wheel();
+    }
+    CHECK(sent != 0.0f);
+    CHECK(received == doctest::Approx(sent)); // nothing lost to loss or merging, nothing repeated
+    CHECK(remote_input()->mouse_wheel() == 0.0f); // a held tick does not scroll again
+    CHECK(remote_input()->mouse_position() == math::Vec2{299, 50 + 199 % 13}); // the last position
+    CHECK(s.server->client_diagnostics().at(0).input_merges > 0);
+    CHECK(s.server->client_diagnostics().at(0).violations == 0);
+}
+
 TEST_CASE("session: the message rate limit holds per second on a server running at 30 fps (ADR-1273)") {
     ServerOptions so;
     so.message_rate = 20;

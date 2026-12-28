@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: network input frames carry the mouse wheel and pointer position, so server scripts see where remote players point and scroll; merged frames keep every notch (network protocol 9, ADR-1459).
 - Added: rich text `<link=id>` spans are clickable: scripts get `on_link_clicked(text, id)` (script API 1.10) and visual scripts an On UI Link Clicked event, and a link takes the click ahead of the button its text sits on (ADR-1458).
 - Added: NavLinks have a `capacity` (0 = no limit): agents that reach a full ladder or plank wait at its start in arrival order, as obstacles others steer around, and `nav_state()` reports `link_waiting` (ADR-1457).
 - Fixed: navigation agents whose goals were a couple of metres apart stopped about 0.27 m short and never reported `reached`, and an agent added to the crowd just after another started a NavLink crossing could be dragged along that link (ADR-1457).
