@@ -7488,6 +7488,27 @@ TEST_CASE("studio curve editor: several keys are selected, moved, deleted and pa
         REQUIRE(h.ed->undo_curve());
         CHECK(keys()[1].interp != mode);
     }
+    // CSS linear() points and springs (ADR-1440): set like the others and draw their fields; a
+    // pasted CSS linear() argument list becomes the key's points as one undo step.
+    for (const auto mode : {gameplay::CurveInterp::Points, gameplay::CurveInterp::Spring}) {
+        REQUIRE(h.ed->curve_set_keys_interp(0, {1}, mode).ok());
+        h.ed->curve_select_keys({1});
+        h.frames(2);
+        CHECK(keys()[1].points.size() == 2); // linear(0, 1)
+        CHECK(keys()[1].spring == gameplay::kCurveDefaultSpring);
+        REQUIRE(h.ed->undo_curve());
+        CHECK(keys()[1].interp != mode);
+    }
+    REQUIRE(h.ed->curve_set_key_css_linear(0, 1, "linear(0, 0.25 75%, 1)").ok());
+    CHECK(keys()[1].interp == gameplay::CurveInterp::Points);
+    CHECK(keys()[1].points == std::vector<gameplay::CurvePoint>{{0, 0}, {0.75f, 0.25f}, {1, 1}});
+    h.ed->curve_select_keys({1});
+    h.frames(2);
+    CHECK_FALSE(h.ed->curve_set_key_css_linear(0, 1, "0, banana").ok());
+    CHECK_FALSE(h.ed->curve_set_key_css_linear(0, 99, "0, 1").ok());
+    CHECK(keys()[1].points.size() == 3);
+    REQUIRE(h.ed->undo_curve());
+    CHECK(keys()[1].interp != gameplay::CurveInterp::Points);
     h.ed->curve_select_keys({1, 2, 3});
     h.frames(2); // the several-key fields draw
     CHECK(h.ed->curve_selected_keys() == std::vector<std::size_t>{1, 2, 3});

@@ -40,7 +40,8 @@ constexpr float kSameTime = 1e-6f;
 constexpr float kPad = 12.0f;
 constexpr float kHandlePx = 44.0f;
 // One label per gameplay::CurveInterp, in its order: the three plain segments, then ten easing
-// families of In, Out and In Out (ADR-1391), then the CSS steps() and cubic-bezier() segments (ADR-1417).
+// families of In, Out and In Out (ADR-1391), then the CSS steps() and cubic-bezier() segments (ADR-1417),
+// then CSS linear() points and the damped spring (ADR-1440).
 constexpr const char* kInterpLabels[] = {
     "Constant",          "Linear",            "Cubic",
     "Ease In Sine",      "Ease Out Sine",     "Ease In Out Sine",
@@ -54,6 +55,7 @@ constexpr const char* kInterpLabels[] = {
     "Ease In Elastic",   "Ease Out Elastic",  "Ease In Out Elastic",
     "Ease In Bounce",    "Ease Out Bounce",   "Ease In Out Bounce",
     "Steps",             "Cubic Bezier",
+    "Points (CSS linear)", "Spring",
 };
 static_assert(std::size(kInterpLabels) == gameplay::kCurveInterpCount, "a label for every curve segment mode");
 constexpr int kInterpLabelCount = static_cast<int>(std::size(kInterpLabels));
@@ -71,6 +73,18 @@ constexpr BezierPreset kBezierPresets[] = {
     {"ease-in", {0.42f, 0.0f, 1.0f, 1.0f}},
     {"ease-out", {0.0f, 0.0f, 0.58f, 1.0f}},
     {"ease-in-out", {0.42f, 0.0f, 0.58f, 1.0f}},
+};
+// CSS linear() timings designers paste from easing generators (ADR-1440), as starting points.
+struct LinearPreset {
+    const char* name;
+    const char* css;
+};
+constexpr LinearPreset kLinearPresets[] = {
+    {"linear", "0, 1"},
+    {"bounce", "0, 0.063, 0.25, 0.563, 1 36.4%, 0.812, 0.75, 0.813, 1 72.7%, 0.953, 0.938, 0.953, 1 90.9%, 0.984, 1 100%"},
+    {"spring", "0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, "
+               "1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1"},
+    {"hold then rise", "0, 0 50%, 1"},
 };
 constexpr const char* kPresetLabels[] = {"Linear", "Ease In", "Ease Out", "Ease In-Out", "Bell", "Step"};
 constexpr ImU32 kChannelColors[] = {IM_COL32(90, 210, 210, 255), IM_COL32(235, 95, 90, 255), IM_COL32(120, 210, 95, 255),
@@ -408,6 +422,18 @@ Status Editor::curve_move_keys(std::size_t channel, const std::vector<std::size_
 void Editor::set_curve_snap_step(float time, float value) noexcept {
     cv_snap_time_ = std::isfinite(time) && time > 0 ? time : 0.0f;
     cv_snap_value_ = std::isfinite(value) && value > 0 ? value : 0.0f;
+}
+
+Status Editor::curve_set_key_css_linear(std::size_t channel, std::size_t index, std::string_view css) {
+    if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
+    if (index >= cv_curve_->channels[channel].keys.size()) return make_error(ErrorCode::InvalidArgument, "no such key");
+    auto pts = gameplay::parse_css_linear(css);
+    if (!pts) return make_error(ErrorCode::InvalidArgument, std::format("linear(): {}", pts.error().message));
+    CurveKey k = cv_curve_->channels[channel].keys[index];
+    k.interp = CurveInterp::Points;
+    k.points = std::move(*pts);
+    if (auto r = curve_set_key(channel, index, k); !r) return std::move(r).error();
+    return {};
 }
 
 Status Editor::curve_set_keys_interp(std::size_t channel, const std::vector<std::size_t>& keys, CurveInterp interp) {
@@ -997,6 +1023,9 @@ void Editor::draw_curve_editor() {
             // CSS steps() and cubic-bezier() (ADR-1417); their parameters are in the key bar.
             interp_item(static_cast<int>(CurveInterp::Steps), kInterpLabels[static_cast<int>(CurveInterp::Steps)]);
             interp_item(static_cast<int>(CurveInterp::CubicBezier), kInterpLabels[static_cast<int>(CurveInterp::CubicBezier)]);
+            // CSS linear() points and the damped spring (ADR-1440).
+            interp_item(static_cast<int>(CurveInterp::Points), kInterpLabels[static_cast<int>(CurveInterp::Points)]);
+            interp_item(static_cast<int>(CurveInterp::Spring), kInterpLabels[static_cast<int>(CurveInterp::Spring)]);
             ImGui::Separator();
             for (int i = 0; i < 4; ++i)
                 if (ImGui::MenuItem(kTangentLabels[i], nullptr, k.tangent == static_cast<CurveTangent>(i))) {
@@ -1113,6 +1142,50 @@ void Editor::draw_curve_editor() {
                     if (ImGui::MenuItem(preset.name, nullptr, k.bezier == preset.p)) k.bezier = preset.p, changed = true;
                 ImGui::EndPopup();
             }
+        }
+        // CSS linear() points and the spring's two numbers (ADR-1440).
+        if (k.interp == CurveInterp::Points) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(260);
+            if (!cv_points_editing_) cv_points_text_ = gameplay::format_css_linear(k.points);
+            const bool enter = ImGui::InputText("linear()", &cv_points_text_, ImGuiInputTextFlags_EnterReturnsTrue);
+            cv_points_editing_ = ImGui::IsItemActive();
+            if (enter || ImGui::IsItemDeactivatedAfterEdit()) {
+                if (auto parsed = gameplay::parse_css_linear(cv_points_text_)) {
+                    k.points = std::move(*parsed);
+                    changed = true;
+                    cv_points_error_.clear();
+                } else {
+                    cv_points_error_ = parsed.error().message;
+                }
+                cv_points_editing_ = false;
+            }
+            kit::tooltip("The stops of a CSS linear() easing: an output, then optionally where it is reached (0% to 100%). Paste one from a CSS "
+                         "easing generator; Enter applies it");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Preset##pts")) ImGui::OpenPopup("##cv_linear_presets");
+            if (ImGui::BeginPopup("##cv_linear_presets")) {
+                for (const auto& preset : kLinearPresets)
+                    if (ImGui::MenuItem(preset.name))
+                        if (auto parsed = gameplay::parse_css_linear(preset.css)) k.points = std::move(*parsed), changed = true, cv_points_error_.clear();
+                ImGui::EndPopup();
+            }
+            if (!cv_points_error_.empty()) {
+                ImGui::SameLine();
+                ImGui::TextColored(tk::kDanger, "%s", cv_points_error_.c_str());
+            }
+        }
+        if (k.interp == CurveInterp::Spring) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(150);
+            std::array<float, 2> sp = k.spring;
+            if (ImGui::DragFloat2("Spring", sp.data(), 0.01f, 0, 0, "%.3g")) {
+                sp[0] = std::clamp(std::isfinite(sp[0]) ? sp[0] : gameplay::kCurveDefaultSpring[0], gameplay::kCurveMinDamping, gameplay::kCurveMaxDamping);
+                sp[1] = std::clamp(std::isfinite(sp[1]) ? sp[1] : gameplay::kCurveDefaultSpring[1], gameplay::kCurveMinFrequency, gameplay::kCurveMaxFrequency);
+                k.spring = sp, changed = true;
+            }
+            kit::tooltip("Damping and oscillations. Damping below 1 rings past the next key, 1 settles fastest without overshoot, above 1 "
+                         "creeps in. Oscillations is how many times the undamped spring would swing in this segment");
         }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90);

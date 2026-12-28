@@ -6,8 +6,11 @@
 
 #include <array>
 #include <cmath>
+#include <format>
 #include <ostream> // doctest prints std::string_view through operator<< (MSVC needs the full stream)
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace gamut;
 using namespace gamut::gameplay;
@@ -464,5 +467,182 @@ TEST_CASE("curve: steps and bezier fields parse, round trip and bad values fail 
     CHECK_FALSE(bad.problems().empty());
     bad.channels[0].keys[0].interp = CurveInterp::Steps;
     bad.channels[0].keys[0].steps = 0;
+    CHECK_FALSE(bad.problems().empty());
+}
+
+TEST_CASE("curve: points segments follow CSS linear() (ADR-1440)") {
+    // CSS Easing Functions Level 2: linear(0, 0.25 75%, 1) at 0.5 is 0.25 * 0.5 / 0.75.
+    const std::vector<CurvePoint> knee{{0, 0}, {0.75f, 0.25f}, {1, 1}};
+    CHECK(curve_points(knee, 0.5f) == doctest::Approx(0.25 / 1.5));
+    CHECK(curve_points(knee, 0.75f) == doctest::Approx(0.25));
+    CHECK(curve_points(knee, 0.875f) == doctest::Approx(0.625));
+    CHECK(curve_points(knee, 0.0f) == 0.0f);
+    CHECK(curve_points(knee, 1.0f) == 1.0f);
+    CHECK(curve_points(knee, -2.0f) == 0.0f);
+    CHECK(curve_points(knee, std::nanf("")) == 0.0f);
+    // Two points at the same x are a jump; the later one wins at that x, as CSS defines it.
+    const std::vector<CurvePoint> jump{{0, 0}, {0.5f, 0.2f}, {0.5f, 0.8f}, {1, 1}};
+    CHECK(curve_points(jump, 0.49f) == doctest::Approx(0.196));
+    CHECK(curve_points(jump, 0.5f) == doctest::Approx(0.8));
+    CHECK(curve_points(jump, 0.75f) == doctest::Approx(0.9));
+    // Outputs may overshoot, and the last output is where the segment ends (like a CSS timing).
+    const std::vector<CurvePoint> over{{0, 0}, {0.6f, 1.2f}, {1, 1}};
+    CHECK(curve_points(over, 0.6f) == doctest::Approx(1.2));
+    // Inputs that do not start at 0 or end at 1 extrapolate from the outer two points.
+    const std::vector<CurvePoint> inner{{0.2f, 0.0f}, {0.8f, 1.0f}};
+    CHECK(curve_points(inner, 0.5f) == doctest::Approx(0.5));
+    CHECK(curve_points(inner, 0.0f) == doctest::Approx(-1.0 / 3.0));
+    CHECK(curve_points(inner, 1.0f) == doctest::Approx(4.0 / 3.0));
+    CHECK(curve_points({}, 0.3f) == doctest::Approx(0.3));
+    CHECK(curve_ease(CurveInterp::Points, 0.3f) == doctest::Approx(0.3));
+
+    Curve c = parse_ok(R"({"channels": [{"keys": [{"t": 0, "v": 10, "interp": "points", "points": [[0, 0], [0.75, 0.25], [1, 1]]},
+                                                  {"t": 4, "v": 20}]}]})");
+    CHECK(c.evaluate(3.0f) == doctest::Approx(12.5));
+    CHECK(c.evaluate(3.5f) == doctest::Approx(16.25));
+    CHECK(c.evaluate(4.0f) == doctest::Approx(20));
+}
+
+TEST_CASE("curve: CSS linear() text parses with the CSS defaults and round trips (ADR-1440)") {
+    auto pts = [](std::string_view t) {
+        auto r = parse_css_linear(t);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string{} : r.error().message));
+        return *r;
+    };
+    using P = std::vector<CurvePoint>;
+    CHECK(pts("0, 1") == P{{0, 0}, {1, 1}});
+    CHECK(pts("linear(0, 0.25, 1)") == P{{0, 0}, {0.5f, 0.25f}, {1, 1}});      // missing input spread evenly
+    CHECK(pts(" linear( 0, 0.25 75%, 1 ) ") == P{{0, 0}, {0.75f, 0.25f}, {1, 1}});
+    CHECK(pts("0, 0.5 25% 75%, 1") == P{{0, 0}, {0.25f, 0.5f}, {0.75f, 0.5f}, {1, 1}}); // two percentages: a flat run
+    CHECK(pts("0, 25% 0.5, 1") == P{{0, 0}, {0.25f, 0.5f}, {1, 1}});           // either order, as CSS allows
+    CHECK(pts("0, 0.5 60%, 0.7 40%, 1") == P{{0, 0}, {0.6f, 0.5f}, {0.6f, 0.7f}, {1, 1}}); // inputs never go back
+    CHECK(pts("0, 0.2, 0.4 80%, 1") == P{{0, 0}, {0.4f, 0.2f}, {0.8f, 0.4f}, {1, 1}});
+    CHECK(pts("0 20%, 1 80%") == P{{0.2f, 0}, {0.8f, 1}});
+    CHECK(pts("-0.5, +1.25") == P{{0, -0.5f}, {1, 1.25f}});
+    for (const char* bad : {"", "0", "linear(0, 1", "0,, 1", "0, a", "0, 1 2", "0, 1 50% 60% 70%", "0, 1 150%", "0, 1 -5%",
+                            "0, 1x", "0, inf", "0, 1e40"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse_css_linear(bad).ok());
+    }
+    // A spring-like timing as CSS tools emit it reads back to the same points after formatting.
+    const P spring = pts("0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1");
+    CHECK(spring.size() == 24);
+    CHECK(pts(format_css_linear(spring)) == spring);
+    CHECK(pts(format_css_linear(pts("0, 0.3 33.3%, 1"))) == pts("0, 0.3 33.3%, 1"));
+    std::string many = "0";
+    for (int i = 0; i < 300; ++i) many += ", 0.5";
+    CHECK_FALSE(parse_css_linear(many).ok()); // more than kCurveMaxPoints
+}
+
+TEST_CASE("curve: spring segments settle on the next key (ADR-1440)") {
+    // An independent check: integrate x'' = -w^2 (x - 1) - 2 z w x' in small steps, then blend out
+    // the distance left at the segment's end as curve_spring does.
+    auto simulate = [](double z, double f, double s) {
+        const double w = 2 * 3.14159265358979323846 * f;
+        double x = 0, v = 0, t = 0;
+        const double dt = 1e-5;
+        auto at = [&](double until) {
+            while (t + dt <= until + 1e-12) {
+                const double a = -w * w * (x - 1) - 2 * z * w * v;
+                v += a * dt;
+                x += v * dt;
+                t += dt;
+            }
+            return x;
+        };
+        const double xs = at(s);
+        const double x1 = at(1.0);
+        return xs + s * (1 - x1);
+    };
+    for (const auto& [z, f] : {std::pair{0.2f, 3.0f}, std::pair{0.4f, 2.0f}, std::pair{1.0f, 1.5f}, std::pair{2.5f, 2.0f}}) {
+        CAPTURE(z);
+        CAPTURE(f);
+        for (float s : {0.1f, 0.35f, 0.6f, 0.9f}) CHECK(curve_spring(z, f, s) == doctest::Approx(simulate(z, f, s)).epsilon(2e-3));
+        CHECK(curve_spring(z, f, 0.0f) == 0.0f);
+        CHECK(curve_spring(z, f, 1.0f) == 1.0f);
+        CHECK(curve_spring(z, f, std::nanf("")) == 0.0f);
+        // No jump at either end.
+        CHECK(curve_spring(z, f, 1e-4f) == doctest::Approx(0).epsilon(1e-3));
+        CHECK(curve_spring(z, f, 0.9999f) == doctest::Approx(1).epsilon(1e-2));
+    }
+    // Light damping overshoots; critical and heavy damping never pass the target or go back.
+    bool over = false;
+    for (int k = 1; k < 100; ++k) over |= curve_spring(0.2f, 3.0f, k / 100.0f) > 1.0f;
+    CHECK(over);
+    for (float z : {1.0f, 2.5f}) {
+        float last = 0;
+        for (int k = 0; k <= 100; ++k) {
+            const float y = curve_spring(z, 2.0f, k / 100.0f);
+            CHECK(y >= last - 1e-6f);
+            CHECK(y <= 1.0f + 1e-6f);
+            last = y;
+        }
+    }
+    // Out-of-range parameters are clamped, not trusted.
+    CHECK(curve_spring(-1.0f, 1e9f, 0.5f) == curve_spring(kCurveMinDamping, kCurveMaxFrequency, 0.5f));
+    CHECK(std::isfinite(curve_spring(std::nanf(""), std::nanf(""), 0.5f)));
+    CHECK(curve_ease(CurveInterp::Spring, 0.4f) == curve_spring(kCurveDefaultSpring[0], kCurveDefaultSpring[1], 0.4f));
+
+    Curve c = parse_ok(R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "spring", "spring": [0.3, 2.5]}, {"t": 2, "v": 10}]}]})");
+    CHECK(c.evaluate(1.0f) == doctest::Approx(10 * curve_spring(0.3f, 2.5f, 0.5f)));
+}
+
+TEST_CASE("curve: points and spring fields parse, round trip and bad values fail (ADR-1440)") {
+    const Curve c = parse_ok(R"({"channels": [{"keys": [
+        {"t": 0, "v": 0, "interp": "points", "points": [[0, 0], [0.5, 0.2], [0.5, 0.8], [1, 1]]},
+        {"t": 1, "v": 1, "interp": "spring", "spring": [0.25, 4]},
+        {"t": 2, "v": 0, "points": [[0, 1], [1, 0]], "spring": [1, 1]},
+        {"t": 3, "v": 1, "interp": "points"},
+        {"t": 4, "v": 0}]}]})");
+    const auto& k = c.channels[0].keys;
+    CHECK(k[0].points.size() == 4);
+    CHECK(k[1].spring == std::array<float, 2>{0.25f, 4.0f});
+    // Fields of another segment mode are dropped; a points key without points is linear(0, 1).
+    CHECK(k[2].points == std::vector<CurvePoint>(kCurveDefaultPoints.begin(), kCurveDefaultPoints.end()));
+    CHECK(k[2].spring == kCurveDefaultSpring);
+    CHECK(k[3].points.size() == 2);
+    const std::string text = write_curve(c);
+    auto count = [&](std::string_view word) {
+        std::size_t n = 0;
+        for (std::size_t at = text.find(word); at != std::string::npos; at = text.find(word, at + 1)) ++n;
+        return n;
+    };
+    CHECK(count("\"points\"") == 4); // two points keys, each with its interp and its points; the cubic key writes neither
+    CHECK(count("\"spring\"") == 2);
+    CHECK(parse_ok(text) == c);
+    CHECK(parse_ok(write_curve(parse_ok(text))) == c);
+    CHECK(parse_curve_interp("points") == CurveInterp::Points);
+    CHECK(std::string(to_string(CurveInterp::Spring)) == "spring");
+
+    for (const char* bad : {
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": [[0, 0]]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": [[0, 0], [1]]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": [[0, 0], [1, "a"]]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": [[0, 0], [1.5, 1]]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": [[-0.1, 0], [1, 1]]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": [[0.6, 0], [0.4, 1]]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": [[0, 0], [1, 1e39]]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": 3}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "spring", "spring": [0.5]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "spring", "spring": [0, 2]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "spring", "spring": [0.5, 1000]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "spring", "spring": [0.5, "fast"]}]}]})",
+         }) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse_curve(bad, "c.vcurve").ok());
+    }
+    std::string big = R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "points", "points": [)";
+    for (int i = 0; i <= 256; ++i) big += std::format("{}[{}, 0]", i ? "," : "", i / 256.0);
+    big += "]}]}]}";
+    CHECK(parse_error(big).find("2 to 256") != std::string::npos);
+    // Values set in code are checked too.
+    Curve bad = default_curve();
+    bad.channels[0].keys[0].interp = CurveInterp::Points;
+    bad.channels[0].keys[0].points = {{0, 0}, {std::nanf(""), 1}};
+    CHECK_FALSE(bad.problems().empty());
+    bad.channels[0].keys[0].points = {{0, 0}};
+    CHECK_FALSE(bad.problems().empty());
+    bad.channels[0].keys[0].interp = CurveInterp::Spring;
+    bad.channels[0].keys[0].spring = {0.5f, 0.0f};
     CHECK_FALSE(bad.problems().empty());
 }

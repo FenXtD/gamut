@@ -3082,6 +3082,9 @@ public:
     // new time lands on another key.
     Result<std::size_t> curve_set_key(std::size_t channel, std::size_t index, const gameplay::CurveKey& key);
     Status curve_remove_key(std::size_t channel, std::size_t index);
+    // Makes key `index` a Points segment (ADR-1440) from the argument list of a CSS linear() easing
+    // ("0, 0.25 75%, 1", with or without `linear(...)`), as one undo step. Refused on bad syntax.
+    Status curve_set_key_css_linear(std::size_t channel, std::size_t index, std::string_view css);
     Status curve_set_wrap(std::size_t channel, gameplay::CurveWrap pre, gameplay::CurveWrap post);
     Result<std::size_t> curve_add_channel(std::string name); // a copy of the shape of channel 0 when there is one
     Status curve_remove_channel(std::size_t channel);        // not the last one
@@ -3789,6 +3792,8 @@ private:
     void draw_data_table_editor();
     bool show_curve_editor_{false};
     std::string cv_path_, cv_error_, cv_new_channel_;
+    std::string cv_points_text_, cv_points_error_; // the key bar's CSS linear() field while it is edited (ADR-1440)
+    bool cv_points_editing_{false};
     std::optional<gameplay::Curve> cv_curve_;
     std::vector<gameplay::Curve> cv_undo_, cv_redo_;
     bool cv_dirty_{false}, cv_frame_{true}, cv_field_edit_{false};

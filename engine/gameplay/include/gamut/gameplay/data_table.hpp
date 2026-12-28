@@ -16,6 +16,8 @@
 // (`#RRGGBB` as picked in art tools, decoded from sRGB to linear, or three linear numbers
 // `1;0.5;0`) and list (strings separated by `;`, each trimmed: `fire; ice`). Since ADR-1372
 // also numbers (any count of numbers separated by `;`, `,` or spaces: `10;25;60`). The first
+// Since ADR-1441 also rgba (`#RRGGBBAA` or `#RRGGBB`, sRGB decoded to linear with straight
+// alpha, or four linear numbers `1;0.5;0;0.8`; alpha from 0 to 1, 1 when `#RRGGBB` leaves it out). The first
 // column is the row key: a string, unique and not empty. An empty cell is the column's default
 // (empty, 0, false, no asset). Column names are identifiers (`[A-Za-z_][A-Za-z0-9_]*`) so a
 // script reads `row.damage`.
@@ -36,7 +38,7 @@ namespace gamut::gameplay {
 
 inline constexpr std::string_view kDataTableExtension = ".vtable";
 
-enum class DataType : std::uint8_t { String, Int, Number, Bool, Asset, Vec2, Vec3, Color, List, Numbers };
+enum class DataType : std::uint8_t { String, Int, Number, Bool, Asset, Vec2, Vec3, Color, List, Numbers, Rgba };
 [[nodiscard]] const char* to_string(DataType type) noexcept;
 [[nodiscard]] std::optional<DataType> parse_data_type(std::string_view name) noexcept;
 
@@ -48,9 +50,11 @@ struct DataColumn {
 
 // A typed cell: asset paths are strings; an empty asset cell is an empty string. vec2, vec3 and
 // color are three numbers (vec2 has z = 0; an empty cell is all zero), list is its items and
-// numbers is its numbers (an empty cell is an empty list).
+// numbers is its numbers (an empty cell is an empty list). rgba is linear r, g, b and alpha (an
+// empty cell is transparent black, all zero).
 using DataVector = std::array<double, 3>;
-using DataValue = std::variant<std::string, std::int64_t, double, bool, DataVector, std::vector<std::string>, std::vector<double>>;
+using DataRgba = std::array<double, 4>;
+using DataValue = std::variant<std::string, std::int64_t, double, bool, DataVector, std::vector<std::string>, std::vector<double>, DataRgba>;
 
 struct DataRow {
     std::vector<std::string> cells; // one per column, as written; cells[0] is the key

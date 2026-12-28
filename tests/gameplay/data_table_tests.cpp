@@ -81,7 +81,7 @@ TEST_CASE("data table: errors name the file line") {
     CHECK(error_of("") == "items.vtable:1: the table has no header line");
     CHECK(parse_data_table("id,hp:float,n:integer,b:boolean\na,1.5,2,true\n"));
     CHECK(error_of("id,hp:colour\n").find("unknown type 'colour'") != std::string::npos);
-    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list or numbers") != std::string::npos);
+    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list, numbers or rgba") != std::string::npos);
     // A sign after the optional '+' is not a number (ADR-1402).
     CHECK(error_of("id,hp:int\na,+-5\n").find("whole number") != std::string::npos);
     CHECK(error_of("id,f:number\na,+-2.5\n").find("expects a number") != std::string::npos);
@@ -201,6 +201,41 @@ TEST_CASE("data table: numbers cells hold any count of numbers (ADR-1372)") {
     CHECK(std::get<Nums>(t->value(0, 1)) == Nums{0, 100, 250});
     CHECK(std::get<Nums>(t->value(1, 1)).empty());
     auto again = parse_data_table(write_data_table(*t), "lv.vtable");
+    REQUIRE(again.ok());
+    CHECK(*again == *t);
+}
+
+TEST_CASE("data table: rgba cells carry alpha (ADR-1441)") {
+    CHECK(parse_data_type("rgba") == DataType::Rgba);
+    CHECK(to_string(DataType::Rgba) == std::string_view("rgba"));
+    CHECK(check_data_cell(DataType::Rgba, ""));
+    CHECK(check_data_cell(DataType::Rgba, "#FF000080"));
+    CHECK(check_data_cell(DataType::Rgba, "#ff0000"));
+    CHECK(check_data_cell(DataType::Rgba, "1;0.5;0;0.25"));
+    CHECK(check_data_cell(DataType::Rgba, " 2 0 0 1 ")); // HDR colour is fine, alpha is not
+    CHECK_FALSE(check_data_cell(DataType::Rgba, "#FF00008"));
+    CHECK_FALSE(check_data_cell(DataType::Rgba, "#GG000080"));
+    CHECK_FALSE(check_data_cell(DataType::Rgba, "1;0;0"));
+    CHECK_FALSE(check_data_cell(DataType::Rgba, "1;0;0;1.5"));
+    CHECK_FALSE(check_data_cell(DataType::Rgba, "1;0;0;-0.1"));
+    CHECK_FALSE(check_data_cell(DataType::Rgba, "-1;0;0;1"));
+    CHECK_FALSE(check_data_cell(DataType::Rgba, "1;0;0;1;1"));
+    CHECK_FALSE(check_data_cell(DataType::Color, "#FF000080")); // color stays three components
+    const auto a = std::get<DataRgba>(data_value(DataType::Rgba, "#FF000080"));
+    CHECK(a[0] == doctest::Approx(1.0));
+    CHECK(a[1] == doctest::Approx(0.0));
+    CHECK(a[3] == doctest::Approx(128.0 / 255.0)); // alpha is straight, not sRGB decoded
+    CHECK(std::get<DataRgba>(data_value(DataType::Rgba, "#FFFFFF"))[3] == doctest::Approx(1.0));
+    const auto mid = std::get<DataRgba>(data_value(DataType::Rgba, "#808080FF"));
+    CHECK(mid[0] == doctest::Approx(0.2158605).epsilon(1e-4)); // the colour part is sRGB decoded like color
+    CHECK(std::get<DataRgba>(data_value(DataType::Rgba, "1;0.5;0;0.25")) == DataRgba{1, 0.5, 0, 0.25});
+    CHECK(std::get<DataRgba>(data_value(DataType::Rgba, "")) == DataRgba{0, 0, 0, 0});
+    CHECK(std::get<DataRgba>(data_value(DataType::Rgba, "1;0;0;2")) == DataRgba{0, 0, 0, 0}); // invalid reads as the default
+    auto t = parse_data_table("id,glow:rgba\nlamp,#FFCC0080\nnone,\n", "fx.vtable");
+    REQUIRE(t.ok());
+    CHECK(t->columns[1].type == DataType::Rgba);
+    CHECK(std::get<DataRgba>(t->value(0, 1))[3] == doctest::Approx(128.0 / 255.0));
+    auto again = parse_data_table(write_data_table(*t), "fx.vtable");
     REQUIRE(again.ok());
     CHECK(*again == *t);
 }

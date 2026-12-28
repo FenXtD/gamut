@@ -97,6 +97,18 @@ TEST_CASE("script: data API gives vectors for vec2, vec3 and color cells and arr
     CHECK(eval_str(*host, "local c = data.columns('data/spawns') return c[2].type .. c[3].type .. c[4].type .. c[5].type") == "vec3vec2colorlist");
 }
 
+TEST_CASE("script: data API gives rgba cells as a colour vector and an alpha (ADR-1441)") {
+    DataDir d;
+    d.write("data/fx.vtable", "id,glow:rgba\n"
+                              "lamp,1;0.5;0;0.25\n"
+                              "dark,\n");
+    auto host = host_for(d);
+    CHECK(eval_str(*host, "local g = data.get('data/fx', 'lamp').glow return typeof(g.color) .. ':' .. g.color.x .. ',' .. g.color.y .. ':' .. g.alpha") ==
+          "vector:1,0.5:0.25");
+    CHECK(eval_str(*host, "local g = data.get('data/fx', 'dark').glow return g.color.x .. ',' .. g.alpha") == "0,0");
+    CHECK(eval_str(*host, "return data.columns('data/fx')[2].type") == "rgba");
+}
+
 TEST_CASE("script: data API gives arrays of numbers for numbers cells (ADR-1372)") {
     DataDir d;
     d.write("data/levels.vtable", "id,xp:numbers\n"

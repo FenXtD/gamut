@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <set>
 
 namespace gamut::gameplay {
@@ -35,8 +37,9 @@ constexpr std::array<const char*, kCurveInterpCount> kInterpNames{
     "ease_in_elastic",   "ease_out_elastic", "ease_in_out_elastic",
     "ease_in_bounce",    "ease_out_bounce",  "ease_in_out_bounce",
     "steps",             "cubic_bezier",
+    "points",            "spring",
 };
-constexpr const char* kInterpChoices = "constant, linear, cubic, steps, cubic_bezier or an easing such as ease_in_out_sine";
+constexpr const char* kInterpChoices = "constant, linear, cubic, steps, cubic_bezier, points, spring or an easing such as ease_in_out_sine";
 constexpr std::array<const char*, 4> kJumpNames{"end", "start", "none", "both"};
 
 double bez1(double p1, double p2, double u) noexcept { // a 1D cubic Bezier from 0 to 1
@@ -114,6 +117,8 @@ float evaluate_inside(const CurveChannel& c, float t) noexcept {
     case CurveInterp::Cubic: break;
     case CurveInterp::Steps: return a.value + (b.value - a.value) * curve_steps(a.steps, a.jump, s);
     case CurveInterp::CubicBezier: return a.value + (b.value - a.value) * curve_cubic_bezier(a.bezier, s);
+    case CurveInterp::Points: return a.value + (b.value - a.value) * curve_points(a.points, s);
+    case CurveInterp::Spring: return a.value + (b.value - a.value) * curve_spring(a.spring[0], a.spring[1], s);
     default: return a.value + (b.value - a.value) * curve_ease(a.interp, s); // easings (ADR-1391)
     }
     const float m0 = c.slopes(i).out;
@@ -160,6 +165,22 @@ json::Value write_key(const CurveKey& k) {
         json::Value b = json::Value::array();
         for (const float x : k.bezier) b.push(x);
         o.set("bezier", std::move(b));
+    }
+    if (k.interp == CurveInterp::Points) { // ADR-1440
+        json::Value pts = json::Value::array();
+        for (const CurvePoint& pt : k.points) {
+            json::Value xy = json::Value::array();
+            xy.push(pt[0]);
+            xy.push(pt[1]);
+            pts.push(std::move(xy));
+        }
+        o.set("points", std::move(pts));
+    }
+    if (k.interp == CurveInterp::Spring) {
+        json::Value sp = json::Value::array();
+        sp.push(k.spring[0]);
+        sp.push(k.spring[1]);
+        o.set("spring", std::move(sp));
     }
     return o;
 }
@@ -215,6 +236,143 @@ float curve_cubic_bezier(const std::array<float, 4>& p, float s) noexcept {
     return static_cast<float>(bez1(y1, y2, solve_bezier_u(x1, x2, x)));
 }
 
+float curve_points(const std::vector<CurvePoint>& points, float s) noexcept {
+    const double x = std::isfinite(s) ? std::clamp(static_cast<double>(s), 0.0, 1.0) : 0.0;
+    if (points.size() < 2) return static_cast<float>(x);
+    // CSS Easing Functions Level 2, "linear easing function output": point A is the last point
+    // whose input is <= x (the first if none), stepped back one if it is the last point.
+    const auto it = std::upper_bound(points.begin(), points.end(), x, [](double v, const CurvePoint& p) { return v < p[0]; });
+    std::size_t ia = it == points.begin() ? 0 : static_cast<std::size_t>(it - points.begin()) - 1;
+    if (ia + 1 >= points.size()) ia = points.size() - 2;
+    const CurvePoint& a = points[ia];
+    const CurvePoint& b = points[ia + 1];
+    const double range = static_cast<double>(b[0]) - a[0];
+    if (!(range > 0)) return b[1];
+    const double f = (x - a[0]) / range;
+    return static_cast<float>(a[1] + f * (static_cast<double>(b[1]) - a[1]));
+}
+
+namespace {
+// A unit spring released at 0 towards 1 with no initial velocity, at time s (one segment = 1).
+double spring_raw(double zeta, double omega, double s) noexcept {
+    if (std::abs(zeta - 1.0) < 1e-6) return 1.0 - std::exp(-omega * s) * (1.0 + omega * s); // critical
+    if (zeta < 1.0) {
+        const double wd = omega * std::sqrt(1.0 - zeta * zeta);
+        return 1.0 - std::exp(-zeta * omega * s) * (std::cos(wd * s) + zeta * omega / wd * std::sin(wd * s));
+    }
+    const double root = std::sqrt(zeta * zeta - 1.0); // overdamped: two real decay rates
+    const double r1 = -omega * (zeta - root), r2 = -omega * (zeta + root);
+    return 1.0 - (r2 * std::exp(r1 * s) - r1 * std::exp(r2 * s)) / (r2 - r1);
+}
+} // namespace
+
+float curve_spring(float damping, float frequency, float s) noexcept {
+    const double x = std::isfinite(s) ? std::clamp(static_cast<double>(s), 0.0, 1.0) : 0.0;
+    if (x <= 0) return 0.0f;
+    if (x >= 1) return 1.0f;
+    const double zeta = std::isfinite(damping) ? std::clamp(static_cast<double>(damping), double{kCurveMinDamping}, double{kCurveMaxDamping}) : kCurveDefaultSpring[0];
+    const double f = std::isfinite(frequency) ? std::clamp(static_cast<double>(frequency), double{kCurveMinFrequency}, double{kCurveMaxFrequency}) : kCurveDefaultSpring[1];
+    const double omega = 2.0 * kPi * f;
+    // Blend out what the spring has left at the segment's end, so the segment meets the next key
+    // without a jump (a lightly damped, slow spring is still ringing there).
+    return static_cast<float>(spring_raw(zeta, omega, x) + x * (1.0 - spring_raw(zeta, omega, 1.0)));
+}
+
+namespace {
+std::string_view trim(std::string_view t) noexcept {
+    while (!t.empty() && (t.front() == ' ' || t.front() == '\t' || t.front() == '\n' || t.front() == '\r')) t.remove_prefix(1);
+    while (!t.empty() && (t.back() == ' ' || t.back() == '\t' || t.back() == '\n' || t.back() == '\r')) t.remove_suffix(1);
+    return t;
+}
+// A whole finite number (ADR-1408: no trailing text).
+std::optional<double> whole_number(std::string_view t) noexcept {
+    if (!t.empty() && t.front() == '+') t.remove_prefix(1);
+    double d = 0;
+    const auto [end, ec] = std::from_chars(t.data(), t.data() + t.size(), d);
+    if (ec != std::errc{} || end != t.data() + t.size() || !std::isfinite(d)) return std::nullopt;
+    return d;
+}
+} // namespace
+
+Result<std::vector<CurvePoint>> parse_css_linear(std::string_view text) {
+    std::string_view t = trim(text);
+    if (t.starts_with("linear(")) {
+        if (!t.ends_with(")")) return make_error(ErrorCode::ParseError, "linear( needs a closing )");
+        t = trim(t.substr(7, t.size() - 8));
+    }
+    struct Stop {
+        double y;
+        std::optional<double> x;
+    };
+    std::vector<Stop> stops;
+    std::size_t stop_no = 0;
+    while (true) {
+        const std::size_t comma = t.find(',');
+        const std::string_view item = trim(t.substr(0, comma));
+        ++stop_no;
+        if (item.empty()) return make_error(ErrorCode::ParseError, std::format("stop {} is empty", stop_no));
+        std::optional<double> y;
+        std::vector<double> xs;
+        std::string_view rest = item;
+        while (!rest.empty()) {
+            const std::size_t sp = rest.find_first_of(" \t");
+            const std::string_view tok = rest.substr(0, sp);
+            rest = sp == std::string_view::npos ? std::string_view{} : trim(rest.substr(sp));
+            if (tok.ends_with('%')) {
+                const auto pct = whole_number(tok.substr(0, tok.size() - 1));
+                if (!pct) return make_error(ErrorCode::ParseError, std::format("stop {}: '{}' is not a percentage", stop_no, tok));
+                if (*pct < 0 || *pct > 100) return make_error(ErrorCode::ParseError, std::format("stop {}: {} is outside 0% to 100%", stop_no, tok));
+                xs.push_back(*pct / 100.0);
+            } else {
+                const auto num = whole_number(tok);
+                if (!num || y) return make_error(ErrorCode::ParseError, std::format("stop {}: expected one number and up to two percentages, got '{}'", stop_no, item));
+                y = num;
+            }
+        }
+        if (!y || xs.size() > 2) return make_error(ErrorCode::ParseError, std::format("stop {}: expected one number and up to two percentages, got '{}'", stop_no, item));
+        if (xs.empty()) stops.push_back({*y, std::nullopt});
+        for (const double x : xs) stops.push_back({*y, x});
+        if (stops.size() > kCurveMaxPoints) return make_error(ErrorCode::ParseError, std::format("more than {} points", kCurveMaxPoints));
+        if (comma == std::string_view::npos) break;
+        t = t.substr(comma + 1);
+    }
+    if (stops.size() < 2) return make_error(ErrorCode::ParseError, "linear() needs at least two stops");
+    // CSS Easing Functions Level 2, "create a linear easing function": the first input defaults to
+    // 0, the last to the largest input so far (at least 1), inputs never go back, and runs of
+    // missing inputs are spread evenly between their neighbours.
+    if (!stops.front().x) stops.front().x = 0.0;
+    double largest = 0.0;
+    for (std::size_t i = 0; i + 1 < stops.size(); ++i)
+        if (stops[i].x) largest = std::max(largest, *stops[i].x), stops[i].x = largest;
+    if (!stops.back().x) stops.back().x = std::max(1.0, largest);
+    else stops.back().x = std::max(*stops.back().x, largest);
+    for (std::size_t i = 1; i < stops.size();) {
+        if (stops[i].x) { ++i; continue; }
+        std::size_t j = i;
+        while (!stops[j].x) ++j; // the last stop always has an input
+        const double x0 = *stops[i - 1].x, x1 = *stops[j].x;
+        for (std::size_t k = i; k < j; ++k) stops[k].x = x0 + (x1 - x0) * static_cast<double>(k - i + 1) / static_cast<double>(j - i + 1);
+        i = j;
+    }
+    std::vector<CurvePoint> out;
+    out.reserve(stops.size());
+    for (const Stop& st : stops) {
+        if (!(std::abs(st.y) <= std::numeric_limits<float>::max())) return make_error(ErrorCode::ParseError, "a number is too large");
+        out.push_back({static_cast<float>(*st.x), static_cast<float>(st.y)});
+    }
+    return out;
+}
+
+std::string format_css_linear(const std::vector<CurvePoint>& points) {
+    std::string out;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        if (i) out += ", ";
+        // Doubles hold float * 100 exactly, so "{}" (shortest round trip) reads back to the same float.
+        out += std::format("{} {}%", static_cast<double>(points[i][1]), static_cast<double>(points[i][0]) * 100.0);
+    }
+    return out;
+}
+
 float curve_ease(CurveInterp i, float s) noexcept {
     const double x = std::isfinite(s) ? std::clamp(static_cast<double>(s), 0.0, 1.0) : 0.0;
     switch (i) {
@@ -223,6 +381,8 @@ float curve_ease(CurveInterp i, float s) noexcept {
     case CurveInterp::Cubic: return static_cast<float>(x * x * (3 - 2 * x));
     case CurveInterp::Steps: return curve_steps(1, CurveStepJump::End, s);
     case CurveInterp::CubicBezier: return curve_cubic_bezier(kCurveDefaultBezier, s);
+    case CurveInterp::Points: return static_cast<float>(x); // linear(0, 1)
+    case CurveInterp::Spring: return curve_spring(kCurveDefaultSpring[0], kCurveDefaultSpring[1], s);
     default: break;
     }
     const int n = static_cast<int>(i) - static_cast<int>(CurveInterp::EaseInSine);
@@ -372,6 +532,20 @@ bool is_curve_channel_name(std::string_view name) noexcept {
     return std::all_of(name.begin(), name.end(), [&](char c) { return alpha(c) || (c >= '0' && c <= '9'); });
 }
 
+namespace {
+bool points_valid(const std::vector<CurvePoint>& pts) noexcept {
+    float prev = 0.0f;
+    for (const CurvePoint& p : pts) {
+        if (!std::isfinite(p[1]) || !(p[0] >= prev && p[0] <= 1.0f)) return false;
+        prev = p[0];
+    }
+    return true;
+}
+bool spring_valid(const std::array<float, 2>& sp) noexcept {
+    return sp[0] >= kCurveMinDamping && sp[0] <= kCurveMaxDamping && sp[1] >= kCurveMinFrequency && sp[1] <= kCurveMaxFrequency;
+}
+} // namespace
+
 std::vector<std::string> Curve::problems() const {
     std::vector<std::string> out;
     if (channels.empty()) out.emplace_back("a curve needs at least one channel");
@@ -393,6 +567,13 @@ std::vector<std::string> Curve::problems() const {
                      (!std::ranges::all_of(k.bezier, [](float v) { return std::isfinite(v); }) || !(k.bezier[0] >= 0 && k.bezier[0] <= 1) ||
                       !(k.bezier[2] >= 0 && k.bezier[2] <= 1)))
                 out.push_back(std::format("channel '{}': key {} has a cubic bezier whose x1 or x2 is outside 0 to 1", c.name, i + 1));
+            else if (k.interp == CurveInterp::Points && (k.points.size() < 2 || k.points.size() > kCurveMaxPoints))
+                out.push_back(std::format("channel '{}': key {} needs 2 to {} points", c.name, i + 1, kCurveMaxPoints));
+            else if (k.interp == CurveInterp::Points && !points_valid(k.points))
+                out.push_back(std::format("channel '{}': key {} has points whose x leaves 0 to 1, goes back or is not finite", c.name, i + 1));
+            else if (k.interp == CurveInterp::Spring && !spring_valid(k.spring))
+                out.push_back(std::format("channel '{}': key {} needs a spring damping of {} to {} and {} to {} oscillations", c.name, i + 1,
+                                          kCurveMinDamping, kCurveMaxDamping, kCurveMinFrequency, kCurveMaxFrequency));
             else if (i > 0 && !(k.time - c.keys[i - 1].time > kSameTime))
                 out.push_back(std::format("channel '{}': keys {} and {} are at the same time {} (move or delete one)", c.name, i, i + 1, k.time));
         }
@@ -479,6 +660,29 @@ Result<Curve> parse_curve(std::string_view text, std::string_view name) {
                             return make_error(ErrorCode::ParseError, kw + ": 'bezier' must be four finite numbers [x1, y1, x2, y2]");
                         k.bezier[j] = e.as_float();
                     }
+                }
+            }
+            // CSS linear() points and spring parameters (ADR-1440), likewise kept only for their mode.
+            if (k.interp == CurveInterp::Points) {
+                if (const json::Value* pts = ko.find("points")) {
+                    if (!pts->is_array() || pts->size() < 2 || pts->size() > kCurveMaxPoints)
+                        return make_error(ErrorCode::ParseError, std::format("{}: 'points' must be 2 to {} [x, y] pairs", kw, kCurveMaxPoints));
+                    k.points.clear();
+                    for (std::size_t j = 0; j < pts->size(); ++j) {
+                        const json::Value& e = (*pts)[j];
+                        if (!e.is_array() || e.size() != 2 || !e[0].is_number() || !e[1].is_number() || !std::isfinite(e[0].as_float()) ||
+                            !std::isfinite(e[1].as_float()))
+                            return make_error(ErrorCode::ParseError, std::format("{}: point {} must be two finite numbers [x, y]", kw, j + 1));
+                        k.points.push_back({e[0].as_float(), e[1].as_float()});
+                    }
+                }
+            }
+            if (k.interp == CurveInterp::Spring) {
+                if (const json::Value* sp = ko.find("spring")) {
+                    if (!sp->is_array() || sp->size() != 2 || !(*sp)[0].is_number() || !(*sp)[1].is_number() ||
+                        !std::isfinite((*sp)[0].as_float()) || !std::isfinite((*sp)[1].as_float()))
+                        return make_error(ErrorCode::ParseError, kw + ": 'spring' must be two numbers [damping, oscillations]");
+                    k.spring = {(*sp)[0].as_float(), (*sp)[1].as_float()};
                 }
             }
             c.keys.push_back(k);

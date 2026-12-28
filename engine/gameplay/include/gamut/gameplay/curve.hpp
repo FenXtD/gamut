@@ -34,6 +34,13 @@
 // jump-none and jump-both; default end), and `cubic_bezier` follows the CSS cubic-bezier(x1, y1,
 // x2, y2) timing curve given by `bezier: [x1, y1, x2, y2]` (x1 and x2 in [0, 1], y free, so it may
 // overshoot; default [0.25, 0.1, 0.25, 1], CSS's `ease`). Both ignore tangents and weights.
+//
+// Two more follow ADR-1440. `points` is CSS linear(): `points: [[x, y], ...]` lists the segment's
+// progress y at time fractions x (x from 0 to 1, never decreasing; y free, so it may overshoot) and
+// joins them with straight lines, as browsers sample spring and bounce timings. `spring` is a damped
+// spring settling on the next key: `spring: [damping, frequency]`, the damping ratio (below 1
+// rings, 1 is critical, above 1 creeps) and the undamped oscillations per segment; the spring's
+// remaining distance at the segment's end is blended out over the segment, so it meets the next key.
 #pragma once
 #include "gamut/core/result.hpp"
 
@@ -75,8 +82,11 @@ enum class CurveInterp : std::uint8_t {
     // Parametric CSS easings (ADR-1417), shaped by the key's `steps`/`jump` and `bezier` fields.
     Steps,       // CSS steps(n, jump)
     CubicBezier, // CSS cubic-bezier(x1, y1, x2, y2)
+    // ADR-1440, shaped by the key's `points` and `spring` fields.
+    Points, // CSS linear(): straight lines through (x, y) progress points
+    Spring, // a damped spring: damping ratio and oscillations per segment
 };
-inline constexpr std::size_t kCurveInterpCount = static_cast<std::size_t>(CurveInterp::CubicBezier) + 1;
+inline constexpr std::size_t kCurveInterpCount = static_cast<std::size_t>(CurveInterp::Spring) + 1;
 // Where a Steps segment jumps (CSS's step position).
 enum class CurveStepJump : std::uint8_t {
     End,   // jump-end: hold the start value for the first step, reach the end value at the segment's end
@@ -87,7 +97,17 @@ enum class CurveStepJump : std::uint8_t {
 inline constexpr std::uint32_t kCurveMaxSteps = 10000;
 // CSS's `ease`, the default cubic-bezier.
 inline constexpr std::array<float, 4> kCurveDefaultBezier{0.25f, 0.1f, 0.25f, 1.0f};
-// True for the easing segments (everything after Cubic, including Steps and CubicBezier).
+// Points segments (ADR-1440): at least 2 and at most this many points.
+inline constexpr std::size_t kCurveMaxPoints = 256;
+using CurvePoint = std::array<float, 2>; // x (time fraction in [0, 1]), y (progress)
+// CSS linear(0, 1): a straight line, the default for a new Points segment.
+inline constexpr std::array<CurvePoint, 2> kCurveDefaultPoints{{{0.0f, 0.0f}, {1.0f, 1.0f}}};
+// Spring segments (ADR-1440): damping ratio in [kCurveMinDamping, kCurveMaxDamping] and
+// oscillations per segment in [kCurveMinFrequency, kCurveMaxFrequency].
+inline constexpr float kCurveMinDamping = 0.01f, kCurveMaxDamping = 20.0f;
+inline constexpr float kCurveMinFrequency = 0.05f, kCurveMaxFrequency = 100.0f;
+inline constexpr std::array<float, 2> kCurveDefaultSpring{0.4f, 2.0f};
+// True for the easing segments (everything after Cubic, including the parametric ones).
 [[nodiscard]] constexpr bool is_curve_easing(CurveInterp i) noexcept { return i > CurveInterp::Cubic; }
 // The easing's progress at `s` in [0, 1] (s is clamped): 0 at s = 0 and 1 at s = 1. Constant gives
 // 0 until s reaches 1, Linear gives s, and Cubic (which needs slopes) gives the smoothstep.
@@ -97,6 +117,20 @@ inline constexpr std::array<float, 4> kCurveDefaultBezier{0.25f, 0.1f, 0.25f, 1.
 [[nodiscard]] float curve_steps(std::uint32_t n, CurveStepJump jump, float s) noexcept;
 // CSS cubic-bezier(x1, y1, x2, y2) at `s` in [0, 1] (clamped); x1 and x2 are clamped to [0, 1].
 [[nodiscard]] float curve_cubic_bezier(const std::array<float, 4>& p, float s) noexcept;
+// CSS linear() through `points` at `s` in [0, 1] (clamped): the y on the straight line between the
+// points around s; where several points share an x, the last one wins (a jump). Points are assumed
+// valid (see Curve::problems); fewer than two give s.
+[[nodiscard]] float curve_points(const std::vector<CurvePoint>& points, float s) noexcept;
+// A damped spring from 0 to 1 at `s` in [0, 1] (clamped), exactly 0 at s = 0 and 1 at s = 1;
+// damping and frequency are clamped to their ranges.
+[[nodiscard]] float curve_spring(float damping, float frequency, float s) noexcept;
+// Reads the argument list of a CSS linear() easing ("0, 0.25 75%, 1", with or without the
+// surrounding `linear(...)`) into points, filling missing inputs as CSS does (the first is 0, the
+// last 1, runs between known inputs are spread evenly, and an input below an earlier one is raised
+// to it); a stop with two percentages is two points. Fails with a message on bad syntax.
+[[nodiscard]] Result<std::vector<CurvePoint>> parse_css_linear(std::string_view text);
+// Writes points as a CSS linear() argument list ("0, 0.25 75%, 1 100%") that parse_css_linear reads back.
+[[nodiscard]] std::string format_css_linear(const std::vector<CurvePoint>& points);
 // How a key's slopes are chosen (the same rules as sequencer tangents, ADR-0190).
 enum class CurveTangent : std::uint8_t {
     Auto,   // from the neighbouring keys, flat at peaks and limited so the curve does not
@@ -134,6 +168,8 @@ struct CurveKey {
     std::uint32_t steps{1};                       // Steps segments: the number of steps (ADR-1417)
     CurveStepJump jump{CurveStepJump::End};       // Steps segments: where the jumps fall
     std::array<float, 4> bezier{kCurveDefaultBezier}; // CubicBezier segments: x1, y1, x2, y2
+    std::vector<CurvePoint> points = std::vector<CurvePoint>(kCurveDefaultPoints.begin(), kCurveDefaultPoints.end()); // Points segments (ADR-1440)
+    std::array<float, 2> spring{kCurveDefaultSpring};    // Spring segments: damping ratio, oscillations
     [[nodiscard]] bool weighted() const noexcept { return in_weight != kCurveDefaultWeight || out_weight != kCurveDefaultWeight; }
     bool operator==(const CurveKey&) const = default;
 };
@@ -172,7 +208,7 @@ public:
     // Earliest first key and latest last key over all channels; nullopt without keys.
     [[nodiscard]] std::optional<std::pair<float, float>> range() const noexcept;
     // Every problem (channel count and names, key order, non-finite numbers, weights outside
-    // (0, 1], step counts, bezier x outside [0, 1]), each starting with
+    // (0, 1], step counts, bezier x outside [0, 1], points and spring parameters), each starting with
     // the channel name. Empty when the curve is valid.
     [[nodiscard]] std::vector<std::string> problems() const;
     bool operator==(const Curve&) const = default;

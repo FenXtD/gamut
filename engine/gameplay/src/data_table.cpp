@@ -130,6 +130,28 @@ std::optional<DataVector> to_color(std::string_view s) {
     return v;
 }
 
+// "#RRGGBBAA" or "#RRGGBB" (sRGB colour decoded to linear, alpha straight and linear; 1 when left
+// out) or four non-negative linear numbers with alpha from 0 to 1 (ADR-1441).
+std::optional<DataRgba> to_rgba(std::string_view s) {
+    s = trim(s);
+    if (s.starts_with('#')) {
+        if (s.size() != 7 && s.size() != 9) return std::nullopt;
+        DataRgba v{0, 0, 0, 1};
+        for (std::size_t k = 0; k < (s.size() - 1) / 2; ++k) {
+            const int hi = hex_digit(s[1 + 2 * k]), lo = hex_digit(s[2 + 2 * k]);
+            if (hi < 0 || lo < 0) return std::nullopt;
+            const float byte = static_cast<float>(hi * 16 + lo) / 255.0f;
+            v[k] = k < 3 ? static_cast<double>(srgb_decode(byte)) : static_cast<double>(byte);
+        }
+        return v;
+    }
+    const auto n = to_numbers(s);
+    if (!n || n->size() != 4) return std::nullopt;
+    const DataRgba v{(*n)[0], (*n)[1], (*n)[2], (*n)[3]};
+    if (v[0] < 0 || v[1] < 0 || v[2] < 0 || !(v[3] >= 0 && v[3] <= 1)) return std::nullopt;
+    return v;
+}
+
 std::vector<std::string> to_list(std::string_view s) {
     std::vector<std::string> out;
     if (trim(s).empty()) return out;
@@ -176,13 +198,14 @@ const char* to_string(DataType type) noexcept {
     case DataType::Color: return "color";
     case DataType::List: return "list";
     case DataType::Numbers: return "numbers";
+    case DataType::Rgba: return "rgba";
     }
     return "string";
 }
 
 std::optional<DataType> parse_data_type(std::string_view name) noexcept {
     for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
-                             DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers})
+                             DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers, DataType::Rgba})
         if (name == to_string(t)) return t;
     if (name == "float") return DataType::Number;
     if (name == "integer") return DataType::Int;
@@ -235,6 +258,11 @@ Status check_data_cell(DataType type, std::string_view text) {
         if (!to_numbers(text))
             return make_error(ErrorCode::InvalidArgument, std::format("expects numbers separated by ; such as 10;25;60, got '{}'", text));
         return {};
+    case DataType::Rgba:
+        if (!trim(text).empty() && !to_rgba(text))
+            return make_error(ErrorCode::InvalidArgument,
+                              std::format("expects a colour with alpha such as #FF880080 or 1;0.5;0;0.5 (alpha 0 to 1), got '{}'", text));
+        return {};
     }
     return {};
 }
@@ -251,6 +279,7 @@ DataValue data_value(DataType type, std::string_view text) {
     case DataType::Color: return to_color(text).value_or(DataVector{0, 0, 0});
     case DataType::List: return to_list(text);
     case DataType::Numbers: return to_numbers(text).value_or(std::vector<double>{});
+    case DataType::Rgba: return to_rgba(text).value_or(DataRgba{0, 0, 0, 0});
     }
     return std::string(text);
 }
@@ -404,7 +433,7 @@ Result<DataTable> parse_data_table(std::string_view text, std::string_view name)
             const auto parsed = parse_data_type(type);
             if (!parsed)
                 return make_error(ErrorCode::InvalidArgument,
-                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list or numbers)", name, lines[0], col.name, type));
+                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list, numbers or rgba)", name, lines[0], col.name, type));
             col.type = *parsed;
         }
         t.columns.push_back(std::move(col));
