@@ -14568,3 +14568,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/core/cli_tests.cpp` (`gamut_core_tests`): `30x`, `0x10`, `nan`, `inf`, `-inf`, `1e999`, ` 5` and `abc` give the fallback, and `--n=-2.5e1` gives -25.
 
 **Consequences:** A mistyped number falls back to the option's default instead of a partial or non-finite value. Options still do not report a bad number as an error, and negative values given to unsigned options are left to each caller.
+
+### ADR-1393: JSON rejects unpaired low surrogates
+
+**Status:** Accepted
+
+**Context:** `json::parse` rejected a `\uD800`-`\uDBFF` escape with no low surrogate after it, but accepted a lone `\uDC00`-`\uDFFF` escape and encoded it as the three bytes `ED B0 80`-`ED BF BF`. Those bytes are not valid UTF-8, so the string then failed or mis-rendered in the text shaper, the localization exporters and any other strict UTF-8 consumer.
+
+**Decision:** A low-surrogate escape that does not follow a high surrogate fails with "unpaired surrogate", the same error as the high-surrogate case. Valid pairs are unchanged.
+
+**Tests:** `json: unpaired surrogates of either kind are rejected` in tests/core/json_tests.cpp.
+
+**Consequences:** Every string the parser produces is valid UTF-8. A document containing a lone low surrogate escape, which no Gamut writer emits, now fails to load with a clear error instead of loading corrupt text.

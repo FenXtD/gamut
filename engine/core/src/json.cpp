@@ -395,6 +395,12 @@ private:
             case 'u': {
                 std::uint32_t cp = 0;
                 if (!parse_hex4(cp)) return false;
+                // A low surrogate with no high surrogate before it would decode to invalid UTF-8
+                // (ADR-1393), so it is rejected like an unpaired high surrogate.
+                if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                    set_error("unpaired surrogate");
+                    return false;
+                }
                 if (cp >= 0xD800 && cp <= 0xDBFF) {
                     std::uint32_t lo = 0;
                     if (pos_ + 2 > text_.size() || text_[pos_] != '\\' || text_[pos_ + 1] != 'u') {

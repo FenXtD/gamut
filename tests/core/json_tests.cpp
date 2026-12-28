@@ -217,3 +217,13 @@ TEST_CASE("json: non-finite numbers are written as null, keeping the document va
         CHECK((*back)["vec"].as_array()[1].as_number() == 2.0);
     }
 }
+
+TEST_CASE("json: unpaired surrogates of either kind are rejected") {
+    CHECK_FALSE(json::parse("\"\\uD800\""));
+    CHECK_FALSE(json::parse("\"\\uDC00\""));
+    CHECK_FALSE(json::parse("\"a\\uDFFFb\""));
+    CHECK_FALSE(json::parse("\"\\uDC00\\uD800\""));
+    auto pair = json::parse("\"\\uD83D\\uDE00\"");
+    REQUIRE(pair);
+    CHECK(pair->as_string() == "\xF0\x9F\x98\x80");
+}
