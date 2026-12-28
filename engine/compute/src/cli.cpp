@@ -3,6 +3,7 @@
 #include "gamut/compute/compute.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <format>
 #include <ostream>
@@ -13,6 +14,15 @@
 namespace gamut::compute {
 
 namespace {
+// Whole-string integer in [lo, hi]: atoi took "1h" as 1, wrapped "-5" through uint32 and was
+// undefined on overflow (ADR-1409).
+template <typename T> bool parse_flag(const std::string& text, std::int64_t lo, std::int64_t hi, T& out) {
+    std::int64_t v = 0;
+    const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
+    if (text.empty() || r.ec != std::errc{} || r.ptr != text.data() + text.size() || v < lo || v > hi) return false;
+    out = static_cast<T>(v);
+    return true;
+}
 void usage_text(std::ostream& err) {
     err << (
         "usage: gamut-compute [--store DIR] [--local-only] [--direct-downloads] <command> ...\n"
@@ -122,11 +132,17 @@ int run_cli(const std::vector<std::string>& a, std::ostream& out, std::ostream& 
                 spec.params.set(v->substr(0, eq), parsed ? *parsed : json::Value{v->substr(eq + 1)});
                 ++i;
             } else if (f == "--provider") spec.provider = *v, ++i;
-            else if (f == "--priority") spec.priority = std::atoi(v->c_str()), ++i;
-            else if (f == "--max-runtime") spec.requirements.max_runtime_s = static_cast<std::uint32_t>(std::atoi(v->c_str())), ++i;
-            else if (f == "--attempts") spec.max_attempts = static_cast<std::uint32_t>(std::max(1, std::atoi(v->c_str()))), ++i;
-            else if (f == "--label") spec.label = *v, ++i;
-            else if (f == "--wait") wait_s = std::atoll(v->c_str()), ++i;
+            else if (f == "--priority" || f == "--max-runtime" || f == "--attempts" || f == "--wait") {
+                const bool ok = f == "--priority"      ? parse_flag(*v, -1000000, 1000000, spec.priority)
+                                : f == "--max-runtime" ? parse_flag(*v, 1, 0xFFFFFFFF, spec.requirements.max_runtime_s)
+                                : f == "--attempts"    ? parse_flag(*v, 1, 1000, spec.max_attempts)
+                                                       : parse_flag(*v, 0, 365LL * 24 * 3600, wait_s);
+                if (!ok) {
+                    err << "gamut-compute: " << f << " needs a whole number, got '" << *v << "'\n";
+                    return 2;
+                }
+                ++i;
+            } else if (f == "--label") spec.label = *v, ++i;
             else return usage_text(err), 2;
         }
         auto job = sched.submit(spec);
@@ -182,8 +198,12 @@ int run_cli(const std::vector<std::string>& a, std::ostream& out, std::ostream& 
     if (cmd == "wait") {
         std::int64_t timeout = 3600, poll = 20;
         for (std::size_t k = i + 1; k + 1 < a.size(); k += 2) {
-            if (a[k] == "--timeout") timeout = std::atoll(a[k + 1].c_str());
-            else if (a[k] == "--poll") poll = std::atoll(a[k + 1].c_str());
+            // Bounded so seconds-to-nanoseconds in Scheduler::wait cannot overflow (ADR-1409).
+            if ((a[k] == "--timeout" && !parse_flag(a[k + 1], 0, 365LL * 24 * 3600, timeout)) ||
+                (a[k] == "--poll" && !parse_flag(a[k + 1], 1, 24 * 3600, poll))) {
+                err << "gamut-compute: " << a[k] << " needs a whole number, got '" << a[k + 1] << "'\n";
+                return 2;
+            }
         }
         auto done = sched.wait(id, timeout, poll, [&out](const Job& j) { print_job(out, j); });
         if (!done) return err << "gamut-compute: " << done.error().message << "\n", 1;

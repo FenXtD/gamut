@@ -14763,3 +14763,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `library_tests` covers `&#65abc;`, `&# 65;`, `&#-1;`, `&#x;` and `&#65;&#x41;`.
 
 **Consequences:** Malformed references are kept verbatim, as browsers do, instead of being half-decoded. Console typos produce the usage message instead of a surprise frame count.
+
+### ADR-1409: gamut-compute number flags are parsed whole and bounded
+
+**Status:** Accepted
+
+**Context:** `gamut-compute submit` read `--priority`, `--max-runtime`, `--attempts` and `--wait` with `atoi`/`atoll`, and `wait` read `--timeout` and `--poll` the same way. `--max-runtime 1h` silently became 1 second. `--max-runtime -5` wrapped through uint32 to about 136 years. `--attempts abc` became 1, and overflow is undefined behaviour in `atoi`. A huge `--timeout` also overflowed the seconds-to-nanoseconds conversion in `Scheduler::wait`, so the wait ended at once.
+
+**Decision:** Each flag goes through one `parse_flag` helper. It requires `std::from_chars` to consume the whole value and checks a range: priority ±1,000,000, max runtime 1 to 2^32-1 s, attempts 1 to 1000, wait and timeout 0 to one year, poll 1 s to one day. A bad value prints `<flag> needs a whole number, got '<value>'` and exits with status 2, like other usage errors.
+
+**Tests:** `compute: the command line runs a local job end to end` rejects `1h`, `-5`, an empty string and a 20-digit number for `--max-runtime`, `--attempts` and `wait --timeout`.
+
+**Consequences:** Typos no longer submit jobs with surprise limits. Valid commands behave as before.

@@ -818,6 +818,15 @@ TEST_CASE("compute: the command line runs a local job end to end") {
     CHECK(run_cli({"--store", store, "--local-only", "log", id}, out, err) == 0);
     CHECK(out.str().find("succeeded on local") != std::string::npos);
     CHECK(run_cli({"--store", store, "--local-only", "submit", "texture.upscale", "--param", "noequals"}, out, err) == 2);
+    // Numbers must be whole and in range: atoi read "1h" as 1 and wrapped "-5" (ADR-1409).
+    for (const char* bad : {"1h", "-5", "", "99999999999999999999"}) {
+        CAPTURE(bad);
+        std::ostringstream o, e;
+        CHECK(run_cli({"--store", store, "--local-only", "submit", "texture.upscale", "--max-runtime", bad}, o, e) == 2);
+        CHECK(e.str().find("--max-runtime needs a whole number") != std::string::npos);
+        CHECK(run_cli({"--store", store, "--local-only", "submit", "texture.upscale", "--attempts", bad}, o, e) == 2);
+        CHECK(run_cli({"--store", store, "--local-only", "wait", id, "--timeout", bad}, o, e) == 2);
+    }
     CHECK(run_cli({"--store", store, "--local-only", "status", "nope"}, out, err) == 1);
     {
         // Help never submits: neither `submit --help` nor a flag where the workload goes queues a job.
