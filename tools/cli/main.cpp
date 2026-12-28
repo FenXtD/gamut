@@ -4035,7 +4035,7 @@ int cmd_find(const std::vector<std::string>& a) {
                      r->files_matched, r->files_searched, r->truncated ? " (stopped at --max)" : "");
     }
     if (r->lines_skipped > 0)
-        std::fprintf(stderr, "skipped %zu line%s too long for a regular expression (over 16 KiB)\n", r->lines_skipped,
+        std::fprintf(stderr, "skipped %zu line%s too complex for the regular expression (it gave up)\n", r->lines_skipped,
                      r->lines_skipped == 1 ? "" : "s");
     if (p.has("replace")) {
         if (!p.has("write")) {

@@ -1,31 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/core/text_search.hpp"
 
+#include "gamut/core/regex.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <format>
 #include <functional>
 #include <optional>
-#include <regex>
 #include <unordered_map>
 #include <system_error>
 #include <utility>
-
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#elif !defined(__EMSCRIPTEN__)
-#include <pthread.h>
-#define GAMUT_TEXT_SEARCH_PTHREAD 1
-#endif
 
 namespace gamut::text_search {
 
@@ -33,70 +20,6 @@ namespace {
 
 constexpr std::size_t kContext = 400; // bytes of a long line kept around a match
 constexpr std::size_t kSniff = 8192;  // bytes checked for NUL to tell binary files
-// std::regex matches recursively, one stack frame chain per character consumed (ADR-1431):
-// "(a|b)*c" needs about 400 bytes of stack per character of the line in a debug build and
-// nested groups more. Regular expressions therefore run on a thread with a large stack and
-// skip lines longer than this, reporting them, instead of overflowing the stack.
-constexpr std::size_t kMaxRegexLine = 16 * 1024;
-constexpr std::size_t kRegexStack = 128u << 20;
-
-// Runs fn() on a thread with a kRegexStack stack and returns its result; runs it in place
-// when no such thread can be started.
-template <typename Fn> auto on_deep_stack(Fn&& fn) -> decltype(fn()) {
-    using R = decltype(fn());
-    struct Job {
-        Fn* fn;
-        std::optional<R> result;
-        std::exception_ptr error;
-        void run() {
-            try {
-                result.emplace((*fn)());
-            } catch (...) {
-                error = std::current_exception();
-            }
-        }
-    } job{&fn, std::nullopt, nullptr};
-    bool ran = false;
-#if defined(_WIN32)
-    auto entry = [](LPVOID p) -> DWORD {
-        static_cast<Job*>(p)->run();
-        return 0;
-    };
-    if (HANDLE h = CreateThread(nullptr, kRegexStack, entry, &job, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)) {
-        WaitForSingleObject(h, INFINITE);
-        CloseHandle(h);
-        ran = true;
-    }
-#elif defined(GAMUT_TEXT_SEARCH_PTHREAD)
-    pthread_attr_t attr;
-    if (pthread_attr_init(&attr) == 0) {
-        pthread_t t;
-        auto entry = [](void* p) -> void* {
-            static_cast<Job*>(p)->run();
-            return nullptr;
-        };
-        if (pthread_attr_setstacksize(&attr, kRegexStack) == 0 && pthread_create(&t, &attr, entry, &job) == 0) {
-            pthread_join(t, nullptr);
-            ran = true;
-        }
-        pthread_attr_destroy(&attr);
-    }
-#endif
-    if (!ran) job.run();
-    if (job.error) std::rethrow_exception(job.error);
-    return std::move(*job.result);
-}
-
-thread_local bool t_deep = false; // this thread already runs on_deep_stack
-
-// Marks the thread as deep for the call it wraps.
-struct DeepScope {
-    DeepScope() noexcept { t_deep = true; }
-    ~DeepScope() { t_deep = false; }
-    DeepScope(const DeepScope&) = delete;
-    DeepScope& operator=(const DeepScope&) = delete;
-};
-
 bool word_char(char c) noexcept {
     const auto u = static_cast<unsigned char>(c);
     return (u >= '0' && u <= '9') || (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || u == '_' || u >= 0x80;
@@ -260,7 +183,7 @@ const std::vector<char32_t>& fold_class(char32_t c) {
     return it == classes.end() ? none : it->second;
 }
 
-// "\xNN" for one byte of a std::regex pattern.
+// "\xNN" for one byte of a gamut::regex pattern.
 void append_byte(std::string& out, unsigned v) {
     static constexpr char kHex[] = "0123456789abcdef";
     out += "\\x";
@@ -321,7 +244,7 @@ void utf8_range(std::vector<std::string>& alts, char32_t lo, char32_t hi) {
 }
 
 // `\xNN` or `\uNNNN` at pattern[at] (the backslash): the code point it names and the
-// escape's length, or 0 (ADR-1455). ECMAScript means code points by them; std::regex on bytes
+// escape's length, or 0 (ADR-1455). ECMAScript means code points by them; gamut::regex on bytes
 // would match a single byte, so they are rewritten like the letter itself.
 std::size_t hex_escape(std::string_view pattern, std::size_t at, char32_t& c) {
     if (at + 1 >= pattern.size()) return 0;
@@ -334,7 +257,7 @@ std::size_t hex_escape(std::string_view pattern, std::size_t at, char32_t& c) {
         if (d < 0) return 0;
         v = v * 16 + static_cast<char32_t>(d);
     }
-    if (v >= 0xD800 && v < 0xE000) return 0; // a lone surrogate: left to std::regex
+    if (v >= 0xD800 && v < 0xE000) return 0; // a lone surrogate: left to gamut::regex
     c = v;
     return 2 + digits;
 }
@@ -370,7 +293,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
                 at += len;
                 return h;
             }
-            if (std::isalnum(e)) { // \d \w \s \xNN \uNNNN \cX ...: left to std::regex
+            if (std::isalnum(e)) { // \d \w \s \xNN \uNNNN \cX ...: left to gamut::regex
                 is_cp = false;
                 return 0;
             }
@@ -396,7 +319,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
         bool is_cp = false;
         std::size_t at = i;
         const char32_t lo = literal(at, is_cp);
-        if (!is_cp) { // an escape std::regex reads: copied with its next character
+        if (!is_cp) { // an escape gamut::regex reads: copied with its next character
             const std::size_t len = std::min<std::size_t>(2, pattern.size() - i);
             ascii.append(pattern.substr(i, len));
             i += len;
@@ -423,7 +346,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
         }
     }
     if (fold_case) {
-        // Case variants of every letter in the class, the ASCII ones for std::regex's icase.
+        // Case variants of every letter in the class, the ASCII ones for gamut::regex's icase.
         for (const auto& [lo, hi] : all) {
             if (hi - lo > 0x30000) continue; // a whole-plane range already covers its cases
             for (char32_t c = lo; c <= hi; ++c) {
@@ -436,7 +359,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
             }
         }
     }
-    if (!closed) { // unterminated: std::regex reports it
+    if (!closed) { // unterminated: gamut::regex reports it
         out.append(pattern.substr(open, i - open));
         return;
     }
@@ -472,7 +395,7 @@ void rewrite_class(std::string_view pattern, std::size_t& i, bool fold_case, std
     else out += set;
 }
 
-// A regular expression that reads UTF-8 by code point (ADR-1447, ADR-1455). std::regex works
+// A regular expression that reads UTF-8 by code point (ADR-1447, ADR-1455). gamut::regex works
 // on bytes and its icase flag folds ASCII only. Outside a [character class], a letter outside
 // ASCII becomes a group, so a following quantifier takes the whole letter, and with `fold_case`
 // the group lists every spelling that folds like it, as a plain search does: "é" turns into
@@ -577,37 +500,34 @@ bool at_word_edges(std::string_view line, std::size_t pos, std::size_t len) noex
 
 // A compiled query: a regular expression or a (possibly lowercased) needle.
 struct Matcher {
-    std::optional<std::regex> re;
+    std::optional<regex::Regex> re;
     std::string needle;
     std::u32string folded_needle; // when !match_case (ADR-1201)
     bool match_case{false};
     bool whole_word{false};
-    mutable std::size_t lines_skipped{0}; // regular expression: lines too long or too complex to match
+    mutable std::size_t lines_skipped{0}; // regular expression: lines too complex to match
 
-    // Calls fn(pos, len, regex match or nullptr) for each match in `line`, left to right, not
+    // Calls fn(pos, len, regex match or nullptr, start of its "$`") for each match in `line`, left to right, not
     // overlapping. Stops when fn returns false.
     template <typename Fn> bool each(std::string_view line, Fn&& fn) const {
         if (re) {
-            if (line.size() > kMaxRegexLine) {
+            // The matches are found before any is reported, so a line the engine gives up on
+            // (its step budget ran out, ADR-1474) reports none rather than some.
+            std::vector<regex::Captures> found;
+            const auto r = re->each(line, [&](const regex::Captures& c) {
+                found.push_back(c);
+                return true;
+            });
+            if (r == regex::Outcome::GaveUp) {
                 ++lines_skipped;
                 return true;
             }
-            // The matches are found before any is reported, so a line whose matching fails
-            // (MSVC throws error_stack or error_complexity) reports none rather than some.
-            std::vector<std::cmatch> found;
-            try {
-                std::cregex_iterator it(line.data(), line.data() + line.size(), *re), end;
-                for (; it != end; ++it) found.push_back(*it);
-            } catch (const std::regex_error&) {
-                ++lines_skipped;
-                return true;
-            }
-            for (const auto& m : found) {
-                const auto pos = static_cast<std::size_t>(m.position(0));
-                const auto len = static_cast<std::size_t>(m.length(0));
+            for (std::size_t k = 0; k < found.size(); ++k) {
+                const std::size_t pos = found[k].position(), len = found[k].length();
                 if (len == 0) continue; // empty matches ("x*") would flood the results
                 if (whole_word && !at_word_edges(line, pos, len)) continue;
-                if (!fn(pos, len, &m)) return false;
+                const std::size_t prefix_from = k > 0 ? found[k - 1].end() : 0; // "$`" as std::regex_iterator gives it
+                if (!fn(pos, len, &found[k], prefix_from)) return false;
             }
             return true;
         }
@@ -615,7 +535,7 @@ struct Matcher {
             for (std::size_t pos = 0; pos < line.size();) {
                 const std::size_t n = folded_match(line, pos, folded_needle);
                 if (n > 0 && (!whole_word || at_word_edges(line, pos, n))) {
-                    if (!fn(pos, n, nullptr)) return false;
+                    if (!fn(pos, n, nullptr, 0)) return false;
                     pos += n;
                 } else {
                     decode(line, pos); // next character, not next byte
@@ -628,7 +548,7 @@ struct Matcher {
             bool hit = true;
             for (std::size_t i = 0; i < n && hit; ++i) hit = line[pos + i] == needle[i];
             if (hit && (!whole_word || at_word_edges(line, pos, n))) {
-                if (!fn(pos, n, nullptr)) return false;
+                if (!fn(pos, n, nullptr, 0)) return false;
                 pos += n;
             } else {
                 ++pos;
@@ -645,13 +565,9 @@ Result<Matcher> compile(const Options& o) {
     m.match_case = o.match_case;
     m.whole_word = o.whole_word;
     if (o.regex) {
-        auto flags = std::regex::ECMAScript;
-        if (!o.match_case) flags |= std::regex::icase;
-        try {
-            m.re.emplace(regex_pattern(o.query, !o.match_case), flags);
-        } catch (const std::regex_error& e) {
-            return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", e.what()));
-        }
+        auto re = regex::Regex::compile(regex_pattern(o.query, !o.match_case), !o.match_case);
+        if (!re) return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", re.error().message));
+        m.re.emplace(std::move(*re));
     } else {
         m.needle = o.query;
         if (!o.match_case) m.folded_needle = folded(o.query);
@@ -763,9 +679,9 @@ std::string replace_with(const Matcher& m, std::string_view text, std::string_vi
     std::size_t copied = 0;
     count = 0;
     each_line(text, [&](std::uint32_t, std::size_t offset, std::string_view line) {
-        return m.each(line, [&](std::size_t pos, std::size_t len, const std::cmatch* rm) {
+        return m.each(line, [&](std::size_t pos, std::size_t len, const regex::Captures* rm, std::size_t prefix_from) {
             out.append(text.substr(copied, offset + pos - copied));
-            if (rm) out += rm->format(std::string(replacement));
+            if (rm) out += m.re->format(replacement, line, *rm, prefix_from);
             else out.append(replacement);
             copied = offset + pos + len;
             ++count;
@@ -785,15 +701,11 @@ Status validate(const Options& options) {
 }
 
 Result<std::vector<Match>> find_in_text(std::string_view text, const Options& options, std::string_view file) {
-    if (options.regex && !t_deep) return on_deep_stack([&] {
-        DeepScope deep;
-        return find_in_text(text, options, file);
-    });
     auto matcher = compile(options);
     if (!matcher) return std::move(matcher).error();
     std::vector<Match> out;
     each_line(text, [&](std::uint32_t n, std::size_t, std::string_view line) {
-        return matcher->each(line, [&](std::size_t pos, std::size_t len, const std::cmatch*) {
+        return matcher->each(line, [&](std::size_t pos, std::size_t len, const regex::Captures*, std::size_t) {
             out.push_back(make_match(file, n, line, pos, len));
             return out.size() < options.max_matches;
         });
@@ -802,10 +714,6 @@ Result<std::vector<Match>> find_in_text(std::string_view text, const Options& op
 }
 
 Result<Report> find_in_files(const fs::Path& root, const Options& options, const std::atomic<bool>* cancel) {
-    if (options.regex && !t_deep) return on_deep_stack([&] {
-        DeepScope deep;
-        return find_in_files(root, options, cancel);
-    });
     auto matcher = compile(options);
     if (!matcher) return std::move(matcher).error();
     auto files = list_text_candidates(root, options, cancel);
@@ -821,7 +729,7 @@ Result<Report> find_in_files(const fs::Path& root, const Options& options, const
         ++report.files_searched;
         const std::size_t before = report.matches.size();
         each_line(**text, [&](std::uint32_t n, std::size_t, std::string_view line) {
-            return matcher->each(line, [&](std::size_t pos, std::size_t len, const std::cmatch*) {
+            return matcher->each(line, [&](std::size_t pos, std::size_t len, const regex::Captures*, std::size_t) {
                 if (report.matches.size() >= options.max_matches) {
                     report.truncated = true;
                     return false;
@@ -838,10 +746,6 @@ Result<Report> find_in_files(const fs::Path& root, const Options& options, const
 }
 
 Result<std::string> replace_in_text(std::string_view text, const Options& options, std::string_view replacement, std::size_t* count) {
-    if (options.regex && !t_deep) return on_deep_stack([&] {
-        DeepScope deep;
-        return replace_in_text(text, options, replacement, count);
-    });
     auto matcher = compile(options);
     if (!matcher) return std::move(matcher).error();
     std::size_t n = 0;
@@ -852,10 +756,6 @@ Result<std::string> replace_in_text(std::string_view text, const Options& option
 
 Result<ReplaceReport> replace_in_files(const fs::Path& root, const Options& options, std::string_view replacement,
                                        const std::vector<std::string>& only) {
-    if (options.regex && !t_deep) return on_deep_stack([&] {
-        DeepScope deep;
-        return replace_in_files(root, options, replacement, only);
-    });
     auto matcher = compile(options);
     if (!matcher) return std::move(matcher).error();
     auto files = list_text_candidates(root, options, nullptr);

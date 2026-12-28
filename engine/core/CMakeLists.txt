@@ -42,6 +42,7 @@ gamut_add_module(core
         src/process_memory.cpp
         src/process.cpp
         src/profiler.cpp
+        src/regex.cpp
         src/text_search.cpp
         src/text_diff.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/build_info.cpp

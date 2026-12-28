@@ -249,7 +249,8 @@ void Editor::draw_find_in_files() {
                                         r->files.size(), r->files.size() == 1 ? "" : "s");
                 if (!skipped.empty()) f.summary += std::format("; skipped {} with unsaved changes", skipped.size());
                 if (r->lines_skipped > 0)
-                    f.summary += std::format("; left {} line{} over 16 KiB unchanged", r->lines_skipped, r->lines_skipped == 1 ? "" : "s");
+                    f.summary += std::format("; left {} line{} too complex for the regular expression unchanged", r->lines_skipped,
+                                             r->lines_skipped == 1 ? "" : "s");
                 notify(f.summary);
                 for (const auto& e : r->errors) notify(e, true);
                 for (const auto& s : skipped) notify(s + " has unsaved changes in Studio; save it and replace again", true);
@@ -276,9 +277,10 @@ void Editor::draw_find_in_files() {
         ImGui::TextDisabled("%zu match%s in %zu of %zu files%s", r.matches.size(), r.matches.size() == 1 ? "" : "es", r.files_matched,
                             r.files_searched, r.truncated ? " (stopped at the limit; narrow the search)" : "");
         if (r.lines_skipped > 0) {
-            ImGui::TextDisabled("%zu line%s over 16 KiB not searched by the regular expression", r.lines_skipped,
+            ImGui::TextDisabled("%zu line%s too complex for the regular expression (it gave up)", r.lines_skipped,
                                 r.lines_skipped == 1 ? "" : "s");
-            kit::tooltip("Regular expressions match long lines recursively and could exhaust the stack; turn off Regex to search them as plain text");
+            kit::tooltip("The pattern backtracked too much on these lines (nested repeats such as (a*)*b); simplify it, or turn off "
+                         "Regex to search them as plain text");
         }
         if (!f.summary.empty()) ImGui::TextDisabled("%s", f.summary.c_str());
     } else {

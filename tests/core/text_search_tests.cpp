@@ -11,22 +11,6 @@ namespace ts = gamut::text_search;
 
 namespace {
 
-// ThreadSanitizer keeps its own fixed-size shadow call stack (64K frames per thread), whatever the
-// thread's real stack size, and std::regex recurses several frames per character: the
-// 12,000-character line overflowed it, the crash handler deadlocked inside TSan and the CI lane
-// hung until its timeout (ADR-1473). TSan builds check the same behaviour on a shorter line.
-#if defined(__SANITIZE_THREAD__)
-constexpr std::size_t kLongRegexLine = 2000;
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-constexpr std::size_t kLongRegexLine = 2000;
-#else
-constexpr std::size_t kLongRegexLine = 12000;
-#endif
-#else
-constexpr std::size_t kLongRegexLine = 12000;
-#endif
-
 struct Folder {
     fs::Path root;
     Folder() {
@@ -247,18 +231,18 @@ TEST_CASE("text search: full case folding and more scripts (ADR-1374)") {
     CHECK(count == 1);
 }
 
-TEST_CASE("text search: regular expressions on long lines do not overflow the stack (ADR-1431)") {
-    // std::regex recursed once per character: this 12,000-character line needed more than the
-    // 8 MiB main-thread stack and crashed Find in Files (a 512 KiB macOS worker thread died at
-    // ~1,000 characters with ".*x").
+TEST_CASE("text search: regular expressions match lines of any length (ADR-1431, ADR-1474)") {
+    // std::regex recursed once per character: a 12,000-character line needed more than the
+    // 8 MiB main-thread stack and crashed Find in Files, and lines over 16 KiB were skipped.
+    // gamut::regex backtracks on the heap, so this 200,000-character line just matches.
     auto o = query("((a|b)|(c|(d|a)))*x");
     o.regex = true;
-    const std::string line = std::string(kLongRegexLine, 'a') + "x";
+    const std::string line = std::string(200000, 'a') + "x";
     auto m = ts::find_in_text("first\n" + line + "\nlast", o);
     REQUIRE(m.ok());
     REQUIRE(m->size() == 1);
     CHECK((*m)[0].line == 2);
-    CHECK((*m)[0].length == kLongRegexLine + 1);
+    CHECK((*m)[0].length == line.size());
 
     // ECMAScript semantics are kept: the first alternative wins, not the longest.
     auto alt = query("a|ab");
@@ -266,7 +250,7 @@ TEST_CASE("text search: regular expressions on long lines do not overflow the st
     alt.match_case = true;
     CHECK(ts::find_in_text("xab", alt).value().at(0).length == 1);
 
-    // Lines over 16 KiB are skipped and reported by regular expressions, never by plain search.
+    // Long minified lines are searched and replaced like short ones.
     Folder f;
     const std::string huge = std::string(20000, 'a') + "needle";
     f.put("min.json", "needle\n" + huge + "\n");
@@ -274,18 +258,47 @@ TEST_CASE("text search: regular expressions on long lines do not overflow the st
     re.regex = true;
     auto r = ts::find_in_files(f.root, re);
     REQUIRE(r.ok());
-    CHECK(r->matches.size() == 1);
-    CHECK(r->lines_skipped == 1);
-    auto plain = ts::find_in_files(f.root, query("needle"));
-    REQUIRE(plain.ok());
-    CHECK(plain->matches.size() == 2);
-    CHECK(plain->lines_skipped == 0);
-
+    CHECK(r->matches.size() == 2);
+    CHECK(r->lines_skipped == 0);
     auto rep = ts::replace_in_files(f.root, re, "pin");
     REQUIRE(rep.ok());
-    CHECK(rep->replacements == 1);
-    CHECK(rep->lines_skipped == 1);
-    CHECK(f.get("min.json") == "pin\n" + huge + "\n");
+    CHECK(rep->replacements == 2);
+    CHECK(rep->lines_skipped == 0);
+    CHECK(f.get("min.json") == "pin\n" + std::string(20000, 'a') + "pin\n");
+
+    // A line whose backtracking explodes is given up on, reported and left unchanged.
+    f.put("min.json", "aaab\n" + std::string(5000, 'a') + "\n");
+    auto evil = query("(a*)*b");
+    evil.regex = true;
+    auto e = ts::find_in_files(f.root, evil);
+    REQUIRE(e.ok());
+    CHECK(e->matches.size() == 1);
+    CHECK(e->lines_skipped == 1);
+    auto erep = ts::replace_in_files(f.root, evil, "z");
+    REQUIRE(erep.ok());
+    CHECK(erep->replacements == 1);
+    CHECK(erep->lines_skipped == 1);
+    CHECK(f.get("min.json") == "z\n" + std::string(5000, 'a') + "\n");
+}
+
+TEST_CASE("text search: regular expressions support lookbehind (ADR-1474)") {
+    auto o = query("(?<=\\$)\\d+");
+    o.regex = true;
+    auto m = ts::find_in_text("cost $42 or 7", o);
+    REQUIRE(m.ok());
+    REQUIRE(m->size() == 1);
+    CHECK((*m)[0].column == 7);
+    auto neg = query("(?<!v)\\d");
+    neg.regex = true;
+    std::size_t count = 0;
+    auto rep = ts::replace_in_text("v1 2 v3 4", neg, "#", &count);
+    REQUIRE(rep.ok());
+    CHECK(*rep == "v1 # v3 #");
+    CHECK(count == 2);
+    // "$`" is the text since the previous match, as std::regex_replace gives it.
+    auto pre = query("\\d");
+    pre.regex = true;
+    CHECK(ts::replace_in_text("a1b2", pre, "[$`]").value() == "a[a]b[b]");
 }
 
 TEST_CASE("text search: Turkish i, Cherokee and every other cased script fold (ADR-1443)") {

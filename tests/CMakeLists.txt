@@ -29,6 +29,7 @@ gamut_add_test(gamut_core_tests
         core/pack_tests.cpp
         core/process_tests.cpp
         core/profiler_tests.cpp
+        core/regex_tests.cpp
         core/text_search_tests.cpp
         core/text_diff_tests.cpp
         core/zip_tests.cpp
