@@ -28,6 +28,7 @@ A script is a `.luau` file in `assets/` that returns a table. Each entity with a
 - `M:on_click(button, action)`: a `UiButton` on this entity or a descendant was clicked; `action` is the button's action string.
 - `M:on_value_changed(widget, action, value)`: a slider (number), toggle (boolean) or text field (string) on this entity or a descendant changed.
 - `M:on_submit(widget, action, text)`: Enter was pressed in a `UiTextInput`.
+- `M:on_link_clicked(text, link)`: a `<link=id>` span of a rich `UiText` on this entity or a descendant was clicked; `link` is the id (ADR-1458, API 1.10).
 - `M:on_net_message(name, value, sender)`: a `net.send` message arrived; `sender` is the client id (0 for the server).
 - `M:on_sequence_event(name, payload, player)`: an event key of a playing sequence; `payload` is a string and `player` the SequencePlayer entity.
 - `M:on_task_abort(action)`: a behaviour tree interrupted the Luau action leaf `action`. Action leaves themselves call `self:<action>(dt, first)`, which returns `"running"`, `"success"` or `"failure"`.

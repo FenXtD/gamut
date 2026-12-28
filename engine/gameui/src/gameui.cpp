@@ -75,6 +75,10 @@ struct UiFrame {
     std::uint32_t tick{0}, last_press{0}, clicks_in_row{0};
     math::Vec2 last_press_at;
     Entity last_press_field;
+    // Rich-text links (ADR-1458): spans the renderer drew, and the link the pointer pressed on.
+    std::vector<LinkSpan> links;
+    Entity link_press_text;
+    std::string link_press_id;
     UiStats stats;
 };
 
@@ -847,7 +851,7 @@ void register_components() {
             .field(&UiTextComponent::shadow_color, "shadow_color")
             .field(&UiTextComponent::shadow_offset, "shadow_offset", {.speed = 0.25f})
             .field(&UiTextComponent::font, "font", {.tooltip = "Font asset path under assets/ (.ttf/.otf); empty = built-in"})
-            .field(&UiTextComponent::rich, "rich", {.tooltip = "Markup: <b>bold</b>, <i>italic</i>, <u>underline</u>, <s>strike</s>, <color=#ff8800>colour</color>"})
+            .field(&UiTextComponent::rich, "rich", {.tooltip = "Markup: <b>bold</b>, <i>italic</i>, <u>underline</u>, <s>strike</s>, <color=#ff8800>colour</color>, <link=id>clickable</link> (on_link_clicked)"})
             .enumeration(&UiTextComponent::direction, "direction", {"auto", "ltr", "rtl"})
             .commit();
         scene::Schema<UiButtonComponent>("UiButton", "UI")
@@ -1053,10 +1057,32 @@ void update(Scene& scene, const gameplay::InputSource* input) {
             const auto* c = st ? w.get<UiCanvasComponent>(st->canvas) : nullptr;
             if (c && c->keyboard_navigation) f.focus = hovered;
         }
+        // A link (ADR-1458) under the pointer, unless a widget drawn above its text is there.
+        const LinkSpan* link = link_at(scene, p);
+        if (link) {
+            const std::uint32_t text_order = w.get<UiStateComponent>(link->text)->order;
+            for (auto it = f.order.rbegin(); it != f.order.rend() && link; ++it) {
+                const auto* st = w.get<UiStateComponent>(*it);
+                if (!st || st->order <= text_order) break; // f.order is in draw order
+                if (st->visible && st->rect.contains(p) && st->clip.contains(p) && blocks_pointer(scene, *it)) link = nullptr;
+            }
+        }
+        if (link) f.pointer_over = true;
         if (input->mouse_pressed(0)) {
             if (!f.editing.is_null() && hovered != f.editing) f.editing = {}; // click elsewhere ends editing
-            if (!hovered.is_null()) f.capture = hovered;
-            if (is_text_field(scene, hovered)) press_text_field(scene, f, *input, hovered, p);
+            f.link_press_text = {};
+            if (link) { // the link takes the press, not a button the text sits on
+                f.link_press_text = link->text;
+                f.link_press_id = link->id;
+            } else {
+                if (!hovered.is_null()) f.capture = hovered;
+                if (is_text_field(scene, hovered)) press_text_field(scene, f, *input, hovered, p);
+            }
+        }
+        if (!f.link_press_text.is_null() && !input->mouse_down(0)) {
+            if (link && link->text == f.link_press_text && link->id == f.link_press_id)
+                emit(scene, f.link_press_text, f.link_press_id, UiEventKind::Link);
+            f.link_press_text = {};
         }
         scrolled = scroll_input(scene, f, *input, p);
         if (f.selecting) {
@@ -1204,6 +1230,24 @@ bool set_value(Scene& scene, Entity widget, float value) {
     return false;
 }
 
+void set_link_spans(Scene& scene, std::vector<LinkSpan> spans) { frame_of(scene).links = std::move(spans); }
+
+const LinkSpan* link_at(Scene& scene, math::Vec2 p) {
+    const UiFrame& f = frame_of(scene);
+    const LinkSpan* best = nullptr;
+    std::uint32_t best_order = 0;
+    for (const LinkSpan& l : f.links) {
+        if (p.x < l.rect.x || p.y < l.rect.y || p.x >= l.rect.x + l.rect.w || p.y >= l.rect.y + l.rect.h) continue;
+        const auto* st = scene.world().alive(l.text) ? scene.world().get<UiStateComponent>(l.text) : nullptr;
+        if (!st || !st->visible || st->opacity <= 0.0f || st->order <= f.modal_order) continue;
+        if (!best || st->order >= best_order) {
+            best = &l;
+            best_order = st->order;
+        }
+    }
+    return best;
+}
+
 Entity editing(Scene& scene) { return frame_of(scene).editing; }
 
 bool begin_editing(Scene& scene, Entity field) {
@@ -1244,18 +1288,33 @@ std::size_t caret_at_point(Scene& scene, Entity field, math::Vec2 p) {
     return ti ? caret_from_stops(frame_of(scene), *ti, field, p) : 0;
 }
 
+namespace {
+// The id of a <link=...> tag: bare (`<link=shop>`) or quoted (`<link="a b">`, `<link='x'>`). Empty
+// or unterminated ids are not links, so the tag stays literal.
+bool link_id(std::string_view v, std::string_view& out) {
+    if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front()) v = v.substr(1, v.size() - 2);
+    else if (v.find_first_of("\"' ") != std::string_view::npos) return false;
+    if (v.empty()) return false;
+    out = v;
+    return true;
+}
+} // namespace
+
 std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bool bold, float opacity) {
     std::vector<TextRun> runs;
     std::vector<math::Color> colors{base};
+    std::vector<std::string> links; // <link> ids, innermost last (ADR-1458)
     const int bold_floor = bold ? 1 : 0;
     int bold_depth = bold_floor, italic_depth = 0, underline_depth = 0, strike_depth = 0;
     std::string cur;
     const auto same = [](const math::Color& a, const math::Color& b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; };
     auto flush = [&] {
         if (cur.empty()) return;
-        const TextRun style{{}, colors.back(), bold_depth > 0, italic_depth > 0, underline_depth > 0, strike_depth > 0};
+        const TextRun style{{}, colors.back(), bold_depth > 0, italic_depth > 0, underline_depth > 0, strike_depth > 0,
+                            links.empty() ? std::string{} : links.back()};
         if (!runs.empty() && runs.back().bold == style.bold && runs.back().italic == style.italic &&
-            runs.back().underline == style.underline && runs.back().strike == style.strike && same(runs.back().color, style.color))
+            runs.back().underline == style.underline && runs.back().strike == style.strike && same(runs.back().color, style.color) &&
+            runs.back().link == style.link)
             runs.back().text += cur;
         else {
             runs.push_back(style);
@@ -1292,6 +1351,12 @@ std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bo
                     flush();
                     c.a *= opacity;
                     colors.push_back(c);
+                } else if (tag == "/link") {
+                    flush();
+                    if (!links.empty()) links.pop_back();
+                } else if (std::string_view id; tag.size() > 5 && tag.substr(0, 5) == "link=" && link_id(tag.substr(5), id)) {
+                    flush();
+                    links.emplace_back(id);
                 } else handled = false;
                 if (handled) {
                     i = j + 1;

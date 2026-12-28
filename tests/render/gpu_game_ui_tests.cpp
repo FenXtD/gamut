@@ -470,3 +470,56 @@ TEST_CASE("gpu ui: drawn text fields report caret stops for the pointer") {
     MESSAGE("caret stops: " << distinct << " changes across the field");
     CHECK(distinct == 8);
 }
+
+TEST_CASE("gpu ui: drawn rich text reports its <link> spans (ADR-1458)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    gameui::register_components();
+    scene::Scene s;
+    const scene::Entity cam = s.create("Camera");
+    s.world().add<scene::CameraComponent>(cam).projection = scene::CameraComponent::Projection::Orthographic;
+    const scene::Entity canvas = s.create("HUD");
+    s.world().add<gameui::UiCanvasComponent>(canvas).reference_size = {static_cast<float>(W), static_cast<float>(H)};
+    const scene::Entity label = rect(s, canvas, "Label", {10, 20}, {80, 120});
+    auto& t = s.world().add<gameui::UiTextComponent>(label);
+    t.rich = true;
+    t.wrap = true;
+    t.font_size = 20;
+    t.align = gameui::TextAlign::Left;
+    // The link wraps onto a second line: one span per line.
+    t.text = "Go <link=far><u>to the far side</u></link> now";
+    s.update_transforms();
+    gameui::layout(s);
+    CHECK(gameui::link_at(s, {60, 40}) == nullptr); // nothing drawn yet
+
+    runtime::GpuAssetCache assets(ctx, nullptr);
+    auto view = runtime::SceneView::create(ctx, rhi::Format::RGBA8_UNORM);
+    REQUIRE(view.ok());
+    auto target = test::make_target(W, H);
+    runtime::SceneViewOptions o;
+    auto cmd = dev.begin_commands();
+    auto st = (*view)->render(cmd, s, assets, target, W, H, o);
+    REQUIRE_MESSAGE(st.ok(), (st.ok() ? "" : st.error().message));
+    cmd.submit_and_wait();
+    // Sample the label's area: the link covers some of it, on more than one line, and nothing outside it.
+    int hits = 0;
+    float top = 1e9f, bottom = -1e9f;
+    for (float y = 0; y < H; y += 2)
+        for (float x = 0; x < W; x += 2)
+            if (const gameui::LinkSpan* l = gameui::link_at(s, {x, y})) {
+                CHECK(l->text == label);
+                CHECK(l->id == "far");
+                CHECK(x >= 10);
+                CHECK(x < 90);
+                top = std::min(top, y);
+                bottom = std::max(bottom, y);
+                ++hits;
+            }
+    MESSAGE("link samples " << hits << ", rows " << top << ".." << bottom);
+    CHECK(hits > 20);
+    CHECK(bottom - top > 30); // two lines of 20 px text
+    // "Go " before the link is not part of it.
+    CHECK(gameui::link_at(s, {14, top + 8}) == nullptr);
+}
+

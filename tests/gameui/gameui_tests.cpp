@@ -259,6 +259,90 @@ TEST_CASE("ui: pointer hover, press and click on release, with modal canvases") 
     CHECK(s.world().get<UiStateComponent>(play)->clicks == 1);
 }
 
+TEST_CASE("ui rich text: <link> spans carry their id (ADR-1458)") {
+    const math::Color white{1, 1, 1, 1};
+    auto runs = parse_rich_text("Visit the <link=shop><u>shop</u></link> or <link=\"a b\">ask</link><link='x'>!</link>", white, false);
+    REQUIRE(runs.size() == 5);
+    CHECK(runs[0].text == "Visit the ");
+    CHECK(runs[0].link.empty());
+    CHECK(runs[1].text == "shop");
+    CHECK(runs[1].link == "shop");
+    CHECK(runs[1].underline); // links are styled only by the tags inside them
+    CHECK(runs[2].text == " or ");
+    CHECK(runs[2].link.empty());
+    CHECK(runs[3].text == "ask");
+    CHECK(runs[3].link == "a b");
+    CHECK(runs[4].text == "!");
+    CHECK(runs[4].link == "x"); // a different link is its own run, even with the same style
+    // Nested links: the innermost wins, the outer resumes after it.
+    runs = parse_rich_text("<link=out>a<link=in>b</link>c</link>", white, false);
+    REQUIRE(runs.size() == 3);
+    CHECK(runs[0].link == "out");
+    CHECK(runs[1].link == "in");
+    CHECK(runs[2].link == "out");
+    // Empty, unquoted-with-spaces and unterminated ids stay literal; a stray </link> is dropped.
+    runs = parse_rich_text("<link=>a <link=a b>b <link=\"c>c </link>d", white, false);
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].text == "<link=>a <link=a b>b <link=\"c>c d");
+    CHECK(runs[0].link.empty());
+}
+
+TEST_CASE("ui: clicking a rich-text link sends a Link event, ahead of the button under it (ADR-1458)") {
+    register_components();
+    Scene s;
+    const Entity c = canvas(s);
+    const Entity panel = button(s, c, "Card", corner({0, 0}, {0, 0}, {100, 100}, {400, 60}), "card");
+    const Entity label = element(s, panel, "Label", corner({0, 0}, {0, 0}, {0, 0}, {400, 60}));
+    auto& t = s.world().add<UiTextComponent>(label);
+    t.rich = true;
+    t.text = "Read the <link=rules>rules</link>";
+    gameplay::ManualInput in;
+    in.set_mouse_position({300, 130});
+    update(s, &in);
+    // What the renderer reports for the drawn text: the word "rules" on its line.
+    set_link_spans(s, {{label, "rules", {280, 110, 60, 40}}});
+    REQUIRE(link_at(s, {300, 130}));
+    CHECK(link_at(s, {300, 130})->id == "rules");
+    CHECK(link_at(s, {150, 130}) == nullptr);
+    const auto press_release = [&](math::Vec2 down, math::Vec2 up) {
+        in.end_frame();
+        in.set_mouse_position(down);
+        in.set_mouse(0, true);
+        update(s, &in);
+        in.end_frame();
+        in.set_mouse_position(up);
+        in.set_mouse(0, false);
+        update(s, &in);
+    };
+    press_release({300, 130}, {310, 125});
+    REQUIRE(events(s).size() == 1);
+    CHECK(events(s)[0].kind == UiEventKind::Link);
+    CHECK(events(s)[0].button == label);
+    CHECK(events(s)[0].action == "rules"); // the card button did not also click
+    // Off the link, the button under the text still clicks as before.
+    press_release({150, 130}, {150, 130});
+    REQUIRE(events(s).size() == 1);
+    CHECK(events(s)[0].kind == UiEventKind::Click);
+    CHECK(events(s)[0].button == panel);
+    // Pressing on the link and releasing elsewhere clicks nothing.
+    press_release({300, 130}, {150, 130});
+    CHECK(events(s).empty());
+    // A panel drawn over the text blocks its link.
+    const Entity cover = element(s, c, "Cover", corner({0, 0}, {0, 0}, {250, 100}, {200, 60}));
+    s.world().add<UiPanelComponent>(cover);
+    press_release({300, 130}, {300, 130});
+    for (const ClickEvent& e : events(s)) CHECK(e.kind != UiEventKind::Link);
+    s.world().destroy(cover);
+    // Hidden text: no link, and the spans clear when the renderer reports none.
+    s.world().get<UiRectComponent>(label)->visible = false;
+    update(s, &in);
+    CHECK(link_at(s, {300, 130}) == nullptr);
+    s.world().get<UiRectComponent>(label)->visible = true;
+    update(s, &in);
+    set_link_spans(s, {});
+    CHECK(link_at(s, {300, 130}) == nullptr);
+}
+
 TEST_CASE("ui: keyboard navigation cycles focus and activates buttons") {
     register_components();
     Scene s;

@@ -92,6 +92,7 @@ private:
     std::uint64_t frame_{0};
     std::vector<gameui::TextRun> runs_;
     std::vector<std::pair<scene::Entity, std::vector<gameui::CaretStop>>> caret_stops_; // this frame's text fields
+    std::vector<gameui::LinkSpan> link_spans_; // this frame's rich-text links (ADR-1458)
     std::vector<gameui::DrawItem> items_;
 };
 

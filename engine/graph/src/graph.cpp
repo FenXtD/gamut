@@ -90,6 +90,8 @@ std::vector<NodeDesc> build_library() {
           "A slider, toggle or text field on this entity or below it changed");
     event("event.ui_submit", "On UI Submit", "on_submit", {make_pin("widget", T::Entity), make_pin("action", T::String), make_pin("text", T::String)},
           "Enter was pressed in a text field on this entity or below it");
+    event("event.ui_link", "On UI Link Clicked", "on_link_clicked", {make_pin("text", T::Entity), make_pin("link", T::String)},
+          "A <link=id> span of rich text on this entity or below it was clicked (ADR-1458)");
     event("event.net_message", "On Network Message", "on_net_message",
           {make_pin("name", T::String), make_pin("value", T::Any), make_pin("sender", T::Number)}, "A message sent with Send Network Message arrived");
     event("event.sequence", "On Sequence Event", "on_sequence_event",

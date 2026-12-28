@@ -697,6 +697,7 @@ inline constexpr const char* kScriptCallbacks[] = {
     "on_click",       "on_event",        "on_sequence_event",  "on_net_message",
     "save_state",     "load_state",      "on_task_abort",      "on_value_changed",
     "on_submit",      "on_cell_loaded",  "on_cell_unloaded",   "on_interact",
+    "on_link_clicked",
 };
 
 // Entity members that are not methods ("valid" first); writable ones accept assignment.

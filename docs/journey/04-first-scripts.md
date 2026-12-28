@@ -59,6 +59,7 @@ return Bob
 | `on_event(name, payload, sender)` | Behaviour events, your own events, timers, attribute and inventory changes |
 | `on_click(button, action)` | A UiButton on this entity or a child was clicked |
 | `on_value_changed(widget, action, value)` / `on_submit(widget, action, text)` | Sliders, toggles, text fields |
+| `on_link_clicked(text, link)` | A `<link=id>` span in rich text was clicked |
 | `save_state()` / `load_state(state)` | Your part of a checkpoint save |
 | `on_net_message(name, value, sender)` | Multiplayer messages, chapter 8 |
 | `on_sequence_event(name, payload, player)` | Timeline events from the Sequencer |

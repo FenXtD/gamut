@@ -801,6 +801,13 @@ void ScriptHost::dispatch_ui_events(scene::Scene& scene) {
                     return 3;
                 });
                 break;
+            case gameui::UiEventKind::Link: // ADR-1458: a <link> span of a rich UiText
+                (void)h.call_with(it->second, "on_link_clicked", [&] {
+                    push_entity(L, source);
+                    lua_pushlstring(L, ev.action.data(), ev.action.size());
+                    return 2;
+                });
+                break;
             case gameui::UiEventKind::Submitted:
                 (void)h.call_with(it->second, "on_submit", [&] {
                     push_entity(L, source);

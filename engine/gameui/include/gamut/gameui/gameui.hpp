@@ -103,8 +103,10 @@ struct UiTextComponent {
     std::string font;                // project font asset (.ttf/.otf under assets/); empty = built-in
     // Inline markup: <b>bold</b>, <i>italic</i>, <u>underline</u>, <s>strikethrough</s>,
     // <color=#ff8800>colour</color> (#rrggbb, #rrggbbaa or a name such as red, green, blue, yellow,
-    // orange, white, black, gray), nestable. Italic is a synthesized slant of the same font. Unknown
-    // tags stay literal.
+    // orange, white, black, gray), nestable. Italic is a synthesized slant of the same font.
+    // <link=id>text</link> (or <link="id">) makes a clickable span (ADR-1458): clicking it sends
+    // `on_link_clicked(text, id)` to scripts on the text and its ancestors. Links are not styled
+    // by themselves; wrap them in <u> or <color> to show them. Unknown tags stay literal.
     bool rich{false};
     TextDirection direction{TextDirection::Auto};
 };
@@ -239,7 +241,8 @@ struct UiStateComponent {
     math::Vec2 scroll_max{0, 0}; // scroll views: largest offset per axis (canvas units)
 };
 
-enum class UiEventKind : std::uint8_t { Click, Changed, Submitted };
+// Link (ADR-1458): a <link> span of a rich UiText was clicked; `action` is the link's id.
+enum class UiEventKind : std::uint8_t { Click, Changed, Submitted, Link };
 
 // UI event from a button click, a widget value change or a text field submit. `value` holds a
 // slider's value or a toggle's state (0/1); `text` a text field's contents.
@@ -292,6 +295,7 @@ struct TextRun {
     bool italic{false};    // <i>: drawn slanted (synthesized oblique)
     bool underline{false}; // <u>
     bool strike{false};    // <s>: a line through the middle of the text
+    std::string link;      // <link=id> (ADR-1458): the innermost link's id, empty outside links
 };
 // Splits UiText markup into runs (see UiTextComponent::rich). Explicit colours keep their own
 // alpha multiplied by `opacity`; text outside tags uses `base`.
@@ -382,6 +386,19 @@ struct CaretStop {
 void set_caret_stops(scene::Scene& scene, scene::Entity field, std::vector<CaretStop> stops);
 // The byte offset into `field`'s text closest to screen point `p` (end of the text without stops).
 [[nodiscard]] std::size_t caret_at_point(scene::Scene& scene, scene::Entity field, math::Vec2 p);
+
+// Where the <link> spans of rich text were drawn (ADR-1458): one screen rectangle per line a link
+// covers, already clipped. The game UI renderer reports every link it draws each frame, replacing
+// the previous frame's; update() sends a Link event when the pointer presses and releases on the
+// same link of the same text. Without a renderer (headless runs) no link can be clicked.
+struct LinkSpan {
+    scene::Entity text;
+    std::string id;
+    Rect rect;
+};
+void set_link_spans(scene::Scene& scene, std::vector<LinkSpan> spans);
+// The link under screen point `p` (topmost text first), or nullptr.
+[[nodiscard]] const LinkSpan* link_at(scene::Scene& scene, math::Vec2 p);
 
 // Draw items for every visible element in draw order (requires a current layout()).
 void build_draw_list(scene::Scene& scene, std::vector<DrawItem>& out);

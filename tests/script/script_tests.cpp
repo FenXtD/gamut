@@ -1955,6 +1955,50 @@ return { scene.find("Volume"):ui_value(), scene.find("Bar"):ui_value(), scene.fi
     CHECK(bad.error().message.find("no UiSlider") != std::string::npos);
 }
 
+TEST_CASE("script: on_link_clicked reports rich-text links (ADR-1458)") {
+    TempDir d("gamut_script_ui_links");
+    d.write("scripts/dialog.luau", R"lua(
+local Dialog = {}
+function Dialog:on_link_clicked(text, link)
+    self.entity.name = "Clicked:" .. text.name .. ":" .. link
+end
+return Dialog
+)lua");
+    auto host = make_host(d);
+    gameui::register_components();
+    gameplay::Simulation sim;
+    gameui::add_ui_systems(sim);
+    script::add_script_systems(sim, *host);
+    gameplay::ManualInput input;
+    sim.input = &input;
+    Scene s;
+    gameui::set_screen_size(s, {640, 360});
+    const Entity canvas = scripted(s, "Dialog", "scripts/dialog.luau");
+    s.world().add<gameui::UiCanvasComponent>(canvas).reference_size = {640, 360};
+    const Entity line = s.create("Line", canvas);
+    gameui::UiRectComponent r;
+    r.anchor_min = r.anchor_max = {0, 0};
+    r.pivot = {0, 0};
+    r.position = {10, 10};
+    r.size = {400, 40};
+    s.world().add<gameui::UiRectComponent>(line, r);
+    auto& t = s.world().add<gameui::UiTextComponent>(line);
+    t.rich = true;
+    t.text = "Ask about <link=quest>the quest</link>";
+    const auto tick = [&] {
+        sim.tick(s, 1.0f / 60);
+        input.end_frame();
+    };
+    tick();
+    gameui::set_link_spans(s, {{line, "quest", {150, 10, 90, 40}}}); // as the renderer would
+    input.set_mouse_position({200, 30});
+    input.set_mouse(0, true);
+    tick();
+    input.set_mouse(0, false);
+    tick();
+    CHECK(s.world().get<scene::Name>(canvas)->value == "Clicked:Line:quest");
+}
+
 TEST_CASE("script: navigation queries and agents (nav.*, set_destination, nav_state)") {
     TempDir d("gamut_script_nav");
     d.write("scripts/walker.luau", R"lua(

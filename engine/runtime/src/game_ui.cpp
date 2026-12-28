@@ -394,6 +394,31 @@ void GameUiRenderer::draw_text(ImDrawList* dl, const gameui::DrawItem& d, const 
         }
     }
     pass(0, 0, nullptr);
+    if (d.rich) {
+        // <link> spans (ADR-1458): per line, each visual stretch of glyphs from one link, as tall as
+        // the line, clipped like the text.
+        for (std::size_t i = 0; i < L.lines.size(); ++i) {
+            const auto& glyphs = L.lines[i].glyphs;
+            const float x0 = std::floor(xs[i] + 0.5f);
+            const float ly = std::floor(top + L.line_height * static_cast<float>(i) + 0.5f);
+            for (std::size_t k = 0; k < glyphs.size();) {
+                const std::uint16_t st = glyphs[k].style;
+                if (st >= runs_.size() || runs_[st].link.empty()) {
+                    ++k;
+                    continue;
+                }
+                const std::string& id = runs_[st].link;
+                float l = x0 + glyphs[k].x, r = l;
+                while (k < glyphs.size() && glyphs[k].style < runs_.size() && runs_[glyphs[k].style].link == id) {
+                    l = std::min(l, x0 + glyphs[k].x);
+                    r = std::max(r, x0 + glyphs[k].x + glyphs[k].advance);
+                    ++k;
+                }
+                const gameui::Rect box = gameui::Rect{l, ly, r - l, L.line_height}.intersect(d.clip);
+                if (box.w > 0 && box.h > 0) link_spans_.push_back({d.entity, id, box});
+            }
+        }
+    }
     if (d.caret >= 0 && d.caret_visible) {
         const float fs = d.font_size;
         const float ly = std::floor(top + L.line_height * static_cast<float>(caret_line) + 0.5f);
@@ -424,7 +449,11 @@ Result<GameUiStats> GameUiRenderer::render(rhi::CommandBuffer& cmd, scene::Scene
     gameui::layout(scene);
     gameui::build_draw_list(scene, items_);
     caret_stops_.clear();
-    if (items_.empty()) return stats;
+    link_spans_.clear();
+    if (items_.empty()) {
+        gameui::set_link_spans(scene, {});
+        return stats;
+    }
     assets_ = &assets;
     ++frame_;
     atlas_.begin_frame();
@@ -544,6 +573,7 @@ Result<GameUiStats> GameUiRenderer::render(rhi::CommandBuffer& cmd, scene::Scene
         ++stats.items;
     }
     for (auto& [field, stops] : caret_stops_) gameui::set_caret_stops(scene, field, std::move(stops));
+    gameui::set_link_spans(scene, std::move(link_spans_));
     dl->PopTexture();
     dl->Flags = imgui_flags;
     shared->TexUvWhitePixel = imgui_white;
