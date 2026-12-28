@@ -450,3 +450,14 @@ TEST_CASE("human: obj uv indices before the start of the list are refused (ADR-1
     CHECK(text.find("vt") != std::string::npos);
     CHECK(parse_obj(text).ok());
 }
+
+TEST_CASE("human: huge race weights still blend (ADR-1423)") {
+    // 3e38 + 3e38 overflowed a float sum to infinity, so every race weight became 0.
+    Phenotype p;
+    p.african = p.asian = 3.0e38f;
+    p.caucasian = 0;
+    const auto t = macro_targets(p);
+    CHECK(weight_of(t, "african-female-young") == doctest::Approx(0.25f));
+    CHECK(weight_of(t, "asian-male-young") == doctest::Approx(0.25f));
+    CHECK(weight_of(t, "caucasian-male-young") == 0.0f);
+}

@@ -14946,3 +14946,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** "traffic: grid network, validation and JSON round trip" in tests/traffic/traffic_tests.cpp loads a valid two-node road and refuses `b` = 2^32, `lanes` = 2^32 + 2 and `lanes_back` = 2^32 + 1. All three loaded on the old code. All 17 traffic test cases pass.
 
 **Consequences:** Damaged or hand-edited road files fail with a clear error instead of loading roads to the wrong node or with a wrapped lane count. Valid files are unchanged.
+
+### ADR-1423: Normalise race and heritage weights in double
+
+**Status:** Accepted
+
+**Context:** `human::macro_targets` normalised the African, Asian and Caucasian weights by their float sum, and MIMIC's heritage `normalised()` did the same for a HeritageMix. Both inputs accept any finite non-negative weight: `.mhm` files through `parse_mhm`, and heritage specs through `parse_heritage`. Two weights near FLT_MAX (for example 3e38 each) overflowed the float sum to infinity, every normalised weight became 0, and the character silently lost its race targets or heritage blend instead of mixing them half and half.
+
+**Decision:** Both totals are accumulated in double, which cannot overflow for a handful of float weights, and each normalised weight is converted back to float.
+
+**Tests:** "human: huge race weights still blend (ADR-1423)" in tests/human/human_tests.cpp checks that 3e38 and 3e38 give 0.25 per gender for each race. "heritage weights near FLT_MAX blend like their ratio (ADR-1423)" in tests/anatomy/mimic_heritage_tests.cpp checks that a 3e38:3e38 mix builds the same design as 1:1. Both failed on the old code. All 14 human test cases pass.
+
+**Consequences:** Weight ratios decide the blend at any magnitude. Ordinary weights give the same floats as before, to rounding.

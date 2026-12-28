@@ -206,13 +206,13 @@ float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallbac
 // Normalised weights; all zero (or invalid) gives all zero.
 std::array<float, kHeritageCount> normalised(const HeritageMix& mix) {
     std::array<float, kHeritageCount> w{};
-    float total = 0;
+    double total = 0; // in double: weights near FLT_MAX overflowed a float sum and the mix vanished (ADR-1423)
     for (std::size_t i = 0; i < kHeritageCount; ++i) {
         w[i] = std::max(0.0f, finite_or(mix.weight[i], 0.0f));
         total += w[i];
     }
     if (total > 0)
-        for (float& x : w) x /= total;
+        for (float& x : w) x = static_cast<float>(x / total);
     return w;
 }
 

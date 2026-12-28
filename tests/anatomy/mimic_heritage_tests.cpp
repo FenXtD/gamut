@@ -184,3 +184,13 @@ TEST_CASE("a heritage person generates a valid body (ADR-0792)") {
     const auto text = mimic::write_text(d);
     CHECK(mimic::parse_text(text).design == d);
 }
+
+TEST_CASE("heritage weights near FLT_MAX blend like their ratio (ADR-1423)") {
+    // Two weights of 3e38 overflowed the float total to infinity and the mix vanished.
+    mimic::HeritageMix small = one("west_african", 7), huge = one("west_african", 7);
+    const auto h = std::size_t(mimic::heritage_index("east_asian"));
+    small.weight[h] = 1.0f;
+    huge.weight[std::size_t(mimic::heritage_index("west_african"))] = 3.0e38f;
+    huge.weight[h] = 3.0e38f;
+    CHECK(mimic::write_text(mimic::heritage_design(huge)) == mimic::write_text(mimic::heritage_design(small)));
+}

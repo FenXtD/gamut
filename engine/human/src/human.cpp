@@ -169,8 +169,10 @@ std::vector<WeightedTarget> macro_targets(const Phenotype& p) {
     float race[3] = {std::isfinite(p.african) ? std::max(p.african, 0.0f) : 0.0f,
                      std::isfinite(p.asian) ? std::max(p.asian, 0.0f) : 0.0f,
                      std::isfinite(p.caucasian) ? std::max(p.caucasian, 0.0f) : 0.0f};
-    const float rsum = race[0] + race[1] + race[2];
-    for (float& r : race) r = rsum > 0.0f ? r / rsum : 1.0f / 3.0f;
+    // Summed in double: three weights near FLT_MAX overflowed a float sum to infinity and
+    // every race weight became 0 (ADR-1423).
+    const double rsum = static_cast<double>(race[0]) + race[1] + race[2];
+    for (float& r : race) r = rsum > 0.0 ? static_cast<float>(r / rsum) : 1.0f / 3.0f;
 
     std::vector<WeightedTarget> out;
     for (int gi = 0; gi < 2; ++gi) {
