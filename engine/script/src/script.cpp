@@ -333,7 +333,7 @@ void open_gamut_libs(lua_State* L) {
                                   {nullptr, nullptr}};
     register_lib(L, "audio", audio_fns);
     const luaL_Reg ui_fns[] = {{"screen_size", ui_screen_size}, {"pointer_over_ui", ui_pointer_over},
-                               {"focus", ui_focus},             {"focused", ui_focused},
+                               {"focus", ui_focus},             {"focused", ui_focused}, {"focused_link", ui_focused_link}, {"hovered_link", ui_hovered_link}, {"focus_link", ui_focus_link},
                                {"click", ui_click},             {"safe_area", ui_safe_area},
                                {nullptr, nullptr}};
     register_lib(L, "ui", ui_fns);

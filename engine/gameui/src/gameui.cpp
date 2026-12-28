@@ -13,8 +13,10 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 
 namespace gamut::gameui {
 
@@ -79,12 +81,19 @@ struct UiFrame {
     std::vector<LinkSpan> links;
     Entity link_press_text;
     std::string link_press_id;
+    // Keyboard focus on a link and the link under the pointer (ADR-1461).
+    LinkRef focus_link, hover_link;
     UiStats stats;
 };
 
 UiFrame& frame_of(Scene& scene) {
     if (auto* f = scene.world().resource<UiFrame>()) return *f;
     return scene.world().set_resource<UiFrame>();
+}
+
+// The renderer drew this link in the last frame (ADR-1461).
+bool link_drawn(const UiFrame& f, const LinkRef& r) {
+    return std::any_of(f.links.begin(), f.links.end(), [&](const LinkSpan& l) { return l.text == r.text && l.id == r.id; });
 }
 
 float canvas_scale(const UiCanvasComponent& c, math::Vec2 screen) {
@@ -1040,12 +1049,16 @@ void update(Scene& scene, const gameplay::InputSource* input) {
         st.focused = false;
     });
     if (!f.focus.is_null() && !is_interactable(scene, f.focus)) f.focus = {};
+    if (!f.focus_link.text.is_null() && !link_drawn(f, f.focus_link)) f.focus_link = {};
+    const LinkRef previous_hover_link = std::exchange(f.hover_link, LinkRef{});
     if (!f.capture.is_null() && !is_interactable(scene, f.capture)) f.capture = {};
     if (!f.editing.is_null() && (!is_interactable(scene, f.editing) || !w.has<UiTextInputComponent>(f.editing))) f.editing = {};
     ++f.blink;
 
     Entity hovered;
     const Entity focus_before = f.focus;
+    const LinkRef link_focus_before = f.focus_link;
+
     bool scrolled = false;
     f.pointer_over = f.modal_order > 0;
     if (input) {
@@ -1055,7 +1068,10 @@ void update(Scene& scene, const gameplay::InputSource* input) {
         if (!hovered.is_null() && hovered != f.hovered) {
             const auto* st = w.get<UiStateComponent>(hovered);
             const auto* c = st ? w.get<UiCanvasComponent>(st->canvas) : nullptr;
-            if (c && c->keyboard_navigation) f.focus = hovered;
+            if (c && c->keyboard_navigation) {
+                f.focus = hovered;
+                f.focus_link = {};
+            }
         }
         // A link (ADR-1458) under the pointer, unless a widget drawn above its text is there.
         const LinkSpan* link = link_at(scene, p);
@@ -1067,7 +1083,16 @@ void update(Scene& scene, const gameplay::InputSource* input) {
                 if (st->visible && st->rect.contains(p) && st->clip.contains(p) && blocks_pointer(scene, *it)) link = nullptr;
             }
         }
-        if (link) f.pointer_over = true;
+        if (link) {
+            f.pointer_over = true;
+            f.hover_link = {link->text, link->id};
+            const auto* st = w.get<UiStateComponent>(link->text);
+            const auto* c = st ? w.get<UiCanvasComponent>(st->canvas) : nullptr;
+            if (c && c->keyboard_navigation && f.hover_link != previous_hover_link) {
+                f.focus = {};
+                f.focus_link = f.hover_link;
+            }
+        }
         if (input->mouse_pressed(0)) {
             if (!f.editing.is_null() && hovered != f.editing) f.editing = {}; // click elsewhere ends editing
             f.link_press_text = {};
@@ -1126,29 +1151,44 @@ void update(Scene& scene, const gameplay::InputSource* input) {
             }
         });
         if (!nav_canvas.is_null() && !typing) {
-            std::vector<Entity> buttons;
+            // Stops: widgets, and the drawn links of each text in reading order (ADR-1461).
+            std::vector<LinkRef> stops;
             for (const Entity e : f.order) {
                 const auto* st = w.get<UiStateComponent>(e);
-                if (st && st->canvas == nav_canvas && is_interactable(scene, e)) buttons.push_back(e);
+                if (!st || st->canvas != nav_canvas) continue;
+                if (is_interactable(scene, e)) stops.push_back({e, {}});
+                for (const LinkSpan& l : f.links)
+                    if (l.text == e && std::none_of(stops.begin(), stops.end(), [&](const LinkRef& r) { return r.text == e && r.id == l.id; }))
+                        stops.push_back({e, l.id});
             }
-            if (!buttons.empty()) {
-                const auto it = std::find(buttons.begin(), buttons.end(), f.focus);
+            if (!stops.empty()) {
+                const LinkRef current = f.focus.is_null() ? f.focus_link : LinkRef{f.focus, {}};
+                const auto it = current.text.is_null() ? stops.end() : std::find(stops.begin(), stops.end(), current);
                 const bool up = input->key_pressed("Up") || input->key_pressed("W");
                 const bool down = input->key_pressed("Down") || input->key_pressed("S");
-                if (it == buttons.end()) {
-                    if (up) f.focus = buttons.back();
-                    else if (down) f.focus = buttons.front();
+                std::optional<LinkRef> next;
+                if (it == stops.end()) {
+                    if (up) next = stops.back();
+                    else if (down) next = stops.front();
                 } else if (up) {
-                    f.focus = it == buttons.begin() ? buttons.back() : *(it - 1);
+                    next = it == stops.begin() ? stops.back() : *(it - 1);
                 } else if (down) {
-                    f.focus = it + 1 == buttons.end() ? buttons.front() : *(it + 1);
+                    next = it + 1 == stops.end() ? stops.front() : *(it + 1);
                 }
-                if (!f.focus.is_null() && (input->key_pressed("Enter") || input->key_pressed("Space")))
-                    (void)click(scene, f.focus);
+                if (next) {
+                    f.focus = next->id.empty() ? next->text : Entity{};
+                    f.focus_link = next->id.empty() ? LinkRef{} : *next;
+                }
+                if (input->key_pressed("Enter") || input->key_pressed("Space")) {
+                    if (!f.focus.is_null()) (void)click(scene, f.focus);
+                    else if (!f.focus_link.text.is_null()) emit(scene, f.focus_link.text, f.focus_link.id, UiEventKind::Link);
+                }
             }
         }
     }
     if (f.focus != focus_before && !f.focus.is_null()) scrolled = scroll_into_view(scene, f.focus) || scrolled;
+    if (f.focus_link != link_focus_before && !f.focus_link.text.is_null())
+        scrolled = scroll_into_view(scene, f.focus_link.text) || scrolled;
     if (scrolled) {
         layout(scene); // draw this frame's positions; hover follows the moved content next update
         if (!hovered.is_null() && !is_interactable(scene, hovered)) hovered = {};
@@ -1195,6 +1235,23 @@ Entity focused(Scene& scene) { return frame_of(scene).focus; }
 void focus(Scene& scene, Entity button) {
     UiFrame& f = frame_of(scene);
     f.focus = button.is_null() || is_interactable(scene, button) ? button : Entity{};
+    f.focus_link = {};
+}
+
+LinkRef focused_link(Scene& scene) { return frame_of(scene).focus_link; }
+LinkRef hovered_link(Scene& scene) { return frame_of(scene).hover_link; }
+
+bool focus_link(Scene& scene, Entity text, std::string_view id) {
+    UiFrame& f = frame_of(scene);
+    if (text.is_null()) {
+        f.focus_link = {};
+        return true;
+    }
+    const LinkRef r{text, std::string(id)};
+    if (!link_drawn(f, r)) return false;
+    f.focus = {};
+    f.focus_link = r;
+    return true;
 }
 
 bool click(Scene& scene, Entity button) {
@@ -1529,6 +1586,14 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
             d.direction = txt->direction;
             d.opacity = st->opacity;
             if (d.color.a > 0 || d.rich) out.push_back(std::move(d));
+            // Focus ring around each line of the focused link (ADR-1461), from the last frame's spans.
+            if (txt->rich && f.focus_link.text == e)
+                for (const LinkSpan& l : f.links)
+                    if (l.text == e && l.id == f.focus_link.id) {
+                        const float pad = 2.0f * st->scale;
+                        rect_item({l.rect.x - pad, l.rect.y, l.rect.w + 2 * pad, l.rect.h}, math::Color{0, 0, 0, 0}, 3.0f * st->scale, txt->color,
+                                  std::max(1.0f, 1.5f * st->scale));
+                    }
         }
     }
     apply_accessibility(scene, out); // text scale, subtitles, colour-vision filter (ADR-0609)

@@ -343,6 +343,92 @@ TEST_CASE("ui: clicking a rich-text link sends a Link event, ahead of the button
     CHECK(link_at(s, {300, 130}) == nullptr);
 }
 
+TEST_CASE("ui: keyboard navigation stops on rich-text links and Enter follows them (ADR-1461)") {
+    register_components();
+    Scene s;
+    const Entity c = canvas(s);
+    s.world().get<UiCanvasComponent>(c)->keyboard_navigation = true;
+    const Entity play = button(s, c, "Play", corner({0, 0}, {0, 0}, {100, 50}, {200, 40}), "play");
+    const Entity label = element(s, c, "Terms", corner({0, 0}, {0, 0}, {100, 120}, {400, 60}));
+    auto& t = s.world().add<UiTextComponent>(label);
+    t.rich = true;
+    t.text = "Read the <link=terms>terms</link> and <link=privacy>privacy</link> notes";
+    const Entity quit = button(s, c, "Quit", corner({0, 0}, {0, 0}, {100, 200}, {200, 40}), "quit");
+    gameplay::ManualInput in;
+    in.set_mouse_position({-100, -100});
+    update(s, &in);
+    // What the renderer reported: "terms" on two lines, then "privacy".
+    set_link_spans(s, {{label, "terms", {200, 120, 50, 30}}, {label, "terms", {100, 150, 30, 30}}, {label, "privacy", {170, 150, 70, 30}}});
+    const auto tap = [&](const char* key) {
+        in.end_frame();
+        in.set_key(key, true);
+        update(s, &in);
+        in.end_frame();
+        in.set_key(key, false);
+        update(s, &in);
+    };
+    tap("Down");
+    CHECK(focused(s) == play);
+    CHECK(focused_link(s).text.is_null());
+    tap("Down");
+    CHECK(focused(s).is_null()); // the first link, not a widget
+    CHECK(focused_link(s) == LinkRef{label, "terms"});
+    tap("Down");
+    CHECK(focused_link(s) == LinkRef{label, "privacy"});
+    // Enter sends the link's event.
+    in.end_frame();
+    in.set_key("Enter", true);
+    update(s, &in);
+    REQUIRE(events(s).size() == 1);
+    CHECK(events(s)[0].kind == UiEventKind::Link);
+    CHECK(events(s)[0].button == label);
+    CHECK(events(s)[0].action == "privacy");
+    in.set_key("Enter", false);
+    tap("Down");
+    CHECK(focused(s) == quit);
+    CHECK(focused_link(s).text.is_null());
+    tap("Up");
+    CHECK(focused_link(s) == LinkRef{label, "privacy"});
+    // The focused link gets a ring around each line it covers, in the text's colour.
+    focus_link(s, label, "terms");
+    layout(s);
+    std::vector<DrawItem> items;
+    build_draw_list(s, items);
+    int rings = 0;
+    for (const DrawItem& d : items)
+        if (d.entity == label && d.kind == DrawItem::Kind::Rect) {
+            ++rings;
+            CHECK(d.border_width > 0);
+            CHECK(d.color.a == 0.0f);
+            CHECK(d.border_color.r == doctest::Approx(t.color.r));
+        }
+    CHECK(rings == 2);
+    // Hovering a link on a navigable canvas focuses it, as hovering a button does.
+    in.end_frame();
+    in.set_mouse_position({200, 160});
+    update(s, &in);
+    CHECK(hovered_link(s) == LinkRef{label, "privacy"});
+    CHECK(focused_link(s) == LinkRef{label, "privacy"});
+    in.end_frame();
+    in.set_mouse_position({150, 70});
+    update(s, &in);
+    CHECK(hovered_link(s).text.is_null());
+    CHECK(focused(s) == play);
+    CHECK(focused_link(s).text.is_null());
+    // Links that were not drawn cannot take focus, and focus leaves a link that is gone.
+    CHECK_FALSE(focus_link(s, label, "missing"));
+    CHECK(focus_link(s, label, "terms"));
+    CHECK(focused(s).is_null());
+    set_link_spans(s, {});
+    update(s, &in);
+    CHECK(focused_link(s).text.is_null());
+    // Widget focus clears link focus.
+    set_link_spans(s, {{label, "terms", {200, 120, 50, 30}}});
+    CHECK(focus_link(s, label, "terms"));
+    focus(s, quit);
+    CHECK(focused_link(s).text.is_null());
+}
+
 TEST_CASE("ui: keyboard navigation cycles focus and activates buttons") {
     register_components();
     Scene s;

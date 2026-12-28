@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: keyboard and gamepad navigation stops on rich-text links: Up/Down reach each drawn link, Enter or Space follows it, the focused link gets a focus ring, and scripts get `ui.focused_link`, `ui.hovered_link` and `ui.focus_link` (script API 1.11, ADR-1461).
 - Changed: `data.get` and `data.rows` build each row once and return copies of it, about twice as fast when reading the same rows again; returned rows can still be changed freely (ADR-1460).
 - Added: network input frames carry the mouse wheel and pointer position, so server scripts see where remote players point and scroll; merged frames keep every notch (network protocol 9, ADR-1459).
 - Added: rich text `<link=id>` spans are clickable: scripts get `on_link_clicked(text, id)` (script API 1.10) and visual scripts an On UI Link Clicked event, and a link takes the click ahead of the button its text sits on (ADR-1458).

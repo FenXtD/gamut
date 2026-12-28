@@ -519,6 +519,40 @@ int ui_focused(lua_State* L) {
     return 1;
 }
 
+// ui.focused_link() / ui.hovered_link() -> text entity, id (nil when none) (ADR-1461).
+static int push_link_ref(lua_State* L, scene::Scene& s, const gameui::LinkRef& r) {
+    if (r.text.is_null() || !s.world().alive(r.text)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    push_entity(L, r.text);
+    lua_pushlstring(L, r.id.data(), r.id.size());
+    return 2;
+}
+
+int ui_focused_link(lua_State* L) {
+    auto& s = scene_of(L);
+    return push_link_ref(L, s, gameui::focused_link(s));
+}
+
+int ui_hovered_link(lua_State* L) {
+    auto& s = scene_of(L);
+    return push_link_ref(L, s, gameui::hovered_link(s));
+}
+
+// ui.focus_link(text?, id) -> boolean: false when that link was not drawn last frame.
+int ui_focus_link(lua_State* L) {
+    auto& s = scene_of(L);
+    if (lua_isnoneornil(L, 1)) {
+        (void)gameui::focus_link(s, {}, {});
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    const Entity e = check_live(L, 1, s);
+    lua_pushboolean(L, gameui::focus_link(s, e, luaL_checkstring(L, 2)));
+    return 1;
+}
+
 int ui_click(lua_State* L) {
     auto& s = scene_of(L);
     lua_pushboolean(L, gameui::click(s, check_live(L, 1, s)));

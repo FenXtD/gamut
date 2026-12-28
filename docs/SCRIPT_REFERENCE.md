@@ -421,6 +421,9 @@ Buses are `"Master"`, `"Music"`, `"Sfx"`, `"Ui"`, `"Ambient"` and `"Voice"`. Wit
 - `ui.pointer_over_ui() -> boolean`: the pointer is over a UI element (ignore game clicks then).
 - `ui.focus(entity?)`: gives keyboard and gamepad focus to a widget (nil clears it).
 - `ui.focused() -> Entity?`
+- `ui.focused_link() -> Entity?, string?`: the rich-text link with keyboard focus, as its text entity and link id (nil when none; API 1.11, ADR-1461).
+- `ui.hovered_link() -> Entity?, string?`: the link under the pointer (API 1.11).
+- `ui.focus_link(text?, id) -> boolean`: focuses a drawn link of `text`, clearing widget focus; false when that link was not drawn last frame; nil clears link focus (API 1.11).
 - `ui.click(entity) -> boolean`: clicks a button as if pressed.
 
 ## loc

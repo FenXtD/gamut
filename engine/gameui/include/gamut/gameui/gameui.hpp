@@ -399,6 +399,23 @@ struct LinkSpan {
 void set_link_spans(scene::Scene& scene, std::vector<LinkSpan> spans);
 // The link under screen point `p` (topmost text first), or nullptr.
 [[nodiscard]] const LinkSpan* link_at(scene::Scene& scene, math::Vec2 p);
+// A link of a rich text by its text entity and id (ADR-1461); a null `text` means none.
+struct LinkRef {
+    scene::Entity text;
+    std::string id;
+    friend bool operator==(const LinkRef&, const LinkRef&) = default;
+};
+// Keyboard and gamepad navigation (canvases with keyboard_navigation) stops on every drawn link
+// as well as on widgets, in draw order and, within a text, in reading order; Enter or Space sends
+// its Link event. A focused link has no widget focus (focused() is null) and is drawn with a
+// focus ring in the text's colour. Hovering a link on a navigable canvas focuses it, as hovering
+// a button does.
+[[nodiscard]] LinkRef focused_link(scene::Scene& scene);
+// The link under the pointer in the last update (not behind a widget drawn above it).
+[[nodiscard]] LinkRef hovered_link(scene::Scene& scene);
+// Focuses a drawn link of `text`, clearing widget focus; false (and nothing changes) when the
+// renderer did not draw that link in the last frame. A null `text` clears link focus.
+bool focus_link(scene::Scene& scene, scene::Entity text, std::string_view id);
 
 // Draw items for every visible element in draw order (requires a current layout()).
 void build_draw_list(scene::Scene& scene, std::vector<DrawItem>& out);

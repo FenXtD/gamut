@@ -15457,3 +15457,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 
 **Consequences:** Reading the same rows repeatedly is about twice as fast, and the first read of a row costs one extra clone. Each row read once stays in the Luau registry until its table is read again or the script host closes. Every call still allocates a copy, so a row kept in a local remains the fastest way to read it in a tight loop.
 
+### ADR-1461: Keyboard focus and hover for rich-text links
+
+**Status:** Accepted
+
+**Context:** Rich-text `<link>` spans (ADR-1458) could only be clicked with the pointer. Keyboard and gamepad navigation skipped them, so a menu that put "terms" or a quest name in a sentence could not be used without a mouse or touch, and scripts had no hover state to show a tooltip or preview. Console and couch players navigate menus with focus only.
+
+**Decision:** Keyboard navigation (canvases with `keyboard_navigation`) builds its list of stops from the widgets and, for each text in draw order, the links the renderer drew in the last frame in reading order (the order of their spans), one stop per link id. A stop on a link leaves widget focus empty and sets `gameui::focused_link`; Enter or Space on it emits the same `UiEventKind::Link` event a click does, so `on_link_clicked` needs no change. The link under the pointer (with the same blocking rules as clicks) is `gameui::hovered_link`; on a navigable canvas, moving onto a new link focuses it, as moving onto a button does. `gameui::focus_link` focuses a drawn link (and refuses one that was not drawn); `focus` on a widget clears link focus, and link focus clears itself when its link is no longer drawn. `build_draw_list` adds an outline rect around each line of the focused link, in the text's colour, from the last frame's spans. Scripts get `ui.focused_link()`, `ui.hovered_link()` and `ui.focus_link(text, id)`, so the script API becomes 1.11.
+
+**Alternatives considered:** Giving each link a hidden button entity that navigation already understands (it would go stale on every text edit, wrap or translation, as noted in ADR-1458). One stop per text that cycles its links with Left/Right (Left/Right already step sliders and move text carets, and a separate axis is unusual in menus). A hover colour applied by the renderer (games style links themselves with `<color>` and `<u>`; scripts can now react to `ui.hovered_link`).
+
+**Evidence:** `gameui_tests` "ui: keyboard navigation stops on rich-text links and Enter follows them (ADR-1461)": Down goes from a button to each link in reading order (a link spanning two lines is one stop) and on to the next button, Up comes back; Enter on a link sends its Link event; the focused link draws one transparent ring with the text's colour per line; hovering a link focuses it and hovering a button moves focus back; a link that was not drawn is refused, focus leaves a link that is no longer drawn, and widget focus clears link focus. `script_tests` "script: ui.focus_link, ui.focused_link and ui.hovered_link (ADR-1461)": a script reads the hovered link, focuses it (and is refused an undrawn id), and the focus stays after the pointer leaves. The API snapshot test checks the 1.11 snapshot.
+
+**Consequences:** Menus with links work with keyboard and gamepad. Navigation only knows links drawn in the last frame: a link scrolled out of a clipped scroll view is not a stop until it is drawn again, and headless runs without the renderer have no link stops. The focus ring is a fixed 1.5-unit outline with no style options.
+

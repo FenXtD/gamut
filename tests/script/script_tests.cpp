@@ -1999,6 +1999,62 @@ return Dialog
     CHECK(s.world().get<scene::Name>(canvas)->value == "Clicked:Line:quest");
 }
 
+TEST_CASE("script: ui.focus_link, ui.focused_link and ui.hovered_link (ADR-1461)") {
+    TempDir d("gamut_script_ui_link_focus");
+    d.write("scripts/dialog.luau", R"lua(
+local Dialog = {}
+function Dialog:update()
+    local ht, hid = ui.hovered_link()
+    if ht and not self.tried then
+        -- Focus the hovered link from the script; a link that was never drawn is refused.
+        self.tried = true
+        self.result = tostring(ui.focus_link(ht, hid)) .. tostring(ui.focus_link(ht, "nope"))
+    end
+    local ft, fid = ui.focused_link()
+    self.entity.name = (ft and (ft.name .. "=" .. fid) or "none") .. "|" .. (ht and (ht.name .. "=" .. hid) or "none")
+        .. "|" .. (self.result or "")
+end
+return Dialog
+)lua");
+    auto host = make_host(d);
+    gameui::register_components();
+    gameplay::Simulation sim;
+    gameui::add_ui_systems(sim);
+    script::add_script_systems(sim, *host);
+    gameplay::ManualInput input;
+    sim.input = &input;
+    Scene s;
+    gameui::set_screen_size(s, {640, 360});
+    const Entity canvas = scripted(s, "Dialog", "scripts/dialog.luau");
+    s.world().add<gameui::UiCanvasComponent>(canvas).reference_size = {640, 360};
+    const Entity line = s.create("Line", canvas);
+    gameui::UiRectComponent r;
+    r.anchor_min = r.anchor_max = {0, 0};
+    r.pivot = {0, 0};
+    r.position = {10, 10};
+    r.size = {400, 40};
+    s.world().add<gameui::UiRectComponent>(line, r);
+    auto& t = s.world().add<gameui::UiTextComponent>(line);
+    t.rich = true;
+    t.text = "Ask about <link=quest>the quest</link>";
+    const auto tick = [&] {
+        sim.tick(s, 1.0f / 60);
+        input.end_frame();
+    };
+    input.set_mouse_position({500, 300});
+    tick();
+    const auto name = [&] { return s.world().get<scene::Name>(canvas)->value; };
+    CHECK(name() == "none|none|");
+    gameui::set_link_spans(s, {{line, "quest", {150, 10, 90, 40}}}); // as the renderer would
+    input.set_mouse_position({200, 30});
+    tick(); // the UI update sees the hover first (PreUpdate), then the script focuses it
+    CHECK(name() == "Line=quest|Line=quest|truefalse");
+    input.set_mouse_position({500, 300});
+    tick();
+    CHECK(name() == "Line=quest|none|truefalse"); // focus stays after the pointer leaves
+    CHECK(gameui::focused_link(s) == gameui::LinkRef{line, "quest"});
+}
+
 TEST_CASE("script: navigation queries and agents (nav.*, set_destination, nav_state)") {
     TempDir d("gamut_script_nav");
     d.write("scripts/walker.luau", R"lua(
