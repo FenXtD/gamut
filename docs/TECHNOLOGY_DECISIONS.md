@@ -14603,4 +14603,4 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 
 **Tests:** `fs: mounted packs overlay a folder` in tests/core/pack_tests.cpp now reads a pack file under `..data/`.
 
-**Consequences:** Names starting with two dots behave like any other name. Paths that really leave the root are still rejected.
+**Consequences:** The editor export dialog, the script debugger's path mapping and the CLI sprite-sheet texture lookup use the same test. Names starting with two dots behave like any other name. Paths that really leave the root are still rejected.

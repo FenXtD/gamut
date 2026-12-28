@@ -136,7 +136,7 @@ std::optional<std::string> DapSession::script_path(std::string_view file) const 
     }
     const auto rel = normalized(p).lexically_relative(assets_root_);
     const std::string s = rel.generic_string();
-    if (s.empty() || s.starts_with("..")) return std::nullopt;
+    if (s.empty() || s == ".." || s.starts_with("../")) return std::nullopt; // ADR-1395
     return s;
 }
 

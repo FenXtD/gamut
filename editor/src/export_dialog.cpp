@@ -330,7 +330,7 @@ void Editor::draw_export_dialog() {
         std::error_code ec;
         const fs::Path out = std::filesystem::absolute(fs::Path(export_output_), ec).lexically_normal();
         const std::string rel = out.lexically_relative(project_->root().lexically_normal()).generic_string();
-        inside_project = !rel.empty() && !rel.starts_with("..");
+        inside_project = !rel.empty() && rel != ".." && !rel.starts_with("../"); // ADR-1395
     }
     if (inside_project) {
         line(kit::Icon::Error, tk::kDanger, "Pick a folder outside the project folder: an export inside it would be packed into the next one.");

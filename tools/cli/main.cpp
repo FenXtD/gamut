@@ -1683,7 +1683,7 @@ Uuid project_texture(const std::string& project_dir, const fs::Path& file, std::
     }
     std::error_code ec;
     const fs::Path rel = std::filesystem::relative(std::filesystem::absolute(file), std::filesystem::absolute((*db)->assets_dir()), ec);
-    if (ec || rel.empty() || rel.generic_string().starts_with("..")) {
+    if (const std::string r = rel.generic_string(); ec || r.empty() || r == ".." || r.starts_with("../")) { // ADR-1395
         note = file.string() + " is not inside the project's assets folder; the sheet's texture is unset";
         return {};
     }
