@@ -1214,12 +1214,18 @@ Result<ScriptGraph> graph_from_json(const json::Value& doc) {
         }
     }
     const Value& links = doc["links"];
+    // A node id outside 1..2^32-1 becomes 0 (no node), so validation reports the link; truncating it would
+    // wire the link to whichever node has the low 32 bits (ADR-1426).
+    const auto link_node = [](const Value& id) {
+        const std::int64_t n = id.as_int(0);
+        return n > 0 && n <= 0xffffffffll ? static_cast<std::uint32_t>(n) : 0u;
+    };
     if (links.is_array())
         for (const Value& v : links.as_array()) {
             GraphLink l;
-            l.from_node = static_cast<std::uint32_t>(std::max<std::int64_t>(v["from"][0].as_int(0), 0));
+            l.from_node = link_node(v["from"][0]);
             l.from_pin = v["from"][1].as_string_or("");
-            l.to_node = static_cast<std::uint32_t>(std::max<std::int64_t>(v["to"][0].as_int(0), 0));
+            l.to_node = link_node(v["to"][0]);
             l.to_pin = v["to"][1].as_string_or("");
             g.links.push_back(std::move(l));
         }

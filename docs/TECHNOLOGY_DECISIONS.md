@@ -14982,3 +14982,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** "player: scripted keys parse taps and held ranges (ADR-0952)" in tests/export/export_tests.cpp now also refuses `D@-3`, `D@+3`, `D@ 3`, `D@2--1`, a 20-digit frame and a tap on 2^64 - 1, and accepts a tap on 2^64 - 2.
 
 **Consequences:** A typo in `--keys` is reported instead of silently producing a key that is never pressed. Every valid spec parses as before.
+
+### ADR-1426: Graph links refuse node ids past 32 bits
+
+**Status:** Accepted
+
+**Context:** `parse_graph` refuses node and comment ids outside 1..2^32-1, but it cast link endpoints straight to uint32 after clamping only negatives. A hand-edited or corrupted `.vgraph` link to node 4294967297 (2^32 + 1) was therefore loaded as a link to node 1, silently rewiring the graph instead of being reported.
+
+**Decision:** Map link node ids outside 1..2^32-1 to 0, the "no node" id that negative ids already used, so validation reports the link as dangling.
+
+**Tests:** The "link node ids past 32 bits are not truncated onto another node (ADR-1426)" subcase of "graph format: damaged files load or fail without crashing and validation names the problem" in tests/graph/graph_format_tests.cpp.
+
+**Consequences:** Such a link shows up as a validation error on its node. Files with in-range ids load as before.

@@ -183,6 +183,17 @@ TEST_CASE("graph format: damaged files load or fail without crashing and validat
         const auto compiled = graph::compile_graph(*g);
         CHECK_FALSE(compiled.ok());
     }
+    SUBCASE("link node ids past 32 bits are not truncated onto another node (ADR-1426)") {
+        // 4294967297 is 2^32 + 1 and 4294967298 is 2^32 + 2; truncated, they would wire node 1 to node 2.
+        auto g = graph::parse_graph(doc_with(R"("nodes": [{"id": 1, "type": "event.start"}, {"id": 2, "type": "debug.log"}],
+                                               "links": [{"from": [4294967297, "out"], "to": [2, "in"]},
+                                                         {"from": [1, "out"], "to": [4294967298, "in"]}])"));
+        REQUIRE(g.ok());
+        REQUIRE(g->links.size() == 2);
+        CHECK(g->links[0].from_node == 0);
+        CHECK(g->links[1].to_node == 0);
+        CHECK_FALSE(graph::validate_graph(*g).empty());
+    }
     SUBCASE("wrong value types fall back to defaults") {
         auto g = graph::parse_graph(doc_with(R"("nodes": [{"id": 1, "type": "event.start", "position": "left", "inputs": 5,
                                                           "config": [], "breakpoint": "yes", "comment": 3}])"));
