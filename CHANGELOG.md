@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- CI: MSVC Release builds compile the Studio tests without inlining (/Ob0) as well as without optimisation, avoiding a CL.exe crash on studio_ux_c_tests.cpp (ADR-1493).
 - Find in Files and `gamut find`: regular expressions match Unicode scripts with `\p{Greek}`, `\p{Script=Cyrillic}`, `\p{sc=Han}` (and `\P{...}`), also inside `[...]` (ADR-1491).
 - Studio: View > End Isolation undoes Hide Unselected only, so objects hidden by hand before or during the isolation stay hidden (ADR-1490).
 - Studio: Select Similar By Material also works on sprites (same texture and normal map) and terrains (same layer textures) (ADR-1489).

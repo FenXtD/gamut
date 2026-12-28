@@ -15904,3 +15904,17 @@ Alternatives considered: Script_Extensions (`scx=`), which needs a second table 
 Evidence: regex_tests.cpp "regex: \p{Greek}, \p{sc=Latn} and other Unicode scripts" (Greek, Latin, Cyrillic, Han, Arabic digits, Common, a loose `old italic`, Unknown, negation, case-blind, an unknown name) and a text_search_tests.cpp class case pass; the whole gamut_core_tests suite passes under ThreadSanitizer (656,415 assertions); clang-tidy and the GCC warning check are clean on the new and changed files.
 
 Consequences: about 12 KiB of tables in gamut_core. A Unicode update means re-running the generator.
+
+### ADR-1493: gamut_editor_tests is also not inlined by MSVC
+
+Status: Accepted
+
+Context: ADR-1481 compiled gamut_editor_tests at /Od in MSVC Release builds, because CL.exe crashed optimising studio_ux_b_tests.cpp and editor_tests.cpp. In CI run 52313064921 those files compiled, but CL.exe crashed on studio_ux_c_tests.cpp instead, on the retry too (`error D8040: error creating or communicating with child process`). The same files compile in the Debug lane. The Release configuration still passes /Ob2, and /Od does not turn that inline expansion off, so the backend still did work that Debug never does. release.yml builds RelWithDebInfo on windows-latest and would fail the same way.
+
+Decision: gamut_editor_tests gets `/Od /Ob0` in Release, RelWithDebInfo and MinSizeRel on MSVC, so its code generation matches the Debug build that compiles.
+
+Alternatives considered: splitting studio_ux_c_tests.cpp (the crash moved between files before, so a split would only move it again); building the editor tests in Debug for the Release lane (a mixed CRT, /MDd against /MD libraries, does not link).
+
+Evidence: the CI log of job 161788445323 (Windows Release, run 52313064921) shows the crash on studio_ux_c_tests.cpp and on its retry. The Windows Debug job of the same run compiled every editor test file. Whether /Ob0 fixes the crash is checked by the next Windows Release CI run.
+
+Consequences: Studio tests run unoptimised in Windows Release builds. None of them measures speed.
