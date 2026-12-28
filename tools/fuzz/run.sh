@@ -47,4 +47,18 @@ if [[ -f "$dev/engine/gameui/libgamut_gameui.a" && -f "$dev/engine/gameplay/libg
 else
     echo "run.sh: gamut_gameui / gamut_gameplay not built in build/dev; skipping text_formats_fuzz" >&2
 fi
+# character_formats_fuzz (ADR-1424) links every library in build/dev (cmake --build build/dev);
+# the parsers it exercises are recompiled here with the sanitizers.
+if [[ -f "$dev/engine/anatomy/libgamut_anatomy.a" && -f "$dev/engine/human/libgamut_human.a" && -f "$dev/engine/traffic/libgamut_traffic.a" ]]; then
+    "$cxx" "${flags[@]}" "${includes[@]}" -I"$dev/engine/core/include" -I"$root/engine/anatomy/src" -DGAMUT_ROOT="\"$root\"" \
+        "$root/tools/fuzz/character_formats_fuzz.cpp" \
+        "$root"/engine/anatomy/src/{capture,mimic_creator,mimic_appearance,mimic_heritage,anatomy,tissue}.cpp \
+        "$root"/engine/human/src/{human,proxy}.cpp "$root/engine/traffic/src/traffic.cpp" \
+        "$root/engine/gameplay/src/framework.cpp" "$root"/engine/animation/src/{expression,retarget}.cpp \
+        -Wl,--start-group "$dev"/engine/*/lib*.a "$dev"/lib*.a -Wl,--end-group -ldl -lpthread \
+        -o "$out/character_formats_fuzz"
+    "$out/character_formats_fuzz" "$iters" "$seed"
+else
+    echo "run.sh: gamut_anatomy / gamut_human / gamut_traffic not built in build/dev; skipping character_formats_fuzz" >&2
+fi
 echo "run.sh: no sanitizer reports"

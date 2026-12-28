@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: a sanitizer mutation fuzzer for the character and world text formats, run by tools/fuzz/run.sh (ADR-1424).
 - Fixed: MakeHuman race weights and MIMIC heritage weights near FLT_MAX blend by their ratio instead of dropping the whole mix (ADR-1423).
 - Fixed: road network files with node indices or lane counts of 2^32 and above are refused instead of wrapping to another node or lane count (ADR-1422).
 - Fixed: MakeHuman .obj faces with a uv index before the start of the uv list are refused instead of overflowing the heap on export (ADR-1421).

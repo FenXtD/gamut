@@ -14958,3 +14958,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** "human: huge race weights still blend (ADR-1423)" in tests/human/human_tests.cpp checks that 3e38 and 3e38 give 0.25 per gender for each race. "heritage weights near FLT_MAX blend like their ratio (ADR-1423)" in tests/anatomy/mimic_heritage_tests.cpp checks that a 3e38:3e38 mix builds the same design as 1:1. Both failed on the old code. All 14 human test cases pass.
 
 **Consequences:** Weight ratios decide the blend at any magnitude. Ordinary weights give the same floats as before, to rounding.
+
+### ADR-1424: Fuzz the character and world text formats
+
+**Status:** Accepted
+
+**Context:** ADR-1416, ADR-1418, ADR-1419, ADR-1421 and ADR-1422 fixed overflows and wrong reads in the BVH, tissue mask, OBJ and road network parsers. The fuzzers of ADR-1317 and ADR-1336 cover only the heightmap, IES, JSON and ZIP decoders, so nothing kept those parsers under sanitizers after the fixes.
+
+**Decision:** Add `tools/fuzz/character_formats_fuzz.cpp`. It is built by `tools/fuzz/run.sh` when the anatomy, human and traffic libraries exist in build/dev. It sends every mutated input to every parser: BVH, face capture CSV, MIMIC designs and looks, body parameters, tissue profiles and masks, MakeHuman .obj, .mhm, .target and .mhclo, road networks, gameplay attributes, emotion specs and bone maps. Then it exercises what parsed: it evaluates and retargets the BVH, writes the OBJ back, fits the proxy and builds the lane graph. The parsers are recompiled with AddressSanitizer and UBSan, and the rest links from build/dev.
+
+**Tests:** A 160,000-input campaign over these parsers, run before the fuzzer was committed, found no sanitizer reports once the fixes above were in. `tools/fuzz/run.sh` runs it with the given iteration count and seed.
+
+**Consequences:** The fuzzer is not coverage-guided and is run by hand, not in CI, like the others. Building it needs a full build/dev and takes about two minutes on two cores.
