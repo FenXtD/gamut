@@ -30,6 +30,7 @@
 
 #include "doctest.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <set>
@@ -3074,6 +3075,24 @@ return { bad = bad, good = r:remove_effect(id) }
     REQUIRE(odd.ok());
     CHECK(odd.value()["bad"].as_number() == 0);
     CHECK(odd.value()["good"].as_number() == 1);
+
+    // A stack size past uint32 (math.huge for "unlimited") is clamped, not cast out of range (ADR-1427).
+    auto big = host->eval(R"lua(
+local r = scene.find("Receiver")
+return { gem = r:add_item("gem", 500, math.huge), ore = r:add_item("ore", 500, 5e9), dust = r:add_item("dust", 5, 0/0) }
+)lua", &s);
+    if (!big.ok()) MESSAGE(big.error().message);
+    REQUIRE(big.ok());
+    CHECK(big.value()["gem"].as_number() == 500);
+    CHECK(big.value()["ore"].as_number() == 500);
+    CHECK(big.value()["dust"].as_number() == 5);
+    const auto* inv = s.world().get<gameplay::InventoryComponent>(r);
+    REQUIRE(inv != nullptr);
+    const auto slots = [&](std::string_view item) {
+        return std::count_if(inv->slots.begin(), inv->slots.end(), [&](const gameplay::ItemStack& st) { return st.item == item; });
+    };
+    CHECK(slots("gem") == 1);
+    CHECK(slots("ore") == 1);
 }
 
 TEST_CASE("script: water queries and floating body state") {

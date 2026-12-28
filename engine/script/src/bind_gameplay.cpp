@@ -277,7 +277,10 @@ int entity_add_item(lua_State* L) {
     const Entity e = check_live(L, 1, s);
     const std::string_view item = luaL_checkstring(L, 2);
     const std::uint32_t count = check_count(L, 3);
-    const auto stack = static_cast<std::uint32_t>(std::max(0.0, luaL_optnumber(L, 4, 0)));
+    // Clamped to uint32 before the cast: math.huge (an unlimited stack) cast unclamped was undefined and on x86
+    // became 0, the inventory default; NaN stays 0 (ADR-1427).
+    const double stack_arg = luaL_optnumber(L, 4, 0);
+    const auto stack = static_cast<std::uint32_t>(stack_arg >= 4294967295.0 ? 4294967295.0 : std::max(0.0, stack_arg));
     lua_pushinteger(L, static_cast<int>(gameplay::add_item(s, e, item, count, stack)));
     return 1;
 }

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: `entity:add_item` with a stack size of `math.huge` or past 2^32 gives one large stack instead of an undefined cast that fell back to the default stack (ADR-1427).
 - Fixed: visual script graph links to node ids past 32 bits are reported as dangling instead of being truncated onto another node (ADR-1426).
 - Fixed: `gamut play --keys` refuses negative, space-prefixed and overflowing frame numbers instead of wrapping them to a key that never fires (ADR-1425).
 - Added: a sanitizer mutation fuzzer for the character and world text formats, run by tools/fuzz/run.sh (ADR-1424).

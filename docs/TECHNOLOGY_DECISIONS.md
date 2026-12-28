@@ -14994,3 +14994,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** The "link node ids past 32 bits are not truncated onto another node (ADR-1426)" subcase of "graph format: damaged files load or fail without crashing and validation names the problem" in tests/graph/graph_format_tests.cpp.
 
 **Consequences:** Such a link shows up as a validation error on its node. Files with in-range ids load as before.
+
+### ADR-1427: Clamp the script add_item stack size to uint32
+
+**Status:** Accepted
+
+**Context:** ADR-1399 removed the out-of-range casts from the gameplay script bindings, but `entity:add_item(item, count, stack)` still cast its stack size to uint32 after clamping only from below. `math.huge`, the natural way to ask for an unlimited stack, was undefined behaviour. On x86 it became 0, which means "use the inventory's default stack", so 500 gems spilled into 99-item stacks. Values past 2^32 wrapped.
+
+**Decision:** Clamp the stack size to 0..2^32-1 before the cast. NaN still means 0 (the default stack).
+
+**Tests:** "script: gameplay events, tags, timers, attributes, abilities and items" in tests/script/script_tests.cpp adds 500 gems with `math.huge`, 500 ore with `5e9` and 5 dust with NaN. It checks that every item is added and that the gems and the ore each fit in one slot.
+
+**Consequences:** A huge stack size acts as an unlimited stack. Stack sizes in range behave as before.
