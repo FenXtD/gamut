@@ -215,6 +215,10 @@ TEST_CASE("text search: full case folding and more scripts (ADR-1374)") {
     CHECK(ts::find_in_text("ᲥᲐᲠᲗᲣᲚᲘ", query("ქართული")).value().size() == 1);
     CHECK(ts::find_in_text("ＧＡＭＵＴ", query("ｇａｍｕｔ")).value().size() == 1);
     CHECK(ts::find_in_text("10 µs", query("ΜS")).value().size() == 1); // micro sign is mu
+    // The irregular pairs (ADR-1401): Vietnamese Ơ and Ư, Azerbaijani Ə, Ɓ, Ƞ, and Greek Ϲ and Ϻ.
+    CHECK(ts::find_in_text("Ưu tiên Ở Đây Ơi", query("ưu tiên ở đây ơi")).value().size() == 1);
+    CHECK(ts::find_in_text("ƏLİFBA Ɓ Ƞ", query("əlİfba ɓ ƞ")).value().size() == 1);
+    CHECK(ts::find_in_text("ϹϺ", query("ϲϻ")).value().size() == 1);
     // Match Case still compares exactly.
     auto exact = query("strasse");
     exact.match_case = true;

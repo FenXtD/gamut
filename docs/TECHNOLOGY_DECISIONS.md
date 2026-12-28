@@ -14664,3 +14664,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** In `tests/anatomy/live_face_tests.cpp`, "untracked, foreign and malformed packets" patches the sub-frame to NaN, 2.6e10 and -1.5, and expects each packet to be rejected.
 
 **Consequences:** Senders that follow the format (sub-frame in [0, 1)) are unaffected.
+
+### ADR-1401: Irregular case pairs in Find in Files
+
+**Status:** Accepted
+
+**Context:** ADR-1374 promised Vietnamese and Latin Extended-B folding, but `fold()` covered only the regular upper/lower runs. The core Vietnamese letters Ơ and Ư (U+01A0, U+01AF), Azerbaijani Ə, the African letters Ɓ, Ɗ and Ɛ, Ƞ, Ⱥ and Ɇ, Greek archaic and symbol letters (Ϲ, Ϻ, Ϙ, ϐ, ϑ, ϕ...) and Georgian Ⴧ and Ⴭ compared exactly. "ƯU" did not find "ưu". A comparison of `fold_full` for every code point below U+30000 with Unicode 16 casefolding found 95 missing letters in the covered blocks and no wrong mappings.
+
+**Decision:** A sorted table, `kIrregularFolds`, holds the 85 single-letter folds from CaseFolding.txt for U+0180-U+024F, U+0370-U+03FF, U+10C7 and U+10CD that the runs miss, and `fold()` looks it up last. Turkish İ stays exact (ADR-1374). The remaining gaps are letters whose fold is a letter plus a combining mark (ΐ, ǰ, ẖ...) and the combining ypogegrammeni.
+
+**Tests:** `gamut_core_tests -tc="text search*"`: "Ưu tiên Ở Đây Ơi", "ƏLİFBA Ɓ Ƞ" and "ϹϺ" are found by their lowercase forms. These checks fail without the table.
+
+**Consequences:** Vietnamese, Azerbaijani and Pan-African Latin text, and Greek with archaic letters, can be searched regardless of case.

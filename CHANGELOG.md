@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: Find in Files matches Vietnamese Ơ/Ư, Azerbaijani Ə and other irregular Latin and Greek case pairs regardless of case (ADR-1401).
 - Fixed: Live Link Face packets with a NaN or out-of-range sub-frame are rejected and no longer freeze smoothing or recording (ADR-1400).
 - Fixed: script calls given NaN or out-of-range numbers (`entity:remove_effect`, `apply_effect` `max_stacks`, `emit_particles`, audio `priority` and `max_instances`) no longer perform undefined float-to-integer casts (ADR-1399).
 - Fixed: `Color::rgba8` packs a NaN channel as 0 instead of an undefined float-to-integer cast (ADR-1398).
