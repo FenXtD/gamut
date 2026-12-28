@@ -395,7 +395,7 @@ BOOL CALLBACK on_version_lang(HMODULE, LPCWSTR, LPCWSTR, WORD lang, LONG_PTR par
 #endif
 
 Status set_windows_executable_version(const fs::Path& exe, std::span<const std::uint8_t> resource) {
-    if (resource.size() < 6 || (resource[0] | (resource[1] << 8)) != resource.size())
+    if (resource.size() < 6 || static_cast<std::size_t>(resource[0] | (resource[1] << 8)) != resource.size())
         return make_error(ErrorCode::InvalidArgument, "not a version resource");
 #if !defined(_WIN32)
     (void)exe;
