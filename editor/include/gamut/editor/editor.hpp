@@ -1035,12 +1035,23 @@ public:
     // `{name}` is that result, a run of `#` is the counter padded to the run's length ("Crate_##"
     // gives Crate_01, Crate_02...), and `{n}` is the counter unpadded. The counter starts at `start`
     // and grows by `step`. Returns how many names changed.
+    // Since ADR-1453 `regex` reads `find` as an ECMAScript regular expression (`replace` may use
+    // $1..$9 and $&; an invalid expression leaves names unchanged and batch_rename_check says
+    // why), `match_case` off finds letters in either case, and `letter_case` changes the case of
+    // `{name}` after the replace: lower, UPPER or Title (each word's first letter up, the rest
+    // down; words split at spaces, `_`, `-` and `.`). Case changes and case-blind finding cover
+    // ASCII letters.
+    enum class RenameCase : std::uint8_t { Keep, Lower, Upper, Title };
     struct BatchRename {
         std::string pattern{"{name}"};
         std::string find, replace;
         int start{1}, step{1};
+        bool regex{false};
+        bool match_case{true};
+        RenameCase letter_case{RenameCase::Keep};
     };
     [[nodiscard]] static std::string batch_rename_name(const BatchRename& r, std::string_view old_name, int index);
+    [[nodiscard]] static Status batch_rename_check(const BatchRename& r);
     std::size_t rename_selected(const BatchRename& r);
     // The names rename_selected would give, in the same order (for the dialog's preview).
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> preview_rename_selected(const BatchRename& r,

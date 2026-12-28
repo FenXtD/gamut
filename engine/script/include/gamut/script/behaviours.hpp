@@ -332,8 +332,9 @@ struct TriggerComponent {
 // Movement, its facing for Top Down and Platformer Movement, its -Z axis otherwise), the
 // highest `priority` wins, then the nearest. With `line_of_sight` and a running physics world a
 // collider between the player's eyes (or centre) and the object hides it (ADR-1340); while
-// focused and usable its Sprite tint or MeshRenderer base colour moves `highlight` of the way
-// towards `highlight_color`, and goes back when focus moves on.
+// focused and usable its Sprite tint or MeshRenderer base colour, and those of its children,
+// move `highlight` of the way towards `highlight_color` and go back when focus moves on, unless a
+// script changed that colour while it was lit (ADR-1454).
 struct InteractableComponent {
     bool enabled{true};
     std::string prompt;            // shown while focused; "{key}" becomes the key; empty = "Press E to interact" ("Hold E" when hold_time > 0)
@@ -356,8 +357,13 @@ struct InteractableComponent {
     float hold{0};                 // seconds Interact has been held (hold_time)
     float cooldown_left{0};
     bool wait_release{false};      // a hold finished: Interact must be let go first
-    bool lit{false};               // the highlight is applied; lit_from is the colour to restore
-    math::Color lit_from;
+    bool lit{false};               // the highlight is applied; `tinted` lists what to restore
+    struct Tinted {
+        scene::Entity entity;
+        math::Color from;           // the colour before the highlight
+        math::Color to;             // the colour the highlight set
+    };
+    std::vector<Tinted> tinted;
 };
 
 // A branching conversation (ADR-0351): when the player comes within `range` and presses Interact

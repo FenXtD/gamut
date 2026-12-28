@@ -15342,3 +15342,31 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Tests:** `traffic_tests` "turn lanes turn towards the kerb from the kerb lane and across from the inner lane" (each of the 8 approaches to the centre of a 3 x 3 two-lane grid has straight and kerb-side turns on its kerb lane and straight and far-side turns on its inner lane, for right- and left-hand traffic; with `turn_lanes` off or one lane each way every approach lane has all three) and "a routed car in the kerb lane moves over to turn across traffic" (it changes to the inner lane, turns from it onto the destination road and arrives). All 23 traffic cases pass, and the CLI determinism check still matches.
 
 **Consequences:** Junctions have fewer conflicting paths and routed cars line up before turning. The assignment is fixed (no lane arrows in `.vroads`, no shared middle lanes on three-lane approaches beyond going straight, no dedicated turn pockets), signals are still split phase without protected turns, and a car that cannot get over in time (a queue beside it) takes the turn its lane allows and re-routes from there.
+
+### ADR-1453: Batch rename takes regular expressions, case-blind finding and case changes
+
+**Status:** Accepted
+
+**Context:** Edit > Rename Selected (ADR-1242) replaced plain text, case-sensitively, before applying its numbering pattern. Imported names like `Cube.001` or `SM_Rock_LOD0_12` need a regular expression to restructure, mixed-case names (`cube`, `CUBE`) needed one pass per spelling, and there was no way to lower-case or title-case names, all of which Blender's Batch Rename and Unreal's Bulk Rename offer.
+
+**Decision:** `Editor::BatchRename` gains `regex` (Find is an ECMAScript `std::regex` and Replace uses `$1`..`$9` and `$&` through `std::regex_replace`, every match replaced), `match_case` (on by default; off finds ASCII letters in either case, for plain text and regular expressions) and `letter_case` (Keep, lower, UPPER, Title: each word's first letter up and the rest down, with words split at spaces, `_`, `-` and `.`). The case change applies to the name after Find/Replace and before the pattern, so `SM_{name}_##` keeps its prefix. An invalid expression leaves names unchanged, and `batch_rename_check` gives the message the dialog shows in red. The fields are appended to the struct, so existing designated initialisers keep working.
+
+**Alternatives considered:** Unicode case mapping (the name strings are UTF-8 and the editor has no full case-mapping table; the ASCII limit is documented). A separate prefix/suffix field (the pattern already does it with `{name}`).
+
+**Evidence:** `editor_tests` "studio: batch rename numbers and rewrites the selection in one undo step (ADR-1242)" now also checks: `^(\w+)\.(\d+)$` to `$1_$2` turns `Cube.001` into `Cube_001`, `\d+` removed from `Rock12 B3` gives `Rock B`, case-blind finding with and without Regex, an invalid `(` leaves the name and is reported, the three case changes, the change applied before an `SM_{name}_##` pattern, and `café` keeping its é.
+
+**Consequences:** Common clean-ups of imported names are one dialog pass. Case-blind finding and case changes do not touch letters outside ASCII.
+
+### ADR-1454: Interactable highlights tint children and keep colours scripts set
+
+**Status:** Accepted
+
+**Context:** The Interactable highlight (ADR-1340) tinted only the entity's own Sprite or MeshRenderer and saved one colour to restore. A chest built from a body, a lid and a lock lit only its root, and a script that coloured the object while it was focused (red when locked, say) lost that colour when focus moved on, because the saved colour was written back.
+
+**Decision:** When the highlight comes on, the entity and its descendants are walked; every one with a Sprite (tint) or MeshRenderer (base colour) is tinted, except descendants that have their own InteractableComponent, and their subtrees. For each, the component records the entity, the colour before, and the colour the highlight set (`InteractableComponent::tinted`, runtime only). When the highlight goes off, each colour that still equals the one the highlight set is restored. A colour that differs was changed by someone else, so it is left, and the next highlight starts from it.
+
+**Alternatives considered:** An outline or glow pass (it needs renderer support for per-object outlines, so it stays a limitation). Restoring only colours nobody touched, by tracking writes (no change tracking exists on components, and comparing against the applied colour gives the same result for a script's one-off change).
+
+**Evidence:** `script_tests` "behaviours: an Interactable's children are highlighted and a script's colour is kept (ADR-1454)": a child sprite and a grandchild mesh are tinted, a child with its own Interactable is not, a red set by a script while lit stays after focus moves on while the rest is restored, and the next highlight starts from the red. The existing "a focused Interactable is highlighted and gets its colour back after" case still passes.
+
+**Consequences:** Composite objects light up as a whole. A colour driven every frame by something else, such as an animation track, may land on the highlight's exact value and be overwritten on restore, or differ and not be restored. Each highlight start walks the object's subtree once.

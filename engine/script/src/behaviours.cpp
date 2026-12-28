@@ -2218,22 +2218,46 @@ bool in_sight(Scene& s, physics::PhysicsWorld* pw, Entity p, Entity e, const Box
 }
 
 // The built-in highlight (ADR-1340): on while focused and usable, the old colour back after.
+// The colour the highlight tints on `e`: its Sprite tint, else its MeshRenderer base colour.
+math::Color* tint_of(Scene& s, Entity e) {
+    if (!s.world().alive(e)) return nullptr;
+    if (auto* sp = s.world().get<scene::SpriteComponent>(e)) return &sp->tint;
+    if (auto* mr = s.world().get<scene::MeshRendererComponent>(e)) return &mr->base_color;
+    return nullptr;
+}
+
+bool same_color(const math::Color& a, const math::Color& b) {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+// ADR-1454: the object and its children (not those that are Interactables of their own) are
+// tinted; going out restores each colour the highlight still owns, so a colour a script set
+// while lit stays.
 void interact_highlight(Scene& s, Entity e, InteractableComponent& c) {
     const bool want = c.focused && c.highlight > 0 && can_use(c);
     if (want == c.lit) return;
-    math::Color* col = nullptr;
-    if (auto* sp = s.world().get<scene::SpriteComponent>(e)) col = &sp->tint;
-    else if (auto* mr = s.world().get<scene::MeshRendererComponent>(e)) col = &mr->base_color;
     if (want) {
-        if (!col) return;
-        c.lit_from = *col;
         const float k = math::clamp(c.highlight, 0.0f, 1.0f);
-        col->r += (c.highlight_color.r - col->r) * k;
-        col->g += (c.highlight_color.g - col->g) * k;
-        col->b += (c.highlight_color.b - col->b) * k;
-        c.lit = true;
+        c.tinted.clear();
+        std::vector<Entity> todo{e};
+        for (std::size_t i = 0; i < todo.size(); ++i) {
+            const Entity x = todo[i];
+            if (x != e && s.world().get<InteractableComponent>(x)) continue;
+            if (math::Color* col = tint_of(s, x)) {
+                InteractableComponent::Tinted t{x, *col, *col};
+                t.to.r += (c.highlight_color.r - col->r) * k;
+                t.to.g += (c.highlight_color.g - col->g) * k;
+                t.to.b += (c.highlight_color.b - col->b) * k;
+                *col = t.to;
+                c.tinted.push_back(t);
+            }
+            for (const Entity ch : s.children(x)) todo.push_back(ch);
+        }
+        c.lit = !c.tinted.empty();
     } else {
-        if (col) *col = c.lit_from;
+        for (const auto& t : c.tinted)
+            if (math::Color* col = tint_of(s, t.entity); col && same_color(*col, t.to)) *col = t.from;
+        c.tinted.clear();
         c.lit = false;
     }
 }

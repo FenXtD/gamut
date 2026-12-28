@@ -5,6 +5,7 @@
 
 #include "gamut/scene/prefab.hpp"
 
+#include <regex>
 #include <algorithm>
 #include <format>
 #include <functional>
@@ -161,12 +162,75 @@ void Editor::apply_multi_edit(Entity primary, const json::Value& before) {
 
 // ---- batch rename (ADR-1242) ----------------------------------------------------------------------
 
+namespace {
+char ascii_lower(char c) noexcept { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+char ascii_upper(char c) noexcept { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; }
+
+// Where `needle` next occurs in `hay` from `from`, ASCII letters in either case (ADR-1453).
+std::size_t find_any_case(std::string_view hay, std::string_view needle, std::size_t from) noexcept {
+    if (needle.size() > hay.size()) return std::string_view::npos;
+    for (std::size_t i = from; i + needle.size() <= hay.size(); ++i) {
+        std::size_t k = 0;
+        while (k < needle.size() && ascii_lower(hay[i + k]) == ascii_lower(needle[k])) ++k;
+        if (k == needle.size()) return i;
+    }
+    return std::string_view::npos;
+}
+
+std::optional<std::regex> rename_regex(const Editor::BatchRename& r) {
+    try {
+        auto flags = std::regex::ECMAScript;
+        if (!r.match_case) flags |= std::regex::icase;
+        return std::regex(r.find, flags);
+    } catch (const std::regex_error&) {
+        return std::nullopt;
+    }
+}
+
+void change_case(std::string& s, Editor::RenameCase c) {
+    using RC = Editor::RenameCase;
+    if (c == RC::Lower) {
+        for (char& ch : s) ch = ascii_lower(ch);
+    } else if (c == RC::Upper) {
+        for (char& ch : s) ch = ascii_upper(ch);
+    } else if (c == RC::Title) {
+        bool start = true;
+        for (char& ch : s) {
+            const bool sep = ch == ' ' || ch == '_' || ch == '-' || ch == '.';
+            ch = start ? ascii_upper(ch) : ascii_lower(ch);
+            start = sep;
+        }
+    }
+}
+} // namespace
+
+Status Editor::batch_rename_check(const BatchRename& r) {
+    if (!r.regex || r.find.empty()) return {};
+    try {
+        auto flags = std::regex::ECMAScript;
+        if (!r.match_case) flags |= std::regex::icase;
+        (void)std::regex(r.find, flags);
+    } catch (const std::regex_error& e) {
+        return make_error(ErrorCode::InvalidArgument, std::format("invalid regular expression: {}", e.what()));
+    }
+    return {};
+}
+
 std::string Editor::batch_rename_name(const BatchRename& r, std::string_view old_name, int index) {
     std::string base(old_name);
-    if (!r.find.empty()) {
+    if (!r.find.empty() && r.regex) {
+        // An invalid expression changes nothing (the dialog shows batch_rename_check's message).
+        if (const auto re = rename_regex(r)) {
+            try {
+                base = std::regex_replace(base, *re, r.replace);
+            } catch (const std::regex_error&) {
+                base = std::string(old_name);
+            }
+        }
+    } else if (!r.find.empty()) {
         std::string out;
         for (std::size_t i = 0;;) {
-            const std::size_t at = base.find(r.find, i);
+            const std::size_t at = r.match_case ? base.find(r.find, i) : find_any_case(base, r.find, i);
             if (at == std::string::npos) {
                 out.append(base, i);
                 break;
@@ -176,6 +240,7 @@ std::string Editor::batch_rename_name(const BatchRename& r, std::string_view old
         }
         base = std::move(out);
     }
+    change_case(base, r.letter_case);
     const long long n = static_cast<long long>(r.start) + static_cast<long long>(r.step) * index;
     std::string out;
     const std::string_view p = r.pattern.empty() ? std::string_view("{name}") : std::string_view(r.pattern);

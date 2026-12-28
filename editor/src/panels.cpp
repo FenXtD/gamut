@@ -3674,6 +3674,20 @@ void Editor::draw_assets() {
         ImGui::Text("%zu selected, numbered in Hierarchy order", selection_.size());
         ImGui::InputText("Find", &rename_dialog_.find);
         ImGui::InputText("Replace with", &rename_dialog_.replace);
+        // ADR-1453: regular expressions, case-blind finding and a case change.
+        ImGui::Checkbox("Regex", &rename_dialog_.regex);
+        kit::tooltip("Read Find as a regular expression; $1..$9 in Replace with insert its groups and $& the whole match");
+        ImGui::SameLine();
+        ImGui::Checkbox("Match case", &rename_dialog_.match_case);
+        ImGui::SameLine();
+        {
+            static constexpr const char* kCases[] = {"Keep case", "lower case", "UPPER CASE", "Title Case"};
+            int lc = static_cast<int>(rename_dialog_.letter_case);
+            ImGui::SetNextItemWidth(120);
+            if (ImGui::Combo("##case", &lc, kCases, 4)) rename_dialog_.letter_case = static_cast<RenameCase>(lc);
+            kit::tooltip("Changes the case of the old name after Find/Replace (ASCII letters)");
+        }
+        if (auto st = batch_rename_check(rename_dialog_); !st) ImGui::TextColored(ui::tokens::kDanger, "%s", st.error().message.c_str());
         ImGui::InputText("New name", &rename_dialog_.pattern);
         kit::tooltip("{name} is the old name (after Find/Replace); # is the number, ## pads it to two digits; {n} is the plain number");
         ImGui::InputInt("Start at", &rename_dialog_.start);

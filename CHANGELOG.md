@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: an Interactable's highlight also tints its children's sprites and meshes, and a colour a script sets while it is highlighted is kept when focus moves on (ADR-1454).
+- Added: Edit > Rename Selected reads Find as a regular expression with Regex on (`$1` groups in the replacement), finds either case with Match case off, and can turn names lower, UPPER or Title Case (ADR-1453).
 - Added: traffic turn lanes: on multi-lane approaches only the kerb lane turns towards the kerb and only the inner lane turns across traffic (`turn_lanes` on TrafficNetwork, on by default), and routed cars change lanes ahead of a junction to reach the lane for their turn (ADR-1452).
 - Changed: an Interactable with Line Of Sight is offered when any corner of its bounds is in view, not only its centre, so one half behind a wall or crate can still be used (ADR-1451).
 - Added: the Curve Editor's key bar sets the slopes of every selected key at once (one Slope for User keys, otherwise In and Out), as one undo step (ADR-1450).

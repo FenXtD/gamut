@@ -7684,6 +7684,24 @@ TEST_CASE("studio: batch rename numbers and rewrites the selection in one undo s
     CHECK(editor::Editor::batch_rename_name(R{.find = "Cube", .replace = "Box"}, "Cube.001 Cube", 0) == "Box.001 Box");
     CHECK(editor::Editor::batch_rename_name(R{.pattern = ""}, "Same", 3) == "Same");
     CHECK(editor::Editor::batch_rename_name(R{.pattern = "T_###", .start = -1}, "x", 0) == "T_-001");
+    // Regular expressions, case-blind finding and case changes (ADR-1453).
+    using RC = editor::Editor::RenameCase;
+    CHECK(editor::Editor::batch_rename_name(R{.find = "^(\\w+)\\.(\\d+)$", .replace = "$1_$2", .regex = true}, "Cube.001", 0) == "Cube_001");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "\\d+", .replace = "", .regex = true}, "Rock12 B3", 0) == "Rock B");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "cube", .replace = "Box", .regex = true, .match_case = false}, "CUBE cube", 0) == "Box Box");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "cube", .replace = "Box", .regex = true}, "CUBE cube", 0) == "CUBE Box");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "cube", .replace = "Box", .match_case = false}, "Cube.001 CUBE", 0) == "Box.001 Box");
+    CHECK(editor::Editor::batch_rename_name(R{.find = "(", .replace = "x", .regex = true}, "a(b", 0) == "a(b"); // invalid: unchanged
+    CHECK_FALSE(editor::Editor::batch_rename_check(R{.find = "(", .regex = true}).ok());
+    CHECK(editor::Editor::batch_rename_check(R{.find = "(", .regex = false}).ok());
+    CHECK(editor::Editor::batch_rename_check(R{.find = "a+", .regex = true}).ok());
+    CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Lower}, "Big ROCK", 0) == "big rock");
+    CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Upper}, "Big rock", 0) == "BIG ROCK");
+    CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Title}, "old_TREE-trunk.big oak", 0) == "Old_Tree-Trunk.Big Oak");
+    // The case change applies to {name} only, before the pattern adds its text and number.
+    CHECK(editor::Editor::batch_rename_name(R{.pattern = "SM_{name}_##", .letter_case = RC::Lower}, "Crate", 0) == "SM_crate_01");
+    // Letters outside ASCII are kept as they are.
+    CHECK(editor::Editor::batch_rename_name(R{.letter_case = RC::Upper}, "café", 0) == "CAFé");
 
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;

@@ -2493,6 +2493,44 @@ TEST_CASE("behaviours: a focused Interactable is highlighted and gets its colour
     CHECK(g.scene.world().get<scene::MeshRendererComponent>(lever)->base_color.r == doctest::Approx(1.0f));
 }
 
+TEST_CASE("behaviours: an Interactable's children are highlighted and a script's colour is kept (ADR-1454)") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    const Entity p = g.player_2d({0, 0.6f});
+    const Entity chest = g.sprite("Chest", {1.5f, 0.6f});
+    const Entity lid = g.scene.create("Lid", chest);
+    g.scene.world().add<scene::SpriteComponent>(lid).tint = {0.2f, 0.2f, 0.2f, 1};
+    const Entity lock = g.scene.create("Lock", lid); // a grandchild mesh
+    g.scene.world().add<scene::MeshRendererComponent>(lock).base_color = {0, 0, 0, 1};
+    const Entity gem = g.scene.create("Gem", chest); // its own Interactable: not tinted by the chest
+    g.scene.world().add<scene::SpriteComponent>(gem).tint = {0, 0, 1, 1};
+    g.scene.world().add<InteractableComponent>(gem).enabled = false;
+    auto& ic = g.scene.world().add<InteractableComponent>(chest);
+    ic.highlight = 0.5f;
+    ic.highlight_color = {1, 1, 0, 1};
+    auto lid_tint = [&] { return g.scene.world().get<scene::SpriteComponent>(lid)->tint; };
+    auto lock_col = [&] { return g.scene.world().get<scene::MeshRendererComponent>(lock)->base_color; };
+    g.run(3);
+    REQUIRE(g.scene.world().get<InteractableComponent>(chest)->focused);
+    CHECK(lid_tint().r == doctest::Approx(0.6f));
+    CHECK(lid_tint().b == doctest::Approx(0.1f));
+    CHECK(lock_col().g == doctest::Approx(0.5f));
+    CHECK(g.scene.world().get<scene::SpriteComponent>(gem)->tint.b == doctest::Approx(1.0f));
+    // A script turns the lid red while it is lit: that colour stays when focus goes; the rest is restored.
+    g.scene.world().get<scene::SpriteComponent>(lid)->tint = {1, 0, 0, 1};
+    g.scene.world().get<Transform>(p)->position = {-6, 0.6f, 0};
+    g.run(3);
+    REQUIRE_FALSE(g.scene.world().get<InteractableComponent>(chest)->focused);
+    CHECK(lid_tint().r == doctest::Approx(1.0f));
+    CHECK(lid_tint().g == doctest::Approx(0.0f));
+    CHECK(lock_col().g == doctest::Approx(0.0f));
+    CHECK(g.scene.world().get<scene::SpriteComponent>(chest)->tint.b == doctest::Approx(1.0f));
+    // Lit again, it starts from the script's colour.
+    g.scene.world().get<Transform>(p)->position = {0, 0.6f, 0};
+    g.run(3);
+    CHECK(lid_tint().g == doctest::Approx(0.5f));
+}
+
 TEST_CASE("behaviours: two players' Interactable prompts show side by side, each named") {
     Game g;
     g.ground_2d({0, -0.5f}, {80, 1});
