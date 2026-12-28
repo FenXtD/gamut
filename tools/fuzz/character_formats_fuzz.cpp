@@ -26,6 +26,11 @@
 #include <string>
 #include <vector>
 
+// run.sh passes the repository root; a hand build from the repository root works without it.
+#ifndef GAMUT_ROOT
+#define GAMUT_ROOT "."
+#endif
+
 using namespace gamut;
 using namespace gamut::anatomy;
 

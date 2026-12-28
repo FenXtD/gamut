@@ -51,6 +51,11 @@ HOST_PROXIES = {
     "tools/fuzz/json_zip_fuzz.cpp": ["engine/core/src/zip.cpp"],
     # text_formats_fuzz drives the gameplay and gameui text parsers (ADR-1336).
     "tools/fuzz/text_formats_fuzz.cpp": ["engine/gameplay/src/curve.cpp", "engine/gameui/src/gameui.cpp"],
+    # character_formats_fuzz drives the anatomy, human, traffic, gameplay and animation parsers (ADR-1424).
+    "tools/fuzz/character_formats_fuzz.cpp": [
+        "engine/anatomy/src/capture.cpp", "engine/human/src/human.cpp", "engine/traffic/src/traffic.cpp",
+        "engine/gameplay/src/framework.cpp", "engine/animation/src/retarget.cpp",
+    ],
 }
 # Extra include folders for proxied files whose platform SDK headers are missing on hosts.
 PROXY_STUB_INCLUDES = {
