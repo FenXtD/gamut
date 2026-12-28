@@ -47,6 +47,11 @@ TEST_CASE("library: licences gate installation on permissions, not names") {
 TEST_CASE("library: helpers") {
     CHECK(url_encode("red brick & wall") == "red%20brick%20%26%20wall");
     CHECK(html_unescape("Tom &amp; Jerry&#39;s &quot;x&quot;") == "Tom & Jerry's \"x\"");
+    // Numeric references above U+FFFF decode; surrogates have no UTF-8 form and stay as text (ADR-1397).
+    CHECK(html_unescape("hi &#x1F600; &#128512;") == "hi \xF0\x9F\x98\x80 \xF0\x9F\x98\x80");
+    CHECK(html_unescape("&#xD800;") == "&#xD800;");
+    CHECK(html_unescape("&#x110000;") == "&#x110000;");
+    CHECK(html_unescape("&#xE9;") == "\xC3\xA9");
     CHECK(slugify("City Kit (Roads)") == "city-kit-roads");
     CHECK(slugify("../../etc") == "etc");
     CHECK_FALSE(slugify("!!!").empty());

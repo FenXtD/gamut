@@ -237,12 +237,19 @@ std::string html_unescape(std::string_view s) {
             } catch (...) {
                 cp = 0;
             }
+            // Every Unicode scalar value, including U+10000 and above (emoji), but no surrogates,
+            // which have no UTF-8 form (ADR-1397). Anything else stays as written.
             if (cp > 0 && cp < 0x80) rep = std::string(1, static_cast<char>(cp));
             else if (cp >= 0x80 && cp < 0x800) {
                 rep += static_cast<char>(0xC0 | (cp >> 6));
                 rep += static_cast<char>(0x80 | (cp & 0x3F));
-            } else if (cp >= 0x800 && cp < 0x10000) {
+            } else if (cp >= 0x800 && cp < 0x10000 && (cp < 0xD800 || cp > 0xDFFF)) {
                 rep += static_cast<char>(0xE0 | (cp >> 12));
+                rep += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                rep += static_cast<char>(0x80 | (cp & 0x3F));
+            } else if (cp >= 0x10000 && cp <= 0x10FFFF) {
+                rep += static_cast<char>(0xF0 | (cp >> 18));
+                rep += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
                 rep += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
                 rep += static_cast<char>(0x80 | (cp & 0x3F));
             }

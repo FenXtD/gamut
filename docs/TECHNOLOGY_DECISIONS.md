@@ -14616,3 +14616,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** tests/cli/cli_smoke.cmake runs `gamut body --sex abc` and expects exit code 1 with the message.
 
 **Consequences:** The command fails cleanly. Valid values behave as before.
+
+### ADR-1397: Library HTML references cover every scalar value
+
+**Status:** Accepted
+
+**Context:** `library::html_unescape`, used for asset titles and descriptions fetched from online libraries, encoded numeric character references only up to U+FFFF. Emoji and other supplementary characters (`&#x1F600;`, `&#128512;`) were left in the text as literal references. A surrogate reference (`&#xD800;`) was encoded as the bytes `ED A0 80`, which are not valid UTF-8.
+
+**Decision:** References to U+10000-U+10FFFF are encoded as four-byte UTF-8. Surrogates (U+D800-U+DFFF) and values above U+10FFFF are not Unicode scalar values, so they stay as the original text, like any other unknown reference.
+
+**Tests:** `html_unescape` checks in tests/library/library_tests.cpp.
+
+**Consequences:** Library text shows emoji and supplementary characters correctly and is always valid UTF-8.

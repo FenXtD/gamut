@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: asset library descriptions decode numeric HTML references above U+FFFF (emoji such as `&#x1F600;`) instead of showing them raw, and leave surrogate references as text instead of writing invalid UTF-8 (ADR-1397).
 - Fixed: `gamut body --sex`/`--height` and `gamut human --gender`/`--height` report "must be a number" for a non-numeric value instead of aborting with an uncaught exception (ADR-1396).
 - Fixed: a file or folder whose name starts with two dots (`..data`) is no longer mistaken for a parent-folder step, so mounted pack files with such names load, an export folder like `<project>/..out` is refused as inside the project, and a project in such a folder is detected as inside its Git repository (ADR-1395).
 - Fixed: text fields drop malformed UTF-8 (overlong forms, encoded surrogates, code points above U+10FFFF) from typed and pasted text, and a truncated sequence no longer discards the text after it (ADR-1394).
