@@ -15443,3 +15443,17 @@ Testing queues of agents surfaced two crowd bugs, fixed here. First, `dtCrowd::r
 
 **Consequences:** Server scripts see the wheel and the pointer of each remote player. Version-8 clients cannot join a version-9 server. The pointer position is in the client's own window pixels, so a server that turns it into a world ray needs the client's camera (it is not replicated). Touch, typed text and multiple gamepads are still not sent.
 
+### ADR-1460: Data table rows are built once and copied
+
+**Status:** Accepted
+
+**Context:** `data.get` and `data.rows` built a new Luau table for every row on every call: one `lua_setfield` per column, which hashes and interns the column name each time, plus new arrays for list, numbers, vector-list and `rgba` cells. KNOWN_LIMITATIONS told scripts to read a row once and keep it rather than call `data.get` every frame. Scripts are allowed to change the rows they get, so handing out a shared table would let one script's edit leak into every other reader.
+
+**Decision:** Each data table entry keeps one registry reference per row, built the first time the row is read. `data.get` and `data.rows` push a `lua_clonetable` copy of it and clone the tables nested in it (list, numbers, vector-list and `rgba` cells), so every call still returns independent tables. When the file is read again (it changed) or fails to parse, the cached rows are released. `data.keys` and `data.columns` are unchanged. The script API does not change.
+
+**Alternatives considered:** Returning frozen shared rows (`table.freeze`): the fastest, but it breaks scripts that change a row they got, which the API has always allowed. Copy-on-write proxies with metatables (each field read goes through `__index`, slower than the copy for the reads that matter). Caching only the column name strings (it would save the hashing but not the per-cell work).
+
+**Evidence:** `script_tests` "script: data API rows are built once and handed out as independent copies (ADR-1460)": changing a row's scalars, list, numbers, `rgba` and vector-list cells, and adding a field, leaves the next copy unchanged; two copies and their nested tables are different tables; rows from `data.rows` are copies too; an edited file with a different row count replaces the cached rows. In that test, 20,000 `data.get` calls on a four-column row in a loop took 73-86 ms before the change and 35-41 ms after (three runs each, Debug build, 2-core sandbox; the loop's own cost is included). All 259 script test cases pass.
+
+**Consequences:** Reading the same rows repeatedly is about twice as fast, and the first read of a row costs one extra clone. Each row read once stays in the Luau registry until its table is read again or the script host closes. Every call still allocates a copy, so a row kept in a local remains the fastest way to read it in a tight loop.
+

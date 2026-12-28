@@ -147,3 +147,33 @@ TEST_CASE("script: data API gives arrays of numbers for numbers cells (ADR-1372)
     CHECK(eval_str(*host, "return tostring(#data.get('data/levels', 'novice').xp)") == "0");
     CHECK(eval_str(*host, "return data.columns('data/levels')[2].type") == "numbers");
 }
+
+TEST_CASE("script: data API rows are built once and handed out as independent copies (ADR-1460)") {
+    DataDir d;
+    d.write("data/units.vtable", "id,hp:int,name,tags:list,xp:numbers,tint:rgba,path:vec2_list,at:vec3\n"
+                                 "orc,30,Orc,\"green; big\",1;2;3,#FF000080,0;0 | 4;2,1;2;3\n"
+                                 "elf,12,Elf,tall,5,#00FF00FF,,0;0;1\n");
+    auto host = host_for(d);
+    // Changing every kind of value in one copy, nested tables included, leaves the next copy alone.
+    CHECK(eval_str(*host, "local r = data.get('data/units', 'orc') r.hp = 0 r.name = 'x' r.tags[1] = 'red' table.insert(r.xp, 9) "
+                          "r.tint.alpha = 1 r.path[1] = vector.create(9, 9, 0) r.extra = true "
+                          "local s = data.get('data/units', 'orc') "
+                          "return s.hp .. s.name .. s.tags[1] .. #s.xp .. string.format('%.2f', s.tint.alpha) .. s.path[1].x .. tostring(s.extra)") ==
+          "30Orcgreen30.500nil");
+    // Two copies are different tables with the same contents; rows() copies too.
+    CHECK(eval_str(*host, "local a, b = data.get('data/units', 'elf'), data.get('data/units', 'elf') "
+                          "return tostring(rawequal(a, b)) .. tostring(rawequal(a.tags, b.tags)) .. tostring(rawequal(a.tint, b.tint)) .. a.tags[1] .. b.at.z") ==
+          "falsefalsefalsetall1");
+    CHECK(eval_str(*host, "local rows = data.rows('data/units') rows[1].tags[1] = 'gone' return data.rows('data/units')[1].tags[1] .. #rows") ==
+          "green2");
+    // An edited file replaces the cached rows, including a new row count.
+    d.write("data/units.vtable", "id,hp:int,name,tags:list\nimp,3,Imp,small\norc,40,Orc,\nelf,15,Elf,\n");
+    std::filesystem::last_write_time(d.path / "data/units.vtable", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
+    CHECK(eval_str(*host, "local r = data.get('data/units', 'orc') return r.hp .. #r.tags .. tostring(r.xp) .. #data.rows('data/units') .. data.rows('data/units')[1].name") ==
+          "400nil3Imp");
+    // Reading the same row many times stays cheap (timing reported, not asserted).
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(eval_str(*host, "local n = 0 for i = 1, 20000 do n += data.get('data/units', 'orc').hp end return tostring(n)") == "800000");
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    MESSAGE("20000 data.get calls: " << ms << " ms");
+}

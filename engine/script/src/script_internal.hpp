@@ -311,6 +311,9 @@ struct ScriptHost::Impl {
         std::filesystem::file_time_type mtime{};
         std::shared_ptr<const gameplay::DataTable> table;
         std::uint64_t checked{0}; // asset_epoch when the file was last looked at (ADR-1203)
+        // Each row built once as a Luau table in the registry (LUA_NOREF until first read);
+        // data.* hands out copies (ADR-1460). Released when the table is read again.
+        std::vector<int> row_refs;
     };
     std::unordered_map<std::string, DataTableEntry> data_tables;
     // Curve assets behind `curve.*` (ADR-1158), cached the same way.

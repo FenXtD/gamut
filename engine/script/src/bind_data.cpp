@@ -15,14 +15,23 @@ std::string table_path(std::string_view path) {
     return p;
 }
 
+using DataTableEntry = ScriptHost::Impl::DataTableEntry;
+
+// Drops the cached Luau rows of a table that is read again or forgotten.
+void release_rows(lua_State* L, DataTableEntry& entry) {
+    for (const int ref : entry.row_refs)
+        if (ref != LUA_NOREF) lua_unref(L, ref);
+    entry.row_refs.clear();
+}
+
 // The table at argument 1; raises a Luau error naming the file when it is missing or invalid.
-const gameplay::DataTable& table_arg(lua_State* L) {
+DataTableEntry& table_arg(lua_State* L) {
     auto& h = host_of(L);
     const std::string path = table_path(luaL_checkstring(L, 1));
     std::string error;
     // Already looked at this frame (ADR-1203): no path resolution or file time check.
     if (auto it = h.data_tables.find(path); it != h.data_tables.end() && it->second.table && it->second.checked == h.asset_epoch)
-        return *it->second.table;
+        return it->second;
     {
         auto file = fs::resolve_under(h.options.assets_root, path);
         if (!file) {
@@ -34,6 +43,7 @@ const gameplay::DataTable& table_arg(lua_State* L) {
             if (!entry.table || ec || mtime != entry.mtime) {
                 auto text = fs::read_text(*file, kMaxTableBytes);
                 auto parsed = text ? gameplay::parse_data_table(*text, path) : Result<gameplay::DataTable>(std::move(text).error());
+                release_rows(L, entry);
                 if (parsed) {
                     entry.table = std::make_shared<const gameplay::DataTable>(std::move(*parsed));
                     entry.mtime = mtime;
@@ -46,7 +56,7 @@ const gameplay::DataTable& table_arg(lua_State* L) {
             if (error.empty()) {
                 auto& kept = h.data_tables[path];
                 kept.checked = h.asset_epoch;
-                return *kept.table;
+                return kept;
             }
         }
     }
@@ -101,26 +111,54 @@ void push_row(lua_State* L, const gameplay::DataTable& t, std::size_t row) {
     }
 }
 
+// Pushes a fresh copy of a row (ADR-1460). The first read builds the row and keeps it in the
+// registry; later reads clone it, and clone the list and rgba tables inside it too, so a script
+// that changes the row it got changes nobody else's copy.
+void push_cached_row(lua_State* L, DataTableEntry& entry, std::size_t row) {
+    const gameplay::DataTable& t = *entry.table;
+    if (entry.row_refs.size() != t.rows.size()) entry.row_refs.assign(t.rows.size(), LUA_NOREF);
+    int& ref = entry.row_refs[row];
+    if (ref == LUA_NOREF) {
+        push_row(L, t, row);
+        ref = lua_ref(L, -1);
+        lua_pop(L, 1);
+    }
+    lua_getref(L, ref);
+    lua_clonetable(L, -1);
+    lua_remove(L, -2);
+    for (const auto& col : t.columns) {
+        lua_rawgetfield(L, -1, col.name.c_str());
+        if (lua_istable(L, -1)) {
+            lua_clonetable(L, -1);
+            lua_remove(L, -2);
+            lua_setfield(L, -2, col.name.c_str());
+        } else {
+            lua_pop(L, 1);
+        }
+    }
+}
+
 } // namespace
 
 // data.get(path, key) -> row | nil: the row as a table of column = value.
 int data_get(lua_State* L) {
-    const gameplay::DataTable& t = table_arg(L);
-    const std::size_t r = t.row(luaL_checkstring(L, 2));
+    DataTableEntry& entry = table_arg(L);
+    const std::size_t r = entry.table->row(luaL_checkstring(L, 2));
     if (r == gameplay::DataTable::npos) {
         lua_pushnil(L);
         return 1;
     }
-    push_row(L, t, r);
+    push_cached_row(L, entry, r);
     return 1;
 }
 
 // data.rows(path) -> {row}: every row, in file order.
 int data_rows(lua_State* L) {
-    const gameplay::DataTable& t = table_arg(L);
+    DataTableEntry& entry = table_arg(L);
+    const gameplay::DataTable& t = *entry.table;
     lua_createtable(L, static_cast<int>(t.rows.size()), 0);
     for (std::size_t r = 0; r < t.rows.size(); ++r) {
-        push_row(L, t, r);
+        push_cached_row(L, entry, r);
         lua_rawseti(L, -2, static_cast<int>(r + 1));
     }
     return 1;
@@ -128,7 +166,7 @@ int data_rows(lua_State* L) {
 
 // data.keys(path) -> {string}: the row keys, in file order.
 int data_keys(lua_State* L) {
-    const gameplay::DataTable& t = table_arg(L);
+    const gameplay::DataTable& t = *table_arg(L).table;
     lua_createtable(L, static_cast<int>(t.rows.size()), 0);
     for (std::size_t r = 0; r < t.rows.size(); ++r) {
         lua_pushlstring(L, t.rows[r].key().data(), t.rows[r].key().size());
@@ -139,7 +177,7 @@ int data_keys(lua_State* L) {
 
 // data.columns(path) -> {{name, type}}: the columns, key column first.
 int data_columns(lua_State* L) {
-    const gameplay::DataTable& t = table_arg(L);
+    const gameplay::DataTable& t = *table_arg(L).table;
     lua_createtable(L, static_cast<int>(t.columns.size()), 0);
     for (std::size_t c = 0; c < t.columns.size(); ++c) {
         lua_createtable(L, 0, 2);
