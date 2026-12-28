@@ -34,8 +34,32 @@ constexpr std::array<const char*, kCurveInterpCount> kInterpNames{
     "ease_in_back",      "ease_out_back",    "ease_in_out_back",
     "ease_in_elastic",   "ease_out_elastic", "ease_in_out_elastic",
     "ease_in_bounce",    "ease_out_bounce",  "ease_in_out_bounce",
+    "steps",             "cubic_bezier",
 };
-constexpr const char* kInterpChoices = "constant, linear, cubic or an easing such as ease_in_out_sine";
+constexpr const char* kInterpChoices = "constant, linear, cubic, steps, cubic_bezier or an easing such as ease_in_out_sine";
+constexpr std::array<const char*, 4> kJumpNames{"end", "start", "none", "both"};
+
+double bez1(double p1, double p2, double u) noexcept { // a 1D cubic Bezier from 0 to 1
+    const double v = 1.0 - u;
+    return 3 * v * v * u * p1 + 3 * v * u * u * p2 + u * u * u;
+}
+// The parameter u at which the Bezier time x(u) = 3 x1 u(1-u)^2 + 3 x2 u^2(1-u) + u^3 reaches
+// `target`; x is non-decreasing for x1, x2 in [0, 1], so bisection refined by Newton steps finds it.
+double solve_bezier_u(double x1, double x2, double target) noexcept {
+    double lo = 0.0, hi = 1.0, u = target;
+    for (int step = 0; step < 48; ++step) {
+        const double x = bez1(x1, x2, u) - target;
+        if (std::abs(x) < 1e-9) break;
+        if (x < 0) lo = u;
+        else hi = u;
+        const double v = 1.0 - u;
+        const double dx = 3 * (v * v * x1 + 2 * v * u * (x2 - x1) + u * u * (1.0 - x2));
+        double next = dx > 1e-9 ? u - x / dx : 0.5 * (lo + hi);
+        if (!(next > lo && next < hi)) next = 0.5 * (lo + hi); // keep inside the bracket
+        u = next;
+    }
+    return u;
+}
 
 constexpr double kPi = 3.14159265358979323846;
 
@@ -88,6 +112,8 @@ float evaluate_inside(const CurveChannel& c, float t) noexcept {
     case CurveInterp::Constant: return a.value;
     case CurveInterp::Linear: return a.value + (b.value - a.value) * s;
     case CurveInterp::Cubic: break;
+    case CurveInterp::Steps: return a.value + (b.value - a.value) * curve_steps(a.steps, a.jump, s);
+    case CurveInterp::CubicBezier: return a.value + (b.value - a.value) * curve_cubic_bezier(a.bezier, s);
     default: return a.value + (b.value - a.value) * curve_ease(a.interp, s); // easings (ADR-1391)
     }
     const float m0 = c.slopes(i).out;
@@ -98,23 +124,11 @@ float evaluate_inside(const CurveChannel& c, float t) noexcept {
         // (0, 1], so u is found by bisection refined with Newton steps.
         const double w0 = std::clamp(static_cast<double>(a.out_weight), 1e-4, 1.0);
         const double w1 = std::clamp(static_cast<double>(b.in_weight), 1e-4, 1.0);
-        const double x1 = w0, x2 = 1.0 - w1, target = s;
-        auto bez = [](double p0, double p1, double p2, double p3, double u) {
-            const double v = 1.0 - u;
-            return v * v * v * p0 + 3 * v * v * u * p1 + 3 * v * u * u * p2 + u * u * u * p3;
+        const double u = solve_bezier_u(w0, 1.0 - w1, s);
+        auto bez = [](double p0, double p1, double p2, double p3, double uu) {
+            const double v = 1.0 - uu;
+            return v * v * v * p0 + 3 * v * v * uu * p1 + 3 * v * uu * uu * p2 + uu * uu * uu * p3;
         };
-        double lo = 0.0, hi = 1.0, u = target;
-        for (int step = 0; step < 48; ++step) {
-            const double x = bez(0.0, x1, x2, 1.0, u) - target;
-            if (std::abs(x) < 1e-9) break;
-            if (x < 0) lo = u;
-            else hi = u;
-            const double v = 1.0 - u;
-            const double dx = 3 * (v * v * x1 + 2 * v * u * (x2 - x1) + u * u * (1.0 - x2));
-            double next = dx > 1e-9 ? u - x / dx : 0.5 * (lo + hi);
-            if (!(next > lo && next < hi)) next = 0.5 * (lo + hi); // keep inside the bracket
-            u = next;
-        }
         const double y1 = a.value + static_cast<double>(m0) * w0 * h;
         const double y2 = b.value - static_cast<double>(m1) * w1 * h;
         return static_cast<float>(bez(a.value, y1, y2, b.value, u));
@@ -138,6 +152,15 @@ json::Value write_key(const CurveKey& k) {
     if (k.tangent == CurveTangent::User || k.tangent == CurveTangent::Broken) o.set("out", k.out_slope);
     if (k.in_weight != kCurveDefaultWeight) o.set("in_w", k.in_weight);
     if (k.out_weight != kCurveDefaultWeight) o.set("out_w", k.out_weight);
+    if (k.interp == CurveInterp::Steps) {
+        o.set("steps", k.steps);
+        if (k.jump != CurveStepJump::End) o.set("jump", to_string(k.jump));
+    }
+    if (k.interp == CurveInterp::CubicBezier) {
+        json::Value b = json::Value::array();
+        for (const float x : k.bezier) b.push(x);
+        o.set("bezier", std::move(b));
+    }
     return o;
 }
 
@@ -167,12 +190,39 @@ const char* to_string(CurveInterp i) noexcept {
     return n < kInterpNames.size() ? kInterpNames[n] : "cubic";
 }
 
+float curve_steps(std::uint32_t n, CurveStepJump jump, float s) noexcept {
+    const double x = std::isfinite(s) ? std::clamp(static_cast<double>(s), 0.0, 1.0) : 0.0;
+    const std::uint32_t lowest = jump == CurveStepJump::None ? 2 : 1;
+    const double steps = static_cast<double>(std::clamp(n, lowest, kCurveMaxSteps));
+    // CSS Easing Functions Level 1, "steps()": the current step, then the number of jumps.
+    double step = std::floor(x * steps);
+    if (jump == CurveStepJump::Start || jump == CurveStepJump::Both) step += 1;
+    double jumps = steps;
+    if (jump == CurveStepJump::None) jumps = steps - 1;
+    else if (jump == CurveStepJump::Both) jumps = steps + 1;
+    if (x >= 1) return 1.0f; // the segment always meets the next key
+    return static_cast<float>(std::clamp(step, 0.0, jumps) / jumps);
+}
+
+float curve_cubic_bezier(const std::array<float, 4>& p, float s) noexcept {
+    const double x = std::isfinite(s) ? std::clamp(static_cast<double>(s), 0.0, 1.0) : 0.0;
+    if (x <= 0) return 0.0f;
+    if (x >= 1) return 1.0f;
+    const auto finite_or = [](float v, double d) { return std::isfinite(v) ? static_cast<double>(v) : d; };
+    const double x1 = std::clamp(finite_or(p[0], 0.25), 0.0, 1.0);
+    const double x2 = std::clamp(finite_or(p[2], 0.25), 0.0, 1.0);
+    const double y1 = finite_or(p[1], 0.1), y2 = finite_or(p[3], 1.0);
+    return static_cast<float>(bez1(y1, y2, solve_bezier_u(x1, x2, x)));
+}
+
 float curve_ease(CurveInterp i, float s) noexcept {
     const double x = std::isfinite(s) ? std::clamp(static_cast<double>(s), 0.0, 1.0) : 0.0;
     switch (i) {
     case CurveInterp::Constant: return x >= 1 ? 1.0f : 0.0f;
     case CurveInterp::Linear: return static_cast<float>(x);
     case CurveInterp::Cubic: return static_cast<float>(x * x * (3 - 2 * x));
+    case CurveInterp::Steps: return curve_steps(1, CurveStepJump::End, s);
+    case CurveInterp::CubicBezier: return curve_cubic_bezier(kCurveDefaultBezier, s);
     default: break;
     }
     const int n = static_cast<int>(i) - static_cast<int>(CurveInterp::EaseInSine);
@@ -204,6 +254,15 @@ float curve_ease(CurveInterp i, float s) noexcept {
 }
 const char* to_string(CurveTangent t) noexcept { return kTangentNames[static_cast<std::size_t>(t)]; }
 const char* to_string(CurveWrap w) noexcept { return kWrapNames[static_cast<std::size_t>(w)]; }
+const char* to_string(CurveStepJump j) noexcept {
+    const auto n = static_cast<std::size_t>(j);
+    return n < kJumpNames.size() ? kJumpNames[n] : "end";
+}
+std::optional<CurveStepJump> parse_curve_step_jump(std::string_view name) noexcept {
+    // CSS spells them jump-start etc. and also accepts start/end; take both.
+    if (name.starts_with("jump-") || name.starts_with("jump_")) name.remove_prefix(5);
+    return lookup<CurveStepJump>(kJumpNames, name);
+}
 std::optional<CurveInterp> parse_curve_interp(std::string_view name) noexcept { return lookup<CurveInterp>(kInterpNames, name); }
 std::optional<CurveTangent> parse_curve_tangent(std::string_view name) noexcept { return lookup<CurveTangent>(kTangentNames, name); }
 std::optional<CurveWrap> parse_curve_wrap(std::string_view name) noexcept {
@@ -328,6 +387,12 @@ std::vector<std::string> Curve::problems() const {
                 out.push_back(std::format("channel '{}': key {} has a number that is not finite", c.name, i + 1));
             else if (!(k.in_weight > 0 && k.in_weight <= 1) || !(k.out_weight > 0 && k.out_weight <= 1))
                 out.push_back(std::format("channel '{}': key {} has a handle weight outside 0 to 1", c.name, i + 1));
+            else if (k.interp == CurveInterp::Steps && (k.steps < (k.jump == CurveStepJump::None ? 2u : 1u) || k.steps > kCurveMaxSteps))
+                out.push_back(std::format("channel '{}': key {} needs {} to {} steps", c.name, i + 1, k.jump == CurveStepJump::None ? 2 : 1, kCurveMaxSteps));
+            else if (k.interp == CurveInterp::CubicBezier &&
+                     (!std::ranges::all_of(k.bezier, [](float v) { return std::isfinite(v); }) || !(k.bezier[0] >= 0 && k.bezier[0] <= 1) ||
+                      !(k.bezier[2] >= 0 && k.bezier[2] <= 1)))
+                out.push_back(std::format("channel '{}': key {} has a cubic bezier whose x1 or x2 is outside 0 to 1", c.name, i + 1));
             else if (i > 0 && !(k.time - c.keys[i - 1].time > kSameTime))
                 out.push_back(std::format("channel '{}': keys {} and {} are at the same time {} (move or delete one)", c.name, i, i + 1, k.time));
         }
@@ -392,6 +457,30 @@ Result<Curve> parse_curve(std::string_view text, std::string_view name) {
             // so a curve loads, saves and loads again unchanged.
             k.in_slope = k.tangent == CurveTangent::Broken ? *in : 0.0f;
             k.out_slope = k.tangent == CurveTangent::User || k.tangent == CurveTangent::Broken ? *out : 0.0f;
+            // Steps and cubic-bezier parameters (ADR-1417), kept only for the segment that uses them.
+            if (k.interp == CurveInterp::Steps) {
+                if (const json::Value* n = ko.find("steps")) {
+                    const double d = n->as_number(-1.0);
+                    if (!(d >= 1 && d <= kCurveMaxSteps) || d != std::floor(d))
+                        return make_error(ErrorCode::ParseError, std::format("{}: 'steps' must be a whole number from 1 to {}", kw, kCurveMaxSteps));
+                    k.steps = static_cast<std::uint32_t>(d);
+                }
+                auto jump = enum_field(ko, "jump", CurveStepJump::End, &parse_curve_step_jump, "start, end, none or both", kw);
+                if (!jump) return std::move(jump).error();
+                k.jump = *jump;
+            }
+            if (k.interp == CurveInterp::CubicBezier) {
+                if (const json::Value* b = ko.find("bezier")) {
+                    if (!b->is_array() || b->size() != 4)
+                        return make_error(ErrorCode::ParseError, kw + ": 'bezier' must be four numbers [x1, y1, x2, y2]");
+                    for (std::size_t j = 0; j < 4; ++j) {
+                        const json::Value& e = (*b)[j];
+                        if (!e.is_number() || !std::isfinite(e.as_float()))
+                            return make_error(ErrorCode::ParseError, kw + ": 'bezier' must be four finite numbers [x1, y1, x2, y2]");
+                        k.bezier[j] = e.as_float();
+                    }
+                }
+            }
             c.keys.push_back(k);
         }
         c.sort();

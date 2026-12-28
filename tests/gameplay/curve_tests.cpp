@@ -4,6 +4,7 @@
 
 #include <doctest.h>
 
+#include <array>
 #include <cmath>
 #include <ostream> // doctest prints std::string_view through operator<< (MSVC needs the full stream)
 #include <string>
@@ -310,7 +311,7 @@ TEST_CASE("curve: easing segments follow the standard easing functions (ADR-1391
     CHECK(c.evaluate(2) == doctest::Approx(10 - 20 * 0.875));
 
     // Every easing is continuous at the keys and the in-out forms are symmetric about the middle.
-    for (std::size_t n = static_cast<std::size_t>(CurveInterp::EaseInSine); n < kCurveInterpCount; ++n) {
+    for (std::size_t n = static_cast<std::size_t>(CurveInterp::EaseInSine); n <= static_cast<std::size_t>(CurveInterp::EaseInOutBounce); ++n) {
         const auto i = static_cast<CurveInterp>(n);
         const std::string name = to_string(i);
         CAPTURE(name);
@@ -343,4 +344,125 @@ TEST_CASE("curve: easing names parse, round trip and unknown ones are rejected (
     const std::string e = parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_sideways"}]}]})");
     CHECK(e.find("unknown interp 'ease_sideways'") != std::string::npos);
     CHECK(e.find("ease_in_out_sine") != std::string::npos);
+}
+
+TEST_CASE("curve: steps segments follow CSS steps() (ADR-1417)") {
+    // CSS Easing Functions Level 1 examples: steps(4, jump-end) at 0.3 is 0.25, jump-start 0.5,
+    // jump-none (3 jumps) 1/3, jump-both (5 jumps) 0.4.
+    CHECK(curve_steps(4, CurveStepJump::End, 0.3f) == doctest::Approx(0.25));
+    CHECK(curve_steps(4, CurveStepJump::Start, 0.3f) == doctest::Approx(0.5));
+    CHECK(curve_steps(4, CurveStepJump::None, 0.3f) == doctest::Approx(1.0 / 3.0));
+    CHECK(curve_steps(4, CurveStepJump::Both, 0.3f) == doctest::Approx(0.4));
+    for (auto j : {CurveStepJump::End, CurveStepJump::None}) CHECK(curve_steps(4, j, 0.0f) == 0.0f);
+    CHECK(curve_steps(4, CurveStepJump::Start, 0.0f) == doctest::Approx(0.25));
+    CHECK(curve_steps(4, CurveStepJump::Both, 0.0f) == doctest::Approx(0.2));
+    CHECK(curve_steps(4, CurveStepJump::End, 0.999f) == doctest::Approx(0.75));
+    CHECK(curve_steps(4, CurveStepJump::Start, 0.999f) == doctest::Approx(1.0));
+    for (auto j : {CurveStepJump::End, CurveStepJump::Start, CurveStepJump::None, CurveStepJump::Both}) {
+        CHECK(curve_steps(3, j, 1.0f) == 1.0f);
+        CHECK(curve_steps(3, j, 5.0f) == 1.0f);
+        CHECK(curve_steps(3, j, std::nanf("")) == curve_steps(3, j, 0.0f));
+        // Never leaves [0, 1] and never goes backwards.
+        float last = -1;
+        for (int k = 0; k <= 100; ++k) {
+            const float y = curve_steps(3, j, k / 100.0f);
+            CHECK(y >= last);
+            CHECK(y >= 0.0f);
+            CHECK(y <= 1.0f);
+            last = y;
+        }
+    }
+    CHECK(curve_steps(0, CurveStepJump::End, 0.5f) == 0.0f);                  // raised to one step
+    CHECK(curve_steps(1, CurveStepJump::None, 0.75f) == doctest::Approx(1.0)); // raised to two
+
+    // In a channel: a staircase from 10 to 30 over two seconds in four steps.
+    Curve c = parse_ok(R"({"channels": [{"keys": [{"t": 1, "v": 10, "interp": "steps", "steps": 4},
+                                                  {"t": 3, "v": 30}]}]})");
+    CHECK(c.channels[0].keys[0].steps == 4u);
+    CHECK(c.evaluate(1.0f) == doctest::Approx(10));
+    CHECK(c.evaluate(1.4f) == doctest::Approx(10));
+    CHECK(c.evaluate(1.6f) == doctest::Approx(15));
+    CHECK(c.evaluate(2.9f) == doctest::Approx(25));
+    CHECK(c.evaluate(3.0f) == doctest::Approx(30));
+}
+
+TEST_CASE("curve: cubic bezier segments follow CSS cubic-bezier() (ADR-1417)") {
+    // Linear control points give the identity.
+    for (float s : {0.1f, 0.5f, 0.9f}) CHECK(curve_cubic_bezier({0, 0, 1, 1}, s) == doctest::Approx(s).epsilon(1e-5));
+    // ease-in-out is symmetric about the middle and passes through it.
+    const std::array<float, 4> in_out{0.42f, 0, 0.58f, 1};
+    CHECK(curve_cubic_bezier(in_out, 0.5f) == doctest::Approx(0.5).epsilon(1e-5));
+    for (float s : {0.1f, 0.3f}) CHECK(curve_cubic_bezier(in_out, s) + curve_cubic_bezier(in_out, 1 - s) == doctest::Approx(1).epsilon(1e-5));
+    // CSS `ease` at the midpoint, as browsers compute it (about 0.8024).
+    CHECK(curve_cubic_bezier(kCurveDefaultBezier, 0.5f) == doctest::Approx(0.8024).epsilon(1e-3));
+    CHECK(curve_ease(CurveInterp::CubicBezier, 0.5f) == curve_cubic_bezier(kCurveDefaultBezier, 0.5f));
+    // An independent check: pick u, compute (x, y) directly, then sample at x.
+    const std::array<float, 4> p{0.3f, -0.4f, 0.7f, 1.6f};
+    for (double u : {0.2, 0.5, 0.8}) {
+        const double v = 1 - u;
+        const double x = 3 * v * v * u * p[0] + 3 * v * u * u * p[2] + u * u * u;
+        const double y = 3 * v * v * u * p[1] + 3 * v * u * u * p[3] + u * u * u;
+        CHECK(curve_cubic_bezier(p, static_cast<float>(x)) == doctest::Approx(y).epsilon(1e-4));
+    }
+    CHECK(curve_cubic_bezier(p, 0) == 0.0f);
+    CHECK(curve_cubic_bezier(p, 1) == 1.0f);
+    CHECK(curve_cubic_bezier(p, -3) == 0.0f);
+    // y outside [0, 1] overshoots, like CSS back-style curves.
+    bool over = false;
+    for (int k = 1; k < 100; ++k) over |= curve_cubic_bezier({0.3f, 0, 0.7f, 1.6f}, k / 100.0f) > 1.0f;
+    CHECK(over);
+
+    Curve c = parse_ok(R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "cubic_bezier", "bezier": [0.42, 0, 0.58, 1]},
+                                                  {"t": 2, "v": 10}]}]})");
+    CHECK(c.evaluate(1.0f) == doctest::Approx(5).epsilon(1e-4));
+    CHECK(c.evaluate(0.5f) == doctest::Approx(10 * curve_cubic_bezier(in_out, 0.25f)));
+}
+
+TEST_CASE("curve: steps and bezier fields parse, round trip and bad values fail (ADR-1417)") {
+    const Curve c = parse_ok(R"({"channels": [{"keys": [
+        {"t": 0, "v": 0, "interp": "steps", "steps": 3, "jump": "jump-both"},
+        {"t": 1, "v": 1, "interp": "cubic_bezier", "bezier": [0.1, -0.5, 0.9, 1.5]},
+        {"t": 2, "v": 0, "steps": 9, "bezier": [0, 0, 1, 1]},
+        {"t": 3, "v": 1}]}]})");
+    const auto& k = c.channels[0].keys;
+    CHECK(k[0].jump == CurveStepJump::Both);
+    CHECK(k[1].bezier[1] == doctest::Approx(-0.5));
+    // Parameters of another segment mode are dropped, so the file loads, saves and loads the same.
+    CHECK(k[2].steps == 1u);
+    CHECK(k[2].bezier == kCurveDefaultBezier);
+    const std::string text = write_curve(c);
+    CHECK(text.find("\"both\"") != std::string::npos);
+    std::size_t steps_words = 0;
+    for (std::size_t at = text.find("\"steps\""); at != std::string::npos; at = text.find("\"steps\"", at + 1)) ++steps_words;
+    CHECK(steps_words == 2); // the steps key's interp and its count; the cubic key writes neither
+    CHECK(parse_ok(text) == c);
+    CHECK(parse_ok(write_curve(parse_ok(text))) == c);
+    // A steps segment without "steps" is one jump-end step.
+    CHECK(parse_ok(R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "steps"}, {"t": 1, "v": 1}]}]})").evaluate(0.99f) == 0.0f);
+
+    for (const char* bad : {
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "steps", "steps": 0}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "steps", "steps": 2.5}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "steps", "steps": 1e12}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "steps", "steps": "4"}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "steps", "steps": 1, "jump": "none"}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "steps", "jump": "sideways"}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "cubic_bezier", "bezier": [0, 0, 1]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "cubic_bezier", "bezier": [1.5, 0, 0.5, 1]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "cubic_bezier", "bezier": [0.5, 0, -0.1, 1]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "cubic_bezier", "bezier": [0.5, "a", 0.5, 1]}]}]})",
+             R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "cubic_bezier", "bezier": 4}]}]})",
+         }) {
+        CAPTURE(bad);
+        CHECK_FALSE(parse_curve(bad, "c.vcurve").ok());
+    }
+    CHECK(parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "steps", "steps": 0}]}]})").find("'steps' must be a whole number") != std::string::npos);
+    // Values set in code are checked too.
+    Curve bad = default_curve();
+    bad.channels[0].keys[0].interp = CurveInterp::CubicBezier;
+    bad.channels[0].keys[0].bezier = {2, 0, 0.5f, 1};
+    CHECK_FALSE(bad.problems().empty());
+    bad.channels[0].keys[0].interp = CurveInterp::Steps;
+    bad.channels[0].keys[0].steps = 0;
+    CHECK_FALSE(bad.problems().empty());
 }

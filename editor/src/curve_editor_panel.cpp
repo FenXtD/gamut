@@ -16,6 +16,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <iterator>
@@ -39,7 +40,7 @@ constexpr float kSameTime = 1e-6f;
 constexpr float kPad = 12.0f;
 constexpr float kHandlePx = 44.0f;
 // One label per gameplay::CurveInterp, in its order: the three plain segments, then ten easing
-// families of In, Out and In Out (ADR-1391).
+// families of In, Out and In Out (ADR-1391), then the CSS steps() and cubic-bezier() segments (ADR-1417).
 constexpr const char* kInterpLabels[] = {
     "Constant",          "Linear",            "Cubic",
     "Ease In Sine",      "Ease Out Sine",     "Ease In Out Sine",
@@ -52,12 +53,25 @@ constexpr const char* kInterpLabels[] = {
     "Ease In Back",      "Ease Out Back",     "Ease In Out Back",
     "Ease In Elastic",   "Ease Out Elastic",  "Ease In Out Elastic",
     "Ease In Bounce",    "Ease Out Bounce",   "Ease In Out Bounce",
+    "Steps",             "Cubic Bezier",
 };
 static_assert(std::size(kInterpLabels) == gameplay::kCurveInterpCount, "a label for every curve segment mode");
 constexpr int kInterpLabelCount = static_cast<int>(std::size(kInterpLabels));
 constexpr const char* kEaseFamilies[] = {"Sine", "Quad", "Cubic", "Quart", "Quint", "Expo", "Circ", "Back", "Elastic", "Bounce"};
 constexpr const char* kTangentLabels[] = {"Auto", "Flat", "User", "Broken"};
 constexpr const char* kWrapLabels[] = {"Clamp", "Loop", "Ping-pong", "Offset"};
+constexpr const char* kJumpLabels[] = {"End", "Start", "None", "Both"};
+// CSS's named cubic-bezier timing functions, offered as starting points (ADR-1417).
+struct BezierPreset {
+    const char* name;
+    std::array<float, 4> p;
+};
+constexpr BezierPreset kBezierPresets[] = {
+    {"ease", {0.25f, 0.1f, 0.25f, 1.0f}},
+    {"ease-in", {0.42f, 0.0f, 1.0f, 1.0f}},
+    {"ease-out", {0.0f, 0.0f, 0.58f, 1.0f}},
+    {"ease-in-out", {0.42f, 0.0f, 0.58f, 1.0f}},
+};
 constexpr const char* kPresetLabels[] = {"Linear", "Ease In", "Ease Out", "Ease In-Out", "Bell", "Step"};
 constexpr ImU32 kChannelColors[] = {IM_COL32(90, 210, 210, 255), IM_COL32(235, 95, 90, 255), IM_COL32(120, 210, 95, 255),
                                     IM_COL32(95, 140, 240, 255), IM_COL32(230, 190, 80, 255), IM_COL32(200, 120, 230, 255)};
@@ -980,6 +994,9 @@ void Editor::draw_curve_editor() {
                 }
                 ImGui::EndMenu();
             }
+            // CSS steps() and cubic-bezier() (ADR-1417); their parameters are in the key bar.
+            interp_item(static_cast<int>(CurveInterp::Steps), kInterpLabels[static_cast<int>(CurveInterp::Steps)]);
+            interp_item(static_cast<int>(CurveInterp::CubicBezier), kInterpLabels[static_cast<int>(CurveInterp::CubicBezier)]);
             ImGui::Separator();
             for (int i = 0; i < 4; ++i)
                 if (ImGui::MenuItem(kTangentLabels[i], nullptr, k.tangent == static_cast<CurveTangent>(i))) {
@@ -1060,6 +1077,43 @@ void Editor::draw_curve_editor() {
         ImGui::SetNextItemWidth(136);
         if (ImGui::Combo("Segment", &interp, kInterpLabels, kInterpLabelCount)) k.interp = static_cast<CurveInterp>(interp), changed = true;
         kit::tooltip("How the curve goes from this key to the next");
+        // Parameters of the CSS-style segments (ADR-1417).
+        if (k.interp == CurveInterp::Steps) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(70);
+            int steps = static_cast<int>(k.steps);
+            const int lowest = k.jump == gameplay::CurveStepJump::None ? 2 : 1;
+            if (ImGui::DragInt("Steps", &steps, 0.1f, lowest, static_cast<int>(gameplay::kCurveMaxSteps), "%d", ImGuiSliderFlags_AlwaysClamp))
+                k.steps = static_cast<std::uint32_t>(std::clamp(steps, lowest, static_cast<int>(gameplay::kCurveMaxSteps))), changed = true;
+            kit::tooltip("How many equal steps the value takes to the next key, like CSS steps(n)");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(70);
+            int jump = static_cast<int>(k.jump);
+            if (ImGui::Combo("Jump", &jump, kJumpLabels, 4) && jump >= 0) {
+                k.jump = static_cast<gameplay::CurveStepJump>(jump);
+                if (k.jump == gameplay::CurveStepJump::None && k.steps < 2) k.steps = 2;
+                changed = true;
+            }
+            kit::tooltip("End: jump at the end of each step. Start: jump at its start. None: hold both values for a step. Both: jump at both ends");
+        }
+        if (k.interp == CurveInterp::CubicBezier) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(200);
+            std::array<float, 4> b = k.bezier;
+            if (ImGui::DragFloat4("Bezier", b.data(), 0.005f, 0, 0, "%.3g")) {
+                b[0] = std::clamp(b[0], 0.0f, 1.0f); // CSS keeps the x coordinates in [0, 1]
+                b[2] = std::clamp(b[2], 0.0f, 1.0f);
+                if (std::ranges::all_of(b, [](float v) { return std::isfinite(v); })) k.bezier = b, changed = true;
+            }
+            kit::tooltip("x1, y1, x2, y2 of a CSS cubic-bezier(). x stays in 0 to 1; y below 0 or above 1 overshoots");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Preset")) ImGui::OpenPopup("##cv_bezier_presets");
+            if (ImGui::BeginPopup("##cv_bezier_presets")) {
+                for (const auto& preset : kBezierPresets)
+                    if (ImGui::MenuItem(preset.name, nullptr, k.bezier == preset.p)) k.bezier = preset.p, changed = true;
+                ImGui::EndPopup();
+            }
+        }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90);
         if (ImGui::Combo("Tangent", &tangent, kTangentLabels, 4)) {

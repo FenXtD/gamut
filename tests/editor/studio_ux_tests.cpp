@@ -7388,6 +7388,18 @@ TEST_CASE("studio curve editor: several keys are selected, moved, deleted and pa
     CHECK_FALSE(h.ed->curve_set_keys_interp(0, {1}, static_cast<gameplay::CurveInterp>(gameplay::kCurveInterpCount)).ok());
     REQUIRE(h.ed->undo_curve());
     CHECK(keys()[1].interp != gameplay::CurveInterp::EaseOutBounce);
+    // CSS steps() and cubic-bezier() segments (ADR-1417): set like the others, and a key that uses
+    // one draws its parameter fields (Steps and Jump; the four Bezier numbers and Preset).
+    for (const auto mode : {gameplay::CurveInterp::Steps, gameplay::CurveInterp::CubicBezier}) {
+        REQUIRE(h.ed->curve_set_keys_interp(0, {1}, mode).ok());
+        CHECK(keys()[1].interp == mode);
+        h.ed->curve_select_keys({1});
+        h.frames(2);
+        CHECK(keys()[1].steps == 1u); // the defaults: one jump-end step, CSS ease
+        CHECK(keys()[1].bezier == gameplay::kCurveDefaultBezier);
+        REQUIRE(h.ed->undo_curve());
+        CHECK(keys()[1].interp != mode);
+    }
     h.ed->curve_select_keys({1, 2, 3});
     h.frames(2); // the several-key fields draw
     CHECK(h.ed->curve_selected_keys() == std::vector<std::size_t>{1, 2, 3});

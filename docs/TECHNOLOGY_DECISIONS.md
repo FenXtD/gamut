@@ -14867,3 +14867,22 @@ All three give the same results as before for in-range inputs.
 **Tests:** `Capture: BVH files parse, and malformed ones report why` adds a 30-million-frame header with one row of data, which the old code failed with a missing-value error after allocating. It also adds a file with exactly enough single-character values, which still parses. All 1102 capture assertions pass.
 
 **Consequences:** Truncated or hostile BVH files fail without a large allocation. Well-formed files parse as before.
+
+### ADR-1417: CSS steps and cubic-bezier segments in curve assets
+
+**Status:** Accepted
+
+**Context:** Easing segments (ADR-1391) gave curve keys the thirty fixed Penner shapes, and Known limitations listed "no steps(n) or custom cubic-bezier easings". Both are what designers coming from the web, UI tools and tweening libraries reach for first: a stepped counter, a sprite-like stop-motion move or a level-up staircase is `steps(n)`, and a timing tuned in a browser or a CSS tool is a `cubic-bezier(x1, y1, x2, y2)`. Without them a stepped curve needed one constant key per step, and a custom timing had to be approximated by hand with weighted handles.
+
+**Decision:**
+- **Modes.** `CurveInterp` gains `Steps` and `CubicBezier` after the easings, so every earlier value keeps its number and `is_curve_easing` covers them. In `.vcurve` they are `"interp": "steps"` and `"interp": "cubic_bezier"`; the file version stays 1 and older files load unchanged. A file using them is a load error in an older build ("unknown interp").
+- **Parameters.** `CurveKey` gains `steps` (1 to 10,000, default 1), `jump` (`end`, `start`, `none`, `both`, as CSS's step positions; `jump-start` and the other CSS spellings are accepted on load) and `bezier` (four finite numbers, x1 and x2 in [0, 1] as CSS requires, y free; default CSS `ease`, [0.25, 0.1, 0.25, 1]). Like the slopes (ADR-1336), each is kept and written only for the segment mode that uses it, so a file loads, saves and loads again unchanged. Bad counts, a jump-none with one step, a bezier that is not four finite numbers or whose x leaves [0, 1] fail with the key named; `Curve::problems` checks values set in code the same way.
+- **Evaluation.** `curve_steps(n, jump, s)` is CSS Easing Functions Level 1's steps() algorithm (step = floor(s n), +1 for start and both, divided by n, n - 1 or n + 1 jumps), with the segment always reaching the next key at its end. `curve_cubic_bezier(p, s)` solves the Bezier's time for s with the bisection and Newton solver the weighted handles already used (ADR-1373), now shared, and returns its y. Both clamp s to [0, 1] and treat NaN as 0.
+- **Studio.** The Segment pickers and the key's right-click menu list Steps and Cubic Bezier. With one key selected, a Steps key shows Steps and Jump fields (Jump None raises the count to 2), and a Cubic Bezier key shows its four numbers (x clamped to [0, 1]) and a Preset menu with CSS's ease, ease-in, ease-out and ease-in-out.
+- **Scripts** need no change: `curve.eval` and `curve.sample` go through `CurveChannel::evaluate`.
+
+**Alternatives considered:** A CSS timing string (`"interp": "steps(4, jump-end)"`) would read like CSS but needs a second parser inside a JSON field and diffs worse than separate fields. Building steps from constant keys in Studio would leave the file without the intent, so a change of step count would mean re-keying.
+
+**Evidence:** `gamut_gameplay_tests -tc="curve*"`: steps(4) at 0.3 is 0.25, 0.5, 1/3 and 0.4 for end, start, none and both (CSS's definition), every jump mode is monotone, stays in [0, 1], reaches 1 at the end and treats NaN as 0; a four-step channel from 10 to 30 holds 10, 15 and 25 where expected. cubic-bezier(0, 0, 1, 1) is the identity, ease-in-out is symmetric through 0.5, CSS `ease` at 0.5 is 0.8024, an overshooting curve exceeds 1, and points computed directly from the Bezier's parameter are reproduced within 1e-4. Parameters round trip, those of other modes are dropped, and eleven malformed files fail. `studio_ux_tests` sets both modes, draws their fields and undoes them. The text-format fuzzer gets a seed with both.
+
+**Consequences:** Stepped and CSS-timed curves are one key each and match what a browser does with the same numbers. CSS `linear()` easings, spring easings and per-key overshoot for back and elastic are still missing, and sequencer tracks still have no easing segments.

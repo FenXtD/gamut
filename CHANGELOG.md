@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: curve keys can step to the next key like CSS `steps(n, jump)` (`"interp": "steps"`, `steps`, `jump`: start, end, none or both) or follow a CSS `cubic-bezier(x1, y1, x2, y2)` (`"interp": "cubic_bezier"`, `bezier`); the Curve Editor shows their parameters beside the Segment picker with the CSS ease presets, and `curve.sample` follows them (ADR-1417).
 - Fixed: a small BVH file declaring millions of frames is rejected before its motion is allocated (ADR-1416).
 - Fixed: copying clips into an anatomy GLB no longer overruns memory on accessors with huge counts, negative offsets or a zero stride (ADR-1415).
 - Fixed: profiler reports received over the profile link no longer cast an out-of-range frame count to an integer (ADR-1414).

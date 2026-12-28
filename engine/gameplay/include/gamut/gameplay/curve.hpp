@@ -28,9 +28,16 @@
 // cubic, quart, quint, expo, circ, back, elastic and bounce. They ignore tangents and weights, so a
 // key can say "ease out bounce to the next key" in one word. Back and elastic overshoot the two
 // keys' values on purpose; the others stay between them.
+//
+// Two parametric segments follow CSS easing functions (ADR-1417): `steps` jumps between the two
+// values in `steps` equal steps (`jump`: start, end, none or both, as CSS's jump-start, jump-end,
+// jump-none and jump-both; default end), and `cubic_bezier` follows the CSS cubic-bezier(x1, y1,
+// x2, y2) timing curve given by `bezier: [x1, y1, x2, y2]` (x1 and x2 in [0, 1], y free, so it may
+// overshoot; default [0.25, 0.1, 0.25, 1], CSS's `ease`). Both ignore tangents and weights.
 #pragma once
 #include "gamut/core/result.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -65,13 +72,31 @@ enum class CurveInterp : std::uint8_t {
     EaseInBack, EaseOutBack, EaseInOutBack,
     EaseInElastic, EaseOutElastic, EaseInOutElastic,
     EaseInBounce, EaseOutBounce, EaseInOutBounce,
+    // Parametric CSS easings (ADR-1417), shaped by the key's `steps`/`jump` and `bezier` fields.
+    Steps,       // CSS steps(n, jump)
+    CubicBezier, // CSS cubic-bezier(x1, y1, x2, y2)
 };
-inline constexpr std::size_t kCurveInterpCount = static_cast<std::size_t>(CurveInterp::EaseInOutBounce) + 1;
-// True for the easing segments (everything after Cubic).
+inline constexpr std::size_t kCurveInterpCount = static_cast<std::size_t>(CurveInterp::CubicBezier) + 1;
+// Where a Steps segment jumps (CSS's step position).
+enum class CurveStepJump : std::uint8_t {
+    End,   // jump-end: hold the start value for the first step, reach the end value at the segment's end
+    Start, // jump-start: jump at once, so the last step already holds the end value
+    None,  // jump-none: start and end values each hold a full step (needs at least 2 steps)
+    Both,  // jump-both: jump at both ends, n - 1 steps in between
+};
+inline constexpr std::uint32_t kCurveMaxSteps = 10000;
+// CSS's `ease`, the default cubic-bezier.
+inline constexpr std::array<float, 4> kCurveDefaultBezier{0.25f, 0.1f, 0.25f, 1.0f};
+// True for the easing segments (everything after Cubic, including Steps and CubicBezier).
 [[nodiscard]] constexpr bool is_curve_easing(CurveInterp i) noexcept { return i > CurveInterp::Cubic; }
 // The easing's progress at `s` in [0, 1] (s is clamped): 0 at s = 0 and 1 at s = 1. Constant gives
 // 0 until s reaches 1, Linear gives s, and Cubic (which needs slopes) gives the smoothstep.
+// Steps and CubicBezier use their defaults here (one jump-end step; CSS `ease`).
 [[nodiscard]] float curve_ease(CurveInterp i, float s) noexcept;
+// CSS steps(n, jump) at `s` in [0, 1] (clamped); n is raised to 1 (2 for None) and capped at kCurveMaxSteps.
+[[nodiscard]] float curve_steps(std::uint32_t n, CurveStepJump jump, float s) noexcept;
+// CSS cubic-bezier(x1, y1, x2, y2) at `s` in [0, 1] (clamped); x1 and x2 are clamped to [0, 1].
+[[nodiscard]] float curve_cubic_bezier(const std::array<float, 4>& p, float s) noexcept;
 // How a key's slopes are chosen (the same rules as sequencer tangents, ADR-0190).
 enum class CurveTangent : std::uint8_t {
     Auto,   // from the neighbouring keys, flat at peaks and limited so the curve does not
@@ -91,6 +116,8 @@ enum class CurveWrap : std::uint8_t {
 [[nodiscard]] const char* to_string(CurveInterp i) noexcept;
 [[nodiscard]] const char* to_string(CurveTangent t) noexcept;
 [[nodiscard]] const char* to_string(CurveWrap w) noexcept;
+[[nodiscard]] const char* to_string(CurveStepJump j) noexcept;
+[[nodiscard]] std::optional<CurveStepJump> parse_curve_step_jump(std::string_view name) noexcept;
 [[nodiscard]] std::optional<CurveInterp> parse_curve_interp(std::string_view name) noexcept;
 [[nodiscard]] std::optional<CurveTangent> parse_curve_tangent(std::string_view name) noexcept;
 [[nodiscard]] std::optional<CurveWrap> parse_curve_wrap(std::string_view name) noexcept;
@@ -104,6 +131,9 @@ struct CurveKey {
     float out_slope{0}; // used when tangent is User or Broken
     float in_weight{kCurveDefaultWeight};  // arriving handle length, a fraction of the segment's time (ADR-1373)
     float out_weight{kCurveDefaultWeight}; // leaving handle length
+    std::uint32_t steps{1};                       // Steps segments: the number of steps (ADR-1417)
+    CurveStepJump jump{CurveStepJump::End};       // Steps segments: where the jumps fall
+    std::array<float, 4> bezier{kCurveDefaultBezier}; // CubicBezier segments: x1, y1, x2, y2
     [[nodiscard]] bool weighted() const noexcept { return in_weight != kCurveDefaultWeight || out_weight != kCurveDefaultWeight; }
     bool operator==(const CurveKey&) const = default;
 };
@@ -142,7 +172,7 @@ public:
     // Earliest first key and latest last key over all channels; nullopt without keys.
     [[nodiscard]] std::optional<std::pair<float, float>> range() const noexcept;
     // Every problem (channel count and names, key order, non-finite numbers, weights outside
-    // (0, 1]), each starting with
+    // (0, 1], step counts, bezier x outside [0, 1]), each starting with
     // the channel name. Empty when the curve is valid.
     [[nodiscard]] std::vector<std::string> problems() const;
     bool operator==(const Curve&) const = default;
