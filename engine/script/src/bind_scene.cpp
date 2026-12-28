@@ -212,12 +212,12 @@ int input_touch_count(lua_State* L) {
 // there is no i-th finger (1-based, in touch order)
 int input_touch(lua_State* L) {
     const auto* in = host_of(L).input;
-    const int i = static_cast<int>(luaL_checkinteger(L, 1)) - 1;
-    if (!in || i < 0 || i >= in->touch_count()) {
+    const int n = static_cast<int>(luaL_checkinteger(L, 1)); // 1-based; checked before the - 1 (ADR-1420)
+    if (!in || n < 1 || n > in->touch_count()) {
         lua_pushnil(L);
         return 1;
     }
-    const gameplay::Touch t = in->touch(i);
+    const gameplay::Touch t = in->touch(n - 1);
     lua_pushvector(L, t.position.x, t.position.y, t.pressure);
     lua_pushnumber(L, static_cast<double>(t.id));
     return 2;

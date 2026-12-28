@@ -14910,3 +14910,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** "Tissue: mask vertex indices above 2^24 round-trip exactly (ADR-1419)" in tests/anatomy/tissue_tests.cpp round-trips 16777216, 16777217 and 4294967295, and checks that 2^32, -1 and 2.5 are rejected. It failed on the old code. The existing mask and profile tests still pass. An ad-hoc mutation fuzz of the anatomy text parsers (BVH, face CSV, MIMIC design and look, body params, tissue profile and mask: 160000 inputs under ASan and UBSan) found nothing else.
 
 **Consequences:** Masks on meshes with more than 16.7 million vertices load the vertices they were saved with. Hand-written masks that spelt an index as `3.0` or `1e3` are now rejected; `to_text` never wrote that form.
+
+### ADR-1420: Range-check input.touch before the 1-based shift
+
+**Status:** Accepted
+
+**Context:** The Luau binding `input.touch(i)` computed `int(luaL_checkinteger(L, 1)) - 1` and only then rejected negative indices. A script calling `input.touch(-2147483648)`, or any number that `luaL_checkinteger` maps to `INT_MIN`, overflowed a signed int, which is undefined behaviour and is reported by the sanitizer CI job.
+
+**Decision:** The 1-based index is checked against `1 .. touch_count()` first, and `n - 1` is computed only for indices in range. Out-of-range indices still return nil.
+
+**Tests:** "script: input.touch reports fingers in touch order" in tests/script/procedural_bridge_tests.cpp now also checks that `input.touch(0)` and `input.touch(-2147483648)` return nil. Under UBSan the old code reports a signed overflow there.
+
+**Consequences:** Scripts get nil for every out-of-range finger index without undefined behaviour. In-range behaviour is unchanged.

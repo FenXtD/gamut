@@ -325,7 +325,8 @@ local M = {}
 function M:update(dt)
     local n = input.touch_count()
     local p, id = input.touch(1)
-    local missing = input.touch(n + 1) == nil
+    -- the lowest integer must not overflow the 1-based to 0-based shift (ADR-1420)
+    local missing = input.touch(n + 1) == nil and input.touch(0) == nil and input.touch(-2147483648) == nil
     if p then
         self.entity.name = string.format("%d:%.2f,%.2f,%.1f:%d:%s", n, p.x, p.y, p.z, id, tostring(missing))
     else
