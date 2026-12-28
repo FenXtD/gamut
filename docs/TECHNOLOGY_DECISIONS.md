@@ -14676,3 +14676,18 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `gamut_core_tests -tc="text search*"`: "Ưu tiên Ở Đây Ơi", "ƏLİFBA Ɓ Ƞ" and "ϹϺ" are found by their lowercase forms. These checks fail without the table.
 
 **Consequences:** Vietnamese, Azerbaijani and Pan-African Latin text, and Greek with archaic letters, can be searched regardless of case.
+
+### ADR-1402: Stricter number cells in data tables
+
+**Status:** Accepted
+
+**Context:** Data-table `int` and `number` cells allow an optional leading `+`, which was stripped before `std::from_chars`. That function takes its own `-`, so `+-5` loaded as -5 rather than failing as a typo. `vec2`, `vec3` and `color` cells (ADR-1358) caught a trailing separator only at the very end, so `1;2;3; ` passed. The `numbers` type (ADR-1372) already caught that case. The "unknown type" message listed only five of the ten column types.
+
+**Decision:** A `+` must be followed by a digit or `.` (one sign at most). Vector cells skip spaces after a separator before checking for the end, as `numbers` cells do. The unknown-type message names all ten types.
+
+**Tests:** `gamut_gameplay_tests -tc="data table*"`:
+- `+-5` (int) and `+-2.5` (number) fail, while `+5` and `+2.5` still load.
+- `1;2;3; ` (vec3) and `1;0.5;0, ` (color) fail, while `1; 2 ` (vec2) still loads.
+- The unknown-type message lists `vec2, vec3, color, list or numbers`.
+
+**Consequences:** Tables that relied on `+-` or a trailing separator now report a load error naming the line. Such cells were typos.

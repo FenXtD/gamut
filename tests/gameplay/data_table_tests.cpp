@@ -81,6 +81,12 @@ TEST_CASE("data table: errors name the file line") {
     CHECK(error_of("") == "items.vtable:1: the table has no header line");
     CHECK(parse_data_table("id,hp:float,n:integer,b:boolean\na,1.5,2,true\n"));
     CHECK(error_of("id,hp:colour\n").find("unknown type 'colour'") != std::string::npos);
+    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list or numbers") != std::string::npos);
+    // A sign after the optional '+' is not a number (ADR-1402).
+    CHECK(error_of("id,hp:int\na,+-5\n").find("whole number") != std::string::npos);
+    CHECK(error_of("id,f:number\na,+-2.5\n").find("expects a number") != std::string::npos);
+    CHECK(error_of("id,f:number\na,++2\n").find("expects a number") != std::string::npos);
+    CHECK(parse_data_table("id,hp:int,f:number\na,+5,+2.5\n"));
     CHECK(error_of("id,hp:int\na,ten\n") == "items.vtable:2: hp expects a whole number, got 'ten'");
     CHECK(error_of("id,hp:int\na,1.5\n").find("whole number") != std::string::npos);
     CHECK(error_of("id,f:number\na,nan\n").find("expects a number") != std::string::npos);
@@ -125,6 +131,9 @@ TEST_CASE("data table: vec2, vec3, color and list cells (ADR-1358)") {
     CHECK_FALSE(check_data_cell(DataType::Vec3, "1;2"));
     CHECK_FALSE(check_data_cell(DataType::Vec3, "1;;2;3"));
     CHECK_FALSE(check_data_cell(DataType::Vec3, "1;2;3;"));
+    CHECK_FALSE(check_data_cell(DataType::Vec3, "1;2;3; "));  // trailing separator before a space (ADR-1402)
+    CHECK_FALSE(check_data_cell(DataType::Color, "1;0.5;0, "));
+    CHECK(check_data_cell(DataType::Vec2, "1; 2 "));
     CHECK_FALSE(check_data_cell(DataType::Vec3, "1;x;3"));
     CHECK_FALSE(check_data_cell(DataType::Vec3, "1;nan;3"));
     CHECK(check_data_cell(DataType::Vec3, ""));

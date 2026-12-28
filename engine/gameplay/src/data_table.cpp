@@ -20,7 +20,10 @@ std::string lower(std::string_view s) {
 }
 
 std::optional<std::int64_t> to_int(std::string_view s) {
-    if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+    if (!s.empty() && s.front() == '+') {
+        s.remove_prefix(1);
+        if (!s.empty() && (s.front() == '-' || s.front() == '+')) return std::nullopt; // "+-5" (ADR-1402)
+    }
     std::int64_t v = 0;
     const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
     if (ec != std::errc{} || end != s.data() + s.size() || s.empty()) return std::nullopt;
@@ -28,7 +31,10 @@ std::optional<std::int64_t> to_int(std::string_view s) {
 }
 
 std::optional<double> to_number(std::string_view s) {
-    if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+    if (!s.empty() && s.front() == '+') {
+        s.remove_prefix(1);
+        if (!s.empty() && (s.front() == '-' || s.front() == '+')) return std::nullopt; // "+-5" (ADR-1402)
+    }
     double v = 0;
     const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
     if (ec != std::errc{} || end != s.data() + s.size() || s.empty() || !std::isfinite(v)) return std::nullopt;
@@ -64,7 +70,8 @@ std::optional<DataVector> to_vector(std::string_view s, std::size_t n) {
         while (j < s.size() && (s[j] == ' ' || s[j] == '\t')) ++j;
         if (j < s.size() && (s[j] == ';' || s[j] == ',')) {
             ++j;
-            if (j >= s.size()) return std::nullopt; // a trailing separator
+            while (j < s.size() && (s[j] == ' ' || s[j] == '\t')) ++j;
+            if (j >= s.size()) return std::nullopt; // a trailing separator, even before spaces (ADR-1402)
         }
         i = j;
     }
@@ -397,7 +404,7 @@ Result<DataTable> parse_data_table(std::string_view text, std::string_view name)
             const auto parsed = parse_data_type(type);
             if (!parsed)
                 return make_error(ErrorCode::InvalidArgument,
-                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool or asset)", name, lines[0], col.name, type));
+                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list or numbers)", name, lines[0], col.name, type));
             col.type = *parsed;
         }
         t.columns.push_back(std::move(col));
