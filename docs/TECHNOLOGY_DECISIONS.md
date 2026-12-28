@@ -14970,3 +14970,15 @@ All three give the same results as before for in-range inputs.
 **Tests:** A 160,000-input campaign over these parsers, run before the fuzzer was committed, found no sanitizer reports once the fixes above were in. `tools/fuzz/run.sh` runs it with the given iteration count and seed.
 
 **Consequences:** The fuzzer is not coverage-guided and is run by hand, not in CI, like the others. Building it needs a full build/dev and takes about two minutes on two cores.
+
+### ADR-1425: Refuse signed and overflowing frame numbers in --keys
+
+**Status:** Accepted
+
+**Context:** `parse_scripted_keys` read frame numbers with `strtoull`. That function skips leading spaces, accepts a minus sign (so `D@-3` became frame 2^64 - 3, a key that never fires) and saturates on overflow. A tap on frame 2^64 - 1 then wrapped `to` to 0, which also meant the key never fired.
+
+**Decision:** Read both frame numbers with `std::from_chars`. Refuse a sign, leading space or out-of-range value, and refuse a tap whose end frame would not fit.
+
+**Tests:** "player: scripted keys parse taps and held ranges (ADR-0952)" in tests/export/export_tests.cpp now also refuses `D@-3`, `D@+3`, `D@ 3`, `D@2--1`, a 20-digit frame and a tap on 2^64 - 1, and accepts a tap on 2^64 - 2.
+
+**Consequences:** A typo in `--keys` is reported instead of silently producing a key that is never pressed. Every valid spec parses as before.

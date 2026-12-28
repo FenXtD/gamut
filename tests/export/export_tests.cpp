@@ -1033,6 +1033,16 @@ TEST_CASE("player: scripted keys parse taps and held ranges (ADR-0952)") {
     CHECK_FALSE(gamut::player::parse_scripted_keys("NotAKey@3"));
     CHECK_FALSE(gamut::player::parse_scripted_keys("D@9-4"));
     CHECK_FALSE(gamut::player::parse_scripted_keys("D@4x"));
+    // ADR-1425: signs, spaces and overflow are refused instead of wrapping to a frame near 2^64.
+    CHECK_FALSE(gamut::player::parse_scripted_keys("D@-3"));
+    CHECK_FALSE(gamut::player::parse_scripted_keys("D@+3"));
+    CHECK_FALSE(gamut::player::parse_scripted_keys("D@ 3"));
+    CHECK_FALSE(gamut::player::parse_scripted_keys("D@2--1"));
+    CHECK_FALSE(gamut::player::parse_scripted_keys("D@99999999999999999999"));
+    CHECK_FALSE(gamut::player::parse_scripted_keys("D@18446744073709551615"));
+    auto last = gamut::player::parse_scripted_keys("D@18446744073709551614");
+    REQUIRE(last);
+    CHECK((*last)[0].to == 18446744073709551615ull);
 }
 
 TEST_CASE("export presets save, load and drive an export (ADR-0965)") {

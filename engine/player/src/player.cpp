@@ -50,12 +50,14 @@
 #endif
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 #include <thread>
 
@@ -88,18 +90,23 @@ Result<std::vector<PlayerOptions::ScriptedKey>> parse_scripted_keys(std::string_
         PlayerOptions::ScriptedKey k;
         k.key = std::string(item.substr(0, at));
         if (platform::key_from_name(k.key) == platform::Key::Unknown) return bad("unknown key name");
-        const std::string range(item.substr(at + 1));
-        char* end = nullptr;
-        k.from = std::strtoull(range.c_str(), &end, 10);
-        if (end == range.c_str()) return bad("missing frame number");
-        if (*end == '-') {
+        // from_chars, not strtoull: strtoull accepts "-3" (wrapping to 2^64 - 3) and saturates on overflow.
+        const std::string_view range = item.substr(at + 1);
+        const char* const stop = range.data() + range.size();
+        auto [end, ec] = std::from_chars(range.data(), stop, k.from);
+        if (ec == std::errc::result_out_of_range) return bad("frame number out of range");
+        if (ec != std::errc{}) return bad("missing frame number");
+        if (end != stop && *end == '-') {
             const char* second = end + 1;
-            k.to = std::strtoull(second, &end, 10);
-            if (end == second || k.to <= k.from) return bad("the range must end after it starts");
+            const auto [e2, ec2] = std::from_chars(second, stop, k.to);
+            if (ec2 == std::errc::result_out_of_range) return bad("frame number out of range");
+            if (ec2 != std::errc{} || k.to <= k.from) return bad("the range must end after it starts");
+            end = e2;
         } else {
+            if (k.from == std::numeric_limits<std::uint64_t>::max()) return bad("frame number out of range");
             k.to = k.from + 1;
         }
-        if (*end != '\0') return bad("unexpected text after the frame number");
+        if (end != stop) return bad("unexpected text after the frame number");
         out.push_back(std::move(k));
     }
     return out;
