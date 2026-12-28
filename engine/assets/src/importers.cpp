@@ -1003,7 +1003,9 @@ private:
                 }
                 AuthoredLod a;
                 a.mesh = level.mesh;
-                if (const json::Value* e = parse_json(level.extras.data).find("gamut_lod_error")) a.error = e->as_float(-1.0f);
+                // Keep the parsed extras alive while reading from them: find() points into the value.
+                const json::Value level_extras = parse_json(level.extras.data);
+                if (const json::Value* e = level_extras.find("gamut_lod_error")) a.error = e->as_float(-1.0f);
                 if (coverage && coverage->is_array() && l < coverage->as_array().size())
                     a.coverage = coverage->as_array()[l].as_float(-1.0f);
                 chain.push_back(a);

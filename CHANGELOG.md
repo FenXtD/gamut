@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: importing a glTF with `MSFT_lod` levels no longer reads freed memory while collecting level extras (ADR-1369).
 - Added: The Studio Face panel connects a Live Link Face phone to the selected character (Live face, Connect Live Link Face), live while editing through the face preview (ADR-1387).
 - Fixed: MIMIC lashes with mascara keep their coated length and width through blinks and other lid expressions (ADR-1386).
 - Added: `mimic::carry_hair` moves a MIMIC groom onto a reshaped body without growing it again, and the Character Creator keeps the hair on while body sliders are held (ADR-1385).
