@@ -339,17 +339,31 @@ std::string sanitize(std::string_view s, std::size_t room) {
     std::size_t n = 0;
     for (std::size_t i = 0; i < s.size() && n < room;) {
         const auto lead = static_cast<unsigned char>(s[i]);
+        // Well-formed UTF-8 only (Unicode Table 3-7, ADR-1394): no overlong forms, encoded
+        // surrogates, code points above U+10FFFF or truncated sequences. A bad byte is dropped on
+        // its own so the text after it survives.
         std::size_t len = 1;
-        if (lead >= 0xF0) len = 4;
-        else if (lead >= 0xE0) len = 3;
-        else if (lead >= 0xC0) len = 2;
-        else if (lead >= 0x80) { // stray continuation byte
+        unsigned char lo = 0x80, hi = 0xBF; // allowed range of the second byte
+        if (lead < 0x80) len = 1;
+        else if (lead >= 0xC2 && lead <= 0xDF) len = 2;
+        else if (lead >= 0xE0 && lead <= 0xEF) {
+            len = 3;
+            if (lead == 0xE0) lo = 0xA0;
+            if (lead == 0xED) hi = 0x9F;
+        } else if (lead >= 0xF0 && lead <= 0xF4) {
+            len = 4;
+            if (lead == 0xF0) lo = 0x90;
+            if (lead == 0xF4) hi = 0x8F;
+        } else { // continuation byte, C0, C1 or F5-FF
             ++i;
             continue;
         }
-        if (i + len > s.size()) break;
-        bool ok = true;
-        for (std::size_t k = 1; k < len; ++k) ok = ok && is_cont(s[i + k]);
+        bool ok = i + len <= s.size();
+        if (ok && len > 1) {
+            const auto b1 = static_cast<unsigned char>(s[i + 1]);
+            ok = b1 >= lo && b1 <= hi;
+            for (std::size_t k = 2; k < len; ++k) ok = ok && is_cont(s[i + k]);
+        }
         if (!ok) {
             ++i;
             continue;

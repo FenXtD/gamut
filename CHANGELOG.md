@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: text fields drop malformed UTF-8 (overlong forms, encoded surrogates, code points above U+10FFFF) from typed and pasted text, and a truncated sequence no longer discards the text after it (ADR-1394).
 - Fixed: the JSON parser rejects an unpaired low surrogate escape (`\uDC00`-`\uDFFF`) instead of storing invalid UTF-8 (ADR-1393).
 - Fixed: numeric command-line options take only a whole, finite number, so `--fps 30x` or `--frames inf` fall back to the default instead of a partial or undefined value (ADR-1392).
 - Added: curve keys can ease to the next key with any of the thirty standard easings (`ease_in_sine` to `ease_in_out_bounce`: sine, quad, cubic, quart, quint, expo, circ, back, elastic and bounce, each in, out and in-out); the Curve Editor lists them in the Segment pickers and an Easing submenu, and `curve.sample` follows them (ADR-1391).

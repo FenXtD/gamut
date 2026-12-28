@@ -14580,3 +14580,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `json: unpaired surrogates of either kind are rejected` in tests/core/json_tests.cpp.
 
 **Consequences:** Every string the parser produces is valid UTF-8. A document containing a lone low surrogate escape, which no Gamut writer emits, now fails to load with a clear error instead of loading corrupt text.
+
+### ADR-1394: Text fields accept only well-formed UTF-8
+
+**Status:** Accepted
+
+**Context:** The text-field input filter promised to drop malformed sequences but only checked that a lead byte was followed by enough continuation bytes. Overlong forms such as `C0 80`, encoded surrogates (`ED A0 80`), leads `F5`-`FF` and sequences above U+10FFFF (`F4 90 80 80`) went into the field's text unchanged, and a lead byte truncated by the end of the input stopped the loop, losing any valid text after it in the same paste.
+
+**Decision:** The filter follows Unicode Table 3-7: lead `C2`-`F4` only, with the second-byte ranges narrowed for `E0`, `ED`, `F0` and `F4`. An invalid or truncated sequence drops one byte and decoding resumes at the next byte.
+
+**Tests:** the clipboard section of `ui widgets: text fields select, use the clipboard, move by words and repeat held keys` in tests/gameui/gameui_tests.cpp.
+
+**Consequences:** A text field's contents are always valid UTF-8, so the shaper, save data and the JSON writer never receive invalid text from player input.

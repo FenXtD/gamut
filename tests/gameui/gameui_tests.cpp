@@ -762,6 +762,16 @@ TEST_CASE("ui widgets: text fields select, use the clipboard, move by words and 
     in.set_clipboard_text("ééééééééééééééééé");
     chord("LeftCtrl", "V");
     CHECK(text() == "a b cééééééééééé");
+    // Malformed UTF-8 is dropped byte by byte and the valid text around it is kept (ADR-1394):
+    // overlong NUL, an encoded surrogate, a code point above U+10FFFF, F5 and a truncated lead.
+    chord("LeftCtrl", "A");
+    in.set_clipboard_text("x\xC0\x80y\xED\xA0\x80z\xF4\x90\x80\x80w\xF5v\xE2u");
+    chord("LeftCtrl", "V");
+    CHECK(text() == "xyzwvu");
+    chord("LeftCtrl", "A");
+    in.set_clipboard_text("a b cééééééééééé");
+    chord("LeftCtrl", "V");
+    CHECK(text() == "a b cééééééééééé");
 
     // Shift+Left extends; plain Left collapses to the selection start; Backspace deletes a selection.
     press("End");
