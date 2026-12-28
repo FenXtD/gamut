@@ -15123,3 +15123,15 @@ Every non-editor build-and-test job checks out gamut-demo-projects and runs its 
 **Tests:** `traffic_tests` "signals are retimed while traffic runs and routing follows the new waits" (count, node filter, clamping, NaN, cycle and lane travel times, agents keep driving); `script_tests` "traffic.signals, traffic.set_signal_timing and traffic.spawn" (nil and empty without traffic, world-space positions, argument errors, template copies, parent); the frozen 1.9 snapshot.
 
 **Consequences:** Retiming copies the lane graph, which costs memory proportional to the network for each call; scripts should retime on events rather than every frame. Roads still cannot be added or removed at run time, and the phases of a signal stay as built.
+
+### ADR-1437: Studio draws traffic lanes in the viewport
+
+**Status:** Accepted
+
+**Context:** A `TrafficNetwork` was invisible until Play spawned cars on it: a hand-written `.vroads` with a wrong node index, a one-way road pointing the wrong way or a grid set to the wrong block size only showed up as cars driving somewhere unexpected. The navigation mesh and colliders already had viewport overlays; traffic had only `lane_graph_lines`, which nothing drew.
+
+**Decision:** `traffic::lane_overlay_lines(graph, to_world, time)` returns coloured lines: driving lanes in blue with an arrowhead at their end, connectors in grey or, given a traffic time, in their light's colour, and a post at each signalled intersection, lifted 0.1 m over the road. Studio's View > Traffic Lanes toggle (also in the viewport Show menu and the command palette) draws them. While editing it builds each network's graph with `authored_road_network` and `authored_lane_settings` (ADR-1436), exactly as Play would, in the entity's space; graphs are cached per entity and rebuilt when the component's settings change or the `.vroads` text changes (re-read about once a second). A load error is reported once as a notification. In Play it draws the running graph with the current lights. `traffic::traffic_time` exposes the traffic clock.
+
+**Tests:** `traffic_tests` "overlay lines show lanes, direction arrows and live lights" (line counts, frame transform, lift, grey versus live light colours, the clock); `editor_tests` (Show > Bounds case) the overlay is empty without a network, follows the entity's transform and grows when the grid's columns change.
+
+**Consequences:** The overlay is read-only: there is still no road editor. Very large networks cost one lane-graph build per settings change while the overlay is on.

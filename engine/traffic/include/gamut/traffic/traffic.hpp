@@ -166,6 +166,20 @@ struct LaneGraph {
 // Line segments for overlays: every lane (connectors included) as a polyline, as pairs of points.
 [[nodiscard]] std::vector<math::Vec3> lane_graph_lines(const LaneGraph& graph);
 
+// A coloured line of the Studio traffic overlay (ADR-1437).
+struct OverlayLine {
+    math::Vec3 a, b;
+    math::Color color;
+};
+// Overlay lines for `graph`, transformed by `to_world` and lifted 0.1 m so they read over the
+// road: driving lanes in blue with an arrowhead at their end (the driving direction), connectors
+// through intersections in grey or, when `time` >= 0, in the colour of their light at that
+// traffic time (green, amber, red), and a small post at every signalled intersection.
+[[nodiscard]] std::vector<OverlayLine> lane_overlay_lines(const LaneGraph& graph, const math::Mat4& to_world,
+                                                          double time = -1.0);
+// The traffic clock of `scene` (seconds of simulated traffic), or -1 without traffic.
+[[nodiscard]] double traffic_time(scene::Scene& scene);
+
 // ---- agents --------------------------------------------------------------------------------
 
 // A lane-following vehicle. Authored fields shape its driving; the runtime fields (lane,

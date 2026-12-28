@@ -256,6 +256,7 @@ std::vector<EditorCommand> Editor::commands() {
     toggle("Viewport Icons", &show_icons_);
     toggle("Physics Colliders", &show_colliders_);
     toggle("Navigation Mesh", &show_navmesh_);
+    toggle("Traffic Lanes", &show_traffic_);
     toggle("Bounds", &show_bounds_);
     toggle("IK and Foot Placement", &show_ik_);
     toggle("Bones", &show_bones_);

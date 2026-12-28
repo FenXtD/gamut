@@ -495,6 +495,8 @@ void Editor::draw_gizmo_toolbar(math::Vec2 origin, math::Vec2 size) {
         ImGui::MenuItem("Physics Colliders", nullptr, &show_colliders_);
         kit::tooltip("Every collider; selected ones are always drawn");
         ImGui::MenuItem("Navigation Mesh", nullptr, &show_navmesh_);
+        ImGui::MenuItem("Traffic Lanes", nullptr, &show_traffic_);
+        kit::tooltip("Lanes of every Traffic Network, with live lights in Play");
         if (strip_three_d_) {
             ImGui::MenuItem("Bounds", nullptr, &show_bounds_);
             kit::tooltip("The world-space box of every visible object");

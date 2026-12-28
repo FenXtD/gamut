@@ -901,3 +901,40 @@ TEST_CASE("traffic: signals are retimed while traffic runs and routing follows t
         CHECK(std::isfinite(t->position.z));
     }
 }
+
+TEST_CASE("traffic: overlay lines show lanes, direction arrows and live lights (ADR-1437)") {
+    const LaneGraph g = build_lane_graph(grid_network(3, 3, 50.0f));
+    REQUIRE(g.signals.size() == 5);
+    std::size_t segments = 0, driving = 0;
+    for (const Lane& l : g.lanes) {
+        segments += l.points.size() > 1 ? l.points.size() - 1 : 0;
+        if (!l.connector && l.points.size() > 1) ++driving;
+    }
+    const math::Mat4 shift = math::Mat4::translation({100, 0, 0});
+    const std::vector<OverlayLine> edit = lane_overlay_lines(g, shift);
+    // Every lane segment, two arrow strokes per driving lane and one post per signal.
+    CHECK(edit.size() == segments + 2 * driving + g.signals.size());
+    float min_x = 1e9f;
+    for (const OverlayLine& l : edit) {
+        min_x = std::min({min_x, l.a.x, l.b.x});
+        CHECK(l.a.y >= 0.1f - 1e-4f); // lifted over the road
+    }
+    CHECK(min_x > 40.0f); // moved by the frame transform (the grid spans -50..50 m untransformed)
+    // Without a time, connectors are grey; at a time, signalled ones take their light's colour.
+    const auto has_colour = [](const std::vector<OverlayLine>& lines, float r, float gr) {
+        return std::any_of(lines.begin(), lines.end(), [&](const OverlayLine& l) {
+            return std::abs(l.color.r - r) < 1e-3f && std::abs(l.color.g - gr) < 1e-3f;
+        });
+    };
+    CHECK_FALSE(has_colour(edit, 0.2f, 0.9f));
+    {
+        const std::vector<OverlayLine> live = lane_overlay_lines(g, math::Mat4::identity(), 0.0);
+        CHECK(has_colour(live, 0.2f, 0.9f)); // some approach is green
+        CHECK(has_colour(live, 1.0f, 0.2f)); // and the others red
+    }
+    scene::Scene s;
+    CHECK(traffic_time(s) < 0);
+    set_traffic_graph(s, std::make_shared<LaneGraph>(g));
+    update_traffic(s, 0.5f);
+    CHECK(traffic_time(s) == doctest::Approx(0.5));
+}

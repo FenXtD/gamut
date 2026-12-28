@@ -101,6 +101,10 @@
 #include <vector>
 #include <utility>
 
+namespace gamut::traffic {
+struct LaneGraph;
+} // namespace gamut::traffic
+
 namespace gamut::platform {
 class Platform;
 class Window;
@@ -975,6 +979,12 @@ public:
     void close_controller();
     // View > Navigation Mesh: draws the navmesh (built from static colliders) in the viewport.
     void set_show_navmesh(bool show) noexcept { show_navmesh_ = show; }
+    // View > Traffic Lanes (ADR-1437): the lane graph of every TrafficNetwork, built from its
+    // .vroads or grid while editing and the running graph (with live light colours) in Play.
+    // traffic_overlay_lines() is what the viewport draws.
+    void set_show_traffic(bool show) noexcept { show_traffic_ = show; }
+    [[nodiscard]] bool show_traffic() const noexcept { return show_traffic_; }
+    [[nodiscard]] const std::vector<navigation::DebugLine>& traffic_overlay_lines();
     // Show > Bounds (Unreal's Bounds show flag): the world-space box of every visible mesh, sprite
     // and tilemap. bounds_lines() is what the viewport draws (12 edges per object).
     void set_show_bounds(bool show) noexcept { show_bounds_ = show; }
@@ -3653,6 +3663,19 @@ private:
     bool show_weights_{false}; // weights of the Skeleton card's selected bone
     std::unique_ptr<navigation::NavigationSystem> edit_navigation_; // navmesh preview while editing
     std::vector<navigation::DebugLine> nav_scratch_;
+    bool show_traffic_{false};
+    std::vector<navigation::DebugLine> traffic_scratch_;
+    // Edit-mode lane graphs of the scene's TrafficNetwork entities, rebuilt when the component's
+    // fields or the .vroads text change (the file is re-read about once a second).
+    struct TrafficPreview {
+        Uuid entity;
+        std::string fields;  // serialized component settings
+        std::string network; // .vroads text last built from
+        std::shared_ptr<const traffic::LaneGraph> graph;
+        std::string error;
+        int frames{0};
+    };
+    std::vector<TrafficPreview> traffic_previews_;
     render::QualityTier quality_{render::QualityTier::High};
     bool quality_auto_{false};
     std::string texture_preview_{"off"};

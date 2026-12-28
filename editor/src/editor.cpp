@@ -2530,6 +2530,58 @@ void Editor::match_snap_to_grid() {
     notify(std::format("Move snaps to the {:g} m grid", static_cast<double>(grid_.spacing)));
 }
 
+const std::vector<navigation::DebugLine>& Editor::traffic_overlay_lines() {
+    traffic_scratch_.clear();
+    Scene& s = active_scene();
+    const auto append = [&](const traffic::LaneGraph& g, const math::Mat4& to_world, double time) {
+        for (const traffic::OverlayLine& l : traffic::lane_overlay_lines(g, to_world, time))
+            traffic_scratch_.push_back({l.a, l.b, l.color});
+    };
+    // Play: the running network, lights in their current colours.
+    if (const auto* tw = s.world().resource<traffic::TrafficWorld>(); tw && tw->graph) {
+        const math::Mat4 m = !tw->frame.is_null() && s.world().alive(tw->frame) ? s.world_matrix(tw->frame) : math::Mat4::identity();
+        append(*tw->graph, m, tw->time);
+        return traffic_scratch_;
+    }
+    // Editing: what Play would build from each TrafficNetwork (ADR-1437).
+    const traffic::NetworkLoader loader = db_ ? traffic::directory_loader(db_->assets_dir()) : traffic::NetworkLoader{};
+    std::vector<TrafficPreview> kept;
+    s.world().each<traffic::TrafficNetworkComponent>([&](Entity e, const traffic::TrafficNetworkComponent& c) {
+        const auto* id = s.world().get<scene::Id>(e);
+        if (!id) return;
+        TrafficPreview p;
+        for (TrafficPreview& old : traffic_previews_)
+            if (old.entity == id->uuid) p = std::move(old);
+        p.entity = id->uuid;
+        const std::string fields = std::format("{}|{}|{}|{}|{}|{}|{}|{}", c.network, c.columns, c.rows, c.block, c.lanes,
+                                               c.speed_limit, c.left_hand, c.green);
+        std::string text;
+        const bool reread = !c.network.empty() && (p.frames-- <= 0 || fields != p.fields);
+        if (reread) {
+            p.frames = 60;
+            if (loader)
+                if (auto t = loader(c.network)) text = std::move(*t);
+        }
+        if (fields != p.fields || (reread && text != p.network) || (!p.graph && p.error.empty())) {
+            p.fields = fields;
+            p.network = text;
+            p.graph.reset();
+            auto net = traffic::authored_road_network(c, loader);
+            if (net) {
+                p.error.clear();
+                p.graph = std::make_shared<const traffic::LaneGraph>(traffic::build_lane_graph(*net, traffic::authored_lane_settings(c)));
+            } else if (p.error != net.error().message) {
+                p.error = net.error().message;
+                notify("Traffic Lanes: " + p.error, true);
+            }
+        }
+        if (p.graph) append(*p.graph, s.world_matrix(e), -1.0);
+        kept.push_back(std::move(p));
+    });
+    traffic_previews_ = std::move(kept);
+    return traffic_scratch_;
+}
+
 void Editor::draw_overlays_3d(render::SceneRenderer& r) {
     Scene& s = active_scene();
     if (play_state_ == PlayState::Editing && grid_.visible) {
@@ -2601,6 +2653,8 @@ void Editor::draw_overlays_3d(render::SceneRenderer& r) {
         nav->debug_lines(nav_scratch_);
         for (const auto& l : nav_scratch_) r.line(l.a, l.b, l.color);
     }
+    if (show_traffic_)
+        for (const auto& l : traffic_overlay_lines()) r.line(l.a, l.b, l.color);
     // Navigation panel path test (ADR-0570): the path in magenta, raised a little above the
     // navmesh so it reads over it, with crosses at both ends.
     if (nav_path_.from != nav_path_.to) {

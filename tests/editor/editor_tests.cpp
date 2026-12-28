@@ -10,6 +10,7 @@
 #include "gamut/animation/animation.hpp"
 #include "gamut/gameplay/capture.hpp"
 #include "gamut/editor/undo.hpp"
+#include "gamut/traffic/traffic.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/core/json.hpp"
 #include "gamut/scene/prefab.hpp"
@@ -2054,6 +2055,24 @@ TEST_CASE("editor: vertex snapping puts the dragged pivot on another object's ve
     ed.set_show_bounds(true);
     h.frames(1);
     CHECK(ed.show_bounds());
+
+    // View > Traffic Lanes (ADR-1437): nothing without a network, then the lanes a 3x3 grid
+    // TrafficNetwork would drive, in its entity's space, rebuilt when its settings change.
+    CHECK(ed.traffic_overlay_lines().empty());
+    const Entity city = s.create("City");
+    s.world().get<Transform>(city)->position = {500, 0, 0};
+    auto& network = s.world().add<traffic::TrafficNetworkComponent>(city);
+    network.columns = 3;
+    network.rows = 3;
+    s.update_transforms();
+    const std::size_t grid_lines = ed.traffic_overlay_lines().size();
+    CHECK(grid_lines > 0);
+    for (const auto& l : ed.traffic_overlay_lines()) CHECK(l.a.x > 300.0f);
+    s.world().get<traffic::TrafficNetworkComponent>(city)->columns = 4;
+    CHECK(ed.traffic_overlay_lines().size() > grid_lines);
+    ed.set_show_traffic(true);
+    h.frames(1);
+    CHECK(ed.show_traffic());
 }
 
 TEST_CASE("editor: transform gizmo moves, rotates and scales the selection with undo, snapping and cancel") {

@@ -621,6 +621,51 @@ std::vector<Vec3> lane_graph_lines(const LaneGraph& graph) {
     return out;
 }
 
+std::vector<OverlayLine> lane_overlay_lines(const LaneGraph& graph, const math::Mat4& to_world, double time) {
+    std::vector<OverlayLine> out;
+    const Vec3 lift{0, 0.1f, 0};
+    const auto at = [&](Vec3 p) { return to_world.transform_point(p) + lift; };
+    const math::Color lane_colour{0.3f, 0.6f, 1.0f, 1}, connector_colour{0.65f, 0.65f, 0.7f, 1};
+    const math::Color green{0.2f, 0.9f, 0.3f, 1}, amber{1.0f, 0.75f, 0.1f, 1}, red{1.0f, 0.2f, 0.2f, 1};
+    for (std::uint32_t li = 0; li < graph.lanes.size(); ++li) {
+        const Lane& l = graph.lanes[li];
+        if (l.points.size() < 2) continue;
+        math::Color c = l.connector ? connector_colour : lane_colour;
+        if (l.connector && l.signal != kNone && time >= 0) {
+            switch (graph.light(li, time)) {
+            case Light::Green: c = green; break;
+            case Light::Amber: c = amber; break;
+            case Light::Red: c = red; break;
+            }
+        }
+        for (std::size_t i = 1; i < l.points.size(); ++i) out.push_back({at(l.points[i - 1]), at(l.points[i]), c});
+        if (l.connector) continue;
+        // Arrowhead: two strokes back from the lane end, half a lane wide.
+        const Vec3 end = l.points.back();
+        Vec3 dir = end - l.points[l.points.size() - 2];
+        const float len = math::length(dir);
+        if (len < 1e-4f) continue;
+        dir = dir * (1.0f / len);
+        const Vec3 side = math::normalize(math::cross(Vec3{0, 1, 0}, dir));
+        const float size = std::clamp(l.width * 0.4f, 0.5f, 2.0f);
+        for (const float k : {-1.0f, 1.0f}) out.push_back({at(end), at(end - dir * size + side * (k * size * 0.6f)), c});
+    }
+    // A post at each signalled intersection, at the end of the first lane that stops at it.
+    for (const Signal& sg : graph.signals)
+        for (const Lane& l : graph.lanes)
+            if (!l.connector && l.node == sg.node && !l.points.empty()) {
+                const Vec3 p = at(l.points.back());
+                out.push_back({p, p + Vec3{0, 3.0f, 0}, amber});
+                break;
+            }
+    return out;
+}
+
+double traffic_time(scene::Scene& scene) {
+    const auto* tw = scene.world().resource<TrafficWorld>();
+    return tw && tw->graph ? tw->time : -1.0;
+}
+
 // ---- agents --------------------------------------------------------------------------------
 
 void register_components() {
