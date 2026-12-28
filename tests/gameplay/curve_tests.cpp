@@ -4,6 +4,7 @@
 
 #include <doctest.h>
 
+#include <cmath>
 #include <ostream> // doctest prints std::string_view through operator<< (MSVC needs the full stream)
 #include <string>
 
@@ -240,4 +241,106 @@ TEST_CASE("curve: weights round trip, default weights are left out and bad weigh
           std::string::npos);
     CHECK(parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0}, {"t": 1, "v": 1, "in_w": 1.5}]}]})").find("handle weight") != std::string::npos);
     CHECK(parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0, "in_w": "x"}]}]})").find("'in_w' must be a finite number") != std::string::npos);
+}
+
+TEST_CASE("curve: easing segments follow the standard easing functions (ADR-1391)") {
+    // Reference values from the easings.net definitions, computed independently in double.
+    struct Ref {
+        CurveInterp interp;
+        double at_quarter, at_half, at_three_quarters;
+    };
+    const double pi = 3.14159265358979323846;
+    const double c1 = 1.70158, c2 = c1 * 1.525, c3 = c1 + 1;
+    const Ref refs[] = {
+        {CurveInterp::EaseInSine, 1 - std::cos(0.25 * pi / 2), 1 - std::cos(0.5 * pi / 2), 1 - std::cos(0.75 * pi / 2)},
+        {CurveInterp::EaseOutSine, std::sin(0.25 * pi / 2), std::sin(0.5 * pi / 2), std::sin(0.75 * pi / 2)},
+        {CurveInterp::EaseInOutSine, -(std::cos(pi * 0.25) - 1) / 2, 0.5, -(std::cos(pi * 0.75) - 1) / 2},
+        {CurveInterp::EaseInQuad, 0.0625, 0.25, 0.5625},
+        {CurveInterp::EaseOutQuad, 0.4375, 0.75, 0.9375},
+        {CurveInterp::EaseInOutQuad, 0.125, 0.5, 0.875},
+        {CurveInterp::EaseInCubic, 0.015625, 0.125, 0.421875},
+        {CurveInterp::EaseOutCubic, 0.578125, 0.875, 0.984375},
+        {CurveInterp::EaseInOutCubic, 0.0625, 0.5, 0.9375},
+        {CurveInterp::EaseInQuart, std::pow(0.25, 4), std::pow(0.5, 4), std::pow(0.75, 4)},
+        {CurveInterp::EaseOutQuint, 1 - std::pow(0.75, 5), 1 - std::pow(0.5, 5), 1 - std::pow(0.25, 5)},
+        {CurveInterp::EaseInExpo, std::pow(2, 10 * 0.25 - 10), std::pow(2, 10 * 0.5 - 10), std::pow(2, 10 * 0.75 - 10)},
+        {CurveInterp::EaseOutExpo, 1 - std::pow(2, -10 * 0.25), 1 - std::pow(2, -10 * 0.5), 1 - std::pow(2, -10 * 0.75)},
+        {CurveInterp::EaseInOutExpo, std::pow(2, 20 * 0.25 - 10) / 2, 0.5, (2 - std::pow(2, -20 * 0.75 + 10)) / 2},
+        {CurveInterp::EaseInCirc, 1 - std::sqrt(1 - 0.0625), 1 - std::sqrt(0.75), 1 - std::sqrt(1 - 0.5625)},
+        {CurveInterp::EaseOutCirc, std::sqrt(1 - 0.5625), std::sqrt(0.75), std::sqrt(1 - 0.0625)},
+        {CurveInterp::EaseInBack, c3 * 0.015625 - c1 * 0.0625, c3 * 0.125 - c1 * 0.25, c3 * 0.421875 - c1 * 0.5625},
+        {CurveInterp::EaseOutBack, 1 + c3 * std::pow(-0.75, 3) + c1 * std::pow(-0.75, 2), 1 + c3 * std::pow(-0.5, 3) + c1 * 0.25,
+         1 + c3 * std::pow(-0.25, 3) + c1 * 0.0625},
+        {CurveInterp::EaseInOutBack, (0.25 * ((c2 + 1) * 0.5 - c2)) / 2, 0.5, (0.25 * (-(c2 + 1) * 0.5 + c2) + 2) / 2},
+        {CurveInterp::EaseInOutElastic, -std::pow(2, 20 * 0.25 - 10) * std::sin((20 * 0.25 - 11.125) * (2 * pi / 4.5)) / 2, 0.5,
+         std::pow(2, -20 * 0.75 + 10) * std::sin((20 * 0.75 - 11.125) * (2 * pi / 4.5)) / 2 + 1},
+        {CurveInterp::EaseOutElastic, std::pow(2, -2.5) * std::sin((2.5 - 0.75) * (2 * pi / 3)) + 1,
+         std::pow(2, -5.0) * std::sin((5 - 0.75) * (2 * pi / 3)) + 1, std::pow(2, -7.5) * std::sin((7.5 - 0.75) * (2 * pi / 3)) + 1},
+        {CurveInterp::EaseOutBounce, 7.5625 * 0.0625, 7.5625 * std::pow(0.5 - 1.5 / 2.75, 2) + 0.75,
+         7.5625 * std::pow(0.75 - 2.25 / 2.75, 2) + 0.9375},
+        {CurveInterp::EaseInBounce, 1 - (7.5625 * std::pow(0.75 - 2.25 / 2.75, 2) + 0.9375),
+         1 - (7.5625 * std::pow(0.5 - 1.5 / 2.75, 2) + 0.75), 1 - 7.5625 * 0.0625},
+    };
+    for (const Ref& r : refs) {
+        const std::string name = to_string(r.interp);
+        CAPTURE(name);
+        CHECK(curve_ease(r.interp, 0) == 0.0f);
+        CHECK(curve_ease(r.interp, 1) == 1.0f);
+        CHECK(curve_ease(r.interp, 0.25f) == doctest::Approx(r.at_quarter).epsilon(1e-5));
+        CHECK(curve_ease(r.interp, 0.5f) == doctest::Approx(r.at_half).epsilon(1e-5));
+        CHECK(curve_ease(r.interp, 0.75f) == doctest::Approx(r.at_three_quarters).epsilon(1e-5));
+    }
+
+    // In a channel, the easing runs between the two keys' values over the segment's time and
+    // ignores tangents and weights.
+    CurveChannel c = linear({{1.0f, 10.0f}, {3.0f, 30.0f}});
+    c.keys[0].interp = CurveInterp::EaseInQuad;
+    c.keys[0].tangent = CurveTangent::User;
+    c.keys[0].out_slope = 100;
+    c.keys[0].out_weight = 0.9f;
+    CHECK(c.evaluate(1) == doctest::Approx(10));
+    CHECK(c.evaluate(2) == doctest::Approx(15)); // 10 + 20 * 0.5^2
+    CHECK(c.evaluate(2.5f) == doctest::Approx(10 + 20 * 0.5625));
+    CHECK(c.evaluate(3) == doctest::Approx(30));
+    // Back overshoots on purpose; a falling segment eases the same way.
+    c.keys[0].interp = CurveInterp::EaseInBack;
+    CHECK(c.evaluate(1.5f) < 10.0f);
+    c.keys[1].value = -10;
+    c.keys[0].interp = CurveInterp::EaseOutCubic;
+    CHECK(c.evaluate(2) == doctest::Approx(10 - 20 * 0.875));
+
+    // Every easing is continuous at the keys and the in-out forms are symmetric about the middle.
+    for (std::size_t n = static_cast<std::size_t>(CurveInterp::EaseInSine); n < kCurveInterpCount; ++n) {
+        const auto i = static_cast<CurveInterp>(n);
+        const std::string name = to_string(i);
+        CAPTURE(name);
+        CHECK(is_curve_easing(i));
+        // circ has an infinite slope at its ends (sqrt), so the distance is small enough for it.
+        CHECK(std::abs(curve_ease(i, 1e-6f)) < 2e-3f);
+        CHECK(std::abs(curve_ease(i, 1 - 1e-6f) - 1) < 2e-3f);
+        CHECK(curve_ease(i, -5) == 0.0f);
+        CHECK(curve_ease(i, 7) == 1.0f);
+        if ((n - static_cast<std::size_t>(CurveInterp::EaseInSine)) % 3 == 2)
+            for (float s : {0.1f, 0.3f, 0.45f})
+                CHECK(curve_ease(i, s) + curve_ease(i, 1 - s) == doctest::Approx(1).epsilon(1e-5));
+    }
+    CHECK_FALSE(is_curve_easing(CurveInterp::Cubic));
+}
+
+TEST_CASE("curve: easing names parse, round trip and unknown ones are rejected (ADR-1391)") {
+    for (std::size_t n = 0; n < kCurveInterpCount; ++n) {
+        const auto i = static_cast<CurveInterp>(n);
+        const auto back = parse_curve_interp(to_string(i));
+        REQUIRE(back.has_value());
+        CHECK(*back == i);
+    }
+    const Curve c = parse_ok(R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_out_bounce"}, {"t": 1, "v": 1}]}]})");
+    CHECK(c.channels[0].keys[0].interp == CurveInterp::EaseOutBounce);
+    CHECK(c.evaluate(0.5f) == doctest::Approx(7.5625 * std::pow(0.5 - 1.5 / 2.75, 2) + 0.75));
+    const std::string text = write_curve(c);
+    CHECK(text.find("\"ease_out_bounce\"") != std::string::npos);
+    CHECK(parse_ok(text) == c);
+    const std::string e = parse_error(R"({"channels": [{"keys": [{"t": 0, "v": 0, "interp": "ease_sideways"}]}]})");
+    CHECK(e.find("unknown interp 'ease_sideways'") != std::string::npos);
+    CHECK(e.find("ease_in_out_sine") != std::string::npos);
 }

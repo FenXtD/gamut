@@ -22,7 +22,52 @@ template <class E, std::size_t N> std::optional<E> lookup(const std::array<const
     return std::nullopt;
 }
 
-constexpr std::array<const char*, 3> kInterpNames{"constant", "linear", "cubic"};
+constexpr std::array<const char*, kCurveInterpCount> kInterpNames{
+    "constant",          "linear",           "cubic",
+    "ease_in_sine",      "ease_out_sine",    "ease_in_out_sine",
+    "ease_in_quad",      "ease_out_quad",    "ease_in_out_quad",
+    "ease_in_cubic",     "ease_out_cubic",   "ease_in_out_cubic",
+    "ease_in_quart",     "ease_out_quart",   "ease_in_out_quart",
+    "ease_in_quint",     "ease_out_quint",   "ease_in_out_quint",
+    "ease_in_expo",      "ease_out_expo",    "ease_in_out_expo",
+    "ease_in_circ",      "ease_out_circ",    "ease_in_out_circ",
+    "ease_in_back",      "ease_out_back",    "ease_in_out_back",
+    "ease_in_elastic",   "ease_out_elastic", "ease_in_out_elastic",
+    "ease_in_bounce",    "ease_out_bounce",  "ease_in_out_bounce",
+};
+constexpr const char* kInterpChoices = "constant, linear, cubic or an easing such as ease_in_out_sine";
+
+constexpr double kPi = 3.14159265358979323846;
+
+// The "in" form of each easing family on [0, 1] (ADR-1391). Out is 1 - in(1 - s), and InOut runs
+// in(2s)/2 for the first half and 1 - in(2 - 2s)/2 for the second, as easings.net defines them
+// (Bounce is defined by its Out form, so its In is derived from that; Back and Elastic have their
+// own in-out forms, written out in curve_ease).
+double ease_out_bounce(double s) noexcept {
+    constexpr double n = 7.5625, d = 2.75;
+    if (s < 1 / d) return n * s * s;
+    if (s < 2 / d) { s -= 1.5 / d; return n * s * s + 0.75; }
+    if (s < 2.5 / d) { s -= 2.25 / d; return n * s * s + 0.9375; }
+    s -= 2.625 / d;
+    return n * s * s + 0.984375;
+}
+double ease_in_family(int family, double s) noexcept {
+    switch (family) {
+    case 0: return 1 - std::cos(s * kPi / 2);                                // sine
+    case 1: return s * s;                                                    // quad
+    case 2: return s * s * s;                                                // cubic
+    case 3: return s * s * s * s;                                            // quart
+    case 4: return s * s * s * s * s;                                        // quint
+    case 5: return s <= 0 ? 0.0 : std::pow(2.0, 10 * s - 10);                // expo
+    case 6: return 1 - std::sqrt(std::max(0.0, 1 - s * s));                  // circ
+    case 7: { constexpr double c1 = 1.70158, c3 = c1 + 1; return c3 * s * s * s - c1 * s * s; } // back
+    case 8:                                                                  // elastic
+        if (s <= 0) return 0;
+        if (s >= 1) return 1;
+        return -std::pow(2.0, 10 * s - 10) * std::sin((s * 10 - 10.75) * (2 * kPi / 3));
+    default: return 1 - ease_out_bounce(1 - s);                              // bounce
+    }
+}
 constexpr std::array<const char*, 4> kTangentNames{"auto", "flat", "user", "broken"};
 constexpr std::array<const char*, 4> kWrapNames{"clamp", "loop", "pingpong", "offset"};
 
@@ -43,6 +88,7 @@ float evaluate_inside(const CurveChannel& c, float t) noexcept {
     case CurveInterp::Constant: return a.value;
     case CurveInterp::Linear: return a.value + (b.value - a.value) * s;
     case CurveInterp::Cubic: break;
+    default: return a.value + (b.value - a.value) * curve_ease(a.interp, s); // easings (ADR-1391)
     }
     const float m0 = c.slopes(i).out;
     const float m1 = c.slopes(i + 1).in;
@@ -116,7 +162,46 @@ Result<E> enum_field(const json::Value& o, std::string_view field, E fallback, s
 
 } // namespace
 
-const char* to_string(CurveInterp i) noexcept { return kInterpNames[static_cast<std::size_t>(i)]; }
+const char* to_string(CurveInterp i) noexcept {
+    const auto n = static_cast<std::size_t>(i);
+    return n < kInterpNames.size() ? kInterpNames[n] : "cubic";
+}
+
+float curve_ease(CurveInterp i, float s) noexcept {
+    const double x = std::isfinite(s) ? std::clamp(static_cast<double>(s), 0.0, 1.0) : 0.0;
+    switch (i) {
+    case CurveInterp::Constant: return x >= 1 ? 1.0f : 0.0f;
+    case CurveInterp::Linear: return static_cast<float>(x);
+    case CurveInterp::Cubic: return static_cast<float>(x * x * (3 - 2 * x));
+    default: break;
+    }
+    const int n = static_cast<int>(i) - static_cast<int>(CurveInterp::EaseInSine);
+    if (n < 0 || n >= 30) return static_cast<float>(x);
+    const int family = n / 3;
+    double y = 0;
+    switch (n % 3) {
+    case 0: y = ease_in_family(family, x); break;
+    case 1: y = 1 - ease_in_family(family, 1 - x); break;
+    default:
+        if (family == 7) { // back: easings.net's in-out overshoots by c1 * 1.525, not c1
+            constexpr double c2 = 1.70158 * 1.525;
+            const double u = x < 0.5 ? 2 * x : 2 - 2 * x;
+            const double in = (c2 + 1) * u * u * u - c2 * u * u;
+            y = x < 0.5 ? 0.5 * in : 1 - 0.5 * in;
+        } else if (family == 8) { // elastic: easings.net's in-out has a period of 4.5 half-segments
+            constexpr double c5 = 2 * kPi / 4.5;
+            const double w = std::sin((20 * x - 11.125) * c5);
+            y = x < 0.5 ? -0.5 * std::pow(2.0, 20 * x - 10) * w : 0.5 * std::pow(2.0, -20 * x + 10) * w + 1;
+        } else {
+            y = x < 0.5 ? 0.5 * ease_in_family(family, 2 * x) : 1 - 0.5 * ease_in_family(family, 2 - 2 * x);
+        }
+        break;
+    }
+    // Exact ends, so a segment meets its keys whatever rounding the formula has (expo's 2^-10).
+    if (x <= 0) return 0.0f;
+    if (x >= 1) return 1.0f;
+    return static_cast<float>(y);
+}
 const char* to_string(CurveTangent t) noexcept { return kTangentNames[static_cast<std::size_t>(t)]; }
 const char* to_string(CurveWrap w) noexcept { return kWrapNames[static_cast<std::size_t>(w)]; }
 std::optional<CurveInterp> parse_curve_interp(std::string_view name) noexcept { return lookup<CurveInterp>(kInterpNames, name); }
@@ -293,7 +378,7 @@ Result<Curve> parse_curve(std::string_view text, std::string_view name) {
             auto out_w = number_field(ko, "out_w", kCurveDefaultWeight, kw);
             for (auto* r : {&t, &v, &in, &out, &in_w, &out_w})
                 if (!*r) return std::move(*r).error();
-            auto interp = enum_field(ko, "interp", CurveInterp::Cubic, &parse_curve_interp, "constant, linear or cubic", kw);
+            auto interp = enum_field(ko, "interp", CurveInterp::Cubic, &parse_curve_interp, kInterpChoices, kw);
             if (!interp) return std::move(interp).error();
             auto tangent = enum_field(ko, "tangent", CurveTangent::Auto, &parse_curve_tangent, "auto, flat, user or broken", kw);
             if (!tangent) return std::move(tangent).error();

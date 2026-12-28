@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <limits>
 
 namespace gamut::editor {
@@ -37,7 +38,24 @@ constexpr std::size_t kUndoLimit = 200;
 constexpr float kSameTime = 1e-6f;
 constexpr float kPad = 12.0f;
 constexpr float kHandlePx = 44.0f;
-constexpr const char* kInterpLabels[] = {"Constant", "Linear", "Cubic"};
+// One label per gameplay::CurveInterp, in its order: the three plain segments, then ten easing
+// families of In, Out and In Out (ADR-1391).
+constexpr const char* kInterpLabels[] = {
+    "Constant",          "Linear",            "Cubic",
+    "Ease In Sine",      "Ease Out Sine",     "Ease In Out Sine",
+    "Ease In Quad",      "Ease Out Quad",     "Ease In Out Quad",
+    "Ease In Cubic",     "Ease Out Cubic",    "Ease In Out Cubic",
+    "Ease In Quart",     "Ease Out Quart",    "Ease In Out Quart",
+    "Ease In Quint",     "Ease Out Quint",    "Ease In Out Quint",
+    "Ease In Expo",      "Ease Out Expo",     "Ease In Out Expo",
+    "Ease In Circ",      "Ease Out Circ",     "Ease In Out Circ",
+    "Ease In Back",      "Ease Out Back",     "Ease In Out Back",
+    "Ease In Elastic",   "Ease Out Elastic",  "Ease In Out Elastic",
+    "Ease In Bounce",    "Ease Out Bounce",   "Ease In Out Bounce",
+};
+static_assert(std::size(kInterpLabels) == gameplay::kCurveInterpCount, "a label for every curve segment mode");
+constexpr int kInterpLabelCount = static_cast<int>(std::size(kInterpLabels));
+constexpr const char* kEaseFamilies[] = {"Sine", "Quad", "Cubic", "Quart", "Quint", "Expo", "Circ", "Back", "Elastic", "Bounce"};
 constexpr const char* kTangentLabels[] = {"Auto", "Flat", "User", "Broken"};
 constexpr const char* kWrapLabels[] = {"Clamp", "Loop", "Ping-pong", "Offset"};
 constexpr const char* kPresetLabels[] = {"Linear", "Ease In", "Ease Out", "Ease In-Out", "Bell", "Step"};
@@ -380,7 +398,7 @@ void Editor::set_curve_snap_step(float time, float value) noexcept {
 
 Status Editor::curve_set_keys_interp(std::size_t channel, const std::vector<std::size_t>& keys, CurveInterp interp) {
     if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
-    if (static_cast<unsigned>(interp) > static_cast<unsigned>(CurveInterp::Cubic)) return make_error(ErrorCode::InvalidArgument, "unknown segment mode");
+    if (static_cast<std::size_t>(interp) >= gameplay::kCurveInterpCount) return make_error(ErrorCode::InvalidArgument, "unknown segment mode");
     CurveChannel& ch = cv_curve_->channels[channel];
     const std::vector<std::size_t> sel = clean_keys(keys, ch.keys.size());
     if (sel.empty()) return make_error(ErrorCode::InvalidArgument, "no keys to change");
@@ -942,11 +960,26 @@ void Editor::draw_curve_editor() {
     if (ImGui::BeginPopup("##cv_key_menu")) {
         if (cv_key_ && *cv_key_ < ch.keys.size()) {
             CurveKey k = ch.keys[*cv_key_];
-            for (int i = 0; i < 3; ++i)
-                if (ImGui::MenuItem(kInterpLabels[i], nullptr, k.interp == static_cast<CurveInterp>(i))) {
+            auto interp_item = [&](int i, const char* item_label) {
+                if (ImGui::MenuItem(item_label, nullptr, k.interp == static_cast<CurveInterp>(i))) {
                     k.interp = static_cast<CurveInterp>(i);
                     (void)curve_set_key(cv_channel_, *cv_key_, k);
                 }
+            };
+            for (int i = 0; i < 3; ++i) interp_item(i, kInterpLabels[i]);
+            // Easings (ADR-1391), one submenu per family with In, Out and In Out.
+            if (ImGui::BeginMenu("Easing")) {
+                for (int f = 0; f < static_cast<int>(std::size(kEaseFamilies)); ++f) {
+                    const int first = 3 + 3 * f;
+                    if (ImGui::BeginMenu(kEaseFamilies[f])) {
+                        interp_item(first, "In");
+                        interp_item(first + 1, "Out");
+                        interp_item(first + 2, "In Out");
+                        ImGui::EndMenu();
+                    }
+                }
+                ImGui::EndMenu();
+            }
             ImGui::Separator();
             for (int i = 0; i < 4; ++i)
                 if (ImGui::MenuItem(kTangentLabels[i], nullptr, k.tangent == static_cast<CurveTangent>(i))) {
@@ -1004,8 +1037,8 @@ void Editor::draw_curve_editor() {
         const bool same_interp = std::ranges::all_of(cv_sel_, [&](std::size_t i) { return ch.keys[i].interp == pk.interp; });
         const bool same_tangent = std::ranges::all_of(cv_sel_, [&](std::size_t i) { return ch.keys[i].tangent == pk.tangent; });
         int interp = same_interp ? static_cast<int>(pk.interp) : -1, tangent = same_tangent ? static_cast<int>(pk.tangent) : -1;
-        ImGui::SetNextItemWidth(96);
-        if (ImGui::Combo("Segment", &interp, kInterpLabels, 3) && interp >= 0)
+        ImGui::SetNextItemWidth(136);
+        if (ImGui::Combo("Segment", &interp, kInterpLabels, kInterpLabelCount) && interp >= 0)
             if (auto st = curve_set_keys_interp(cv_channel_, cv_sel_, static_cast<CurveInterp>(interp)); !st) notify(st.error().message, true);
         kit::tooltip(same_interp ? "How the curve goes from each selected key to the next" : "The selected keys use different modes");
         ImGui::SameLine();
@@ -1024,8 +1057,8 @@ void Editor::draw_curve_editor() {
         changed |= ImGui::DragFloat("Value", &k.value, 0.01f, 0, 0, "%.4g");
         ImGui::SameLine();
         int interp = static_cast<int>(k.interp), tangent = static_cast<int>(k.tangent);
-        ImGui::SetNextItemWidth(96);
-        if (ImGui::Combo("Segment", &interp, kInterpLabels, 3)) k.interp = static_cast<CurveInterp>(interp), changed = true;
+        ImGui::SetNextItemWidth(136);
+        if (ImGui::Combo("Segment", &interp, kInterpLabels, kInterpLabelCount)) k.interp = static_cast<CurveInterp>(interp), changed = true;
         kit::tooltip("How the curve goes from this key to the next");
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90);

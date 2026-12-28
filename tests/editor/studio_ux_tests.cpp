@@ -7381,6 +7381,13 @@ TEST_CASE("studio curve editor: several keys are selected, moved, deleted and pa
     CHECK(std::isfinite(keys()[1].in_slope));
     CHECK_FALSE(h.ed->curve_set_keys_tangent(0, {}, gameplay::CurveTangent::Flat).ok());
     CHECK_FALSE(h.ed->curve_set_keys_interp(9, {0}, gameplay::CurveInterp::Linear).ok());
+    // Easing segments (ADR-1391) are set like the others; values past the last mode are refused.
+    REQUIRE(h.ed->curve_set_keys_interp(0, {1, 2}, gameplay::CurveInterp::EaseOutBounce).ok());
+    CHECK(keys()[1].interp == gameplay::CurveInterp::EaseOutBounce);
+    CHECK(keys()[2].interp == gameplay::CurveInterp::EaseOutBounce);
+    CHECK_FALSE(h.ed->curve_set_keys_interp(0, {1}, static_cast<gameplay::CurveInterp>(gameplay::kCurveInterpCount)).ok());
+    REQUIRE(h.ed->undo_curve());
+    CHECK(keys()[1].interp != gameplay::CurveInterp::EaseOutBounce);
     h.ed->curve_select_keys({1, 2, 3});
     h.frames(2); // the several-key fields draw
     CHECK(h.ed->curve_selected_keys() == std::vector<std::size_t>{1, 2, 3});
