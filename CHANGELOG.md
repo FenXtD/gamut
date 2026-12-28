@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: world partitioning keeps content with a non-finite or extremely distant position in the persistent scene instead of an unreachable cell (ADR-1404).
 - Fixed: dialogue text no longer shows "-0" or six-digit scientific numbers such as 1.23457e+06 (ADR-1403).
 - Fixed: data tables reject `+-5` numbers and vector cells ending in a separator, and the unknown-type error lists every column type (ADR-1402).
 - Fixed: Find in Files matches Vietnamese Ơ/Ư, Azerbaijani Ə and other irregular Latin and Greek case pairs regardless of case (ADR-1401).

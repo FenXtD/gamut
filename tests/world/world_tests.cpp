@@ -412,6 +412,16 @@ TEST_CASE("partition_scene splits root subtrees into grid cells") {
     CHECK(persistent.find_by_name("a_child") != scene::kNullEntity);
 
     CHECK_FALSE(partition_scene(s, {.cell_size = 0}, "w.vworld").ok());
+
+    // Content too far out for a cell index stays persistent instead of an unreachable cell (ADR-1404).
+    add_prop(s, "far", {1e30f, 0, 0});
+    auto far = partition_scene(s, ps, "worlds/test.vworld");
+    REQUIRE(far.ok());
+    CHECK(far->moved_entities == 4);
+    CHECK(far->world.cells.size() == 2);
+    Scene far_persistent;
+    REQUIRE(far_persistent.load(far->persistent).ok());
+    CHECK(far_persistent.find_by_name("far") != scene::kNullEntity);
 }
 
 TEST_CASE("gather_sources uses streaming source entities, else the fallback") {

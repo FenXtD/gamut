@@ -14703,3 +14703,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** In `gamut_gameplay_tests -tc="dialogue*"`, "dialogue expressions" checks `0 * -1` and `round(-0.4)` give "0", `1234567.5` and `-2.5` print unchanged, `0.1 + 0.2` gives "0.3" and `1 / 3` gives "0.333333333333333".
 
 **Consequences:** Dialogue lines show the numbers writers expect. String comparisons that mix numbers and text now compare against the longer form.
+
+### ADR-1404: World partition keeps unplaceable content persistent
+
+**Status:** Accepted
+
+**Context:** `partition_scene` computed each root's cell as `static_cast<long>(std::floor(p / cell_size))`. For a position that was not finite, or far enough out that the quotient left the `long` range (1e30 with 64 m cells), that conversion was undefined behaviour. On x86 the result was `LONG_MIN`, so the content moved into a cell such as `cell_-9223372036854775808_0` that no streaming source could reach, and it vanished from the game.
+
+**Decision:** Cell indices are computed in double precision. A root whose cell index is not finite or beyond ±2^30, or whose height is not finite, is not streamed and stays in the persistent scene, like content wider than a cell.
+
+**Tests:** `gamut_world_tests -tc="partition*"`: an extra prop at x = 1e30 leaves the two cells and four moved entities unchanged and is found in the persistent scene. Without the fix this check fails.
+
+**Consequences:** Partitioning never loses content to an unreachable cell. Worlds within ±2^30 cells are unaffected.

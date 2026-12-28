@@ -802,8 +802,14 @@ Result<Partition> partition_scene(const scene::Scene& scene, const PartitionSett
         const float sz = math::length(math::Vec3{m.c[2].x, m.c[2].y, m.c[2].z});
         if (std::max(sx, sz) > settings.cell_size) continue;
         const math::Vec3 p = m.transform_point({});
-        const std::pair<long, long> key{static_cast<long>(std::floor(p.x / settings.cell_size)),
-                                        static_cast<long>(std::floor(p.z / settings.cell_size))};
+        // A position that is not finite, or so far out that its cell index would not fit, has no
+        // cell: converting it to an integer was undefined, and the content landed in a cell no
+        // player could reach. It stays persistent (ADR-1404).
+        const double cx = std::floor(static_cast<double>(p.x) / settings.cell_size);
+        const double cz = std::floor(static_cast<double>(p.z) / settings.cell_size);
+        constexpr double kMaxCell = 1 << 30;
+        if (!(std::fabs(cx) <= kMaxCell && std::fabs(cz) <= kMaxCell) || !std::isfinite(p.y)) continue;
+        const std::pair<long, long> key{static_cast<long>(cx), static_cast<long>(cz)};
         Bucket& b = buckets[key];
         for (std::size_t i = 0; i < sub.size(); ++i) {
             Value ev = sub[i];
