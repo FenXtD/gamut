@@ -15750,3 +15750,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** `ctest -N -V -R anatomy` lists the case in `-tc=` of the timing test and `-tce=` of the main test.
 
 **Consequences:** the Release test step runs this case serially, which adds about a second. The case is unchanged.
+
+### ADR-1481: gamut_editor_tests is not optimised by MSVC
+
+**Status:** Accepted
+
+**Context:** Windows Release CI kept failing in the build step: CL.exe exited with -1073741819 (an access violation), first while generating code for several editor test sources in one process (run 52291653763), then, with `/MP2` and the test files split (ADR-1475), while compiling `studio_ux_b_tests.cpp` in its own process, on the retry too (run 52297703088). The crash is in the compiler, not in Gamut code, and appeared with the MSVC 18 toolset that windows-latest ships (MSBuild 18.13). Windows Debug compiles the same files at `/Od` without trouble.
+
+**Decision:** on MSVC, Release-like configurations compile `gamut_editor_tests` with `/Od`. The engine, editor and player stay optimised; only the test executable changes.
+
+**Alternatives considered:** splitting the files further (the last split moved the crash to another file); pinning an older toolset (windows-latest no longer installs one); the Ninja generator on Windows (a larger change to every Windows job and the release workflow, and the same compiler).
+
+**Evidence:** no test in tests/editor checks timing under `NDEBUG`. The Windows Debug job already runs the whole editor suite unoptimised.
+
+**Consequences:** the Windows Release editor tests run somewhat slower and no longer catch an MSVC optimiser miscompile of the test code. Engine and editor code still compile optimised.

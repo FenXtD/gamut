@@ -388,6 +388,10 @@ if(MSVC)
     # crashed (exit -1073741819) in Release while generating code for all of them (ADR-1475);
     # with it each file gets its own compiler process, two at a time.
     target_compile_options(gamut_editor_tests PRIVATE /bigobj)
+    # ADR-1481: even one file per process, CL.exe 18 (MSBuild 18.13 on windows-latest) crashes
+    # optimising studio_ux_b_tests.cpp and editor_tests.cpp in Release, on the retry too. The same
+    # files compile at /Od in Debug, and no editor test measures speed, so the target is not optimised.
+    target_compile_options(gamut_editor_tests PRIVATE $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:/Od>)
     if(CMAKE_GENERATOR MATCHES "Visual Studio")
         target_compile_options(gamut_editor_tests PRIVATE /MP2)
     endif()

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: the Windows Release CI build no longer stops on an MSVC compiler crash in the editor tests, which are now built without optimisation there (ADR-1481).
 - Changed: Studio Batch Rename changes case for every cased script (`café` in UPPER CASE is `CAFÉ`) and, with Match Case off, finds letters the way Find in Files does (`é` finds `É`) (ADR-1479).
 - Fixed: the MIMIC generation time budget no longer fails CI when other test suites share the runner; it runs with the serial timing tests (ADR-1480).
 - Fixed: in Find in Files regular expressions, `\s` matches Unicode spaces such as no-break and ideographic space, and `\S`, `\W` and `\D` match whole letters instead of single bytes of one (ADR-1478).
