@@ -1104,6 +1104,51 @@ std::size_t id_insert_point(std::string_view raw, bool choice) {
 
 } // namespace
 
+std::string rename_dialogue_id(std::string_view screenplay, std::string_view from, std::string_view to, std::size_t* count) {
+    if (count) *count = 0;
+    std::string out(screenplay);
+    if (from.empty() || screenplay.find(from) == std::string_view::npos) return out;
+    auto d = parse_dialogue(screenplay);
+    if (!d) return out;
+    std::vector<std::uint32_t> lines; // 1-based lines whose line or choice has #id=from
+    for (const auto& ins : d->program) { // every use, not only the first (dialogue_strings)
+        if (ins.op == DialogueInstruction::Op::Line && dialogue_tag(ins.tags, "id") == from) lines.push_back(ins.line);
+        if (ins.op == DialogueInstruction::Op::Choice)
+            for (const auto& o : ins.options)
+                if (dialogue_tag(o.tags, "id") == from) lines.push_back(o.line);
+    }
+    if (lines.empty()) return out;
+    std::sort(lines.begin(), lines.end());
+    const std::string tag = "#id=" + std::string(from);
+    const std::string repl = "#id=" + std::string(to);
+    std::string result;
+    result.reserve(out.size() + lines.size() * (to.size() + 1));
+    std::size_t start = 0;
+    for (std::uint32_t n = 1; start <= out.size(); ++n) {
+        std::size_t end = out.find('\n', start);
+        if (end == std::string::npos) end = out.size();
+        std::string_view ln(out.data() + start, end - start);
+        if (std::binary_search(lines.begin(), lines.end(), n)) {
+            // The tag is its own whitespace-separated token: "#id=a.b" never matches "#id=a.bc".
+            for (std::size_t at = ln.find(tag); at != std::string_view::npos; at = ln.find(tag, at + 1)) {
+                const bool before = at > 0 && (ln[at - 1] == ' ' || ln[at - 1] == '\t');
+                const std::size_t after = at + tag.size();
+                const bool ends = after == ln.size() || ln[after] == ' ' || ln[after] == '\t' || ln[after] == '\r';
+                if (!before || !ends) continue;
+                result.append(ln.substr(0, at)).append(repl);
+                ln.remove_prefix(after);
+                if (count) ++*count;
+                break;
+            }
+        }
+        result.append(ln);
+        if (end == out.size()) break;
+        result += '\n';
+        start = end + 1;
+    }
+    return result;
+}
+
 Result<DialogueIdAssignment> assign_dialogue_ids(std::string_view screenplay, std::string_view prefix) {
     if (!valid_name(prefix)) return make_error(ErrorCode::InvalidArgument, std::format("'{}' is not an id prefix", prefix));
     auto d = parse_dialogue(screenplay);

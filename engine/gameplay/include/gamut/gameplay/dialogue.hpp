@@ -174,6 +174,11 @@ struct DialogueIdAssignment {
     std::vector<DialogueString> added; // the new ids with their text, in file order
 };
 [[nodiscard]] Result<DialogueIdAssignment> assign_dialogue_ids(std::string_view screenplay, std::string_view prefix);
+// Renaming a string key (ADR-1487): the screenplay with every `#id=from` tag of a line or choice
+// changed to `#id=to`, and nothing else in the file changed; `count` receives how many. A
+// screenplay that does not parse is returned unchanged with count 0.
+[[nodiscard]] std::string rename_dialogue_id(std::string_view screenplay, std::string_view from, std::string_view to,
+                                             std::size_t* count = nullptr);
 // A key prefix from a file stem: lower case, runs of other characters as '_' ("Gate Night" -> "gate_night").
 [[nodiscard]] std::string dialogue_id_prefix(std::string_view stem);
 [[nodiscard]] std::string dialogue_to_string(const DialogueValue& v);

@@ -15834,3 +15834,17 @@ Two clang-tidy findings (a dead store in the NavLink queue, an intentionally con
 **Evidence:** `tests/core/regex_tests.cpp` "\\p{...} and \\P{...} match one whole code point of a category" (14 checks: letters, case-blind cased letters, Arabic-Indic digits, `gc=` names, malformed, truncated and continuation bytes, lookbehind, errors). `tests/core/text_search_tests.cpp` "[[:alpha:]], [[:upper:]] and \\p{L} know every script" (12 checks: Latin, Greek, CJK, Arabic-Indic digits, case-blind lower, negated classes, `[\\p{L}0-9]`). Full TSan `gamut_core_tests`: 656 402 assertions pass. clang-tidy and the GCC warning check are clean.
 
 **Consequences:** `\w`, `\d` and `\b` stay ASCII, as in ECMAScript. Only the five categories are known. The tables are regenerated with the script when Unicode changes.
+
+### ADR-1487: string key renames reach dialogue #id tags
+
+**Status:** Accepted
+
+**Context:** ADR-1482 made a String Tables key rename update scripts, scenes, prefabs and the open scene. Screenplays (`.vdlg`) still kept the old `#id=` tags, so their lines fell back to the screenplay text and `gamut check` reported the key as missing.
+
+**Decision:** `gameplay::rename_dialogue_id(screenplay, from, to, count)` parses the screenplay. It collects the source lines of every line and choice whose `#id` tag equals `from`, including repeated uses, which `dialogue_strings` lists only once. On those lines only, it rewrites the `#id=from` token, delimited by whitespace, to `#id=to`. Text, comments, other keys such as `from.more`, line endings and the rest of the file stay byte for byte. A screenplay that does not parse is left alone. `Editor::rename_string_key` includes `.vdlg` files in the same undo step as the tables.
+
+**Alternatives considered:** a plain text replace of `#id=from` (it would also change comments and prose, and keys that only share a prefix); regenerating the screenplay from the parsed dialogue (it would lose formatting and comments).
+
+**Evidence:** `tests/gameplay/dialogue_tests.cpp` "rename_dialogue_id renames #id tags of lines and choices only" (10 checks: a line and a choice renamed, a comment, prose and a longer key kept, CRLF preserved, unknown keys and unparsable screenplays unchanged). `tests/editor/editor_b_tests.cpp` "renaming a string key updates scripts, scenes, dialogue and the open scene" (23 checks, including a `.vdlg` file).
+
+**Consequences:** `speaker.<Name>` keys follow speaker names and are not renamed through dialogue. Studio has no screenplay editor window, so there is no in-memory copy to update.

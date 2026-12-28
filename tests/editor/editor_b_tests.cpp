@@ -3294,7 +3294,7 @@ TEST_CASE("editor: String Tables > Dialogue Strings assigns ids and fills the de
     CHECK_FALSE(std::ranges::binary_search(ed.string_table_keys(), std::string("gate.who")));
 }
 
-TEST_CASE("editor: renaming a string key updates scripts, scenes and the open scene (ADR-1482)") {
+TEST_CASE("editor: renaming a string key updates scripts, scenes, dialogue and the open scene (ADR-1482)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;
     REQUIRE(h.init());
@@ -3323,6 +3323,7 @@ TEST_CASE("editor: renaming a string key updates scripts, scenes and the open sc
     write(root / "assets" / "ui" / "button_keys.vprefab", "{\"entities\": [{\"components\": {\"TextRender\": {\"key\": \"menu.start\"}}}]}");
     write(root / "assets" / "ui" / "other.vprefab", "{\"entities\": [{\"components\": {\"TextRender\": {\"key\": \"menu.other\"}}}]}");
     const std::string other_before = read(root / "assets" / "ui" / "other.vprefab");
+    write(root / "assets" / "dialogue" / "intro_keys.vdlg", "Guide: Press start. #id=menu.start\n-> END\n"); // ADR-1487
 
     // The open scene's UiText is edited in memory, as an undo step of its own.
     auto& s = ed.active_scene();
@@ -3340,6 +3341,7 @@ TEST_CASE("editor: renaming a string key updates scripts, scenes and the open sc
     CHECK(scene_text.find("\"value\": \"menu.start\"") != std::string::npos); // a Name is not a key
     CHECK(read(root / "assets" / "ui" / "button_keys.vprefab").find("title.play") != std::string::npos);
     CHECK(read(root / "assets" / "ui" / "other.vprefab") == other_before); // untouched, not reformatted
+    CHECK(read(root / "assets" / "dialogue" / "intro_keys.vdlg") == "Guide: Press start. #id=title.play\n-> END\n");
     REQUIRE(s.world().get<gameui::UiTextComponent>(label));
     CHECK(s.world().get<gameui::UiTextComponent>(label)->key == "title.play");
 

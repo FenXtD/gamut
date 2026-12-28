@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: renaming a string key in the String Tables window also renames the `#id=` tags of dialogue lines and choices that use it (ADR-1487).
 - Added: Find in Files and Batch Rename regular expressions match letters of every script with `[[:alpha:]]`, `[[:alnum:]]`, `[[:upper:]]` and `[[:lower:]]`, and support the Unicode properties `\p{L}`, `\p{Lu}`, `\p{Ll}`, `\p{Lt}`, `\p{Nd}` and their `\P{...}` negations (ADR-1486).
 - Changed: lightmap baking skips BVH nodes already farther than the closest hit instead of testing their boxes twice; the 3D template bake case runs 15% faster (ADR-1485).
 - Changed: Studio's New Project bakes a 3D template's lighting on every core instead of one, and sanitized Debug builds compile at -O1 so the CI sanitizer lanes run about 3x faster; the export test suite runs as four parallel shards (ADR-1484).

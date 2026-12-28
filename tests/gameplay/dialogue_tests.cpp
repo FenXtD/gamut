@@ -767,3 +767,28 @@ TEST_CASE("dialogue: string ids deeper than a string table can load are rejected
     CHECK(update->added.empty());
     CHECK(update->conflicts.size() == 1);
 }
+
+TEST_CASE("dialogue: rename_dialogue_id renames #id tags of lines and choices only (ADR-1487)") {
+    const std::string src = "# halt\r\n"
+                            "Guard: Halt! #id=gate.halt // a #id=gate.halt in a comment\r\n"
+                            "Guard: Who? #id=gate.halt.more\n"
+                            "* Show it. #id=gate.halt -> pass\n"
+                            "Narrator: The sign reads #id=gate.halt.\n"
+                            "-> END\n"
+                            "# pass\n"
+                            "-> END";
+    std::size_t n = 0;
+    const std::string out = rename_dialogue_id(src, "gate.halt", "gate.stop", &n);
+    CHECK(n == 2);
+    CHECK(out.find("Guard: Halt! #id=gate.stop // a #id=gate.halt in a comment\r\n") != std::string::npos);
+    CHECK(out.find("#id=gate.halt.more\n") != std::string::npos); // another key
+    CHECK(out.find("* Show it. #id=gate.stop -> pass\n") != std::string::npos);
+    CHECK(out.find("The sign reads #id=gate.halt.\n") != std::string::npos); // text, not a tag
+    CHECK(out.size() == src.size()); // nothing else changed
+    // Unknown keys and screenplays that do not parse are left alone.
+    CHECK(rename_dialogue_id(src, "gate.none", "x", &n) == src);
+    CHECK(n == 0);
+    const std::string broken = "* [if Show #id=gate.halt\n";
+    CHECK(rename_dialogue_id(broken, "gate.halt", "x", &n) == broken);
+    CHECK(n == 0);
+}

@@ -168,6 +168,11 @@ std::optional<std::string> renamed_references(const fs::Path& path, const std::s
         return n ? std::optional<std::string>(std::move(out)) : std::nullopt;
     }
     if (text.find(from) == std::string::npos) return std::nullopt;
+    if (ext == ".vdlg") { // screenplay #id= tags (ADR-1487)
+        std::size_t n = 0;
+        std::string out = gameplay::rename_dialogue_id(text, from, to, &n);
+        return n ? std::optional<std::string>(std::move(out)) : std::nullopt;
+    }
     auto doc = json::parse(text);
     if (!doc || rename_document_keys(*doc, from, to) == 0) return std::nullopt;
     std::string out = json::stringify(*doc, true);
@@ -241,7 +246,7 @@ Status Editor::rename_string_key(std::string_view from, std::string_view to) {
             continue;
         }
         const std::string ext = it->path().extension().string();
-        if (ext != ".luau" && ext != ".vscene" && ext != scene::kPrefabExtension) continue;
+        if (ext != ".luau" && ext != ".vscene" && ext != ".vdlg" && ext != scene::kPrefabExtension) continue;
         if (open_file && same_file(it->path(), *open_file)) continue;
         auto text = read_file(it->path());
         if (!text) continue;
