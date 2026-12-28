@@ -14691,3 +14691,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 - The unknown-type message lists `vec2, vec3, color, list or numbers`.
 
 **Consequences:** Tables that relied on `+-` or a trailing separator now report a load error naming the line. Such cells were typos.
+
+### ADR-1403: Dialogue text prints numbers without -0 or lost digits
+
+**Status:** Accepted
+
+**Context:** `dialogue_to_string` formats numbers for `{expr}` interpolation, string concatenation and comparisons. Zero results with a negative sign (`0 * -1`, `round(-0.4)`) printed as "-0". Non-integers went through `%g`, which keeps six significant digits, so a score of 1234567.5 read "1.23457e+06" and 1/3 lost precision when concatenated.
+
+**Decision:** Values that round to zero print "0". Whole numbers below 1e15 still print without a fraction. Other values use `%.15g`: 15 digits round-trip any decimal a writer types, and the float noise of `0.1 + 0.2` still shows as "0.3".
+
+**Tests:** In `gamut_gameplay_tests -tc="dialogue*"`, "dialogue expressions" checks `0 * -1` and `round(-0.4)` give "0", `1234567.5` and `-2.5` print unchanged, `0.1 + 0.2` gives "0.3" and `1 / 3` gives "0.333333333333333".
+
+**Consequences:** Dialogue lines show the numbers writers expect. String comparisons that mix numbers and text now compare against the longer form.

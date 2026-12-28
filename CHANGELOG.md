@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: dialogue text no longer shows "-0" or six-digit scientific numbers such as 1.23457e+06 (ADR-1403).
 - Fixed: data tables reject `+-5` numbers and vector cells ending in a separator, and the unknown-type error lists every column type (ADR-1402).
 - Fixed: Find in Files matches Vietnamese Ơ/Ư, Azerbaijani Ə and other irregular Latin and Greek case pairs regardless of case (ADR-1401).
 - Fixed: Live Link Face packets with a NaN or out-of-range sub-frame are rejected and no longer freeze smoothing or recording (ADR-1400).

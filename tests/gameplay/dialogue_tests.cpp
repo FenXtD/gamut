@@ -177,6 +177,13 @@ TEST_CASE("dialogue expressions") {
     CHECK(eval("gold * 2 + 1").as_number() == 25.0);
     CHECK(eval("gold / 0").as_number() == 0.0);
     CHECK(dialogue_to_string(eval("name + \" has \" + gold")) == "Ada has 12");
+    // Text shows no "-0" and keeps the digits of large or precise values (ADR-1403).
+    CHECK(dialogue_to_string(eval("0 * -1")) == "0");
+    CHECK(dialogue_to_string(eval("round(-0.4)")) == "0");
+    CHECK(dialogue_to_string(eval("1234567.5")) == "1234567.5");
+    CHECK(dialogue_to_string(eval("0.1 + 0.2")) == "0.3");
+    CHECK(dialogue_to_string(eval("-2.5")) == "-2.5");
+    CHECK(dialogue_to_string(eval("1 / 3")) == "0.333333333333333");
     CHECK(eval("unknown == false").as_bool());
     CHECK(eval("unknown == 0").as_bool());
     CHECK(eval("-gold < 0").as_bool());

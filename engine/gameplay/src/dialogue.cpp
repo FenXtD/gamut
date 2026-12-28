@@ -955,8 +955,12 @@ std::string dialogue_to_string(const DialogueValue& v) {
     if (v.is_number()) {
         const double d = v.as_number();
         char buf[32];
-        if (std::fabs(d - std::round(d)) < 1e-9 && std::fabs(d) < 1e15) std::snprintf(buf, sizeof buf, "%.0f", d);
-        else std::snprintf(buf, sizeof buf, "%g", d);
+        // A value that rounds to zero prints "0", not "-0" (round(-0.4), 0 * -1). Other values keep
+        // 15 significant digits, so 1234567.5 is not "1.23457e+06" while 0.1 + 0.2 is still
+        // "0.3" (ADR-1403).
+        if (std::fabs(d) < 0.5 && std::fabs(d - std::round(d)) < 1e-9) std::snprintf(buf, sizeof buf, "0");
+        else if (std::fabs(d - std::round(d)) < 1e-9 && std::fabs(d) < 1e15) std::snprintf(buf, sizeof buf, "%.0f", d);
+        else std::snprintf(buf, sizeof buf, "%.15g", d);
         return buf;
     }
     return {};
