@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Script analysis for the Studio Script Editor (ADR-0978): every syntax error with its line,
 // Gamut-aware warnings, the outline and completions, against the live script API.
+#include "gamut/project/project.hpp"
 #include "gamut/script/analysis.hpp"
 #include "gamut/script/api.hpp"
 
@@ -153,22 +154,27 @@ TEST_CASE("edit distance is capped and case-insensitive") {
     CHECK(script::edit_distance("a", "abcdefgh", 3) == 4);
 }
 
-TEST_CASE("the shipped sample and template scripts analyse without errors or false warnings") {
+TEST_CASE("the template and editor scripts analyse without errors or false warnings") {
     namespace sfs = std::filesystem;
     int files = 0;
-    for (const char* dir : {"samples", "templates", "editor/assets"}) {
-        const sfs::path root = sfs::path(GAMUT_SOURCE_DIR) / dir;
-        std::error_code ec;
-        if (!sfs::exists(root, ec)) continue;
+    const auto check = [&](const std::string& name, const std::string& text) {
+        const auto a = analyze_script(text, live_api());
+        for (const auto& d : a.diagnostics) MESSAGE(name, ":", d.line, ": ", d.message);
+        CHECK(a.diagnostics.empty());
+        ++files;
+    };
+    // The scripts every project template writes (the demo games live in gamut-demo-projects, ADR-1435).
+    for (const project::TemplateInfo& t : project::templates())
+        for (const project::TemplateFile& f : project::template_files(t.id))
+            if (sfs::path(f.path).extension() == ".luau") check(t.id + "/" + f.path, f.content);
+    const sfs::path root = sfs::path(GAMUT_SOURCE_DIR) / "editor/assets";
+    std::error_code ec;
+    if (sfs::exists(root, ec))
         for (const auto& entry : sfs::recursive_directory_iterator(root, ec)) {
             if (!entry.is_regular_file() || entry.path().extension() != ".luau") continue;
             std::ifstream in(entry.path(), std::ios::binary);
-            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            const auto a = analyze_script(text, live_api());
-            for (const auto& d : a.diagnostics) MESSAGE(entry.path().filename().string(), ":", d.line, ": ", d.message);
-            CHECK(a.diagnostics.empty());
-            ++files;
+            check(entry.path().filename().string(),
+                  std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
         }
-    }
     CHECK(files > 5);
 }
