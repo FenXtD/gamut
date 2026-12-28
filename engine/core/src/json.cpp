@@ -590,6 +590,12 @@ void write_string(Writer& out, const std::string& s) {
 }
 
 void write_number(Writer& out, double d) {
+    // JSON has no NaN or infinity; writing to_chars' "nan"/"inf" made the whole document
+    // unreadable. Write null, as JSON.stringify does, so readers fall back per field (ADR-1388).
+    if (!std::isfinite(d)) {
+        out.lit("null");
+        return;
+    }
     char* buf = out.room(64);
     if (std::floor(d) == d && std::fabs(d) < 9.007199254740992e15) {
         const auto res = std::to_chars(buf, buf + 24, static_cast<std::int64_t>(d));

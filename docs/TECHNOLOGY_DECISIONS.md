@@ -14503,3 +14503,15 @@ A compressed rig of up to 96 principal morph targets driven by the network was t
 **Tests:** `tests/editor/editor_tests.cpp` (`gamut_editor_tests`, GPU): a character without an Animator refuses. A connected character on a free port receives a loopback packet, gets its face performance, and keeps it while the panel draws. Ending the preview or closing the panel disconnects and leaves no component.
 
 **Consequences:** A phone's face can be tried on any Studio character in a click, on an unauthenticated UDP port, as with `face-listen`. Head and eye rotations are still not applied, the stream is not recorded from the Studio, and one character listens at a time.
+
+### ADR-1388: JSON writes non-finite numbers as null
+
+**Status:** Accepted
+
+**Context:** `json::stringify` wrote numbers with `std::to_chars`, which spells NaN and infinity `nan` and `inf`. Neither is JSON, and `json::parse` (rightly) rejects them, so a single NaN anywhere in a scene, prefab, project setting or tool document made the whole file unreadable on the next load.
+
+**Decision:** The writer emits `null` for NaN and positive or negative infinity, in objects and in compact numeric arrays, as `JSON.stringify` does. The parser is unchanged.
+
+**Tests:** `tests/core/json_tests.cpp` (`gamut_core_tests`): NaN, +inf and -inf values and a NaN inside a numeric array stringify (compact and pretty) to a document that parses, with those entries null and finite neighbours intact.
+
+**Consequences:** A document with a stray non-finite value stays readable. Readers that already reject or default non-number fields (scene components, viewports, brush ops) report or default that one field instead of failing on the whole file. The NaN itself is not preserved.

@@ -194,3 +194,26 @@ TEST_CASE("json: strings around eight-byte boundaries round trip") {
     CHECK_FALSE(json::parse("\"abcdefghij\x01klm\"").ok());
     CHECK_FALSE(json::parse("\"abcdefghijklmnop").ok());
 }
+
+TEST_CASE("json: non-finite numbers are written as null, keeping the document valid") {
+    json::Value o = json::Value::object();
+    o.set("nan", std::numeric_limits<double>::quiet_NaN());
+    o.set("inf", std::numeric_limits<double>::infinity());
+    o.set("ninf", -std::numeric_limits<double>::infinity());
+    o.set("ok", 1.5);
+    json::Value arr = json::Value::array();
+    arr.push(std::numeric_limits<double>::quiet_NaN());
+    arr.push(2.0);
+    o.set("vec", std::move(arr));
+    for (const bool pretty : {false, true}) {
+        const std::string text = json::stringify(o, pretty);
+        auto back = json::parse(text);
+        REQUIRE(back);
+        CHECK((*back)["nan"].is_null());
+        CHECK((*back)["inf"].is_null());
+        CHECK((*back)["ninf"].is_null());
+        CHECK((*back)["ok"].as_number() == 1.5);
+        CHECK((*back)["vec"].as_array()[0].is_null());
+        CHECK((*back)["vec"].as_array()[1].as_number() == 2.0);
+    }
+}
