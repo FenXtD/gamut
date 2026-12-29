@@ -364,6 +364,91 @@ TEST_CASE("gpu quality: sun contact shadows catch small occluders the shadow map
     CHECK(std::abs(zero.lum_at(behind) - off.lum_at(behind)) <= 6);
 }
 
+TEST_CASE("gpu quality: point and spot lights cast contact shadows (ADR-1501)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto sr = SceneRenderer::create(*gpu().ctx);
+    REQUIRE(sr.ok());
+    Meshes m;
+    const Camera3D cam = Camera3D::look_at({0, 1.2f, 2.2f}, {-0.3f, 0, 0});
+    DirectionalLight sun;
+    sun.intensity = 0.0f; // the local light is the only direct light
+    Environment env;
+    env.ambient_intensity = 0.1f;
+    PointLight lamp;
+    lamp.position = {0.9f, 0.35f, 0.0f}; // low, on +X: the cube's contact shadow falls towards -X
+    lamp.intensity = 6.0f;
+    lamp.range = 6.0f;
+    lamp.cast_shadows = false; // only contact shadows can darken the ground
+    auto content = [&](SceneRenderer& r) {
+        r.submit(m.plane, {}, math::Mat4::identity());
+        r.submit(m.cube, {}, math::Mat4::trs({0, 0.15f, 0}, {}, {0.3f, 0.3f, 0.3f}));
+        r.add_point_light(lamp);
+    };
+    RenderSettings s = bare();
+    s.ssao_half_resolution = false;
+    const Frame off = render_frame(*sr.value(), s, cam, sun, env, content);
+    CHECK_FALSE(has_pass(off, "ssao"));
+    CHECK(off.stats.contact_shadow_lights == 0);
+
+    lamp.contact_shadow_length = 0.6f;
+    const Frame on = render_frame(*sr.value(), s, cam, sun, env, content, 192, 128, 1, "quality_local_contact_shadows");
+    CHECK(has_pass(on, "ssao")); // they run in the SSAO pass even with SSAO and sun contact shadows off
+    CHECK(on.stats.contact_shadow_lights == 1);
+    CHECK(on.stats.contact_shadow_lights_dropped == 0);
+    const math::Vec3 behind{-0.3f, 0.0f, 0.0f}; // in the cube's short shadow
+    const math::Vec3 open{-1.4f, 0.0f, 0.4f};   // beyond the ray length
+    const math::Vec3 lit{0.45f, 0.0f, 0.0f};    // between the cube and the lamp
+    MESSAGE("behind off " << off.lum_at(behind) << " on " << on.lum_at(behind) << "; open off " << off.lum_at(open) << " on "
+                          << on.lum_at(open) << "; lit off " << off.lum_at(lit) << " on " << on.lum_at(lit));
+    CHECK(on.lum_at(behind) + 40 < off.lum_at(behind));
+    CHECK(std::abs(on.lum_at(open) - off.lum_at(open)) <= 12);
+    CHECK(std::abs(on.lum_at(lit) - off.lum_at(lit)) <= 12);
+
+    // A spot light aimed at the cube from the same place shadows the same ground.
+    SpotLight spot;
+    spot.position = lamp.position;
+    spot.direction = math::normalize(math::Vec3{-1.0f, -0.3f, 0.0f});
+    spot.intensity = 6.0f;
+    spot.range = 6.0f;
+    spot.inner_angle = 0.9f;
+    spot.outer_angle = 1.2f;
+    spot.contact_shadow_length = 0.6f;
+    auto spot_content = [&](SceneRenderer& r) {
+        r.submit(m.plane, {}, math::Mat4::identity());
+        r.submit(m.cube, {}, math::Mat4::trs({0, 0.15f, 0}, {}, {0.3f, 0.3f, 0.3f}));
+        r.add_spot_light(spot);
+    };
+    const Frame spot_on = render_frame(*sr.value(), s, cam, sun, env, spot_content);
+    spot.contact_shadow_length = 0.0f;
+    const Frame spot_off = render_frame(*sr.value(), s, cam, sun, env, spot_content);
+    MESSAGE("spot behind off " << spot_off.lum_at(behind) << " on " << spot_on.lum_at(behind));
+    CHECK(spot_on.stats.contact_shadow_lights == 1);
+    CHECK(spot_on.lum_at(behind) + 40 < spot_off.lum_at(behind));
+    CHECK(std::abs(spot_on.lum_at(lit) - spot_off.lum_at(lit)) <= 12);
+
+    // Three lights ask: the nearest two get them, the third is reported as dropped.
+    PointLight far1 = lamp, far2 = lamp;
+    far1.position = {-3.0f, 0.5f, -3.0f};
+    far2.position = {-4.0f, 0.5f, -4.0f};
+    auto three = [&](SceneRenderer& r) {
+        content(r);
+        r.add_point_light(far1);
+        r.add_point_light(far2);
+    };
+    lamp.contact_shadow_length = 0.6f;
+    const Frame many = render_frame(*sr.value(), s, cam, sun, env, three);
+    CHECK(many.stats.contact_shadow_lights == 2);
+    CHECK(many.stats.contact_shadow_lights_dropped == 1);
+    CHECK(many.lum_at(behind) + 40 < off.lum_at(behind)); // the nearest (the lamp) is among them
+
+    // Tiers without contact shadows (Low, Medium) drop them all.
+    s.contact_shadows = false;
+    const Frame tier_off = render_frame(*sr.value(), s, cam, sun, env, content);
+    CHECK(tier_off.stats.contact_shadow_lights == 0);
+    CHECK(tier_off.stats.contact_shadow_lights_dropped == 1);
+    CHECK_FALSE(has_pass(tier_off, "ssao"));
+}
+
 TEST_CASE("gpu quality: bloom spreads bright emissive light") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     auto sr = SceneRenderer::create(*gpu().ctx);

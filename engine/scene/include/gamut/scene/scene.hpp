@@ -92,6 +92,10 @@ struct LightComponent {
     // Directional (ADR-0201): tiled across the ground, `cookie_size` metres per repeat.
     Uuid cookie;
     float cookie_size{10.0f};
+    // Point and spot (ADR-1501): screen-space contact shadows towards the light, ray length in
+    // metres (0 = off). They catch the small occlusion shadow maps miss (feet, cracks, props on
+    // shelves); the nearest two lights that ask get them each frame.
+    float contact_shadow_length{0.0f};
     // Off: the light gives no light, real-time or baked, and keeps every other setting (Trigger
     // Show/Hide, scripts). Like Light2D's `enabled`.
     bool enabled{true};

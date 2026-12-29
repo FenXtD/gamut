@@ -170,6 +170,7 @@ layout(set = 3, binding = 0) uniform Lighting {
     mat4 hair_vp;        // ADR-0986: world -> hair deep opacity map (orthographic, along the sun)
     vec4 hair_opacity;   // x on, y depth range (m), z end of layer 0 (m), w end of layer 1 (m)
     vec4 hair_layers;    // x depth over which the last layer fills (m), y receiver bias (m), z fibre opacity, w 1 / map size
+    vec4 local_contact;  // ADR-1501: x, y light index + 1 whose contact shadow is u_ao's b, a (0 none)
 } lighting;
 
 // Stochastic rounding to R11G11B10_FLOAT (compact HDR, ADR-0129). The result is exactly
@@ -1755,7 +1756,8 @@ void main() {
     float probe_sun = 1.0;
     vec3 probe_irradiance = v_lightmap.z > 0.5 ? sky_irradiance : volume_irradiance(v_world_pos, N, sky_irradiance, probe_sun);
     float baked_sun = lighting.cascade_params.w > 0.5 ? (v_lightmap.z > 0.5 ? lm_texel.a : probe_sun) : 1.0;
-    vec2 screen_occlusion = lighting.camera_pos.w > 0.5 ? texture(u_ao, gl_FragCoord.xy * lighting.screen.xy).rg : vec2(1.0);
+    // An RG8 target (no local contact shadows) reads blue 0 and alpha 1; local_contact is 0 then.
+    vec4 screen_occlusion = lighting.camera_pos.w > 0.5 ? texture(u_ao, gl_FragCoord.xy * lighting.screen.xy) : vec4(1.0);
     float contact = lighting.camera_pos.w > 1.5 ? screen_occlusion.g : 1.0;
     float sun_visibility = shadow_factor(N, L, baked_sun) * cloud_shadow(L) * contact;
     vec3 sun_radiance = lighting.sun_color.rgb * sun_cookie(v_world_pos);
@@ -1780,7 +1782,8 @@ void main() {
         uint cbase = uint(lighting.cluster_depth.z); // ADR-0282: 0, or the planar reflection's own cluster
         uint first = CLUSTER(cbase + 2u * cluster), count = min(CLUSTER(cbase + 2u * cluster + 1u), uint(lighting.cluster_grid.w));
         for (uint i = 0u; i < count; ++i) {
-            LocalLight l = LOCAL_LIGHT(CLUSTER(first + i));
+            uint light_index = CLUSTER(first + i);
+            LocalLight l = LOCAL_LIGHT(light_index);
             if (l.spot.y > 1.5) {
                 // Shadowed from the rectangle's centre (ADR-1367).
                 vec3 to_centre = l.position_range.xyz - v_world_pos;
@@ -1804,6 +1807,9 @@ void main() {
             }
             if (atten <= 0.0) continue;
             atten *= local_shadow(l, Ld, dist, N);
+            // ADR-1501: screen-space contact shadow of one of the two lights that have one.
+            if (float(light_index + 1u) == lighting.local_contact.x) atten *= screen_occlusion.b;
+            else if (float(light_index + 1u) == lighting.local_contact.y) atten *= screen_occlusion.a;
             if (atten <= 0.0) continue;
             vec3 radiance = l.color_intensity.rgb * l.color_intensity.w * atten;
             if (l.spot.y < 1.5) radiance *= local_cookie(l, v_world_pos);

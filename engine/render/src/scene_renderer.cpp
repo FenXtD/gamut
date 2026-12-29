@@ -259,6 +259,7 @@ struct LightingUniforms {
     Mat4 hair_vp;          // ADR-0986: world -> hair deep opacity map
     Vec4 hair_opacity;     // x on, y depth range (m), z end of layer 0 (m), w end of layer 1 (m)
     Vec4 hair_layers;      // x last layer fill depth (m), y receiver bias (m), z fibre opacity, w 1 / map size
+    Vec4 local_contact;    // ADR-1501: x, y kept light index + 1 shadowed by the occlusion target's b, a (0 none)
 };
 struct MaterialUniforms {
     Vec4 base_color;
@@ -294,6 +295,7 @@ struct SsaoUniforms {
     Mat4 proj;
     Vec4 light;   // contact shadows: xyz towards the sun (view space), w ray length
     Vec4 contact; // x steps, y thickness, z enabled, w fade distance
+    Vec4 local[2]; // ADR-1501: local-light contact shadows: xyz light position (view space), w ray length (0 off)
 };
 struct BlurUniforms {
     Vec4 proj;
@@ -563,7 +565,7 @@ struct TaaUpscaleUniforms {
     Vec4 lock;       // as TaaUniforms::lock
     Vec4 ring;       // as TaaUniforms::ring
 };
-static_assert(sizeof(LightingUniforms) == 46 * 16 + 64 * 7);
+static_assert(sizeof(LightingUniforms) == 47 * 16 + 64 * 7);
 
 constexpr std::uint32_t kLuminanceSize = 64;
 // Fraction at the far end of each cascade's slice where pbr.frag dithers into the next cascade.
@@ -4551,6 +4553,17 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     // assign them to view-space clusters and upload both storage buffers.
     std::vector<GpuLight> local_lights;
     local_lights.reserve(points_.size() + spots_.size() + areas_.size());
+    // ADR-1501: contact shadow length each local light asks for (parallel to local_lights), and the
+    // up to two kept lights that get one: kept index, world position and ray length.
+    std::vector<float> contact_request;
+    contact_request.reserve(local_lights.capacity());
+    struct ContactLocal {
+        std::uint32_t light{0};
+        Vec3 position{};
+        float length{0.0f};
+    };
+    std::array<ContactLocal, 2> contact_locals{};
+    std::uint32_t contact_local_count = 0;
     std::uint32_t spot_count = 0, area_count = 0, cookie_count = 0, missing_cookies = 0;
     // Cookie records (ADR-0195), keyed by the light's index before culling: rows mapping a world
     // position to (u w, v w, w) of the cone's square, plus the atlas slot. They follow the shadow
@@ -4613,6 +4626,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 }
             }
             local_lights.push_back(g);
+            contact_request.push_back(pl.contact_shadow_length);
         }
         for (std::size_t i = 0; i < spots_.size(); ++i) {
             const SpotLight& sl = spots_[i];
@@ -4636,6 +4650,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 }
             }
             local_lights.push_back(g);
+            contact_request.push_back(sl.contact_shadow_length);
         }
         for (const AreaLight& al : areas_) {
             GpuLight g{};
@@ -4650,6 +4665,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             if (const std::size_t ai = static_cast<std::size_t>(&al - areas_.data()); area_shadow[ai].first >= 0)
                 g.spot.z = static_cast<float>(area_shadow[ai].first + 1);
             local_lights.push_back(g);
+            contact_request.push_back(0.0f);
         }
         std::vector<std::pair<float, std::uint32_t>> order;
         order.reserve(local_lights.size());
@@ -4675,6 +4691,23 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             kept_at[order[i].second] = static_cast<std::int32_t>(i);
         }
         local_lights = std::move(kept);
+        // ADR-1501: the nearest two kept point or spot lights that ask for contact shadows get the
+        // two spare channels of the screen-occlusion target; the rest are counted as dropped.
+        stats_.contact_shadow_lights = 0;
+        stats_.contact_shadow_lights_dropped = 0;
+        for (std::size_t i = 0; i < budget; ++i) {
+            const float want = contact_request[order[i].second];
+            if (!(std::isfinite(want) && want > 0.0f)) continue;
+            const GpuLight& g = local_lights[i];
+            if (!S.contact_shadows || contact_local_count == contact_locals.size()) {
+                ++stats_.contact_shadow_lights_dropped;
+                continue;
+            }
+            contact_locals[contact_local_count++] = {static_cast<std::uint32_t>(i),
+                                                     Vec3{g.position_range.x, g.position_range.y, g.position_range.z},
+                                                     std::min(want, 10.0f)};
+        }
+        stats_.contact_shadow_lights = contact_local_count;
         // Records referenced by kept lights, renumbered: record r lands at lights + tiles + r.
         std::uint32_t records = 0;
         for (auto& [light, record] : cookie_of) {
@@ -5220,7 +5253,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     // Sun contact shadows (ADR-0183) share the SSAO pass and its target (green channel).
     const bool contact_shadows = S.contact_shadows && std::isfinite(env_.contact_shadow_length) &&
                                  env_.contact_shadow_length > 0.0f && sun_.intensity > 0.0f;
-    const bool screen_occlusion = ssao || contact_shadows;
+    const bool local_contacts = contact_local_count > 0; // ADR-1501
+    const bool screen_occlusion = ssao || contact_shadows || local_contacts;
     const bool user_prepass = S.depth_prepass || screen_occlusion;
     const bool bloom = S.bloom && env_.bloom_intensity > 0.0f;
     const bool auto_exposure = S.auto_exposure && env_.auto_exposure;
@@ -5242,7 +5276,11 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     const std::uint32_t atlas_size = shadow_res * atlas_tiles;
 
     LightingUniforms lighting{};
-    lighting.camera_pos = Vec4(camera_.position, contact_shadows ? 2.0f : (ssao ? 1.0f : 0.0f));
+    lighting.camera_pos = Vec4(camera_.position, contact_shadows ? 2.0f : (ssao || local_contacts ? 1.0f : 0.0f));
+    // ADR-1501: kept light index + 1 whose contact shadow is in the occlusion target's blue (x) and
+    // alpha (y) channels; 0 = none.
+    for (std::uint32_t c = 0; c < contact_local_count; ++c)
+        lighting.local_contact[static_cast<int>(c)] = static_cast<float>(contact_locals[c].light + 1);
     lighting.camera_forward = Vec4(camera_.forward(), texture_mip_bias);
     lighting.sun_dir = Vec4(normalize(sun_.direction), shadows ? 1.0f : 0.0f);
     lighting.sun_color = rgb(sun_.color, sun_.intensity);
@@ -6086,12 +6124,14 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     if (screen_occlusion) {
         const std::uint32_t aw = S.ssao_half_resolution ? std::max(1u, rw / 2) : rw;
         const std::uint32_t ah = S.ssao_half_resolution ? std::max(1u, rh / 2) : rh;
-        // R: ambient occlusion, G: sun contact shadow (ADR-0183).
-        const RGTexture ao_raw = graph.create_texture("ssao_raw", color_desc(rhi::Format::RG8_UNORM, aw, ah));
-        ao = graph.create_texture("ssao", color_desc(rhi::Format::RG8_UNORM, aw, ah));
-        auto ssao_pl = post_pipeline("ssao.frag", rhi::Format::RG8_UNORM);
+        // R: ambient occlusion, G: sun contact shadow (ADR-0183), B and A: the contact shadows of
+        // up to two local lights (ADR-1501; the target is RGBA8 only when one is on).
+        const rhi::Format ao_format = local_contacts ? rhi::Format::RGBA8_UNORM : rhi::Format::RG8_UNORM;
+        const RGTexture ao_raw = graph.create_texture("ssao_raw", color_desc(ao_format, aw, ah));
+        ao = graph.create_texture("ssao", color_desc(ao_format, aw, ah));
+        auto ssao_pl = post_pipeline("ssao.frag", ao_format);
         if (!ssao_pl) return std::move(ssao_pl).error();
-        auto blur_pl = post_pipeline("ssao_blur.frag", rhi::Format::RG8_UNORM);
+        auto blur_pl = post_pipeline("ssao_blur.frag", ao_format);
         if (!blur_pl) return std::move(blur_pl).error();
         SsaoUniforms su{};
         su.inv_proj = inverse(proj);
@@ -6104,6 +6144,14 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             su.light = Vec4(to_sun, std::min(env_.contact_shadow_length, 10.0f));
             su.contact = {static_cast<float>(S.contact_shadow_steps), std::clamp(env_.contact_shadow_thickness, 0.01f, 10.0f),
                           1.0f, std::max(env_.ao_fade_distance, 1.0f)};
+        }
+        if (local_contacts) {
+            // Steps, thickness and fade are the Environment's, as for the sun (enabled stays the sun's).
+            su.contact.x = static_cast<float>(S.contact_shadow_steps);
+            su.contact.y = std::clamp(env_.contact_shadow_thickness, 0.01f, 10.0f);
+            su.contact.w = std::max(env_.ao_fade_distance, 1.0f);
+            for (std::uint32_t c = 0; c < contact_local_count; ++c)
+                su.local[c] = Vec4(camera_.view.transform_point(contact_locals[c].position), contact_locals[c].length);
         }
         BlurUniforms bu{};
         bu.proj = {-proj[3].z, 1.0f, proj[2].z, 0.0f};

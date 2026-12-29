@@ -279,6 +279,9 @@ struct PointLight {
     // highlights with the same total energy (representative point, Karis 2013).
     float radius{0.0f};
     bool cast_shadows{false}; // six atlas tiles (cube faces) when within RenderSettings' budget
+    // Screen-space contact shadows towards the bulb (ADR-1501): ray length in metres, 0 = off. Up
+    // to two point or spot lights per view get them (the nearest that ask, see RenderStats).
+    float contact_shadow_length{0.0f};
     // Light cookie (ADR-0201): key of an image registered with SceneRenderer::set_cookie, 0 = none.
     // The image wraps around the light as a latitude-longitude panorama: its centre column faces
     // `forward`, its left-to-right turns towards `right`, its top row points along
@@ -299,6 +302,7 @@ struct SpotLight {
     float inner_angle{0.35f};
     float outer_angle{0.5f};
     bool cast_shadows{false}; // one atlas tile; cones wider than 85 degrees stay unshadowed
+    float contact_shadow_length{0.0f}; // ADR-1501, as PointLight::contact_shadow_length
     // Light cookie (ADR-0195): key of an image registered with SceneRenderer::set_cookie, 0 = none.
     // The image is projected through the cone, its top along `up` = cross(right, direction), its
     // left-to-right along `right`; its colour multiplies the light (black blocks it).
@@ -1148,6 +1152,9 @@ struct SceneStats {
     std::uint32_t cookie_lights{0};  // spot and point lights drawn with a cookie
     std::uint32_t missing_cookies{0}; // lights (sun included) whose cookie key was never registered (drawn without)
     bool sun_cookie{false};            // the directional light is drawn with a cookie (ADR-0201)
+    // Point and spot lights drawn with screen-space contact shadows this frame (ADR-1501, at most
+    // two), and lights that asked for them but were left out (over the two, or the tier has none).
+    std::uint32_t contact_shadow_lights{0}, contact_shadow_lights_dropped{0};
     std::uint32_t light_indices{0};     // clustered light index list length
     std::uint32_t max_cluster_lights{0}; // most lights in one cluster
     std::uint32_t shadow_cascades{0}, shadow_draws{0}, prepass_draws{0};

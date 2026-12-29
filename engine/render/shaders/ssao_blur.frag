@@ -1,7 +1,8 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
 // Depth-aware 4x4 blur matching the 4x4 period of the SSAO rotation noise. Red is ambient
-// occlusion, green the sun contact shadow (ADR-0183); both share the weights.
+// occlusion, green the sun contact shadow (ADR-0183), blue and alpha the contact shadows of two
+// local lights (ADR-1501); all share the weights.
 layout(location = 0) in vec2 v_uv;
 layout(set = 2, binding = 0) uniform sampler2D u_ao;
 layout(set = 2, binding = 1) uniform sampler2D u_depth;
@@ -21,16 +22,15 @@ void main() {
     float zr = view_z(v_uv + vec2(s.x, 0.0)) - z0, zl = z0 - view_z(v_uv - vec2(s.x, 0.0));
     float zt = view_z(v_uv + vec2(0.0, s.y)) - z0, zb = z0 - view_z(v_uv - vec2(0.0, s.y));
     vec2 slope = vec2(abs(zr) < abs(zl) ? zr : zl, abs(zt) < abs(zb) ? zt : zb);
-    vec2 sum = vec2(0.0);
+    vec4 sum = vec4(0.0);
     float wsum = 0.0;
     for (int y = -2; y < 2; ++y)
         for (int x = -2; x < 2; ++x) {
             vec2 o = vec2(x, y) + 0.5;
             vec2 uv = v_uv + o * s;
             float w = 1.0 / (1e-3 + abs(view_z(uv) - (z0 + dot(slope, o))) / max(abs(z0), 1e-3) * 40.0);
-            sum += textureLod(u_ao, uv, 0.0).rg * w;
+            sum += textureLod(u_ao, uv, 0.0) * w;
             wsum += w;
         }
-    vec2 ao = sum / max(wsum, 1e-5);
-    out_ao = vec4(ao, 0.0, 1.0);
+    out_ao = sum / max(wsum, 1e-5);
 }

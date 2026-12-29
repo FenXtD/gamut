@@ -17,6 +17,7 @@ layout(set = 3, binding = 0) uniform Ssao {
     mat4 proj;
     vec4 light;   // contact shadows: xyz direction towards the sun (view space), w: ray length (m)
     vec4 contact; // x: steps, y: surface thickness (m), z: enabled, w: fade distance (m)
+    vec4 local[2]; // ADR-1501: local-light contact shadows (blue, alpha): xyz light position (view space), w ray length (0 off)
 } u;
 layout(location = 0) out vec4 out_ao;
 
@@ -26,12 +27,12 @@ vec3 view_pos(vec2 uv) {
     return p.xyz / p.w;
 }
 
-// Fraction of sunlight reaching P past nearby depth-buffer occluders (1 = unoccluded).
-float contact_shadow(vec3 P, vec3 N, float noise) {
-    vec3 Ld = u.light.xyz;
-    if (u.contact.z < 0.5 || dot(N, Ld) <= 0.0) return 1.0; // N.L already darkens back faces
+// Fraction of light arriving along Ld that reaches P past nearby depth-buffer occluders within
+// len metres (1 = unoccluded). The sun's direction is fixed; local lights (ADR-1501) pass the
+// direction to the bulb and stop the ray at it.
+float contact_march(vec3 P, vec3 N, vec3 Ld, float len, float noise) {
+    if (len <= 0.0 || dot(N, Ld) <= 0.0) return 1.0; // N.L already darkens back faces
     int steps = int(u.contact.x);
-    float len = u.light.w;
     vec3 start = P + N * (0.002 * -P.z); // lift off the surface against self-shadowing
     for (int i = 0; i < steps; ++i) {
         float t = (float(i) + noise) / float(steps) * len;
@@ -53,6 +54,20 @@ float contact_shadow(vec3 P, vec3 N, float noise) {
         }
     }
     return 1.0;
+}
+
+float contact_shadow(vec3 P, vec3 N, float noise) {
+    return u.contact.z < 0.5 ? 1.0 : contact_march(P, N, u.light.xyz, u.light.w, noise);
+}
+
+// ADR-1501: towards a point or spot light's position, never past it (a caster behind the bulb
+// cannot shadow). Lights farther than the ray length march only that length, like the sun.
+float local_contact_shadow(vec4 light, vec3 P, vec3 N, float noise) {
+    if (light.w <= 0.0) return 1.0;
+    vec3 to_light = light.xyz - P;
+    float dist = length(to_light);
+    if (dist < 1e-3) return 1.0;
+    return contact_march(P, N, to_light / dist, min(light.w, dist * 0.95), noise);
 }
 
 void main() {
@@ -102,6 +117,9 @@ void main() {
     // Fade out with distance: far away the reconstruction is undersampled and grazing.
     ao = mix(ao, 1.0, smoothstep(u.screen.w * 0.5, u.screen.w, -P.z));
     float cs = contact_shadow(P, N, noise);
-    cs = mix(cs, 1.0, smoothstep(u.contact.w * 0.5, u.contact.w, -P.z));
-    out_ao = vec4(ao, cs, 0.0, 1.0);
+    float fade = smoothstep(u.contact.w * 0.5, u.contact.w, -P.z);
+    cs = mix(cs, 1.0, fade);
+    float c0 = mix(local_contact_shadow(u.local[0], P, N, noise), 1.0, fade);
+    float c1 = mix(local_contact_shadow(u.local[1], P, N, noise), 1.0, fade);
+    out_ao = vec4(ao, cs, c0, c1);
 }

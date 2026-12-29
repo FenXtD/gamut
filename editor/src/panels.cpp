@@ -2449,6 +2449,13 @@ bool Editor::inspect_components(Entity e) {
         changed |= ImGui::Checkbox(kit::prop("Shadows"), &l->shadows);
         if (l->type == LightComponent::Type::Area && !l->baked && ImGui::IsItemHovered())
             ImGui::SetTooltip("Area lights cast shadows only when Baked");
+        if (l->type == LightComponent::Type::Point || l->type == LightComponent::Type::Spot) {
+            changed |= ImGui::DragFloat(kit::prop("Contact Shadows"), &l->contact_shadow_length, 0.01f, 0.0f, 10.0f, "%.2f m");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Screen-space contact shadow ray length towards the light (0 = off).\n"
+                                  "Catches small shadows the shadow map misses: feet, cracks, props on shelves.\n"
+                                  "The nearest two lights that use it get it each frame; needs High or Ultra quality.");
+        }
         if (l->type == LightComponent::Type::Spot) {
             changed |= asset_reference_field("Cookie", "Cookie", db_.get(), assets::AssetKind::Texture, l->cookie,
                                              "Texture projected through the cone (a gobo): its colour tints the light and "

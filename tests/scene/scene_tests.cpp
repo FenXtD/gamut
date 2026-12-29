@@ -49,6 +49,37 @@ TEST_CASE("scene: hierarchy ordering, reparenting and cycle rejection") {
     CHECK(s.find_by_name("A3") == a3);
 }
 
+TEST_CASE("scene: Light contact shadow length round-trips and is validated (ADR-1501)") {
+    Scene d;
+    auto& p = d.world().add<LightComponent>(d.create("Bulb"));
+    p.type = LightComponent::Type::Point;
+    p.contact_shadow_length = 0.4f;
+    auto& sp = d.world().add<LightComponent>(d.create("Spot"));
+    sp.type = LightComponent::Type::Spot;
+    sp.contact_shadow_length = 1.5f;
+    auto& plain = d.world().add<LightComponent>(d.create("Plain"));
+    plain.type = LightComponent::Type::Point;
+    Scene back;
+    REQUIRE(back.load(d.save()).ok());
+    CHECK(back.world().get<LightComponent>(back.find_by_name("Bulb"))->contact_shadow_length == doctest::Approx(0.4f));
+    CHECK(back.world().get<LightComponent>(back.find_by_name("Spot"))->contact_shadow_length == doctest::Approx(1.5f));
+    CHECK(back.world().get<LightComponent>(back.find_by_name("Plain"))->contact_shadow_length == 0.0f);
+    // The default (off) writes nothing, so older scenes and engines see the same files.
+    Scene only_plain;
+    only_plain.world().add<LightComponent>(only_plain.create("Plain")).type = LightComponent::Type::Point;
+    CHECK(json::stringify(only_plain.save()).find("contact_shadow_length") == std::string::npos);
+    // Negative or absurd lengths are rejected with an error, not clamped silently.
+    json::Value doc = d.save();
+    std::string text = json::stringify(doc);
+    const auto at = text.find("0.4");
+    REQUIRE(at != std::string::npos);
+    text.replace(at, 3, "-1.0");
+    auto parsed = json::parse(text);
+    REQUIRE(parsed.ok());
+    Scene bad;
+    CHECK_FALSE(bad.load(parsed.value()).ok());
+}
+
 TEST_CASE("scene: find_descendant and attach_to_socket") {
     Scene s;
     const Entity character = s.create("Character");
