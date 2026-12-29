@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: groom layers whose guides did not move reuse their strands instead of rebuilding them every frame (CPU strands, palette and chunk bounds; GPU deform dispatch); `ExtractStats::groom_reused` and `groom_rebuilt` count them (ADR-1500).
 - Changed: groom guide self-collision keeps an exact Verlet candidate list between passes, so steady hair in wind simulates about 2.2x faster with identical results; `SimSettings::self_list` switches it off and `stats().self_list_builds` counts searches (ADR-1499).
 - Changed: MIMIC scalp hair turns with the skin under it in expressions (the jaw opening, the brows lifting) and its normals turn too, instead of only copying the nearest skin vertex's translation (ADR-1498).
 - Added: opt-in groom guide self-collision (`SimSettings::self_collision`, `self_radius`, `self_friction`): wisps blown, swung or pressed into each other rest on each other instead of passing through (ADR-1497).

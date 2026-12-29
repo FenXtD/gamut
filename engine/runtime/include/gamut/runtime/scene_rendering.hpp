@@ -648,6 +648,9 @@ struct ExtractStats {
     // Groom components drawn as strands (ADR-0370): grooms, render strands after LOD, strand
     // chunk draws submitted (before culling) and guides simulated this call.
     std::uint32_t grooms{0}, groom_strands{0}, groom_chunks{0}, groom_guides{0};
+    // Groom layers drawn from strands built in an earlier call because their guides did not
+    // move (ADR-1500), and layers whose strands were built (CPU) or deformed (GPU) this call.
+    std::uint32_t groom_reused{0}, groom_rebuilt{0};
     bool camera_found{false};
 };
 

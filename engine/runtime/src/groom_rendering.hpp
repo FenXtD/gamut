@@ -97,6 +97,14 @@ private:
         float reach{-1.0f};
         bool fresh{true};
         bool skipped{false};
+        // Strand reuse (ADR-1500): the guide points and LOD the strands (CPU) or palette regions
+        // (GPU) were last built from. Bitwise equal guides at the same LOD give the same strands,
+        // so they are not rebuilt. GPU: `still` once both palette regions hold `built` (no motion).
+        std::vector<math::Vec3> built;
+        groom::Lod built_lod{-1.0f, 0};
+        bool still{false};
+        std::uint32_t chunk_count{0};
+        std::vector<math::Aabb> chunk_bounds; // CPU path: per packed chunk, padded
         groom::Binding binding;               // surface Mesh: roots bound to the head surface
         std::vector<groom::Attachment> roots; // surface Mesh: this frame's per-guide attachments
     };

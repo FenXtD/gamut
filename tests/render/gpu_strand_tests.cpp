@@ -13,8 +13,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <map>
 #include <string>
+#include <thread>
 
 using namespace gamut;
 using namespace gamut::render;
@@ -642,6 +644,66 @@ TEST_CASE("gpu strands: Groom components draw through scene extraction with dist
     const auto none = shoot(Camera3D::look_at({0, 1.6f, 0.36f}, {0, 1.58f, 0}), "groom_off", off);
     CHECK(off.grooms == 0);
     CHECK(hair_pixels(none, 0, GH) == 0);
+}
+
+TEST_CASE("gpu strands: a groom whose guides do not move reuses its strands (ADR-1500)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    groom::register_components();
+    scene::Scene s;
+    const scene::Entity head = s.create("Head");
+    s.world().get<scene::Transform>(head)->position = {0, 1.6f, 0};
+    auto& g = s.world().add<groom::GroomComponent>(head);
+    g.regions = "scalp";
+    g.simulate = false;
+    s.update_transforms();
+    runtime::GpuAssetCache assets(ctx, nullptr);
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    RenderSettings rs = RenderSettings::preset(QualityTier::High);
+    rs.bloom = rs.fxaa = rs.auto_exposure = rs.ssao = rs.occlusion_culling = false;
+    r.set_settings(rs);
+    runtime::SceneViewSettings sv;
+    sv.environment.draw_sky = false;
+    const Camera3D cam = Camera3D::look_at({0, 1.6f, 0.5f}, {0, 1.58f, 0});
+    constexpr std::uint32_t W = 64, H = 64;
+    const auto frame = [&] {
+        const runtime::ExtractStats st = runtime::extract_scene(s, assets, r, sv, &cam);
+        auto target = test::make_target(W, H);
+        auto cmd = dev.begin_commands();
+        REQUIRE(r.render(cmd, target, W, H, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        dev.destroy(target);
+        return st;
+    };
+    std::vector<runtime::ExtractStats> st;
+    for (int i = 0; i < 6; ++i) {
+        st.push_back(frame());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2)); // each call steps the groom
+    }
+    for (std::size_t i = 0; i < st.size(); ++i)
+        MESSAGE("frame " << i << ": rebuilt " << st[i].groom_rebuilt << ", reused " << st[i].groom_reused
+                         << ", strands " << st[i].groom_strands << ", chunks " << st[i].groom_chunks);
+    CHECK(st[0].groom_rebuilt > 0);
+    CHECK(st[0].groom_reused == 0);
+    CHECK(st[0].groom_strands > 0);
+    // The guides follow a still head (the first frame does not know the render height yet, so
+    // its LOD differs): once both palette regions hold the still guides the layer is reused and
+    // draws the same strands and chunks.
+    for (std::size_t i = 3; i < st.size(); ++i) {
+        CHECK(st[i].groom_rebuilt == 0);
+        CHECK(st[i].groom_reused == st[0].groom_rebuilt);
+        CHECK(st[i].groom_strands == st[2].groom_strands);
+        CHECK(st[i].groom_chunks == st[2].groom_chunks);
+    }
+    // Moving the head moves the guides: built again.
+    s.world().get<scene::Transform>(head)->position = {0.01f, 1.6f, 0};
+    s.update_transforms();
+    const runtime::ExtractStats moved = frame();
+    CHECK(moved.groom_rebuilt > 0);
+    CHECK(moved.groom_strands == st[2].groom_strands);
 }
 
 TEST_CASE("gpu strands: the compute deform matches deform_strands (ADR-0982)") {

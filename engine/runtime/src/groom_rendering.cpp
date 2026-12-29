@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <format>
 
 namespace gamut::runtime {
@@ -25,6 +26,11 @@ namespace {
 bool kinematic_region(groom::Region r) noexcept {
     return r == groom::Region::Eyelashes || r == groom::Region::Eyebrows;
 }
+// Bitwise equal point lists (ADR-1500): equal guides give bitwise equal strands.
+bool same_points(const std::vector<Vec3>& a, std::span<const Vec3> b) noexcept {
+    return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(Vec3)) == 0);
+}
+
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) noexcept {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
     return h;
@@ -626,6 +632,13 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     if (dp.strands == 0) continue;
                     const std::span<const Vec3> guides = ls.sim.positions();
                     const bool same_lod = g->lod.strands == lod.strands && g->lod.max_segments == lod.max_segments;
+                    // ADR-1500: guides that did not move since both regions were written need
+                    // no deform; the previous region equals the current one (no motion).
+                    const bool same_guides = same_points(ls.built, guides);
+                    if (ls.fresh && !ls.skipped && same_lod && same_guides && ls.still) {
+                        ls.fresh = false;
+                        ++stats.groom_reused;
+                    }
                     if (ls.fresh || ls.skipped || !same_lod) {
                         render::StrandDeform job;
                         job.records = g->records;
@@ -654,9 +667,14 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                             ls.gpu_failed = true;
                             continue; // next frame deforms on the CPU
                         }
+                        // Both regions hold these guides after a double write, or after a
+                        // single write of guides equal to the last ones.
+                        ls.still = same_lod && (writes == 2 || (ls.fresh && same_guides));
+                        if (!same_guides) ls.built.assign(guides.begin(), guides.end());
                         g->lod = lod;
                         ls.fresh = false;
                         ls.skipped = false;
+                        ++stats.groom_rebuilt;
                     }
                     const render::GpuMesh* mesh = chunk_mesh(ctx, dp.points);
                     if (!mesh) continue;
@@ -689,30 +707,53 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     stats.groom_strands += dp.strands;
                     continue;
                 }
-                groom::deform_strands(layer, ls.sim.positions(), lod, ls.strands, jobs);
+                // ADR-1500: the same guides at the same LOD give the same strands, palette and
+                // chunk bounds as the last build (another view this frame, or hair at rest).
+                const std::span<const Vec3> guides = ls.sim.positions();
+                const bool same_lod =
+                    ls.built_lod.strands == lod.strands && ls.built_lod.max_segments == lod.max_segments;
+                if (same_lod && same_points(ls.built, guides)) {
+                    ++stats.groom_reused;
+                } else {
+                    groom::deform_strands(layer, guides, lod, ls.strands, jobs);
+                    ls.built.assign(guides.begin(), guides.end());
+                    ls.built_lod = lod;
+                    ++stats.groom_rebuilt;
+                    ls.chunk_count = 0;
+                    ls.chunk_bounds.clear();
+                    if (ls.strands.strands > 0) {
+                        const std::uint32_t points = ls.strands.points_per_strand;
+                        ls.chunk_count =
+                            render::pack_strand_chunks(ls.strands.points, ls.strands.colors, points, ls.palette);
+                        ls.chunk_bounds.assign(ls.chunk_count, Aabb{});
+                        for (std::uint32_t k = 0; k < ls.chunk_count; ++k) {
+                            Aabb& b = ls.chunk_bounds[k];
+                            const std::uint32_t first = k * strands_per;
+                            const std::uint32_t last = std::min(first + strands_per, ls.strands.strands);
+                            float wmax = 0;
+                            for (std::uint32_t si = first; si < last; ++si)
+                                for (std::uint32_t j = 0; j < points; ++j) {
+                                    const Vec4 p = ls.strands.points[static_cast<std::size_t>(si) * points + j];
+                                    b.expand({p.x, p.y, p.z});
+                                    wmax = std::max(wmax, p.w);
+                                }
+                            if (!b.valid()) continue;
+                            const Vec3 pad{wmax + 0.002f, wmax + 0.002f, wmax + 0.002f};
+                            b.min = b.min - pad;
+                            b.max = b.max + pad;
+                        }
+                    }
+                }
                 ls.fresh = false;
                 ls.skipped = false;
-                if (ls.strands.strands == 0) continue;
+                if (ls.strands.strands == 0 || ls.chunk_count == 0) continue;
                 const std::uint32_t points = ls.strands.points_per_strand;
-                const std::uint32_t chunks = render::pack_strand_chunks(ls.strands.points, ls.strands.colors, points, ls.palette);
                 const render::GpuMesh* mesh = chunk_mesh(ctx, points);
-                if (!mesh || chunks == 0) continue;
+                if (!mesh) continue;
                 const std::uint32_t per = render::strand_chunk_matrices(points);
-                for (std::uint32_t k = 0; k < chunks; ++k) {
-                    Aabb b;
-                    const std::uint32_t first = k * strands_per;
-                    const std::uint32_t last = std::min(first + strands_per, ls.strands.strands);
-                    float wmax = 0;
-                    for (std::uint32_t si = first; si < last; ++si)
-                        for (std::uint32_t j = 0; j < points; ++j) {
-                            const Vec4 p = ls.strands.points[static_cast<std::size_t>(si) * points + j];
-                            b.expand({p.x, p.y, p.z});
-                            wmax = std::max(wmax, p.w);
-                        }
+                for (std::uint32_t k = 0; k < ls.chunk_count; ++k) {
+                    const Aabb& b = ls.chunk_bounds[k];
                     if (!b.valid()) continue;
-                    const Vec3 pad{wmax + 0.002f, wmax + 0.002f, wmax + 0.002f};
-                    b.min = b.min - pad;
-                    b.max = b.max + pad;
                     const std::uint64_t motion = mix(mix(mix(0x67726f6f6dull, id.hi ^ (id.lo * 31u)), li), k);
                     renderer.submit_skinned(*mesh, m, Mat4::identity(),
                                             std::span<const Mat4>(ls.palette).subspan(static_cast<std::size_t>(k) * per, per), b,

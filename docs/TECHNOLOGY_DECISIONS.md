@@ -16000,3 +16000,17 @@ Alternatives considered: a BVH refit per pass (more memory traffic and still a f
 Evidence: tests/groom/groom_sim_tests.cpp "the self-collision list gives the same hair, bit for bit, as searching every pass" (300 frames with a head shake and wind: memcmp-equal positions with the list on and off and with 2 jobs; 141 of 300 passes search) and "a calm groom keeps its self-collision list" (0 searches in 120 passes after settling). All 102 groom test cases pass. Profiling harness, 224 guides, wind 6, 3 mm radius, one thread, 2-core sandbox: steady frames 3.09 ms before and 1.43 ms after (self-collision overhead 2.66 ms to 1.0 ms; with self-collision off a frame takes 0.44 ms). Settling takes 3.48 ms before and 3.93 ms after, with the worst frame 5.1 ms before and 7.9 ms after, because rebuild frames also build the list. A brute-force check of all segment pairs during development found 0 contact mismatches over 240 passes.
 
 Consequences: self-collision on calm or slowly moving hair costs a little over twice the bare simulation instead of about 7x. Violent motion falls back to the old search with a small extra cost. The remaining cost when the solver does its full search is the grid scan, because cells are sized reach + 2 fastest + longest segment.
+
+### ADR-1500: Groom strands are reused while their guides do not move
+
+Status: Accepted
+
+Context: the runtime rebuilt every visible groom layer on every extraction. The CPU path re-ran `deform_strands`, `pack_strand_chunks` and a bound loop over every strand point, which costs 9.9 ms serial for the default scalp (`groom/deform_full`). The GPU path dispatched the strand deform after every simulation step. A still head, hair that has come to rest, hair at the rest-pose simulation LOD and a second view in the same frame all hand over the same guides again.
+
+Decision: each layer keeps the guide points and LOD its strands were built from. When the guides are bitwise equal at the same LOD, the CPU path draws the strands, palette and per-chunk bounds it kept. `deform_strands` depends only on the layer, the guides and the LOD, and the layer is rebuilt whenever the component changes, so the result is the same bit for bit. The GPU path skips the deform once both palette regions hold those guides (`still`, after a double write or after a single write of unchanged guides), so motion vectors stay zero instead of showing the last motion. `ExtractStats::groom_reused` and `groom_rebuilt` count layers.
+
+Alternatives considered: a tolerance on guide motion (it would draw stale hair and break the bit-exact fallback); hashing the guides (memcmp of 224 x 13 points is a few microseconds and has no collisions); caching only the palette (the bound loop over every point is a third of the CPU cost).
+
+Evidence: tests/render/gpu_strand_tests.cpp "a groom whose guides do not move reuses its strands (ADR-1500)" on lavapipe: a still scalp is built at frames 0-2 (the first frame's LOD differs, and the second write fills the other region) and reused at frames 3-5 with the same strands (633) and chunks (10). Moving the head 1 cm rebuilds it. All 7 `gpu strands` test cases pass. Lavapipe has compute, so this test runs the GPU path; the CPU path's reuse is covered only by the same equality rule, and on that path each reused frame skips one `deform_strands`, pack and bound pass over the layer.
+
+Consequences: idle or distant characters cost only their simulation step and draw submission. Hair that keeps moving costs a 4-5 KB memcmp more per layer per frame.
