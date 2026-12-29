@@ -113,6 +113,7 @@ std::vector<EditorCommand> Editor::commands() {
     add("Edit: Frame Selected", shortcuts_.label(ShortcutAction::FrameSelected), !selection_.empty(), [this] { frame_selected(); });
     add("Edit: Rename Selected...", shortcuts_.label(ShortcutAction::RenameSelected), !selection_.empty() && play_state_ == PlayState::Editing, [this] { rename_popup_ = true; });
         add("Edit: Drop to Floor", shortcuts_.label(ShortcutAction::DropToFloor), !selection_.empty() && play_state_ == PlayState::Editing, [this] { drop_to_floor(); });
+        add("Edit: Drop with Physics", "", !selection_.empty() && play_state_ == PlayState::Editing, [this] { (void)drop_with_physics(); });
     for (int i = 1; i <= 9; ++i) {
         add("View: Go to Camera Bookmark " + std::to_string(i), "Ctrl+" + std::to_string(i), project_.has_value(),
             [this, i] { (void)recall_camera_bookmark(i); });

@@ -2485,6 +2485,88 @@ TEST_CASE("editor: Physics panel makes objects physical in one undo step and exp
     CHECK(std::string_view(editor::panel_title(editor::Panel::Physics)) == "Physics");
 }
 
+TEST_CASE("editor: Drop with Physics settles the selection on meshes and terrain as one undo step (ADR-1503)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Drop", "Drop", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    auto& w = s.world();
+    // Far from the starter content: a 20 m slab with no collider (level art), its top at y = 0.
+    const Entity slab = ed.create_entity(editor::Primitive::Cube);
+    w.get<Transform>(slab)->position = {200, -0.5f, 0};
+    w.get<Transform>(slab)->scale = {20, 1, 20};
+    // A ball 5 m up, a tilted crate 3 m up and a ball off the edge with nothing below it.
+    const Entity ball = ed.create_entity(editor::Primitive::Sphere);
+    w.get<Transform>(ball)->position = {200, 5, 0};
+    const Entity crate = ed.create_entity(editor::Primitive::Cube);
+    w.get<Transform>(crate)->position = {203, 3, 2};
+    w.get<Transform>(crate)->rotation = math::Quat::axis_angle({1, 0, 0}, 0.3f);
+    const Entity lost = ed.create_entity(editor::Primitive::Sphere);
+    w.get<Transform>(lost)->position = {600, 2, 600};
+    w.get<Transform>(lost)->scale = {1, 1, 1};
+    s.update_transforms();
+    h.frames(1);
+
+    ed.select(ball);
+    ed.select(crate, true);
+    const auto r = ed.drop_with_physics(10.0f);
+    CHECK(r.moved == 2);
+    CHECK(r.fell_off == 0);
+    CHECK(r.seconds <= 10.01f);
+    INFO("seconds " << r.seconds << " settled " << r.settled);
+    // The ball rests on the slab (radius 0.5) and the crate lies flat on a face (half height 0.5).
+    const math::Vec3 bp = w.get<Transform>(ball)->position;
+    INFO("ball " << bp.x << " " << bp.y << " " << bp.z);
+    CHECK(bp.y == doctest::Approx(0.5f).epsilon(0.05));
+    const math::Vec3 cp = w.get<Transform>(crate)->position;
+    INFO("crate " << cp.x << " " << cp.y << " " << cp.z);
+    CHECK(cp.y == doctest::Approx(0.5f).epsilon(0.05));
+    const math::Vec3 up = w.get<Transform>(crate)->rotation.rotate({0, 1, 0});
+    const float flat = std::max({std::abs(up.x), std::abs(up.y), std::abs(up.z)});
+    CHECK(flat > 0.99f);
+    // A ball with nothing below it falls off the world and is left where it was.
+    ed.select(lost);
+    const auto off = ed.drop_with_physics(10.0f);
+    CHECK(off.moved == 0);
+    CHECK(off.fell_off == 1);
+    // The fallen-off ball stayed, the authored scene gained no physics and scale is untouched.
+    CHECK(w.get<Transform>(lost)->position.y == doctest::Approx(2.0f));
+    CHECK_FALSE(w.get<physics::ColliderComponent>(slab));
+    CHECK_FALSE(w.get<physics::ColliderComponent>(ball));
+    CHECK_FALSE(w.get<physics::RigidBodyComponent>(crate));
+    CHECK(w.get<Transform>(ball)->scale.x == doctest::Approx(1.0f));
+    CHECK(ed.play_state() == editor::PlayState::Editing);
+
+    // One undo puts both back; redo lands them again.
+    ed.undo();
+    INFO("after undo ball " << w.get<Transform>(ball)->position.y);
+    CHECK(w.get<Transform>(ball)->position.y == doctest::Approx(5.0f));
+    CHECK(w.get<Transform>(crate)->position.y == doctest::Approx(3.0f));
+    ed.redo();
+    CHECK(w.get<Transform>(ball)->position.y == doctest::Approx(0.5f).epsilon(0.05));
+
+    // A group (an empty with a mesh child) falls as one body using its children's bounds.
+    const Entity group = ed.create_entity(editor::Primitive::Empty);
+    w.get<Transform>(group)->position = {195, 4, -5};
+    const Entity part = ed.create_entity(editor::Primitive::Cube);
+    s.set_parent(part, group);
+    w.get<Transform>(part)->position = {0, 1, 0};
+    s.update_transforms();
+    ed.select(group);
+    const auto g = ed.drop_with_physics();
+    CHECK(g.moved == 1);
+    INFO("group " << w.get<Transform>(group)->position.y);
+    // The child's bottom (group y + 0.5) rests on the slab top.
+    CHECK(w.get<Transform>(group)->position.y == doctest::Approx(-0.5f).epsilon(0.1));
+    CHECK(w.get<Transform>(part)->position.y == doctest::Approx(1.0f));
+    h.frames(1);
+    ed.show_panel(editor::Panel::Physics);
+    h.frames(2);
+}
+
 TEST_CASE("editor: Gameplay panel edits game rules, tags and attributes in undo steps and round-trips definitions (ADR-0573)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

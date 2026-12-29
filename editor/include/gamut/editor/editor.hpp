@@ -2354,6 +2354,20 @@ public:
     enum class PhysicsPreset : std::uint8_t { Solid, Prop, Trigger, Platform };
     [[nodiscard]] static const char* physics_preset_name(PhysicsPreset p) noexcept;
     bool make_physical(scene::Entity e, PhysicsPreset preset);
+    // Drop with Physics (ADR-1503): settles the selected objects onto the scene the way Play would,
+    // without entering Play. A copy of the scene is simulated headlessly: the selection (each root
+    // with its children) becomes one dynamic body per root (its own collider, or one fitted to its
+    // mesh or to its children's bounds), every other visible mesh without a collider gets a static
+    // one fitted to it, other bodies are frozen and terrain collides. The copy steps at 60 Hz until
+    // the selection sleeps or `max_seconds` passes, and the resting poses are written back as one
+    // undo step. Objects that fell off the world stay where they were.
+    struct PhysicsDropResult {
+        std::size_t moved{0};      // roots written back
+        std::size_t fell_off{0};   // roots that fell below everything and were left alone
+        float seconds{0};          // simulated time
+        bool settled{false};       // the selection fell asleep before max_seconds
+    };
+    PhysicsDropResult drop_with_physics(float max_seconds = 10.0f);
     struct PhysicsReport {
         std::uint32_t dynamic{0}, kinematic{0}, static_bodies{0}, static_colliders{0}, triggers{0};
         std::uint32_t joints{0}, characters{0}, vehicles{0}, cloths{0};

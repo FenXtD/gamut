@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: Edit > Drop with Physics (and a Physics panel button) lets the selected props fall and settle onto the level as they would in Play, without entering Play, as one undo step; meshes without colliders count as solid (ADR-1503).
 - Fixed: Studio viewport icons behind a wall or terrain are drawn faded, and clicking there selects the visible mesh in front instead of the hidden light or camera (ADR-1502).
 - Added: point and spot lights cast screen-space contact shadows (Light > Contact Shadows, `contact_shadow_length`), grounding props, feet and clutter near lamps and torches without a shadow map; the nearest two lights that ask get them each frame (ADR-1501).
 - Changed: groom layers whose guides did not move reuse their strands instead of rebuilding them every frame (CPU strands, palette and chunk bounds; GPU deform dispatch); `ExtractStats::groom_reused` and `groom_rebuilt` count them (ADR-1500).

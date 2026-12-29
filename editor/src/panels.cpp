@@ -1029,6 +1029,8 @@ void Editor::draw_menu_bar() {
         if (ImGui::MenuItem("Frame Selected", shortcuts_.label(ShortcutAction::FrameSelected).c_str(), false, !selection_.empty())) frame_selected();
         if (ImGui::MenuItem("Frame All", shortcuts_.label(ShortcutAction::FrameAll).c_str())) (void)frame_all();
         if (ImGui::MenuItem("Drop to Floor", shortcuts_.label(ShortcutAction::DropToFloor).c_str(), false, editing && !selection_.empty())) drop_to_floor();
+        if (ImGui::MenuItem("Drop with Physics", nullptr, false, editing && !selection_.empty())) (void)drop_with_physics();
+        kit::tooltip("Let the selection fall and settle on the level as it would in Play, as one undo step");
         if (piloting()) {
             if (ImGui::MenuItem("Eject Pilot")) eject_pilot();
         } else if (ImGui::MenuItem("Pilot Selected", nullptr, false, editing && selection_.size() == 1 && strip_three_d_)) {

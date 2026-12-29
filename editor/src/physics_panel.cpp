@@ -230,6 +230,11 @@ void Editor::draw_physics_panel() {
             kit::tooltip(kTips[i]);
         }
         ImGui::TextColored(tk::kTextMuted, "The collider fits the object's mesh; fine-tune it in the Inspector.");
+        ImGui::BeginDisabled(playing);
+        if (ImGui::Button("Drop with Physics", ImVec2(-1, 0))) (void)drop_with_physics();
+        ImGui::EndDisabled();
+        kit::tooltip("Simulate the selection falling onto the level and keep where it comes to rest (one undo step). "
+                     "Meshes without colliders count as solid; nothing else moves.");
     }
 
     // --- Scene summary ------------------------------------------------------------------------
