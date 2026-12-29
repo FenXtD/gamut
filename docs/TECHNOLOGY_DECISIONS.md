@@ -16253,3 +16253,17 @@ Evidence: `gamut_editor_tests -tc="*dropped asset*"`: in a Top view over a 40 m 
 
 Consequences: drops need no follow-up move in the common case. The object is not rotated to the surface normal (it keeps the prefab's or model's rotation), and on a slope the box corner touches the plane through the hit, not the slope itself.
 
+### ADR-1518: Nested prefab mode keeps a stack of open prefabs
+
+Status: Accepted
+
+Context: Prefab mode (ADR-0577) was one level deep. Opening a nested prefab from inside a prefab replaced the stage, and it was refused outright when the open prefab had unsaved edits, so editing a bulb inside a lamp meant saving the lamp, opening the bulb, saving, going back to the scene and reopening the lamp. KNOWN_LIMITATIONS listed it.
+
+Decision: `PrefabStage` keeps `parents`, the levels set aside, outermost first. Each level holds the prefab's asset, path, stage root, stage scene, undo stack, selection and camera. `open_prefab` from inside a prefab autosaves the open one if dirty, pushes it and loads the new stage; the context (camera, sun, environment) still comes from the base scene. A prefab already open further out is refused, which avoids two editable copies of one asset. `save_prefab` records the saved asset. `close_prefab` pops one level and updates that prefab's instances of every prefab saved in the visit; the update is undoable, and a level that was clean stays clean, since it only refers to the saved prefab. Back to the scene updates instances of every saved prefab. The stage bar shows "scene > Prefab: A > Prefab: B" with a star on dirty levels, and Back names the level it returns to. Unsaved documents list dirty parent levels; Save All closes levels with save until none is dirty. Renaming a string table key renames it in the set-aside levels too.
+
+Alternatives considered: Unity-style edit-in-context, which shows the scene around the prefab greyed out; it needs a second rendered scene behind the stage and is left as a known limitation. Saving the outer prefab automatically when going deeper, which writes edits the user may want to discard. Keeping one level and only lifting the dirty refusal, which loses the outer prefab's undo history.
+
+Evidence: `studio prefab mode: a prefab opened from inside a prefab goes a level deeper (ADR-1518)` in tests/editor/studio_ux_b_tests.cpp opens lamp A, renames it, opens bulb B from inside it, checks A is refused while open further out, adds and saves a light in B, goes Back and finds A with its rename, its undo history plus one instance-update step, and its B instance holding the light; Back to the scene with save updates both lamp instances; Save All from two levels deep saves A. The existing prefab mode tests still pass.
+
+Consequences: Only the innermost prefab is autosaved while nested; set-aside levels keep the autosave written when they were left, which recovery restores. Memory grows with one stage scene per level, which is small for prefabs.
+

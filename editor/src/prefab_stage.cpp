@@ -2,14 +2,18 @@
 // edited is set aside with its undo history, selection and camera; the stage scene holds one
 // instance of the prefab plus copies of the scene's camera, sun and environment for context.
 // Save writes the instance back with apply_instance, so nested prefabs and variants keep their
-// structure, and leaving updates every instance in the scene.
+// structure, and leaving updates every instance in the scene. Opening a prefab from inside one
+// goes a level deeper (ADR-1518): Back returns to the prefab it was opened from, as in Unity's
+// prefab stage breadcrumbs.
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
 
+#include "gamut/core/fs.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <format>
 #include <string>
 #include <vector>
@@ -49,8 +53,9 @@ Status Editor::open_prefab(const Uuid& asset) {
     if (!rec || rec->kind != assets::AssetKind::Prefab)
         return make_error(ErrorCode::NotFound, "prefab asset " + asset.to_string() + " not found");
     if (prefab_stage_ && prefab_stage_->asset == asset) return {};
-    if (prefab_stage_ && dirty())
-        return make_error(ErrorCode::InvalidArgument, "save or discard the changes to " + prefab_stage_->path + " first");
+    if (prefab_stage_)
+        for (const auto& l : prefab_stage_->parents)
+            if (l.asset == asset) return make_error(ErrorCode::InvalidArgument, l.path + " is already open; go back to it");
     auto prefab = load_prefab(asset);
     if (!prefab) return std::move(prefab).error();
     const std::string path = rec->path;
@@ -73,7 +78,21 @@ Status Editor::open_prefab(const Uuid& asset) {
         pending_before_.clear();
         pending_dirty_ = false;
     }
-    if (!prefab_stage_) {
+    if (prefab_stage_) {
+        // One level deeper (ADR-1518): the open prefab waits, unsaved edits and all. Its edits are
+        // autosaved now, since only the innermost prefab is autosaved while nested.
+        if (undo_.dirty() && project_ && !safe_mode_) (void)autosave_prefab_now();
+        PrefabStage::Level l;
+        l.asset = prefab_stage_->asset;
+        l.path = prefab_stage_->path;
+        l.root = prefab_stage_->root;
+        l.scene = std::move(scene_);
+        l.undo = std::move(undo_);
+        l.selection = selection_;
+        l.camera = camera_;
+        prefab_stage_->parents.push_back(std::move(l));
+        prefab_autosave_written_.clear(); // the outer prefab's copy stays on disk for recovery
+    } else {
         PrefabStage st;
         st.scene = std::move(scene_);
         st.scene_path = scene_path_;
@@ -132,6 +151,8 @@ Status Editor::save_prefab() {
         }
     }
     GAMUT_TRY_STATUS(write_prefab_asset(asset, *applied));
+    if (std::find(prefab_stage_->saved.begin(), prefab_stage_->saved.end(), asset) == prefab_stage_->saved.end())
+        prefab_stage_->saved.push_back(asset);
     undo_.mark_saved();
     remove_prefab_autosave(prefab_stage_->path); // ADR-1428
     update_title();
@@ -153,6 +174,35 @@ Status Editor::close_prefab(bool save) {
     gizmo_cancel();
     pending_before_.clear();
     pending_dirty_ = false;
+    if (!prefab_stage_->parents.empty()) {
+        // Back to the prefab this one was opened from (ADR-1518).
+        PrefabStage::Level l = std::move(prefab_stage_->parents.back());
+        prefab_stage_->parents.pop_back();
+        prefab_close_prompt_ = false;
+        prefab_stage_->asset = l.asset;
+        prefab_stage_->path = l.path;
+        prefab_stage_->root = l.root;
+        scene_ = std::move(l.scene);
+        scene_path_ = l.path;
+        undo_ = std::move(l.undo);
+        selection_ = std::move(l.selection);
+        camera_ = l.camera;
+        // Its instances of the prefabs saved inside follow them. That is not an edit of this
+        // prefab (it only refers to them), so a clean stage stays clean.
+        const bool was_dirty = undo_.dirty();
+        bool updated = false;
+        for (const Uuid& a : prefab_stage_->saved) {
+            if (a == l.asset) continue;
+            if (auto n = update_prefab_instances(a); !n) notify("Updating instances failed: " + n.error().message, true);
+            else updated = updated || *n > 0;
+        }
+        if (updated && !was_dirty) undo_.mark_saved();
+        if (undo_.dirty()) prefab_autosave_written_ = prefab_stage_->path; // its copy from open_prefab
+        for (auto it = selection_.begin(); it != selection_.end();)
+            it = scene_->find(*it).is_null() ? selection_.erase(it) : it + 1;
+        update_title();
+        return {};
+    }
     PrefabStage st = std::move(*prefab_stage_);
     prefab_stage_.reset();
     prefab_close_prompt_ = false;
@@ -161,12 +211,29 @@ Status Editor::close_prefab(bool save) {
     undo_ = std::move(st.undo);
     selection_ = std::move(st.selection);
     camera_ = st.camera;
-    // Instances in the scene follow the saved prefab (and prefabs nesting or based on it).
-    if (auto n = update_prefab_instances(asset); !n) notify("Updating instances failed: " + n.error().message, true);
+    // Instances in the scene follow the saved prefabs (and prefabs nesting or based on them).
+    if (std::find(st.saved.begin(), st.saved.end(), asset) == st.saved.end()) st.saved.push_back(asset);
+    for (const Uuid& a : st.saved)
+        if (auto n = update_prefab_instances(a); !n) notify("Updating instances failed: " + n.error().message, true);
     for (auto it = selection_.begin(); it != selection_.end();) // parts the prefab no longer has
         it = scene_->find(*it).is_null() ? selection_.erase(it) : it + 1;
     update_title();
     return {};
+}
+
+std::vector<std::string> Editor::prefab_stage_path() const {
+    std::vector<std::string> out;
+    if (!prefab_stage_) return out;
+    for (const auto& l : prefab_stage_->parents) out.push_back(l.path);
+    out.push_back(prefab_stage_->path);
+    return out;
+}
+
+bool Editor::prefab_parents_dirty() const noexcept {
+    if (!prefab_stage_) return false;
+    for (const auto& l : prefab_stage_->parents)
+        if (l.undo.dirty()) return true;
+    return false;
 }
 
 // The bar across the top of the Viewport in prefab mode: where you are, Save and Back.
@@ -176,19 +243,25 @@ void Editor::draw_prefab_stage_bar() {
     if (ImGui::BeginChild("##prefabstage", {0.0f, ImGui::GetFrameHeightWithSpacing() + 6.0f}, ImGuiChildFlags_None,
                           ImGuiWindowFlags_NoScrollbar)) {
         ImGui::SetCursorPos({8.0f, 3.0f});
-        if (ImGui::SmallButton("< Back to scene")) {
+        const bool nested = !prefab_stage_->parents.empty();
+        const std::string back = nested ? "< Back to " + fs::Path(prefab_stage_->parents.back().path).stem().string() : "< Back to scene";
+        if (ImGui::SmallButton(back.c_str())) {
             if (dirty()) prefab_close_prompt_ = true;
             else (void)close_prefab(false);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Return to %s; its instances of this prefab update",
-                              prefab_stage_ && !prefab_stage_->scene_path.empty() ? prefab_stage_->scene_path.c_str() : "the scene");
+        if (ImGui::IsItemHovered()) {
+            if (prefab_stage_ && !prefab_stage_->parents.empty())
+                ImGui::SetTooltip("Return to the prefab %s; its instances of this prefab update", prefab_stage_->parents.back().path.c_str());
+            else
+                ImGui::SetTooltip("Return to %s; its instances of this prefab update",
+                                  prefab_stage_ && !prefab_stage_->scene_path.empty() ? prefab_stage_->scene_path.c_str() : "the scene");
+        }
         if (prefab_stage_) {
             ImGui::SameLine();
-            ImGui::TextUnformatted(std::format("{}  >  Prefab: {}{}",
-                                               prefab_stage_->scene_path.empty() ? std::string("Untitled scene") : prefab_stage_->scene_path,
-                                               prefab_stage_->path, dirty() ? " *" : "")
-                                       .c_str());
+            std::string crumbs = prefab_stage_->scene_path.empty() ? std::string("Untitled scene") : prefab_stage_->scene_path;
+            for (const auto& l : prefab_stage_->parents) crumbs += std::format("  >  Prefab: {}{}", l.path, l.undo.dirty() ? " *" : "");
+            crumbs += std::format("  >  Prefab: {}{}", prefab_stage_->path, dirty() ? " *" : "");
+            ImGui::TextUnformatted(crumbs.c_str());
             ImGui::SameLine();
             ImGui::BeginDisabled(!dirty());
             if (ImGui::SmallButton("Save prefab")) {

@@ -267,6 +267,16 @@ Status Editor::rename_string_key(std::string_view from, std::string_view to) {
             if (t.key == from) t.key = std::string(to);
         });
     }
+    if (prefab_stage_)
+        for (auto& l : prefab_stage_->parents) { // prefabs set aside behind the open one (ADR-1518)
+            auto& w = l.scene->world();
+            w.each<gameui::UiTextComponent>([&](scene::Entity, gameui::UiTextComponent& t) {
+                if (t.key == from) t.key = std::string(to);
+            });
+            w.each<gameplay::TextRenderComponent>([&](scene::Entity, gameplay::TextRenderComponent& t) {
+                if (t.key == from) t.key = std::string(to);
+            });
+        }
     const std::size_t in_scene = rename_string_key_in_open_scene(from, to);
     if (files || in_scene)
         notify(std::format("Renamed '{}' to '{}' in {} file{} and {} object{} of the open scene", from, to, files, files == 1 ? "" : "s", in_scene,

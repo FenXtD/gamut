@@ -1662,12 +1662,20 @@ public:
     // selection and camera) and the Hierarchy, Inspector and Viewport show only the prefab, as an
     // instance at its own position. Edits are undoable as usual. Save (Ctrl+S) writes the prefab;
     // close_prefab brings the scene back and updates every instance of the prefab in it. Opening
-    // a prefab while one is open replaces it (refused when the open one has unsaved changes).
+    // a prefab while one is open (a nested prefab, or any other) goes one level deeper (ADR-1518):
+    // the open prefab is set aside with its unsaved edits, undo history, selection and camera, and
+    // close_prefab returns to it, updating its instances of what was saved. A prefab that is
+    // already open further out is refused.
     Status open_prefab(const Uuid& asset);
     // Writes the open prefab (apply_instance, so nesting and variants keep working).
     Status save_prefab();
-    // Leaves prefab mode. `save`: write the prefab first; otherwise unsaved edits are discarded.
+    // Leaves the open prefab for the level outside it (the prefab it was opened from, or the
+    // scene). `save`: write the prefab first; otherwise its unsaved edits are discarded.
     Status close_prefab(bool save);
+    // Prefabs open in prefab mode, outermost first (the last is the one being edited; ADR-1518).
+    [[nodiscard]] std::vector<std::string> prefab_stage_path() const;
+    // Whether a prefab set aside behind the open one has unsaved edits.
+    [[nodiscard]] bool prefab_parents_dirty() const noexcept;
     [[nodiscard]] bool editing_prefab() const noexcept { return prefab_stage_.has_value(); }
     [[nodiscard]] Uuid edited_prefab() const noexcept { return prefab_stage_ ? prefab_stage_->asset : Uuid{}; }
     // The open prefab's root in the stage scene (null outside prefab mode).
@@ -3679,6 +3687,19 @@ private:
         UndoStack undo;
         std::vector<Uuid> selection;
         EditorCamera camera;
+        // Prefabs opened from inside a prefab (ADR-1518): the levels set aside, outermost first,
+        // each with its stage scene, undo history, selection and camera.
+        struct Level {
+            Uuid asset;
+            std::string path;
+            Uuid root;
+            std::unique_ptr<scene::Scene> scene;
+            UndoStack undo;
+            std::vector<Uuid> selection;
+            EditorCamera camera;
+        };
+        std::vector<Level> parents;
+        std::vector<Uuid> saved; // prefabs saved in this visit, whose instances follow on the way back
     };
     std::optional<PrefabStage> prefab_stage_;
     bool prefab_close_prompt_{false}; // "Save changes to the prefab?" on Back with unsaved edits

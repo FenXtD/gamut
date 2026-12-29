@@ -2431,6 +2431,9 @@ std::vector<std::string> Editor::unsaved_documents() const {
     if (dirty()) out.push_back(prefab_stage_ ? "prefab " + named(scene_path_, "(untitled)") : named(scene_path_, "the untitled scene"));
     if (prefab_stage_ && prefab_stage_->undo.dirty())
         out.push_back(named(prefab_stage_->scene_path, "the untitled scene") + " (set aside while editing the prefab)");
+    if (prefab_stage_)
+        for (const auto& l : prefab_stage_->parents)
+            if (l.undo.dirty()) out.push_back("prefab " + l.path + " (set aside while editing " + prefab_stage_->path + ")");
     if (const std::size_t n = modified_script_count(); n > 0) out.push_back(std::format("{} script{}", n, n == 1 ? "" : "s"));
     if (graph_dirty_) out.push_back("graph " + named(graph_path_, "(untitled)"));
     if (seq_doc_ && seq_dirty_) out.push_back("sequence " + named(seq_path_, "(untitled)"));
@@ -2448,7 +2451,9 @@ Status Editor::save_unsaved_documents() {
     if (cv_dirty_) GAMUT_TRY_STATUS(save_curve());
     if (ctrl_doc_ && ctrl_doc_->dirty) GAMUT_TRY_STATUS(save_controller());
     if (bt_doc_ && bt_doc_->dirty()) GAMUT_TRY_STATUS(save_behavior_tree());
-    if (prefab_stage_ && prefab_stage_->undo.dirty()) GAMUT_TRY_STATUS(close_prefab(true)); // back to the scene to save it
+    // Back out through prefabs set aside with unsaved edits (ADR-1518), saving each on the way,
+    // and to the scene when it has unsaved edits too.
+    while (prefab_stage_ && (prefab_stage_->undo.dirty() || prefab_parents_dirty())) GAMUT_TRY_STATUS(close_prefab(true));
     if (dirty()) {
         if (prefab_stage_) GAMUT_TRY_STATUS(save_prefab());
         else {

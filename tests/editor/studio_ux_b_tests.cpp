@@ -2339,6 +2339,91 @@ TEST_CASE("studio model import settings: changes apply to several models, each k
     h.frames(2);
 }
 
+TEST_CASE("studio prefab mode: a prefab opened from inside a prefab goes a level deeper (ADR-1518)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Nested", "Nested", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    scene::Scene* outer = &ed.edit_scene();
+    // B: a bulb. A: a lamp holding an instance of B.
+    const scene::Entity bulb = ed.create_entity(editor::Primitive::Sphere);
+    ed.rename(bulb, "Bulb");
+    const auto b = ed.create_prefab(bulb);
+    REQUIRE(b);
+    const scene::Entity lamp = ed.create_entity(editor::Primitive::Cube);
+    ed.rename(lamp, "Lamp");
+    REQUIRE_FALSE(ed.instantiate_prefab(*b, lamp).is_null());
+    const auto a = ed.create_prefab(lamp);
+    REQUIRE(a);
+    REQUIRE_FALSE(ed.instantiate_prefab(*a).is_null());
+
+    // Open A and make an unsaved edit there.
+    REQUIRE(ed.open_prefab(*a).ok());
+    scene::Scene* stage_a = &ed.edit_scene();
+    const scene::Entity a_root = ed.prefab_stage_root();
+    ed.rename(a_root, "Lamp edited");
+    const std::size_t a_undo = ed.undo_stack().size();
+    REQUIRE(a_undo > 0);
+    REQUIRE(ed.dirty());
+
+    // Open B from inside A: A waits with its edits instead of being refused.
+    REQUIRE(ed.open_prefab(*b).ok());
+    CHECK(ed.edited_prefab() == *b);
+    CHECK(&ed.edit_scene() != stage_a);
+    CHECK(ed.undo_stack().size() == 0);
+    CHECK_FALSE(ed.dirty());
+    CHECK(ed.prefab_parents_dirty());
+    REQUIRE(ed.prefab_stage_path().size() == 2);
+    CHECK(ed.edit_scene().world().get<scene::Name>(ed.prefab_stage_root())->value == "Bulb");
+    // A prefab already open further out is refused; the open one is a no-op.
+    CHECK_FALSE(ed.open_prefab(*a).ok());
+    CHECK(ed.open_prefab(*b).ok());
+    CHECK(ed.unsaved_documents().size() >= 1);
+    h.frames(2); // the breadcrumb and "Back to Lamp" draw
+
+    // Edit and save B, then go Back: A is there with B updated and its own history intact.
+    ed.rename(ed.create_entity(editor::Primitive::PointLight, ed.prefab_stage_root()), "Glow");
+    REQUIRE(ed.save_prefab().ok());
+    REQUIRE(ed.close_prefab(false).ok());
+    CHECK(ed.editing_prefab());
+    CHECK(ed.edited_prefab() == *a);
+    CHECK(&ed.edit_scene() == stage_a);
+    CHECK(ed.prefab_stage_path().size() == 1);
+    CHECK(ed.edit_scene().world().get<scene::Name>(a_root)->value == "Lamp edited");
+    CHECK(ed.undo_stack().size() == a_undo + 1); // plus the instance update
+    {
+        // The nested bulb in A's stage now has the Glow.
+        std::size_t stage_glows = 0;
+        stage_a->world().each<scene::Name>([&](scene::Entity, scene::Name& n) { stage_glows += n.value == "Glow" ? 1 : 0; });
+        CHECK(stage_glows == 1);
+    }
+    // Back to the scene, saving A (instance roots keep their own names): its instances get the nested Glow.
+    REQUIRE(ed.close_prefab(true).ok());
+    CHECK_FALSE(ed.editing_prefab());
+    CHECK(&ed.edit_scene() == outer);
+    {
+        const auto pa0 = ed.load_prefab(*a);
+        REQUIRE(pa0.ok());
+        CHECK(pa0->entities[0]["name"].as_string() == "Lamp edited");
+    }
+    std::size_t glows = 0;
+    outer->world().each<scene::Name>([&](scene::Entity, scene::Name& n) { glows += n.value == "Glow" ? 1 : 0; });
+    CHECK(glows >= 2); // the bulb in the original lamp and in the placed lamp
+
+    // Save All backs out through dirty levels.
+    REQUIRE(ed.open_prefab(*a).ok());
+    ed.rename(ed.prefab_stage_root(), "Lamp again");
+    REQUIRE(ed.open_prefab(*b).ok());
+    REQUIRE(ed.save_unsaved_documents().ok());
+    CHECK_FALSE(ed.editing_prefab());
+    const auto pa = ed.load_prefab(*a);
+    REQUIRE(pa.ok());
+    CHECK(pa->entities[0]["name"].as_string() == "Lamp again");
+}
+
 TEST_CASE("studio prefab mode: open a prefab on its own, save it, and go back to updated instances (ADR-0577)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;
