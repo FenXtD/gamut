@@ -204,21 +204,29 @@ void Editor::end_tile_stroke() {
     record_edit(tile_brush_.mode == TileMode::Erase ? "Erase tiles" : "Paint tiles", std::move(stroke.before));
 }
 
-void Editor::tile_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered) {
-    tile_hover_.reset();
+void Editor::tile_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered, int view) {
+    // Every viewport calls this (ADR-1521): the hovered one shows the brush, and only the view
+    // that started a stroke continues and ends it.
+    if (hovered || brush_hover_view_ == view) tile_hover_.reset();
     const Entity map = tile_tool_ ? tile_target() : kNullEntity;
     if (map.is_null() || runtime::scene_view_mode(active_scene()) != runtime::ViewMode::TwoD) {
         if (tile_stroke_.active) end_tile_stroke();
         return;
     }
     const ImGuiIO& io = ImGui::GetIO();
+    const bool owns_stroke = tile_stroke_.active && brush_stroke_view_ == view;
+    if (!hovered && !owns_stroke) return;
     const auto cell = tile_under(map, {io.MousePos.x - origin.x, io.MousePos.y - origin.y}, size);
-    if (hovered) tile_hover_ = cell;
-    if (hovered && cell && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-        (void)begin_tile_stroke(map, (*cell)[0], (*cell)[1]);
-    else if (tile_stroke_.active && cell && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    if (hovered) {
+        tile_hover_ = cell;
+        brush_hover_view_ = view;
+    }
+    if (hovered && cell && !tile_stroke_.active && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (begin_tile_stroke(map, (*cell)[0], (*cell)[1])) brush_stroke_view_ = view;
+    } else if (owns_stroke && cell && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         continue_tile_stroke((*cell)[0], (*cell)[1]);
-    if (tile_stroke_.active && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) end_tile_stroke();
+    }
+    if (owns_stroke && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) end_tile_stroke();
     if (hovered && !io.WantTextInput && !io.KeyCtrl && !tile_stroke_.active) {
         if (ImGui::IsKeyPressed(ImGuiKey_B, false)) tile_brush_.mode = TileMode::Paint;
         if (ImGui::IsKeyPressed(ImGuiKey_E, false)) tile_brush_.mode = TileMode::Erase;

@@ -507,3 +507,64 @@ TEST_CASE("editor: spline points and joint handles drag in an extra viewport (AD
     ed.undo();
     CHECK(s.world().get<physics::JointComponent>(door)->anchor == math::Vec3{});
 }
+
+TEST_CASE("editor: the terrain brush paints in an extra viewport (ADR-1521)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Brush", "Brush", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    auto made = ed.create_terrain();
+    REQUIRE(made.ok());
+    Scene& s = ed.edit_scene();
+    const Entity t = *made;
+    h.frames(2);
+    auto data = s.world().get<terrain::TerrainRuntime>(t)->data;
+    REQUIRE(data);
+    const std::size_t centre = data->index(64, 64);
+    const float original = data->heights[centre];
+    const math::Vec3 p = s.world().get<Transform>(t)->position;
+    ed.select(t, false);
+    ed.set_terrain_tool(true);
+    ed.terrain_brush() = {.mode = terrain::BrushMode::Raise, .radius = 10, .strength = 1};
+    const editor::EditorCamera main_before = ed.editor_camera();
+
+    ed.set_extra_viewport_open(0, true);
+    ed.set_extra_viewport_view(0, editor::ViewportView::Top);
+    editor::EditorCamera c = *ed.extra_viewport_camera(0);
+    c.target = p;
+    c.distance = 60.0f;
+    ed.set_extra_viewport_camera(0, c);
+    h.frames(3);
+    const auto rect = ed.extra_viewport_screen_rect(0);
+    REQUIRE(rect);
+    const math::Vec2 size{(*rect)[2], (*rect)[3]};
+    const auto at = ed.extra_viewport_project(0, p, size);
+    REQUIRE(at);
+    ImGuiIO& io = ImGui::GetIO();
+    const std::size_t undo_before = ed.undo_stack().position();
+    io.AddMousePosEvent((*rect)[0] + at->x, (*rect)[1] + at->y);
+    h.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    h.frames(1);
+    CHECK(ed.terrain_stroke_active());
+    for (int k = 1; k <= 4; ++k) {
+        io.AddMousePosEvent((*rect)[0] + at->x + float(k) * 3.0f, (*rect)[1] + at->y);
+        h.frames(1);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    h.frames(1);
+    io.AddMousePosEvent(-1000, -1000);
+    h.frames(1);
+    CHECK_FALSE(ed.terrain_stroke_active());
+    MESSAGE("height " << original << " -> " << data->heights[centre]);
+    CHECK(data->heights[centre] > original);
+    CHECK(ed.undo_stack().position() == undo_before + 1);
+    // Painting neither changed the selection nor moved the cameras.
+    CHECK(ed.selected() == t);
+    CHECK(ed.editor_camera().target == main_before.target);
+    CHECK(ed.extra_viewport_camera(0)->target == p);
+    ed.undo();
+    CHECK(data->heights[centre] == doctest::Approx(original));
+}

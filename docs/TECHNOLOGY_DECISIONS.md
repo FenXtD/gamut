@@ -16295,3 +16295,17 @@ Alternatives considered: A per-view copy of each drag state, which allows nothin
 Evidence: `editor: spline points and joint handles drag in an extra viewport (ADR-1520)` in tests/editor/viewport_tests.cpp drives the real mouse in a Top view: a spline point on the gizmo's X arrow moves from x = 2 to 2.989 (1 m asked) while the entity stays put and stays selected, and a Point joint's anchor on the gizmo pivot moves to z = -1.034 (-1 asked) as one "Move Joint Anchor" undo step, which undo restores. All 24 viewport, gizmo, spline, plugin and extra-viewport cases pass (1014 assertions, lavapipe).
 
 Consequences: The terrain and tile brushes remain main-viewport only. With a spline selected, its points take clicks before the transform arrows they overlap; drag the arrow away from a point, or the entity in the Hierarchy, to move the whole spline.
+
+### ADR-1521: Terrain and tile brushes in every viewport
+
+Status: Accepted
+
+Context: After ADR-1520 the terrain and tile brushes were the last viewport tools that worked only in the main viewport. Sculpting a ridge from a Top view, or painting tiles in a second 2D view beside the game camera, did nothing there: left clicks in the extra view selected or box-selected instead.
+
+Decision: `terrain_viewport_input` and `tile_viewport_input` take the view they run in. The view under the pointer sets the hover (the brush cursor, drawn in world space by the overlays every view renders) and records itself in `brush_hover_view_`; a view clears the hover only when it owns it. A stroke started by a click records `brush_stroke_view_`, and only that view continues and ends it. Each extra view runs both tools inside `with_extra_camera`, so the ray uses that view's camera. While a brush's target is selected, a plain left click there paints: the transform gizmo and the handle tools are off, and the click does not select, box-select or move the camera, as in the main viewport. The brush keys (1-0, brackets, B/E/R/T/I/X/Y) work in whichever view is hovered.
+
+Alternatives considered: Separate brush state per view, which only one mouse can use. Forwarding extra-view clicks to the main viewport's handler with converted coordinates, which would need a second ray conversion and break the hover cursor.
+
+Evidence: `editor: the terrain brush paints in an extra viewport (ADR-1521)` in tests/editor/viewport_tests.cpp presses the real mouse on the terrain centre in a Top view with the Raise brush, drags 12 px and releases: the centre height goes from 0.3428 to 0.3532 in one undo step, the selection and both cameras are unchanged, and undo restores the height. The existing terrain and tile tests and the extra-viewport tests pass (20 cases, 918 assertions, lavapipe). The tile path shares the ownership logic but has no extra-view test of its own.
+
+Consequences: Every viewport tool now works in every view. Only one stroke runs at a time, in the view that started it.

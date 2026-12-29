@@ -487,31 +487,38 @@ Status Editor::save_terrains() {
     return {};
 }
 
-void Editor::terrain_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered) {
-    terrain_hover_.reset();
+void Editor::terrain_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered, int view) {
+    // Every viewport calls this (ADR-1521): the hovered one shows the brush, and only the view
+    // that started a stroke continues and ends it.
+    if (hovered || brush_hover_view_ == view) terrain_hover_.reset();
     const Entity t = terrain_tool_ ? terrain_target() : kNullEntity;
     if (t.is_null() || runtime::scene_view_mode(active_scene()) == runtime::ViewMode::TwoD) {
         if (terrain_stroke_.active) end_terrain_stroke();
         return;
     }
     const ImGuiIO& io = ImGui::GetIO();
+    const bool owns_stroke = terrain_stroke_.active && brush_stroke_view_ == view;
     std::optional<terrain::TerrainHit> hit;
-    if (hovered || terrain_stroke_.active) {
+    if (hovered || owns_stroke) {
         hit = terrain_under({io.MousePos.x - origin.x, io.MousePos.y - origin.y}, size);
         if (hit && hit->entity != t) hit.reset();
     }
-    if (hovered) terrain_hover_ = hit;
-    if (hovered && hit && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (hovered) {
+        terrain_hover_ = hit;
+        brush_hover_view_ = view;
+    }
+    if (hovered && hit && !terrain_stroke_.active && !io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         if (io.KeyCtrl && terrain_brush_.mode == terrain::BrushMode::Flatten) {
             const auto* comp = active_scene().world().get<terrain::TerrainComponent>(t);
             if (comp && comp->size.y > 0) terrain_brush_.target = std::clamp(hit->local.y / comp->size.y, 0.0f, 1.0f);
         } else if (begin_terrain_stroke(t, hit->point, io.KeyShift)) {
+            brush_stroke_view_ = view;
             continue_terrain_stroke(hit->point, io.DeltaTime);
         }
-    } else if (terrain_stroke_.active && hit && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    } else if (owns_stroke && hit && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         continue_terrain_stroke(hit->point, io.DeltaTime);
     }
-    if (terrain_stroke_.active && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) end_terrain_stroke();
+    if (owns_stroke && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) end_terrain_stroke();
     if (hovered && !io.WantTextInput && !io.KeyCtrl && !terrain_stroke_.active) {
         if (ImGui::IsKeyPressed(ImGuiKey_1, false)) terrain_brush_.mode = terrain::BrushMode::Raise;
         if (ImGui::IsKeyPressed(ImGuiKey_2, false)) terrain_brush_.mode = terrain::BrushMode::Lower;

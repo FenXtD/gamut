@@ -4548,7 +4548,8 @@ private:
     void draw_material_editor();
     void draw_tile_palette();
     void draw_tile_overlay(render::SpriteBatch& b, float px);
-    void tile_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered);
+    // `view`: -1 for the main viewport or an extra viewport's index (ADR-1521).
+    void tile_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered, int view = -1);
     [[nodiscard]] scene::Entity tile_target();
     void apply_tile_brush(std::int32_t x, std::int32_t y);
     struct TileStroke {
@@ -4561,7 +4562,10 @@ private:
     void draw_terrain_tools();
     void draw_foliage_palette(scene::Entity terrain);
     void draw_ai_debugger();
-    void terrain_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered);
+    void terrain_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered, int view = -1);
+    // The view whose pointer shows the brush and the one painting the current stroke (ADR-1521).
+    int brush_hover_view_{-1};
+    int brush_stroke_view_{-1};
     void draw_terrain_overlay(render::SceneRenderer& r);
     [[nodiscard]] scene::Entity terrain_target();
     // Shared data of a terrain entity, promoted so asset reloads cannot drop unsaved edits.
