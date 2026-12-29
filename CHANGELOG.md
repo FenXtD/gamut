@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 - Fixed: the Windows Release CI and release builds no longer stop on a CL.exe crash in the Studio tests; on MSVC they are compiled without a precompiled header (ADR-1495).
 - Studio: selection sets can be named (Edit > Selection Sets > Name Sets); names show in the menu and in the store and recall notices, and go when the set is cleared (ADR-1494).
 - CI: MSVC Release builds compile the Studio tests without inlining (/Ob0) as well as without optimisation, avoiding a CL.exe crash on studio_ux_c_tests.cpp (ADR-1493).
@@ -1272,7 +1274,8 @@ No Gamut version has been released yet. The first tagged release will be 0.2.0 (
 - Monocypher 4.0.2 → 4.0.3, which fixes a timing leak in Ed25519 signatures (used to sign `.vpak` packs).
 - Untrusted-input hardening for glTF, archives, project files and network packets is described in SECURITY.md and docs/THIRD_PARTY_AND_LICENSES.md (cgltf advisories are mitigated, not fixed upstream).
 
-[Unreleased]: https://github.com/FenXtD/gamut/compare/v0.3.0...main
+[Unreleased]: https://github.com/FenXtD/gamut/compare/v0.4.0...main
+[0.4.0]: https://github.com/FenXtD/gamut/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/FenXtD/gamut/compare/v0.3.0-rc.1...v0.3.0
 [0.3.0-rc.1]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.3...v0.3.0-rc.1
 [0.2.0-rc.3]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.2...v0.2.0-rc.3
