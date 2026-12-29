@@ -43,6 +43,7 @@ float hash01(std::uint32_t a, std::uint32_t b) noexcept {
 }
 
 Vec3 lerp3(Vec3 a, Vec3 b, float t) noexcept { return a + (b - a) * t; }
+float smooth01(float e0, float e1, float x) noexcept;
 
 Vec3 safe_normalize(Vec3 v, Vec3 fallback) noexcept {
     const float l = length(v);
@@ -165,6 +166,15 @@ std::vector<Vec3> grow_shape(Vec3 root, Vec3 normal, const Style& st, const Sphe
     const std::uint32_t segs = std::max<std::uint32_t>(1, st.segments);
     Vec3 comb = st.comb;
     if (length(comb) < 1e-6f) comb = {root.x >= 0 ? 1.0f : -1.0f, 0.15f, 0.0f}; // lateral (brows)
+    // ADR-1504: the face looks against comb's horizontal part; roots in front of the head's
+    // centre turn toward back and over the head.
+    const Vec3 back{comb.x, 0.0f, comb.z};
+    if (st.sweep > 0 && head.radius > 0 && length(back) > 1e-6f) {
+        const Vec3 b = normalize(back);
+        const float front = -dot(safe_normalize(root - head.centre, normal), b);
+        const float w = std::clamp(st.sweep, 0.0f, 1.0f) * smooth01(-0.25f, 0.35f, front);
+        comb = lerp3(normalize(comb), normalize(b + Vec3{0, 0.35f, 0}), w);
+    }
     Vec3 c = comb - normal * dot(comb, normal);
     c = safe_normalize(c, perpendicular(normal));
     Vec3 d = safe_normalize(lerp3(c, normal, std::clamp(st.lift, 0.0f, 1.0f)), normal);
@@ -259,6 +269,24 @@ Style region_style(Region r) {
         s.root_color = {0.08f, 0.06f, 0.045f}, s.tip_color = {0.12f, 0.09f, 0.07f};
         break;
     case Region::Custom: break;
+    }
+    return s;
+}
+
+Sphere fit_head_sphere(const Surface& surface) {
+    const std::span<const Vec3> pts = surface.positions;
+    Sphere s = fit_sphere(pts);
+    if (!(s.radius > 0) || !std::isfinite(s.radius)) return s;
+    std::vector<Vec3> upper;
+    upper.reserve(pts.size());
+    for (int it = 0; it < 3; ++it) { // converges in two or three refits
+        upper.clear();
+        for (const Vec3 p : pts)
+            if (p.y >= s.centre.y) upper.push_back(p);
+        if (upper.size() < 16) break;
+        const Sphere n = fit_sphere(upper);
+        if (!(n.radius > 0) || !std::isfinite(n.radius)) break;
+        s = n;
     }
     return s;
 }
@@ -887,6 +915,7 @@ json::Value to_json(const Groom& groom) {
         if (s.render_segments) st.set("render_segments", s.render_segments);
         st.set("comb", vec(s.comb));
         st.set("lift", s.lift);
+        if (s.sweep != 0) st.set("sweep", s.sweep);
         st.set("droop", s.droop);
         st.set("collide", s.collide);
         st.set("clump", s.clump);
@@ -951,6 +980,7 @@ Result<Groom> from_json(const json::Value& doc) {
         s.render_segments = static_cast<std::uint32_t>(std::clamp<std::int64_t>(st["render_segments"].as_int(0), 0, 1000));
         s.comb = vec_of(st["comb"], s.comb);
         s.lift = st["lift"].as_float(s.lift);
+        s.sweep = st["sweep"].as_float(0.0f); // absent in files before ADR-1504
         s.droop = st["droop"].as_float(s.droop);
         s.collide = st["collide"].as_bool(s.collide);
         s.clump = st["clump"].as_float(s.clump);

@@ -16056,3 +16056,18 @@ Alternatives considered: simulating the authored scene in place and restoring on
 Evidence: the editor test "Drop with Physics settles the selection on meshes and terrain as one undo step (ADR-1503)" (lavapipe, 34 assertions pass) drops a sphere from 5 m and a cube tilted 0.3 rad from 3 m onto a 20 m slab that has no collider: both rest within 5 % of y = 0.5, the cube lies flat on a face, a sphere with nothing below it stays put, the authored scene gains no colliders or bodies, one undo restores both and redo lands them again; a group (an empty with a cube child 1 m above it) lands as one body with the child on the slab.
 
 Consequences: props can be piled, scattered and settled in the editor with one command and undone with one step. Scripts do not run during the drop, other dynamic bodies do not move, a prop that rolls more than 25 m past the selection can pass through a mesh that has no collider, and there is no live preview: the result appears when the simulation ends.
+
+### ADR-1504: The scalp mask of a mesh head reads its hairline from the cranium
+
+Status: Accepted
+
+Context: A `Groom` component bound to a character mesh (`surface = mesh`) fits one sphere to its head selection and builds every region mask from it. That selection holds the face, jaw and some neck as well as the cranium, so the fitted centre sits low and forward. On the MIMIC default body the scalp mask put 1737 units of hair weight outside MIMIC's own scalp mask against 380 inside, and the front hairline came down to y 1.638 m with the eyes at 1.633 m: hair grew over the forehead and the brows. Hair there also grew along the preset comb, which lies down over the face.
+
+Decision: `fit_head_sphere(surface)` fits a sphere, then refits it three times to the points at or above the current centre. The component's scalp mask reads its hairline from that sphere on mesh heads; other region masks, length scaling and collision keep the plain fit. `Style::sweep` (0 to 1, default 0) blends the comb of roots in front of the head's centre toward back and over the head (`smooth01(-0.25, 0.35, front)`), and `.vgroom` stores it only when non-zero, so older files keep their look. On mesh heads the scalp uses sweep 0.8, lift 0.15 and 100 strands per cm² (it reaches the 60 000-strand cap on MIMIC). The procedural head keeps its preset, so its simulation results do not change.
+
+Alternatives: a weighted or robust (trimmed) fit over all points, which stays pulled by the jaw; using the body's own scalp mask, which only MIMIC has; changing the shared scalp preset, which moved eight simulation tests tuned on the procedural head.
+
+Evidence: tests/groom/groom_mimic_tests.cpp "the cranium fit keeps scalp hair off a character's face": on the MIMIC default body's head selection, hair outside the true scalp falls from 1736.9 to 291.6, hair inside goes from 379.9 to 370.6, and the front hairline rises from y 1.6375 to 1.6777 (eyes at 1.6333). All 103 `gamut_groom_tests` cases pass. Renders on lavapipe of the MIMIC head with a mesh groom show a clear forehead and hair swept back over the head.
+
+Consequences: Mesh-head scalps look fuller and cost more strands (up to the cap; the screen-size LOD still drops them on small heads). Eyebrow, moustache, beard and sideburn masks on mesh heads still use the plain fit and may be misplaced.
+

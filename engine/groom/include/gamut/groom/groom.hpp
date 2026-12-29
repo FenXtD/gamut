@@ -57,6 +57,10 @@ struct Style {
     std::uint32_t render_segments{0};
     math::Vec3 comb{0, -1, -0.35f}; // flow direction, projected onto the surface
     float lift{0.3f};              // 0 lies along the comb, 1 stands out along the normal
+    // ADR-1504: hair in front of the head's centre turns from `comb` toward back over the head
+    // (away from the face, which looks opposite comb's horizontal part), as hair is worn, instead
+    // of falling over the face. 0 = comb everywhere.
+    float sweep{0.0f};
     float droop{0.35f};            // bend of the rest shape toward -Y (negative curls up)
     bool collide{true};            // keep guides outside the fitted head sphere while growing
     float clump{0.35f};            // pull toward the clump guide at the tip (0..1)
@@ -209,6 +213,11 @@ struct Sphere {
     float radius{0};
 };
 [[nodiscard]] Sphere fit_sphere(std::span<const math::Vec3> points) noexcept;
+// The cranium of a head surface (ADR-1504): a sphere fitted to the part of the surface above
+// the first fit's centre, refitted a few times, so a selection that also holds the face, jaw and
+// neck (a character mesh's head) is not dragged down and forward by them. Region masks read the
+// hairline from it. Falls back to fit_sphere when too few points are above.
+[[nodiscard]] Sphere fit_head_sphere(const Surface& surface);
 
 // Where each region grows on a head (ADR-0370), for heads without painted masks: a per-vertex
 // mask (0..1) for `surface` from each vertex's direction from the head centre, with +Y up and

@@ -8,7 +8,9 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
 using namespace gamut;
@@ -212,4 +214,61 @@ TEST_CASE("groom mimic (ADR-1130): a MIMIC scalp and face groom round-trips thro
     }
     CHECK(back.value().layers[0].style.segments == kMaxGuideSegments);
     MESSAGE(".vgroom of " << text.size() / 1024 << " KiB, " << stats(back.value()).guides << " guides");
+}
+
+TEST_CASE("groom mimic (ADR-1504): the cranium fit keeps scalp hair off a character's face") {
+    const anatomy::Body body = mimic::generate();
+    const std::vector<float> truth = mimic::scalp_mask(body);
+    // Select the skin the Head joint subtree drives, as a character mesh's head selection does:
+    // it holds the face, jaw and some neck, which drag a plain sphere fit down and forward.
+    std::vector<char> tree(body.joints.size(), 0);
+    for (std::size_t j = 0; j < body.joints.size(); ++j) {
+        for (int k = static_cast<int>(j); k >= 0; k = body.joints[static_cast<std::size_t>(k)].parent) {
+            if (body.joints[static_cast<std::size_t>(k)].name == "Head") {
+                tree[j] = 1;
+                break;
+            }
+        }
+    }
+    std::vector<float> w(body.positions.size(), 0.0f);
+    for (std::size_t v = 0; v < w.size(); ++v)
+        for (std::size_t k = 0; k < body.skin_joints[v].size(); ++k)
+            if (tree[body.skin_joints[v][k]]) w[v] += body.skin_weights[v][k];
+    std::vector<std::uint32_t> idx;
+    for (const auto& p : body.parts)
+        if (p.name == "skin")
+            idx.insert(idx.end(), body.indices.begin() + p.first_index,
+                       body.indices.begin() + p.first_index + p.index_count);
+    auto sel = select_surface(body.positions, body.normals, idx, w, 0.5f);
+    REQUIRE(sel.ok());
+    const Surface& s = sel->surface;
+    float eye_y = 0;
+    for (const auto& j : body.joints)
+        if (j.name.find("Eye") != std::string::npos) eye_y = std::max(eye_y, j.world_position.y);
+    REQUIRE(eye_y > 0);
+
+    struct Score {
+        double outside{0}, inside{0};
+        float hairline{9};
+    };
+    const auto score = [&](const Sphere& sp) {
+        const std::vector<float> m = region_mask(s, Region::Scalp, sp, {0, 0, 1});
+        Score r;
+        for (std::size_t i = 0; i < m.size(); ++i) {
+            const float t = truth[sel->source_vertices[i]];
+            r.inside += std::min(m[i], t);
+            r.outside += std::max(m[i] - t, 0.0f);
+            if (m[i] > 0.5f && s.positions[i].z - sp.centre.z > 0.6f * sp.radius)
+                r.hairline = std::min(r.hairline, s.positions[i].y);
+        }
+        return r;
+    };
+    const Score plain = score(fit_sphere(s.positions));
+    const Score cranium = score(fit_head_sphere(s));
+    MESSAGE("hair outside the scalp " << plain.outside << " -> " << cranium.outside << ", inside " << plain.inside
+                                      << " -> " << cranium.inside << ", front hairline y " << plain.hairline << " -> "
+                                      << cranium.hairline << " (eyes " << eye_y << ")");
+    CHECK(cranium.outside < 0.3 * plain.outside);
+    CHECK(cranium.inside > 0.9 * plain.inside);
+    CHECK(cranium.hairline > eye_y + 0.03f); // above the brows, not down on them
 }

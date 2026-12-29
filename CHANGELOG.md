@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: scalp hair on a character mesh no longer grows on the forehead and brows: its hairline is read from a sphere fitted to the cranium (`fit_head_sphere`), and the scalp there sweeps back off the face (new `Style::sweep`), lies closer and grows denser (ADR-1504).
 - Added: Edit > Drop with Physics (and a Physics panel button) lets the selected props fall and settle onto the level as they would in Play, without entering Play, as one undo step; meshes without colliders count as solid (ADR-1503).
 - Fixed: Studio viewport icons behind a wall or terrain are drawn faded, and clicking there selects the visible mesh in front instead of the hidden light or camera (ADR-1502).
 - Added: point and spot lights cast screen-space contact shadows (Light > Contact Shadows, `contact_shadow_length`), grounding props, feet and clutter near lamps and torches without a shadow map; the nearest two lights that ask get them each frame (ADR-1501).

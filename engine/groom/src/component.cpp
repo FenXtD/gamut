@@ -75,13 +75,19 @@ std::vector<Region> parse_regions(std::string_view list) {
 
 namespace {
 
-Groom grow_regions(const GroomComponent& c, Surface& surface, const Sphere& sphere, Vec3 forward, float size) {
+Groom grow_regions(const GroomComponent& c, Surface& surface, const Sphere& sphere, Vec3 forward, float size,
+                   const Sphere* cranium = nullptr) {
     Groom g;
     g.name = "groom";
     const auto finite_pos = [](float v, float fallback) { return std::isfinite(v) && v > 0 ? v : fallback; };
     std::uint32_t index = 0;
     for (const Region r : parse_regions(c.regions)) {
         Style st = region_style(r);
+        if (r == Region::Scalp && cranium) {
+            // ADR-1504: a character's scalp is swept back off the face, lies closer and grows
+            // denser so the skin does not show through; the procedural head keeps its preset.
+            st.sweep = 0.8f, st.lift = 0.15f, st.density = 100;
+        }
         // Presets are authored for an adult head (~0.11 m); keep proportions on other sizes.
         st.length *= finite_pos(c.length_scale, 1.0f) * size;
         st.guide_spacing *= size;
@@ -94,7 +100,9 @@ Groom grow_regions(const GroomComponent& c, Surface& surface, const Sphere& sphe
             st.curl_radius = c.curl * 0.001f;
             if (st.curl_frequency <= 0) st.curl_frequency = 1.0f / std::max(8.0f * st.curl_radius, 0.004f);
         }
-        surface.mask = region_mask(surface, r, sphere, forward);
+        // ADR-1504: the scalp's hairline is read from the cranium, not from a sphere that the
+        // face, jaw and neck of a mesh head drag down and forward.
+        surface.mask = region_mask(surface, r, r == Region::Scalp && cranium ? *cranium : sphere, forward);
         auto layer = grow_layer(surface, r, st, c.seed * 977u + index++, std::string(region_name(r)));
         if (!layer) {
             GAMUT_LOG_WARN("groom", "groom region {}: {}", region_name(r), layer.error().message);
@@ -123,7 +131,8 @@ Groom build_surface_groom(const GroomComponent& c, const Surface& surface, Vec3 
     if (!(sphere.radius > 0) || !std::isfinite(sphere.radius)) return {};
     const float fl = length(forward);
     const Vec3 fwd = fl > 1e-6f && std::isfinite(fl) ? forward * (1.0f / fl) : Vec3{0, 0, 1};
-    return grow_regions(c, s, sphere, fwd, std::clamp(sphere.radius / 0.11f, 0.25f, 4.0f));
+    const Sphere cranium = fit_head_sphere(s);
+    return grow_regions(c, s, sphere, fwd, std::clamp(sphere.radius / 0.11f, 0.25f, 4.0f), &cranium);
 }
 
 Lod select_lod(float pixels, float quality, std::uint32_t full_segments) {
