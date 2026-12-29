@@ -15946,3 +15946,15 @@ Alternatives considered: the MSVC 14.44 toolset on windows-2022 or `-T v143` (Ga
 Evidence: experiment run 52418755722 built only gamut_editor_tests on windows-latest in Release from the same commit. The unchanged build crashed in the same place, so did RelWithDebInfo; the build with `GAMUT_PCH=OFF` compiled and linked gamut_editor_tests.exe.
 
 Consequences: on Windows the editor tests compile every file from editor.hpp and the standard headers, which makes that target slower to build. Other targets keep their precompiled headers.
+
+### ADR-1496: the Anatomy generation budget is relaxed in Debug builds
+
+Status: Accepted
+
+Context: "Anatomy: a body generates within the performance budget" checks 250 ms per body, or 2500 ms in sanitizer builds. Its comment says Debug builds are far slower, but the check only looked at sanitizers. In Gamut CI runs 52430624529 and 52430622155 (the 0.4.0 release commit) the Windows Debug job measured 307 ms and 287 ms per body beside the other suites and failed; the same case passed in the run before.
+
+Decision: the 250 ms budget applies when NDEBUG is defined and the build is not sanitized, as the MIMIC asset-load budget in mimic_tests.cpp already does; other builds get 2500 ms.
+
+Alternatives considered: moving the case into the serial anatomy timing run (it would still be an unoptimised measurement, and it would add minutes to the serial part of the Debug lanes).
+
+Consequences: Debug builds still catch regressions of ten times or more; the Release and release-build runs keep the tight budget.

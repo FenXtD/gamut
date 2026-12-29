@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: the Gamut Anatomy generation budget test no longer fails Windows Debug CI; unoptimised builds get the same slow budget as sanitizer builds (ADR-1496).
+
 ## [0.4.0] - 2026-12-29
 
 - Fixed: the Windows Release CI and release builds no longer stop on a CL.exe crash in the Studio tests; on MSVC they are compiled without a precompiled header (ADR-1495).

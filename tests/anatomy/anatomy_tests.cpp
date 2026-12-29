@@ -320,7 +320,13 @@ TEST_CASE("Anatomy: a body generates within the performance budget") {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / kBodies;
     MESSAGE("anatomy: " << ms << " ms per body");
     // Debug and sanitizer builds are far slower; the budget guards against regressions in kind.
-    CHECK(ms < (GAMUT_TEST_SANITIZED ? 2500.0 : 250.0));
+    // ADR-1496: Debug (no NDEBUG) gets the slow budget too; Windows Debug CI measured 307 ms.
+#if defined(NDEBUG) && !GAMUT_TEST_SANITIZED
+    constexpr double kBudgetMs = 250.0;
+#else
+    constexpr double kBudgetMs = 2500.0;
+#endif
+    CHECK(ms < kBudgetMs);
 }
 
 TEST_CASE("Anatomy: tape measurements are plausible and follow the sliders") {
