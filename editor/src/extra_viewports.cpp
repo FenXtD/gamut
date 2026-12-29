@@ -500,10 +500,25 @@ void Editor::draw_extra_viewports() {
             v.screen_size = size;
             v.drawn = true;
             // The transform gizmo takes clicks on its handles before picking and navigation.
+            bool handle_click = false;
             with_extra_camera(i, [&] {
-                gizmo_viewport({origin.x, origin.y}, size, hovered, false, i);
+                // A joint handle or spline point under the pointer wins over the transform gizmo, as in the main view.
+                bool joint_hot = joint_drag_.has_value() || spline_drag_.has_value();
+                if (!joint_hot && hovered && !gizmo_dragging() && play_state_ == PlayState::Editing) {
+                    const math::Vec2 mp{io.MousePos.x - origin.x, io.MousePos.y - origin.y};
+                    joint_hot = joint_gizmo_hover(mp, size) != joint_gizmo::Part::None || spline_point_hover(mp, size) >= 0;
+                }
+                gizmo_viewport({origin.x, origin.y}, size, hovered, joint_hot, i);
+                // Spline points, the joint gizmo and plugin handles work here too (ADR-1520); the
+                // view whose click starts a drag drives it.
+                const bool usable = hovered && gizmo_click_view_ != i && !gizmo_dragging() && extra_gizmo_hot_[i] == gizmo::Handle::None &&
+                                    !io.KeyAlt && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+                handle_click = spline_point_viewport({origin.x, origin.y}, size, usable, i);
+                handle_click = joint_gizmo_viewport({origin.x, origin.y}, size, usable && !handle_click && !spline_drag_, i) || handle_click;
+                handle_click = plugin_handle_viewport({origin.x, origin.y}, size, usable && !handle_click && !spline_drag_ && !joint_drag_, i) ||
+                               handle_click;
             });
-            if (gizmo_click_view_ == i) v.gizmo_click = true;
+            if (gizmo_click_view_ == i || (handle_click && handle_drag_view_ == i)) v.gizmo_click = true;
             if (play_state_ == PlayState::Editing || play_state_ == PlayState::Paused) {
                 if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) ImGui::SetWindowFocus();
                 // A click without a drag selects what is under the pointer (Ctrl/Shift adds).

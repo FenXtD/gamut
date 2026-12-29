@@ -428,3 +428,82 @@ TEST_CASE("editor: a dropped asset lands under the pointer, resting on the surfa
     REQUIRE_FALSE(f.is_null());
     CHECK(s.world().get<Transform>(f)->position.x == doctest::Approx(60.0f));
 }
+
+TEST_CASE("editor: spline points and joint handles drag in an extra viewport (ADR-1520)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Handles", "Handles", "empty").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.active_scene();
+    const Entity road = s.create("Road");
+    s.world().get<Transform>(road)->position = {0, 0, -3};
+    auto& sp = s.world().add<gameplay::SplineComponent>(road);
+    sp.points = {{-2, 0, 0}, {2, 0, 0}};
+    sp.type = gameplay::SplineType::Linear;
+    const Entity door = s.create("Door");
+    s.world().get<Transform>(door)->position = {0, 0, 2};
+    s.world().add<physics::JointComponent>(door).type = physics::JointComponent::Type::Point;
+    s.update_transforms();
+    ed.gizmo_settings().snap = false;
+
+    ed.set_extra_viewport_open(0, true);
+    ed.set_extra_viewport_view(0, editor::ViewportView::Top);
+    editor::EditorCamera c = *ed.extra_viewport_camera(0);
+    c.target = {0, 0, -0.5f};
+    c.distance = 12.0f;
+    ed.set_extra_viewport_camera(0, c);
+    h.frames(3);
+    const auto rect = ed.extra_viewport_screen_rect(0);
+    REQUIRE(rect);
+    const math::Vec2 size{(*rect)[2], (*rect)[3]};
+    ImGuiIO& io = ImGui::GetIO();
+    // Drags from world `from` to world `to` with the real mouse in the Top view.
+    const auto drag = [&](math::Vec3 from, math::Vec3 to) {
+        const auto a = ed.extra_viewport_project(0, from, size), b = ed.extra_viewport_project(0, to, size);
+        REQUIRE(a);
+        REQUIRE(b);
+        const float x0 = (*rect)[0] + a->x, y0 = (*rect)[1] + a->y, x1 = (*rect)[0] + b->x, y1 = (*rect)[1] + b->y;
+        io.AddMousePosEvent(x0, y0);
+        h.frames(1);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        h.frames(1);
+        for (int k = 1; k <= 4; ++k) {
+            io.AddMousePosEvent(x0 + (x1 - x0) * float(k) / 4.0f, y0 + (y1 - y0) * float(k) / 4.0f);
+            h.frames(1);
+        }
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        h.frames(1);
+        io.AddMousePosEvent(-1000, -1000);
+        h.frames(1);
+    };
+
+    // The spline's second point moves 1 m along X in the Top view; the selection stays.
+    ed.select(road);
+    h.frames(1);
+    const std::size_t undo0 = ed.undo_stack().position();
+    drag({2, 0, -3}, {3, 0, -3});
+    const auto& pts = s.world().get<gameplay::SplineComponent>(road)->points;
+    MESSAGE("spline point at x=" << pts[1].x);
+    CHECK(pts[1].x == doctest::Approx(3.0f).epsilon(0.03));
+    CHECK(std::abs(pts[1].z) < 0.05f);
+    CHECK(pts[0] == math::Vec3{-2, 0, 0});
+    CHECK(ed.selected() == road);
+    CHECK(s.world().get<Transform>(road)->position == math::Vec3{0, 0, -3});
+    REQUIRE(ed.undo_stack().position() == undo0 + 1);
+
+    // The joint anchor sits on the transform gizmo's pivot; the joint handle wins and moves.
+    ed.select(door);
+    ed.gizmo_settings().mode = editor::gizmo::Mode::Translate;
+    h.frames(1);
+    drag({0, 0, 2}, {0, 0, 1});
+    const auto* j = s.world().get<physics::JointComponent>(door);
+    MESSAGE("anchor at z=" << j->anchor.z);
+    CHECK(j->anchor.z == doctest::Approx(-1.0f).epsilon(0.03));
+    CHECK(s.world().get<Transform>(door)->position == math::Vec3{0, 0, 2});
+    REQUIRE(ed.undo_stack().position() == undo0 + 2);
+    CHECK(ed.undo_stack().commands()[ed.undo_stack().position() - 1].label == "Move Joint Anchor");
+    ed.undo();
+    CHECK(s.world().get<physics::JointComponent>(door)->anchor == math::Vec3{});
+}

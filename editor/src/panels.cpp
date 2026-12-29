@@ -1783,12 +1783,13 @@ void Editor::draw_viewport() {
                                (terrain_tool_ && !two_d && !terrain_target().is_null())) &&
                               !ImGui::GetIO().KeyAlt;
         // The transform gizmo takes clicks on its handles before camera navigation and picking.
-        // A joint handle under the pointer (ADR-1519) wins over the transform gizmo: the anchor
-        // usually sits on the pivot and a hinge axis along an arrow.
-        bool joint_hot = joint_drag_.has_value();
+        // A joint handle (ADR-1519) or spline point (ADR-1520) under the pointer wins over the
+        // transform gizmo: the anchor usually sits on the pivot, a hinge axis or a point on an arrow.
+        bool joint_hot = joint_drag_.has_value() || spline_drag_.has_value();
         if (!joint_hot && hovered && !painting && !gizmo_dragging() && play_state_ == PlayState::Editing) {
             const ImVec2 mp = ImGui::GetIO().MousePos;
-            joint_hot = joint_gizmo_hover({mp.x - origin.x, mp.y - origin.y}, {avail.x, avail.y}) != joint_gizmo::Part::None;
+            joint_hot = joint_gizmo_hover({mp.x - origin.x, mp.y - origin.y}, {avail.x, avail.y}) != joint_gizmo::Part::None ||
+                        spline_point_hover({mp.x - origin.x, mp.y - origin.y}, {avail.x, avail.y}) >= 0; // ADR-1520
         }
         gizmo_viewport({origin.x, origin.y}, {avail.x, avail.y}, hovered, painting || joint_hot);
         {

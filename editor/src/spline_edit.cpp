@@ -222,7 +222,7 @@ void Editor::spline_point_cancel() {
     else sc->points[static_cast<std::size_t>(d.index)] = d.original;
 }
 
-bool Editor::spline_point_viewport(math::Vec2 origin, math::Vec2 size, bool usable) {
+bool Editor::spline_point_viewport(math::Vec2 origin, math::Vec2 size, bool usable, int view) {
     ImGuiIO& io = ImGui::GetIO();
     const math::Vec2 mouse{io.MousePos.x - origin.x, io.MousePos.y - origin.y};
     if (play_state_ != PlayState::Editing) {
@@ -230,14 +230,15 @@ bool Editor::spline_point_viewport(math::Vec2 origin, math::Vec2 size, bool usab
         return false;
     }
     bool consumed = false;
-    if (spline_drag_) {
+    if (spline_drag_ && handle_drag_view_ == view) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) spline_point_cancel();
         else if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) spline_point_drag(mouse, size, io.KeyCtrl, io.KeyShift);
         else spline_point_release();
         consumed = true;
-    } else if (usable && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    } else if (!spline_drag_ && usable && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const SplinePointClick click = io.KeyCtrl ? SplinePointClick::Delete : io.KeyShift ? SplinePointClick::Insert : SplinePointClick::Move;
         consumed = spline_point_press(mouse, size, click);
+        if (consumed) handle_drag_view_ = view;
         // A plain click on empty space clears the highlighted point (the click then selects).
         if (!consumed) spline_point_selected_ = -1;
     }
@@ -245,13 +246,13 @@ bool Editor::spline_point_viewport(math::Vec2 origin, math::Vec2 size, bool usab
     scene::Entity e;
     const auto* sc = editable_spline(*this, e);
     if (!sc) return consumed;
-    const gizmo::View view = gizmo_view(size);
+    const gizmo::View gv = gizmo_view(size);
     const math::Mat4 world = active_scene().world_matrix(e);
-    const int hot = spline_drag_ ? spline_drag_->index : usable ? spline_edit::pick_point(view, world, *sc, mouse) : -1;
+    const int hot = spline_drag_ ? spline_drag_->index : usable ? spline_edit::pick_point(gv, world, *sc, mouse) : -1;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(origin.x, origin.y), ImVec2(origin.x + size.x, origin.y + size.y), true);
     for (std::size_t i = 0; i < sc->points.size(); ++i) {
-        const auto p = view.project(world.transform_point(sc->points[i]));
+        const auto p = gv.project(world.transform_point(sc->points[i]));
         if (!p) continue;
         const ImVec2 c(origin.x + p->x, origin.y + p->y);
         const bool is_hot = static_cast<int>(i) == hot, is_sel = static_cast<int>(i) == spline_point_selected_;
@@ -259,8 +260,8 @@ bool Editor::spline_point_viewport(math::Vec2 origin, math::Vec2 size, bool usab
         dl->AddCircle(c, is_hot ? 6.5f : 4.5f, IM_COL32(20, 20, 24, 220), 0, 1.5f);
     }
     if (!spline_drag_ && usable && hot < 0 && io.KeyShift) {
-        if (const auto ins = spline_edit::pick_insert(view, world, *sc, mouse)) {
-            if (const auto p = view.project(world.transform_point(ins->local))) {
+        if (const auto ins = spline_edit::pick_insert(gv, world, *sc, mouse)) {
+            if (const auto p = gv.project(world.transform_point(ins->local))) {
                 const ImVec2 c(origin.x + p->x, origin.y + p->y);
                 dl->AddCircle(c, 6.0f, IM_COL32(255, 230, 150, 255), 0, 2.0f);
                 dl->AddLine(ImVec2(c.x - 3, c.y), ImVec2(c.x + 3, c.y), IM_COL32(255, 230, 150, 255), 2.0f);

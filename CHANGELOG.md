@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: spline points, the joint gizmo and plugin gizmo handles can be dragged in Viewport 2-4 and Quad View, and a spline point or joint handle under the pointer now takes the click before the transform gizmo's arrows (ADR-1520).
 - Added: a joint gizmo; the selected Joint or Joint2D is drawn in the viewport with a link to its connected body and handles to drag its anchor, a distance joint's connected anchor, the hinge or slide axis and the angle or slide limits, each one undo step (ADR-1519).
 - Added: opening a nested prefab in prefab mode goes a level deeper instead of replacing the open prefab; the outer prefab keeps its unsaved edits, undo history, selection and camera, Back returns to it with its instances of saved prefabs updated, the stage bar shows the whole path, and Save All saves every level (ADR-1518).
 - Changed: a model or prefab dragged onto any viewport lands under the pointer with its bounds resting on the mesh or terrain there, or on the ground plane when nothing is hit, instead of at the camera's focus point (ADR-1517).

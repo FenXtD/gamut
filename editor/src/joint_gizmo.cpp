@@ -377,7 +377,7 @@ void Editor::joint_gizmo_cancel() {
     else if (auto* j2 = s.world().get<physics::Joint2DComponent>(e)) *j2 = d.original2;
 }
 
-bool Editor::joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usable) {
+bool Editor::joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usable, int view) {
     ImGuiIO& io = ImGui::GetIO();
     const math::Vec2 mouse{io.MousePos.x - origin.x, io.MousePos.y - origin.y};
     if (play_state_ != PlayState::Editing) {
@@ -385,24 +385,25 @@ bool Editor::joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usabl
         return false;
     }
     bool consumed = false;
-    if (joint_drag_) {
+    if (joint_drag_ && handle_drag_view_ == view) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) joint_gizmo_cancel();
         else if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) joint_gizmo_drag(mouse, size, io.KeyCtrl, io.KeyShift);
         else joint_gizmo_release();
         consumed = true;
-    } else if (usable && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    } else if (!joint_drag_ && usable && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         consumed = joint_gizmo_press(mouse, size);
+        if (consumed) handle_drag_view_ = view;
     }
     const auto t = joint_gizmo_target(size);
     if (!t) return consumed;
     const joint_gizmo::Shape& sh = t->shape;
-    const gizmo::View view = gizmo_view(size);
+    const gizmo::View gv = gizmo_view(size);
     using P = joint_gizmo::Part;
-    const P hot = joint_drag_ ? joint_drag_->part : usable ? joint_gizmo::pick(view, sh, mouse) : P::None;
+    const P hot = joint_drag_ ? (handle_drag_view_ == view ? joint_drag_->part : P::None) : usable ? joint_gizmo::pick(gv, sh, mouse) : P::None;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(origin.x, origin.y), ImVec2(origin.x + size.x, origin.y + size.y), true);
     const auto px = [&](math::Vec3 w) -> std::optional<ImVec2> {
-        const auto p = view.project(w);
+        const auto p = gv.project(w);
         if (!p) return std::nullopt;
         return ImVec2(origin.x + p->x, origin.y + p->y);
     };

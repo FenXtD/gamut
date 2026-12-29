@@ -16281,3 +16281,17 @@ Alternatives considered: A separate Edit Joint mode toggled from the Inspector, 
 Evidence: `editor: the joint gizmo drags a joint's anchor, axis and limits in the viewport with undo (ADR-1519)` in tests/editor/editor_tests.cpp (lavapipe) drags a hinge anchor 1 m along X (local anchor x within 2 % of 1.0) and undoes it, moves the max limit from 60 to 90 degrees and the min from -30 to -45 round the arc, checks the min cannot pass zero, turns the axis towards +X (x > 0.8, still unit length) with the expected undo labels, checks that cancel restores the joint and records nothing, and checks the distance-joint and 2D revolute and prismatic math. The spline, plugin handle, gizmo and viewport tests still pass (21 cases, 774 assertions).
 
 Consequences: The gizmo works in the main viewport only, as spline points and plugin handles do. Distance min and max, springs and motors stay Inspector fields.
+
+### ADR-1520: Spline points, joint handles and plugin handles in every viewport
+
+Status: Accepted
+
+Context: The transform gizmo, box selection and asset drops worked in Viewport 2-4 and Quad View (ADR-1514, ADR-1516), but spline points (ADR-0598), plugin gizmo handles (ADR-1071) and the new joint gizmo (ADR-1519) were driven only by the main viewport. In a Top view, the natural place to lay out a road, they did nothing. In every view, a spline point or joint anchor that sat on one of the transform gizmo's arrows (a joint anchor at the default origin is always on the pivot) could not be grabbed, because the gizmo took the click first.
+
+Decision: The three handle tools take the view they are drawn in (-1 for the main viewport) and record it in `handle_drag_view_` when a press starts a drag. Only that view drives the drag; the others still draw the handles. Each extra view runs the tools inside `with_extra_camera` after its transform gizmo, so picking and the drag plane use that view's camera, and a click a tool takes counts as a gizmo click there (no selection, box select or navigation). In the main viewport and the extra views alike, a joint handle or spline point under the pointer, or one being dragged, turns the transform gizmo off for that frame, so the smaller handle wins where they overlap.
+
+Alternatives considered: A per-view copy of each drag state, which allows nothing the shared state with an owner does not, since there is one mouse. Leaving the gizmo first and offsetting handles that overlap it, which moves the handle away from the point it edits.
+
+Evidence: `editor: spline points and joint handles drag in an extra viewport (ADR-1520)` in tests/editor/viewport_tests.cpp drives the real mouse in a Top view: a spline point on the gizmo's X arrow moves from x = 2 to 2.989 (1 m asked) while the entity stays put and stays selected, and a Point joint's anchor on the gizmo pivot moves to z = -1.034 (-1 asked) as one "Move Joint Anchor" undo step, which undo restores. All 24 viewport, gizmo, spline, plugin and extra-viewport cases pass (1014 assertions, lavapipe).
+
+Consequences: The terrain and tile brushes remain main-viewport only. With a spline selected, its points take clicks before the transform arrows they overlap; drag the arrow away from a point, or the entity in the Hierarchy, to move the whole spline.

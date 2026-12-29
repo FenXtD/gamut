@@ -412,7 +412,7 @@ void Editor::plugin_handle_cancel() {
     if (json::Value* slot = plugin_slot(s, s.find(d.entity), d.component)) write_point(*slot, d.key, d.original);
 }
 
-bool Editor::plugin_handle_viewport(math::Vec2 origin, math::Vec2 size, bool usable) {
+bool Editor::plugin_handle_viewport(math::Vec2 origin, math::Vec2 size, bool usable, int view) {
     ImGuiIO& io = ImGui::GetIO();
     const math::Vec2 mouse{io.MousePos.x - origin.x, io.MousePos.y - origin.y};
     if (play_state_ != PlayState::Editing) {
@@ -420,20 +420,21 @@ bool Editor::plugin_handle_viewport(math::Vec2 origin, math::Vec2 size, bool usa
         return false;
     }
     bool consumed = false;
-    if (plugin_handle_drag_) {
+    if (plugin_handle_drag_ && handle_drag_view_ == view) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) plugin_handle_cancel();
         else if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) plugin_handle_drag(mouse, size);
         else plugin_handle_release();
         consumed = true;
-    } else if (usable && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    } else if (!plugin_handle_drag_ && usable && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         consumed = plugin_handle_press(mouse, size, io.KeyShift);
+        if (consumed) handle_drag_view_ = view;
     }
     if (plugin_handles_.empty()) return consumed;
-    const gizmo::View view = gizmo_view(size);
+    const gizmo::View gv = gizmo_view(size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(origin.x, origin.y), ImVec2(origin.x + size.x, origin.y + size.y), true);
     for (const PluginHandle& h : plugin_handles_) {
-        const auto p = view.project(h.world);
+        const auto p = gv.project(h.world);
         if (!p) continue;
         const bool active = plugin_handle_drag_ && plugin_handle_drag_->entity == h.entity && plugin_handle_drag_->component == h.component &&
                             plugin_handle_drag_->key == h.key;

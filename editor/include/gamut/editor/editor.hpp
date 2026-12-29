@@ -4920,7 +4920,7 @@ private:
         std::vector<EntityState> before;
     };
     std::optional<JointDrag> joint_drag_;
-    bool joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usable);
+    bool joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usable, int view = -1);
     struct PluginHandleDrag {
         Uuid entity;
         std::string component, key;
@@ -4930,10 +4930,13 @@ private:
     };
     std::optional<PluginHandleDrag> plugin_handle_drag_;
     std::vector<PluginHandle> plugin_handles_;
-    bool plugin_handle_viewport(math::Vec2 origin, math::Vec2 size, bool usable);
+    bool plugin_handle_viewport(math::Vec2 origin, math::Vec2 size, bool usable, int view = -1);
     int spline_point_selected_{-1};
     // Handles the viewport pointer for spline points; true when it took the click.
-    bool spline_point_viewport(math::Vec2 origin, math::Vec2 size, bool usable);
+    bool spline_point_viewport(math::Vec2 origin, math::Vec2 size, bool usable, int view = -1);
+    // The view (-1 main, else an extra viewport) whose click started the spline-point, joint or
+    // plugin handle drag (ADR-1520); only that view drives it.
+    int handle_drag_view_{-1};
     // Height of the tool bar above the viewport image and width of its gizmo strip (ADR-0402).
     float viewport_bar_height() const;
     float gizmo_strip_width() const;
