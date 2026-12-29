@@ -543,44 +543,87 @@ struct AtlasLook {
 // tips are in the texture and the part's base colour is white). v runs root (0) to tip (1).
 std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, const AtlasLook& L) {
     const int W = int(size), H = int(size), cw = W / kVariants;
-    std::vector<float> a(std::size_t(W * H), 0.0f), wsum(std::size_t(W * H), 0.0f);
+    // Premultiplied colour and coverage, composited back to front (ADR-1512).
+    std::vector<float> a(std::size_t(W * H), 0.0f);
     std::vector<Vec3> col(std::size_t(W * H), Vec3{0, 0, 0});
     std::uint32_t s = 0x6A1Bu ^ (seed * 2654435761u);
     const auto lin = [](Vec3 c) { return Vec3{std::max(c.x, 0.0f), std::max(c.y, 0.0f), std::max(c.z, 0.0f)}; };
+    // Gaussian by Box-Muller, for the log-normal strand widths.
+    const auto gauss = [&] {
+        const float u1 = std::max(frand(s), 1e-6f), u2 = frand(s);
+        return std::sqrt(-2.0f * std::log(u1)) * std::cos(6.2831853f * u2);
+    };
+    struct Strand {
+        float x0, amp, freq, ph, drift, v0, v1, w0, depth, pull, cx, camp, cph;
+        Vec3 base;
+    };
     for (int var = 0; var < kVariants; ++var) {
         const int strands = int(float(cw) * 1.1f); // dense enough that the alpha test leaves no pinholes (ADR-0676)
+        // Clumps (ADR-1512): real hair gathers into strands of many fibres that part from each
+        // other toward the ends, so each variant has a dozen or so clump centres that its fibres
+        // converge on from the root out, leaving darker gaps between them. Each clump meanders a
+        // little on its own.
+        const int nclump = 8 + int(6.0f * frand(s));
+        std::array<float, 16> cxs{}, camps{}, cphs{};
+        for (std::size_t q = 0; q < std::size_t(nclump); ++q) {
+            cxs[q] = (0.08f + 0.84f * (float(q) + 0.3f + 0.4f * frand(s)) / float(nclump)) * float(cw);
+            camps[q] = (0.5f + 1.5f * frand(s)) * float(cw) / 128.0f;
+            cphs[q] = 6.28f * frand(s);
+        }
+        std::vector<Strand> v;
+        v.reserve(std::size_t(strands));
         for (int k = 0; k < strands; ++k) {
-            const float x0 = (0.06f + 0.88f * frand(s)) * float(cw);
-            const float amp = (0.5f + 2.5f * frand(s) + 6.0f * L.wave) * float(cw) / 128.0f, freq = 1.0f + 3.0f * frand(s) + 4.0f * L.wave, ph = 6.28f * frand(s);
-            const float drift = (frand(s) - 0.5f) * (0.12f + 0.3f * L.frizz) * float(cw);
-            const float v0 = 0.12f * frand(s) * frand(s), v1 = 0.45f + 0.55f * std::sqrt(frand(s)); // staggered ends hide card edges
-            const float w0 = (0.7f + 0.8f * frand(s)) * float(cw) / 128.0f;
+            Strand h{};
+            h.x0 = (0.06f + 0.88f * frand(s)) * float(cw);
+            h.amp = (0.5f + 2.5f * frand(s) + 6.0f * L.wave) * float(cw) / 128.0f, h.freq = 1.0f + 3.0f * frand(s) + 4.0f * L.wave, h.ph = 6.28f * frand(s);
+            h.drift = (frand(s) - 0.5f) * (0.12f + 0.3f * L.frizz) * float(cw);
+            // Staggered ends hide card edges; a third of the strands also start further along, so
+            // the card's root is a thinning fringe of hairs rather than a hard full-coverage line.
+            const float late = frand(s) < 0.33f ? 0.28f * frand(s) : 0.0f;
+            h.v0 = 0.12f * frand(s) * frand(s) + late, h.v1 = 0.45f + 0.55f * std::sqrt(frand(s));
+            // Widths spread log-normally (sigma 0.25) about the old mean.
+            h.w0 = 1.1f * std::exp(0.25f * gauss()) * float(cw) / 128.0f;
             const float bright = 0.8f + 0.3f * frand(s);
-            Vec3 base = L.color * bright;
+            h.base = L.color * bright;
             // Grey and white strands: unpigmented keratin, slightly warm. White reads far stronger
             // than its share, so the fraction follows grey^2.2 ("salt and pepper" at 0.5).
             if (frand(s) < std::pow(L.grey, 2.2f)) {
                 const float g = 0.16f + 0.32f * frand(s);
-                base = Vec3{g, g * 0.97f, g * 0.92f};
+                h.base = Vec3{g, g * 0.97f, g * 0.92f};
             }
-            for (int y = int(v0 * float(H)); y < int(v1 * float(H)); ++y) {
-                const float v = float(y) / float(H), t = (v - v0) / (v1 - v0);
-                const float xc = float(var * cw) + x0 + amp * std::sin(6.2832f * freq * v + ph) + drift * v;
-                const float w = w0 * (1.0f - 0.65f * t * t), half = 0.5f * w;
-                float shade = (0.85f + 0.15f * smooth(0.0f, 0.1f, v)) * (1.0f - (0.6f * L.roots) * (1.0f - smooth(0.05f, 0.3f, v)));
-                Vec3 c = base * shade;
-                const float tip = smooth(0.45f, 1.0f, v);
-                if (L.tips > 0) c = c + (base * 1.8f + Vec3{0.10f, 0.08f, 0.05f} - c) * (L.tips * tip * 0.8f);
+            // Depth through the card: strands lower in the stack are shadowed by the ones above
+            // (strand-to-strand occlusion), so the gaps between front strands read darker.
+            h.depth = frand(s);
+            int q = 0;
+            float best = 1e9f;
+            for (int c = 0; c < nclump; ++c)
+                if (const float d = std::abs(cxs[std::size_t(c)] - h.x0); d < best) best = d, q = c;
+            h.cx = cxs[std::size_t(q)], h.camp = camps[std::size_t(q)], h.cph = cphs[std::size_t(q)];
+            h.pull = (0.25f + 0.5f * frand(s)) * (1.0f - 0.5f * L.frizz) * (frand(s) < 0.1f ? 0.2f : 1.0f); // a few loose strands
+            v.push_back(h);
+        }
+        std::sort(v.begin(), v.end(), [](const Strand& p, const Strand& q) { return p.depth < q.depth; });
+        for (const Strand& h : v) {
+            const float occl = 0.62f + 0.38f * h.depth;
+            for (int y = int(h.v0 * float(H)); y < int(h.v1 * float(H)); ++y) {
+                const float vv = float(y) / float(H), t = (vv - h.v0) / (h.v1 - h.v0);
+                const float own = h.x0 + h.amp * std::sin(6.2832f * h.freq * vv + h.ph) + h.drift * vv;
+                const float clump = h.cx + h.camp * std::sin(6.2832f * 1.5f * vv + h.cph) + h.drift * vv;
+                const float xc = float(var * cw) + own + (clump - own) * (h.pull * smooth(0.08f, 0.8f, vv));
+                const float w = h.w0 * (1.0f - 0.65f * t * t), half = 0.5f * w;
+                float shade = (0.85f + 0.15f * smooth(0.0f, 0.1f, vv)) * (1.0f - (0.6f * L.roots) * (1.0f - smooth(0.05f, 0.3f, vv)));
+                Vec3 c = h.base * shade;
+                const float tip = smooth(0.45f, 1.0f, vv);
+                if (L.tips > 0) c = c + (h.base * 1.8f + Vec3{0.10f, 0.08f, 0.05f} - c) * (L.tips * tip * 0.8f);
                 else if (L.tips < 0) c = c * (1.0f + 0.6f * L.tips * tip);
-                c = lin(c);
+                c = lin(c) * occl;
                 for (int x = int(xc - half - 1); x <= int(xc + half + 1); ++x) {
                     if (x < var * cw || x >= (var + 1) * cw) continue;
                     const float cov = std::clamp(half + 0.5f - std::abs(float(x) + 0.5f - xc), 0.0f, 1.0f) * (1.0f - 0.35f * smooth(0.8f, 1.0f, t));
                     if (cov <= 0) continue;
                     const std::size_t i = std::size_t(y) * std::size_t(W) + std::size_t(x);
-                    a[i] = 1.0f - (1.0f - a[i]) * (1.0f - cov);
-                    col[i] = col[i] + c * cov;
-                    wsum[i] += cov;
+                    a[i] = a[i] * (1.0f - cov) + cov;
+                    col[i] = col[i] * (1.0f - cov) + c * cov;
                 }
             }
         }
@@ -593,7 +636,7 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
     };
     for (std::size_t i = 0; i < a.size(); ++i) {
         // Empty texels keep the mean hair colour so filtering at strand edges does not darken.
-        const Vec3 c = wsum[i] > 0 ? col[i] / wsum[i] : L.color * 0.9f;
+        const Vec3 c = a[i] > 1e-4f ? col[i] / a[i] : L.color * 0.8f;
         rgba[4 * i] = enc(c.x), rgba[4 * i + 1] = enc(c.y), rgba[4 * i + 2] = enc(c.z);
         rgba[4 * i + 3] = std::uint8_t(std::lround(std::clamp(a[i], 0.0f, 1.0f) * 255.0f));
     }

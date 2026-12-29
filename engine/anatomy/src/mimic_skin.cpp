@@ -1127,6 +1127,42 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
     std::vector<float> scalp;
     if (find_part(b, "hair_scalp")) scalp = scalp_mask(b);
     const Vec3 hair_tone = Vec3{look.hair_color[0], look.hair_color[1], look.hair_color[2]} * 0.55f;
+    // Hairline hairs (ADR-1515): in the scalp mask's soft band the tone is no longer a smooth
+    // stain but individual fine hairs painted into the albedo, rooted at a density that follows
+    // the mask and growing up and back from the face, so the skin shows between them and the
+    // hairline thins out hair by hair into the forehead as a real one does.
+    detail::FacePoints hfp;
+    const bool hairline_hairs = !scalp.empty() && detail::mimic_face_points(b, hfp);
+    const auto hairline_cover = [&](Vec3 p, float footprint, float density) {
+        if (!hairline_hairs || density <= 0) return 0.0f;
+        const float q = 1.0f / hfp.mm;
+        // Columns of constant azimuth about the head's vertical axis (through the ears), hairs
+        // running up them: across = arc length (mm) at an 80 mm radius, along = height (mm).
+        const float across = 80.0f * std::atan2(p.x - hfp.eyes.x, p.z - hfp.ear_z), along = (p.y - hfp.eyes.y) * q;
+        const float fmm = footprint * q, pitch = 0.32f, cell = 1.0f, w = 0.07f, ew = std::max(w, 1.2f * fmm);
+        const float cc = std::floor(across / pitch);
+        float cover = 0;
+        for (int dc = -1; dc <= 1; ++dc) {
+            const float col = cc + float(dc);
+            for (int k = 0; k <= 4; ++k) { // roots in this cell or up to four cells below
+                const float row = std::floor(along / cell) - float(k);
+                std::uint32_t h = std::uint32_t(int(col)) * 73856093u ^ std::uint32_t(int(row)) * 19349663u ^ (std::uint32_t(look.seed) * 83492791u) ^ 0xA17Eu;
+                const auto rnd = [&h] {
+                    h ^= h >> 16, h *= 0x7FEB352Du, h ^= h >> 15, h *= 0x846CA68Bu, h ^= h >> 16;
+                    return float(h & 0xFFFFu) / 65535.0f;
+                };
+                if (rnd() > density) continue;
+                const float r0 = (row + rnd()) * cell, len = 2.0f + 3.0f * rnd();
+                const float x0 = (col + 0.2f + 0.6f * rnd()) * pitch, lean = (rnd() - 0.5f) * 0.5f; // mm across per mm up
+                const float t = (along - r0) / len;
+                if (t < 0 || t > 1) continue;
+                const float d = std::abs(across - (x0 + lean * (along - r0)));
+                const float taper = 1.0f - 0.6f * t;
+                cover = std::max(cover, (w * taper / ew) * std::clamp(1.0f - d / ew, 0.0f, 1.0f));
+            }
+        }
+        return cover;
+    };
     // Under a beard (ADR-0638) the skin takes the same dark tone, weaker, so the gaps between
     // beard cards read as dense hair instead of pale skin.
     detail::FacePoints fp;
@@ -1227,8 +1263,13 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                     if (!scalp.empty()) {
                         const float sm = scalp[i0] * w0 + scalp[i1] * w1 + scalp[i2] * w2;
                         if (sm > 0) {
-                            s.albedo = lerp(s.albedo, hair_tone, 0.98f * sm); // 0.9 left a mid-brown scalp under black hair
-                            s.roughness = lerp(s.roughness, 0.6f, sm);
+                            // Solid tone only where the hair is dense (0.9 left a mid-brown scalp
+                            // under black hair); the soft band gets single hairs (ADR-1515).
+                            const float solid = hairline_hairs ? smooth(0.8f, 1.0f, sm) : sm;
+                            s.albedo = lerp(s.albedo, hair_tone, 0.98f * solid);
+                            const float hc = hairline_cover(p, footprint, smooth(0.0f, 0.8f, sm));
+                            if (hc > 0) s.albedo = lerp(s.albedo, hair_tone, std::min(hc, 1.0f));
+                            s.roughness = lerp(s.roughness, 0.6f, std::max(solid, hc));
                         }
                     }
                     if (beard) {

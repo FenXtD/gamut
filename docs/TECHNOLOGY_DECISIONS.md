@@ -16211,3 +16211,17 @@ Evidence: `gamut_editor_tests -tc="*transform gizmo drags*"` drives the real mou
 
 Consequences: Quad View and the extra views are usable for placing things, not just looking. Box selection, drag-and-drop placement, spline and plugin handles and the terrain and tile brushes are still main-viewport only.
 
+### ADR-1515: MIMIC card hair atlas clumps and painted hairline hairs
+
+Status: Accepted
+
+Context: The engine draws MIMIC scalp hair as alpha-tested cards (ADR-0622). Review renders of the athletic preset showed the cards as shingled flat bands: every strand in the strand atlas started at the card root at full coverage, strands were averaged together with no depth, and nothing grouped them. The skin under the hairline was a smooth hair-coloured gradient about a centimetre wide, which read as a stain rather than hair.
+
+Decision: `bake_atlas` (shared by scalp cards, strand ribbons and the beard) gives each of its 8 variants 8 to 13 clump centres, each meandering slowly. Each strand converges on its nearest centre from the root out (25-75 % of the way by 80 % of its length; 10 % of strands stay loose). Strand widths are log-normal (sigma 0.25). A third of the strands start up to 28 % along the card, so its root is a thinning fringe instead of a full-coverage line. Strands get a depth through the card, are composited back to front with premultiplied coverage, and are darkened to 62-100 % by depth, so the gaps between front strands read as strand-to-strand shadow. In the skin bake (`mimic_skin.cpp`), the scalp tone is solid only where the scalp mask is above 0.8. Below that, single hairs are painted into the albedo: roots on a 0.32 × 1 mm lattice of azimuth columns about the head's vertical axis, kept with a probability that follows the mask, each 2-5 mm long, growing up and back, 0.07 mm wide and tapered, filtered against the texel footprint. The review renderer also occludes its softbox and strip reflections by the baked cavity occlusion, as ADR-1511 does for direct light.
+
+Alternatives considered: more cards along the hairline (more overdraw, and the hard card root remains); a painted gradient with noise (the brief rules out generic noise); fibre hair for the engine (no strand renderer on the GPU path yet).
+
+Evidence: before-and-after three-quarter, hairline close-up and back views with the same camera and light: the card mass reads as clumped strands with darker partings, the hairline fringe is finer, and at 4096² the forehead shows single hairs thinning out below the dense scalp. Anatomy tests pass.
+
+Consequences: Card hair at close range is still cards: the fringe hangs as card ends a few millimetres off the skin, and most of the painted hairline lies under it. At a 2048² atlas the painted hairs are about one texel wide and read mostly as a soft tone; they resolve at 4096². The painted hairs follow a fixed up-and-back direction, which suits combed-back styles; under fringes they are hidden.
+

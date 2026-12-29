@@ -1023,7 +1023,9 @@ int main(int argc, char** argv) {
                         const float lk = std::pow(std::max(0.0f, math::dot(R, key)), ex) * key_vis(p, n);
                         const float lr = std::pow(std::max(0.0f, math::dot(R, rim)), ex * 0.6f);
                         const float sky = 0.04f * std::clamp(R.y * 0.5f + 0.5f, 0.0f, 1.0f);
-                        spec_sum = spec_sum + (key_rad * lk * 1.6f + rim_rad * lr * 0.9f + Vec3{sky, sky, sky}) * (F * g2 * envspec);
+                        // The softbox and strip lobes are occluded like direct light (ADR-1511), so a
+                        // cavity wall does not mirror a light its opening cannot see.
+                        spec_sum = spec_sum + (key_rad * (lk * 1.6f * micro(key)) + rim_rad * (lr * 0.9f * micro(rim)) + Vec3{sky, sky, sky}) * (F * g2 * envspec);
                     }
                     c = c * ao + spec_sum * ao;
                     const std::size_t pi = std::size_t(y * W + x);

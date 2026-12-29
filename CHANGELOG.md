@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: MIMIC hair cards bake clumped, depth-shadowed strands with staggered roots, and the skin paints single fine hairs along the hairline instead of a smooth tone (ADR-1515)
 - Added: the transform gizmo works in Viewport 2-4 and Quad View: each view shows the handles for its own camera, and dragging one in any view moves the selection with one undo step; a left drag in a floating view no longer moves its window (ADR-1514).
 - Changed: MIMIC eyebrows differ left to right, with patchy density, a few short strays outside the band and some off-angle hairs (ADR-1513)
 - Changed: MIMIC fibre hair splits each lock into sub-clumps with their own sway, and fibre thickness varies log-normally with 8 % fine hairs (ADR-1512)
