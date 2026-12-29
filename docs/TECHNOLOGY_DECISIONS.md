@@ -16071,3 +16071,17 @@ Evidence: tests/groom/groom_mimic_tests.cpp "the cranium fit keeps scalp hair of
 
 Consequences: Mesh-head scalps look fuller and cost more strands (up to the cap; the screen-size LOD still drops them on small heads). Eyebrow, moustache, beard and sideburn masks on mesh heads still use the plain fit and may be misplaced.
 
+### ADR-1505: Mesh-head guides grow against the head's distance field
+
+Status: Accepted
+
+Context: Guides grew from the root along the comb and were only pushed out of a sphere fitted to the surface. A real head is narrower than that sphere at the sides and flatter at the back, and pushing out never draws hair in, so on a character mesh the scalp hair left the head along its tangent wherever it curved away: it flared out past the ears and stood off the back of the skull (render of the MIMIC head with a `surface = mesh` groom). The 95th percentile of guide points sat 30 mm off the skin.
+
+Decision: `grow_layer` gains an overload taking a `DistanceField` of the surface. With it, each guide point of a colliding style is kept at least 1.5 mm (plus the old margin) above the surface and, while the surface is within 25 mm under it, is drawn down to the top of a band of 2 mm plus 0.6 x lift x length, growing linearly to the tip, so the hair lies on the hair beneath with some volume; segment lengths are kept. Past that reach the hair falls freely, so long hair still hangs. `build_surface_groom` builds a 40-node field of the selection for growing (separate from the runtime's collision field, which is built after growth on a background job). The mesh scalp's lift goes from 0.15 to 0.25 (the band now holds it near the head) and its tip width from 30 to 60 microns, closer to real fibres, which thin mainly over the last centimetre. The procedural head keeps the sphere, so its simulation results do not change. `gamut_mimic_gpu_tests` gains a test that grows a mesh groom on a MIMIC head and saves `mimic_groom.png`.
+
+Alternatives: an ellipsoid fit (still a convex stand-in: the temples and the back of the skull are not ellipsoidal); reusing the runtime's collision field (it is built after growth and asynchronously); growing then relaxing guides with the simulation (slower, and it settles hair under gravity, not in a groomed shape).
+
+Evidence: tests/groom/groom_mimic_tests.cpp "scalp guides grown against the head's field lie on it": on the MIMIC default head selection, with the same roots, the 95th percentile of guide points above the skin (measured on a 96-node field) falls from 30.3 mm to 17.6 mm, none lies more than 1 mm inside, and the growth field of 10 426 triangles builds in 38.7 ms (2-core sandbox). All `gamut_groom_tests` cases pass. Renders on lavapipe show the hair over the ears and the back of the head lying on it.
+
+Consequences: Loading a mesh groom costs one more field build (about 39 ms for this head). Under a strong key light seen from the front, the hair rising over the forehead shows its coloured secondary highlight (TRT) broadly; that is the shading model, not coverage (a red groom renders solid there).
+

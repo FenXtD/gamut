@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Gamut MIMIC Groom: guides, render strands, LOD and .vgroom (ADR-0367).
 #include "gamut/groom/groom.hpp"
+#include "gamut/groom/field.hpp"
 
 #include "gamut/core/jobs.hpp"
 
@@ -162,7 +163,8 @@ struct Grid {
 
 // Rest shape of a guide from the style: comb direction in the tangent plane, lift, droop and the
 // head sphere.
-std::vector<Vec3> grow_shape(Vec3 root, Vec3 normal, const Style& st, const Sphere& head, float length_scale) {
+std::vector<Vec3> grow_shape(Vec3 root, Vec3 normal, const Style& st, const Sphere& head, float length_scale,
+                             const DistanceField* field = nullptr) {
     const std::uint32_t segs = std::max<std::uint32_t>(1, st.segments);
     Vec3 comb = st.comb;
     if (length(comb) < 1e-6f) comb = {root.x >= 0 ? 1.0f : -1.0f, 0.15f, 0.0f}; // lateral (brows)
@@ -185,7 +187,26 @@ std::vector<Vec3> grow_shape(Vec3 root, Vec3 normal, const Style& st, const Sphe
     const float margin = head.radius * 0.02f + 0.002f;
     for (std::uint32_t k = 0; k < segs; ++k) {
         Vec3 p = pts.back() + d * seg;
-        if (st.collide && head.radius > 0) {
+        if (st.collide && field) {
+            // ADR-1505: keep the point between `lo` above the surface and the top of the band the
+            // hair beneath fills; the pull only acts while the surface is within reach below.
+            const float t = static_cast<float>(k + 1) / static_cast<float>(segs);
+            const float total = seg * static_cast<float>(segs);
+            const float lo = 0.0015f + margin * t;
+            const float hi = lo + 0.002f + std::clamp(st.lift, 0.0f, 1.0f) * 0.6f * total * t;
+            const float reach = hi + 0.025f;
+            Vec3 grad;
+            const float dist = field->sample(p, &grad);
+            const float gl = length(grad);
+            if (gl > 1e-6f && std::isfinite(dist)) {
+                const Vec3 n = grad * (1.0f / gl);
+                if (dist < lo)
+                    p = p + n * (lo - dist);
+                else if (dist > hi && dist < reach)
+                    p = p - n * (dist - hi);
+            }
+            p = pts.back() + safe_normalize(p - pts.back(), d) * seg;
+        } else if (st.collide && head.radius > 0) {
             const Vec3 r = p - head.centre;
             const float dist = length(r);
             const float min_r = head.radius + margin * (static_cast<float>(k + 1) / static_cast<float>(segs));
@@ -342,6 +363,11 @@ Sphere fit_sphere(std::span<const Vec3> pts) noexcept {
 }
 
 Result<Layer> grow_layer(const Surface& surface, Region region, const Style& style, std::uint32_t seed, std::string name) {
+    return grow_layer(surface, region, style, seed, std::move(name), nullptr);
+}
+
+Result<Layer> grow_layer(const Surface& surface, Region region, const Style& style, std::uint32_t seed,
+                         std::string name, const DistanceField* field) {
     Layer layer;
     layer.name = name.empty() ? std::string(region_name(region)) : std::move(name);
     layer.region = region;
@@ -374,7 +400,7 @@ Result<Layer> grow_layer(const Surface& surface, Region region, const Style& sty
         g.normal = smp->normal;
         g.triangle = smp->triangle;
         g.bary = smp->bary;
-        g.points = grow_shape(g.root, g.normal, style, p.head, 1.0f);
+        g.points = grow_shape(g.root, g.normal, style, p.head, 1.0f, field && !field->empty() ? field : nullptr);
         grid.add(g.root, static_cast<std::uint32_t>(layer.guides.size()));
         layer.guides.push_back(std::move(g));
     }

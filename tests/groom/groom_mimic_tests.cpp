@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // ADR-1127: a MIMIC Human's hairstyle as an engine strand groom in one call.
 #include "gamut/anatomy/mimic.hpp"
+#include "gamut/groom/field.hpp"
 #include "gamut/groom/mimic.hpp"
 #include "gamut/groom/simulation.hpp"
 #include "gamut/core/json.hpp"
@@ -271,4 +272,71 @@ TEST_CASE("groom mimic (ADR-1504): the cranium fit keeps scalp hair off a charac
     CHECK(cranium.outside < 0.3 * plain.outside);
     CHECK(cranium.inside > 0.9 * plain.inside);
     CHECK(cranium.hairline > eye_y + 0.03f); // above the brows, not down on them
+}
+
+TEST_CASE("groom mimic (ADR-1505): scalp guides grown against the head's field lie on it instead of leaving it") {
+    const anatomy::Body body = mimic::generate();
+    std::vector<char> tree(body.joints.size(), 0);
+    for (std::size_t j = 0; j < body.joints.size(); ++j) {
+        for (int k = static_cast<int>(j); k >= 0; k = body.joints[static_cast<std::size_t>(k)].parent) {
+            if (body.joints[static_cast<std::size_t>(k)].name == "Head") {
+                tree[j] = 1;
+                break;
+            }
+        }
+    }
+    std::vector<float> w(body.positions.size(), 0.0f);
+    for (std::size_t v = 0; v < w.size(); ++v)
+        for (std::size_t k = 0; k < body.skin_joints[v].size(); ++k)
+            if (tree[body.skin_joints[v][k]]) w[v] += body.skin_weights[v][k];
+    std::vector<std::uint32_t> idx;
+    for (const auto& p : body.parts)
+        if (p.name == "skin")
+            idx.insert(idx.end(), body.indices.begin() + p.first_index,
+                       body.indices.begin() + p.first_index + p.index_count);
+    auto sel = select_surface(body.positions, body.normals, idx, w, 0.5f);
+    REQUIRE(sel.ok());
+    Surface s = sel->surface;
+    // An exact reference for measuring: finer than the field the groom grows against.
+    const DistanceField reference = build_distance_field(s, {96, 0.12f});
+    const auto t0 = std::chrono::steady_clock::now();
+    const DistanceField grow = build_distance_field(s, {40, 0.03f}); // as build_surface_groom builds it
+    MESSAGE(
+        "growth field of " << s.indices.size() / 3 << " triangles in "
+                           << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()
+                           << " ms");
+    s.mask = region_mask(s, Region::Scalp, fit_head_sphere(s), {0, 0, 1});
+    Style st = region_style(Region::Scalp);
+    st.sweep = 0.8f;
+    st.lift = 0.25f;
+    struct Spread {
+        float p95{0};    // 95th percentile of the guide points' height above the head
+        float inside{0}; // fraction of guide points more than 1 mm inside it
+    };
+    const auto measure = [&](const Layer& l) {
+        std::vector<float> h;
+        std::size_t in = 0;
+        for (const Guide& g : l.guides) {
+            for (std::size_t k = 1; k < g.points.size(); ++k) {
+                const float d = reference.sample(g.points[k]);
+                h.push_back(d);
+                if (d < -0.001f) ++in;
+            }
+        }
+        std::sort(h.begin(), h.end());
+        return Spread{h[h.size() * 95 / 100], static_cast<float>(in) / static_cast<float>(h.size())};
+    };
+    auto sphere = grow_layer(s, Region::Scalp, st, 7, "scalp");
+    auto field = grow_layer(s, Region::Scalp, st, 7, "scalp", &grow);
+    REQUIRE(sphere.ok());
+    REQUIRE(field.ok());
+    REQUIRE(sphere->guides.size() == field->guides.size()); // same roots: only the shapes differ
+    const Spread a = measure(*sphere), b = measure(*field);
+    MESSAGE("guide points above the head, 95th percentile: sphere " << a.p95 * 1000 << " mm, field " << b.p95 * 1000
+                                                                    << " mm; inside: " << a.inside * 100 << " % -> "
+                                                                    << b.inside * 100 << " %");
+    CHECK(b.p95 < 0.65f * a.p95); // the tips keep a lift-sized band of volume (about 16 mm here)
+    CHECK(b.p95 < 0.02f);
+    CHECK(b.inside < 0.01f);
+    CHECK(b.inside <= a.inside + 0.002f);
 }

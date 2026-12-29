@@ -10,6 +10,7 @@
 #include "gamut/animation/animation.hpp"
 #include "gamut/assets/database.hpp"
 #include "gamut/assets/instantiate.hpp"
+#include "gamut/groom/component.hpp"
 #include "gamut/runtime/scene_rendering.hpp"
 
 #include <chrono>
@@ -147,6 +148,98 @@ TEST_CASE("gpu mimic: a textured MIMIC character renders through the engine pipe
         CHECK(st.skinned_draws > 0);
         CHECK(frac > 0.10);
     }
+    std::error_code ec;
+    std::filesystem::remove_all(project, ec);
+}
+
+// A strand groom (the engine's Groom component, surface Mesh) on a MIMIC head without hair cards,
+// saved as mimic_groom.png so changes to grooms on character meshes are reviewed through the
+// shipping path. GAMUT_GROOM_REGIONS picks the regions and GAMUT_GROOM_QUALITY the LOD bias for
+// review runs.
+TEST_CASE("gpu mimic: a strand groom grows and renders on a MIMIC head") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    const std::uint32_t W = env_size("GAMUT_MIMIC_RENDER_SIZE", 384), H = W;
+    anatomy::mimic::Look look;
+    look.texture_size = env_size("GAMUT_MIMIC_TEXTURE_SIZE", 512);
+    look.skin.tone = 0.35f;
+    const anatomy::Body body = anatomy::mimic::generate(anatomy::mimic::Design{}, look, true);
+    const auto glb = anatomy::write_glb(body, "Mimic", {}, {look.flat_color[0], look.flat_color[1], look.flat_color[2]},
+                                        true, "apose");
+    REQUIRE(glb.size() > 1000);
+    const fs::Path project =
+        std::filesystem::temp_directory_path() / ("gamut_mimic_" + Uuid::generate().to_string().substr(0, 8));
+    std::filesystem::create_directories(project / "assets" / "models");
+    {
+        std::ofstream f(project / "assets" / "models" / "mimic.glb", std::ios::binary);
+        f.write(reinterpret_cast<const char*>(glb.data()), std::streamsize(glb.size()));
+    }
+    auto db = assets::AssetDatabase::open(project);
+    REQUIRE(db.ok());
+    const assets::AssetRecord* rec = (*db)->find_path("models/mimic.glb");
+    REQUIRE(rec);
+    auto model = (*db)->load_model(rec->uuid);
+    REQUIRE(model.ok());
+    runtime::GpuAssetCache cache(ctx, db->get());
+    auto sr = render::SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    render::RenderSettings rs = render::RenderSettings::preset(render::QualityTier::High);
+    rs.taa = true;
+    rs.auto_exposure = false;
+    sr.value()->set_settings(rs);
+
+    scene::Scene s;
+    (void)assets::instantiate_model(s, rec->uuid, *model, "Mimic");
+    bool grown = false;
+    s.world().each<animation::SkinnedMeshComponent>([&](scene::Entity e, const animation::SkinnedMeshComponent&) {
+        if (grown) return;
+        auto& g = s.world().add<groom::GroomComponent>(e);
+        g.surface = groom::GroomSurface::Mesh;
+        const char* regions = std::getenv("GAMUT_GROOM_REGIONS");
+        g.regions = regions && *regions ? regions : "scalp";
+        g.simulate = false;
+        if (const char* q = std::getenv("GAMUT_GROOM_QUALITY"); q && *q) g.quality = std::strtof(q, nullptr);
+        grown = true;
+    });
+    REQUIRE(grown);
+    const auto light = [&](const char* name, float yaw, float pitch, math::Color color, float intensity, bool shadows) {
+        const scene::Entity e = s.create(name);
+        s.world().get<scene::Transform>(e)->rotation = math::Quat::axis_angle({0, 1, 0}, math::radians(yaw)) *
+                                                       math::Quat::axis_angle({1, 0, 0}, math::radians(pitch));
+        auto& l = s.world().add<scene::LightComponent>(e);
+        l.color = color;
+        l.intensity = intensity;
+        l.shadows = shadows;
+    };
+    light("Key", 35.0f, -35.0f, {1.0f, 0.95f, 0.88f, 1}, 4.0f, true);
+    light("Fill", -60.0f, -10.0f, {0.80f, 0.88f, 1.0f, 1}, 0.8f, false);
+    s.update_transforms();
+
+    const float eye_y = body.height_m * 0.935f;
+    const math::Vec3 target{0, eye_y, 0.03f};
+    render::Camera3D cam =
+        render::Camera3D::look_at(target + math::normalize(math::Vec3{0.6f, 0.12f, 1.0f}) * 0.62f, target);
+    cam.fov_y = math::radians(30.0f);
+    cam.z_near = 0.02f;
+    auto rt = test::make_target(W, H);
+    runtime::SceneViewSettings view;
+    runtime::ExtractStats es;
+    // The mesh groom's head distance field builds on a background job, and the temporal filter
+    // converges over the still pose: render a run of extracted frames and keep the last.
+    for (int frame = 0; frame < 24; ++frame) {
+        es = runtime::extract_scene(s, cache, **sr, view, &cam);
+        auto cmd = dev.begin_commands();
+        REQUIRE(sr.value()->render(cmd, rt, W, H, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+    }
+    const std::vector<std::uint8_t> px = dev.read_texture(rt).value();
+    dev.destroy(rt);
+    test::save_output("mimic_groom", W, H, px);
+    MESSAGE(std::format("mimic_groom: {}x{}, hash {:016x}, {} groom strands in {} grooms", W, H, fnv1a(px),
+                        es.groom_strands, es.grooms));
+    CHECK(es.grooms == 1);
+    CHECK(es.groom_strands > 1000);
     std::error_code ec;
     std::filesystem::remove_all(project, ec);
 }

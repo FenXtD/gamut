@@ -145,6 +145,14 @@ struct Groom {
 // Grows guides on `surface` from the style, then cooks the render strands.
 [[nodiscard]] Result<Layer> grow_layer(const Surface& surface, Region region, const Style& style, std::uint32_t seed,
                                        std::string name = {});
+struct DistanceField;
+// The same, with guides grown against `field`, a distance field of `surface` (ADR-1505), instead
+// of a sphere fitted to it: each guide point keeps clear of the surface and, while the surface is
+// within reach under it, is drawn down to lie on the hair beneath (a band that thickens towards
+// the tip with `lift`), so hair follows a head's real shape instead of leaving it along the
+// tangent where the head curves away (over the ears, at the back). A null field grows as above.
+[[nodiscard]] Result<Layer> grow_layer(const Surface& surface, Region region, const Style& style, std::uint32_t seed,
+                                       std::string name, const DistanceField* field);
 // Points every strand at its sub-clump seed (ADR-1125; Strand::sub_seed) from the strands' root
 // positions (`roots`, one per strand; only distances within a guide clump matter). build_strands
 // calls it; code that deals its own strands calls it after.
