@@ -230,6 +230,23 @@ void Editor::draw_physics_panel() {
             kit::tooltip(kTips[i]);
         }
         ImGui::TextColored(tk::kTextMuted, "The collider fits the object's mesh; fine-tune it in the Inspector.");
+        // What the solver makes of it (ADR-1507): mass, centre of mass and how hard it is to spin.
+        if (const auto m = body_mass_properties(sel); m && m->dynamic) {
+            kit::begin_props();
+            const auto prow = [](const char* k, const std::string& v, const char* tip) {
+                ImGui::AlignTextToFramePadding();
+                (void)kit::prop(k);
+                ImGui::TextUnformatted(v.c_str());
+                kit::tooltip(tip);
+            };
+            prow("Mass", std::format("{:.3g} kg", m->mass), "RigidBody mass, spread evenly over the collider's volume");
+            const math::Vec3 com = m->local_center_of_mass;
+            prow("Centre of mass", std::format("{:.3f}, {:.3f}, {:.3f} m", com.x, com.y, com.z),
+                 "From the object's origin in its own axes; marked in the viewport while selected. Move it with the collider's offset");
+            prow("Inertia", std::format("{:.3g}, {:.3g}, {:.3g} kg m^2", m->inertia.x, m->inertia.y, m->inertia.z),
+                 "Resistance to spinning about the three principal axes (drawn at the centre of mass)");
+            kit::end_props();
+        }
         ImGui::BeginDisabled(playing);
         if (ImGui::Button("Drop with Physics", ImVec2(-1, 0))) (void)drop_with_physics();
         ImGui::EndDisabled();

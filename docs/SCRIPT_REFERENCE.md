@@ -3,7 +3,7 @@
 Every function a Luau script can call, with arguments and results. A lint check fails the build if
 this page and the engine disagree, so it is about as up to date as documentation gets.
 
-Every global, library function, `Entity` and `Bridge` member and engine callback that Gamut adds to Luau, with its arguments and results. This page covers script API **1.3** (`gamut script-api` prints the API of your build, version included). Versioning rules, autocomplete in VS Code and the frozen snapshots are in [Script API versioning](SCRIPT_API.md); worked examples are in the [User guide](USER_GUIDE.md#scripting).
+Every global, library function, `Entity` and `Bridge` member and engine callback that Gamut adds to Luau, with its arguments and results. This page covers script API **1.13** (`gamut script-api` prints the API of your build, version included). Versioning rules, autocomplete in VS Code and the frozen snapshots are in [Script API versioning](SCRIPT_API.md); worked examples are in the [User guide](USER_GUIDE.md#scripting).
 
 `tools/lint/check_docs.py` (CTest `gamut_docs_lint`) fails when a symbol of the newest snapshot in `engine/script/api/` is missing here or when this page names one that does not exist, so the list stays complete. Argument and result details come from the bindings in `engine/script/src/`; they are not machine-checked, so report anything that disagrees with the engine.
 
@@ -136,6 +136,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:vehicle_state() -> {valid, speed, rpm, gear, wheels_in_contact, wheels = {{contact, suspension, steer, rpm}}, error}`
 - `entity:set_ragdoll(mode, blend?)`: `"off"`, `"kinematic"`, `"powered"` or `"passive"` on a Ragdoll root.
 - `entity:ragdoll_state() -> {valid, mode, bodies, awake, center_of_mass, velocity, pose_error}`
+- `entity:mass_properties() -> {dynamic, mass, center_of_mass, local_center_of_mass, inertia} | nil`: the 3D body as the solver sees it (ADR-1507): `mass` in kg (0 unless dynamic), `center_of_mass` in world space, `local_center_of_mass` from the entity's origin in its own axes, `inertia` the principal moments in kg m^2; nil without a 3D body. Use it to aim forces through the centre of mass or to balance a vehicle.
 - `entity:ragdoll_root() -> Entity?`: the Ragdoll whose bone this entity is.
 - `entity:ragdoll_get_up(blend_seconds = 0.4) -> {face_up, position, rotation} | nil, reason`: recovers a fallen ragdoll onto the ground.
 - `entity:embody_state() -> {strategy, steps, total_steps, falls, margin, tilt, center_of_mass, velocity, contacts, get_ups}?`: an Embodied body's balance; `strategy` is `"ankle"`, `"hip"`, `"step"`, `"fall"`, `"down"`, `"getting_up"` (a self-driven get-up from `get_up_after`) or `"inactive"`, `get_ups` counts finished self-driven get-ups, `margin` is metres from the extrapolated centre of mass to the edge of the feet (negative = outside). API 1.5; experimental.

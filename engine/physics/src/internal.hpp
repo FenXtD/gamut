@@ -111,6 +111,7 @@ public:
     [[nodiscard]] virtual math::Vec3 linear_velocity(Entity e) const = 0;
     virtual void set_linear_velocity(Entity e, math::Vec3 v) = 0;
     [[nodiscard]] virtual math::Vec3 angular_velocity(Entity e) const = 0;
+    [[nodiscard]] virtual std::optional<BodyMassProperties> mass_properties(Entity e) const = 0;
     virtual void set_angular_velocity(Entity e, math::Vec3 v) = 0;
     virtual void add_force(Entity e, math::Vec3 f) = 0;
     virtual void add_impulse(Entity e, math::Vec3 i) = 0;

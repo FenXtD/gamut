@@ -2368,6 +2368,12 @@ public:
         bool settled{false};       // the selection fell asleep before max_seconds
     };
     PhysicsDropResult drop_with_physics(float max_seconds = 10.0f);
+    // Mass, centre of mass and inertia of `e`'s body as the solver will see it (ADR-1507): during
+    // Play from the running world, in edit mode measured by a one-body headless world and cached
+    // until the collider, body, mesh or scale changes (moving or turning the object reuses it).
+    // nullopt without a Collider, for triggers and for 2D. The Physics panel shows it and the
+    // viewport marks the centre of mass of selected dynamic bodies.
+    [[nodiscard]] std::optional<physics::BodyMassProperties> body_mass_properties(scene::Entity e);
     struct PhysicsReport {
         std::uint32_t dynamic{0}, kinematic{0}, static_bodies{0}, static_colliders{0}, triggers{0};
         std::uint32_t joints{0}, characters{0}, vehicles{0}, cloths{0};
@@ -3793,7 +3799,20 @@ private:
     float texel_density_target_{512.0f}; // ADR-1061
     void apply_quality();
     void collect_collider_lines(scene::Scene& s); // ADR-0901
+    void add_center_of_mass_marks(scene::Scene& s); // ADR-1507
     std::vector<physics::DebugLine> collider_scratch_;
+    struct MassProbe { // ADR-1507: the last edit-mode measurement
+        Uuid entity;
+        physics::ColliderComponent collider;
+        std::optional<physics::RigidBodyComponent> body;
+        Uuid mesh_asset;
+        std::string primitive;
+        const void* procedural{nullptr};
+        math::Vec3 scale;
+        std::optional<physics::BodyMassProperties> local; // measured at the origin, unrotated
+        bool valid{false};
+    };
+    MassProbe mass_probe_;
     physics::CollisionMeshCache collider_meshes_; // edit-mode overlay of convex/mesh colliders
     const void* collider_meshes_db_{nullptr};     // database the cache's provider reads
     [[nodiscard]] physics::CollisionMeshCache* collider_meshes();

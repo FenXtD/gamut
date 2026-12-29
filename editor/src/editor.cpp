@@ -2793,10 +2793,28 @@ void Editor::collect_collider_lines(Scene& s) {
     collider_scratch_.clear();
     if (show_colliders_) {
         physics::collider_lines(s, collider_scratch_, {}, collider_meshes());
+        add_center_of_mass_marks(s);
         return;
     }
     for (const Uuid& u : selection_)
         if (const Entity e = s.find(u); !e.is_null()) physics::collider_lines(s, collider_scratch_, e, collider_meshes());
+    add_center_of_mass_marks(s);
+}
+
+void Editor::add_center_of_mass_marks(Scene& s) {
+    // A small cross along the principal axes at each selected dynamic body's centre of mass (ADR-1507).
+    constexpr math::Color kMark{1.0f, 0.85f, 0.1f, 1.0f};
+    for (const Uuid& u : selection_) {
+        const Entity e = s.find(u);
+        if (e.is_null()) continue;
+        const auto m = body_mass_properties(e);
+        if (!m || !m->dynamic) continue;
+        constexpr float kHalf = 0.15f;
+        for (const math::Vec3 axis : {math::Vec3{1, 0, 0}, math::Vec3{0, 1, 0}, math::Vec3{0, 0, 1}}) {
+            const math::Vec3 d = m->principal_axes.rotate(axis) * kHalf;
+            collider_scratch_.push_back({m->center_of_mass - d, m->center_of_mass + d, kMark});
+        }
+    }
 }
 
 void Editor::apply_quality() {

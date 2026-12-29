@@ -629,6 +629,29 @@ public:
         const JPH::BodyID id = body_of(e);
         return id.IsInvalid() ? math::Vec3{} : from_jolt(system_->GetBodyInterface().GetAngularVelocity(id));
     }
+    std::optional<BodyMassProperties> mass_properties(Entity e) const override {
+        if (chars_.contains(e.bits())) return std::nullopt; // the inner body is not simulated
+        const JPH::BodyID id = body_of(e);
+        if (id.IsInvalid()) return std::nullopt;
+        JPH::BodyLockRead lock(system_->GetBodyLockInterface(), id);
+        if (!lock.Succeeded()) return std::nullopt;
+        const JPH::Body& b = lock.GetBody();
+        BodyMassProperties m;
+        const JPH::Quat rot = b.GetRotation();
+        m.center_of_mass = from_jolt(b.GetCenterOfMassPosition());
+        m.local_center_of_mass = from_jolt(rot.Conjugated() * JPH::Vec3(b.GetCenterOfMassPosition() - b.GetPosition()));
+        m.principal_axes = from_jolt(rot);
+        if (b.IsDynamic()) {
+            const JPH::MotionProperties* mp = b.GetMotionProperties();
+            m.dynamic = true;
+            m.mass = mp->GetInverseMass() > 0.0f ? 1.0f / mp->GetInverseMass() : 0.0f;
+            const JPH::Vec3 inv = mp->GetInverseInertiaDiagonal();
+            m.inertia = {inv.GetX() > 0.0f ? 1.0f / inv.GetX() : 0.0f, inv.GetY() > 0.0f ? 1.0f / inv.GetY() : 0.0f,
+                         inv.GetZ() > 0.0f ? 1.0f / inv.GetZ() : 0.0f};
+            m.principal_axes = from_jolt((rot * mp->GetInertiaRotation()).Normalized());
+        }
+        return m;
+    }
     void set_angular_velocity(Entity e, math::Vec3 v) override {
         if (const JPH::BodyID id = dynamic_body(e); !id.IsInvalid())
             system_->GetBodyInterface().SetAngularVelocity(id, to_jolt(v));

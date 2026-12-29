@@ -786,6 +786,16 @@ struct RagdollBoneState {
     math::Quat target_relative;   // animated target rotation relative to the parent bone (last drive)
 };
 
+// PhysicsWorld::mass_properties (ADR-1507).
+struct BodyMassProperties {
+    bool dynamic{false};
+    float mass{0};                  // kg; 0 unless dynamic
+    math::Vec3 center_of_mass;      // world space
+    math::Vec3 local_center_of_mass; // in the entity's frame (rotation and position, not scale)
+    math::Vec3 inertia;             // principal moments of inertia (kg m^2), 0 unless dynamic
+    math::Quat principal_axes;      // world rotation whose X/Y/Z are the principal axes of `inertia`
+};
+
 // Result of PhysicsWorld::begin_ragdoll_get_up.
 struct RagdollGetUp {
     bool started{false};
@@ -894,6 +904,11 @@ public:
     [[nodiscard]] math::Vec3 linear_velocity(Entity e) const;
     void set_linear_velocity(Entity e, math::Vec3 v);
     [[nodiscard]] math::Vec3 angular_velocity(Entity e) const;
+    // Mass, centre of mass and inertia of `e`'s 3D body as the solver uses them (ADR-1507): the
+    // RigidBody mass spread over the collider's volume, so the centre of mass is the shape's
+    // (an offset or decomposed collider moves it). Static and kinematic bodies report mass 0 and
+    // zero inertia; nullopt when `e` has no 3D body (none yet, 2D, or a character controller).
+    [[nodiscard]] std::optional<BodyMassProperties> mass_properties(Entity e) const;
     void set_angular_velocity(Entity e, math::Vec3 v);
     void add_force(Entity e, math::Vec3 force);           // N, applied for the next step
     void add_impulse(Entity e, math::Vec3 impulse);       // N*s, immediate velocity change

@@ -7,6 +7,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -95,6 +96,48 @@ TEST_CASE("3D dynamic box falls and rests on static ground") {
     const auto st = w->stats();
     CHECK(st.bodies_3d == 2);
     CHECK(st.steps == 180);
+}
+
+TEST_CASE("3D mass properties report the solver's mass, centre of mass and inertia (ADR-1507)") {
+    Scene scene;
+    auto w = make_world();
+    const Entity ground = ground_3d(scene);
+    // A 2 kg, 1 x 2 x 3 m box whose collider sits 1 m above the entity, turned 90 degrees about Y.
+    const Entity box = box_3d(scene, {4, 10, 0});
+    auto& t = *scene.world().get<Transform>(box);
+    t.rotation = math::Quat::axis_angle({0, 1, 0}, std::numbers::pi_v<float> * 0.5f);
+    auto& c = *scene.world().get<ColliderComponent>(box);
+    c.size = {1, 2, 3};
+    c.offset = {0, 1, 0};
+    scene.world().get<RigidBodyComponent>(box)->mass = 2.0f;
+    CHECK_FALSE(w->mass_properties(box)); // no body before the first sync
+    w->sync(scene, 0.0f);
+    const auto m = w->mass_properties(box);
+    REQUIRE(m);
+    CHECK(m->dynamic);
+    CHECK(m->mass == doctest::Approx(2.0f).epsilon(0.001));
+    CHECK(m->center_of_mass.x == doctest::Approx(4.0f).epsilon(0.001));
+    CHECK(m->center_of_mass.y == doctest::Approx(11.0f).epsilon(0.001));
+    CHECK(m->local_center_of_mass.y == doctest::Approx(1.0f).epsilon(0.001));
+    // A solid box: I = m (b^2 + c^2) / 12 about each axis; the three moments in some order.
+    std::array<float, 3> got{m->inertia.x, m->inertia.y, m->inertia.z};
+    std::ranges::sort(got);
+    const float expect[3] = {2.0f * (1 + 4) / 12.0f, 2.0f * (1 + 9) / 12.0f, 2.0f * (4 + 9) / 12.0f};
+    for (int i = 0; i < 3; ++i) CHECK(got[static_cast<std::size_t>(i)] == doctest::Approx(expect[i]).epsilon(0.02));
+    // The axis with the largest moment is the one across the 2 x 3 face, the box's local X,
+    // which the 90 degree turn points along world -Z or +Z.
+    int big = 0;
+    const float mom[3] = {m->inertia.x, m->inertia.y, m->inertia.z};
+    for (int i = 1; i < 3; ++i)
+        if (mom[i] > mom[big]) big = i;
+    const math::Vec3 axis = m->principal_axes.rotate(big == 0 ? math::Vec3{1, 0, 0} : big == 1 ? math::Vec3{0, 1, 0} : math::Vec3{0, 0, 1});
+    CHECK(std::abs(axis.z) == doctest::Approx(1.0f).epsilon(0.01));
+    // Static ground: a body with no mass.
+    const auto g = w->mass_properties(ground);
+    REQUIRE(g);
+    CHECK_FALSE(g->dynamic);
+    CHECK(g->mass == 0.0f);
+    CHECK(g->center_of_mass.y == doctest::Approx(-0.5f));
 }
 
 TEST_CASE("3D simulation on the job system matches expectations") {

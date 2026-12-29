@@ -363,6 +363,31 @@ int entity_set_ragdoll(lua_State* L) {
     return 0;
 }
 
+// entity:mass_properties() -> {mass, center_of_mass, local_center_of_mass, inertia, dynamic} or
+// nil when the entity has no 3D body (ADR-1507).
+int entity_mass_properties(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const auto* w = physics::world_of(s);
+    const auto m = w ? w->mass_properties(e) : std::nullopt;
+    if (!m) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 5);
+    lua_pushboolean(L, m->dynamic);
+    lua_setfield(L, -2, "dynamic");
+    lua_pushnumber(L, m->mass);
+    lua_setfield(L, -2, "mass");
+    push_vec3(L, m->center_of_mass);
+    lua_setfield(L, -2, "center_of_mass");
+    push_vec3(L, m->local_center_of_mass);
+    lua_setfield(L, -2, "local_center_of_mass");
+    push_vec3(L, m->inertia);
+    lua_setfield(L, -2, "inertia");
+    return 1;
+}
+
 // entity:ragdoll_state() -> {valid, mode, bodies, awake, center_of_mass, velocity, pose_error}
 int entity_ragdoll_state(lua_State* L) {
     auto& s = scene_of(L);

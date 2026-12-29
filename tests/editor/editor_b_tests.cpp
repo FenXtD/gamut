@@ -2485,6 +2485,58 @@ TEST_CASE("editor: Physics panel makes objects physical in one undo step and exp
     CHECK(std::string_view(editor::panel_title(editor::Panel::Physics)) == "Physics");
 }
 
+TEST_CASE("editor: Physics panel shows mass, centre of mass and inertia and marks the centre (ADR-1507)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Mass", "Mass", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    auto& w = s.world();
+    const Entity crate = ed.create_entity(editor::Primitive::Cube);
+    w.get<Transform>(crate)->position = {50, 2, 0};
+    s.update_transforms();
+    CHECK_FALSE(ed.body_mass_properties(crate)); // no collider yet
+    REQUIRE(ed.make_physical(crate, editor::Editor::PhysicsPreset::Prop));
+    w.get<physics::RigidBodyComponent>(crate)->mass = 12.0f;
+    auto m = ed.body_mass_properties(crate);
+    REQUIRE(m);
+    CHECK(m->dynamic);
+    CHECK(m->mass == doctest::Approx(12.0f).epsilon(0.001));
+    CHECK(m->center_of_mass.x == doctest::Approx(50.0f).epsilon(0.001));
+    CHECK(m->center_of_mass.y == doctest::Approx(2.0f).epsilon(0.001));
+    CHECK(m->inertia.x == doctest::Approx(12.0f * 2.0f / 12.0f).epsilon(0.02)); // unit cube: m (1 + 1) / 12
+    // An offset collider moves the centre; moving the object carries it along (no re-measure needed).
+    w.get<physics::ColliderComponent>(crate)->offset = {0, 0.25f, 0};
+    w.get<Transform>(crate)->position = {60, 3, 0};
+    s.update_transforms();
+    m = ed.body_mass_properties(crate);
+    REQUIRE(m);
+    CHECK(m->local_center_of_mass.y == doctest::Approx(0.25f).epsilon(0.001));
+    CHECK(m->center_of_mass.x == doctest::Approx(60.0f).epsilon(0.001));
+    CHECK(m->center_of_mass.y == doctest::Approx(3.25f).epsilon(0.001));
+    // Doubling the scale doubles each side: inertia grows four times at the same mass.
+    w.get<Transform>(crate)->scale = {2, 2, 2};
+    s.update_transforms();
+    m = ed.body_mass_properties(crate);
+    REQUIRE(m);
+    CHECK(m->inertia.x == doctest::Approx(12.0f * 8.0f / 12.0f).epsilon(0.02));
+    CHECK(m->local_center_of_mass.y == doctest::Approx(0.5f).epsilon(0.001)); // the offset scales too
+    // Static objects have no mass to show; triggers have no body.
+    REQUIRE(ed.make_physical(crate, editor::Editor::PhysicsPreset::Solid));
+    m = ed.body_mass_properties(crate);
+    REQUIRE(m);
+    CHECK_FALSE(m->dynamic);
+    REQUIRE(ed.make_physical(crate, editor::Editor::PhysicsPreset::Trigger));
+    CHECK_FALSE(ed.body_mass_properties(crate));
+    // The panel and the viewport marker draw with a dynamic body selected.
+    REQUIRE(ed.make_physical(crate, editor::Editor::PhysicsPreset::Prop));
+    ed.select(crate);
+    ed.show_panel(editor::Panel::Physics);
+    h.frames(3);
+}
+
 TEST_CASE("editor: Drop with Physics settles the selection on meshes and terrain as one undo step (ADR-1503)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

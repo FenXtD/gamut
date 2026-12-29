@@ -681,6 +681,24 @@ return { hit = hit.entity.name, n = #zone, available = physics.available(), g = 
     CHECK(q.value()["available"].as_bool());
     CHECK(q.value()["g"].as_number() == doctest::Approx(-9.81));
     CHECK(std::abs(q.value()["vy"].as_number()) < 0.1);
+
+    // entity:mass_properties() (ADR-1507): the ball's 1 kg sits at its centre; the ground is static.
+    (void)s.create("Plain");
+    auto mp = host->eval(R"lua(
+local b = scene.find("Ball"):mass_properties()
+local g = scene.find("Ground"):mass_properties()
+return { m = b.mass, dyn = b.dynamic, cy = b.center_of_mass.y, ly = b.local_center_of_mass.y, ix = b.inertia.x,
+         gdyn = g.dynamic, gm = g.mass, none = scene.find("Plain"):mass_properties() == nil }
+)lua", &s);
+    REQUIRE(mp.ok());
+    CHECK(mp.value()["m"].as_number() == doctest::Approx(1.0));
+    CHECK(mp.value()["dyn"].as_bool());
+    CHECK(mp.value()["cy"].as_number() == doctest::Approx(0.5).epsilon(0.03));
+    CHECK(mp.value()["ly"].as_number() == doctest::Approx(0.0).epsilon(0.001));
+    CHECK(mp.value()["ix"].as_number() == doctest::Approx(0.4 * 0.25).epsilon(0.02)); // 2/5 m r^2
+    CHECK_FALSE(mp.value()["gdyn"].as_bool());
+    CHECK(mp.value()["gm"].as_number() == 0.0);
+    CHECK(mp.value()["none"].as_bool());
 }
 
 TEST_CASE("script: physics.layer, physics.mask and physics.layer_name use the project's layer names (ADR-0505)") {

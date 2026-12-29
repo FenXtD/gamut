@@ -88,6 +88,7 @@ void open_gamut_libs(lua_State* L) {
                                 {"set_motor", entity_set_motor},
                                 {"set_ragdoll", entity_set_ragdoll},
                                 {"ragdoll_state", entity_ragdoll_state},
+                                {"mass_properties", entity_mass_properties},
                                 {"ragdoll_root", entity_ragdoll_root},
                                 {"ragdoll_get_up", entity_ragdoll_get_up},
                                 {"embody_state", entity_embody_state},

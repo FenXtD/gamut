@@ -837,6 +837,7 @@ int entity_cloth_state(lua_State* L);
 int entity_cloth_impulse(lua_State* L);
 int entity_set_wind(lua_State* L);
 int entity_ragdoll_state(lua_State* L);
+int entity_mass_properties(lua_State* L);
 int entity_ragdoll_root(lua_State* L);
 int entity_ragdoll_get_up(lua_State* L);
 int entity_set_motor(lua_State* L);

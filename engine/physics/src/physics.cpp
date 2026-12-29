@@ -286,6 +286,7 @@ bool PhysicsWorld::has_body(Entity e) const { return impl_->w3->has_body(e) || i
 math::Vec3 PhysicsWorld::linear_velocity(Entity e) const { return GAMUT_PHYS_DISPATCH(linear_velocity(e)); }
 void PhysicsWorld::set_linear_velocity(Entity e, math::Vec3 v) { GAMUT_PHYS_DISPATCH(set_linear_velocity(e, v)); }
 math::Vec3 PhysicsWorld::angular_velocity(Entity e) const { return GAMUT_PHYS_DISPATCH(angular_velocity(e)); }
+std::optional<BodyMassProperties> PhysicsWorld::mass_properties(Entity e) const { return impl_->w3->mass_properties(e); }
 void PhysicsWorld::set_angular_velocity(Entity e, math::Vec3 v) { GAMUT_PHYS_DISPATCH(set_angular_velocity(e, v)); }
 void PhysicsWorld::add_force(Entity e, math::Vec3 f) { GAMUT_PHYS_DISPATCH(add_force(e, f)); }
 void PhysicsWorld::add_impulse(Entity e, math::Vec3 i) { GAMUT_PHYS_DISPATCH(add_impulse(e, i)); }
