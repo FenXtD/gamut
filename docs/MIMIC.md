@@ -136,7 +136,7 @@ areola pigment or Montgomery glands in the skin maps.
 
 MHR's twenty head components (identity 20..39) change the whole head at once, so
 `p.face[mimic::FaceShape::NoseWidth]` and its siblings (`mimic::face_shapes()`) refine one feature
-at a time, like MetaHuman Creator's regional face controls. Each value is -1 .. 1, both sides
+at a time. Each value is -1 .. 1, both sides
 together:
 
 | Group | Controls (peak at +1, 63 mm eye spacing) |
@@ -406,9 +406,9 @@ MetaHuman or Humanoit's meshes.
   motion, fitted to the skin over the mandible (jawOpen drops the lower incisors about 3 cm).
 - **Counts.** 29,528 vertices and 56,748 triangles.
 
-### Pinned measurements (MetaHuman-style)
+### Pinned measurements
 
-Like MetaHuman's body constraints, `mimic::solve` takes measurements in centimetres and finds the
+`mimic::solve` takes measurements in centimetres and finds the
 identity and proportions that hit them, staying as close as possible to the start body so the
 measurements you did not pin follow naturally:
 
@@ -504,7 +504,7 @@ and never paint across limbs. `SkinLook::creases` (0..2) scales their depth and 
 ### Wrinkle maps
 
 `mimic::bake_wrinkles(body)` (or `BakeOptions::wrinkles = true`) adds expression wrinkles as
-MetaHuman-style animated maps: `SkinNormalWM1..3` and `SkinColorCM1..3` (the skin maps with
+animated maps: `SkinNormalWM1..3` and `SkinColorCM1..3` (the skin maps with
 wrinkle set 1, 2 or 3 in) and sixteen region masks in `WrinkleMask0..3`, listed in `Body::wrinkles`.
 The lines are placed from this body's own expression shapes (where and which way the skin
 compresses), so they follow identity and face shapes. Per frame, a renderer turns ARKit weights into
@@ -1009,7 +1009,7 @@ and animation export.
 - Pose correctives reach arbitrary animation in Gamut only from GLBs that carry the network; run-time correction moves positions only (normals stay skinned), and groom roots, crowds and other glTF viewers do not see it.
 - Scalp hair is alpha-masked cards in four styles: no strand rendering or hair dynamics, no curly, coily, braided or up styles, no helmet LOD. Hair is grown after the body, follows expressions but not correctives, and must be regrown when the identity changes (or carried onto the new body with `mimic::carry_hair`).
 - Captured motion is read from BVH or FBX (FBX is sampled at the file's frame rate, so tangent detail between frames is lost), retargeted per joint with no IK, so feet can slide on very different proportions unless contact cleanup pins them (ankles and the balls of the feet; contacts from joint height and speed only); root motion extraction keeps the hips' raw heading at the first and last frames and uses one smoothing width for travel and heading; twist joints stay at rest; face files' and live packets' head and eye rotations are ignored (eyes turn through the eye-look shapes); the live face receiver reads Live Link Face packet version 6 only, over plain UDP with no discovery or authentication; pose correctives apply to captured clips in the engine when the GLB carries the network.
-- Four baked LODs, not MetaHuman's eight; the importer ignores them and builds its own.
+- Four baked LODs; the importer ignores them and builds its own.
 - The bust is a sculpted profile, not MHR scan data, faceted at MHR's 1.5 cm chest edges. Its shape controls are size, per-side size
   (`girth_side`), ptosis and cleavage; there is no firmness control, and it keeps its standing form in every pose, with no volume preservation under pose (pose correctives, restore volume but are not bust-specific).
 - Every slider at its extreme at once leaves the plausible range: MHR's identity extremes give an

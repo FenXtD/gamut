@@ -93,7 +93,7 @@ A transition without conditions must have an `exit_time`, and an any-state trans
 
 1D: for thresholds \(t_i < t_{i+1}\) around the parameter value \(x\), the weights are \(1 - f\) and \(f\) with \(f = (x - t_i)/(t_{i+1} - t_i)\).
 
-2D: gradient-band interpolation in Cartesian space (Johansen 2009, sec. 6.3; the "Freeform Cartesian" mode of Unity). For point \(p_i\) and sample \(p\):
+2D: gradient-band interpolation in Cartesian space (Johansen 2009, sec. 6.3). For point \(p_i\) and sample \(p\):
 \[ h_i = \max\Big(0,\ \min_{j \ne i} \Big(1 - \frac{(p - p_i)\cdot(p_j - p_i)}{\lVert p_j - p_i \rVert^2}\Big)\Big), \qquad w_i = h_i / \textstyle\sum_k h_k. \]
 Each point gets the full weight at its own position, weights change smoothly, and they sum to 1 everywhere (outside the points too). Coincident points share their weight.
 
@@ -234,7 +234,7 @@ An inertial transition (`"blend": "inertial"`) samples only the destination stat
 | `weight` | 0..1, default 1; `entity:set_anim_layer_weight(name, w)` changes it at run time |
 | `weight_parameter` | Optional float/int parameter, clamped to 0..1, multiplied into the weight |
 | `blend` | `override` (default): replaces the masked nodes the layer's clips animate. `additive`: adds the layer clip's change from its reference pose |
-| `reference` | Additive only: `first_frame` (default; each state's pose at normalized time 0, as in Unity) or `rest` (the model's rest pose) |
+| `reference` | Additive only: `first_frame` (default; each state's pose at normalized time 0) or `rest` (the model's rest pose) |
 | `mask` | Node names; each includes its descendants. Empty or absent (and no `mask_weights`): every node |
 | `mask_weights` | Weighted mask: `{ "Spine": 0.3, "Chest": 0.6, "Neck": 1 }` gives each listed subtree that share of the layer weight, so an aim layer can turn the lower spine a little and the chest fully. With no `mask`, the weighted names are the mask. A node may appear in only one of `mask`, `exclude` and `mask_weights` |
 | `exclude` | Node names whose subtrees the layer never touches. The nearest listed ancestor decides, so `"mask": ["Spine"], "exclude": ["LeftArm"]` covers the spine and right arm |
@@ -426,7 +426,7 @@ Rest poses should be similar (both T-pose or both A-pose); there is no automatic
 
 ## Clip keys
 
-Imported skeletal clips can carry bone key layers, like Unreal's additive layer tracks: keyed offsets added to one bone's animated local pose, saved in the model's `.meta` clip list and baked into the clip on every import. A key has a time, a translation (metres, parent space, added) and a rotation (pitch, yaw, roll in degrees, applied after the clip's own rotation). Offsets are linear between keys and hold before the first and after the last.
+Imported skeletal clips can carry bone key layers: keyed offsets added to one bone's animated local pose, saved in the model's `.meta` clip list and baked into the clip on every import. A key has a time, a translation (metres, parent space, added) and a rotation (pitch, yaw, roll in degrees, applied after the clip's own rotation). Offsets are linear between keys and hold before the first and after the last.
 
 ```json
 "clips": [{"source": "Walk", "name": "Walk", "layers": [
@@ -714,8 +714,7 @@ eye-look shapes).
 ## Motion matching
 
 Add a `MotionMatching` component to an Animator entity and the character chooses its animation
-frame by frame from a pose database instead of a state machine (like Unreal 5 Pose
-Search). The database is built from `clips` (comma-separated; empty means every clip whose name
+frame by frame from a pose database instead of a state machine. The database is built from `clips` (comma-separated; empty means every clip whose name
 starts with Idle, Walk, Run, Sprint or Jog). Clips named ...Start or ...Stop play once; the others
 loop. In-place clips are fine: their speed comes from the planted foot.
 

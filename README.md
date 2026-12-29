@@ -11,44 +11,14 @@
 
 ## 2D and 3D cross-platform game engine
 
-**Gamut is a feature-packed, cross-platform game engine for 2D and 3D games, made from one
-unified editor, Gamut Studio.** It ships the tools a game needs out of the box (physically based
-rendering with volumetric lighting, physics, animation, navigation and AI, audio, UI, multiplayer,
-terrain and foliage, a sequencer and a character creator) so you can focus on making the game
-instead of reinventing the engine. Games export to the major desktop platforms (Linux, macOS,
-Windows) and to the Web.
+**Gamut is a feature-packed, cross-platform game engine to create 2D and 3D games from one
+unified editor, Gamut Studio.** It comes with the tools a game needs out of the box, so you can
+focus on making the game instead of reinventing the wheel. Games export to the major desktop
+platforms (Linux, macOS, Windows) and to the Web.
 
-Start with ready-made Behaviours and build a whole level without code. When that is not enough,
-move up to visual scripts, then Luau, then C++ and native plugins. All four run on the same
-runtime and the same project, so moving up never means starting over.
-
-## Gamut technologies
-
-The engine's systems carry Gamut names. Each is a group of engine modules with one job; none of
-them is an external API, solver or library that Gamut uses (Vulkan, Metal, Jolt, Box2D, Luau and
-the rest keep their own names). The [technology catalog](docs/TECHNOLOGY_CATALOG.md) lists each
-one's modules, dependencies, maturity, evidence and limitations.
-
-- **Gamut Studio**: the editor.
-- **Gamut RHI**: GPU devices, resources and pipelines over SDL_GPU.
-- **Gamut RenderFlow**: render graph, 2D and 3D pipelines, materials and VFX.
-- **Gamut Asset Pipeline**: asset database, importers, cooker and packs.
-- **Gamut Worldstream**: large-world streaming.
-- **Gamut Simulation Core**: fixed-step simulation and Gamut's physics layer over Jolt and Box2D.
-- **Gamut Motion System**: animation, blend graphs, IK and motion matching.
-- **Gamut Audio Runtime**: mixer, voices, reverb and acoustics.
-- **Gamut Intelligence**: behaviour trees, blackboards and perception.
-- **Gamut Navigation System**: navmesh, agents, crowds and traffic.
-- **Gamut Network Runtime**: sessions, replication and prediction.
-- **Gamut Logic Framework**: Luau scripting, visual scripts and Behaviours.
-- **Gamut Extension Framework**: native plugins.
-- **Gamut Compute Fabric**: job system, task graph and compute jobs.
-- **Gamut Diagnostics Suite**: profiler, crash reports and debuggers.
-- **Gamut Build Pipeline**: export, packaging, validation and releases.
-- **Gamut Anatomy** and **Gamut MIMIC**: parametric bodies, human generation and hair.
-
-RenderFlow, Worldstream and Compute Fabric are provisional names: other companies use them in
-nearby fields, and the catalog records each case.
+Start with ready-made Behaviours and build a whole level without writing code. When you want
+more, move up to visual scripts, then Luau, then C++. All of them run in the same project, so
+growing never means starting over.
 
 ## Free, open source and independent
 
@@ -113,8 +83,7 @@ first level to a shipped game, and keep the [User guide](docs/USER_GUIDE.md) and
 [script reference](docs/SCRIPT_REFERENCE.md) at hand. The script reference is also available from
 inside Gamut Studio.
 
-Playable demos live in their own repository, [gamut-demo-projects](https://github.com/FenXtD/gamut-demo-projects), the way Godot keeps
-[godot-demo-projects](https://github.com/godotengine/godot-demo-projects). The
+Playable demos live in their own repository, [gamut-demo-projects](https://github.com/FenXtD/gamut-demo-projects). The
 [Monument](https://github.com/FenXtD/gamut-demo-projects/tree/main/monument) is the scene pictured above
 ([in-game frame](docs/images/monument.jpg)); the [Foundry](https://github.com/FenXtD/gamut-demo-projects/tree/main/showcase) shows a
 character walking through a lit hangar. Release packages include the demo games in `samples/`.

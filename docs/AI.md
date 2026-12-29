@@ -154,8 +154,7 @@ utility selector: tracking scores higher the closer the target is, sweeping is a
 ## Utility selectors
 
 A `utility` composite chooses between options by score instead of by order, in the style of
-the Infinite Axis Utility System (Dave Mark, GDC 2013 and 2015) and the utility selectors in
-Unreal's StateTree. Each child may carry a `utility` block:
+the Infinite Axis Utility System (Dave Mark, GDC 2013 and 2015). Each child may carry a `utility` block:
 
 ```json
 {"type": "utility", "momentum": 0.15, "seconds": 0.25, "children": [

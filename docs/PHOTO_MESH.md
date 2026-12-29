@@ -9,7 +9,7 @@ replace photogrammetry, but it is very good at turning a prop photo into a place
 gamut photo hero.png --out hero.glb --width 1.8 --mask-png hero_mask.png --depth-png hero_depth.png
 ```
 
-The result is a binary glTF with the photo and a normal map embedded. It imports into a Gamut project like any other model and opens in Blender, Godot, Unity or Unreal.
+The result is a binary glTF with the photo and a normal map embedded. It imports into a Gamut project like any other model and opens in any tool that reads glTF.
 
 ## What you get
 

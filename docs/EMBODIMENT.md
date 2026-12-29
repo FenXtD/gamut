@@ -167,7 +167,6 @@ The design draws on these sources:
 - Stable PD control ([Tan, Liu & Turk 2011](https://faculty.cc.gatech.edu/~turk/my_papers/stable_pd.pdf)); Jolt's motors already integrate implicitly, so it was not reimplemented.
 - Learned controllers: [DReCon 2019](https://www.theorangeduck.com/media/uploads/other_stuff/DReCon.pdf), [DeepMimic 2018](https://arxiv.org/pdf/1804.02717). Not used yet: they need training infrastructure and per-character policies; the hand-built controller is the baseline they would have to beat.
 - Muscle-based bipeds ([Geijtenbeek et al. 2013](https://www.cs.ubc.ca/~van/papers/2013-TOG-MuscleBasedBipeds/2013-TOG-MuscleBasedBipeds.pdf)): Hill-type muscles are a later step; joint-level strength and fatigue come first.
-- Engine practice: [Unreal Physics Control](https://dev.epicgames.com/documentation/unreal-engine/API/Plugins/PhysicsControl/UPhysicsControlComponent) exposes per-bone drive targets and strengths, the same layer as the new physics API.
 
 ## Limitations
 

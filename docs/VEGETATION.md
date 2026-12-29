@@ -27,7 +27,7 @@ What exists today, with its decision record:
 | Branched procedural trees with individual leaves | Done; growth presets Oak, Birch, Pine, Willow, Bush and branch density, gnarliness, droop, twist, leaf size and leaf density controls; flat-colour geometry leaves, no textured leaf cards |
 | Procedural trees as a foliage species (Add Tree Foliage) | Done; one merged mesh and material per species |
 | Octahedral impostors for far trees | Done; baked on Background jobs in the Player and Studio, no parallax |
-| Local wind zones, gusts, character interaction (grass bending) | Done: WindZone (directional or spherical, Unity-style main/turbulence/pulse), gust bands rolling along the wind, FoliageBender pushes grass aside; 4 zones and 16 benders near the camera |
+| Local wind zones, gusts, character interaction (grass bending) | Done: WindZone (directional or spherical, with main, turbulence and pulse), gust bands rolling along the wind, FoliageBender pushes grass aside; 4 zones and 16 benders near the camera |
 | Biome presets, seasonal variants | Missing |
 | Collision for scattered trees | Missing |
 
@@ -37,10 +37,10 @@ Keep terrain splat painting and existing deterministic scatter compatible. Intro
 
 The authoring workflow should include species palette, paint/erase/replace/density/smooth tools, terrain and biome filters, blue-noise placement, manual protected instances, non-destructive regeneration and stroke undo/redo. Biomes should combine species, terrain layers, slope, altitude, moisture and seasonal variants. Include forest-floor assets, roots, vines, logs, rocks, reeds, litter and dead vegetation, not only green plants.
 
-## Engine comparison takeaways
+## Design goals
 
-- Unreal-style reusable foliage types and per-species placement/scalability policies.
-- Unity-style authored 3D-to-billboard transitions, with explicit billboard lighting and shadow limitations.
-- Godot-style spatially partitioned instance batches with tight bounds, rather than one enormous forest batch.
+- Reusable foliage types with per-species placement and scalability policies.
+- Authored 3D-to-billboard transitions, with explicit billboard lighting and shadow limitations.
+- Spatially partitioned instance batches with tight bounds, rather than one enormous forest batch.
 
-These are design references, not copied implementations. The production specification defines the acceptance gates and full coverage checklist.
+The production specification defines the acceptance gates and full coverage checklist.

@@ -61,7 +61,7 @@ The gate runs only where a GPU is required (`GAMUT_REQUIRE_GPU=1`, i.e. the Linu
 
 ## Iteration times
 
-Unity 6.6 makes Fast Enter Play Mode the default, and 6.7 adds a Fast Build Profile. Iteration speed is now something competitors advertise. Gamut measures only the shared cooked cache. The engine has no timers for the numbers below, so until it does they are measured as wall-clock time from outside the process.
+Fast iteration keeps people making games. Gamut measures only the shared cooked cache. The engine has no timers for the numbers below, so until it does they are measured as wall-clock time from outside the process.
 
 | Metric | Definition | How to measure now |
 |---|---|---|

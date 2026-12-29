@@ -24,7 +24,6 @@ colour, outline and an app icon. We use the single-colour version, and only that
 
 - Chrome and the flare look good large on black and fall apart everywhere else: on white, in one
   colour print, at 16 px, next to other logos in a "supported engines" row. They also date fast.
-  Unreal, Unity and Godot all ship a flat one-colour mark for the same reason.
 - The outline version turns to noise below about 64 px.
 - Single colour reads at every size, prints in one ink and can be cut from vinyl or stitched.
 
