@@ -16267,3 +16267,17 @@ Evidence: `studio prefab mode: a prefab opened from inside a prefab goes a level
 
 Consequences: Only the innermost prefab is autosaved while nested; set-aside levels keep the autosave written when they were left, which recovery restores. Memory grows with one stage scene per level, which is small for prefabs.
 
+
+### ADR-1519: A joint gizmo in the viewport
+
+Status: Accepted
+
+Context: Joints (`JointComponent`, `Joint2DComponent`) were edited only as numbers in the Inspector. Anchors are in the entity's local space, the hinge axis is a local vector and the limits are angles or distances, so placing a door hinge on its edge or a slider's travel meant guessing numbers and pressing Play to see them. KNOWN_LIMITATIONS listed "there is no joint gizmo" under the Physics panel. Unity draws joint anchors and angular limits with an Edit Joint tool, and Unreal draws constraint frames and limit cones in the viewport.
+
+Decision: `editor/include/gamut/editor/joint_gizmo.hpp` is pure math over `gizmo::View`. `shape()` turns either component into world-space handles: the anchor; a distance joint's connected anchor (a world point when nothing is connected, as in physics); for hinge, slider, prismatic and wheel joints the axis tip, a screen-constant 70 px from the anchor; and, when limits are on, one handle per limit. Angle limits sit on an arc around the axis whose zero is the perpendicular Jolt uses as the hinge's normal axis (`jolt_world.cpp` create_joint). The limits are clamped as physics clamps them: hinge min in [-180, 0] and max in [0, 180], slider min at most 0 and max at least 0. `apply()` writes a dragged world point back into the component: anchors in local space, the axis normalised in local space, limits rounded to 0.5 degrees or 5 mm. 2D joints drag on the XY plane, and the 2D revolute axis is fixed to Z. The Editor tool (`joint_gizmo_press/drag/release/cancel`) follows the spline-point tool (ADR-0598): one undo step per drag, prefab overrides marked, Shift lifts a point vertically, Ctrl toggles snapping, and Esc or a right-click cancels. A joint handle under the pointer disables the transform gizmo for that frame, because the anchor usually sits on the pivot and a hinge axis along the Y arrow. The viewport draws the link to the connected body, the axis, the arc or slide range and a value label beside the pointer.
+
+Alternatives considered: A separate Edit Joint mode toggled from the Inspector, as in Unity; it adds a step to every edit and a mode to forget. Reusing the transform gizmo on a temporary anchor frame; it cannot show or drag limits. Drawing limits from the current physics angle at edit time; there is no simulation while editing, and the joint measures from the pose at play start.
+
+Evidence: `editor: the joint gizmo drags a joint's anchor, axis and limits in the viewport with undo (ADR-1519)` in tests/editor/editor_tests.cpp (lavapipe) drags a hinge anchor 1 m along X (local anchor x within 2 % of 1.0) and undoes it, moves the max limit from 60 to 90 degrees and the min from -30 to -45 round the arc, checks the min cannot pass zero, turns the axis towards +X (x > 0.8, still unit length) with the expected undo labels, checks that cancel restores the joint and records nothing, and checks the distance-joint and 2D revolute and prismatic math. The spline, plugin handle, gizmo and viewport tests still pass (21 cases, 774 assertions).
+
+Consequences: The gizmo works in the main viewport only, as spline points and plugin handles do. Distance min and max, springs and motors stay Inspector fields.

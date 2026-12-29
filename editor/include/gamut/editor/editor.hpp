@@ -55,6 +55,7 @@
 #include "gamut/platform/gpu_capture.hpp"
 #include "gamut/assets/references.hpp"
 #include "gamut/editor/gizmo.hpp"
+#include "gamut/editor/joint_gizmo.hpp"
 #include "gamut/editor/spline_edit.hpp"
 #include "gamut/editor/redraw.hpp"
 #include "gamut/editor/thumbnails.hpp"
@@ -3412,6 +3413,22 @@ public:
     void spline_point_cancel();
     [[nodiscard]] bool spline_point_dragging() const noexcept { return spline_drag_.has_value(); }
     [[nodiscard]] int spline_point_selected() const noexcept { return spline_point_selected_; }
+    // The joint gizmo (joint_gizmo.cpp, ADR-1519): the selected Joint or Joint2D in the viewport,
+    // with handles for its anchor, a distance joint's connected anchor, the axis and the limits.
+    // Pixels are viewport pixels for a viewport of `viewport_size`, as for spline points.
+    [[nodiscard]] joint_gizmo::Part joint_gizmo_hover(math::Vec2 pixel, math::Vec2 viewport_size);
+    bool joint_gizmo_press(math::Vec2 pixel, math::Vec2 viewport_size);
+    void joint_gizmo_drag(math::Vec2 pixel, math::Vec2 viewport_size, bool invert_snap = false, bool vertical = false);
+    void joint_gizmo_release();
+    void joint_gizmo_cancel();
+    [[nodiscard]] bool joint_gizmo_dragging() const noexcept { return joint_drag_.has_value(); }
+    struct JointGizmoTarget {
+        scene::Entity entity;
+        math::Mat4 world;
+        std::optional<math::Mat4> connected;
+        joint_gizmo::Shape shape;
+    };
+    [[nodiscard]] std::optional<JointGizmoTarget> joint_gizmo_target(math::Vec2 viewport_size);
 
     [[nodiscard]] const std::vector<std::string>& messages() const noexcept { return status_messages_; }
     void notify(std::string message, bool error = false);
@@ -4891,6 +4908,19 @@ private:
         std::vector<EntityState> before;
     };
     std::optional<SplineDrag> spline_drag_;
+    struct JointDrag {
+        Uuid entity;
+        joint_gizmo::Part part{joint_gizmo::Part::None};
+        physics::JointComponent original3;
+        physics::Joint2DComponent original2;
+        joint_gizmo::Shape shape;
+        joint_gizmo::DragPlane plane;
+        math::Vec3 grab;
+        bool vertical{false};
+        std::vector<EntityState> before;
+    };
+    std::optional<JointDrag> joint_drag_;
+    bool joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usable);
     struct PluginHandleDrag {
         Uuid entity;
         std::string component, key;

@@ -1783,7 +1783,14 @@ void Editor::draw_viewport() {
                                (terrain_tool_ && !two_d && !terrain_target().is_null())) &&
                               !ImGui::GetIO().KeyAlt;
         // The transform gizmo takes clicks on its handles before camera navigation and picking.
-        gizmo_viewport({origin.x, origin.y}, {avail.x, avail.y}, hovered, painting);
+        // A joint handle under the pointer (ADR-1519) wins over the transform gizmo: the anchor
+        // usually sits on the pivot and a hinge axis along an arrow.
+        bool joint_hot = joint_drag_.has_value();
+        if (!joint_hot && hovered && !painting && !gizmo_dragging() && play_state_ == PlayState::Editing) {
+            const ImVec2 mp = ImGui::GetIO().MousePos;
+            joint_hot = joint_gizmo_hover({mp.x - origin.x, mp.y - origin.y}, {avail.x, avail.y}) != joint_gizmo::Part::None;
+        }
+        gizmo_viewport({origin.x, origin.y}, {avail.x, avail.y}, hovered, painting || joint_hot);
         {
             // Spline points (ADR-0598) take clicks the gizmo did not: drag a point, Shift+click the
             // curve to add one, Ctrl+click a point to delete it.
@@ -1792,8 +1799,11 @@ void Editor::draw_viewport() {
                                 gizmo_hot_ == gizmo::Handle::None && !sio.KeyAlt && !ImGui::IsMouseDown(ImGuiMouseButton_Right) &&
                                 !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
             if (spline_point_viewport({origin.x, origin.y}, {avail.x, avail.y}, usable)) gizmo_consumed_click_ = true;
+            // The joint gizmo (ADR-1519): the selected joint's anchor, axis and limit handles.
+            if (joint_gizmo_viewport({origin.x, origin.y}, {avail.x, avail.y}, usable && !gizmo_consumed_click_ && !spline_drag_))
+                gizmo_consumed_click_ = true;
             // Plugin gizmo handles (ADR-1071) next: drag a point, Shift drags it vertically.
-            const bool handles_usable = usable && !gizmo_consumed_click_ && !spline_drag_;
+            const bool handles_usable = usable && !gizmo_consumed_click_ && !spline_drag_ && !joint_drag_;
             if (plugin_handle_viewport({origin.x, origin.y}, {avail.x, avail.y}, handles_usable)) gizmo_consumed_click_ = true;
         }
         if (play_state_ == PlayState::Editing) {

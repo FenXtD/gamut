@@ -33,6 +33,7 @@ add_library(gamut_editor_core STATIC
     src/vertex_snap.cpp
     src/surface_snap.cpp
     src/spline_edit.cpp
+    src/joint_gizmo.cpp
     src/thumbnails.cpp
     src/widgets.cpp
     src/widgets_v2.cpp

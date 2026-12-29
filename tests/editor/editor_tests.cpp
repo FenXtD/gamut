@@ -1806,6 +1806,127 @@ float gizmo_length(editor::Editor& ed, math::Vec3 p) {
 }
 } // namespace
 
+TEST_CASE("editor: the joint gizmo drags a joint's anchor, axis and limits in the viewport with undo (ADR-1519)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "JointGizmo", "JointGizmo", "3d").ok());
+    editor::Editor& ed = *h.ed;
+    const math::Vec2 vs{float(Harness::VW), float(Harness::VH)};
+    Scene& s = ed.edit_scene();
+    const Entity frame = s.create("Frame");
+    s.world().get<Transform>(frame)->position = {-1, 0, -1};
+    const Entity door = s.create("Door");
+    const Uuid door_id = s.uuid(door);
+    s.world().get<Transform>(door)->position = {0, 0, -1};
+    auto& jc = s.world().add<physics::JointComponent>(door);
+    jc.type = physics::JointComponent::Type::Hinge;
+    jc.connected = s.uuid(frame);
+    jc.limits = true;
+    jc.min_limit = -30.0f;
+    jc.max_limit = 60.0f;
+    s.update_transforms();
+    ed.camera().target = {0, 0, -1};
+    ed.camera().distance = 10.0f;
+    ed.select(door);
+    h.frames(2); // draws the gizmo
+    const auto joint = [&]() { return *s.world().get<physics::JointComponent>(s.find(door_id)); };
+    using P = editor::joint_gizmo::Part;
+    const auto target = ed.joint_gizmo_target(vs);
+    REQUIRE(target);
+    REQUIRE(target->shape.handles.size() == 4); // anchor, axis, min, max
+    CHECK(target->shape.connected_origin.has_value());
+    const std::size_t depth = ed.undo_stack().size();
+
+    // Anchor: drag it 1 m along +X on the ground.
+    CHECK(ed.joint_gizmo_hover(gizmo_px(ed, {0, 0, -1}), vs) == P::Anchor);
+    CHECK(ed.joint_gizmo_hover(gizmo_px(ed, {3, 0, 2}), vs) == P::None);
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, {0, 0, -1}), vs));
+    CHECK(ed.joint_gizmo_dragging());
+    ed.joint_gizmo_drag(gizmo_px(ed, {0.5f, 0, -1}), vs);
+    ed.joint_gizmo_drag(gizmo_px(ed, {1, 0, -1}), vs);
+    ed.joint_gizmo_release();
+    CHECK(joint().anchor.x == doctest::Approx(1.0f).epsilon(0.02));
+    CHECK(std::abs(joint().anchor.y) < 0.01f);
+    CHECK(std::abs(joint().anchor.z) < 0.02f);
+    REQUIRE(ed.undo_stack().size() == depth + 1);
+    CHECK(ed.undo_stack().commands().back().label == "Move Joint Anchor");
+    ed.undo();
+    CHECK(joint().anchor == math::Vec3{});
+    CHECK(joint().min_limit == -30.0f);
+
+    // Max limit: drag its handle round the arc to 90 degrees; the min handle to -45; the min
+    // cannot pass zero (as Jolt clamps it).
+    auto sh = ed.joint_gizmo_target(vs)->shape;
+    REQUIRE(ed.joint_gizmo_hover(gizmo_px(ed, editor::joint_gizmo::limit_point(sh, 60.0f)), vs) == P::MaxLimit);
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, editor::joint_gizmo::limit_point(sh, 60.0f)), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, editor::joint_gizmo::limit_point(sh, 90.0f)), vs);
+    ed.joint_gizmo_release();
+    CHECK(joint().max_limit == doctest::Approx(90.0f).epsilon(0.02));
+    CHECK(ed.undo_stack().commands().back().label == "Set Joint Limit");
+    sh = ed.joint_gizmo_target(vs)->shape;
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, editor::joint_gizmo::limit_point(sh, -30.0f)), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, editor::joint_gizmo::limit_point(sh, -45.0f)), vs);
+    ed.joint_gizmo_release();
+    CHECK(joint().min_limit == doctest::Approx(-45.0f).epsilon(0.03));
+    sh = ed.joint_gizmo_target(vs)->shape;
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, editor::joint_gizmo::limit_point(sh, -45.0f)), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, editor::joint_gizmo::limit_point(sh, 30.0f)), vs);
+    ed.joint_gizmo_release();
+    CHECK(joint().min_limit == 0.0f);
+
+    // Axis: drag the tip towards +X; it stays a unit vector.
+    sh = ed.joint_gizmo_target(vs)->shape;
+    math::Vec3 tip;
+    for (const auto& hd : sh.handles)
+        if (hd.part == P::Axis) tip = hd.world;
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, tip), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, sh.anchor + math::Vec3{sh.handle, 0, 0}), vs);
+    ed.joint_gizmo_release();
+    CHECK(joint().axis.x > 0.8f);
+    CHECK(math::length(joint().axis) == doctest::Approx(1.0f));
+    CHECK(ed.undo_stack().commands().back().label == "Turn Joint Axis");
+
+    // Cancel puts it back and records nothing.
+    const std::size_t before_cancel = ed.undo_stack().size();
+    const physics::JointComponent j0 = joint();
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, sh.anchor), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, sh.anchor + math::Vec3{2, 0, 0}), vs);
+    ed.joint_gizmo_cancel();
+    CHECK(joint() == j0);
+    CHECK(ed.undo_stack().size() == before_cancel);
+    h.frames(2);
+
+    // Distance joints get a connected-anchor handle; without a connected body it is a world point.
+    {
+        physics::JointComponent d;
+        d.type = physics::JointComponent::Type::Distance;
+        d.connected_anchor = {0, 3, 0};
+        const math::Mat4 w = math::Mat4::translation({0, 0, -1});
+        const auto ds = editor::joint_gizmo::shape(d, w, std::nullopt, 1.0f);
+        REQUIRE(ds.connected_anchor.has_value());
+        CHECK(*ds.connected_anchor == math::Vec3{0, 3, 0});
+        CHECK(editor::joint_gizmo::apply(d, P::ConnectedAnchor, {2, 3, 0}, ds, w, std::nullopt));
+        CHECK(d.connected_anchor == math::Vec3{2, 3, 0});
+    }
+    // 2D: a revolute joint's limits turn around Z; a prismatic joint's axis stays in the plane.
+    {
+        physics::Joint2DComponent r;
+        r.type = physics::Joint2DComponent::Type::Revolute;
+        r.limits = true;
+        const auto rs = editor::joint_gizmo::shape(r, math::Mat4{}, std::nullopt, 1.0f);
+        CHECK(rs.handles.size() == 3);
+        CHECK(editor::joint_gizmo::apply(r, P::MaxLimit, editor::joint_gizmo::limit_point(rs, 90.0f), rs, math::Mat4{}, std::nullopt));
+        CHECK(r.max_limit == doctest::Approx(90.0f));
+        physics::Joint2DComponent pr;
+        pr.type = physics::Joint2DComponent::Type::Prismatic;
+        const auto ps = editor::joint_gizmo::shape(pr, math::Mat4{}, std::nullopt, 1.0f);
+        CHECK(editor::joint_gizmo::apply(pr, P::Axis, {0, 2, 5}, ps, math::Mat4{}, std::nullopt));
+        CHECK(pr.axis.x == doctest::Approx(0.0f));
+        CHECK(pr.axis.y == doctest::Approx(1.0f));
+    }
+}
+
 TEST_CASE("editor: spline points drag, insert, delete and cancel in the viewport with undo (ADR-0598)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;
