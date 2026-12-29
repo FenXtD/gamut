@@ -48,7 +48,8 @@ Surface head(float r = 0.1f) {
     }
     for (int i = 0; i < rings; ++i)
         for (int j = 0; j < sectors; ++j) {
-            const auto a = static_cast<std::uint32_t>(i * (sectors + 1) + j), b = a + static_cast<std::uint32_t>(sectors + 1);
+            const auto a = static_cast<std::uint32_t>(i * (sectors + 1) + j),
+                       b = a + static_cast<std::uint32_t>(sectors + 1);
             s.indices.insert(s.indices.end(), {a, b, a + 1, a + 1, b, b + 1});
         }
     return s;
@@ -70,7 +71,8 @@ float max_from_rest(const GuideSim& sim, const Layer& layer, const Attachment& a
     const std::uint32_t per = sim.points_per_guide();
     for (std::size_t g = 0; g < layer.guides.size(); ++g)
         for (std::uint32_t j = 0; j < per; ++j)
-            d = std::max(d, dist(p[g * per + j], at.position + at.rotation.rotate(layer.guides[g].points[j] * at.scale)));
+            d = std::max(d,
+                         dist(p[g * per + j], at.position + at.rotation.rotate(layer.guides[g].points[j] * at.scale)));
     return d;
 }
 
@@ -78,7 +80,8 @@ Vec3 mean_tip(const GuideSim& sim) {
     Vec3 m{};
     const auto p = sim.positions();
     const std::uint32_t per = sim.points_per_guide();
-    for (std::uint32_t g = 0; g < sim.guide_count(); ++g) m = m + p[g * per + per - 1];
+    for (std::uint32_t g = 0; g < sim.guide_count(); ++g)
+        m = m + p[g * per + per - 1];
     return m * (1.0f / static_cast<float>(sim.guide_count()));
 }
 
@@ -93,7 +96,8 @@ TEST_CASE("groom sim: without forces the rest pose is an equilibrium") {
     sim.reset(layer, at);
     SimSettings s;
     s.gravity = {};
-    for (int i = 0; i < 120; ++i) sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
+    for (int i = 0; i < 120; ++i)
+        sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
     CHECK(max_from_rest(sim, layer, at) < 1e-4f);
     CHECK(sim.stats().max_stretch < 1e-3f);
 }
@@ -107,7 +111,8 @@ TEST_CASE("groom sim: gravity settles, strands keep their length and stay out of
     s.global_stiffness = 0;
     s.local_stiffness = 0.05f;
     const Vec3 before = mean_tip(sim);
-    for (int i = 0; i < 240; ++i) sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
+    for (int i = 0; i < 240; ++i)
+        sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
     const Vec3 after = mean_tip(sim);
     CHECK(after.y < before.y - 0.01f);
     CHECK(sim.stats().max_stretch < 0.03f);
@@ -132,7 +137,8 @@ TEST_CASE("groom sim: roots follow the attachment exactly") {
     const auto p = sim.positions();
     float worst = 0;
     for (std::size_t g = 0; g < layer.guides.size(); ++g)
-        worst = std::max(worst, dist(p[g * sim.points_per_guide()], at.position + at.rotation.rotate(layer.guides[g].root)));
+        worst = std::max(worst,
+                         dist(p[g * sim.points_per_guide()], at.position + at.rotation.rotate(layer.guides[g].root)));
     CHECK(worst < 1e-5f);
 }
 
@@ -150,7 +156,8 @@ TEST_CASE("groom sim: a head turn makes the hair lag, then it recovers") {
         peak = std::max(peak, max_from_rest(sim, layer, at));
     }
     CHECK(peak > 0.005f); // inertia: tips trail the turn
-    for (int i = 0; i < 300; ++i) sim.step(1.0f / 60.0f, at, s);
+    for (int i = 0; i < 300; ++i)
+        sim.step(1.0f / 60.0f, at, s);
     CHECK(max_from_rest(sim, layer, at) < peak * 0.2f);
 }
 
@@ -179,7 +186,8 @@ TEST_CASE("groom sim: long hair rests on a shoulder capsule") {
     SimSettings s;
     s.global_stiffness = 0;
     s.local_stiffness = 0.05f;
-    for (int i = 0; i < 300; ++i) sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1), std::span(&shoulders, 1));
+    for (int i = 0; i < 300; ++i)
+        sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1), std::span(&shoulders, 1));
     MESSAGE("shoulder drape: penetration " << sim.stats().max_penetration << " stretch " << sim.stats().max_stretch);
     CHECK(sim.stats().max_penetration < 0.002f);
     // Contact and length are alternated until both hold, so a drape stretches well under 1 %.
@@ -192,7 +200,8 @@ TEST_CASE("groom sim: teleport and kinematic snap to rest") {
     Attachment at{{0, 1.6f, 0}, {}, 1.0f};
     sim.reset(layer, at);
     SimSettings s;
-    for (int i = 0; i < 30; ++i) sim.step(1.0f / 60.0f, at, s);
+    for (int i = 0; i < 30; ++i)
+        sim.step(1.0f / 60.0f, at, s);
     at.position = {10, 1.6f, 0};
     sim.step(1.0f / 60.0f, at, s);
     CHECK(sim.stats().reset);
@@ -281,7 +290,8 @@ TEST_CASE("groom sim: deterministic, and parallel equals serial") {
     }
     REQUIRE(a.positions().size() == b.positions().size());
     float d = 0;
-    for (std::size_t i = 0; i < a.positions().size(); ++i) d = std::max(d, dist(a.positions()[i], b.positions()[i]));
+    for (std::size_t i = 0; i < a.positions().size(); ++i)
+        d = std::max(d, dist(a.positions()[i], b.positions()[i]));
     CHECK(d == 0.0f);
 }
 
@@ -291,7 +301,8 @@ TEST_CASE("groom sim: simulated guides drive the render strands") {
     GuideSim sim;
     sim.reset(layer, at);
     SimSettings s;
-    for (int i = 0; i < 60; ++i) sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
+    for (int i = 0; i < 60; ++i)
+        sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
     StrandBuffer out;
     deform_strands(layer, sim.positions(), {}, out);
     REQUIRE(out.strands == layer.strands.size());
@@ -316,7 +327,8 @@ TEST_CASE("groom sim: a full scalp steps within budget") {
         sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
     }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 60.0;
-    MESSAGE("guide sim " << sim.guide_count() << " guides x " << sim.points_per_guide() << " points: " << ms << " ms/frame");
+    MESSAGE("guide sim " << sim.guide_count() << " guides x " << sim.points_per_guide() << " points: " << ms
+                         << " ms/frame");
     CHECK(ms < 20.0 * kTimeScale);
 }
 
@@ -473,7 +485,8 @@ TEST_CASE("groom sim: hair friction comes to rest after a head turn") {
         sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
     }
     float fastest = 0;
-    for (std::size_t k = 0; k < before.size(); ++k) fastest = std::max(fastest, dist(sim.positions()[k], before[k]) * 60.0f);
+    for (std::size_t k = 0; k < before.size(); ++k)
+        fastest = std::max(fastest, dist(sim.positions()[k], before[k]) * 60.0f);
     CHECK(fastest < 0.01f);
 }
 
@@ -495,7 +508,8 @@ TEST_CASE("groom sim: the motion does not depend on the frame rate (ADR-1000)") 
         const int every = fps / 6;
         for (int i = 1; i <= fps; ++i) {
             const float t = static_cast<float>(i) / static_cast<float>(fps);
-            at.rotation = Quat::axis_angle({0, 1, 0}, 1.2f * std::min(t * 3.0f, 1.0f)); // turn ends on a frame at every rate
+            at.rotation =
+                Quat::axis_angle({0, 1, 0}, 1.2f * std::min(t * 3.0f, 1.0f)); // turn ends on a frame at every rate
             sim.step(1.0f / static_cast<float>(fps), at, s, std::span(&kHead, 1));
             substeps = static_cast<int>(sim.substeps_run());
             if (i % every == 0) {
@@ -512,7 +526,8 @@ TEST_CASE("groom sim: the motion does not depend on the frame rate (ADR-1000)") 
     CHECK(total == 120); // two substeps per 1/60 s
     float travel = 0;
     for (std::size_t k = 0; k < ref.size(); ++k)
-        for (std::size_t g = 0; g < layer.guides.size(); ++g) travel += dist(ref[k][g * per + per - 1], ref[0][g * per + per - 1]);
+        for (std::size_t g = 0; g < layer.guides.size(); ++g)
+            travel += dist(ref[k][g * per + per - 1], ref[0][g * per + per - 1]);
     travel /= static_cast<float>(ref.size() * layer.guides.size());
     for (int fps : {30, 48, 90, 144, 240}) {
         CAPTURE(fps);
@@ -528,14 +543,15 @@ TEST_CASE("groom sim: the motion does not depend on the frame rate (ADR-1000)") 
                 mean += d;
             }
         mean /= static_cast<float>(ref.size() * layer.guides.size());
-        MESSAGE(fps << " fps vs 60: tip error mean " << mean * 1000.0f << " mm, worst " << worst * 1000.0f << " mm, tips travel "
-                    << travel * 1000.0f << " mm");
+        MESSAGE(fps << " fps vs 60: tip error mean " << mean * 1000.0f << " mm, worst " << worst * 1000.0f
+                    << " mm, tips travel " << travel * 1000.0f << " mm");
         CHECK(mean < 0.5e-3f);
         CHECK(worst < 0.02f);
     }
 }
 
-TEST_CASE("groom sim: wind eddies (ADR-1126) are divergence-free, coherent, carried by the wind, and ripple the groom") {
+TEST_CASE(
+    "groom sim: wind eddies (ADR-1126) are divergence-free, coherent, carried by the wind, and ripple the groom") {
     SimSettings s;
     s.wind = {4, 0, 1};
     CHECK(dist(wind_at(s, {0.3f, 1.2f, -0.4f}, 2.0f), s.wind) == 0.0f); // off by default
@@ -565,8 +581,9 @@ TEST_CASE("groom sim: wind eddies (ADR-1126) are divergence-free, coherent, carr
         still += dist(wind_at(s, x, t + dt), wind_at(s, x, t));
     }
     const double rms = std::sqrt(var / n);
-    MESSAGE("eddy rms " << rms << " m/s (want " << s.wind_eddy * speed << "), |div| / |grad| " << div / grad << ", 1 cm "
-                        << near / n << ", 1.2 m " << far / n << ", carried " << carried / n << " vs fixed point " << still / n);
+    MESSAGE("eddy rms " << rms << " m/s (want " << s.wind_eddy * speed << "), |div| / |grad| " << div / grad
+                        << ", 1 cm " << near / n << ", 1.2 m " << far / n << ", carried " << carried / n
+                        << " vs fixed point " << still / n);
     CHECK(rms == doctest::Approx(s.wind_eddy * speed).epsilon(0.15));
     CHECK(div / grad < 1e-2);
     CHECK(near < 0.4 * far); // Kolmogorov: about (1 cm / 1.2 m)^(1/3) = 0.2
@@ -596,7 +613,8 @@ TEST_CASE("groom sim: wind eddies (ADR-1126) are divergence-free, coherent, carr
             const auto p = sim.positions();
             const std::uint32_t per = sim.points_per_guide();
             Vec3 mean{};
-            for (std::uint32_t g = 0; g < sim.guide_count(); ++g) mean = mean + (p[g * per + per - 1] - before[g * per + per - 1]);
+            for (std::uint32_t g = 0; g < sim.guide_count(); ++g)
+                mean = mean + (p[g * per + per - 1] - before[g * per + per - 1]);
             mean = mean * (1.0f / static_cast<float>(sim.guide_count()));
             for (std::uint32_t g = 0; g < sim.guide_count(); ++g) {
                 const Vec3 m = p[g * per + per - 1] - before[g * per + per - 1] - mean;
@@ -618,13 +636,16 @@ namespace {
 double packing(std::span<const Vec3> p, std::uint32_t per) {
     std::unordered_map<std::uint64_t, int> cells;
     const auto key = [](Vec3 v) {
-        const auto q = [](float x) { return std::uint64_t(std::int64_t(std::floor(x / 0.01f)) + (1 << 20)) & 0x1FFFFF; };
+        const auto q = [](float x) {
+            return std::uint64_t(std::int64_t(std::floor(x / 0.01f)) + (1 << 20)) & 0x1FFFFF;
+        };
         return q(v.x) | (q(v.y) << 21) | (q(v.z) << 42);
     };
     for (std::size_t i = 0; i < p.size(); ++i)
         if (i % per) ++cells[key(p[i])];
     double sum = 0, n = 0;
-    for (const auto& [k, c] : cells) sum += double(c) * c, n += c;
+    for (const auto& [k, c] : cells)
+        sum += double(c) * c, n += c;
     return sum / n;
 }
 } // namespace
@@ -647,10 +668,12 @@ TEST_CASE("groom sim (ADR-1129): volume preservation keeps hair from packing fla
             sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1));
             stretch = std::max(stretch, sim.stats().max_stretch);
         }
-        for (std::size_t i = 0; i < start.size(); ++i) still = std::max<double>(still, dist(start[i], sim.positions()[i]));
+        for (std::size_t i = 0; i < start.size(); ++i)
+            still = std::max<double>(still, dist(start[i], sim.positions()[i]));
         // Settled: no jitter, no energy pumped in (ADR-0991's pressure solve flung tips out).
         std::vector<Vec3> before(sim.positions().begin(), sim.positions().end());
-        for (int i = 0; i < 300; ++i) sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1));
+        for (int i = 0; i < 300; ++i)
+            sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1));
         before.assign(sim.positions().begin(), sim.positions().end());
         sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1));
         double speed = 0, rms = 0;
@@ -662,13 +685,14 @@ TEST_CASE("groom sim (ADR-1129): volume preservation keeps hair from packing fla
             if (v > speed) speed = v, worst = i;
         }
         rms = std::sqrt(rms / double(before.size()));
-        MESSAGE("  after 5 s more: fastest point " << speed << " m/s (point " << worst % sim.points_per_guide() << "), rms " << rms
-                                                   << ", " << fast << " of " << before.size() << " over 5 cm/s");
+        MESSAGE("  after 5 s more: fastest point " << speed << " m/s (point " << worst % sim.points_per_guide()
+                                                   << "), rms " << rms << ", " << fast << " of " << before.size()
+                                                   << " over 5 cm/s");
         CHECK(speed < (windy ? 0.1 : 0.05));
         CHECK(rms < 0.003);
         const double packed = packing(sim.positions(), sim.points_per_guide()) / rest;
-        MESSAGE("volume " << volume << " " << (windy ? " windy" : " calm") << ": packing x" << packed << ", stretch " << stretch << ", moved "
-                          << still * 1000 << " mm");
+        MESSAGE("volume " << volume << " " << (windy ? " windy" : " calm") << ": packing x" << packed << ", stretch "
+                          << stretch << ", moved " << still * 1000 << " mm");
         CHECK(stretch < 0.05f);
         return std::pair{packed, still};
     };
@@ -679,4 +703,131 @@ TEST_CASE("groom sim (ADR-1129): volume preservation keeps hair from packing fla
     const auto off = run(0, true), on = run(1.0f, true);
     CHECK(off.first > 1.2);                          // the wind packs the hair against itself
     CHECK(on.first < 1.0 + 0.6 * (off.first - 1.0)); // volume removes a good part of that
+}
+
+// --- ADR-1497: guide self-collision --------------------------------------------------------------
+
+TEST_CASE("groom sim (ADR-1497): self-collision leaves the styled pose at rest") {
+    const Layer layer = scalp_layer();
+    const Attachment at{{0, 1.6f, 0}, {}, 1.0f};
+    GuideSim sim;
+    sim.reset(layer, at);
+    SimSettings s;
+    s.gravity = {};
+    s.self_collision = 1.0f;
+    s.self_radius = 0.004f;
+    for (int i = 0; i < 120; ++i)
+        sim.step(1.0f / 60.0f, at, s, std::span(&kHead, 1));
+    CHECK(max_from_rest(sim, layer, at) < 1e-4f);
+    CHECK(sim.stats().max_stretch < 1e-3f);
+    CHECK(sim.stats().self_contacts == 0);
+}
+
+namespace {
+// Two hanging guides 1 cm apart along x: A is tied along its whole length (a rigid post, taller
+// and longer than B), B is free and the wind blows it in -x, straight through A unless the wisps
+// collide.
+Layer strand_and_post() {
+    Layer l;
+    Guide b;
+    b.root = {0.01f, 0, 0}, b.normal = {0, -1, 0};
+    for (int j = 0; j < 16; ++j)
+        b.points.push_back(b.root + Vec3{0, -0.01f * static_cast<float>(j), 0});
+    l.guides.push_back(b);
+    Guide a;
+    a.root = {0, 0.05f, 0}, a.normal = {0, -1, 0};
+    for (int j = 0; j < 16; ++j)
+        a.points.push_back(a.root + Vec3{0, -0.015f * static_cast<float>(j), 0});
+    a.tie = 15;
+    l.guides.push_back(a);
+    return l;
+}
+} // namespace
+
+TEST_CASE("groom sim (ADR-1497): a strand blown against another rests on it instead of passing through") {
+    const Layer layer = strand_and_post();
+    const Attachment at{{0, 1.6f, 0}, {}, 1.0f};
+    for (const float wind : {3.0f, 8.0f}) {
+        const auto run = [&](float self) {
+            GuideSim sim;
+            sim.reset(layer, at);
+            SimSettings s;
+            s.gravity = {};
+            s.wind = {-wind, 0, 0};
+            s.wind_turbulence = 0;
+            s.hair_friction = 0;
+            s.volume = 0;
+            s.self_collision = self;
+            s.self_radius = 0.003f;
+            float lowest = 1, stretch = 0;
+            int crossed = 0;
+            for (int i = 0; i < 240; ++i) {
+                sim.step(1.0f / 60.0f, at, s);
+                stretch = std::max(stretch, sim.stats().max_stretch);
+                float frame = 1;
+                for (std::uint32_t j = 1; j < 16; ++j)
+                    frame = std::min(frame, sim.positions()[j].x);
+                lowest = std::min(lowest, frame);
+                crossed += frame < 0.0f;
+            }
+            MESSAGE("wind " << wind << " self " << self << ": B reached x = " << lowest * 1000 << " mm, crossed A in "
+                            << crossed << " of 240 frames, " << sim.stats().self_contacts << " contacts, stretch "
+                            << stretch);
+            CHECK(stretch < 0.05f);
+            return std::pair{lowest, crossed};
+        };
+        const auto off = run(0), on = run(1.0f);
+        CHECK(off.first < -0.02f); // without self-collision B swings straight through A
+        CHECK(off.second > 100);
+        CHECK(on.second == 0);    // with it B never crosses A
+        CHECK(on.first > 0.003f); // and rests against it, about two wisp radii (6 mm) off
+    }
+}
+
+TEST_CASE("groom sim (ADR-1497): a full scalp under wind keeps its wisps apart, settles, and is deterministic") {
+    const Layer layer = scalp_layer();
+    const Attachment at{{0, 1.6f, 0}, {}, 1.0f};
+    const auto run = [&](float self, std::vector<Vec3>* out) {
+        GuideSim sim;
+        sim.reset(layer, at);
+        SimSettings w;
+        w.wind = {6, 0, 0};
+        w.wind_turbulence = 0;
+        w.self_collision = self;
+        w.self_radius = 0.003f;
+        float stretch = 0;
+        double ms = 0;
+        for (int i = 0; i < 240; ++i) {
+            const auto t0 = std::chrono::steady_clock::now();
+            sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1));
+            ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            stretch = std::max(stretch, sim.stats().max_stretch);
+        }
+        ms /= 240;
+        // Settled under the steady wind: the contacts do not make the hair buzz.
+        std::vector<Vec3> before(sim.positions().begin(), sim.positions().end());
+        sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1));
+        double speed = 0;
+        for (std::size_t i = 0; i < before.size(); ++i)
+            speed = std::max<double>(speed, dist(before[i], sim.positions()[i]) * 60.0);
+        MESSAGE("self " << self << ": " << sim.stats().self_contacts << " contacts left, overlap "
+                        << sim.stats().self_overlap * 1000 << " mm, stretch " << stretch << ", fastest point " << speed
+                        << " m/s, " << ms << " ms/frame");
+        CHECK(stretch < 0.05f);
+        CHECK(std::isfinite(speed));
+        CHECK(speed < 0.1);
+        CHECK(ms < 25.0 * kTimeScale);
+        if (out) out->assign(sim.positions().begin(), sim.positions().end());
+        return sim.stats();
+    };
+    std::vector<Vec3> a, b;
+    const SimStats on = run(1.0f, &a);
+    run(1.0f, &b);
+    REQUIRE(a.size() == b.size());
+    float d = 0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        d = std::max(d, dist(a[i], b[i]));
+    CHECK(d == 0.0f);
+    CHECK(on.self_overlap < 0.003f); // less than one radius of overlap left anywhere
+    run(0, nullptr);
 }

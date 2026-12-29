@@ -15958,3 +15958,17 @@ Decision: the 250 ms budget applies when NDEBUG is defined and the build is not 
 Alternatives considered: moving the case into the serial anatomy timing run (it would still be an unoptimised measurement, and it would add minutes to the serial part of the Debug lanes).
 
 Consequences: Debug builds still catch regressions of ten times or more; the Release and release-build runs keep the tight budget.
+
+### ADR-1497: groom guide self-collision
+
+Status: Accepted
+
+Context: hair-hair interaction in `GuideSim` was grid friction with volume preservation (ADR-1129), which makes the groom move as a mass but lets one wisp pass straight through another: a strand blown against a tied ponytail or swung across the shoulders crosses the hair in front of it. KNOWN_LIMITATIONS listed "no strand self-collision yet" on the Groom row, and issue #12 asks for a strand groom that holds up in motion.
+
+Decision: `SimSettings::self_collision` (0..1, 0 = off, the default) treats every simulated guide as a wisp of `self_radius` (3 mm) and pushes segments of different guides apart when they come closer than two radii. Once per 1/60 s of simulated time, after the substeps: segment midpoints go into a spatial hash whose cell covers the contact reach, the longest segment and the fastest motion since the last pass; each pair found is kept on the side it was on at the last pass (or in the styled pose), so a strand that moves more than a wisp's width per tick is still caught; the target distance is the smaller of two radii and the pair's distance in the styled pose, so the groom's own shape stays an equilibrium. Four Jacobi passes with generalized masses move positions and previous positions together, then the approaching normal relative velocity of each pair is removed and `self_friction` (default 0) damps their sliding, and lengths are restored follow-the-leader from the first pushed point. Tied points, followers of a bundle leader and pairs on one guide are skipped. Pairs are found in fixed 256-segment blocks on the job system and joined in block order, so the result does not depend on the thread count.
+
+Alternatives considered: running the pass before the substeps (strands tunnel during the substeps and the published pose is crossed); killing the absolute normal velocity at contacts (the full scalp buzzed at 0.27 m/s); render-strand collision (100× the primitives for the default scalp); a nonzero default friction (0.2 left the scalp shimmering at 0.13 m/s).
+
+Evidence: groom_sim_tests "a strand blown against another rests on it instead of passing through": a free guide blown at 3 and 8 m/s into a rigid one 1 cm away crosses it in 238 and 239 of 240 frames without self-collision and in none with it, resting about 6 mm off. "a full scalp" with 6 m/s wind: about 880 contacts, deepest overlap 1.0 mm, fastest point 0.023 m/s, stretch below 0.05, identical results on repeat, 2.9-3.1 ms per frame against 0.4 ms off (2-core sandbox, Release). The rest-equilibrium case checks that the styled pose does not move when the option is turned on.
+
+Consequences: hair can lie on hair. It is off by default because it costs about seven times the rest of the guide simulation on the default scalp; settings are not stored in `.vgroom` files or behaviour presets yet. Collisions are between guides, not interpolated render strands.

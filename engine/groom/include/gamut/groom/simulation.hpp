@@ -73,6 +73,15 @@ struct SimSettings {
     // head, swung into itself or flattened by wind, instead of collapsing to a sheet.
     float volume{0.0f};          // 0..1 of the excess density removed per 1/60 s
     float volume_tolerance{0.05f}; // fraction above the rest density that is left alone
+    // Guide self-collision (ADR-1497): every guide stands for a wisp of `self_radius` metres, and
+    // segments of different guides closer than two radii are pushed apart, so hair blown, swung or
+    // pressed into itself drapes over itself instead of passing through. Each pair is kept on the
+    // side it was on at the last pass (a strand moving faster than a wisp's width per 1/60 s is
+    // still caught), and never pushed further apart than in the styled pose, so the groom's own
+    // shape stays an equilibrium. Runs once per 1/60 s of simulated time, after the substeps.
+    float self_collision{0.0f}; // 0..1 of the overlap removed per pass (0 = off)
+    float self_radius{0.003f};  // metres
+    float self_friction{0.0f};  // 0..1 of the sliding velocity between touching wisps removed
     std::uint32_t substeps{2};       // per 1/60 s, fixed length whatever the frame rate (ADR-1000)
     std::uint32_t iterations{2};
     bool kinematic{false};           // follow the rest pose exactly (cheap: lashes, brows, far LOD)
@@ -84,6 +93,10 @@ struct SimSettings {
 
 struct SimStats {
     std::uint32_t guides{0}, points{0};
+    // Self-collision (ADR-1497), from the last 1/60 s pass that ran: wisp pairs found touching,
+    // and the deepest overlap left after it (metres below the target distance).
+    std::uint32_t self_contacts{0};
+    float self_overlap{0};
     float max_stretch{0};   // worst |length / rest - 1| after the last step
     float max_penetration{0}; // worst collider penetration after the last step (metres)
     bool reset{false};      // the last step teleported back to rest
@@ -176,6 +189,37 @@ private:
     std::vector<float> grid_;        // interact scratch, per node: weight, momentum xyz
     std::vector<std::uint32_t> cell_; // interact scratch, per point: base grid node
     std::vector<float> wts_;         // interact scratch, per point: 8 trilinear weights
+    // Guide self-collision (ADR-1497), on the same 1/60 s cadence as interact.
+    void collide_guides(const SimSettings& s, jobs::JobSystem* jobs);
+    struct SegPair {
+        std::uint32_t a, b; // segment end point indices (the segment is point-1 -> point)
+        float target;       // separation it is pushed back to (metres)
+        math::Vec3 n;       // the side b is kept on, from a
+    };
+    std::vector<math::Vec3> self_last_;     // positions after the last self-collision pass
+    std::vector<float> seg_move_;           // per segment: motion since then
+    std::vector<math::Vec3> seg_mid_;       // per segment: midpoint
+    std::vector<float> seg_half_;           // per segment: half its length
+    std::vector<int> seg_cell_;             // per segment: its hash grid cell (x, y, z)
+    std::vector<std::uint32_t> seg_pt_, seg_g_; // per segment: end point index, guide
+    std::vector<std::uint8_t> seg_mov_;     // per segment: can move
+    std::vector<SegPair> pairs_;            // collide_guides scratch
+    std::vector<std::vector<SegPair>> block_pairs_; // per search block
+    std::vector<std::uint32_t> seg_key_, bucket_, seg_fill_;
+    struct Slot { // a segment, with what the pair search reads, in hash bucket order
+        int x, y, z;     // grid cell
+        std::uint32_t q; // segment
+        math::Vec3 mid;
+        float half, move;
+        std::uint32_t g, pt;
+        std::uint8_t mov;
+    };
+    std::vector<Slot> slot_; // segments in hash bucket order // spatial hash scratch
+    std::vector<math::Vec3> self_fix_;      // per point: accumulated correction
+    std::vector<float> self_n_;             // per point: corrections accumulated
+    std::vector<std::uint8_t> self_hit_;    // per point: pushed in this pass
+    std::uint32_t self_contacts_{0};
+    float self_overlap_{0};
     std::vector<float> rest_rho_;    // volume: rest-pose grid density per point (ADR-1129)
     float rest_rho_cell_{0};         // the cell size rest_rho_ was measured with
     std::vector<math::Vec3> push_;   // volume: low-passed push per point

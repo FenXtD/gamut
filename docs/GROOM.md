@@ -47,6 +47,7 @@ Strands are stored shuffled so any prefix is spread evenly over the surface. `Lo
 | `rest_blend` | seconds over which a kinematic step eases a moving groom into its rest pose (default 0.15; 0 snaps) |
 | `follow`, `follow_angular`, `follow_linear` | share of the head's motion carried to the whole guide each substep (velocity shock propagation); above the speed thresholds it ramps to 1 so whips and dashes stay on the head |
 | `hair_friction`, `grid_cell` | grid hair-hair friction: motion across the strand pulled toward the local average, so the groom moves as a mass |
+| `self_collision`, `self_radius`, `self_friction` | guide self-collision (ADR-1497, off by default): each guide is a wisp of `self_radius` (3 mm); segments of different guides are kept two radii apart on the side they were on at the last pass, never pushed further apart than in the styled pose, and `self_friction` removes part of their sliding velocity. `stats().self_contacts` and `self_overlap` report the contacts and deepest overlap left after the last pass |
 
 `settle_rest(settings)` makes the grown pose the equilibrium under gravity (sag-free styling): it solves for the shape targets, not the lengths, so the hair still swings. The runtime runs it for each simulated layer when a groom is built. On a skinned mesh the runtime also fits up to 8 body capsules (neck, chest, shoulders, upper arms) to the skin joints near the groom and passes them to `step` each frame.
 

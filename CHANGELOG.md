@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: opt-in groom guide self-collision (`SimSettings::self_collision`, `self_radius`, `self_friction`): wisps blown, swung or pressed into each other rest on each other instead of passing through (ADR-1497).
 - Fixed: the Gamut Anatomy generation budget test no longer fails Windows Debug CI; unoptimised builds get the same slow budget as sanitizer builds (ADR-1496).
 
 ## [0.4.0] - 2026-12-29

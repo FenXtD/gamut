@@ -334,6 +334,7 @@ void GuideSim::reset(const Layer& layer, std::span<const Attachment> roots) {
     guides_ = static_cast<std::uint32_t>(layer.guides.size());
     per_ = guides_ ? static_cast<std::uint32_t>(layer.guides[0].points.size()) : 0;
     rest_rho_.clear(); // volume: measured again on the new rest pose
+    self_last_.clear();
     push_.clear(), want_.clear();
     rest_.clear();
     rest_.reserve(std::size_t(guides_) * per_);
@@ -498,6 +499,7 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
     if (!valid || !has_at_ || s.kinematic || !(dt > 0) || jump > s.teleport_distance) {
         const bool teleport = has_at_ && valid && !s.kinematic && dt > 0 && jump > s.teleport_distance;
         if (valid) snap(roots);
+        self_last_.clear(); // self-collision sides come from the new pose
         stats_.reset = teleport;
         return;
     }
@@ -542,6 +544,9 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
             jobs->parallel_for(0, guides_, 64, run);
         else
             run(0, guides_);
+        // Self-collision closes every 1/60 s of simulated time, so the substeps cannot leave the
+        // wisps crossed in the pose that is published (ADR-1497).
+        if ((substeps_run_ + k1) % tick == 0) collide_guides(rs, jobs);
         k0 = k1;
     }
     time_ += static_cast<float>(n) * h;
@@ -551,6 +556,8 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
     field_from_ = field_to_, field_has_from_ = field_ != nullptr;
 
     stats_ = {};
+    stats_.self_contacts = self_contacts_;
+    stats_.self_overlap = self_overlap_;
     stats_.guides = guides_;
     stats_.points = static_cast<std::uint32_t>(pos_.size());
     const FieldRef field_end = place_field(field_, field_to_, 0.0f);
@@ -867,6 +874,297 @@ void GuideSim::substep(float h, float alpha0, float alpha, float t, const SimSet
             }
         }
     }
+}
+
+namespace {
+
+// Closest points of segments p0-p1 and q0-q1 (Ericson, Real-Time Collision Detection 5.1.9):
+// parameters s on p, t on q, both clamped to [0, 1].
+void closest_segments(Vec3 p0, Vec3 p1, Vec3 q0, Vec3 q1, float& s, float& t) noexcept {
+    const Vec3 d1 = p1 - p0, d2 = q1 - q0, r = p0 - q0;
+    const float a = math::dot(d1, d1), e = math::dot(d2, d2), f = math::dot(d2, r);
+    constexpr float kEps = 1e-14f;
+    if (a <= kEps && e <= kEps) {
+        s = t = 0;
+        return;
+    }
+    if (a <= kEps) {
+        s = 0, t = std::clamp(f / e, 0.0f, 1.0f);
+        return;
+    }
+    const float c = math::dot(d1, r);
+    if (e <= kEps) {
+        t = 0, s = std::clamp(-c / a, 0.0f, 1.0f);
+        return;
+    }
+    const float b = math::dot(d1, d2), den = a * e - b * b;
+    s = den > kEps * a * e ? std::clamp((b * f - c * e) / den, 0.0f, 1.0f) : 0.0f;
+    t = (b * s + f) / e;
+    if (t < 0)
+        t = 0, s = std::clamp(-c / a, 0.0f, 1.0f);
+    else if (t > 1)
+        t = 1, s = std::clamp((b - c) / a, 0.0f, 1.0f);
+}
+
+std::uint32_t cell_hash(int x, int y, int z) noexcept {
+    return (static_cast<std::uint32_t>(x) * 73856093u) ^ (static_cast<std::uint32_t>(y) * 19349663u) ^
+           (static_cast<std::uint32_t>(z) * 83492791u);
+}
+
+} // namespace
+
+void GuideSim::collide_guides(const SimSettings& s, jobs::JobSystem* jobs) {
+    self_contacts_ = 0, self_overlap_ = 0;
+    const float k = std::clamp(s.self_collision, 0.0f, 1.0f);
+    const float r = s.self_radius;
+    if (k <= 0 || !(r > 0) || guides_ < 2 || per_ < 2) {
+        self_last_.clear();
+        return;
+    }
+    // Where every point was after the previous pass, when the wisps were apart: the side each
+    // wisp of a pair was on then is the side it is kept on now, so a strand that moved further
+    // than a wisp's width in 1/60 s is still caught instead of tunnelling through (a half-space
+    // contact rather than a distance one).
+    // Right after a reset or a snap there is no previous pass: the sides come from the styled pose.
+    const bool have_last = self_last_.size() == pos_.size();
+    const float reach = 2.0f * r;
+    // Segments that can move: a segment whose two ends are both held (root, tie, a follower) is a
+    // static obstacle for the others but needs no correction of its own.
+    const auto movable = [&](std::size_t i) {
+        const std::size_t g = i / per_, j = i % per_;
+        return j > sim_tie_[g];
+    };
+    const std::size_t segs = std::size_t(guides_) * (per_ - 1);
+    const auto seg_point = [&](std::size_t q) { return (q / (per_ - 1)) * per_ + q % (per_ - 1) + 1; };
+    // How far each segment moved since the last pass widens its search.
+    float longest = 0, fastest = 0;
+    seg_move_.resize(segs), seg_mid_.resize(segs), seg_half_.resize(segs);
+    seg_pt_.resize(segs), seg_g_.resize(segs), seg_mov_.resize(segs);
+    for (std::size_t q = 0; q < segs; ++q) {
+        const std::size_t i = seg_point(q);
+        longest = std::max(longest, len(pos_[i] - pos_[i - 1]));
+        seg_pt_[q] = static_cast<std::uint32_t>(i);
+        seg_g_[q] = static_cast<std::uint32_t>(i / per_);
+        seg_mov_[q] = movable(i) ? 1 : 0;
+        seg_mid_[q] = (pos_[i] + pos_[i - 1]) * 0.5f;
+        seg_half_[q] = 0.5f * len(pos_[i] - pos_[i - 1]);
+        seg_move_[q] = have_last ? std::max(len(pos_[i] - self_last_[i]), len(pos_[i - 1] - self_last_[i - 1])) : 0.0f;
+        fastest = std::max(fastest, seg_move_[q]);
+    }
+    // Spatial hash of segment midpoints. Two segments that can touch have midpoints closer than
+    // reach + the longer segment + both motions, so a cell that size and its 26 neighbours find
+    // every pair. The motion term is capped so one flung strand cannot make the grid one cell.
+    fastest = std::min(fastest, reach);
+    const float cell = reach + longest + 2.0f * fastest;
+    if (!std::isfinite(cell) || !(cell > 0)) {
+        self_last_ = pos_;
+        return;
+    }
+    const float inv = 1.0f / cell;
+    std::uint32_t buckets = 1;
+    while (buckets < 2 * segs)
+        buckets <<= 1;
+    const std::uint32_t mask = buckets - 1;
+    seg_key_.resize(segs), seg_cell_.resize(3 * segs);
+    bucket_.assign(std::size_t(buckets) + 1, 0u);
+    const auto cell_of = [&](Vec3 m, int& x, int& y, int& z) {
+        x = static_cast<int>(std::floor(m.x * inv)), y = static_cast<int>(std::floor(m.y * inv)),
+        z = static_cast<int>(std::floor(m.z * inv));
+    };
+    for (std::size_t q = 0; q < segs; ++q) {
+        int x, y, z;
+        cell_of(seg_mid_[q], x, y, z);
+        seg_cell_[3 * q] = x, seg_cell_[3 * q + 1] = y, seg_cell_[3 * q + 2] = z;
+        seg_key_[q] = cell_hash(x, y, z) & mask;
+        ++bucket_[seg_key_[q] + 1];
+    }
+    for (std::uint32_t b = 0; b < buckets; ++b)
+        bucket_[b + 1] += bucket_[b];
+    seg_fill_.assign(bucket_.begin(), bucket_.end() - 1);
+    slot_.resize(segs);
+    for (std::size_t q = 0; q < segs; ++q)
+        slot_[seg_fill_[seg_key_[q]]++] = {
+            seg_cell_[3 * q], seg_cell_[3 * q + 1], seg_cell_[3 * q + 2], static_cast<std::uint32_t>(q),
+            seg_mid_[q],      seg_half_[q],         seg_move_[q],         seg_g_[q],
+            seg_pt_[q],       seg_mov_[q]};
+    // Separation of the closest points of segments ending at ia and ib in a point set.
+    const auto separation = [&](const std::vector<Vec3>& p, std::size_t ia, std::size_t ib, float& u, float& v) {
+        closest_segments(p[ia - 1], p[ia], p[ib - 1], p[ib], u, v);
+        return (p[ia - 1] + (p[ia] - p[ia - 1]) * u) - (p[ib - 1] + (p[ib] - p[ib - 1]) * v);
+    };
+    // Candidate pairs, in segment order so the result does not depend on the hash layout.
+    pairs_.clear();
+    // Each pair is met once: from its own cell (the later segment) or from the 13 cells "after" it.
+    // Entries are checked against their real cell, so hash collisions cannot pair anything twice.
+    static constexpr int kForward[14][3] = {{0, 0, 0},   {1, 0, 0},  {-1, 1, 0}, {0, 1, 0},  {1, 1, 0},
+                                            {-1, -1, 1}, {0, -1, 1}, {1, -1, 1}, {-1, 0, 1}, {0, 0, 1},
+                                            {1, 0, 1},   {-1, 1, 1}, {0, 1, 1},  {1, 1, 1}};
+    // The search runs in fixed blocks of segments (in parallel when a job system is given), each
+    // into its own list, joined in block order: the same pairs in the same order on any thread count.
+    constexpr std::size_t kBlock = 256;
+    const std::size_t blocks = (segs + kBlock - 1) / kBlock;
+    if (block_pairs_.size() < blocks) block_pairs_.resize(blocks);
+    const auto search = [&](std::size_t blk0, std::size_t blk1) {
+        for (std::size_t blk = blk0; blk < blk1; ++blk) {
+            std::vector<SegPair>& out = block_pairs_[blk];
+            out.clear();
+            const std::size_t qend = std::min(segs, (blk + 1) * kBlock);
+            for (std::size_t qa = blk * kBlock; qa < qend; ++qa) {
+                const std::size_t ia = seg_pt_[qa], ga = seg_g_[qa];
+                const bool ma = seg_mov_[qa] != 0;
+                const std::uint32_t lead_a = leader_[ga];
+                const Vec3 mid_a = seg_mid_[qa];
+                const float half_a = seg_half_[qa], move_a = seg_move_[qa];
+                const int x = seg_cell_[3 * qa], y = seg_cell_[3 * qa + 1], z = seg_cell_[3 * qa + 2];
+                for (const auto& f : kForward) {
+                    {
+                        const int cx = x + f[0], cy = y + f[1], cz = z + f[2];
+                        const std::uint32_t key = cell_hash(cx, cy, cz) & mask;
+                        const bool own = f[0] == 0 && f[1] == 0 && f[2] == 0;
+                        for (std::uint32_t o = bucket_[key]; o < bucket_[key + 1]; ++o) {
+                            // One branch per entry (most are rejected, unpredictably): its real
+                            // cell, each pair once, other guides only, something movable, and the
+                            // bounding spheres (motion included) overlapping.
+                            const Slot& sb = slot_[o];
+                            const float near = reach + std::min(move_a + sb.move, 2.0f * fastest);
+                            const Vec3 dm = mid_a - sb.mid;
+                            const float bound = near + half_a + sb.half;
+                            const bool hit = (sb.x == cx) & (sb.y == cy) & (sb.z == cz) & (!own | (sb.q > qa)) &
+                                             (sb.g != ga) & (ma | (sb.mov != 0)) & (math::dot(dm, dm) < bound * bound);
+                            if (!hit) continue;
+                            const std::size_t gb = sb.g;
+                            if (lead_a == gb || leader_[gb] == ga) continue;
+                            const std::size_t ib = sb.pt;
+                            float u, v;
+                            const Vec3 d = separation(pos_, ia, ib, u, v);
+                            if (math::dot(d, d) >= near * near) continue;
+                            // The side: from the last pass, or from the styled pose when they were
+                            // crossing then too.
+                            Vec3 side = have_last ? separation(self_last_, ia, ib, u, v) : Vec3{};
+                            float sl = len(side);
+                            if (sl < 1e-6f) {
+                                side = to_of(ga).rotation.rotate(separation(rest_, ia, ib, u, v)), sl = len(side);
+                                if (sl < 1e-6f) side = d, sl = len(d);
+                                if (sl < 1e-6f) continue;
+                            }
+                            const Vec3 n = side * (1.0f / sl);
+                            // Rest-aware target: never further apart than in the styled pose.
+                            // (Segments whose rest bounding spheres are two radii apart need no test.)
+                            const float sca = to_of(ga).scale;
+                            const Vec3 rm = (rest_[ia] + rest_[ia - 1] - rest_[ib] - rest_[ib - 1]) * 0.5f;
+                            const float rb = reach / std::max(sca, 1e-6f) + rest_len_[ia] * 0.5f + rest_len_[ib] * 0.5f;
+                            const float target = math::dot(rm, rm) >= rb * rb
+                                                     ? reach
+                                                     : std::min(reach, len(separation(rest_, ia, ib, u, v)) * sca);
+                            if (math::dot(d, n) < target - 1e-5f)
+                                out.push_back(
+                                    {static_cast<std::uint32_t>(ia), static_cast<std::uint32_t>(ib), target, n});
+                        }
+                    }
+                }
+            }
+        }
+    };
+    if (jobs && blocks > 1)
+        jobs->parallel_for(0, blocks, 1, search);
+    else
+        search(0, blocks);
+    for (std::size_t blk = 0; blk < blocks; ++blk)
+        pairs_.insert(pairs_.end(), block_pairs_[blk].begin(), block_pairs_[blk].end());
+    self_contacts_ = static_cast<std::uint32_t>(pairs_.size());
+    if (pairs_.empty()) {
+        self_last_ = pos_;
+        return;
+    }
+    const auto weight = [&](std::size_t i) { return movable(i) ? 1.0f : 0.0f; };
+    // Jacobi passes over the contacts: each point moves by the mean of the corrections it gets, so
+    // the order of the pairs does not matter and a dense knot cannot overshoot.
+    constexpr int kPasses = 4;
+    self_hit_.assign(pos_.size(), 0);
+    for (int pass = 0; pass < kPasses; ++pass) {
+        self_fix_.assign(pos_.size(), Vec3{});
+        self_n_.assign(pos_.size(), 0.0f);
+        for (const SegPair& c : pairs_) {
+            const std::size_t a1 = c.a, a0 = c.a - 1, b1 = c.b, b0 = c.b - 1;
+            float u, v;
+            const float dl = math::dot(separation(pos_, a1, b1, u, v), c.n);
+            if (dl >= c.target) continue;
+            const float wa0 = weight(a0) * (1 - u), wa1 = weight(a1) * u, wb0 = weight(b0) * (1 - v),
+                        wb1 = weight(b1) * v;
+            const float wsum = wa0 * (1 - u) + wa1 * u + wb0 * (1 - v) + wb1 * v;
+            if (wsum <= 1e-12f) continue;
+            const float lambda = (c.target - dl) / wsum;
+            const auto add = [&](std::size_t i, float w, float sign) {
+                if (w <= 0) return;
+                self_fix_[i] = self_fix_[i] + c.n * (sign * lambda * w);
+                self_n_[i] += 1.0f;
+            };
+            add(a0, wa0, 1), add(a1, wa1, 1), add(b0, wb0, -1), add(b1, wb1, -1);
+        }
+        for (std::size_t i = 0; i < pos_.size(); ++i) {
+            if (self_n_[i] <= 0) continue;
+            self_hit_[i] = 1;
+            const Vec3 fix = self_fix_[i] * (k / self_n_[i]);
+            // Positions and the previous positions move together, so the push adds no velocity.
+            pos_[i] = pos_[i] + fix, prev_[i] = prev_[i] + fix;
+        }
+    }
+    // Then the touching wisps stop closing in on each other, and lose `self_friction` of their
+    // sliding past each other: relative velocities at the contact, shared by the four points like
+    // the pushes (averaged over a point's contacts). Relative, not absolute, so hair that is blown
+    // along as a whole is not braked; without it, wind or stiffness pressing the wisps together
+    // each 1/60 s and the push undoing it would buzz.
+    const float sf = std::clamp(s.self_friction, 0.0f, 1.0f);
+    self_fix_.assign(pos_.size(), Vec3{});
+    self_n_.assign(pos_.size(), 0.0f);
+    const auto vel = [&](std::size_t i) { return pos_[i] - prev_[i]; };
+    for (const SegPair& c : pairs_) {
+        const std::size_t a1 = c.a, a0 = c.a - 1, b1 = c.b, b0 = c.b - 1;
+        float u, v;
+        const float dl = math::dot(separation(pos_, a1, b1, u, v), c.n);
+        if (dl > c.target + 0.25f * reach) continue; // came apart
+        const float wa0 = weight(a0) * (1 - u), wa1 = weight(a1) * u, wb0 = weight(b0) * (1 - v), wb1 = weight(b1) * v;
+        const float wsum = wa0 * (1 - u) + wa1 * u + wb0 * (1 - v) + wb1 * v;
+        if (wsum <= 1e-12f) continue;
+        const Vec3 rel = (vel(a0) * (1 - u) + vel(a1) * u) - (vel(b0) * (1 - v) + vel(b1) * v);
+        const float vn = math::dot(rel, c.n);
+        Vec3 dv = (rel - c.n * vn) * (-sf);
+        if (vn < 0) dv = dv - c.n * vn;
+        dv = dv * (1.0f / wsum);
+        const auto add = [&](std::size_t i, float w, float sign) {
+            if (w <= 0) return;
+            self_fix_[i] = self_fix_[i] + dv * (sign * w);
+            self_n_[i] += 1.0f;
+        };
+        add(a0, wa0, 1), add(a1, wa1, 1), add(b0, wb0, -1), add(b1, wb1, -1);
+    }
+    for (std::size_t i = 0; i < pos_.size(); ++i)
+        if (self_n_[i] > 0) prev_[i] = prev_[i] - self_fix_[i] * (1.0f / self_n_[i]);
+    // The pushes bend the guides but must not stretch them: every guide that was pushed has its
+    // segment lengths restored from the root out (follow-the-leader), with the previous positions
+    // moved alongside so the restoration adds no velocity.
+    for (std::uint32_t g = 0; g < guides_; ++g) {
+        const std::size_t b = std::size_t(g) * per_;
+        std::uint32_t first = per_;
+        for (std::uint32_t j = 1; j < per_ && first == per_; ++j)
+            if (self_hit_[b + j]) first = j;
+        if (first == per_) continue;
+        const float sc = to_of(g).scale;
+        for (std::uint32_t j = std::max(first, sim_tie_[g] + 1); j < per_; ++j) {
+            const std::size_t i = b + j;
+            const Vec3 e = pos_[i] - pos_[i - 1];
+            const float el = len(e);
+            if (el < 1e-9f) continue;
+            const Vec3 fixed = pos_[i - 1] + e * (rest_len_[i] * sc / el);
+            prev_[i] = prev_[i] + (fixed - pos_[i]);
+            pos_[i] = fixed;
+        }
+    }
+    for (const SegPair& c : pairs_) {
+        float u, v;
+        self_overlap_ = std::max(self_overlap_, c.target - math::dot(separation(pos_, c.a, c.b, u, v), c.n));
+    }
+    self_last_ = pos_;
 }
 
 constexpr float kVolumeGain = 2.0f; // volume: push per unit of excess density (ADR-1129)
