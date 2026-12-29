@@ -15932,3 +15932,17 @@ Alternatives considered: naming in a popup when storing (it would interrupt Alt+
 Evidence: the studio selection sets test (tests/editor/studio_ux_c_tests.cpp) checks trimming, the 64-byte cap, that a letter is not cut, that a name is not a set, removal with an empty name, removal when the set is cleared and a bad slot; clang-tidy is clean on editor/src/selection_sets.cpp and editor/src/panels.cpp.
 
 Consequences: old files without `names` read as before. Older Studio builds ignore the extra key.
+
+### ADR-1495: gamut_editor_tests has no precompiled header on MSVC
+
+Status: Accepted
+
+Context: ADR-1493 compiled gamut_editor_tests with `/Od /Ob0` in MSVC Release builds, but the next Windows Release CI run (52321634172, job 161822046318) crashed again, on the first build and on the retry (`error D8040: error creating or communicating with child process`, the same stack in `CL!InvokeCompilerPassW`). Every Gamut CI run on main since 2026-12-28 failed on it, and release.yml builds the same target on windows-latest, so no release could be cut. The compiler is CL.exe 19.52.37032 (MSVC 14.52, Visual Studio 18).
+
+Decision: on MSVC, gamut_editor_tests is built with `DISABLE_PRECOMPILE_HEADERS`. `/Od /Ob0` and `/MP2` stay.
+
+Alternatives considered: the MSVC 14.44 toolset on windows-2022 or `-T v143` (Gamut no longer builds with it: C2026 on the generated plugin SDK header and a warning treated as an error in scene_rendering.cpp); turning NDEBUG off for the target (the code under test is built with it); splitting the test files again (the crash has moved between files three times).
+
+Evidence: experiment run 52418755722 built only gamut_editor_tests on windows-latest in Release from the same commit. The unchanged build crashed in the same place, so did RelWithDebInfo; the build with `GAMUT_PCH=OFF` compiled and linked gamut_editor_tests.exe.
+
+Consequences: on Windows the editor tests compile every file from editor.hpp and the standard headers, which makes that target slower to build. Other targets keep their precompiled headers.

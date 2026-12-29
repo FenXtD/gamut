@@ -397,6 +397,11 @@ if(MSVC)
     if(CMAKE_GENERATOR MATCHES "Visual Studio")
         target_compile_options(gamut_editor_tests PRIVATE /MP2)
     endif()
+    # ADR-1495: with /Od /Ob0 CL.exe 19.52 (windows-latest) still crashed in Release on every run,
+    # each time while compiling against this target's precompiled header (D8040, the same stack in
+    # CL!InvokeCompilerPassW). The identical build without a precompiled header compiles, so on
+    # MSVC this target compiles every file from its headers.
+    set_target_properties(gamut_editor_tests PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
 endif()
 # One process per source-file group, so the two long groups run in parallel under ctest -j2 and each
 # starts from a fresh device. Before the RHI bounded headless submits in flight (ADR-0249), one
