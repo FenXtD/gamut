@@ -22,6 +22,11 @@
 //     "frames": [ { "name": "run_0", "x": 0, "y": 0, "w": 30, "h": 41, "pivot": [0.5, 0.1] }, ... ],
 //     "clips": { "run": { "frames": ["run_0", "run_1"], "fps": 12 } } }
 // Files without "frames" are still written as version 1.
+//
+// Version 3 (ADR-1523) adds rotated frames: `"rotated": true` marks a frame stored a quarter turn
+// clockwise in the texture, as TexturePacker's "Allow rotation" writes them. "w" and "h" stay the
+// upright size, so the frame covers h x w pixels of the texture from (x, y). Sheets without a
+// rotated frame are still written as version 2.
 #pragma once
 
 #include "gamut/core/json.hpp"
@@ -42,7 +47,7 @@
 namespace gamut::animation {
 
 inline constexpr std::string_view kSpriteSheetExtension = ".vsheet";
-inline constexpr std::int64_t kSpriteSheetVersion = 2;
+inline constexpr std::int64_t kSpriteSheetVersion = 3;
 inline constexpr std::uint32_t kMaxAtlasSize = 16384; // pixels per side
 inline constexpr std::uint32_t kMaxSpriteSheetFrames = 65536;
 
@@ -54,10 +59,13 @@ struct SpriteClip {
     [[nodiscard]] float duration() const noexcept { return fps > 0 ? static_cast<float>(frames.size()) / fps : 0.0f; }
 };
 
-// One rectangle of a packed atlas, in pixels from the texture's top-left corner.
+// One rectangle of a packed atlas, in pixels from the texture's top-left corner. `w` and `h` are
+// the upright size; a rotated frame lies a quarter turn clockwise in the texture and covers h x w
+// pixels from (x, y) (ADR-1523).
 struct SpriteFrame {
     std::string name;                // optional; unique when set
     std::uint32_t x{0}, y{0}, w{1}, h{1};
+    bool rotated{false};
     bool has_pivot{false};
     math::Vec2 pivot{0.5f, 0.5f};    // 0..1, y up (Sprite.pivot); applied when has_pivot
     Uuid source;                     // packed by Studio: the texture this frame was copied from
@@ -89,7 +97,10 @@ struct SpriteSheet {
         return packed() ? static_cast<std::uint32_t>(frames.size()) : columns * rows;
     }
     // u0, v0 (top), u1, v1 (bottom) of a frame (clamped to the last frame), as render::Sprite::uv.
+    // For a rotated frame this is the rectangle it covers in the texture (see frame_rotated).
     [[nodiscard]] math::Vec4 frame_uv(std::uint32_t frame) const noexcept;
+    // True when the frame is stored a quarter turn clockwise (Sprite.uv_rotated, ADR-1523).
+    [[nodiscard]] bool frame_rotated(std::uint32_t frame) const noexcept;
     // World size of a frame when pixels_per_unit > 0 (packed sheets), else nullopt.
     [[nodiscard]] std::optional<math::Vec2> frame_size(std::uint32_t frame) const noexcept;
     // Frame pivot when the frame has one (packed sheets), else nullopt.
@@ -115,7 +126,8 @@ struct AtlasImportReport {
 // Reads the JSON that Aseprite ("Export Sprite Sheet", array or hash) and TexturePacker (JSON
 // array/hash) write: frame rectangles, meta.size, Aseprite frameTags (forward, reverse, pingpong)
 // and per-frame durations (clip fps = 1000 / mean duration). Without tags there is one "default"
-// clip over every frame. Rotated frames, frames outside meta.size and unknown documents are errors.
+// clip over every frame. Rotated frames (TexturePacker's "Allow rotation") keep their upright size
+// and are marked rotated (ADR-1523). Frames outside meta.size and unknown documents are errors.
 // `texture` is stored as the sheet texture (nil = assign later).
 [[nodiscard]] Result<SpriteSheet> import_atlas_json(const json::Value& doc, const Uuid& texture,
                                                     const AtlasImportOptions& options = {},
@@ -136,8 +148,8 @@ struct PackResult {
 [[nodiscard]] Result<PackResult> pack_rectangles(std::span<const std::pair<std::uint32_t, std::uint32_t>> sizes,
                                                  std::uint32_t padding = 2, std::uint32_t max_size = 4096);
 
-// Shows `frame` on a Sprite: its uv, and for packed sheets its size (pixels_per_unit > 0) and
-// pivot (frames that carry one).
+// Shows `frame` on a Sprite: its uv and uv_rotated, and for packed sheets its size
+// (pixels_per_unit > 0) and pivot (frames that carry one).
 void apply_sprite_frame(const SpriteSheet& sheet, std::uint32_t frame, scene::SpriteComponent& sprite) noexcept;
 
 // Strict parse: unknown format/version, bad types, empty or out-of-range frames, fps <= 0 and

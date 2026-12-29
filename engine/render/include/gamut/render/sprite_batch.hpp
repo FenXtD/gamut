@@ -28,6 +28,7 @@ struct Sprite {
     math::Vec2 origin{0.5f, 0.5f}; // pivot in normalized sprite space
     float rotation{0.0f};          // radians, counter-clockwise
     math::Vec4 uv{0, 0, 1, 1};     // u0, v0 (top), u1, v1 (bottom)
+    bool uv_rotated{false};        // uv holds the image a quarter turn clockwise (ADR-1523)
     math::Color color{1, 1, 1, 1};
     std::int32_t layer{0};
     bool flip_x{false}, flip_y{false};

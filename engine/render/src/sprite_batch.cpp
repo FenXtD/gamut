@@ -631,12 +631,18 @@ Status SpriteBatch::prepare(rhi::CommandBuffer& cmd) {
             batches_.push_back({tex, i * 6, 0, s.additive, nearest, lit, encodes(tex), nmap});
         batches_.back().index_count += 6;
         const float c = std::cos(s.rotation), sn = std::sin(s.rotation);
-        float u0 = s.uv.x, v0 = s.uv.y, u1 = s.uv.z, v1 = s.uv.w;
-        if (s.flip_x) std::swap(u0, u1);
-        if (s.flip_y) std::swap(v0, v1);
         const Vec2 local[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        const std::uint16_t qu0 = unorm16(u0), qu1 = unorm16(u1), qv0 = unorm16(v0), qv1 = unorm16(v1);
-        const std::uint16_t uvs[4][2] = {{qu0, qv1}, {qu1, qv1}, {qu1, qv0}, {qu0, qv0}};
+        const std::uint16_t qu0 = unorm16(s.uv.x), qu1 = unorm16(s.uv.z), qv0 = unorm16(s.uv.y), qv1 = unorm16(s.uv.w);
+        std::uint16_t uvs[4][2];
+        for (int k = 0; k < 4; ++k) {
+            // Image coordinates of the corner (0..1, x right, y down), mirrored by the flips.
+            const bool right = (local[k].x > 0.5f) != s.flip_x, bottom = (local[k].y < 0.5f) != s.flip_y;
+            // A rotated region holds the image a quarter turn clockwise (ADR-1523): image (x, y)
+            // lies at region (1 - y, x).
+            const bool ur = s.uv_rotated ? !bottom : right, vb = s.uv_rotated ? right : bottom;
+            uvs[k][0] = ur ? qu1 : qu0;
+            uvs[k][1] = vb ? qv1 : qv0;
+        }
         const std::uint32_t color = s.color.rgba8();
         // Tangent = flip_x ? -(c, sn) : (c, sn); bitangent = (flip_x != flip_y ? -1 : 1) * perp(tangent).
         float angle = s.rotation + (s.flip_x ? 3.14159265f : 0.0f);

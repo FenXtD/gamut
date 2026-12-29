@@ -174,6 +174,9 @@ struct SpriteComponent {
     // Region of the texture drawn: u0, v0 (top), u1, v1 (bottom). SpriteAnimator sets it to the
     // current sheet frame; set it by hand to draw one cell of an atlas.
     math::Vec4 uv{0, 0, 1, 1};
+    // The region holds the image a quarter turn clockwise (a rotated atlas frame, ADR-1523): it is
+    // turned back when drawn, so the sprite still shows the image upright.
+    bool uv_rotated{false};
     // Ignores 2D lights (UI-like signs, glowing pickups). Only matters while the scene has a Light2D.
     bool unlit{false};
     // Tangent-space normal map (green up) shaded by 2D lights (ADR-0255). Nil = flat.

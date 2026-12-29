@@ -3485,13 +3485,19 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             m.cast_shadows = sp.cast_shadows;
             if (sp.alpha_cutoff > 0.0f) m.alpha_cutoff = sp.alpha_cutoff;
             else if (sp.tint.a < 1.0f || !sp.texture_asset.is_nil()) m.blend = render::MaterialBlend::Alpha;
-            // Texture region u0, v0 (top) .. u1, v1 (bottom); a flip mirrors it.
-            const float u0 = sp.flip_x ? sp.uv.z : sp.uv.x, u1 = sp.flip_x ? sp.uv.x : sp.uv.z;
-            const float v0 = sp.flip_y ? sp.uv.w : sp.uv.y, v1 = sp.flip_y ? sp.uv.y : sp.uv.w;
+            // Texture region u0, v0 (top) .. u1, v1 (bottom); a flip mirrors it. A rotated region
+            // (ADR-1523) holds the image a quarter turn clockwise: the card is turned a quarter turn
+            // back, so the image's x runs along the region's v and a horizontal flip mirrors v.
+            const bool mirror_u = sp.uv_rotated ? sp.flip_y : sp.flip_x, mirror_v = sp.uv_rotated ? sp.flip_x : sp.flip_y;
+            const float u0 = mirror_u ? sp.uv.z : sp.uv.x, u1 = mirror_u ? sp.uv.x : sp.uv.z;
+            const float v0 = mirror_v ? sp.uv.w : sp.uv.y, v1 = mirror_v ? sp.uv.y : sp.uv.w;
             m.uv_scale = {u1 - u0, v1 - v0};
             m.uv_offset = {u0, v0};
-            const math::Mat4 local = math::Mat4::translation({(0.5f - sp.pivot.x) * sp.size.x, (0.5f - sp.pivot.y) * sp.size.y, 0}) *
-                                     stand_up * math::Mat4::scale({sp.size.x, 1.0f, sp.size.y});
+            const math::Mat4 pivot_shift = math::Mat4::translation({(0.5f - sp.pivot.x) * sp.size.x, (0.5f - sp.pivot.y) * sp.size.y, 0});
+            const math::Mat4 local =
+                sp.uv_rotated ? pivot_shift * math::Mat4::rotation(math::Quat::axis_angle({0, 0, 1}, math::radians(90.0f))) * stand_up *
+                                    math::Mat4::scale({sp.size.y, 1.0f, sp.size.x})
+                              : pivot_shift * stand_up * math::Mat4::scale({sp.size.x, 1.0f, sp.size.y});
             math::Mat4 model = wt.matrix * local;
             if (sp.billboard != SpriteComponent::Billboard::None) {
                 math::Vec3 pos, scale;
@@ -3917,6 +3923,7 @@ std::uint32_t extract_sprites(Scene& scene, GpuAssetCache& assets, render::Sprit
         sp.flip_x = s.flip_x;
         sp.flip_y = s.flip_y;
         sp.uv = s.uv;
+        sp.uv_rotated = s.uv_rotated;
         sp.lit = !s.unlit;
         batch.draw(sp);
         ++count;

@@ -78,15 +78,17 @@ Result<SpriteSheet> import_atlas_json(const Value& doc, const Uuid& texture, con
     for (std::size_t i = 0; i < raw.size(); ++i) {
         const Value& f = *raw[i].v;
         if (!f.is_object()) return bad(std::format("frame {} must be an object", i));
-        if (f["rotated"].is_bool() && f["rotated"].as_bool())
-            return bad(std::format("frame '{}' is rotated; export without rotation", raw[i].name));
         SpriteFrame fr;
+        // TexturePacker writes a rotated frame's upright size; it lies a quarter turn clockwise in
+        // the image, covering h x w pixels (ADR-1523).
+        fr.rotated = f["rotated"].is_bool() && f["rotated"].as_bool();
         const Value& r = f["frame"];
         if (!whole(r["x"], 0, kMaxAtlasSize - 1, fr.x) || !whole(r["y"], 0, kMaxAtlasSize - 1, fr.y) ||
             !whole(r["w"], 1, kMaxAtlasSize, fr.w) || !whole(r["h"], 1, kMaxAtlasSize, fr.h))
             return bad(std::format("frame {} needs a 'frame' rectangle with whole-number x, y, w, h", i));
-        if (static_cast<std::uint64_t>(fr.x) + fr.w > s.width || static_cast<std::uint64_t>(fr.y) + fr.h > s.height)
-            return bad(std::format("frame '{}' is outside the {}x{} image", raw[i].name, s.width, s.height));
+        const std::uint32_t fw = fr.rotated ? fr.h : fr.w, fh = fr.rotated ? fr.w : fr.h;
+        if (static_cast<std::uint64_t>(fr.x) + fw > s.width || static_cast<std::uint64_t>(fr.y) + fh > s.height)
+            return bad(std::format("frame '{}'{} is outside the {}x{} image", raw[i].name, fr.rotated ? " (rotated)" : "", s.width, s.height));
         // Unique names: duplicates (or empty names) get a numeric suffix.
         std::string name = stem_of(raw[i].name);
         if (name.empty()) name = std::format("frame_{}", i);

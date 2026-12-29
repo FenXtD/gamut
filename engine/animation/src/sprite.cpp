@@ -57,14 +57,19 @@ math::Vec4 SpriteSheet::frame_uv(std::uint32_t frame) const noexcept {
     if (packed()) {
         const SpriteFrame& f = frames[std::min<std::size_t>(frame, frames.size() - 1)];
         const float iw = 1.0f / static_cast<float>(std::max(width, 1u)), ih = 1.0f / static_cast<float>(std::max(height, 1u));
-        return {static_cast<float>(f.x) * iw, static_cast<float>(f.y) * ih, static_cast<float>(f.x + f.w) * iw,
-                static_cast<float>(f.y + f.h) * ih};
+        const std::uint32_t fw = f.rotated ? f.h : f.w, fh = f.rotated ? f.w : f.h; // texture footprint
+        return {static_cast<float>(f.x) * iw, static_cast<float>(f.y) * ih, static_cast<float>(f.x + fw) * iw,
+                static_cast<float>(f.y + fh) * ih};
     }
     const std::uint32_t cols = std::max(columns, 1u), rws = std::max(rows, 1u);
     frame = std::min(frame, cols * rws - 1);
     const float c = static_cast<float>(frame % cols), r = static_cast<float>(frame / cols);
     const float w = 1.0f / static_cast<float>(cols), h = 1.0f / static_cast<float>(rws);
     return {c * w, r * h, (c + 1) * w, (r + 1) * h};
+}
+
+bool SpriteSheet::frame_rotated(std::uint32_t frame) const noexcept {
+    return packed() && frames[std::min<std::size_t>(frame, frames.size() - 1)].rotated;
 }
 
 std::optional<math::Vec2> SpriteSheet::frame_size(std::uint32_t frame) const noexcept {
@@ -93,6 +98,7 @@ std::optional<std::uint32_t> SpriteSheet::find_frame(std::string_view name) cons
 
 void apply_sprite_frame(const SpriteSheet& sheet, std::uint32_t frame, scene::SpriteComponent& sprite) noexcept {
     sprite.uv = sheet.frame_uv(frame);
+    sprite.uv_rotated = sheet.frame_rotated(frame);
     if (const auto size = sheet.frame_size(frame)) sprite.size = *size;
     if (const auto pivot = sheet.frame_pivot(frame)) sprite.pivot = *pivot;
 }
@@ -150,8 +156,15 @@ Result<SpriteSheet> parse_sprite_sheet(const Value& doc) {
                 return bad(std::format("frame {} needs whole-number 'x', 'y', 'w' and 'h'", i));
             fr.x = x;
             fr.y = y;
-            if (static_cast<std::uint64_t>(fr.x) + fr.w > s.width || static_cast<std::uint64_t>(fr.y) + fr.h > s.height)
-                return bad(std::format("frame {} ({},{} {}x{}) is outside the {}x{} texture", i, fr.x, fr.y, fr.w, fr.h, s.width, s.height));
+            if (const Value* rot = f.find("rotated"); rot && !rot->is_null()) {
+                if (version < 3) return bad(std::format("frame {}: 'rotated' needs version 3", i));
+                if (!rot->is_bool()) return bad(std::format("frame {}: 'rotated' must be true or false", i));
+                fr.rotated = rot->as_bool();
+            }
+            const std::uint32_t fw = fr.rotated ? fr.h : fr.w, fh = fr.rotated ? fr.w : fr.h; // texture footprint
+            if (static_cast<std::uint64_t>(fr.x) + fw > s.width || static_cast<std::uint64_t>(fr.y) + fh > s.height)
+                return bad(std::format("frame {} ({},{} {}x{}{}) is outside the {}x{} texture", i, fr.x, fr.y, fr.w, fr.h,
+                                       fr.rotated ? ", rotated" : "", s.width, s.height));
             if (const Value* pv = f.find("pivot"); pv && !pv->is_null()) {
                 if (!pv->is_array() || pv->size() != 2 || !(*pv)[0].is_number() || !(*pv)[1].is_number() ||
                     !std::isfinite((*pv)[0].as_float()) || !std::isfinite((*pv)[1].as_float())) // as floats (ADR-1318)
@@ -224,8 +237,10 @@ Result<SpriteSheet> parse_sprite_sheet(const Value& doc) {
 Value to_json(const SpriteSheet& s) {
     Value v = Value::object();
     v.set("format", "gamut.spritesheet");
-    // Grid sheets stay version 1 so older builds keep reading them.
-    v.set("version", s.packed() ? kSpriteSheetVersion : std::int64_t{1});
+    // Grid sheets stay version 1 and sheets without rotated frames version 2, so older builds
+    // keep reading them (ADR-1523).
+    const bool any_rotated = std::any_of(s.frames.begin(), s.frames.end(), [](const SpriteFrame& f) { return f.rotated; });
+    v.set("version", !s.packed() ? std::int64_t{1} : any_rotated ? kSpriteSheetVersion : std::int64_t{2});
     v.set("texture", s.texture.is_nil() ? Value{} : Value(s.texture.to_string()));
     if (s.packed()) {
         v.set("width", s.width);
@@ -239,6 +254,7 @@ Value to_json(const SpriteSheet& s) {
             fv.set("y", f.y);
             fv.set("w", f.w);
             fv.set("h", f.h);
+            if (f.rotated) fv.set("rotated", true);
             if (f.has_pivot) {
                 Value pv = Value::array();
                 pv.push(f.pivot.x);

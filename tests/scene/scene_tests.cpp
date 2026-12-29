@@ -241,6 +241,7 @@ TEST_CASE("scene: save/load round trip is lossless and stable") {
     sp.billboard = SpriteComponent::Billboard::Upright;
     sp.cast_shadows = false;
     sp.alpha_cutoff = 0.25f;
+    sp.uv_rotated = true; // ADR-1523
 
     const json::Value doc = s.save();
     const std::string text = json::stringify(doc);
@@ -293,6 +294,7 @@ TEST_CASE("scene: save/load round trip is lossless and stable") {
     CHECK(loaded.world().get<SpriteComponent>(lsprite)->billboard == SpriteComponent::Billboard::Upright);
     CHECK_FALSE(loaded.world().get<SpriteComponent>(lsprite)->cast_shadows);
     CHECK(loaded.world().get<SpriteComponent>(lsprite)->alpha_cutoff == doctest::Approx(0.25f));
+    CHECK(loaded.world().get<SpriteComponent>(lsprite)->uv_rotated);
     {
         // Defaults are not written, and bad values are rejected.
         Scene d;
@@ -300,6 +302,7 @@ TEST_CASE("scene: save/load round trip is lossless and stable") {
         const std::string plain = json::stringify(d.save());
         CHECK(plain.find("billboard") == std::string::npos);
         CHECK(plain.find("alpha_cutoff") == std::string::npos);
+        CHECK(plain.find("uv_rotated") == std::string::npos);
         CHECK(sprite_billboard_name(SpriteComponent::Billboard::Full) == "full");
         CHECK(parse_sprite_billboard("upright") == SpriteComponent::Billboard::Upright);
         CHECK_FALSE(parse_sprite_billboard("sideways").has_value());

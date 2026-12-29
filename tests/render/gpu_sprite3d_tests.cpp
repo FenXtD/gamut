@@ -137,6 +137,48 @@ TEST_CASE("gpu sprites in 3D: cards, facing modes, texture regions and cutout (A
     CHECK(reddish(pixel(px, W, rx, ty + 24)));
     s.sprite().uv = {0, 0, 1, 1};
 
+    // A rotated region (ADR-1523): the texture holds the upright image red, green / blue, white a
+    // quarter turn clockwise (blue, red / white, green); the card shows it upright, and flip_x
+    // mirrors the upright image.
+    {
+        render::Image img;
+        img.width = img.height = 16; // four 8x8 quadrants, so filtering does not blend them
+        const std::uint8_t quads[4][4] = {{0, 0, 255, 255}, {255, 0, 0, 255}, {255, 255, 255, 255}, {0, 255, 0, 255}};
+        for (std::uint32_t y = 0; y < 16; ++y)
+            for (std::uint32_t x = 0; x < 16; ++x) {
+                const auto& q = quads[(y / 8) * 2 + x / 8];
+                img.pixels.insert(img.pixels.end(), q, q + 4);
+            }
+        auto png = render::encode_png(img);
+        REQUIRE(png.ok());
+        REQUIRE(fs::write_atomic(s.project / "assets" / "rotated.png", *png).ok());
+        (void)s.db->refresh();
+        (void)s.db->import_all();
+        const auto* rec = s.db->find_path("rotated.png");
+        REQUIRE(rec);
+        s.sprite().texture_asset = rec->uuid;
+        s.sprite().uv_rotated = true;
+        const auto blueish = [](std::uint32_t p) { return channel(p, 2) > 120 && channel(p, 0) < 100 && channel(p, 1) < 100; };
+        const std::uint32_t by = H / 2 + 12;
+        px = draw(s, cache, nullptr, "sprite3d_rotated");
+        CHECK(reddish(pixel(px, W, lx, ty)));
+        CHECK(greenish(pixel(px, W, rx, ty)));
+        CHECK(blueish(pixel(px, W, lx, by)));
+        s.sprite().flip_x = true;
+        px = draw(s, cache, nullptr, "sprite3d_rotated_flip_x");
+        CHECK(greenish(pixel(px, W, lx, ty)));
+        CHECK(reddish(pixel(px, W, rx, ty)));
+        CHECK(blueish(pixel(px, W, rx, by)));
+        s.sprite().flip_x = false;
+        s.sprite().flip_y = true;
+        px = draw(s, cache, nullptr, "sprite3d_rotated_flip_y");
+        CHECK(blueish(pixel(px, W, lx, ty)));
+        CHECK(reddish(pixel(px, W, lx, by)));
+        s.sprite().flip_y = false;
+        s.sprite().uv_rotated = false;
+        s.sprite().texture_asset = s.checker;
+    }
+
     // The pivot moves the card: pivot (0.5, 0) puts its bottom edge on the entity, so the
     // middle of the view now shows the card's lower half and the area below is empty.
     s.sprite().pivot = {0.5f, 0.0f};

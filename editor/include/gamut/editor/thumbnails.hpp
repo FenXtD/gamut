@@ -23,6 +23,7 @@ namespace gamut::editor {
 struct Thumbnail {
     rhi::TextureHandle texture;
     math::Vec4 uv{0, 0, 1, 1}; // u0, v0 (top), u1, v1 (bottom)
+    bool uv_rotated{false};    // the region holds the image a quarter turn clockwise (ADR-1523)
     float aspect{1.0f};        // width / height of the shown region
     bool rendered{false};      // true: an offscreen preview render (model, material, prefab)
 };

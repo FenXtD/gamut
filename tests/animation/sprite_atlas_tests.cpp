@@ -6,6 +6,7 @@
 
 #include <doctest.h>
 
+#include <format>
 #include <random>
 
 using namespace gamut;
@@ -123,7 +124,7 @@ TEST_CASE("sprite atlas: packed .vsheet errors name the problem") {
               .find("twice") != std::string::npos);
     CHECK(err(R"({"format":"gamut.spritesheet","version":2,"width":8,"height":8,"frames":[{"x":0,"y":0,"w":4,"h":4}],"clips":{"c":{"frames":["nope"]}}})")
               .find("frame name") != std::string::npos);
-    CHECK(err(R"({"format":"gamut.spritesheet","version":3,"columns":1,"rows":1})").find("version") != std::string::npos);
+    CHECK(err(R"({"format":"gamut.spritesheet","version":4,"columns":1,"rows":1})").find("version") != std::string::npos);
 }
 
 TEST_CASE("sprite atlas: Aseprite JSON import keeps rects, tags, directions and durations") {
@@ -195,14 +196,15 @@ TEST_CASE("sprite atlas: TexturePacker JSON import handles trimming, pivots and 
     CHECK(import_atlas_json(parse(kTexturePacker), Uuid{}, o)->pixels_per_unit == doctest::Approx(32.0f));
 }
 
-TEST_CASE("sprite atlas: import rejects rotated, out-of-bounds and unknown documents") {
+TEST_CASE("sprite atlas: import rejects out-of-bounds and unknown documents") {
     const auto err = [](std::string_view text) {
         auto s = import_atlas_json(parse(text), Uuid{});
         REQUIRE_FALSE(s.ok());
         return s.error().message;
     };
     CHECK(err(R"({"frames":[]})").find("meta") != std::string::npos);
-    CHECK(err(R"({"frames":{"a":{"frame":{"x":0,"y":0,"w":4,"h":4},"rotated":true}},"meta":{"size":{"w":8,"h":8}}})").find("rotated") !=
+    // A rotated 2x6 frame covers 6x2 pixels: it fits an 8x4 image upright-swapped, not at x 4.
+    CHECK(err(R"({"frames":{"a":{"frame":{"x":4,"y":0,"w":2,"h":6},"rotated":true}},"meta":{"size":{"w":8,"h":4}}})").find("rotated") !=
           std::string::npos);
     CHECK(err(R"({"frames":{"a":{"frame":{"x":6,"y":0,"w":4,"h":4}}},"meta":{"size":{"w":8,"h":8}}})").find("outside") != std::string::npos);
     CHECK(err(R"({"frames":{"a":{"frame":{"x":0,"y":0,"w":4,"h":4}}},"meta":{}})").find("meta.size") != std::string::npos);
@@ -321,4 +323,74 @@ TEST_CASE("sprite atlas: frame sources and pack settings round-trip for re-packi
     auto bad2 = parse_sprite_sheet(doc2);
     REQUIRE_FALSE(bad2.ok());
     CHECK(bad2.error().message.find("'source'") != std::string::npos);
+}
+
+TEST_CASE("sprite atlas: rotated TexturePacker frames keep their upright size (ADR-1523)") {
+    // TexturePacker with "Allow rotation": the 10x20 frame lies on its side (20x10 pixels from 0,0)
+    // and is also trimmed from a 16x24 source, offset (3, 2).
+    constexpr std::string_view kRotated = R"({
+      "frames": {
+        "tall.png": { "frame": {"x":0,"y":0,"w":10,"h":20}, "rotated": true, "trimmed": true,
+                      "spriteSourceSize": {"x":3,"y":2,"w":10,"h":20}, "sourceSize": {"w":16,"h":24} },
+        "flat.png": { "frame": {"x":0,"y":12,"w":8,"h":4}, "rotated": false, "trimmed": false,
+                      "spriteSourceSize": {"x":0,"y":0,"w":8,"h":4}, "sourceSize": {"w":8,"h":4} }
+      },
+      "meta": { "app": "https://www.codeandweb.com/texturepacker", "size": {"w":32,"h":16} } })";
+    auto s = import_atlas_json(parse(kRotated), Uuid{});
+    REQUIRE(s.ok());
+    REQUIRE(s->frames.size() == 2);
+    const SpriteFrame& tall = s->frames[0];
+    CHECK(tall.rotated);
+    CHECK(tall.w == 10);
+    CHECK(tall.h == 20);
+    CHECK_FALSE(s->frames[1].rotated);
+    CHECK(s->frame_rotated(0));
+    CHECK_FALSE(s->frame_rotated(1));
+    // The uv region is the 20x10 footprint in the 32x16 texture.
+    const math::Vec4 uv = s->frame_uv(0);
+    CHECK(uv.x == doctest::Approx(0.0f));
+    CHECK(uv.y == doctest::Approx(0.0f));
+    CHECK(uv.z == doctest::Approx(20.0f / 32.0f));
+    CHECK(uv.w == doctest::Approx(10.0f / 16.0f));
+    // Size and pivot are upright: the source centre (8, 12) sits at (5, 10) of the trimmed frame.
+    REQUIRE(s->pixels_per_unit == doctest::Approx(24.0f));
+    CHECK(s->frame_size(0)->x == doctest::Approx(10.0f / 24.0f));
+    CHECK(s->frame_size(0)->y == doctest::Approx(20.0f / 24.0f));
+    CHECK(s->frame_pivot(0)->x == doctest::Approx(0.5f));
+    CHECK(s->frame_pivot(0)->y == doctest::Approx(0.5f));
+
+    // apply_sprite_frame marks the Sprite's region rotated, and clears it for an upright frame.
+    scene::SpriteComponent sprite;
+    apply_sprite_frame(*s, 0, sprite);
+    CHECK(sprite.uv_rotated);
+    CHECK(sprite.uv.z == doctest::Approx(20.0f / 32.0f));
+    apply_sprite_frame(*s, 1, sprite);
+    CHECK_FALSE(sprite.uv_rotated);
+
+    // Saved as version 3 with "rotated"; a sheet without rotated frames stays version 2.
+    const json::Value doc = to_json(*s);
+    CHECK(doc["version"].as_int(0) == 3);
+    CHECK(doc["frames"][0]["rotated"].as_bool(false));
+    CHECK(doc["frames"][1].find("rotated") == nullptr);
+    auto back = parse_sprite_sheet(doc);
+    REQUIRE(back.ok());
+    CHECK(back->frames == s->frames);
+    SpriteSheet upright = *s;
+    upright.frames[0].rotated = false;
+    upright.frames[0].w = 20;
+    upright.frames[0].h = 10;
+    CHECK(to_json(upright)["version"].as_int(0) == 2);
+}
+
+TEST_CASE("sprite sheet: rotated frames are validated by their footprint (ADR-1523)") {
+    const auto sheet = [](std::int64_t version, std::string_view frame) {
+        return parse(std::format(R"({{"format":"gamut.spritesheet","version":{},"width":8,"height":4,"frames":[{}]}})", version, frame));
+    };
+    CHECK(parse_sprite_sheet(sheet(3, R"({"x":0,"y":0,"w":4,"h":8,"rotated":true})")).ok());
+    // Upright 4x8 does not fit a 4-pixel-high texture; the rotated footprint 8x4 does.
+    CHECK_FALSE(parse_sprite_sheet(sheet(3, R"({"x":0,"y":0,"w":4,"h":8})")).ok());
+    CHECK_FALSE(parse_sprite_sheet(sheet(3, R"({"x":1,"y":0,"w":4,"h":8,"rotated":true})")).ok());
+    // "rotated" needs version 3 (older builds would draw the frame sideways) and must be a bool.
+    CHECK_FALSE(parse_sprite_sheet(sheet(2, R"({"x":0,"y":0,"w":4,"h":8,"rotated":true})")).ok());
+    CHECK_FALSE(parse_sprite_sheet(sheet(3, R"({"x":0,"y":0,"w":4,"h":8,"rotated":1})")).ok());
 }

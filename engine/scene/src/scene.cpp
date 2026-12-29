@@ -343,6 +343,7 @@ SerializerRegistry::SerializerRegistry() {
                 for (const float c : {s.uv.x, s.uv.y, s.uv.z, s.uv.w}) uv.push(c);
                 v.set("uv", std::move(uv));
             }
+            if (s.uv_rotated) v.set("uv_rotated", true);
             return v;
         },
         [](SpriteComponent& s, const Value& v) -> Status {
@@ -365,6 +366,7 @@ SerializerRegistry::SerializerRegistry() {
             s.cast_shadows = v["cast_shadows"].as_bool(true);
             s.alpha_cutoff = v["alpha_cutoff"].as_float(0.5f);
             if (!std::isfinite(s.alpha_cutoff) || s.alpha_cutoff < 0.0f || s.alpha_cutoff > 1.0f) return bad("Sprite.alpha_cutoff");
+            s.uv_rotated = v["uv_rotated"].as_bool(false);
             s.uv = {0, 0, 1, 1};
             if (const Value* p = v.find("uv"); p && !p->is_null()) {
                 if (!p->is_array() || p->size() != 4) return bad("Sprite.uv");

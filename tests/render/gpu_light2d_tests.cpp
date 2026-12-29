@@ -10,6 +10,7 @@
 #include "gamut/runtime/scene_view.hpp"
 #include "gamut/scene/scene.hpp"
 
+#include <array>
 #include <cmath>
 #include <functional>
 
@@ -311,6 +312,54 @@ TEST_CASE("gpu: 2d light - normal-mapped sprites shade by N.L") {
     CHECK(channel(test::pixel(f.px, W, 16, 32), 0) < 5);
     CHECK(channel(test::pixel(f.px, W, 48, 32), 0) > 150);
     gpu().ctx->device().destroy(right);
+}
+
+TEST_CASE("gpu: sprite batch turns rotated uv regions back upright (ADR-1523)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& dev = gpu().ctx->device();
+    // The upright image is red, green / blue, white. Stored a quarter turn clockwise (as a rotated
+    // atlas frame) the texture reads blue, red / white, green.
+    rhi::TextureDesc td;
+    td.name = "test_rotated_region";
+    td.width = td.height = 2;
+    auto t = dev.create_texture(td);
+    REQUIRE(t.ok());
+    const std::vector<std::uint8_t> texels = {0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 255, 255, 0, 255, 0, 255};
+    {
+        auto cmd = dev.begin_commands();
+        cmd.upload_texture(t.value(), texels);
+        cmd.submit_and_wait();
+    }
+    enum Col { Red, Green, Blue, White };
+    const auto colour = [](std::uint32_t p) {
+        const int r = channel(p, 0), g = channel(p, 1), b = channel(p, 2);
+        if (r > 200 && g > 200 && b > 200) return White;
+        if (r > 200) return Red;
+        if (g > 200) return Green;
+        return Blue;
+    };
+    const auto frame = [&](bool rotated, bool flip_x, bool flip_y, const char* name) {
+        const Frame f = draw(
+            [&](render::SpriteBatch& b) {
+                render::Sprite sp = full_white(false);
+                sp.texture = t.value();
+                sp.nearest = true;
+                sp.uv_rotated = rotated;
+                sp.flip_x = flip_x;
+                sp.flip_y = flip_y;
+                b.draw(sp);
+            },
+            name);
+        return std::array<Col, 4>{colour(test::pixel(f.px, W, 16, 16)), colour(test::pixel(f.px, W, 48, 16)),
+                                  colour(test::pixel(f.px, W, 16, 48)), colour(test::pixel(f.px, W, 48, 48))};
+    };
+    // Unrotated, the texture shows as stored.
+    CHECK(frame(false, false, false, "sprite_uv_stored") == std::array<Col, 4>{Blue, Red, White, Green});
+    // Rotated: upright, and the flips mirror the upright image.
+    CHECK(frame(true, false, false, "sprite_uv_rotated") == std::array<Col, 4>{Red, Green, Blue, White});
+    CHECK(frame(true, true, false, "sprite_uv_rotated_flip_x") == std::array<Col, 4>{Green, Red, White, Blue});
+    CHECK(frame(true, false, true, "sprite_uv_rotated_flip_y") == std::array<Col, 4>{Blue, White, Red, Green});
+    dev.destroy(t.value());
 }
 
 TEST_CASE("gpu: 2d light - shadow casters block shadowed lights only") {

@@ -2643,6 +2643,9 @@ bool Editor::inspect_components(Entity e) {
                 changed = true;
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bottom-right corner of the part of the texture drawn (0..1); 1, 1 is the whole texture");
+            changed |= ImGui::Checkbox(kit::prop("UV Rotated"), &sp->uv_rotated);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("The region holds the image a quarter turn clockwise (a rotated atlas frame); it is drawn upright");
         }
     }
     if (auto* r = w.get<gameplay::RotatorComponent>(e); r && removable(ecs::component_id<gameplay::RotatorComponent>(), "Rotator", remove_rot)) {
@@ -3525,8 +3528,16 @@ void Editor::draw_assets() {
             if (t->aspect > 1.0f) h = cell / t->aspect;
             else w = cell * t->aspect;
             const ImVec2 a(p0.x + (cell - w) * 0.5f, p0.y + (cell - h) * 0.5f);
-            dl->AddImage(ImTextureRef(ui::UiContext::texture_id(t->texture)), a, ImVec2(a.x + w, a.y + h), ImVec2(t->uv.x, t->uv.y),
-                         ImVec2(t->uv.z, t->uv.w));
+            if (t->uv_rotated) {
+                // A rotated atlas frame (ADR-1523) is turned back a quarter turn: the image's
+                // top-left lies at the region's top-right.
+                dl->AddImageQuad(ImTextureRef(ui::UiContext::texture_id(t->texture)), a, ImVec2(a.x + w, a.y), ImVec2(a.x + w, a.y + h),
+                                 ImVec2(a.x, a.y + h), ImVec2(t->uv.z, t->uv.y), ImVec2(t->uv.z, t->uv.w), ImVec2(t->uv.x, t->uv.w),
+                                 ImVec2(t->uv.x, t->uv.y));
+            } else {
+                dl->AddImage(ImTextureRef(ui::UiContext::texture_id(t->texture)), a, ImVec2(a.x + w, a.y + h), ImVec2(t->uv.x, t->uv.y),
+                             ImVec2(t->uv.z, t->uv.w));
+            }
         } else {
             // Vector type icon until (or instead of) a rendered thumbnail; dimmed while one is pending.
             const bool pending = ThumbnailCache::supports(r.kind) && ThumbnailCache::renders(r.kind);

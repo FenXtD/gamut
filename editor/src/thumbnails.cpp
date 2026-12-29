@@ -185,11 +185,13 @@ std::optional<Thumbnail> ThumbnailCache::get(const assets::AssetRecord& rec, run
         // Shown straight from the asset cache (which owns the GPU texture).
         Uuid tex = rec.uuid;
         math::Vec4 uv{0, 0, 1, 1};
+        bool rotated = false;
         if (rec.kind == AssetKind::SpriteSheet) {
             auto sheet = db.load_sprite_sheet(rec.uuid);
             if (!sheet) return std::nullopt;
             tex = sheet->texture;
             uv = sheet->frame_uv(0);
+            rotated = sheet->frame_rotated(0);
         } else if (rec.kind == AssetKind::Tileset) {
             auto ts = db.load_tileset(rec.uuid);
             if (!ts) return std::nullopt;
@@ -200,9 +202,11 @@ std::optional<Thumbnail> ThumbnailCache::get(const assets::AssetRecord& rec, run
         Thumbnail out;
         out.texture = *t;
         out.uv = uv;
+        out.uv_rotated = rotated;
         if (const rhi::TextureDesc* d = gpu_->device().describe(*t); d && d->height > 0) {
-            const float w = static_cast<float>(d->width) * std::abs(uv.z - uv.x);
-            const float h = static_cast<float>(d->height) * std::abs(uv.w - uv.y);
+            float w = static_cast<float>(d->width) * std::abs(uv.z - uv.x);
+            float h = static_cast<float>(d->height) * std::abs(uv.w - uv.y);
+            if (rotated) std::swap(w, h); // shown upright
             out.aspect = h > 0 ? w / h : 1.0f;
         }
         return out;
