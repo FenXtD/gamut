@@ -16085,3 +16085,17 @@ Evidence: tests/groom/groom_mimic_tests.cpp "scalp guides grown against the head
 
 Consequences: Loading a mesh groom costs one more field build (about 39 ms for this head). Under a strong key light seen from the front, the hair rising over the forehead shows its coloured secondary highlight (TRT) broadly; that is the shading model, not coverage (a red groom renders solid there).
 
+### ADR-1506: Brows and lashes on a mesh head are placed from its eye joints
+
+Status: Accepted
+
+Context: A groom on a character mesh placed its brows and lashes, like every region, by direction from a sphere fitted to the head selection. On MIMIC that sphere's centre sits low (the face, jaw and neck pull it), so the brow mask covered y 1.626-1.634 m, at the eyes (1.633 m) and about 2 cm below MIMIC's own brows (1.641-1.657 m); the render showed brow hairs under the eyes. The cranium sphere of ADR-1504 puts them 2.3 cm too high, and a sphere between the two gets the height but makes the brows too narrow. A direction from any sphere does not carry the proportions of a real face.
+
+Decision: `eye_region_mask(surface, region, eyes, forward)` places Eyebrows and Eyelashes in a frame on the nearer eye (outward from the nose, up, forward), in units of the distance between the eyes: brows where the height is 0.16-0.36 of it (the tail dropping 0.15 per unit past 0.15 outward), from 0.24 inside to 0.42 outside the eye centre, in front of the eye; lashes 0.02-0.09 above the eye centre, 0.16 inside to 0.2 outside, at least 0.15-0.19 in front of it (the lid margin); both fade on skin that does not face forward. The runtime finds the eyes from the skin's joints: exactly two whose names contain "eye" and not lid, brow, lash, end, aim, target, look or socket, at their bind-pose centres (`inverse(inverse_bind)`), and passes them to `build_surface_groom`. Without them, and for every other region, the sphere masks stay.
+
+Alternatives: the mid-point sphere (right height, brows 35 % too narrow, and it lifts the moustache onto the nose); finding the eyes from the mesh's geometry (concavities of the sockets), which is fragile on open selections; landmarks only MIMIC has (its parts), which other characters lack.
+
+Evidence: tests/groom/groom_mimic_tests.cpp "brows and lashes placed from the eyes sit on MIMIC's own brows and lids": on the MIMIC default head selection the eye-placed brow mask covers y 1.6417-1.6575 and x 0.0148-0.0562 against MIMIC's brow hairs at y 1.6412-1.6569 and x 0.0148-0.0595, with the mean height within 4 mm (the sphere mask is more than 15 mm off); the lashes lie at y 1.6342-1.6396, above the eye centre, below the brows and in front of the eyeball. All `gamut_groom_tests`, the `gpu strands` tests and `gamut_mimic_gpu_tests` pass, and a close-up render of a mesh groom with scalp, brows and lashes shows the brows on the brow ridge and the lashes on the lid margin.
+
+Consequences: Characters with eye joints get brows and lashes in place without painting. The frame assumes a humanoid face with the eyes level; brows follow one arch and lashes one lid shape. Moustache, beard and sideburns still use the sphere masks.
+

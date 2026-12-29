@@ -833,6 +833,39 @@ std::vector<float> region_mask(const Surface& surface, Region region, const Sphe
     return mask;
 }
 
+std::vector<float> eye_region_mask(const Surface& surface, Region region, const Eyes& eyes, Vec3 forward) {
+    if (region != Region::Eyebrows && region != Region::Eyelashes) return {};
+    const float d = length(eyes.a - eyes.b);
+    if (!(d > 1e-4f) || !std::isfinite(d)) return {};
+    std::vector<float> mask(surface.positions.size(), 0.0f);
+    const Vec3 up{0, 1, 0};
+    Vec3 fwd = forward - up * dot(forward, up);
+    fwd = length(fwd) > 1e-6f ? normalize(fwd) : Vec3{0, 0, 1};
+    const Vec3 mid = (eyes.a + eyes.b) * 0.5f;
+    const bool has_normals = surface.normals.size() == surface.positions.size();
+    for (std::size_t i = 0; i < mask.size(); ++i) {
+        const Vec3 q = surface.positions[i];
+        // The nearer eye, and the eye frame: u outward from the nose, v up, w forward, all in
+        // units of the distance between the eyes.
+        const Vec3 e = length(q - eyes.a) < length(q - eyes.b) ? eyes.a : eyes.b;
+        Vec3 out = e - mid;
+        out = out - up * dot(out, up) - fwd * dot(out, fwd);
+        out = length(out) > 1e-6f ? normalize(out) : Vec3{1, 0, 0};
+        const Vec3 r = (q - e) * (1.0f / d);
+        const float u = dot(r, out), v = dot(r, up), w = dot(r, fwd);
+        const float facing = has_normals ? smooth01(0.0f, 0.35f, dot(surface.normals[i], fwd)) : 1.0f;
+        float m = 0;
+        if (region == Region::Eyebrows) {
+            const float drop = 0.15f * std::max(u - 0.15f, 0.0f); // the tail runs down past the corner
+            m = band(v + drop, 0.16f, 0.36f, 0.04f) * band(u, -0.24f, 0.42f, 0.06f) * smooth01(-0.05f, 0.08f, w);
+        } else {
+            m = band(v, 0.02f, 0.09f, 0.015f) * band(u, -0.16f, 0.2f, 0.03f) * smooth01(0.15f, 0.19f, w);
+        }
+        mask[i] = std::clamp(m * facing, 0.0f, 1.0f);
+    }
+    return mask;
+}
+
 Surface make_head_surface(float radius, std::uint32_t rings) {
     Surface s;
     rings = std::max<std::uint32_t>(rings, 4);

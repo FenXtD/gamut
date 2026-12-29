@@ -340,3 +340,81 @@ TEST_CASE("groom mimic (ADR-1505): scalp guides grown against the head's field l
     CHECK(b.inside < 0.01f);
     CHECK(b.inside <= a.inside + 0.002f);
 }
+
+TEST_CASE("groom mimic (ADR-1506): brows and lashes placed from the eyes sit on MIMIC's own brows and lids") {
+    const anatomy::Body body = mimic::generate();
+    std::vector<char> tree(body.joints.size(), 0);
+    for (std::size_t j = 0; j < body.joints.size(); ++j) {
+        for (int k = static_cast<int>(j); k >= 0; k = body.joints[static_cast<std::size_t>(k)].parent) {
+            if (body.joints[static_cast<std::size_t>(k)].name == "Head") {
+                tree[j] = 1;
+                break;
+            }
+        }
+    }
+    std::vector<float> w(body.positions.size(), 0.0f);
+    for (std::size_t v = 0; v < w.size(); ++v)
+        for (std::size_t k = 0; k < body.skin_joints[v].size(); ++k)
+            if (tree[body.skin_joints[v][k]]) w[v] += body.skin_weights[v][k];
+    // MIMIC's own brow hairs (the "eye_brows" part), left side: the reference.
+    std::vector<std::uint32_t> idx;
+    math::Vec3 lo{9, 9, 9}, hi{-9, -9, -9}, sum{};
+    int count = 0;
+    for (const auto& p : body.parts) {
+        if (p.name == "skin")
+            idx.insert(idx.end(), body.indices.begin() + p.first_index,
+                       body.indices.begin() + p.first_index + p.index_count);
+        if (p.name != "eye_brows") continue;
+        for (std::uint32_t i = p.first_index; i < p.first_index + p.index_count; ++i) {
+            const math::Vec3 q = body.positions[body.indices[i]];
+            if (q.x < 0) continue;
+            lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
+            hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+            sum = sum + q;
+            ++count;
+        }
+    }
+    REQUIRE(count > 0);
+    const math::Vec3 brow = sum * (1.0f / static_cast<float>(count));
+    Eyes eyes{};
+    for (const auto& j : body.joints) {
+        if (j.name == "Eye.L") eyes.a = j.world_position;
+        if (j.name == "Eye.R") eyes.b = j.world_position;
+    }
+    REQUIRE(math::length(eyes.a - eyes.b) > 0.03f);
+    auto sel = select_surface(body.positions, body.normals, idx, w, 0.5f);
+    REQUIRE(sel.ok());
+    const Surface& s = sel->surface;
+    struct Box {
+        math::Vec3 lo{9, 9, 9}, hi{-9, -9, -9}, mean{};
+    };
+    const auto left = [&](const std::vector<float>& m) {
+        Box b;
+        int n = 0;
+        for (std::size_t i = 0; i < m.size(); ++i) {
+            const math::Vec3 q = s.positions[i];
+            if (m[i] < 0.5f || q.x < 0) continue;
+            b.lo = {std::min(b.lo.x, q.x), std::min(b.lo.y, q.y), std::min(b.lo.z, q.z)};
+            b.hi = {std::max(b.hi.x, q.x), std::max(b.hi.y, q.y), std::max(b.hi.z, q.z)};
+            b.mean = b.mean + q;
+            ++n;
+        }
+        if (n) b.mean = b.mean * (1.0f / static_cast<float>(n));
+        return b;
+    };
+    const Box sphere = left(region_mask(s, Region::Eyebrows, fit_sphere(s.positions), {0, 0, 1}));
+    const Box brows = left(eye_region_mask(s, Region::Eyebrows, eyes, {0, 0, 1}));
+    const Box lashes = left(eye_region_mask(s, Region::Eyelashes, eyes, {0, 0, 1}));
+    MESSAGE("MIMIC brow y " << lo.y << ".." << hi.y << ", x " << lo.x << ".." << hi.x << "; sphere mask y "
+                            << sphere.lo.y << ".." << sphere.hi.y << ", eye mask y " << brows.lo.y << ".." << brows.hi.y
+                            << ", x " << brows.lo.x << ".." << brows.hi.x << "; lashes y " << lashes.lo.y << ".."
+                            << lashes.hi.y << " (eye " << eyes.a.y << ")");
+    CHECK(std::abs(brows.mean.y - brow.y) < 0.004f);
+    CHECK(std::abs(sphere.mean.y - brow.y) > 0.015f); // the head-sphere mask sits at the eyes
+    CHECK(std::abs(brows.lo.x - lo.x) < 0.005f);
+    CHECK(std::abs(brows.hi.x - hi.x) < 0.006f);
+    CHECK(lashes.mean.y > eyes.a.y);
+    CHECK(lashes.hi.y < lo.y + 0.004f);       // below the brows
+    CHECK(lashes.mean.z > eyes.a.z + 0.008f); // on the lid in front of the eyeball
+    CHECK(eye_region_mask(s, Region::Beard, eyes).empty());
+}

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: eyebrows and eyelashes of a groom on a character mesh grow on the brows and the upper lid margin, placed from the skin's two eye joints (`eye_region_mask`), instead of about 2 cm low at the eyes; meshes without eye joints keep the head-sphere masks (ADR-1506).
 - Fixed: scalp hair on a character mesh lies on the head instead of flaring out past the ears and the back of the skull: guides grow against a distance field of the head (about 39 ms once for a 10 000-triangle head) rather than a fitted sphere, with a band of volume that thickens towards the tips; `gamut_mimic_gpu_tests` saves a strand groom on a MIMIC head as `mimic_groom.png` (ADR-1505).
 - Fixed: scalp hair on a character mesh no longer grows on the forehead and brows: its hairline is read from a sphere fitted to the cranium (`fit_head_sphere`), and the scalp there sweeps back off the face (new `Style::sweep`), lies closer and grows denser (ADR-1504).
 - Added: Edit > Drop with Physics (and a Physics panel button) lets the selected props fall and settle onto the level as they would in Play, without entering Play, as one undo step; meshes without colliders count as solid (ADR-1503).

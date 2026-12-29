@@ -234,6 +234,17 @@ struct Sphere {
 // patches of the face; Body and Custom grow everywhere.
 [[nodiscard]] std::vector<float> region_mask(const Surface& surface, Region region, const Sphere& head,
                                              math::Vec3 forward = {0, 0, 1});
+// The eye centres of a head (ADR-1506), in the surface's space, in either order.
+struct Eyes {
+    math::Vec3 a, b;
+};
+// Brow and lash masks placed from the eyes (ADR-1506) rather than from a head sphere, whose
+// centre a character mesh's face, jaw and neck move: brows in a band 10-23 mm above each eye
+// (for 64 mm between the eyes; everything scales with that distance) from just inside the eye
+// to past its outer corner, the tail dropping a little, and lashes along the upper lid margin,
+// both only on skin in front of the eye that faces forward. Other regions return an empty mask.
+[[nodiscard]] std::vector<float> eye_region_mask(const Surface& surface, Region region, const Eyes& eyes,
+                                                 math::Vec3 forward = {0, 0, 1});
 // A smooth head-shaped surface (an ellipsoid slightly longer front to back) of `radius` metres,
 // centred on the origin, to grow a groom on when no head mesh is given.
 [[nodiscard]] Surface make_head_surface(float radius, std::uint32_t rings = 32);

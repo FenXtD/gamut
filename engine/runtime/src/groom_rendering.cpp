@@ -11,6 +11,7 @@
 #include "gamut/scene/scene.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -50,6 +51,26 @@ std::int32_t find_node(const assets::CookedModel& model, std::string_view joint)
     for (std::size_t i = 0; i < model.nodes.size(); ++i)
         if (lower(model.nodes[i].name).find(want) != std::string::npos) return static_cast<std::int32_t>(i);
     return -1;
+}
+
+// The bind-pose centres of the skin's two eye joints (ADR-1506): joints named like "eye" but not
+// a lid, brow, lash, end or aim joint, in the mesh's space. Needs exactly one on each side.
+std::optional<groom::Eyes> find_eyes(const assets::CookedModel& model, const assets::ModelSkin& skin) {
+    std::vector<Vec3> found;
+    for (std::size_t j = 0; j < skin.joints.size() && j < skin.inverse_bind.size(); ++j) {
+        if (skin.joints[j] >= model.nodes.size()) continue;
+        const std::string n = lower(model.nodes[skin.joints[j]].name);
+        if (n.find("eye") == std::string::npos) continue;
+        bool skip = false;
+        for (const char* not_eye : {"lid", "brow", "lash", "end", "aim", "target", "look", "socket"})
+            skip = skip || n.find(not_eye) != std::string::npos;
+        if (skip) continue;
+        found.push_back(inverse(skin.inverse_bind[j]).transform_point({0, 0, 0}));
+    }
+    if (found.size() != 2) return std::nullopt;
+    const float d = length(found[0] - found[1]);
+    if (!(d > 1e-4f) || !std::isfinite(d)) return std::nullopt;
+    return groom::Eyes{found[0], found[1]};
 }
 
 // Body colliders for long hair (ADR-0981): one capsule per skin joint outside the hair's own
@@ -407,7 +428,11 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                         ms->skin.reserve(ms->selection.source_vertices.size());
                         for (const std::uint32_t v : ms->selection.source_vertices) ms->skin.push_back(md.skin[v]);
                     }
-                    inst.groom = groom::build_surface_groom(c, ms->selection.surface, c.face_forward, &ms->rest_head);
+                    // ADR-1506: brows and lashes are placed from the eye joints when the skin has two.
+                    std::optional<groom::Eyes> eyes;
+                    if (ms->skinned) eyes = find_eyes(*geo, geo->skins[sk->skin]);
+                    inst.groom = groom::build_surface_groom(c, ms->selection.surface, c.face_forward, &ms->rest_head,
+                                                            eyes ? &*eyes : nullptr);
                     // The head's shape for collisions: brow, ears and a flat back of the skull,
                     // which the fitted sphere cannot follow (ADR-0992).
                     // Built off the frame (ADR-0994): about 40 ms per 4 000 triangles would

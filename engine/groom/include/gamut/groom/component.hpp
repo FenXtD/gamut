@@ -62,7 +62,9 @@ void register_components();
 // select_surface: region masks come from a sphere fitted to the surface and `forward` (the way
 // the face looks), and the presets scale with that sphere's radius. Each layer's guides carry
 // their triangle on `surface`, ready for bind_layer. `head` receives the fitted sphere.
-[[nodiscard]] Groom build_surface_groom(const GroomComponent& c, const Surface& surface, math::Vec3 forward, Sphere* head = nullptr);
+// With `eyes` (ADR-1506) the brows and lashes are placed from the eye centres (eye_region_mask).
+[[nodiscard]] Groom build_surface_groom(const GroomComponent& c, const Surface& surface, math::Vec3 forward,
+                                        Sphere* head = nullptr, const Eyes* eyes = nullptr);
 
 // Level of detail for a groom whose head covers `pixels` of screen height (ADR-0370): the
 // strand fraction falls with the square of the size (constant coverage per pixel) and the

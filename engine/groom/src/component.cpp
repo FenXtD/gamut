@@ -77,7 +77,7 @@ std::vector<Region> parse_regions(std::string_view list) {
 namespace {
 
 Groom grow_regions(const GroomComponent& c, Surface& surface, const Sphere& sphere, Vec3 forward, float size,
-                   const Sphere* cranium = nullptr, const DistanceField* field = nullptr) {
+                   const Sphere* cranium = nullptr, const DistanceField* field = nullptr, const Eyes* eyes = nullptr) {
     Groom g;
     g.name = "groom";
     const auto finite_pos = [](float v, float fallback) { return std::isfinite(v) && v > 0 ? v : fallback; };
@@ -103,7 +103,9 @@ Groom grow_regions(const GroomComponent& c, Surface& surface, const Sphere& sphe
         }
         // ADR-1504: the scalp's hairline is read from the cranium, not from a sphere that the
         // face, jaw and neck of a mesh head drag down and forward.
-        surface.mask = region_mask(surface, r, r == Region::Scalp && cranium ? *cranium : sphere, forward);
+        surface.mask = eyes ? eye_region_mask(surface, r, *eyes, forward) : std::vector<float>{};
+        if (surface.mask.empty())
+            surface.mask = region_mask(surface, r, r == Region::Scalp && cranium ? *cranium : sphere, forward);
         auto layer = grow_layer(surface, r, st, c.seed * 977u + index++, std::string(region_name(r)), field);
         if (!layer) {
             GAMUT_LOG_WARN("groom", "groom region {}: {}", region_name(r), layer.error().message);
@@ -125,7 +127,8 @@ Groom build_component_groom(const GroomComponent& c) {
     return grow_regions(c, head, sphere, {0, 0, 1}, radius / 0.11f);
 }
 
-Groom build_surface_groom(const GroomComponent& c, const Surface& surface, Vec3 forward, Sphere* head) {
+Groom build_surface_groom(const GroomComponent& c, const Surface& surface, Vec3 forward, Sphere* head,
+                          const Eyes* eyes) {
     Surface s = surface;
     const Sphere sphere = fit_sphere(s.positions);
     if (head) *head = sphere;
@@ -135,7 +138,7 @@ Groom build_surface_groom(const GroomComponent& c, const Surface& surface, Vec3 
     const Sphere cranium = fit_head_sphere(s);
     // ADR-1505: guides grow against the head's own shape, not the fitted sphere.
     const DistanceField field = build_distance_field(s, {40, 0.03f});
-    return grow_regions(c, s, sphere, fwd, std::clamp(sphere.radius / 0.11f, 0.25f, 4.0f), &cranium, &field);
+    return grow_regions(c, s, sphere, fwd, std::clamp(sphere.radius / 0.11f, 0.25f, 4.0f), &cranium, &field, eyes);
 }
 
 Lod select_lod(float pixels, float quality, std::uint32_t full_segments) {
