@@ -16168,3 +16168,32 @@ Alternatives considered: carving per body after identity (it flipped triangles i
 Evidence: below-nose, three-quarter and profile renders before and after in clay and textured modes: the nostrils show openings with walls and a roof from below and at close range, with baked occlusion about 0.35 on the cavity roof. `gamut_anatomy_tests` pass with the new counts, and the GNM-source test confirms the tongue shapes match across sources again.
 
 Consequences: The rim of each opening follows the refined mesh, so at 4096² close range it shows small steps, and the inner walls near the rim stay fairly bright because their occlusion is about 0.8 and nothing shadows them at that scale. Gamut's renderer has no micro-shadowing. Expression shapes move the cavity with the nose but do not flare it.
+
+### ADR-1512: MIMIC fibre hair sub-clumps and thickness variation
+
+Status: Accepted
+
+Context: Review renders of the athletic preset with fibre hair (`fibres=1`, ponytail) showed each lock as one even ribbon of fibres, uniformly thick, which reads as a smooth sheet rather than hair. Real hair parts into strands of a few hundred hairs within a lock, and its diameters vary from hair to hair.
+
+Decision: `grow_hair_fibres` gives each lock 2 to 12 sub-clumps, one per 1.5 mm of width, each with a centre in the lock's cross-section and a slow sway of its own (0.25-0.8 mm amplitude, 16-50 mm wavelength) from a per-lock seed. Each fibre picks a sub-clump and keeps to it with strength 0.45-0.85, applied as `smooth(0.03, 0.45, t)` along its length, so roots stay spread over the scalp patch (ADR-1114) and the strands form just off the root. Root placement still uses the fibre's own cross-section position. Fibre radii are log-normal about the root radius (sigma 0.15), and 8 % are fine intermediate hairs at 0.55 times the radius that stop at 60-95 % of the length.
+
+Alternatives considered: stronger lock-level clumping (it narrows the whole lock instead of splitting it); per-fibre random jitter (noise, not strands); changing card hair textures (the brief asked for strand definition, which cards cannot give at close range).
+
+Evidence: before-and-after fibre renders at three-quarter and back views, same camera and light: the ponytail and the crown break into distinct strands with gaps and finer stray hairs. The three fibre test cases pass, including the ADR-1114 parting density and ADR-1115 baby-hair checks.
+
+Consequences: Fibre generation cost is unchanged apart from the per-lock sub-clump setup. Card hair, which the engine draws, is unchanged: at close range it still reads as shingled cards with a hard hairline and renders lighter than its `hair_rgb`. Root-to-tip colour comes from the review renderer's tip lightening; fibres carry one colour each.
+
+### ADR-1513: MIMIC eyebrow irregularities
+
+Status: Accepted
+
+Context: Close renders of the brows showed two mirror-identical grooms (both sides drew one random stream) with an even density and every hair inside the band, which reads as drawn on.
+
+Decision: `layout` in `mimic_brows.cpp` takes the side and seeds each side differently. Density along the brow is multiplied by two slow waves (±16 % and ±10 %, phased per side). About 3 % of hairs are strays rooted 0.3-1.5 mm outside the band, 80 % of them below it, at 0.45 times the length. About 6 % of hairs turn up to 15 degrees off the local growth direction. The draw loop still fills to the same count, so both brows keep the same number of hairs (ADR-1365).
+
+Alternatives considered: per-hair positional noise (blurs the edge without real strays); a stray rate near 10 % (looked untidy in close renders).
+
+Evidence: before-and-after brow close-ups under the portrait light: the brows differ left to right, with thinner and fuller stretches and a few hairs outside the edge. The brow groom tests pass.
+
+Consequences: The brows no longer reproduce the ADR-0616 layout point for point at default settings. Strays are grown like other brow hairs, so they follow the same surface placement.
+

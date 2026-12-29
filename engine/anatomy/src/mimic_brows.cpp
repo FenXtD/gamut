@@ -40,13 +40,19 @@ struct Hair {
     float width;    // root width, mm
 };
 
-// One brow's hairs for a groom. The stream is fixed, so a lower density keeps a prefix of the
-// same hairs and the default shape gives the ADR-0616 layout exactly.
-std::vector<Hair> layout(const BrowShape& shape) {
+// One brow's hairs for a groom. The stream is fixed per side, so a lower density keeps a prefix
+// of the same hairs. ADR-1513: the two sides draw different streams (mirror-identical brows read
+// as copied), the density along the brow wanders a little (thinner patches, a fuller stretch),
+// about 3 % of hairs are short strays up to 1.5 mm outside the band, mostly below it, and about 6 % grow off the local
+// direction by up to 15 degrees, as real brows do.
+std::vector<Hair> layout(const BrowShape& shape, int side) {
     const BrowShape b = shape.clamped();
     const int count = std::max(1, int(std::lround(float(kPerBrow) * b.density)));
     std::vector<Hair> v;
-    std::uint32_t s = 0xB40Au;
+    std::uint32_t s = side == 0 ? 0xB40Au : 0x6E1Fu;
+    // Two slow waves of density along the brow, phased per side.
+    std::uint32_t ps = s ^ 0xD3A9u;
+    const float p1 = 6.2831853f * frand(ps), p2 = 6.2831853f * frand(ps);
     const auto spine = [&](float t) { return brow_spine(t, b); };
     const auto half_thick = [&](float t) { return brow_half_thickness(t, b); };
     const float head = brow_head_mm(b), tail = brow_tail_mm(b);
@@ -54,11 +60,15 @@ std::vector<Hair> layout(const BrowShape& shape) {
         // Denser in the body, sparse at the head and tail; thinner edges.
         const float t = frand(s);
         const float across = 2.0f * frand(s) - 1.0f; // -1 lower edge .. +1 upper edge
-        const float keep = (0.55f + 0.45f * std::sin(3.14159f * std::pow(t, 0.7f))) * (1.0f - 0.55f * across * across);
+        const float patchy = 1.0f + 0.16f * std::sin(6.2831853f * 2.3f * t + p1) + 0.10f * std::sin(6.2831853f * 5.1f * t + p2);
+        const float keep = (0.55f + 0.45f * std::sin(3.14159f * std::pow(t, 0.7f))) * (1.0f - 0.55f * across * across) * patchy;
         if (frand(s) > keep) continue;
         Hair h{};
         h.xl = head + (tail - head) * t + 0.6f * (frand(s) - 0.5f);
-        h.yl = spine(t) + across * half_thick(t) * 0.95f;
+        // Strays root up to 1.5 mm outside the band, mostly below it toward the lid.
+        const bool stray = frand(s) < 0.03f;
+        const float out = stray ? (1.0f + (0.3f + 1.2f * frand(s)) / std::max(half_thick(t), 0.5f)) * (frand(s) < 0.8f ? -1.0f : 1.0f) : across;
+        h.yl = spine(t) + out * half_thick(t) * 0.95f;
         const float deg = 3.14159f / 180.0f;
         float a;
         if (t < 0.12f)
@@ -68,8 +78,9 @@ std::vector<Hair> layout(const BrowShape& shape) {
         else
             a = (-8.0f - 30.0f * (t - 0.75f) - 10.0f * across) * deg; // tail: lateral, down
         h.angle = a + 0.18f * (frand(s) - 0.5f);
+        if (frand(s) < 0.06f) h.angle += 0.52f * (frand(s) - 0.5f); // a hair growing its own way
         const float base_len = t < 0.12f ? 4.2f : (t < 0.75f ? 7.5f : 6.0f);
-        h.length = base_len * b.length * (0.75f + 0.5f * frand(s)) * (1.0f - 0.25f * std::abs(across));
+        h.length = base_len * b.length * (0.75f + 0.5f * frand(s)) * (1.0f - 0.25f * std::abs(across)) * (stray ? 0.45f : 1.0f);
         h.lift = (t < 0.12f ? 7.0f + 6.0f * frand(s) : 9.0f + 8.0f * frand(s)) * deg;
         h.curl = 0.30f + 0.15f * frand(s);
         h.width = 0.09f;
@@ -110,7 +121,7 @@ float ray_down_z(Vec3 o, Vec3 a, Vec3 b, Vec3 c, float& u, float& v) {
 using SideHairs = std::array<std::vector<Hair>, 2>;
 // Each brow's hairs (ADR-1365: the two sides can differ by body.brow_side).
 SideHairs layouts(const Body& body) {
-    return {layout(brow_for_side(body.brows, body.brow_side, 0)), layout(brow_for_side(body.brows, body.brow_side, 1))};
+    return {layout(brow_for_side(body.brows, body.brow_side, 0), 0), layout(brow_for_side(body.brows, body.brow_side, 1), 1)};
 }
 
 Brows place(const Body& body, const SideHairs& side_hairs) {

@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: MIMIC eyebrows differ left to right, with patchy density, a few short strays outside the band and some off-angle hairs (ADR-1513)
+- Changed: MIMIC fibre hair splits each lock into sub-clumps with their own sway, and fibre thickness varies log-normally with 8 % fine hairs (ADR-1512)
 - Changed: MIMIC nostrils are carved cavities in the template (refined zone, up to 5.5 mm deep) instead of a painted dimple, so every body and expression has real openings; the skin has 32,572 vertices; the review renderer micro-shadows deep cavities (ADR-1511).
 - Changed: MIMIC skin has regional pores (sparser, deeper visible pores on the cheeks and forehead, dense and large on the nose), a skin-line network, lip furrows, fine pigment and macules, true-slope pore normals and a vellus sheen exported as `KHR_materials_sheen` (ADR-1510).
 - Changed: MIMIC eyes have a relief iris (root gutter, collarette, pupillary zone bowed over the lens), a pupil that turns back into a domed lens capsule, a layered baked iris and sclera with an `EyeNormal` relief map and conjunctival vessels, a glossier tear film, and a refracting cornea (`KHR_materials_transmission` and `KHR_materials_ior` 1.376 in the GLB; screen-space refraction in the review renderer) (ADR-1509).

@@ -1401,15 +1401,35 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
         owed += target * double(c.width) / std::max(total_w, 1e-12);
         const int n = int(std::floor(owed));
         owed -= double(n);
+        // Sub-clumps (ADR-1512): a lock is not one smooth ribbon of fibres but a few strands of a
+        // few hundred hairs each, which share a path and part from each other along the length
+        // (sebum, combing and the cuticle's friction). Each lock gets one per 1.5 mm of width
+        // (2-12), each with its own centre in the cross-section and its own slow sway; fibres are
+        // drawn toward their strand's centre from the root out, so the mass breaks into strands
+        // with gaps between them instead of an even sheet.
+        struct Sub {
+            float lat, dep, wa, wl, ph, wr;
+        };
+        std::array<Sub, 12> subs{};
+        std::uint32_t ss = 0x5C1Du ^ (std::uint32_t(&c - G.cards.data()) * 2654435761u) ^ (options.seed * 7919u);
+        const int nsub = std::clamp(int(std::round(c.width / (1.5f * mm))), 2, 12);
+        for (int k = 0; k < nsub; ++k) {
+            const float rr = std::sqrt(frand(ss)), aa = 6.2831853f * frand(ss);
+            subs[std::size_t(k)] = {0.42f * rr * std::cos(aa), 0.8f * rr * std::sin(aa), (0.25f + 0.55f * frand(ss)) * mm * (0.5f + wander),
+                                    (16.0f + 34.0f * frand(ss)) * mm, 6.2831853f * frand(ss), 6.2831853f * frand(ss)};
+        }
         for (int s = 0; s < n && out.fibres() < fo.max_fibres; ++s) {
             // Place in the lock's cross-section (uniform over the ellipse).
             const float rr = std::sqrt(frand(fs)), aa = 6.2831853f * frand(fs);
-            const float lat = 0.5f * rr * std::cos(aa), dep = rr * std::sin(aa);
+            const float lat0 = 0.5f * rr * std::cos(aa), dep0 = rr * std::sin(aa);
+            const Sub& sb = subs[std::min(std::size_t(frand(fs) * float(nsub)), std::size_t(nsub - 1))];
+            // How hard this fibre keeps to its strand: most do, a few drift between strands.
+            const float keep_sub = 0.45f + 0.4f * frand(fs);
             const float half_depth = std::max(1.2f * mm, 0.18f * c.width);
             // Own length: cut ends stagger strongly (wispy, ADR-0678), free ends a little.
             const float lr = frand(fs) * frand(fs);
             const float lf = c.cut ? 1.0f - (0.06f + 0.35f * g.wisp + 0.1f * g.layers) * lr : 1.0f - 0.12f * lr;
-            const float len = L * lf;
+            float len = L * lf;
             // Wander: two slow waves in the lock frame.
             const float wa1 = (0.25f + 0.5f * frand(fs)) * mm * wander, wa2 = (0.15f + 0.35f * frand(fs)) * mm * wander;
             const float wl1 = (25.0f + 50.0f * frand(fs)) * mm, wl2 = (9.0f + 14.0f * frand(fs)) * mm;
@@ -1421,7 +1441,12 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
             const float bright = std::exp(cvar * gauss());
             const bool grey = frand(fs) < std::pow(g.grey, 2.2f);
             const Vec3 col = grey ? Vec3{0.62f, 0.6f, 0.56f} : base * bright;
-            const float rad0 = r_root * (0.85f + 0.3f * frand(fs));
+            // Fibre thickness (ADR-1512): scalp hair diameters spread log-normally about the mean
+            // (sigma about 0.15), and about 8 % are finer intermediate hairs (about half the
+            // terminal diameter) that also stop shorter.
+            const bool fine = frand(fs) < 0.08f;
+            const float rad0 = r_root * std::exp(0.15f * gauss()) * (fine ? 0.55f : 1.0f);
+            if (fine) len *= 0.6f + 0.35f * frand(fs);
             const int pts = std::max(4, int(std::ceil(len / seg_len)) + 1);
             // Root footprint (ADR-1114): locks root about a width apart, so a fibre placed only
             // across its lock leaves bare rows between lock roots, hidden under the mass except at a
@@ -1435,7 +1460,7 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
                 spine(0.0f, P0, T0, B0);
                 const Vec3 n0 = G.sdf.grad(P0);
                 const Vec3 U = unit_or((T0 - n0 * math::dot(T0, n0)) * -1.0f, Vec3{0, 0, 0});
-                const Vec3 Q0 = P0 + B0 * (lat * c.width * 1.25f);
+                const Vec3 Q0 = P0 + B0 * (lat0 * c.width * 1.25f);
                 float d0 = math::length(U) > 0.5f ? frand(fs) * 1.0f * c.width : 0.0f;
                 if (G.parted && d0 > 0 && std::abs(U.x) > 0.05f) {
                     const Vec3 q0 = (Q0 - G.F.eyes) / mm;
@@ -1472,7 +1497,12 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
                 const float depth = half_depth * (0.5f + 0.5f * smooth(0.0f, 0.3f, t)) * (1.0f - 0.6f * G.clump * smooth(0.5f, 1.0f, t));
                 const float grow = smooth(0.0f, 0.25f, t);
                 const float w1 = std::sin(sl / wl1 * 6.2831853f + ph1) * wa1 * grow, w2 = std::sin(sl / wl2 * 6.2831853f + ph2) * wa2 * grow;
-                Vec3 Q = P + B * (lat * spread + w1 * std::cos(wr) - w2 * std::sin(wr)) + N * (dep * depth + w1 * std::sin(wr) + w2 * std::cos(wr));
+                // Toward the strand's centre from just off the root, and the strand's own sway.
+                const float pull = keep_sub * smooth(0.03f, 0.45f, t);
+                const float lat = lat0 + (sb.lat - lat0) * pull, dep = dep0 + (sb.dep - dep0) * pull;
+                const float ws = std::sin(sl / sb.wl * 6.2831853f + sb.ph) * sb.wa * grow;
+                Vec3 Q = P + B * (lat * spread + w1 * std::cos(wr) - w2 * std::sin(wr) + ws * std::cos(sb.wr)) +
+                         N * (dep * depth + w1 * std::sin(wr) + w2 * std::cos(wr) + ws * std::sin(sb.wr));
                 Q = Q + O * smooth(fade_len, 0.0f, sl);
                 if (frz > 0) Q = Q + Vec3{frand(fs) - 0.5f, frand(fs) - 0.5f, frand(fs) - 0.5f} * (frz * t);
                 if (stray) {

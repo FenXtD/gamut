@@ -251,6 +251,11 @@ same hair count. The painted under-tone follows each side's arc. In `.gbody` it 
 `--brow-side arch=0.3,height=0.2`. The design tools treat it as an asymmetry channel: Mirror
 symmetric clears it, Flip negates it and `random()` leaves it at 0.
 
+Each brow draws its own hair stream (ADR-1513), so the two brows are not mirror copies even with
+`brow_side` at 0. Density wanders along the brow in two slow waves, about 3 % of hairs are short
+strays rooted up to 1.5 mm outside the band (mostly below it, toward the lid), and about 6 % grow
+up to 15 degrees off the local direction. The hair count per brow is unchanged.
+
 ### Genitals
 
 `p.genitals` (a `Genitals`) adds anatomical female external genitalia, the perineum and the anal
@@ -1154,6 +1159,8 @@ The Nova relic was removed. `mimic_look recipe=FILE.gbody` renders a full recipe
 `light=portrait` renders a soft key-light shadow map (the fringe, glasses and bust cast shadows); `shadow=0` turns it off, `shadow=1` turns it on for other rigs, and `keydir=x,y,z` points the key elsewhere. Only the key is shadowed. The fill and rims are not.
 
 Hair is shaded with two shifted Kajiya-Kay lobes whose shift and strength vary with a fibre pattern across the card (u), so highlights break into strands as on real hair rather than lighting a whole card segment at once.
+
+Fibre hair (`fibres=1`, `grow_hair_fibres`) splits each lock into 2 to 12 sub-clumps, one per 1.5 mm of lock width (ADR-1512). Each sub-clump has its own centre in the lock's cross-section and its own slow sway. Fibres leave the root spread over the lock's patch of scalp (ADR-1114) and are drawn 45-85 % of the way toward their sub-clump's centre by about half their length, so the mass breaks into separate strands with gaps between them. Fibre radii are log-normal about the style's root radius (sigma 0.15), and 8 % are fine intermediate hairs at 0.55 times the radius and 60-95 % of the length. Card hair (the engine's path) is unchanged.
 
 ## Forefoot transfer bake
 
