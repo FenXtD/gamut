@@ -668,12 +668,12 @@ TEST_CASE("gpu strands: a groom whose guides do not move reuses its strands (ADR
     runtime::SceneViewSettings sv;
     sv.environment.draw_sky = false;
     const Camera3D cam = Camera3D::look_at({0, 1.6f, 0.5f}, {0, 1.58f, 0});
-    constexpr std::uint32_t W = 64, H = 64;
+    constexpr std::uint32_t kSize = 64; // not W/H: the file-scope W and H would be shadowed (MSVC C4459)
     const auto frame = [&] {
         const runtime::ExtractStats st = runtime::extract_scene(s, assets, r, sv, &cam);
-        auto target = test::make_target(W, H);
+        auto target = test::make_target(kSize, kSize);
         auto cmd = dev.begin_commands();
-        REQUIRE(r.render(cmd, target, W, H, rhi::Format::RGBA8_UNORM).ok());
+        REQUIRE(r.render(cmd, target, kSize, kSize, rhi::Format::RGBA8_UNORM).ok());
         cmd.submit_and_wait();
         dev.destroy(target);
         return st;
