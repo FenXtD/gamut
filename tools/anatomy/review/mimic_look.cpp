@@ -184,6 +184,9 @@ int main(int argc, char** argv) {
     float keyrgb[3] = {-1, -1, -1}; // keyrgb=r,g,b overrides the rig's key radiance (linear)
     float sss = 1.0f;     // sss=S: skin scattering width scale (0 off; ADR-0779)
     float envspec = 1.0f; // envspec=E: studio reflections on dielectrics (0 off; ADR-0779)
+    float refract_ior = 1.336f; // refract=IOR: cornea refraction into the aqueous (0 off; ADR-1509)
+    float micro_k = 1.0f;       // micro=K: micro-shadowing of direct light by the baked occlusion (0 off; ADR-1511)
+    float peach = 1.0f;         // peach=K: vellus sheen on the skin (0 off; ADR-1510)
     int shadow = -1; // key-light shadow map: -1 = on for light=portrait, 0 off, 1 on
     float yaw = 0, dist = 0.55f, pitch = 0, target_dy = -0.03f, target_dx = 0, target_dz = 0, exposure = 1;
     std::string recipe_path;
@@ -228,6 +231,9 @@ int main(int argc, char** argv) {
         else if (k == "sheen") look.sheen = f;
         else if (k == "sss") sss = f;
         else if (k == "envspec") envspec = f;
+        else if (k == "refract") refract_ior = f;
+        else if (k == "peach") peach = f;
+        else if (k == "micro") micro_k = f;
         else if (k == "size") opt.skin_size = std::uint32_t(f);
         else if (k == "yaw") yaw = f;
         else if (k == "pitch") pitch = f;
@@ -751,8 +757,42 @@ int main(int argc, char** argv) {
     // Opaque parts first, then translucent ones (cornea, tear line) blended over them without
     // writing depth: their diffuse is weighted by alpha, their specular is added in full.
     std::unordered_map<int, std::vector<Texture>> mips;
+    // Corneal refraction (ADR-1509): the translucent pass sees the opaque image through the
+    // cornea along the refracted ray, marched in screen space against the opaque depth until it
+    // meets the iris, pupil or sclera, so the iris shifts and magnifies with the view as through a
+    // real 7.8 mm cornea instead of showing as if painted on its inside.
+    std::vector<Vec3> opaque_col;
+    const auto refracted = [&](Vec3 p, Vec3 n, Vec3 V, Vec3 fallback) {
+        const Vec3 I = V * -1.0f;
+        const float eta = 1.0f / refract_ior, ci = -math::dot(n, I);
+        const float k = 1 - eta * eta * (1 - ci * ci);
+        if (k < 0) return fallback;
+        const Vec3 Rr = math::normalize(I * eta + n * (eta * ci - std::sqrt(k)));
+        constexpr int kSteps = 96;
+        constexpr float kStep = 0.00006f; // 0.06 mm: 5.8 mm of aqueous and lens
+        for (int s = 1; s <= kSteps; ++s) {
+            const Vec3 q = p + Rr * (kStep * float(s));
+            const Vec3 r = q - eye;
+            const float z = math::dot(r, fwd);
+            const float fx = float(W) * 0.5f + math::dot(r, right) / z * focal * float(H) * 0.5f;
+            const float fy = float(H) * 0.5f - math::dot(r, up) / z * focal * float(H) * 0.5f;
+            const int ix = int(fx), iy = int(fy);
+            if (ix < 0 || iy < 0 || ix >= W || iy >= H) return fallback;
+            if (z >= depth[std::size_t(iy * W + ix)]) {
+                // Skin keeps its diffuse apart until the scattering blur: keep the direct view there.
+                if (!sss_mask.empty() && sss_mask[std::size_t(iy * W + ix)]) return fallback;
+                // Bilinear in the opaque image at the hit.
+                const int x0 = std::clamp(int(fx - 0.5f), 0, W - 2), y0 = std::clamp(int(fy - 0.5f), 0, H - 2);
+                const float tx = std::clamp(fx - 0.5f - float(x0), 0.0f, 1.0f), ty = std::clamp(fy - 0.5f - float(y0), 0.0f, 1.0f);
+                const auto at = [&](int xx, int yy) { return opaque_col[std::size_t(yy * W + xx)]; };
+                return (at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
+            }
+        }
+        return fallback;
+    };
     for (int pass = 0; pass < 2; ++pass)
     for (const BodyPart& part : body.parts) {
+        if (pass == 1 && opaque_col.empty()) opaque_col = col;
         const float alpha = part.base_color[3];
         if ((pass == 0) != (alpha >= 1.0f)) continue;
         if (hidden(part) || part.hidden) continue; // part.hidden: skin under clothing (ADR-0770)
@@ -846,10 +886,11 @@ int main(int argc, char** argv) {
                         const float k = 0.9f * m * m * (3 - 2 * m);
                         alb = alb * (1 - k) + (scalp_rgb * 1.6f + Vec3{0.01f, 0.008f, 0.007f}) * k;
                     }
-                    float rough = part.roughness, ao = 1;
+                    float rough = part.roughness, ao = 1, fuzz = 0;
                     if (to.t) {
                         const auto o = to.at(u, v);
                         ao = o[0], rough = o[1] * (part.name.starts_with("cloth_") ? part.roughness : 1.0f);
+                        if (skin) fuzz = (1.0f - o[3]) * peach; // vellus density (ADR-1510)
                     }
                     if (tn.t && !nonormal) {
                         const auto m = tn.at(u, v);
@@ -859,6 +900,8 @@ int main(int argc, char** argv) {
                         n = math::normalize(T * (2 * m[0] - 1) + B * (2 * m[1] - 1) + n * (2 * m[2] - 1));
                     }
                     const Vec3 V = math::normalize(eye - p);
+                    const bool cornea = part.name == "eye_cornea" && refract_ior > 0;
+                    if (cornea && math::dot(n, V) < 0) continue; // the lens's back disc: the front cap refracts
                     if (math::dot(n, V) < 0 && !skin) n = n * -1.0f;
                     if (hair) { // Kajiya-Kay with two shifted lobes (Scheuermann 2004)
                         Vec3 T = hair_t[id[0]] * w0 + hair_t[id[1]] * w1 + hair_t[id[2]] * w2;
@@ -897,6 +940,19 @@ int main(int argc, char** argv) {
                     Vec3 c{}, spec_sum{};
                     const auto light = [&](Vec3 L, Vec3 rad) {
                         const float nl = math::dot(n, L);
+                        if (fuzz > 0 && nl > 0) {
+                            // Peach fuzz (ADR-1510): vellus hairs lying on the skin forward- and
+                            // back-scatter at grazing angles, a soft Charlie sheen lobe (Estevez and
+                            // Kulla 2017, alpha 0.35) in a pale skin-tinted colour.
+                            const Vec3 Hh = math::normalize(L + V);
+                            const float nh = std::clamp(math::dot(n, Hh), 0.0f, 1.0f), nv = std::max(1e-3f, math::dot(n, V));
+                            constexpr float ia = 1.0f / 0.35f;
+                            const float sh = std::sqrt(std::max(0.0f, 1 - nh * nh));
+                            const float Dc = (2 + ia) * std::pow(sh, ia) / (2 * 3.14159f);
+                            const float Vc = 1.0f / (4 * (nl + nv - nl * nv));
+                            const Vec3 tint = alb * 0.5f + Vec3{0.20f, 0.18f, 0.16f};
+                            spec_sum = spec_sum + Vec3{rad.x * tint.x, rad.y * tint.y, rad.z * tint.z} * (fuzz * 0.35f * Dc * Vc * nl);
+                        }
                         // Wrapped diffuse with a red-shifted wrap for skin (cheap subsurface look).
                         Vec3 diff;
                         if (skin) {
@@ -935,7 +991,21 @@ int main(int argc, char** argv) {
                         }
                         return r;
                     };
-                    c = light(key, key_rad * key_vis(p, n)) + light(fill, fill_rad) + light(rim, rim_rad);
+                    // Micro-shadowing (ADR-1511; Brinck and Maximov 2016, The Technical Art of
+                    // Uncharted 4): the baked occlusion as a cone of visible directions shadows
+                    // direct light too, so the inside of a nostril or an ear canal, which a 1 cm
+                    // shadow map cannot resolve, is not lit by a key above the face. Open skin
+                    // (ao near 1) is unchanged. The occlusion is rescaled so only real cavities
+                    // (ao below about 0.6: nostrils, ear canals, mouth corners) close the cone;
+                    // with the raw value the shallow lid crease (ao about 0.5 in the 32-ray bake)
+                    // lost its key and read as a red line of eyeliner.
+                    const auto micro = [&](Vec3 L) {
+                        const float a = std::min(ao / 0.6f, 1.0f);
+                        const float m = std::clamp(std::abs(math::dot(n, L)) + 2 * a * a - 1, 0.0f, 1.0f);
+                        return 1.0f + (m - 1.0f) * micro_k;
+                    };
+                    c = light(key, key_rad * (key_vis(p, n) * micro(key))) + light(fill, fill_rad * micro(fill)) +
+                        light(rim, rim_rad * micro(rim));
                     c = c + alb * (ambient * (1 - metal)) * ao;
                     if (metal > 0) { // studio environment reflected by metal: soft sky, dark floor, a bright strip
                         const Vec3 R = n * (2 * math::dot(n, V)) - V;
@@ -959,7 +1029,12 @@ int main(int argc, char** argv) {
                     const std::size_t pi = std::size_t(y * W + x);
                     if (pass == 1) {
                         Vec3& dst = col[pi];
-                        dst = dst * (1 - alpha) + (c - spec_sum * ao) * alpha + spec_sum * ao;
+                        if (cornea) { // transmitted light (Fresnel-weighted) plus the wet reflection
+                            const float nv = std::max(0.0f, math::dot(n, V));
+                            const float F = 0.025f + 0.975f * std::pow(1 - nv, 5.0f);
+                            dst = refracted(p, n, V, dst) * (1 - F) + spec_sum * ao;
+                        } else
+                            dst = dst * (1 - alpha) + (c - spec_sum * ao) * alpha + spec_sum * ao;
                         if (!sss_mask.empty() && sss_mask[pi]) sss_irr[pi] = sss_irr[pi] * (1 - alpha);
                         continue;
                     }

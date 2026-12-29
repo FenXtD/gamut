@@ -533,6 +533,97 @@ void refine_genitals(Asset& a, const std::array<Vec3, kLayoutJoints>& J) {
     }
 }
 
+// ADR-1511: the nostril vestibules. MHR's LOD 1 nose has 3 mm edges and its nostrils are 3-4 mm
+// dimples, so from below the nose read as a painted shadow. Each nostril's frame is found on the
+// surface itself: the nose tip (the most forward midline point between 15 and 70 mm below the
+// eyes), then on each side the apex of the downward-facing dimple near the mean nostril position,
+// and the basal plane's normal (the area-weighted normal of the nose's downward-facing triangles
+// around it). Used twice: on the template to refine the zone, and on each body to carve it.
+struct NostrilFrame {
+    bool ok{false};
+    float mm{1e-3f};
+    std::array<Vec3, 2> c{};  // the dimple's apex, body's left then right
+    std::array<Vec3, 2> nb{}; // the basal plane's outward (downward) normal
+    std::array<float, 2> sx{1.0f, -1.0f};
+};
+
+NostrilFrame nostril_frame(const std::vector<Vec3>& P, const std::vector<std::uint32_t>& welded, Vec3 eye_l, Vec3 eye_r) {
+    NostrilFrame F;
+    F.mm = std::max(std::abs(eye_l.x - eye_r.x), 0.03f) / 63.0f;
+    const float mm = F.mm, cx = 0.5f * (eye_l.x + eye_r.x);
+    const Vec3 ec = (eye_l + eye_r) * 0.5f;
+    Vec3 tip{0, 0, -kInf};
+    for (const Vec3& q : P)
+        if (std::abs(q.x - cx) < 4.0f * mm && q.y < ec.y - 15.0f * mm && q.y > ec.y - 70.0f * mm && q.z > tip.z) tip = q;
+    if (!std::isfinite(tip.z) || tip.z < ec.z) return F;
+    F.sx = {eye_l.x > cx ? 1.0f : -1.0f, eye_l.x > cx ? -1.0f : 1.0f};
+    for (int side = 0; side < 2; ++side) {
+        const Vec3 seed = tip + Vec3{F.sx[std::size_t(side)] * 8.5f, -4.5f, -13.0f} * mm;
+        Vec3 apex{0, -kInf, 0}, nsum{0, 0, 0};
+        for (std::size_t t = 0; t + 2 < welded.size(); t += 3) {
+            const Vec3 a = P[welded[t]], b = P[welded[t + 1]], c = P[welded[t + 2]];
+            const Vec3 m = (a + b + c) * (1.0f / 3.0f);
+            const Vec3 d = m - seed;
+            if (math::dot(d, d) > 49.0f * mm * mm) continue;
+            const Vec3 n = math::cross(b - a, c - a); // area-weighted
+            const float nl = math::length(n);
+            if (nl <= 0 || n.y > -0.35f * nl) continue;
+            nsum = nsum + n;
+            if (d.x * d.x + d.z * d.z < 12.25f * mm * mm && std::abs(d.y) < 4.0f * mm && m.y > apex.y) apex = m;
+        }
+        if (!std::isfinite(apex.y) || math::length(nsum) <= 0) return F;
+        F.c[std::size_t(side)] = apex;
+        F.nb[std::size_t(side)] = math::normalize(nsum);
+    }
+    F.ok = true;
+    return F;
+}
+
+// The nostril's opening: an ellipse in the basal plane, its long axis running back and out from
+// the tip (about 10 x 6 mm, nasal-index norms for an adult nose). Returns the ellipse radius of q
+// (0 at the apex, 1 on the rim) and the axes.
+struct NostrilAxes {
+    Vec3 l, b, u;
+};
+NostrilAxes nostril_axes(const NostrilFrame& F, int side) {
+    const Vec3 nb = F.nb[std::size_t(side)];
+    Vec3 l = Vec3{F.sx[std::size_t(side)] * 0.45f, 0, -1};
+    l = math::normalize(l - nb * math::dot(l, nb));
+    // Into the nose: up through the basal plane, then back towards the nasal cavity (the vestibule
+    // turns posteriorly about 8 mm in).
+    // and in towards the septum (the alar wall stays about 3 mm thick).
+    return {l, math::cross(nb, l), math::normalize(nb * -1.0f + Vec3{-0.3f * F.sx[std::size_t(side)], 0, -0.45f})};
+}
+constexpr float kNostrilLong = 4.8f, kNostrilWide = 2.3f, kNostrilDepth = 5.5f; // mm
+
+// Two 1-to-4 passes over the nostril zone (3 -> 1.5 -> 0.75 mm edges), so the carved walls have
+// rings to bend through. Run after the torso passes and before the genital ones, so both
+// template variants share every index up to the genital positions.
+void refine_nostrils(Asset& a, const std::array<Vec3, kLayoutJoints>& J) {
+    const int el = layout_index("Eye.L"), er = layout_index("Eye.R");
+    if (el < 0 || er < 0) return;
+    for (int level = 1; level <= 2; ++level) {
+        std::vector<std::uint32_t> welded(a.tri.size());
+        for (std::size_t i = 0; i < a.tri.size(); ++i) welded[i] = a.map[a.tri[i]];
+        const NostrilFrame F = nostril_frame(a.pos, welded, J[std::size_t(el)], J[std::size_t(er)]);
+        if (!F.ok) return;
+        const float reach = (level == 1 ? 9.0f : 7.5f) * F.mm, edge = (level == 1 ? 1.4f : 0.9f) * F.mm;
+        std::vector<char> mark(a.nt, 0);
+        for (std::uint32_t t = 0; t < a.nt; ++t) {
+            Vec3 v[3];
+            for (int e = 0; e < 3; ++e) v[e] = a.pos[welded[3 * t + std::uint32_t(e)]];
+            const Vec3 c = (v[0] + v[1] + v[2]) * (1.0f / 3.0f);
+            bool near = false;
+            for (const Vec3& n : F.c) near = near || math::length(c - n) < reach;
+            if (!near) continue;
+            float longest = 0;
+            for (int e = 0; e < 3; ++e) longest = std::max(longest, math::length(v[e] - v[(e + 1) % 3]));
+            mark[t] = longest > edge;
+        }
+        refine_pass(a, mark);
+    }
+}
+
 void refine_extremities(Asset& a, bool genitals) {
     a.base_np = a.np;
     std::array<Vec3, kLayoutJoints> J{};
@@ -570,6 +661,7 @@ void refine_extremities(Asset& a, bool genitals) {
     // The MakeHuman foot table (ADR-0647) was baked on the template refined this far.
     const std::uint32_t feet_np = a.np;
     refine_torso(a, J);
+    refine_nostrils(a, J);
     if (genitals) refine_genitals(a, J);
     std::vector<std::array<std::int32_t, 3>> dense(a.np, {0, 0, 0});
     std::vector<char> has(a.np, 0);
@@ -622,6 +714,78 @@ void refine_extremities(Asset& a, bool genitals) {
         }
         site.ok = !site.frame_tris.empty();
     }
+}
+
+// ADR-1511: carves each nostril's vestibule into the refined template, once at load, so every
+// identity, face shape and expression (all deltas on the template) carries the cavity with the
+// nose. Positions inside the opening ellipse that face down (the dimple's floor and walls, not the
+// ala's outside or the columella's face) move up, back and in by up to kNostrilDepth, full depth
+// from half the radius in, so the rim keeps its place and the wall is steep just inside it, as a
+// real nostril's is. The joint regressors are offset so the joints stay where MHR puts them.
+void carve_nostrils(Asset& a) {
+    const int el = layout_index("Eye.L"), er = layout_index("Eye.R");
+    if (el < 0 || er < 0) return;
+    const auto joint = [&](int j) {
+        const Regressor& g = a.reg[std::size_t(j)];
+        Vec3 q{0, 0, 0};
+        for (std::size_t n = 0; n < g.idx.size(); ++n) q = q + a.pos[g.idx[n]] * g.w[n];
+        return q;
+    };
+    std::vector<std::uint32_t> welded(a.tri.size());
+    for (std::size_t i = 0; i < a.tri.size(); ++i) welded[i] = a.map[a.tri[i]];
+    const NostrilFrame F = nostril_frame(a.pos, welded, joint(el), joint(er));
+    if (!F.ok) return;
+    std::vector<Vec3> pn(a.np, Vec3{0, 0, 0});
+    for (std::size_t t = 0; t + 2 < welded.size(); t += 3) {
+        const Vec3 n = math::cross(a.pos[welded[t + 1]] - a.pos[welded[t]], a.pos[welded[t + 2]] - a.pos[welded[t]]);
+        for (int e = 0; e < 3; ++e) pn[welded[t + std::size_t(e)]] = pn[welded[t + std::size_t(e)]] + n;
+    }
+    const float mm = F.mm;
+    const auto smooth = [](float x) {
+        x = std::clamp(x, 0.0f, 1.0f);
+        return x * x * (3.0f - 2.0f * x);
+    };
+    std::vector<Vec3> d(a.np, Vec3{0, 0, 0});
+    for (int side = 0; side < 2; ++side) {
+        const NostrilAxes X = nostril_axes(F, side);
+        const Vec3 c = F.c[std::size_t(side)], nb = F.nb[std::size_t(side)];
+        for (std::uint32_t p = 0; p < a.np; ++p) {
+            const Vec3 q = a.pos[p] - c;
+            if (math::dot(q, q) > 144.0f * mm * mm) continue;
+            const float h = -math::dot(q, nb); // height above the apex, into the nose
+            if (h > 2.5f * mm || h < -6.0f * mm) continue;
+            const float la = math::dot(q, X.l) / (kNostrilLong * mm), lb = math::dot(q, X.b) / (kNostrilWide * mm);
+            const float r = std::sqrt(la * la + lb * lb);
+            if (r >= 1.0f || math::dot(pn[p], pn[p]) <= 0) continue;
+            // Not the outside of the ala (faces up and out) or the nose above the dimple.
+            const float facing = smooth((math::dot(math::normalize(pn[p]), nb) - 0.2f) / 0.5f);
+            const float w = smooth((1.0f - r) / 0.5f) * facing * smooth((2.5f * mm - h) / (2.0f * mm));
+            d[p] = d[p] + X.u * (kNostrilDepth * mm * w);
+        }
+    }
+    // A few rounds of one-ring averaging, so the gates leave no folds where the dimple's floor
+    // meets its walls (the rim, where the field is zero, stays fixed).
+    std::vector<char> moved(a.np, 0);
+    for (std::uint32_t p = 0; p < a.np; ++p) moved[p] = math::dot(d[p], d[p]) > 0;
+    for (int it = 0; it < 4; ++it) {
+        std::vector<Vec3> acc(a.np, Vec3{0, 0, 0});
+        std::vector<float> cnt(a.np, 0.0f);
+        for (std::size_t t = 0; t + 2 < welded.size(); t += 3)
+            for (int e = 0; e < 3; ++e) {
+                const std::uint32_t i = welded[t + std::size_t(e)], j = welded[t + std::size_t((e + 1) % 3)];
+                if (!moved[i] && !moved[j]) continue;
+                acc[i] = acc[i] + d[j], cnt[i] += 1;
+                acc[j] = acc[j] + d[i], cnt[j] += 1;
+            }
+        for (std::uint32_t p = 0; p < a.np; ++p)
+            if (moved[p] && cnt[p] > 0) d[p] = d[p] * 0.5f + acc[p] * (0.5f / cnt[p]);
+    }
+    if (a.reg_offset.size() != a.reg.size()) a.reg_offset.assign(a.reg.size(), Vec3{0, 0, 0});
+    for (std::size_t j = 0; j < a.reg.size(); ++j) {
+        const Regressor& g = a.reg[j];
+        for (std::size_t n = 0; n < g.idx.size(); ++n) a.reg_offset[j] = a.reg_offset[j] + d[g.idx[n]] * g.w[n];
+    }
+    for (std::uint32_t p = 0; p < a.np; ++p) a.pos[p] = a.pos[p] + d[p];
 }
 
 Asset load(bool genitals) {
@@ -741,6 +905,7 @@ Asset load(bool genitals) {
 
     a.genital = genitals;
     refine_extremities(a, genitals);
+    carve_nostrils(a);
 
     a.first_render.assign(a.np, ~0u);
     std::vector<std::pair<std::uint32_t, std::uint32_t>> pr, pt;
@@ -959,7 +1124,10 @@ Expression finish_expression(const Body& body, std::string_view name, std::vecto
             for (int e = 0; e < 3; ++e) affected.push_back(A.map[A.tri[3 * A.tri_of[k] + std::uint32_t(e)]]);
     std::sort(affected.begin(), affected.end());
     affected.erase(std::unique(affected.begin(), affected.end()), affected.end());
-    for (const std::uint32_t p : moved) wp[p] = wp[p] + dp[p];
+    // Saved, not subtracted back afterwards: wp + dp - dp is not wp in floating point, and the drift
+    // let one expression's rows depend on which expressions were built before it.
+    std::vector<Vec3> rest(moved.size());
+    for (std::size_t i = 0; i < moved.size(); ++i) rest[i] = wp[moved[i]], wp[moved[i]] = wp[moved[i]] + dp[moved[i]];
 
     Expression e;
     e.name = name;
@@ -993,8 +1161,9 @@ Expression finish_expression(const Body& body, std::string_view name, std::vecto
         e.normal_deltas.push_back(r.dn);
     }
     // Restore scratch.
-    for (const std::uint32_t p : moved) {
-        wp[p] = wp[p] - dp[p];
+    for (std::size_t i = 0; i < moved.size(); ++i) {
+        const std::uint32_t p = moved[i];
+        wp[p] = rest[i];
         dp[p] = Vec3{0, 0, 0};
         touched[p] = 0;
     }
@@ -1035,8 +1204,9 @@ struct EyeRig {
 constexpr int kSocketRings = 6;      // rings behind the tuck ring
 constexpr int kSeg = 32;             // eyeball segments around the gaze axis
 constexpr int kScleraRings = 14;     // sclera rings from the limbus to the back pole (excluding the pole)
-constexpr int kIrisRings = 4;        // iris rings from the limbus to the pupil edge (inclusive)
-constexpr int kCorneaRings = 5;      // corneal cap rings from the rim to the apex (excluding the apex)
+constexpr int kIrisRings = 9;        // iris rings from the limbus to the pupil margin (inclusive, ADR-1509)
+constexpr int kPupilRings = 4;       // pupil rings: the margin's back edge, then the lens surface (ADR-1509)
+constexpr int kCorneaRings = 8;      // corneal cap rings from the rim to the apex (excluding the apex)
 constexpr float kTuck = 0.0004f;     // socket clearance over the eye surface (m)
 constexpr float kLidGap = 0.0003f;   // lid clearance over the eye surface after conformance (m)
 constexpr float kLidFit = 0.0030f;   // largest inward move of the lid margin onto the eyeball (m, at unit scale)
@@ -1148,7 +1318,23 @@ struct EyeLayout {
 // Vertices appended per eye: socket rings and pole, then the eyeball (sclera rings + back pole,
 // iris rings sharing the limbus, pupil centre, cornea cap rings + apex, lens back rim + centre).
 std::uint32_t socket_vertex_count(std::size_t nrim) { return std::uint32_t(nrim) * (kSocketRings + 1) + 1; }
-constexpr std::uint32_t kBallVertices = kSeg * (kScleraRings + 1) + 1 + kSeg * kIrisRings + 1 + kSeg * (kCorneaRings + 1) + 1 + kSeg + 1;
+constexpr std::uint32_t kBallVertices =
+    kSeg * (kScleraRings + 1) + 1 + kSeg * kIrisRings + kSeg * kPupilRings + 1 + kSeg * (kCorneaRings + 1) + 1 + kSeg + 1;
+
+// Iris relief (ADR-1509), in mm at a 12 mm eye (scaled by r / 12 mm): ring positions from the
+// limbus (0) to the pupil margin (1) and their height along the gaze axis over the limbus plane.
+// The iris root inserts behind the scleral spur, so the periphery lies about 0.45 mm deep (the
+// shadowed "limbal" gutter seen through the cornea); the stroma rises over the ciliary zone to the
+// collarette, about a third of the way out from the pupil, which stands as a low ridge; the
+// pupillary zone then bows forward over the lens, so the margin sits about 0.5 mm in front of the
+// root, just behind the corneal lens's back plane (Gray's Anatomy, 41st ed., ch. 42; anterior segment OCT shows the same convex
+// profile). The pupil is an opening, not a painted disc: its margin turns back 0.3 mm (the
+// pigment ruff) onto the anterior lens capsule, a dome of about 10 mm radius.
+constexpr float kIrisT[kIrisRings] = {0.04f, 0.15f, 0.30f, 0.45f, 0.58f, 0.66f, 0.74f, 0.87f, 1.0f};
+constexpr float kIrisZ[kIrisRings] = {-0.45f, -0.42f, -0.34f, -0.24f, -0.13f, -0.05f, -0.07f, -0.01f, 0.05f};
+constexpr float kPupilRho[kPupilRings] = {0.96f, 0.80f, 0.55f, 0.28f}; // of the pupil radius
+constexpr float kPupilBack = -0.30f;  // mm behind the margin where the ruff meets the lens
+constexpr float kLensRadius = 10.0f;  // mm, anterior lens surface
 
 const EyeRig& eye_rig(bool genitals) {
     const auto build = [](bool g) {
@@ -1603,16 +1789,21 @@ void add_eyes(Body& body, float eye_scale) {
                 push(sclera, S(k, i), S(k + 1, i + 1), S(k, i + 1));
             }
         for (int i = 0; i < kSeg; ++i) push(sclera, S(kScleraRings, i), sback, S(kScleraRings, i + 1));
-        // Iris: ring 0 is the sclera's limbus ring; rings move in and back to a slight recess.
+        // Iris (ADR-1509): ring 0 is the sclera's limbus ring; the relief of kIrisZ, with normals
+        // from the profile's slope so the collarette and the gutter at the root catch the light.
+        const float emm = r / 0.012f * 0.001f; // metres per mm of a 12 mm eye
         const std::uint32_t ir0 = std::uint32_t(body.positions.size());
         const auto I = [&](int k, int i) { return k == 0 ? S(0, i) : ir0 + std::uint32_t((k - 1) * kSeg + (i % kSeg)); };
+        const auto iris_rho = [&](int k) { return k == 0 ? e.limbus : e.limbus + (e.pupil - e.limbus) * kIrisT[k - 1]; };
+        const auto iris_z = [&](int k) { return e.iris_z + (k == 0 ? 0.0f : kIrisZ[k - 1] * emm); };
         for (int k = 1; k <= kIrisRings; ++k) {
-            const float t = float(k) / float(kIrisRings);
-            const float rho = e.limbus + (e.pupil - e.limbus) * t;
-            const float z = e.iris_z - 0.025f * r * std::sin(3.14159265f * 0.5f * t);
+            const int kn = std::min(k + 1, kIrisRings);
+            const float drho = iris_rho(kn) - iris_rho(k - 1), dz = iris_z(kn) - iris_z(k - 1);
+            const float sl = std::abs(drho) > 1e-9f ? dz / std::abs(drho) : 0.0f; // rise per unit toward the pupil
             for (int i = 0; i < kSeg; ++i) {
-                const Vec3 p = at(rho, z, ang(i));
-                add(p, ez, uv(p), ej, ew);
+                const Vec3 p = at(iris_rho(k), iris_z(k), ang(i));
+                const Vec3 radial = ex * std::cos(ang(i)) + ey * std::sin(ang(i));
+                add(p, unit(ez + radial * sl), uv(p), ej, ew); // facing up the slope (toward the limbus where it rises inward)
             }
         }
         for (int k = 0; k < kIrisRings; ++k)
@@ -1620,15 +1811,43 @@ void add_eyes(Body& body, float eye_scale) {
                 push(iris, I(k, i), I(k, i + 1), I(k + 1, i + 1));
                 push(iris, I(k, i), I(k + 1, i + 1), I(k + 1, i));
             }
-        const std::uint32_t pc = add(c + ez * (e.iris_z - 0.035f * r), ez, uv(c), ej, ew);
-        for (int i = 0; i < kSeg; ++i) push(pupil, I(kIrisRings, i), I(kIrisRings, i + 1), pc);
+        // Pupil: the margin turns back into the ruff, then the anterior lens capsule closes it.
+        const std::uint32_t pu0 = std::uint32_t(body.positions.size());
+        const float zm = iris_z(kIrisRings), zl = zm + kPupilBack * emm; // margin, lens rim
+        const float lens_r = kLensRadius * emm;
+        const auto lens_z = [&](float rho) { // dome through (pupil, zl), convex toward the cornea
+            const float pr = e.pupil;
+            return zl + (std::sqrt(lens_r * lens_r - rho * rho) - std::sqrt(lens_r * lens_r - pr * pr));
+        };
+        for (int k = 0; k < kPupilRings; ++k) {
+            const float rho = kPupilRho[k] * e.pupil;
+            const float z = k == 0 ? zm + 0.6f * (zl - zm) : lens_z(rho);
+            for (int i = 0; i < kSeg; ++i) {
+                const Vec3 p = at(rho, z, ang(i));
+                const Vec3 radial = ex * std::cos(ang(i)) + ey * std::sin(ang(i));
+                add(p, k == 0 ? unit(radial * -1.0f + ez * 0.5f) : unit(ez * lens_r + radial * rho), uv(p), ej, ew);
+            }
+        }
+        const std::uint32_t pc = add(c + ez * lens_z(0.0f), ez, uv(c), ej, ew);
+        const auto Pu = [&](int k, int i) { return k < 0 ? I(kIrisRings, i) : pu0 + std::uint32_t(k * kSeg + (i % kSeg)); };
+        for (int k = -1; k + 1 < kPupilRings; ++k)
+            for (int i = 0; i < kSeg; ++i) {
+                push(pupil, Pu(k, i), Pu(k, i + 1), Pu(k + 1, i + 1));
+                push(pupil, Pu(k, i), Pu(k + 1, i + 1), Pu(k + 1, i));
+            }
+        for (int i = 0; i < kSeg; ++i) push(pupil, Pu(kPupilRings - 1, i), Pu(kPupilRings - 1, i + 1), pc);
         // Cornea: a closed lens (front cap, back disc) just in front of the iris.
         const std::uint32_t co0 = std::uint32_t(body.positions.size());
         const float a0 = std::asin(std::clamp(e.lens_rim / e.cornea_r, 0.0f, 1.0f));
         for (int k = 0; k <= kCorneaRings; ++k) {
             const float a = a0 * (1.0f - float(k) / float(kCorneaRings + 1));
             for (int i = 0; i < kSeg; ++i) {
-                const Vec3 p = at(e.cornea_r * std::sin(a), e.cornea_z + e.cornea_r * std::cos(a), ang(i));
+                // The rim tucks onto the sclera just outside its limbus ring (ADR-1509), 0.04 mm off
+                // its surface and 0.04 mm past the ring, as the cornea inserts into the sclera; no
+                // slit opens between them through which the iris root would show from the side.
+                const float pr = phl + 0.04f * emm / r;
+                const Vec3 p = k == 0 ? at((r + 0.04f * emm) * std::sin(pr), (r + 0.04f * emm) * std::cos(pr), ang(i))
+                                      : at(e.cornea_r * std::sin(a), e.cornea_z + e.cornea_r * std::cos(a), ang(i));
                 add(p, unit(p - (c + ez * e.cornea_z)), uv(p), ej, ew);
             }
         }
@@ -1645,6 +1864,8 @@ void add_eyes(Body& body, float eye_scale) {
             const Vec3 p = body.positions[C(0, i)];
             add(p, ez * -1.0f, uv(p), ej, ew);
         }
+        // The back is a shallow cone from the rim to the lens-back plane at the centre, clear of the
+        // iris relief and the pupil margin in front of the limbus plane.
         const std::uint32_t lbc = add(c + ez * e.lens_back, ez * -1.0f, uv(c), ej, ew);
         for (int i = 0; i < kSeg; ++i)
             push(cornea, lb0 + std::uint32_t((i + 1) % kSeg), lb0 + std::uint32_t(i), lbc);
@@ -1665,9 +1886,10 @@ void add_eyes(Body& body, float eye_scale) {
     body.parts[0].first_index = 0;
     body.parts[0].index_count = std::uint32_t(body.indices.size());
     part("eye_socket", socket_idx, {0.56f, 0.29f, 0.28f, 1}, 0.32f);
-    part("eye_sclera", sclera, {0.86f, 0.83f, 0.78f, 1}, 0.25f);
+    // The tear film keeps the conjunctiva glossy (ADR-1509): a tighter highlight than bare tissue.
+    part("eye_sclera", sclera, {0.86f, 0.83f, 0.78f, 1}, 0.14f);
     part("eye_iris", iris, {0.22f, 0.13f, 0.06f, 1}, 0.4f);
-    part("eye_pupil", pupil, {0.01f, 0.01f, 0.01f, 1}, 0.3f);
+    part("eye_pupil", pupil, {0.01f, 0.01f, 0.01f, 1}, 0.15f); // the lens capsule is wet and smooth
     // A clear film: almost no diffuse of its own (a white base colour at 8 % alpha laid a grey
     // haze over every iris, ADR-0632); it shows as wet reflections over the iris.
     part("eye_cornea", cornea, {0.02f, 0.02f, 0.02f, 0.08f}, 0.02f);

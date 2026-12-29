@@ -261,7 +261,7 @@ verge. It is **off by default** (`vulva` 0): the groin keeps the scan template's
 majora), `clitoral_hood`, `clitoris`, `anus` and `pigment` (-1 .. 1 each). The defaults follow
 published adult averages (labia majora about 80 mm, labia minora about 42 mm long, glans about
 5 mm, perineum 21-31 mm). In `.gbody` the controls are `genitals.<name>` lines. Bodies with the detail
-on are built on a refined-groin variant of the template (62,798 vertices instead of 55,745), so
+on are built on a refined-groin variant of the template (64,738 vertices instead of 57,685), so
 their topology differs from the same body with it off; bodies without it are unchanged.
 
 ### Render subdivision
@@ -309,7 +309,11 @@ reproducible Generate: identity components drawn from \(N(0, 0.8\,\mathrm{spread
 ±2.5σ, plus small symmetric proportion changes, face shapes from \(N(0, 0.3\,\mathrm{spread})\)
 clamped to ±0.8, a brow groom around the default, and natural asymmetry at strength 1
 with its own pattern seed. These later draws come after the body's, so a seed's identity
-and proportions are what they were before face shapes existed.
+and proportions are what they were before face shapes existed. The `athletic_female` preset is lean and
+visibly trained (ADR-1508): muscle 0.95 and fullness -0.8 with a flat belly, a waist 4.5 cm, hips
+3.5 cm and thighs 3.5 cm under the average, a centimetre more shoulder width and calf, a little seat,
+landmark relief at 0.5 and slightly leaner cheeks, so the deltoids, abdominal wall and quadriceps
+read under the studio key.
 `mimic::random_look(seed, keep)` is the matching random appearance: skin tone, warmth,
 flush, freckles, stubble, iris and hair colours weighted by the tone, and a hair style, length and
 density (`gamut body --random-look SEED`).
@@ -381,6 +385,20 @@ MHR or MetaHuman.
 - **Sizes.** The sclera radius is 12 mm × `model_scale`, and it is smaller only when the head
   is too small for it. The eyeball centre is 1.2 mm in front of the eye joint, the pivot it turns
   about. The cornea's apex is about 13.4 mm in front of the centre, and the iris is 11.8 mm across.
+- **Optics (ADR-1509).** The iris is a relief, not a disc: its root sits 0.45 mm behind the
+  limbus in a gutter, the ciliary zone rises to the collarette ridge and the pupillary zone bows
+  forward over the lens, so the pupil margin stands 0.5 mm in front of the root, just behind the
+  cornea. The pupil is a short ruff wall turning 0.3 mm back into the anterior lens capsule, a
+  10 mm dome, instead of a flat black disc. The baked eye map paints the stroma's layers
+  (interwoven radial trabeculae, the zig-zag collarette between a darker pupillary zone and the
+  ciliary zone, crypts of Fuchs, contraction furrows, pigment flecks, the crenellated pigment ruff
+  and the limbal ring) and a matching `EyeNormal` relief map; the sclera is slightly blue near the
+  limbus and warmer toward the canthi, with conjunctival vessels from the canthi that taper toward
+  the cornea, and a tear-film roughness of 0.14. The GLB cornea declares
+  `KHR_materials_transmission` (1.0) and `KHR_materials_ior` (1.376); the review renderer refracts
+  through it into the aqueous (IOR 1.336, screen-space march against the opaque depth, `refract=0`
+  turns it off), so the iris shifts and magnifies with the view. The cornea's rim tucks onto the
+  sclera just past the limbus, so no seam shows.
 - **Lids.** The lid margins are drawn onto the eyeball by up to 3 mm, then every skin vertex is kept
   0.3 mm outside the eye at rest, in every expression, and for any gaze within 30°. In each
   expression the socket follows its lid.
@@ -472,6 +490,19 @@ Skin maps are base colour (sRGB), tangent-space normal and ORM (occlusion, rough
 All of it is generated from 3D noise and landmarks found on the body; no image data ships. At
 2048² the face has about 0.4 mm per texel, so pores fade out; use 4096² for close-ups (about 9 s
 on a 2-core machine). Review with `tools/anatomy/review/mimic_look.cpp`.
+
+Skin microstructure is regional (ADR-1510): visible pores sit about 1 mm apart on the cheeks and
+forehead, 0.6 mm on the nose and beside it and 0.7 mm (smaller and shallower) under the eyes, with
+large sebaceous pores on the nose, the medial cheeks, the central forehead and the chin; a skin-line
+network runs between them, the lips have vertical furrows instead of pores, and the colour carries
+faint melanin speckle, a few small macules and a pinker alar crease. Vellus density is written to
+the ORM alpha as 1 − fuzz and exported as `KHR_materials_sheen` on the skin. Only the large pores
+survive at 2048².
+
+The nostrils are real cavities (ADR-1511): the template is refined around each nostril and the
+dimple carved up, back and in by up to 5.5 mm at load, so every identity and expression keeps them.
+The review renderer shadows direct light in deep cavities from the baked occlusion (`micro=0`
+turns it off).
 
 ### Limb muscles
 

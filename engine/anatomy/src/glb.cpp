@@ -738,7 +738,7 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
     // MIMIC material profiles (ADR-0619) as the glTF extensions Gamut's importer reads: diffuse
     // transmission (light through skin, teeth and mouth tissue, imported as subsurface) and
     // clearcoat (the wet film on the cornea, tear line, caruncle, teeth and tongue). Factors only.
-    bool used_coat = false, used_transmission = false, used_aniso = false, used_sheen = false;
+    bool used_coat = false, used_transmission = false, used_aniso = false, used_sheen = false, used_refraction = false;
     const auto profile = [&](std::string_view part_name, Value& mat) {
         if (body.model != Model::Mimic) return;
         // Scalp hair cards (ADR-0622): strands run along the card's v, a quarter turn from the
@@ -799,6 +799,26 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
                 dt.set("diffuseTransmissionColorFactor", vec({q.tr, q.tg, q.tb}));
                 ext.set("KHR_materials_diffuse_transmission", std::move(dt));
                 used_transmission = true;
+            }
+            if (part_name == "skin") {
+                // ADR-1510: vellus hair (peach fuzz) as a faint, soft sheen; the baked ORM map's
+                // alpha holds its density (255 = bare) for renderers that modulate it.
+                Value sh = Value::object();
+                sh.set("sheenColorFactor", vec({0.08f, 0.07f, 0.065f}));
+                sh.set("sheenRoughnessFactor", 0.35);
+                ext.set("KHR_materials_sheen", std::move(sh));
+                used_sheen = true;
+            }
+            if (part_name == "eye_cornea") {
+                // ADR-1509: a clear refracting lens (n = 1.376), so viewers that read transmission
+                // bend the iris as a real cornea does; the 8 % alpha stays as the fallback.
+                Value tr = Value::object();
+                tr.set("transmissionFactor", 1.0);
+                ext.set("KHR_materials_transmission", std::move(tr));
+                Value ior = Value::object();
+                ior.set("ior", 1.376);
+                ext.set("KHR_materials_ior", std::move(ior));
+                used_refraction = true;
             }
             mat.set("extensions", std::move(ext));
         }
@@ -885,7 +905,7 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
         mats.push(std::move(mat));
     }
     doc.set("materials", std::move(mats));
-    if (used_coat || used_transmission || used_aniso || used_sheen || !body.lods.empty() ||
+    if (used_coat || used_transmission || used_aniso || used_sheen || used_refraction || !body.lods.empty() ||
         !network.empty()) { // optional: viewers without them fall back
         Value used = Value::array();
         if (!body.lods.empty()) used.push("MSFT_lod");
@@ -894,6 +914,10 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
         if (used_transmission) used.push("KHR_materials_diffuse_transmission");
         if (used_aniso) used.push("KHR_materials_anisotropy");
         if (used_sheen) used.push("KHR_materials_sheen");
+        if (used_refraction) {
+            used.push("KHR_materials_transmission");
+            used.push("KHR_materials_ior");
+        }
         doc.set("extensionsUsed", std::move(used));
     }
     if (!body.textures.empty()) {

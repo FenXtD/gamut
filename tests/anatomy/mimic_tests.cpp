@@ -140,10 +140,10 @@ TEST_CASE("MIMIC: the embedded model loads with the baked topology") {
     CHECK(load_ms < 50.0);
 #endif
     // 19,455 baked + forefoot (ADR-0642), fingertip (ADR-0643), navel and nipple (ADR-0646) and
-    // chest (ADR-0687) refinement
-    CHECK(i.vertices == 31400);
-    CHECK(i.positions == 30220);
-    CHECK(i.triangles == 60436);
+    // chest (ADR-0687) and nostril (ADR-1511) refinement
+    CHECK(i.vertices == 32572);
+    CHECK(i.positions == 31392);
+    CHECK(i.triangles == 62780);
     CHECK(i.rest_height_m == doctest::Approx(1.7342).epsilon(0.001));
     CHECK(mimic::identity_names().size() == mimic::kIdentityCount);
     CHECK(mimic::facs_names().size() == mimic::kFacsCount);
@@ -647,6 +647,11 @@ TEST_CASE("MIMIC: the GLB carries the model, its expressions and the starter cli
     REQUIRE(ext(5, "KHR_materials_clearcoat"));
     CHECK(ext(5, "KHR_materials_clearcoat")->find("clearcoatFactor")->as_number() == doctest::Approx(1.0));
     CHECK(ext(5, "KHR_materials_clearcoat")->find("clearcoatRoughnessFactor")->as_number() < 0.05);
+    // ADR-1509: the cornea is a clear refracting lens for viewers that read transmission and IOR.
+    REQUIRE(ext(5, "KHR_materials_transmission"));
+    CHECK(ext(5, "KHR_materials_transmission")->find("transmissionFactor")->as_number() == doctest::Approx(1.0));
+    REQUIRE(ext(5, "KHR_materials_ior"));
+    CHECK(ext(5, "KHR_materials_ior")->find("ior")->as_number() == doctest::Approx(1.376));
     REQUIRE(ext(0, "KHR_materials_diffuse_transmission"));
     const auto& skin_tint = ext(0, "KHR_materials_diffuse_transmission")->find("diffuseTransmissionColorFactor")->as_array();
     CHECK(skin_tint[0].as_number() > skin_tint[1].as_number()); // red light travels furthest in skin
@@ -661,7 +666,9 @@ TEST_CASE("MIMIC: the GLB carries the model, its expressions and the starter cli
     }
     CHECK(profiled == 11);
     REQUIRE(doc.find("extensionsUsed"));
-    CHECK(doc.find("extensionsUsed")->as_array().size() == 2);
+    CHECK(doc.find("extensionsUsed")->as_array().size() == 5);
+    REQUIRE(ext(0, "KHR_materials_sheen")); // peach fuzz (ADR-1510)
+    CHECK(ext(0, "KHR_materials_sheen")->find("sheenRoughnessFactor")->as_number() == doctest::Approx(0.35));
     CHECK(doc.find("skins")->as_array()[0].find("joints")->as_array().size() == 60);
     REQUIRE(doc.find("animations"));
     CHECK(doc.find("animations")->as_array().size() > 10);
@@ -738,7 +745,7 @@ TEST_CASE("MIMIC: eyes are open, rigged to the eye joints, and the lids clear th
         const std::vector<Expression> ex = expressions(b);
         for (int side = 0; side < 2; ++side) {
             const EyeProbe e = eye_probe(b, side);
-            REQUIRE(e.ball.size() == 836); // sclera, iris, pupil, corneal lens
+            REQUIRE(e.ball.size() == 1220); // sclera, iris, pupil, corneal lens (ADR-1509)
             float rmin = 1e9f, rmax = 0, zmax = -1e9f;
             for (const Vec3 p : e.ball) {
                 rmin = std::min(rmin, std::sqrt(math::dot(p, p)));
@@ -1941,7 +1948,7 @@ TEST_CASE("MIMIC: baked materials texture the skin and eyes and embed in the GLB
     CHECK_FALSE(mimic::bake_materials(mannequin, {}, small));
 
     REQUIRE(mimic::bake_materials(b, {}, small));
-    REQUIRE(b.textures.size() == 10);
+    REQUIRE(b.textures.size() == 11);
     for (const Texture& t : b.textures) CHECK(t.rgba.size() == std::size_t(t.width) * t.height * 4);
     CHECK(b.textures[0].width == 512);
     CHECK(b.textures[3].width == 128);
@@ -1953,6 +1960,9 @@ TEST_CASE("MIMIC: baked materials texture the skin and eyes and embed in the GLB
     for (const BodyPart& p : b.parts)
         if (p.name == "eye_iris" || p.name == "eye_sclera") eye_parts += p.base_color_texture == 3;
     CHECK(eye_parts == 2);
+    // ADR-1509: the iris and sclera share an EyeNormal relief map, appended after the mouth maps.
+    for (const BodyPart& p : b.parts)
+        if (p.name == "eye_iris" || p.name == "eye_sclera") CHECK(p.normal_texture == 10);
 
     // Every skin texel the triangles touch is filled (no black holes in the atlas): sample at
     // each skin vertex's UV.
@@ -2044,7 +2054,7 @@ TEST_CASE("MIMIC: baked materials texture the skin and eyes and embed in the GLB
     REQUIRE(doc);
     const json::Value* images = doc->find("images");
     REQUIRE(images);
-    REQUIRE(images->as_array().size() == 10);
+    REQUIRE(images->as_array().size() == 11);
     const std::uint8_t* bin = glb.data() + 20 + jl + 8;
     const json::Value* views = doc->find("bufferViews");
     REQUIRE(views);
@@ -2054,7 +2064,7 @@ TEST_CASE("MIMIC: baked materials texture the skin and eyes and embed in the GLB
         CHECK(std::memcmp(bin + off, "\x89PNG", 4) == 0);
     }
     REQUIRE(doc->find("textures"));
-    CHECK(doc->find("textures")->as_array().size() == 10);
+    CHECK(doc->find("textures")->as_array().size() == 11);
     const json::Value& m0 = doc->find("materials")->as_array()[0];
     const json::Value* pbr = m0.find("pbrMetallicRoughness");
     REQUIRE(pbr);

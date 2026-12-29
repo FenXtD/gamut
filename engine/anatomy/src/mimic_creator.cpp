@@ -118,7 +118,13 @@ std::vector<Preset> build_presets() {
                     {"upper_lip", 0.5f}, {"lower_lip", 0.35f}, {"mouth_width", 0.26f}, {"brow_ridge", -0.2f},
                     {"eye_spacing", -0.12f}, {"eye_height", 0.4f}, {"eye_depth", 0.04f}, {"eye_size", 0.36f},
                     {"eye_open", 0.25f}})},
-        {"athletic_female", "Athletic female", make(170, {{S::FaceCharacter, -0.5f}, {S::Frame, -0.6f}, {S::Muscle, 0.6f}, {S::Fullness, -0.3f}, {S::Belly, -0.8f}})},
+        // Lean and visibly trained (ADR-1508): low body fat shows the deltoids, the abdominal wall and
+        // the quadriceps; narrower waist, hips and thighs; a little less buccal fullness in the face.
+        {"athletic_female", "Athletic female",
+         with_face(make(170, {{S::FaceCharacter, -0.5f}, {S::Frame, -0.6f}, {S::Muscle, 0.95f}, {S::Fullness, -0.8f}, {S::Belly, -1.0f},
+                              {S::Waist, -4.5f}, {S::Hips, -3.5f}, {S::Thigh, -3.5f}, {S::Calf, 1.0f}, {S::ShoulderWidth, 1.0f},
+                              {S::Seat, 0.3f}, {S::Landmarks, 0.5f}}),
+                   {}, {{"cheek_fullness", -0.25f}})},
         {"heavy_male", "Heavy male", make(176, {{S::Frame, 0.5f}, {S::Fullness, 0.7f}})},
         {"heavy_female", "Heavy female", make(163, {{S::FaceCharacter, -0.4f}, {S::Frame, -0.5f}, {S::Fullness, 0.7f}, {S::Hips, 4}})},
         {"slim_male", "Slim male", make(181, {{S::Frame, 0.5f}, {S::Fullness, -0.6f}})},

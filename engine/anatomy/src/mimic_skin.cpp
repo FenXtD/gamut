@@ -292,6 +292,7 @@ struct Shade {
     float height;    // micro relief (unitless, ~[-1, 1])
     float roughness; // perceptual
     float occlusion;
+    float fuzz{0};   // vellus hair density (peach fuzz, ADR-1510), 0..1
 };
 
 class SkinShader {
@@ -342,38 +343,76 @@ public:
         }
     }
 
-    Relief relief(Vec3 p, float footprint) const {
+    // Regional pore and microrelief mix (ADR-1510), from the face masks at a point. Facial pores
+    // are follicular openings whose size and density follow the sebaceous glands: largest and
+    // densest on the nose and the cheeks beside it, then the central forehead and chin, medium on
+    // the outer cheeks and temples, small and sparse on the thin periorbital skin, none on the
+    // vermilion. Off the face the body keeps the even 0.5 mm scatter.
+    struct PoreMix {
+        float fine{0.6f};  // 0.35 mm scatter of small follicular openings
+        float main{1.0f};  // the 0.5 mm scatter
+        float large{0.0f}; // 0.9 mm scatter of large sebaceous pores
+        float size{1.0f};  // radius scale of the main scatter
+        float lines{1.0f}; // the fine cross-hatched skin-line network (dermatoglyphs)
+        float stretch{0};  // pores drawn out downward (cheeks: gravity and age)
+        float spacing{0.5f}; // mm between the main scatter's pits
+        float depth{1.0f};   // depth scale of the main scatter
+    };
+    PoreMix pore_mix(Vec3 p, Vec3 nrm) const { return mix_of(face(p, nrm)); }
+
+    Relief relief(Vec3 p, float footprint) const { return relief(p, footprint, PoreMix{}); }
+    Relief relief(Vec3 p, float footprint, const PoreMix& mix) const {
         const float q = 1.0f / L_.mm; // to millimetres
         const Vec3 pm = p * q;
-        const float fp = smooth(2.0f, 4.0f, 1.0f / (footprint * q)), fl = smooth(2.0f, 4.0f, 2.4f / (footprint * q));
-        // Pores: a dense, even scatter of small pits (one per jittered 0.5 mm cell, 0.09 mm
-        // radius, larger and deeper where a slow noise says so, as on the nose and cheeks), not
-        // sparse blobs. A pit narrower than the texel footprint is widened and made shallower in
-        // proportion, so its average darkening stays the same and it does not alias.
-        float pore = 0;
-        if (fp > 0) {
-            const float fmm = footprint * q;
-            const float vary = 1.0f + 0.35f * n_(pm * (1 / 8.0f) + Vec3{9, 4, 61});
-            const float r = 0.09f * vary, re = std::max(r, 0.6f * fmm);
-            constexpr float kSpacing = 0.5f;
-            const Vec3 sc = pm * (1 / kSpacing);
+        const float fmm = footprint * q;
+        const float fp = smooth(2.0f, 4.0f, 2.0f * mix.spacing / fmm), fl = smooth(2.0f, 4.0f, 2.4f / fmm);
+        const float vary = 1.0f + 0.35f * n_(pm * (1 / 8.0f) + Vec3{9, 4, 61});
+        // One jittered scatter of pits: one per cell of `spacing` mm, radius `r` mm. A pit
+        // narrower than the texel footprint is widened and made shallower in proportion, so its
+        // average darkening stays the same and it does not alias. Each pit has its own depth and
+        // size (hash), and on the cheeks is drawn out downward by `stretch`.
+        const auto scatter = [&](float spacing, float r, std::uint32_t salt, float fade) {
+            if (fade <= 0) return 0.0f;
+            const Vec3 sc = pm * (1 / spacing);
             const float bx = std::floor(sc.x - 0.5f), by = std::floor(sc.y - 0.5f), bz = std::floor(sc.z - 0.5f);
-            float best = 1e9f;
+            float best = 0;
             for (int i = 0; i < 8; ++i) {
                 const float cx = bx + float(i & 1), cy = by + float((i >> 1) & 1), cz = bz + float(i >> 2);
                 std::uint32_t hsh = std::uint32_t(int(cx)) * 73856093u ^ std::uint32_t(int(cy)) * 19349663u ^
-                                    std::uint32_t(int(cz)) * 83492791u ^ std::uint32_t(look_.seed);
+                                    std::uint32_t(int(cz)) * 83492791u ^ std::uint32_t(look_.seed) ^ salt;
                 const auto rnd = [&hsh] {
                     hsh ^= hsh >> 16, hsh *= 0x7FEB352Du, hsh ^= hsh >> 15, hsh *= 0x846CA68Bu, hsh ^= hsh >> 16;
-                    return 0.15f + 0.7f * float(hsh & 0xFFFFu) / 65535.0f;
+                    return float(hsh & 0xFFFFu) / 65535.0f;
                 };
-                const float jx = rnd(), jy = rnd(), jz = rnd();
-                const Vec3 d = (sc - Vec3{cx + jx, cy + jy, cz + jz}) * kSpacing;
-                best = std::min(best, math::dot(d, d));
+                const float jx = 0.15f + 0.7f * rnd(), jy = 0.15f + 0.7f * rnd(), jz = 0.15f + 0.7f * rnd();
+                const float own = 0.6f + 0.8f * rnd(); // this pit's size
+                Vec3 d = (sc - Vec3{cx + jx, cy + jy, cz + jz}) * spacing;
+                d.y *= 1.0f / (1.0f + mix.stretch);
+                const float rr = r * own, re = std::max(rr, 0.6f * fmm);
+                best = std::max(best, (rr * rr) / (re * re) * std::exp(-math::dot(d, d) / (re * re)) * own);
             }
-            pore = fp * (r * r) / (re * re) * std::exp(-best / (re * re)) * vary;
+            return fade * best;
+        };
+        float pore = 0;
+        if (fp > 0) {
+            pore = mix.main * mix.depth * scatter(mix.spacing, 0.09f * vary * mix.size, 0u, fp) * vary;
+            pore += 0.45f * mix.fine * scatter(0.35f, 0.05f, 0x5EB0u, smooth(2.0f, 4.0f, 0.7f / fmm));
         }
+        // The large sebaceous pores (0.9 mm apart) still resolve at about 0.45 mm texels, so a
+        // 2048 body atlas keeps them on the nose and beside it.
+        if (const float fq = smooth(2.0f, 4.0f, 1.8f / fmm); fq > 0) pore += 1.25f * mix.large * scatter(0.9f, 0.15f * vary, 0xB16u, fq) * vary;
         const float lines = fl * (std::abs(n_(pm * (1 / 2.4f) + Vec3{41, 7, 3})) - 0.25f);
+        // The skin-line network: zero crossings of two anisotropic noises make thin grooves that
+        // meet in small polygons (0.3-1 mm across), the plateaus the pores sit in.
+        float net = 0;
+        if (mix.lines > 0) {
+            const float fn = smooth(2.0f, 4.0f, 0.6f / fmm);
+            if (fn > 0) {
+                const float g1 = smooth(0.10f, 0.0f, std::abs(m_(pm.x * 1.6f, pm.y * 0.9f, pm.z * 1.6f + 31.0f)));
+                const float g2 = smooth(0.10f, 0.0f, std::abs(m_(pm.x * 0.9f + 7.0f, pm.y * 1.6f, pm.z * 0.9f)));
+                net = fn * mix.lines * std::max(g1, 0.8f * g2);
+            }
+        }
         const float undul = n_.fbm(pm * (1 / 9.0f) + Vec3{5, 91, 23}, 2);
         // Lip furrows: vertical grooves across the vermilion (1 to 2 mm apart, about 6 mm long),
         // so the lips break up their highlight instead of reading as smooth balloons.
@@ -381,14 +420,17 @@ public:
         if (fl > 0) {
             float lip = 0, edge = 0;
             lips(p, lip, edge);
-            if (lip > 0)
-                furrow = lip * fl *
-                         (1.0f - smooth(0.0f, 0.35f,
-                                        std::abs(n_(pm.x * (1 / 1.3f), pm.y * (1 / 6.0f), pm.z * (1 / 1.3f) + 17.0f))));
+            if (lip > 0) {
+                // Main furrows plus finer, shorter ones between them, broken along their length.
+                const float f1 = 1.0f - smooth(0.0f, 0.35f, std::abs(n_(pm.x * (1 / 1.3f), pm.y * (1 / 6.0f), pm.z * (1 / 1.3f) + 17.0f)));
+                const float f2 = 1.0f - smooth(0.0f, 0.25f, std::abs(m_(pm.x * (1 / 0.55f), pm.y * (1 / 2.5f), pm.z * (1 / 0.55f) + 5.0f)));
+                furrow = lip * fl * (f1 + 0.45f * f2 * smooth(-0.2f, 0.3f, n_(pm * 0.4f + Vec3{3, 3, 3})));
+            }
         }
         // Age (ADR-0720): coarser pores and crepey fine lines.
         const float age = clamp01(look_.age);
-        return {(-0.5f * pore * (1.0f + 0.35f * age) + 0.3f * lines * (1.0f + 0.8f * age) + 0.25f * undul - 0.9f * furrow) *
+        return {(-0.5f * pore * (1.0f + 0.35f * age) + 0.3f * lines * (1.0f + 0.8f * age) - 0.22f * net * (1.0f + 0.6f * age) +
+                 0.25f * undul - 0.9f * furrow) *
                     look_.pores,
                 pore, undul};
     }
@@ -477,10 +519,10 @@ public:
 
     Shade operator()(Vec3 p, Vec3 nrm, float footprint) const {
         const Vec3 pm = p * (1.0f / L_.mm);
-        const Relief rf = relief(p, footprint);
-        const float pore = rf.pore, undul = rf.undul;
         // Masks.
         const Face f = face(p, nrm);
+        const Relief rf = relief(p, footprint, mix_of(f));
+        const float pore = rf.pore, undul = rf.undul;
         Vec3 c = base_;
         // Melanin mottling (large soft blotches) and a little chroma variation.
         const float blot = n_.fbm(pm * (1 / 35.0f) + Vec3{3, 1, 7}, 3);
@@ -580,9 +622,21 @@ public:
         }
         const float liner = clamp01(std::max(clamp01(mk.liner) * f.liner, clamp01(mk.lower_liner) * f.lower_liner));
         if (liner > 0) c = lerp(c, rgb(mk.liner_color), liner);
-        // Pores read slightly darker (cavity).
-        const float cavity = 1.0f - 0.02f * pore;
+        // Pores read slightly darker (cavity), the large sebaceous ones on the nose a little more.
+        const float cavity = 1.0f - (0.02f + 0.025f * f.face) * pore;
         c = c * cavity;
+        // ADR-1510: fine pigment variation and small imperfections, kept faint so the skin stays
+        // clean: melanin speckle at 1-2 mm, a few flat pale-brown macules (1-2 mm), a pinker alar
+        // crease and nasal sidewall (the facial artery's branches under thin skin).
+        if (f.face > 0) {
+            const float tone = clamp01(look_.tone);
+            const float speck = m_(pm * (1 / 1.3f) + Vec3{61, 2, 37});
+            c = c * (1.0f + 0.035f * f.face * speck);
+            const float mac = smooth(0.80f, 0.86f, m_(pm * (1 / 1.8f) + Vec3{7, 77, 3})) *
+                              smooth(0.1f, 0.5f, m_.fbm(pm * (1 / 30.0f) + Vec3{4, 8, 15}, 2));
+            c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.90f, 0.84f, 0.78f}, 0.55f * mac * f.face * (1.0f - f.lip)));
+            c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{1.0f, 0.88f, 0.88f}, 0.35f * f.perinasal * (1.0f - 0.6f * tone)));
+        }
 
         float rough = 0.62f + 0.06f * undul;
         rough = lerp(rough, 0.50f, f.tzone);    // forehead and nose: oilier
@@ -600,12 +654,22 @@ public:
         rough += 0.06f * pore;
         rough = lerp(rough, 0.36f, 0.6f * lmargin);
         rough = lerp(rough, 0.72f, 0.6f * knob);
-        return {c, rf.height, std::clamp(rough, 0.2f, 0.95f), (1.0f - 0.25f * pore) * (1.0f - 0.35f * crease_g)};
+        // Vellus hair (ADR-1510): densest on the cheeks, jaw, temples, forehead sides and upper lip,
+        // thinner on the nose and the T-zone, none on the vermilion, lids and the lid margins.
+        float fuzz = 0;
+        if (f.face > 0) {
+            fuzz = f.face * (0.55f + 0.45f * clamp01(f.cheek + f.beard + 0.6f * f.forehead));
+            fuzz *= (1.0f - 0.6f * clamp01(f.nose * 1.3f)) * (1.0f - 0.4f * f.tzone) * (1.0f - f.lip) * (1.0f - 0.8f * f.lid) *
+                    (1.0f - 0.7f * f.under_eye) * (1.0f - brow) * (1.0f - lmargin);
+            fuzz *= 0.75f + 0.25f * n_(pm * (1 / 6.0f) + Vec3{2, 71, 9});
+        }
+        return {c, rf.height, std::clamp(rough, 0.2f, 0.95f), (1.0f - 0.25f * pore) * (1.0f - 0.35f * crease_g), clamp01(fuzz)};
     }
 
 private:
     struct Face {
         float face{0}, lip{0}, cheek{0}, nose{0}, ear{0}, chin{0}, under_eye{0}, lid{0}, brow{0}, tzone{0}, cheek_top{0};
+        float perinasal{0}; // the medial cheeks beside the nose and the alar creases (ADR-1510)
         float beard{0};    // jaw, chin, upper lip and sideburns (where a beard grows)
         float forehead{0}; // above the brows
         float socket{0};   // the orbit around the eye, wider than the lid and tear trough
@@ -614,6 +678,33 @@ private:
         float liner{0}, lower_liner{0}, shadow{0}, blush{0};
     };
     static float gauss(Vec3 d, float r) noexcept { return std::exp(-math::dot(d, d) / (r * r)); }
+
+    // ADR-1510: the pore mix of a point from its face masks (see PoreMix).
+    PoreMix mix_of(const Face& f) const {
+        PoreMix m;
+        if (f.face <= 0) return m;
+        const float nose = clamp01(f.nose * 1.3f), peri = clamp01(f.perinasal);
+        const float eye = clamp01(std::max(f.under_eye * 1.2f, f.lid) + 0.5f * f.socket);
+        const float lip = clamp01(f.lip);
+        const float face = clamp01(f.face);
+        // Large sebaceous pores: nose, beside it, the central forehead and the chin.
+        m.large = clamp01(1.0f * nose + 0.75f * peri + 0.35f * f.tzone * (1.0f - nose) + 0.4f * f.chin) * (1.0f - eye);
+        m.size = 1.0f + 0.30f * nose + 0.15f * peri - 0.45f * eye;
+        m.main = lerp(1.0f, 0.35f, eye) * (1.0f + 0.15f * clamp01(f.cheek + f.forehead));
+        // The visible pores are sparser than the follicles: about 1 mm apart on the cheeks and
+        // the forehead (50-100 per cm²), 0.6 mm on the nose and beside it, 0.7 mm under the eyes
+        // where they are also small. Packed at the follicles' 0.35-0.5 mm they fused into an even
+        // texel noise; at these spacings each pit stays a separate dot a few texels wide on a
+        // 4096 atlas, deeper so it holds a little shadow and breaks up the highlight.
+        m.spacing = lerp(0.5f, lerp(lerp(0.95f, 0.6f, clamp01(nose + peri)), 0.7f, eye), face);
+        m.depth = lerp(1.0f, 1.7f, face) * (1.0f - 0.4f * eye);
+        m.fine = lerp(0.6f, 0.3f, face) * (1.0f - 0.3f * nose);
+        m.lines = lerp(1.0f, 0.75f, face) + 0.5f * eye; // finer, denser lines on the thin lid skin
+        m.stretch = 0.35f * clamp01(f.cheek + peri) * (1.0f - nose);
+        // The vermilion has no follicles; its relief is the lip furrows.
+        m.large *= 1.0f - lip, m.main *= 1.0f - lip, m.fine *= 1.0f - lip, m.lines *= 1.0f - 0.8f * lip;
+        return m;
+    }
 
     Face face(Vec3 p, Vec3 nrm) const {
         Face f;
@@ -650,6 +741,11 @@ private:
         }
         if (makeup_) paint_makeup(p, f);
         f.nose = gauss(mul(p - L_.nose_tip, Vec3{1.0f, 0.8f, 1.0f}), 13 * mm) * front;
+        for (int k = 0; k < 2; ++k) {
+            const float side = k == 0 ? 1.0f : -1.0f;
+            const Vec3 pc = L_.nose_tip + Vec3{side * 19 * mm, 4 * mm, -14 * mm};
+            f.perinasal = std::max(f.perinasal, gauss(mul(p - pc, Vec3{1.0f, 0.75f, 1.0f}), 12 * mm) * front);
+        }
         const Vec3 chin = L_.mouth_mid + Vec3{0, -35 * mm, -5 * mm};
         f.chin = gauss(p - chin, 16 * mm) * front;
         // T-zone: forehead centre band and the nose bridge.
@@ -1141,8 +1237,17 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                     }
                     // Height slope by central differences along T and B over ~one texel.
                     const float h = std::max(footprint, 0.05f * L.mm);
-                    float hx = shade.relief(p + T * h, footprint).height - shade.relief(p - T * h, footprint).height;
-                    float hy = shade.relief(p + B * h, footprint).height - shade.relief(p - B * h, footprint).height;
+                    const SkinShader::PoreMix pmix = shade.pore_mix(p, n); // ADR-1510
+                    float hx = shade.relief(p + T * h, footprint, pmix).height - shade.relief(p - T * h, footprint, pmix).height;
+                    float hy = shade.relief(p + B * h, footprint, pmix).height - shade.relief(p - B * h, footprint, pmix).height;
+                    {
+                        // ADR-1510: as a true slope (relief units are 0.1 mm of height, as for the
+                        // creases below): the raw difference under-tilted fine maps, so at 0.2 mm
+                        // texels a 0.05 mm deep pore leaned 3 degrees instead of about 10. Never
+                        // weaker than before (coarse body texels keep their look).
+                        const float slope = std::clamp(0.5f * L.mm / h, 1.0f, 5.0f);
+                        hx *= slope, hy *= slope;
+                    }
                     if (nfine > 0) {
                         std::array<float, 16> gate{};
                         for (std::size_t g = 0; g < nfine; ++g)
@@ -1278,6 +1383,7 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                     m.orm[i * 4 + 0] = to_unorm8(s.occlusion * ao);
                     m.orm[i * 4 + 1] = to_unorm8(s.roughness);
                     m.orm[i * 4 + 2] = 0;
+                    m.orm[i * 4 + 3] = to_unorm8(1.0f - s.fuzz); // vellus density, inverted so 255 = bare (ADR-1510)
                     m.filled[i] = 1;
                 }
         }
@@ -1318,45 +1424,122 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
     return m;
 }
 
-// Eye: iris stroma (radial fibres, collarette, crypts, limbal ring) inside the limbus and sclera
-// (off-white with fine vessels toward the edge) outside, in the eye parts' planar UVs.
-std::vector<std::uint8_t> bake_eye(const SkinLook& look, std::uint32_t size, float limbus_uv, float pupil_uv) {
+// Eye (ADR-0613, layered since ADR-1509), in the eye parts' planar UVs. The iris is painted as the
+// layers a slit lamp shows: the stroma's radial trabeculae (wavy, crossing fibres a few hundredths of
+// a millimetre wide), the collarette (a zig-zag ridge about a third of the way out, splitting the
+// darker, warmer pupillary zone from the ciliary zone), crypts of Fuchs (deep lacunae either side
+// of it, where the dark posterior pigment shows through), concentric contraction furrows in the
+// outer ciliary zone, a few pigment flecks in the anterior border layer, a crenellated pigment ruff
+// at the pupil margin and the darker limbal ring. Its height field (ridges up, crypts and furrows
+// down) also writes `normal`, so the stroma is lit as relief under the cornea. The sclera is a
+// slightly blue off-white near the limbus (thin sclera over the uvea) warming toward the canthi,
+// with conjunctival vessels that enter from the canthi, branch and taper toward the cornea, and a
+// faint conjunctival texture in the normal map.
+struct EyeMaps {
+    std::vector<std::uint8_t> color, normal;
+};
+EyeMaps bake_eye(const SkinLook& look, std::uint32_t size, float limbus_uv, float pupil_uv) {
     // ADR-0781: a wider painted iris spills onto the sclera just outside the geometric limbus.
     limbus_uv *= 1.0f + 0.2f * std::clamp(look.iris_size, 0.0f, 1.0f);
-    std::vector<std::uint8_t> px(std::size_t(size) * size * 4, 255);
-    const Noise n(look.seed ^ 0xE7Eull);
+    EyeMaps out;
+    out.color.assign(std::size_t(size) * size * 4, 255);
+    out.normal.assign(std::size_t(size) * size * 4, 255);
+    const Noise n(look.seed ^ 0xE7Eull), m(look.seed ^ 0x1A15ull);
     const Vec3 iris{look.iris_color[0], look.iris_color[1], look.iris_color[2]};
-    const Vec3 sclera{0.66f, 0.60f, 0.55f}, vessel{0.55f, 0.12f, 0.10f};
+    const Vec3 sclera{0.68f, 0.63f, 0.58f}, vessel{0.50f, 0.10f, 0.09f};
+    constexpr float kPi = 3.14159265f;
+    // Iris layers at (rn: 0 pupil margin .. 1 limbus, angle a). Returns height (unitless, about
+    // +-1) and writes the colour.
+    const auto iris_at = [&](float rn, float a, Vec3* colour) {
+        const float ca = std::cos(a), sa = std::sin(a);
+        // Trabeculae: two families of thin radial ridges whose angle wanders with radius, so the
+        // fibres weave instead of running as straight spokes.
+        const float wob = 0.10f * n(ca * 3.0f, sa * 3.0f, rn * 2.0f + 11.0f);
+        const float f1 = 0.5f + 0.5f * std::sin((a + wob + 0.05f * rn) * 140.0f + 3.0f * n(ca * 6.0f, sa * 6.0f, rn * 4.0f));
+        const float f2 = 0.5f + 0.5f * std::sin((a - wob * 1.3f - 0.07f * rn) * 230.0f + 2.0f * n(ca * 9.0f + 5, sa * 9.0f, rn * 6.0f));
+        const float fibre = std::pow(f1, 6.0f) * 0.65f + std::pow(f2, 8.0f) * 0.35f;
+        const float bundle = n(ca * 22.0f, sa * 22.0f, rn * 2.5f + 3.0f); // coarse fibre bundles
+        // Collarette: a ridge whose radius zig-zags with angle.
+        const float cr = 0.33f + 0.035f * std::sin(a * 23.0f + 2.0f * n(ca * 4.0f, sa * 4.0f, 1.7f)) + 0.02f * n(ca * 7.0f, sa * 7.0f, 4.1f);
+        const float collar = std::exp(-std::pow((rn - cr) / 0.045f, 2.0f));
+        // Crypts of Fuchs: elongated radial pits beside the collarette and in the ciliary zone.
+        const float cv = n(ca * 16.0f + 7.0f, sa * 16.0f, rn * 3.5f);
+        const float crypt = smooth(0.30f, 0.62f, cv) * (std::exp(-std::pow((rn - cr - 0.12f) / 0.10f, 2.0f)) +
+                                                        0.6f * std::exp(-std::pow((rn - cr + 0.10f) / 0.06f, 2.0f)));
+        // Contraction furrows: broken concentric grooves in the outer ciliary zone.
+        const float fr = rn * 38.0f + 1.5f * n(ca * 5.0f, sa * 5.0f, 8.3f);
+        const float furrow = std::pow(0.5f + 0.5f * std::cos(fr), 12.0f) * smooth(0.55f, 0.72f, rn) * smooth(0.97f, 0.86f, rn) *
+                             smooth(-0.1f, 0.35f, n(ca * 8.0f, sa * 8.0f, rn * 1.0f + 21.0f));
+        // Pigment ruff: a dark crenellated frill at the margin.
+        const float ruff_w = 0.035f + 0.015f * (0.5f + 0.5f * std::sin(a * 61.0f));
+        const float ruff = smooth(ruff_w, ruff_w * 0.4f, rn);
+        const float limbal = smooth(0.80f, 1.0f, rn);
+        const float height = 0.9f * fibre + 0.35f * bundle + 0.9f * collar - 1.3f * crypt - 0.7f * furrow + 0.4f * ruff - 0.3f * limbal;
+        if (colour) {
+            Vec3 ic = iris * (0.68f + 0.30f * fibre + 0.20f * bundle);
+            // Pupillary zone darker and warmer; ciliary zone lighter where the stroma is thick.
+            ic = lerp(ic, mul(iris, Vec3{1.05f, 0.85f, 0.60f}) * 0.80f, smooth(cr + 0.03f, cr - 0.06f, rn));
+            ic = lerp(ic, mul(iris, Vec3{1.40f, 1.28f, 1.05f}), 0.35f * collar); // the collarette catches light
+            ic = lerp(ic, iris * 0.30f, 0.7f * crypt);                           // posterior pigment through crypts
+            ic = ic * (1.0f - 0.35f * furrow);
+            const float fleck = smooth(0.80f, 0.86f, m(ca * 12.0f, sa * 12.0f, rn * 6.0f)) * smooth(0.2f, 0.4f, rn) * smooth(0.9f, 0.7f, rn);
+            ic = lerp(ic, mul(iris, Vec3{0.75f, 0.50f, 0.30f}) * 0.7f + Vec3{0.05f, 0.025f, 0.01f}, 0.6f * fleck);
+            ic = lerp(ic, Vec3{0.035f, 0.020f, 0.012f}, 0.85f * ruff);
+            ic = ic * (1.0f - 0.55f * limbal * limbal);
+            *colour = ic;
+        }
+        return height;
+    };
+    const auto sclera_at = [&](float u, float v, float r, float a, Vec3* colour) {
+        // Conjunctival vessels: ridged noise stretched along the radius, so the vessels run from the
+        // canthi toward the limbus, thicker and denser where the sclera shows (nasal and temporal).
+        const float ca = std::cos(a), sa = std::sin(a);
+        const float exposed = 0.35f + 0.65f * std::pow(std::abs(ca), 1.5f);
+        const float out_r = smooth(limbus_uv + 0.01f, 0.45f, r);
+        const float v1 = 1.0f - std::abs(n(ca * 18.0f, sa * 18.0f, r * 9.0f + 2.0f));
+        const float v2 = 1.0f - std::abs(n(ca * 40.0f + 3.0f, sa * 40.0f, r * 20.0f + 7.0f));
+        const float big = std::pow(clamp01(v1), 22.0f) * smooth(limbus_uv + 0.04f, limbus_uv + 0.16f, r);
+        const float fine = std::pow(clamp01(v2), 30.0f) * out_r;
+        const float vessels = clamp01((0.8f * big + 0.55f * fine) * exposed);
+        const float bump = n(u * 90.0f, v * 90.0f, 3.3f);
+        if (colour) {
+            Vec3 sc = lerp(mul(sclera, Vec3{0.96f, 0.98f, 1.03f}), mul(sclera, Vec3{1.02f, 0.93f, 0.84f}), smooth(limbus_uv + 0.04f, 0.46f, r));
+            sc = lerp(sc, mul(sc, Vec3{1.0f, 0.88f, 0.86f}), 0.5f * exposed * out_r * smooth(0.0f, 0.5f, n(ca * 5.0f, sa * 5.0f, r * 3.0f)));
+            sc = sc * (1.0f + 0.03f * bump);
+            sc = lerp(sc, vessel, 0.65f * vessels);
+            sc = lerp(sc, sc * 0.80f, smooth(limbus_uv + 0.035f, limbus_uv, r)); // shaded limbus edge
+            *colour = sc;
+        }
+        return 0.15f * bump + 0.6f * vessels;
+    };
+    const auto height_at = [&](float u, float v, Vec3* colour) {
+        const float r = std::sqrt(u * u + v * v), a = std::atan2(v, u);
+        const float rn = (r - pupil_uv) / (limbus_uv - pupil_uv);
+        const float t = smooth(limbus_uv - 0.006f, limbus_uv + 0.006f, r);
+        Vec3 ic{}, sc{};
+        float h = 0;
+        if (t < 1) h += (1 - t) * iris_at(std::max(rn, 0.0f), a, colour ? &ic : nullptr);
+        if (t > 0) h += t * sclera_at(u, v, r, a, colour ? &sc : nullptr);
+        if (colour) *colour = rn < 0 ? Vec3{0.012f, 0.010f, 0.010f} : lerp(ic, sc, t);
+        return h;
+    };
+    const float e = 1.0f / float(size);
     for (std::uint32_t y = 0; y < size; ++y)
         for (std::uint32_t x = 0; x < size; ++x) {
             const float u = (float(x) + 0.5f) / float(size) - 0.5f, v = (float(y) + 0.5f) / float(size) - 0.5f;
-            const float r = std::sqrt(u * u + v * v), a = std::atan2(v, u);
-            const float ca = std::cos(a), sa = std::sin(a);
             Vec3 c;
-            const float rn = (r - pupil_uv) / (limbus_uv - pupil_uv); // 0 pupil edge .. 1 limbus
-            // Iris.
-            const float fib = n(ca * 9.0f, sa * 9.0f, rn * 1.5f) * 0.6f + n(ca * 31.0f, sa * 31.0f, rn * 3.0f) * 0.4f;
-            const float collar = std::exp(-std::pow((rn - 0.32f) / 0.07f, 2.0f));
-            const float crypt = smooth(0.35f, 0.6f, n(ca * 14.0f + 3, sa * 14.0f, rn * 5.0f)) * smooth(0.25f, 0.4f, rn) * smooth(0.8f, 0.6f, rn);
-            Vec3 ic = iris * (0.75f + 0.55f * fib);
-            ic = lerp(ic, mul(iris, Vec3{1.9f, 1.6f, 1.0f}), 0.5f * collar);  // lighter, warmer collarette
-            ic = lerp(ic, mul(iris, Vec3{1.3f, 1.0f, 0.6f}), 0.35f * smooth(0.3f, 0.0f, rn)); // pupillary zone
-            ic = ic * (1.0f - 0.45f * crypt);
-            ic = ic * (1.0f - 0.65f * smooth(0.82f, 1.0f, rn)); // limbal ring
-            ic = ic * (1.0f - 0.6f * smooth(0.04f, 0.0f, rn));  // pupil margin
-            // Sclera.
-            const float ridge = 1.0f - std::abs(n(u * 40.0f, v * 40.0f, 0.5f));
-            const float veins = std::pow(clamp01(ridge), 14.0f) * smooth(limbus_uv + 0.03f, 0.45f, r);
-            Vec3 sc = lerp(sclera, mul(sclera, Vec3{1.0f, 0.86f, 0.80f}), smooth(limbus_uv + 0.05f, 0.5f, r));
-            sc = lerp(sc, vessel, 0.6f * veins);
-            sc = lerp(sc, sc * 0.82f, smooth(limbus_uv + 0.04f, limbus_uv, r)); // shaded limbus edge
-            const float t = smooth(limbus_uv - 0.006f, limbus_uv + 0.006f, r);
-            c = lerp(ic, sc, t);
-            if (rn < 0) c = {0.01f, 0.01f, 0.01f};
+            (void)height_at(u, v, &c);
+            const float hx = (height_at(u + e, v, nullptr) - height_at(u - e, v, nullptr)) * 0.5f;
+            const float hy = (height_at(u, v - e, nullptr) - height_at(u, v + e, nullptr)) * 0.5f; // +y is up (-v)
+            const float k = 0.9f * float(size) / 512.0f; // the same slope at every map size
+            const Vec3 tn = math::normalize(Vec3{-k * hx, -k * hy, 1.0f});
             const std::size_t i = (std::size_t(y) * size + x) * 4;
-            px[i + 0] = to_srgb8(c.x), px[i + 1] = to_srgb8(c.y), px[i + 2] = to_srgb8(c.z), px[i + 3] = 255;
+            out.color[i + 0] = to_srgb8(c.x), out.color[i + 1] = to_srgb8(c.y), out.color[i + 2] = to_srgb8(c.z), out.color[i + 3] = 255;
+            out.normal[i + 0] = to_unorm8(0.5f + 0.5f * tn.x), out.normal[i + 1] = to_unorm8(0.5f + 0.5f * tn.y);
+            out.normal[i + 2] = to_unorm8(0.5f + 0.5f * tn.z), out.normal[i + 3] = 255;
         }
-    return px;
+    (void)kPi;
+    return out;
 }
 
 // Mouth maps in the dental parts' planar UVs (head-local mm: x = (u - 0.5) * 80 lateral, y =
@@ -1471,7 +1654,8 @@ bool bake_materials(Body& body, const SkinLook& look, const BakeOptions& options
     // The eye parts map the eye's front onto [0,1]^2 around its centre with the eye radius r at
     // 0.5; the limbus sits at 0.49 r and the pupil at 0.33 of that (see eye_rig()).
     const float limbus_uv = 0.49f * 0.5f, pupil_uv = 0.33f * limbus_uv;
-    const int eye = add("EyeColor", options.eye_size, bake_eye(look, options.eye_size, limbus_uv, pupil_uv));
+    EyeMaps eye_maps = bake_eye(look, options.eye_size, limbus_uv, pupil_uv);
+    const int eye = add("EyeColor", options.eye_size, std::move(eye_maps.color));
     MouthMaps mouth = bake_mouth(look, options.mouth_size);
     const std::uint32_t ms = options.mouth_size;
     const int teeth = add("TeethColor", ms, std::move(mouth.teeth));
@@ -1480,6 +1664,7 @@ bool bake_materials(Body& body, const SkinLook& look, const BakeOptions& options
     const int tongue = add("TongueColor", ms, std::move(mouth.tongue));
     const int tongue_n = add("TongueNormal", ms, std::move(mouth.tongue_n));
     const int cavity = add("MouthCavityColor", ms, std::move(mouth.cavity));
+    const int eye_n = add("EyeNormal", options.eye_size, std::move(eye_maps.normal)); // ADR-1509
     for (BodyPart& p : body.parts) {
         p.base_color_texture = p.normal_texture = p.orm_texture = -1;
         if (p.name == "mouth_bag") p.base_color_texture = cavity, p.base_color = {1, 1, 1, 1};
@@ -1498,6 +1683,7 @@ bool bake_materials(Body& body, const SkinLook& look, const BakeOptions& options
             p.base_color = {1, 1, 1, 1};
         } else if (p.name == "eye_sclera" || p.name == "eye_iris") {
             p.base_color_texture = eye;
+            p.normal_texture = eye_n;
             p.base_color = {1, 1, 1, 1};
         }
     }
