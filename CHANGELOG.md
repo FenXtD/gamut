@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added (contributors): `tools/lint/check_msvc_shadow.py` and the CTest `gamut_msvc_shadow_lint` find a local that hides a namespace-scope name in the same file, MSVC C4459, which fails the Windows build while GCC never warns about it; it would have caught both Windows breaks in `gpu_strand_tests.cpp` (2026-12-25 and 2026-12-29).
 - Added: the notification history is saved per project on this computer and comes back when the project reopens, under "Earlier sessions" with dates and working Show in Folder buttons; Clear forgets it on disk too (ADR-1522).
 - Added: the terrain and tile brushes paint in Viewport 2-4 and Quad View; the view under the pointer shows the brush and the view that starts a stroke paints it (ADR-1521).
 - Added: spline points, the joint gizmo and plugin gizmo handles can be dragged in Viewport 2-4 and Quad View, and a spline point or joint handle under the pointer now takes the click before the transform gizmo's arrows (ADR-1520).

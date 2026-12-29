@@ -890,6 +890,12 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME gamut_docs_lint COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/lint/check_docs.py ${PROJECT_SOURCE_DIR})
         set_tests_properties(gamut_docs_lint PROPERTIES LABELS "tools")
     endif()
+    # Locals hiding a namespace-scope name: MSVC C4459 breaks the Windows build, GCC never warns.
+    if(EXISTS ${PROJECT_SOURCE_DIR}/tools/lint/check_msvc_shadow.py AND EXISTS ${PROJECT_SOURCE_DIR}/.git)
+        add_test(NAME gamut_msvc_shadow_lint COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/lint/check_msvc_shadow.py
+                 --root ${PROJECT_SOURCE_DIR})
+        set_tests_properties(gamut_msvc_shadow_lint PROPERTIES LABELS "tools")
+    endif()
     # Module manifest (docs/MODULES.md) matches the gamut_add_module dependencies.
     add_test(NAME gamut_module_manifest COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/components/manifest.py check)
     set_tests_properties(gamut_module_manifest PROPERTIES LABELS "tools")

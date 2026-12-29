@@ -19,6 +19,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^(cmake/GamutDependencies\.cmake|tools/deps/|third_party/|docs/THIRD_PARTY_AND_LICENSES\.md|COPYRIGHT\.txt)
+      - id: msvc-shadow
+        name: MSVC C4459 shadowing (tools/lint/check_msvc_shadow.py)
+        entry: python3 tools/lint/check_msvc_shadow.py
+        language: system
+        pass_filenames: true
+        files: \.(cpp|hpp|h|cc|inl)$
       - id: commit-attribution
         name: commit attribution (tools/lint/check_commit_attribution.py)
         entry: python3 tools/lint/check_commit_attribution.py --message-file
