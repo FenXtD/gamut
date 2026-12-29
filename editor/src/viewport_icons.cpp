@@ -2,7 +2,8 @@
 // Viewport icons (ADR-1146, ADR-1209): lights, cameras, sound sources, particle emitters,
 // reflection probes, and triggers, decals, fog volumes and splines without a mesh have nothing
 // to see or click in the 3D edit viewport, so each gets a screen-space icon (as in Unreal, Unity
-// and O3DE) that shrinks with distance and selects its entity on click.
+// and O3DE) that shrinks with distance and selects its entity on click. Icons behind a mesh or
+// terrain are drawn faded and left to the mesh in front for clicks (ADR-1502).
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
 
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 
 namespace gamut::editor {
 
@@ -87,20 +89,66 @@ std::vector<Editor::ViewportIcon> Editor::viewport_icons(math::Vec2 size) {
         const Uuid id = s.uuid(e);
         if (id.is_nil()) return;
         const float scale = std::clamp(kFullSizeDistance / std::max(dist, 1e-3f), 0.0f, 1.0f);
-        out.push_back({id, kind, *px, kIconMin + (kIconMax - kIconMin) * scale, dist});
+        out.push_back({id, kind, *px, kIconMin + (kIconMax - kIconMin) * scale, dist, p, false});
     });
     std::ranges::sort(out, [](const ViewportIcon& a, const ViewportIcon& b) { return a.distance > b.distance; });
+    // ADR-1502: re-test a bounded number of icons per call, round robin, and reuse the last
+    // answer for the rest; icons seen for the first time are always tested.
+    std::size_t budget = kIconOcclusionRaysPerCall;
+    const std::size_t n = out.size();
+    std::vector<bool> fresh(n, false);
+    for (std::size_t i = 0; i < n; ++i)
+        if (!icon_occlusion_.contains(out[i].entity)) {
+            icon_occlusion_[out[i].entity] = viewport_icon_occluded(out[i], size);
+            fresh[i] = true;
+            if (budget > 0) --budget;
+        }
+    for (std::size_t k = 0; k < n && budget > 0; ++k) {
+        const std::size_t i = (icon_occlusion_cursor_ + k) % n;
+        if (fresh[i]) continue;
+        icon_occlusion_[out[i].entity] = viewport_icon_occluded(out[i], size);
+        --budget;
+    }
+    if (n > 0) icon_occlusion_cursor_ = (icon_occlusion_cursor_ + kIconOcclusionRaysPerCall) % n;
+    if (icon_occlusion_.size() > 4 * n + 256) { // forget deleted entities now and then
+        std::unordered_set<Uuid, UuidHash> live;
+        for (const ViewportIcon& ic : out) live.insert(ic.entity);
+        std::erase_if(icon_occlusion_, [&](const auto& kv) { return !live.contains(kv.first); });
+    }
+    for (ViewportIcon& ic : out) ic.occluded = icon_occlusion_[ic.entity];
     return out;
+}
+
+bool Editor::viewport_icon_occluded(const ViewportIcon& icon, math::Vec2 size) {
+    Scene& s = active_scene();
+    const Entity self = s.find(icon.entity);
+    if (self.is_null()) return false;
+    // The ray through the icon's pixel works for perspective and orthographic views alike.
+    const gizmo::View::Ray ray = gizmo_view(size).ray(icon.pixel);
+    const float along = math::dot(icon.position - ray.origin, ray.direction);
+    if (!(along > 0.0f)) return false;
+    std::unordered_set<std::uint64_t> family; // the entity and its parents
+    for (Entity p = self; !p.is_null(); p = s.parent(p)) family.insert(p.bits());
+    // Skipping `self` also skips its children (raycast_surfaces walks each hit's parents).
+    const auto hit = raycast_surfaces(ray.origin, ray.direction, along, [&](Entity e) { return family.contains(e.bits()); });
+    if (!hit) return false;
+    // A surface the entity sits on or in (a lamp on a table) must not hide it: allow 2 % or 5 cm.
+    const float t = math::length(hit->point - ray.origin);
+    return t < along - std::max(0.05f, along * 0.02f);
 }
 
 Entity Editor::pick_viewport_icon(math::Vec2 pixel, math::Vec2 size) {
     const auto icons = viewport_icons(size);
-    // Nearest first: the last icons are drawn on top.
+    // Nearest first: the last icons are drawn on top. Occlusion is tested exactly here (the cached
+    // answer may be a few frames old): an icon behind a mesh leaves the click to that mesh.
     for (auto it = icons.rbegin(); it != icons.rend(); ++it) {
         const float h = it->size * 0.5f;
         if (std::abs(pixel.x - it->pixel.x) > h || std::abs(pixel.y - it->pixel.y) > h) continue;
         const Entity e = active_scene().find(it->entity);
-        if (!e.is_null() && !is_editor_unpickable(e)) return e;
+        if (e.is_null() || is_editor_unpickable(e)) continue;
+        const bool hidden = viewport_icon_occluded(*it, size);
+        icon_occlusion_[it->entity] = hidden;
+        if (!hidden) return e;
     }
     return kNullEntity;
 }
@@ -114,11 +162,14 @@ void Editor::draw_viewport_icons(math::Vec2 origin, math::Vec2 size) {
         const bool selected = std::ranges::find(selection_, ic.entity) != selection_.end();
         const ImVec2 c(origin.x + ic.pixel.x, origin.y + ic.pixel.y);
         const float r = ic.size * 0.5f;
-        dl->AddCircleFilled(c, r, ImGui::GetColorU32(ui::with_alpha(tk::kSurfaceBase, 0.72f)));
-        dl->AddCircle(c, r, ImGui::GetColorU32(selected ? tk::kAccent : ui::with_alpha(tk::kBorderField, 0.9f)), 0, selected ? 2.0f : 1.0f);
+        // ADR-1502: behind a wall the icon is a faint ghost, so it no longer reads as clickable.
+        const float a = ic.occluded ? 0.3f : 1.0f;
+        dl->AddCircleFilled(c, r, ImGui::GetColorU32(ui::with_alpha(tk::kSurfaceBase, 0.72f * a)));
+        dl->AddCircle(c, r, ImGui::GetColorU32(ui::with_alpha(selected ? tk::kAccent : tk::kBorderField, (selected ? 1.0f : 0.9f) * a)), 0,
+                      selected ? 2.0f : 1.0f);
         const float g = ic.size * 0.62f;
         kit::draw_icon(dl, glyph(ic.kind), ImVec2(c.x - g * 0.5f, c.y - g * 0.5f), g,
-                       ImGui::GetColorU32(selected ? tk::kAccent : tint(ic.kind)));
+                       ImGui::GetColorU32(ui::with_alpha(selected ? tk::kAccent : tint(ic.kind), a)));
     }
     dl->PopClipRect();
 }

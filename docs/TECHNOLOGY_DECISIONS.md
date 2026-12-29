@@ -16028,3 +16028,17 @@ Alternatives considered: marching every flagged light per pixel in the forward s
 Evidence: `gamut_gpu_tests -tc="*contact shadows (ADR-1501)*"` (lavapipe): a 0.3 m cube lit only by a low unshadowed point light darkens the ground behind it with contact shadows on (measured luminance 502 off, 259 on) and leaves open (284/284) and lit (682/682) ground unchanged; a spot light in the same place does the same (502 off, 259 on); with three lights asking, two are drawn and one is reported dropped; with the tier's contact shadows off none are drawn and the SSAO pass is not added. `gamut_scene_tests -tc="*contact shadow length*"`: the field round-trips, the default writes nothing, and a negative length fails to load.
 
 Consequences: lamps and torches ground what they light. At most two local lights per view get contact shadows, chosen by distance rather than screen coverage, so in a room of many such lights the farther ones go without; area lights have none. The shadows come from the depth buffer, so they share the sun's screen-space limits (only visible occluders, thickness assumed).
+
+### ADR-1502: viewport icons behind meshes are faded and do not take clicks
+
+Status: Accepted
+
+Context: viewport icons (ADR-1146) were a flat overlay on top of the scene. An icon of a light or camera behind a wall still showed at full strength, and since `pick` tried icons before meshes, clicking the wall where a hidden light's icon sat selected the light. KNOWN_LIMITATIONS listed it on the Viewport icons entry.
+
+Decision: `ViewportIcon` gains its world `position` and `occluded`. `Editor::viewport_icon_occluded` casts the pointer ray through the icon's pixel (so orthographic views work too) with `raycast_surfaces` (the triangle and terrain ray of surface snapping, ADR-0960) up to the entity, skipping the entity, its children and its parents, and calls it hidden when a hit lies more than 2 % (at least 5 cm) in front of it. `viewport_icons` tests icons it has not seen yet and then at most `kIconOcclusionRaysPerCall` (24) others per call, round robin, keeping the rest of the answers from earlier calls; `pick_viewport_icon` tests the icon under the pointer exactly and skips it when hidden, so the mesh pick that follows gets the click. Hidden icons are drawn at 30 % opacity.
+
+Alternatives considered: reading back the viewport's depth buffer (a GPU stall per frame or a frame of latency, and the editor's picking is CPU-side everywhere else); hiding occluded icons completely (a light inside a closed room could then only be found in the Hierarchy); testing every icon every frame (cost grows with icons times triangles under each ray).
+
+Evidence: `gamut_editor_tests -tc="*icon behind a mesh*"` (lavapipe): a point light behind a 2 m cube is reported occluded and a click on its icon selects the cube; moved in front it is not occluded and the click selects it; a bulb parented inside a sphere mesh is not hidden by that sphere. The ADR-1146 case still passes.
+
+Consequences: what you see is what you click. Only meshes and terrain hide icons (sprites, particles, water, decals and fog do not), and with more than 24 icons the faded state can trail camera moves by a few frames.

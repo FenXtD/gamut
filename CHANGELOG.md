@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Fixed: Studio viewport icons behind a wall or terrain are drawn faded, and clicking there selects the visible mesh in front instead of the hidden light or camera (ADR-1502).
 - Added: point and spot lights cast screen-space contact shadows (Light > Contact Shadows, `contact_shadow_length`), grounding props, feet and clutter near lamps and torches without a shadow map; the nearest two lights that ask get them each frame (ADR-1501).
 - Changed: groom layers whose guides did not move reuse their strands instead of rebuilding them every frame (CPU strands, palette and chunk bounds; GPU deform dispatch); `ExtractStats::groom_reused` and `groom_rebuilt` count them (ADR-1500).
 - Changed: groom guide self-collision keeps an exact Verlet candidate list between passes, so steady hair in wind simulates about 2.2x faster with identical results; `SimSettings::self_list` switches it off and `stats().self_list_builds` counts searches (ADR-1499).

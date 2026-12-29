@@ -3024,10 +3024,20 @@ public:
         math::Vec2 pixel;     // centre, viewport pixels
         float size{0};        // pixels
         float distance{0};    // from the editor camera
+        math::Vec3 position;  // world position of the entity
+        // ADR-1502: a visible mesh or terrain lies between the camera and the entity. Drawn
+        // faded and never picked, so a click on it selects the mesh in front instead.
+        bool occluded{false};
     };
     // Icons of the active scene for a viewport of `size` pixels, farthest first (the draw order);
     // empty in 2D scenes, while playing or with Show > Icons off. Hidden entities have none.
+    // Occlusion (ADR-1502) is refreshed for at most kIconOcclusionRaysPerCall icons per call
+    // (round robin), so a scene with many icons settles over a few frames; pick() tests exactly.
+    static constexpr std::size_t kIconOcclusionRaysPerCall = 24;
     [[nodiscard]] std::vector<ViewportIcon> viewport_icons(math::Vec2 size);
+    // Whether a visible mesh or terrain hides the icon's entity from the editor camera (ADR-1502).
+    // Meshes on the entity, its children and its parents never count (a bulb in its own lamp).
+    [[nodiscard]] bool viewport_icon_occluded(const ViewportIcon& icon, math::Vec2 size);
     [[nodiscard]] bool show_viewport_icons() const noexcept { return show_icons_; }
     void set_show_viewport_icons(bool on) noexcept { show_icons_ = on; }
     // Background Tasks (ADR-1147): every job Studio runs off the main thread or in a child
@@ -3732,6 +3742,8 @@ private:
     float script_poll_{0};
     bool show_colliders_{false}; // ADR-0901: selected colliders are always drawn
     bool show_icons_{true};      // ADR-1146: viewport icons for lights, cameras, sounds...
+    std::unordered_map<Uuid, bool, UuidHash> icon_occlusion_; // ADR-1502: last result per icon
+    std::size_t icon_occlusion_cursor_{0};                     // next icon to re-test
     // The icon under `pixel` (nearest to the camera), or null.
     [[nodiscard]] scene::Entity pick_viewport_icon(math::Vec2 pixel, math::Vec2 size);
     void draw_viewport_icons(math::Vec2 origin, math::Vec2 size);

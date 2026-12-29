@@ -1104,6 +1104,61 @@ TEST_CASE("studio viewport icons: lights and cameras are drawn and clicked as ic
     CHECK_FALSE(h.ed->viewport_icons(size).empty());
 }
 
+TEST_CASE("studio viewport icons: an icon behind a mesh is faded and the mesh takes the click (ADR-1502)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "IconDepth", "IconDepth", "empty").ok());
+    h.frames(2);
+    scene::Scene& s = h.ed->edit_scene();
+    h.ed->camera().target = {0.0f, 0.0f, 0.0f};
+    const math::Vec3 eye = h.ed->camera().camera3d().position;
+    const math::Vec3 toward = math::normalize(math::Vec3{0, 0, 0} - eye);
+    const math::Vec2 size{640.0f, 360.0f};
+    // A lamp straight ahead, 2 m past the origin, and a wall (a scaled cube) at the origin in between.
+    const scene::Entity lamp = h.ed->create_entity(editor::Primitive::PointLight);
+    REQUIRE_FALSE(lamp.is_null());
+    s.world().get<scene::Transform>(lamp)->position = toward * 2.0f;
+    const scene::Entity wall = h.ed->create_entity(editor::Primitive::Cube);
+    REQUIRE_FALSE(wall.is_null());
+    s.world().get<scene::Transform>(wall)->position = {0, 0, 0};
+    s.world().get<scene::Transform>(wall)->scale = {2, 2, 2};
+    s.update_transforms();
+    const auto icon_of = [&](scene::Entity e) -> std::optional<editor::Editor::ViewportIcon> {
+        for (const auto& ic : h.ed->viewport_icons(size))
+            if (ic.entity == s.uuid(e)) return ic;
+        return std::nullopt;
+    };
+    auto ic = icon_of(lamp);
+    REQUIRE(ic);
+    CHECK(ic->occluded);
+    CHECK(h.ed->pick(ic->pixel, size) == wall); // the visible wall, not the light behind it
+    h.frames(1); // drawn faded
+
+    // Moved in front of the wall it is clickable again.
+    s.world().get<scene::Transform>(lamp)->position = eye * 0.5f;
+    s.update_transforms();
+    ic = icon_of(lamp);
+    REQUIRE(ic);
+    CHECK(h.ed->pick(ic->pixel, size) == lamp);
+    CHECK_FALSE(h.ed->viewport_icon_occluded(*ic, size));
+    CHECK_FALSE(icon_of(lamp)->occluded);
+
+    // A bulb inside its own lamp-shade mesh (its parent) is not hidden by that mesh. The lamp
+    // moves out of the way first: it sits on the same line of sight, in front of the shade.
+    s.world().get<scene::Transform>(lamp)->position = {1000, 1000, 1000};
+    const scene::Entity shade = h.ed->create_entity(editor::Primitive::Sphere);
+    const scene::Entity bulb = h.ed->create_entity(editor::Primitive::PointLight);
+    REQUIRE(s.set_parent(bulb, shade));
+    s.world().get<scene::Transform>(shade)->position = eye * 0.4f;
+    s.world().get<scene::Transform>(bulb)->position = {0, 0, 0};
+    s.update_transforms();
+    ic = icon_of(bulb);
+    REQUIRE(ic);
+    CHECK_FALSE(ic->occluded);
+    CHECK(h.ed->pick(ic->pixel, size) == bulb);
+}
+
 TEST_CASE("studio background tasks: running jobs are listed with progress, shown and cancelled (ADR-1147, ADR-1202)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;

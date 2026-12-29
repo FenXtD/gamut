@@ -1791,7 +1791,7 @@ Entity Editor::pick(math::Vec2 pixel, math::Vec2 size) {
         });
         return best;
     }
-    // Icons of lights, cameras and sounds sit in front of everything (ADR-1146).
+    // Icons of lights, cameras and sounds win over meshes unless a mesh hides them (ADR-1146, ADR-1502).
     if (const Entity icon = pick_viewport_icon(pixel, size); !icon.is_null()) return icon;
     const render::Camera3D cam = camera_.camera3d();
     const math::Mat4 inv_vp = math::inverse(cam.projection(size.x / size.y) * cam.view);
