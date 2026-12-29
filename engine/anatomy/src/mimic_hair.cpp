@@ -28,6 +28,7 @@
 #include <deque>
 #include <limits>
 #include <memory>
+#include <tuple>
 #include <unordered_map>
 
 namespace gamut::anatomy::mimic {
@@ -1844,12 +1845,16 @@ std::vector<std::uint8_t> mimic_strand_atlas(std::uint32_t size, std::uint32_t s
 // expression delta of its nearest rest skin vertex, at full strength within 5 mm of the skin and
 // fading to none at 30 mm (smoothstep), so hair lying on the forehead, temples, cheeks and jaw
 // moves with them (raised brows, smiles, an open jaw) while hair standing off the head stays on
-// the skull. Translation only: the card normals stay as grown.
+// the skull. Since ADR-1498 the hair is carried rigidly by the skin patch around that vertex: the
+// best-fit rotation of the skin within 12 mm (Mueller et al. 2016, "A Robust Method to Extract the
+// Rotational Part of Deformations") turns the hair's offset from the skin and its normal, so hair
+// on a jaw that opens or a brow that lifts keeps its angle to the skin instead of shearing.
 void mimic_scalp_hair_expressions(const Body& body, std::vector<Expression>& out) {
     using math::Vec3;
     constexpr float kNear = 0.005f, kFar = 0.030f, kCell = kFar;
-    if (std::none_of(body.parts.begin(), body.parts.end(),
-                     [](const BodyPart& p) { return p.index_count && (p.name == "hair_scalp" || p.name == "hair_strands"); }))
+    if (std::none_of(body.parts.begin(), body.parts.end(), [](const BodyPart& p) {
+            return p.index_count && (p.name == "hair_scalp" || p.name == "hair_strands");
+        }))
         return;
     std::vector<char> is_skin(body.positions.size(), 0), is_hair(body.positions.size(), 0);
     bool any_hair = false;
@@ -1879,8 +1884,8 @@ void mimic_scalp_hair_expressions(const Body& body, std::vector<Expression>& out
     std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
     for (std::size_t v = 0; v < body.positions.size(); ++v) {
         const Vec3 q = body.positions[v];
-        if (!is_skin[v] || q.x < lo.x - kFar || q.y < lo.y - kFar || q.z < lo.z - kFar || q.x > hi.x + kFar || q.y > hi.y + kFar ||
-            q.z > hi.z + kFar)
+        if (!is_skin[v] || q.x < lo.x - kFar || q.y < lo.y - kFar || q.z < lo.z - kFar || q.x > hi.x + kFar ||
+            q.y > hi.y + kFar || q.z > hi.z + kFar)
             continue;
         grid[key(q)].push_back(std::uint32_t(v));
     }
@@ -1911,17 +1916,87 @@ void mimic_scalp_hair_expressions(const Body& body, std::vector<Expression>& out
         if (w > 1e-3f) binds.push_back({std::uint32_t(v), at, w});
     }
     if (binds.empty()) return;
+    // Each anchor's skin patch: the skin vertices within kPatch of it (the anchor first).
+    constexpr float kPatch = 0.012f;
+    std::vector<std::uint32_t> anchor_of(body.positions.size(), ~0u), anchors;
+    std::vector<std::uint32_t> patch_first, patch;
+    for (const Bind& bd : binds) {
+        if (anchor_of[bd.skin] != ~0u) continue;
+        anchor_of[bd.skin] = std::uint32_t(anchors.size());
+        anchors.push_back(bd.skin);
+        patch_first.push_back(std::uint32_t(patch.size()));
+        const Vec3 c = body.positions[bd.skin];
+        patch.push_back(bd.skin);
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dz = -1; dz <= 1; ++dz) {
+                    const auto it = grid.find(key(c + Vec3{float(dx) * kCell, float(dy) * kCell, float(dz) * kCell}));
+                    if (it == grid.end()) continue;
+                    for (const std::uint32_t sv : it->second) {
+                        const Vec3 d = body.positions[sv] - c;
+                        if (sv != bd.skin && math::dot(d, d) < kPatch * kPatch) patch.push_back(sv);
+                    }
+                }
+    }
+    patch_first.push_back(std::uint32_t(patch.size()));
+    const bool has_normals = body.normals.size() == body.positions.size();
     std::vector<Vec3> delta(body.positions.size(), Vec3{0, 0, 0});
     std::vector<char> has(body.positions.size(), 0);
+    std::vector<math::Quat> turn(anchors.size());
+    std::vector<char> moved(anchors.size(), 0);
     for (Expression& x : out) {
         for (std::size_t k = 0; k < x.indices.size(); ++k)
-            if (x.indices[k] < delta.size() && is_skin[x.indices[k]]) delta[x.indices[k]] = x.position_deltas[k], has[x.indices[k]] = 1;
-        std::vector<std::pair<std::uint32_t, Vec3>> add;
-        for (const Bind& b : binds) {
-            if (!has[b.skin]) continue;
-            const Vec3 d = delta[b.skin] * b.w;
+            if (x.indices[k] < delta.size() && is_skin[x.indices[k]])
+                delta[x.indices[k]] = x.position_deltas[k], has[x.indices[k]] = 1;
+        // The rotation of each anchor's patch that moves in this row.
+        for (std::size_t a = 0; a < anchors.size(); ++a) {
+            const std::uint32_t f = patch_first[a], e = patch_first[a + 1];
+            bool any = false;
+            for (std::uint32_t i = f; i < e && !any; ++i)
+                any = has[patch[i]] != 0;
+            moved[a] = any;
+            if (!any) continue;
+            Vec3 c0{0, 0, 0}, c1{0, 0, 0};
+            for (std::uint32_t i = f; i < e; ++i) {
+                const Vec3 p = body.positions[patch[i]];
+                c0 = c0 + p, c1 = c1 + p + (has[patch[i]] ? delta[patch[i]] : Vec3{0, 0, 0});
+            }
+            const float inv = 1.0f / float(e - f);
+            c0 = c0 * inv, c1 = c1 * inv;
+            Vec3 col[3]{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}}; // columns of sum (p1 - c1)(p0 - c0)^T
+            for (std::uint32_t i = f; i < e; ++i) {
+                const Vec3 r0 = body.positions[patch[i]] - c0;
+                const Vec3 r1 = body.positions[patch[i]] + (has[patch[i]] ? delta[patch[i]] : Vec3{0, 0, 0}) - c1;
+                col[0] = col[0] + r1 * r0.x, col[1] = col[1] + r1 * r0.y, col[2] = col[2] + r1 * r0.z;
+            }
+            math::Quat q{};
+            if (e - f >= 4)
+                for (int it = 0; it < 24; ++it) {
+                    const Vec3 rx = q.rotate({1, 0, 0}), ry = q.rotate({0, 1, 0}), rz = q.rotate({0, 0, 1});
+                    const Vec3 w =
+                        (math::cross(rx, col[0]) + math::cross(ry, col[1]) + math::cross(rz, col[2])) *
+                        (1.0f /
+                         (std::fabs(math::dot(rx, col[0]) + math::dot(ry, col[1]) + math::dot(rz, col[2])) + 1e-12f));
+                    const float angle = math::length(w);
+                    if (angle < 1e-7f) break;
+                    q = math::normalize(math::Quat::axis_angle(w, angle) * q);
+                }
+            turn[a] = q;
+        }
+        std::vector<std::tuple<std::uint32_t, Vec3, Vec3>> add;
+        for (const Bind& bd : binds) {
+            const std::uint32_t a = anchor_of[bd.skin];
+            if (!moved[a]) continue;
+            const Vec3 q = body.positions[bd.hair], s0 = body.positions[bd.skin];
+            const Vec3 carried = s0 + (has[bd.skin] ? delta[bd.skin] : Vec3{0, 0, 0}) + turn[a].rotate(q - s0);
+            const Vec3 d = (carried - q) * bd.w;
             if (std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z) < 1e-6f) continue;
-            add.emplace_back(b.hair, d);
+            Vec3 dn{0, 0, 0};
+            if (has_normals) {
+                const Vec3 n = body.normals[bd.hair];
+                dn = math::normalize(n + (turn[a].rotate(n) - n) * bd.w) - n;
+            }
+            add.emplace_back(bd.hair, d, dn);
         }
         for (std::size_t k = 0; k < x.indices.size(); ++k)
             if (x.indices[k] < delta.size()) has[x.indices[k]] = 0;
@@ -1933,17 +2008,17 @@ void mimic_scalp_hair_expressions(const Body& body, std::vector<Expression>& out
         idx.reserve(x.indices.size() + add.size());
         std::size_t i = 0, j = 0;
         while (i < x.indices.size() || j < add.size()) {
-            if (j == add.size() || (i < x.indices.size() && x.indices[i] < add[j].first)) {
+            if (j == add.size() || (i < x.indices.size() && x.indices[i] < std::get<0>(add[j]))) {
                 idx.push_back(x.indices[i]);
                 dp.push_back(x.position_deltas[i]);
                 if (normals) dn.push_back(x.normal_deltas[i]);
                 ++i;
-            } else if (i < x.indices.size() && x.indices[i] == add[j].first) { // already moved: keep its own row
+            } else if (i < x.indices.size() && x.indices[i] == std::get<0>(add[j])) { // already moved: keep its own row
                 ++j;
             } else {
-                idx.push_back(add[j].first);
-                dp.push_back(add[j].second);
-                if (normals) dn.push_back(Vec3{0, 0, 0});
+                idx.push_back(std::get<0>(add[j]));
+                dp.push_back(std::get<1>(add[j]));
+                if (normals) dn.push_back(std::get<2>(add[j]));
                 ++j;
             }
         }

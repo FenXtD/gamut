@@ -4693,7 +4693,9 @@ TEST_CASE("MIMIC: scalp hair follows the expressions of the skin it lies on (ADR
             if (is_skin[x.indices[k]]) skin_max = std::max(skin_max, l);
             if (is_hair[x.indices[k]]) hair_max = std::max(hair_max, l), ++hair_n;
         }
-        CHECK(hair_max <= skin_max + 1e-6f); // never more than the skin moves
+        // Never much more than the skin moves: turning with the skin (ADR-1498) swings hair up to 5 mm
+        // off it a little further than the skin translates.
+        CHECK(hair_max <= skin_max * 1.1f + 1e-6f);
         if (hair_n > 0) ++moving_rows;
     }
     // The bob lies on the temples, cheeks and jaw: jaw, smile and brow shapes all reach it.
@@ -4716,6 +4718,63 @@ TEST_CASE("MIMIC: scalp hair follows the expressions of the skin it lies on (ADR
             CHECK(best < 0.0301f);
             if (++checked == 40) break;
         }
+    }
+}
+
+// ADR-1498: hair is carried by the rotation of the skin patch under it, so hair lying on skin that
+// turns (the jaw opening, the brow lifting) keeps its height above the skin and turns its normal,
+// where copying the nearest skin vertex's translation shears it into or off the skin.
+TEST_CASE("MIMIC: scalp hair turns with the skin it lies on (ADR-1498)") {
+    Body b = mimic::generate();
+    mimic::HairOptions o;
+    o.style = mimic::HairStyle::Bob;
+    o.texture_size = 256;
+    REQUIRE(mimic::add_hair(b, o));
+    const BodyPart* hair = groom_part(b, "hair_scalp");
+    const BodyPart* skin = groom_part(b, "skin");
+    REQUIRE(hair);
+    REQUIRE(skin);
+    std::vector<char> is_hair(b.positions.size(), 0), is_skin(b.positions.size(), 0);
+    for (std::uint32_t i = 0; i < hair->index_count; ++i) is_hair[b.indices[hair->first_index + i]] = 1;
+    for (std::uint32_t i = 0; i < skin->index_count; ++i) is_skin[b.indices[skin->first_index + i]] = 1;
+    std::vector<std::uint32_t> skin_v;
+    for (std::uint32_t v = 0; v < b.positions.size(); ++v)
+        if (is_skin[v]) skin_v.push_back(v);
+    const std::vector<Expression> rows = expressions(b);
+    for (const std::string_view name : {"jawOpen", "browInnerUp"}) {
+        CAPTURE(name);
+        const Expression* x = nullptr;
+        for (const Expression& r : rows)
+            if (r.name == name) x = &r;
+        REQUIRE(x);
+        REQUIRE(x->normal_deltas.size() == x->indices.size());
+        std::vector<Vec3> dp(b.positions.size(), Vec3{0, 0, 0}), dn(b.positions.size(), Vec3{0, 0, 0});
+        for (std::size_t k = 0; k < x->indices.size(); ++k) dp[x->indices[k]] = x->position_deltas[k], dn[x->indices[k]] = x->normal_deltas[k];
+        // Hair within 5 mm of skin (full weight) whose skin moves by at least 2 mm.
+        double err_turned = 0, err_copied = 0;
+        std::size_t n = 0, turned_normals = 0;
+        for (std::uint32_t v = 0; v < b.positions.size() && n < 400; v += 3) {
+            if (!is_hair[v]) continue;
+            float best = 1e9f;
+            std::uint32_t at = 0;
+            for (const std::uint32_t sv : skin_v) {
+                const float d = math::length(b.positions[sv] - b.positions[v]);
+                if (d < best) best = d, at = sv;
+            }
+            if (best > 0.005f || math::length(dp[at]) < 0.002f) continue;
+            const Vec3 n0 = b.normals[at], n1 = math::normalize(n0 + dn[at]);
+            const Vec3 s1 = b.positions[at] + dp[at];
+            const float h0 = math::dot(b.positions[v] - b.positions[at], n0);
+            err_turned += std::fabs(math::dot(b.positions[v] + dp[v] - s1, n1) - h0);
+            err_copied += std::fabs(math::dot(b.positions[v] + dp[at] - s1, n1) - h0);
+            turned_normals += math::length(dn[v]) > 1e-4f;
+            ++n;
+        }
+        MESSAGE(name, ": ", n, " hair vertices on moving skin, height error ", err_turned / double(std::max<std::size_t>(n, 1)) * 1000.0,
+                " mm turned vs ", err_copied / double(std::max<std::size_t>(n, 1)) * 1000.0, " mm copied, ", turned_normals, " normals turned");
+        REQUIRE(n >= 10);
+        CHECK(err_turned < 0.5 * err_copied);
+        CHECK(turned_normals * 2 >= n);
     }
 }
 

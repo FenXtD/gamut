@@ -15972,3 +15972,17 @@ Alternatives considered: running the pass before the substeps (strands tunnel du
 Evidence: groom_sim_tests "a strand blown against another rests on it instead of passing through": a free guide blown at 3 and 8 m/s into a rigid one 1 cm away crosses it in 238 and 239 of 240 frames without self-collision and in none with it, resting about 6 mm off. "a full scalp" with 6 m/s wind: about 880 contacts, deepest overlap 1.0 mm, fastest point 0.023 m/s, stretch below 0.05, identical results on repeat, 2.9-3.1 ms per frame against 0.4 ms off (2-core sandbox, Release). The rest-equilibrium case checks that the styled pose does not move when the option is turned on.
 
 Consequences: hair can lie on hair. It is off by default because it costs about seven times the rest of the guide simulation on the default scalp; settings are not stored in `.vgroom` files or behaviour presets yet. Collisions are between guides, not interpolated render strands.
+
+### ADR-1498: MIMIC scalp hair turns with the skin in expressions
+
+Status: Accepted
+
+Context: ADR-1384 moves each scalp hair vertex by the expression delta of its nearest skin vertex. Skin under the hair also turns: the jaw and cheek rotate as the jaw opens and the forehead tilts as the brows lift. A vertex a few millimetres off the skin kept its offset in world space, so hair on that skin sank into it or lifted off, and the card normals stayed as grown. KNOWN_LIMITATIONS listed "no rotation" on the MIMIC Human row.
+
+Decision: each nearest skin vertex (anchor) gets a patch of the skin vertices within 12 mm of it. For every expression row that moves the patch, the patch's best-fit rotation is extracted from the covariance of its rest and expressed offsets about their centroids (Mueller, Bender, Chentanez and Macklin 2016, "A Robust Method to Extract the Rotational Part of Deformations", 24 iterations from identity; patches of fewer than 4 vertices keep identity). The hair vertex moves to anchor + delta + R (vertex − anchor), scaled by the ADR-1384 distance weight, and its normal delta is the normal turned by R, blended by the same weight and renormalised.
+
+Alternatives considered: barycentric root binding to skin triangles (cards have no stored root triangle, as in ADR-1384); a per-anchor affine fit (it would stretch hair with the skin's in-plane strain); polar decomposition by SVD (more code for the same rotation on these near-rigid patches).
+
+Evidence: tests/anatomy/mimic_tests.cpp "scalp hair turns with the skin it lies on (ADR-1498)" on a Bob: for hair within 5 mm of skin that moves at least 2 mm, the change in height above the expressed skin is 0.040 mm against 0.18 mm for the translation copy in `jawOpen` (195 vertices, 172 normals turned) and 0.005 mm against 0.026 mm in `browInnerUp`. The ADR-1384 case now allows hair to move up to 10 % more than the skin's largest delta (the measured excess was under 4 %). All 155 MIMIC test cases pass. Expressions with the Bob took 447 ms against 333 ms bare on the 2-core sandbox.
+
+Consequences: hair cards keep their angle to the skin through jaw, cheek and brow shapes and shade with it. Pose correctives still do not move hair, and hair is still regrown or carried after identity changes.
