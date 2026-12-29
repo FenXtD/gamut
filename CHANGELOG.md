@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: the notification history is saved per project on this computer and comes back when the project reopens, under "Earlier sessions" with dates and working Show in Folder buttons; Clear forgets it on disk too (ADR-1522).
 - Added: the terrain and tile brushes paint in Viewport 2-4 and Quad View; the view under the pointer shows the brush and the view that starts a stroke paints it (ADR-1521).
 - Added: spline points, the joint gizmo and plugin gizmo handles can be dragged in Viewport 2-4 and Quad View, and a spline point or joint handle under the pointer now takes the click before the transform gizmo's arrows (ADR-1520).
 - Added: a joint gizmo; the selected Joint or Joint2D is drawn in the viewport with a link to its connected body and handles to drag its anchor, a distance joint's connected anchor, the hinge or slide axis and the angle or slide limits, each one undo step (ADR-1519).

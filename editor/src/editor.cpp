@@ -149,6 +149,7 @@ Editor::Editor(render::GpuContext& gpu, ui::UiContext& ui, platform::Platform* p
 Editor::~Editor() {
     finish_startup(); // a normal quit is a finished start
     save_project_workspace(); // ADR-1211
+    save_notification_history(); // ADR-1522
     if (check_future_.valid()) check_future_.wait();
     if (export_future_.valid()) export_future_.wait();
     if (bundle_future_.valid()) bundle_future_.wait();
@@ -193,6 +194,9 @@ void Editor::notify(std::string message, bool error) {
         notifications_.push_back(std::move(row));
         if (notifications_.size() > 200) notifications_.pop_front();
     }
+    notifications_.back().earlier = false;
+    if (!notifications_dirty_) notifications_save_in_ = 2.0f; // ADR-1522
+    notifications_dirty_ = true;
     ++unread_notifications_;
     if (error) ++unread_notification_errors_;
     status_messages_.push_back(std::move(message));
@@ -216,6 +220,7 @@ void Editor::notify_file(std::string message, const fs::Path& file) {
     notify(std::move(message), "Show in Folder", [this, f = file.string()] {
         if (auto st = show_in_file_manager(f); !st.ok()) notify(st.error().message, true);
     });
+    notifications_.back().file = file.string(); // restored with its button (ADR-1522)
 }
 
 bool Editor::run_notification_action(std::size_t from_newest, std::size_t button) {
@@ -230,6 +235,8 @@ bool Editor::run_notification_action(std::size_t from_newest, std::size_t button
 void Editor::clear_notifications() noexcept {
     notifications_.clear();
     mark_notifications_read();
+    notifications_dirty_ = true;
+    notifications_save_in_ = 0.0f;
 }
 
 void Editor::update_title() {
@@ -328,6 +335,7 @@ Status Editor::open_project(const fs::Path& path) {
     load_breakpoints();
     load_play_settings(); // Play > Language and Time Scale (ADR-1059)
     load_extra_viewports(); // Viewport 2-4 and Quad View (ADR-1065)
+    load_notification_history(); // ADR-1522
     (void)load_project_workspace(); // panels and docking of this project (ADR-1211)
     update_title();
     return {};
@@ -348,6 +356,12 @@ Status Editor::create_project(const fs::Path& directory, std::string_view name, 
 void Editor::close_project() {
     if (debug_stopped()) return; // the stopped script still uses the project; Stop the game first
     save_project_workspace(); // ADR-1211
+    // The history belongs to the project (ADR-1522): written now, and the next project starts
+    // from its own.
+    save_notification_history();
+    notifications_.clear();
+    mark_notifications_read();
+    notifications_dirty_ = false;
     if (pending_action_ == Pending::OpenScene) pending_action_ = Pending::None; // its scene goes with the project
     pending_scene_.clear();
     recent_scenes_.clear();

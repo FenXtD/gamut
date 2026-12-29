@@ -685,6 +685,7 @@ void Editor::frame(float dt) {
     }
     view_->renderer().set_frame_time(dt); // auto exposure adapts in real time
     if (status_time_ > 0) status_time_ -= dt;
+    if (notifications_dirty_ && (notifications_save_in_ -= dt) <= 0.0f) save_notification_history(); // ADR-1522
     if (input_ && capturing_binding()) {
         input_->set_enabled(true); // "press a control to bind" listens to every device
         (void)capture_from(*input_);

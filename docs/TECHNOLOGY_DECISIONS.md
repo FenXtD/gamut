@@ -16309,3 +16309,17 @@ Alternatives considered: Separate brush state per view, which only one mouse can
 Evidence: `editor: the terrain brush paints in an extra viewport (ADR-1521)` in tests/editor/viewport_tests.cpp presses the real mouse on the terrain centre in a Top view with the Raise brush, drags 12 px and releases: the centre height goes from 0.3428 to 0.3532 in one undo step, the selection and both cameras are unchanged, and undo restores the height. The existing terrain and tile tests and the extra-viewport tests pass (20 cases, 918 assertions, lavapipe). The tile path shares the ownership logic but has no extra-view test of its own.
 
 Consequences: Every viewport tool now works in every view. Only one stroke runs at a time, in the view that started it.
+
+### ADR-1522: Notification history is saved per project
+
+Status: Accepted
+
+Context: The notification history (ADR-1148, ADR-1199, ADR-1212) lived only in memory. After a crash, a restart or reopening the project, the record of what an export, a build or an import reported was gone, and so were the Show in Folder buttons that lead to their output. KNOWN_LIMITATIONS listed it as session-only.
+
+Decision: The history is saved in `<project>/.gamut/notifications.json` (format `gamut.notifications`, version 1). Each row stores its text, whether it is an error, the first and last time in milliseconds since the epoch, the repeat count and the file a Show in Folder button points at. A new notification or Clear marks the history dirty, and the frame loop writes it 2 seconds later. Closing the project and closing Studio write it at once. When the project opens, the saved rows come back marked `earlier`. The popup lists them under an "Earlier sessions" separator with full dates, and Copy includes those dates. A row this session that matches an earlier one by text and kind merges into it, as repeats within a session already do (ADR-1199). The file keeps the last 200 rows. Only Show in Folder is restored, because it needs nothing but a path. Other buttons call code from the session that made them.
+
+Alternatives considered: Saving the history in the user settings, which would mix projects together. Saving it in the project file, which would put local, per-machine history under version control. Writing on every notification, which costs disk writes during a burst of import messages.
+
+Evidence: The new Studio test "studio notification history is saved per project and comes back when it reopens (ADR-1522)" posts several notifications, including a repeated error, a Show in Folder export and an import with another button. It waits for `.gamut/notifications.json` to appear, closes the project (which leaves the list empty) and reopens it. It then checks that the rows are back and marked earlier, with their times kept within 2 ms and the repeat count of 2. Show in Folder comes back with the build path and the other button does not. This session's rows stay newest and merge into the matching earlier rows. Finally it checks that Clear removes the file. The run with `-tc="*notification*,*layout*,*project*"` passed 25 test cases and 2477 assertions with no failures, on llvmpipe Vulkan.
+
+Consequences: The history survives restarts and is shared by everyone using the same checkout on this computer. The `.gamut` folder is already local state. Buttons other than Show in Folder do not come back.

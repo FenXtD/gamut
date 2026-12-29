@@ -92,7 +92,7 @@ When Studio works in the background (importing assets, checking the project, bak
 
 ### Notifications
 
-Messages such as "Saved scene" or an export error appear in the status bar. After a few seconds they dim but stay there, with "(+N)" when newer messages arrived that you have not opened yet. Click the message to see the last 200 with the time each arrived, errors in red; Copy puts them all on the clipboard and Clear empties the list. A message that comes again takes one row with a count ("x3"), even when others arrived in between; the row moves to the top with the latest time, and hovering the count shows when it first appeared. Some messages carry buttons, such as Show in Folder after an export (up to three).
+Messages such as "Saved scene" or an export error appear in the status bar. After a few seconds they dim but stay there, with "(+N)" when newer messages arrived that you have not opened yet. Click the message to see the last 200 with the time each arrived, errors in red; Copy puts them all on the clipboard and Clear empties the list. A message that comes again takes one row with a count ("x3"), even when others arrived in between; the row moves to the top with the latest time, and hovering the count shows when it first appeared. Some messages carry buttons, such as Show in Folder after an export (up to three). The history is kept per project on this computer (in `.gamut/notifications.json`), so after a restart or reopening the project, the list starts with an "Earlier sessions" part, dated, with Show in Folder buttons still working; other buttons belong to the session that made them and are not restored. Clear forgets the saved history too.
 
 ### Viewport icons
 

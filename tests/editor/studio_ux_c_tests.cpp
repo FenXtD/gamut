@@ -1228,6 +1228,71 @@ TEST_CASE("studio background tasks: running jobs are listed with progress, shown
         CHECK(std::string(editor::Editor::background_task_name(static_cast<K>(k))).size() > 3);
 }
 
+TEST_CASE("studio notification history is saved per project and comes back when it reopens (ADR-1522)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Kept", "Kept", "empty").ok());
+    auto& ed = *h.ed;
+    const auto file = h.dir / "Kept" / ".gamut" / "notifications.json";
+    ed.clear_notifications();
+    ed.save_notification_history();
+    CHECK_FALSE(std::filesystem::exists(file)); // nothing to remember
+    ed.notify("Baked lighting");
+    ed.notify("Shader compile failed", true);
+    ed.notify("Shader compile failed", true);
+    ed.notify_file("Exported the game", h.dir / "Kept" / "build");
+    ed.notify("Imported 3 models", "Open", [] {}); // a button that needs this session
+    const auto stamp = ed.notifications()[0].at;
+    // Saved two seconds after a change, without closing anything.
+    for (int i = 0; i < 160 && !std::filesystem::exists(file); ++i) h.frames(1);
+    REQUIRE(std::filesystem::exists(file));
+    ed.close_project();
+    CHECK(ed.notifications().empty()); // the next project starts from its own history
+
+    REQUIRE(ed.open_project(h.dir / "Kept").ok());
+    const auto& n = ed.notifications();
+    std::size_t earlier = 0;
+    const editor::Editor::Notification* baked = nullptr;
+    const editor::Editor::Notification* shader = nullptr;
+    const editor::Editor::Notification* exported = nullptr;
+    const editor::Editor::Notification* imported = nullptr;
+    for (const auto& r : n) {
+        earlier += r.earlier ? 1 : 0;
+        if (r.text == "Baked lighting") baked = &r;
+        if (r.text == "Shader compile failed") shader = &r;
+        if (r.text == "Exported the game") exported = &r;
+        if (r.text == "Imported 3 models") imported = &r;
+    }
+    REQUIRE(baked);
+    REQUIRE(shader);
+    REQUIRE(exported);
+    REQUIRE(imported);
+    CHECK(earlier >= 4);
+    CHECK(baked->earlier);
+    CHECK(std::chrono::abs(baked->at - stamp) < std::chrono::milliseconds(2));
+    CHECK(shader->error);
+    CHECK(shader->count == 2);
+    REQUIRE(exported->actions.size() == 1); // Show in Folder comes back
+    CHECK(exported->actions[0].label == "Show in Folder");
+    CHECK(exported->file == (h.dir / "Kept" / "build").string());
+    CHECK(imported->actions.empty()); // its button needed the old session
+    CHECK(n.back().text == "Opened project Kept"); // this session's rows stay newest
+    CHECK_FALSE(n.back().earlier);
+    // Earlier rows are not unread, and a repeat groups into its earlier row.
+    CHECK(ed.unread_notification_errors() == 0);
+    ed.notify("Baked lighting");
+    CHECK(n.back().text == "Baked lighting");
+    CHECK(n.back().count == 2);
+    CHECK_FALSE(n.back().earlier);
+    h.frames(2); // the popup's Earlier sessions part draws when open; the status bar draws now
+    // Clear forgets it on disk too.
+    ed.clear_notifications();
+    ed.save_notification_history();
+    CHECK_FALSE(std::filesystem::exists(file));
+}
+
 TEST_CASE("studio notification history: messages are kept with their time and unread counts (ADR-1148, ADR-1199)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;

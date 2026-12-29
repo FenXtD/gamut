@@ -3462,12 +3462,19 @@ public:
         std::uint32_t count{1};
         std::vector<NotificationAction> actions; // empty: no buttons (ADR-1212, ADR-1446)
         std::chrono::system_clock::time_point first_at{}; // the first of the grouped repeats
+        std::string file;     // notify_file's file, so Show in Folder comes back after a restart
+        bool earlier{false};  // restored from an earlier session of this project (ADR-1522)
     };
     [[nodiscard]] const std::deque<Notification>& notifications() const noexcept { return notifications_; }
     [[nodiscard]] std::size_t unread_notifications() const noexcept { return unread_notifications_; }
     [[nodiscard]] std::size_t unread_notification_errors() const noexcept { return unread_notification_errors_; }
     void mark_notifications_read() noexcept { unread_notifications_ = unread_notification_errors_ = 0; }
     void clear_notifications() noexcept;
+    // The history is kept per project on this computer in .gamut/notifications.json (ADR-1522):
+    // written two seconds after it changes and when the project closes, read back when it opens
+    // (rows marked `earlier`; Show in Folder buttons come back, other buttons do not).
+    void save_notification_history();
+    void load_notification_history();
 
     // ---- Asset Store (asset_store.cpp, ADR-0174) ----
     // The store behind Window > Asset Store, created on first use with the network transport.
@@ -4956,6 +4963,8 @@ private:
     std::vector<std::string> status_messages_;
     std::deque<Notification> notifications_;
     std::size_t unread_notifications_{0}, unread_notification_errors_{0};
+    bool notifications_dirty_{false};
+    float notifications_save_in_{0.0f};
     void draw_notifications_button();
     std::string status_line_;
     double status_time_{0};
