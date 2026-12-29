@@ -8,8 +8,10 @@
 // project in .gamut/viewports.json (local, not part of the game).
 //
 // The main viewport keeps everything that needs the game: Play renders the game camera there,
-// and the transform gizmo, box selection, drag-and-drop placement and the terrain and tile
-// brushes work only in the main viewport. Extra views always show the editor camera.
+// and box selection, drag-and-drop placement and the terrain and tile brushes work only in the
+// main viewport. Extra views always show the editor camera. The transform gizmo (ADR-1514) is
+// drawn and dragged in every view: each view hit-tests its own camera, and a drag follows the
+// view whose click started it while the others show it moving.
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
 
@@ -59,6 +61,9 @@ struct Editor::ExtraViewports {
         std::uint64_t renders{0};
         std::uint64_t settings_revision{0}; // the main view's render settings it last copied
         bool failed{false};
+        math::Vec2 screen_origin{}, screen_size{}; // the image's screen rectangle (last drawn)
+        bool drawn{false};
+        bool gizmo_click{false}; // the current left click started a gizmo drag here
     };
     render::GpuContext* gpu{nullptr};
     View views[kExtraViewports];
@@ -103,6 +108,7 @@ void Editor::set_extra_viewport_open(int i, bool open) {
     ExtraViewports& x = extra_viewports();
     ExtraViewports::View& v = x.views[i];
     if (v.open == open) return;
+    if (!open && gizmo_click_view_ == i) gizmo_cancel(); // its drag has no pointer to follow
     if (open) {
         // A view opened for the first time starts on the main camera's focus point and zoom.
         if (v.renders == 0 && v.camera.target == EditorCamera{}.target && v.camera.distance == EditorCamera{}.distance) {
@@ -195,6 +201,18 @@ void Editor::frame_selected_in_extra_viewport(int i) {
 Entity Editor::pick_in_extra_viewport(int i, math::Vec2 pixel, math::Vec2 size) {
     if (!valid(i)) return kNullEntity;
     return with_extra_camera(i, [&] { return pick(pixel, size); });
+}
+
+std::optional<math::Vec2> Editor::extra_viewport_project(int i, math::Vec3 world, math::Vec2 size) {
+    if (!valid(i)) return std::nullopt;
+    return with_extra_camera(i, [&] { return gizmo_view(size).project(world); });
+}
+
+std::optional<std::array<float, 4>> Editor::extra_viewport_screen_rect(int i) const noexcept {
+    if (!valid(i) || !extra_viewports_ || !extra_viewports_->views[i].open || !extra_viewports_->views[i].drawn)
+        return std::nullopt;
+    const auto& v = extra_viewports_->views[i];
+    return std::array<float, 4>{v.screen_origin.x, v.screen_origin.y, v.screen_size.x, v.screen_size.y};
 }
 
 void Editor::set_extra_viewport_size(int i, std::uint32_t w, std::uint32_t h) {
@@ -449,17 +467,30 @@ void Editor::draw_extra_viewports() {
                 v.want_h = std::clamp(static_cast<std::uint32_t>(avail.y * fb), 1u, kMaxSide);
             }
             const ImVec2 origin = ImGui::GetCursorScreenPos();
-            if (v.target && v.renders > 0) ImGui::Image(ImTextureRef(ui::UiContext::texture_id(v.target)), avail);
-            else ImGui::InvisibleButton("##extra_view", avail);
+            if (v.target && v.renders > 0) {
+                ImGui::Image(ImTextureRef(ui::UiContext::texture_id(v.target)), avail);
+                ImGui::SetCursorScreenPos(origin);
+            }
+            // An item over the image owns left drags, so dragging a gizmo handle (or clicking) in a
+            // floating view does not move the window (ADR-1514).
+            ImGui::InvisibleButton("##extra_view", avail);
             const bool hovered = ImGui::IsItemHovered();
             ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 6, origin.y + 4), IM_COL32(230, 230, 230, 200),
                                                 viewport_view_name(v.camera.view));
             const ImGuiIO& io = ImGui::GetIO();
             const math::Vec2 size{avail.x, avail.y};
+            v.screen_origin = {origin.x, origin.y};
+            v.screen_size = size;
+            v.drawn = true;
+            // The transform gizmo takes clicks on its handles before picking and navigation.
+            with_extra_camera(i, [&] {
+                gizmo_viewport({origin.x, origin.y}, size, hovered, false, i);
+            });
+            if (gizmo_click_view_ == i) v.gizmo_click = true;
             if (play_state_ == PlayState::Editing || play_state_ == PlayState::Paused) {
                 if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) ImGui::SetWindowFocus();
                 // A click without a drag selects what is under the pointer (Ctrl/Shift adds).
-                if (hovered && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !io.KeyAlt &&
+                if (hovered && !v.gizmo_click && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !io.KeyAlt &&
                     ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 4.0f).x == 0.0f &&
                     ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 4.0f).y == 0.0f) {
                     const math::Vec2 px{io.MousePos.x - origin.x, io.MousePos.y - origin.y};
@@ -472,11 +503,13 @@ void Editor::draw_extra_viewports() {
                     frame_selected_in_extra_viewport(i);
             }
             const EditorCamera before = v.camera;
-            with_extra_camera(i, [&] { viewport_input(size, hovered); });
+            if (!v.gizmo_click) with_extra_camera(i, [&] { viewport_input(size, hovered); });
+            if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) v.gizmo_click = false;
             if (!ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle) &&
                 (before.view != v.camera.view))
                 save_extra_viewports();
         }
+        else v.drawn = false;
         ImGui::End();
         if (!open) set_extra_viewport_open(i, false);
         // Camera moves are saved when the drag ends, not every frame.

@@ -749,6 +749,10 @@ public:
     void frame_selected_in_extra_viewport(int index);
     // Entity under `pixel` (panel pixels from the top-left) of a `size` view seen by that camera.
     [[nodiscard]] scene::Entity pick_in_extra_viewport(int index, math::Vec2 pixel, math::Vec2 size);
+    // Where a world point lands in extra view `index` (pixels from its image's top-left) and the
+    // image's screen rectangle {x, y, w, h} from the last frame it was drawn (ADR-1514).
+    [[nodiscard]] std::optional<math::Vec2> extra_viewport_project(int index, math::Vec3 world, math::Vec2 size);
+    [[nodiscard]] std::optional<std::array<float, 4>> extra_viewport_screen_rect(int index) const noexcept;
     // Fixes the render size (headless tests); 0 x 0 follows the panel again.
     void set_extra_viewport_size(int index, std::uint32_t w, std::uint32_t h);
     // The last rendered frame (null before the first render).
@@ -4839,7 +4843,11 @@ private:
     math::Vec3 surface_snap_pivot(const SurfaceSnapHit& hit, math::Vec3 pivot);
     gizmo::DrawList gizmo_draw_;
     void apply_gizmo_delta(const gizmo::Delta& d);
-    void gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool hovered, bool painting);
+    void gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool hovered, bool painting, int view = -1);
+    // Which viewport's click started the current gizmo drag (-1 main, 0..2 extra, ADR-1514).
+    static constexpr int kNoGizmoView = -2;
+    int gizmo_click_view_{kNoGizmoView};
+    gizmo::Handle extra_gizmo_hot_[kExtraViewports]{};
     struct SplineDrag {
         Uuid entity;
         int index{0};

@@ -8,6 +8,7 @@
 
 #include <imgui.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 
@@ -180,4 +181,95 @@ TEST_CASE("editor: extra viewports are remembered per project (ADR-1065)") {
     CHECK(std::isfinite(ed.extra_viewport_camera(0)->distance));
     ed.set_extra_viewport_open(0, false);
     CHECK_FALSE(sfs::exists(file));
+}
+
+TEST_CASE("editor: the transform gizmo drags in an extra viewport with that view's camera (ADR-1514)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Gizmo", "Gizmo", "empty").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    const Entity cube = ed.create_entity(editor::Primitive::Cube);
+    ed.active_scene().world().get<Transform>(cube)->position = {4, 0.5f, -3};
+    ed.active_scene().update_transforms();
+    ed.select(cube);
+    ed.gizmo_settings().mode = editor::gizmo::Mode::Translate;
+    ed.gizmo_settings().snap = false;
+    const editor::EditorCamera main_before = ed.editor_camera();
+
+    ed.set_extra_viewport_open(0, true);
+    ed.set_extra_viewport_view(0, editor::ViewportView::Top);
+    editor::EditorCamera c = *ed.extra_viewport_camera(0);
+    c.target = {4, 0.5f, -3};
+    c.distance = 10.0f; // ten metres of ground from top to bottom
+    ed.set_extra_viewport_camera(0, c);
+    h.frames(3);
+    const auto rect = ed.extra_viewport_screen_rect(0);
+    REQUIRE(rect);
+    const math::Vec2 size{(*rect)[2], (*rect)[3]};
+    REQUIRE(size.x > 100.0f);
+    REQUIRE(size.y > 100.0f);
+    const auto pivot = ed.extra_viewport_project(0, {4, 0.5f, -3}, size);
+    const auto along_x = ed.extra_viewport_project(0, {5, 0.5f, -3}, size);
+    REQUIRE(pivot);
+    REQUIRE(along_x);
+    math::Vec2 dir{along_x->x - pivot->x, along_x->y - pivot->y};
+    const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+    REQUIRE(len > 1.0f);
+    const float px_per_m = len;
+    dir = {dir.x / len, dir.y / len};
+    // A point on the X arrow, in screen space.
+    const float hx = (*rect)[0] + pivot->x + dir.x * 60.0f, hy = (*rect)[1] + pivot->y + dir.y * 60.0f;
+
+    ImGuiIO& io = ImGui::GetIO();
+    const std::size_t undo_before = ed.undo_stack().position();
+    // A click on the handle without moving neither moves the cube nor changes the selection.
+    io.AddMousePosEvent(hx, hy);
+    h.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    h.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    h.frames(1);
+    CHECK(ed.selected() == cube);
+    CHECK(ed.active_scene().world().get<Transform>(cube)->position.x == doctest::Approx(4.0f));
+    CHECK(ed.undo_stack().position() == undo_before);
+
+    // Dragging the X arrow 80 pixels moves the cube along X only, by what the Top view shows.
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    h.frames(1);
+    for (int k = 1; k <= 4; ++k) {
+        io.AddMousePosEvent(hx + dir.x * 20.0f * float(k), hy + dir.y * 20.0f * float(k));
+        h.frames(1);
+    }
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    h.frames(1);
+    io.AddMousePosEvent(-1000, -1000);
+    h.frames(1);
+    const math::Vec3 moved = ed.active_scene().world().get<Transform>(cube)->position;
+    MESSAGE("moved to x=" << moved.x << " (expected " << 4.0f + 80.0f / px_per_m << ")");
+    CHECK(moved.x == doctest::Approx(4.0f + 80.0f / px_per_m).epsilon(0.05));
+    CHECK(moved.y == doctest::Approx(0.5f));
+    CHECK(moved.z == doctest::Approx(-3.0f));
+    CHECK(ed.selected() == cube);
+    REQUIRE(ed.undo_stack().position() == undo_before + 1);
+    // The main camera is untouched, and one undo puts the cube back.
+    CHECK(ed.editor_camera().target == main_before.target);
+    CHECK(ed.editor_camera().view == main_before.view);
+    ed.undo();
+    CHECK(ed.active_scene().world().get<Transform>(cube)->position.x == doctest::Approx(4.0f));
+
+    // Closing the view in the middle of a drag cancels it.
+    io.AddMousePosEvent(hx, hy);
+    h.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    h.frames(1);
+    io.AddMousePosEvent(hx + dir.x * 40.0f, hy + dir.y * 40.0f);
+    h.frames(1);
+    ed.set_extra_viewport_open(0, false);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    io.AddMousePosEvent(-1000, -1000);
+    h.frames(1);
+    CHECK(ed.active_scene().world().get<Transform>(cube)->position.x == doctest::Approx(4.0f));
+    CHECK(ed.undo_stack().position() == undo_before);
 }

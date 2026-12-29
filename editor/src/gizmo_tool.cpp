@@ -181,6 +181,7 @@ void Editor::gizmo_release() {
     gizmo_before_.clear();
     gizmo_targets_.clear();
     gizmo_active_.reset();
+    gizmo_click_view_ = kNoGizmoView;
     vertex_snap_point_.reset();
 }
 
@@ -193,6 +194,7 @@ void Editor::gizmo_cancel() {
     gizmo_before_.clear();
     gizmo_targets_.clear();
     gizmo_active_.reset();
+    gizmo_click_view_ = kNoGizmoView;
     vertex_snap_point_.reset();
 }
 
@@ -210,34 +212,46 @@ void Editor::gizmo_shortcuts() {
         gizmo_.space = gizmo_.space == gizmo::Space::World ? gizmo::Space::Local : gizmo::Space::World;
 }
 
-void Editor::gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool hovered, bool painting) {
+void Editor::gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool hovered, bool painting, int view) {
+    // `view` is -1 for the main viewport or an extra viewport's index (ADR-1514); each keeps its
+    // own hovered handle, and a drag is driven only by the view whose click started it.
+    gizmo::Handle& hot = view < 0 ? gizmo_hot_ : extra_gizmo_hot_[view];
     ImGuiIO& io = ImGui::GetIO();
     const math::Vec2 mouse{io.MousePos.x - origin.x, io.MousePos.y - origin.y};
     if (play_state_ != PlayState::Editing) {
         gizmo_cancel();
-        gizmo_hot_ = gizmo::Handle::None;
+        hot = gizmo::Handle::None;
         return;
     }
-    if (gizmo_active_) {
+    // API drags (tests, tools) have no view; the main viewport lets Escape cancel them.
+    const bool owns = gizmo_click_view_ == view || (view < 0 && gizmo_click_view_ == kNoGizmoView);
+    if (gizmo_active_ && owns) {
         // Drags started through the API (tests, tools) are driven by their caller; only a drag
         // started by a viewport click follows the mouse.
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             gizmo_cancel();
-        } else if (gizmo_consumed_click_) {
+        } else if (gizmo_click_view_ == view) {
             vertex_snap_held_ = ImGui::IsKeyDown(ImGuiKey_V);
             surface_snap_held_ = io.KeyCtrl && io.KeyShift;
             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) gizmo_drag(mouse, size, io.KeyCtrl && !io.KeyShift);
             else gizmo_release();
         }
-    } else {
+    } else if (!gizmo_active_) {
         // Alt over a handle duplicates the selection and drags the copies (Unreal and Unity's
         // Alt+drag / Ctrl+D-and-move); Alt anywhere else still orbits.
         const bool usable = hovered && !painting && !ImGui::IsMouseDown(ImGuiMouseButton_Right) &&
                             !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
-        gizmo_hot_ = usable ? gizmo_hover(mouse, size) : gizmo::Handle::None;
-        if (usable && gizmo_hot_ != gizmo::Handle::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        hot = usable ? gizmo_hover(mouse, size) : gizmo::Handle::None;
+        if (usable && hot != gizmo::Handle::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             if (io.KeyAlt) duplicate_selected();
-            gizmo_consumed_click_ = gizmo_press(mouse, size);
+            const gizmo::Handle main_hot = gizmo_hot_;
+            const bool pressed = gizmo_press(mouse, size);
+            if (view >= 0) gizmo_hot_ = main_hot; // gizmo_press marks the main view's handle
+            if (pressed) {
+                gizmo_click_view_ = view;
+                hot = gizmo_active_->handle();
+            }
+            if (view < 0) gizmo_consumed_click_ = pressed;
         }
     }
 
@@ -245,7 +259,7 @@ void Editor::gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool hovered, bo
     const auto frame = gizmo_frame();
     if (!frame) return;
     gizmo_draw_.clear();
-    gizmo::build(gizmo_.mode, gizmo_view(size), *frame, gizmo_hot_, gizmo_active_ ? &*gizmo_active_ : nullptr, gizmo_draw_);
+    gizmo::build(gizmo_.mode, gizmo_view(size), *frame, gizmo_active_ && !owns ? gizmo::Handle::None : hot, gizmo_active_ ? &*gizmo_active_ : nullptr, gizmo_draw_);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(origin.x, origin.y), ImVec2(origin.x + size.x, origin.y + size.y), true);
     const auto at = [&](math::Vec2 p) { return ImVec2(origin.x + p.x, origin.y + p.y); };

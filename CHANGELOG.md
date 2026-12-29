@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Added: the transform gizmo works in Viewport 2-4 and Quad View: each view shows the handles for its own camera, and dragging one in any view moves the selection with one undo step; a left drag in a floating view no longer moves its window (ADR-1514).
 - Changed: MIMIC eyebrows differ left to right, with patchy density, a few short strays outside the band and some off-angle hairs (ADR-1513)
 - Changed: MIMIC fibre hair splits each lock into sub-clumps with their own sway, and fibre thickness varies log-normally with 8 % fine hairs (ADR-1512)
 - Changed: MIMIC nostrils are carved cavities in the template (refined zone, up to 5.5 mm deep) instead of a painted dimple, so every body and expression has real openings; the skin has 32,572 vertices; the review renderer micro-shadows deep cavities (ADR-1511).

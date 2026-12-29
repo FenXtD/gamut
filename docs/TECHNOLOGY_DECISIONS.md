@@ -16197,3 +16197,17 @@ Evidence: before-and-after brow close-ups under the portrait light: the brows di
 
 Consequences: The brows no longer reproduce the ADR-0616 layout point for point at default settings. Strays are grown like other brow hairs, so they follow the same surface placement.
 
+### ADR-1514: the transform gizmo in every viewport
+
+Status: Accepted
+
+Context: Quad View (ADR-1065) opens Top, Front and Right views next to the main viewport, but the transform gizmo was drawn and dragged only in the main one. The point of an orthographic view is to move things exactly along the two axes it shows, so with the gizmo missing there, Quad View was for looking only and every move went back to the perspective view. KNOWN_LIMITATIONS listed it.
+
+Decision: `Editor::gizmo_viewport` takes the view it runs for (-1 for the main viewport, 0..2 for an extra view). Each extra view calls it inside `with_extra_camera`, so hit-testing, drawing, snapping and vertex and surface snap use that view's camera through the existing `gizmo_view`. Each view keeps its own hovered handle (`extra_gizmo_hot_`), and `gizmo_click_view_` records which view's click started the drag: only that view follows the pointer, takes Escape or a right click to cancel, and releases; the other views draw the gizmo moving without a hover highlight. Drags started through the API keep their old behaviour (the main viewport may cancel them). Closing a view mid-drag cancels the drag. In the extra view the click that started a drag does not select or navigate. An `InvisibleButton` now covers the extra view's image, so a left drag starts on an item; before, a left drag in a floating view moved the window, which would have dragged the window instead of the handle. `extra_viewport_project` and `extra_viewport_screen_rect` expose a view's projection and on-screen rectangle for tools and tests.
+
+Alternatives considered: one shared hover state for all views (the main view's highlight flickers as the pointer crosses other views); letting whichever view is hovered drive an active drag (the drag would jump between cameras with different scales when the pointer crosses a view border); `ImGuiWindowFlags_NoMove` on the extra views (it would also stop moving a floating view by its title bar).
+
+Evidence: `gamut_editor_tests -tc="*transform gizmo drags*"` drives the real mouse through ImGui in a floating Top view, 480 x 267 pixels showing 10 m from top to bottom: a click on the X arrow without moving changes nothing and records no undo step; dragging the arrow 80 pixels moves the cube to x = 6.99626 (expected 6.99625 from the view's 26.7 pixels per metre), leaves y and z alone, keeps the selection, records one undo step and leaves the main camera alone; undo puts it back; closing the view mid-drag cancels it. `-tc="*extra viewport*,*Quad View*,*gizmo*,*Gizmo*"`: 12 test cases, 405 assertions pass.
+
+Consequences: Quad View and the extra views are usable for placing things, not just looking. Box selection, drag-and-drop placement, spline and plugin handles and the terrain and tile brushes are still main-viewport only.
+
