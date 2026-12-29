@@ -1681,8 +1681,7 @@ void Editor::draw_viewport() {
             if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kAssetPayload)) {
                 Uuid id;
                 std::memcpy(&id, p->Data, sizeof(Uuid));
-                if (const auto* rec = db_->find(id); rec && rec->kind == assets::AssetKind::Model) instantiate_asset(id);
-                else if (rec && rec->kind == assets::AssetKind::Prefab) instantiate_prefab(id);
+                (void)drop_asset_in_viewport(id);
             }
             ImGui::EndDragDropTarget();
         }

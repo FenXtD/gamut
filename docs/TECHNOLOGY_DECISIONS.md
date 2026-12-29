@@ -16225,3 +16225,17 @@ Evidence: before-and-after three-quarter, hairline close-up and back views with 
 
 Consequences: Card hair at close range is still cards: the fringe hangs as card ends a few millimetres off the skin, and most of the painted hairline lies under it. At a 2048² atlas the painted hairs are about one texel wide and read mostly as a soft tone; they resolve at 4096². The painted hairs follow a fixed up-and-back direction, which suits combed-back styles; under fringes they are hidden.
 
+### ADR-1516: box selection and asset drops in every viewport
+
+Status: Accepted
+
+Context: after ADR-1514 the extra views (Viewport 2-4, Quad View) could move things with the gizmo, but a left drag there did nothing and an asset dragged from the Assets panel could only be dropped on the main viewport, so selecting a row of objects from the Top view or placing a prop where a side view was looking still sent the user back to the main view.
+
+Decision: each extra view keeps a `box_selecting` flag like the main viewport's: a left press that is not on a gizmo handle and not an Alt orbit starts it, the rectangle from the press point (ImGui's `MouseClickedPos`) is drawn once the pointer has moved more than 4 pixels, and on release `box_select_in_extra_viewport` runs the existing `box_select` under that view's camera (Ctrl or Shift add). A click that does not move still selects one object as before. The invisible button over the view's image (ADR-1514) is a drag-and-drop target for `GAMUT_ASSET` payloads, and `Editor::drop_asset_in_viewport(asset, view)` (now also used by the main viewport) adds a model or prefab at that view's focus point by lending its camera target to `instantiate_asset` / `instantiate_prefab`, then restoring the main target; other asset kinds are ignored.
+
+Alternatives considered: placing drops under the pointer by ray-casting into the scene (better, but the main viewport also places at the focus point, and changing both belongs in its own decision); swapping in the whole extra camera for the drop (only the target is used, and swapping the camera would make the placement depend on unrelated state).
+
+Evidence: `gamut_editor_tests -tc="*box selection and asset drops*"`: with two cubes 4 m apart in a floating Top view, a real mouse drag around the first selects it alone; an additive box through the API adds the second; a prefab dropped on the Top view lands at its focus point (30, 40) as one undo step while the main camera stays put; a drop on the main viewport lands on the main focus point; an unknown asset is ignored. `-tc="*extra viewport*,*Quad View*"`: 4 test cases, 169 assertions pass.
+
+Consequences: an orthographic view can be used to select and place, not only to move. Spline and plugin handles and the terrain and tile brushes remain main-viewport only, and drops land on the focus point rather than under the pointer.
+

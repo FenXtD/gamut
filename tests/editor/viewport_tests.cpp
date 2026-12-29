@@ -273,3 +273,76 @@ TEST_CASE("editor: the transform gizmo drags in an extra viewport with that view
     CHECK(ed.active_scene().world().get<Transform>(cube)->position.x == doctest::Approx(4.0f));
     CHECK(ed.undo_stack().position() == undo_before);
 }
+
+TEST_CASE("editor: box selection and asset drops work in an extra viewport (ADR-1516)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Box", "Box", "empty").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    const Entity a = ed.create_entity(editor::Primitive::Cube);
+    const Entity b = ed.create_entity(editor::Primitive::Cube);
+    ed.active_scene().world().get<Transform>(a)->position = {4, 0.5f, -3};
+    ed.active_scene().world().get<Transform>(b)->position = {8, 0.5f, -3};
+    ed.active_scene().update_transforms();
+    ed.clear_selection();
+
+    ed.set_extra_viewport_open(0, true);
+    ed.set_extra_viewport_view(0, editor::ViewportView::Top);
+    editor::EditorCamera c = *ed.extra_viewport_camera(0);
+    c.target = {6, 0.5f, -3};
+    c.distance = 10.0f;
+    ed.set_extra_viewport_camera(0, c);
+    h.frames(3);
+    const auto rect = ed.extra_viewport_screen_rect(0);
+    REQUIRE(rect);
+    const math::Vec2 size{(*rect)[2], (*rect)[3]};
+    const auto pa = ed.extra_viewport_project(0, {4, 0.5f, -3}, size);
+    const auto pb = ed.extra_viewport_project(0, {8, 0.5f, -3}, size);
+    REQUIRE(pa);
+    REQUIRE(pb);
+    REQUIRE(pb->x - pa->x > 40.0f);
+
+    // A left drag around the first cube in the Top view selects it and not the other one.
+    ImGuiIO& io = ImGui::GetIO();
+    const float x0 = (*rect)[0] + pa->x - 30.0f, y0 = (*rect)[1] + pa->y - 30.0f;
+    const float x1 = (*rect)[0] + pa->x + 30.0f, y1 = (*rect)[1] + pa->y + 30.0f;
+    io.AddMousePosEvent(x0, y0);
+    h.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    h.frames(1);
+    io.AddMousePosEvent((x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
+    h.frames(1);
+    io.AddMousePosEvent(x1, y1);
+    h.frames(1);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    h.frames(1);
+    io.AddMousePosEvent(-1000, -1000);
+    h.frames(1);
+    REQUIRE(ed.selection().size() == 1);
+    CHECK(ed.selected() == a);
+    // The same through the API, additive: a box around the second cube adds it.
+    CHECK(ed.box_select_in_extra_viewport(0, {pb->x - 30, pb->y - 30}, {pb->x + 30, pb->y + 30}, size, true) == 1);
+    CHECK(ed.selection().size() == 2);
+
+    // A prefab dropped on the Top view lands on that view's focus point, as one undo step.
+    auto prefab = ed.create_prefab(b);
+    REQUIRE(prefab.ok());
+    c.target = {30, 0, 40};
+    ed.set_extra_viewport_camera(0, c);
+    const math::Vec3 main_target = ed.editor_camera().target;
+    const std::size_t undo_before = ed.undo_stack().position();
+    const Entity dropped = ed.drop_asset_in_viewport(prefab.value(), 0);
+    REQUIRE_FALSE(dropped.is_null());
+    const math::Vec3 at = ed.active_scene().world().get<Transform>(dropped)->position;
+    CHECK(at.x == doctest::Approx(30.0f));
+    CHECK(at.z == doctest::Approx(40.0f));
+    CHECK(ed.undo_stack().position() == undo_before + 1);
+    CHECK(ed.editor_camera().target == main_target); // the main camera is left alone
+    // The main viewport still drops on its own focus point; other asset kinds are ignored.
+    const Entity in_main = ed.drop_asset_in_viewport(prefab.value());
+    REQUIRE_FALSE(in_main.is_null());
+    CHECK(ed.active_scene().world().get<Transform>(in_main)->position.x == doctest::Approx(main_target.x));
+    CHECK(ed.drop_asset_in_viewport(Uuid::generate(), 0).is_null());
+}

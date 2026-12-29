@@ -8,8 +8,8 @@
 // project in .gamut/viewports.json (local, not part of the game).
 //
 // The main viewport keeps everything that needs the game: Play renders the game camera there,
-// and box selection, drag-and-drop placement and the terrain and tile brushes work only in the
-// main viewport. Extra views always show the editor camera. The transform gizmo (ADR-1514) is
+// and spline and plugin handles and the terrain and tile brushes work only in the main
+// viewport. Box selection and asset drops work in every view (ADR-1516). Extra views always show the editor camera. The transform gizmo (ADR-1514) is
 // drawn and dragged in every view: each view hit-tests its own camera, and a drag follows the
 // view whose click started it while the others show it moving.
 #include "gamut/editor/editor.hpp"
@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <utility>
@@ -64,6 +65,7 @@ struct Editor::ExtraViewports {
         math::Vec2 screen_origin{}, screen_size{}; // the image's screen rectangle (last drawn)
         bool drawn{false};
         bool gizmo_click{false}; // the current left click started a gizmo drag here
+        bool box_selecting{false}; // a left drag here is drawing a selection box (ADR-1516)
     };
     render::GpuContext* gpu{nullptr};
     View views[kExtraViewports];
@@ -206,6 +208,11 @@ Entity Editor::pick_in_extra_viewport(int i, math::Vec2 pixel, math::Vec2 size) 
 std::optional<math::Vec2> Editor::extra_viewport_project(int i, math::Vec3 world, math::Vec2 size) {
     if (!valid(i)) return std::nullopt;
     return with_extra_camera(i, [&] { return gizmo_view(size).project(world); });
+}
+
+std::size_t Editor::box_select_in_extra_viewport(int i, math::Vec2 a, math::Vec2 b, math::Vec2 size, bool additive) {
+    if (!valid(i)) return 0;
+    return with_extra_camera(i, [&] { return box_select(a, b, size, additive); });
 }
 
 std::optional<std::array<float, 4>> Editor::extra_viewport_screen_rect(int i) const noexcept {
@@ -474,6 +481,15 @@ void Editor::draw_extra_viewports() {
             // An item over the image owns left drags, so dragging a gizmo handle (or clicking) in a
             // floating view does not move the window (ADR-1514).
             ImGui::InvisibleButton("##extra_view", avail);
+            // Models and prefabs dragged from the Assets panel land on this view's focus point.
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("GAMUT_ASSET"); p && p->DataSize == sizeof(Uuid)) {
+                    Uuid id;
+                    std::memcpy(&id, p->Data, sizeof(Uuid));
+                    (void)drop_asset_in_viewport(id, i);
+                }
+                ImGui::EndDragDropTarget();
+            }
             const bool hovered = ImGui::IsItemHovered();
             ImGui::GetWindowDrawList()->AddText(ImVec2(origin.x + 6, origin.y + 4), IM_COL32(230, 230, 230, 200),
                                                 viewport_view_name(v.camera.view));
@@ -501,6 +517,29 @@ void Editor::draw_extra_viewports() {
                 }
                 if (hovered && !io.WantTextInput && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
                     frame_selected_in_extra_viewport(i);
+                // Box select (ADR-1516): a left drag that did not start on a gizmo handle (no Alt
+                // orbit). Ctrl/Shift add to the selection.
+                if (hovered && !v.gizmo_click && play_state_ == PlayState::Editing && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+                    !io.KeyAlt)
+                    v.box_selecting = true;
+                if (v.box_selecting && (v.gizmo_click || play_state_ != PlayState::Editing)) v.box_selecting = false;
+                const ImVec2 press = io.MouseClickedPos[ImGuiMouseButton_Left];
+                const float bdx = io.MousePos.x - press.x, bdy = io.MousePos.y - press.y;
+                const bool box_dragged = bdx * bdx + bdy * bdy > 16.0f;
+                if (v.box_selecting && box_dragged && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                    ImDrawList* bl = ImGui::GetWindowDrawList();
+                    const ImVec2 p0(std::min(press.x, io.MousePos.x), std::min(press.y, io.MousePos.y));
+                    const ImVec2 p1(std::max(press.x, io.MousePos.x), std::max(press.y, io.MousePos.y));
+                    bl->AddRectFilled(p0, p1, IM_COL32(90, 160, 255, 40));
+                    bl->AddRect(p0, p1, IM_COL32(90, 160, 255, 200));
+                }
+                if (v.box_selecting && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                    if (box_dragged)
+                        (void)box_select_in_extra_viewport(i, {press.x - origin.x, press.y - origin.y},
+                                                           {io.MousePos.x - origin.x, io.MousePos.y - origin.y}, size,
+                                                           io.KeyCtrl || io.KeyShift);
+                    v.box_selecting = false;
+                }
             }
             const EditorCamera before = v.camera;
             if (!v.gizmo_click) with_extra_camera(i, [&] { viewport_input(size, hovered); });

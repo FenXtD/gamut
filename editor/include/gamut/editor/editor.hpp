@@ -753,6 +753,9 @@ public:
     // image's screen rectangle {x, y, w, h} from the last frame it was drawn (ADR-1514).
     [[nodiscard]] std::optional<math::Vec2> extra_viewport_project(int index, math::Vec3 world, math::Vec2 size);
     [[nodiscard]] std::optional<std::array<float, 4>> extra_viewport_screen_rect(int index) const noexcept;
+    // Selects what lies inside the rectangle from `a` to `b` (pixels in a `size` view) as seen by
+    // extra view `index`, as a left drag there does (ADR-1516). Returns how many were added.
+    std::size_t box_select_in_extra_viewport(int index, math::Vec2 a, math::Vec2 b, math::Vec2 size, bool additive);
     // Fixes the render size (headless tests); 0 x 0 follows the panel again.
     void set_extra_viewport_size(int index, std::uint32_t w, std::uint32_t h);
     // The last rendered frame (null before the first render).
@@ -1062,6 +1065,9 @@ public:
                                                                                          std::size_t limit = 8);
     // Adds a model asset (glTF) as a new entity tree.
     scene::Entity instantiate_asset(const Uuid& asset);
+    // An asset dropped on a viewport (ADR-1516): a model or prefab is added at that view's focus
+    // point (`view` -1 is the main viewport, 0..2 an extra view); other kinds are ignored.
+    scene::Entity drop_asset_in_viewport(const Uuid& asset, int view = -1);
     // Replaces every top-level selected object with an instance of model or prefab `asset` at the
     // same parent, Hierarchy position and local transform (ADR-1244). One undo step; the new
     // objects become the selection. Parts of another prefab instance are skipped. Returns how many.
