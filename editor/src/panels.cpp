@@ -1681,7 +1681,8 @@ void Editor::draw_viewport() {
             if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kAssetPayload)) {
                 Uuid id;
                 std::memcpy(&id, p->Data, sizeof(Uuid));
-                (void)drop_asset_in_viewport(id);
+                const ImVec2 m = ImGui::GetMousePos();
+                (void)drop_asset_in_viewport(id, -1, math::Vec2{m.x - img_origin.x, m.y - img_origin.y}, {img_size.x, img_size.y});
             }
             ImGui::EndDragDropTarget();
         }

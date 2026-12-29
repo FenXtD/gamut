@@ -1065,9 +1065,14 @@ public:
                                                                                          std::size_t limit = 8);
     // Adds a model asset (glTF) as a new entity tree.
     scene::Entity instantiate_asset(const Uuid& asset);
-    // An asset dropped on a viewport (ADR-1516): a model or prefab is added at that view's focus
-    // point (`view` -1 is the main viewport, 0..2 an extra view); other kinds are ignored.
-    scene::Entity drop_asset_in_viewport(const Uuid& asset, int view = -1);
+    // An asset dropped on a viewport (ADR-1516, ADR-1517): a model or prefab is added where the
+    // pointer is (`pixel` in a `size` view; `view` -1 is the main viewport, 0..2 an extra view).
+    // In 3D its bounds rest on the mesh or terrain under the pointer, or on the ground plane
+    // (y = 0) when nothing is hit; in 2D it goes to the pointer's world point. Without a pixel,
+    // or when the pointer looks at the sky, it lands on the view's focus point. One undo step;
+    // other asset kinds are ignored.
+    scene::Entity drop_asset_in_viewport(const Uuid& asset, int view = -1, std::optional<math::Vec2> pixel = std::nullopt,
+                                         math::Vec2 size = {});
     // Replaces every top-level selected object with an instance of model or prefab `asset` at the
     // same parent, Hierarchy position and local transform (ADR-1244). One undo step; the new
     // objects become the selection. Parts of another prefab instance are skipped. Returns how many.

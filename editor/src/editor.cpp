@@ -1031,22 +1031,6 @@ Entity Editor::instantiate_asset(const Uuid& asset) {
     return root;
 }
 
-Entity Editor::drop_asset_in_viewport(const Uuid& asset, int view) {
-    if (!db_) return kNullEntity;
-    const assets::AssetRecord* rec = db_->find(asset);
-    if (!rec || (rec->kind != assets::AssetKind::Model && rec->kind != assets::AssetKind::Prefab)) return kNullEntity;
-    const auto place = [&] { return rec->kind == assets::AssetKind::Model ? instantiate_asset(asset) : instantiate_prefab(asset); };
-    if (view >= 0 && view < kExtraViewports && extra_viewport_open(view)) {
-        const EditorCamera* c = extra_viewport_camera(view);
-        const math::Vec3 main_target = camera_.target;
-        camera_.target = c->target; // both place at the camera target
-        const Entity e = place();
-        camera_.target = main_target;
-        return e;
-    }
-    return place();
-}
-
 // ---- prefabs -------------------------------------------------------------------------------------
 
 PrefabLoader Editor::prefab_loader() const {

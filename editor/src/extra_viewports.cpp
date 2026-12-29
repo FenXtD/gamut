@@ -481,12 +481,13 @@ void Editor::draw_extra_viewports() {
             // An item over the image owns left drags, so dragging a gizmo handle (or clicking) in a
             // floating view does not move the window (ADR-1514).
             ImGui::InvisibleButton("##extra_view", avail);
-            // Models and prefabs dragged from the Assets panel land on this view's focus point.
+            // Models and prefabs dragged from the Assets panel land under the pointer (ADR-1517).
             if (ImGui::BeginDragDropTarget()) {
                 if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("GAMUT_ASSET"); p && p->DataSize == sizeof(Uuid)) {
                     Uuid id;
                     std::memcpy(&id, p->Data, sizeof(Uuid));
-                    (void)drop_asset_in_viewport(id, i);
+                    const ImVec2 m = ImGui::GetMousePos();
+                    (void)drop_asset_in_viewport(id, i, math::Vec2{m.x - origin.x, m.y - origin.y}, {avail.x, avail.y});
                 }
                 ImGui::EndDragDropTarget();
             }

@@ -40,6 +40,9 @@ public:
     explicit UndoStack(std::size_t limit = 256) : limit_(limit) {}
     // Records an already-applied command.
     void push(SceneCommand command);
+    // Replaces the newest applied command's after-states (an edit adjusted right after it was
+    // recorded, ADR-1517). False when there is nothing to amend.
+    bool amend_last_after(std::vector<EntityState> after);
     [[nodiscard]] bool can_undo() const noexcept { return position_ > 0; }
     [[nodiscard]] bool can_redo() const noexcept { return position_ < commands_.size(); }
     [[nodiscard]] Status undo(scene::Scene& scene);

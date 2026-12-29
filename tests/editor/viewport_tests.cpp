@@ -346,3 +346,85 @@ TEST_CASE("editor: box selection and asset drops work in an extra viewport (ADR-
     CHECK(ed.active_scene().world().get<Transform>(in_main)->position.x == doctest::Approx(main_target.x));
     CHECK(ed.drop_asset_in_viewport(Uuid::generate(), 0).is_null());
 }
+
+TEST_CASE("editor: a dropped asset lands under the pointer, resting on the surface there (ADR-1517)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Drop", "Drop", "empty").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.active_scene();
+    // A 40 m floor with its top at y = 0 and a 2 m crate on it; a unit cube prefab to drop.
+    const Entity floor = ed.create_entity(editor::Primitive::Cube);
+    s.world().get<Transform>(floor)->position = {0, -0.5f, 0};
+    s.world().get<Transform>(floor)->scale = {40, 1, 40};
+    const Entity crate = ed.create_entity(editor::Primitive::Cube);
+    s.world().get<Transform>(crate)->position = {6, 1, 0};
+    s.world().get<Transform>(crate)->scale = {2, 2, 2};
+    const Entity unit = ed.create_entity(editor::Primitive::Cube);
+    s.world().get<Transform>(unit)->position = {0, 50, 0};
+    s.update_transforms();
+    auto prefab = ed.create_prefab(unit);
+    REQUIRE(prefab.ok());
+
+    ed.set_extra_viewport_open(0, true);
+    ed.set_extra_viewport_view(0, editor::ViewportView::Top);
+    editor::EditorCamera c = *ed.extra_viewport_camera(0);
+    c.target = {3, 0, 0};
+    c.distance = 30.0f;
+    ed.set_extra_viewport_camera(0, c);
+    h.frames(2);
+    const auto rect = ed.extra_viewport_screen_rect(0);
+    REQUIRE(rect);
+    const math::Vec2 size{(*rect)[2], (*rect)[3]};
+    const auto px = [&](math::Vec3 w) {
+        const auto p = ed.extra_viewport_project(0, w, size);
+        REQUIRE(p);
+        return *p;
+    };
+
+    // On the floor: the cube's bottom sits on y = 0 where the pointer is.
+    const std::size_t undo_before = ed.undo_stack().position();
+    const Entity a = ed.drop_asset_in_viewport(prefab.value(), 0, px({-4, 0, 3}), size);
+    REQUIRE_FALSE(a.is_null());
+    math::Vec3 p = s.world().get<Transform>(a)->position;
+    CHECK(p.x == doctest::Approx(-4.0f).epsilon(0.02));
+    CHECK(p.z == doctest::Approx(3.0f).epsilon(0.02));
+    CHECK(p.y == doctest::Approx(0.5f).epsilon(0.001));
+    CHECK(ed.undo_stack().position() == undo_before + 1);
+    // Undo removes it; redo brings it back where it rested, not where it was first placed.
+    ed.undo();
+    CHECK(s.find(s.uuid(a)).is_null());
+    ed.redo();
+    bool found = false;
+    s.world().each<Transform>([&](Entity, const Transform& t) {
+        if (std::abs(t.position.x + 4.0f) < 0.1f && std::abs(t.position.z - 3.0f) < 0.1f) {
+            found = true;
+            CHECK(t.position.y == doctest::Approx(0.5f).epsilon(0.001));
+        }
+    });
+    CHECK(found);
+
+    // On the crate: it rests on the crate's top at y = 2.
+    const Entity b = ed.drop_asset_in_viewport(prefab.value(), 0, px({6, 2, 0}), size);
+    REQUIRE_FALSE(b.is_null());
+    p = s.world().get<Transform>(b)->position;
+    CHECK(p.x == doctest::Approx(6.0f).epsilon(0.02));
+    CHECK(p.y == doctest::Approx(2.5f).epsilon(0.001));
+
+    // Past the floor's edge nothing is hit: the ground plane y = 0 catches it.
+    editor::EditorCamera far = c;
+    far.target = {60, 0, 0};
+    ed.set_extra_viewport_camera(0, far);
+    const Entity d = ed.drop_asset_in_viewport(prefab.value(), 0, px({65, 0, 0}), size);
+    REQUIRE_FALSE(d.is_null());
+    p = s.world().get<Transform>(d)->position;
+    CHECK(p.x == doctest::Approx(65.0f).epsilon(0.02));
+    CHECK(p.y == doctest::Approx(0.5f).epsilon(0.001));
+
+    // Without a pointer position it still lands on the view's focus point.
+    const Entity f = ed.drop_asset_in_viewport(prefab.value(), 0);
+    REQUIRE_FALSE(f.is_null());
+    CHECK(s.world().get<Transform>(f)->position.x == doctest::Approx(60.0f));
+}

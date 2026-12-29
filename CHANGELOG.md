@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: a model or prefab dragged onto any viewport lands under the pointer with its bounds resting on the mesh or terrain there, or on the ground plane when nothing is hit, instead of at the camera's focus point (ADR-1517).
 - Added: box selection and dropping models and prefabs from the Assets panel work in Viewport 2-4 and Quad View; a drop lands on that view's focus point (ADR-1516).
 - Changed: MIMIC hair cards bake clumped, depth-shadowed strands with staggered roots, and the skin paints single fine hairs along the hairline instead of a smooth tone (ADR-1515)
 - Added: the transform gizmo works in Viewport 2-4 and Quad View: each view shows the handles for its own camera, and dragging one in any view moves the selection with one undo step; a left drag in a floating view no longer moves its window (ADR-1514).

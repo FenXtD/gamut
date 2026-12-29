@@ -84,6 +84,12 @@ void UndoStack::push(SceneCommand command) {
     position_ = commands_.size();
 }
 
+bool UndoStack::amend_last_after(std::vector<EntityState> after) {
+    if (position_ == 0 || position_ != commands_.size()) return false;
+    commands_.back().after = std::move(after);
+    return true;
+}
+
 Status UndoStack::undo(scene::Scene& scene) {
     if (!can_undo()) return {};
     const SceneCommand& c = commands_[position_ - 1];

@@ -16239,3 +16239,17 @@ Evidence: `gamut_editor_tests -tc="*box selection and asset drops*"`: with two c
 
 Consequences: an orthographic view can be used to select and place, not only to move. Spline and plugin handles and the terrain and tile brushes remain main-viewport only, and drops land on the focus point rather than under the pointer.
 
+### ADR-1517: dropped assets land under the pointer
+
+Status: Accepted
+
+Context: a model or prefab dragged from the Assets panel onto a viewport was added at the camera's focus point, wherever the pointer was, and usually half inside the floor or floating, so every drop was followed by a gizmo move. Unreal and Unity place a dropped asset where the pointer is, resting on the surface under it. ADR-1516 had listed the focus-point placement as a limitation of the extra views; the main viewport had it too.
+
+Decision: `Editor::drop_asset_in_viewport(asset, view, pixel, size)` takes the pointer position in the view. In 3D it casts the view camera's ray through `raycast_surfaces` (the mesh and terrain ray used by surface snapping, ADR-0960); when nothing is hit and the ray points down it uses the ground plane y = 0. The asset is instantiated at that point (by lending it as the camera target, as before), then slid along the hit normal until the lowest point of its world bounds against the surface touches the plane through the hit, the same support-point rule surface snapping uses. The move is folded into the single "Add" undo step through a new `UndoStack::amend_last_after`, so redo restores the resting position. In 2D the asset goes to the pointer's world point. Without a pointer position, or when the ray hits nothing and points at the sky, it falls back to the view's focus point. The main viewport and every extra view pass the pointer.
+
+Alternatives considered: placing the pivot on the surface (Unity's default; a model whose pivot is at its centre ends up half buried); dropping onto colliders through the physics world (Studio has no edit-mode physics world, and visible meshes are what the user aims at); a separate undo step for the settle (two steps for one drop).
+
+Evidence: `gamut_editor_tests -tc="*dropped asset*"`: in a Top view over a 40 m floor whose top is at y = 0, a unit-cube prefab dropped at (-4, 3) lands at x = -4, z = 3, y = 0.5 as one undo step; undo removes it and redo brings it back at y = 0.5; dropped on a 2 m crate it rests at y = 2.5; past the floor's edge the ground plane puts it at y = 0.5; with no pointer it lands on the view's focus point. `-tc="*extra viewport*,*Quad View*,*dropped asset*"`: 5 test cases, 200 assertions pass.
+
+Consequences: drops need no follow-up move in the common case. The object is not rotated to the surface normal (it keeps the prefab's or model's rotation), and on a slope the box corner touches the plane through the hit, not the slope itself.
+
