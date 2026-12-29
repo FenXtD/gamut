@@ -8,6 +8,7 @@
 #include <chrono>
 #include <unordered_map>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 using namespace gamut;
@@ -830,4 +831,77 @@ TEST_CASE("groom sim (ADR-1497): a full scalp under wind keeps its wisps apart, 
     CHECK(d == 0.0f);
     CHECK(on.self_overlap < 0.003f); // less than one radius of overlap left anywhere
     run(0, nullptr);
+}
+
+// --- ADR-1499: self-collision candidate list -------------------------------------------------------
+
+TEST_CASE("groom sim (ADR-1499): the self-collision list gives the same hair, bit for bit, as searching every pass") {
+    const Layer layer = scalp_layer();
+    jobs::JobSystem jobs(2);
+    // A head that turns hard and stops, under wind: the list is built, outrun, given up on while
+    // the hair thrashes, and taken up again once it calms.
+    const auto run = [&](bool list, jobs::JobSystem* js, SimStats* stats) {
+        GuideSim sim;
+        sim.reset(layer, Attachment{{0, 1.6f, 0}, {}, 1.0f});
+        SimSettings w;
+        w.wind = {4, 0, 0};
+        w.wind_turbulence = 0;
+        w.self_collision = 1.0f;
+        w.self_radius = 0.003f;
+        w.self_friction = 0.3f;
+        w.self_list = list;
+        double ms = 0;
+        for (int i = 0; i < 300; ++i) {
+            const float t = static_cast<float>(i) / 60.0f;
+            const float yaw = t > 1.5f && t < 2.0f ? 2.5f * std::sin((t - 1.5f) * 2.0f * kPi) : 0.0f;
+            const Attachment at{{0, 1.6f, 0}, Quat::axis_angle({0, 1, 0}, yaw), 1.0f};
+            const auto t0 = std::chrono::steady_clock::now();
+            sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1), {}, js);
+            ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        }
+        *stats = sim.stats();
+        MESSAGE("list " << list << (js ? " jobs" : "") << ": " << stats->self_list_builds << " searches, "
+                        << stats->self_contacts << " contacts, " << ms / 300 << " ms/frame");
+        return std::vector<Vec3>(sim.positions().begin(), sim.positions().end());
+    };
+    SimStats plain{}, listed{}, plain_jobs{}, listed_jobs{};
+    const std::vector<Vec3> a = run(false, nullptr, &plain);
+    const std::vector<Vec3> b = run(true, nullptr, &listed);
+    const std::vector<Vec3> c = run(false, &jobs, &plain_jobs);
+    const std::vector<Vec3> d = run(true, &jobs, &listed_jobs);
+    REQUIRE(a.size() == b.size());
+    REQUIRE(a.size() == c.size());
+    REQUIRE(a.size() == d.size());
+    bool same = true;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        same = same && std::memcmp(&a[i], &b[i], sizeof(Vec3)) == 0 && std::memcmp(&a[i], &c[i], sizeof(Vec3)) == 0 &&
+               std::memcmp(&a[i], &d[i], sizeof(Vec3)) == 0;
+    CHECK(same);
+    CHECK(plain.self_contacts > 0);
+    CHECK(listed.self_contacts == plain.self_contacts);
+    CHECK(listed.self_overlap == plain.self_overlap);
+    // Searching every pass searches 300 times; the list, a fraction of that.
+    CHECK(plain.self_list_builds == 300);
+    CHECK(listed.self_list_builds < 150);
+    CHECK(listed_jobs.self_list_builds == listed.self_list_builds);
+}
+
+TEST_CASE("groom sim (ADR-1499): a calm groom keeps its self-collision list") {
+    const Layer layer = scalp_layer();
+    const Attachment at{{0, 1.6f, 0}, {}, 1.0f};
+    GuideSim sim;
+    sim.reset(layer, at);
+    SimSettings w;
+    w.wind = {6, 0, 0};
+    w.wind_turbulence = 0;
+    w.self_collision = 1.0f;
+    w.self_radius = 0.003f;
+    for (int i = 0; i < 240; ++i)
+        sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1));
+    const std::uint32_t settled = sim.stats().self_list_builds;
+    for (int i = 0; i < 120; ++i)
+        sim.step(1.0f / 60.0f, at, w, std::span(&kHead, 1));
+    MESSAGE(settled << " searches to settle, " << sim.stats().self_list_builds - settled << " in the next 120 passes");
+    CHECK(sim.stats().self_contacts > 0);
+    CHECK(sim.stats().self_list_builds - settled <= 4);
 }

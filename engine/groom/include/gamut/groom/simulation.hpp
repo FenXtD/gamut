@@ -82,6 +82,9 @@ struct SimSettings {
     float self_collision{0.0f}; // 0..1 of the overlap removed per pass (0 = off)
     float self_radius{0.003f};  // metres
     float self_friction{0.0f};  // 0..1 of the sliding velocity between touching wisps removed
+    // Keep the self-collision candidate pairs between passes while the hair is calm (ADR-1499).
+    // The contacts are the same either way (bit for bit); off searches the grid every pass.
+    bool self_list{true};
     std::uint32_t substeps{2};       // per 1/60 s, fixed length whatever the frame rate (ADR-1000)
     std::uint32_t iterations{2};
     bool kinematic{false};           // follow the rest pose exactly (cheap: lashes, brows, far LOD)
@@ -97,6 +100,9 @@ struct SimStats {
     // and the deepest overlap left after it (metres below the target distance).
     std::uint32_t self_contacts{0};
     float self_overlap{0};
+    // Grid searches for self-collision candidates since the sim was made (ADR-1499); the 1/60 s
+    // passes between them reuse the cached list.
+    std::uint32_t self_list_builds{0};
     float max_stretch{0};   // worst |length / rest - 1| after the last step
     float max_penetration{0}; // worst collider penetration after the last step (metres)
     bool reset{false};      // the last step teleported back to rest
@@ -197,22 +203,45 @@ private:
         math::Vec3 n;       // the side b is kept on, from a
     };
     std::vector<math::Vec3> self_last_;     // positions after the last self-collision pass
-    std::vector<float> seg_move_;           // per segment: motion since then
-    std::vector<math::Vec3> seg_mid_;       // per segment: midpoint
-    std::vector<float> seg_half_;           // per segment: half its length
+    struct Seg {                            // per segment, packed for the pair tests (ADR-1499)
+        math::Vec3 mid;                     // midpoint
+        float half;                         // half its length
+        math::Vec3 lo, hi;                  // its box
+        float move;                         // motion since the last pass
+        std::uint32_t g;                    // guide
+        std::uint32_t pt;                   // end point index
+        std::uint8_t mov;                   // can move
+    };
+    std::vector<Seg> seg_;
     std::vector<int> seg_cell_;             // per segment: its hash grid cell (x, y, z)
-    std::vector<std::uint32_t> seg_pt_, seg_g_; // per segment: end point index, guide
-    std::vector<std::uint8_t> seg_mov_;     // per segment: can move
     std::vector<SegPair> pairs_;            // collide_guides scratch
     std::vector<std::vector<SegPair>> block_pairs_; // per search block
+    // Self-collision candidate pairs, a Verlet list kept while no segment moved further than the
+    // skin since it was built (ADR-1499).
+    struct CandPair {
+        std::uint32_t a, b; // segments, a < b
+    };
+    std::vector<CandPair> cand_;
+    std::vector<std::vector<CandPair>> block_cand_; // per grid search block
+    std::vector<math::Vec3> cand_ref_;              // positions when the list was built
+    std::uint32_t cand_per_{0};
+    std::vector<float> seg_margin_;  // per segment: cand_allow_ + cand_skin_
+    std::vector<float> margin_sort_; // scratch
+    std::vector<float> cand_skin_;   // per segment: how far its ends may stray from cand_ref_
+    float cand_reach_{0};
+    std::uint32_t cand_age_{0};     // passes the list has served
+    std::uint32_t cand_hurry_{0};   // passes searched without a list in a row
+    std::vector<float> cand_allow_; // per segment: the motion the list allows for
+    std::uint32_t self_rebuilds_{0};
     std::vector<std::uint32_t> seg_key_, bucket_, seg_fill_;
     struct Slot { // a segment, with what the pair search reads, in hash bucket order
         int x, y, z;     // grid cell
         std::uint32_t q; // segment
         math::Vec3 mid;
-        float half, move;
-        std::uint32_t g, pt;
-        std::uint8_t mov;
+        float half;
+        std::uint32_t g;
+        float allow, skin; // the Verlet list margins (ADR-1499)
+        std::uint8_t wide; // searches its own wider neighbourhood
     };
     std::vector<Slot> slot_; // segments in hash bucket order // spatial hash scratch
     std::vector<math::Vec3> self_fix_;      // per point: accumulated correction

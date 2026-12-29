@@ -557,6 +557,7 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
 
     stats_ = {};
     stats_.self_contacts = self_contacts_;
+    stats_.self_list_builds = self_rebuilds_;
     stats_.self_overlap = self_overlap_;
     stats_.guides = guides_;
     stats_.points = static_cast<std::uint32_t>(pos_.size());
@@ -911,6 +912,20 @@ std::uint32_t cell_hash(int x, int y, int z) noexcept {
            (static_cast<std::uint32_t>(z) * 83492791u);
 }
 
+// Self-collision Verlet list margins (ADR-1499), from each segment's motion in the pass the list
+// was built: wider lists more pairs to test each pass, narrower rebuilds the list more often.
+// The motion it may reach: times its motion then, plus a floor in contact distances.
+constexpr float kSelfAllow = 1.5f, kSelfAllowMin = 0.05f;
+// How far its ends may stray: passes of its motion then, between a floor and a cap in contact distances.
+constexpr float kSelfSkinFrames = 6.0f, kSelfSkinMin = 0.15f, kSelfSkinMax = 1.0f;
+// The widest-margin one segment in this many searches its own wider neighbourhood.
+constexpr std::size_t kSelfWideShare = 16;
+// A list that served fewer passes than this was not worth its margins; a new one is tried every
+// kSelfProbe passes, once all but the fastest 1/kSelfWideShare of segments move less than
+// kSelfCalmMove contact distances per pass.
+constexpr std::uint32_t kSelfCalm = 3, kSelfProbe = 8;
+constexpr float kSelfCalmMove = 0.3f;
+
 } // namespace
 
 void GuideSim::collide_guides(const SimSettings& s, jobs::JobSystem* jobs) {
@@ -938,139 +953,291 @@ void GuideSim::collide_guides(const SimSettings& s, jobs::JobSystem* jobs) {
     const auto seg_point = [&](std::size_t q) { return (q / (per_ - 1)) * per_ + q % (per_ - 1) + 1; };
     // How far each segment moved since the last pass widens its search.
     float longest = 0, fastest = 0;
-    seg_move_.resize(segs), seg_mid_.resize(segs), seg_half_.resize(segs);
-    seg_pt_.resize(segs), seg_g_.resize(segs), seg_mov_.resize(segs);
+    seg_.resize(segs);
     for (std::size_t q = 0; q < segs; ++q) {
         const std::size_t i = seg_point(q);
         longest = std::max(longest, len(pos_[i] - pos_[i - 1]));
-        seg_pt_[q] = static_cast<std::uint32_t>(i);
-        seg_g_[q] = static_cast<std::uint32_t>(i / per_);
-        seg_mov_[q] = movable(i) ? 1 : 0;
-        seg_mid_[q] = (pos_[i] + pos_[i - 1]) * 0.5f;
-        seg_half_[q] = 0.5f * len(pos_[i] - pos_[i - 1]);
-        seg_move_[q] = have_last ? std::max(len(pos_[i] - self_last_[i]), len(pos_[i - 1] - self_last_[i - 1])) : 0.0f;
-        fastest = std::max(fastest, seg_move_[q]);
+        seg_[q].pt = static_cast<std::uint32_t>(i);
+        seg_[q].g = static_cast<std::uint32_t>(i / per_);
+        seg_[q].mov = movable(i) ? 1 : 0;
+        seg_[q].mid = (pos_[i] + pos_[i - 1]) * 0.5f;
+        seg_[q].half = 0.5f * len(pos_[i] - pos_[i - 1]);
+        seg_[q].lo = {std::min(pos_[i].x, pos_[i - 1].x), std::min(pos_[i].y, pos_[i - 1].y),
+                      std::min(pos_[i].z, pos_[i - 1].z)};
+        seg_[q].hi = {std::max(pos_[i].x, pos_[i - 1].x), std::max(pos_[i].y, pos_[i - 1].y),
+                      std::max(pos_[i].z, pos_[i - 1].z)};
+        seg_[q].move = have_last ? std::max(len(pos_[i] - self_last_[i]), len(pos_[i - 1] - self_last_[i - 1])) : 0.0f;
+        fastest = std::max(fastest, seg_[q].move);
     }
-    // Spatial hash of segment midpoints. Two segments that can touch have midpoints closer than
-    // reach + the longer segment + both motions, so a cell that size and its 26 neighbours find
-    // every pair. The motion term is capped so one flung strand cannot make the grid one cell.
-    fastest = std::min(fastest, reach);
-    const float cell = reach + longest + 2.0f * fastest;
-    if (!std::isfinite(cell) || !(cell > 0)) {
-        self_last_ = pos_;
-        return;
-    }
-    const float inv = 1.0f / cell;
-    std::uint32_t buckets = 1;
-    while (buckets < 2 * segs)
-        buckets <<= 1;
-    const std::uint32_t mask = buckets - 1;
-    seg_key_.resize(segs), seg_cell_.resize(3 * segs);
-    bucket_.assign(std::size_t(buckets) + 1, 0u);
-    const auto cell_of = [&](Vec3 m, int& x, int& y, int& z) {
-        x = static_cast<int>(std::floor(m.x * inv)), y = static_cast<int>(std::floor(m.y * inv)),
-        z = static_cast<int>(std::floor(m.z * inv));
-    };
-    for (std::size_t q = 0; q < segs; ++q) {
-        int x, y, z;
-        cell_of(seg_mid_[q], x, y, z);
-        seg_cell_[3 * q] = x, seg_cell_[3 * q + 1] = y, seg_cell_[3 * q + 2] = z;
-        seg_key_[q] = cell_hash(x, y, z) & mask;
-        ++bucket_[seg_key_[q] + 1];
-    }
-    for (std::uint32_t b = 0; b < buckets; ++b)
-        bucket_[b + 1] += bucket_[b];
-    seg_fill_.assign(bucket_.begin(), bucket_.end() - 1);
-    slot_.resize(segs);
-    for (std::size_t q = 0; q < segs; ++q)
-        slot_[seg_fill_[seg_key_[q]]++] = {
-            seg_cell_[3 * q], seg_cell_[3 * q + 1], seg_cell_[3 * q + 2], static_cast<std::uint32_t>(q),
-            seg_mid_[q],      seg_half_[q],         seg_move_[q],         seg_g_[q],
-            seg_pt_[q],       seg_mov_[q]};
     // Separation of the closest points of segments ending at ia and ib in a point set.
     const auto separation = [&](const std::vector<Vec3>& p, std::size_t ia, std::size_t ib, float& u, float& v) {
         closest_segments(p[ia - 1], p[ia], p[ib - 1], p[ib], u, v);
         return (p[ia - 1] + (p[ia] - p[ia - 1]) * u) - (p[ib - 1] + (p[ib] - p[ib - 1]) * v);
     };
-    // Candidate pairs, in segment order so the result does not depend on the hash layout.
-    pairs_.clear();
-    // Each pair is met once: from its own cell (the later segment) or from the 13 cells "after" it.
-    // Entries are checked against their real cell, so hash collisions cannot pair anything twice.
-    static constexpr int kForward[14][3] = {{0, 0, 0},   {1, 0, 0},  {-1, 1, 0}, {0, 1, 0},  {1, 1, 0},
-                                            {-1, -1, 1}, {0, -1, 1}, {1, -1, 1}, {-1, 0, 1}, {0, 0, 1},
-                                            {1, 0, 1},   {-1, 1, 1}, {0, 1, 1},  {1, 1, 1}};
-    // The search runs in fixed blocks of segments (in parallel when a job system is given), each
-    // into its own list, joined in block order: the same pairs in the same order on any thread count.
+    fastest = std::min(fastest, reach);
+    // Candidate pairs are a Verlet list (ADR-1499): every pair of segments of different guides
+    // that were closer than their contact distance plus both skins when the list was built. The
+    // contact distance is reach plus both segments' motions (2 reach at most); the list allows
+    // each segment a motion and a skin sized from its motion then, so the few fast ones (tips in
+    // wind) get room while the many slow ones keep the list short. The distance between two
+    // segments changes by no more than the furthest any of their end points moved, so while no
+    // segment moves faster than its allowance nor has an end point more than its skin from where
+    // it was then, every pair the exact test below can accept is still on the list: the grid
+    // search only reruns when the hair has really moved, and the passes between test the listed
+    // pairs alone.
+    bool rebuild =
+        cand_ref_.size() != pos_.size() || cand_allow_.size() != segs || cand_per_ != per_ || cand_reach_ != reach;
+    for (std::size_t q = 0; q < segs && !rebuild; ++q) {
+        const std::size_t i = seg_[q].pt;
+        const Vec3 d1 = pos_[i] - cand_ref_[i], d0 = pos_[i - 1] - cand_ref_[i - 1];
+        const float sk = cand_skin_[q];
+        rebuild = !(seg_[q].move <= cand_allow_[q] || cand_allow_[q] >= 2.0f * reach) ||
+                  !(math::dot(d1, d1) <= sk * sk && math::dot(d0, d0) <= sk * sk); // NaN rebuilds too
+    }
+    // Whether segments qa < qb can be in contact (the cheap tests: something movable, within the
+    // contact distance `near`, motion included, by the bounding spheres and the boxes, not a
+    // follower and its leader), and with d their separation, the contact itself.
+    const auto may_touch = [&](std::size_t qa, std::size_t qb, float& near) {
+        const Seg& sa = seg_[qa];
+        const Seg& sb = seg_[qb];
+        if (!(sa.mov | sb.mov)) return false;
+        near = reach + std::min(sa.move + sb.move, 2.0f * fastest);
+        const Vec3 dm = sa.mid - sb.mid;
+        const float bound = near + sa.half + sb.half;
+        if (math::dot(dm, dm) >= bound * bound) return false;
+        const float gx = std::max(0.0f, std::max(sa.lo.x - sb.hi.x, sb.lo.x - sa.hi.x));
+        const float gy = std::max(0.0f, std::max(sa.lo.y - sb.hi.y, sb.lo.y - sa.hi.y));
+        const float gz = std::max(0.0f, std::max(sa.lo.z - sb.hi.z, sb.lo.z - sa.hi.z));
+        if (gx * gx + gy * gy + gz * gz >= near * near) return false;
+        return leader_[sa.g] != sb.g && leader_[sb.g] != sa.g;
+    };
+    const auto touch = [&](std::size_t qa, std::size_t qb, float near, Vec3 d, std::vector<SegPair>& out) {
+        if (math::dot(d, d) >= near * near) return;
+        const std::size_t ga = seg_[qa].g, ia = seg_[qa].pt, ib = seg_[qb].pt;
+        float u, v;
+        // The side: from the last pass, or from the styled pose when they were crossing then too.
+        Vec3 side = have_last ? separation(self_last_, ia, ib, u, v) : Vec3{};
+        float sl = len(side);
+        if (sl < 1e-6f) {
+            side = to_of(ga).rotation.rotate(separation(rest_, ia, ib, u, v)), sl = len(side);
+            if (sl < 1e-6f) side = d, sl = len(d);
+            if (sl < 1e-6f) return;
+        }
+        const Vec3 n = side * (1.0f / sl);
+        // Rest-aware target: never further apart than in the styled pose.
+        // (Segments whose rest bounding spheres are two radii apart need no test.)
+        const float sca = to_of(ga).scale;
+        const Vec3 rm = (rest_[ia] + rest_[ia - 1] - rest_[ib] - rest_[ib - 1]) * 0.5f;
+        const float rb = reach / std::max(sca, 1e-6f) + rest_len_[ia] * 0.5f + rest_len_[ib] * 0.5f;
+        const float target =
+            math::dot(rm, rm) >= rb * rb ? reach : std::min(reach, len(separation(rest_, ia, ib, u, v)) * sca);
+        if (math::dot(d, n) < target - 1e-5f)
+            out.push_back({static_cast<std::uint32_t>(ia), static_cast<std::uint32_t>(ib), target, n});
+    };
     constexpr std::size_t kBlock = 256;
-    const std::size_t blocks = (segs + kBlock - 1) / kBlock;
-    if (block_pairs_.size() < blocks) block_pairs_.resize(blocks);
-    const auto search = [&](std::size_t blk0, std::size_t blk1) {
-        for (std::size_t blk = blk0; blk < blk1; ++blk) {
-            std::vector<SegPair>& out = block_pairs_[blk];
-            out.clear();
-            const std::size_t qend = std::min(segs, (blk + 1) * kBlock);
-            for (std::size_t qa = blk * kBlock; qa < qend; ++qa) {
-                const std::size_t ia = seg_pt_[qa], ga = seg_g_[qa];
-                const bool ma = seg_mov_[qa] != 0;
-                const std::uint32_t lead_a = leader_[ga];
-                const Vec3 mid_a = seg_mid_[qa];
-                const float half_a = seg_half_[qa], move_a = seg_move_[qa];
-                const int x = seg_cell_[3 * qa], y = seg_cell_[3 * qa + 1], z = seg_cell_[3 * qa + 2];
-                for (const auto& f : kForward) {
-                    {
-                        const int cx = x + f[0], cy = y + f[1], cz = z + f[2];
+    ++cand_age_;
+    if (rebuild) {
+        // Each segment's margin: the motion it may reach and how far its ends may stray.
+        cand_allow_.resize(segs), cand_skin_.resize(segs), seg_margin_.resize(segs);
+        float widest = 0, widest_skin = 0;
+        // While the hair is thrashing a list does not last whatever its margins, and they only
+        // make the search slower: after a list that served fewer than kSelfCalm passes, the
+        // search runs with no margins and keeps no list (a plain search, as before ADR-1499),
+        // trying a list again every kSelfProbe passes to find out whether the hair has calmed.
+        bool hurried = !s.self_list || (cand_age_ < kSelfCalm && (++cand_hurry_ % kSelfProbe) != 0);
+        if (!hurried && cand_hurry_ != 0) {
+            // A probe, only once most of the hair is slow: while the bulk of it moves a sizeable
+            // part of a contact distance per pass, a list would not last either.
+            margin_sort_.resize(segs);
+            for (std::size_t q = 0; q < segs; ++q)
+                margin_sort_[q] = seg_[q].move;
+            const std::size_t nth = segs - 1 - segs / kSelfWideShare;
+            std::nth_element(margin_sort_.begin(), margin_sort_.begin() + static_cast<std::ptrdiff_t>(nth),
+                             margin_sort_.end());
+            hurried = !(margin_sort_[nth] <= kSelfCalmMove * reach);
+        }
+        if (!hurried) cand_hurry_ = 0;
+        cand_age_ = 0;
+        for (std::size_t q = 0; q < segs; ++q) {
+            const float m = seg_[q].move;
+            // (A pair's motion term is capped at 2 reach, so no allowance needs more.)
+            cand_allow_[q] = std::min(2.0f * reach, hurried ? m : kSelfAllow * m + kSelfAllowMin * reach);
+            cand_skin_[q] =
+                hurried ? 0.0f : std::clamp(kSelfSkinFrames * m, kSelfSkinMin * reach, kSelfSkinMax * reach);
+            seg_margin_[q] = cand_allow_[q] + cand_skin_[q];
+            widest = std::max(widest, seg_margin_[q]), widest_skin = std::max(widest_skin, cand_skin_[q]);
+        }
+        // A pair's motion term: both allowances, but no more than twice the cap on a segment's
+        // motion (reach for a kept list; while hurried, the fastest this pass, as the exact test has).
+        const float cap2 = 2.0f * (hurried ? fastest : reach);
+        const auto motion = [&](std::size_t qa, std::size_t qb) {
+            return std::min(cand_allow_[qa] + cand_allow_[qb], cap2);
+        };
+        // Spatial hash of segment midpoints. The cells fit the pair bound of two ordinary segments,
+        // so a cell and its 26 neighbours find their pairs; the wide ones (the fastest
+        // 1/kSelfWideShare, with the widest margins) search as many cells around them as their own
+        // bound needs, so a few flung tips do not make every cell wide.
+        const std::size_t nth = segs - 1 - segs / kSelfWideShare;
+        if (!hurried) {
+            margin_sort_.assign(seg_margin_.begin(), seg_margin_.end());
+            std::nth_element(margin_sort_.begin(), margin_sort_.begin() + static_cast<std::ptrdiff_t>(nth),
+                             margin_sort_.end());
+        }
+        // (Not while hurried: when everything is fast the wide searches cost more than they save.)
+        const float thr = hurried ? widest : margin_sort_[nth];
+        const float cell = reach + std::min(2.0f * thr, cap2 + 2.0f * widest_skin) + longest;
+        if (!std::isfinite(cell) || !(cell > 0)) {
+            cand_.clear(), cand_ref_.clear(), cand_allow_.clear(), cand_age_ = 0;
+            self_last_ = pos_;
+            return;
+        }
+        ++self_rebuilds_;
+        const float inv = 1.0f / cell;
+        std::uint32_t buckets = 1;
+        while (buckets < 2 * segs)
+            buckets <<= 1;
+        const std::uint32_t mask = buckets - 1;
+        seg_key_.resize(segs), seg_cell_.resize(3 * segs);
+        bucket_.assign(std::size_t(buckets) + 1, 0u);
+        for (std::size_t q = 0; q < segs; ++q) {
+            const Vec3 m = seg_[q].mid;
+            const int x = static_cast<int>(std::floor(m.x * inv)), y = static_cast<int>(std::floor(m.y * inv)),
+                      z = static_cast<int>(std::floor(m.z * inv));
+            seg_cell_[3 * q] = x, seg_cell_[3 * q + 1] = y, seg_cell_[3 * q + 2] = z;
+            seg_key_[q] = cell_hash(x, y, z) & mask;
+            ++bucket_[seg_key_[q] + 1];
+        }
+        for (std::uint32_t b = 0; b < buckets; ++b)
+            bucket_[b + 1] += bucket_[b];
+        seg_fill_.assign(bucket_.begin(), bucket_.end() - 1);
+        slot_.resize(segs);
+        for (std::size_t q = 0; q < segs; ++q)
+            slot_[seg_fill_[seg_key_[q]]++] = {seg_cell_[3 * q],
+                                               seg_cell_[3 * q + 1],
+                                               seg_cell_[3 * q + 2],
+                                               static_cast<std::uint32_t>(q),
+                                               seg_[q].mid,
+                                               seg_[q].half,
+                                               seg_[q].g,
+                                               cand_allow_[q],
+                                               cand_skin_[q],
+                                               static_cast<std::uint8_t>(seg_margin_[q] > thr ? 1 : 0)};
+        // An ordinary pair is met once: from its own cell (the later segment) or from the 13 cells
+        // "after" it. A wide segment meets every ordinary one around it, and the wide ones after it.
+        // Entries are checked against their real cell, so hash collisions cannot pair anything twice.
+        static constexpr int kForward[14][3] = {{0, 0, 0},   {1, 0, 0},  {-1, 1, 0}, {0, 1, 0},  {1, 1, 0},
+                                                {-1, -1, 1}, {0, -1, 1}, {1, -1, 1}, {-1, 0, 1}, {0, 0, 1},
+                                                {1, 0, 1},   {-1, 1, 1}, {0, 1, 1},  {1, 1, 1}};
+        const std::size_t blocks = (segs + kBlock - 1) / kBlock;
+        if (block_cand_.size() < blocks) block_cand_.resize(blocks);
+        if (block_pairs_.size() < blocks) block_pairs_.resize(blocks);
+        const auto search = [&](std::size_t blk0, std::size_t blk1) {
+            for (std::size_t blk = blk0; blk < blk1; ++blk) {
+                std::vector<CandPair>& out = block_cand_[blk];
+                std::vector<SegPair>& found = block_pairs_[blk];
+                out.clear(), found.clear();
+                const std::size_t qend = std::min(segs, (blk + 1) * kBlock);
+                for (std::size_t qa = blk * kBlock; qa < qend; ++qa) {
+                    const std::uint32_t ga = seg_[qa].g;
+                    const Vec3 mid_a = seg_[qa].mid;
+                    const float half_a = seg_[qa].half, margin_a = seg_margin_[qa];
+                    const float allow_a = cand_allow_[qa], skin_a = cand_skin_[qa];
+                    const bool wide_a = margin_a > thr;
+                    const int x = seg_cell_[3 * qa], y = seg_cell_[3 * qa + 1], z = seg_cell_[3 * qa + 2];
+                    const auto visit = [&](int cx, int cy, int cz, bool own) {
                         const std::uint32_t key = cell_hash(cx, cy, cz) & mask;
-                        const bool own = f[0] == 0 && f[1] == 0 && f[2] == 0;
                         for (std::uint32_t o = bucket_[key]; o < bucket_[key + 1]; ++o) {
-                            // One branch per entry (most are rejected, unpredictably): its real
-                            // cell, each pair once, other guides only, something movable, and the
-                            // bounding spheres (motion included) overlapping.
                             const Slot& sb = slot_[o];
-                            const float near = reach + std::min(move_a + sb.move, 2.0f * fastest);
                             const Vec3 dm = mid_a - sb.mid;
-                            const float bound = near + half_a + sb.half;
-                            const bool hit = (sb.x == cx) & (sb.y == cy) & (sb.z == cz) & (!own | (sb.q > qa)) &
-                                             (sb.g != ga) & (ma | (sb.mov != 0)) & (math::dot(dm, dm) < bound * bound);
+                            const float bound =
+                                reach + std::min(allow_a + sb.allow, cap2) + skin_a + sb.skin + half_a + sb.half;
+                            // Ordinary segments pair with the ordinary; a wide one with the
+                            // ordinary and the wide after it.
+                            const bool later = sb.q > qa, ordinary = sb.wide == 0;
+                            const bool order = wide_a ? (ordinary | later) : (ordinary & (!own | later));
+                            const bool hit = (sb.x == cx) & (sb.y == cy) & (sb.z == cz) & order & (sb.g != ga) &
+                                             (math::dot(dm, dm) < bound * bound);
                             if (!hit) continue;
-                            const std::size_t gb = sb.g;
-                            if (lead_a == gb || leader_[gb] == ga) continue;
-                            const std::size_t ib = sb.pt;
+                            const std::size_t lo = std::min<std::size_t>(qa, sb.q),
+                                              hi = std::max<std::size_t>(qa, sb.q);
                             float u, v;
-                            const Vec3 d = separation(pos_, ia, ib, u, v);
-                            if (math::dot(d, d) >= near * near) continue;
-                            // The side: from the last pass, or from the styled pose when they were
-                            // crossing then too.
-                            Vec3 side = have_last ? separation(self_last_, ia, ib, u, v) : Vec3{};
-                            float sl = len(side);
-                            if (sl < 1e-6f) {
-                                side = to_of(ga).rotation.rotate(separation(rest_, ia, ib, u, v)), sl = len(side);
-                                if (sl < 1e-6f) side = d, sl = len(d);
-                                if (sl < 1e-6f) continue;
-                            }
-                            const Vec3 n = side * (1.0f / sl);
-                            // Rest-aware target: never further apart than in the styled pose.
-                            // (Segments whose rest bounding spheres are two radii apart need no test.)
-                            const float sca = to_of(ga).scale;
-                            const Vec3 rm = (rest_[ia] + rest_[ia - 1] - rest_[ib] - rest_[ib - 1]) * 0.5f;
-                            const float rb = reach / std::max(sca, 1e-6f) + rest_len_[ia] * 0.5f + rest_len_[ib] * 0.5f;
-                            const float target = math::dot(rm, rm) >= rb * rb
-                                                     ? reach
-                                                     : std::min(reach, len(separation(rest_, ia, ib, u, v)) * sca);
-                            if (math::dot(d, n) < target - 1e-5f)
-                                out.push_back(
-                                    {static_cast<std::uint32_t>(ia), static_cast<std::uint32_t>(ib), target, n});
+                            const Vec3 d = separation(pos_, seg_[lo].pt, seg_[hi].pt, u, v);
+                            const float list = reach + motion(qa, sb.q) + skin_a + sb.skin;
+                            if (math::dot(d, d) >= list * list) continue;
+                            if (!hurried)
+                                out.push_back({static_cast<std::uint32_t>(lo), static_cast<std::uint32_t>(hi)});
+                            float near;
+                            if (may_touch(lo, hi, near)) touch(lo, hi, near, d, found);
                         }
+                    };
+                    if (!wide_a) {
+                        for (const auto& f : kForward)
+                            visit(x + f[0], y + f[1], z + f[2], f[0] == 0 && f[1] == 0 && f[2] == 0);
+                        continue;
                     }
+                    // Every cell holding a midpoint within its widest pair bound of its own.
+                    const int span = static_cast<int>(std::ceil(
+                        (reach + std::min(margin_a + widest, cap2 + skin_a + widest_skin) + half_a + 0.5f * longest) *
+                        inv));
+                    for (int dz = -span; dz <= span; ++dz)
+                        for (int dy = -span; dy <= span; ++dy)
+                            for (int dx = -span; dx <= span; ++dx)
+                                visit(x + dx, y + dy, z + dz, dx == 0 && dy == 0 && dz == 0);
                 }
             }
-        }
-    };
-    if (jobs && blocks > 1)
-        jobs->parallel_for(0, blocks, 1, search);
-    else
-        search(0, blocks);
-    for (std::size_t blk = 0; blk < blocks; ++blk)
-        pairs_.insert(pairs_.end(), block_pairs_[blk].begin(), block_pairs_[blk].end());
+        };
+        if (jobs && blocks > 1)
+            jobs->parallel_for(0, blocks, 1, search);
+        else
+            search(0, blocks);
+        cand_.clear();
+        for (std::size_t blk = 0; blk < blocks; ++blk)
+            cand_.insert(cand_.end(), block_cand_[blk].begin(), block_cand_[blk].end());
+        // Segment order, so the contacts and their order do not depend on when the list was built
+        // or on the hash layout.
+        std::sort(cand_.begin(), cand_.end(),
+                  [](const CandPair& x, const CandPair& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+        pairs_.clear();
+        for (std::size_t blk = 0; blk < blocks; ++blk)
+            pairs_.insert(pairs_.end(), block_pairs_[blk].begin(), block_pairs_[blk].end());
+        std::sort(pairs_.begin(), pairs_.end(),
+                  [](const SegPair& x, const SegPair& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+        if (hurried)
+            cand_ref_.clear(); // the next pass searches again
+        else
+            cand_ref_ = pos_;
+        cand_per_ = per_, cand_reach_ = reach;
+    }
+    // The exact test on the listed pairs, in fixed blocks (in parallel when a job system is given),
+    // each into its own list, joined in block order: the same pairs in the same order on any
+    // thread count. A pass that rebuilt the list has already tested them.
+    if (!rebuild) {
+        pairs_.clear();
+        constexpr std::size_t kCandBlock = 1024;
+        const std::size_t blocks = (cand_.size() + kCandBlock - 1) / kCandBlock;
+        if (block_pairs_.size() < blocks) block_pairs_.resize(blocks);
+        const auto narrow = [&](std::size_t blk0, std::size_t blk1) {
+            for (std::size_t blk = blk0; blk < blk1; ++blk) {
+                std::vector<SegPair>& out = block_pairs_[blk];
+                out.clear();
+                const std::size_t cend = std::min(cand_.size(), (blk + 1) * kCandBlock);
+                for (std::size_t ci = blk * kCandBlock; ci < cend; ++ci) {
+                    const std::size_t qa = cand_[ci].a, qb = cand_[ci].b;
+                    float near;
+                    if (!may_touch(qa, qb, near)) continue;
+                    float u, v;
+                    const Vec3 d = separation(pos_, seg_[qa].pt, seg_[qb].pt, u, v);
+                    touch(qa, qb, near, d, out);
+                }
+            }
+        };
+        if (jobs && blocks > 1)
+            jobs->parallel_for(0, blocks, 1, narrow);
+        else
+            narrow(0, blocks);
+        for (std::size_t blk = 0; blk < blocks; ++blk)
+            pairs_.insert(pairs_.end(), block_pairs_[blk].begin(), block_pairs_[blk].end());
+    }
     self_contacts_ = static_cast<std::uint32_t>(pairs_.size());
     if (pairs_.empty()) {
         self_last_ = pos_;
