@@ -516,7 +516,8 @@ furrows divide it into slightly domed plateaus about 0.9 mm across (0.55 mm on t
 finer secondary furrows inside them, and funnel-shaped pores lie on their own irregular grid. The
 face's normal map is differenced over half a texel, so 0.1 mm features keep their slope (the cheek
 tilts about 5.5°, against 2° before). Pores and furrows darken the colour by up to 12 % and raise
-the roughness and specular occlusion in the ORM map.
+the roughness and specular occlusion in the ORM map. Since ADR-1572 each plateau's dome has its own height, most of them low, so the highlight breaks
+on a few plateaus rather than a regular field of bumps.
 
 The nostrils are real cavities (ADR-1511, ADR-1528): the template is refined around each nostril
 and a teardrop naris carved into the nasal base at load, so every identity and expression keeps

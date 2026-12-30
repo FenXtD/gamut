@@ -17237,3 +17237,24 @@ Evidence: Close-up renders before and after (`hair=none size=4096 dist=0.09 tx=0
 `gamut_anatomy_tests` passes.
 
 Consequences: The waterline is still a separate lining seen through a gap rather than a wet lid margin pressed against the eye, and it still takes a slight lavender cast under the cool fill. Lashes remain uniform black ribbons with no per-lash colour or translucency.
+
+### ADR-1572: Varied plateau domes in the facial microrelief
+
+Status: Accepted
+
+Context: The cellular microrelief of ADR-1567 gave every 0.9 mm plateau the same dome, ±30 µm. In a 9 cm close-up of the forehead under the portrait key light, the highlight broke into a regular field of equal bumps that read as goosebumps, not skin. Scanned skin has plateaus of uneven height, most of them nearly flat, and the specular highlight catches on only a few of them (Graham et al. 2013, "Measurement-based synthesis of facial microgeometry", describe the plateaus as irregular).
+
+Decision:
+- Each primary cell's dome is scaled by its own 0.15 + 0.85·r², with r a hash of the cell, so most plateaus are low and a few are full height.
+- The dome's weight drops from 0.6 to 0.45 relief units.
+- Furrows and pores are unchanged.
+
+Alternatives considered:
+- Removing the dome. Then the furrows alone draw a net of lines, and the cobbled break-up of the highlight that ADR-1567 added is lost.
+
+Evidence:
+- The cheek crop's normal-map channel standard deviation, on a 4096² leading_female bake, falls from 12.6 to 10.7/255, still far above the 4.5 before ADR-1567. The colour statistics are unchanged.
+- Side by side, the forehead highlight in the close-up render (`dist=0.09 ty=0.035 yaw=10`) now breaks on irregular cells and pores instead of equal bumps.
+- `gamut_anatomy_tests` passes.
+
+Consequences: The relief still has no tension-line direction, and the plateau size does not vary by region beyond the lids.

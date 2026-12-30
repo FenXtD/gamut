@@ -418,7 +418,15 @@ public:
         const float w1 = 0.045f, we1 = std::max(w1, 0.55f * fmm);
         const float groove1 = (w1 / we1) * std::exp(-wall1 * wall1 / (we1 * we1));
         // Each plateau domes slightly between its walls (the soft cobbles the highlight breaks on).
-        const float dome = smooth(0.0f, 0.45f * c1, wall1) - 0.5f;
+        // ADR-1572: each plateau's dome has its own height, most of them low, so the highlight
+        // breaks on a few cobbles instead of a regular field of equal bumps (read as goosebumps).
+        const float dome_amp = [&] {
+            std::uint32_t h = A.id ^ 0x2545F491u;
+            h ^= h >> 15, h *= 0x2C1B3C6Du, h ^= h >> 12;
+            const float r = float(h & 0xFFFFu) / 65535.0f;
+            return 0.15f + 0.85f * r * r;
+        }();
+        const float dome = dome_amp * (smooth(0.0f, 0.45f * c1, wall1) - 0.5f);
         // Secondary furrows inside the plateaus, finer and shallower; they fade out under the texel.
         const float c2 = c1 * 0.38f;
         float groove2 = 0;
@@ -461,7 +469,7 @@ public:
         // texel and loses most of its slope, and the bake has to keep the slope the eye sees in a
         // photograph (the same reason scan normal maps are sharpened), so the face's map tilts
         // 5-8 degrees like a scan's instead of 3.
-        return k * (-1.0f * groove1 * mix.lines - 0.4f * groove2 * mix.lines + 0.6f * dome * mix.lines - 2.4f * pore * mix.depth);
+        return k * (-1.0f * groove1 * mix.lines - 0.4f * groove2 * mix.lines + 0.45f * dome * mix.lines - 2.4f * pore * mix.depth);
     }
     PoreMix pore_mix(Vec3 p, Vec3 nrm) const { return mix_of(face(p, nrm)); }
 
