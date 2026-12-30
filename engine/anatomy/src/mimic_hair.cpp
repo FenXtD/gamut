@@ -185,6 +185,16 @@ ScalpModel scalp_model(const Body& body, const Frame& F) {
 // Hairline elevation (degrees) at azimuth a (degrees, 0 = front, 90 = side, 180 = back), raised or
 // lowered by the groom's hairline and pulled back at the temples by its recession (ADR-0638).
 float hairline(const ScalpModel& S, float a, const HairShape& g) {
+    // ADR-1569: a real frontal hairline is never a smooth arc. It wanders a few millimetres over
+    // 2-4 cm (macro-irregularity) and zig-zags about a millimetre every 4-6 mm (micro-irregularity,
+    // the follicular units at the edge), and the two sides differ (hair-restoration surgeons
+    // reproduce both because a regular line reads as artificial). Sums of incommensurate sines
+    // of the signed azimuth (about 1.7 mm of scalp per degree at the forehead), so the left and
+    // right differ and the line is the same on every platform.
+    const float sa = a;
+    const float irregular = 1.2f * std::sin(sa * 0.21f + 1.3f) + 0.8f * std::sin(sa * 0.47f + 0.4f) +
+                            0.55f * std::sin(sa * 0.93f + 2.1f) + 0.45f * std::sin(sa * 1.9f + 0.7f) +
+                            0.3f * std::sin(sa * 3.7f + 1.9f);
     a = std::abs(a);
     struct K {
         float a, e;
@@ -205,6 +215,8 @@ float hairline(const ScalpModel& S, float a, const HairShape& g) {
     // About 1.7 mm of scalp per degree at the forehead: +-7 deg is about +-12 mm.
     const float front = 1.0f - smooth(40.0f, 70.0f, a);
     e += 7.0f * g.hairline * front;
+    // Strongest across the front and temples, fading over the ears and down the nape.
+    e += irregular * (1.0f - 0.6f * smooth(50.0f, 90.0f, a));
     // Recession: an M-shaped hairline, the temples (~35 deg either side) going back first, then the
     // whole front as it deepens. 1 takes the temples back about 22 deg.
     const float r = std::clamp(g.recession, 0.0f, 1.0f);
@@ -1584,11 +1596,16 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
             const float lf = c.cut ? 1.0f - (0.06f + 0.35f * g.wisp + 0.1f * g.layers) * lr : 1.0f - 0.12f * lr;
             float len = L * lf;
             // Wander: two slow waves in the lock frame.
-            const float wa1 = (0.25f + 0.5f * frand(fs)) * mm * wander, wa2 = (0.15f + 0.35f * frand(fs)) * mm * wander;
+            // ADR-1569: 1-3 mm and 0.5-1.5 mm at the default wander (was 0.1-0.4 mm and under
+            // 0.3 mm): fibres in a real lock cross over each other by a few hair widths, and with
+            // sub-millimetre wander every lock rendered as a combed, parallel ribbon.
+            const float wa1 = (1.0f + 2.0f * frand(fs)) * mm * wander, wa2 = (0.5f + 1.0f * frand(fs)) * mm * wander;
             const float wl1 = (25.0f + 50.0f * frand(fs)) * mm, wl2 = (9.0f + 14.0f * frand(fs)) * mm;
             const float ph1 = 6.2831853f * frand(fs), ph2 = 6.2831853f * frand(fs), wr = 6.2831853f * frand(fs);
             const bool stray = frand(fs) < 0.015f * fly;
-            const float sa = (2.0f + 8.0f * frand(fs)) * mm, sdir = 6.2831853f * frand(fs);
+            // ADR-1569: a flyaway arcs 6-30 mm off the mass (was 2-10 mm, which stayed inside the
+            // lock's own thickness, so the silhouette was a smooth helmet).
+            const float sa = (6.0f + 24.0f * frand(fs) * frand(fs)) * mm, sdir = 6.2831853f * frand(fs);
             const float frz = g.frizz * 1.2f * mm;
             // Per-fibre colour: log-normal brightness, grey fibres, darker roots, lighter tips.
             const float bright = std::exp(cvar * gauss());

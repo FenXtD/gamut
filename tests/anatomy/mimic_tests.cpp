@@ -4809,7 +4809,7 @@ TEST_CASE("MIMIC: scalp hair turns with the skin it lies on (ADR-1498)") {
         // Hair within 5 mm of skin (full weight) whose skin moves by at least 2 mm.
         double err_turned = 0, err_copied = 0;
         std::size_t n = 0, turned_normals = 0;
-        for (std::uint32_t v = 0; v < b.positions.size() && n < 400; v += 3) {
+        for (std::uint32_t v = 0; v < b.positions.size() && n < 400; ++v) {
             if (!is_hair[v]) continue;
             float best = 1e9f;
             std::uint32_t at = 0;

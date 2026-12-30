@@ -17133,3 +17133,30 @@ Evidence: The leading_female preset was baked at 4096² and measured on a 350² 
 In the close-up portrait render (`hair=none dist=0.14 yaw=25 light=portrait`), the cheek and temple highlights now break up into plateaus and pores instead of an even sheen. The bake took 52 s, against 47 s before, on 2 cores. `gamut_anatomy_tests` passes (ctest, 396 s).
 
 Consequences: At 2048² the furrows and pores are mostly filtered out, as before, so close-ups still need 4096². The cell layout is isotropic apart from a slight vertical stretch on the cheeks; it does not follow the face's real tension-line directions. Pores are not placed at furrow junctions. The relief is baked into the atlas with no tiling detail normal, so at very close range texel softness remains.
+
+### ADR-1569: Irregular hairline, wider fibre wander and real flyaways for MIMIC hair
+
+Status: Accepted
+
+Context: In a close-up next to a MetaHuman strand groom, MIMIC's fibre hairline was a smooth, symmetric arc, every lock rendered as a combed, parallel ribbon, and the silhouette was a smooth helmet. Three causes in `mimic_hair.cpp`:
+- `hairline()` was a smooth interpolation of azimuth keys, the same on both sides. A real frontal hairline wanders a few millimetres over 2-4 cm and zig-zags about a millimetre every few millimetres at the follicular units along its edge, and the two sides differ. Hair-restoration surgeons reproduce this irregularity because a regular line reads as artificial.
+- Fibre wander inside a lock was 0.1-0.4 mm and under 0.3 mm for its two waves, which is less than the lock's thickness, so the fibres never crossed.
+- Flyaways arced only 2-10 mm off the mass and stayed inside the lock's own thickness.
+
+Epic's strand grooms get this detail from groomed curves with per-strand noise and clumping, and render it with a Marschner-based model ([UE hair blog](https://www.unrealengine.com/pt-BR/tech-blog/an-early-look-at-next-generation-real-time-hair-and-fur), [Karis 2016](https://blog.selfshadow.com/publications/s2016-shading-course/karis/s2016_pbs_epic_hair.pdf)).
+
+Decision:
+- `hairline()` adds a sum of five incommensurate sines of the signed azimuth (amplitudes 1.2, 0.8, 0.55, 0.45 and 0.3 degrees, or about 2, 1.4, 0.9, 0.8 and 0.5 mm at the forehead). This is strongest across the front and temples and falls to 40 % over the ears and nape. Because it uses the signed azimuth, the left and right sides differ. It is deterministic and gives the same line on every platform. Both the card and the fibre paths use the same hairline.
+- Fibre wander is 1-3 mm and 0.5-1.5 mm at the default `wander`.
+- Flyaways arc 6-30 mm off the mass, with a squared random value so most stay short.
+
+Alternatives considered:
+- Value noise along the hairline. The sines need no table, are cheaper and are reproducible, and five terms are enough at the hairline's resolution.
+- Raising the flyaway count. The arc length, not the count, was why they did not show.
+
+Evidence:
+- Renders of the leading_female preset with `hair=long fibres=1` (hairline close-up at dist 0.22, portrait at dist 0.5): the hairline is now irregular and asymmetric, and the locks show crossing fibres. A few flyaways leave the silhouette, but they are still faint at portrait range.
+- The ADR-1498 test, which checks that scalp hair turns with the brow skin, sampled every third hair vertex and found only 6 on the moving brow skin once the hairline moved, below its minimum of 10. It now samples every vertex and finds 27, with a turned height error of 0.006 mm against 0.026 mm copied.
+- `gamut_anatomy_tests` passes.
+
+Consequences: The hairline edge still reads as a translucent veil under the portrait light, because the edge fibres are thin and backlit. Flyaways remain review-path fibres only (ADR-0784); the engine's card hair gets the irregular hairline but no flyaways.
