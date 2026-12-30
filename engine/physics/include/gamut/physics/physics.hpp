@@ -352,6 +352,10 @@ struct RagdollBoneComponent {
     // How far the shape also reaches behind the bone's origin, against its direction (m): a heel
     // behind the ankle joint, so a standing foot can push the body both ways (ADR-1310).
     float behind{0.0f};
+    // Runtime, not saved: multiplies `radius` (ADR-1601). A BodyShape on the character sets it
+    // to the bone's girth while the ragdoll is off or kinematic, so a reshaped body gets matching
+    // shapes; a change rebuilds the ragdoll.
+    float radius_scale{1.0f};
     friend bool operator==(const RagdollBoneComponent&, const RagdollBoneComponent&) = default;
 };
 

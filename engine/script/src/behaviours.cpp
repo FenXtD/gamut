@@ -17,6 +17,7 @@
 #include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
+#include <unordered_map>
 #include <charconv>
 #include <cmath>
 #include <format>
@@ -1049,6 +1050,33 @@ void fit_characters(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw) {
         if (std::abs(st.height - height) > 1e-3f || std::abs(st.radius - radius) > 1e-3f)
             (void)pw->set_character_size(e, height, radius);
     }
+}
+
+// Ragdoll bones take their body's girth (ADR-1601): BodySkin publishes the scale across each
+// bone, and a ragdoll that is off or kinematic copies it into RagdollBone::radius_scale (a
+// change rebuilds it). Powered and passive ragdolls keep theirs, so a simulation is not reset
+// mid-fall. Bones whose body shape went away return to 1.
+void fit_ragdolls(ScriptHost::Impl& h, Scene& s) {
+    auto& w = s.world();
+    if (w.count<animation::BodySkinComponent>() == 0 && !h.behaviours.ragdolls_fitted) return;
+    if (w.count<physics::RagdollBoneComponent>() == 0) return;
+    h.behaviours.ragdolls_fitted = true;
+    std::unordered_map<std::uint64_t, float> want;
+    w.each<animation::BodySkinComponent>([&](Entity, const animation::BodySkinComponent& b) {
+        for (std::size_t i = 0; i < b.joints.size() && i < b.girth.size(); ++i)
+            if (!b.joints[i].is_null() && std::isfinite(b.girth[i])) want[b.joints[i].bits()] = b.girth[i];
+    });
+    const auto settled = [&](Entity e) { // the ragdoll above `e` is off or kinematic
+        for (Entity p = e; !p.is_null(); p = s.parent(p))
+            if (const auto* r = w.get<physics::RagdollComponent>(p))
+                return r->mode == physics::RagdollComponent::Mode::Off || r->mode == physics::RagdollComponent::Mode::Kinematic;
+        return true;
+    };
+    w.each<physics::RagdollBoneComponent>([&](Entity e, physics::RagdollBoneComponent& bone) {
+        const auto it = want.find(e.bits());
+        const float g = it == want.end() ? 1.0f : std::clamp(it->second, 0.1f, 10.0f);
+        if (std::abs(bone.radius_scale - g) > 0.005f && settled(e)) bone.radius_scale = g;
+    });
 }
 
 void first_person_step(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw, Entity e, float dt, bool active) {
@@ -3436,6 +3464,7 @@ const animation::VoiceEnvelope* lip_sync_voice(ScriptHost::Impl& h, Entity e, co
 
 void behaviours_fixed_update(ScriptHost::Impl& h, Scene& s, float dt) {
     fit_characters(h, s, physics::world_of(s));
+    fit_ragdolls(h, s);
     if (!any_behaviour(s)) return;
     GAMUT_PROFILE_SCOPE("behaviours.fixed_update");
     ensure_start_snapshot(h, s);

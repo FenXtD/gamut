@@ -591,7 +591,10 @@ with the Gamut humanoid joint names. A neutral or disabled shape costs nothing.
 A character controller under a reshaped body takes the body's standing height and width
 (ADR-1382; growing waits for headroom), and a First Person Movement player's eye height and crouch
 eye height scale with the same standing height (ADR-1591), so a child's camera sits low and a
-giant's high.
+giant's high. Its ragdoll bones also widen with the limb girth under them (ADR-1603): each bone's
+capsule or box radius is scaled by that bone's girth, height and uniform scale. The scale is taken
+while the ragdoll is Off or Kinematic, so a falling body never changes shape mid-flight. Total mass
+and bone lengths stay as authored.
 
 ```lua
 self.entity:set_body("heroic")

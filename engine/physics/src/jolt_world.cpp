@@ -1987,7 +1987,8 @@ private:
             RagdollBody& b = r.bones[i];
             const Pose& pose = poses[i];
             skeleton->AddJoint("bone" + std::to_string(i), b.anchor);
-            const float radius = std::max(0.005f, b.comp.radius);
+            const float radius_scale = std::isfinite(b.comp.radius_scale) ? std::clamp(b.comp.radius_scale, 0.1f, 10.0f) : 1.0f;
+            const float radius = std::max(0.005f, b.comp.radius * radius_scale);
             int child = -1;
             for (std::size_t j = i + 1; j < n && child < 0; ++j)
                 if (r.bones[j].anchor == static_cast<int>(i)) child = static_cast<int>(j);

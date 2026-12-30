@@ -79,6 +79,9 @@ bool apply_body_preset(BodyShapeComponent& c, std::string_view name) noexcept;
 struct BodySkinComponent {
     std::vector<ecs::Entity> joints;
     std::vector<math::Mat4> skin;
+    // Scale across each joint's bone (girth x group scale x height; 1 for untouched nodes), for
+    // ragdoll bones that follow the shape (ADR-1601).
+    std::vector<float> girth;
 };
 
 enum class BodyPart : std::uint8_t {
@@ -114,10 +117,11 @@ struct BodyFactors {
 [[nodiscard]] BodyFactors body_factors(const BodyShapeComponent& c, BodyPart part, BodyPart group) noexcept;
 
 // Reshapes `pose` (local translations of body joints) and fills `skin` (one matrix per node).
-// `animated`, when given, is set for every node written. Returns the joints reshaped.
+// `animated`, when given, is set for every node written; `girth`, when given, gets one scale
+// across the bone per node (ADR-1601). Returns the joints reshaped.
 std::uint32_t apply_body_shape(const BodyRig& rig, const AnimationSet& set, const BodyShapeComponent& c,
                                std::span<NodePose> pose, std::vector<math::Mat4>& skin,
-                               std::vector<std::uint8_t>* animated = nullptr);
+                               std::vector<std::uint8_t>* animated = nullptr, std::vector<float>* girth = nullptr);
 
 // Registers BodyShape (reflection: serialization, inspector, scripts). Idempotent; also called
 // by animation::register_components().

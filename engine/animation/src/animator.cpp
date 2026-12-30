@@ -198,6 +198,7 @@ struct AnimatorState {
         const AnimationSet* set{nullptr}; // the set `rig` was built for
         BodyRig rig;
         std::vector<math::Mat4> skin; // per node, for BodySkinComponent
+        std::vector<float> girth;     // per node, across the bone (ADR-1601)
         bool active{false};           // reshaped this update
     } body; // BodyShape (body_shape.hpp)
     std::shared_ptr<MotionMatchRun> mm; // MotionMatching runtime (motion_matching.hpp), while it has one
@@ -1364,7 +1365,7 @@ void apply_body(Scene& scene, Work& w) {
         s.body.set = s.set.get();
     }
     if (!s.body.rig.valid) return;
-    s.body.active = apply_body_shape(s.body.rig, *s.set, *bs, s.pose, s.body.skin, &s.animated) > 0;
+    s.body.active = apply_body_shape(s.body.rig, *s.set, *bs, s.pose, s.body.skin, &s.animated, &s.body.girth) > 0;
 }
 
 // HandPose (hand_pose.hpp): bends the fingers toward each hand's preset, easing between presets.
@@ -1769,6 +1770,7 @@ void sync_body_skins(Scene& scene, std::span<const Work> work) {
         s = world.get<AnimatorState>(e); // the add may have moved columns
         out->joints = s->bindings;
         out->skin = s->body.skin;
+        out->girth = s->body.girth;
     }
 }
 

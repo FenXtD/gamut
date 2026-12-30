@@ -1409,6 +1409,42 @@ TEST_CASE("behaviours: a BodyShape sizes the character capsule it drives (ADR-13
     CHECK(fpm->eye == doctest::Approx(fpm->eye_height * 1.2f).epsilon(0.01));
 }
 
+TEST_CASE("behaviours: ragdoll bones take the BodyShape girth while the ragdoll is off (ADR-1601)") {
+    Game g;
+    auto& w = g.scene.world();
+    const Entity hero = g.scene.create("Hero");
+    w.add<physics::RagdollComponent>(hero); // Off
+    const Entity hips = g.scene.create("Hips", hero);
+    const Entity thigh = g.scene.create("UpperLeg.L", hips);
+    w.get<Transform>(thigh)->position = {0.1f, -0.1f, 0};
+    const Entity shin = g.scene.create("LowerLeg.L", thigh);
+    w.get<Transform>(shin)->position = {0, -0.45f, 0};
+    for (const Entity e : {hips, thigh, shin}) w.add<physics::RagdollBoneComponent>(e);
+    // What the Animator publishes for a BodyShape (here written directly).
+    auto& skin = w.add<animation::BodySkinComponent>(hero);
+    skin.joints = {hips, thigh, shin};
+    skin.skin.assign(3, math::Mat4{});
+    skin.girth = {1.0f, 1.4f, 1.2f};
+    g.run(2);
+    CHECK(w.get<physics::RagdollBoneComponent>(thigh)->radius_scale == doctest::Approx(1.4f));
+    CHECK(w.get<physics::RagdollBoneComponent>(shin)->radius_scale == doctest::Approx(1.2f));
+    CHECK(w.get<physics::RagdollBoneComponent>(hips)->radius_scale == doctest::Approx(1.0f));
+    // A falling (passive) ragdoll keeps its shapes; the next settled moment takes the new girth.
+    w.get<physics::RagdollComponent>(hero)->mode = physics::RagdollComponent::Mode::Passive;
+    g.run(2);
+    CHECK(g.world->ragdoll_state(hero).mode == physics::RagdollComponent::Mode::Passive);
+    w.get<animation::BodySkinComponent>(hero)->girth[1] = 2.0f;
+    g.run(2);
+    CHECK(w.get<physics::RagdollBoneComponent>(thigh)->radius_scale == doctest::Approx(1.4f));
+    w.get<physics::RagdollComponent>(hero)->mode = physics::RagdollComponent::Mode::Kinematic;
+    g.run(2);
+    CHECK(w.get<physics::RagdollBoneComponent>(thigh)->radius_scale == doctest::Approx(2.0f));
+    // The shape gone: back to the authored radius.
+    w.remove<animation::BodySkinComponent>(hero);
+    g.run(2);
+    CHECK(w.get<physics::RagdollBoneComponent>(thigh)->radius_scale == doctest::Approx(1.0f));
+}
+
 TEST_CASE("behaviours: first-person crouch shrinks the capsule to pass under low gaps and stays down beneath them") {
     Game g;
     const Entity ground = g.scene.create("Ground");

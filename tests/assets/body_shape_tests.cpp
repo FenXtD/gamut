@@ -141,6 +141,24 @@ TEST_CASE("body shape: proportions and girth reshape every starter character") {
         };
         std::vector<Mat4> skin;
 
+        // ADR-1601: the girth across each bone, for ragdolls; 1 when neutral.
+        {
+            auto pose = base;
+            std::vector<float> girth;
+            CHECK(animation::apply_body_shape(rig, set, {}, pose, skin, nullptr, &girth) > 40u);
+            REQUIRE(girth.size() == set.nodes.size());
+            for (const float g : girth) CHECK(g == doctest::Approx(1.0f));
+            animation::BodyShapeComponent heavy;
+            heavy.weight = 1;
+            heavy.height = 1.2f;
+            pose = base;
+            (void)animation::apply_body_shape(rig, set, heavy, pose, skin, nullptr, &girth);
+            const float thigh = girth[node(set, "UpperLeg.L")];
+            CHECK(thigh > 1.2f * 1.1f); // heavier and taller
+            const animation::BodyFactors f = animation::body_factors(heavy, animation::BodyPart::UpperLeg, animation::BodyPart::None);
+            CHECK(thigh == doctest::Approx(f.girth * f.uniform * 1.2f));
+        }
+
         // Neutral: nothing moves, every skin matrix is the identity.
         {
             const auto g = globals(set, shape({}, skin));

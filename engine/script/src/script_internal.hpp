@@ -279,6 +279,7 @@ struct ScriptHost::Impl {
         std::unordered_map<std::string, std::shared_ptr<const animation::VoiceEnvelope>> voices;
         bool dialogue_shown{false};
         bool bodies_fitted{false}; // a BodyShape has sized a character capsule (ADR-1382)
+        bool ragdolls_fitted{false}; // a BodyShape has sized ragdoll bones (ADR-1601)
         Entity dialogue_custom; // the authored box on screen, if any (ADR-1377)
         // Interactable (ADR-1339): the Interactable each player would use now.
         std::unordered_map<Entity, Entity, ecs::EntityHash> interact_focus;

@@ -17696,3 +17696,17 @@ Alternatives considered: 0.2 rad below the radial with curl 0.35 (shortest fring
 Evidence: Front (yaw 10) and side (yaw 60) eye close-ups before and after show a short, dense upper fringe curling forward and up, short lower lashes at the margin and a dark rim instead of the pink ring. The eyelash test (lengths 7-16 mm, outside the eyeball, upper tips above the roots at rest and below when blinking) passes, as does the full gamut_anatomy_tests suite.
 
 Consequences: Mascara still scales from the new, shorter base. A gap of about a millimetre between the lids and the globe remains; it is now dark rather than pink.
+
+### ADR-1603: Ragdoll bones follow BodyShape girth
+
+**Status:** Accepted
+
+**Context:** BodyShape (ADR-0352) widens limbs with a per-joint girth scale. Character capsules (ADR-1382) and the first-person eye height (ADR-1591) followed the shape, but ragdolls kept their authored bone radii. A heavy character collapsed into a thin ragdoll that sank into the ground and clipped through walls, which KNOWN_LIMITATIONS listed.
+
+**Decision:** `apply_body_shape` takes an optional `girth` out-param holding each node's sideways scale (`girth * uniform * height`, or 1 when neutral). The Animator publishes it on `BodySkinComponent::girth`. `RagdollBoneComponent` gains a runtime `radius_scale` (default 1, not serialized), and `build_ragdoll` multiplies the bone radius by it, clamped to 0.1 to 10. A new `fit_ragdolls` step in the behaviours' fixed update copies girth into `radius_scale` only while the ragdoll is Off or Kinematic, so active bodies never change shape mid-simulation. When the BodySkin goes away, the scale returns to 1. Total mass and bone lengths are unchanged.
+
+**Alternatives considered:** Rebuilding active ragdolls on every shape change (this pops and breaks constraints). Scaling mass with volume (this changes how authored tuning feels; deferred). Serializing the scale (it is derived data).
+
+**Evidence:** The body_shape_tests check that girth is 1 when neutral and that a heavy, tall thigh's girth equals its body factors. A behaviour test checks that bone scales follow girth while the ragdoll is Off, hold while Passive, update when Kinematic, and reset when the shape is removed.
+
+**Consequences:** Reshaped characters' ragdolls match their silhouettes. Baked crowds still ignore BodyShape.

@@ -299,9 +299,11 @@ BodyFactors body_factors(const BodyShapeComponent& c, BodyPart part, BodyPart gr
 }
 
 std::uint32_t apply_body_shape(const BodyRig& rig, const AnimationSet& set, const BodyShapeComponent& c,
-                               std::span<NodePose> pose, std::vector<Mat4>& skin, std::vector<std::uint8_t>* animated) {
+                               std::span<NodePose> pose, std::vector<Mat4>& skin, std::vector<std::uint8_t>* animated,
+                               std::vector<float>* girth) {
     const std::size_t n = std::min({rig.joints.size(), set.nodes.size(), pose.size()});
     skin.assign(set.nodes.size(), Mat4{});
+    if (girth) girth->assign(set.nodes.size(), 1.0f);
     if (!rig.valid) return 0;
     const float height = clampf(c.height, 0.1f, 10.0f);
     const float legs = clampf(c.legs, 0.25f, 3.0f);
@@ -334,6 +336,7 @@ std::uint32_t apply_body_shape(const BodyRig& rig, const AnimationSet& set, cons
         skin[i] = j.has_axis ? axis_scale(j.axis, f.length, f.girth, f.uniform * height)
                              : Mat4::scale(Vec3{1, 1, 1} * (f.girth * f.uniform * height));
         if (j.face != FacePart::None) skin[i] = skin[i] * face_skin(c, j);
+        if (girth) (*girth)[i] = f.girth * f.uniform * height;
         if (animated && i < animated->size()) (*animated)[i] = 1;
         ++written;
     }
