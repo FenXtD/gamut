@@ -18104,3 +18104,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** `leading_female` portrait (`dist=0.75 ty=0.01 w=800 h=800 ss=2 size=4096`), `skin_aa=0` versus the default: the glitter on the nose sidewall and bridge is gone while the T-zone sheen stays. At `size=2048` the footprint is below one texel and the image is unchanged.
 
 **Consequences:** Skin shading costs up to 16 normal-map taps per pixel at high map sizes. The filter is isotropic, so grazing surfaces get slightly less filtering than an anisotropic footprint would give.
+
+### ADR-1632: MIMIC vermilion colour half toward a fixed muted rose
+
+**Status:** Accepted
+
+**Context:** Without lipstick, the natural vermilion was the skin base multiplied by (0.76, 0.40, 0.46) (ADR-1610). On a warm base, once the subsurface red shift and the warm portrait key were added, the `leading_female` lips rendered salmon-orange: the most obviously CG feature in the portrait. Natural lips are a desaturated rose, close to the skin in value but cooler in hue, as on MetaHuman presets.
+
+**Decision:** The vermilion base is halfway between the old multiply and base × (0.50, 0.25, 0.30) + (0.06, 0.025, 0.035), a rose that keeps a little of the skin's own tone. The tone, corner, inner-line, furrow and lipstick handling (ADR-1618, ADR-0671) are unchanged.
+
+**Alternatives considered:** A stronger multiply alone (darker, but the hue stays orange on warm skin). A fixed rose colour regardless of skin (wrong for deep skin tones, where the lips are darker than a fixed rose).
+
+**Evidence:** A `leading_female` mouth macro (`dist=0.25 ty=-0.065 size=4096`), before and after: the lips go from salmon-orange to a muted rose with the same furrows and shading. `gamut_anatomy_tests -tc='*skin*,*lip*,*makeup*,*vermilion*'`: 40 cases pass.
+
+**Consequences:** All presets without lipstick get rosier lips. The vermilion border is still soft on the upper lip and harder on the lower.

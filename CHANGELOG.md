@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC skin: natural lips are a muted rose rather than salmon-orange on warm skin (ADR-1632).
 - MIMIC review renderer: the skin normal map is filtered over each pixel's footprint, with Toksvig widening of the specular lobe, so pores no longer glitter on the nose at high map sizes (ADR-1631).
 - MIMIC eyes: the review renderer replaces the stepped eye-occlusion shells with stronger screen-space occlusion, which removes a grey band across the iris in close-ups; the caruncle is smaller and tucked into the inner corner (ADR-1630).
 - Export shows its stage and a progress bar in the Export dialog and Background Tasks, and Cancel Export stops it before anything is written, leaving the output folder as it was (`ExportOptions::progress`, ADR-1629).

@@ -782,7 +782,10 @@ public:
         if (f.lip > 0) {
             // ADR-1581: rosier (more blue against the skin's own warm base; was 0.80, 0.48, 0.50,
             // which turned salmon-orange on a warm base), and the colour furrows vertical (no z).
-            const Vec3 lip = mul(base_, Vec3{0.76f, 0.40f, 0.46f}) /* ADR-1610: was 0.80/0.50/0.60, the lit lower lip read skin-salmon */ * (1.0f - 0.15f * clamp01(look_.tone));
+            // ADR-1632: half toward a fixed muted rose. A pure multiply of the warm skin base stayed
+            // salmon-orange once the subsurface red and the warm key were added; natural vermilion is
+            // a desaturated rose, closer to the base in value than in hue.
+            const Vec3 lip = lerp(mul(base_, Vec3{0.76f, 0.40f, 0.46f}), mul(base_, Vec3{0.50f, 0.25f, 0.30f}) + Vec3{0.06f, 0.025f, 0.035f}, 0.5f) /* ADR-1610: was 0.80/0.50/0.60 */ * (1.0f - 0.15f * clamp01(look_.tone));
             const float furrow = 0.06f * n_(pm.x * 1.6f, pm.y * 0.25f, 0.0f);
             // ADR-1618: the vermilion is not one colour. It is deepest and most saturated at the
             // wet inner line where the mucosa shows, darker toward the corners, a little darker on
