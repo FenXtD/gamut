@@ -2431,8 +2431,13 @@ bool Editor::inspect_components(Entity e) {
             changed |= ImGui::DragFloat(kit::prop("Field of View"), &c->fov_y_degrees, 0.2f, 5.0f, 170.0f, "%.1f deg");
         else {
             changed |= ImGui::DragFloat(kit::prop("Ortho Height"), &c->ortho_height, 0.05f, 0.01f, 10000.0f);
-            changed |= ImGui::Checkbox(kit::prop("Pixel Snap"), &c->pixel_snap);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("2D: round the camera position to whole screen pixels");
+            changed |= ImGui::Checkbox(kit::prop("3D Scene"), &c->ortho_3d);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Draw the 3D scene with this flat projection (isometric, top-down) instead of the 2D sprite view");
+            if (!c->ortho_3d) {
+                changed |= ImGui::Checkbox(kit::prop("Pixel Snap"), &c->pixel_snap);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("2D: round the camera position to whole screen pixels");
+            }
         }
         changed |= ImGui::DragFloat(kit::prop("Near"), &c->z_near, 0.01f, 0.001f, c->z_far);
         changed |= ImGui::DragFloat(kit::prop("Far"), &c->z_far, 1.0f, c->z_near, 100000.0f);

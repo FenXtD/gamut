@@ -16796,7 +16796,7 @@ Evidence: the `model_scene_objects` instantiation test now expects exactly one p
 
 Consequences: dropping a camera-carrying model into an empty scene now changes what Play shows. Imported aspect ratios are still ignored (the camera uses the window's aspect, with no letterbox).
 
-Follow-up: only perspective cameras are made primary. An orthographic primary CameraComponent still selects the 2D sprite view in `scene_view_mode` (ADR-0954), so an imported orthographic camera taking over would have switched a 3D scene to the 2D path; such cameras stay non-primary.
+Follow-up: only perspective cameras were made primary at first, since an orthographic primary CameraComponent selected the 2D sprite view (ADR-0954); ADR-1553 lifted that with `ortho_3d`.
 
 ### ADR-1550: String Tables flags missing plural forms per language
 
@@ -16865,3 +16865,16 @@ than orange.
 
 Consequences: Review renders only; Gamut's renderer and exports are unchanged.
 
+### ADR-1553: Orthographic game cameras in 3D scenes
+
+Status: Accepted
+
+Context: ADR-0954 taught the 3D renderer orthographic projection (`Camera3D::ortho_height`) for Studio's Top/Front/Side views, but left game cameras as follow-up: an orthographic primary CameraComponent always selects the 2D sprite view in `scene_view_mode`, and `extract_scene` never copied `ortho_height`, so isometric and top-down 3D games could not use a parallel projection, and an imported orthographic glTF camera could not become primary without turning a 3D scene into a sprite scene (the restriction added to ADR-1549).
+
+Decision: `CameraComponent::ortho_3d` (scene JSON `"ortho_3d": true`, written only when set). An orthographic primary camera with it keeps `ViewMode::ThreeD` and `scene_camera_2d` ignores it; `extract_scene` sets `Camera3D::ortho_height` from the component for any orthographic camera that reaches the 3D path, so the renderer's existing orthographic handling (cascades, LOD, clustered lights, skipped screen-space effects) applies. The inspector shows a "3D Scene" checkbox for orthographic cameras and hides Pixel Snap when it is on. `camera_component()` sets it for imported orthographic cameras, and `instantiate_model()` again makes the first imported camera primary whatever its projection.
+
+Alternatives considered: a third `Projection` value (`orthographic_3d`; changes the enum every script, sequencer track and combo uses); choosing 2D or 3D from the scene's contents (meshes versus sprites; a guess that flips when a 2D game adds one mesh); a project-wide 2D/3D setting (projects mix 2D menus and 3D levels).
+
+Evidence: `scene: orthographic 3D cameras round trip (ADR-1553)`, `runtime: an orthographic camera with ortho_3d keeps the 3D view (ADR-1553)` (2D without the flag, 3D with it, no 2D camera) and the model instantiation test (the imported orthographic camera has `ortho_3d`, one primary). Scene, asset and export tests pass; the player renders the reference scenes; the editor inspector compiles.
+
+Consequences: isometric and top-down 3D games can use a real orthographic camera. These views lose the screen-space effects and sky gradient ADR-0954 drops for orthographic frames, and existing scenes are unchanged (the flag defaults off).

@@ -9,6 +9,7 @@
 #include "gamut/player/dev_console.hpp"
 #include "gamut/scene/scene.hpp"
 #include "gamut/project/project.hpp"
+#include "gamut/runtime/scene_view.hpp"
 
 #include <imgui.h>
 
@@ -513,3 +514,15 @@ TEST_CASE("dev console: physics.debug_draw gathers collider wireframes (ADR-1545
     CHECK(lines.size() == 2 * n);
 }
 
+TEST_CASE("runtime: an orthographic camera with ortho_3d keeps the 3D view (ADR-1553)") {
+    gamut::scene::Scene s;
+    const auto cam = s.create("Camera");
+    auto& c = s.world().add<gamut::scene::CameraComponent>(cam);
+    CHECK(gamut::runtime::scene_view_mode(s) == gamut::runtime::ViewMode::ThreeD);
+    c.projection = gamut::scene::CameraComponent::Projection::Orthographic;
+    CHECK(gamut::runtime::scene_view_mode(s) == gamut::runtime::ViewMode::TwoD);
+    CHECK(gamut::runtime::scene_camera_2d(s, 720.0f).has_value());
+    c.ortho_3d = true;
+    CHECK(gamut::runtime::scene_view_mode(s) == gamut::runtime::ViewMode::ThreeD);
+    CHECK_FALSE(gamut::runtime::scene_camera_2d(s, 720.0f).has_value());
+}

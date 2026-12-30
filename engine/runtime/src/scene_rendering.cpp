@@ -2678,6 +2678,8 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             math::decompose(wt.matrix, pos, rot, scale);
             camera = render::Camera3D::from_transform(pos, rot);
             camera.fov_y = math::radians(c.fov_y_degrees);
+            // ADR-1553: an orthographic camera reaching the 3D path draws with a parallel projection.
+            camera.ortho_height = c.projection == CameraComponent::Projection::Orthographic ? std::max(c.ortho_height, 0.01f) : 0.0f;
             camera.z_near = c.z_near;
             camera.z_far = c.z_far;
             stats.camera_found = true;

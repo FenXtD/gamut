@@ -62,6 +62,10 @@ struct CameraComponent {
     bool primary{true};
     // 2D: rounds the camera position to whole screen pixels so pixel art does not shimmer.
     bool pixel_snap{false};
+    // Orthographic only (ADR-1553): render the 3D scene through a parallel projection (isometric
+    // and top-down 3D games, imported orthographic cameras) instead of the 2D sprite view that an
+    // orthographic primary camera selects otherwise. ortho_height is the view's full height in metres.
+    bool ortho_3d{false};
 };
 struct LightComponent {
     enum class Type : std::uint8_t { Directional, Point, Spot, Area };

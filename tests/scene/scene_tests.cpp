@@ -214,6 +214,21 @@ TEST_CASE("scene: update_transforms skips unchanged subtrees but tracks every ch
     CHECK(near(s.world_matrix(again).transform_point({}), {4, 0, 0}));
 }
 
+TEST_CASE("scene: orthographic 3D cameras round trip (ADR-1553)") {
+    Scene s;
+    auto& c = s.world().add<CameraComponent>(s.create("Iso"));
+    c.projection = CameraComponent::Projection::Orthographic;
+    c.ortho_height = 24.0f;
+    c.ortho_3d = true;
+    s.world().add<CameraComponent>(s.create("Plain"));
+    Scene loaded;
+    REQUIRE(loaded.load(s.save()).ok());
+    int flagged = 0;
+    loaded.world().each<CameraComponent>([&](const CameraComponent& lc) { flagged += lc.ortho_3d ? 1 : 0; });
+    CHECK(flagged == 1);
+    CHECK(json::stringify(s.save()).find("ortho_3d") != std::string::npos);
+}
+
 TEST_CASE("scene: save/load round trip is lossless and stable") {
     Scene s;
     s.name = "Round Trip";

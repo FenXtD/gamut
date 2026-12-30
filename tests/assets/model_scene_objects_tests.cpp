@@ -143,7 +143,7 @@ TEST_CASE("assets: glTF lights and cameras import, round-trip and instantiate") 
         } else {
             CHECK(c.projection == scene::CameraComponent::Projection::Orthographic);
             CHECK(c.ortho_height == doctest::Approx(16.0f));
-            CHECK_FALSE(c.primary); // orthographic would switch the scene to 2D (ADR-1549)
+            CHECK(c.ortho_3d); // a model camera views the 3D scene (ADR-1553)
         }
     });
     CHECK(lights == 3);

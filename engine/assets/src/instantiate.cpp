@@ -36,6 +36,7 @@ scene::CameraComponent camera_component(const ModelCamera& m) {
     c.projection = m.orthographic ? scene::CameraComponent::Projection::Orthographic : scene::CameraComponent::Projection::Perspective;
     c.fov_y_degrees = m.yfov * 57.29578f;
     c.ortho_height = m.ymag * 2.0f;
+    c.ortho_3d = m.orthographic; // a camera from a 3D model views the 3D scene (ADR-1553)
     c.z_near = std::max(m.znear, 0.001f);
     c.z_far = m.zfar > c.z_near ? m.zfar : std::max(1000.0f, c.z_near * 2.0f);
     return c;
@@ -62,9 +63,7 @@ Entity instantiate_model(scene::Scene& scene, const Uuid& model_uuid, const Cook
         if (node.light >= 0) scene.world().add<scene::LightComponent>(e, light_component(model.lights[static_cast<std::size_t>(node.light)]));
         if (node.camera >= 0) {
             auto& cam = scene.world().add<scene::CameraComponent>(e, camera_component(model.cameras[static_cast<std::size_t>(node.camera)]));
-            // Orthographic cameras still select the 2D view (ADR-0954), so only a perspective one
-            // takes over a 3D scene.
-            if (cam.projection == scene::CameraComponent::Projection::Perspective) cam.primary = std::exchange(take_primary, false);
+            cam.primary = std::exchange(take_primary, false); // orthographic ones draw the 3D scene (ADR-1553)
         }
         if (node.meshes.empty()) continue;
         auto add_mesh = [&](Entity target, std::uint32_t mi) {

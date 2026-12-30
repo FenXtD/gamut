@@ -24,13 +24,13 @@ const CameraComponent* primary_camera(Scene& scene, Entity* out_entity) {
 
 ViewMode scene_view_mode(Scene& scene) {
     const CameraComponent* c = primary_camera(scene, nullptr);
-    return c && c->projection == CameraComponent::Projection::Orthographic ? ViewMode::TwoD : ViewMode::ThreeD;
+    return c && c->projection == CameraComponent::Projection::Orthographic && !c->ortho_3d ? ViewMode::TwoD : ViewMode::ThreeD;
 }
 
 std::optional<render::Camera2D> scene_camera_2d(Scene& scene, float viewport_height) {
     Entity e;
     const CameraComponent* c = primary_camera(scene, &e);
-    if (!c || c->projection != CameraComponent::Projection::Orthographic) return std::nullopt;
+    if (!c || c->projection != CameraComponent::Projection::Orthographic || c->ortho_3d) return std::nullopt;
     const WorldTransform* wt = scene.world().get<WorldTransform>(e);
     math::Vec3 pos, scale;
     math::Quat rot;
