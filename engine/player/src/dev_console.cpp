@@ -615,6 +615,15 @@ Result<json::Value> parse_scene_params(std::span<const std::string> words) {
     return json::Value{std::move(out)};
 }
 
+std::string format_net_status(const net::NetDiagnostics& d) {
+    std::string s = std::format("{} {}", net::to_string(d.role), d.status.empty() ? (d.connected ? "connected" : "not connected") : d.status);
+    if (d.role == net::Role::Client) s += std::format(", {:.0f} ms round trip", d.rtt_ms);
+    else s += std::format(", {} client{}", d.clients, d.clients == 1 ? "" : "s");
+    s += std::format(", {:.1f} kB/s up, {:.1f} kB/s down, {} entities, tick {}, {}", d.send_kbps / 8.0f, d.receive_kbps / 8.0f, d.entities,
+                     d.tick, d.encrypted ? "encrypted" : "unencrypted");
+    return s;
+}
+
 void GpuFrameTimes::add(std::span<const rhi::GpuPassTiming> timings) {
     for (const rhi::GpuPassTiming& t : timings) {
         if (t.frame < frame_) continue; // a straggler of a frame already summed

@@ -16963,3 +16963,25 @@ Evidence: tests/export/dev_console_tests.cpp "stats GPU frame times (ADR-1559)" 
 
 Consequences: GPU memory counts only what Gamut allocated through the RHI; it is not the driver's own figure. Per-system CPU memory is still not broken down.
 
+### ADR-1560: Network console variables
+
+Status: Accepted
+
+Context: The developer console had no network variables. Link emulation (`net_conditions`, a `PlayerOptions` field) was fixed for the whole run, and checking a session's state took Studio's Network panel or the CLI.
+
+Decision:
+- `net::with_conditions` gains an overload that takes a `shared_ptr<const LinkConditions>`. It always wraps the transport and re-reads the conditions on every send and poll, so a change applies to the next packet. While the conditions are inactive and nothing is queued, sends go straight to the inner transport, so the wrapper adds no frame of delay.
+- In runs that join (`--connect`) or host (`--host`) a session, the player routes both kinds of transport through one live `LinkConditions` and registers two console entries:
+  - `net.conditions`: a string in `parse_conditions` syntax; empty turns emulation off, and invalid text is logged and ignored.
+  - `net.status`: prints `player::format_net_status(NetDiagnostics)`.
+
+Alternatives considered: Recreating the transport when the conditions change. That would drop the connection.
+
+Evidence: tests/export/dev_console_tests.cpp:
+- "live link conditions change at once (ADR-1560)" checks that a packet sent with the conditions inactive arrives the same frame, and that one sent after setting 100 ms latency arrives only after 100 ms.
+- "net.status text (ADR-1560)" checks the reply for a client and for a server.
+
+The player also hosts the reference scenes with `+set net.conditions` and exits cleanly.
+
+Consequences: The random seed is read once, when the transport is wrapped. Offline runs do not register the variables.
+

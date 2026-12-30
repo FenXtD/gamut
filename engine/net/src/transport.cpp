@@ -285,8 +285,19 @@ private:
 class ConditionedTransport final : public Transport {
 public:
     ConditionedTransport(std::unique_ptr<Transport> inner, const LinkConditions& c) : inner_(std::move(inner)), c_(c), rng_(c.seed ? c.seed : 1) {}
+    ConditionedTransport(std::unique_ptr<Transport> inner, std::shared_ptr<const LinkConditions> live)
+        : ConditionedTransport(std::move(inner), *live) {
+        live_ = std::move(live);
+    }
     Result<PeerId> connect(std::string_view host, std::uint16_t port) override { return inner_->connect(host, port); }
     void send(PeerId peer, Channel channel, std::span<const std::uint8_t> data) override {
+        if (live_) {
+            c_ = *live_;
+            if (!c_.active() && queue_.empty()) { // pass-through: no extra frame of delay
+                inner_->send(peer, channel, data);
+                return;
+            }
+        }
         double delay = c_.latency_ms * 1e-3 + c_.jitter_ms * 1e-3 * uniform();
         const bool lost = c_.loss > 0 && uniform() < c_.loss;
         if (channel == Channel::Unreliable && lost) {
@@ -328,6 +339,7 @@ public:
         reliable_release_.erase(peer);
     }
     void poll(double now, std::vector<TransportEvent>& out) override {
+        if (live_) c_ = *live_;
         now_ = now;
         flush(now, 0);
         inner_->poll(now, out);
@@ -381,6 +393,7 @@ private:
     }
     std::unique_ptr<Transport> inner_;
     LinkConditions c_;
+    std::shared_ptr<const LinkConditions> live_;
     std::uint64_t rng_;
     double now_{0};
     double pipe_free_{0};
@@ -410,6 +423,11 @@ std::unique_ptr<Transport> MemoryNetwork::endpoint() { return std::make_unique<M
 std::unique_ptr<Transport> with_conditions(std::unique_ptr<Transport> inner, const LinkConditions& c) {
     if (!c.active()) return inner;
     return std::make_unique<ConditionedTransport>(std::move(inner), c);
+}
+
+std::unique_ptr<Transport> with_conditions(std::unique_ptr<Transport> inner, std::shared_ptr<const LinkConditions> live) {
+    if (!live) live = std::make_shared<const LinkConditions>();
+    return std::make_unique<ConditionedTransport>(std::move(inner), std::move(live));
 }
 
 namespace {

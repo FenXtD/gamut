@@ -176,6 +176,11 @@ struct LinkConditions {
     }
 };
 [[nodiscard]] std::unique_ptr<Transport> with_conditions(std::unique_ptr<Transport> inner, const LinkConditions& conditions);
+// Live conditions (ADR-1560): always wraps, and every send and poll reads `*live`, so changing it
+// (the player's `net.conditions` console variable) takes effect at once; `seed` is read once.
+// While the conditions are inactive and nothing is queued, sends go straight to `inner`.
+[[nodiscard]] std::unique_ptr<Transport> with_conditions(std::unique_ptr<Transport> inner,
+                                                         std::shared_ptr<const LinkConditions> live);
 // Parses "latency=80,jitter=10,loss=0.05,bandwidth=256,duplicate=0.01,reorder=0.02,reorder_ms=30,seed=7"
 // (any subset). `profile=NAME` starts from a named preset that later keys override:
 //   lan       latency 1,  jitter 0                                        (~2 ms RTT)

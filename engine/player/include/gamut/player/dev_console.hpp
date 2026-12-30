@@ -14,6 +14,7 @@
 #include "gamut/core/log.hpp"
 
 #include "gamut/core/math.hpp"
+#include "gamut/net/net.hpp"
 #include "gamut/rhi/rhi.hpp"
 
 #include <cstddef>
@@ -178,6 +179,10 @@ private:
     std::vector<std::pair<std::string, double>> passes_, last_passes_;
     double last_total_{0};
 };
+
+// The `net.status` reply (ADR-1560): "client connected, 48 ms round trip, 12.0 kB/s up,
+// 30.5 kB/s down, 24 entities, tick 1200, encrypted" (servers list clients instead of the trip).
+[[nodiscard]] std::string format_net_status(const net::NetDiagnostics& d);
 
 // True when an `audio.volume.<bus>` variable holding `var` no longer matches the engine's bus
 // volume `engine` (a game script changed it, ADR-1558); values within 1e-4 count as equal.

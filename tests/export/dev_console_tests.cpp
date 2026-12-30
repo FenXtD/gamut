@@ -11,6 +11,7 @@
 #include "gamut/project/project.hpp"
 #include "gamut/runtime/scene_view.hpp"
 #include "gamut/ai/ai.hpp"
+#include "gamut/net/net.hpp"
 
 #include <imgui.h>
 
@@ -592,5 +593,63 @@ TEST_CASE("dev console: stats GPU frame times (ADR-1559)") {
     CHECK(g.total_ms() == doctest::Approx(3.5)); // the frame-4 straggler is ignored
     CHECK(g.summary(2) == "GPU 3.5 ms (opaque 2.5, shadows 1.0)");
     CHECK(g.summary(0) == "GPU 3.5 ms");
+}
+
+TEST_CASE("net: live link conditions change at once (ADR-1560)") {
+    using namespace gamut::net;
+    MemoryNetwork network;
+    auto server = std::move(network.listen(1)).value();
+    auto live = std::make_shared<LinkConditions>();
+    auto client = with_conditions(network.endpoint(), std::shared_ptr<const LinkConditions>(live));
+    const PeerId sp = client->connect("memory", 1).value();
+    std::vector<TransportEvent> ev, cev;
+    double now = 0;
+    for (int i = 0; i < 10; ++i, now += 0.01) {
+        client->poll(now, cev);
+        server->poll(now, ev);
+    }
+    ev.clear();
+    const auto received = [&] {
+        std::size_t n = 0;
+        for (const auto& e : ev) n += e.type == TransportEvent::Type::Received;
+        ev.clear();
+        return n;
+    };
+    const std::uint8_t b = 7;
+    // Inactive: the packet goes straight through, no frame of delay.
+    client->send(sp, Channel::Reliable, std::span(&b, 1));
+    server->poll(now, ev);
+    CHECK(received() == 1u);
+    // 100 ms one way from now on.
+    live->latency_ms = 100;
+    client->send(sp, Channel::Reliable, std::span(&b, 1));
+    for (int i = 0; i < 5; ++i, now += 0.01) {
+        client->poll(now, cev);
+        server->poll(now, ev);
+    }
+    CHECK(received() == 0u);
+    for (int i = 0; i < 10; ++i, now += 0.01) {
+        client->poll(now, cev);
+        server->poll(now, ev);
+    }
+    CHECK(received() == 1u);
+}
+
+TEST_CASE("dev console: net.status text (ADR-1560)") {
+    gamut::net::NetDiagnostics d;
+    d.role = gamut::net::Role::Client;
+    d.connected = true;
+    d.status = "connected";
+    d.rtt_ms = 48;
+    d.send_kbps = 96;
+    d.receive_kbps = 244;
+    d.entities = 24;
+    d.tick = 1200;
+    d.encrypted = true;
+    CHECK(player::format_net_status(d) == "client connected, 48 ms round trip, 12.0 kB/s up, 30.5 kB/s down, 24 entities, tick 1200, encrypted");
+    d.role = gamut::net::Role::Server;
+    d.clients = 1;
+    d.encrypted = false;
+    CHECK(player::format_net_status(d) == "server connected, 1 client, 12.0 kB/s up, 30.5 kB/s down, 24 entities, tick 1200, unencrypted");
 }
 

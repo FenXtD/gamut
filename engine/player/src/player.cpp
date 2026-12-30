@@ -546,6 +546,13 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         reloader = std::make_unique<runtime::AssetHotReloader>(**db);
         reloader->set_before_refresh([&cache] { cache.wait_loads(); }); // decodes read the records refresh() rewrites
     }
+    // ADR-1560: the link conditioner both ends below send through, changed live by net.conditions.
+    auto net_link = std::make_shared<net::LinkConditions>();
+    if (!o.net_conditions.empty() && (!o.connect.empty() || o.host)) {
+        auto c = net::parse_conditions(o.net_conditions);
+        if (!c) return std::move(c).error();
+        *net_link = *c;
+    }
     // Multiplayer: join a server; it spawns this player's character from the scene's template.
     std::unique_ptr<net::NetClient> client;
     if (!o.connect.empty()) {
@@ -553,12 +560,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         if (!addr) return std::move(addr).error();
         auto transport = net::create_udp_transport({});
         if (!transport) return std::move(transport).error();
-        std::unique_ptr<net::Transport> t = std::move(*transport);
-        if (!o.net_conditions.empty()) {
-            auto c = net::parse_conditions(o.net_conditions);
-            if (!c) return std::move(c).error();
-            t = net::with_conditions(std::move(t), *c);
-        }
+        std::unique_ptr<net::Transport> t = net::with_conditions(std::move(*transport), std::shared_ptr<const net::LinkConditions>(net_link));
         if (!o.insecure) {
             net::SecureOptions sec;
             if (!o.server_key.empty()) {
@@ -590,12 +592,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         uo.max_peers = o.max_clients + 4u; // room to tell extra peers the server is full
         auto transport = net::create_udp_transport(uo);
         if (!transport) return std::move(transport).error();
-        std::unique_ptr<net::Transport> t = std::move(*transport);
-        if (!o.net_conditions.empty()) {
-            auto c = net::parse_conditions(o.net_conditions);
-            if (!c) return std::move(c).error();
-            t = net::with_conditions(std::move(t), *c);
-        }
+        std::unique_ptr<net::Transport> t = net::with_conditions(std::move(*transport), std::shared_ptr<const net::LinkConditions>(net_link));
         std::string security = "unencrypted (insecure): only use on networks you trust";
         if (o.insecure) {
             if (!o.net_password.empty()) return make_error(ErrorCode::InvalidArgument, "a password needs encryption; remove insecure");
@@ -874,6 +871,28 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // ADR-1555: perception sight cones and target lines.
     const cvar::Var* ai_debug = cvars.add_bool("ai.debug_draw", false, "draw AI sight cones and target lines over the 3D view").value_or(nullptr);
     if (ai_debug) cvar_scope.names.emplace_back("ai.debug_draw");
+    // ADR-1560: network variables, when this run joins or hosts a session.
+    if (client || server) {
+        if (cvars.add_string("net.conditions", o.net_conditions, "emulated latency/jitter/loss: profile=poor or latency=80,loss=0.05 (empty = off)")
+                .value_or(nullptr)) {
+            cvar_scope.names.emplace_back("net.conditions");
+            cvars.on_change("net.conditions", [net_link](const cvar::Var& var) {
+                if (var.get_string().empty()) {
+                    *net_link = {};
+                } else if (auto c = net::parse_conditions(var.get_string())) {
+                    *net_link = *c;
+                } else {
+                    GAMUT_LOG_WARN("player", "net.conditions: {}", c.error().message);
+                }
+            });
+        }
+        if (cvars.add_command("net.status", "the network session: role, connection, round trip, bandwidth",
+                              [&client, &server](std::span<const std::string>) -> Result<std::string> {
+                                  const net::NetDiagnostics d = client ? client->diagnostics() : server->diagnostics();
+                                  return player::format_net_status(d);
+                              }))
+            cvar_scope.names.emplace_back("net.status");
+    }
     // ADR-1559: GPU pass timestamps for `stats` (the --profile report turns them on by itself).
     if (cvars.add_bool("r.gpu_timing", false, "time GPU passes for the stats command").value_or(nullptr)) {
         cvar_scope.names.emplace_back("r.gpu_timing");

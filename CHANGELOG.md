@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Player: `net.conditions` (live network emulation) and `net.status` console entries in multiplayer runs (ADR-1560).
 - Player: `stats` shows GPU memory and, with `r.gpu_timing 1`, GPU frame and pass times (ADR-1559).
 - Player: `audio.volume.*` console variables follow volumes a game script sets (ADR-1558).
 - Player: `screenshot [name] [noui] [x2|x3|x4]` saves UI-free and higher-resolution shots (ADR-1557).
