@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // In-game developer console (ADR-1001). See dev_console.hpp.
 #include "gamut/player/dev_console.hpp"
+#include "gamut/core/memory.hpp"
 #include "gamut/ai/ai.hpp"
 
 #include "gamut/navigation/navigation.hpp"
@@ -623,6 +624,14 @@ Result<json::Value> parse_scene_params(std::span<const std::string> words) {
         }
     }
     return json::Value{std::move(out)};
+}
+
+std::string format_cpu_memory(const CpuMemoryParts& m) {
+    const std::uint64_t known = m.scripts + m.components + m.entities + m.audio;
+    const std::uint64_t other = m.resident > known ? m.resident - known : 0;
+    return std::format("CPU: scripts {}, components {}, entities {}, audio {}, other {}", memory::format_megabytes(m.scripts),
+                       memory::format_megabytes(m.components), memory::format_megabytes(m.entities),
+                       memory::format_megabytes(m.audio), memory::format_megabytes(other));
 }
 
 std::string format_net_status(const net::NetDiagnostics& d) {

@@ -984,12 +984,21 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         hooks.set_gravity = [w = physics_world->get()](math::Vec3 g) { w->set_gravity(g); };
         hooks.gravity_2d = [w = physics_world->get()] { return w->gravity_2d(); };
         hooks.set_gravity_2d = [w = physics_world->get()](math::Vec2 g) { w->set_gravity_2d(g); };
-        hooks.stats = [&scene, &report, &dev, &gpu_times, &gpu_timing_cvar] {
+        hooks.stats = [&scene, &report, &dev, &gpu_times, &gpu_timing_cvar, host = scripts->get(), audio = audio_for_scenes] {
             const auto& g = gameplay::graphics_settings(scene);
             const memory::ProcessMemory mem = memory::process_memory(); // ADR-1200
             std::string s = std::format("{:.0f} fps, frame {}, {} entities, quality {} at {:.0f}% scale, memory {} (peak {})", g.fps,
                                         report.frames, scene.world().alive_count(), g.quality, g.render_scale * 100.0f,
                                         memory::format_megabytes(mem.resident_bytes), memory::format_megabytes(mem.peak_resident_bytes));
+            // ADR-1565: the systems' share of that memory.
+            const ecs::WorldStats ws = scene.world().stats();
+            player::CpuMemoryParts parts;
+            parts.resident = mem.resident_bytes;
+            parts.scripts = host ? host->stats().heap_bytes : 0;
+            parts.components = ws.component_bytes_reserved;
+            parts.entities = ws.entity_bytes;
+            parts.audio = audio ? audio->stats().decoded_bytes : 0;
+            s += ", " + player::format_cpu_memory(parts);
             // ADR-1559: GPU memory the device allocated, and pass times with r.gpu_timing on.
             if (dev) {
                 const rhi::DeviceStats ds = dev->stats();

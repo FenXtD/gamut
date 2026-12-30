@@ -190,6 +190,19 @@ private:
 // 30.5 kB/s down, 24 entities, tick 1200, encrypted" (servers list clients instead of the trip).
 [[nodiscard]] std::string format_net_status(const net::NetDiagnostics& d);
 
+// CPU memory of the running game's systems for `stats` (ADR-1565). `resident` is the whole
+// process; "other" is what the listed systems do not account for (engine code, renderer and
+// asset copies, allocator slack).
+struct CpuMemoryParts {
+    std::uint64_t resident{0};
+    std::uint64_t scripts{0};    // Luau heap (ScriptHost::stats().heap_bytes)
+    std::uint64_t components{0}; // ECS component columns, reserved
+    std::uint64_t entities{0};   // ECS entity lists and slot table
+    std::uint64_t audio{0};      // decoded, non-streamed clips
+};
+// "CPU: scripts 1.2 MB, components 0.3 MB, entities 0.1 MB, audio 4.0 MB, other 52.0 MB".
+[[nodiscard]] std::string format_cpu_memory(const CpuMemoryParts& m);
+
 // True when an `audio.volume.<bus>` variable holding `var` no longer matches the engine's bus
 // volume `engine` (a game script changed it, ADR-1558); values within 1e-4 count as equal.
 [[nodiscard]] constexpr bool volume_var_stale(float var, float engine) noexcept {

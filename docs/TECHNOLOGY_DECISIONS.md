@@ -17065,3 +17065,17 @@ Evidence: tests/editor/studio_ux_c_tests.cpp "the playing game's variables, drop
 
 Consequences: A line chaining several commands with `;` is routed by its first name only. Studio's `help` lists Studio's variables, not the game's.
 
+### ADR-1565: Per-system CPU memory in the player's stats
+
+Status: Accepted
+
+Context: The player's `stats` command (ADR-1054, ADR-1200) printed the whole process's resident memory and, since ADR-1559, GPU memory. Nothing showed which system held the CPU memory, though the script host, the ECS world and the audio engine already count their own.
+
+Decision: `player::format_cpu_memory(CpuMemoryParts)` appends "CPU: scripts, components, entities, audio, other" to `stats`. The parts are the Luau heap (`ScriptHost::stats().heap_bytes`), the component columns reserved by every archetype and the entity bookkeeping (`ecs::WorldStats`, ADR-0565), and decoded non-streamed audio clips (`AudioStats::decoded_bytes`). "Other" is the process's resident size minus those parts, clamped at zero.
+
+Alternatives considered: Tagging every allocation with a system through a global allocator hook. That adds cost to every allocation on weak hardware, and third-party libraries (Jolt, Luau, miniaudio) allocate through their own paths.
+
+Evidence: tests/export/dev_console_tests.cpp "stats: CPU memory per system, the rest as other (ADR-1565)" passes. It checks the parts, the computed remainder, and that "other" clamps to zero when the parts exceed the resident size.
+
+Consequences: Renderer CPU copies, physics shapes and asset caches are counted under "other" until those systems report their sizes.
+

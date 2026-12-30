@@ -7,6 +7,7 @@
 #include "gamut/platform/platform.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/player/dev_console.hpp"
+#include "gamut/core/memory.hpp"
 #include "gamut/scene/scene.hpp"
 #include "gamut/project/project.hpp"
 #include "gamut/runtime/scene_view.hpp"
@@ -687,3 +688,19 @@ TEST_CASE("physics: mesh collider wireframes draw each shared edge once (ADR-156
     CHECK(&cache.wire_edges(*mesh, 4096) == &w); // cached
 }
 
+
+TEST_CASE("stats: CPU memory per system, the rest as other (ADR-1565)") {
+    player::CpuMemoryParts m;
+    m.resident = 100ull << 20;
+    m.scripts = 2ull << 20;
+    m.components = 1ull << 20;
+    m.entities = 1ull << 19;
+    m.audio = 4ull << 20;
+    const std::string s = player::format_cpu_memory(m);
+    CHECK(s.starts_with("CPU: scripts "));
+    CHECK(s.find(", components ") != std::string::npos);
+    CHECK(s.find(", audio ") != std::string::npos);
+    CHECK(s.find("other " + memory::format_megabytes((100ull << 20) - (2ull << 20) - (1ull << 20) - (1ull << 19) - (4ull << 20))) != std::string::npos);
+    m.resident = 1; // the systems' counts exceed what the OS reports: other is 0, never negative
+    CHECK(player::format_cpu_memory(m).ends_with("other " + memory::format_megabytes(0)));
+}
