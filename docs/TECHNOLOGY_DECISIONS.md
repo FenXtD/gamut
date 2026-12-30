@@ -16673,3 +16673,36 @@ Evidence: tests/editor/studio_ux_b_tests.cpp (grid settings case) checks the cen
 
 Consequences: Grid lines can line up with any floor or layout. Snapping still steps drags rather than snapping to the shifted lines, and the grid is never tilted.
 
+
+### ADR-1544: MIMIC skin surface texture, mottling and patchy roughness
+
+Status: Accepted
+
+Context: Side by side with MetaHuman-class skin, MIMIC's face read as polished wax. The baked maps
+show why. On the cheek the albedo varied by about 1 % (real skin varies 3-6 % from patch to
+patch), the normal map was almost flat (about 0.3 degrees of tilt), and roughness sat at 0.62
+everywhere but the T-zone. The pores and skin lines of ADR-1510 are finer than a 2048² texel
+(about 0.45 mm on the face), so they fade out by design at that size. Published guidance names the
+same causes of plastic skin: uniform roughness, weak micro detail, a flat base colour and
+scattering that blurs what detail is left (Unreal Engine, "Creating Human Skin",
+https://dev.epicgames.com/documentation/unreal-engine/creating-human-skin-in-unreal-engine;
+Mimic Productions on subsurface scattering,
+https://www.mimicproductions.com/post/what-is-subsurface-scattering-the-secret-behind-realistic-digital-human-skin).
+
+Decision: The skin relief gains a soft surface texture 1-3 mm across (a two-octave noise at
+1.7 mm, faded only below 0.55 mm texels), scaled by the region's pore strength. The face's albedo
+gains pigment mottling at 6 mm (±7 %) and blood mottling at 11 mm (red channel ±6 %), and its
+speckle rises from 3.5 % to 5 %. Face roughness drops from 0.62 to 0.55 (T-zone 0.45, from 0.50)
+and varies by ±0.07 in 7 mm patches.
+
+Alternatives considered: A tiling micro-detail normal map applied at shading time, as MetaHuman
+does (the right long-term fix, but it needs support in Gamut's renderer, the glTF export and every
+viewer); raising the atlas to 4096² by default (four times the bake time and memory).
+
+Evidence: `mimic_look` portraits of athletic_female at 2048² (`yaw=35`, `light=portrait`) and a
+close-up of the nose and eye. The highlight on the forehead and nose now breaks up over the
+surface texture, and the cheeks show uneven tone. `gamut_anatomy_tests` skin, bake, sheen, pore,
+material, age and makeup cases pass (48 cases).
+
+Consequences: Skin maps change on every body; geometry and counts do not. The face is slightly
+glossier overall. Pores still need a 4096² atlas.

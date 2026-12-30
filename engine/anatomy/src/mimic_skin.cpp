@@ -414,6 +414,11 @@ public:
             }
         }
         const float undul = n_.fbm(pm * (1 / 9.0f) + Vec3{5, 91, 23}, 2);
+        // ADR-1544: the skin's own surface texture, the soft cobbles 1-3 mm across between the
+        // pores and lines (the "orange peel" a close photograph shows in the highlight). It
+        // resolves at 0.45 mm texels, so a 2048 atlas breaks the specular up where the pores
+        // themselves are too fine to bake; without it the face read as polished wax.
+        const float cobble = smooth(2.0f, 4.0f, 2.2f / fmm) * n_.fbm(pm * (1 / 1.7f) + Vec3{17, 3, 47}, 2);
         // Lip furrows: vertical grooves across the vermilion (1 to 2 mm apart, about 6 mm long),
         // so the lips break up their highlight instead of reading as smooth balloons.
         float furrow = 0;
@@ -430,7 +435,7 @@ public:
         // Age (ADR-0720): coarser pores and crepey fine lines.
         const float age = clamp01(look_.age);
         return {(-0.5f * pore * (1.0f + 0.35f * age) + 0.3f * lines * (1.0f + 0.8f * age) - 0.22f * net * (1.0f + 0.6f * age) +
-                 0.25f * undul - 0.9f * furrow) *
+                 0.25f * undul + 0.6f * mix.main * cobble - 0.9f * furrow) *
                     look_.pores,
                 pore, undul};
     }
@@ -527,6 +532,15 @@ public:
         // Melanin mottling (large soft blotches) and a little chroma variation.
         const float blot = n_.fbm(pm * (1 / 35.0f) + Vec3{3, 1, 7}, 3);
         c = c * (1.0f + 0.14f * blot);
+        // ADR-1544: uneven pigment and blood at 4-15 mm on the face (real skin varies 3-6 % in
+        // brightness patch to patch; the bake had about 1 %), the red channel varying on its own
+        // where capillaries are denser.
+        if (f.face > 0) {
+            const float mel = n_.fbm(pm * (1 / 6.0f) + Vec3{91, 13, 5}, 2);
+            const float hb = n_.fbm(pm * (1 / 11.0f) + Vec3{23, 61, 2}, 2);
+            c = c * (1.0f + 0.07f * f.face * mel);
+            c = mul(c, Vec3{1.0f, 1.0f - 0.06f * f.face * hb, 1.0f - 0.05f * f.face * hb});
+        }
         // Regional undertones (as on photographed faces): a yellower forehead, a redder middle
         // third, a darker, cooler orbit.
         c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{1.02f, 1.0f, 0.93f}, f.forehead));
@@ -631,15 +645,20 @@ public:
         if (f.face > 0) {
             const float tone = clamp01(look_.tone);
             const float speck = m_(pm * (1 / 1.3f) + Vec3{61, 2, 37});
-            c = c * (1.0f + 0.035f * f.face * speck);
+            c = c * (1.0f + 0.05f * f.face * speck);
             const float mac = smooth(0.80f, 0.86f, m_(pm * (1 / 1.8f) + Vec3{7, 77, 3})) *
                               smooth(0.1f, 0.5f, m_.fbm(pm * (1 / 30.0f) + Vec3{4, 8, 15}, 2));
             c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.90f, 0.84f, 0.78f}, 0.55f * mac * f.face * (1.0f - f.lip)));
             c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{1.0f, 0.88f, 0.88f}, 0.35f * f.perinasal * (1.0f - 0.6f * tone)));
         }
 
-        float rough = 0.62f + 0.06f * undul;
-        rough = lerp(rough, 0.50f, f.tzone);    // forehead and nose: oilier
+        // ADR-1544: 0.55 on the face (Unreal's skin guidance starts near 0.4-0.5 with its dual
+        // lobes; 0.62 left the face matte and the highlight too wide to show its texture).
+        float rough = 0.62f - 0.07f * f.face + 0.06f * undul;
+        // ADR-1544: oil and dryness in patches (sebum spreads unevenly), so the highlight breaks
+        // into islands instead of one even sheen.
+        rough += 0.07f * f.face * n_.fbm(pm * (1 / 7.0f) + Vec3{3, 33, 71}, 2);
+        rough = lerp(rough, 0.45f, f.tzone);    // forehead and nose: oilier
         if (look_.sheen > 0) { // ADR-0778: oily highlights on the T-zone, nose tip and cheekbone tops
             const float oily = std::max({f.tzone, f.nose, 0.7f * f.cheek_top});
             rough = lerp(rough, 0.30f, clamp01(look_.sheen) * oily);

@@ -507,7 +507,10 @@ large sebaceous pores on the nose, the medial cheeks, the central forehead and t
 network runs between them, the lips have vertical furrows instead of pores, and the colour carries
 faint melanin speckle, a few small macules and a pinker alar crease. Vellus density is written to
 the ORM alpha as 1 − fuzz and exported as `KHR_materials_sheen` on the skin. Only the large pores
-survive at 2048².
+survive at 2048². Since ADR-1544 the face also carries what a 2048² atlas can hold: a soft
+surface texture 1-3 mm across (the "orange peel" that breaks up the highlight), pigment and blood
+mottling at 4-15 mm (about ±7 % brightness and ±6 % redness), and roughness that varies in patches
+around 0.55 on the face and 0.45 on the T-zone, so the skin no longer reads as polished wax.
 
 The nostrils are real cavities (ADR-1511, ADR-1528): the template is refined around each nostril
 and a teardrop naris carved into the nasal base at load, so every identity and expression keeps
