@@ -211,6 +211,25 @@ bool apply(physics::Joint2DComponent& j, Part part, math::Vec3 p, const Shape& s
     return !(j == before);
 }
 
+Shape shape(const navigation::NavLinkComponent& l, const math::Mat4& world, float handle) {
+    Shape s;
+    s.handle = handle;
+    s.anchor = world.transform_point(l.start);
+    s.connected_anchor = world.transform_point(l.end);
+    s.handles.push_back({Part::Anchor, s.anchor});
+    s.handles.push_back({Part::ConnectedAnchor, *s.connected_anchor});
+    return s;
+}
+
+bool apply(navigation::NavLinkComponent& l, Part part, math::Vec3 p, const math::Mat4& world) {
+    if (part != Part::Anchor && part != Part::ConnectedAnchor) return false;
+    const math::Vec3 local = math::inverse(world).transform_point(p);
+    if (!std::isfinite(local.x) || !std::isfinite(local.y) || !std::isfinite(local.z)) return false;
+    const navigation::NavLinkComponent before = l;
+    (part == Part::Anchor ? l.start : l.end) = local;
+    return !(l == before);
+}
+
 DragPlane drag_plane(const gizmo::View& view, const Shape& s, Part part, bool vertical) {
     if (s.two_d) return {s.anchor, {0, 0, 1}};
     const math::Vec3 at = part == Part::ConnectedAnchor && s.connected_anchor ? *s.connected_anchor : s.anchor;
@@ -255,10 +274,16 @@ std::optional<Editor::JointGizmoTarget> Editor::joint_gizmo_target(math::Vec2 si
     auto& w = s.world();
     auto* j3 = w.get<physics::JointComponent>(e);
     auto* j2 = j3 ? nullptr : w.get<physics::Joint2DComponent>(e);
-    if (!j3 && !j2) return std::nullopt;
+    auto* nl = j3 || j2 ? nullptr : w.get<navigation::NavLinkComponent>(e);
+    if (!j3 && !j2 && !nl) return std::nullopt;
     JointGizmoTarget t;
     t.entity = e;
     t.world = s.world_matrix(e);
+    if (nl) { // ADR-1636: the link's two ends
+        const gizmo::View view = gizmo_view(size);
+        t.shape = joint_gizmo::shape(*nl, t.world, view.world_per_pixel(t.world.transform_point({})) * kAxisPixels);
+        return t;
+    }
     const Uuid connected = j3 ? j3->connected : j2->connected;
     if (!connected.is_nil())
         if (const scene::Entity o = s.find(connected); !o.is_null()) t.connected = s.world_matrix(o);
@@ -289,6 +314,7 @@ bool Editor::joint_gizmo_press(math::Vec2 pixel, math::Vec2 size) {
     d.before = capture(s, ids);
     if (const auto* j = s.world().get<physics::JointComponent>(t->entity)) d.original3 = *j;
     if (const auto* j = s.world().get<physics::Joint2DComponent>(t->entity)) d.original2 = *j;
+    if (const auto* l = s.world().get<navigation::NavLinkComponent>(t->entity)) d.original_link = *l;
     d.shape = t->shape; // limits and the axis are measured against the joint as it was
     d.plane = joint_gizmo::drag_plane(view, t->shape, part, false);
     math::Vec3 at = t->shape.anchor;
@@ -306,7 +332,8 @@ void Editor::joint_gizmo_drag(math::Vec2 pixel, math::Vec2 size, bool invert_sna
     const scene::Entity e = s.find(joint_drag_->entity);
     auto* j3 = e.is_null() ? nullptr : s.world().get<physics::JointComponent>(e);
     auto* j2 = e.is_null() || j3 ? nullptr : s.world().get<physics::Joint2DComponent>(e);
-    if (!j3 && !j2) {
+    auto* nl = e.is_null() || j3 || j2 ? nullptr : s.world().get<navigation::NavLinkComponent>(e);
+    if (!j3 && !j2 && !nl) {
         joint_drag_.reset();
         return;
     }
@@ -336,6 +363,11 @@ void Editor::joint_gizmo_drag(math::Vec2 pixel, math::Vec2 size, bool invert_sna
         p = start + math::Vec3{std::round(d.x / st) * st, std::round(d.y / st) * st, std::round(d.z / st) * st};
     }
     const math::Mat4 world = s.world_matrix(e);
+    if (nl) {
+        *nl = joint_drag_->original_link;
+        (void)joint_gizmo::apply(*nl, joint_drag_->part, p, world);
+        return;
+    }
     std::optional<math::Mat4> connected;
     const Uuid cid = j3 ? j3->connected : j2->connected;
     if (!cid.is_nil())
@@ -359,6 +391,13 @@ void Editor::joint_gizmo_release() {
     bool moved = false;
     if (const auto* j = s.world().get<physics::JointComponent>(e)) moved = !(*j == d.original3);
     else if (const auto* j2 = s.world().get<physics::Joint2DComponent>(e)) moved = !(*j2 == d.original2);
+    else if (const auto* l = s.world().get<navigation::NavLinkComponent>(e)) {
+        if (!(*l == d.original_link)) {
+            mark_prefab_overrides(e, d.before);
+            record_edit(d.part == joint_gizmo::Part::Anchor ? "Move Link Start" : "Move Link End", std::move(d.before));
+        }
+        return;
+    }
     if (!moved) return;
     static constexpr const char* kLabels[] = {"", "Move Joint Anchor", "Move Connected Anchor", "Turn Joint Axis", "Set Joint Limit",
                                               "Set Joint Limit"};
@@ -375,6 +414,7 @@ void Editor::joint_gizmo_cancel() {
     if (e.is_null()) return;
     if (auto* j = s.world().get<physics::JointComponent>(e)) *j = d.original3;
     else if (auto* j2 = s.world().get<physics::Joint2DComponent>(e)) *j2 = d.original2;
+    else if (auto* l = s.world().get<navigation::NavLinkComponent>(e)) *l = d.original_link;
 }
 
 bool Editor::joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usable, int view) {
@@ -448,11 +488,20 @@ bool Editor::joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usabl
     }
     if (hot != P::None) {
         char text[128] = {};
+        bool hot_text_done = false;
         const auto* j3 = active_scene().world().get<physics::JointComponent>(t->entity);
         const auto* j2 = active_scene().world().get<physics::Joint2DComponent>(t->entity);
+        const auto* nl = j3 || j2 ? nullptr : active_scene().world().get<navigation::NavLinkComponent>(t->entity);
         const bool angle = sh.limits_kind == joint_gizmo::Shape::Limits::Angle;
         const float mn = j3 ? j3->min_limit : j2 ? j2->min_limit : 0.0f, mx = j3 ? j3->max_limit : j2 ? j2->max_limit : 0.0f;
-        switch (hot) {
+        if (nl) { // ADR-1636
+            const math::Vec3 a = hot == P::Anchor ? nl->start : nl->end;
+            std::snprintf(text, sizeof text, "Link %s  (%.2f, %.2f, %.2f)  %.2f m long%s", hot == P::Anchor ? "start" : "end", double(a.x),
+                          double(a.y), double(a.z), double(math::length(nl->end - nl->start)),
+                          joint_drag_ && joint_drag_->vertical ? "  vertical" : "");
+            hot_text_done = true;
+        }
+        if (!hot_text_done) switch (hot) {
         case P::Anchor: {
             const math::Vec3 a = j3 ? j3->anchor : math::Vec3{j2->anchor.x, j2->anchor.y, 0};
             std::snprintf(text, sizeof text, "Anchor  (%.2f, %.2f, %.2f)%s", double(a.x), double(a.y), double(a.z),

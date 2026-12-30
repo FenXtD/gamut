@@ -2052,6 +2052,66 @@ TEST_CASE("editor: the joint gizmo drags a joint's anchor, axis and limits in th
     }
 }
 
+TEST_CASE("editor: a selected NavLink's start and end drag in the viewport with undo (ADR-1636)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "NavLinkGizmo", "NavLinkGizmo", "3d").ok());
+    editor::Editor& ed = *h.ed;
+    const math::Vec2 vs{float(Harness::VW), float(Harness::VH)};
+    Scene& s = ed.edit_scene();
+    const Entity link = s.create("Jump");
+    const Uuid link_id = s.uuid(link);
+    s.world().get<Transform>(link)->position = {0, 0, -1};
+    auto& nl = s.world().add<navigation::NavLinkComponent>(link);
+    nl.start = {-1, 0, 0};
+    nl.end = {1, 0, 0};
+    s.update_transforms();
+    ed.camera().target = {0, 0, -1};
+    ed.camera().distance = 10.0f;
+    ed.select(link);
+    h.frames(2); // draws the handles
+    const auto cur = [&]() { return *s.world().get<navigation::NavLinkComponent>(s.find(link_id)); };
+    using P = editor::joint_gizmo::Part;
+    const auto target = ed.joint_gizmo_target(vs);
+    REQUIRE(target);
+    REQUIRE(target->shape.handles.size() == 2); // start and end, no axis or limits
+    CHECK(ed.joint_gizmo_hover(gizmo_px(ed, {-1, 0, -1}), vs) == P::Anchor);
+    CHECK(ed.joint_gizmo_hover(gizmo_px(ed, {1, 0, -1}), vs) == P::ConnectedAnchor);
+    CHECK(ed.joint_gizmo_hover(gizmo_px(ed, {0, 0, 2}), vs) == P::None);
+    const std::size_t depth = ed.undo_stack().size();
+
+    // The end: drag it 1 m further along +X on the ground; it is stored in the link's local space.
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, {1, 0, -1}), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, {1.5f, 0, -1}), vs);
+    ed.joint_gizmo_drag(gizmo_px(ed, {2, 0, -1}), vs);
+    ed.joint_gizmo_release();
+    CHECK(cur().end.x == doctest::Approx(2.0f).epsilon(0.02));
+    CHECK(std::abs(cur().end.z) < 0.02f);
+    CHECK(cur().start == math::Vec3{-1, 0, 0});
+    REQUIRE(ed.undo_stack().size() == depth + 1);
+    CHECK(ed.undo_stack().commands().back().label == "Move Link End");
+
+    // The start: Escape-style cancel puts it back and records nothing.
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, {-1, 0, -1}), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, {-1, 0, 0}), vs);
+    CHECK(cur().start.z > 0.5f);
+    ed.joint_gizmo_cancel();
+    CHECK(cur().start == math::Vec3{-1, 0, 0});
+    CHECK(ed.undo_stack().size() == depth + 1);
+
+    // And a real start drag, then undo both.
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, {-1, 0, -1}), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, {-1, 0, 0}), vs);
+    ed.joint_gizmo_release();
+    CHECK(cur().start.z == doctest::Approx(1.0f).epsilon(0.02));
+    CHECK(ed.undo_stack().commands().back().label == "Move Link Start");
+    ed.undo();
+    CHECK(cur().start == math::Vec3{-1, 0, 0});
+    ed.undo();
+    CHECK(cur().end == math::Vec3{1, 0, 0});
+}
+
 TEST_CASE("editor: spline points drag, insert, delete and cancel in the viewport with undo (ADR-0598)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

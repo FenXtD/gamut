@@ -18165,3 +18165,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Finished entries carry no buttons; Show in Folder and Open stay on the notification. A job that ends without reporting (none today) shows "Finished".
 
+### ADR-1636: A selected NavLink's start and end drag in the viewport
+
+**Status:** Accepted
+
+**Context:** NavLinks (ADR-0417) store `start` and `end` points local to their entity, and the Navigation panel places them from presets (ADR-1624). After that the only way to move one end was typing numbers in the Inspector, since the Transform gizmo moves both ends together. Known limitations listed "no link-end gizmo".
+
+**Decision:** The joint gizmo (ADR-1519) also takes a selected NavLink: its start is the Anchor handle and its end the ConnectedAnchor handle, joined by the link line, with no axis or limits. Dragging uses the same ground-or-camera plane, Shift for vertical, the translate snap step, Escape or right-click to cancel and the hover readout ("Link end (x, y, z) 2.00 m long"). The point is converted to the entity's local space on each drag, and release records "Move Link Start" or "Move Link End" as one undo step with prefab overrides marked. It works in every viewport the joint gizmo is wired into.
+
+**Alternatives considered:** A separate NavLink gizmo, which would duplicate the picking, planes, snapping and cancel code that the joint gizmo already has; child "end" entities moved by the Transform gizmo, which changes the component format and the runtime.
+
+**Evidence:** `editor: a selected NavLink's start and end drag in the viewport with undo (ADR-1636)` in tests/editor/editor_tests.cpp checks the two handles and hover picking, drags the end 1 m (stored locally, one "Move Link End" step), cancels a start drag (restored, nothing recorded), drags the start and undoes both; the ADR-1519 joint gizmo test still passes.
+
+**Consequences:** Handle ends are not snapped onto the navmesh while dragging; Problems still warns when an end is off it. A selected entity with both a Joint and a NavLink shows the joint.
+

@@ -4,6 +4,7 @@
 // math over gizmo::View and the components, so tests need no GPU.
 #pragma once
 #include "gamut/editor/gizmo.hpp"
+#include "gamut/navigation/navigation.hpp"
 #include "gamut/physics/physics.hpp"
 
 #include <optional>
@@ -40,6 +41,11 @@ struct Shape {
                           float handle);
 [[nodiscard]] Shape shape(const physics::Joint2DComponent& j, const math::Mat4& world,
                           const std::optional<math::Mat4>& connected_world, float handle);
+
+// A NavLink (ADR-1636) uses the same handles: its start as the Anchor, its end as the
+// ConnectedAnchor, both in the link entity's local space; there is no axis or limit.
+[[nodiscard]] Shape shape(const navigation::NavLinkComponent& l, const math::Mat4& world, float handle);
+bool apply(navigation::NavLinkComponent& l, Part part, math::Vec3 p, const math::Mat4& world);
 
 // World point on the limit arc or slide line for a limit value.
 [[nodiscard]] math::Vec3 limit_point(const Shape& s, float value);

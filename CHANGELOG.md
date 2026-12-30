@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Editor: a selected NavLink shows handles on its start and end in the viewport; drag either one (Shift for vertical, Ctrl to toggle snapping, Escape to cancel) to move just that end, with one undo step (ADR-1636).
 - Studio: Background Tasks' recently finished list says how each task ended (Done, Failed or Cancelled) with its result line, and the status bar names the outcome ("Failed: Running tests") instead of always saying Done (ADR-1635).
 - Studio: switching materials in the Material Editor no longer throws away the history of the one you leave; each of the last 16 opened materials gets its steps back when reopened, unless its file changed outside Studio (ADR-1634).
 - Nova: sleeker bob with a full fringe ending at the eyes, a longer neck clear of the choker, smaller lenses and a shorter V lower face (ADR-1633).

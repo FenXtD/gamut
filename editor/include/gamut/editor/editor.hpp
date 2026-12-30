@@ -5094,6 +5094,7 @@ private:
         joint_gizmo::Part part{joint_gizmo::Part::None};
         physics::JointComponent original3;
         physics::Joint2DComponent original2;
+        navigation::NavLinkComponent original_link; // ADR-1636: a NavLink's ends use the same drag
         joint_gizmo::Shape shape;
         joint_gizmo::DragPlane plane;
         math::Vec3 grab;
