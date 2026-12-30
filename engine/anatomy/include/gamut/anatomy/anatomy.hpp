@@ -185,6 +185,16 @@ struct HairShape {
     // strand ribbons that follow each card (a `hair_strands` part); the innermost layer stays as
     // cards for coverage. The value scales the strands per card (1: about one per 0.5 mm of card).
     float strands{0.0f};
+    // Dye (ADR-1800), as MetaHuman's hair colour overrides: a root-to-tip ombre toward a second
+    // colour, highlight streaks in a third, and a face-framing region in the highlight colour.
+    // Colours are linear RGB; every neutral leaves the hair its natural colour.
+    float ombre{0.0f};          // 0 .. 1: how far the ends take the ombre colour
+    float ombre_shift{0.5f};    // 0 .. 1: where along the strand the blend is centred (0 roots, 1 ends)
+    float ombre_contrast{0.5f}; // 0 .. 1: soft (blend over the whole strand) .. sharp (a dip-dye line)
+    float ombre_r{0.55f}, ombre_g{0.40f}, ombre_b{0.22f};
+    float highlights{0.0f};     // 0 .. 1: share of the hair in highlight streaks (sections of locks)
+    float face_frame{0.0f};     // 0 .. 1: the front hairline's locks in the highlight colour ("money piece")
+    float highlight_r{0.42f}, highlight_g{0.29f}, highlight_b{0.15f};
     [[nodiscard]] HairShape clamped() const noexcept;
     [[nodiscard]] bool operator==(const HairShape&) const noexcept = default;
 };

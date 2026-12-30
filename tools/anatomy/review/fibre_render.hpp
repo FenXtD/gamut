@@ -226,7 +226,7 @@ inline std::vector<float> render(const gamut::anatomy::mimic::HairFibres& fib, c
     }
     // Per-fibre shading constants: absorption from the fibre colour.
     const std::size_t nf = fib.fibres();
-    std::vector<fb::Lobes> lobes(nf);
+    std::vector<fb::Lobes> lobes(nf), tip_lobes(std::min(nf, fib.tip_color.size()));
     for (std::size_t f = 0; f < nf; ++f) {
         fb::Params p;
         p.beta_m = look.beta_m, p.beta_n = look.beta_n, p.alpha = look.alpha_deg * 3.14159265f / 180.0f;
@@ -235,6 +235,10 @@ inline std::vector<float> render(const gamut::anatomy::mimic::HairFibres& fib, c
         p.ellipse = look.ellipse;
         p.ellipse_angle = float((std::uint32_t(f) * 2654435761u) >> 8) * (3.14159265f / 16777216.0f);
         lobes[f] = fb::prepare(p);
+        if (f < fib.tip_color.size()) {
+            p.sigma_a = fb::absorption_from_color({fib.tip_color[f][0], fib.tip_color[f][1], fib.tip_color[f][2]}, p.beta_n);
+            tip_lobes[f] = fb::prepare(p);
+        }
     }
     // Bin segments into tiles.
     constexpr int TS = 16;
@@ -312,10 +316,9 @@ inline std::vector<float> render(const gamut::anatomy::mimic::HairFibres& fib, c
                 const Vec3 P = s.P[a] + (s.P[b] - s.P[a]) * fr.u;
                 const Vec3 T = normalize(s.T[a] * (1.0f - fr.u) + s.T[b] * fr.u);
                 const Vec3 V = normalize(cam.eye - P);
-                const fb::Lobes& L = lobes[fi];
                 const std::uint32_t f0 = fib.first[fi], f1 = fib.first[fi + 1];
                 const float along = (float(a - f0) + fr.u) / float(std::max<std::uint32_t>(f1 - f0 - 1, 1));
-                const Vec3 base{fib.color[fi][0], fib.color[fi][1], fib.color[fi][2]};
+                const auto shade = [&](const fb::Lobes& L, const Vec3 base) {
                 fb::Rgb c{};
                 for (std::size_t li = 0; li < lights.size(); ++li) {
                     const Light& lt = lights[li];
@@ -338,6 +341,16 @@ inline std::vector<float> render(const gamut::anatomy::mimic::HairFibres& fib, c
                 const fb::Rgb sky = fb::eval(L, T, V, normalize(Vec3{0, 1, 0.3f}), fr.h > 1.5f ? 0.0f : fr.h);
                 const float occl = 0.35f + 0.65f * tr; // fibres behind other fibres see less sky
                 c = c + fb::Rgb{look.ambient.x * (base.x + sky.r), look.ambient.y * (base.y + sky.g), look.ambient.z * (base.z + sky.b)} * occl;
+                return c;
+                };
+                // Ombre (ADR-1800): the root colour blends to the fibre's tip colour along it.
+                const Vec3 base{fib.color[fi][0], fib.color[fi][1], fib.color[fi][2]};
+                const float ow = fi < fib.tip_color.size() ? gamut::anatomy::mimic::hair_ombre_weight(fib.ombre_shift, fib.ombre_contrast, along) : 0.0f;
+                fb::Rgb c = ow < 0.999f ? shade(lobes[fi], base) : fb::Rgb{};
+                if (ow > 0.001f) {
+                    const Vec3 tb{fib.tip_color[fi][0], fib.tip_color[fi][1], fib.tip_color[fi][2]};
+                    c = c * (1.0f - ow) + shade(tip_lobes[fi], tb) * ow;
+                }
                 // Roots sit in the scalp's shade and carry the darker root tone.
                 const float rootk = 1.0f - look.root_dark * (1.0f - std::clamp(along / 0.12f, 0.0f, 1.0f));
                 const float tipk = 1.0f + look.tip_light * std::clamp((along - 0.5f) / 0.5f, 0.0f, 1.0f);

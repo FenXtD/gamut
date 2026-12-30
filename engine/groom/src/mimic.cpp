@@ -40,6 +40,14 @@ Style mimic_hair_style(const anatomy::mimic::HairOptions& hair, float mm) {
     st.root_color = c * (1.0f - 0.55f * std::clamp(g.roots, 0.0f, 1.0f));
     st.tip_color = c * (g.tips >= 0 ? 1.0f + 1.2f * g.tips : 1.0f + 0.6f * g.tips) * 1.15f;
     st.color_variation = 0.1f + 0.25f * std::clamp(g.grey, 0.0f, 1.0f);
+    // Ombre (ADR-1800): strands blend linearly root to tip, so the ends take the ombre colour at
+    // its strength and a low shift dyes the roots too (no shift or contrast curve on strands).
+    if (g.ombre > 0) {
+        const Vec3 o{g.ombre_r, g.ombre_g, g.ombre_b};
+        const float root_w = g.ombre * std::clamp(0.5f - g.ombre_shift, 0.0f, 0.5f) * 2.0f;
+        st.root_color = st.root_color + (o - st.root_color) * root_w;
+        st.tip_color = st.tip_color + (o * 1.15f - st.tip_color) * g.ombre;
+    }
     return st;
 }
 

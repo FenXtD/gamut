@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC hair: dye controls (ombre with position, sharpness and colour, highlight streaks dyed in whole sections, a face-framing "money piece"), on cards, strand bundles, fibres and the engine strand groom (ADR-1800).
 - `gamut compare` scores Radiance `.hdr` images and frame folders with HDR-FLIP over a sweep of exposures (automatic or `--start-exposure`, `--stop-exposure`, `--exposures`), so highlight errors that an LDR clamp hides are caught; exposures run in parallel and black or broken pixels no longer abort (`compare_images_hdr`, `compare_sequences_hdr`, ADR-1644).
 - `gamut compare` splits one frame's FLIP into row bands across worker threads, so a single large image or HDR exposure no longer runs on one core; scores are bit-identical to a single pass (ADR-1645).
 - Nova: East Asian face built with Head Sculpt (low nose bridge, smaller nose, monolid eyes, V jaw), softer skin relief and lighter makeup (ADR-1643).

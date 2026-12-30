@@ -451,12 +451,20 @@ struct HairFibres {
     std::vector<math::Vec3> points;             // every fibre's points, root first (rest space)
     std::vector<float> radius;                  // per point (metres)
     std::vector<std::uint32_t> first;           // fibre f is points[first[f], first[f + 1])
-    std::vector<std::array<float, 3>> color;    // per fibre: linear multiple-scattered colour
+    std::vector<std::array<float, 3>> color;    // per fibre: linear multiple-scattered colour (at the root)
+    // Ombre (ADR-1800, HairShape::ombre > 0): per fibre, the colour its end blends to; empty when
+    // the fibre is one colour root to tip. A point at fraction s of its fibre takes
+    // mimic::hair_ombre_weight(ombre_shift, ombre_contrast, s) of it.
+    std::vector<std::array<float, 3>> tip_color;
+    float ombre_shift{0.5f}, ombre_contrast{0.5f};
     std::vector<std::uint8_t> layer;            // per fibre: the shell layer of its lock (0 innermost)
     std::vector<SkinJoints> skin_joints; // per point, as the body's (Head, Neck, Chest)
     std::vector<SkinWeights> skin_weights;
     [[nodiscard]] std::size_t fibres() const noexcept { return first.empty() ? 0 : first.size() - 1; }
 };
+// The share of a fibre's tip_color at fraction s (0 root .. 1 tip) of its length (ADR-1800): a
+// smoothstep centred on `shift`, as wide as the whole strand at contrast 0, a dip-dye line at 1.
+[[nodiscard]] float hair_ombre_weight(float shift, float contrast, float s) noexcept;
 // Grows the fibres of `options` on `body` (with or without its hair). False for non-MIMIC bodies
 // or HairStyle::None.
 bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& out, const FibreOptions& fibre = {});

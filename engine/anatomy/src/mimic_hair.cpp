@@ -573,12 +573,43 @@ constexpr int kVariants = 8;
 struct AtlasLook {
     Vec3 color{0.09f, 0.06f, 0.045f}; // linear
     float grey{0}, roots{0}, tips{0}, wave{0}, frizz{0};
+    // Ombre (ADR-1800): the colour the strands blend to from root (v 0) to tip (v 1).
+    Vec3 ombre_color{0, 0, 0};
+    float ombre{0}, ombre_shift{0.5f}, ombre_contrast{0.5f};
 };
+
+// The ombre's share of the colour at v along the strand (0 root .. 1 tip), ADR-1800: a smoothstep
+// centred on the shift, as wide as the whole strand at contrast 0 and a 4 % dip-dye line at 1.
+float ombre_weight(float amount, float shift, float contrast, float v) {
+    if (amount <= 0) return 0.0f;
+    const float hw = 0.02f + 0.48f * (1.0f - std::clamp(contrast, 0.0f, 1.0f));
+    return std::clamp(amount, 0.0f, 1.0f) * smooth(shift - hw, shift + hw, v);
+}
+
+// Ombre length buckets (ADR-1800). A card's atlas v is its distance from the root as a share of
+// the style's length (ov at its end) until 80 % of the card, then runs on to the atlas's staggered
+// tips. So where the strand is along its length, and therefore its dye, depends on the card's
+// length over the last fifth: an ombre atlas holds kOmbreBuckets copies of its strands, each
+// dyed for one card length, and a card samples the copy nearest its own length.
+constexpr int kOmbreBuckets = 4;
+float ombre_bucket_length(int bucket) { return float(bucket + 1) / float(kOmbreBuckets); }
+// The distance from the root (share of the style's length) of atlas row v on a card of length ov.
+float ombre_distance(float v, float ov) {
+    if (ov <= 0 || v < 0.8f * ov) return v;
+    return ov * (0.8f + 0.2f * (v - 0.8f * ov) / std::max(1.0f - 0.8f * ov, 1e-4f));
+}
 
 // RGBA strand atlas (ADR-0638: colour is baked per strand, so grey strands, dark roots and light
 // tips are in the texture and the part's base colour is white). v runs root (0) to tip (1).
-std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, const AtlasLook& L) {
-    const int W = int(size), H = int(size), cw = W / kVariants;
+// `columns` strand variants side by side, each size / kVariants texels wide; under an ombre,
+// `column_length` gives each column's card length (ADR-1800, ombre_distance).
+std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, const AtlasLook& L, int columns = kVariants,
+                                     std::span<const float> column_length = {}) {
+    const int H = int(size), cw = int(size) / kVariants, W = cw * columns;
+    const auto ombre_at = [&](int var, float vv) {
+        const float ov = std::size_t(var) < column_length.size() ? column_length[std::size_t(var)] : 0.0f;
+        return ombre_weight(L.ombre, L.ombre_shift, L.ombre_contrast, ombre_distance(vv, ov));
+    };
     // Premultiplied colour and coverage, composited back to front (ADR-1512).
     std::vector<float> a(std::size_t(W * H), 0.0f);
     std::vector<Vec3> col(std::size_t(W * H), Vec3{0, 0, 0});
@@ -591,9 +622,9 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
     };
     struct Strand {
         float x0, amp, freq, ph, drift, v0, v1, w0, depth, pull, cx, camp, cph;
-        Vec3 base;
+        Vec3 base, obase;
     };
-    for (int var = 0; var < kVariants; ++var) {
+    for (int var = 0; var < columns; ++var) {
         const int strands = int(float(cw) * 1.1f); // dense enough that the alpha test leaves no pinholes (ADR-0676)
         // Clumps (ADR-1512): real hair gathers into strands of many fibres that part from each
         // other toward the ends, so each variant has a dozen or so clump centres that its fibres
@@ -625,6 +656,7 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
             h.w0 = 1.1f * std::exp(0.25f * gauss()) * float(cw) / 128.0f;
             const float bright = 0.8f + 0.3f * frand(s);
             h.base = L.color * bright;
+            h.obase = L.ombre_color * bright; // dye takes on grey strands too
             // Grey and white strands: unpigmented keratin, slightly warm. White reads far stronger
             // than its share, so the fraction follows grey^2.2 ("salt and pepper" at 0.5).
             if (frand(s) < std::pow(L.grey, 2.2f)) {
@@ -652,9 +684,11 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
                 const float xc = float(var * cw) + own + (clump - own) * (h.pull * smooth(0.08f, 0.8f, vv));
                 const float w = h.w0 * (1.0f - 0.65f * t * t), half = 0.5f * w;
                 float shade = (0.85f + 0.15f * smooth(0.0f, 0.1f, vv)) * (1.0f - (0.6f * L.roots) * (1.0f - smooth(0.05f, 0.3f, vv)));
-                Vec3 c = h.base * shade;
+                const float ow = ombre_at(var, vv);
+                const Vec3 hb = h.base + (h.obase - h.base) * ow;
+                Vec3 c = hb * shade;
                 const float tip = smooth(0.45f, 1.0f, vv);
-                if (L.tips > 0) c = c + (h.base * 1.8f + Vec3{0.10f, 0.08f, 0.05f} - c) * (L.tips * tip * 0.8f);
+                if (L.tips > 0) c = c + (hb * 1.8f + Vec3{0.10f, 0.08f, 0.05f} - c) * (L.tips * tip * 0.8f);
                 else if (L.tips < 0) c = c * (1.0f + 0.6f * L.tips * tip);
                 c = lin(c) * occl;
                 for (int x = int(xc - half - 1); x <= int(xc + half + 1); ++x) {
@@ -681,7 +715,8 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
             const float vv = float(y) / float(H);
             const float len = 1.0f - smooth(0.72f, 0.97f, vv); // tips stay strand by strand
             if (len <= 0) continue;
-            for (int var = 0; var < kVariants; ++var) {
+            for (int var = 0; var < columns; ++var) {
+                const Vec3 lc = L.color + (L.ombre_color - L.color) * ombre_at(var, vv);
                 const int x0 = var * cw, x1 = x0 + cw;
                 float acc = 0;
                 int n = 0;
@@ -697,7 +732,7 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
                     const float core = smooth(0.30f, 0.55f, row[std::size_t(x)]) * len * edge;
                     if (core <= a[i]) continue;
                     const float add = core - a[i];
-                    col[i] = col[i] + L.color * (0.45f * add);
+                    col[i] = col[i] + lc * (0.45f * add);
                     a[i] = core;
                 }
             }
@@ -711,7 +746,9 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
     };
     for (std::size_t i = 0; i < a.size(); ++i) {
         // Empty texels keep the mean hair colour so filtering at strand edges does not darken.
-        const Vec3 c = a[i] > 1e-4f ? col[i] / a[i] : L.color * 0.8f;
+        const float vv = float(i / std::size_t(W)) / float(H);
+        const int var = int(i % std::size_t(W)) / cw;
+        const Vec3 c = a[i] > 1e-4f ? col[i] / a[i] : (L.color + (L.ombre_color - L.color) * ombre_at(var, vv)) * 0.8f;
         rgba[4 * i] = enc(c.x), rgba[4 * i + 1] = enc(c.y), rgba[4 * i + 2] = enc(c.z);
         rgba[4 * i + 3] = std::uint8_t(std::lround(std::clamp(a[i], 0.0f, 1.0f) * 255.0f));
     }
@@ -762,6 +799,18 @@ std::span<const HairControlInfo> hair_controls() noexcept {
         {"tips", "Tips (darker / lighter)", "Colour", -1.0f, 1.0f, 0.0f, &HairShape::tips},
         {"shine", "Shine (matte / glossy)", "Colour", -1.0f, 1.0f, 0.0f, &HairShape::shine}, // ADR-0777
         {"strands", "Strand bundles", "Texture", 0.0f, 1.0f, 0.0f, &HairShape::strands},      // ADR-0780
+        // ADR-1800: dye overrides.
+        {"ombre", "Ombre", "Dye", 0.0f, 1.0f, 0.0f, &HairShape::ombre},
+        {"ombre_shift", "Ombre position (roots / ends)", "Dye", 0.0f, 1.0f, 0.5f, &HairShape::ombre_shift},
+        {"ombre_contrast", "Ombre sharpness", "Dye", 0.0f, 1.0f, 0.5f, &HairShape::ombre_contrast},
+        {"ombre_r", "Ombre red", "Dye", 0.0f, 1.0f, 0.55f, &HairShape::ombre_r},
+        {"ombre_g", "Ombre green", "Dye", 0.0f, 1.0f, 0.40f, &HairShape::ombre_g},
+        {"ombre_b", "Ombre blue", "Dye", 0.0f, 1.0f, 0.22f, &HairShape::ombre_b},
+        {"highlights", "Highlights", "Dye", 0.0f, 1.0f, 0.0f, &HairShape::highlights},
+        {"face_frame", "Face-frame highlights", "Dye", 0.0f, 1.0f, 0.0f, &HairShape::face_frame},
+        {"highlight_r", "Highlight red", "Dye", 0.0f, 1.0f, 0.42f, &HairShape::highlight_r},
+        {"highlight_g", "Highlight green", "Dye", 0.0f, 1.0f, 0.29f, &HairShape::highlight_g},
+        {"highlight_b", "Highlight blue", "Dye", 0.0f, 1.0f, 0.15f, &HairShape::highlight_b},
     };
     return k;
 }
@@ -846,6 +895,7 @@ struct Card {
     int layer{0};
     float shell{0};     // the layer's stand-off (m)
     Vec3 dir{0, -1, 0};
+    int tone{0};        // 0 the hair colour, 1 the highlight colour (ADR-1800)
 };
 // Everything add_hair and grow_hair_fibres share: the grown, clumped and collided strands, and
 // the frame, field and joints they were grown with.
@@ -858,6 +908,7 @@ struct Grown {
     int head{-1}, neck{-1}, chest{-1};
     bool parted{false}; // a side parting or a fall: fibres must not cross part_x (ADR-1114)
     float part_x{0};    // the parting (head mm)
+    float length_mm{0}; // the style's length with length_scale (head mm)
 };
 
 // The scalp groom's growth (ADR-0622, ADR-0638): deterministic for a body's skin and options, and
@@ -1281,6 +1332,33 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
         for (Card& c : cards)
             for (std::size_t i = 1; i < c.p.size(); ++i) c.p[i] = tris.push_out(c.p[i], 0.8f * mm);
     }
+    // Highlights and the face frame (ADR-1800). A highlight is a section of hair dyed through all
+    // its layers, so locks are picked by where they root: 7 x 7 x 7 head-mm cells of the scalp,
+    // each taken whole with probability `highlights` (cards rooted in one cell share the
+    // colour, as a foil does). The face frame takes the locks rooted within about 25 mm of the
+    // front hairline, from temple to temple. No random draws: other grooms keep their strands.
+    if (g.highlights > 0 || g.face_frame > 0) {
+        const auto hash01 = [](std::uint32_t x) {
+            x ^= x >> 16, x *= 0x7feb352du, x ^= x >> 15, x *= 0x846ca68bu, x ^= x >> 16;
+            return float(x >> 8) / float(1u << 24);
+        };
+        for (Card& c : cards) {
+            const Vec3 r = c.p.size() > 1 ? c.p[1] : c.p[0];
+            const Vec3 q = (r - F.eyes) / mm;
+            const auto cx = std::uint32_t(std::int32_t(std::floor(q.x / 7.0f)) + 4096),
+                       cy = std::uint32_t(std::int32_t(std::floor(q.y / 7.0f)) + 4096),
+                       cz = std::uint32_t(std::int32_t(std::floor(q.z / 7.0f)) + 4096);
+            const float hv = hash01(cx * 73856093u ^ cy * 19349663u ^ cz * 83492791u ^ (options.seed * 2654435761u));
+            if (hv < g.highlights) c.tone = 1;
+            if (g.face_frame > 0) {
+                const Vec3 d = r - SM.centre;
+                const float az = std::atan2(d.x, d.z) * 180.0f / kPi, el = std::atan2(d.y, std::hypot(d.x, d.z)) * 180.0f / kPi;
+                const float band = smooth(75.0f, 55.0f, std::abs(az)) * smooth(hairline(SM, az, g) + 18.0f, hairline(SM, az, g) + 12.0f, el);
+                // The frame thins out from the face back: the closer to the hairline, the surer.
+                if (band > 0 && hash01(cx * 2246822519u ^ cy * 3266489917u ^ cz * 668265263u) < g.face_frame * band * 1.2f) c.tone = 1;
+            }
+        }
+    }
     grown_out.cards = std::move(cards);
     grown_out.g = g;
     grown_out.clump = clump;
@@ -1290,6 +1368,7 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
     grown_out.head = head, grown_out.neck = neck, grown_out.chest = chest;
     grown_out.parted = st.flow == Flow::SidePart || st.flow == Flow::Fall;
     grown_out.part_x = st.part_x;
+    grown_out.length_mm = length;
     return true;
 }
 } // namespace
@@ -1334,11 +1413,24 @@ bool add_hair(Body& body, const HairOptions& options) {
             if (wt[std::size_t(q)] <= 0.0f) wt[std::size_t(q)] = 0.0f, j[std::size_t(q)] = 0;
         if (wt[0] <= 0.0f) std::swap(j[0], j[2]), std::swap(wt[0], wt[2]);
     };
+    // ADR-1800: with highlights the atlas holds a second set of variants in the highlight colour
+    // to the right of the first; a highlighted card samples its variant there. Under an ombre each
+    // tone's set is kOmbreBuckets groups of strands dyed for one card length (ombre_distance), so
+    // the dye lands at the same distance from the root on short layers as on long ones; the
+    // variants per group shrink so that a dyed atlas is always two atlas squares wide.
+    const bool toned = std::any_of(cards.begin(), cards.end(), [](const Card& c) { return c.tone != 0; });
+    const bool ombre = g.ombre > 0;
+    const int buckets = ombre ? kOmbreBuckets : 1;
+    const int per_bucket = ombre ? (toned ? 2 : 4) : kVariants;
+    const int tone_columns = buckets * per_bucket, columns = tone_columns * (toned ? 2 : 1);
     for (const Card& c : cards) {
         if (strand_amt > 0 && c.layer > 0) continue; // drawn as strand bundles below (ADR-0780)
         const auto first = std::uint32_t(body.positions.size());
         const int seg = int(c.p.size()) - 1;
-        const float u0 = (float(c.variant) + 0.04f) / float(kVariants), u1 = (float(c.variant) + 0.96f) / float(kVariants);
+        const float ov = std::clamp(c.length_mm / std::max(grown.length_mm, 1.0f), 0.05f, 1.0f);
+        const int bucket = ombre ? std::clamp(int(std::lround(ov * float(kOmbreBuckets))) - 1, 0, kOmbreBuckets - 1) : 0;
+        const int col = (c.tone != 0 ? tone_columns : 0) + bucket * per_bucket + c.variant % per_bucket;
+        const float u0 = (float(col) + 0.04f) / float(columns), u1 = (float(col) + 0.96f) / float(columns);
         for (int i = 0; i <= seg; ++i) {
             const float t = float(i) / float(seg);
             // Clumps keep their width to near the end; the atlas's staggered strand tips do the
@@ -1372,7 +1464,11 @@ bool add_hair(Body& body, const HairOptions& options) {
                 body.normals.push_back(n);
                 // Short cards use the root end of the atlas, but their last 40 % runs out to the
                 // atlas tip so the strands end staggered there instead of cut square (ADR-0637).
-                const float v = t < 0.6f ? t * c.vmax : 0.6f * c.vmax + (1.0f - 0.6f * c.vmax) * (t - 0.6f) / 0.4f;
+                // ADR-1800: under an ombre the atlas's v is the distance from the root as a share
+                // of the style's length (the same colour at the same distance along every strand,
+                // however long it is), and only the last fifth runs on to the atlas's tips.
+                const float v = g.ombre > 0 ? (t < 0.8f ? t * ov : 0.8f * ov + (1.0f - 0.8f * ov) * (t - 0.8f) / 0.2f)
+                                            : t < 0.6f ? t * c.vmax : 0.6f * c.vmax + (1.0f - 0.6f * c.vmax) * (t - 0.6f) / 0.4f;
                 body.uvs.push_back({k == 0 ? u0 : u1, v});
                 body.skin_joints.push_back(j);
                 body.skin_weights.push_back(wt);
@@ -1390,7 +1486,27 @@ bool add_hair(Body& body, const HairOptions& options) {
     AtlasLook al;
     al.color = Vec3{options.color[0], options.color[1], options.color[2]};
     al.grey = g.grey, al.roots = g.roots, al.tips = g.tips, al.wave = 0.5f * curl, al.frizz = g.frizz;
-    body.textures.push_back({"HairCards", ts, ts, bake_atlas(ts, options.seed, al)});
+    al.ombre = g.ombre, al.ombre_shift = g.ombre_shift, al.ombre_contrast = g.ombre_contrast;
+    al.ombre_color = Vec3{g.ombre_r, g.ombre_g, g.ombre_b};
+    std::vector<float> column_length;
+    if (ombre)
+        for (int k = 0; k < tone_columns; ++k) column_length.push_back(ombre_bucket_length(k / per_bucket));
+    const std::uint32_t tone_w = ts / std::uint32_t(kVariants) * std::uint32_t(tone_columns);
+    if (!toned) body.textures.push_back({"HairCards", tone_w, ts, bake_atlas(ts, options.seed, al, tone_columns, column_length)});
+    else {
+        // The same strands (same seed) in the highlight colour, side by side with the natural set.
+        std::vector<std::uint8_t> nat = bake_atlas(ts, options.seed, al, tone_columns, column_length);
+        AtlasLook hl = al;
+        hl.color = Vec3{g.highlight_r, g.highlight_g, g.highlight_b};
+        const std::vector<std::uint8_t> lit = bake_atlas(ts, options.seed, hl, tone_columns, column_length);
+        std::vector<std::uint8_t> both(std::size_t(tone_w) * ts * 8);
+        const std::size_t row = std::size_t(tone_w) * 4;
+        for (std::uint32_t y = 0; y < ts; ++y) {
+            std::copy_n(nat.begin() + std::ptrdiff_t(y * row), row, both.begin() + std::ptrdiff_t(2 * y * row));
+            std::copy_n(lit.begin() + std::ptrdiff_t(y * row), row, both.begin() + std::ptrdiff_t((2 * y + 1) * row));
+        }
+        body.textures.push_back({"HairCards", 2 * tone_w, ts, std::move(both)});
+    }
     part.base_color_texture = int(body.textures.size() - 1);
     const float part_rough = part.roughness;
     body.parts.push_back(std::move(part));
@@ -1425,7 +1541,7 @@ bool add_hair(Body& body, const HairOptions& options) {
                 const float lf = c.cut ? 1.0f - (0.15f + 0.45f * g.wisp) * frand(ss) * frand(ss) : 1.0f - 0.12f * frand(ss);
                 const float ang = 6.2832f * frand(ss);
                 const float wav = (frand(ss) - 0.5f) * 0.8f * mm, wph = 6.2832f * frand(ss), wfr = 2.0f + 3.0f * frand(ss);
-                const float u = frand(ss);
+                const float u = toned ? (float(c.tone != 0) + frand(ss)) * 0.5f : frand(ss); // ADR-1800: right half highlights
                 const auto first = std::uint32_t(body.positions.size());
                 for (int i = 0; i <= seg; ++i) {
                     const float t = float(i) / float(seg) * lf;
@@ -1477,10 +1593,12 @@ bool add_hair(Body& body, const HairOptions& options) {
         for (std::uint32_t x = 0; x < kSW; ++x) {
             const float bright = 0.75f + 0.5f * frand(cs2);
             const bool grey = frand(cs2) < std::pow(g.grey, 2.2f);
+            const bool lit = toned && x >= kSW / 2;
             for (std::uint32_t y = 0; y < kSH; ++y) {
                 const float v = (float(y) + 0.5f) / float(kSH);
-                Vec3 col = al.color * bright;
+                Vec3 col = (lit ? Vec3{g.highlight_r, g.highlight_g, g.highlight_b} : al.color) * bright;
                 if (grey) col = Vec3{0.62f, 0.6f, 0.56f};
+                col = col + (al.ombre_color * bright - col) * ombre_weight(al.ombre, al.ombre_shift, al.ombre_contrast, v);
                 col = col * (1.0f - 0.5f * g.roots * smooth(0.25f, 0.0f, v));
                 col = col * (1.0f + (g.tips > 0 ? 1.5f : 0.6f) * g.tips * smooth(0.5f, 1.0f, v));
                 const std::size_t o = (std::size_t(y) * kSW + x) * 4;
@@ -1494,6 +1612,8 @@ bool add_hair(Body& body, const HairOptions& options) {
     return true;
 }
 
+
+float hair_ombre_weight(float shift, float contrast, float s) noexcept { return ombre_weight(1.0f, shift, contrast, s); }
 
 // ---- Fibre groom (ADR-0783) ---------------------------------------------------------------
 // Each grown strand of the groom (a card spine) is the guide of one lock of fibres. A fibre keeps
@@ -1533,6 +1653,11 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
         if (wt[0] <= 0.0f) std::swap(j[0], j[2]), std::swap(wt[0], wt[2]);
     };
     const Vec3 base{options.color[0], options.color[1], options.color[2]};
+    // Dye (ADR-1800): highlighted locks take the highlight colour; with an ombre every fibre also
+    // carries the colour its ends blend to.
+    const Vec3 hl_base{g.highlight_r, g.highlight_g, g.highlight_b}, ombre_base{g.ombre_r, g.ombre_g, g.ombre_b};
+    const bool dyed = g.ombre > 0;
+    out.ombre_shift = g.ombre_shift, out.ombre_contrast = g.ombre_contrast;
     std::uint32_t fs = 0xF1B4Eu + options.seed * 7349u;
     // Normal deviate (Box-Muller) for colour variation.
     const auto gauss = [&]() {
@@ -1610,7 +1735,7 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
             // Per-fibre colour: log-normal brightness, grey fibres, darker roots, lighter tips.
             const float bright = std::exp(cvar * gauss());
             const bool grey = frand(fs) < std::pow(g.grey, 2.2f);
-            const Vec3 col = grey ? Vec3{0.62f, 0.6f, 0.56f} : base * bright;
+            const Vec3 col = grey ? Vec3{0.62f, 0.6f, 0.56f} : (c.tone != 0 ? hl_base : base) * bright;
             // Fibre thickness (ADR-1512): scalp hair diameters spread log-normally about the mean
             // (sigma about 0.15), and about 8 % are finer intermediate hairs (about half the
             // terminal diameter) that also stop shorter.
@@ -1698,6 +1823,10 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
             }
             Vec3 fc = col;
             out.color.push_back({fc.x, fc.y, fc.z});
+            if (dyed) { // ADR-1800: the colour the fibre's ends take (the renderer blends by out.ombre_*)
+                const Vec3 tc = fc + (ombre_base * bright - fc) * g.ombre;
+                out.tip_color.push_back({tc.x, tc.y, tc.z});
+            }
             out.layer.push_back(std::uint8_t(c.layer));
             out.first.push_back(std::uint32_t(out.points.size()));
         }
@@ -1784,6 +1913,10 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
             const float bright = std::exp(cvar * gauss()) * 1.12f; // finer hair reads lighter
             const Vec3 col = base * bright;
             out.color.push_back({col.x, col.y, col.z});
+            if (dyed) {
+                const Vec3 tc = col + (ombre_base * bright - col) * g.ombre;
+                out.tip_color.push_back({tc.x, tc.y, tc.z});
+            }
             out.layer.push_back(0);
             out.first.push_back(std::uint32_t(out.points.size()));
             ++made;
