@@ -3727,20 +3727,15 @@ std::vector<std::array<std::uint32_t, 2>> intersecting_pairs(const Asset& A, con
     // Narrow phase over y slabs of cells, one thread per slab range; results concatenate in slab
     // order, so the pair list is identical to a serial sweep.
     const auto sweep = [&](int ya, int yb, std::vector<std::array<std::uint32_t, 2>>& out) {
-        // Each cell's boxes are copied, sorted by low x, into a contiguous scratch array, so the
-        // sweep stops at the first box past a.hi.x and reads neighbours from cache instead of
-        // chasing entry[] into box[] (about 1.4 million inner steps over the whole body). The
-        // pairs found do not depend on the order within a cell; resolve_rest_contacts treats
-        // them as a set.
-        struct Item {
-            float lx, hx, ly, hy, lz, hz;
-            std::array<std::uint32_t, 3> v;
-            std::array<int, 3> c0;
-            std::uint32_t e;
-            bool f;
-        };
+        // Each cell's boxes are copied, sorted by low x, into flat arrays, so the sweep stops at
+        // the first box past a.hi.x and tests the boxes before it without branches (the
+        // overlapping ones are gathered, then checked one by one). The pairs found do not depend
+        // on the order within a cell; resolve_rest_contacts treats them as a set.
         std::vector<std::pair<float, std::uint32_t>> key;
-        std::vector<Item> it;
+        std::vector<float> lx, hx, ly, hy, lz, hz;
+        std::vector<int> cx, cy, cz;
+        std::vector<std::array<std::uint32_t, 3>> vs;
+        std::vector<std::uint32_t> hit;
         for (int y = ya; y < yb; ++y)
             for (int z = 0; z < nz; ++z)
                 for (int x = 0; x < nx; ++x) {
@@ -3750,24 +3745,43 @@ std::vector<std::array<std::uint32_t, 2>> intersecting_pairs(const Asset& A, con
                     key.resize(n);
                     for (std::uint32_t k = 0; k < n; ++k) key[k] = {box[entry[start[c] + k]].lo.x, entry[start[c] + k]};
                     std::sort(key.begin(), key.end());
-                    it.resize(n);
+                    for (auto* v : {&lx, &hx, &ly, &hy, &lz, &hz}) v->resize(n);
+                    for (auto* v : {&cx, &cy, &cz}) v->resize(n);
+                    hit.resize(n);
+                    vs.resize(n);
                     for (std::uint32_t k = 0; k < n; ++k) {
                         const Box& b = box[key[k].second];
-                        it[k] = {b.lo.x, b.hi.x, b.lo.y, b.hi.y, b.lo.z, b.hi.z, b.v, b.c0, key[k].second, !focus || (*focus)[key[k].second] != 0};
+                        vs[k] = b.v;
+                        lx[k] = b.lo.x, hx[k] = b.hi.x, ly[k] = b.lo.y, hy[k] = b.hi.y, lz[k] = b.lo.z, hz[k] = b.hi.z;
+                        cx[k] = b.c0[0], cy[k] = b.c0[1], cz[k] = b.c0[2];
                     }
                     for (std::uint32_t i = 0; i < n; ++i) {
-                        const Item& a = it[i];
-                        for (std::uint32_t j = i + 1; j < n; ++j) {
-                            const Item& b = it[j];
-                            if (b.lx > a.hx) break; // sorted by low x: no later box overlaps a
-                            if (!a.f && !b.f) continue;
-                            if (b.hx < a.lx || a.hy < b.ly || b.hy < a.ly || a.hz < b.lz || b.hz < a.lz) continue;
-                            // Each overlapping pair is tested once: in the cell holding its overlap's low corner.
-                            if (std::max(a.c0[0], b.c0[0]) != x || std::max(a.c0[1], b.c0[1]) != y || std::max(a.c0[2], b.c0[2]) != z) continue;
+                        const float ahx = hx[i], alx = lx[i], aly = ly[i], ahy = hy[i], alz = lz[i], ahz = hz[i];
+                        std::uint32_t end = i + 1;
+                        while (end < n && lx[end] <= ahx) ++end; // sorted by lo.x: no later box overlaps a
+                        // Each overlapping pair is tested once: in the cell holding its overlap's
+                        // low corner.
+                        const int acx = cx[i], acy = cy[i], acz = cz[i];
+                        std::uint32_t m = 0;
+                        for (std::uint32_t j = i + 1; j < end; ++j) {
+                            const bool overlap = (hx[j] >= alx) & (ahy >= ly[j]) & (hy[j] >= aly) & (ahz >= lz[j]) & (hz[j] >= alz);
+                            const bool here = (std::max(acx, cx[j]) == x) & (std::max(acy, cy[j]) == y) & (std::max(acz, cz[j]) == z);
+                            hit[m] = j;
+                            m += std::uint32_t(overlap & here);
+                        }
+                        // Most overlapping boxes are neighbours sharing a vertex; the vertex ids
+                        // are in the cell's copy, so rejecting them reads no other memory.
+                        const std::uint32_t ea = key[i].second;
+                        const std::array<std::uint32_t, 3> av = vs[i];
+                        const bool fa = !focus || (*focus)[ea];
+                        for (std::uint32_t h = 0; h < m; ++h) {
+                            const std::array<std::uint32_t, 3>& bv = vs[hit[h]];
                             bool share = false;
-                            for (const std::uint32_t u : a.v) share |= u == b.v[0] || u == b.v[1] || u == b.v[2];
+                            for (const std::uint32_t u : av) share |= u == bv[0] || u == bv[1] || u == bv[2];
                             if (share) continue;
-                            if (tri_tri({P[a.v[0]], P[a.v[1]], P[a.v[2]]}, {P[b.v[0]], P[b.v[1]], P[b.v[2]]})) out.push_back({ts[a.e], ts[b.e]});
+                            const std::uint32_t eb = key[hit[h]].second;
+                            if (!fa && !(*focus)[eb]) continue;
+                            if (tri_tri({P[av[0]], P[av[1]], P[av[2]]}, {P[bv[0]], P[bv[1]], P[bv[2]]})) out.push_back({ts[ea], ts[eb]});
                         }
                     }
                 }
