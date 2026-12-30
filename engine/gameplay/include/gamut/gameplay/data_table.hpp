@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -74,6 +75,13 @@ struct DataRow {
 [[nodiscard]] Status check_data_cell(DataType type, std::string_view text);
 // The value of a cell already checked (an invalid cell reads as the default).
 [[nodiscard]] DataValue data_value(DataType type, std::string_view text);
+// Writes a linear colour (3 values) or colour with alpha (4) as cell text (ADR-1585): `hex`
+// gives #RRGGBB / #RRGGBBAA (sRGB encoded, 8 bits per channel, values above 1 clamp), else
+// semicolon-separated linear numbers with up to four decimals. Reads back with data_value.
+[[nodiscard]] std::string format_data_color(std::span<const double> linear, bool hex);
+// Display (sRGB) values of a linear colour channel and back, for colour pickers.
+[[nodiscard]] double data_color_to_srgb(double linear) noexcept;
+[[nodiscard]] double data_color_from_srgb(double srgb) noexcept;
 // Column names: identifiers.
 [[nodiscard]] bool is_data_column_name(std::string_view name) noexcept;
 

@@ -17444,3 +17444,17 @@ Evidence: tests/gameui/accessibility_tests.cpp "grow_with_text resizes element r
 
 Consequences: Growth follows the scale, not the shaped text, so a translation much longer than the source still needs `wrap`.
 
+### ADR-1585: Colour picker for data table colour cells
+
+Status: Accepted
+
+Context: Data table `color` (ADR-1153) and `rgba` (ADR-1441) cells could only be typed as text in the Studio Data Table Editor, so picking a colour meant converting it to hex or linear numbers by hand, and the table gave no visual preview.
+
+Decision: `gameplay::format_data_color(linear, hex)` writes a linear colour or colour with alpha as cell text: hex encodes sRGB at 8 bits per channel (values above 1 clamp), numbers stay linear with up to four decimals; `data_color_to_srgb` / `data_color_from_srgb` convert channels for pickers. The editor draws an ImGui colour swatch before each valid `color` or `rgba` cell (showing the inherited value for an empty cell of a based row); a change in the picker checkpoints undo once per drag and writes the cell in the style it already had (hex for hex or empty cells, numbers otherwise), so authored HDR numbers are not silently turned into clamped hex until the user picks a colour.
+
+Alternatives considered: Always writing hex (loses HDR and precision for number-style cells); always numbers (less readable for designers who author in hex); a separate colour popup per row (more clicks than a swatch in the cell).
+
+Evidence: tests/gameplay/data_table_tests.cpp "colour cells format back from picker values" checks that every hex byte round-trips through data_value and format_data_color, rgba hex with alpha, linear numbers with HDR kept and alpha clamped, hex clamping and the sRGB helpers. The editor object compiles with -Werror; the panel has no automated UI test.
+
+Consequences: color_list and rgba_list cells are still edited as text.
+

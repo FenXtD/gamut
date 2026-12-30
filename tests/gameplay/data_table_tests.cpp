@@ -4,6 +4,9 @@
 
 #include <doctest.h>
 
+#include <array>
+#include <cmath>
+#include <format>
 #include <ostream> // doctest prints std::string_view through operator<< (MSVC needs the full stream)
 #include <string>
 
@@ -358,4 +361,28 @@ TEST_CASE("data table: base rows must exist, differ and not loop (ADR-1449)") {
     CHECK_FALSE(t.problems().empty());
     CHECK(std::get<std::int64_t>(t.value(1, 2)) == 0);
     CHECK(t.source_row(1, 2) == DataTable::npos);
+}
+
+TEST_CASE("data tables: colour cells format back from picker values (ADR-1585)") {
+    using namespace gamut::gameplay;
+    // Hex round trip: every byte comes back exactly.
+    for (int b = 0; b < 256; ++b) {
+        const std::string hex = std::format("#{:02X}{:02X}{:02X}", b, 255 - b, b / 2);
+        const auto v = std::get<DataVector>(data_value(DataType::Color, hex));
+        CHECK(format_data_color(v, true) == hex);
+    }
+    const auto rgba = std::get<DataRgba>(data_value(DataType::Rgba, "#FF880080"));
+    CHECK(format_data_color(rgba, true) == "#FF880080");
+    // Numbers stay linear; HDR values above 1 are kept, alpha is clamped.
+    const std::array<double, 3> hdr{2.5, 0.5, 0.0};
+    CHECK(format_data_color(hdr, false) == "2.5;0.5;0");
+    CHECK(check_data_cell(DataType::Color, format_data_color(hdr, false)).ok());
+    const std::array<double, 4> a{0.123456, 1.0, 0.0, 1.7};
+    CHECK(format_data_color(a, false) == "0.1235;1;0;1");
+    CHECK(check_data_cell(DataType::Rgba, format_data_color(a, false)).ok());
+    CHECK(format_data_color(hdr, true) == "#FFBC00"); // hex clamps to the display range
+    // sRGB conversion helpers are inverses.
+    for (double x : {0.0, 0.002, 0.2, 0.5, 1.0}) CHECK(data_color_from_srgb(data_color_to_srgb(x)) == doctest::Approx(x));
+    CHECK(data_color_to_srgb(-1.0) == 0.0);
+    CHECK(data_color_to_srgb(std::nan("")) == 0.0);
 }

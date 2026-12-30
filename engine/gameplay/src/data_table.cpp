@@ -248,6 +248,35 @@ const char* to_string(DataType type) noexcept {
     return "string";
 }
 
+double data_color_to_srgb(double linear) noexcept {
+    const double c = std::clamp(std::isfinite(linear) ? linear : 0.0, 0.0, 1.0);
+    return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055;
+}
+
+double data_color_from_srgb(double srgb) noexcept {
+    const double c = std::clamp(std::isfinite(srgb) ? srgb : 0.0, 0.0, 1.0);
+    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+std::string format_data_color(std::span<const double> linear, bool hex) {
+    std::string out;
+    const std::size_t n = std::min<std::size_t>(linear.size(), 4);
+    for (std::size_t k = 0; k < n; ++k) {
+        const double v = std::isfinite(linear[k]) ? std::max(linear[k], 0.0) : 0.0;
+        if (hex) {
+            const double display = k < 3 ? data_color_to_srgb(v) : std::min(v, 1.0);
+            const auto byte = static_cast<int>(std::lround(display * 255.0));
+            out += std::format("{}{:02X}", k == 0 ? "#" : "", byte);
+        } else {
+            std::string num = std::format("{:.4f}", k < 3 ? v : std::min(v, 1.0));
+            while (num.back() == '0') num.pop_back();
+            if (num.back() == '.') num.pop_back();
+            out += (k ? ";" : "") + num;
+        }
+    }
+    return out;
+}
+
 std::optional<DataType> parse_data_type(std::string_view name) noexcept {
     for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
                              DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers, DataType::Rgba, DataType::Vec2List,

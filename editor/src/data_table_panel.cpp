@@ -15,9 +15,11 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <format>
+#include <span>
 #include <unordered_map>
 
 namespace gamut::editor {
@@ -663,6 +665,39 @@ void Editor::draw_data_table_editor() {
                         bool v = std::get<bool>(gameplay::data_value(type, cell));
                         if (ImGui::Checkbox("##v", &v) && !clicked_cell()) (void)set_data_table_cell(r, c, v ? "true" : "false");
                     } else {
+                        // Colour cells get a swatch that opens a picker (ADR-1585); one drag is one undo step.
+                        if ((type == gameplay::DataType::Color || type == gameplay::DataType::Rgba) && !bad) {
+                            const std::string& shown = cell.empty() ? inherited : cell;
+                            const bool alpha = type == gameplay::DataType::Rgba;
+                            const gameplay::DataValue v = gameplay::data_value(type, shown);
+                            std::array<double, 4> lin{0, 0, 0, 1};
+                            if (alpha) lin = std::get<gameplay::DataRgba>(v);
+                            else {
+                                const auto& rgb = std::get<gameplay::DataVector>(v);
+                                lin = {rgb[0], rgb[1], rgb[2], 1};
+                            }
+                            float col[4];
+                            for (int k = 0; k < 4; ++k)
+                                col[k] = static_cast<float>(k < 3 ? gameplay::data_color_to_srgb(lin[static_cast<std::size_t>(k)])
+                                                                  : lin[static_cast<std::size_t>(k)]);
+                            const ImGuiColorEditFlags pick_flags = ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel |
+                                                              (alpha ? ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_AlphaBar
+                                                                     : ImGuiColorEditFlags_NoAlpha);
+                            if (ImGui::ColorEdit4("##swatch", col, pick_flags) && !clicked_cell()) {
+                                if (!dt_editing_) {
+                                    dt_checkpoint();
+                                    dt_editing_ = true;
+                                }
+                                for (int k = 0; k < 4; ++k)
+                                    lin[static_cast<std::size_t>(k)] =
+                                        k < 3 ? gameplay::data_color_from_srgb(col[k]) : static_cast<double>(col[k]);
+                                const bool hex = shown.empty() || shown.find('#') != std::string::npos;
+                                cell = gameplay::format_data_color(std::span<const double>(lin.data(), alpha ? 4 : 3), hex);
+                            }
+                            if (dt_editing_ && !ImGui::IsAnyItemActive()) dt_editing_ = false;
+                            ImGui::SameLine(0, 4);
+                            ImGui::SetNextItemWidth(-FLT_MIN);
+                        }
                         // Edit a copy so one typing session is one undo step.
                         std::string edit = cell;
                         bool typed = false;

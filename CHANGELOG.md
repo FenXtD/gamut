@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: Data Table Editor `color` and `rgba` cells get a swatch with a colour picker, written back in the cell's own hex or linear-number style; `gameplay::format_data_color` formats colours as cell text (ADR-1585).
 - Game UI: `UiRect.grow_with_text` (`height`, `width`, `both`) grows an element's fixed size with the accessibility text scale, and UiLayout lists reflow around the taller rows (ADR-1584).
 - Motion matching: `mirror` adds left-right mirrored copies of every clip to the pose database (joints paired by name, rest-relative reflection), so one-sided turns, strafes and starts serve both sides (ADR-1583).
 - Motion matching: `tags` and `active_tags` restrict the search to tagged clip subsets (crouch, armed and so on) of one database, switched from scripts with `entity:set` (ADR-1582).
