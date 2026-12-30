@@ -602,13 +602,15 @@ int main(int argc, char** argv) {
     // fibre, posed and expressed with the mesh.
     if (fibres && brow_fibres) {
         for (const BodyPart& bp : body.parts) {
-            if (bp.name != "eye_brows" || bp.index_count == 0) continue;
+            const bool lashes = bp.name == "eye_lashes";
+            if ((bp.name != "eye_brows" && !lashes) || bp.index_count == 0) continue;
             std::uint32_t v0 = ~0u, v1 = 0;
             for (std::uint32_t i = 0; i < bp.index_count; ++i) {
                 const std::uint32_t v = body.indices[bp.first_index + i];
                 v0 = std::min(v0, v), v1 = std::max(v1, v);
             }
-            constexpr std::uint32_t kPairs = 4, kVerts = 2 * kPairs;
+            // Brows: 4 vertex pairs per hair (mimic_brows.cpp); lashes: 5 (mimic_lashes.cpp).
+            const std::uint32_t kPairs = lashes ? 5 : 4, kVerts = 2 * kPairs;
             if (hair_fib.first.empty()) hair_fib.first.push_back(0);
             const Vec3 bc{bp.base_color[0], bp.base_color[1], bp.base_color[2]};
             std::size_t added = 0;
@@ -620,7 +622,9 @@ int main(int argc, char** argv) {
                     fib_pos.push_back(m);
                     // Ribbons are drawn wider than the hair to read at a distance; a fibre needs
                     // the true radius (35-50 um at the root), tapering to the tip.
-                    const float r = std::clamp(0.5f * math::length(a - b), 0.00002f, 0.000045f) * (1.0f - 0.6f * float(k) / float(kPairs - 1));
+                    // Lashes are thicker (60-120 um across at the root) and taper to a point.
+                    const float r = lashes ? std::clamp(0.5f * math::length(a - b), 0.00004f, 0.00007f) * (1.0f - 0.75f * float(k) / float(kPairs - 1))
+                                           : std::clamp(0.5f * math::length(a - b), 0.00002f, 0.000045f) * (1.0f - 0.6f * float(k) / float(kPairs - 1));
                     hair_fib.radius.push_back(r);
                     hair_fib.skin_joints.push_back({});
                     hair_fib.skin_weights.push_back({});
@@ -628,14 +632,15 @@ int main(int argc, char** argv) {
                 hair_fib.first.push_back(std::uint32_t(hair_fib.points.size()));
                 // Per-hair tone variation (a few hairs lighter, a few darker), as in real brows.
                 const std::uint32_t hs = (h * 2654435761u) >> 8;
-                const float var = 0.8f + 0.45f * float(hs & 0xffff) / 65535.0f;
+                // Lashes are near-black at the root whatever the hair colour (and often have mascara).
+                const float var = (lashes ? 0.45f : 1.0f) * (0.8f + 0.45f * float(hs & 0xffff) / 65535.0f);
                 hair_fib.color.push_back({std::clamp(bc.x * var, 0.004f, 0.9f), std::clamp(bc.y * var, 0.004f, 0.9f), std::clamp(bc.z * var, 0.004f, 0.9f)});
                 hair_fib.layer.push_back(0);
                 ++added;
             }
-            std::fprintf(stderr, "brow fibres %zu\n", added);
+            std::fprintf(stderr, "%s fibres %zu\n", bp.name.c_str(), added);
         }
-        hide += hide.empty() ? ",eye_brows," : "eye_brows,";
+        hide += hide.empty() ? ",eye_brows,eye_lashes," : "eye_brows,eye_lashes,";
     }
     if (!maps.empty())
         for (const Texture& t : body.textures) write_ppm(maps + "/" + t.name + ".ppm", int(t.width), int(t.height), t.rgba, 4);

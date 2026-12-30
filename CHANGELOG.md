@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC review renderer: in strand renders the lashes are also fibres: 80-140 µm across, tapered, near-black (ADR-1622).
 - MIMIC review renderer: in strand renders (`fibres=1`) the brows are fibres with the hair BSDF and shadows, not flat-shaded ribbons (`brow_fibres=0` keeps the ribbons) (ADR-1621).
 - MIMIC review renderer: eye occlusion. The upper lid shades the top of the iris and sclera, and the lid contact line and corners sit in shadow, so the eyes no longer look lit edge to edge (ADR-1620).
 - MIMIC wardrobe: buckles are rounded metal tubes instead of flat boxes. Halter straps run up to the choker instead of stopping as wings at the collarbones. Tops stay taut across the front of the chest. The `mimic_look` portrait rim sits further behind, so strand hair no longer shows blue-white frost on its lit side, and new `key_k`, `fill_k`, `rim_k`, `rim_dir` and `hair_ellipse` options help with lighting diagnosis (ADR-1619).

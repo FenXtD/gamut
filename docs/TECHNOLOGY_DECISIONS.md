@@ -17961,3 +17961,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** A `leading_female` brow macro (`fibres=1 dist=0.25 ty=0.012 tx=0.035`), before and after: the brows go from grey ribbons with white highlights to dark, fine, individually readable hairs whose tone matches the hair. The run logs `brow fibres 1300` (650 per brow, as in `mimic_brows.cpp`).
 
 **Consequences:** Strand renders get believable brows at no visible cost (1300 short fibres beside about 100k scalp fibres). The layout is read as consecutive 8-vertex ribbons, so a change to the brow mesh layout must update `mimic_look`. Card renders (`fibres=0`) still use the ribbons.
+
+### ADR-1622: Lashes drawn as fibres in strand renders
+
+**Status:** Accepted
+
+**Context:** ADR-1621 turned the brows into fibres under `fibres=1`. The lashes (ADR-0612, `mimic_lashes.cpp`) were still flat ribbons. In an eye close-up they read as clumped spikes with ribbon highlights, and the lash colour was the brown-tinted hair colour. MetaHuman grooms lashes as strands too.
+
+**Decision:** The ADR-1621 conversion also covers `eye_lashes`, which has five vertex pairs per lash (`kSegments = 4`). The lash radius is clamped to 40-70 µm, so lashes are 80-140 µm across at the root, and it tapers by 75 % toward the tip. Lash tone is 0.45 × the part colour, since lashes are near-black at the root whatever the hair colour, with the same per-hair variation. `brow_fibres=0` keeps both ribbon parts.
+
+**Alternatives considered:** Keeping ribbons for the lashes only. They are what reads at portrait distance, but next to strand brows the ribbons looked wrong at macro scale.
+
+**Evidence:** A `leading_female` brow/eye macro: the ribbons, then fibres at 30-60 µm (fine but grey and faint at portrait distance), then the chosen 40-70 µm at 0.45 tone, which gives a dark, defined lash line of individual curved hairs. The run logs `eye_lashes fibres 320`.
+
+**Consequences:** Strand renders get strand lashes. Lash density stays at what `mimic_lashes.cpp` grows (160 per eye).
