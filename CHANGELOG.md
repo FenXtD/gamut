@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Character Creator: skin tone can be picked on a MetaHuman-style square of depth and undertone (ADR-1573).
 - MIMIC: the face's skin plateaus have uneven heights, so the forehead highlight no longer breaks into regular goosebumps (ADR-1572).
 - MIMIC: upper eyelashes are shorter at the inner corner, start at the punctum, fan less and clump tighter, and the lining seen between the lids and the eye is a shadowed waterline instead of bright magenta (ADR-1571).
 - MIMIC: hair colour can be picked as natural pigment on a MetaHuman-style melanin × redness square in the Character Creator, using eumelanin and pheomelanin absorption (`hair_color_from_pigment`, ADR-1570).

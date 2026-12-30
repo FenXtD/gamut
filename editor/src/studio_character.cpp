@@ -199,46 +199,64 @@ bool color_row(const char* label, std::array<float, 3>& c) {
     return ImGui::IsItemDeactivatedAfterEdit();
 }
 
-// ADR-1570: MetaHuman-style hair pigment picker. Melanin runs left (platinum) to right (jet
-// black), redness bottom (ash) to top (ginger); dragging writes the natural colour of that
-// pigment into `c`. Returns true when a drag ends.
-bool hair_pigment_picker(const char* id, std::array<float, 3>& c) {
-    const auto srgb = [](float v) {
-        v = std::clamp(v, 0.0f, 1.0f);
-        return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+// ADR-1570, ADR-1573: a MetaHuman-style 2D colour square. Each cell is drawn in color(u, v);
+// (u, v) is the current position, which dragging moves. Returns true when a drag ends.
+template <class ColorFn>
+bool color_square(const char* id, const char* caption, float& u, float& v, ColorFn color) {
+    const auto srgb = [](float x) {
+        x = std::clamp(x, 0.0f, 1.0f);
+        return x <= 0.0031308f ? 12.92f * x : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f;
     };
     const auto to_col = [&](const std::array<float, 3>& rgb) {
         return ImGui::ColorConvertFloat4ToU32(ImVec4{srgb(rgb[0]), srgb(rgb[1]), srgb(rgb[2]), 1.0f});
     };
     ImGui::PushID(id);
-    ImGui::TextDisabled("Hair pigment: melanin (left to right), redness (bottom to top)");
+    ImGui::TextDisabled("%s", caption);
     const float w = std::max(ImGui::GetContentRegionAvail().x, 120.0f), h = std::min(w * 0.4f, 110.0f);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##pigment", ImVec2{w, h});
+    ImGui::InvisibleButton("##square", ImVec2{w, h});
     ImDrawList* dl = ImGui::GetWindowDrawList();
     constexpr int kU = 32, kV = 12;
     for (int j = 0; j < kV; ++j)
         for (int i = 0; i < kU; ++i) {
-            const float u = (float(i) + 0.5f) / kU, r = 1.0f - (float(j) + 0.5f) / kV;
+            const float cu = (float(i) + 0.5f) / kU, cv = 1.0f - (float(j) + 0.5f) / kV;
             const ImVec2 a{p0.x + w * float(i) / kU, p0.y + h * float(j) / kV};
             const ImVec2 b{p0.x + w * float(i + 1) / kU, p0.y + h * float(j + 1) / kV};
-            dl->AddRectFilled(a, b, to_col(mimic::hair_color_from_pigment(u, r)));
+            dl->AddRectFilled(a, b, to_col(color(cu, cv)));
         }
-    const mimic::HairPigment now = mimic::hair_pigment_from_color(c);
-    bool done = false;
     if (ImGui::IsItemActive()) {
         const ImVec2 m = ImGui::GetIO().MousePos;
-        const float u = std::clamp((m.x - p0.x) / w, 0.0f, 1.0f), r = std::clamp(1.0f - (m.y - p0.y) / h, 0.0f, 1.0f);
-        c = mimic::hair_color_from_pigment(u, r);
+        u = std::clamp((m.x - p0.x) / w, 0.0f, 1.0f), v = std::clamp(1.0f - (m.y - p0.y) / h, 0.0f, 1.0f);
     }
-    if (ImGui::IsItemDeactivated()) done = true;
-    const ImVec2 at{p0.x + w * now.melanin, p0.y + h * (1.0f - now.redness)};
+    const bool done = ImGui::IsItemDeactivated();
+    const ImVec2 at{p0.x + w * u, p0.y + h * (1.0f - v)};
     dl->AddCircle(at, 6.0f, IM_COL32(255, 255, 255, 230), 16, 2.0f);
     dl->AddCircle(at, 7.5f, IM_COL32(0, 0, 0, 200), 16, 1.0f);
-    if (ImGui::IsItemHovered())
-        kit::tooltip(std::format("Melanin {:.2f}, redness {:.2f}", now.melanin, now.redness).c_str());
     ImGui::PopID();
     return done;
+}
+
+// ADR-1570: hair pigment. Melanin runs left (platinum) to right (jet black), redness bottom (ash)
+// to top (ginger); dragging writes the natural colour of that pigment into `c`.
+bool hair_pigment_picker(const char* id, std::array<float, 3>& c) {
+    const mimic::HairPigment now = mimic::hair_pigment_from_color(c);
+    float u = now.melanin, v = now.redness;
+    const bool done = color_square(id, "Hair pigment: melanin (left to right), redness (bottom to top)", u, v,
+                                   [](float a, float b) { return mimic::hair_color_from_pigment(a, b); });
+    if (u != now.melanin || v != now.redness) c = mimic::hair_color_from_pigment(u, v);
+    if (ImGui::IsItemHovered()) kit::tooltip(std::format("Melanin {:.2f}, redness {:.2f}", u, v).c_str());
+    return done;
+}
+
+// ADR-1573: skin tone as MetaHuman Creator's tone square: tone runs left (very light) to right
+// (very deep), warmth bottom (rose) to top (gold).
+bool skin_tone_picker(const char* id, mimic::SkinLook& skin) {
+    mimic::SkinLook probe = skin;
+    return color_square(id, "Skin tone: depth (left to right), undertone rose to gold (bottom to top)", skin.tone, skin.warmth,
+                        [&probe](float a, float b) {
+                            probe.tone = a, probe.warmth = b;
+                            return mimic::skin_base_color(probe);
+                        });
 }
 
 // MIMIC Human controls: presets, measurement sliders, height, identity components, look, hair.
@@ -705,6 +723,9 @@ bool mimic_controls(CreatorState& s) {
         const mimic::Look def;
         committed |= float_row("Tone", l.skin.tone, 0.0f, 1.0f, def.skin.tone, "%.2f", "Very light .. very deep");
         committed |= float_row("Warmth", l.skin.warmth, 0.0f, 1.0f, def.skin.warmth, "%.2f", "Rose .. gold undertone");
+        kit::end_props();
+        committed |= skin_tone_picker("skin_tone", l.skin);
+        kit::begin_props();
         committed |= float_row("Flush", l.skin.flush, 0.0f, 1.0f, def.skin.flush, "%.2f",
                                "Colour in cheeks, nose, ears and lips");
         committed |= float_row("Freckles", l.skin.freckles, 0.0f, 1.0f, def.skin.freckles);

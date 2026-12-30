@@ -17258,3 +17258,21 @@ Evidence:
 - `gamut_anatomy_tests` passes.
 
 Consequences: The relief still has no tension-line direction, and the plateau size does not vary by region beyond the lids.
+
+### ADR-1573: A skin tone square in the Character Creator
+
+Status: Accepted
+
+Context: MetaHuman Creator picks skin tone on a 2D U/V square of depth and undertone ([Skin Material Controls](https://dev.epicgames.com/documentation/metahuman/skin-material-controls?application_version=5.6)). MIMIC's Creator had two separate Tone and Warmth sliders, so the colour a combination gives could only be seen by trying it.
+
+Decision:
+- The hair pigment picker of ADR-1570 becomes a shared `color_square` widget.
+- The Skin & eyes card gains a square under the Tone and Warmth rows. Tone runs from very light (left) to very deep (right), and warmth from rose (bottom) to gold (top). Each cell is drawn in `skin_base_color` for its tone and warmth, and dragging sets both values.
+- The sliders stay for exact values.
+
+Alternatives considered:
+- A palette of named swatches. That leaves no in-between tones, and the square already shows every tone.
+
+Evidence: `editor/src/studio_character.cpp` compiles. The square calls only `skin_base_color`, which the engine's skin bake uses for the base albedo.
+
+Consequences: The square shows the base albedo before regional colour, flush and detail, so the face reads slightly redder than its cell. MetaHuman's per-region accents (redness, saturation and lightness on the cheeks, nose, lips and so on) are not modelled yet.
