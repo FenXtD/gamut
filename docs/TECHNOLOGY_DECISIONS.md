@@ -17160,3 +17160,24 @@ Evidence:
 - `gamut_anatomy_tests` passes.
 
 Consequences: The hairline edge still reads as a translucent veil under the portrait light, because the edge fibres are thin and backlit. Flyaways remain review-path fibres only (ADR-0784); the engine's card hair gets the irregular hairline but no flyaways.
+
+### ADR-1568: MetaHuman-style blend triangle and design tools in the Character Creator
+
+Status: Accepted
+
+Context: MetaHuman Creator's main way to make a new face is blending. Three presets sit on an influence circle, and dragging a region's control point blends that region toward them ([Blend Tool](https://dev.epicgames.com/documentation/metahuman/metahuman-creator-blend-tool-in-unreal-engine?lang=en-US), [Head Blend Controls](https://dev.epicgames.com/documentation/metahuman/head-blend-controls?application_version=5.6)). Because the presets are built from scans, every blend stays a plausible face ([Unreal explainer](https://www.unrealengine.com/explainers/digital-humans/how-do-you-create-a-digital-human)). MIMIC already had per-feature blending, mirroring, caricature, re-rolling and inheritance (ADR-0794), but only through `gamut body` flags. In the Creator, the only way to reach a new face was dozens of sliders or Randomize.
+
+Decision:
+- The engine gains `blend_wheel(base, corners, wheel)`, `blend_wheel_weights` and `clamp_to_blend_wheel`. A triangle holds up to three corner designs, and each `Feature` has a handle (Height follows Body). For a handle with barycentric coordinates b and m = min(b), the base weighs 3m and corner i weighs b_i − m. The weights are non-negative and sum to 1. The centre is the base alone, a corner is that corner, and an edge mixes two corners with no base. Handles outside the triangle are pulled onto its nearest edge. Each region is blended with `blend()` limited to its own feature bit, so moving one handle leaves every other region exactly as it was.
+- The Creator gains a Blend card. Each of its three corners is a preset, a saved snapshot or a random person. It has a region list (All or one feature) and a triangle drawn in the card with a draggable handle per region. Centre handles resets the blend, and Keep as base commits the result as the new base.
+- The Creator also gains a Design tools card with Symmetrise, Flip sides, Caricature (`exaggerate` about the population mean), Re-roll selected, Child of corners 1 and 2 (`inherit`) and a feature-distance readout from the base.
+
+Alternatives considered:
+- Handles on the face in the viewport, as in MetaHuman Creator. That needs screen-space picking of region landmarks in the Creator viewport. The panel triangle gives the same blend now, and the viewport handles can drive the same `BlendWheel` later.
+- Plain barycentric weights without a base. The centre would then be the corners' average, so opening the tool would change the character.
+
+Evidence:
+- The new test case "blend wheel: weights, clamping and per-region blending (ADR-1568)" checks the following: the weights are non-negative and sum to 1 across a grid in and around the triangle; the centre is the base, a corner is that corner, and an edge has no base; clamping is the identity inside the triangle; and blending only the nose handle changes only nose parameters. It passes with the rest of `gamut_anatomy_tests`.
+- `editor/src/studio_character.cpp` compiles without warnings in the release build. The Creator UI itself has no automated test of the drag.
+
+Consequences: The triangle blends shape only, not skin, brows or hair. There is no separate features or proportions blend space, so a region blends both its shape and its size. Blending is non-destructive until Keep as base.

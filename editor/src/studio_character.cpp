@@ -24,6 +24,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cctype>
 #include <cmath>
@@ -80,6 +81,20 @@ struct CreatorState {
     std::uint32_t gnm_rolls{0}; // Random GNM head clicks (ADR-1361)
     bool face_sides{false};      // Face card shows the per-side rows (ADR-1363)
     bool brow_sides{false};      // Brows card shows the per-side rows (ADR-1365)
+    // Blend wheel (ADR-1568): the base the handles blend away from, up to three corner designs
+    // (a preset or a snapshot of the character) and one handle per feature region.
+    std::optional<anatomy::mimic::Design> blend_base;
+    std::optional<anatomy::mimic::Design> blend_out; // the wheel's last result
+    std::array<std::optional<anatomy::mimic::Design>, 3> blend_corner;
+    std::array<std::string, 3> blend_corner_name;
+    anatomy::mimic::BlendWheel wheel;
+    int blend_region{-1}; // -1: all regions move together
+    // Design tools (ADR-1568): the caricature slider's start, the re-roll selection and seeds.
+    std::optional<anatomy::mimic::Design> caricature_base;
+    float caricature{1.0f};
+    anatomy::mimic::FeatureMask reroll{0};
+    float reroll_amount{1.0f};
+    std::uint64_t tool_seed{1};
     math::Vec3 color{kSwatches[0].color};
     std::vector<std::string> files; // existing characters/*.gbody in the project
     bool files_scanned{false};
@@ -136,6 +151,15 @@ bool param_row(anatomy::BodyParams& p, const anatomy::ParamInfo& info) {
 }
 
 namespace mimic = anatomy::mimic;
+
+// Every face feature region (the Caricature tool's scope, ADR-1568).
+const mimic::FeatureMask kAllFace = [] {
+    mimic::FeatureMask m = 0;
+    for (const mimic::Feature f : {mimic::Feature::Head, mimic::Feature::Nose, mimic::Feature::Eyes, mimic::Feature::Mouth,
+                                   mimic::Feature::Jaw, mimic::Feature::Cheeks, mimic::Feature::Forehead, mimic::Feature::Ears})
+        m |= mimic::feature_bit(f);
+    return m;
+}();
 
 // Packed RGBA8 vertex colour (sRGB RGB, red in the lowest byte) from linear RGB.
 std::uint32_t pack_srgb(const std::array<float, 3>& c) {
@@ -255,6 +279,166 @@ bool mimic_controls(CreatorState& s) {
                 if (s.randomize_look) s.look = mimic::heritage_look(h, s.look);
                 committed = true;
             }
+        }
+    }
+
+    // Blend wheel (ADR-1568), as MetaHuman Creator's Blend tool: put up to three presets (or
+    // snapshots of this character) on the corners, then drag each feature region's handle toward
+    // the corners. The centre is the character as it was when blending began; moving a handle
+    // never touches the other regions. Use it for a rough likeness, then refine with the sliders.
+    {
+        const auto fnames = mimic::feature_names();
+        int moved = 0;
+        for (const auto& h : s.wheel.handle) moved += h[0] != 0.0f || h[1] != 0.0f;
+        const std::string badge = moved ? std::format("{} blended", moved) : std::string{};
+        if ((s.filter.empty() || kit::contains_icase("blend wheel presets mix", s.filter)) &&
+            kit::component_card("Blend", kit::Icon::Entity, tk::kAccent, nullptr, badge, true)) {
+            bool reblend = false, dragging = false;
+            // Any other edit since the last blend makes the edited character the new centre, so
+            // the next drag starts from it instead of undoing the edit.
+            if (s.blend_base && (!s.blend_out || d != *s.blend_out)) s.blend_base.reset(), s.wheel = {};
+            const auto presets = mimic::presets();
+            for (std::size_t c = 0; c < 3; ++c) {
+                ImGui::PushID(int(c));
+                const std::string current = s.blend_corner[c] ? s.blend_corner_name[c] : std::string("(empty)");
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.62f);
+                if (ImGui::BeginCombo(kit::prop(std::format("Corner {}", c + 1).c_str()), current.c_str())) {
+                    for (const mimic::Preset& pr : presets) {
+                        const std::string label(pr.label);
+                        if (ImGui::Selectable(label.c_str())) {
+                            s.blend_corner[c] = pr.design, s.blend_corner_name[c] = label;
+                            reblend = true;
+                        }
+                    }
+                    if (ImGui::Selectable("This character (snapshot)")) {
+                        s.blend_corner[c] = s.blend_base.value_or(d);
+                        s.blend_corner_name[c] = "Snapshot";
+                        reblend = true;
+                    }
+                    if (ImGui::Selectable("Random person")) {
+                        static std::mt19937_64 rng{std::random_device{}()};
+                        s.blend_corner[c] = mimic::random(rng(), 1.0f);
+                        s.blend_corner_name[c] = "Random";
+                        reblend = true;
+                    }
+                    if (s.blend_corner[c] && ImGui::Selectable("Clear")) s.blend_corner[c].reset(), reblend = true;
+                    ImGui::EndCombo();
+                }
+                ImGui::PopID();
+            }
+            // Region picker: "All" moves every handle together (MetaHuman's shift-drag).
+            ImGui::TextDisabled("Region");
+            if (ImGui::RadioButton("All", s.blend_region < 0)) s.blend_region = -1;
+            for (std::size_t f = 0; f < mimic::kFeatureCount; ++f) {
+                if (f == std::size_t(mimic::Feature::Height) || f == std::size_t(mimic::Feature::Detail)) continue;
+                ImGui::SameLine();
+                if (ImGui::GetContentRegionAvail().x < 70) ImGui::NewLine();
+                const std::string label(fnames[f]);
+                if (ImGui::RadioButton(label.c_str(), s.blend_region == int(f))) s.blend_region = int(f);
+            }
+            // The triangle: corners are the sources, the centre the base.
+            const float side = std::min(ImGui::GetContentRegionAvail().x, 260.0f);
+            const ImVec2 o = ImGui::GetCursorScreenPos();
+            const ImVec2 centre{o.x + side * 0.5f, o.y + side * 0.55f};
+            const float rad = side * 0.42f;
+            const auto to_px = [&](std::array<float, 2> q) { return ImVec2{centre.x + q[0] * rad, centre.y + q[1] * rad}; };
+            ImGui::InvisibleButton("##wheel", ImVec2{side, side * 0.85f});
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImU32 line = ImGui::GetColorU32(ImGuiCol_Border), text = ImGui::GetColorU32(ImGuiCol_Text);
+            const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled), hot = ImGui::GetColorU32(ImGuiCol_SliderGrabActive);
+            ImVec2 pc[3];
+            for (std::size_t c = 0; c < 3; ++c) pc[c] = to_px(mimic::kBlendCorners[c]);
+            dl->AddTriangleFilled(pc[0], pc[1], pc[2], ImGui::GetColorU32(ImGuiCol_FrameBg));
+            dl->AddTriangle(pc[0], pc[1], pc[2], line, 1.5f);
+            for (std::size_t c = 0; c < 3; ++c) {
+                const std::string label = s.blend_corner[c] ? s.blend_corner_name[c] : std::format("{}", c + 1);
+                const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
+                const ImVec2 at{pc[c].x - ts.x * 0.5f, c == 0 ? pc[c].y - ts.y - 2 : pc[c].y + 3};
+                dl->AddText(at, s.blend_corner[c] ? text : dim, label.c_str());
+            }
+            dl->AddCircle(centre, 3.0f, dim);
+            for (std::size_t f = 0; f < mimic::kFeatureCount; ++f) {
+                if (f == std::size_t(mimic::Feature::Height) || f == std::size_t(mimic::Feature::Detail)) continue;
+                const bool sel = s.blend_region < 0 || s.blend_region == int(f);
+                dl->AddCircleFilled(to_px(s.wheel.handle[f]), sel ? 5.0f : 3.0f, sel ? hot : dim);
+            }
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+                if (!s.blend_base) s.blend_base = d;
+                const ImVec2 m = ImGui::GetIO().MousePos;
+                const auto q = mimic::clamp_to_blend_wheel((m.x - centre.x) / rad, (m.y - centre.y) / rad);
+                for (std::size_t f = 0; f < mimic::kFeatureCount; ++f)
+                    if (s.blend_region < 0 || s.blend_region == int(f)) s.wheel.handle[f] = q;
+                reblend = dragging = true;
+            }
+            if (ImGui::IsItemDeactivated()) committed = true;
+            kit::tooltip("Drag toward a corner to take on its shape in the chosen region; the centre keeps the character");
+            if (ImGui::Button("Centre handles")) {
+                for (std::size_t f = 0; f < mimic::kFeatureCount; ++f)
+                    if (s.blend_region < 0 || s.blend_region == int(f)) s.wheel.handle[f] = {0.0f, 0.0f};
+                reblend = committed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Keep as base")) {
+                s.blend_base.reset(), s.blend_out.reset(), s.wheel = {};
+                committed = true;
+            }
+            kit::tooltip("Make the blended character the new centre and reset the handles");
+            if (reblend && s.blend_base) {
+                std::vector<mimic::Design> corners;
+                for (std::size_t c = 0; c < 3; ++c) corners.push_back(s.blend_corner[c].value_or(*s.blend_base));
+                d = mimic::blend_wheel(*s.blend_base, corners, s.wheel);
+                s.blend_out = d;
+                if (!dragging) committed = true;
+            }
+        }
+    }
+
+    // Design tools (ADR-1568; the operations of ADR-0794, until now only on the command line).
+    if ((s.filter.empty() || kit::contains_icase("tools mirror symmetric caricature reroll child", s.filter)) &&
+        kit::component_card("Design tools", kit::Icon::Entity, tk::kAccent, nullptr, {}, false)) {
+        if (ImGui::Button("Symmetrise")) d = mimic::mirror(d, mimic::MirrorMode::Symmetric), committed = true;
+        kit::tooltip("Remove every left-right difference");
+        ImGui::SameLine();
+        if (ImGui::Button("Flip sides")) d = mimic::mirror(d, mimic::MirrorMode::Flip), committed = true;
+        kit::begin_props();
+        ImGui::SliderFloat(kit::prop("Caricature"), &s.caricature, 0.0f, 2.0f, "%.2f");
+        if (ImGui::IsItemActivated()) s.caricature_base = d;
+        if (ImGui::IsItemActive() && s.caricature_base) d = mimic::exaggerate(*s.caricature_base, s.caricature, kAllFace);
+        if (ImGui::IsItemDeactivated()) s.caricature = 1.0f, s.caricature_base.reset(), committed = true;
+        kit::tooltip("Below 1 softens the face toward the average, above 1 exaggerates what makes it distinctive");
+        committed |= float_row("Re-roll amount", s.reroll_amount, 0.0f, 1.0f, 1.0f, "%.2f", "1 replaces, 0.3 nudges");
+        kit::end_props();
+        const auto fnames = mimic::feature_names();
+        for (std::size_t f = 0; f < mimic::kFeatureCount; ++f) {
+            if (f == std::size_t(mimic::Feature::Height)) continue;
+            bool on = (s.reroll & mimic::feature_bit(mimic::Feature(f))) != 0;
+            if (f > 0) ImGui::SameLine();
+            if (ImGui::GetContentRegionAvail().x < 80) ImGui::NewLine();
+            const std::string label = std::format("{}##rr", fnames[f]);
+            if (ImGui::Checkbox(label.c_str(), &on)) s.reroll ^= mimic::feature_bit(mimic::Feature(f));
+        }
+        ImGui::BeginDisabled(s.reroll == 0);
+        if (ImGui::Button("Re-roll selected")) {
+            static std::mt19937_64 rng{std::random_device{}()};
+            d = mimic::randomize(d, rng(), s.reroll, s.reroll_amount), committed = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!s.blend_corner[0] || !s.blend_corner[1]);
+        if (ImGui::Button("Child of corners 1 and 2")) {
+            static std::mt19937_64 rng{std::random_device{}()};
+            d = mimic::inherit(*s.blend_corner[0], *s.blend_corner[1], rng());
+            s.blend_base.reset(), s.wheel = {};
+            committed = true;
+        }
+        ImGui::EndDisabled();
+        kit::tooltip("A new person who takes some features from each (set the corners in Blend)");
+        if (s.blend_corner[0]) {
+            const auto dist = mimic::feature_distance(d, *s.blend_corner[0]);
+            float face = 0;
+            for (const mimic::Feature f : {mimic::Feature::Head, mimic::Feature::Nose, mimic::Feature::Eyes,
+                                           mimic::Feature::Mouth, mimic::Feature::Jaw, mimic::Feature::Cheeks})
+                face += dist[std::size_t(f)] / 6.0f;
+            ImGui::TextDisabled("Face difference from corner 1: %.2f (two random people: about 1.4)", face);
         }
     }
 

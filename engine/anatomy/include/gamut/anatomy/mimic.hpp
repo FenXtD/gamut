@@ -867,6 +867,30 @@ inline constexpr FeatureMask kAllFeatures = (1u << kFeatureCount) - 1u;
 // blend({a, b}, {1 - t, t}, features): t = 0 is a, 1 is b (t may run -1 .. 2 to extrapolate).
 [[nodiscard]] Design mix(const Design& a, const Design& b, float t, FeatureMask features = kAllFeatures);
 
+// ---- Blend wheel (ADR-1568) -------------------------------------------------------------
+// MetaHuman Creator's blend workflow: up to three source designs sit on the corners of a triangle
+// and each feature region has its own handle in it. A handle at the centre keeps the base (the
+// character as it was when blending began); dragged toward a corner, that region takes on the
+// corner's shape; on an edge it is a mix of the two corners with none of the base left. Handle
+// positions are in the triangle's own plane: corner 0 at (0, -1) (top), corner 1 at (-0.866, 0.5)
+// (bottom left), corner 2 at (0.866, 0.5) (bottom right), centre (0, 0); points outside are pulled
+// onto the nearest edge.
+inline constexpr std::array<std::array<float, 2>, 3> kBlendCorners{{{0.0f, -1.0f}, {-0.8660254f, 0.5f}, {0.8660254f, 0.5f}}};
+// The weights of (base, corner 0, corner 1, corner 2) for a handle at (x, y): with barycentric
+// coordinates b and m = min(b), the base gets 3m and corner i gets b_i - m (they sum to 1, are
+// all >= 0 and change continuously, and the centre is the base alone).
+[[nodiscard]] std::array<float, 4> blend_wheel_weights(float x, float y) noexcept;
+// The point (x, y) pulled inside the triangle (unchanged when it already is).
+[[nodiscard]] std::array<float, 2> clamp_to_blend_wheel(float x, float y) noexcept;
+struct BlendWheel {
+    // One handle per Feature (Body, Head, Nose, ...); Height follows Body's handle.
+    std::array<std::array<float, 2>, kFeatureCount> handle{};
+    [[nodiscard]] bool operator==(const BlendWheel&) const noexcept = default;
+};
+// `base` with each feature region blended toward `corners` (1 to 3 designs; a missing corner is
+// the base) by its handle in `wheel`. All handles at the centre return `base` unchanged.
+[[nodiscard]] Design blend_wheel(const Design& base, std::span<const Design> corners, const BlendWheel& wheel);
+
 struct InheritOptions {
     float sex{0};        // -1 female .. +1 male: the child's sex characteristics and height
     float likeness{0};   // -1 takes after parent a .. +1 after parent b (0: either, feature by feature)

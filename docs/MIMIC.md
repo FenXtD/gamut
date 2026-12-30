@@ -1177,6 +1177,8 @@ gamut body --parents mum.gbody,dad.gbody --seed 3 --sex 1 --likeness 0.3 --save-
 gamut body son.gbody --features nose --reroll 9,0.6 --exaggerate 1.3 --out son_v2.glb
 ```
 
+Since ADR-1568 the Character Creator has these tools too, as MetaHuman Creator's blend workflow does. The Blend card takes up to three corners (presets, saved snapshots or random people) on a triangle. Each feature region (body, head, nose, eyes, mouth and so on) has its own handle in the triangle; choose a region, or All, and drag. A handle at the centre keeps the character as it was when blending began (the base); toward a corner, that region takes on the corner's shape; on an edge it is a mix of the two corners. Centre handles resets them, and Keep as base makes the result the new base. `blend_wheel(base, corners, wheel)` is the same operation in the API: a handle's barycentric coordinates b with m = min(b) give the base 3m and each corner b_i − m. The Design tools card has Symmetrise, Flip sides, a Caricature slider (exaggerate about the population mean), Re-roll selected features, Child of corners 1 and 2, and a readout of how far the face is from its base.
+
 ## Portrait renders
 
 The Nova relic was removed. `mimic_look recipe=FILE.gbody` renders a full recipe (design, hair, makeup, accessories) as `mimic::generate` makes it, for face-likeness work in the T-pose.

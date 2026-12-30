@@ -292,3 +292,59 @@ TEST_CASE("inherit_look: skin, eyes and hair between the parents, beards only fo
     CHECK(brown > 22); // the darker iris about three times in four
     CHECK(brown < 38);
 }
+
+TEST_CASE("blend wheel: weights, clamping and per-region blending (ADR-1568)") {
+    // The centre is the base alone, a corner is that corner alone, an edge midpoint is half of each.
+    auto w = mimic::blend_wheel_weights(0.0f, 0.0f);
+    CHECK(w[0] == doctest::Approx(1.0f));
+    CHECK(w[1] + w[2] + w[3] == doctest::Approx(0.0f));
+    for (std::size_t c = 0; c < 3; ++c) {
+        w = mimic::blend_wheel_weights(mimic::kBlendCorners[c][0], mimic::kBlendCorners[c][1]);
+        CHECK(w[c + 1] == doctest::Approx(1.0f));
+        CHECK(w[0] == doctest::Approx(0.0f).epsilon(1e-5));
+    }
+    const auto& c0 = mimic::kBlendCorners[0];
+    const auto& c1 = mimic::kBlendCorners[1];
+    w = mimic::blend_wheel_weights(0.5f * (c0[0] + c1[0]), 0.5f * (c0[1] + c1[1]));
+    CHECK(w[0] == doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK(w[1] == doctest::Approx(0.5f));
+    CHECK(w[2] == doctest::Approx(0.5f));
+    // Weights are non-negative and sum to one everywhere, including far outside the triangle.
+    for (float y = -2.0f; y <= 2.0f; y += 0.25f)
+        for (float x = -2.0f; x <= 2.0f; x += 0.25f) {
+            w = mimic::blend_wheel_weights(x, y);
+            CHECK(w[0] + w[1] + w[2] + w[3] == doctest::Approx(1.0f));
+            for (const float v : w) CHECK(v >= -1e-6f);
+        }
+    // A point outside lands on the nearest edge; one inside is unchanged.
+    const auto in = mimic::clamp_to_blend_wheel(0.1f, 0.1f);
+    CHECK(in[0] == 0.1f);
+    CHECK(in[1] == 0.1f);
+    const auto out = mimic::clamp_to_blend_wheel(0.0f, 3.0f);
+    CHECK(out[0] == doctest::Approx(0.0f));
+    CHECK(out[1] == doctest::Approx(0.5f));
+    CHECK(mimic::clamp_to_blend_wheel(NAN, 0.0f)[0] == 0.0f);
+
+    // Region blending: only the dragged region moves, and it lands on the corner's values.
+    const mimic::Design base = mimic::random(11);
+    const std::array<mimic::Design, 3> corners{mimic::random(12), mimic::random(13), mimic::random(14)};
+    mimic::BlendWheel wheel;
+    CHECK(mimic::blend_wheel(base, corners, wheel) == base); // all handles at the centre
+    wheel.handle[std::size_t(Feature::Nose)] = mimic::kBlendCorners[1];
+    const mimic::Design r = mimic::blend_wheel(base, corners, wheel);
+    CHECK(dist(r, corners[1], Feature::Nose) == doctest::Approx(0.0f).epsilon(1e-4));
+    CHECK(dist(base, corners[1], Feature::Nose) > 0.1f);
+    for (const Feature f : {Feature::Eyes, Feature::Mouth, Feature::Jaw, Feature::Body, Feature::Head})
+        CHECK(dist(r, base, f) == doctest::Approx(0.0f));
+    // Halfway from the centre to a corner is an even mix of the base and that corner.
+    wheel = {};
+    wheel.handle[std::size_t(Feature::Mouth)] = {0.5f * c0[0], 0.5f * c0[1]};
+    const mimic::Design half = mimic::blend_wheel(base, corners, wheel);
+    const mimic::Design ref = mimic::mix(base, corners[0], 0.5f, feature_bit(Feature::Mouth));
+    CHECK(dist(half, ref, Feature::Mouth) == doctest::Approx(0.0f).epsilon(1e-4));
+    // Fewer than three corners: a missing corner is the base.
+    wheel = {};
+    wheel.handle[std::size_t(Feature::Eyes)] = mimic::kBlendCorners[2];
+    CHECK(mimic::blend_wheel(base, std::span(corners.data(), 1), wheel) == base);
+    CHECK(mimic::blend_wheel(base, {}, wheel) == base);
+}

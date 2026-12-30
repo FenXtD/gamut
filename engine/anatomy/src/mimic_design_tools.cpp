@@ -466,4 +466,61 @@ Look inherit_look(const Look& a, const Look& b, std::uint64_t seed, const Inheri
     return l;
 }
 
+// ADR-1568: the blend wheel.
+namespace {
+std::array<float, 3> wheel_barycentric(float x, float y) noexcept {
+    const auto& c = kBlendCorners;
+    const float x0 = c[0][0], y0 = c[0][1], x1 = c[1][0], y1 = c[1][1], x2 = c[2][0], y2 = c[2][1];
+    const float det = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+    const float b0 = ((y1 - y2) * (x - x2) + (x2 - x1) * (y - y2)) / det;
+    const float b1 = ((y2 - y0) * (x - x2) + (x0 - x2) * (y - y2)) / det;
+    return {b0, b1, 1.0f - b0 - b1};
+}
+} // namespace
+
+std::array<float, 2> clamp_to_blend_wheel(float x, float y) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y)) return {0.0f, 0.0f};
+    const std::array<float, 3> b = wheel_barycentric(x, y);
+    if (b[0] >= 0 && b[1] >= 0 && b[2] >= 0) return {x, y};
+    // The nearest point on the triangle's three edges.
+    float best = 1e30f;
+    std::array<float, 2> out{0, 0};
+    for (int e = 0; e < 3; ++e) {
+        const auto& p = kBlendCorners[std::size_t(e)];
+        const auto& q = kBlendCorners[std::size_t((e + 1) % 3)];
+        const float dx = q[0] - p[0], dy = q[1] - p[1];
+        const float t = std::clamp(((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy), 0.0f, 1.0f);
+        const float cx = p[0] + dx * t, cy = p[1] + dy * t;
+        const float dd = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+        if (dd < best) best = dd, out = {cx, cy};
+    }
+    return out;
+}
+
+std::array<float, 4> blend_wheel_weights(float x, float y) noexcept {
+    const std::array<float, 2> p = clamp_to_blend_wheel(x, y);
+    std::array<float, 3> b = wheel_barycentric(p[0], p[1]);
+    for (float& v : b) v = std::max(v, 0.0f);
+    const float sum = b[0] + b[1] + b[2];
+    for (float& v : b) v /= sum;
+    const float m = std::min({b[0], b[1], b[2]});
+    return {3.0f * m, b[0] - m, b[1] - m, b[2] - m};
+}
+
+Design blend_wheel(const Design& base, std::span<const Design> corners, const BlendWheel& wheel) {
+    if (corners.empty()) return base;
+    std::array<Design, 4> src{base, base, base, base};
+    for (std::size_t i = 0; i < 3 && i < corners.size(); ++i) src[i + 1] = corners[i];
+    Design out = base;
+    for (std::size_t f = 0; f < kFeatureCount; ++f) {
+        const auto& h = wheel.handle[f == std::size_t(Feature::Height) ? std::size_t(Feature::Body) : f];
+        const std::array<float, 4> w = blend_wheel_weights(h[0], h[1]);
+        if (w[0] >= 1.0f - 1e-6f) continue; // at the centre: the base, untouched
+        // Each pass blends only feature f; every other feature comes from `out`, the first design.
+        std::array<Design, 4> d{out, src[1], src[2], src[3]};
+        out = blend(d, w, feature_bit(Feature(f)));
+    }
+    return out;
+}
+
 } // namespace gamut::anatomy::mimic
