@@ -162,3 +162,26 @@ hair.strands 1
 # ADR-0781: stylised large irises, lids lowered to cover the iris top like the photo (eyes RMS 2.12 to 2.27 with strands; best of the sweep).
 look.iris_size 1
 face.eye_open 0.6
+# Face and groom pass 4 (ADR-1633): sleek forward fringe ending at the eyes, smoother bob, longer
+# neck clear of the choker, smaller rectangular-oval lenses, shorter V lower face.
+slider.neck 2
+pose.turn Head x 3
+hair.frizz 0.03
+hair.clump 0.45
+hair.wisp 0.35
+hair.layers 0.6
+hair.part 0
+hair.sweep -0.6
+hair.fringe 0.78
+hair.bang_side -0.3
+accessory.glasses.lens_width_mm 50
+accessory.glasses.lens_height_mm 33
+accessory.glasses.roundness 0.55
+accessory.choker.width_mm 14
+face.jaw_width -0.9
+face.chin_width -0.6
+face.chin_height -0.2
+face.lower_face -0.6
+face.cheekbones 0.7
+face.cheek_fullness 0
+face.upper_lip 0.1

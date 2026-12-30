@@ -18118,3 +18118,21 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** A `leading_female` mouth macro (`dist=0.25 ty=-0.065 size=4096`), before and after: the lips go from salmon-orange to a muted rose with the same furrows and shading. `gamut_anatomy_tests -tc='*skin*,*lip*,*makeup*,*vermilion*'`: 40 cases pass.
 
 **Consequences:** All presets without lipstick get rosier lips. The vermilion border is still soft on the upper lip and harder on the lower.
+
+### ADR-1633: Nova face and groom pass 4
+
+**Status:** Accepted
+
+**Context:** With strand brows and lashes (ADR-1621, ADR-1622), the eye close-up fixes (ADR-1630), skin specular anti-aliasing (ADR-1631) and rose lips (ADR-1632) in place, a Nova strand render showed the gaps left in the recipe. Against the reference: the bob was a clumpy, frizzy shag rather than sleek; the parted fringe showed a bare forehead, where the reference has a full fringe ending at the eyes; the chin sank onto the choker (neck slider −3.5, head pitched down 10°); the lenses (55 × 42 mm) were oversized; the lower face was long and broad.
+
+**Decision:** `tools/anatomy/fit/nova.gbody` appends pass 4 (later lines override earlier ones):
+- Hair: frizz 0.03, clump 0.45, wisp 0.35, layers 0.6, part 0, sweep −0.6, fringe 0.78, bang_side −0.3.
+- Neck slider 2 and head pitch 3°.
+- Lenses 50 × 33 mm, roundness 0.55; choker 14 mm.
+- Face: jaw_width −0.9, chin_width −0.6, chin_height −0.2, lower_face −0.6, cheekbones 0.7, cheek_fullness 0, upper_lip 0.1.
+
+**Alternatives considered:** Fringe 1.1 with sweep −0.7 (covered the eyes) and 0.95 (still over the irises); parting 0.1 to 0.3 (left the gap in the fringe).
+
+**Evidence:** Five 400 × 500 strand renders of the Nova face (`fibres=1 size=2048`) stepping through the changes, compared with the reference: a smoother, glossier bob, the fringe ending at the eyes, the choker below the chin and lens size close to the photo.
+
+**Consequences:** Nova's look changes. The earlier face-fit RMS notes in the recipe refer to the previous passes.
