@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC Head Sculpt: 34 landmark handles (nose, lips, jaw, cheeks, brows, lids) moving the skin with a surface falloff, symmetric or per side, stored in .gbody (ADR-1641).
 - Editor: a distance joint's min and max distance are diamonds on the joint gizmo that drag along the link, with one undo step each (ADR-1640).
 - Editor: the viewport grid can be tilted to the selected object's own axes through its pivot (Tilt to selection, Level), and a grid origin above or below the ground now actually raises or lowers the drawn grid (ADR-1639).
 - Studio: devices of your own in the game view's device simulator can have a notch (pill) or camera hole (circle) with its position and size, drawn by the device frame and saved with the device (ADR-1638).

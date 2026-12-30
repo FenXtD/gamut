@@ -85,6 +85,14 @@ std::vector<Channel> channels(Design& d) {
         add(p.face[i], f, -1.0f, 1.0f, 0.0f, sd, 0.3f);
     }
     for (std::size_t i = 0; i < kFaceShapeCount; ++i) add(p.face_side[i], Feature::Asymmetry, -0.5f, 0.5f, 0.0f, 0.0f, 0.1f);
+    // Head Sculpt handles (ADR-1641): art controls in mm; random() leaves them at 0.
+    for (std::size_t i = 0; i < kSculptHandleCount; ++i) {
+        const std::string_view g = sculpt_handles()[i].group;
+        const Feature f = g == "Nose" ? Feature::Nose : g == "Eyes" ? Feature::Eyes : g == "Mouth" ? Feature::Mouth
+                        : g == "Jaw" ? Feature::Jaw : g == "Cheeks" ? Feature::Cheeks : Feature::Forehead;
+        for (float& c : p.sculpt[i]) add(c, f, -kSculptLimitMm, kSculptLimitMm, 0.0f, 0.0f, 2.0f);
+        for (float& c : p.sculpt_side[i]) add(c, Feature::Asymmetry, -kSculptLimitMm, kSculptLimitMm, 0.0f, 0.0f, 1.0f);
+    }
     // GNM head identity (ADR-1361): head shape; random() leaves it at 0, so older seeds are unchanged.
     for (std::size_t i = 0; i < kGnmIdentityCount; ++i) add(p.gnm[i], Feature::Head, -5.0f, 5.0f, 0.0f, 0.0f, 0.8f);
     static constexpr float kBrowSpread[] = {0.2f, 0.12f, 0.35f, 0.1f, 0.0f, 0.0f};
@@ -329,6 +337,9 @@ Design mirror(const Design& d, MirrorMode mode) {
     if (mode == MirrorMode::Symmetric) {
         p.girth_side.fill(0.0f);
         p.face_side.fill(0.0f);
+        for (auto& a : p.sculpt_side) a = {};
+        for (std::size_t i = 0; i < kSculptHandleCount; ++i) // midline handles move straight forward/up
+            if (!sculpt_handles()[i].paired) p.sculpt[i][0] = 0.0f;
         p.brow_side = {};
         p.asymmetry = 0.0f;
         for (const auto& [l, r] : pairs) {
@@ -340,6 +351,10 @@ Design mirror(const Design& d, MirrorMode mode) {
     } else {
         for (float& v : p.girth_side) v = -v;
         for (float& v : p.face_side) v = -v;
+        // ADR-1641: left = a + s, right = mirror_x(a - s), so a flip negates s (and x on the midline).
+        for (auto& a : p.sculpt_side) for (float& v : a) v = -v;
+        for (std::size_t i = 0; i < kSculptHandleCount; ++i)
+            if (!sculpt_handles()[i].paired) p.sculpt[i][0] = -p.sculpt[i][0];
         for (const BrowSideControlInfo& bc : brow_side_controls()) p.brow_side.*bc.field = -(p.brow_side.*bc.field);
         for (const auto& [l, r] : pairs) std::swap(p.proportions[l], p.proportions[r]);
         for (std::size_t i = 0; i < kSliderCount; ++i)
@@ -348,6 +363,8 @@ Design mirror(const Design& d, MirrorMode mode) {
     // -0.0 would write as "-0" in .gbody; keep zeros positive.
     for (float& v : p.girth_side) v += 0.0f;
     for (float& v : p.face_side) v += 0.0f;
+    for (auto& a : p.sculpt) for (float& v : a) v += 0.0f;
+    for (auto& a : p.sculpt_side) for (float& v : a) v += 0.0f;
     for (const BrowSideControlInfo& bc : brow_side_controls()) p.brow_side.*bc.field += 0.0f;
     for (float& v : out.sliders.value) v += 0.0f;
     return out;

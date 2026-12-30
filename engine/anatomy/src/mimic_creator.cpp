@@ -59,6 +59,46 @@ constexpr FaceShapeInfo kFaceShapes[kFaceShapeCount] = {
     {"face_age", "Facial ageing", "Age", 4.2f},
 };
 
+// Head Sculpt handles (ADR-1641): MediaPipe canonical landmark, falloff radius (mm at a 63 mm eye
+// spacing), paired. Radii follow the feature's size: small on the lids, lips and nostrils, wide on
+// the jaw and cheeks.
+constexpr SculptHandleInfo kSculptHandles[kSculptHandleCount] = {
+    {"forehead", "Forehead", "Forehead", 151, 30.0f, false},
+    {"glabella", "Glabella", "Forehead", 9, 14.0f, false},
+    {"nasion", "Nasion (nose root)", "Nose", 168, 10.0f, false},
+    {"nose_bridge", "Nose bridge", "Nose", 6, 10.0f, false},
+    {"nose_dorsum", "Nose dorsum", "Nose", 197, 9.0f, false},
+    {"nose_tip", "Nose tip", "Nose", 1, 8.0f, false},
+    {"columella", "Columella", "Nose", 2, 5.0f, false},
+    {"upper_lip", "Upper lip (Cupid's bow)", "Mouth", 0, 7.0f, false},
+    {"lower_lip", "Lower lip", "Mouth", 17, 7.0f, false},
+    {"mentolabial", "Below the lower lip", "Jaw", 18, 9.0f, false},
+    {"chin_front", "Chin front", "Jaw", 175, 14.0f, false},
+    {"chin", "Chin bottom", "Jaw", 152, 16.0f, false},
+    {"brow_inner", "Brow inner", "Forehead", 107, 10.0f, true},
+    {"brow_mid", "Brow middle", "Forehead", 105, 10.0f, true},
+    {"brow_outer", "Brow outer", "Forehead", 70, 10.0f, true},
+    {"temple", "Temple", "Forehead", 21, 18.0f, true},
+    {"forehead_side", "Forehead side", "Forehead", 54, 22.0f, true},
+    {"eye_inner", "Inner eye corner", "Eyes", 133, 5.0f, true},
+    {"eye_outer", "Outer eye corner", "Eyes", 33, 6.0f, true},
+    {"upper_lid", "Upper lid", "Eyes", 159, 6.0f, true},
+    {"lower_lid", "Lower lid", "Eyes", 145, 6.0f, true},
+    {"under_eye", "Under the eye", "Cheeks", 118, 10.0f, true},
+    {"cheekbone", "Cheekbone", "Cheeks", 116, 16.0f, true},
+    {"cheek", "Cheek", "Cheeks", 50, 15.0f, true},
+    {"cheek_lower", "Lower cheek", "Cheeks", 207, 15.0f, true},
+    {"face_side", "Face side", "Cheeks", 234, 22.0f, true},
+    {"nose_wing", "Nose wing", "Nose", 129, 6.0f, true},
+    {"nostril", "Nostril", "Nose", 98, 5.0f, true},
+    {"mouth_corner", "Mouth corner", "Mouth", 61, 7.0f, true},
+    {"upper_lip_side", "Upper lip side", "Mouth", 40, 6.0f, true},
+    {"lower_lip_side", "Lower lip side", "Mouth", 91, 6.0f, true},
+    {"jaw_angle", "Jaw angle", "Jaw", 172, 20.0f, true},
+    {"jaw", "Jaw line", "Jaw", 136, 18.0f, true},
+    {"jaw_front", "Jaw front", "Jaw", 148, 14.0f, true},
+};
+
 struct SliderValue {
     Slider s;
     float v;
@@ -276,6 +316,13 @@ int face_shape_index(std::string_view name) noexcept {
     return -1;
 }
 
+std::span<const SculptHandleInfo> sculpt_handles() noexcept { return kSculptHandles; }
+int sculpt_handle_index(std::string_view name) noexcept {
+    for (std::size_t i = 0; i < kSculptHandleCount; ++i)
+        if (kSculptHandles[i].name == name) return int(i);
+    return -1;
+}
+
 std::span<const Preset> presets() {
     static const std::vector<Preset> list = build_presets();
     return list;
@@ -361,6 +408,16 @@ std::string write_text(const Design& d) {
         if (p.face[i] != 0.0f) out += std::format("face.{} {}\n", kFaceShapes[i].name, number(p.face[i]));
     for (std::size_t i = 0; i < kFaceShapeCount; ++i)
         if (p.face_side[i] != 0.0f) out += std::format("face_side.{} {}\n", kFaceShapes[i].name, number(p.face_side[i]));
+    for (std::size_t i = 0; i < kSculptHandleCount; ++i) {
+        const auto& a = p.sculpt[i];
+        if (a[0] != 0.0f || a[1] != 0.0f || a[2] != 0.0f)
+            out += std::format("sculpt.{} {} {} {}\n", kSculptHandles[i].name, number(a[0]), number(a[1]), number(a[2]));
+    }
+    for (std::size_t i = 0; i < kSculptHandleCount; ++i) {
+        const auto& a = p.sculpt_side[i];
+        if (a[0] != 0.0f || a[1] != 0.0f || a[2] != 0.0f)
+            out += std::format("sculpt_side.{} {} {} {}\n", kSculptHandles[i].name, number(a[0]), number(a[1]), number(a[2]));
+    }
     const auto gnm_names = gnm_identity_names();
     for (std::size_t i = 0; i < kGnmIdentityCount && i < gnm_names.size(); ++i)
         if (p.gnm[i] != 0.0f) out += std::format("gnm.{} {}\n", gnm_names[i], number(p.gnm[i]));
@@ -423,6 +480,34 @@ TextResult parse_text(std::string_view text) {
             const auto [sp_end, sec] = std::from_chars(val.data(), val.data() + val.size(), seed);
             if (val.empty() || sec != std::errc{} || sp_end != val.data() + val.size()) warn("'asymmetry_seed' needs a whole number");
             else r.design.raw.asymmetry_seed = seed;
+            continue;
+        }
+        if (key.starts_with("sculpt.") || key.starts_with("sculpt_side.")) { // ADR-1641: three numbers, mm
+            const bool side = key.starts_with("sculpt_side.");
+            const int hi = sculpt_handle_index(key.substr(side ? 12 : 7));
+            if (hi < 0) {
+                warn(std::format("unknown sculpt handle '{}'", key));
+                continue;
+            }
+            std::array<float, 3> o{};
+            std::string_view rest = val;
+            bool ok = true;
+            for (int c = 0; c < 3 && ok; ++c) {
+                rest = trim(rest);
+                double x = 0;
+                const auto [e, er] = gamut::from_chars_double(rest.data(), rest.data() + rest.size(), x);
+                ok = er == std::errc{} && std::isfinite(x);
+                if (ok) o[std::size_t(c)] = float(x), rest = rest.substr(std::size_t(e - rest.data()));
+            }
+            if (!ok || !trim(rest).empty()) {
+                warn(std::format("'{}' needs three numbers (x y z, mm)", key));
+                continue;
+            }
+            for (float& c : o) {
+                if (std::abs(c) > kSculptLimitMm) warn(std::format("'{}' clamped to +-{} mm", key, kSculptLimitMm));
+                c = std::clamp(c, -kSculptLimitMm, kSculptLimitMm);
+            }
+            (side ? r.design.raw.sculpt_side : r.design.raw.sculpt)[std::size_t(hi)] = o;
             continue;
         }
         double dv = 0;

@@ -135,6 +135,29 @@ struct FaceShapeInfo {
 // Index into Params::face, or -1.
 [[nodiscard]] int face_shape_index(std::string_view name) noexcept;
 
+// Head Sculpt (ADR-1641): MetaHuman Creator's Sculpt tool. Named handles sit on the face's own
+// landmarks (the MediaPipe canonical points baked onto the skin, mimic_landmarks.inc); each moves
+// the skin around it by a 3D offset in head millimetres (x toward the character's left, y up, z
+// forward, scaled to the face's eye spacing as the face shapes are), fading to nothing over the
+// handle's radius measured along the skin, so an upper-lip handle never drags the lower lip and a
+// cheek handle stops at the eye. Paired handles move both sides as mirror images; sculpt_side adds
+// to the left and subtracts from the right for asymmetry. Each component is clamped to
+// -kSculptLimitMm .. kSculptLimitMm, which keeps edits in a plausible human range (MetaHuman
+// constrains its handles with its scan database; MIMIC has none to constrain against).
+inline constexpr std::size_t kSculptHandleCount = 34;
+inline constexpr float kSculptLimitMm = 12.0f;
+struct SculptHandleInfo {
+    std::string_view name;  // "nose_tip", ...
+    std::string_view label; // "Nose tip", ...
+    std::string_view group; // "Forehead", "Brows", "Eyes", "Nose", "Cheeks", "Mouth", "Jaw"
+    std::uint16_t landmark; // MediaPipe canonical point (either side for paired handles)
+    float radius_mm;        // falloff radius along the skin, for a 63 mm eye spacing
+    bool paired;            // true: one handle per side, mirrored
+};
+[[nodiscard]] std::span<const SculptHandleInfo> sculpt_handles() noexcept;
+// Index into Params::sculpt, or -1.
+[[nodiscard]] int sculpt_handle_index(std::string_view name) noexcept;
+
 // The eyebrow groom controls (ADR-0630), in BrowShape order: density, thickness, arch, length,
 // height, tail, inner, outer.
 struct BrowControlInfo {
@@ -233,6 +256,9 @@ struct Params {
     // face + face_side and its right half face - face_side, blended across the midline; each
     // clamped to -0.5 .. 0.5. Eye-region shapes move each eye joint on its own side.
     std::array<float, kFaceShapeCount> face_side{};
+    // Head Sculpt handle offsets (ADR-1641), sculpt_handles() order, mm; see SculptHandleInfo.
+    std::array<std::array<float, 3>, kSculptHandleCount> sculpt{};
+    std::array<std::array<float, 3>, kSculptHandleCount> sculpt_side{};
     // GNM head identity (ADR-1361), in gnm::identity_names() order, standard deviations, each clamped
     // to -5 .. 5. GNM's scan-learned head space (113 skull and face components) is carried onto
     // MIMIC's head through a fixed correspondence between the two mean heads (gnm_fit()): every head
@@ -932,7 +958,7 @@ enum class MirrorMode : std::uint8_t {
 // .gbody text, sharing the mannequin's "id value" lines: a "model mimic" line, then
 // "height", "identity.<name>", "proportion.<name>", "girth.<name>", "girth_side.<name>", "face.<name>", "face_side.<name>" (ADR-0723),
 // "brow.<name>" (non-default values only), "brow_side.<name>" (ADR-1365), "detail.<name>", "belly" (ADR-0650), "head_size" (ADR-0681), "asymmetry", "asymmetry_seed" and
-// "slider.<name>", with
+// "sculpt.<name> x y z", "sculpt_side.<name> x y z" (mm, ADR-1641) and "slider.<name>", with
 // '#' comments; zero values are omitted and floats round-trip exactly.
 [[nodiscard]] std::string write_text(const Design& d);
 struct TextResult {

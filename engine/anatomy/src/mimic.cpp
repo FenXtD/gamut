@@ -26,6 +26,7 @@
 #include "toes_internal.hpp"
 #include "gnm_transfer_internal.hpp"
 #include "gamut/anatomy/gnm_head.hpp"
+#include "gamut/anatomy/mimic_fit.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -3256,6 +3257,109 @@ void apply_ears(const Asset& A, const std::array<float, kFaceShapeCount>& face, 
     }
 }
 
+// ADR-1641: Head Sculpt. Each handle with an offset moves the skin around its landmark, with a
+// weight (1 - (d/r)^2)^2 of the distance d along the skin (Dijkstra over mesh edges from the
+// landmark's nearest position), so the falloff follows the surface: the lips, lids and nostrils are
+// separate sheets and do not pull each other. Paired handles act on the landmark nearest each side's
+// mirror point. Offsets are mm at a 63 mm eye spacing, faded down the neck by the head weights.
+void apply_sculpt(const Asset& A, const std::array<std::array<float, 3>, kSculptHandleCount>& sculpt,
+                  const std::array<std::array<float, 3>, kSculptHandleCount>& side, std::vector<Vec3>& P,
+                  const std::array<Vec3, kLayoutJoints>& J) {
+    const auto lim = [](float v) { return std::isfinite(v) ? std::clamp(v, -kSculptLimitMm, kSculptLimitMm) : 0.0f; };
+    bool any = false;
+    for (std::size_t i = 0; i < kSculptHandleCount; ++i)
+        for (int c = 0; c < 3; ++c) any |= lim(sculpt[i][std::size_t(c)]) != 0.0f || lim(side[i][std::size_t(c)]) != 0.0f;
+    if (!any) return;
+    const auto anchors = photo_landmarks();
+    const auto at = [&](std::size_t k) {
+        Vec3 q{0, 0, 0};
+        const LandmarkAnchor& a = anchors[k];
+        for (int c = 0; c < 3; ++c) {
+            const std::uint32_t v = a.vertex[std::size_t(c)];
+            if (v >= A.map.size()) return Vec3{kInf, kInf, kInf};
+            q = q + P[A.map[v]] * a.weight[std::size_t(c)];
+        }
+        return q;
+    };
+    std::vector<Vec3> lm(anchors.size());
+    for (std::size_t k = 0; k < anchors.size(); ++k) lm[k] = at(k);
+    const Vec3 el = J[std::size_t(layout_index("Eye.L"))], er = J[std::size_t(layout_index("Eye.R"))];
+    const float cx = 0.5f * (el.x + er.x);
+    const float mm = std::max(std::abs(el.x - er.x), 0.03f) / 63.0f;
+    const int jh = layout_index("Head"), jj = layout_index("Jaw"), jl = layout_index("Eye.L"), jr = layout_index("Eye.R");
+    const auto head_w = [&](std::uint32_t p) {
+        float w = 0;
+        for (std::size_t s = 0; s < 4; ++s) {
+            const int j = int(A.joints[p][s]);
+            if (j == jh || j == jj || j == jl || j == jr) w += A.weights[p][s];
+        }
+        const float x = std::clamp(w / 0.8f, 0.0f, 1.0f);
+        return x * x * (3.0f - 2.0f * x);
+    };
+    std::vector<Vec3> D(A.np, Vec3{0, 0, 0});
+    std::vector<float> dist(A.np, kInf);
+    std::vector<std::uint32_t> touched;
+    const auto push = [&](std::size_t k, Vec3 off_mm, float radius_mm) {
+        if (off_mm.x == 0.0f && off_mm.y == 0.0f && off_mm.z == 0.0f) return;
+        if (!(lm[k].x < kInf)) return;
+        // A flat core of 1.5 mm so the landmark itself moves by the full offset.
+        const float r = radius_mm * mm, core = 1.5f * mm;
+        using Item = std::pair<float, std::uint32_t>;
+        std::priority_queue<Item, std::vector<Item>, std::greater<Item>> q;
+        for (int c = 0; c < 3; ++c) {
+            const std::uint32_t v = A.map[anchors[k].vertex[std::size_t(c)]];
+            const float d = math::length(P[v] - lm[k]);
+            if (dist[v] == kInf) touched.push_back(v);
+            if (d < dist[v]) dist[v] = d, q.push({d, v});
+        }
+        while (!q.empty()) {
+            const auto [d, p] = q.top();
+            q.pop();
+            if (d > dist[p]) continue;
+            const float t = std::max(d - core, 0.0f) / (r - core), w = (1 - t * t) * (1 - t * t) * head_w(p);
+            D[p] = D[p] + off_mm * (mm * w);
+            for (std::uint32_t e = A.tri_start[p]; e < A.tri_start[p + 1]; ++e)
+                for (std::uint32_t k = 0; k < 3; ++k) {
+                    const std::uint32_t v = A.map[A.tri[3 * A.tri_of[e] + k]];
+                    if (v == p) continue;
+                    const float nd = d + math::length(P[v] - P[p]);
+                    if (nd < r && nd < dist[v]) {
+                        if (dist[v] == kInf) touched.push_back(v);
+                        dist[v] = nd;
+                        q.push({nd, v});
+                    }
+                }
+        }
+        for (const std::uint32_t p : touched) dist[p] = kInf;
+        touched.clear();
+    };
+    const auto handles = sculpt_handles();
+    for (std::size_t i = 0; i < kSculptHandleCount; ++i) {
+        const Vec3 a{lim(sculpt[i][0]), lim(sculpt[i][1]), lim(sculpt[i][2])};
+        const Vec3 sd{lim(side[i][0]), lim(side[i][1]), lim(side[i][2])};
+        const SculptHandleInfo& h = handles[i];
+        const Vec3 l0 = lm[h.landmark];
+        if (!h.paired) {
+            push(h.landmark, a, h.radius_mm);
+            continue;
+        }
+        // The landmark on the other side: the one nearest this one's mirror image.
+        const Vec3 mirror{2 * cx - l0.x, l0.y, l0.z};
+        std::size_t other = h.landmark;
+        float best = kInf;
+        for (std::size_t k = 0; k < lm.size(); ++k) {
+            const float d = math::length(lm[k] - mirror);
+            if (d < best) best = d, other = k;
+        }
+        const std::size_t left = l0.x > cx ? std::size_t(h.landmark) : other, right = l0.x > cx ? other : std::size_t(h.landmark);
+        const Vec3 ol = a + sd, orr = a - sd;
+        push(left, ol, h.radius_mm);
+        push(right, Vec3{-orr.x, orr.y, orr.z}, h.radius_mm);
+    }
+    for (std::uint32_t p = 0; p < A.np; ++p) P[p] = P[p] + D[p];
+    // Refined forefoot positions (>= base_np) are far from the head; nothing to propagate.
+}
+
 void apply_face(const Asset& A, const std::array<float, kFaceShapeCount>& face, std::vector<Vec3>& P,
                 const std::array<Vec3, kLayoutJoints>& J) {
     std::array<float, kFaceShapeCount> v{};
@@ -4197,6 +4301,7 @@ static Body generate_skin_on(const Asset& A, const mimic::Params& params) {
         J[std::size_t(jl)] = JL[std::size_t(jl)];
         J[std::size_t(jr)] = JR[std::size_t(jr)];
     }
+    apply_sculpt(A, params.sculpt, params.sculpt_side, P, J);
     float ymin = kInf, ymax = -kInf;
     for (const Vec3& p : P) {
         ymin = std::min(ymin, p.y);

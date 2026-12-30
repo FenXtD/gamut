@@ -2,6 +2,7 @@
 // MIMIC Human (ADR-0610): the MHR-derived base model on the starter layout.
 #include "gamut/anatomy/anatomy.hpp"
 #include "gamut/anatomy/mimic.hpp"
+#include "gamut/anatomy/mimic_fit.hpp"
 #include "gamut/core/json.hpp"
 
 #include <doctest.h>
@@ -4913,4 +4914,78 @@ TEST_CASE("MIMIC: mascara stays on the lashes through blinks (ADR-1386)") {
     // Only the left eye's lashes blink, so the mean moves half as far as one eye's would.
     CHECK(coated == doctest::Approx(bare).epsilon(0.03));
     CHECK(coated > 0.95);
+}
+
+TEST_CASE("MIMIC: Head Sculpt handles move their landmark and round-trip (ADR-1641)") {
+    using mimic::kSculptHandleCount;
+    const auto hs = mimic::sculpt_handles();
+    REQUIRE(hs.size() == kSculptHandleCount);
+    for (std::size_t i = 0; i < hs.size(); ++i) CHECK(mimic::sculpt_handle_index(hs[i].name) == int(i));
+    // Text round-trip, with clamping.
+    mimic::Design d;
+    d.raw.sculpt[std::size_t(mimic::sculpt_handle_index("nose_tip"))] = {0.0f, -1.5f, 2.25f};
+    d.raw.sculpt_side[std::size_t(mimic::sculpt_handle_index("jaw_angle"))] = {1.0f, 0.0f, -0.5f};
+    const auto back = mimic::parse_text(mimic::write_text(d));
+    CHECK(back.warnings.empty());
+    CHECK(back.design.raw.sculpt == d.raw.sculpt);
+    CHECK(back.design.raw.sculpt_side == d.raw.sculpt_side);
+    const auto clamped = mimic::parse_text("model mimic\nsculpt.chin 40 0 0\nsculpt.nope 1 2 3\n");
+    CHECK(clamped.design.raw.sculpt[std::size_t(mimic::sculpt_handle_index("chin"))][0] == mimic::kSculptLimitMm);
+    CHECK(clamped.warnings.size() == 2);
+
+    const Body base = mimic::generate();
+    CHECK(base.positions == mimic::generate(mimic::Params{}).positions);
+    const int eye_l = joint(base, "Eye.L"), eye_r = joint(base, "Eye.R");
+    const Vec3 el = base.joints[std::size_t(eye_l)].world_position, er = base.joints[std::size_t(eye_r)].world_position;
+    const float mm = std::abs(el.x - er.x) / 63.0f, cx = 0.5f * (el.x + er.x);
+    const auto anchors = mimic::photo_landmarks();
+    const auto lm = [&](const Body& b, std::size_t k) {
+        Vec3 q{0, 0, 0};
+        for (int c = 0; c < 3; ++c) q = q + b.positions[anchors[k].vertex[std::size_t(c)]] * anchors[k].weight[std::size_t(c)];
+        return q;
+    };
+    {
+        // The nose tip moves forward ~3 mm and the lower lip, a separate sheet, barely moves.
+        mimic::Params p;
+        p.sculpt[std::size_t(mimic::sculpt_handle_index("nose_tip"))] = {0, 0, 3};
+        const Body b = mimic::generate(p);
+        CHECK(validate(b).empty());
+        const Vec3 dt = lm(b, 1) - lm(base, 1);
+        CHECK(dt.z > 2.2f * mm);
+        CHECK(dt.z < 3.3f * mm);
+        CHECK(dist(lm(b, 17), lm(base, 17)) < 0.3f * mm);
+    }
+    {
+        mimic::Params p;
+        p.sculpt[std::size_t(mimic::sculpt_handle_index("upper_lip"))] = {0, 0, 2};
+        const Body b = mimic::generate(p);
+        CHECK(dist(lm(b, 0), lm(base, 0)) > 1.4f * mm);
+        CHECK(dist(lm(b, 17), lm(base, 17)) < 0.6f * mm);
+    }
+    {
+        // A paired handle without side offset is mirror-symmetric: cheekbone out by 2 mm.
+        mimic::Params p;
+        p.sculpt[std::size_t(mimic::sculpt_handle_index("cheekbone"))] = {2, 0, 0};
+        const Body b = mimic::generate(p);
+        float pos = 0, neg = 0;
+        for (std::size_t v = 0; v < base.positions.size(); ++v) {
+            const Vec3 dv = b.positions[v] - base.positions[v];
+            if (base.positions[v].x > cx + 0.002f) pos = std::max(pos, dv.x);
+            if (base.positions[v].x < cx - 0.002f) neg = std::max(neg, -dv.x);
+        }
+        CHECK(pos > 1.5f * mm);
+        CHECK(std::abs(pos - neg) < 0.15f * pos);
+        // Side offset +2 mm: the left cheekbone moves out (+x), the right one in (also +x).
+        mimic::Params q;
+        q.sculpt_side[std::size_t(mimic::sculpt_handle_index("cheekbone"))] = {2, 0, 0};
+        const Body c = mimic::generate(q);
+        pos = 0, neg = 0;
+        for (std::size_t v = 0; v < base.positions.size(); ++v) {
+            const Vec3 dv = c.positions[v] - base.positions[v];
+            if (base.positions[v].x > cx + 0.002f) pos = std::max(pos, dv.x);
+            if (base.positions[v].x < cx - 0.002f) neg = std::max(neg, dv.x);
+        }
+        CHECK(pos > 1.5f * mm);
+        CHECK(neg > 1.5f * mm);
+    }
 }
