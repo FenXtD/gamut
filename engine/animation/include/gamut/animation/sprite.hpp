@@ -120,6 +120,9 @@ struct AtlasImportReport {
     std::string source;                 // "aseprite" or "texturepacker"
     std::string image;                  // meta.image (the texture file the JSON describes)
     std::uint32_t trimmed{0};           // frames that were trimmed (given a pivot)
+    std::uint32_t slices{0};            // Aseprite slices read (ADR-1524)
+    std::uint32_t slice_pivots{0};      // frames whose pivot came from a slice
+    std::uint32_t slice_regions{0};     // named frames added for slice regions
     std::vector<std::string> warnings;  // e.g. tags with no frames, mixed durations
 };
 
@@ -127,7 +130,10 @@ struct AtlasImportReport {
 // array/hash) write: frame rectangles, meta.size, Aseprite frameTags (forward, reverse, pingpong)
 // and per-frame durations (clip fps = 1000 / mean duration). Without tags there is one "default"
 // clip over every frame. Rotated frames (TexturePacker's "Allow rotation") keep their upright size
-// and are marked rotated (ADR-1523). Frames outside meta.size and unknown documents are errors.
+// and are marked rotated (ADR-1523). Aseprite slices (meta.slices, ADR-1524): the first slice with
+// a pivot sets the pivot of the frames its keys cover, and each slice adds a named frame (after
+// the animation frames) for its region in the frame of its first key. Frames outside meta.size
+// and unknown documents are errors; malformed slices are skipped with a warning.
 // `texture` is stored as the sheet texture (nil = assign later).
 [[nodiscard]] Result<SpriteSheet> import_atlas_json(const json::Value& doc, const Uuid& texture,
                                                     const AtlasImportOptions& options = {},

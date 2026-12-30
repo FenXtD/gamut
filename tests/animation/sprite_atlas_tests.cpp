@@ -6,6 +6,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <format>
 #include <random>
 
@@ -393,4 +394,86 @@ TEST_CASE("sprite sheet: rotated frames are validated by their footprint (ADR-15
     // "rotated" needs version 3 (older builds would draw the frame sideways) and must be a bool.
     CHECK_FALSE(parse_sprite_sheet(sheet(2, R"({"x":0,"y":0,"w":4,"h":8,"rotated":true})")).ok());
     CHECK_FALSE(parse_sprite_sheet(sheet(3, R"({"x":0,"y":0,"w":4,"h":8,"rotated":1})")).ok());
+}
+
+TEST_CASE("sprite atlas: Aseprite slices give pivots and named regions (ADR-1524)") {
+    // Two 16x16 canvas frames side by side; frame 1 is trimmed to 12x14 from (2, 2). The "feet"
+    // slice keys a pivot at (8, 15) on frame 0 and (6, 15) from frame 1; "gem" marks a 4x4 region.
+    constexpr std::string_view kSliced = R"({
+      "frames": [
+        { "filename": "hero 0.aseprite", "frame": {"x":0,"y":0,"w":16,"h":16}, "rotated": false, "trimmed": false,
+          "spriteSourceSize": {"x":0,"y":0,"w":16,"h":16}, "sourceSize": {"w":16,"h":16}, "duration": 100 },
+        { "filename": "hero 1.aseprite", "frame": {"x":16,"y":0,"w":12,"h":14}, "rotated": false, "trimmed": true,
+          "spriteSourceSize": {"x":2,"y":2,"w":12,"h":14}, "sourceSize": {"w":16,"h":16}, "duration": 100 }
+      ],
+      "meta": { "app": "https://www.aseprite.org/", "size": {"w":32,"h":16},
+        "slices": [
+          { "name": "feet", "color": "#0000ffff", "keys": [
+              { "frame": 1, "bounds": {"x":4,"y":12,"w":4,"h":4}, "pivot": {"x":2,"y":3} },
+              { "frame": 0, "bounds": {"x":6,"y":12,"w":4,"h":4}, "pivot": {"x":2,"y":3} } ] },
+          { "name": "gem", "color": "#ff0000ff", "keys": [
+              { "frame": 0, "bounds": {"x":2,"y":3,"w":4,"h":4}, "center": {"x":1,"y":1,"w":2,"h":2} } ] },
+          { "name": "", "keys": [] },
+          { "name": "late", "keys": [ { "frame": 9, "bounds": {"x":0,"y":0,"w":1,"h":1} } ] },
+          { "name": "other_pivot", "keys": [ { "frame": 0, "bounds": {"x":0,"y":0,"w":2,"h":2}, "pivot": {"x":1,"y":1} } ] }
+        ] } })";
+    AtlasImportReport rep;
+    auto s = import_atlas_json(parse(kSliced), Uuid{}, {}, &rep);
+    REQUIRE(s.ok());
+    CHECK(rep.slices == 3); // feet, gem, other_pivot (the nameless and out-of-range ones are skipped)
+    CHECK(rep.slice_pivots == 2);
+    CHECK(rep.slice_regions == 3);
+    CHECK(std::count_if(rep.warnings.begin(), rep.warnings.end(), [](const std::string& w) { return w.find("skipped") != std::string::npos; }) == 2);
+    CHECK(std::any_of(rep.warnings.begin(), rep.warnings.end(), [](const std::string& w) { return w.find("'other_pivot' also has a pivot") != std::string::npos; }));
+    // Frame 0: canvas pivot (8, 15) of a 16x16 frame -> (0.5, 1/16) y up.
+    REQUIRE(s->frame_pivot(0));
+    CHECK(s->frame_pivot(0)->x == doctest::Approx(0.5f));
+    CHECK(s->frame_pivot(0)->y == doctest::Approx(1.0f / 16.0f));
+    // Frame 1 uses its own key: canvas (6, 15) minus the trim offset (2, 2) -> (4, 13) of 12x14.
+    REQUIRE(s->frame_pivot(1));
+    CHECK(s->frame_pivot(1)->x == doctest::Approx(4.0f / 12.0f));
+    CHECK(s->frame_pivot(1)->y == doctest::Approx(1.0f - 13.0f / 14.0f));
+    // Regions come after the animation frames, so the clip still has the two frames.
+    REQUIRE(s->frames.size() == 5);
+    REQUIRE(s->clips.size() == 1);
+    CHECK(s->clips[0].frames == std::vector<std::uint32_t>{0, 1});
+    const auto gem = s->find_frame("gem");
+    REQUIRE(gem);
+    const SpriteFrame& g = s->frames[*gem];
+    CHECK(g.x == 2);
+    CHECK(g.y == 3);
+    CHECK(g.w == 4);
+    CHECK(g.h == 4);
+    CHECK_FALSE(g.has_pivot);
+    // The feet region is keyed first on frame 0 (keys are sorted by frame) and keeps its pivot.
+    const auto feet = s->find_frame("feet");
+    REQUIRE(feet);
+    CHECK(s->frames[*feet].x == 6);
+    CHECK(s->frames[*feet].y == 12);
+    CHECK(s->frames[*feet].pivot.x == doctest::Approx(0.5f));
+    CHECK(s->frames[*feet].pivot.y == doctest::Approx(0.25f));
+    // The sheet with its region frames round-trips.
+    auto back = parse_sprite_sheet(to_json(*s));
+    REQUIRE(back.ok());
+    CHECK(back->frames == s->frames);
+}
+
+TEST_CASE("sprite atlas: slices cut to trimmed pixels or outside them are reported (ADR-1524)") {
+    constexpr std::string_view kTrimmed = R"({
+      "frames": { "a": { "frame": {"x":0,"y":0,"w":8,"h":8}, "rotated": false, "trimmed": true,
+                         "spriteSourceSize": {"x":4,"y":4,"w":8,"h":8}, "sourceSize": {"w":16,"h":16} } },
+      "meta": { "app": "https://www.aseprite.org/", "size": {"w":8,"h":8},
+        "slices": [ { "name": "edge", "keys": [ { "frame": 0, "bounds": {"x":2,"y":2,"w":4,"h":4} } ] },
+                    { "name": "gone", "keys": [ { "frame": 0, "bounds": {"x":0,"y":0,"w":3,"h":3} } ] } ] } })";
+    AtlasImportReport rep;
+    auto s = import_atlas_json(parse(kTrimmed), Uuid{}, {}, &rep);
+    REQUIRE(s.ok());
+    CHECK(rep.slice_regions == 1);
+    const auto edge = s->find_frame("edge");
+    REQUIRE(edge);
+    CHECK(s->frames[*edge].x == 0);
+    CHECK(s->frames[*edge].w == 2);
+    CHECK_FALSE(s->find_frame("gone"));
+    CHECK(std::any_of(rep.warnings.begin(), rep.warnings.end(), [](const std::string& w) { return w.find("cut to the trimmed") != std::string::npos; }));
+    CHECK(std::any_of(rep.warnings.begin(), rep.warnings.end(), [](const std::string& w) { return w.find("covers no pixels") != std::string::npos; }));
 }

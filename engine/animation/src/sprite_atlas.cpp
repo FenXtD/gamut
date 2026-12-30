@@ -49,6 +49,131 @@ struct RawFrame {
     const Value* v{nullptr};
 };
 
+// Aseprite slices (ADR-1524), from "Export Sprite Sheet" with Slices ticked or --list-slices:
+//   "meta": { "slices": [ { "name": "feet", "keys": [ { "frame": 0, "bounds": {x, y, w, h},
+//             "center": {...}, "pivot": {x, y} } ] } ] }
+// Bounds are canvas pixels (top-left origin, y down); pivot is relative to the bounds. A key holds
+// from its frame until the next key. The first slice that has a pivot sets the pivot of every
+// frame its keys cover; every slice also becomes a named frame of its region in the frame of its
+// first key. The 9-slice centre is not used.
+void import_slices(const Value& meta, SpriteSheet& s, const std::vector<std::pair<float, float>>& trim_offsets,
+                   AtlasImportReport& rep) {
+    const Value* slices = meta.find("slices");
+    if (!slices || !slices->is_array()) return;
+    const auto count = static_cast<std::uint32_t>(trim_offsets.size());
+    struct Key {
+        std::uint32_t frame{0}, x{0}, y{0}, w{1}, h{1};
+        bool has_pivot{false};
+        float px{0}, py{0};
+    };
+    std::string pivot_slice;
+    std::vector<SpriteFrame> regions;
+    for (const Value& sl : slices->as_array()) {
+        const std::string name = sl["name"].as_string_or("");
+        const Value* keys = sl.find("keys");
+        if (name.empty() || !keys || !keys->is_array() || keys->size() == 0) {
+            rep.warnings.push_back(std::format("slice '{}' has no name or keys and is skipped", name));
+            continue;
+        }
+        std::vector<Key> ks;
+        bool valid = true;
+        for (const Value& k : keys->as_array()) {
+            Key key;
+            const Value& b = k["bounds"];
+            if (!k.is_object() || !whole(k["frame"], 0, count - 1.0, key.frame) || !whole(b["x"], 0, kMaxAtlasSize, key.x) ||
+                !whole(b["y"], 0, kMaxAtlasSize, key.y) || !whole(b["w"], 1, kMaxAtlasSize, key.w) || !whole(b["h"], 1, kMaxAtlasSize, key.h)) {
+                valid = false;
+                break;
+            }
+            if (const Value* pv = k.find("pivot"); pv && pv->is_object()) {
+                const Value& x = (*pv)["x"];
+                const Value& y = (*pv)["y"];
+                if (!x.is_number() || !y.is_number() || !std::isfinite(x.as_number()) || !std::isfinite(y.as_number()) ||
+                    std::fabs(x.as_number()) > kMaxAtlasSize || std::fabs(y.as_number()) > kMaxAtlasSize) {
+                    valid = false;
+                    break;
+                }
+                key.has_pivot = true;
+                key.px = x.as_float();
+                key.py = y.as_float();
+            }
+            ks.push_back(key);
+        }
+        if (!valid) {
+            rep.warnings.push_back(std::format("slice '{}' has a key without a frame in 0..{} and whole-number bounds; it is skipped", name, count - 1));
+            continue;
+        }
+        std::stable_sort(ks.begin(), ks.end(), [](const Key& a, const Key& b) { return a.frame < b.frame; });
+        ++rep.slices;
+
+        // Pivot: the key in effect on each frame, from the first slice that has one.
+        const bool pivots = std::any_of(ks.begin(), ks.end(), [](const Key& k) { return k.has_pivot; });
+        if (pivots && !pivot_slice.empty()) {
+            rep.warnings.push_back(std::format("slice '{}' also has a pivot; frames use the pivot of slice '{}'", name, pivot_slice));
+        } else if (pivots) {
+            pivot_slice = name;
+            std::size_t ki = 0;
+            for (std::uint32_t i = ks.front().frame; i < count; ++i) {
+                while (ki + 1 < ks.size() && ks[ki + 1].frame <= i) ++ki;
+                const Key& k = ks[ki];
+                if (!k.has_pivot) continue;
+                SpriteFrame& fr = s.frames[i];
+                const float cx = static_cast<float>(k.x) + k.px - trim_offsets[i].first;
+                const float cy = static_cast<float>(k.y) + k.py - trim_offsets[i].second;
+                fr.has_pivot = true;
+                fr.pivot = {cx / static_cast<float>(fr.w), 1.0f - cy / static_cast<float>(fr.h)};
+                ++rep.slice_pivots;
+            }
+        }
+
+        // Region: the first key's bounds within its frame, as a named frame of the atlas.
+        const Key& k = ks.front();
+        const SpriteFrame& host = s.frames[k.frame];
+        if (host.rotated) {
+            rep.warnings.push_back(std::format("slice '{}' lies on a rotated frame; it gives no region", name));
+            continue;
+        }
+        const auto [ox, oy] = trim_offsets[k.frame];
+        const double x0 = std::max(0.0, static_cast<double>(k.x) - ox), y0 = std::max(0.0, static_cast<double>(k.y) - oy);
+        const double x1 = std::min<double>(host.w, static_cast<double>(k.x) + k.w - ox);
+        const double y1 = std::min<double>(host.h, static_cast<double>(k.y) + k.h - oy);
+        if (!(x1 > x0 && y1 > y0)) {
+            rep.warnings.push_back(std::format("slice '{}' covers no pixels of frame {}; it gives no region", name, k.frame));
+            continue;
+        }
+        if (x1 - x0 < k.w || y1 - y0 < k.h)
+            rep.warnings.push_back(std::format("slice '{}' is cut to the trimmed pixels of frame {}", name, k.frame));
+        SpriteFrame region;
+        region.x = host.x + static_cast<std::uint32_t>(x0);
+        region.y = host.y + static_cast<std::uint32_t>(y0);
+        region.w = static_cast<std::uint32_t>(x1 - x0);
+        region.h = static_cast<std::uint32_t>(y1 - y0);
+        if (k.has_pivot) {
+            region.has_pivot = true;
+            const float cx = static_cast<float>(k.x) + k.px - ox - static_cast<float>(x0);
+            const float cy = static_cast<float>(k.y) + k.py - oy - static_cast<float>(y0);
+            region.pivot = {cx / static_cast<float>(region.w), 1.0f - cy / static_cast<float>(region.h)};
+        }
+        region.name = name;
+        regions.push_back(std::move(region));
+    }
+    // Region frames come after the animation frames, so clip indices are unchanged; names that
+    // clash with a frame get a numeric suffix.
+    for (SpriteFrame& r : regions) {
+        if (s.frames.size() >= kMaxSpriteSheetFrames) {
+            rep.warnings.push_back(std::format("more than {} frames; slice regions from '{}' on are skipped", kMaxSpriteSheetFrames, r.name));
+            break;
+        }
+        if (s.find_frame(r.name)) {
+            int n = 2;
+            while (s.find_frame(std::format("{}_{}", r.name, n))) ++n;
+            r.name = std::format("{}_{}", r.name, n);
+        }
+        s.frames.push_back(std::move(r));
+        ++rep.slice_regions;
+    }
+}
+
 } // namespace
 
 Result<SpriteSheet> import_atlas_json(const Value& doc, const Uuid& texture, const AtlasImportOptions& options,
@@ -74,6 +199,7 @@ Result<SpriteSheet> import_atlas_json(const Value& doc, const Uuid& texture, con
         for (const auto& [name, f] : fs->as_object()) raw.push_back({name, &f});
     }
     std::vector<float> durations;
+    std::vector<std::pair<float, float>> trim_offsets; // per frame: where its rectangle starts in the canvas
     float tallest_source = 0;
     for (std::size_t i = 0; i < raw.size(); ++i) {
         const Value& f = *raw[i].v;
@@ -125,6 +251,7 @@ Result<SpriteSheet> import_atlas_json(const Value& doc, const Uuid& texture, con
             fr.pivot = {(px * sw - ox) / static_cast<float>(fr.w), 1.0f - (py * sh - oy) / static_cast<float>(fr.h)};
         }
         durations.push_back(f["duration"].is_number() ? f["duration"].as_float(0) : 0.0f);
+        trim_offsets.emplace_back(ox, oy);
         s.frames.push_back(std::move(fr));
     }
     s.pixels_per_unit = options.pixels_per_unit > 0 ? options.pixels_per_unit : (rep.trimmed > 0 ? std::max(tallest_source, 1.0f) : 0.0f);
@@ -205,6 +332,7 @@ Result<SpriteSheet> import_atlas_json(const Value& doc, const Uuid& texture, con
         std::iota(all.begin(), all.end(), 0u);
         add_clip("default", std::move(all), true);
     }
+    import_slices(meta, s, trim_offsets, rep);
     if (report) *report = std::move(rep);
     return s;
 }

@@ -237,6 +237,9 @@ Result<Uuid> Editor::import_sprite_atlas(const Uuid& texture, std::string_view j
     if (!rec) return make_error(ErrorCode::IoError, "sprite sheet was written but not registered: " + rel);
     const Uuid id = rec->uuid;
     for (const auto& w : report.warnings) notify(*clean_json + ": " + w, true);
+    if (report.slices > 0)
+        notify(std::format("{}: {} slices gave {} frame pivots and {} named regions", *clean_json, report.slices, report.slice_pivots,
+                           report.slice_regions));
     notify(std::format("Imported {} frames and {} clips from {} ({}) into {}", sheet->frames.size(), sheet->clips.size(), *clean_json,
                        report.source, rel));
     return id;

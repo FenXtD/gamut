@@ -1777,6 +1777,8 @@ int cmd_sprites(const std::vector<std::string>& a) {
         if (!sheet) return error(input.string() + ": " + sheet.error().message);
         if (!report.image.empty()) sheet->texture = project_texture(p.get("project"), input.parent_path() / report.image, note);
         for (const auto& w : report.warnings) std::printf("warning: %s\n", w.c_str());
+        if (report.slices > 0)
+            std::printf("slices: %u read, %u frame pivots, %u named regions\n", report.slices, report.slice_pivots, report.slice_regions);
         if (auto st = animation::save_sprite_sheet_file(out, *sheet); !st) return error(st.error().message);
         std::printf("imported %zu frames and %zu clips (%s) into %s\n", sheet->frames.size(), sheet->clips.size(), report.source.c_str(),
                     out.string().c_str());
