@@ -747,7 +747,10 @@ Tags pick a subset of one database without building another: put the standing an
 clips in `clips`, tag the crouching ones, and a script calls
 `entity:set("MotionMatching", { active_tags = "crouch" })` when the player crouches. The next
 search happens at once and leaves a clip outside the subset (inertialized as usual). A tag set
-that matches no clip searches every clip.
+that matches no clip searches every clip. A pattern can also name part of a clip by adding
+`@start..end` in seconds (ADR-1599): `wave: Idle@2..3.5` tags only that stretch of Idle, and
+`late: Walk@0.4..` runs to the end. With `wave` active the search stays inside the stretch, and
+playback that runs past its end searches again; with it inactive the rest of Idle is still used.
 
 `mirror` doubles the database with mirrored copies of the clips. Joints are paired by name
 (`Foot.L`/`Foot.R`, `Hand_L`/`Hand_R`, `LeftArm`/`RightArm`, `l_thigh`/`r_thigh`); each joint

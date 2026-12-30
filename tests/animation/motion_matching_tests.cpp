@@ -430,6 +430,66 @@ TEST_CASE("motion matching: clip patterns and tagged subsets (ADR-1582)") {
     }
 }
 
+TEST_CASE("motion matching: tag patterns with time ranges filter frames inside a clip (ADR-1599)") {
+    auto set = biped();
+    MotionDatabaseSettings s;
+    s.clips = {"Idle", "Walk", "Run"};
+    auto built = MotionDatabase::build(*set, s);
+    REQUIRE(built.ok());
+    const MotionDatabase& db = **built;
+    REQUIRE(db.ranges().size() == 3);
+    const auto& walk = db.ranges()[1];
+    const auto in_part = [&](std::size_t f) {
+        if (db.range_index(f) != 1u) return false;
+        const float t = static_cast<float>(f - walk.first) * walk.step;
+        return t >= 0.2f - 1e-4f && t <= 0.4f + 1e-4f;
+    };
+    // Active: only Walk's frames between 0.2 and 0.4 s.
+    const auto part = motion_tag_filter(db, *set, "step: Walk@0.2..0.4", "step");
+    REQUIRE(part.size() == db.frames());
+    std::size_t count = 0;
+    for (std::size_t f = 0; f < db.frames(); ++f) {
+        CHECK((part[f] != 0) == in_part(f));
+        CHECK(db.allows(part, f) == in_part(f));
+        count += part[f];
+    }
+    CHECK(count > 0);
+    CHECK(count < walk.count);
+    // Not active: every frame but that part, so the rest of Walk is still searched.
+    const auto rest = motion_tag_filter(db, *set, "step: Walk@0.2..0.4", "");
+    REQUIRE(rest.size() == db.frames());
+    for (std::size_t f = 0; f < db.frames(); ++f) CHECK((rest[f] != 0) == !in_part(f));
+    // Open ends, mixing with whole-clip patterns, and a malformed range read as a plain pattern.
+    const auto open = motion_tag_filter(db, *set, "late: Walk@0.4..; late: Run", "late");
+    REQUIRE(open.size() == db.frames());
+    for (std::size_t f = 0; f < db.frames(); ++f) {
+        const bool late = db.range_index(f) == 2u ||
+                          (db.range_index(f) == 1u && static_cast<float>(f - walk.first) * walk.step >= 0.4f - 1e-4f);
+        CHECK((open[f] != 0) == late);
+    }
+    CHECK(motion_tag_filter(db, *set, "x: Walk@a..b", "x").size() == 0u); // "Walk@a..b" names no clip: falls back
+    CHECK(motion_tag_filter(db, *set, "x: Walk", "x").size() == db.ranges().size());
+    // The filtered search only returns frames in the part and matches a filtered brute force.
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> u(-2.0f, 2.0f);
+    for (int k = 0; k < 20; ++k) {
+        std::array<float, kMotionFeatureCount> q{};
+        for (float& x : q) x = u(rng);
+        const auto m = db.search(q, -1, -1, part);
+        REQUIRE(m.frame >= 0);
+        CHECK(in_part(static_cast<std::size_t>(m.frame)));
+        CHECK(m.frame == db.search_brute(q, -1, -1, part).frame);
+    }
+    // The animator stays inside the tagged part while it is active.
+    Rig rig(set);
+    rig.mm().clips = "Idle, Walk, Run";
+    rig.mm().tags = "step: Walk@0.2..0.4";
+    rig.mm().active_tags = "step";
+    rig.mm().desired_velocity = {0, 0, 1.2f};
+    rig.run(1.5f);
+    CHECK(rig.system.motion_matching_status(rig.scene, rig.character).clip == "Walk");
+}
+
 TEST_CASE("motion matching: active tags switch the animator to the tagged clips (ADR-1582)") {
     auto set = biped();
     set->clips.push_back(gait("CrouchWalk", 1.0f, 1.2f));

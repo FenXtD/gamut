@@ -17641,3 +17641,17 @@ Consequences: Balancing values can be tried while playing; to keep one, it is st
 **Evidence:** `editor: Gameplay panel edits starting timers, inventory and Simulation LOD in undo steps` in tests/editor/editor_b_tests.cpp. It was compiled only, because the editor test binary cannot be linked in this environment.
 
 **Consequences:** The panel now covers every authored gameplay framework component except the scene-wide Simulation LOD settings.
+
+### ADR-1599: Time ranges in motion matching tags
+
+**Status:** Accepted
+
+**Context:** Tagged subsets (ADR-1582) filtered whole clips. Long capture takes often mix actions in one clip, such as an idle with a wave in the middle, and could not be tagged in part.
+
+**Decision:** A tag pattern may end in `@start..end`, in seconds from the clip's start, with either side open (`Idle@2..3.5`, `Walk@0.4..`). The suffix is only taken when both sides are empty or numbers, so other names keep working as plain patterns. When any pattern is timed, `motion_tag_filter` returns one flag per database frame instead of one per range. Each frame gets its clip's untimed tags plus those timed tags whose window contains the frame's time, and then the same rule as before: all of its tags active and at least one of them, or no tags with none active. `MotionDatabase::allows(filter, frame)` reads either layout (a per-frame filter is recognised by its size; when frames and ranges are equal in number the two layouts mean the same). Both searches and the animator's leave-the-subset check use it, so playback running past a window's end searches again at once.
+
+**Alternatives considered:** Per-frame tag tracks stored in clips (needs import and asset format changes); frame indices instead of seconds (they change with the database sample rate).
+
+**Evidence:** `motion matching: tag patterns with time ranges filter frames inside a clip` in tests/animation/motion_matching_tests.cpp checks the per-frame flags with the tag active and inactive, open ends mixed with whole-clip patterns, the malformed-range fallback, the pruned search against a filtered brute force, and the animator staying on the tagged clip.
+
+**Consequences:** A per-frame filter costs one byte per database frame (about 12 KB for the 12,026-frame benchmark database), rebuilt only when tags change.

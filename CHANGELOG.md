@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Motion matching: tag patterns take an optional `@start..end` time range in seconds (`wave: Idle@2..3.5`), so a tag covers part of a clip; the filter then has one flag per frame, and `MotionDatabase::allows` reads either form (ADR-1599).
 - Gameplay panel: new Timers, Starting inventory and Simulation LOD sections for the selected object while editing, backed by `Editor::set_starting_timers`, `set_starting_inventory` and `set_simulation_lod` (one undo step each) (ADR-1598).
 - Data tables: in a table with a base column, a cell holding `\~` reads as a literal `~`, so a string cell whose text is only `~` can be written (ADR-1597).
 - Gameplay panel: editing the Attributes table keeps the definition's layout, rewriting only changed entries in place, dropping removed ones and appending new ones on their own line, via `gameplay::rewrite_attribute_definition` and `format_attribute` (ADR-1596).
