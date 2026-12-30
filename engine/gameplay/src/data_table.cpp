@@ -170,6 +170,28 @@ std::optional<std::vector<DataVector>> to_vector_list(std::string_view s, std::s
     }
 }
 
+// Items separated by '|' (ADR-1445, ADR-1576), each read by `parse`; nullopt on a bad or empty
+// item. A blank cell is an empty list.
+template <class T, class Parse>
+std::optional<std::vector<T>> to_bar_list(std::string_view s, Parse parse) {
+    std::vector<T> out;
+    if (trim(s).empty()) return out;
+    std::size_t i = 0;
+    while (true) {
+        const std::size_t bar = s.find('|', i);
+        const std::string_view item = trim(s.substr(i, bar == std::string_view::npos ? std::string_view::npos : bar - i));
+        if (item.empty()) return std::nullopt;
+        std::optional<T> v = parse(item);
+        if (!v) return std::nullopt;
+        out.push_back(*v);
+        if (bar == std::string_view::npos) return out;
+        i = bar + 1;
+    }
+}
+
+std::optional<std::vector<DataVector>> to_color_list(std::string_view s) { return to_bar_list<DataVector>(s, to_color); }
+std::optional<std::vector<DataRgba>> to_rgba_list(std::string_view s) { return to_bar_list<DataRgba>(s, to_rgba); }
+
 std::vector<std::string> to_list(std::string_view s) {
     std::vector<std::string> out;
     if (trim(s).empty()) return out;
@@ -220,6 +242,8 @@ const char* to_string(DataType type) noexcept {
     case DataType::Vec2List: return "vec2_list";
     case DataType::Vec3List: return "vec3_list";
     case DataType::Base: return "base";
+    case DataType::ColorList: return "color_list";
+    case DataType::RgbaList: return "rgba_list";
     }
     return "string";
 }
@@ -227,7 +251,7 @@ const char* to_string(DataType type) noexcept {
 std::optional<DataType> parse_data_type(std::string_view name) noexcept {
     for (const DataType t : {DataType::String, DataType::Int, DataType::Number, DataType::Bool, DataType::Asset, DataType::Vec2,
                              DataType::Vec3, DataType::Color, DataType::List, DataType::Numbers, DataType::Rgba, DataType::Vec2List,
-                             DataType::Vec3List, DataType::Base})
+                             DataType::Vec3List, DataType::Base, DataType::ColorList, DataType::RgbaList})
         if (name == to_string(t)) return t;
     if (name == "float") return DataType::Number;
     if (name == "integer") return DataType::Int;
@@ -288,6 +312,16 @@ Status check_data_cell(DataType type, std::string_view text) {
                                                               ? std::format("expects vec2s separated by | such as 0;0 | 4;2.5, got '{}'", text)
                                                               : std::format("expects vec3s separated by | such as 0;0;0 | 4;0;2.5, got '{}'", text));
         return {};
+    case DataType::ColorList:
+        if (!to_color_list(text))
+            return make_error(ErrorCode::InvalidArgument,
+                              std::format("expects colours separated by | such as #FF0000 | #00FF00 | 0;0;1, got '{}'", text));
+        return {};
+    case DataType::RgbaList:
+        if (!to_rgba_list(text))
+            return make_error(ErrorCode::InvalidArgument,
+                              std::format("expects colours with alpha separated by | such as #FF000080 | 0;0;1;0.5 (alpha 0 to 1), got '{}'", text));
+        return {};
     case DataType::Rgba:
         if (!trim(text).empty() && !to_rgba(text))
             return make_error(ErrorCode::InvalidArgument,
@@ -313,6 +347,8 @@ DataValue data_value(DataType type, std::string_view text) {
     case DataType::Rgba: return to_rgba(text).value_or(DataRgba{0, 0, 0, 0});
     case DataType::Vec2List: return to_vector_list(text, 2).value_or(std::vector<DataVector>{});
     case DataType::Vec3List: return to_vector_list(text, 3).value_or(std::vector<DataVector>{});
+    case DataType::ColorList: return to_color_list(text).value_or(std::vector<DataVector>{});
+    case DataType::RgbaList: return to_rgba_list(text).value_or(std::vector<DataRgba>{});
     }
     return std::string(text);
 }
@@ -537,7 +573,7 @@ Result<DataTable> parse_data_table(std::string_view text, std::string_view name)
             const auto parsed = parse_data_type(type);
             if (!parsed)
                 return make_error(ErrorCode::InvalidArgument,
-                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list, numbers, rgba, vec2_list, vec3_list or base)", name, lines[0], col.name, type));
+                                  std::format("{}:{}: column '{}' has unknown type '{}' (string, int, number, bool, asset, vec2, vec3, color, list, numbers, rgba, vec2_list, vec3_list, color_list, rgba_list or base)", name, lines[0], col.name, type));
             col.type = *parsed;
         }
         t.columns.push_back(std::move(col));

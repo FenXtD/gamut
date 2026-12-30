@@ -19,7 +19,8 @@
 // Since ADR-1441 also rgba (`#RRGGBBAA` or `#RRGGBB`, sRGB decoded to linear with straight
 // alpha, or four linear numbers `1;0.5;0;0.8`; alpha from 0 to 1, 1 when `#RRGGBB` leaves it out).
 // Since ADR-1445 also vec2_list and vec3_list (vectors separated by `|`, each written like a
-// vec2 or vec3 cell: `0;0;0 | 4;0;2.5`). Since ADR-1449 a table may have one base column
+// vec2 or vec3 cell: `0;0;0 | 4;0;2.5`). Since ADR-1576 also color_list and rgba_list (colours
+// separated by `|`, each written like a color or rgba cell: `#FF0000 | #00FF00 | 0;0;1`). Since ADR-1449 a table may have one base column
 // (`parent:base`) naming another row: an empty cell of the row reads the base row's value,
 // and that row's base in turn, so variants list only what differs. The first
 // column is the row key: a string, unique and not empty. An empty cell is the column's default
@@ -42,7 +43,7 @@ namespace gamut::gameplay {
 
 inline constexpr std::string_view kDataTableExtension = ".vtable";
 
-enum class DataType : std::uint8_t { String, Int, Number, Bool, Asset, Vec2, Vec3, Color, List, Numbers, Rgba, Vec2List, Vec3List, Base };
+enum class DataType : std::uint8_t { String, Int, Number, Bool, Asset, Vec2, Vec3, Color, List, Numbers, Rgba, Vec2List, Vec3List, Base, ColorList, RgbaList };
 [[nodiscard]] const char* to_string(DataType type) noexcept;
 [[nodiscard]] std::optional<DataType> parse_data_type(std::string_view name) noexcept;
 
@@ -56,11 +57,12 @@ struct DataColumn {
 // color are three numbers (vec2 has z = 0; an empty cell is all zero), list is its items and
 // numbers is its numbers (an empty cell is an empty list). rgba is linear r, g, b and alpha (an
 // empty cell is transparent black, all zero). vec2_list and vec3_list are their vectors (vec2s
-// with z = 0; an empty cell is an empty list), ADR-1445.
+// with z = 0; an empty cell is an empty list), ADR-1445. color_list is its linear colours and
+// rgba_list its colours with alpha (an empty cell is an empty list), ADR-1576.
 using DataVector = std::array<double, 3>;
 using DataRgba = std::array<double, 4>;
 using DataValue = std::variant<std::string, std::int64_t, double, bool, DataVector, std::vector<std::string>, std::vector<double>, DataRgba,
-                               std::vector<DataVector>>;
+                               std::vector<DataVector>, std::vector<DataRgba>>;
 
 struct DataRow {
     std::vector<std::string> cells; // one per column, as written; cells[0] is the key

@@ -81,7 +81,7 @@ TEST_CASE("data table: errors name the file line") {
     CHECK(error_of("") == "items.vtable:1: the table has no header line");
     CHECK(parse_data_table("id,hp:float,n:integer,b:boolean\na,1.5,2,true\n"));
     CHECK(error_of("id,hp:colour\n").find("unknown type 'colour'") != std::string::npos);
-    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list, numbers, rgba, vec2_list, vec3_list or base") != std::string::npos);
+    CHECK(error_of("id,hp:colour\n").find("vec2, vec3, color, list, numbers, rgba, vec2_list, vec3_list, color_list, rgba_list or base") != std::string::npos);
     // A sign after the optional '+' is not a number (ADR-1402).
     CHECK(error_of("id,hp:int\na,+-5\n").find("whole number") != std::string::npos);
     CHECK(error_of("id,f:number\na,+-2.5\n").find("expects a number") != std::string::npos);
@@ -269,6 +269,45 @@ TEST_CASE("data table: vec2_list and vec3_list cells (ADR-1445)") {
     auto again = parse_data_table(write_data_table(*t), "ai.vtable");
     REQUIRE(again.ok());
     CHECK(*again == *t);
+}
+
+TEST_CASE("data table: color_list and rgba_list cells (ADR-1576)") {
+    using Vecs = std::vector<DataVector>;
+    using Rgbas = std::vector<DataRgba>;
+    CHECK(parse_data_type("color_list") == DataType::ColorList);
+    CHECK(parse_data_type("rgba_list") == DataType::RgbaList);
+    CHECK(to_string(DataType::RgbaList) == std::string_view("rgba_list"));
+    CHECK(check_data_cell(DataType::ColorList, ""));
+    CHECK(check_data_cell(DataType::ColorList, "#FF0000 | #00ff00|0;0;1"));
+    CHECK(check_data_cell(DataType::RgbaList, "#FF000080 | #00FF00 | 0;0;1;0.5"));
+    CHECK_FALSE(check_data_cell(DataType::ColorList, "#FF0000 || #00FF00"));
+    CHECK_FALSE(check_data_cell(DataType::ColorList, "#FF0000 |"));
+    CHECK_FALSE(check_data_cell(DataType::ColorList, "#GG0000"));
+    CHECK_FALSE(check_data_cell(DataType::RgbaList, "1;0;0;2")); // alpha above 1
+    CHECK(check_data_cell(DataType::ColorList, "red").error().message.find("colours separated by |") != std::string::npos);
+    CHECK(check_data_cell(DataType::RgbaList, "x").error().message.find("colours with alpha separated by |") != std::string::npos);
+    const auto colours = std::get<Vecs>(data_value(DataType::ColorList, "#FF0000 | 0;0.5;1"));
+    REQUIRE(colours.size() == 2);
+    CHECK(colours[0] == std::get<DataVector>(data_value(DataType::Color, "#FF0000")));
+    CHECK(colours[1] == DataVector{0, 0.5, 1});
+    const auto rgbas = std::get<Rgbas>(data_value(DataType::RgbaList, "#FF000080 | #FFFFFF | 0;0;1;0.25"));
+    REQUIRE(rgbas.size() == 3);
+    CHECK(rgbas[0] == std::get<DataRgba>(data_value(DataType::Rgba, "#FF000080")));
+    CHECK(rgbas[1][3] == doctest::Approx(1.0));
+    CHECK(rgbas[2] == DataRgba{0, 0, 1, 0.25});
+    CHECK(std::get<Rgbas>(data_value(DataType::RgbaList, "")).empty());
+    CHECK(std::get<Vecs>(data_value(DataType::ColorList, "#FF0000|")).empty()); // invalid reads as the default
+    auto t = parse_data_table("id,flame:color_list,fade:rgba_list\nfire,#FF0000 | #FFAA00 | #FFFF00,\"1;1;1;1 | 1;1;1;0\"\nnone,,\n", "fx.vtable");
+    REQUIRE(t.ok());
+    CHECK(t->columns[1].type == DataType::ColorList);
+    CHECK(t->columns[2].type == DataType::RgbaList);
+    CHECK(std::get<Vecs>(t->value(0, 1)).size() == 3);
+    CHECK(std::get<Rgbas>(t->value(0, 2)).size() == 2);
+    CHECK(std::get<Rgbas>(t->value(1, 2)).empty());
+    auto again = parse_data_table(write_data_table(*t), "fx.vtable");
+    REQUIRE(again.ok());
+    CHECK(*again == *t);
+    CHECK_FALSE(parse_data_table("id,c:color_list\na,#FF0000 | nope\n", "bad.vtable").ok());
 }
 
 TEST_CASE("data table: rows inherit empty cells from a base row (ADR-1449)") {

@@ -123,6 +123,21 @@ TEST_CASE("script: data API gives arrays of vectors for vec2_list and vec3_list 
     CHECK(eval_str(*host, "local c = data.columns('data/routes') return c[2].type .. ' ' .. c[3].type") == "vec3_list vec2_list");
 }
 
+TEST_CASE("script: data API gives arrays for color_list and rgba_list cells (ADR-1576)") {
+    DataDir d;
+    d.write("data/fx.vtable", "id,flame:color_list,fade:rgba_list\n"
+                              "fire,1;0;0 | 1;0.5;0 | 1;1;0,1;1;1;1 | 1;1;1;0.25\n"
+                              "none,,\n");
+    auto host = host_for(d);
+    CHECK(eval_str(*host, "local r = data.get('data/fx', 'fire') return #r.flame .. ':' .. typeof(r.flame[2]) .. ':' .. r.flame[2].y") == "3:vector:0.5");
+    CHECK(eval_str(*host, "local r = data.get('data/fx', 'fire') return #r.fade .. ':' .. typeof(r.fade[2].color) .. ':' .. r.fade[2].alpha") ==
+          "2:vector:0.25");
+    CHECK(eval_str(*host, "local r = data.get('data/fx', 'none') return #r.flame .. ',' .. #r.fade") == "0,0");
+    CHECK(eval_str(*host, "local c = data.columns('data/fx') return c[2].type .. ' ' .. c[3].type") == "color_list rgba_list");
+    // Each read is a fresh copy, down to the {color, alpha} entries.
+    CHECK(eval_str(*host, "local a = data.get('data/fx', 'fire') a.fade[1].alpha = 0 return data.get('data/fx', 'fire').fade[1].alpha .. ''") == "1");
+}
+
 TEST_CASE("script: data API rows inherit from their base row (ADR-1449)") {
     DataDir d;
     d.write("data/weapons.vtable", "id,parent:base,name,damage:int,speed:number\n"

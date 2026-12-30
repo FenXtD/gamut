@@ -34,6 +34,7 @@ constexpr gameplay::DataType kTypes[] = {gameplay::DataType::String, gameplay::D
                                          gameplay::DataType::Vec3, gameplay::DataType::Color, gameplay::DataType::List,
                                          gameplay::DataType::Numbers, gameplay::DataType::Rgba,
                                          gameplay::DataType::Vec2List, gameplay::DataType::Vec3List,
+                                         gameplay::DataType::ColorList, gameplay::DataType::RgbaList,
                                          gameplay::DataType::Base};
 constexpr int kTypeCount = static_cast<int>(std::size(kTypes)); // index = DataType value
 

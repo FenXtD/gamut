@@ -92,6 +92,17 @@ void push_row(lua_State* L, const gameplay::DataTable& t, std::size_t row) {
                 lua_pushvector(L, static_cast<float>(e[0]), static_cast<float>(e[1]), static_cast<float>(e[2]));
                 lua_rawseti(L, -2, static_cast<int>(k + 1));
             }
+        } else if (const auto* rgbas = std::get_if<std::vector<gameplay::DataRgba>>(&v)) { // rgba_list (ADR-1576)
+            lua_createtable(L, static_cast<int>(rgbas->size()), 0);
+            for (std::size_t k = 0; k < rgbas->size(); ++k) {
+                const auto& e = (*rgbas)[k];
+                lua_createtable(L, 0, 2);
+                lua_pushvector(L, static_cast<float>(e[0]), static_cast<float>(e[1]), static_cast<float>(e[2]));
+                lua_setfield(L, -2, "color");
+                lua_pushnumber(L, e[3]);
+                lua_setfield(L, -2, "alpha");
+                lua_rawseti(L, -2, static_cast<int>(k + 1));
+            }
         } else if (const auto* list = std::get_if<std::vector<std::string>>(&v)) {
             lua_createtable(L, static_cast<int>(list->size()), 0);
             for (std::size_t k = 0; k < list->size(); ++k) {
@@ -131,6 +142,15 @@ void push_cached_row(lua_State* L, DataTableEntry& entry, std::size_t row) {
         if (lua_istable(L, -1)) {
             lua_clonetable(L, -1);
             lua_remove(L, -2);
+            if (col.type == gameplay::DataType::RgbaList) { // its {color, alpha} entries are tables too
+                const int n = lua_objlen(L, -1);
+                for (int k = 1; k <= n; ++k) {
+                    lua_rawgeti(L, -1, k);
+                    lua_clonetable(L, -1);
+                    lua_remove(L, -2);
+                    lua_rawseti(L, -2, k);
+                }
+            }
             lua_setfield(L, -2, col.name.c_str());
         } else {
             lua_pop(L, 1);

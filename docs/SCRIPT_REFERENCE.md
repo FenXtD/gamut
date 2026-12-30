@@ -588,7 +588,7 @@ Available when the host has a save folder (`save.available()`); otherwise calls 
 
 Rows of the project's data tables (`.vtable` files: CSV with typed columns, see the user guide). `path` is relative to assets/, with or without `.vtable`. A missing or invalid table raises an error naming the file and line; tables are read on first use and again when the file changes. Each row is built once and every call returns its own copy (nested lists and `rgba` tables included), so changing a returned row changes nothing else.
 
-- `data.get(path, key) -> row | nil`: the row as a table of `column = value` (numbers, booleans, strings; `vec2`, `vec3` and `color` cells as vectors, a `list` cell as an array of strings, a `numbers` cell as an array of numbers, an `rgba` cell as `{color = vector, alpha = number}`, and a `vec2_list` or `vec3_list` cell as an array of vectors; an empty asset or `base` cell is nil, and an empty cell of a row with a base reads the base row's value).
+- `data.get(path, key) -> row | nil`: the row as a table of `column = value` (numbers, booleans, strings; `vec2`, `vec3` and `color` cells as vectors, a `list` cell as an array of strings, a `numbers` cell as an array of numbers, an `rgba` cell as `{color = vector, alpha = number}`, a `vec2_list`, `vec3_list` or `color_list` cell as an array of vectors, and an `rgba_list` cell as an array of `{color = vector, alpha = number}`; an empty asset or `base` cell is nil, and an empty cell of a row with a base reads the base row's value).
 - `data.rows(path) -> {row}`: every row, in file order.
 - `data.keys(path) -> {string}`: the row keys, in file order.
 - `data.columns(path) -> {{name, type}}`: the columns, key column first; `type` is `string`, `int`, `number`, `bool` or `asset`.

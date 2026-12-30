@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Data tables: `color_list` and `rgba_list` columns hold palettes and colour ramps (`#FF0000 | #FFAA00 | #FFFF00`); scripts get arrays of vectors or `{color, alpha}` tables (ADR-1576).
 - Subtitle boxes are sized from the shaped text the game UI renderer will draw (real font metrics, wrapping and rich speaker names) through a per-scene `gameui::set_text_measure` hook, falling back to the character estimate headless (ADR-1575).
 - Character Creator: skin tone can be picked on a MetaHuman-style square of depth and undertone (ADR-1573).
 - MIMIC: the face's skin plateaus have uneven heights, so the forehead highlight no longer breaks into regular goosebumps (ADR-1572).

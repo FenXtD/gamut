@@ -17310,3 +17310,17 @@ Evidence: tests/gameui/accessibility_tests.cpp "accessibility: subtitle boxes us
 
 Consequences: Box sizes match what is drawn in the player and Studio play mode; headless runs (tests, `gamut` CLI tools) still estimate. Text scale still does not resize element rectangles.
 
+### ADR-1576: Data table colour lists
+
+Status: Accepted
+
+Context: Data tables (ADR-1153) had RGB and RGBA colour cells and lists of vectors (ADR-1445) but no list of colours, so palettes, flame or health-bar gradients and team colour sets needed one column per colour.
+
+Decision: Add the column types `color_list` and `rgba_list`. A cell is colours separated by `|`, each written exactly like a `color` cell (`#RRGGBB` decoded from sRGB, or three linear numbers) or an `rgba` cell (`#RRGGBBAA`, `#RRGGBB`, or four linear numbers with alpha 0 to 1); an empty item, trailing bar or bad colour is an error and an empty cell is an empty list. `color_list` reuses the vector-list value (`std::vector<DataVector>`), `rgba_list` adds `std::vector<DataRgba>` to `DataValue`. Scripts receive an array of vectors and an array of `{color, alpha}` tables; cached rows clone those inner tables so a script's edits never reach another read. Studio lists both types and edits them as text, like the vector lists.
+
+Alternatives considered: Colours separated by `;` like `list` (clashes with the numeric colour form `1;0.5;0`); a single list type with optional alpha (scripts could not rely on one shape); a gradient cell with stops (a larger feature; a colour list covers palettes and evenly spaced ramps).
+
+Evidence: tests/gameplay/data_table_tests.cpp "data table: color_list and rgba_list cells (ADR-1576)" covers parsing, errors, sRGB decoding matching single cells, defaults and the write/parse round trip; tests/script/data_table_script_tests.cpp "script: data API gives arrays for color_list and rgba_list cells (ADR-1576)" covers the Luau shapes and copy isolation.
+
+Consequences: No colour picker for list cells yet (text editing, as for `rgba`); no nested rows.
+
