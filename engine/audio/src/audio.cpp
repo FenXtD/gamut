@@ -138,6 +138,7 @@ struct Voice {
     std::uint64_t seen{0};
     std::int32_t priority{128};
     bool virt{false};             // logically playing, not mixed
+    bool paused{false};           // held by set_paused (ADR-1608)
     ma_uint64 virt_cursor{0};     // sound frames at the moment it went virtual
     ma_uint64 virt_since{0};      // engine time (frames) at that moment
     // Occlusion (ADR-0096): sound -> lpf -> bus group while filtered.
@@ -1645,13 +1646,17 @@ Status AudioEngine::play(scene::Scene& scene, Entity e) {
     if (!c) return make_error(ErrorCode::NotFound, "entity has no AudioSource");
     impl_->autostarted.insert(e);
     auto st = impl_->start_voice(e, *c, s->world_matrix(e));
-    if (st) impl_->voices[e].seen = impl_->frame;
+    if (st) {
+        impl_->voices[e].seen = impl_->frame;
+        impl_->voices[e].paused = false;
+    }
     return st;
 }
 
 void AudioEngine::stop(Entity e) {
     if (auto it = impl_->voices.find(e); it != impl_->voices.end() && it->second.sound) {
         it->second.virt = false;
+        it->second.paused = false;
         ma_sound_stop(it->second.sound.get());
     }
 }
@@ -1660,6 +1665,7 @@ void AudioEngine::set_paused(Entity e, bool paused) {
     auto it = impl_->voices.find(e);
     if (it == impl_->voices.end() || !it->second.sound) return;
     Voice& v = it->second;
+    v.paused = paused && (v.paused || Impl::live(v));
     if (paused) {
         if (v.virt) impl_->make_real(v, false); // keep the virtual playhead
         else ma_sound_stop(v.sound.get());
@@ -1671,6 +1677,23 @@ void AudioEngine::set_paused(Entity e, bool paused) {
 bool AudioEngine::is_playing(Entity e) const {
     const auto it = impl_->voices.find(e);
     return it != impl_->voices.end() && Impl::live(it->second);
+}
+
+bool AudioEngine::is_paused(Entity e) const {
+    const auto it = impl_->voices.find(e);
+    return it != impl_->voices.end() && it->second.sound && it->second.paused && !ma_sound_at_end(it->second.sound.get());
+}
+
+double AudioEngine::playback_seconds(Entity e) const {
+    const auto it = impl_->voices.find(e);
+    if (it == impl_->voices.end() || !it->second.sound) return 0.0;
+    ma_sound* s = it->second.sound.get();
+    ma_uint64 frames = 0;
+    if (it->second.virt) frames = impl_->virtual_cursor(it->second).value_or(0);
+    else ma_sound_get_cursor_in_pcm_frames(s, &frames);
+    ma_uint32 rate = 0;
+    ma_sound_get_data_format(s, nullptr, nullptr, &rate, nullptr, 0);
+    return rate ? static_cast<double>(frames) / rate : 0.0;
 }
 
 bool AudioEngine::is_virtual(Entity e) const {

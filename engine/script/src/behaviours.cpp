@@ -1301,9 +1301,10 @@ void light_flickers(ScriptHost::Impl& h, Scene& s, float dt, bool active) {
 // transparent) and lights their intensity, so a Flashlight or LightFlicker on them carries on.
 // Particle emitters and 3D text follow too (ADR-1055): Hide stops emission and clears the live
 // particles at once, Show starts emission again (a fresh cycle, so its burst plays).
-// ADR-1368: decals, fog volumes, line and trail renderers follow as well, and audio sources stop
-// on Hide and play again from the start on Show when they play on start (a hidden radio falls
-// silent, a revealed one plays).
+// ADR-1368: decals, fog volumes, line and trail renderers follow as well. Audio sources pause
+// on Hide and resume where they were on Show (ADR-1608: a hidden radio falls silent and picks up
+// mid-song when revealed); one that was not playing starts from the beginning on Show when it
+// plays on start.
 void set_visible_tree(Scene& s, Entity root, bool visible) {
     std::vector<Entity> todo{root};
     audio::AudioEngine* const sound = audio::engine_of(s);
@@ -1323,8 +1324,13 @@ void set_visible_tree(Scene& s, Entity root, bool visible) {
         if (auto* lr = s.world().get<gameplay::LineRendererComponent>(e)) lr->enabled = visible;
         if (auto* tr = s.world().get<gameplay::TrailRendererComponent>(e)) tr->enabled = visible;
         if (const auto* as = s.world().get<audio::AudioSourceComponent>(e); as && sound) {
-            if (!visible) sound->stop(e);
-            else if (as->play_on_start && !sound->is_playing(e)) (void)sound->play(s, e);
+            if (!visible) {
+                if (sound->is_playing(e)) sound->set_paused(e, true);
+            } else if (sound->is_paused(e)) {
+                sound->set_paused(e, false);
+            } else if (as->play_on_start && !sound->is_playing(e)) {
+                (void)sound->play(s, e);
+            }
         }
         for (const Entity c : s.children(e)) todo.push_back(c);
     }

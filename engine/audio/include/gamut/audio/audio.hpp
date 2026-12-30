@@ -282,6 +282,11 @@ public:
     void stop(Entity e);
     void set_paused(Entity e, bool paused);
     [[nodiscard]] bool is_playing(Entity e) const;   // real or virtual
+    // ADR-1608: a voice held by set_paused(e, true) (not stopped, not finished): set_paused(e,
+    // false) resumes it where it was.
+    [[nodiscard]] bool is_paused(Entity e) const;
+    // ADR-1608: seconds into the entity's clip (virtual voices included); 0 without a voice.
+    [[nodiscard]] double playback_seconds(Entity e) const;
     [[nodiscard]] bool is_virtual(Entity e) const;
     // ---- one-shots ----
     Status play_one_shot(std::string_view clip, const OneShot& options = {});

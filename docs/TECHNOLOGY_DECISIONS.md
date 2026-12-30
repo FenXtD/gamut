@@ -17766,3 +17766,17 @@ Consequences: Mascara still scales from the new, shorter base. A gap of about a 
 **Evidence:** traffic_tests send a car to 2 m before a crossroads stop line, where it parks about 12 m back, and to 2 m past the crossroads, where it parks at least 9.5 m from either end. With `park_offset` 0 it stops within 4 m of the line, as before.
 
 **Consequences:** Junctions stay clear of parked cars. Unsignalled two-road corners are not treated as junctions, and there are still no parking spaces.
+
+### ADR-1608: Hidden sounds pause and resume
+
+**Status:** Accepted
+
+**Context:** Trigger Show and Hide (ADR-1368) stopped an entity's audio source on Hide and restarted it from the beginning on Show. A hidden radio came back at the start of its song. KNOWN_LIMITATIONS listed "a shown sound restarts rather than resumes".
+
+**Decision:** `set_visible_tree` pauses a playing source on Hide with `AudioEngine::set_paused(e, true)`. On Show it resumes a paused source, and starts one from the beginning only when it was not playing and plays on start. Paused could not be told apart from stopped, because `stop` leaves the voice in place too. `Voice` therefore gains a `paused` flag: set by `set_paused(true)` on a live or already-paused voice, and cleared by `set_paused(false)`, `stop` and `play`. `AudioEngine::is_paused(e)` reports the flag, ignoring voices that have finished. `AudioEngine::playback_seconds(e)` reads the playhead, virtual voices included. A virtual voice paused by Hide comes back real at its virtual playhead, through the existing `make_real`.
+
+**Alternatives considered:** Recording the playhead at Hide and seeking on Show (this duplicates pause and loses virtual-voice handling). Muting instead of pausing (the song would carry on while hidden, which is not what "hide" means for a sound).
+
+**Evidence:** audio_tests check that a paused voice keeps its playhead across renders and updates, resumes from it, that a stopped voice is not paused (even after a further `set_paused(true)`), and that a finished clip is not paused. A behaviour test walks the player through a Hide trigger and then a Show trigger around a radio with a null-device engine. The radio is paused, not stopped, while a second of audio renders, and after Show it plays from within 5% of where it was hidden.
+
+**Consequences:** Scripts and tools can ask whether a source is paused and where it is. Pausing does not survive a save, which goes through the frozen save code.

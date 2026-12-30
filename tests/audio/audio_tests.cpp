@@ -1024,3 +1024,40 @@ TEST_CASE("audio: the reverb convolves with an impulse file or samples and cross
     CHECK_FALSE(a->reverb_convolving());
     CHECK(a->reverb_impulse().empty());
 }
+
+TEST_CASE("audio: a paused voice keeps its place and reports it (ADR-1608)") {
+    const auto dir = temp_dir("pause_place");
+    write_tone(dir / "tone.wav", 2.0f);
+    auto a = make_engine(dir);
+    scene::Scene s;
+    const auto e = add_source(s, "tone.wav", false);
+    a->update(s);
+    CHECK_FALSE(a->is_paused(e));
+    (void)mix(*a, 24000); // 0.5 s
+    const double at = a->playback_seconds(e);
+    CHECK(at == doctest::Approx(0.5).epsilon(0.05));
+    a->set_paused(e, true);
+    CHECK(a->is_paused(e));
+    CHECK_FALSE(a->is_playing(e));
+    (void)mix(*a, 48000);
+    a->update(s);
+    CHECK(a->is_paused(e)); // still held across updates
+    CHECK(a->playback_seconds(e) == doctest::Approx(at).epsilon(0.03));
+    a->set_paused(e, false);
+    CHECK_FALSE(a->is_paused(e));
+    CHECK(a->is_playing(e));
+    (void)mix(*a, 12000);
+    CHECK(a->playback_seconds(e) == doctest::Approx(at + 0.25).epsilon(0.05));
+    a->stop(e);
+    CHECK_FALSE(a->is_paused(e)); // stopped is not paused
+    a->set_paused(e, true);       // pausing a stopped voice does not make it paused either
+    CHECK_FALSE(a->is_paused(e));
+    // A clip that finished is not paused.
+    REQUIRE(a->play(s, e).ok());
+    (void)mix(*a, 48000 * 3);
+    a->update(s);
+    CHECK_FALSE(a->is_paused(e));
+    CHECK_FALSE(a->is_playing(e));
+    std::error_code ec;
+    sfs::remove_all(dir, ec);
+}

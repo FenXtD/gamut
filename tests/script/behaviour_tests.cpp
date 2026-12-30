@@ -1748,6 +1748,56 @@ return out
     CHECK(g.scene.world().get<gameplay::TrailRendererComponent>(streak)->enabled);
 }
 
+TEST_CASE("behaviours: Hide pauses a sound and Show resumes it where it was (ADR-1608)") {
+    Game g;
+    {
+        std::vector<float> pcm(48000 * 4, 0.25f);
+        std::filesystem::create_directories(g.project.root / "assets/audio");
+        REQUIRE(audio::write_wav(g.project.root / "assets/audio/radio.wav", pcm.data(), pcm.size(), 1, 48000).ok());
+    }
+    audio::register_components();
+    audio::EngineOptions o;
+    o.assets_root = g.project.root / "assets";
+    o.null_device = true;
+    auto engine = audio::AudioEngine::create(o);
+    REQUIRE(engine.ok());
+    audio::add_audio_systems(g.sim, **engine);
+    audio::AudioEngine& a = **engine;
+    g.ground_2d({0, -0.5f}, {60, 1});
+    g.player_2d({0, 0.6f});
+    const Entity radio = g.scene.create("Radio");
+    auto& src = g.scene.world().add<audio::AudioSourceComponent>(radio);
+    src.clip = "audio/radio.wav";
+    src.spatial = false;
+    const Entity off = g.sprite("Off", {3, 0.5f}), on = g.sprite("On", {7, 0.5f});
+    auto& hide = g.scene.world().add<TriggerComponent>(off);
+    hide.action = TriggerAction::Hide;
+    hide.target = "Radio";
+    hide.once = true;
+    auto& show = g.scene.world().add<TriggerComponent>(on);
+    show.action = TriggerAction::Show;
+    show.target = "Radio";
+    show.once = true;
+    g.run(10);
+    REQUIRE(a.is_playing(radio));
+    std::vector<float> buf(48000 * 2);
+    REQUIRE(a.render(buf.data(), 48000) == 48000); // 1 s in
+    const double at = a.playback_seconds(radio);
+    CHECK(at > 0.9);
+    // Walk through Off: the radio pauses (not stopped); a second of audio passes without it.
+    g.input.set_key("D", true);
+    for (int i = 0; i < 200 && !a.is_paused(radio); ++i) g.run(1);
+    REQUIRE(a.is_paused(radio));
+    CHECK_FALSE(a.is_playing(radio));
+    REQUIRE(a.render(buf.data(), 48000) == 48000);
+    // Walk on through On: it carries on from the same place rather than restarting.
+    for (int i = 0; i < 300 && !a.is_playing(radio); ++i) g.run(1);
+    g.input.set_key("D", false);
+    REQUIRE(a.is_playing(radio));
+    CHECK_FALSE(a.is_paused(radio));
+    CHECK(a.playback_seconds(radio) == doctest::Approx(at).epsilon(0.05));
+}
+
 TEST_CASE("behaviours: visual scripts hurt, heal, score and win through ready-made Behaviour event nodes") {
     Game g(false);
     // On Start: hurt myself by 2. On Damaged: add the damage to the score. On Healed: win.
