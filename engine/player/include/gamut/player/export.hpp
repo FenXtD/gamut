@@ -87,6 +87,10 @@ struct ExportReport {
     std::size_t compressed_entries{0};  // entries stored as zstd frames
     std::string signer;                // hex Ed25519 public key, empty when unsigned
     std::size_t baked_shaders{0};      // entries in <game>/shader_cache (ADR-1529)
+    // rendering.texture_budget_mb in bytes (0 = none) and whether cooked_bytes_out went over it;
+    // going over adds a warning naming the largest textures and models (ADR-1648).
+    std::uint64_t texture_budget_bytes{0};
+    bool over_texture_budget{false};
     std::vector<std::string> warnings;
 };
 

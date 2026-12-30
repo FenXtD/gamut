@@ -52,6 +52,7 @@ Value settings_to_json(const ProjectSettings& s) {
     if (s.mobile_target_fps != 30) rendering.set("mobile_target_fps", s.mobile_target_fps);
     if (s.background_fps != 30) rendering.set("background_fps", s.background_fps);
     if (s.asset_budget_mb >= 0) rendering.set("asset_budget_mb", s.asset_budget_mb);
+    if (s.texture_budget_mb > 0.0) rendering.set("texture_budget_mb", s.texture_budget_mb);
     if (s.texture_streaming) rendering.set("texture_streaming", true);
     if (s.preview_textures != "off") rendering.set("preview_textures", s.preview_textures);
     v.set("rendering", std::move(rendering));
@@ -190,6 +191,12 @@ Status settings_from_json(const Value& source, ProjectSettings& s) {
     if (budget < -1 || budget > 1048576)
         return bad("rendering.asset_budget_mb must be -1 (auto), 0 (unlimited) or between 1 and 1048576");
     s.asset_budget_mb = static_cast<int>(budget);
+    if (const json::Value* tb = r.find("texture_budget_mb")) {
+        const double mb = tb->as_number(-1.0);
+        if (!tb->is_number() || !(mb >= 0.0 && mb <= 1048576.0))
+            return bad("rendering.texture_budget_mb must be 0 (no budget) or a number of megabytes up to 1048576");
+        s.texture_budget_mb = mb;
+    }
     s.texture_streaming = r["texture_streaming"].as_bool(false);
     s.preview_textures = r["preview_textures"].as_string_or("off");
     if (s.preview_textures != "off" && s.preview_textures != "desktop")

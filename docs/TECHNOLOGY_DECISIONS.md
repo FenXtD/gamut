@@ -18455,3 +18455,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** `audio: mix snapshots move the shared reverb's decay and damping by their weight (ADR-1647)` (half way at 0.7/0.4 from 0.5/0.2 to 0.9/0.6, strongest pull and tie rules, decay-only snapshot leaves damping, clamping, exact return), `audio mix: a snapshot's reverb tail round-trips and validates (ADR-1647)` and the script snapshot case in `gamut_script_tests`; the full `gamut_audio_tests` (70 cases) and `gamut_script_tests` (275 cases) pass, Debug GCC, 2-core Linux VM, 2026-12-30.
 
 **Consequences:** Snapshots can now shape the shared reverb's tail as well as the buses. They still cannot change ducking rules or single sources, and the Studio Mixer still cannot edit or audition them.
+
+### ADR-1648: Per-project texture budget warning at export
+
+**Status:** Accepted
+
+**Context:** Cooked textures dominate pack size (the 3D template's mannequins cook to well over 100 MB each), and KNOWN_LIMITATIONS recorded that there was no per-project texture budget or warning: a project only found out its textures had grown by measuring the export by hand.
+
+**Decision:** `ProjectSettings::texture_budget_mb` (`rendering.texture_budget_mb`, megabytes of 10^6 bytes, fractional allowed, 0 = none and the default, rejected outside 0..1048576 or when not a number) is compared with `ExportReport::cooked_bytes_out`, the cooked texture and model bytes the export ships after the target profile and before zstd. Models count because their textures are cooked into them. Going over adds one warning with the total, the budget, the target and the five largest cooked assets with their sizes; the export still succeeds. The report gains `texture_budget_bytes` and `over_texture_budget`, and `export.json` records both when a budget is set, so a CI script can fail on it.
+
+**Alternatives considered:** Failing the export (blocks a release over a soft limit; a CI step can fail on `over_texture_budget` instead); measuring the compressed pack (depends on the zstd level and mixes in non-texture data); a GPU-memory budget (already `asset_budget_mb`, ADR-0088, a run-time limit, not a shipping one).
+
+**Evidence:** `export: a project texture budget warns and names the largest assets (ADR-1648)` (no budget: no warning or manifest keys; half of the shipped bytes: warning, flag and manifest keys, export still succeeds; double: no warning) and the texture budget round-trip and validation in `gamut_project_tests`; `gamut_project_tests` (61 cases) and the four `gamut_export_tests` shards pass, Debug GCC, 2-core Linux VM, 2026-12-30.
+
+**Consequences:** Projects can hold their texture size in check at every export. The budget is not shown in Studio's project settings yet, applies to the whole export rather than per folder, and does not fail the export.

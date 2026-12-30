@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Export: `rendering.texture_budget_mb` in `gamut.project` warns when an export ships more cooked textures and models than the budget, names the five largest, and records `texture_budget_bytes`/`over_texture_budget` in `export.json` (ADR-1648).
 - Audio: mix snapshots can move the shared reverb's decay and damping by their weight, from C++, the project mix (`"reverb": {"decay", "damping"}`) and `audio.define_snapshot(name, { reverb = {...} })`, so a cave or underwater snapshot lengthens or darkens the tail and fades back (ADR-1647).
 - MIMIC wardrobe: garments follow the skin's pose correctives, on the CPU and through the run-time network a saved character carries, so raised arms and deep bends no longer push the corrected skin through the cloth (T pose: 626 to 99 garment vertices inside on the office outfit) (ADR-1701).
 - MIMIC skin: bare lips pale toward a soft border set off by the white roll, instead of reading as an outline drawn in lipstick (ADR-1902).

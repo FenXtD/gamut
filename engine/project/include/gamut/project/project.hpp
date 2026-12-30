@@ -82,6 +82,10 @@ struct ProjectSettings {
     // -1 = auto (the default, ADR-0302): unlimited on desktop; on phones a budget from system
     // RAM with texture streaming on (render::residency_policy).
     int asset_budget_mb{-1};
+    // rendering.texture_budget_mb (ADR-1648): how many megabytes (10^6 bytes) of cooked textures
+    // and models (models carry their textures) an export may ship before it warns, naming the
+    // largest assets. 0 (the default) = no budget. Measured after the target profile, before zstd.
+    double texture_budget_mb{0.0};
     // rendering.texture_streaming (ADR-0089): textures keep only the mip levels their on-screen
     // size needs, and the budget drops top levels of in-use textures before going over.
     bool texture_streaming{false};

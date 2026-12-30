@@ -253,6 +253,29 @@ TEST_CASE("project: rendering quality settings round-trip and validate") {
     CHECK(m->settings().background_fps == 0);
     CHECK(m->settings().asset_budget_mb == 512);
     CHECK(m->settings().texture_streaming);
+    // rendering.texture_budget_mb (ADR-1648): off by default, saved when set, validated.
+    CHECK(m->settings().texture_budget_mb == 0.0);
+    CHECK(fs::read_text(m->file()).value().find("texture_budget_mb") == std::string::npos);
+    m->settings().texture_budget_mb = 40.5;
+    REQUIRE(m->save().ok());
+    {
+        auto t = project::Project::open(dir);
+        REQUIRE(t.ok());
+        CHECK(t->settings().texture_budget_mb == 40.5);
+        const std::string text = fs::read_text(t->file()).value();
+        for (const char* bad : {"-1", "\"big\"", "2000000"}) {
+            CAPTURE(bad);
+            std::string broken = text;
+            const auto at = broken.find("40.5");
+            REQUIRE(at != std::string::npos);
+            broken.replace(at, 4, bad);
+            REQUIRE(fs::write_text_atomic(t->file(), broken).ok());
+            auto e = project::Project::open(dir);
+            REQUIRE_FALSE(e.ok());
+            CHECK(e.error().message.find("texture_budget_mb") != std::string::npos);
+        }
+        REQUIRE(fs::write_text_atomic(t->file(), text).ok());
+    }
 
     auto text = fs::read_text(dir / "gamut.project");
     REQUIRE(text.ok());

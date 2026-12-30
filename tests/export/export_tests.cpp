@@ -364,6 +364,56 @@ TEST_CASE("export: packs are compressed by default and can be signed (ADR-0154)"
     CHECK_FALSE(player::export_game(o).ok());
 }
 
+TEST_CASE("export: a project texture budget warns and names the largest assets (ADR-1648)") {
+    TempDir tmp("gamut_export_texture_budget");
+    const fs::Path src = make_project(tmp.path);
+    player::ExportOptions o;
+    o.project = src;
+    o.output = tmp.path / "out";
+    o.include_player = false;
+    const auto has_budget_warning = [](const player::ExportReport& r) {
+        return std::any_of(r.warnings.begin(), r.warnings.end(),
+                           [](const std::string& w) { return w.find("texture budget") != std::string::npos; });
+    };
+    auto none = player::export_game(o); // no budget: no warning, nothing in export.json
+    REQUIRE_MESSAGE(none.ok(), (none.ok() ? "" : none.error().message));
+    CHECK(none->texture_budget_bytes == 0);
+    CHECK_FALSE(none->over_texture_budget);
+    CHECK_FALSE(has_budget_warning(*none));
+    CHECK((*json::parse(fs::read_text(o.output / "export.json").value())).find("texture_budget_bytes") == nullptr);
+    const std::uint64_t shipped = none->cooked_bytes_out;
+    REQUIRE(shipped > 0);
+
+    auto set_budget = [&](double mb) {
+        auto p = project::Project::open(src);
+        REQUIRE(p.ok());
+        p->settings().texture_budget_mb = mb;
+        REQUIRE(p->save().ok());
+    };
+    set_budget(static_cast<double>(shipped) / 2e6); // half of what ships
+    auto over = player::export_game(o);
+    REQUIRE_MESSAGE(over.ok(), (over.ok() ? "" : over.error().message)); // a warning, not an error
+    CHECK(static_cast<double>(over->texture_budget_bytes) == doctest::Approx(static_cast<double>(shipped) / 2.0).epsilon(0.001));
+    CHECK(over->over_texture_budget);
+    REQUIRE(has_budget_warning(*over));
+    const std::string w = *std::find_if(over->warnings.begin(), over->warnings.end(),
+                                        [](const std::string& s) { return s.find("texture budget") != std::string::npos; });
+    CHECK(w.find("rendering.texture_budget_mb") != std::string::npos);
+    CHECK(w.find("largest: ") != std::string::npos);
+    CHECK(w.find(" MB)") != std::string::npos);
+    auto manifest = json::parse(fs::read_text(o.output / "export.json").value());
+    REQUIRE(manifest.ok());
+    CHECK((*manifest)["over_texture_budget"].as_bool());
+    CHECK((*manifest)["texture_budget_bytes"].as_number() == doctest::Approx(static_cast<double>(over->texture_budget_bytes)));
+
+    set_budget(static_cast<double>(shipped) * 2.0 / 1e6); // room to spare
+    auto under = player::export_game(o);
+    REQUIRE(under.ok());
+    CHECK_FALSE(under->over_texture_budget);
+    CHECK_FALSE(has_budget_warning(*under));
+    CHECK_FALSE((*json::parse(fs::read_text(o.output / "export.json").value()))["over_texture_budget"].as_bool(true));
+}
+
 TEST_CASE("export: the default target ships desktop textures with the desktop player") {
     CHECK(player::resolve_export_target("auto", true) == "desktop");
     CHECK(player::resolve_export_target("", true) == "desktop");

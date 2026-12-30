@@ -34,6 +34,7 @@
 #include "gamut/world/world.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <cctype>
 #include <format>
 #include <optional>
@@ -273,6 +274,7 @@ Result<ExportReport> export_game(const ExportOptions& o) {
 
     // Assets: cooked form for imported kinds, verbatim bytes for everything else.
     std::set<std::string> asset_paths;
+    std::vector<std::pair<std::uint64_t, std::string>> shipped_sizes; // for the texture budget (ADR-1648)
     const std::vector<std::string> project_scenes = proj->scenes(); // targets of scene.load
     stage(ExportStage::Packing, (*db)->records().size());
     for (const assets::AssetRecord& r : (*db)->records()) {
@@ -294,6 +296,7 @@ Result<ExportReport> export_game(const ExportOptions& o) {
             }
             bytes = std::vector<std::uint8_t>{};
             report.cooked_bytes_out += shipped->size();
+            shipped_sizes.emplace_back(shipped->size(), r.path);
             if (auto st = pw.add(std::format(".gamut/cache/{}.vcooked", r.uuid.to_string()), *shipped); !st) {
                 errors.push_back(std::format("{}: {}", r.path, st.error().message));
                 continue;
@@ -336,6 +339,25 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         if (auto st = pw.add_file("assets/" + r.path, src); !st) errors.push_back(std::format("{}: {}", r.path, st.error().message));
     }
     GAMUT_TRY_STATUS(pw.add_text(".gamut/assets.index.json", json::stringify((*db)->index_json(), false)));
+
+    // Texture budget (ADR-1648): warn, naming the largest cooked textures and models, when the
+    // shipped cooked bytes go over rendering.texture_budget_mb. A warning, not an error, so a
+    // project over budget still exports.
+    if (const double mb = proj->settings().texture_budget_mb; mb > 0.0) {
+        report.texture_budget_bytes = static_cast<std::uint64_t>(mb * 1e6 + 0.5);
+        report.over_texture_budget = report.cooked_bytes_out > report.texture_budget_bytes;
+        if (report.over_texture_budget) {
+            std::sort(shipped_sizes.begin(), shipped_sizes.end(),
+                      [](const auto& x, const auto& y) { return x.first != y.first ? x.first > y.first : x.second < y.second; });
+            std::string largest;
+            for (std::size_t i = 0; i < std::min<std::size_t>(5, shipped_sizes.size()); ++i)
+                largest += std::format("{}{} ({:.2f} MB)", i ? ", " : "", shipped_sizes[i].second,
+                                       static_cast<double>(shipped_sizes[i].first) / 1e6);
+            report.warnings.push_back(std::format("textures and models ship {:.2f} MB, over the project's texture budget of {:.2f} MB "
+                                                  "(rendering.texture_budget_mb, target '{}'); largest: {}",
+                                                  static_cast<double>(report.cooked_bytes_out) / 1e6, mb, report.target, largest));
+        }
+    }
 
     if (cancelled()) return cancel_error();
     stage(ExportStage::Checking, proj->scenes().size() + 1);
@@ -772,6 +794,10 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     manifest.set("target", report.target);
     manifest.set("cooked_bytes", static_cast<double>(report.cooked_bytes_in));
     manifest.set("cooked_bytes_shipped", static_cast<double>(report.cooked_bytes_out));
+    if (report.texture_budget_bytes > 0) {
+        manifest.set("texture_budget_bytes", static_cast<double>(report.texture_budget_bytes));
+        manifest.set("over_texture_budget", report.over_texture_budget);
+    }
     manifest.set("textures_mips_dropped", static_cast<double>(profile_stats.levels_dropped));
     manifest.set("textures_rgba8_stripped", static_cast<double>(profile_stats.rgba8_stripped));
     manifest.set("textures_compressed", static_cast<double>(profile_stats.textures_compressed + profile_stats.textures_cached));
