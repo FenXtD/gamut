@@ -7,6 +7,7 @@
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
 
+#include "gamut/gameplay/sim_lod.hpp"
 #include "gamut/script/behaviours.hpp"
 
 #include <imgui.h>
@@ -107,12 +108,211 @@ Status Editor::set_attributes(Entity e, std::string definition) {
     return {};
 }
 
+bool Editor::set_starting_timers(Entity e, std::optional<std::vector<gameplay::Timer>> timers) {
+    Scene& s = active_scene();
+    auto& w = s.world();
+    if (!w.alive(e)) return false;
+    if (timers) {
+        std::erase_if(*timers, [](const gameplay::Timer& t) { return t.name.empty(); });
+        for (gameplay::Timer& t : *timers) {
+            t.remaining = std::max(0.0f, t.remaining);
+            t.interval = t.repeat ? std::max(0.0f, t.interval > 0 ? t.interval : t.remaining) : 0.0f;
+        }
+        if (timers->empty()) timers.reset();
+    }
+    const auto same = [](const gameplay::Timer& a, const gameplay::Timer& b) {
+        return a.name == b.name && a.remaining == b.remaining && a.interval == b.interval && a.repeat == b.repeat && a.paused == b.paused;
+    };
+    const auto* cur = w.get<gameplay::TimersComponent>(e);
+    if (!cur && !timers) return true;
+    if (cur && timers && std::equal(cur->timers.begin(), cur->timers.end(), timers->begin(), timers->end(), same)) return true;
+    auto before = capture(s, {s.uuid(e)});
+    if (!timers) w.remove<gameplay::TimersComponent>(e);
+    else if (auto* c = w.get<gameplay::TimersComponent>(e)) c->timers = std::move(*timers);
+    else w.add<gameplay::TimersComponent>(e).timers = std::move(*timers);
+    if (play_state_ == PlayState::Editing) record_edit("Edit Timers", std::move(before));
+    return true;
+}
+
+bool Editor::set_starting_inventory(Entity e, std::optional<gameplay::InventoryComponent> inventory) {
+    Scene& s = active_scene();
+    auto& w = s.world();
+    if (!w.alive(e)) return false;
+    if (inventory) {
+        inventory->capacity = std::clamp<std::uint32_t>(inventory->capacity, 1, 1000);
+        inventory->max_stack = std::clamp<std::uint32_t>(inventory->max_stack, 1, 1000000);
+        std::erase_if(inventory->slots, [](const gameplay::ItemStack& st) { return st.item.empty() || st.count == 0; });
+        if (inventory->slots.size() > inventory->capacity) inventory->slots.resize(inventory->capacity);
+    }
+    const auto* cur = w.get<gameplay::InventoryComponent>(e);
+    if (!cur && !inventory) return true;
+    if (cur && inventory && cur->capacity == inventory->capacity && cur->max_stack == inventory->max_stack &&
+        std::equal(cur->slots.begin(), cur->slots.end(), inventory->slots.begin(), inventory->slots.end(),
+                   [](const gameplay::ItemStack& a, const gameplay::ItemStack& b) { return a.item == b.item && a.count == b.count; }))
+        return true;
+    auto before = capture(s, {s.uuid(e)});
+    if (!inventory) w.remove<gameplay::InventoryComponent>(e);
+    else if (auto* c = w.get<gameplay::InventoryComponent>(e)) *c = std::move(*inventory);
+    else w.add<gameplay::InventoryComponent>(e) = std::move(*inventory);
+    if (play_state_ == PlayState::Editing) record_edit("Edit Inventory", std::move(before));
+    return true;
+}
+
+bool Editor::set_simulation_lod(Entity e, std::optional<float> bias, bool always_full) {
+    Scene& s = active_scene();
+    auto& w = s.world();
+    if (!w.alive(e)) return false;
+    const auto* cur = w.get<gameplay::SimulationLodComponent>(e);
+    if (!cur && !bias) return true;
+    if (cur && bias && cur->bias == *bias && cur->always_full == always_full) return true;
+    auto before = capture(s, {s.uuid(e)});
+    if (!bias) w.remove<gameplay::SimulationLodComponent>(e);
+    else {
+        auto* c = w.get<gameplay::SimulationLodComponent>(e);
+        if (!c) c = &w.add<gameplay::SimulationLodComponent>(e);
+        c->bias = *bias;
+        c->always_full = always_full;
+    }
+    if (play_state_ == PlayState::Editing) record_edit("Edit Simulation LOD", std::move(before));
+    return true;
+}
+
 std::vector<std::pair<std::string, std::uint32_t>> Editor::scene_tags() {
     std::map<std::string, std::uint32_t> counts;
     active_scene().world().each<gameplay::TagsComponent>([&](Entity, const gameplay::TagsComponent& t) {
         for (const std::string& tag : gameplay::split_tags(t.tags)) ++counts[tag];
     });
     return {counts.begin(), counts.end()};
+}
+
+// Timers, starting inventory and Simulation LOD of the selected object while editing (ADR-1598).
+// Text and drag fields edit the component in place and record one undo step when the edit ends;
+// adding, removing and checkboxes go through the set_* functions.
+void Editor::draw_gameplay_start_state(Entity sel) {
+    Scene& s = active_scene();
+    auto& w = s.world();
+    const auto edit = [&](const char* label) {
+        if (ImGui::IsItemActivated()) gameplay_drag_before_ = capture(s, {s.uuid(sel)});
+        if (ImGui::IsItemDeactivatedAfterEdit()) record_edit(label, std::move(gameplay_drag_before_));
+    };
+
+    kit::section_label("Timers");
+    std::optional<std::vector<gameplay::Timer>> timers_set; // a discrete change to commit
+    if (auto* tc = w.get<gameplay::TimersComponent>(sel); tc && !tc->timers.empty()) {
+        if (ImGui::BeginTable("##timers", 5, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+            ImGui::TableSetupColumn("Name");
+            ImGui::TableSetupColumn("Seconds");
+            ImGui::TableSetupColumn("Repeat", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Paused", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableHeadersRow();
+            for (std::size_t i = 0; i < tc->timers.size(); ++i) {
+                gameplay::Timer& t = tc->timers[i];
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::InputText("##n", &t.name);
+                edit("Edit Timers");
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::DragFloat("##s", &t.remaining, 0.05f, 0.0f, 86400.0f, "%.2f s") && t.repeat) t.interval = t.remaining;
+                edit("Edit Timers");
+                ImGui::TableNextColumn();
+                bool repeat = t.repeat, paused = t.paused;
+                if (ImGui::Checkbox("##r", &repeat)) {
+                    timers_set = tc->timers;
+                    (*timers_set)[i].repeat = repeat;
+                }
+                kit::tooltip("Restart with the same period each time it fires");
+                ImGui::TableNextColumn();
+                if (ImGui::Checkbox("##p", &paused)) {
+                    timers_set = tc->timers;
+                    (*timers_set)[i].paused = paused;
+                }
+                kit::tooltip("Starts paused (a script resumes it with pause_timer(name, false))");
+                ImGui::TableNextColumn();
+                if (ImGui::SmallButton("x")) {
+                    timers_set = tc->timers;
+                    timers_set->erase(timers_set->begin() + static_cast<std::ptrdiff_t>(i));
+                }
+                kit::tooltip("Remove this timer");
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    } else ImGui::TextColored(tk::kTextMuted, "No timers. A timer fires on_event(name) when it runs out.");
+    if (ImGui::SmallButton("Add timer")) {
+        std::vector<gameplay::Timer> timers;
+        if (const auto* tc = w.get<gameplay::TimersComponent>(sel)) timers = tc->timers;
+        std::string name = "timer";
+        for (int n = 2; std::any_of(timers.begin(), timers.end(), [&](const gameplay::Timer& t) { return t.name == name; }); ++n)
+            name = std::format("timer{}", n);
+        timers.push_back(gameplay::Timer{name, 1.0f, 0.0f, false, false});
+        timers_set = std::move(timers);
+    }
+    if (timers_set) (void)set_starting_timers(sel, timers_set->empty() ? std::nullopt : std::move(timers_set));
+
+    kit::section_label("Starting inventory");
+    if (auto* inv = w.get<gameplay::InventoryComponent>(sel); !inv) {
+        ImGui::TextColored(tk::kTextMuted, "No inventory. Scripts add one with add_item; give it one here to start with items.");
+        if (ImGui::SmallButton("Add inventory")) (void)set_starting_inventory(sel, gameplay::InventoryComponent{});
+    } else {
+        int capacity = static_cast<int>(inv->capacity), max_stack = static_cast<int>(inv->max_stack);
+        kit::begin_props();
+        if (ImGui::DragInt(kit::prop("Slots"), &capacity, 0.2f, 1, 1000)) inv->capacity = static_cast<std::uint32_t>(std::max(1, capacity));
+        edit("Edit Inventory");
+        if (ImGui::DragInt(kit::prop("Stack size"), &max_stack, 0.5f, 1, 1000000)) inv->max_stack = static_cast<std::uint32_t>(std::max(1, max_stack));
+        edit("Edit Inventory");
+        kit::tooltip("Default largest stack of one item in a slot");
+        kit::end_props();
+        std::optional<gameplay::InventoryComponent> inv_set;
+        for (std::size_t i = 0; i < inv->slots.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i) + 1000);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+            ImGui::InputText("##item", &inv->slots[i].item);
+            edit("Edit Inventory");
+            ImGui::SameLine();
+            int count = static_cast<int>(inv->slots[i].count);
+            ImGui::SetNextItemWidth(70);
+            if (ImGui::DragInt("##count", &count, 0.2f, 1, static_cast<int>(inv->max_stack))) inv->slots[i].count = static_cast<std::uint32_t>(std::max(1, count));
+            edit("Edit Inventory");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) {
+                inv_set = *inv;
+                inv_set->slots.erase(inv_set->slots.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+            kit::tooltip("Remove this stack");
+            ImGui::PopID();
+        }
+        if (inv->slots.size() < inv->capacity) {
+            if (ImGui::SmallButton("Add item")) {
+                inv_set = *inv;
+                inv_set->slots.push_back(gameplay::ItemStack{"item", 1});
+            }
+            ImGui::SameLine();
+        }
+        if (ImGui::SmallButton("Remove inventory")) (void)set_starting_inventory(sel, std::nullopt);
+        else if (inv_set) (void)set_starting_inventory(sel, std::move(inv_set));
+    }
+
+    kit::section_label("Simulation LOD");
+    if (auto* lod = w.get<gameplay::SimulationLodComponent>(sel); !lod) {
+        ImGui::TextColored(tk::kTextMuted, "Updates at full rate. Far objects with Simulation LOD update less often.");
+        if (ImGui::SmallButton("Add Simulation LOD")) (void)set_simulation_lod(sel, 0.0f, false);
+    } else {
+        kit::begin_props();
+        ImGui::DragFloat(kit::prop("Distance bias"), &lod->bias, 0.5f, -1000.0f, 1000.0f, "%.1f m");
+        edit("Edit Simulation LOD");
+        kit::tooltip("Metres added to its distance from the player (negative: stays detailed further away)");
+        kit::end_props();
+        bool always = lod->always_full;
+        const float bias = lod->bias;
+        const bool always_changed = ImGui::Checkbox("Always full rate", &always);
+        kit::tooltip("For the player, bosses and quest givers");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove Simulation LOD")) (void)set_simulation_lod(sel, std::nullopt);
+        else if (always_changed) (void)set_simulation_lod(sel, bias, always);
+    }
 }
 
 void Editor::draw_gameplay_panel() {
@@ -342,11 +542,14 @@ void Editor::draw_gameplay_panel() {
                                       fx.spec.attribute.empty() ? "tag" : fx.spec.attribute.c_str(), number(fx.spec.magnitude).c_str(),
                                       fx.remaining < 0 ? "until removed" : std::format("{:.1f} s left", fx.remaining).c_str());
             }
-            if (playing)
+            if (playing) {
                 if (const auto* inv = w.get<gameplay::InventoryComponent>(sel)) {
                     kit::section_label(std::format("Inventory ({} of {} slots)", inv->slots.size(), inv->capacity));
                     for (const auto& st : inv->slots) ImGui::BulletText("%s x%u", st.item.c_str(), st.count);
                 }
+            } else {
+                draw_gameplay_start_state(sel);
+            }
         }
     }
 

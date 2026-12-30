@@ -17627,3 +17627,17 @@ Consequences: Balancing values can be tried while playing; to keep one, it is st
 **Evidence:** `data table: \~ writes a literal ~ in tables with a base column` in tests/gameplay/data_table_tests.cpp.
 
 **Consequences:** Only the exact two-character cell is special, so text such as `\~x` is unaffected.
+
+### ADR-1598: Gameplay panel sections for timers, starting inventory and Simulation LOD
+
+**Status:** Accepted
+
+**Context:** The Gameplay panel (ADR-0573) authored tags and attributes only. Timers, inventories and Simulation LOD are saved components, but they could only be set in the Inspector or by scripts, and the panel showed an inventory only during Play.
+
+**Decision:** While editing, the panel's Selected object section adds three sections. Timers is a table of name, seconds, repeat and paused, with Add timer and per-row remove. Starting inventory has Slots, Stack size and item stacks with a count, plus Add item, remove and Remove inventory. Simulation LOD has Distance bias, Always full rate and add or remove. Text and drag fields edit the component in place and record one undo step when the edit ends. Discrete changes go through the new `Editor::set_starting_timers`, `set_starting_inventory` and `set_simulation_lod`. Those take an optional value (nullopt removes the component), normalise it (unnamed timers, empty or zero stacks and slots beyond the capacity are dropped; repeating timers take their seconds as the period), do nothing when it is unchanged, and are one undo step. Abilities stay script-only because they have no authored component.
+
+**Alternatives considered:** Leaving these to the generic Inspector, which shows the raw fields without validation or the per-object context the panel gives; a new ability component, which belongs to a separate design.
+
+**Evidence:** `editor: Gameplay panel edits starting timers, inventory and Simulation LOD in undo steps` in tests/editor/editor_b_tests.cpp. It was compiled only, because the editor test binary cannot be linked in this environment.
+
+**Consequences:** The panel now covers every authored gameplay framework component except the scene-wide Simulation LOD settings.

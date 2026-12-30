@@ -16,6 +16,7 @@
 
 #include "gamut/render/image.hpp"
 #include "gamut/gameplay/gameplay.hpp"
+#include "gamut/gameplay/sim_lod.hpp"
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/net/net.hpp"
 #include "gamut/net/profile_link.hpp"
@@ -2687,6 +2688,56 @@ TEST_CASE("editor: Gameplay panel edits game rules, tags and attributes in undo 
     ed.clear_selection();
     h.frames(1);
     CHECK(std::string_view(editor::panel_title(editor::Panel::Gameplay)) == "Gameplay");
+}
+
+TEST_CASE("editor: Gameplay panel edits starting timers, inventory and Simulation LOD in undo steps (ADR-1598)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Gs", "Gs", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    auto& w = s.world();
+    const Entity e = s.create("Chest");
+
+    // Timers: unnamed ones are dropped, repeating ones get their period; undo removes them.
+    REQUIRE(ed.set_starting_timers(e, std::vector<gameplay::Timer>{{"spawn", 2.0f, 0.0f, true, false}, {"", 1.0f, 0.0f, false, false}}));
+    REQUIRE(w.get<gameplay::TimersComponent>(e));
+    REQUIRE(w.get<gameplay::TimersComponent>(e)->timers.size() == 1u);
+    CHECK(w.get<gameplay::TimersComponent>(e)->timers[0].interval == doctest::Approx(2.0f));
+    ed.undo();
+    CHECK_FALSE(w.get<gameplay::TimersComponent>(e));
+    ed.redo();
+    REQUIRE(ed.set_starting_timers(e, std::nullopt));
+    CHECK_FALSE(w.get<gameplay::TimersComponent>(e));
+
+    // Inventory: empty and zero stacks are dropped, slots beyond the capacity too.
+    gameplay::InventoryComponent inv;
+    inv.capacity = 2;
+    inv.slots = {{"gold", 10}, {"", 3}, {"key", 0}, {"potion", 2}, {"gem", 1}};
+    REQUIRE(ed.set_starting_inventory(e, inv));
+    REQUIRE(w.get<gameplay::InventoryComponent>(e));
+    CHECK(w.get<gameplay::InventoryComponent>(e)->slots.size() == 2u);
+    CHECK(gameplay::item_count(s, e, "potion") == 2u);
+    ed.undo();
+    CHECK_FALSE(w.get<gameplay::InventoryComponent>(e));
+    ed.redo();
+    CHECK(gameplay::item_count(s, e, "gold") == 10u);
+
+    // Simulation LOD: added, changed and removed as undo steps.
+    REQUIRE(ed.set_simulation_lod(e, -5.0f, true));
+    REQUIRE(w.get<gameplay::SimulationLodComponent>(e));
+    CHECK(w.get<gameplay::SimulationLodComponent>(e)->always_full);
+    REQUIRE(ed.set_simulation_lod(e, std::nullopt));
+    CHECK_FALSE(w.get<gameplay::SimulationLodComponent>(e));
+    ed.undo();
+    CHECK(w.get<gameplay::SimulationLodComponent>(e)->bias == doctest::Approx(-5.0f));
+
+    // The panel draws the sections while editing.
+    ed.show_panel(editor::Panel::Gameplay);
+    ed.select(e);
+    h.frames(2);
 }
 
 TEST_CASE("editor: Version Control panel starts git, summarises scene changes, commits, pulls and discards (ADR-0580)") {

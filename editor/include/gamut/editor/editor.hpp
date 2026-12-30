@@ -2430,6 +2430,13 @@ public:
     scene::Entity ensure_game_rules();
     bool set_tags(scene::Entity e, const std::vector<std::string>& tags);
     Status set_attributes(scene::Entity e, std::string definition);
+    // Authored start state (ADR-1598): the timers an object starts with (nullopt or none removes
+    // the component), its starting inventory (nullopt removes it; counts of 0 and empty item
+    // names are dropped, slots beyond the capacity too) and its Simulation LOD settings (nullopt
+    // removes it). Each is one undo step and does nothing when the value is unchanged.
+    bool set_starting_timers(scene::Entity e, std::optional<std::vector<gameplay::Timer>> timers);
+    bool set_starting_inventory(scene::Entity e, std::optional<gameplay::InventoryComponent> inventory);
+    bool set_simulation_lod(scene::Entity e, std::optional<float> bias, bool always_full = false);
     [[nodiscard]] std::vector<std::pair<std::string, std::uint32_t>> scene_tags();
     // Version Control panel (ADR-0580): git status of the project, a structural change summary of
     // scenes and assets against the last commit, commit, fast-forward pull and discard. Runs the
@@ -4114,6 +4121,7 @@ private:
     bool vcs_history_file_only_{false};
     std::string gameplay_new_tag_, gameplay_error_;
     std::vector<EntityState> gameplay_drag_before_;
+    void draw_gameplay_start_state(scene::Entity sel);
     void start_play(std::uint64_t seed, bool networked = false);
     [[nodiscard]] Status start_hosting();
     void draw_network();
