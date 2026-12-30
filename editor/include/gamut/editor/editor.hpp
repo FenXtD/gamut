@@ -3276,6 +3276,13 @@ public:
     // previous graph, or a note, until the new index arrives. wait_reference_viewer blocks until then.
     [[nodiscard]] bool reference_viewer_busy() const noexcept { return ref_view_job_.valid(); }
     void wait_reference_viewer();
+    // ADR-1642: the graph's zoom (0.25..2, 1 = full size). Ctrl+wheel zooms around the pointer,
+    // dragging empty canvas (or the middle button anywhere) pans; Fit sizes the whole graph to the
+    // panel on the next frame it is drawn.
+    [[nodiscard]] float reference_viewer_zoom() const noexcept { return ref_view_zoom_; }
+    void set_reference_viewer_zoom(float zoom);
+    void fit_reference_viewer() noexcept { ref_view_fit_ = true; }
+    [[nodiscard]] static float reference_viewer_fit_zoom(math::Vec2 content_at_full_size, math::Vec2 canvas) noexcept;
 
     // ---- Data Table Editor (ADR-1154) ----
     // `.vtable` data tables (ADR-1153) as an editable grid. open_data_table loads an
@@ -4118,6 +4125,8 @@ private:
     std::optional<assets::ReferenceGraph> ref_view_graph_;
     std::string ref_view_centre_, ref_view_selected_;
     int ref_view_user_depth_{2}, ref_view_dependency_depth_{2};
+    float ref_view_zoom_{1.0f};
+    bool ref_view_fit_{false};
     // The index is read on a worker thread (ADR-1536) from a copy of the asset records; the result
     // is applied on the UI thread, and dropped when it belongs to another project.
     std::future<assets::ReferenceIndex> ref_view_job_;

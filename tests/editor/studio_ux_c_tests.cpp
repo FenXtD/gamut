@@ -1675,6 +1675,50 @@ TEST_CASE("studio reference viewer: graph of users and dependencies (ADR-1152)")
     h.frames(1);
 }
 
+TEST_CASE("studio reference viewer: the graph zooms, fits and pans (ADR-1642)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Ref Zoom", "Ref Zoom", "3d").ok());
+    const sfs::path root = h.ed->project()->root();
+    sfs::create_directories(root / "assets" / "scripts");
+    std::ofstream(root / "assets" / "scripts" / "spin.luau") << "return {}\n";
+    REQUIRE(h.ed->reimport_assets().ok());
+    const auto e = h.ed->create_entity(editor::Primitive::Empty);
+    h.ed->active_scene().world().add<script::ScriptComponent>(e);
+    h.ed->active_scene().world().get<script::ScriptComponent>(e)->script = "scripts/spin.luau";
+    REQUIRE(h.ed->save_scene().ok());
+    REQUIRE(h.ed->open_reference_viewer("assets/scripts/spin.luau").ok());
+    h.ed->wait_reference_viewer();
+    REQUIRE(h.ed->reference_viewer_graph());
+
+    using E = editor::Editor;
+    CHECK(h.ed->reference_viewer_zoom() == 1.0f);
+    h.ed->set_reference_viewer_zoom(5.0f);
+    CHECK(h.ed->reference_viewer_zoom() == 2.0f);
+    h.frames(2); // draws at double size
+    h.ed->set_reference_viewer_zoom(0.01f);
+    CHECK(h.ed->reference_viewer_zoom() == 0.25f);
+    h.frames(2); // a quarter size, names only
+    h.ed->set_reference_viewer_zoom(std::numeric_limits<float>::quiet_NaN());
+    CHECK(h.ed->reference_viewer_zoom() == 1.0f);
+
+    // Fit: shrinks a wide graph to the canvas, never enlarges a small one, and is clamped.
+    CHECK(E::reference_viewer_fit_zoom({2000, 400}, {1000, 800}) == doctest::Approx(0.5f));
+    CHECK(E::reference_viewer_fit_zoom({400, 1600}, {1000, 800}) == doctest::Approx(0.5f));
+    CHECK(E::reference_viewer_fit_zoom({100, 100}, {1000, 800}) == 1.0f);
+    CHECK(E::reference_viewer_fit_zoom({100000, 100}, {1000, 800}) == 0.25f);
+    CHECK(E::reference_viewer_fit_zoom({0, 100}, {1000, 800}) == 1.0f);
+    h.ed->set_reference_viewer_zoom(0.3f);
+    h.ed->fit_reference_viewer();
+    h.frames(2); // zooms to whatever fits the docked panel, never past full size
+    CHECK(h.ed->reference_viewer_zoom() > 0.3f);
+    CHECK(h.ed->reference_viewer_zoom() <= 1.0f);
+    h.ed->set_panel_open(editor::Panel::ReferenceViewer, false);
+    h.frames(1);
+}
+
 TEST_CASE("studio data table editor: ranges copy, paste, fill and clear like a spreadsheet (ADR-1219)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;

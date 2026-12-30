@@ -18248,3 +18248,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** "MIMIC: Head Sculpt handles move their landmark and round-trip (ADR-1641)" in tests/anatomy/mimic_tests.cpp: names index, the .gbody round trip, clamping and unknown-name warnings, a zero sculpt leaving the mesh unchanged, a 3 mm nose tip move landing within 2.2 to 3.3 mm with the lower lip moving under 0.3 mm, the upper lip moving without the lower lip, and a cheekbone handle mirror-symmetric with its side offset moving both sides the same way. The handle landmarks were printed on the default head and sit on the named features (nose tip 48 mm ahead of the eye centres, mouth corners 23 mm off the midline, chin 113 mm below the eyes).
 
 **Consequences:** Handles are fixed landmark points; there is no free brush. The eye joints and the skeleton do not follow, so the eye handles shape the lids and sockets around the eyeballs only.
+
+### ADR-1642: The Reference Viewer zooms and pans
+
+**Status:** Accepted
+
+**Context:** The Reference Viewer (ADR-1152) laid its graph out at one fixed size; a graph wider or taller than the panel could only be explored with the scrollbars, and KNOWN_LIMITATIONS said it had no pan or zoom beyond scrolling.
+
+**Decision:** The editor keeps `ref_view_zoom_` (0.25 to 2, NaN resets to 1) behind `reference_viewer_zoom()` and `set_reference_viewer_zoom()`. The panel multiplies its layout scale and node text size by it and hides each node's second line below 60%. Ctrl+wheel over the canvas zooms by 15% a notch and moves the scroll so the point under the pointer stays put (the canvas ignores wheel scrolling while Ctrl is held). The toolbar has -, a percentage button that resets to 100%, + and Fit. `fit_reference_viewer()` sets a flag; the next draw computes the full-size layout's extent and calls the static `reference_viewer_fit_zoom(content, canvas)`, which never enlarges a graph past 100%. Dragging empty canvas with the left button, or anywhere with the middle button, pans by moving the child window's scroll.
+
+**Alternatives considered:** An ImDrawList transform over a fixed layout would scale lines but not ImGui hit boxes; rebuilding the layout at the zoomed size keeps the node buttons, tooltips and double-click centring exact. A force layout was left out to keep the columns by step that users read.
+
+**Evidence:** "studio reference viewer: the graph zooms, fits and pans (ADR-1642)" in tests/editor/studio_ux_c_tests.cpp covers clamping, NaN, drawing at 200% and 25%, the fit maths (wide, tall, small, huge and empty content) and that Fit through frames changes the zoom without passing 100%. The ADR-1152 viewer test still passes. Ctrl+wheel and drag panning are not driven by a test.
+
+**Consequences:** The zoom is per session, not saved; panning uses the canvas scroll, so it stops at the graph's edges.

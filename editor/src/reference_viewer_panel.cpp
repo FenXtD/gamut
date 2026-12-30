@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <map>
 #include <vector>
@@ -138,6 +139,19 @@ void Editor::draw_reference_viewer() {
     kit::tooltip("How many steps of assets the centre uses to show (right)");
     if (u_changed || d_changed) set_reference_viewer_depths(users, deps);
     ImGui::SameLine();
+    // ADR-1642: zoom.
+    if (ImGui::SmallButton("-##refzoom")) set_reference_viewer_zoom(ref_view_zoom_ / 1.25f);
+    kit::tooltip("Zoom out (Ctrl+wheel over the graph)");
+    ImGui::SameLine();
+    if (ImGui::SmallButton(std::format("{:.0f}%##refzoom100", double(ref_view_zoom_) * 100.0).c_str())) set_reference_viewer_zoom(1.0f);
+    kit::tooltip("Back to full size");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+##refzoom")) set_reference_viewer_zoom(ref_view_zoom_ * 1.25f);
+    kit::tooltip("Zoom in (Ctrl+wheel over the graph)");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Fit")) fit_reference_viewer();
+    kit::tooltip("Zoom so the whole graph fits the panel. Drag empty space, or with the middle button, to pan");
+    ImGui::SameLine();
     if (ImGui::SmallButton("Refresh")) refresh_reference_viewer();
     kit::tooltip("Reads the project's files again");
     ImGui::SameLine();
@@ -157,7 +171,20 @@ void Editor::draw_reference_viewer() {
     }
 
     // Layout: one column per depth, users left of the centre, dependencies right.
-    const float s = ImGui::GetFontSize() / 13.0f;
+    const float s0 = ImGui::GetFontSize() / 13.0f;
+    const float footer_h = ImGui::GetFrameHeightWithSpacing();
+    if (ref_view_fit_) { // ADR-1642: size the full-size layout to the canvas
+        ref_view_fit_ = false;
+        int most = 1;
+        std::map<int, int> per;
+        for (const auto& n : g.nodes) most = std::max(most, ++per[n.depth]);
+        const float cols = static_cast<float>(g.max_depth() - g.min_depth() + 1);
+        const math::Vec2 full{24.0f * s0 + cols * 260.0f * s0 - 70.0f * s0, 24.0f * s0 + static_cast<float>(most) * 50.0f * s0};
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        set_reference_viewer_zoom(reference_viewer_fit_zoom(full, {avail.x - 4.0f, avail.y - footer_h - 4.0f}));
+    }
+    const float zoom = ref_view_zoom_;
+    const float s = s0 * zoom;
     const float node_w = 190.0f * s, node_h = 40.0f * s, col_gap = 70.0f * s, row_gap = 10.0f * s, pad = 12.0f * s;
     const int min_d = g.min_depth(), max_d = g.max_depth();
     std::map<int, int> rows_in;
@@ -177,10 +204,31 @@ void Editor::draw_reference_viewer() {
     }
     const ImVec2 content(pad * 2 + static_cast<float>(max_d - min_d + 1) * (node_w + col_gap) - col_gap, pad * 2 + total_h);
 
-    const float footer_h = ImGui::GetFrameHeightWithSpacing();
     std::string recentre;
-    if (ImGui::BeginChild("##refcanvas", ImVec2(0, -footer_h), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
+    const bool ctrl = ImGui::GetIO().KeyCtrl;
+    if (ImGui::BeginChild("##refcanvas", ImVec2(0, -footer_h), ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_HorizontalScrollbar | (ctrl ? ImGuiWindowFlags_NoScrollWithMouse : 0))) {
         const ImVec2 origin = ImGui::GetCursorScreenPos();
+        // ADR-1642: Ctrl+wheel zooms about the pointer; dragging empty canvas or middle-dragging pans.
+        const bool canvas_hovered = ImGui::IsWindowHovered();
+        if (canvas_hovered && ctrl && ImGui::GetIO().MouseWheel != 0.0f) {
+            const float before = ref_view_zoom_;
+            set_reference_viewer_zoom(before * std::pow(1.15f, ImGui::GetIO().MouseWheel));
+            const float k = ref_view_zoom_ / before;
+            const ImVec2 wp = ImGui::GetWindowPos(), m = ImGui::GetMousePos();
+            const float lx = m.x - wp.x, ly = m.y - wp.y;
+            ImGui::SetScrollX(std::max(0.0f, (ImGui::GetScrollX() + lx) * k - lx));
+            ImGui::SetScrollY(std::max(0.0f, (ImGui::GetScrollY() + ly) * k - ly));
+        }
+        const bool pan_left = canvas_hovered && !ImGui::IsAnyItemHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.0f) &&
+                              !ImGui::IsAnyItemActive();
+        if ((canvas_hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)) || pan_left) {
+            const ImVec2 d = ImGui::GetIO().MouseDelta;
+            ImGui::SetScrollX(ImGui::GetScrollX() - d.x);
+            ImGui::SetScrollY(ImGui::GetScrollY() - d.y);
+        }
+        ImFont* font = ImGui::GetFont();
+        const float font_px = ImGui::GetFontSize() * zoom, line_px = ImGui::GetTextLineHeight() * zoom;
         ImDrawList* dl = ImGui::GetWindowDrawList();
         // Edges under the nodes: from the user's right edge to the target's left edge.
         for (const assets::ReferenceGraphEdge& e : g.edges) {
@@ -223,8 +271,9 @@ void Editor::draw_reference_viewer() {
             const std::string sub = n.asset.is_nil() ? std::string(folder_of(n.file))
                                                      : std::format("{} - {}", assets::to_string(n.kind), folder_of(n.file));
             dl->PushClipRect(p0, p1, true);
-            dl->AddText(ImVec2(p0.x + 8.0f * s, p0.y + 5.0f * s), u32(tk::kText), name.c_str());
-            dl->AddText(ImVec2(p0.x + 8.0f * s, p0.y + 5.0f * s + ImGui::GetTextLineHeight()), u32(tk::kTextMuted), sub.c_str());
+            dl->AddText(font, font_px, ImVec2(p0.x + 8.0f * s, p0.y + 5.0f * s), u32(tk::kText), name.c_str());
+            if (zoom >= 0.6f) // below that the second line no longer fits the shrunken node
+                dl->AddText(font, font_px, ImVec2(p0.x + 8.0f * s, p0.y + 5.0f * s + line_px), u32(tk::kTextMuted), sub.c_str());
             dl->PopClipRect();
         }
         ImGui::SetCursorScreenPos(origin);
@@ -251,6 +300,15 @@ void Editor::draw_reference_viewer() {
     }
     ImGui::End();
     if (!recentre.empty()) (void)open_reference_viewer(recentre);
+}
+
+void Editor::set_reference_viewer_zoom(float zoom) {
+    ref_view_zoom_ = std::isfinite(zoom) ? std::clamp(zoom, 0.25f, 2.0f) : 1.0f;
+}
+
+float Editor::reference_viewer_fit_zoom(math::Vec2 content, math::Vec2 canvas) noexcept {
+    if (!(content.x > 0) || !(content.y > 0) || !(canvas.x > 0) || !(canvas.y > 0)) return 1.0f;
+    return std::clamp(std::min({canvas.x / content.x, canvas.y / content.y, 1.0f}), 0.25f, 2.0f); // never blows up a small graph
 }
 
 } // namespace gamut::editor
