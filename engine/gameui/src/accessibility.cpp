@@ -23,6 +23,7 @@ constexpr std::size_t kMaxAnnouncements = 32;
 
 struct AccessibilityState {
     AccessibilitySettings settings;
+    TextMeasure measure; // ADR-1575: set by the UI renderer, empty headless
     std::vector<Subtitle> lines;
     std::uint32_t next_id{1};
     std::deque<std::string> announcements;
@@ -200,6 +201,9 @@ std::uint32_t show_subtitle(Scene& scene, std::string_view text, float seconds, 
 
 void clear_subtitles(Scene& scene) { state_of(scene).lines.clear(); }
 
+void set_text_measure(Scene& scene, TextMeasure measure) { state_of(scene).measure = std::move(measure); }
+bool has_text_measure(Scene& scene) { return static_cast<bool>(state_of(scene).measure); }
+
 bool remove_subtitle(Scene& scene, std::uint32_t id) {
     auto& lines = state_of(scene).lines;
     const auto it = std::find_if(lines.begin(), lines.end(), [&](const Subtitle& s) { return s.id == id; });
@@ -297,15 +301,48 @@ void apply_accessibility(Scene& scene, std::vector<DrawItem>& items) {
         for (auto it = st.lines.rbegin(); it != st.lines.rend(); ++it) {
             const Subtitle& line = *it;
             const bool named = s.subtitle_speaker && !line.speaker.empty();
-            const std::string shown = named ? line.speaker + ": " + line.text : line.text;
-            // Width estimate (the UI has no font metrics here): ~0.52 em per character.
-            std::size_t chars = 0; // UTF-8 characters, not bytes
-            for (const char ch : shown)
-                if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) ++chars;
-            const float text_w = 0.52f * px * static_cast<float>(chars);
+            DrawItem t;
+            t.kind = DrawItem::Kind::Text;
+            t.color = {1, 1, 1, 1};
+            t.font_size = px;
+            t.align = TextAlign::Center;
+            t.vertical_align = VerticalAlign::Middle;
+            t.shadow_color = {0, 0, 0, 0.8f};
+            t.shadow_offset = {0, std::max(1.0f, px * 0.06f)};
+            if (named) {
+                t.rich = true;
+                t.text = std::format("<b><color={}>{}:</color></b> {}", hex(line.speaker_color), line.speaker, line.text);
+            } else {
+                t.text = line.text;
+            }
             const float inner = std::max(max_w - 2 * pad, px);
-            const float lines = std::max(1.0f, std::ceil(text_w / inner));
-            const float w = std::min(max_w, text_w + 2 * pad), h = lines * px * 1.25f + 2 * pad;
+            float text_w = 0.0f, text_h = 0.0f;
+            if (st.measure) {
+                // Real metrics (ADR-1575): the unwrapped width, then the height wrapped at the
+                // box's inner width when the line does not fit on one row.
+                t.wrap = false;
+                t.rect = {0, 0, inner, px};
+                const math::Vec2 one = st.measure(t);
+                text_w = std::isfinite(one.x) ? std::max(0.0f, one.x) : 0.0f;
+                text_h = std::isfinite(one.y) ? std::max(0.0f, one.y) : 0.0f;
+                if (text_w > inner) {
+                    t.wrap = true;
+                    const math::Vec2 wrapped = st.measure(t);
+                    text_w = inner;
+                    text_h = std::isfinite(wrapped.y) ? std::max(0.0f, wrapped.y) : text_h;
+                }
+                text_w = std::ceil(text_w);
+                text_h = std::max(std::ceil(text_h), px);
+            } else {
+                // Estimate without font metrics: ~0.52 em per character.
+                const std::string shown = named ? line.speaker + ": " + line.text : line.text;
+                std::size_t chars = 0; // UTF-8 characters, not bytes
+                for (const char ch : shown)
+                    if ((static_cast<unsigned char>(ch) & 0xC0) != 0x80) ++chars;
+                text_w = 0.52f * px * static_cast<float>(chars);
+                text_h = std::max(1.0f, std::ceil(text_w / inner)) * px * 1.25f;
+            }
+            const float w = std::min(max_w, text_w + 2 * pad), h = text_h + 2 * pad;
             const Rect box{(screen.x - w) * 0.5f, bottom - h, w, h};
             const Rect clip{0, 0, screen.x, screen.y};
             if (s.subtitle_background > 0.0f) {
@@ -317,23 +354,9 @@ void apply_accessibility(Scene& scene, std::vector<DrawItem>& items) {
                 bg.corner_radius = px * 0.25f;
                 items.push_back(std::move(bg));
             }
-            DrawItem t;
-            t.kind = DrawItem::Kind::Text;
             t.rect = {box.x + pad, box.y + pad, std::max(0.0f, box.w - 2 * pad), std::max(0.0f, box.h - 2 * pad)};
             t.clip = clip;
-            t.color = {1, 1, 1, 1};
-            t.font_size = px;
-            t.align = TextAlign::Center;
-            t.vertical_align = VerticalAlign::Middle;
             t.wrap = true;
-            t.shadow_color = {0, 0, 0, 0.8f};
-            t.shadow_offset = {0, std::max(1.0f, px * 0.06f)};
-            if (named) {
-                t.rich = true;
-                t.text = std::format("<b><color={}>{}:</color></b> {}", hex(line.speaker_color), line.speaker, line.text);
-            } else {
-                t.text = line.text;
-            }
             items.push_back(std::move(t));
             bottom = box.y - px * 0.3f;
         }

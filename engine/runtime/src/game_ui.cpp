@@ -487,7 +487,16 @@ Result<GameUiStats> GameUiRenderer::render(rhi::CommandBuffer& cmd, scene::Scene
     const math::Vec2 size{static_cast<float>(width), static_cast<float>(height)};
     gameui::set_screen_size(scene, size);
     gameui::layout(scene);
+    // Subtitle boxes are sized from the layouts this renderer draws (ADR-1575). The measure
+    // captures this renderer and is cleared before build_draw_list returns to the caller.
+    gameui::set_text_measure(scene, [this, &scene](const gameui::DrawItem& d) {
+        if (d.rich) runs_ = rich_runs(scene, d);
+        GameUiStats uncounted;
+        const text::Layout& l = layout_for(d, uncounted);
+        return math::Vec2{l.width(), l.height()};
+    });
     gameui::build_draw_list(scene, items_);
+    gameui::set_text_measure(scene, {});
     caret_stops_.clear();
     link_spans_.clear();
     input_area_.reset();

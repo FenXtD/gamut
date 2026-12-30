@@ -17296,3 +17296,17 @@ Evidence: tests/script/localization_tests.cpp "localization: keyed UiText fills 
 
 Consequences: `params` values are fixed strings: a number in one is not formatted for the locale and does not pick a plural form. The Studio inspector edits `params` as plain text, not as a table.
 
+### ADR-1575: Subtitle boxes sized from real text metrics
+
+Status: Accepted
+
+Context: The accessibility kit (ADR-0609) sized each subtitle box from a 0.52 em per character estimate because the gameui module cannot depend on the text shaper. Wide scripts, narrow Latin text, bold rich speaker names and CJK lines produced boxes that were too wide, too narrow or wrapped onto rows the box did not cover.
+
+Decision: gameui gains a per-scene `TextMeasure` hook (`set_text_measure`, `has_text_measure`) that takes a text `DrawItem` and returns the widest line's width and the total height. `apply_accessibility` builds the subtitle's text item first, measures it unwrapped and, when it is wider than the box's inner width, measures it again wrapped at that width; the box takes those sizes plus padding. The runtime `GameUiRenderer` installs a measure backed by its own layout cache (`layout_for`, rich runs included) just before `build_draw_list` and clears it right after, so the hook never outlives the renderer. Without a measure the character estimate remains.
+
+Alternatives considered: Making gameui depend on engine/text (breaks the module layering and headless tests that have no fonts); storing measured sizes from the previous frame (one frame of wrong boxes on every new line and a cache keyed by text); a fixed full-width box (hides the speaker-centred layout games expect).
+
+Evidence: tests/gameui/accessibility_tests.cpp "accessibility: subtitle boxes use the installed text measure (ADR-1575)" covers the unwrapped width, wrapping at the inner width, growing height and fallback after clearing; the existing subtitle tests keep the estimate path.
+
+Consequences: Box sizes match what is drawn in the player and Studio play mode; headless runs (tests, `gamut` CLI tools) still estimate. Text scale still does not resize element rectangles.
+

@@ -23,6 +23,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -100,6 +101,16 @@ void update_accessibility(scene::Scene& scene, float dt);
 // Applied by build_draw_list: text scale, high contrast, subtitles (above any drawn element whose
 // UiAccessible has keep_clear), colour filter.
 void apply_accessibility(scene::Scene& scene, std::vector<DrawItem>& items);
+
+// Text metrics for subtitle boxes (ADR-1575). The renderer that draws the UI installs a measure
+// that lays out a text DrawItem exactly as it will draw it (its font, size, markup, and the
+// rect's width when `wrap` is set) and returns the widest line's width and the total height in
+// pixels. Without one (headless runs, tests), boxes use a 0.52 em per character estimate.
+// The measure is called from apply_accessibility only; clear it (pass {}) before what it
+// captures goes away.
+using TextMeasure = std::function<math::Vec2(const DrawItem& item)>;
+void set_text_measure(scene::Scene& scene, TextMeasure measure);
+[[nodiscard]] bool has_text_measure(scene::Scene& scene);
 // Registers "UiAccessible" (inspector category "UI"); called by register_components.
 void register_accessibility_components();
 

@@ -281,3 +281,53 @@ TEST_CASE("accessibility: subtitle boxes are sized by characters, not UTF-8 byte
     REQUIRE(widths.size() == 2);
     CHECK(widths[0] == doctest::Approx(widths[1]));
 }
+
+TEST_CASE("accessibility: subtitle boxes use the installed text measure (ADR-1575)") {
+    register_components();
+    Scene s;
+    set_screen_size(s, {1280, 720});
+    CHECK_FALSE(has_text_measure(s));
+    // A fake font: 10 px per byte, rows of 30 px; wrapped at the rect's width.
+    std::vector<DrawItem> seen;
+    set_text_measure(s, [&seen](const DrawItem& d) {
+        seen.push_back(d);
+        const float w = 10.0f * static_cast<float>(d.text.size());
+        if (!d.wrap || w <= d.rect.w) return math::Vec2{w, 30.0f};
+        return math::Vec2{d.rect.w, 30.0f * std::ceil(w / d.rect.w)};
+    });
+    CHECK(has_text_measure(s));
+    show_subtitle(s, "short", 3.0f);
+    std::vector<DrawItem> items;
+    build_draw_list(s, items);
+    REQUIRE_FALSE(seen.empty());
+    CHECK_FALSE(seen.front().wrap);
+    CHECK(seen.front().text == "short");
+    const DrawItem* text = find_text(items, "short");
+    REQUIRE(text);
+    CHECK(text->rect.w == doctest::Approx(50.0f)); // measured width, not 0.52 em per character
+    CHECK(text->rect.h == doctest::Approx(std::max(30.0f, seen.front().font_size)));
+    const DrawItem* box = nullptr;
+    for (const DrawItem& d : items)
+        if (d.kind == DrawItem::Kind::Rect) box = &d;
+    REQUIRE(box);
+    CHECK(box->rect.w > text->rect.w);
+    CHECK(box->rect.x == doctest::Approx((1280.0f - box->rect.w) * 0.5f));
+
+    // A long line wraps at the box's inner width and the box grows by the measured rows.
+    clear_subtitles(s);
+    seen.clear();
+    show_subtitle(s, std::string(300, 'x'), 3.0f);
+    build_draw_list(s, items);
+    REQUIRE(seen.size() == 2);
+    CHECK(seen[1].wrap);
+    const DrawItem* longer = find_text(items, std::string(300, 'x').c_str());
+    REQUIRE(longer);
+    CHECK(longer->rect.w == doctest::Approx(seen[1].rect.w));
+    CHECK(longer->rect.h == doctest::Approx(30.0f * std::ceil(3000.0f / seen[1].rect.w)));
+
+    // Clearing the measure falls back to the estimate.
+    set_text_measure(s, {});
+    CHECK_FALSE(has_text_measure(s));
+    build_draw_list(s, items);
+    CHECK(seen.size() == 2);
+}
