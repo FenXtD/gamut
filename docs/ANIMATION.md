@@ -715,8 +715,10 @@ eye-look shapes).
 
 Add a `MotionMatching` component to an Animator entity and the character chooses its animation
 frame by frame from a pose database instead of a state machine. The database is built from `clips` (comma-separated; empty means every clip whose name
-starts with Idle, Walk, Run, Sprint or Jog). Clips named ...Start or ...Stop play once; the others
-loop. In-place clips are fine: their speed comes from the planted foot.
+starts with Idle, Walk, Run, Sprint or Jog). A clip's loop flag from the model's clip list (Loop,
+Once, Ping-Pong played forward as a loop) decides whether it loops; a clip left at Default plays
+once when its name contains Start or Stop or the word Turn or Pivot (`Turn_Left_90`, `TurnRight`)
+and loops otherwise. In-place clips are fine: their speed comes from the planted foot.
 
 Every `search_interval` seconds the system compares the pose on screen and the trajectory the
 character is about to follow (positions and facing 1/3, 2/3 and 1 s ahead) with every database

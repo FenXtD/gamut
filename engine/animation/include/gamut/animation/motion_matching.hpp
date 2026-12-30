@@ -83,6 +83,10 @@ struct MotionDatabaseSettings {
     bool mirror{false}; // add a mirrored copy of every clip (ADR-1583)
 };
 
+// Whether a clip without its own loop flag loops in the database: names containing Start, Stop,
+// Turn or Pivot (any case) play once, the others loop (ADR-1588). A clip's ClipLoop flag, set in
+// the model's clip list, overrides this.
+[[nodiscard]] bool motion_clip_loops_by_name(std::string_view name);
 // Left/right counterpart of every node of `set` by name (a node without one maps to itself).
 [[nodiscard]] std::vector<std::int32_t> motion_mirror_pairs(const AnimationSet& set);
 // Name of the counterpart of `name` ("Foot.L" -> "Foot.R", "LeftHand" -> "RightHand"), empty when

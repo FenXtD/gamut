@@ -17487,3 +17487,17 @@ Evidence: tests/gameplay/curve_tests.cpp "handle weights for several keys at onc
 
 Consequences: One number for all selected keys; per-key relative edits still go one key at a time.
 
+### ADR-1588: Motion matching loop flags from clips
+
+Status: Accepted
+
+Context: Motion matching (ADR-0366) decided whether a database clip loops only from its name (Start or Stop play once), although clips carry a loop flag since ADR-0588 that the model's clip list sets, and turn-in-place clips such as the starter characters' `Turn_Left_90` were treated as loops, so the search could continue a turn past its end.
+
+Decision: The database uses `clip_loops(clip, motion_clip_loops_by_name(name))`: the clip's Loop, Once or Ping-Pong flag wins (ping-pong is sampled forward as a loop, since the database stores one direction); a Default clip plays once when its name contains Start or Stop, as before, or has Turn or Pivot as a word (split at non-letters and lower-to-upper case changes, so Return and Saturn still loop).
+
+Alternatives considered: Sampling ping-pong clips in both directions (doubles their frames for a rare locomotion case); substring matching for turn (Return would become a one-shot).
+
+Evidence: tests/animation/motion_matching_tests.cpp "clip loop flags and turn names decide one-shots" covers the name rule and that Once and Loop flags override names, including the frame counts of looping and one-shot ranges.
+
+Consequences: Databases that listed turn clips explicitly now play them once and search again at their end; the default clip list is unchanged.
+

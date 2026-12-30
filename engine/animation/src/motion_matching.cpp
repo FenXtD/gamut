@@ -182,6 +182,27 @@ void mirror_motion_pose(const AnimationSet& set, std::span<const std::int32_t> p
     }
 }
 
+bool motion_clip_loops_by_name(std::string_view name) {
+    const std::string n = lower(name);
+    if (n.find("start") != std::string::npos || n.find("stop") != std::string::npos) return false;
+    // Turn and Pivot only as words (Turn_Left_90, TurnLeft, Pivot), so Return or Saturn loop.
+    std::size_t i = 0;
+    while (i < name.size()) {
+        if (!std::isalpha(static_cast<unsigned char>(name[i]))) {
+            ++i;
+            continue;
+        }
+        std::size_t j = i + 1;
+        while (j < name.size() && std::isalpha(static_cast<unsigned char>(name[j])) &&
+               !(std::isupper(static_cast<unsigned char>(name[j])) && std::islower(static_cast<unsigned char>(name[j - 1]))))
+            ++j;
+        const std::string word = lower(name.substr(i, j - i));
+        if (word == "turn" || word == "pivot") return false;
+        i = j;
+    }
+    return true;
+}
+
 std::vector<std::string> default_motion_clips(const AnimationSet& set) {
     std::vector<std::string> out;
     for (const Clip& c : set.clips) {
@@ -222,8 +243,10 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
         const Clip& clip = set.clips[static_cast<std::size_t>(ci)];
         for (const Channel& ch : clip.channels)
             if (ch.node < set.nodes.size()) db->animated_[ch.node] = 1;
-        // Loop clips: the last key equals the first, so it is not a frame of its own.
-        const bool loop = !(lower(name).find("start") != std::string::npos || lower(name).find("stop") != std::string::npos);
+        // Loop clips: the last key equals the first, so it is not a frame of its own. The clip's
+        // own loop flag decides (ADR-1588; ping-pong plays forward as a loop); without one, names
+        // with Start, Stop, Turn or Pivot play once.
+        const bool loop = clip_loops(clip, motion_clip_loops_by_name(name));
         const float dur = std::max(clip.duration, 0.0f);
         std::size_t count = std::max<std::size_t>(1, static_cast<std::size_t>(std::lround(dur * rate)));
         if (!loop) ++count;

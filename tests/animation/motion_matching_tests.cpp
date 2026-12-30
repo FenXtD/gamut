@@ -572,3 +572,31 @@ TEST_CASE("motion matching: a mirrored strafe serves the other direction (ADR-15
     REQUIRE(t);
     CHECK(std::isfinite(t->position.x));
 }
+
+TEST_CASE("motion matching: clip loop flags and turn names decide one-shots (ADR-1588)") {
+    CHECK(motion_clip_loops_by_name("Walk"));
+    CHECK_FALSE(motion_clip_loops_by_name("Walk_Start"));
+    CHECK_FALSE(motion_clip_loops_by_name("RunStop"));
+    CHECK_FALSE(motion_clip_loops_by_name("Turn_Left_90"));
+    CHECK_FALSE(motion_clip_loops_by_name("TurnRight"));
+    CHECK_FALSE(motion_clip_loops_by_name("Idle_TurnLeft"));
+    CHECK_FALSE(motion_clip_loops_by_name("pivot_r"));
+    CHECK(motion_clip_loops_by_name("Return"));
+    CHECK(motion_clip_loops_by_name("Saturnine_Walk"));
+
+    auto set = biped();
+    set->clips[1].loop = ClipLoop::Once;  // Walk plays once despite its name
+    set->clips.push_back(gait("Walk_Start", 1.4f, 1.0f));
+    set->clips.back().loop = ClipLoop::Loop; // and a Start clip can be made to loop
+    MotionDatabaseSettings s;
+    s.clips = {"Walk", "Walk_Start", "Run"};
+    auto db = MotionDatabase::build(*set, s);
+    REQUIRE(db.ok());
+    const auto r = (*db)->ranges();
+    REQUIRE(r.size() == 3);
+    CHECK_FALSE(r[0].loop);
+    CHECK(r[0].count == 31u); // one-shots keep the closing key as a frame
+    CHECK(r[1].loop);
+    CHECK(r[1].count == 30u);
+    CHECK(r[2].loop);
+}
