@@ -383,6 +383,7 @@
       "deps": [
         "core",
         "gameplay",
+        "physics",
         "scene"
       ],
       "graphics": false,
