@@ -17557,3 +17557,17 @@ Evidence: tests/ai/ai_tests.cpp "utility considerations read attributes, tags an
 
 Consequences: Common NPC decisions need no glue script. Other entities' attributes and time-since inputs still go through the blackboard.
 
+### ADR-1593: Time-since utility considerations
+
+Status: Accepted
+
+Context: After ADR-1592 the remaining utility input gap was time: "search while the noise is fresh" or "call for help some seconds after first seeing the player" needed a script to keep a timestamp and copy its age to the blackboard every tick.
+
+Decision: Blackboards keep a change time per key, parallel to their sorted entries: `set` stamps the key with the blackboard's clock when the value actually changes (setting the same value keeps the old time), `erase` and `clear` drop it, and `changed_at` reads it. The AiSystem advances one clock by every update's dt and sets it on every blackboard before perception runs and when a script asks for a blackboard, so perception, tree and script writes are all stamped. A `time_since` consideration (`ConsiderationInput::TimeSince`) scores the clock minus the key's change time; a missing key scores 0. The Behaviour Tree Editor lists it as "Seconds since a key changed".
+
+Alternatives considered: Storing absolute times in blackboard numbers by convention (every writer would need the AI clock); per-tree-instance clocks (a new tree on the same blackboard would misread the old stamps); saving the change times (blackboards are runtime state and are not saved today).
+
+Evidence: tests/ai/ai_tests.cpp "time_since considerations score how long ago a key changed" covers stamping on change only, keys keeping their times when others are inserted or erased, and a search option that wins just after a noise, fades over ten seconds, loses to idling and is fresh again after a new noise.
+
+Consequences: Ageing memories need no script. Times count AI updates, so a paused AiSystem pauses them, and a script's write between updates is stamped with the previous update's time.
+

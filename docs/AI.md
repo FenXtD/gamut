@@ -170,7 +170,7 @@ the Infinite Axis Utility System (Dave Mark, GDC 2013 and 2015). Each child may 
 | Consideration field | Meaning |
 |---|---|
 | `key` | Blackboard key the input comes from (for `attribute` the attribute name, for `tag` the gameplay tag) |
-| `input` | `value` (a number or bool; default), `distance` (metres from the entity to the position or entity in `key`), `angle` (ground-plane degrees, 0 to 180, between the entity's +Z facing and that position or entity), `attribute` (the current value of the entity's own gameplay attribute; missing scores 0) or `tag` (1 when the entity has the gameplay tag, matched hierarchically like `has_tag`, else 0) (ADR-1592) |
+| `input` | `value` (a number or bool; default), `distance` (metres from the entity to the position or entity in `key`), `angle` (ground-plane degrees, 0 to 180, between the entity's +Z facing and that position or entity), `attribute` (the current value of the entity's own gameplay attribute; missing scores 0) `tag` (1 when the entity has the gameplay tag, matched hierarchically like `has_tag`, else 0) (ADR-1592) or `time_since` (seconds since the blackboard key last changed value, counted in AI updates; missing scores 0, ADR-1593) |
 | `min`, `max` | Input mapped to 0 and 1 (clamped); `max < min` counts down |
 | `curve` | `linear`, `power` (`exponent`), `logistic` (`steepness`, `midpoint`), `step` (`midpoint`) or `points` (`points`) |
 | `points` | For `points` curves: 2 to 16 `[x, y]` pairs in 0..1 (x is the normalised input, y the score), joined by straight lines and flat before the first and after the last; sorted by x on load, and two points at the same x make a jump |
@@ -218,5 +218,7 @@ drops the cached tree and restarts every entity using it (blackboards are kept).
 ## Limits
 
 No team/faction relationships beyond bit masks. Utility considerations read blackboard numbers, distances, angles and
-the entity's own gameplay attributes and tags (ADR-1592); other components, other entities'
-attributes and time-since inputs still need a script to write them to the blackboard.
+the entity's own gameplay attributes and tags (ADR-1592) and how long ago a key changed (ADR-1593); other components and other entities'
+attributes still need a script to write them to the blackboard. `time_since` counts from the
+update in which a key changed (a script's change between updates is stamped with the previous
+update's time), and the change times are not saved with the game.

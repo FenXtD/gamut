@@ -207,7 +207,7 @@ bool utility_editor(ai::Node& n) {
     field("Weight");
     changed |= ImGui::DragFloat("##uw", &n.utility_weight, 0.01f, 0.0f, 100.0f, "%.2f");
     static constexpr const char* kInputs[] = {"Blackboard number", "Distance to a key", "Own attribute", "Own tag (0 or 1)",
-                                              "Angle to a key (degrees)"};
+                                              "Angle to a key (degrees)", "Seconds since a key changed"};
     static constexpr const char* kCurves[] = {"Linear", "Power", "Logistic (S-curve)", "Step", "Points (custom)"};
     int remove = -1;
     for (std::size_t k = 0; k < n.considerations.size(); ++k) {

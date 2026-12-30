@@ -59,18 +59,31 @@ auto lower(const std::vector<std::pair<std::string, Value>>& v, std::string_view
 
 void Blackboard::set(std::string_view key, Value value) {
     auto it = lower(entries_, key);
+    const auto at = static_cast<std::size_t>(it - entries_.begin());
+    changed_.resize(entries_.size(), clock_);
     if (it != entries_.end() && it->first == key) {
         if (it->second == value) return;
         it->second = std::move(value);
+        changed_[at] = clock_;
     } else {
         entries_.insert(it, {std::string(key), std::move(value)});
+        changed_.insert(changed_.begin() + static_cast<std::ptrdiff_t>(at), clock_);
     }
     ++revision_;
+}
+
+std::optional<double> Blackboard::changed_at(std::string_view key) const noexcept {
+    const auto it = lower(entries_, key);
+    if (it == entries_.end() || it->first != key) return std::nullopt;
+    const auto at = static_cast<std::size_t>(it - entries_.begin());
+    return at < changed_.size() ? changed_[at] : 0.0;
 }
 
 bool Blackboard::erase(std::string_view key) {
     auto it = lower(entries_, key);
     if (it == entries_.end() || it->first != key) return false;
+    if (const auto at = static_cast<std::size_t>(it - entries_.begin()); at < changed_.size())
+        changed_.erase(changed_.begin() + static_cast<std::ptrdiff_t>(at));
     entries_.erase(it);
     ++revision_;
     return true;
@@ -109,6 +122,7 @@ Entity Blackboard::entity(std::string_view key) const noexcept {
 void Blackboard::clear() {
     if (entries_.empty()) return;
     entries_.clear();
+    changed_.clear();
     ++revision_;
 }
 
@@ -181,7 +195,8 @@ Status parse_utility(const json::Value& v, Node& n, const std::string& path) {
         else if (input == "attribute") k.input = ConsiderationInput::Attribute;
         else if (input == "tag") k.input = ConsiderationInput::Tag;
         else if (input == "angle") k.input = ConsiderationInput::Angle;
-        else return make_error(ErrorCode::ParseError, at + ": unknown input \"" + input + "\" (value, distance, attribute, tag or angle)");
+        else if (input == "time_since") k.input = ConsiderationInput::TimeSince;
+        else return make_error(ErrorCode::ParseError, at + ": unknown input \"" + input + "\" (value, distance, attribute, tag, angle or time_since)");
         const std::string curve = c["curve"].as_string_or("linear");
         const auto rc = response_curve_from_name(curve);
         if (!rc) return make_error(ErrorCode::ParseError, at + ": unknown curve \"" + curve + "\" (linear, power, logistic, step or points)");
@@ -352,6 +367,7 @@ std::string_view consideration_input_name(ConsiderationInput i) noexcept {
     case ConsiderationInput::Attribute: return "attribute";
     case ConsiderationInput::Tag: return "tag";
     case ConsiderationInput::Angle: return "angle";
+    case ConsiderationInput::TimeSince: return "time_since";
     case ConsiderationInput::Value: break;
     }
     return "value";

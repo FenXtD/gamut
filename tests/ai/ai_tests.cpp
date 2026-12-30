@@ -1299,5 +1299,46 @@ TEST_CASE("ai: utility considerations read attributes, tags and the angle to a k
     REQUIRE(bad);
     auto r = BehaviorTree::from_json(*bad, "bad");
     REQUIRE_FALSE(r);
-    CHECK(r.error().message.find("attribute, tag or angle") != std::string::npos);
+    CHECK(r.error().message.find("attribute, tag, angle or time_since") != std::string::npos);
+}
+
+TEST_CASE("ai: time_since considerations score how long ago a key changed (ADR-1593)") {
+    Blackboard b;
+    b.set_clock(2.0);
+    b.set("alarm", true);
+    b.set_clock(5.0);
+    b.set("alarm", true); // same value: not a change
+    CHECK(b.changed_at("alarm") == doctest::Approx(2.0));
+    b.set("alarm", false);
+    CHECK(b.changed_at("alarm") == doctest::Approx(5.0));
+    b.set("a_first", 1.0); // inserted before: times stay with their keys
+    CHECK(b.changed_at("alarm") == doctest::Approx(5.0));
+    CHECK(b.changed_at("a_first") == doctest::Approx(5.0));
+    CHECK(b.erase("a_first"));
+    CHECK(b.changed_at("alarm") == doctest::Approx(5.0));
+    CHECK_FALSE(b.changed_at("missing"));
+
+    Scene s;
+    AiSystem ai;
+    Recorder rec;
+    for (const char* n : {"search", "idle"}) rec.install(ai, n);
+    const Entity e = actor(s);
+    // Search hard right after the noise and give up over ten seconds.
+    ai.set_tree(s, e, tree(R"({"root": {"type": "utility", "momentum": 0, "children": [
+        {"type": "action", "action": "search", "utility": {"considerations": [
+            {"key": "noise_at", "input": "time_since", "min": 0, "max": 10, "invert": true}]}},
+        {"type": "action", "action": "idle", "utility": {"weight": 0.3}}]}})"));
+    rec.result["search"] = rec.result["idle"] = NodeStatus::Running;
+    ai.update(s, 1.0f);
+    CHECK(rec.calls["idle"] == 1); // no noise yet: search scores 0
+    ai.blackboard(s, e)->set("noise_at", math::Vec3{3, 0, 0});
+    ai.update(s, 1.0f);
+    CHECK(ai.debug(s, e)->nodes[1].score == doctest::Approx(0.9f)); // heard one update ago
+    CHECK(rec.calls["search"] == 1);
+    for (int i = 0; i < 7; ++i) ai.update(s, 1.0f);
+    CHECK(ai.debug(s, e)->nodes[1].score == doctest::Approx(0.2f));
+    CHECK(rec.calls["idle"] >= 2); // the old noise lost to idling
+    ai.blackboard(s, e)->set("noise_at", math::Vec3{0, 0, 5}); // a new noise: fresh again
+    ai.update(s, 1.0f);
+    CHECK(ai.debug(s, e)->nodes[1].score == doctest::Approx(0.9f));
 }

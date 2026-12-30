@@ -72,10 +72,17 @@ public:
     // Incremented by every change.
     [[nodiscard]] std::uint64_t revision() const noexcept { return revision_; }
     void clear();
+    // Change times (ADR-1593): `set` stamps a key with the clock when its value changes. The
+    // AiSystem advances the clock by every update's dt; nullopt for a missing key.
+    void set_clock(double seconds) noexcept { clock_ = seconds; }
+    [[nodiscard]] double clock() const noexcept { return clock_; }
+    [[nodiscard]] std::optional<double> changed_at(std::string_view key) const noexcept;
 
 private:
     std::vector<std::pair<std::string, Value>> entries_;
+    std::vector<double> changed_; // per entry, parallel to entries_
     std::uint64_t revision_{0};
+    double clock_{0};
 };
 
 // ---- behaviour trees --------------------------------------------------------------------------
@@ -112,6 +119,7 @@ enum class ConsiderationInput : std::uint8_t {
     Attribute, // current value of the entity's gameplay attribute `key` (missing: score 0)
     Tag,       // 1 when the entity has gameplay tag `key` (hierarchical, as has_tag), else 0
     Angle,     // ground-plane degrees (0..180) between the entity's +Z facing and the position or entity in `key`
+    TimeSince, // ADR-1593: seconds since blackboard key `key` last changed value (missing: score 0)
 };
 enum class ResponseCurve : std::uint8_t {
     Linear,   // y = x

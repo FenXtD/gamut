@@ -187,6 +187,7 @@ struct AiSystem::Impl {
     ActionFn fallback; // actions with no registered function (Luau script tasks)
     std::unordered_map<Entity, Instance, ecs::EntityHash> instances;
     std::unordered_map<Entity, Blackboard, ecs::EntityHash> blackboards;
+    double clock{0}; // seconds of updates, the blackboards' change clock (ADR-1593)
     std::unordered_map<Entity, PerceptionState, ecs::EntityHash> perception;
     std::vector<Noise> noises;
     std::unordered_map<Entity, QueryResult, ecs::EntityHash> last_query; // per entity, for debug drawing
@@ -421,6 +422,10 @@ struct AiSystem::Impl {
                 const std::optional<float> a = gameplay::attribute(*s, e, k.key);
                 if (!a) return 0.0f;
                 input = *a;
+            } else if (k.input == ConsiderationInput::TimeSince) { // ADR-1593
+                const std::optional<double> at = bb->changed_at(k.key);
+                if (!at) return 0.0f;
+                input = std::max(0.0, bb->clock() - *at);
             } else if (k.input == ConsiderationInput::Tag) { // ADR-1592
                 input = gameplay::has_tag(*s, e, k.key) ? 1.0 : 0.0;
             } else {
@@ -572,6 +577,7 @@ struct AiSystem::Impl {
     void run(Instance& inst, float step) {
         in = &inst;
         bb = &blackboards[e];
+        bb->set_clock(clock);
         dt = step;
         inst.time += step;
         ++inst.tick_id;
@@ -743,7 +749,9 @@ Blackboard* AiSystem::blackboard(Scene& scene, Entity e) {
         im.script_query.clear();
         im.scene = &scene;
     }
-    return &im.blackboards[e];
+    Blackboard& b = im.blackboards[e];
+    b.set_clock(im.clock); // changes from scripts are stamped with the latest update's time
+    return &b;
 }
 
 const PerceptionState* AiSystem::perception(Scene& scene, Entity e) const {
@@ -785,6 +793,8 @@ void AiSystem::update(Scene& scene, float dt) {
         im.scene = &scene;
     }
     im.s = &scene;
+    im.clock += dt;
+    for (auto& [be, b] : im.blackboards) b.set_clock(im.clock); // perception writes are stamped now too
     im.perceive(scene, dt, stats_);
 
     auto& w = scene.world();
