@@ -37,6 +37,9 @@ struct PlayerOptions {
     // capture_dir/frame_NNNNN.png (frame number from 1) for `gamut compare` (ADR-0102).
     fs::Path capture_dir;
     std::uint32_t capture_every{1};
+    // With capture_dir: each captured frame also writes frame_NNNNN.hdr, the linear scene colour
+    // before bloom, exposure and tone mapping (render size, or output size with TAA), for HDR-FLIP (ADR-1646).
+    bool capture_hdr{false};
     // Video file (ADR-0436): with max_frames, frames are encoded at video_fps (a divisor of 60:
     // every 60/video_fps-th fixed step) by ffmpeg, and the game audio is mixed offline and muxed
     // in. The extension picks the format (.mp4, .webm, .mov, .mkv, .gif).
@@ -130,6 +133,7 @@ struct PlayerOptions {
 struct PlayerReport {
     std::uint64_t frames{0};
     std::uint64_t frames_captured{0}; // PNGs written to PlayerOptions::capture_dir
+    std::uint64_t hdr_frames_captured{0}; // .hdr frames written with capture_hdr (ADR-1646)
     std::uint64_t video_frames{0};    // frames encoded into PlayerOptions::video
     // Rendering path of the last 3D frame (ADR-0103); no features when the last frame was 2D.
     render::RenderPathReport render_path;

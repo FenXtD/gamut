@@ -282,6 +282,7 @@ set(GAMUT_GPU_TEST_SOURCES
         render/gpu_lod_tests.cpp
         render/gpu_virtual_geometry_tests.cpp
         render/gpu_compact_hdr_tests.cpp
+        render/gpu_hdr_readback_tests.cpp
         render/gpu_fp16_tests.cpp
         render/gpu_orm_tests.cpp
         render/gpu_texture_mip_tests.cpp
@@ -653,6 +654,15 @@ add_test(NAME gamut_cli_compare_hdr
         -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_compare_hdr
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/compare_hdr.cmake)
 set_tests_properties(gamut_cli_compare_hdr PROPERTIES LABELS "cli" TIMEOUT 120)
+
+# Pre-tone-map HDR capture from `gamut run` scored with HDR-FLIP (ADR-1646; skipped without a GPU).
+add_test(NAME gamut_cli_capture_hdr
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_capture_hdr
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/capture_hdr.cmake)
+set_tests_properties(gamut_cli_capture_hdr PROPERTIES LABELS "cli;gpu" SKIP_REGULAR_EXPRESSION "GAMUT_COMPARE_SKIPPED"
+    TIMEOUT 600)
 
 # Perceptual reference scenes vs committed software-renderer goldens (ADR-0104; skipped without a GPU).
 add_test(NAME gamut_reference_scenes

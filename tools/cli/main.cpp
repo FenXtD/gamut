@@ -129,7 +129,7 @@ constexpr const char* kUsage =
     "  import <project>                                           import changed assets (exit 1 on failure)\n"
     "  run <project> [--scene S] [--frames N] [--screenshot PNG] [--quality TIER] [--profile F] [--trace F]  play a scene\n"
     "      [--profile-port P] [--profile-password W]              ...stream live frame reports (Studio Profiler > Remote, profile-watch)\n"
-    "      [--capture-dir DIR] [--capture-every N] [--render-report F.json]  ...capture frames, report the rendering path\n"
+    "      [--capture-dir DIR] [--capture-every N] [--capture-hdr] [--render-report F.json]  ...capture frames, report the rendering path\n"
     "      [--video F.mp4] [--video-fps N]  ...record a video with audio (ffmpeg)\n"
     "      [--connect HOST[:PORT]] [--name NAME]                  ...as a client of a `gamut serve` server\n"
     "      [--host] [--port P] [--max-clients N]                  ...host a session and play in it (listen server)\n"
@@ -1995,6 +1995,7 @@ int cmd_run(const std::vector<std::string>& all) {
         .option("screenshot", "write the last frame to this PNG (with --frames)")
         .option("capture-dir", "write frames to DIR/frame_NNNNN.png for `gamut compare` (with --frames)")
         .option("capture-every", "with --capture-dir: write every Nth frame", "1")
+        .flag("capture-hdr", "with --capture-dir: also write the pre-tone-map colour as DIR/frame_NNNNN.hdr for HDR-FLIP")
         .option("keys", "with --frames: press keys at given frames, e.g. Space@5,D@20-120 (tap Space at frame 5, hold D for frames 20-119)")
         .option("video", "record the run to a video file (.mp4, .webm, .mov, .mkv, .gif) with ffmpeg, game audio included (with --frames)")
         .option("video-fps", "with --video: frames per second, a divisor of 60", "60")
@@ -2063,12 +2064,14 @@ int cmd_run(const std::vector<std::string>& all) {
     o.screenshot = p.get("screenshot");
     o.capture_dir = p.get("capture-dir");
     o.capture_every = static_cast<std::uint32_t>(std::max(1.0, p.get_number("capture-every", 1)));
+    o.capture_hdr = p.has("capture-hdr");
     if (p.has("keys")) {
         auto keys = player::parse_scripted_keys(p.get("keys"));
         if (!keys) return error(keys.error().message);
         o.scripted_keys = std::move(*keys);
     }
     if (!o.capture_dir.empty() && !o.max_frames) return error("--capture-dir needs --frames");
+    if (o.capture_hdr && o.capture_dir.empty()) return error("--capture-hdr needs --capture-dir");
     o.video = p.get("video");
     o.video_fps = static_cast<std::uint32_t>(std::max(0.0, p.get_number("video-fps", 60)));
     if (!o.video.empty() && !o.max_frames) return error("--video needs --frames (seconds x 60)");
@@ -2129,6 +2132,9 @@ int cmd_run(const std::vector<std::string>& all) {
                     static_cast<double>(r->frames) / 60.0, o.video.string().c_str());
     if (r->frames_captured)
         std::printf("captured %llu frames to %s\n", static_cast<unsigned long long>(r->frames_captured), o.capture_dir.string().c_str());
+    if (r->hdr_frames_captured)
+        std::printf("captured %llu HDR frames (pre-tone-map) to %s\n", static_cast<unsigned long long>(r->hdr_frames_captured),
+                    o.capture_dir.string().c_str());
     if (r->assets_streamed) std::printf("assets: %llu streamed in the background\n", static_cast<unsigned long long>(r->assets_streamed));
     if (r->assets_reloaded) std::printf("hot reload: %zu assets reloaded\n", r->assets_reloaded);
     if (r->device_recoveries) std::printf("gpu: recovered from %u device loss(es)\n", r->device_recoveries);
@@ -3100,6 +3106,7 @@ int cmd_compare(const std::vector<std::string>& a) {
         .option("start-exposure", "HDR: first exposure of the sweep in stops (default: from the reference's brightest pixel)")
         .option("stop-exposure", "HDR: last exposure of the sweep in stops (default: from the reference's median)")
         .option("exposures", "HDR: number of exposures evaluated (default: one per stop, at least 2, at most 32)", "0")
+        .flag("hdr", "compare the .hdr frames of folders that also hold PNGs (e.g. gamut run --capture-hdr output)")
         .option("max-flip", "fail (exit 4) if a frame's mean FLIP is above this")
         .option("max-tile-flip", "fail if any tile's mean FLIP is above this")
         .option("min-ssim", "fail if a frame's SSIM is below this")
@@ -3115,8 +3122,9 @@ int cmd_compare(const std::vector<std::string>& a) {
     if (p.has("start-exposure")) co.hdr_start_exposure = static_cast<float>(p.get_number("start-exposure", 0));
     if (p.has("stop-exposure")) co.hdr_stop_exposure = static_cast<float>(p.get_number("stop-exposure", 0));
     co.hdr_exposures = static_cast<std::uint32_t>(std::clamp(p.get_number("exposures", 0), 0.0, 1e6));
-    const bool hdr = is_hdr_input(p.get("reference"));
-    if (hdr != is_hdr_input(p.get("test")))
+    const bool force_hdr = p.has("hdr");
+    const bool hdr = force_hdr || is_hdr_input(p.get("reference"));
+    if (!force_hdr && hdr != is_hdr_input(p.get("test")))
         return error("reference and test must both be .hdr or both be PNG (HDR-FLIP needs linear HDR frames on both sides)");
     std::vector<std::string> names, test_names;
     Result<render::SequenceComparison> r = make_error(ErrorCode::InvalidArgument, "no frames");

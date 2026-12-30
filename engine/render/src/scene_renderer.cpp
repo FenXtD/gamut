@@ -1988,6 +1988,7 @@ SceneRenderer::~SceneRenderer() {
             for (auto pl : row)
                 if (pl) d.destroy(pl);
     if (overdraw_tex_) d.destroy(overdraw_tex_);
+    if (hdr_readback_tex_) d.destroy(hdr_readback_tex_);
     if (capture_tex_) d.destroy(capture_tex_);
     if (motion_buffer_) d.destroy(motion_buffer_);
     if (vertex_motion_buffer_) d.destroy(vertex_motion_buffer_);
@@ -2249,6 +2250,26 @@ Result<std::uint32_t> SceneRenderer::read_occlusion_survivors() {
         total += c.instance_count;
     }
     return total;
+}
+
+Result<ImageF> SceneRenderer::read_hdr_color() {
+    ImageF img;
+    if (!hdr_readback_valid_ || !hdr_readback_tex_) return img;
+    auto px = ctx_.device().read_texture(hdr_readback_tex_);
+    if (!px) return std::move(px).error();
+    const auto& bytes = px.value();
+    const std::size_t n = std::size_t{hdr_readback_w_} * hdr_readback_h_ * 4;
+    if (bytes.size() < n * 2) return make_error(ErrorCode::DeviceError, "HDR readback returned too few bytes");
+    img.width = hdr_readback_w_;
+    img.height = hdr_readback_h_;
+    img.pixels.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        std::uint16_t h;
+        std::memcpy(&h, bytes.data() + i * 2, 2);
+        img.pixels[i] = half_to_float(h);
+    }
+    for (std::size_t i = 3; i < n; i += 4) img.pixels[i] = 1.0f;
+    return img;
 }
 
 Result<OverdrawStats> SceneRenderer::read_overdraw() {
@@ -5305,6 +5326,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     facts_.auto_exposure_requested = env_.auto_exposure;
     facts_.auto_exposure = auto_exposure;
     facts_.linear_output = linear_out;
+    if (hdr_readback_) hdr_readback_valid_ = false;
     facts_.fxaa = fxaa;
     if (auto_exposure) GAMUT_TRY_STATUS(ensure_exposure_textures());
 
@@ -7742,6 +7764,32 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         post.params.x = 1.0f;
         post.params2.y = 0.0f;
         post.params2.z = 1.0f;
+    }
+    if (hdr_readback_) {
+        const rhi::TextureDesc& sd = graph.desc(scene_color);
+        if (!hdr_readback_tex_ || hdr_readback_w_ != sd.width || hdr_readback_h_ != sd.height) {
+            if (hdr_readback_tex_) dev.destroy(hdr_readback_tex_);
+            hdr_readback_tex_ = {};
+            rhi::TextureDesc hd = color_desc(rhi::Format::RGBA16_FLOAT, sd.width, sd.height);
+            hd.name = "hdr_readback";
+            auto made = dev.create_texture(hd);
+            if (!made) return std::move(made).error();
+            hdr_readback_tex_ = made.value();
+            hdr_readback_w_ = sd.width;
+            hdr_readback_h_ = sd.height;
+        }
+        const RGTexture hdr_copy = graph.import_texture("hdr_readback", hdr_readback_tex_,
+                                                    color_desc(rhi::Format::RGBA16_FLOAT, hdr_readback_w_, hdr_readback_h_));
+        graph.add_pass(
+            "hdr_readback",
+            [&](PassBuilder& b) {
+                b.read(scene_color);
+                b.write_color(hdr_copy, rhi::LoadOp::Clear);
+                b.no_raster();
+                b.side_effect();
+            },
+            [&, hdr_copy](PassContext& ctx) { ctx.cmd.blit(ctx.texture(scene_color), ctx.texture(hdr_copy), rhi::Filter::Nearest); });
+        hdr_readback_valid_ = true;
     }
     graph.add_pass(
         "tonemap",

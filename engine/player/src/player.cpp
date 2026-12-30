@@ -1365,7 +1365,12 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             };
         }
         if (screenshot_pending && !screenshot_options.ui) view_options.draw_ui = false;
+        // ADR-1646: frames headed for capture_dir also keep their pre-tone-map colour.
+        const bool hdr_capture = o.capture_hdr && !o.capture_dir.empty() && o.max_frames &&
+                                 (report.frames + 1) % std::max<std::uint32_t>(o.capture_every, 1) == 0;
+        view->renderer().set_hdr_readback(hdr_capture);
         auto rendered = view->render(cmd, scene, cache, frame, fw, fh, view_options);
+        view->renderer().set_hdr_readback(false);
         // ADR-1557: an `xN` screenshot renders the same frame again at N times the size.
         rhi::TextureHandle shot_frame{};
         std::uint32_t shot_w = fw, shot_h = fh;
@@ -1513,6 +1518,28 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 break;
             }
             ++report.frames_captured;
+            if (o.capture_hdr) {
+                auto hdr = view->renderer().read_hdr_color();
+                if (!hdr) {
+                    result = std::move(hdr).error();
+                    break;
+                }
+                if (hdr->empty()) {
+                    GAMUT_LOG_WARN("player", "frame {}: no pre-tone-map colour (2D or debug view); no .hdr written", report.frames);
+                } else {
+                    auto bytes = render::encode_hdr(*hdr);
+                    if (!bytes) {
+                        result = std::move(bytes).error();
+                        break;
+                    }
+                    std::snprintf(name, sizeof name, "frame_%05llu.hdr", static_cast<unsigned long long>(report.frames));
+                    if (auto st = fs::write_atomic(o.capture_dir / name, *bytes); !st) {
+                        result = std::move(st);
+                        break;
+                    }
+                    ++report.hdr_frames_captured;
+                }
+            }
         }
         if (!last_frame) continue;
         if (!o.screenshot.empty()) result = save_frame(o.screenshot);

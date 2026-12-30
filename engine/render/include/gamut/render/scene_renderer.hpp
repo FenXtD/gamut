@@ -7,6 +7,7 @@
 #include "gamut/core/ocean.hpp"
 #include "gamut/render/environment_map.hpp"
 #include "gamut/render/gpu_context.hpp"
+#include "gamut/render/image.hpp"
 #include "gamut/render/irradiance_volume.hpp"
 #include "gamut/render/render_graph.hpp"
 #include "gamut/render/render_path.hpp"
@@ -1542,6 +1543,15 @@ public:
     // Debug/test readback (waits for the GPU) of the last DebugView::Overdraw frame; zeros when no
     // frame used it.
     [[nodiscard]] Result<OverdrawStats> read_overdraw();
+    // Pre-tone-map readback (ADR-1646): while on, each lit frame copies the colour the tonemap pass
+    // reads (linear scene radiance after fog, TAA, depth of field and motion blur; before bloom,
+    // exposure, grading and tone mapping) into a persistent RGBA16F texture at the size tonemap
+    // works at: the output size when TAA upsamples, otherwise the render size.
+    // read_hdr_color() waits for the GPU and returns the last frame rendered with readback on
+    // (frames with it off leave that copy alone); empty when that frame was a debug view.
+    void set_hdr_readback(bool on) noexcept { hdr_readback_ = on; }
+    [[nodiscard]] bool hdr_readback() const noexcept { return hdr_readback_; }
+    [[nodiscard]] Result<ImageF> read_hdr_color();
     [[nodiscard]] const CompiledGraphInfo& graph_info() const noexcept { return graph_info_; }
     // Frame debugger (ADR-0581): while a pass name is set, each frame copies that pass's colour
     // target `resource` (empty: its first one) into frame_capture_texture() (RGBA8, the render
@@ -1743,6 +1753,9 @@ private:
     Status prepare_frame_capture(RenderGraph& graph, std::uint32_t width, std::uint32_t height);
     std::uint32_t overdraw_w_{0}, overdraw_h_{0};
     bool overdraw_valid_{false};
+    bool hdr_readback_{false}, hdr_readback_valid_{false};
+    rhi::TextureHandle hdr_readback_tex_{};
+    std::uint32_t hdr_readback_w_{0}, hdr_readback_h_{0};
     std::unordered_map<std::string, rhi::PipelineHandle> post_; // "<shader>/<format>/<blend>"
     // Built-in PBR pipeline descriptions, reused for surface shader variants.
     rhi::PipelineDesc opaque_desc_, skinned_desc_, lightmap_desc_;
