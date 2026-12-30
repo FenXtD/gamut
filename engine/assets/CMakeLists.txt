@@ -15,6 +15,7 @@ endif()
 gamut_add_module(assets
     SOURCES
         src/async_loader.cpp
+        src/bump_maps.cpp
         src/cooked.cpp
         src/skeleton.cpp
         src/clip_import.cpp

@@ -161,12 +161,23 @@ struct ImportResult {
 };
 
 inline constexpr std::uint32_t kTextureImporterVersion = 6; // v6: KTX2 mips and direct Basis transcodes (ADR-0805); v5: IES profiles; v2: HDR (.hdr) sources keep linear float data; v3: BC/ASTC variants; v4: alpha_coverage_cutoff
-inline constexpr std::uint32_t kModelImporterVersion = 18; // v18: gamut_wrinkles material extras (ADR-1381); v17: GAMUT_pose_correctives networks (ADR-1378); v16: MSFT_lod levels that share LOD 0's vertices (ADR-1369); v15: KHR_texture_basisu direct Basis transcodes (ADR-0805); v14: clip loop flag (ADR-0588); v13: clip list (rename, split, skip; ADR-0574); v12: glTF meshopt compression and KHR_texture_transform (ADR-0465); v11: corrective shapes; v10: skeleton migrations; v9: glTF keyframe reduction; v8: node lights and cameras; v2: skins and animations; v3: COLOR_0 vertex colours; v4: BC/ASTC textures; v5: mesh optimisation + LODs; v6: coverage-preserving base colour mips for MASK materials; v7: card LODs for leaf canopies
+inline constexpr std::uint32_t kModelImporterVersion = 19; // v19: FBX/OBJ bump maps become normal maps (ADR-1547); v18: gamut_wrinkles material extras (ADR-1381); v17: GAMUT_pose_correctives networks (ADR-1378); v16: MSFT_lod levels that share LOD 0's vertices (ADR-1369); v15: KHR_texture_basisu direct Basis transcodes (ADR-0805); v14: clip loop flag (ADR-0588); v13: clip list (rename, split, skip; ADR-0574); v12: glTF meshopt compression and KHR_texture_transform (ADR-0465); v11: corrective shapes; v10: skeleton migrations; v9: glTF keyframe reduction; v8: node lights and cameras; v2: skins and animations; v3: COLOR_0 vertex colours; v4: BC/ASTC textures; v5: mesh optimisation + LODs; v6: coverage-preserving base colour mips for MASK materials; v7: card LODs for leaf canopies
 
 [[nodiscard]] Result<CookedTexture> import_texture(const fs::Path& path, const TextureImportSettings& settings);
 // HDR (.hdr) sources: half-float pixels (limited to max_size x max_size/2), SH9 irradiance and a
 // Reinhard-tonemapped sRGB preview in `mips`.
 [[nodiscard]] CookedTexture cook_hdr_texture(const render::ImageF& image, std::string name, std::uint32_t max_size);
+// Bump maps (ADR-1547). Model formats name a height map and a tangent-space normal map the same
+// way (OBJ `bump`/`map_Bump`, which Blender's exporter also writes for normal maps; FBX BumpMap):
+// a map whose pixels are mostly grey is a height map, one whose pixels are mostly bluish with
+// colour is already a normal map.
+[[nodiscard]] bool looks_like_normal_map(const render::Image& image) noexcept;
+// Fewer than one pixel in ten has colour: a height map, even in a normal-map slot.
+[[nodiscard]] bool looks_like_height_map(const render::Image& image) noexcept;
+// A tangent-space normal map (glTF convention, green up, RGB = n * 0.5 + 0.5, alpha 255) from a
+// height map's luminance: a Sobel gradient that wraps at the edges, as textures tile. Height 1 is
+// `strength` / 64 of the larger image side deep, so a map looks alike at any resolution.
+[[nodiscard]] render::Image height_to_normal_map(const render::Image& height, float strength = 1.0f);
 [[nodiscard]] CookedTexture cook_texture(const render::Image& image, std::string name, bool srgb, bool mipmaps,
                                          std::uint32_t max_size, float alpha_coverage_cutoff = 0.0f);
 // Basis Universal LDR KTX2 sources (ADR-0805): cooks like cook_texture + compress_cooked_texture,

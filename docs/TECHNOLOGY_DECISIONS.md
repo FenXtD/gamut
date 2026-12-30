@@ -16754,3 +16754,17 @@ pass (23 cases, 207,269 assertions).
 Consequences: Cards are more opaque, so more of the head under them is hidden. Neighbouring
 cards still catch separate highlights, so slicked styles show card-sized chevrons at close range.
 
+### ADR-1547: FBX and OBJ bump maps become normal maps
+
+Status: Accepted
+
+Context: The FBX/OBJ importer (ADR-0173) warned "bump (height) maps are not converted to normal maps" and dropped them, and ufbx maps OBJ's `bump`/`map_Bump` to the PBR normal-map slot, so an OBJ height map was sampled as if it were a normal map, which tilts the whole surface. The same keyword carries both kinds of map in practice: Blender's OBJ exporter writes its normal maps as `map_Bump`. KNOWN_LIMITATIONS listed bump conversion as missing.
+
+Decision: `assets::height_to_normal_map` turns a height map's luminance into a glTF tangent-space normal map (green up) with a Sobel gradient that wraps at the edges; height 1 is `strength` / 64 of the larger image side deep, so a map looks the same at any resolution. `looks_like_normal_map` (most sampled pixels coloured and bluish) and `looks_like_height_map` (fewer than one in ten coloured) decide which kind a file is. In the normal-map slot only grey maps are converted; in the FBX bump slot anything that does not look like a normal map is. The strength is the texture's OBJ `-bm` option, else the material's BumpFactor, clamped to (0, 64]. The model importer version goes to 19 so existing models re-import once.
+
+Alternatives considered: trusting the keyword was rejected because of Blender's exporter; converting in the shader (sampling height and differentiating) costs every pixel each frame on weak GPUs, while the import-time conversion is free at run time; adding a per-model import option was left for later, as the colour test covers the files seen.
+
+Evidence: `assets fbx: OBJ bump maps become normal maps unless they already are (ADR-1547)` in tests/assets/fbx_import_tests.cpp checks the gradient direction on both axes, strength scaling, flat maps, the detection, an OBJ with a `bump -bm 2` height map (converted) and a `map_Bump` normal map (kept); all 167 asset test cases pass.
+
+Consequences: Imported FBX and OBJ materials keep their surface detail. A coloured height map or a grey normal map is misread, and the depth scale is a fixed guess that `-bm` or the bump factor adjusts.
+

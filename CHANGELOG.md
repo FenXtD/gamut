@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- FBX and OBJ bump (height) maps become tangent-space normal maps on import, scaled by `-bm` or the FBX bump factor; normal maps exported as bump maps are recognised and kept. Models re-import once (model importer v19) (ADR-1547).
 - Running games gain the `physics.debug_draw` and `nav.debug_draw` console variables, which draw collider wireframes and the navmesh with agent paths over the 3D view, as Studio shows them (ADR-1545).
 - The Studio viewport grid can pass through any origin, set in the gizmo settings or with "View: Grid to Selection", so it can sit on an upper floor or match a shifted layout; the origin is saved with the other grid preferences (ADR-1543).
 - Vertex snap (hold V in Studio) also lands on edge midpoints and quad face centres when no corner is within reach (ADR-1542).

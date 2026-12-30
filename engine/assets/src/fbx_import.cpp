@@ -247,7 +247,11 @@ private:
         return make_error(ErrorCode::NotFound, std::format("'{}' not found next to the model", name));
     }
 
-    std::int32_t texture(const ufbx_texture* t, bool srgb, const char* slot, float alpha_cutoff = 0.0f) {
+    // `bump` > 0 (ADR-1547): a height map is converted to a normal map of that strength. In the
+    // bump slot anything that does not look like a normal map is one; in the normal slot (where
+    // ufbx also puts OBJ `bump`) only grey maps are.
+    std::int32_t texture(const ufbx_texture* t, bool srgb, const char* slot, float alpha_cutoff = 0.0f, float bump = 0.0f,
+                         bool normal_slot = false) {
         if (import_cancel_requested()) return -1; // the import fails as cancelled after the meshes
         if (!t || !settings_.import_textures) return -1;
         if (t->type == UFBX_TEXTURE_LAYERED && t->layers.count) t = t->layers.data[0].texture;
@@ -255,10 +259,12 @@ private:
             warn(std::format("{} texture '{}' is procedural or layered; skipped", slot, to_string(t->name)));
             return -1;
         }
-        const auto key = std::make_tuple(t, srgb, alpha_cutoff);
+        const auto key = std::make_tuple(t, srgb, alpha_cutoff, bump, normal_slot);
         if (const auto it = textures_.find(key); it != textures_.end()) return it->second;
         std::int32_t index = -1;
         auto img = load_image(*t);
+        if (img && bump > 0.0f && (normal_slot ? looks_like_height_map(*img) : !looks_like_normal_map(*img)))
+            *img = height_to_normal_map(*img, bump);
         if (!img) {
             warn(std::format("{} texture '{}': {}", slot, to_string(t->name), img.error().message));
         } else {
@@ -311,9 +317,17 @@ private:
             out.metallic = metal ? 1.0f : out.metallic;
             out.roughness = 1.0f;
         }
-        out.normal_texture = texture(map_texture(pbr.normal_map), false, "normal");
+        // ADR-1547: height maps become normal maps; a normal map exported as a bump map (Blender's
+        // OBJ map_Bump) is used as it is. OBJ's -bm or FBX's BumpFactor scales the height.
+        const auto bump_strength = [&](const ufbx_texture* t) {
+            float s = real(m->fbx.bump_factor, 1.0f);
+            if (t) s = static_cast<float>(ufbx_find_real(&t->props, "bm", s));
+            return std::isfinite(s) && s > 0.0f ? std::min(s, 64.0f) : 1.0f;
+        };
+        const ufbx_texture* normal_tex = map_texture(pbr.normal_map);
+        out.normal_texture = texture(normal_tex, false, "normal", 0.0f, bump_strength(normal_tex), true);
         if (const ufbx_texture* bump = map_texture(m->fbx.bump); out.normal_texture < 0 && bump)
-            warn(out.name + ": bump (height) maps are not converted to normal maps");
+            out.normal_texture = texture(bump, false, "bump", 0.0f, bump_strength(bump));
         const float emission_factor = real(pbr.emission_factor, 1.0f);
         if (pbr.emission_color.has_value) {
             const ufbx_vec4 e = pbr.emission_color.value_vec4;
@@ -695,7 +709,7 @@ private:
     std::map<const ufbx_light*, std::int32_t> light_map_;
     std::map<const ufbx_camera*, std::int32_t> camera_map_;
     std::map<const ufbx_material*, std::uint32_t> materials_;
-    std::map<std::tuple<const ufbx_texture*, bool, float>, std::int32_t> textures_;
+    std::map<std::tuple<const ufbx_texture*, bool, float, float, bool>, std::int32_t> textures_; // + bump strength, normal slot (ADR-1547)
     std::map<const ufbx_skin_deformer*, std::int32_t> skin_map_;
     std::map<const ufbx_skin_deformer*, std::int32_t> rigid_joint_;
 };
