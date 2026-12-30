@@ -201,3 +201,41 @@ TEST_CASE("script: data API rows are built once and handed out as independent co
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     MESSAGE("20000 data.get calls: " << ms << " ms");
 }
+
+TEST_CASE("script: data.peek hands out the shared read-only row and data.value one cell (ADR-1604)") {
+    DataDir d;
+    d.write("data/units.vtable", "id,hp:int,name,tags:list,tint:rgba,marks:rgba_list,icon:asset\n"
+                                 "orc,30,Orc,\"green; big\",#FF000080,#FF0000FF | #00FF0080,\n"
+                                 "elf,12,Elf,tall,#00FF00FF,,\n");
+    auto host = host_for(d);
+    // The same table every time, with the same contents as data.get.
+    CHECK(eval_str(*host, "local a, b = data.peek('data/units', 'orc'), data.peek('data/units', 'orc') "
+                          "return tostring(rawequal(a, b)) .. a.hp .. a.name .. a.tags[2] .. string.format('%.2f', a.tint.alpha) .. "
+                          "string.format('%.2f', a.marks[2].alpha) .. tostring(a.icon) .. tostring(data.peek('data/units', 'none'))") ==
+          "true30Orcbig0.500.50nilnil");
+    // Frozen all the way down: writes raise errors and change nothing.
+    for (const char* write : {"data.peek('data/units', 'orc').hp = 0", "data.peek('data/units', 'orc').tags[1] = 'x'",
+                              "data.peek('data/units', 'orc').tint.alpha = 1", "data.peek('data/units', 'orc').marks[1].alpha = 0",
+                              "data.value('data/units', 'orc', 'tags')[1] = 'x'"})
+        CHECK_FALSE(host->eval(write).ok());
+    CHECK(eval_str(*host, "local r = data.peek('data/units', 'orc') return r.hp .. r.tags[1] .. string.format('%.2f', r.marks[1].alpha)") ==
+          "30green1.00");
+    // data.get still hands out writable copies of the shared row.
+    CHECK(eval_str(*host, "local r = data.get('data/units', 'orc') r.hp = 1 r.tags[1] = 'red' r.marks[1].alpha = 0 "
+                          "return r.hp .. r.tags[1] .. tostring(rawequal(r, data.peek('data/units', 'orc'))) .. data.peek('data/units', 'orc').tags[1]") ==
+          "1redfalsegreen");
+    // data.value: one cell; nil for an unknown key or an empty asset; an unknown column is an error.
+    CHECK(eval_str(*host, "return data.value('data/units', 'elf', 'hp') .. data.value('data/units', 'elf', 'tags')[1] .. "
+                          "tostring(data.value('data/units', 'none', 'hp')) .. tostring(data.value('data/units', 'orc', 'icon'))") ==
+          "12tallnilnil");
+    CHECK(eval_error(*host, "return data.value('data/units', 'orc', 'mana')").find("no column 'mana'") != std::string::npos);
+    // An edited file gives a new shared row.
+    CHECK(eval_str(*host, "return tostring(data.peek('data/units', 'orc').hp)") == "30");
+    d.write("data/units.vtable", "id,hp:int,name\norc,40,Orc\n");
+    std::filesystem::last_write_time(d.path / "data/units.vtable", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5));
+    CHECK(eval_str(*host, "local r = data.peek('data/units', 'orc') return r.hp .. tostring(r.tags)") == "40nil");
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(eval_str(*host, "local n = 0 for i = 1, 20000 do n += data.peek('data/units', 'orc').hp + data.value('data/units', 'orc', 'hp') end return tostring(n)") ==
+          "1600000");
+    MESSAGE("20000 data.peek + data.value calls: " << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() << " ms");
+}

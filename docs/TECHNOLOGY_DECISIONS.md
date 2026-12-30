@@ -17710,3 +17710,17 @@ Consequences: Mascara still scales from the new, shorter base. A gap of about a 
 **Evidence:** The body_shape_tests check that girth is 1 when neutral and that a heavy, tall thigh's girth equals its body factors. A behaviour test checks that bone scales follow girth while the ragdoll is Off, hold while Passive, update when Kinematic, and reset when the shape is removed.
 
 **Consequences:** Reshaped characters' ragdolls match their silhouettes. Baked crowds still ignore BodyShape.
+
+### ADR-1604: data.peek and data.value read data-table rows without copying
+
+**Status:** Accepted
+
+**Context:** ADR-1460 builds each data-table row once as a Luau table, but `data.get` still clones the row and every nested list and `rgba` table on each call, so the row a script changes is its own. That clone cost about 1.7 µs per four-column row in a Debug build, and KNOWN_LIMITATIONS told hot loops to cache rows by hand.
+
+**Decision:** The cached row is now frozen with `lua_setreadonly`, along with its list tables, its `rgba` tables and the entries of `rgba_list` cells. Luau's `lua_clonetable` clears the read-only flag, so `data.get` and `data.rows` still hand out writable copies with no change in behaviour. Script API 1.15 adds two functions. `data.peek(path, key)` returns the shared frozen row: the same table until the file changes, and writes raise errors. `data.value(path, key, column)` returns one cell of that row, gives nil for an unknown key, and raises an error for an unknown column so typos surface.
+
+**Alternatives considered:** Making `data.get` return the frozen row (this breaks scripts that change the rows they read). A per-call userdata proxy with `__index` (this costs an allocation per call and breaks `pairs`). Copy-on-write metatables (Luau cannot intercept nested writes without proxies).
+
+**Evidence:** The data_table_script_tests check rawequal identity, a value match with `data.get`, errors on writes at every depth, that `data.get` copies stay writable, `data.value` nil and error cases, and a fresh row after a file edit. 20,000 `peek` plus `value` pairs take about 38 ms in a Debug build, including the Luau loop. The 1.15 snapshot is frozen.
+
+**Consequences:** Hot loops no longer need a hand-written cache. `data.rows` still copies; a `peek`-style `rows` can follow if needed.

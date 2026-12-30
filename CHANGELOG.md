@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Script API 1.15: `data.peek(path, key)` returns the shared, read-only data-table row without copying it, and `data.value(path, key, column)` returns one cell (ADR-1604).
 - Ragdoll bones follow a BodyShape's girth: the Animator publishes per-bone girth on `BodySkinComponent::girth`, and behaviours scale each `RagdollBoneComponent`'s radius by it while the ragdoll is off or kinematic (ADR-1603).
 - Motion matching: root motion reads a separate root bone (`MotionMatching.root_node`, pinned instead of the hips) and can carry vertical travel (`root_vertical`); `MotionDatabaseSettings::root`, `MotionDatabase::travel_node` and `RootSample::height` (ADR-1600).
 - Motion matching: tag patterns take an optional `@start..end` time range in seconds (`wave: Idle@2..3.5`), so a tag covers part of a clip; the filter then has one flag per frame, and `MotionDatabase::allows` reads either form (ADR-1599).

@@ -1088,6 +1088,8 @@ int audio_acoustics(lua_State* L);
 
 // bind_save.cpp
 int data_get(lua_State* L);
+int data_peek(lua_State* L);
+int data_value(lua_State* L);
 int data_rows(lua_State* L);
 int data_keys(lua_State* L);
 int data_columns(lua_State* L);

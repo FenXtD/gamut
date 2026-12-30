@@ -122,19 +122,43 @@ void push_row(lua_State* L, const gameplay::DataTable& t, std::size_t row) {
     }
 }
 
-// Pushes a fresh copy of a row (ADR-1460). The first read builds the row and keeps it in the
-// registry; later reads clone it, and clone the list and rgba tables inside it too, so a script
-// that changes the row it got changes nobody else's copy.
-void push_cached_row(lua_State* L, DataTableEntry& entry, std::size_t row) {
+// Pushes the shared, read-only row (ADR-1604): built on first read and kept in the registry.
+// The row and every list and rgba table inside it are frozen (table.freeze), so data.peek can
+// hand out the same table every time and a write raises an error instead of changing it.
+void push_shared_row(lua_State* L, DataTableEntry& entry, std::size_t row) {
     const gameplay::DataTable& t = *entry.table;
     if (entry.row_refs.size() != t.rows.size()) entry.row_refs.assign(t.rows.size(), LUA_NOREF);
     int& ref = entry.row_refs[row];
     if (ref == LUA_NOREF) {
         push_row(L, t, row);
+        for (const auto& col : t.columns) {
+            lua_rawgetfield(L, -1, col.name.c_str());
+            if (lua_istable(L, -1)) {
+                if (col.type == gameplay::DataType::RgbaList) {
+                    const int n = lua_objlen(L, -1);
+                    for (int k = 1; k <= n; ++k) {
+                        lua_rawgeti(L, -1, k);
+                        lua_setreadonly(L, -1, 1);
+                        lua_pop(L, 1);
+                    }
+                }
+                lua_setreadonly(L, -1, 1);
+            }
+            lua_pop(L, 1);
+        }
+        lua_setreadonly(L, -1, 1);
         ref = lua_ref(L, -1);
         lua_pop(L, 1);
     }
     lua_getref(L, ref);
+}
+
+// Pushes a fresh copy of a row (ADR-1460). Clones the shared row, and the list and rgba tables
+// inside it too (clones are writable), so a script that changes the row it got changes nobody
+// else's copy.
+void push_cached_row(lua_State* L, DataTableEntry& entry, std::size_t row) {
+    const gameplay::DataTable& t = *entry.table;
+    push_shared_row(L, entry, row);
     lua_clonetable(L, -1);
     lua_remove(L, -2);
     for (const auto& col : t.columns) {
@@ -169,6 +193,40 @@ int data_get(lua_State* L) {
         return 1;
     }
     push_cached_row(L, entry, r);
+    return 1;
+}
+
+// data.peek(path, key) -> row | nil (ADR-1604): the shared, read-only row; no copy, so
+// rawequal(data.peek(p, k), data.peek(p, k)) holds until the file changes. Writes raise errors.
+int data_peek(lua_State* L) {
+    DataTableEntry& entry = table_arg(L);
+    const std::size_t r = entry.table->row(luaL_checkstring(L, 2));
+    if (r == gameplay::DataTable::npos) {
+        lua_pushnil(L);
+        return 1;
+    }
+    push_shared_row(L, entry, r);
+    return 1;
+}
+
+// data.value(path, key, column) -> value | nil (ADR-1604): one cell, as data.get would give it,
+// without building a row copy; list and rgba cells are the shared read-only tables. nil for an
+// unknown key or an empty asset/base cell; an unknown column is an error.
+int data_value(lua_State* L) {
+    DataTableEntry& entry = table_arg(L);
+    const gameplay::DataTable& t = *entry.table;
+    const char* column = luaL_checkstring(L, 3);
+    bool known = false;
+    for (const auto& col : t.columns) known = known || col.name == column;
+    if (!known) luaL_error(L, "data: '%s' has no column '%s'", luaL_checkstring(L, 1), column);
+    const std::size_t r = t.row(luaL_checkstring(L, 2));
+    if (r == gameplay::DataTable::npos) {
+        lua_pushnil(L);
+        return 1;
+    }
+    push_shared_row(L, entry, r);
+    lua_rawgetfield(L, -1, column);
+    lua_remove(L, -2);
     return 1;
 }
 

@@ -586,9 +586,11 @@ Available when the host has a save folder (`save.available()`); otherwise calls 
 
 ## data
 
-Rows of the project's data tables (`.vtable` files: CSV with typed columns, see the user guide). `path` is relative to assets/, with or without `.vtable`. A missing or invalid table raises an error naming the file and line; tables are read on first use and again when the file changes. Each row is built once and every call returns its own copy (nested lists and `rgba` tables included), so changing a returned row changes nothing else.
+Rows of the project's data tables (`.vtable` files: CSV with typed columns, see the user guide). `path` is relative to assets/, with or without `.vtable`. A missing or invalid table raises an error naming the file and line; tables are read on first use and again when the file changes. Each row is built once and every call returns its own copy (nested lists and `rgba` tables included), so changing a returned row changes nothing else. For hot loops, `data.peek` and `data.value` (API 1.15, ADR-1604) read the shared row without copying.
 
 - `data.get(path, key) -> row | nil`: the row as a table of `column = value` (numbers, booleans, strings; `vec2`, `vec3` and `color` cells as vectors, a `list` cell as an array of strings, a `numbers` cell as an array of numbers, an `rgba` cell as `{color = vector, alpha = number}`, a `vec2_list`, `vec3_list` or `color_list` cell as an array of vectors, and an `rgba_list` cell as an array of `{color = vector, alpha = number}`; an empty asset or `base` cell is nil, and an empty cell of a row with a base reads the base row's value).
+- `data.peek(path, key) -> row | nil`: the same row as `data.get` gives, but the shared, read-only table rather than a copy (frozen with its list and `rgba` tables; writing to it raises an error). It is the same table every call until the file changes, so it is cheap in a loop. Use `data.get` when you need to change the row.
+- `data.value(path, key, column) -> value | nil`: one cell, as `data.get(path, key)[column]` would give it, without building a row (list and `rgba` cells are the shared read-only tables); nil for an unknown key or an empty `asset` or `base` cell. An unknown column raises an error.
 - `data.rows(path) -> {row}`: every row, in file order.
 - `data.keys(path) -> {string}`: the row keys, in file order.
 - `data.columns(path) -> {{name, type}}`: the columns, key column first; `type` is `string`, `int`, `number`, `bool` or `asset`.
