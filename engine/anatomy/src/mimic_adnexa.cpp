@@ -199,8 +199,10 @@ void mimic_add_eye_adnexa(Body& body, const LashRig& rig) {
         Vec3 a = mid - m;
         a = unit_or(a - nrad * math::dot(a, nrad), Vec3{1, 0, 0});
         const Vec3 b = unit_or(math::cross(nrad, a), Vec3{0, 1, 0});
-        const Vec3 centre = m + a * (1.35f * 0.001f * s);
-        const float ra = 1.25f * 0.001f * s, rb = 0.95f * 0.001f * s, h = 0.55f * 0.001f * s;
+        // Tucked into the canthus (ADR-1623): partly under the lids and low, so it reads as moist
+        // tissue filling the corner rather than a bead sitting on the eye.
+        const Vec3 centre = m + a * (0.95f * 0.001f * s);
+        const float ra = 1.35f * 0.001f * s, rb = 0.85f * 0.001f * s, h = 0.32f * 0.001f * s;
         const std::uint32_t v0 = std::uint32_t(body.positions.size());
         std::vector<Vec3> cp;
         cp.reserve(kCaruncleVerts);
@@ -246,8 +248,8 @@ void mimic_add_eye_adnexa(Body& body, const LashRig& rig) {
     car.name = "eye_caruncle";
     car.first_index = std::uint32_t(body.indices.size());
     car.index_count = std::uint32_t(idx.size());
-    car.base_color = {0.66f, 0.32f, 0.31f, 1};
-    car.roughness = 0.34f;
+    car.base_color = {0.58f, 0.27f, 0.26f, 1};
+    car.roughness = 0.30f;
     car.double_sided = true;
     body.indices.insert(body.indices.end(), idx.begin(), idx.end());
     body.parts.push_back(std::move(car));

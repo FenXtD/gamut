@@ -193,6 +193,7 @@ int main(int argc, char** argv) {
     float yaw = 0, dist = 0.55f, pitch = 0, target_dy = -0.03f, target_dx = 0, target_dz = 0, exposure = 1;
     std::string recipe_path;
     std::string bg, light_rig, exprs, maps, hide, pose_id, hair_style, preset_id, faces, faceside, brows, groom, beard_style, bgroom, ids, sliders, gbody, makeup, acc, asym, genitals;
+    bool occ_mesh = false;
     float hair_len = 1.0f, hair_density = 1.0f;
     bool fibres = false;
     bool brow_fibres = true; // brow_fibres=0: keep the ribbon brows under fibres=1 (ADR-1621)
@@ -251,6 +252,7 @@ int main(int argc, char** argv) {
         else if (k == "expr") exprs = v;
         else if (k == "wrinkles") wrinkles = f;
         else if (k == "maps") maps = v;
+        else if (k == "occ_mesh") occ_mesh = f != 0; // keep the stepped eye-occlusion shells (ADR-1623)
         else if (k == "hide") hide = "," + v + ","; // part-name prefixes to skip, comma separated
         else if (k == "w") W = int(f);
         else if (k == "h") H = int(f);
@@ -642,6 +644,9 @@ int main(int argc, char** argv) {
         }
         hide += hide.empty() ? ",eye_brows,eye_lashes," : "eye_brows,eye_lashes,";
     }
+    // ADR-1623: the screen-space eye occlusion (ADR-1620) replaces the three stepped shells, whose
+    // outer step read as a grey glass band across the iris in close-ups.
+    if (!occ_mesh) hide += hide.empty() ? ",eye_occlusion," : "eye_occlusion,";
     if (!maps.empty())
         for (const Texture& t : body.textures) write_ppm(maps + "/" + t.name + ".ppm", int(t.width), int(t.height), t.rgba, 4);
 
@@ -876,7 +881,7 @@ int main(int argc, char** argv) {
                 const std::size_t pi = std::size_t(y * W + x);
                 if (!eye_px[pi]) continue;
                 const float mm = 0.001f / std::max(depth[pi], 1e-3f) * focal * float(H) * 0.5f; // pixels per mm
-                const int up_max = std::max(2, int(std::ceil(3.0f * mm)));
+                const int up_max = std::max(2, int(std::ceil(3.5f * mm)));
                 int up = up_max;
                 for (int k = 1; k <= up_max; ++k)
                     if (y - k < 0 || !eye_px[std::size_t((y - k) * W + x)]) { up = k; break; }
@@ -891,7 +896,7 @@ int main(int argc, char** argv) {
                 }
                 const float tu = std::clamp(float(up) / float(up_max), 0.0f, 1.0f);
                 const float su = tu * tu * (3 - 2 * tu);
-                const float occ = (1.0f - 0.6f * (1.0f - su)) * (1.0f - 0.45f * (1.0f - near));
+                const float occ = (1.0f - 0.7f * (1.0f - su)) * (1.0f - 0.5f * (1.0f - near));
                 const Vec3 tint{1.0f - 0.0f * occ, 0.86f + 0.14f * occ, 0.80f + 0.20f * occ};
                 out[pi] = Vec3{col[pi].x * tint.x, col[pi].y * tint.y, col[pi].z * tint.z} * occ;
             }
@@ -1174,7 +1179,9 @@ int main(int argc, char** argv) {
                             const float nv = std::max(0.0f, math::dot(n, V));
                             const float F = 0.025f + 0.975f * std::pow(1 - nv, 5.0f);
                             dst = refracted(p, n, V, dst) * (1 - F) + spec_sum * ao;
-                        } else
+                        } else if (part.name.starts_with("eye_occlusion")) // ADR-1623: a shade, never a reflector
+                            dst = dst * (1 - alpha) + (c - spec_sum * ao) * alpha;
+                        else
                             dst = dst * (1 - alpha) + (c - spec_sum * ao) * alpha + spec_sum * ao;
                         if (!sss_mask.empty() && sss_mask[pi]) sss_irr[pi] = sss_irr[pi] * (1 - alpha);
                         continue;

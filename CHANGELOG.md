@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC eyes: the review renderer replaces the stepped eye-occlusion shells with stronger screen-space occlusion, which removes a grey band across the iris in close-ups; the caruncle is smaller and tucked into the inner corner (ADR-1623).
 - Export shows its stage and a progress bar in the Export dialog and Background Tasks, and Cancel Export stops it before anything is written, leaving the output folder as it was (`ExportOptions::progress`, ADR-1629).
 - Studio: objects that only have a script or a plugin component get a viewport icon, and a script picks its own glyph with a `--!icon <name>` line (ADR-1628).
 - Studio: the Hair panel shows the hair's live level of detail (head size on screen, share of strands, segments and simulation tier) from what the viewport last drew, through the new `GpuAssetCache::groom_lod` (ADR-1627).

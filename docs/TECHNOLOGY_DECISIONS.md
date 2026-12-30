@@ -18073,3 +18073,20 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** `export: progress reports each stage and a cancel before writing leaves the folder untouched (ADR-1629)` in tests/export/export_tests.cpp checks that a cancelled export fails with Cancelled and creates no folder, that a full export ends in Finishing with a fraction of at least 0.97 and is no longer cancellable, that a cancelled re-export leaves the previous pack's time and export.json unchanged, and that the fraction never falls from stage to stage.
 
 **Consequences:** Exports can be stopped during their long reading, compression and checking stages. Writing the pack, copying the player and compiling the shader cache cannot be interrupted; the shader stage has no item count, so its part of the bar does not move until it ends.
+
+### ADR-1623: Eye close-ups: screen-space occlusion replaces the stepped shells, tucked caruncle
+
+**Status:** Accepted
+
+**Context:** In a `leading_female` eye macro with strand lashes (ADR-1622), a grey glassy band covered the upper third of the eye. Its hard lower edge crossed the iris. Hiding parts showed it was the three stacked eye-occlusion shells (ADR-0618). Their outer step (alpha 0.12 to 0, 3.4 mm from the margin) reads as an edge at macro scale. They also double the screen-space eye occlusion that `mimic_look` has had since ADR-1620. Separately, the caruncle sat 1.35 mm into the eye as a 0.55 mm-high pink dome, so it looked like a bead resting on the sclera rather than tissue filling the inner canthus.
+
+**Decision:**
+- `mimic_look` hides the `eye_occlusion*` shells by default (`occ_mesh=1` keeps them). The continuous screen-space occlusion now darkens up to 70 % under the upper lid (was 60 %) over 3.5 mm (was 3.0) and 50 % at any lid contact (was 45 %). Translucent occlusion layers that are drawn never add specular.
+- The caruncle sits 0.95 mm from the medial rim vertex, is 1.35 × 0.85 mm across and 0.32 mm high (was 1.35 mm in, 1.25 × 0.95, 0.55 high), with colour 0.58/0.27/0.26 (was 0.66/0.32/0.31) and roughness 0.30.
+- The engine's exported occlusion shells are unchanged, so glTF consumers still get MetaHuman-style shells.
+
+**Alternatives considered:** Only removing the shells' specular (tried: the band stayed, since its look comes from the dark step itself). Softening the shells with more bands (more translucent layers, for a shade the review renderer can compute continuously).
+
+**Evidence:** Eye macro (`dist=0.12 tx=0.032`) and eye-strip renders before and after, with `fibres=1`: the band and its edge across the iris are gone, the upper sclera still darkens smoothly toward the lid, and the caruncle reads smaller and tucked in. `gamut_anatomy_tests -tc='*tear*,*caruncle*,*eye*'`: 17 cases, 7,836 assertions pass.
+
+**Consequences:** Review renders no longer match a plain glTF viewer's look of the shells. The lid-to-globe gap of about 1 mm noted in ADR-1602 remains, and the `eye_socket` strip still shows as a thin dark-mauve ring at macro range.
