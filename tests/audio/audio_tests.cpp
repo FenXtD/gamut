@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -988,6 +989,62 @@ TEST_CASE("audio: mix snapshots fade bus changes in and out on top of the mix (A
     CHECK_FALSE(a->snapshot("quiet"));
     std::error_code ec;
     sfs::remove_all(dir, ec);
+}
+
+TEST_CASE("audio: mix snapshots move the shared reverb's decay and damping by their weight (ADR-1647)") {
+    const auto dir = temp_dir("snapshot_reverb");
+    auto a = make_engine(dir);
+    scene::Scene s;
+    a->set_reverb_decay(0.5f);
+    a->set_reverb_damping(0.2f);
+    a->update(s, 0.0f);
+    CHECK(a->acoustics().decay == doctest::Approx(0.5f));
+
+    audio::MixSnapshot cave;
+    cave.reverb_decay = 0.9f;
+    cave.reverb_damping = 0.6f;
+    a->define_snapshot("cave", cave);
+    REQUIRE(a->start_snapshot("cave", 1.0f));
+    a->update(s, 0.5f); // half way
+    CHECK(a->acoustics().decay == doctest::Approx(0.7f));
+    CHECK(a->acoustics().damping == doctest::Approx(0.4f));
+    a->update(s, 0.5f);
+    CHECK(a->acoustics().decay == doctest::Approx(0.9f));
+    CHECK(a->acoustics().damping == doctest::Approx(0.6f));
+    // The user's setting is untouched underneath.
+    CHECK(a->reverb_decay() == doctest::Approx(0.5f));
+
+    // A second snapshot at a lower weight loses; at equal weight the longer tail wins, in either
+    // start order. One that sets only the decay leaves the damping to the other.
+    audio::MixSnapshot dry;
+    dry.reverb_decay = 0.1f;
+    a->define_snapshot("dry", dry);
+    REQUIRE(a->start_snapshot("dry", 1.0f));
+    a->update(s, 0.25f);
+    CHECK(a->acoustics().decay == doctest::Approx(0.9f));
+    a->update(s, 1.0f);
+    CHECK(a->acoustics().decay == doctest::Approx(0.9f));
+    CHECK(a->acoustics().damping == doctest::Approx(0.6f));
+    a->stop_snapshot("cave", 0.0f);
+    a->update(s, 0.0f);
+    CHECK(a->acoustics().decay == doctest::Approx(0.1f));
+    CHECK(a->acoustics().damping == doctest::Approx(0.2f));
+    REQUIRE(a->start_snapshot("cave", 0.0f));
+    a->update(s, 0.0f);
+    CHECK(a->acoustics().decay == doctest::Approx(0.9f));
+
+    // Out-of-range targets are clamped; stopping everything returns to the user's tail exactly.
+    audio::MixSnapshot wild;
+    wild.reverb_decay = 5.0f;
+    wild.reverb_damping = std::numeric_limits<float>::quiet_NaN();
+    a->define_snapshot("wild", wild);
+    CHECK(a->snapshot("wild")->reverb_decay == doctest::Approx(0.95f));
+    CHECK(a->snapshot("wild")->reverb_damping < 0.0f);
+    a->stop_snapshot("cave", 0.0f);
+    a->stop_snapshot("dry", 0.0f);
+    a->update(s, 0.0f);
+    CHECK(a->acoustics().decay == 0.5f);
+    CHECK(a->acoustics().damping == 0.2f);
 }
 
 TEST_CASE("audio: the reverb convolves with an impulse file or samples and crossfades back (ADR-1297)") {

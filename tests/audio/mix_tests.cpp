@@ -113,6 +113,32 @@ TEST_CASE("audio mix: snapshots round-trip, validate and are defined by apply_mi
     CHECK(audio::capture_mix(**e).snapshots == back->snapshots);
 }
 
+TEST_CASE("audio mix: a snapshot's reverb tail round-trips and validates (ADR-1647)") {
+    audio::Mix m;
+    audio::MixSnapshot cave;
+    cave.reverb_decay = 0.9f;
+    cave.reverb_damping = 0.6f;
+    audio::MixSnapshot dry;
+    dry.reverb_decay = 0.1f; // damping left alone
+    m.snapshots.emplace("cave", cave);
+    m.snapshots.emplace("dry", dry);
+    const json::Value v = audio::mix_to_json(m);
+    CHECK(v["snapshots"]["cave"]["reverb"]["decay"].as_float(0) == doctest::Approx(0.9f));
+    CHECK(v["snapshots"]["dry"]["reverb"].find("damping") == nullptr);
+    auto back = audio::mix_from_json(v);
+    REQUIRE(back.ok());
+    CHECK(back->snapshots.at("cave") == cave);
+    CHECK(back->snapshots.at("dry") == dry);
+    CHECK(audio::mix_to_json(*back) == v);
+    for (const char* bad : {R"({"snapshots": {"p": {"reverb": 1}}})", R"({"snapshots": {"p": {"reverb": {"decay": 0.99}}}})",
+                            R"({"snapshots": {"p": {"reverb": {"damping": -0.5}}}})"}) {
+        CAPTURE(bad);
+        auto j = json::parse(bad);
+        REQUIRE(j.ok());
+        CHECK_FALSE(audio::mix_from_json(*j).ok());
+    }
+}
+
 TEST_CASE("audio mix: the reverb impulse round-trips and rejects a non-string (ADR-1297)") {
     audio::Mix m;
     m.reverb_impulse = "sfx/hall_ir.wav";

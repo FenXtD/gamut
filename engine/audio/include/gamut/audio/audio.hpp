@@ -245,8 +245,11 @@ inline constexpr float kMaxDuckLookahead = 0.25f;
 // changes that fades in and out on top of the mix (a pause menu muffling the world, a slow-motion
 // moment, an interior). Every active snapshot applies at its current weight, and they combine in
 // any order: volumes multiply (blended in decibels, so half way is half the dB change), the lowest
-// low-pass cutoff wins and the highest reverb send wins. The user's bus settings are left alone,
-// so bus_volume() and an options menu keep working while a snapshot plays.
+// low-pass cutoff wins and the highest reverb send wins. A snapshot can also move the shared
+// reverb's decay and damping (ADR-1647): each pulls them from the mix's own value (after reverb
+// zones) towards its target by its weight, and with several the strongest pull wins, so the order
+// they started in does not matter. The user's bus and reverb settings are left alone, so
+// bus_volume(), reverb_decay() and an options menu keep working while a snapshot plays.
 struct BusSnapshot {
     float volume{1.0f};       // multiplies the bus volume, [0, 4]; 1 = no change
     float lowpass{0.0f};      // Hz; 0 = no change, else the bus is filtered at least this much
@@ -255,6 +258,8 @@ struct BusSnapshot {
 };
 struct MixSnapshot {
     std::array<BusSnapshot, kBusCount> buses{};
+    float reverb_decay{-1.0f};   // < 0 = no change, else the tail decay to move to ([0, 0.95])
+    float reverb_damping{-1.0f}; // < 0 = no change, else the tail damping to move to ([0, 1])
     friend bool operator==(const MixSnapshot&, const MixSnapshot&) = default;
 };
 struct SnapshotState {

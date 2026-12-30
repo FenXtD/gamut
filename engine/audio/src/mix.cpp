@@ -107,6 +107,12 @@ Value mix_to_json(const Mix& m) {
                 if (i != 0 && b.reverb_send >= 0.0f) bo.set("reverb_send", b.reverb_send);
                 if (!bo.as_object().empty()) o.set(lower(bus_name(static_cast<Bus>(i))), std::move(bo));
             }
+            if (snap.reverb_decay >= 0.0f || snap.reverb_damping >= 0.0f) { // ADR-1647
+                Value r = Value::object();
+                if (snap.reverb_decay >= 0.0f) r.set("decay", snap.reverb_decay);
+                if (snap.reverb_damping >= 0.0f) r.set("damping", snap.reverb_damping);
+                o.set("reverb", std::move(r));
+            }
             snaps.set(name, std::move(o));
         }
         v.set("snapshots", std::move(snaps));
@@ -168,6 +174,18 @@ Result<Mix> mix_from_json(const Value& v) {
             if (!o.is_object()) return bad("snapshots." + name + " must be an object of buses");
             MixSnapshot snap;
             for (const auto& [key, bo] : o.as_object()) {
+                if (key == "reverb") { // the shared reverb's tail (ADR-1647)
+                    if (!bo.is_object()) return bad("snapshots." + name + ".reverb must be an object");
+                    if (const Value* d = bo.find("decay")) {
+                        snap.reverb_decay = d->as_float(-1.0f);
+                        if (!finite_in(snap.reverb_decay, 0.0f, 0.95f)) return bad("snapshots." + name + ".reverb.decay must be between 0 and 0.95");
+                    }
+                    if (const Value* d = bo.find("damping")) {
+                        snap.reverb_damping = d->as_float(-1.0f);
+                        if (!finite_in(snap.reverb_damping, 0.0f, 1.0f)) return bad("snapshots." + name + ".reverb.damping must be between 0 and 1");
+                    }
+                    continue;
+                }
                 const auto b = parse_bus(key);
                 if (!b) return bad("snapshots." + name + ": unknown bus \"" + key + "\"");
                 if (!bo.is_object()) return bad("snapshots." + name + "." + key + " must be an object");

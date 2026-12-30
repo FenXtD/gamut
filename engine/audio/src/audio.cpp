@@ -470,6 +470,8 @@ struct AudioEngine::Impl {
     std::array<float, kBusCount> snap_gain{1, 1, 1, 1, 1, 1};
     std::array<float, kBusCount> snap_lowpass{};      // Hz, 0 = none
     std::array<float, kBusCount> snap_send{};
+    // Shared reverb targets of the snapshots (ADR-1647): value and weight of the strongest pull.
+    float snap_decay{0}, snap_decay_w{0}, snap_damping{0}, snap_damping_w{0};
     std::array<bool, kBusCount> muted{};
     // Effect graph per bus: group -> splitter; splitter out 0 -> (lpf ->) parent, out 1 ->
     // reverb input (Master has no send: the reverb returns into Master).
@@ -719,9 +721,21 @@ struct AudioEngine::Impl {
             lp[i] = lp_log >= none - 1e-4f ? 0.0f : std::exp2(lp_log);
             send_min[i] = i == 0 ? 0.0f : sm;
         }
-        if (gain == snap_gain && lp == snap_lowpass && send_min == snap_send) return false;
+        // Reverb (ADR-1647): the heaviest weight wins; at equal weight the longer, darker tail.
+        float dv = 0, dw = 0, mv = 0, mw = 0;
+        for (const ActiveSnapshot& a : snaps) {
+            const auto it = snapshot_defs.find(a.name);
+            if (it == snapshot_defs.end() || a.weight <= 0.0f) continue;
+            const MixSnapshot& m = it->second;
+            if (m.reverb_decay >= 0.0f && (a.weight > dw || (a.weight == dw && m.reverb_decay > dv))) dv = m.reverb_decay, dw = a.weight;
+            if (m.reverb_damping >= 0.0f && (a.weight > mw || (a.weight == mw && m.reverb_damping > mv)))
+                mv = m.reverb_damping, mw = a.weight;
+        }
+        const bool reverb_same = dv == snap_decay && dw == snap_decay_w && mv == snap_damping && mw == snap_damping_w;
+        if (gain == snap_gain && lp == snap_lowpass && send_min == snap_send && reverb_same) return false;
         const bool gain_moved = gain != snap_gain;
         snap_gain = gain, snap_lowpass = lp, snap_send = send_min;
+        snap_decay = dv, snap_decay_w = dw, snap_damping = mv, snap_damping_w = mw;
         if (gain_moved)
             for (std::size_t i = 0; i < kBusCount; ++i) apply_bus(static_cast<Bus>(i));
         return true;
@@ -968,11 +982,13 @@ struct AudioEngine::Impl {
             if (ac.applied_send[i] != eff_send && (moved(ac.applied_send[i], eff_send) || eff_send == send[i])) apply_send(i);
         }
         ac.decay = decay + (ac.zone_decay - decay) * ac.zone_w;
+        if (snap_decay_w > 0.0f) ac.decay += (snap_decay - ac.decay) * snap_decay_w; // ADR-1647
         if (ac.decay != ac.applied_decay && (std::abs(ac.decay - ac.applied_decay) > 0.002f || ac.decay == decay)) {
             ac.applied_decay = ac.decay;
             if (reverb_ok) reverb_node.dsp.set_decay(ac.decay);
         }
         ac.damping = damping + (ac.zone_damping - damping) * ac.zone_w;
+        if (snap_damping_w > 0.0f) ac.damping += (snap_damping - ac.damping) * snap_damping_w;
         if (ac.damping != ac.applied_damping) {
             ac.applied_damping = ac.damping;
             if (reverb_ok) reverb_node.dsp.set_damping(ac.damping);
@@ -1616,6 +1632,8 @@ void AudioEngine::define_snapshot(std::string_view name, const MixSnapshot& snap
         b.reverb_send = std::isfinite(b.reverb_send) ? (b.reverb_send < 0.0f ? -1.0f : std::min(b.reverb_send, 1.0f)) : -1.0f;
     }
     c.buses[0].reverb_send = -1.0f; // Master has no send
+    c.reverb_decay = std::isfinite(c.reverb_decay) && c.reverb_decay >= 0.0f ? std::min(c.reverb_decay, 0.95f) : -1.0f;
+    c.reverb_damping = std::isfinite(c.reverb_damping) && c.reverb_damping >= 0.0f ? std::min(c.reverb_damping, 1.0f) : -1.0f;
     impl_->snapshot_defs.insert_or_assign(std::string(name), c);
     if (impl_->combine_snapshots()) impl_->refresh_effects();
 }

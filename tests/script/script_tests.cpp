@@ -1773,6 +1773,16 @@ return { missing, ok, w, audio.snapshot_weight("pause") }
     CHECK(def->buses[static_cast<std::size_t>(audio::Bus::Music)].lowpass == doctest::Approx(800.0f));
     CHECK(def->buses[static_cast<std::size_t>(audio::Bus::Sfx)].reverb_send == doctest::Approx(0.5f));
     REQUIRE_FALSE(host->eval("audio.define_snapshot('x', { Radio = {} })", &s).ok());
+    // ADR-1647: a snapshot can also move the shared reverb's tail.
+    REQUIRE(host->eval("audio.define_snapshot('cave', { reverb = { decay = 0.9, damping = 0.6 }, Sfx = { reverb_send = 0.7 } })", &s).ok());
+    const auto cave = (*a)->snapshot("cave");
+    REQUIRE(cave);
+    CHECK(cave->reverb_decay == doctest::Approx(0.9f));
+    CHECK(cave->reverb_damping == doctest::Approx(0.6f));
+    CHECK(cave->buses[static_cast<std::size_t>(audio::Bus::Sfx)].reverb_send == doctest::Approx(0.7f));
+    REQUIRE(host->eval("audio.define_snapshot('dry', { Reverb = { decay = 0.1 } })", &s).ok());
+    CHECK((*a)->snapshot("dry")->reverb_damping < 0.0f);
+    REQUIRE_FALSE(host->eval("audio.define_snapshot('x', { reverb = 3 })", &s).ok());
     auto bad = host->eval("audio.set_volume('Nope', 1)", &s);
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("unknown audio bus") != std::string::npos);

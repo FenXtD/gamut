@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Audio: mix snapshots can move the shared reverb's decay and damping by their weight, from C++, the project mix (`"reverb": {"decay", "damping"}`) and `audio.define_snapshot(name, { reverb = {...} })`, so a cave or underwater snapshot lengthens or darkens the tail and fades back (ADR-1647).
 - MIMIC wardrobe: garments follow the skin's pose correctives, on the CPU and through the run-time network a saved character carries, so raised arms and deep bends no longer push the corrected skin through the cloth (T pose: 626 to 99 garment vertices inside on the office outfit) (ADR-1701).
 - MIMIC skin: bare lips pale toward a soft border set off by the white roll, instead of reading as an outline drawn in lipstick (ADR-1902).
 - MIMIC soft tissue: `gamut body --soft-tissue` (with `--physique`) adds breast and buttock jiggle joints and bakes the character's simulated tissue into every exported clip, so walks, runs and landings show it in any glTF player; clips read back from a GLB keep only the joints they animate, so face clips stay layers (ADR-1752).

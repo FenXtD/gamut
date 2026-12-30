@@ -400,7 +400,7 @@ Buses are `"Master"`, `"Music"`, `"Sfx"`, `"Ui"`, `"Ambient"` and `"Voice"`. Wit
 - `audio.reverb_impulse() -> string`: the impulse clip, `""` for the algorithmic reverb.
 - `audio.set_ducking(target, trigger?, {depth, attack, release, lookahead}?)`: turns `target` down while `trigger` plays; a nil trigger removes it. `lookahead` (seconds, up to 0.25) holds back sounds started on `trigger` so the ducking begins first.
 - `audio.ducking(target) -> {trigger, depth, attack, release, gain}?`
-- `audio.define_snapshot(name, {[bus] = {volume?, lowpass?, reverb_send?}})`: defines or replaces a mix snapshot; `volume` multiplies the bus (0..4), `lowpass` filters it at least that much (Hz), `reverb_send` sends at least that much. The project mix can define them too.
+- `audio.define_snapshot(name, {[bus] = {volume?, lowpass?, reverb_send?}})`: defines or replaces a mix snapshot; `volume` multiplies the bus (0..4), `lowpass` filters it at least that much (Hz), `reverb_send` sends at least that much. An optional `reverb = {decay?, damping?}` key moves the shared reverb's tail towards those values by the snapshot's weight (decay 0..0.95, damping 0..1; the strongest snapshot wins). The project mix can define them too.
 - `audio.start_snapshot(name, fade?) -> boolean`: fades a snapshot in over `fade` seconds (default 0.5, 0 = at once); false when it is not defined. Active snapshots combine and leave the bus settings above unchanged.
 - `audio.stop_snapshot(name, fade?)`: fades it back out.
 - `audio.snapshot_weight(name) -> number`: how far it is faded in, 0 to 1.

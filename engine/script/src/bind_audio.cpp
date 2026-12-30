@@ -290,8 +290,9 @@ int audio_ducking(lua_State* L) {
     return 1;
 }
 
-// audio.define_snapshot(name, { music = { volume =, lowpass =, reverb_send = }, ... }) (ADR-1238):
-// defines or replaces a mix snapshot; buses not listed are left unchanged by it.
+// audio.define_snapshot(name, { music = { volume =, lowpass =, reverb_send = }, ...,
+//                              reverb = { decay =, damping = } }) (ADR-1238, ADR-1647):
+// defines or replaces a mix snapshot; buses and reverb fields not listed are left unchanged by it.
 int audio_define_snapshot(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
@@ -299,6 +300,16 @@ int audio_define_snapshot(lua_State* L) {
     lua_pushnil(L);
     while (lua_next(L, 2) != 0) {
         if (lua_type(L, -2) != LUA_TSTRING) luaL_error(L, "audio.define_snapshot: keys are bus names");
+        if (const std::string_view key = lua_tostring(L, -2); key == "reverb" || key == "Reverb") {
+            if (!lua_istable(L, -1)) luaL_error(L, "audio.define_snapshot: reverb takes a table { decay, damping }");
+            lua_getfield(L, -1, "decay");
+            if (!lua_isnil(L, -1)) snap.reverb_decay = static_cast<float>(luaL_checknumber(L, -1));
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "damping");
+            if (!lua_isnil(L, -1)) snap.reverb_damping = static_cast<float>(luaL_checknumber(L, -1));
+            lua_pop(L, 2);
+            continue;
+        }
         const audio::Bus b = check_bus(L, -2, audio::Bus::Master);
         if (!lua_istable(L, -1)) luaL_error(L, "audio.define_snapshot: each bus takes a table { volume, lowpass, reverb_send }");
         audio::BusSnapshot& bs = snap.buses[static_cast<std::size_t>(b)];
