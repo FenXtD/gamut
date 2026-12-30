@@ -366,3 +366,43 @@ TEST_CASE("HDR-FLIP: sequences share one exposure range and a temporal term (ADR
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("frame 2") != std::string::npos);
 }
+
+TEST_CASE("one frame's FLIP split into row bands matches a single pass bit for bit (ADR-1645)") {
+    const Image ref = scene(120, 410, 0.7f);
+    Image test = noisy(box_blur(ref), 6, 9);
+    // A sharp defect straddling where the 2- and 3-band splits fall, so the halo matters.
+    for (std::uint32_t y = 195; y < 215; ++y)
+        for (std::uint32_t x = 30; x < 50; ++x) test.pixels[(std::size_t(y) * 120 + x) * 4] = 255;
+    for (const float ppd : {0.0f, 20.0f, 140.0f}) {
+        CompareOptions one;
+        one.threads = 1;
+        one.keep_maps = true;
+        one.pixels_per_degree = ppd;
+        auto base = compare_images(ref, test, one);
+        REQUIRE(base.ok());
+        for (const std::uint32_t threads : {2u, 3u, 7u, 64u}) {
+            CompareOptions many = one;
+            many.threads = threads;
+            auto r = compare_images(ref, test, many);
+            REQUIRE(r.ok());
+            CHECK(r->flip_map == base->flip_map);
+            CHECK(r->flip_mean == base->flip_mean);
+            CHECK(r->ssim == base->ssim);
+        }
+    }
+    // HDR exposures split into bands when there are more threads than exposures.
+    const ImageF hdr_ref = hdr_scene(64, 300), hdr_test = hdr_scene(64, 300, 10.0f, 0.2f);
+    CompareOptions two;
+    two.threads = 1;
+    two.keep_maps = true;
+    two.hdr_start_exposure = -2.0f;
+    two.hdr_stop_exposure = 0.0f;
+    two.hdr_exposures = 2;
+    auto hdr_base = compare_images_hdr(hdr_ref, hdr_test, two);
+    REQUIRE(hdr_base.ok());
+    two.threads = 6;
+    auto hdr_banded = compare_images_hdr(hdr_ref, hdr_test, two);
+    REQUIRE(hdr_banded.ok());
+    CHECK(hdr_banded->flip_map == hdr_base->flip_map);
+    CHECK(hdr_banded->worst_exposure == hdr_base->worst_exposure);
+}

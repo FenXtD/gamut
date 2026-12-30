@@ -32,7 +32,8 @@ struct CompareOptions {
     float visible_flip{0.1f};   // a pixel whose FLIP error exceeds this counts as a visible difference
     bool keep_maps{false};      // keep the per-pixel FLIP map (for heatmaps)
     // Worker threads: 0 = one per hardware thread, 1 = run on the calling thread only. Frames are
-    // scored in parallel and SSIM runs beside FLIP; results are identical for any thread count.
+    // scored in parallel, SSIM runs beside FLIP, and threads left over split one frame's FLIP into
+    // row bands (ADR-1645); results are bit-identical for any thread count.
     std::uint32_t threads{0};
     // HDR comparisons only (compare_images_hdr): the exposure sweep in stops. When either end is
     // not finite, FLIP's rule picks it from the reference (brightest pixel to median); a sequence

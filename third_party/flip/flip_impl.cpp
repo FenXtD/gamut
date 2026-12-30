@@ -26,18 +26,56 @@
 
 namespace gamut_flip {
 
-// LDR-FLIP of two linear-RGB images in [0, 1] (3 floats per pixel), at the given pixels per degree.
-std::vector<float> ldr_error_map(const float* reference, const float* test, int width, int height, float ppd) {
+// Rows above and below a band that LDR-FLIP reads when filtering it: the larger of the spatial
+// (colour) and feature (edge/point) filter radii at this viewing condition.
+int ldr_halo_rows(float ppd) {
+    const int spatial = FLIP::calculateSpatialFilterRadius(ppd);
+    const int feature = int(std::ceil(3.0f * 0.5f * FLIP::FLIPConstants.gw * ppd));
+    return std::max(spatial, feature);
+}
+
+namespace {
+
+// LDR-FLIP of rows [y0, y1) of the image, evaluated on rows [y0 - halo, y1 + halo) clipped to the
+// image, written into `out` (the full-size map).
+void ldr_band(const float* reference, const float* test, int width, int height, float ppd, int y0, int y1, int halo, float* out) {
+    const int top = std::max(0, y0 - halo), bottom = std::min(height, y1 + halo);
+    const std::size_t offset = static_cast<std::size_t>(top) * static_cast<std::size_t>(width) * 3;
     FLIP::Parameters parameters;
     parameters.PPD = ppd;
     FLIP::image<FLIP::color3> ref, tst;
-    ref.setPixels(reference, width, height);
-    tst.setPixels(test, width, height);
-    FLIP::image<float> map(width, height, 0.0f);
+    ref.setPixels(reference + offset, width, bottom - top);
+    tst.setPixels(test + offset, width, bottom - top);
+    FLIP::image<float> map(width, bottom - top, 0.0f);
     FLIP::evaluate(ref, tst, false, parameters, map);
+    for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < width; ++x) out[static_cast<std::size_t>(y) * width + x] = map.get(x, y - top);
+}
+
+} // namespace
+
+// LDR-FLIP of two linear-RGB images in [0, 1] (3 floats per pixel), at the given pixels per degree.
+// With threads > 1 the image is split into row bands, each evaluated with a halo of the filter
+// radius on its own thread. FLIP's filters clamp only at the image's edges and every pixel reads
+// the same inputs in the same order either way, so the map is bit-identical to a single pass.
+std::vector<float> ldr_error_map(const float* reference, const float* test, int width, int height, float ppd, unsigned threads) {
     std::vector<float> out(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x) out[static_cast<std::size_t>(y) * width + x] = map.get(x, y);
+    const int halo = ldr_halo_rows(ppd);
+    // A band shorter than its halo would spend most of its work on rows it throws away.
+    const int min_rows = std::max(16, 2 * halo);
+    const int bands = std::max(1, std::min<int>(static_cast<int>(threads), height / min_rows));
+    if (bands <= 1) {
+        ldr_band(reference, test, width, height, ppd, 0, height, 0, out.data());
+        return out;
+    }
+    std::vector<std::thread> pool;
+    pool.reserve(static_cast<std::size_t>(bands));
+    for (int b = 0; b < bands; ++b) {
+        const int y0 = static_cast<int>(static_cast<long long>(height) * b / bands);
+        const int y1 = static_cast<int>(static_cast<long long>(height) * (b + 1) / bands);
+        pool.emplace_back([=, &out] { ldr_band(reference, test, width, height, ppd, y0, y1, halo, out.data()); });
+    }
+    for (auto& t : pool) t.join();
     return out;
 }
 
@@ -87,6 +125,8 @@ std::vector<float> hdr_error_map(const float* reference, const float* test, int 
         std::vector<int> index;
     };
     const unsigned workers = std::max(1u, std::min<unsigned>(threads, static_cast<unsigned>(exposures)));
+    // Threads left over when there are fewer exposures than threads split each exposure into bands.
+    const unsigned bands = std::max(1u, threads / workers);
     std::vector<Running> running(workers);
     const auto run = [&](unsigned worker, int i) {
         FLIP::image<FLIP::color3> r(width, height), t(width, height);
@@ -99,8 +139,15 @@ std::vector<float> hdr_error_map(const float* reference, const float* test, int 
         t.toneMap("aces");
         r.clamp();
         t.clamp();
-        FLIP::image<float> map(width, height, 0.0f);
-        map.LDR_FLIP(r, t, ppd);
+        std::vector<float> r_rgb(n * 3), t_rgb(n * 3);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const std::size_t p = (static_cast<std::size_t>(y) * width + x) * 3;
+                const FLIP::color3 rc = r.get(x, y), tc = t.get(x, y);
+                r_rgb[p] = rc.x, r_rgb[p + 1] = rc.y, r_rgb[p + 2] = rc.z;
+                t_rgb[p] = tc.x, t_rgb[p + 1] = tc.y, t_rgb[p + 2] = tc.z;
+            }
+        const std::vector<float> map = ldr_error_map(r_rgb.data(), t_rgb.data(), width, height, ppd, bands);
         auto& acc = running[worker];
         if (acc.error.empty()) {
             acc.error.assign(n, -1.0f);
@@ -109,7 +156,7 @@ std::vector<float> hdr_error_map(const float* reference, const float* test, int 
         for (int y = 0; y < height; ++y)
             for (int x = 0; x < width; ++x) {
                 const std::size_t p = static_cast<std::size_t>(y) * width + x;
-                const float e = map.get(x, y);
+                const float e = map[p];
                 if (e > acc.error[p] || (e == acc.error[p] && i < acc.index[p])) {
                     acc.error[p] = e;
                     acc.index[p] = i;

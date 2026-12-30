@@ -12,7 +12,7 @@
 #include <thread>
 
 namespace gamut_flip {
-std::vector<float> ldr_error_map(const float* reference, const float* test, int width, int height, float ppd);
+std::vector<float> ldr_error_map(const float* reference, const float* test, int width, int height, float ppd, unsigned threads);
 float pixels_per_degree(float distance_m, float resolution_x, float width_m);
 void magma(float value, float rgb[3]);
 bool hdr_exposure_range(const float* reference, int width, int height, float& start, float& stop);
@@ -129,6 +129,13 @@ float pixels_per_degree(float distance_m, float resolution_x, float monitor_widt
 }
 
 namespace {
+
+// Threads FLIP may use for one image: row bands for LDR, exposures (then bands) for HDR. SSIM runs
+// beside it on one more thread unless the caller asked for a single thread; it is far cheaper
+// than FLIP, so FLIP is not given one thread fewer for it.
+unsigned flip_threads(const CompareOptions& options) {
+    return options.threads == 0 ? std::max(1u, std::thread::hardware_concurrency()) : options.threads;
+}
 
 float default_ppd(const CompareOptions& options) {
     return options.pixels_per_degree > 0 ? options.pixels_per_degree : gamut_flip::pixels_per_degree(0.7f, 3840.0f, 0.7f);
@@ -304,13 +311,11 @@ Status check_sizes(std::uint32_t rw, std::uint32_t rh, std::size_t rsize, std::u
 
 // HDR comparison of sanitised linear RGB with a fixed exposure range.
 ImageComparison compare_hdr_rgb(const std::vector<float>& ref, const std::vector<float>& test, std::uint32_t w, std::uint32_t h,
-                                const ExposureRange& range, const CompareOptions& options) {
+                                const ExposureRange& range, const CompareOptions& options, unsigned threads, bool ssim_beside) {
     const float mid = 0.5f * (range.start + range.stop);
     const Image ref_proxy = aces_proxy(ref, w, h, mid), test_proxy = aces_proxy(test, w, h, mid);
     std::future<std::vector<float>> ssim_job;
-    if (options.threads != 1) ssim_job = std::async(std::launch::async, [&] { return ssim_map(ref_proxy, test_proxy); });
-    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    const unsigned threads = options.threads == 0 ? hw : options.threads;
+    if (ssim_beside) ssim_job = std::async(std::launch::async, [&] { return ssim_map(ref_proxy, test_proxy); });
     std::vector<int> worst;
     std::vector<float> flip = gamut_flip::hdr_error_map(ref.data(), test.data(), int(w), int(h), default_ppd(options), range.start,
                                                         range.stop, int(range.count), threads, &worst);
@@ -331,18 +336,27 @@ ImageComparison compare_hdr_rgb(const std::vector<float>& ref, const std::vector
 
 } // namespace
 
-Result<ImageComparison> compare_images(const Image& reference, const Image& test, const CompareOptions& options) {
+namespace {
+
+Result<ImageComparison> compare_ldr(const Image& reference, const Image& test, const CompareOptions& options, unsigned threads,
+                                    bool ssim_beside) {
     if (auto st = check_sizes(reference.width, reference.height, reference.pixels.size(), test.width, test.height, test.pixels.size()); !st)
         return st.error();
     const int w = static_cast<int>(reference.width), h = static_cast<int>(reference.height);
     // SSIM only reads the inputs, so it can run beside FLIP on another thread.
     std::future<std::vector<float>> ssim_job;
-    if (options.threads != 1) ssim_job = std::async(std::launch::async, [&] { return ssim_map(reference, test); });
+    if (ssim_beside) ssim_job = std::async(std::launch::async, [&] { return ssim_map(reference, test); });
     const auto ref_lin = linear_rgb(reference), test_lin = linear_rgb(test);
-    std::vector<float> flip = gamut_flip::ldr_error_map(ref_lin.data(), test_lin.data(), w, h, default_ppd(options));
+    std::vector<float> flip = gamut_flip::ldr_error_map(ref_lin.data(), test_lin.data(), w, h, default_ppd(options), threads);
     snap_residue(flip, reference.pixels == test.pixels);
     const auto ssim = ssim_job.valid() ? ssim_job.get() : ssim_map(reference, test);
     return pool_metrics(reference, test, std::move(flip), ssim, options);
+}
+
+} // namespace
+
+Result<ImageComparison> compare_images(const Image& reference, const Image& test, const CompareOptions& options) {
+    return compare_ldr(reference, test, options, flip_threads(options), options.threads != 1);
 }
 
 Result<ImageComparison> compare_images_hdr(const ImageF& reference, const ImageF& test, const CompareOptions& options) {
@@ -353,7 +367,7 @@ Result<ImageComparison> compare_images_hdr(const ImageF& reference, const ImageF
     const std::vector<float>* tests[] = {&tst};
     auto range = exposure_range(options, refs, tests, reference.width, reference.height);
     if (!range) return range.error();
-    return compare_hdr_rgb(ref, tst, reference.width, reference.height, *range, options);
+    return compare_hdr_rgb(ref, tst, reference.width, reference.height, *range, options, flip_threads(options), options.threads != 1);
 }
 
 Image flip_heatmap(const ImageComparison& c) {
@@ -380,7 +394,7 @@ double temporal_term(const std::vector<float>& ref_y, const std::vector<float>& 
 }
 
 // Scores `count` frames on worker threads and folds them in order, so the result does not depend
-// on the thread count. `compare(f, options)` scores frame f; `temporal(f)` (f >= 1) returns the
+// on the thread count. `compare(f, flip_threads, ssim_beside)` scores frame f; `temporal(f)` (f >= 1) returns the
 // temporal term into frame f, or an error message.
 template <class Compare, class Temporal>
 Result<SequenceComparison> score_sequence(std::size_t count, const CompareOptions& options, Compare&& compare, Temporal&& temporal) {
@@ -390,17 +404,18 @@ Result<SequenceComparison> score_sequence(std::size_t count, const CompareOption
         std::string temporal_error;
     };
     std::vector<FrameResult> results(count);
+    const unsigned total = flip_threads(options);
+    const std::size_t workers = std::min<std::size_t>(count, total);
+    // Frames run in parallel; threads the frame loop does not use split each frame's FLIP.
+    const unsigned per_frame = std::max(1u, static_cast<unsigned>(total / std::max<std::size_t>(1, workers)));
+    const bool ssim_beside = options.threads != 1;
     const auto score = [&](std::size_t f) {
-        CompareOptions one = options;
-        one.threads = options.threads == 1 ? 1u : 2u; // the frame loop already fills the cores; keep SSIM beside FLIP
-        results[f].cmp = compare(f, one);
+        results[f].cmp = compare(f, per_frame, ssim_beside);
         if (f == 0) return;
         std::string why;
         results[f].temporal = temporal(f, why);
         results[f].temporal_error = std::move(why);
     };
-    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    const std::size_t workers = std::min<std::size_t>(count, options.threads == 0 ? hw : options.threads);
     if (workers <= 1) {
         for (std::size_t f = 0; f < count; ++f) score(f);
     } else {
@@ -449,7 +464,9 @@ Result<SequenceComparison> compare_sequences(std::span<const Image> reference, s
                                              const CompareOptions& options) {
     if (auto st = check_frame_counts(reference.size(), test.size()); !st) return st.error();
     return score_sequence(
-        reference.size(), options, [&](std::size_t f, const CompareOptions& one) { return compare_images(reference[f], test[f], one); },
+        reference.size(), options, [&](std::size_t f, unsigned threads, bool ssim_beside) {
+            return compare_ldr(reference[f], test[f], options, threads, ssim_beside);
+        },
         [&](std::size_t f, std::string& why) {
             if (reference[f].pixels.size() != reference[f - 1].pixels.size() || test[f].pixels.size() != test[f - 1].pixels.size() ||
                 reference[f].pixels.size() != test[f].pixels.size()) {
@@ -488,8 +505,8 @@ Result<SequenceComparison> compare_sequences_hdr(std::span<const ImageF> referen
     const float mid = 0.5f * (range->start + range->stop);
     const auto proxy_luma = [&](const std::vector<float>& rgb) { return linear_luma(aces_proxy(rgb, w, h, mid)); };
     return score_sequence(
-        count, options, [&](std::size_t f, const CompareOptions& one) -> Result<ImageComparison> {
-            return compare_hdr_rgb(ref[f], tst[f], w, h, *range, one);
+        count, options, [&](std::size_t f, unsigned threads, bool ssim_beside) -> Result<ImageComparison> {
+            return compare_hdr_rgb(ref[f], tst[f], w, h, *range, options, threads, ssim_beside);
         },
         [&](std::size_t f, std::string&) {
             return temporal_term(proxy_luma(ref[f]), proxy_luma(ref[f - 1]), proxy_luma(tst[f]), proxy_luma(tst[f - 1]));

@@ -18291,3 +18291,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** The player still captures LDR frames, so HDR inputs come from other renderers or tools until it can write pre-tone-map captures. HDR comparisons cost one LDR-FLIP per exposure, spread over the available cores.
 
+
+### ADR-1645: One frame's FLIP split into row bands
+
+**Status:** Accepted
+
+**Context:** ADR-1224 scores frames in parallel and runs SSIM beside FLIP, but a single image still ran FLIP itself on one thread. Comparing one large frame, or one HDR exposure (ADR-1644), left the other cores idle, and FLIP is the most expensive part of `gamut compare`.
+
+**Decision:** `ldr_error_map` in third_party/flip/flip_impl.cpp cuts the image into horizontal bands. Each band is computed with a halo of rows above and below that covers the widest FLIP filter (the spatial CSF radius or the 3-sigma feature filter at the given pixels per degree), and only the band's own rows are kept, so every pixel sees exactly the neighbourhood it would see in a single pass. Bands are at least max(16, 2 x halo) rows. `compare_images` gives FLIP every worker thread; sequences and HDR sweeps give each frame or exposure the threads left over after one per frame (`max(1, threads / workers)`).
+
+**Alternatives considered:** Tiling in two dimensions (more halo overhead for the same parallelism on wide frames); running FLIP's own image operations with OpenMP (the vendored FLIP has no OpenMP build here and would not keep the deterministic order); a GPU FLIP (larger change, and the CLI must work without a GPU).
+
+**Evidence:** New case in tests/render/image_compare_tests.cpp, "one frame's FLIP split into row bands matches a single pass bit for bit": a 120x410 image at 0, 20 and 140 pixels per degree with 2, 3, 7 and 64 threads, plus a 64x300 HDR pair with 2 exposures on 6 threads, gives FLIP maps and scores bit-identical to `threads = 1`. On the 2-core sandbox, `gamut compare` of a 1920x1080 PNG pair (dev Debug build; FLIP is always built -O2) took 6.19 s and 6.15 s with `--threads 1` and 5.20 s and 5.07 s with `--threads 2`, with identical text output. The rest of the time is PNG decode and SSIM in the Debug build.
+
+**Consequences:** A single large frame now uses every core for FLIP. Each band recomputes its halo rows, so very small bands cost extra work; the minimum band height bounds that. Results do not depend on the thread count.
