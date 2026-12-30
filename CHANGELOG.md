@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Vertex snap (hold V in Studio) also lands on edge midpoints and quad face centres when no corner is within reach (ADR-1542).
 - The built-in foliage impostor shader now compiles on a worker when asynchronous loading starts, like the terrain, eye and wrinkle shaders, so the first impostor bake no longer stalls a frame on it (ADR-1541).
 - Aseprite sprite sheets exported with Split Layers import one clip per layer and tag (`Body/run`) instead of mixing every layer's frames into one clip; frames left out by Ignore Empty are skipped with a warning (ADR-1539).
 - Player: the `r.debug_view` console variable switches the renderer's debug views in a running game (`+set r.debug_view wireframe`, or from the developer console: wireframe, overdraw, lod, base_color, normals, roughness, metallic, lighting_only, texel_density, lit), and the view is kept across quality changes (ADR-1538).

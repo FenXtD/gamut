@@ -3381,7 +3381,11 @@ public:
     void set_vertex_snap(bool held) noexcept { vertex_snap_held_ = held; }
     [[nodiscard]] bool vertex_snap_held() const noexcept { return vertex_snap_held_; }
     // Mesh vertex (world space) of an unselected object nearest `pixel`, if one is within
-    // `radius` pixels; nearer the camera wins a tie.
+    // `radius` pixels; nearer the camera wins a tie. With no vertex in reach, the nearest edge
+    // midpoint (a quad's diagonal gives its centre, ADR-1542).
+    struct SnapPoints {
+        std::vector<math::Vec3> vertices, midpoints;
+    };
     [[nodiscard]] std::optional<math::Vec3> vertex_snap_target(math::Vec2 pixel, math::Vec2 viewport_size,
                                                                float radius = kVertexSnapPixels);
     // Surface snapping (ADR-0960, Unity's Ctrl+Shift drag): while a Move drag runs with it held,
@@ -4900,10 +4904,11 @@ private:
     bool gizmo_consumed_click_{false}; // the current left click started a gizmo drag
     bool vertex_snap_held_{false};
     std::optional<math::Vec3> vertex_snap_point_;
-    // Unique local-space vertex positions per mesh ("prim:cube", "<uuid>#<mesh>"), loaded on the
-    // first vertex snap against it; empty for meshes that could not be read.
-    std::unordered_map<std::string, std::vector<math::Vec3>> snap_vertices_;
-    const std::vector<math::Vec3>& snap_vertices(scene::Entity e);
+    // Unique local-space vertex positions and edge midpoints (ADR-1542) per mesh ("prim:cube",
+    // "<uuid>#<mesh>"), loaded on the first vertex snap against it; empty for meshes that could
+    // not be read.
+    std::unordered_map<std::string, SnapPoints> snap_vertices_;
+    const SnapPoints& snap_vertices(scene::Entity e);
     bool surface_snap_held_{false};
     struct SnapTriangles {
         std::vector<math::Vec3> positions;

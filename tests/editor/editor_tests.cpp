@@ -2078,6 +2078,13 @@ TEST_CASE("editor: vertex snapping puts the dragged pivot on another object's ve
     // Nothing within the radius in empty space, and the moving cube's own corners never count.
     CHECK_FALSE(ed.vertex_snap_target(gizmo_px(ed, {1.5f, 3.0f, 0}), vs).has_value());
     CHECK_FALSE(ed.vertex_snap_target(gizmo_px(ed, {0.5f, 1.0f, 0.5f}), vs).has_value());
+    // Away from any corner, the middle of an edge and the centre of a face (the midpoint of the
+    // face's diagonal) are snap points too (ADR-1542).
+    for (const math::Vec3 middle : {math::Vec3{3.0f, 1.0f, 0.5f}, math::Vec3{3.0f, 0.5f, 0.5f}}) {
+        const auto mid = ed.vertex_snap_target(gizmo_px(ed, middle) + math::Vec2{1, 1}, vs);
+        REQUIRE(mid.has_value());
+        CHECK(math::length(*mid - middle) < 1e-4f);
+    }
 
     // Grab the X arrow, hold V and drag onto the corner: the pivot lands on it in all axes.
     const std::size_t depth = ed.undo_stack().size();

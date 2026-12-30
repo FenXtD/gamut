@@ -16645,3 +16645,17 @@ Evidence: tests/render/gpu_terrain_tests.cpp checks that two built-in shaders (t
 
 Consequences: The first foliage impostor bake no longer compiles on the render thread; scenes without foliage spend one more Background compile when asynchronous loading starts.
 
+### ADR-1542: Vertex snap reaches edge midpoints and quad centres
+
+Status: Accepted
+
+Context: Studio's vertex snap (hold V during a Move drag, ADR-0419 era) offered only mesh corners, so centring a prop on a table edge or a wall panel needed typing coordinates. KNOWN_LIMITATIONS listed edges and face centres as missing. Blender's snap menu offers edge centres and face centres; Unreal's V snaps to vertices only.
+
+Decision: The per-mesh snap cache (`Editor::SnapPoints`) keeps the unique corners and the unique midpoints of every triangle edge. `vertex_snap_target` searches the corners first and only when none lies within the radius searches the midpoints. A quad is two triangles that share a diagonal, so the diagonal's midpoint is the quad's centre and box-like meshes offer face centres without polygon reconstruction.
+
+Alternatives considered: triangle centroids were rejected because a quad's two halves give centroids at no meaningful point; searching corners and midpoints together was rejected because a midpoint near a corner would steal the snap the user aimed at; snapping to the nearest point along an edge needs a separate mode key and was left out.
+
+Evidence: tests/editor/editor_tests.cpp (vertex snapping case) checks that the pointer near a cube's top front edge middle and its front face centre snaps to those points, alongside the existing corner and empty-space checks.
+
+Consequences: Meshes keep about three times as many snap candidates (each capped at 65,536); the corner search is unchanged. Faces that are not quads, such as triangles or n-gons, still have no centre snap.
+
