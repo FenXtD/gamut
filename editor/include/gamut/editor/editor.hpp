@@ -4768,6 +4768,18 @@ private:
         std::string label;
     };
     std::vector<MaterialStep> material_undo_, material_redo_;
+    // ADR-1634: the history of materials opened earlier in this session, kept when another one
+    // opens and given back when it is reopened, as long as the file still holds the state it was
+    // left in. `stamp` orders them so the oldest is dropped past kMaterialParkLimit.
+    struct ParkedMaterialHistory {
+        assets::MaterialAsset saved;
+        std::vector<MaterialStep> undo, redo;
+        std::uint64_t stamp{0};
+    };
+    std::unordered_map<Uuid, ParkedMaterialHistory, UuidHash> material_parked_;
+    std::uint64_t material_park_stamp_{0};
+    void park_material_history();
+    void forget_parked_material(const std::string& path);
     bool material_focused_{false};
     // Saves material_edit_ when it differs from material_saved_ and records one undo step.
     Status commit_material_edit();

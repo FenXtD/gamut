@@ -1686,6 +1686,68 @@ TEST_CASE("editor: Material Editor edits have their own undo and redo") {
     h.frames(2);
 }
 
+TEST_CASE("editor: each material keeps its Material Editor history when another one is opened (ADR-1634)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "MatPark", "MatPark", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    const Entity crate = ed.create_entity(editor::Primitive::Cube);
+    ed.rename(crate, "Crate");
+    ed.select(crate);
+    ed.new_material_for_selection();
+    const Uuid a = ed.editing_material();
+    REQUIRE(ed.edit_material([](assets::MaterialAsset& m) { m.roughness = 0.9f; }));
+    REQUIRE(ed.edit_material([](assets::MaterialAsset& m) { m.metallic = 1.0f; }));
+    REQUIRE(ed.material_undo()); // one done, one undone
+    const Entity barrel = ed.create_entity(editor::Primitive::Cube);
+    ed.rename(barrel, "Barrel");
+    ed.select(barrel);
+    ed.new_material_for_selection();
+    const Uuid b = ed.editing_material();
+    REQUIRE(b != a);
+    CHECK(ed.material_history().steps.empty());
+    REQUIRE(ed.edit_material([](assets::MaterialAsset& m) { m.unlit = true; }));
+
+    // Back to the first material: its done and undone steps return, in place.
+    ed.open_material_editor(a);
+    auto hist = ed.material_history();
+    REQUIRE(hist.steps.size() == 2);
+    CHECK(hist.steps[0] == "Roughness");
+    CHECK(hist.steps[1] == "Metallic");
+    CHECK(hist.position == 1);
+    REQUIRE(ed.material_redo());
+    CHECK(ed.editing_material_values().metallic == doctest::Approx(1.0f));
+    // And the second one's step is still there.
+    ed.open_material_editor(b);
+    hist = ed.material_history();
+    REQUIRE(hist.steps.size() == 1);
+    CHECK(hist.steps[0] == "Unlit");
+    REQUIRE(ed.material_undo());
+    CHECK_FALSE(ed.editing_material_values().unlit);
+
+    // A material changed outside Studio while it was not open loses its kept history.
+    ed.open_material_editor(a);
+    ed.open_material_editor(b);
+    {
+        const auto* rec = ed.assets()->find(a);
+        REQUIRE(rec);
+        const auto file = ed.assets()->source_path(*rec);
+        auto outside = assets::load_material_file(file);
+        REQUIRE(outside);
+        outside->roughness = 0.25f;
+        REQUIRE(assets::save_material_file(file, *outside).ok());
+        sfs::last_write_time(file, sfs::file_time_type::clock::now() + std::chrono::seconds(3));
+    }
+    CHECK(ed.check_asset_changes() >= 1);
+    CHECK(ed.material_can_redo()); // the open material keeps its own
+    ed.open_material_editor(a);
+    CHECK(ed.material_history().steps.empty());
+    CHECK(ed.editing_material_values().roughness == doctest::Approx(0.25f));
+    h.frames(1);
+}
+
 TEST_CASE("editor: tile sets are created from textures and painted in the viewport with undo per stroke") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

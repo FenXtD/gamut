@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: switching materials in the Material Editor no longer throws away the history of the one you leave; each of the last 16 opened materials gets its steps back when reopened, unless its file changed outside Studio (ADR-1634).
 - Nova: sleeker bob with a full fringe ending at the eyes, a longer neck clear of the choker, smaller lenses and a shorter V lower face (ADR-1633).
 - MIMIC skin: natural lips are a muted rose rather than salmon-orange on warm skin (ADR-1632).
 - MIMIC review renderer: the skin normal map is filtered over each pixel's footprint, with Toksvig widening of the specular lobe, so pores no longer glitter on the nose at high map sizes (ADR-1631).

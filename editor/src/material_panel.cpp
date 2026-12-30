@@ -142,6 +142,7 @@ bool Editor::set_editing_material_shader(const Uuid& shader) {
 
 namespace {
 constexpr std::size_t kMaterialUndoLimit = 128;
+constexpr std::size_t kMaterialParkLimit = 16; // materials whose history is kept after switching (ADR-1634)
 } // namespace
 
 std::string material_step_label(const assets::MaterialAsset& before, const assets::MaterialAsset& after) {
@@ -164,6 +165,37 @@ std::string material_step_label(const assets::MaterialAsset& before, const asset
 void Editor::clear_material_history() noexcept {
     material_undo_.clear();
     material_redo_.clear();
+    material_parked_.clear();
+}
+
+void Editor::park_material_history() {
+    if (material_editing_.is_nil()) return;
+    if (material_dirty_) (void)commit_material_edit();
+    if (material_undo_.empty() && material_redo_.empty()) {
+        material_parked_.erase(material_editing_);
+        return;
+    }
+    ParkedMaterialHistory& p = material_parked_[material_editing_];
+    p.saved = material_saved_;
+    p.undo = std::move(material_undo_);
+    p.redo = std::move(material_redo_);
+    p.stamp = ++material_park_stamp_;
+    material_undo_.clear();
+    material_redo_.clear();
+    while (material_parked_.size() > kMaterialParkLimit) {
+        auto oldest = material_parked_.begin();
+        for (auto it = material_parked_.begin(); it != material_parked_.end(); ++it)
+            if (it->second.stamp < oldest->second.stamp) oldest = it;
+        material_parked_.erase(oldest);
+    }
+}
+
+void Editor::forget_parked_material(const std::string& path) {
+    if (!db_) return;
+    std::erase_if(material_parked_, [&](const auto& kv) {
+        const auto* rec = db_->find(kv.first);
+        return !rec || rec->path == path;
+    });
 }
 
 Status Editor::commit_material_edit() {
@@ -276,7 +308,20 @@ void Editor::open_material_editor(const Uuid& asset) {
         m = db_->load_material(asset);
         if (!m) return;
     }
-    if (material_editing_ != asset) clear_material_history();
+    if (material_editing_ != asset) {
+        // Switching keeps the history of the material being left (ADR-1634) and gives back the
+        // reopened one's, unless its file no longer holds the state the history ends at.
+        park_material_history();
+        material_undo_.clear();
+        material_redo_.clear();
+        if (const auto it = material_parked_.find(asset); it != material_parked_.end()) {
+            if (it->second.saved == *m) {
+                material_undo_ = std::move(it->second.undo);
+                material_redo_ = std::move(it->second.redo);
+            }
+            material_parked_.erase(it);
+        }
+    }
     material_editing_ = asset;
     material_edit_ = *m;
     material_saved_ = *m;

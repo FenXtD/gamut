@@ -18136,3 +18136,18 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** Five 400 × 500 strand renders of the Nova face (`fibres=1 size=2048`) stepping through the changes, compared with the reference: a smoother, glossier bob, the fringe ending at the eyes, the choker below the chin and lens size close to the photo.
 
 **Consequences:** Nova's look changes. The earlier face-fit RMS notes in the recipe refer to the previous passes.
+
+### ADR-1634: Each material keeps its Material Editor history for the session
+
+**Status:** Accepted
+
+**Context:** The Material Editor's undo history (ADR-0514, listed in Undo History since ADR-1626) belonged to the open material only. Opening another material cleared it, so tweaking two materials side by side lost every step of the first one as soon as the second was opened.
+
+**Decision:** Opening another material parks the current one's done and undone steps together with the state its file was left in, and reopening it gives them back when the file still resolves to that state. Up to 16 materials are kept (the one left longest ago is dropped first). A file changed outside Studio drops its kept history, as it already did for the open one, and closing the project clears everything.
+
+**Alternatives considered:** One history across every material, which would make Ctrl+Z in the Material Editor change a material that is not on screen; keeping steps in the scene's undo stack, which mixes file writes with scene edits and was rejected by ADR-0514; keeping histories without a limit, which grows with every material a long session touches.
+
+**Evidence:** `editor: each material keeps its Material Editor history when another one is opened (ADR-1634)` in tests/editor/editor_tests.cpp edits two materials, switches between them and checks each gets its own done and undone steps back, then changes the closed one's file outside Studio and checks its kept history is gone while the open one's survives; the existing Material Editor undo tests still pass.
+
+**Consequences:** An instance's history is compared with its resolved values, so editing its parent while the instance is closed drops the instance's kept history rather than risk undoing to values that no longer match.
+

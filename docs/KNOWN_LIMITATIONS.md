@@ -223,7 +223,7 @@ The subsystem table also records strategic dependencies, not just missing featur
 - **Navigation panel (ADR-0570, ADR-1624):** edits the scene's single NavMeshSurface, so there is one agent size per scene. NavLinks and NavArea volumes are placed from presets but moved with the Transform gizmo; there is no link-end gizmo or area painting.
 - **Face panel (ADR-0569):** Preview face needs an Animator on the character; voice clips are silent while editing (they play during Play, ADR-1625), and there are no authored expression poses, expression timeline track or per-blend-shape view.
 - **Hair panel (ADR-0568, ADR-1627):** hair still grows on a procedural head shape sized by Head size, not the character's own scalp; there is no in-panel preview or comb or cut brush, and the live LOD readout follows the last viewport drawn, not a chosen camera.
-- **Material Editor undo (ADR-0514, ADR-1626):** the history covers the open material only; switching materials, closing the project or the file changing outside Studio clears it. Tested on Linux with lavapipe only.
+- **Material Editor undo (ADR-0514, ADR-1626, ADR-1634):** each of the last 16 opened materials keeps its history for the session; closing the project or the file changing outside Studio clears it, and an instance's kept history is also dropped when its parent changed while it was closed (its shown values no longer match). Tested on Linux with lavapipe only.
 
 #### Viewports
 

@@ -543,8 +543,10 @@ std::size_t Editor::apply_asset_changes(const runtime::HotReloadReport& changes)
             if (const auto* open_rec = db_->find(material_editing_); open_rec && open_rec->path == m) {
                 if (material_can_undo() || material_can_redo())
                     notify("Material Editor undo history cleared: " + m + " changed outside Studio");
-                clear_material_history();
+                material_undo_.clear();
+                material_redo_.clear();
             }
+        forget_parked_material(m); // a parked history must not overwrite the outside edit either
         if (show_material_editor_ && db_ && !material_editing_.is_nil() && !material_dirty_)
             if (auto fresh = db_->resolve_material(material_editing_); fresh) {
                 material_edit_ = *fresh;
