@@ -801,6 +801,11 @@ enum class DebugView : std::uint8_t { None, Overdraw, BaseColor, Normals, Roughn
 // The fill colour of the Lod view for a level (linear RGB).
 [[nodiscard]] math::Vec3 lod_view_color(std::uint32_t lod) noexcept;
 [[nodiscard]] std::string_view debug_view_name(DebugView v) noexcept;
+// Settings and console ids (ADR-1538): "lit", "overdraw", "base_color", "normals", "roughness",
+// "metallic", "lighting_only", "wireframe", "lod", "texel_density". parse_debug_view also takes
+// "none" for lit and ignores case; unknown names give nullopt.
+[[nodiscard]] std::string_view debug_view_id(DebugView v) noexcept;
+[[nodiscard]] std::optional<DebugView> parse_debug_view(std::string_view id) noexcept;
 // True for the views that show raw surface data (BaseColor, Normals, Roughness, Metallic).
 [[nodiscard]] constexpr bool is_material_debug_view(DebugView v) noexcept {
     return v == DebugView::BaseColor || v == DebugView::Normals || v == DebugView::Roughness || v == DebugView::Metallic ||

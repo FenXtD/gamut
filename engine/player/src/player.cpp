@@ -857,6 +857,24 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         });
     }
     const cvar::Var* show_fps = cvars.add_bool("r.show_fps", false, "draw frames per second in the corner").value_or(nullptr);
+    // ADR-1538: the renderer's debug views (wireframe, overdraw, LOD colours...), applied between
+    // frames and kept across quality changes.
+    std::optional<render::DebugView> debug_view_request;
+    {
+        std::vector<std::string> ids;
+        for (int i = 0; i <= static_cast<int>(render::DebugView::TexelDensity); ++i)
+            ids.emplace_back(render::debug_view_id(static_cast<render::DebugView>(i)));
+        ids.emplace_back("none");
+        if (cvars.add_string("r.debug_view", "lit", "debug view: lit, wireframe, overdraw, lod, base_color, normals, ...", ids)) {
+            cvar_scope.names.emplace_back("r.debug_view");
+            cvars.on_change("r.debug_view", [&debug_view_request](const cvar::Var& var) {
+                if (const auto v = render::parse_debug_view(var.get_string())) debug_view_request = *v;
+            });
+            // A `+set r.debug_view wireframe` given before the variable existed has applied now.
+            if (const auto* v = cvars.find("r.debug_view"))
+                if (const auto dv = render::parse_debug_view(v->get_string()); dv && *dv != render::DebugView::None) debug_view_request = *dv;
+        }
+    }
     if (audio_engine) {
         for (std::size_t i = 0; i < audio::kBusCount; ++i) {
             const auto bus = static_cast<audio::Bus>(i);
@@ -1113,6 +1131,14 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             }
         }
         // Graphics settings asked for by the game (ADR-0404), applied between frames.
+        if (debug_view_request) { // ADR-1538
+            quality.debug_view = *debug_view_request;
+            render::RenderSettings rs = view->renderer().settings();
+            rs.debug_view = *debug_view_request;
+            view->renderer().set_settings(rs);
+            GAMUT_LOG_INFO("player", "debug view -> {}", render::debug_view_name(*debug_view_request));
+            debug_view_request.reset();
+        }
         {
             auto& g = gameplay::graphics_settings(scene);
             if (g.quit_requested) break;
@@ -1125,6 +1151,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                         tier = t;
                         quality = settings_for(*tier);
                         quality.render_scale = scale; // the scale is its own setting
+                        quality.debug_view = view->renderer().settings().debug_view; // ADR-1538
                         quality = quality.sanitized();
                         GAMUT_LOG_INFO("player", "quality -> {} (asked for by the game)", render::quality_tier_name(*tier));
                     }

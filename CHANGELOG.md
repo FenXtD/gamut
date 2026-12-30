@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Player: the `r.debug_view` console variable switches the renderer's debug views in a running game (`+set r.debug_view wireframe`, or from the developer console: wireframe, overdraw, lod, base_color, normals, roughness, metallic, lighting_only, texel_density, lit), and the view is kept across quality changes (ADR-1538).
 - Rendering: with asynchronous loading on, the built-in terrain, eye and wrinkle shaders compile on a background worker as soon as loading starts, so the first frame showing terrain or a face no longer stalls on a shader compile (ADR-1537).
 - Studio: the Reference Viewer reads the project's files on a worker thread, so opening it or pressing Refresh no longer pauses Studio on large projects; the previous graph stays on screen until the new one is ready (ADR-1536).
 - Assets: binary .glb models list the external textures and buffers they name: Find References, the Reference Viewer, Delete and Trash see them, renaming such a texture rewrites the URI inside the .glb's JSON chunk (binary data kept byte for byte), and a .glb naming files beside it stays with its folder on rename (ADR-1535).

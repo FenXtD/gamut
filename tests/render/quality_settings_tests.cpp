@@ -81,3 +81,19 @@ TEST_CASE("dynamic resolution: a new frame-time target keeps the scale and resta
     dr.set_target_frame_ms(std::numeric_limits<float>::quiet_NaN());
     CHECK(dr.settings().target_frame_ms == doctest::Approx(33.333f).epsilon(0.001));
 }
+
+TEST_CASE("render: debug view ids round-trip for settings and the console (ADR-1538)") {
+    for (int i = 0; i <= static_cast<int>(DebugView::TexelDensity); ++i) {
+        const auto v = static_cast<DebugView>(i);
+        const std::string_view id = debug_view_id(v);
+        CHECK(id.find(' ') == std::string_view::npos);
+        REQUIRE(parse_debug_view(id).has_value());
+        CHECK(*parse_debug_view(id) == v);
+    }
+    CHECK(debug_view_id(DebugView::None) == "lit");
+    CHECK(parse_debug_view("none") == DebugView::None);
+    CHECK(parse_debug_view("Wireframe") == DebugView::Wireframe);
+    CHECK(parse_debug_view("base_color") == DebugView::BaseColor);
+    CHECK_FALSE(parse_debug_view("").has_value());
+    CHECK_FALSE(parse_debug_view("x-ray").has_value());
+}

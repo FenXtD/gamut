@@ -17,6 +17,7 @@
 #include <array>
 #include <limits>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -798,6 +799,36 @@ std::string_view debug_view_name(DebugView v) noexcept {
     case DebugView::TexelDensity: return "texel density";
     }
     return "lit";
+}
+
+namespace {
+constexpr std::array<std::pair<DebugView, std::string_view>, 10> kDebugViewIds{{
+    {DebugView::None, "lit"},
+    {DebugView::Overdraw, "overdraw"},
+    {DebugView::BaseColor, "base_color"},
+    {DebugView::Normals, "normals"},
+    {DebugView::Roughness, "roughness"},
+    {DebugView::Metallic, "metallic"},
+    {DebugView::LightingOnly, "lighting_only"},
+    {DebugView::Wireframe, "wireframe"},
+    {DebugView::Lod, "lod"},
+    {DebugView::TexelDensity, "texel_density"},
+}};
+} // namespace
+
+std::string_view debug_view_id(DebugView v) noexcept {
+    for (const auto& [view, id] : kDebugViewIds)
+        if (view == v) return id;
+    return "lit";
+}
+
+std::optional<DebugView> parse_debug_view(std::string_view id) noexcept {
+    std::string low(id.size(), '\0');
+    std::transform(id.begin(), id.end(), low.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
+    if (low == "none") return DebugView::None;
+    for (const auto& [view, name] : kDebugViewIds)
+        if (name == low) return view;
+    return std::nullopt;
 }
 
 math::Vec3 lod_view_color(std::uint32_t lod) noexcept {

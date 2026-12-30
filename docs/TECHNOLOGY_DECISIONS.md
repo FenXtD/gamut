@@ -16565,3 +16565,17 @@ Evidence: tests/render/gpu_terrain_tests.cpp (foliage impostor case, async block
 
 Consequences: Each start with asynchronous loading spends background worker time on up to three compiles even when the scene has no terrain or eyes; with a warm disk cache (ADR-0468) or an exported game's baked cache (ADR-1529) these are cache reads. The impostor shader still compiles on first use.
 
+### ADR-1538: `r.debug_view` console variable in the player
+
+Status: Accepted
+
+Context: The renderer's debug views (ADR-0567, ADR-0806, ADR-1061: overdraw, wireframe, LOD colouring, base colour, normals, roughness, metallic, lighting only, texel density) were reachable only from Studio's viewport menu. Checking overdraw or LOD switching on the actual target (a weak laptop or a phone running the exported game) meant reproducing it in Studio on a different machine. KNOWN_LIMITATIONS noted that the console had no debug-draw variables.
+
+Decision: `render::debug_view_id` and `render::parse_debug_view` give each view a stable id (`lit`, `overdraw`, `base_color`, `normals`, `roughness`, `metallic`, `lighting_only`, `wireframe`, `lod`, `texel_density`; `none` is also read as lit, and case is ignored). The player registers `r.debug_view`, a string variable with those choices. A change, from the developer console, `cvar.set` or `+set` on the command line, is queued and applied between frames on the renderer's current settings, so dynamic resolution's scale is kept. The view also survives a quality tier change (ADR-0404), which otherwise rebuilds the settings from the preset.
+
+Alternatives considered: One bool per view (`r.wireframe`, `r.overdraw`) would allow combinations the renderer cannot draw. Applying the change inside the on-change callback would touch the renderer from whatever code path set the variable.
+
+Evidence: tests/render/quality_settings_tests.cpp "debug view ids round-trip" checks every id parses back to its view, plus case, `none` and unknown names. `gamut_player tests/reference_scenes --frames 5 +set r.debug_view wireframe` logs "debug view -> wireframe" and exits cleanly.
+
+Consequences: Only renderer views exist. Physics colliders, navmeshes and AI debug drawing remain Studio-only. Debug views are not blocked in exported games; like the rest of the console, players reach them only where `developer_console` allows it or through `+set`.
+
