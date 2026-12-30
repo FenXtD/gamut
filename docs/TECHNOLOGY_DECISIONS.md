@@ -16721,3 +16721,36 @@ Evidence: `dev console: physics.debug_draw gathers collider wireframes (ADR-1545
 
 Consequences: Collision and navigation problems can be inspected in a running game. The lines draw only in 3D views, are recomputed every frame and show through walls; AI debug drawing is still missing.
 
+### ADR-1546: MIMIC card hair atlas with solid clump cores and full-length strands
+
+Status: Accepted
+
+Context: MIMIC's card hair read as particles stuck together rather than strands. The strand atlas
+(`bake_atlas`) drew 1 px fibres into 128 px variants with nothing between them: the mean alpha was
+0.45, so under the 0.35 alpha cut each card became a speckle of fibres with skin and the cards
+behind showing through. Strand lengths were spread from 45 % to 100 % of the card, so fibre ends
+showed along the whole lock, not just at the tip. Production hair cards have an opaque core with
+strands only at the edges and tip (Epic Games, "Creating Hair Cards and LODs",
+https://dev.epicgames.com/documentation/unreal-engine/creating-hair-cards-and-lods-using-hair-card-generator?lang=en-US;
+Hexar Studios, "Hair cards for real-time characters",
+https://hexarstudios.com/blog/real-time-hair/hair-cards-real-time-characters-guide/).
+
+Decision: The atlas blurs each row of strand coverage over a tenth of the clump width. Where the
+blurred coverage is dense (0.30 to 0.55) and the texel is not in the last 30 % of the card or at its
+side edges, the gaps are filled with the strands' colour at 0.45 brightness. Strands now end at
+80-100 % of the card's length, except one in eight at 50-80 %. A quarter of strands start late
+(at up to 25 % of the length, before: a third at up to 28 %), and the card's thinning starts at
+72 % of its length (before: 62 %).
+
+Alternatives considered: Raising the alpha cut or lowering it alone (it trades speckle for
+holes or for a halo). Wider fibres (lose the strand look up close). Replacing cards with strand
+rendering (`fibres=1`, ADR-0784): this already looks like a production groom in the review tool,
+but the engine has no strand renderer, so cards stay the shipped path.
+
+Evidence: Close-ups of the ponytail and long hair before and after: long locks read as solid
+hair with strand detail, and the ponytail shows fewer loose tips. The hair, scalp and groom tests
+pass (23 cases, 207,269 assertions).
+
+Consequences: Cards are more opaque, so more of the head under them is hidden. Neighbouring
+cards still catch separate highlights, so slicked styles show card-sized chevrons at close range.
+

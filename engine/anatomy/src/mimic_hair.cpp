@@ -603,8 +603,12 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
             h.drift = (frand(s) - 0.5f) * (0.12f + 0.3f * L.frizz) * float(cw);
             // Staggered ends hide card edges; a third of the strands also start further along, so
             // the card's root is a thinning fringe of hairs rather than a hard full-coverage line.
-            const float late = frand(s) < 0.33f ? 0.28f * frand(s) : 0.0f;
-            h.v0 = 0.12f * frand(s) * frand(s) + late, h.v1 = 0.45f + 0.55f * std::sqrt(frand(s));
+            const float late = frand(s) < 0.25f ? 0.25f * frand(s) : 0.0f;
+            h.v0 = 0.12f * frand(s) * frand(s) + late;
+            // ADR-1546: most fibres run the lock's full length and only thin out over its last
+            // fifth (with 45-100 % lengths, tips were scattered along the whole card, which read
+            // as loose particles); one in eight is a shorter broken or growing hair.
+            h.v1 = frand(s) < 0.125f ? 0.5f + 0.3f * frand(s) : 0.80f + 0.20f * std::sqrt(frand(s));
             // Widths spread log-normally (sigma 0.25) about the old mean.
             h.w0 = 1.1f * std::exp(0.25f * gauss()) * float(cw) / 128.0f;
             const float bright = 0.8f + 0.3f * frand(s);
@@ -648,6 +652,41 @@ std::vector<std::uint8_t> bake_atlas(std::uint32_t size, std::uint32_t seed, con
                     const std::size_t i = std::size_t(y) * std::size_t(W) + std::size_t(x);
                     a[i] = a[i] * (1.0f - cov) + cov;
                     col[i] = col[i] * (1.0f - cov) + c * cov;
+                }
+            }
+        }
+    }
+    // ADR-1546: a solid core under the strands. With coverage only where a 1 px fibre falls, the
+    // cards were half transparent and the alpha test turned them into scattered threads (the
+    // "particle" look); production cards are opaque through the lock and break up only at its
+    // edges and tips. The core follows the strands' own local coverage (a 12 px box blur across
+    // the card), and fills the gaps between fibres with the hair colour as seen in the lock's own
+    // shadow, so the gaps read as depth rather than as holes.
+    {
+        const int R = std::max(2, cw / 10);
+        std::vector<float> row(static_cast<std::size_t>(W), 0.0f);
+        for (int y = 0; y < H; ++y) {
+            const float vv = float(y) / float(H);
+            const float len = 1.0f - smooth(0.72f, 0.97f, vv); // tips stay strand by strand
+            if (len <= 0) continue;
+            for (int var = 0; var < kVariants; ++var) {
+                const int x0 = var * cw, x1 = x0 + cw;
+                float acc = 0;
+                int n = 0;
+                for (int x = x0; x < std::min(x1, x0 + R); ++x) acc += a[std::size_t(y) * std::size_t(W) + std::size_t(x)], ++n;
+                for (int x = x0; x < x1; ++x) {
+                    if (const int xa = x + R; xa < x1) acc += a[std::size_t(y) * std::size_t(W) + std::size_t(xa)], ++n;
+                    if (const int xr = x - R - 1; xr >= x0) acc -= a[std::size_t(y) * std::size_t(W) + std::size_t(xr)], --n;
+                    row[std::size_t(x)] = acc / float(std::max(n, 1));
+                }
+                for (int x = x0; x < x1; ++x) {
+                    const std::size_t i = std::size_t(y) * std::size_t(W) + std::size_t(x);
+                    const float edge = smooth(0.0f, 0.08f, float(x - x0) / float(cw)) * smooth(1.0f, 0.92f, float(x - x0) / float(cw));
+                    const float core = smooth(0.30f, 0.55f, row[std::size_t(x)]) * len * edge;
+                    if (core <= a[i]) continue;
+                    const float add = core - a[i];
+                    col[i] = col[i] + L.color * (0.45f * add);
+                    a[i] = core;
                 }
             }
         }
