@@ -1058,6 +1058,8 @@ and animation export.
   are 0.17 mm at the root with less curl; the
   tear line and caruncle are simple geometry; no plica. The eye occlusion
   fades in three steps (three translucent bands), not continuously.
+- Brow hairs are 0.13 mm wide and matte (roughness 0.68) over a skin under-tone painted 85 % toward
+  the hair colour, so at portrait distance they read as a solid band (ADR-1586); only one arched groom ships.
 - Brows are 650 opaque strands each with a fixed shape and density; no brow styles yet. The eye-look shapes
   duplicate the eye joints, so drive one or the other. `tongueOut` on a closed jaw parts the
   lips around the tongue, vertically only.

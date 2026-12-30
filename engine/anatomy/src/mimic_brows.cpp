@@ -83,7 +83,7 @@ std::vector<Hair> layout(const BrowShape& shape, int side) {
         h.length = base_len * b.length * (0.75f + 0.5f * frand(s)) * (1.0f - 0.25f * std::abs(across)) * (stray ? 0.45f : 1.0f);
         h.lift = (t < 0.12f ? 7.0f + 6.0f * frand(s) : 9.0f + 8.0f * frand(s)) * deg;
         h.curl = 0.30f + 0.15f * frand(s);
-        h.width = 0.09f;
+        h.width = 0.13f; // ADR-1586: coarse brow hair (0.09 left sub-pixel speckle at portrait distance)
         v.push_back(h);
     }
     return v;
@@ -293,7 +293,7 @@ void mimic_add_brows(Body& body) {
     part.first_index = std::uint32_t(body.indices.size());
     part.index_count = std::uint32_t(idx.size());
     part.base_color = {0.09f, 0.06f, 0.045f, 1};
-    part.roughness = 0.5f;
+    part.roughness = 0.68f; // ADR-1586: brow hair is fine and matte (0.5 caught a blue-grey sky sheen)
     part.double_sided = true;
     body.indices.insert(body.indices.end(), idx.begin(), idx.end());
     body.parts.push_back(std::move(part));

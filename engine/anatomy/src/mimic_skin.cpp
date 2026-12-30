@@ -767,9 +767,11 @@ public:
         float brow = 0;
         if (f.brow > 0 && look_.brows > 0) {
             const float stroke = smooth(-0.1f, 0.5f, m_(pm.x * 0.35f, pm.y * 2.2f, pm.z * 0.35f));
-            brow = clamp01(f.brow * look_.brows * (0.35f + 0.65f * stroke));
+            brow = clamp01(f.brow * look_.brows * (0.6f + 0.6f * stroke)); // ADR-1586: denser fill
             // Under-tone only: the hairs are geometry (ADR-0616); this darkens the skin between them.
-            c = lerp(c, math::min(hair_, base_ * 0.45f), 0.30f * brow);
+            // ADR-1586: 50 % toward a darker under-tone (was 30 % toward base * 0.45): the skin between
+            // the hairs is shadowed by them, so the gaps no longer read as bright skin speckle.
+            c = lerp(c, math::min(hair_ * 1.2f, base_ * 0.38f), 0.85f * brow);
         }
         // Makeup (ADR-0671): shadow and blush tint the skin, lipstick replaces the vermilion
         // colour, liner covers last.
@@ -909,7 +911,8 @@ private:
                 const float yc = detail::brow_spine(t, bs);
                 const float half = detail::brow_half_thickness(t, bs);
                 const float along = smooth(head - 3, head + 2, xl) * smooth(tail + 3, tail - 2, xl);
-                const float across = smooth(half + 1.2f, half - 0.6f, std::abs(yl - yc));
+                // ADR-1586: centred 0.8 mm up (the hairs lean up and out of their roots) and 1 mm softer.
+                const float across = smooth(half + 2.2f, half - 0.8f, std::abs(yl - yc - 0.8f));
                 f.brow = std::max(f.brow, along * across * front);
             }
         }

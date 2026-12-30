@@ -17458,3 +17458,17 @@ Evidence: tests/gameplay/data_table_tests.cpp "colour cells format back from pic
 
 Consequences: color_list and rgba_list cells are still edited as text.
 
+
+### ADR-1586: MIMIC brows: coarser matte hairs over a denser under-tone
+
+Status: Accepted
+
+Context: In the leading_female portrait (500x625, 2x supersampled) the brows read as a narrow, grainy, blue-grey pencil scribble next to the MetaHuman reference, whose brows read as a solid dark band with soft edges. Each 0.09 mm hair covered about a fifth of a pixel, so the band broke into speckle; the painted under-tone (30 % toward base * 0.45, weighted 0.35..1 by stroke noise and 0.7 by density) barely darkened the skin between the hairs, and it sat on the roots while the hairs lean up and out of them; roughness 0.5 caught a cool sky sheen.
+
+Decision: Brow hair width 0.09 -> 0.13 mm (coarse brow hair is about 0.1-0.15 mm), roughness 0.5 -> 0.68. The skin under-tone moves 85 % toward min(hair * 1.2, base * 0.38), with stroke weight 0.6..1.2 (clamped), and the brow mask is centred 0.8 mm higher with a 1 mm softer upper edge. The hair count (650 per brow) and segment count are unchanged, so vertex and index counts stay pinned.
+
+Alternatives considered: More hairs (changes the pinned 2 x 650 x 6 x 3 index count and the per-side hair counts); a card or alpha-blended brow (no blending in the raster path); darkening only the under-tone (tried first: the band filled but the hairs stayed speckled).
+
+Evidence: Portrait crops before and after (same camera and light) show the brow as a continuous dark-brown band with a soft fill instead of separated dots; darkest-2 % brow pixels are dark brown (85, 61, 48), not grey. The full gamut_anatomy_tests suite passes.
+
+Consequences: Thin, sparse brows (density well under 1) read slightly heavier than before. Brow shape is still the same arched groom for every preset; flat, straight brows such as the reference's need a brow-style control.
