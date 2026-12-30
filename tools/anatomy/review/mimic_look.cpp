@@ -1014,9 +1014,11 @@ int main(int argc, char** argv) {
                     const float u = body.uvs[id[0]][0] * w0 + body.uvs[id[1]][0] * w1 + body.uvs[id[2]][0] * w2;
                     const float v = body.uvs[id[0]][1] * w0 + body.uvs[id[1]][1] * w1 + body.uvs[id[2]][1] * w2;
                     Vec3 alb{part.base_color[0], part.base_color[1], part.base_color[2]};
+                    float px_alpha = alpha; // blended parts: the factor times the texture's alpha, as in glTF BLEND
                     if (tc.t) {
                         const auto c = tc.at(u, v);
                         if (part.alpha_cutoff > 0 && c[3] < part.alpha_cutoff) continue; // alpha mask (hair cards)
+                        if (alpha < 1.0f && part.alpha_cutoff <= 0) px_alpha = alpha * c[3]; // ADR-1901: eye-occlusion fade
                         alb = Vec3{alb.x * s2l(std::uint8_t(c[0] * 255)), alb.y * s2l(std::uint8_t(c[1] * 255)), alb.z * s2l(std::uint8_t(c[2] * 255))};
                     }
                     if (clay && part.name == "skin") alb = Vec3{0.42f, 0.42f, 0.42f};
@@ -1205,10 +1207,10 @@ int main(int argc, char** argv) {
                             const float F = 0.025f + 0.975f * std::pow(1 - nv, 5.0f);
                             dst = refracted(p, n, V, dst) * (1 - F) + spec_sum * ao;
                         } else if (part.name.starts_with("eye_occlusion")) // ADR-1630: a shade, never a reflector
-                            dst = dst * (1 - alpha) + (c - spec_sum * ao) * alpha;
+                            dst = dst * (1 - px_alpha) + (c - spec_sum * ao) * px_alpha;
                         else
-                            dst = dst * (1 - alpha) + (c - spec_sum * ao) * alpha + spec_sum * ao;
-                        if (!sss_mask.empty() && sss_mask[pi]) sss_irr[pi] = sss_irr[pi] * (1 - alpha);
+                            dst = dst * (1 - px_alpha) + (c - spec_sum * ao) * px_alpha + spec_sum * ao;
+                        if (!sss_mask.empty() && sss_mask[pi]) sss_irr[pi] = sss_irr[pi] * (1 - px_alpha);
                         continue;
                     }
                     zb = z;

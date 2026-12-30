@@ -34,6 +34,14 @@ The Nova recipe (tools/anatomy/fit/nova.gbody), a face built with Head Sculpt:
 
 ![Lip colour before and after on Nova](images/mimic/vermilion_nova_before_after.jpg)
 
+## Before and after: the eye occlusion (ADR-1901)
+
+The shade where the lids meet the eye used to fall in three visible steps, and its outer step left a
+faint grey band over the top of the iris. Baked characters now fade it smoothly to nothing. Both
+renders show the exported bands (`mimic_look occ_mesh=1`), before on the left:
+
+![Eye occlusion before and after](images/mimic/eye_occlusion_before_after.jpg)
+
 ## Feature by feature
 
 "At par" means MIMIC covers what MetaHuman documents. "Ahead" means MIMIC does something
@@ -47,7 +55,7 @@ MetaHuman's documentation does not describe. "Behind" lists the gap.
 | Body shape | Parametric body (5.6), pose-agnostic conform (5.7), hand and foot circumference | MHR body components, proportions, local girths, pinned measurements solved with `mimic::solve`, breast and buttock soft tissue (ADR-1751) | At par on sliders and measurements; behind on conform to a scan |
 | Skin | Scan-based texture library, skin tone, texture variation, freckles, custom textures | Procedural skin (`mimic::bake_materials`): ancestry tone, pores, creases, veins, moles, age, wrinkle maps, lip colour that follows the lip shape (ADR-1900) | Behind on photographic detail, ahead on resolution independence and no texture library to ship |
 | Makeup | Foundation, eyeshadow, eyeliner, blush, lipstick | Makeup layers in the skin bake, lipstick following the painted lip border | Close; fewer presets |
-| Eyes | Iris colour and detail, sclera, eye occlusion and tear line | Procedural iris and sclera, caruncle and tear line geometry, eye occlusion in three translucent bands | Behind: eye occlusion is stepped, no plica |
+| Eyes | Iris colour and detail, sclera, eye occlusion and tear line | Procedural iris and sclera, caruncle and tear line geometry, eye occlusion that fades continuously once baked (ADR-1901) | Behind: no plica, simple tear line |
 | Teeth and mouth | Teeth shape and variation, sculptable | Procedural teeth, gums, tongue and cavity; no wear, gaps or per-tooth variation | Behind |
 | Hair | Strand grooms, custom grooms (5.6), Maya groom exporter, joint-based groom workflow (5.7), eyebrows, lashes, beard, peach fuzz | Hair cards in four styles, review-only fibre hair, engine strand groom with simulation (`engine/groom`), dye controls (ADR-1800), lash clumps | Behind: no shipping strand hair on characters, no curly or braided styles, no peach fuzz |
 | Clothing | Custom clothing (5.6), Fab marketplace content | Fitted garments with a drape solve (ADR-1700), accessories | Behind on content, close on fitting |
@@ -63,7 +71,7 @@ The order follows what a viewer notices first in a portrait.
 
 1. Face finish, the near-term passes:
    - nostrils that read as shaped openings rather than dark holes from the front;
-   - continuous eye occlusion instead of three bands;
+   - continuous eye occlusion instead of three bands (done for baked bodies, ADR-1901);
    - nostril flare and lip roll at expression time;
    - lashes with thickness and taper instead of flat ribbons, and an upper-lid crease that follows the blink;
    - a tiling micro-detail normal map for pores at close range.

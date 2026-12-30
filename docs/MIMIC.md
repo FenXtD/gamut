@@ -1079,7 +1079,8 @@ and animation export.
   the clumps are tighter. Since ADR-1580 the skin carries a dark upper lash line and the upper lashes
   are 0.17 mm at the root with less curl; the
   tear line and caruncle are simple geometry; no plica. The eye occlusion
-  fades in three steps (three translucent bands), not continuously.
+  is three translucent bands; `bake_materials` gives them one fade texture so the shade falls
+  continuously from the lid margin to nothing (ADR-1901), while an unbaked body still shows the steps.
 - Lips are base x (0.76, 0.40, 0.46) at roughness 0.52, painted up to a border placed past each
   lip's measured crest (ADR-1900; still a painted height, not a measured colour edge); the large nose pores are shallow enough to read as
   texture, not dots. Closed lips can leave a hairline gap that shows the teeth (ADR-1610).

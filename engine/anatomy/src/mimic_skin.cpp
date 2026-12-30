@@ -1987,6 +1987,15 @@ MouthMaps bake_mouth(const SkinLook& look, std::uint32_t size) {
 
 bool valid_size(std::uint32_t s) noexcept { return s >= 64 && s <= 8192 && (s & (s - 1)) == 0; }
 
+// Eye-occlusion fade (ADR-1901): alpha across the strip, v = 0 at the lid margin, 1 at its outer edge.
+// The part's factor is just under 1 so exporters write BLEND; the texture carries the curve.
+constexpr std::uint32_t kOcclusionFadeSize = 32;
+constexpr float kOcclusionFadeFactor = 0.99f;
+float occlusion_fade(float v) {
+    const float t = std::clamp(v, 0.0f, 1.0f);
+    return std::clamp(0.74f * std::pow(1.0f - t, 0.75f) / kOcclusionFadeFactor, 0.0f, 1.0f);
+}
+
 } // namespace
 
 bool bake_materials(Body& body, const SkinLook& look, const BakeOptions& options) {
@@ -2045,6 +2054,18 @@ bool bake_materials(Body& body, const SkinLook& look, const BakeOptions& options
     const int tongue_n = add("TongueNormal", ms, std::move(mouth.tongue_n));
     const int cavity = add("MouthCavityColor", ms, std::move(mouth.cavity));
     const int eye_n = add("EyeNormal", options.eye_size, std::move(eye_maps.normal)); // ADR-1509
+    // ADR-1901: the eye occlusion fades continuously from the lid margin onto the eye. Its three bands
+    // (ADR-0618) span v 0..1 across the strip; one white texture carries the fade in its alpha, so the
+    // shade no longer steps at the band edges and reaches zero at the outer edge instead of leaving
+    // a faint grey band across the iris. 0.74 at the margin, about the old bands' 0.66/0.40/0.17 at
+    // their middles.
+    std::vector<std::uint8_t> fade(std::size_t(kOcclusionFadeSize) * kOcclusionFadeSize * 4, 255);
+    for (std::uint32_t y = 0; y < kOcclusionFadeSize; ++y) {
+        const float a = occlusion_fade((float(y) + 0.5f) / float(kOcclusionFadeSize));
+        for (std::uint32_t x = 0; x < kOcclusionFadeSize; ++x)
+            fade[(std::size_t(y) * kOcclusionFadeSize + x) * 4 + 3] = std::uint8_t(std::lround(255.0f * a));
+    }
+    const int occ_fade = add("EyeOcclusionFade", kOcclusionFadeSize, std::move(fade));
     for (BodyPart& p : body.parts) {
         p.base_color_texture = p.normal_texture = p.orm_texture = -1;
         if (p.name == "mouth_bag") p.base_color_texture = cavity, p.base_color = {1, 1, 1, 1};
@@ -2061,6 +2082,9 @@ bool bake_materials(Body& body, const SkinLook& look, const BakeOptions& options
         if (&p == &body.parts[0]) {
             p.base_color_texture = color, p.normal_texture = normal, p.orm_texture = orm;
             p.base_color = {1, 1, 1, 1};
+        } else if (p.name.starts_with("eye_occlusion")) {
+            p.base_color_texture = occ_fade; // the fade is in the texture; the factor keeps the shade's colour
+            p.base_color[3] = kOcclusionFadeFactor;
         } else if (p.name == "eye_sclera" || p.name == "eye_iris") {
             p.base_color_texture = eye;
             p.normal_texture = eye_n;

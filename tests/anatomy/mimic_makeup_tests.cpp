@@ -272,3 +272,52 @@ TEST_CASE("MIMIC strand bundles: hair.strands splits outer cards into a hair_str
     CHECK(r.look.hair.strands == doctest::Approx(0.7f));
     CHECK(mimic::parse_look(mimic::write_look(mimic::Look{})).look.hair.strands == 0.0f);
 }
+
+// ADR-1901: the baked eye occlusion fades continuously. Its three bands (ADR-0618) share one fade
+// texture whose alpha falls smoothly from the lid margin (v 0) to nothing at the strip's outer edge
+// (v 1), so the shade no longer steps at the band edges (0.66 -> 0.40 -> 0.17 before) and leaves no
+// faint band across the iris.
+TEST_CASE("MIMIC skin: the baked eye occlusion fades continuously to nothing (ADR-1901)") {
+    Body b = mimic::generate(mimic::Params{});
+    mimic::BakeOptions o;
+    o.skin_size = 256;
+    REQUIRE(mimic::bake_materials(b, {}, o));
+    int tex = -1;
+    int bands = 0;
+    for (const BodyPart& p : b.parts) {
+        if (!p.name.starts_with("eye_occlusion")) continue;
+        ++bands;
+        REQUIRE(p.base_color_texture >= 0);
+        if (tex < 0) tex = p.base_color_texture;
+        CHECK(p.base_color_texture == tex); // one fade across the whole strip
+        CHECK(p.base_color[3] < 1.0f);      // still blended (glTF BLEND)
+        CHECK(p.base_color[3] > 0.95f);     // the texture, not the factor, carries the fade
+        CHECK(p.base_color[0] < 0.2f);      // a dark shade
+    }
+    CHECK(bands == 3);
+    REQUIRE(tex >= 0);
+    const Texture& t = b.textures[std::size_t(tex)];
+    REQUIRE(t.height >= 16);
+    const float factor = part(b, "eye_occlusion")->base_color[3];
+    const auto alpha = [&](std::uint32_t row) { return factor * float(t.rgba[(std::size_t(row) * t.width) * 4 + 3]) / 255.0f; };
+    float biggest_step = 0;
+    for (std::uint32_t y = 0; y < t.height; ++y) {
+        for (std::uint32_t x = 0; x < t.width; ++x) { // the fade runs across the strip only
+            const std::uint8_t* px = &t.rgba[(std::size_t(y) * t.width + x) * 4];
+            CHECK(px[0] == 255);
+            CHECK(px[3] == t.rgba[(std::size_t(y) * t.width) * 4 + 3]);
+        }
+        if (y) {
+            CHECK(alpha(y) <= alpha(y - 1));
+            biggest_step = std::max(biggest_step, alpha(y - 1) - alpha(y));
+        }
+    }
+    MESSAGE("eye occlusion: margin " << alpha(0) << ", edge " << alpha(t.height - 1) << ", largest step " << biggest_step);
+    CHECK(alpha(0) > 0.65f);
+    CHECK(alpha(0) < 0.8f);
+    CHECK(alpha(t.height - 1) < 0.1f);
+    // The old bands stepped by 0.26 and 0.23; the fade's largest change per texel row is a fraction.
+    CHECK(biggest_step < 0.12f);
+    // Near the old bands' middles the fade keeps about their strength.
+    CHECK(alpha(t.height / 2) == doctest::Approx(0.40f).epsilon(0.25));
+}
