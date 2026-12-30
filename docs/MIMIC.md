@@ -386,7 +386,7 @@ MHR or MetaHuman.
 - **Parts.** `Body::parts` lists the material ranges of `Body::indices`, in this order: `skin`,
   `eye_socket`, `eye_sclera`, `eye_iris`, `eye_pupil` and `eye_cornea`. The GLB has one
   primitive and material per part (`<name>_Skin`, `_EyeSocket`, `_EyeSclera`, `_EyeIris`,
-  `_EyePupil`, `_EyeCornea`). The cornea is alpha-blended. Tape measurements use only the skin.
+  `_EyePupil`, `_EyeCornea`). The cornea is alpha-blended. Tape measurements use only the skin. The socket lining, seen as the waterline between the lid and the eyeball, is a deep wet pink (base colour 0.50, 0.16, 0.15; ADR-1551).
 - **Sizes.** The sclera radius is 12 mm × `model_scale`, and it is smaller only when the head
   is too small for it. The eyeball centre is 1.2 mm in front of the eye joint, the pivot it turns
   about. The cornea's apex is about 13.4 mm in front of the centre, and the iris is 11.8 mm across.

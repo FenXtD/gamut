@@ -16810,3 +16810,27 @@ Evidence: `localization: plural_categories lists the forms a language needs (ADR
 
 Consequences: translators see which counts their language needs. Forms stay separate rows, exact `=N` forms are never suggested, and the seed copies must still be translated.
 
+### ADR-1551: MIMIC eye socket lining as wet pink conjunctiva
+
+Status: Accepted
+
+Context: In close-ups a pale lavender-grey rim about 1 mm wide ran round each MIMIC eye, between
+the lid skin and the eyeball, and made the eye read as a plastic insert. Hiding parts in the review
+tool showed it was the `eye_socket` part: the lining of the lids, which is what a viewer sees as the
+waterline. Its salmon base colour (0.56, 0.29, 0.28) went mauve under the dark eye-occlusion bands
+and the portrait light's cool fill. The palpebral conjunctiva and lid margin are a moist,
+well-perfused pink-red, clearly redder than the lid skin.
+
+Decision: The socket's base colour is now 0.50, 0.16, 0.15 (roughness unchanged at 0.32), so the
+waterline reads pink and wet and the gap at the corners reads as tissue, not a pale outline.
+
+Alternatives considered: Hiding the socket where it shows (the sclera behind shows as a grey gap
+instead). A baked socket texture with vessels (more maps for a strip a few pixels wide at portrait
+range; left for later).
+
+Evidence: Eye close-ups at 4096² before and after, with and without the occlusion bands: the rim
+goes from about RGB 150, 125, 135 to a pink band, with the occlusion's shade on the upper sclera
+kept. The eye, socket, LOD and export tests pass (31 cases).
+
+Consequences: Exports and LODs carry the new colour. The lining is still one flat colour.
+
