@@ -731,6 +731,14 @@ speed so feet slide less.
 | `face_movement` | Predict the character turning to face its movement (off for strafing) |
 | `pose_weight`, `trajectory_weight` | How much the current pose versus the future path matters |
 | `trajectory_halflife` | How fast the predicted path reaches the desired velocity |
+| `tags` | Named groups of database clips by pattern, such as `crouch: Crouch*; armed: *Rifle*` (`*` matches anything, case is ignored) |
+| `active_tags` | The tags in force, such as `crouch`: the search uses clips whose tags are all active and that carry at least one of them; with none active, only untagged clips |
+
+Tags pick a subset of one database without building another: put the standing and crouching
+clips in `clips`, tag the crouching ones, and a script calls
+`entity:set("MotionMatching", { active_tags = "crouch" })` when the player crouches. The next
+search happens at once and leaves a clip outside the subset (inertialized as usual). A tag set
+that matches no clip searches every clip.
 
 Characters with the same model share one database. `AnimationSystem::motion_matching_status`
 reports the clip and time playing, the match cost, the speed, the playback rate and the number of

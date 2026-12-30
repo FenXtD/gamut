@@ -56,6 +56,14 @@ struct MotionMatchingComponent {
     float trajectory_weight{1.5f}; // future positions and facing
     float switch_cost{0.05f};      // a new frame must be this much better than continuing
     bool speed_warp{true};         // adapt the playback rate to the actual speed (0.8..1.25)
+    // Tagged subsets (ADR-1582): `tags` names groups of database clips by pattern
+    // ("crouch: Crouch*, *_Crouch; armed: *Rifle*", `*` matches any run of characters, case is
+    // ignored) and `active_tags` lists the tags in force ("crouch, armed"). The search then uses
+    // the clips whose tags are all active and that carry at least one of them; with no active
+    // tags, only untagged clips. A playing clip that falls out of the subset is left at the next
+    // search. Empty `tags`: every clip, as before. No clip in the subset: every clip.
+    std::string tags;
+    std::string active_tags;
 };
 
 // Feature layout (all in the character's frame, x right, y up, z forward).
@@ -109,6 +117,13 @@ public:
     // Same result by a plain scan (reference for tests and benchmarks).
     [[nodiscard]] Match search_brute(std::span<const float> query, std::int32_t exclude_begin = -1,
                                      std::int32_t exclude_end = -1) const noexcept;
+    // As above, searching only frames whose range is allowed (`allowed_ranges[range]` non-zero,
+    // one entry per range; an empty span allows all), ADR-1582.
+    [[nodiscard]] Match search(std::span<const float> query, std::int32_t exclude_begin, std::int32_t exclude_end,
+                               std::span<const std::uint8_t> allowed_ranges) const noexcept;
+    [[nodiscard]] Match search_brute(std::span<const float> query, std::int32_t exclude_begin, std::int32_t exclude_end,
+                                     std::span<const std::uint8_t> allowed_ranges) const noexcept;
+    [[nodiscard]] std::uint32_t range_index(std::size_t frame) const noexcept { return frame_range_[frame]; }
     [[nodiscard]] float cost(std::span<const float> query, std::size_t frame) const noexcept;
     [[nodiscard]] float frame_time() const noexcept { return frame_dt_; }
     [[nodiscard]] std::span<const std::uint8_t> animated_nodes() const noexcept { return animated_; }
@@ -135,6 +150,14 @@ private:
 // future facing turns toward the desired direction when `face_movement` (else stays forward).
 void predict_trajectory(math::Vec3 velocity, math::Vec3 desired, float halflife, bool face_movement,
                         std::span<math::Vec3, 3> positions, std::span<math::Vec3, 3> directions);
+
+// Per-range search flags for MotionMatchingComponent::tags and active_tags (ADR-1582): empty when
+// every range may be searched (no tags, or no range in the subset). Up to 32 tags; patterns of a
+// tag are separated by ',' and tags by ';'.
+[[nodiscard]] std::vector<std::uint8_t> motion_tag_filter(const MotionDatabase& db, const AnimationSet& set, std::string_view tags,
+                                                          std::string_view active_tags);
+// `*`-wildcard match ignoring ASCII case.
+[[nodiscard]] bool motion_clip_pattern_match(std::string_view pattern, std::string_view name) noexcept;
 
 void register_motion_matching_components();
 [[nodiscard]] std::vector<std::string> default_motion_clips(const AnimationSet& set);

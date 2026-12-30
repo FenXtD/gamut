@@ -27,6 +27,10 @@ struct MotionMatchRun {
     Inertializer inertia;
     std::vector<NodePose> hist_last, hist_prev;
     float hist_dt{0};
+    // Tagged subset (ADR-1582): per-range search flags for these tags (empty = all).
+    std::string tags, active_tags;
+    std::vector<std::uint8_t> allowed;
+    bool filter_built{false};
 };
 
 struct MotionStep {

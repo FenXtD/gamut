@@ -386,3 +386,65 @@ TEST_CASE("motion matching: large databases build, search and animate a crowd wi
     CHECK(frame_ms < 200.0);
     CHECK(pruned_us < brute_us * 0.5 + 10.0); // nearest-first pruning skips most of the database
 }
+
+TEST_CASE("motion matching: clip patterns and tagged subsets (ADR-1582)") {
+    CHECK(motion_clip_pattern_match("Crouch*", "crouchWalk"));
+    CHECK(motion_clip_pattern_match("*_rifle*", "Run_Rifle_Fwd"));
+    CHECK(motion_clip_pattern_match("Walk", "WALK"));
+    CHECK_FALSE(motion_clip_pattern_match("Walk", "Walker"));
+    CHECK(motion_clip_pattern_match("*", ""));
+    CHECK_FALSE(motion_clip_pattern_match("a*b", "ab_c"));
+
+    auto set = biped();
+    set->clips.push_back(gait("CrouchWalk", 1.0f, 1.2f));
+    MotionDatabaseSettings s;
+    s.clips = {"Idle", "Walk", "Run", "CrouchWalk"};
+    auto built = MotionDatabase::build(*set, s);
+    REQUIRE(built.ok());
+    const MotionDatabase& db = **built;
+    REQUIRE(db.ranges().size() == 4);
+    CHECK(motion_tag_filter(db, *set, "", "crouch").empty()); // no tags: everything
+    const auto standing = motion_tag_filter(db, *set, "crouch: Crouch*", "");
+    REQUIRE(standing.size() == 4);
+    CHECK(standing == std::vector<std::uint8_t>{1, 1, 1, 0});
+    const auto crouching = motion_tag_filter(db, *set, "crouch: Crouch*", "Crouch");
+    CHECK(crouching == std::vector<std::uint8_t>{0, 0, 0, 1});
+    // A clip with two tags needs both; a clip with one of the active tags is shared.
+    const auto both = motion_tag_filter(db, *set, "crouch: Crouch*; fast: Run, CrouchWalk", "crouch, fast");
+    CHECK(both == std::vector<std::uint8_t>{0, 0, 1, 1});
+    // Only "crouch" active: CrouchWalk also carries "fast", so no clip qualifies and all are used.
+    CHECK(motion_tag_filter(db, *set, "crouch: Crouch*; fast: Run, CrouchWalk", "crouch").empty());
+    // A subset with no clips falls back to everything.
+    CHECK(motion_tag_filter(db, *set, "swim: Swim*", "swim").empty());
+
+    // The filtered search only returns allowed frames and matches a filtered brute force.
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> u(-2.0f, 2.0f);
+    for (int k = 0; k < 20; ++k) {
+        std::array<float, kMotionFeatureCount> q{};
+        for (float& x : q) x = u(rng);
+        const auto m = db.search(q, -1, -1, crouching);
+        REQUIRE(m.frame >= 0);
+        CHECK(db.range_index(static_cast<std::size_t>(m.frame)) == 3u);
+        CHECK(m.frame == db.search_brute(q, -1, -1, crouching).frame);
+    }
+}
+
+TEST_CASE("motion matching: active tags switch the animator to the tagged clips (ADR-1582)") {
+    auto set = biped();
+    set->clips.push_back(gait("CrouchWalk", 1.0f, 1.2f));
+    Rig rig(set);
+    rig.mm().clips = "Idle, Walk, Run, CrouchWalk";
+    rig.mm().tags = "crouch: Crouch*";
+    rig.mm().desired_velocity = {0, 0, 1.2f};
+    rig.run(1.5f);
+    CHECK(rig.system.motion_matching_status(rig.scene, rig.character).clip == "Walk");
+    rig.mm().active_tags = "crouch";
+    rig.run(0.1f);
+    CHECK(rig.system.motion_matching_status(rig.scene, rig.character).clip == "CrouchWalk");
+    rig.run(1.0f);
+    CHECK(rig.system.motion_matching_status(rig.scene, rig.character).clip == "CrouchWalk");
+    rig.mm().active_tags = "";
+    rig.run(0.5f);
+    CHECK(rig.system.motion_matching_status(rig.scene, rig.character).clip != "CrouchWalk");
+}

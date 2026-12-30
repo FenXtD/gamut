@@ -313,9 +313,21 @@ float MotionDatabase::cost(std::span<const float> query, std::size_t frame) cons
 
 MotionDatabase::Match MotionDatabase::search_brute(std::span<const float> query, std::int32_t exclude_begin,
                                                    std::int32_t exclude_end) const noexcept {
+    return search_brute(query, exclude_begin, exclude_end, {});
+}
+
+MotionDatabase::Match MotionDatabase::search(std::span<const float> query, std::int32_t exclude_begin,
+                                             std::int32_t exclude_end) const noexcept {
+    return search(query, exclude_begin, exclude_end, {});
+}
+
+MotionDatabase::Match MotionDatabase::search_brute(std::span<const float> query, std::int32_t exclude_begin, std::int32_t exclude_end,
+                                                   std::span<const std::uint8_t> allowed) const noexcept {
+    const bool filter = allowed.size() == ranges_.size();
     Match best{-1, std::numeric_limits<float>::max()};
     for (std::size_t f = 0; f < frames(); ++f) {
         if (!searchable_[f]) continue;
+        if (filter && !allowed[frame_range_[f]]) continue;
         const auto fi = static_cast<std::int32_t>(f);
         if (fi >= exclude_begin && fi < exclude_end) continue;
         const float c = cost(query, f);
@@ -324,8 +336,9 @@ MotionDatabase::Match MotionDatabase::search_brute(std::span<const float> query,
     return best;
 }
 
-MotionDatabase::Match MotionDatabase::search(std::span<const float> query, std::int32_t exclude_begin,
-                                             std::int32_t exclude_end) const noexcept {
+MotionDatabase::Match MotionDatabase::search(std::span<const float> query, std::int32_t exclude_begin, std::int32_t exclude_end,
+                                             std::span<const std::uint8_t> allowed) const noexcept {
+    const bool filter = allowed.size() == ranges_.size();
     Match best{-1, std::numeric_limits<float>::max()};
     const std::size_t n = frames();
     const std::size_t large_blocks = (n + kLargeBlock - 1) / kLargeBlock;
@@ -338,6 +351,7 @@ MotionDatabase::Match MotionDatabase::search(std::span<const float> query, std::
             const std::size_t f_end = std::min(sb + kSmallBlock, n);
             for (std::size_t f = sb; f < f_end; ++f) {
                 if (!searchable_[f]) continue;
+                if (filter && !allowed[frame_range_[f]]) continue;
                 const auto fi = static_cast<std::int32_t>(f);
                 if (fi >= exclude_begin && fi < exclude_end) continue;
                 // Early-out accumulation: stop once this frame cannot win.
@@ -407,6 +421,98 @@ void predict_trajectory(Vec3 velocity, Vec3 desired, float halflife, bool face_m
     for (; t < 3; ++t) positions[t] = p, directions[t] = {std::sin(yaw), 0, std::cos(yaw)};
 }
 
+bool motion_clip_pattern_match(std::string_view pattern, std::string_view name) noexcept {
+    // Iterative glob with backtracking to the last '*'.
+    auto eq = [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); };
+    std::size_t p = 0, n = 0, star = std::string_view::npos, mark = 0;
+    while (n < name.size()) {
+        if (p < pattern.size() && pattern[p] == '*') {
+            star = p++;
+            mark = n;
+        } else if (p < pattern.size() && eq(pattern[p], name[n])) {
+            ++p;
+            ++n;
+        } else if (star != std::string_view::npos) {
+            p = star + 1;
+            n = ++mark;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.size() && pattern[p] == '*') ++p;
+    return p == pattern.size();
+}
+
+namespace {
+
+std::string_view trim_view(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    return s;
+}
+
+template <class F>
+void each_item(std::string_view list, char sep, F&& f) {
+    std::size_t i = 0;
+    while (i <= list.size()) {
+        const std::size_t j = std::min(list.find(sep, i), list.size());
+        if (const std::string_view item = trim_view(list.substr(i, j - i)); !item.empty()) f(item);
+        i = j + 1;
+    }
+}
+
+} // namespace
+
+std::vector<std::uint8_t> motion_tag_filter(const MotionDatabase& db, const AnimationSet& set, std::string_view tags,
+                                            std::string_view active_tags) {
+    struct Tag {
+        std::string name;
+        std::vector<std::string> patterns;
+    };
+    std::vector<Tag> defs;
+    each_item(tags, ';', [&](std::string_view entry) {
+        const std::size_t colon = entry.find(':');
+        if (colon == std::string_view::npos) return;
+        const std::string name = lower(trim_view(entry.substr(0, colon)));
+        if (name.empty()) return;
+        auto it = std::find_if(defs.begin(), defs.end(), [&](const Tag& t) { return t.name == name; });
+        if (it == defs.end()) {
+            if (defs.size() >= 32) return;
+            defs.push_back({name, {}});
+            it = std::prev(defs.end());
+        }
+        each_item(entry.substr(colon + 1), ',', [&](std::string_view pat) { it->patterns.emplace_back(pat); });
+    });
+    if (defs.empty()) return {};
+    std::uint32_t active = 0;
+    each_item(active_tags, ',', [&](std::string_view t) {
+        const std::string name = lower(t);
+        for (std::size_t k = 0; k < defs.size(); ++k)
+            if (defs[k].name == name) active |= 1u << k;
+    });
+    const auto ranges = db.ranges();
+    std::vector<std::uint8_t> allowed(ranges.size(), 0);
+    bool any = false;
+    for (std::size_t r = 0; r < ranges.size(); ++r) {
+        const std::int32_t ci = ranges[r].clip;
+        if (ci < 0 || static_cast<std::size_t>(ci) >= set.clips.size()) continue;
+        const std::string_view clip = set.clips[static_cast<std::size_t>(ci)].name;
+        std::uint32_t mask = 0;
+        for (std::size_t k = 0; k < defs.size(); ++k)
+            for (const std::string& pat : defs[k].patterns)
+                if (motion_clip_pattern_match(pat, clip)) {
+                    mask |= 1u << k;
+                    break;
+                }
+        // All of the clip's tags are active, and it has one of them (or both are empty).
+        const bool ok = (mask & ~active) == 0 && (active == 0 ? mask == 0 : (mask & active) != 0);
+        allowed[r] = ok ? 1 : 0;
+        any = any || ok;
+    }
+    if (!any) return {};
+    return allowed;
+}
+
 void register_motion_matching_components() {
     static std::once_flag once;
     std::call_once(once, [] {
@@ -431,6 +537,10 @@ void register_motion_matching_components() {
                    {.min = 0, .max = 10, .speed = 0.01f, .tooltip = "How much better a new frame must be than continuing"})
             .field(&MotionMatchingComponent::speed_warp, "speed_warp",
                    {.tooltip = "Adapt the playback rate to the actual speed (0.8..1.25) so feet do not slide"})
+            .field(&MotionMatchingComponent::tags, "tags",
+                   {.tooltip = "Clip groups by pattern, e.g. crouch: Crouch*; armed: *Rifle* (ADR-1582)"})
+            .field(&MotionMatchingComponent::active_tags, "active_tags",
+                   {.tooltip = "Tags in force, e.g. crouch: only clips with these tags are searched"})
             .commit();
     });
 }
@@ -528,6 +638,15 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
     const Vec3 current = rot_y(c.follow_movement ? run.velocity : run.simulated, -yaw);
     run.speed = length(desired);
 
+    // Tagged subset (ADR-1582), recomputed when the tags change.
+    if (run.tags != c.tags || run.active_tags != c.active_tags || !run.filter_built) {
+        run.tags = c.tags;
+        run.active_tags = c.active_tags;
+        run.allowed = motion_tag_filter(db, set, c.tags, c.active_tags);
+        run.filter_built = true;
+        run.search_timer = 0.0f; // apply the new subset at once
+    }
+
     // Advance playback.
     bool ended = false;
     if (run.frame >= 0) {
@@ -552,6 +671,9 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
         db.normalize(q);
         float current_cost = std::numeric_limits<float>::max();
         std::int32_t ex_b = -1, ex_e = -1;
+        // A clip outside the active subset is not continued (ADR-1582).
+        const bool outside = run.frame >= 0 && !run.allowed.empty() && !run.allowed[db.range_index(static_cast<std::size_t>(run.frame))];
+        if (outside) ended = true;
         if (run.frame >= 0 && !ended) {
             current_cost = db.cost(q, static_cast<std::size_t>(run.frame));
             // Frames of the playing clip near now are "continue", not a switch.
@@ -560,7 +682,7 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
             ex_b = std::max(run.frame - near, static_cast<std::int32_t>(r.first));
             ex_e = std::min(run.frame + near + 1, static_cast<std::int32_t>(r.first + r.count));
         }
-        const MotionDatabase::Match m = db.search(q, ex_b, ex_e);
+        const MotionDatabase::Match m = db.search(q, ex_b, ex_e, run.allowed);
         out.searched = true;
         run.cost = std::min(current_cost, m.cost);
         if (m.frame >= 0 && (run.frame < 0 || ended || m.cost < current_cost - c.switch_cost)) {

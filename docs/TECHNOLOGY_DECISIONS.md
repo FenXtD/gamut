@@ -17401,3 +17401,18 @@ Alternatives considered:
 Evidence: Mouth close-ups (`hair=none dist=0.12 ty=-0.075 light=portrait`) before and after: the rings are gone, the lower lip shows vertical grooves, and the lips are rosier with a softer highlight. `gamut_anatomy_tests` passes.
 
 Consequences: At the mouth corners, where the lip turns back, the vertical lines run slightly across the lip's own direction.
+
+### ADR-1582: Motion matching tagged subsets
+
+Status: Accepted
+
+Context: Motion matching (ADR-0366) searched every frame of its database, so a game that wanted crouched or armed locomotion had to swap the whole clip list, which rebuilds or rebinds the database and drops the current frame. Unreal's Pose Search and other motion matching systems restrict a search to tagged parts of a database.
+
+Decision: `MotionMatchingComponent` gains `tags` (`name: pattern, pattern; name: ...`, `*` wildcards, ASCII case ignored, up to 32 tags) and `active_tags`. `motion_tag_filter` turns them into one flag per database range: a clip is searchable when all of its tags are active and it carries one of them, or when it is untagged and no tag is active. `MotionDatabase::search` and `search_brute` take the flags and skip disallowed frames inside the existing box pruning (the boxes stay valid lower bounds). The runtime recomputes the flags when either string changes, searches immediately, and treats a playing clip outside the subset like an ended one so the switch is inertialized. A subset that matches no clip falls back to the whole database so the character never freezes. Scripts change the fields through `entity:set`, so the script API is unchanged.
+
+Alternatives considered: One database per subset (rebuild cost and memory for every combination); per-frame tag tracks inside clips (needs authoring UI; clip-level groups cover stances and equipment); an "any of the active tags" rule (a crouch-armed clip would play while only crouching); a cost bias instead of a hard filter (still picks standing clips when they match better).
+
+Evidence: tests/animation/motion_matching_tests.cpp "motion matching: clip patterns and tagged subsets (ADR-1582)" covers the glob, the subset rule with one and two tags, the empty-subset fallback and that the filtered pruned search matches the filtered brute force; "motion matching: active tags switch the animator to the tagged clips (ADR-1582)" switches a running character from Walk to CrouchWalk and back.
+
+Consequences: Tags are by clip, not by time range; mirroring is still missing.
+
