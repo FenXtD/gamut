@@ -16663,7 +16663,7 @@ Consequences: Meshes keep about three times as many snap candidates (each capped
 
 Status: Accepted
 
-Context: The Studio grid (ADR-0563, ADR-1208) always passed through the world origin, so building an upper floor or a layout shifted by half a cell left the grid lines on the ground or between props. KNOWN_LIMITATIONS listed the missing offset. Blender places its grid at the world origin but its 3D cursor sets snapping and placement; Unreal and Unity can move their grid to a chosen height (Unity's grid and snap settings, Unreal's snapping to a surface).
+Context: The Studio grid (ADR-0563, ADR-1208) always passed through the world origin, so building an upper floor or a layout shifted by half a cell left the grid lines on the ground or between props. KNOWN_LIMITATIONS listed the missing offset.
 
 Decision: `GridSettings::origin` is a point the grid passes through. `grid_center` rounds the camera target to whole cells from that origin and puts the plane at its height (ground), depth (front) or x (side); with Follow camera off the grid is centred on the origin. The gizmo settings popup has an Origin field and a To Selection button; the command palette has "View: Grid to Selection" and "View: Reset Grid Origin". `clamp_grid` keeps the origin finite within plus or minus 1e6 m, and preferences store it as `grid.origin` only when it is not zero.
 
