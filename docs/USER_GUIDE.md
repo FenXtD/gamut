@@ -280,6 +280,8 @@ Scripts use `cvar.get(name)` (a boolean, number or string; nil if unknown), `cva
 local speed = cvar.add("g.enemy_speed", 3, "enemy run speed", {min = 0, max = 10})
 ```
 
+The developer console is on in `gamut run` and Studio and off in exported games; set `"developer_console": "always"` in `project.json` to keep it in exported builds, or `"off"` to remove it everywhere. It draws over the game and is not part of `--video` recordings. `r.debug_view` switches between the renderer's debug views (wireframe, overdraw, LOD and material views); `scene.load <scene> key=value ...` passes parameters to the new scene (dotted keys nest, JSON values are accepted). `game.max_fps` caps the frame rate and, when the project uses dynamic resolution (a `target_fps` above 0), also becomes its target.
+
 In Studio's Play, scripts get the game's own set of variables, as in the player: `r.quality` (read only; Studio's quality setting changes it), `game.time_scale` (the Play speed) and whatever they declare. Type a declared name in the Studio Console while playing to see or change it (Tab completes it too); Stop forgets them. Studio's own commands, such as `play`, `stop` and `save`, are not visible to scripts.
 
 ## Regression captures
