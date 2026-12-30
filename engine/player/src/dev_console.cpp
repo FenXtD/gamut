@@ -8,8 +8,11 @@
 #include "gamut/physics/physics.hpp"
 #include "gamut/platform/platform.hpp"
 #include "gamut/scene/scene.hpp"
+#include "gamut/runtime/builtin_fonts.hpp"
+#include "gamut/text/text.hpp"
 
 #include <imgui.h>
+#include <imgui_internal.h> // ImFontAtlasTextureBlockConvert / QueueUpload (ADR-1566)
 
 #include <algorithm>
 #include <array>
@@ -21,6 +24,7 @@
 #include <format>
 #include <filesystem>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 
 namespace gamut::player {
@@ -367,11 +371,134 @@ Status DevConsole::save_history(const fs::Path& path) const {
     return fs::write_text_atomic(path, text);
 }
 
+std::shared_ptr<text::FontStack> console_font_stack() {
+    auto stack = std::make_shared<text::FontStack>();
+    const auto add = [&](std::span<const unsigned char> bytes, const char* name) {
+        auto face = text::Font::create({bytes.data(), bytes.size()}, name, false);
+        if (face) stack->add(std::move(face).value());
+    };
+    add(runtime::detail::inter_Medium(), "Inter Medium");
+    add(runtime::detail::inter_Medium_latin_ext(), "Inter Medium Latin Extended");
+    add(runtime::detail::inter_Medium_cyrillic(), "Inter Medium Cyrillic");
+    add(runtime::detail::inter_Medium_greek(), "Inter Medium Greek");
+    return stack;
+}
+
+// ADR-1566: each distinct non-ASCII line at a size is rasterised once with text::rasterize_text
+// (HarfBuzz shaping, SheenBidi reordering, system-font fallback) into a custom rectangle of the
+// current Dear ImGui font atlas, which the UI backend already uploads, and drawn as an image tinted
+// with the line's colour. Rectangles unused for kEvictFrames frames are given back once more than
+// kKeep lines are held.
+struct DevConsole::ShapedLines {
+    static constexpr std::size_t kKeep = 64;
+    static constexpr std::uint64_t kEvictFrames = 120;
+    static constexpr std::uint32_t kMaxWidth = 2048;
+    struct Entry {
+        ImFontAtlasRectId id{ImFontAtlasRectId_Invalid};
+        int w{0}, h{0};
+        float advance{0};
+        std::uint32_t pad{0};
+        std::uint64_t used{0};
+    };
+    ImGuiContext* ctx{nullptr};
+    ImFontAtlas* atlas{nullptr};
+    std::shared_ptr<text::FontStack> fonts;
+    std::unordered_map<std::string, Entry> entries;
+    std::uint64_t frame{0};
+
+    ~ShapedLines() { release(); }
+    void release() {
+        if (atlas && ctx && ImGui::GetCurrentContext() == ctx)
+            for (auto& [k, e] : entries)
+                if (e.id != ImFontAtlasRectId_Invalid) atlas->RemoveCustomRect(e.id);
+        entries.clear();
+    }
+    void begin_frame() {
+        ImGuiContext* now = ImGui::GetCurrentContext();
+        ImFontAtlas* now_atlas = now ? ImGui::GetIO().Fonts : nullptr;
+        if (now != ctx || now_atlas != atlas) {
+            release();
+            ctx = now;
+            atlas = now_atlas;
+        }
+        ++frame;
+        if (entries.size() <= kKeep) return;
+        for (auto it = entries.begin(); it != entries.end();) {
+            if (frame - it->second.used > kEvictFrames) {
+                if (atlas && it->second.id != ImFontAtlasRectId_Invalid) atlas->RemoveCustomRect(it->second.id);
+                it = entries.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    // The line's atlas entry, rasterising it on first use; nullptr when it cannot be drawn so
+    // (no atlas, no glyphs, the atlas is full), and the caller falls back to Dear ImGui's font.
+    const Entry* get(std::string_view s, float size) {
+        if (!atlas) return nullptr;
+        std::string key = std::format("{:.1f}", size);
+        key.push_back('\0');
+        key.append(s);
+        if (auto it = entries.find(key); it != entries.end()) {
+            ImFontAtlasRect r;
+            if (it->second.id == ImFontAtlasRectId_Invalid) {
+                it->second.used = frame;
+                return nullptr; // remembered failure
+            }
+            if (atlas->GetCustomRect(it->second.id, &r)) {
+                it->second.used = frame;
+                return &it->second;
+            }
+            entries.erase(it); // the atlas was rebuilt: rasterise again
+        }
+        Entry e;
+        e.used = frame;
+        if (!fonts) fonts = console_font_stack();
+        if (auto system = text::SystemFonts::shared()) fonts->extend_from_system(s, *system);
+        text::LayoutOptions lo;
+        lo.size = size;
+        e.pad = 1;
+        const text::TextBitmap bmp = text::rasterize_text(*fonts, s, lo, text::TextAlign::Left, e.pad, kMaxWidth);
+        ImFontAtlasRect r;
+        if (!bmp.empty()) e.id = atlas->AddCustomRect(static_cast<int>(bmp.width), static_cast<int>(bmp.height), &r);
+        if (e.id != ImFontAtlasRectId_Invalid) {
+            ImTextureData* tex = atlas->TexData;
+            ImFontAtlasTextureBlockConvert(bmp.coverage.data(), ImTextureFormat_Alpha8, static_cast<int>(bmp.width),
+                                           static_cast<unsigned char*>(tex->GetPixelsAt(r.x, r.y)), tex->Format, tex->GetPitch(),
+                                           static_cast<int>(bmp.width), static_cast<int>(bmp.height));
+            ImFontAtlasTextureBlockQueueUpload(atlas, tex, r.x, r.y, r.w, r.h);
+            e.w = static_cast<int>(bmp.width);
+            e.h = static_cast<int>(bmp.height);
+            e.advance = static_cast<float>(bmp.width) - 2.0f * static_cast<float>(e.pad);
+        }
+        auto [it, inserted] = entries.insert_or_assign(std::move(key), e);
+        return it->second.id == ImFontAtlasRectId_Invalid ? nullptr : &it->second;
+    }
+    // Draws `s` with its top-left at `pos`; false when the caller should use Dear ImGui's font.
+    bool draw(ImDrawList* dl, std::string_view s, float size, ImVec2 pos, ImU32 col, float* advance = nullptr) {
+        const Entry* e = get(s, size);
+        ImFontAtlasRect r;
+        if (!e || !atlas->GetCustomRect(e->id, &r)) return false;
+        const float p = static_cast<float>(e->pad);
+        dl->AddImage(atlas->TexRef, {pos.x - p, pos.y - p}, {pos.x - p + static_cast<float>(e->w), pos.y - p + static_cast<float>(e->h)},
+                     r.uv0, r.uv1, col);
+        if (advance) *advance = e->advance;
+        return true;
+    }
+};
+
+DevConsole::ShapedLines& DevConsole::shaped_lines() {
+    if (!shaped_) shaped_ = std::make_shared<ShapedLines>();
+    return *shaped_;
+}
+
 void draw_dev_console(ImDrawList* dl, DevConsole& console, float width, float height, float scale, double time,
                       float height_fraction) {
     if (!dl || !console.is_open() || width <= 0 || height <= 0) return;
     scale = std::clamp(scale, 0.5f, 4.0f);
     ImFont* font = ImGui::GetFont();
+    DevConsole::ShapedLines& shaped = console.shaped_lines();
+    shaped.begin_frame();
     const float size = std::round(15.0f * scale);
     const float pad = std::round(8.0f * scale);
     const float line_h = std::round(size * 1.25f);
@@ -412,6 +539,7 @@ void draw_dev_console(ImDrawList* dl, DevConsole& console, float width, float he
     dl->PushClipRect({0, 0}, {width, log_bottom}, true);
     for (std::size_t i = begin; i < end; ++i, y += line_h) {
         const auto& l = lines[i];
+        if (console_needs_shaping(l.text) && shaped.draw(dl, l.text, size, {pad, y}, color_of(l))) continue;
         dl->AddText(font, size, {pad, y}, color_of(l), l.text.data(), l.text.data() + l.text.size());
     }
     dl->PopClipRect();
@@ -428,13 +556,21 @@ void draw_dev_console(ImDrawList* dl, DevConsole& console, float width, float he
     const float prompt_w = font->CalcTextSizeA(size, FLT_MAX, 0, prompt).x;
     dl->AddText(font, size, {pad, input_y}, IM_COL32(194, 65, 12, 255), prompt);
     const std::string& text = console.line();
-    const float caret_x = font->CalcTextSizeA(size, FLT_MAX, 0, text.data(), text.data() + console.caret()).x;
+    // ADR-1566: typed non-ASCII text is shaped too; the caret sits after the shaped prefix.
+    const bool shape_input = console_needs_shaping(text);
+    float caret_x = font->CalcTextSizeA(size, FLT_MAX, 0, text.data(), text.data() + console.caret()).x;
+    if (shape_input) {
+        const std::string_view before(text.data(), console.caret());
+        if (before.empty()) caret_x = 0;
+        else if (const auto* e = shaped.get(before, size)) caret_x = e->advance;
+    }
     // Keep the caret visible on long lines by shifting the text left.
     const float avail = width - pad * 2 - prompt_w;
     const float shift = caret_x > avail - size ? caret_x - (avail - size) : 0.0f;
     const float tx = pad + prompt_w - shift;
     dl->PushClipRect({pad + prompt_w, input_y}, {width - pad, input_y + line_h}, true);
-    dl->AddText(font, size, {tx, input_y}, IM_COL32(240, 242, 246, 255), text.data(), text.data() + text.size());
+    if (!shape_input || !shaped.draw(dl, text, size, {tx, input_y}, IM_COL32(240, 242, 246, 255)))
+        dl->AddText(font, size, {tx, input_y}, IM_COL32(240, 242, 246, 255), text.data(), text.data() + text.size());
     if (std::fmod(time, 1.0) < 0.6)
         dl->AddRectFilled({tx + caret_x, input_y + 1}, {tx + caret_x + std::max(1.0f, scale * 1.5f), input_y + size + 2},
                           IM_COL32(240, 242, 246, 255));

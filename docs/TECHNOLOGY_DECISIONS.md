@@ -17079,3 +17079,23 @@ Evidence: tests/export/dev_console_tests.cpp "stats: CPU memory per system, the 
 
 Consequences: Renderer CPU copies, physics shapes and asset caches are counted under "other" until those systems report their sizes.
 
+### ADR-1566: Shaped, bidirectional text in the developer console
+
+Status: Accepted
+
+Context: The in-game developer console (ADR-1001) drew every line with Dear ImGui's built-in Latin font. Log lines, script messages and localized strings in Arabic, Hebrew, Indic scripts, CJK or even Cyrillic therefore showed as missing glyphs, without shaping or right-to-left order. The engine already shapes game UI text with HarfBuzz and SheenBidi (ADR-0224) and falls back to installed system fonts (ADR-0498).
+
+Decision:
+- A line with any non-ASCII byte (`player::console_needs_shaping`) is rasterised once with `text::rasterize_text`. The faces are the built-in Inter Medium (Latin, Latin Extended, Cyrillic, Greek) followed by system fonts for whatever the line needs.
+- The bitmap goes into a custom rectangle of the current Dear ImGui font atlas (`AddCustomRect`, `ImFontAtlasTextureBlockConvert`, `ImFontAtlasTextureBlockQueueUpload`) and is drawn as one image quad tinted with the line's colour. The UI backend already uploads that atlas, so no new texture or GPU code is needed.
+- Entries are keyed by size and text. Once more than 64 lines are held, those unused for 120 frames give their rectangles back, and a rebuilt atlas re-rasterises on demand.
+- The typed line is shaped the same way, with the caret placed after the shaped prefix's advance. ASCII lines keep the ImGui font path.
+
+Alternatives considered:
+- Merging system fonts into the ImGui atlas. That gives coverage without shaping or bidi.
+- A separate texture per line. That needs device access and an explicit lifetime in the console.
+
+Evidence: tests/export/dev_console_tests.cpp "non-ASCII lines are shaped into the font atlas (ADR-1566)" passes. It covers four things: the ASCII and non-ASCII split; Cyrillic and Greek coverage from the built-in faces; a Cyrillic bitmap with no missing glyphs; and that a shaped line adds exactly one quad, stays cached on the next frame and ASCII still draws per glyph. All 24 dev console tests pass.
+
+Consequences: Scripts no installed font covers still draw as missing glyphs. In a right-to-left typed line the caret follows the logical prefix's width, so it is only approximate while editing mixed-direction text.
+

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Player: the developer console shapes non-Latin and right-to-left text with the engine's text layout (ADR-1566).
 - Player: `stats` shows how much CPU memory scripts, components, entities and decoded audio hold (ADR-1565).
 - Studio: scripts in Play get the game's own console variables, which the Studio Console can read and set; Stop forgets them (ADR-1564).
 - Physics: mesh collider wireframes draw each shared edge once, about half the debug lines (ADR-1563).

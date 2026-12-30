@@ -43,6 +43,10 @@ struct DebugLine;
 class CollisionMeshCache;
 } // namespace gamut::physics
 
+namespace gamut::text {
+class FontStack;
+}
+
 namespace gamut::player {
 
 // Phones and tablets open and close the console by holding three or more fingers on the screen
@@ -154,7 +158,26 @@ private:
     std::vector<Repeat> repeat_;
     float touch_hold_{0};      // seconds three or more fingers have been down
     bool touch_fired_{false};  // this hold already toggled
+
+public:
+    // Lines with non-ASCII text, shaped and kept in the Dear ImGui font atlas (ADR-1566).
+    struct ShapedLines;
+    [[nodiscard]] ShapedLines& shaped_lines();
+
+private:
+    std::shared_ptr<ShapedLines> shaped_;
 };
+
+// True when `s` holds a byte outside ASCII: the console then lays the line out with HarfBuzz
+// and the bidirectional algorithm instead of Dear ImGui's Latin font (ADR-1566).
+[[nodiscard]] constexpr bool console_needs_shaping(std::string_view s) noexcept {
+    for (const char c : s)
+        if (static_cast<unsigned char>(c) >= 0x80) return true;
+    return false;
+}
+// The faces console text is shaped with: the built-in Inter Medium (Latin, Latin Extended,
+// Cyrillic, Greek), then installed system fonts for other scripts as lines need them.
+[[nodiscard]] std::shared_ptr<text::FontStack> console_font_stack();
 
 // Draws the console as a translucent panel over the top `height_fraction` of a width x height
 // frame into `dl` (the current Dear ImGui context's font), sets its page size from the panel

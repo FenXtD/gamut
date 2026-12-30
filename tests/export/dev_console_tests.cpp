@@ -8,6 +8,7 @@
 #include "gamut/physics/physics.hpp"
 #include "gamut/player/dev_console.hpp"
 #include "gamut/core/memory.hpp"
+#include "gamut/text/text.hpp"
 #include "gamut/scene/scene.hpp"
 #include "gamut/project/project.hpp"
 #include "gamut/runtime/scene_view.hpp"
@@ -703,4 +704,44 @@ TEST_CASE("stats: CPU memory per system, the rest as other (ADR-1565)") {
     CHECK(s.find("other " + memory::format_megabytes((100ull << 20) - (2ull << 20) - (1ull << 20) - (1ull << 19) - (4ull << 20))) != std::string::npos);
     m.resident = 1; // the systems' counts exceed what the OS reports: other is 0, never negative
     CHECK(player::format_cpu_memory(m).ends_with("other " + memory::format_megabytes(0)));
+}
+
+TEST_CASE("dev console: non-ASCII lines are shaped into the font atlas (ADR-1566)") {
+    CHECK_FALSE(player::console_needs_shaping("r.quality low"));
+    CHECK(player::console_needs_shaping("\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82")); // Привет
+    const auto fonts = player::console_font_stack();
+    REQUIRE(fonts);
+    CHECK(fonts->covers(U'\u041F')); // Cyrillic from the built-in Inter faces
+    CHECK(fonts->covers(U'\u03A9'));  // Greek
+    text::LayoutOptions lo;
+    lo.size = 15;
+    const text::TextBitmap bmp = text::rasterize_text(*fonts, "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82", lo);
+    CHECK_FALSE(bmp.empty());
+    CHECK(bmp.missing == 0);
+
+    cvar::Registry reg;
+    DevConsole c(reg);
+    c.set_open(true);
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = {640, 360};
+    io.DeltaTime = 1.0f / 60.0f;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    auto vertices = [&] {
+        ImGui::NewFrame();
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        player::draw_dev_console(dl, c, 640, 360, 1.0f, 0.0);
+        const int n = dl->VtxBuffer.Size;
+        ImGui::EndFrame();
+        return n;
+    };
+    const int empty = vertices();
+    c.print("\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xD0\xBC\xD0\xB8\xD1\x80"); // "Привет мир": one image quad
+    const int shaped = vertices();
+    CHECK(shaped == empty + 4);
+    CHECK(vertices() == shaped); // cached: same quad next frame
+    c.clear();
+    c.print("Privet mir"); // ASCII keeps Dear ImGui's font, one quad per glyph
+    CHECK(vertices() >= empty + 4 * 9);
+    ImGui::DestroyContext(ctx);
 }
