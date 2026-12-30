@@ -1058,6 +1058,9 @@ and animation export.
   are 0.17 mm at the root with less curl; the
   tear line and caruncle are simple geometry; no plica. The eye occlusion
   fades in three steps (three translucent bands), not continuously.
+- Upper lashes leave 0.1 rad below the eyeball radial and curl 0.45 rad, so from the front they read as a
+  short dense fringe; the strip between lid and globe is a dark matte shadow, but the millimetre gap itself
+  remains (ADR-1602). The leading woman preset tapers the lower face with head components 6, 8 and 12 (ADR-1601).
 - Brow hairs are 0.13 mm wide and matte (roughness 0.68) over a skin under-tone painted 85 % toward
   the hair colour, so at portrait distance they read as a solid band (ADR-1586); only one arched groom ships.
 - Brows are 650 opaque strands each with a fixed shape and density; no brow styles yet. The eye-look shapes

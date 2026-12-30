@@ -23,6 +23,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 - Motion matching: `root_motion` moves and turns the entity by the playing clip's hips travel from the pose database, for clips that travel instead of playing in place (ADR-1589).
 - Motion matching: a clip's own loop flag decides whether it loops in the pose database, and Default clips named Turn or Pivot play once like Start and Stop (ADR-1588).
 - Studio: the Curve Editor sets In and Out handle weights (and Unweight) for every selected key at once; `gameplay::set_curve_key_weights` does it for tools (ADR-1587).
+- MIMIC leading woman: a tapered lower face from head components 6, 8 and 12, less cheek fullness (ADR-1601).
+- MIMIC eyes: upper lashes leave forward and curl less, shorter lower lashes at the margin, a dark matte lid-margin strip instead of a pink ring (ADR-1602).
 - Studio: Data Table Editor `color` and `rgba` cells get a swatch with a colour picker, written back in the cell's own hex or linear-number style; `gameplay::format_data_color` formats colours as cell text (ADR-1585).
 - MIMIC brows: 0.13 mm matte hairs over a denser, softer skin under-tone, so brows read as a solid band rather than speckle (ADR-1586).
 - Game UI: `UiRect.grow_with_text` (`height`, `width`, `both`) grows an element's fixed size with the accessibility text scale, and UiLayout lists reflow around the taller rows (ADR-1584).

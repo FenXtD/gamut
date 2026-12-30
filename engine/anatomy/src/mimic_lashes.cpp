@@ -3,7 +3,7 @@
 // anterior lid margin: the root sits just outside the lid-opening rim, the lash leaves along a
 // mix of the eyeball's outward radial and the lid's "away from the opening" direction, curls
 // away from the opening, fans out toward the lateral canthus and gathers into small clumps.
-// Lengths follow the usual adult profile (upper about 4.5-10 mm, shortest at the inner corner and longest just past mid-lid, ADR-1571; lower 3-6 mm).
+// Lengths follow the usual adult profile (upper about 3-9 mm, shortest at the inner corner and longest just past mid-lid, ADR-1571, ADR-1602; lower 1-3 mm).
 // The layout is a fixed pseudo-random pattern, so topology and UVs are the same on every body.
 // Everything is expressed in the frame (tangent along the rim, eyeball radial, lid direction)
 // and regrown from the moved rim in expressions, so a blink turns the lashes with the lid.
@@ -123,13 +123,16 @@ const std::array<std::vector<Lash>, 2>& layout() {
                     if (arc == 0) {
                         // ADR-1571: about 5 mm at the inner corner, 8.5 mm just past mid-lid and 4 mm at the
                         // outer corner (was 7, 8.8 and 5.3 mm: the inner lashes reached across to the nose).
-                        len = 0.0035f + 0.0053f * std::sin(3.14159f * std::pow(a, 0.9f));
+                        len = 0.0030f + 0.0045f * std::sin(3.14159f * std::pow(a, 0.9f)); // ADR-1602: 3-7.5 mm (was 3.5-8.8)
                         // Forward out of the lid, then a strong upward curl over the outer half
                         // (the radial at the upper margin already tilts up ~30 degrees).
-                        l.lift = 0.0f + clump_lift + 0.10f * (frand(s) - 0.5f);
-                        l.curl = 0.60f + 0.25f * (frand(s) - 0.5f); // ADR-1580: was 0.80 +- 0.15, tips hooked back
+                        // ADR-1602: out toward the viewer first (0.1 rad below the radial), then a gentle
+                        // upward curl, so from the front the fringe is short and dense (lift 0 + curl 0.6 fanned
+                        // the tips ~64 degrees up: a doll-like ring of separate spikes).
+                        l.lift = -0.10f + clump_lift + 0.10f * (frand(s) - 0.5f);
+                        l.curl = 0.45f + 0.20f * (frand(s) - 0.5f);
                     } else {
-                        len = 0.0018f + 0.0016f * std::sin(3.14159f * a);
+                        len = 0.0013f + 0.0013f * std::sin(3.14159f * a); // ADR-1602: 1.3-2.6 mm (was 1.8-3.4: whiskers)
                         l.lift = 0.10f + clump_lift + 0.1f * (frand(s) - 0.5f);
                         l.curl = 0.25f + 0.15f * (frand(s) - 0.5f);
                     }
@@ -159,7 +162,7 @@ const std::array<std::vector<Lash>, 2>& layout() {
             // lid (was a tenth: lashes grew on the caruncle side of it).
             add_row(0, kUpperFront, 0.15f, 0.97f, 0.0006f, 1.0f, false);
             add_row(0, kUpperBack, 0.19f, 0.94f, 0.0009f, 0.85f, true);
-            add_row(1, kLower, 0.22f, 0.94f, 0.0006f, 1.0f, false);
+            add_row(1, kLower, 0.22f, 0.94f, 0.0002f, 1.0f, false); // ADR-1602: roots at the margin (was 0.6 mm out)
         }
         return out;
     }();

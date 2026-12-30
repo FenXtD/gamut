@@ -107,13 +107,15 @@ std::vector<Preset> build_presets() {
                     {"chin_width", 1.0f}, {"upper_lip", 1.0f}, {"lower_lip", 1.0f}, {"mouth_width", 0.2f},
                     {"brow_ridge", 0.4f}, {"forehead", -0.1f}, {"eye_spacing", -0.3f}, {"eye_height", 0.8f},
                     {"eye_depth", 0.8f}, {"eye_tilt", 0.28f}, {"eye_size", 1.0f}, {"eye_open", 0.9f}})},
+        // ADR-1601: head components 6 (-1.2), 8 and 12 (+0.6) taper the lower face (the old values gave a
+        // broad, round jaw); less cheek fullness and a little more cheekbone.
         {"leading_female", "Leading woman",
          with_face(make(170, {{S::Frame, -0.7f}, {S::Fullness, -0.3f}, {S::Muscle, 0.3f}, {S::FaceCharacter, -0.8f}, {S::Belly, -0.8f},
                               {S::Waist, -5}, {S::Seat, 0.2f}, {S::Bust, -0.5f}, {S::Neck, 3}}),
-                   {{0, -0.31f}, {1, -0.95f}, {2, -0.09f}, {3, 0.2f}, {4, -0.1f}, {5, -0.39f}, {8, -0.05f}, {9, 0.13f},
-                    {11, 0.07f}, {12, 0.03f}, {13, -0.05f}, {14, -0.04f}, {15, 0.09f}, {16, 0.03f}, {17, 0.02f},
+                   {{0, -0.31f}, {1, -0.95f}, {2, -0.09f}, {3, 0.2f}, {4, -0.1f}, {5, -0.39f}, {6, -1.2f}, {8, 0.6f}, {9, 0.13f},
+                    {11, 0.07f}, {12, 0.6f}, {13, -0.05f}, {14, -0.04f}, {15, 0.09f}, {16, 0.03f}, {17, 0.02f},
                     {18, 0.03f}},
-                   {{"nose_width", -0.36f}, {"nose_bridge", -0.18f}, {"cheekbones", 0.3f}, {"cheek_fullness", 0.06f},
+                   {{"nose_width", -0.36f}, {"nose_bridge", -0.18f}, {"cheekbones", 0.5f}, {"cheek_fullness", -0.2f},
                     {"jaw_width", -0.16f}, {"chin_projection", 0.3f}, {"chin_height", 0.21f}, {"chin_width", 0.04f},
                     {"upper_lip", 0.5f}, {"lower_lip", 0.35f}, {"mouth_width", 0.26f}, {"brow_ridge", -0.2f},
                     {"eye_spacing", -0.12f}, {"eye_height", 0.4f}, {"eye_depth", 0.04f}, {"eye_size", 0.36f},

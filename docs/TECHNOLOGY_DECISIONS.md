@@ -17669,3 +17669,30 @@ Consequences: Balancing values can be tried while playing; to keep one, it is st
 **Evidence:** `motion matching: root motion from a separate root bone, with vertical travel` in tests/animation/motion_matching_tests.cpp checks the missing-node error, the travel and height per cycle, the hips fallback, and the animator moving the entity 2.8 m in two seconds with the root pinned and the hips still bobbing: 0.6 m up with `root_vertical`, and level without it.
 
 **Consequences:** Vertical travel is applied to the Transform when `apply_root_motion` is on. With a CharacterController a script should apply it so gravity and collisions stay in charge.
+### ADR-1601: MIMIC leading woman: a tapered lower face
+
+Status: Accepted
+
+Context: Next to the MetaHuman reference portrait, the leading_female preset read broad and round: a wide, soft jaw and full cheeks, with a face-shape sweep showing the jaw_width and cheek_fullness controls alone barely narrow it. A sweep of the head identity components (each at +-1.5 and +-2 on the preset, same camera) showed component 1 lengthens the whole face (reading older and more masculine), while component 6 negative and components 8 and 12 positive taper the lower face toward the chin.
+
+Decision: The preset sets head component 6 to -1.2 (was 0), 8 to +0.6 (was -0.05) and 12 to +0.6 (was 0.03); cheek_fullness -0.2 (was 0.06) and cheekbones 0.5 (was 0.3). Everything else in the preset is unchanged.
+
+Alternatives considered: Component 1 toward a longer face (tried at +0.4 and +1.0: masculine and older); stronger jaw_width and chin_width alone (tried at -0.7 and -0.4: barely visible); a new jaw-taper face shape (the identity basis already spans it).
+
+Evidence: Side-by-side bald renders of the old preset and two candidate settings, and the full haired portrait before and after; the jaw line tapers and the cheeks are less puffy. The ADR-0665 test (designed face, hourglass body, face values within +-1, round-trip through text) passes, as does the full gamut_anatomy_tests suite.
+
+Consequences: Saved .gbody files hold their own identity values and are unaffected; only new bodies from the preset change. The face is still broader through the cheekbones than the reference.
+
+### ADR-1602: MIMIC eyes: forward lashes and a shadowed lid margin
+
+Status: Accepted
+
+Context: In the eye close-up the upper lashes fanned straight up like a doll's: they left along the eyeball radial (already tilted about 30 degrees up at the upper margin) and curled a further 0.6 rad, so from the front their full 3.5-8.8 mm length showed as separate spikes. The lower lashes were 1.8-3.4 mm whiskers rooted 0.6 mm off the margin, and the eye_socket strip visible between lid and globe (glossy at roughness 0.32, colour 0.30/0.12/0.10) read as a pink plastic tube round the whole eye; hiding the part in a render removed the ring.
+
+Decision: Upper lashes start 0.1 rad below the radial (was 0) and curl 0.45 +- 0.1 (was 0.6 +- 0.125); their length profile is 3.0 + 4.5 sin(pi a^0.9) mm (was 3.5 + 5.3). Lower lashes are 1.3 + 1.3 sin(pi a) mm and root 0.2 mm off the margin. eye_socket is darker and matte: colour (0.16, 0.065, 0.055), roughness 0.55. Lash counts, widths, clumping and topology are unchanged.
+
+Alternatives considered: 0.2 rad below the radial with curl 0.35 (shortest fringe, but the mean tip fell below the root, which real upper lashes never do, and the existing blink test rejects it); closing the lid-to-globe gap in geometry (the right fix long-term, but it changes the lid rim the lashes, tearline and occlusion bands all grow from).
+
+Evidence: Front (yaw 10) and side (yaw 60) eye close-ups before and after show a short, dense upper fringe curling forward and up, short lower lashes at the margin and a dark rim instead of the pink ring. The eyelash test (lengths 7-16 mm, outside the eyeball, upper tips above the roots at rest and below when blinking) passes, as does the full gamut_anatomy_tests suite.
+
+Consequences: Mascara still scales from the new, shorter base. A gap of about a millimetre between the lids and the globe remains; it is now dark rather than pink.
