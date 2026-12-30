@@ -137,7 +137,9 @@ private:
 
 enum class EventType : std::uint8_t {
     Quit, WindowResized, WindowClose, WindowFocusGained, WindowFocusLost, WindowMinimized, WindowRestored,
-    FileDropped, AppWillEnterBackground, AppDidEnterForeground, AppLowMemory, AppTerminating
+    FileDropped, AppWillEnterBackground, AppDidEnterForeground, AppLowMemory, AppTerminating,
+    // Visibility (ADR-1525): shown/hidden, and covered by other windows/needs drawing again.
+    WindowHidden, WindowShown, WindowOccluded, WindowExposed
 };
 struct Event {
     EventType type{};

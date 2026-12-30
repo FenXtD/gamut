@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: a desktop game stops drawing while its window is minimised, hidden or covered and runs at most 30 frames a second while it is not focused (new `rendering.background_fps`, 0 = off, also in Project Settings), instead of using a whole CPU core and the GPU for a window nobody can see (ADR-1525).
 - Added: importing an Aseprite sheet reads its slices: the first slice with a pivot sets the frames' pivots, and every slice becomes a named frame of its region; `gamut sheet import` and Studio report how many were read (ADR-1524).
 - Added: TexturePacker atlases exported with rotated frames import and draw upright in 2D and 3D views; such sheets save as `.vsheet` version 3, and a Sprite's region can be marked UV Rotated in the Inspector (ADR-1523).
 - Added (contributors): `tools/lint/check_msvc_shadow.py` and the CTest `gamut_msvc_shadow_lint` find a local that hides a namespace-scope name in the same file, MSVC C4459, which fails the Windows build while GCC never warns about it; it would have caught both Windows breaks in `gpu_strand_tests.cpp` (2026-12-25 and 2026-12-29).

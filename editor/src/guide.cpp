@@ -1027,6 +1027,10 @@ void Editor::draw_project_settings() {
     ImGui::InputInt("##mfps", &s.mobile_target_fps, 0);
     if (ImGui::IsItemDeactivatedAfterEdit()) changed = true;
     s.mobile_target_fps = std::clamp(s.mobile_target_fps, 15, 240);
+    row("Background frame rate", "0 = off. Frame-rate cap while the game window is not focused; a minimised window stops drawing");
+    ImGui::InputInt("##bfps", &s.background_fps, 0);
+    if (ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+    s.background_fps = std::clamp(s.background_fps, 0, 240);
     ImGui::Dummy(ImVec2(0, tk::kSpace3));
     kit::heading("Physics");
     changed |= draw_physics_layer_settings(s);

@@ -556,6 +556,10 @@ std::vector<Event> Platform::poll_events() {
         case SDL_EVENT_WINDOW_FOCUS_LOST: out.push_back({EventType::WindowFocusLost, e.window.windowID}); break;
         case SDL_EVENT_WINDOW_MINIMIZED: out.push_back({EventType::WindowMinimized, e.window.windowID}); break;
         case SDL_EVENT_WINDOW_RESTORED: out.push_back({EventType::WindowRestored, e.window.windowID}); break;
+        case SDL_EVENT_WINDOW_HIDDEN: out.push_back({EventType::WindowHidden, e.window.windowID}); break;
+        case SDL_EVENT_WINDOW_SHOWN: out.push_back({EventType::WindowShown, e.window.windowID}); break;
+        case SDL_EVENT_WINDOW_OCCLUDED: out.push_back({EventType::WindowOccluded, e.window.windowID}); break;
+        case SDL_EVENT_WINDOW_EXPOSED: out.push_back({EventType::WindowExposed, e.window.windowID}); break;
         case SDL_EVENT_DROP_FILE: {
             Event ev{EventType::FileDropped, e.drop.windowID};
             ev.path = e.drop.data ? e.drop.data : "";

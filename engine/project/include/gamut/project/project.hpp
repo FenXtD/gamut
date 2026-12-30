@@ -91,6 +91,10 @@ struct ProjectSettings {
     // so editor visuals and GPU memory match the exported game. Exported games ignore it.
     std::string preview_textures{"off"};
     int mobile_target_fps{30};
+    // rendering.background_fps (ADR-1525): the desktop player's frame-rate cap while its window
+    // is not focused (0 = no cap). A minimised, hidden or covered window skips rendering and runs
+    // at most this rate, or 30 when it is 0.
+    int background_fps{30};
     // Input actions ("input" section); projects without one use the engine defaults.
     gameplay::InputMap input = gameplay::default_input_map();
     // Version of the game's save data ("save_version"); raise it when the shape of saved data

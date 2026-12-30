@@ -34,6 +34,7 @@
 #include "gamut/platform/platform.hpp"
 #include "gamut/player/export.hpp"
 #include "gamut/player/mobile.hpp"
+#include "gamut/player/pacing.hpp"
 #include "gamut/player/platform_input.hpp"
 #include "gamut/project/project.hpp"
 #include "gamut/render/image.hpp"
@@ -943,6 +944,17 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     bool master_was_muted = false;
     // Mouse capture for mouse-look games (ADR-0343): Escape releases the cursor, a click takes it back.
     bool window_focused = true, mouse_released = false, mouse_captured = false;
+    // Desktop background pacing (ADR-1525): an unfocused window runs at rendering.background_fps,
+    // and a minimised, hidden or covered one skips rendering. Fixed-frame, record and replay runs,
+    // phones (LifecycleGate) and the web (the browser throttles hidden tabs) are not paced.
+    player::WindowActivity activity;
+#if defined(__EMSCRIPTEN__)
+    const bool background_pacing = false;
+#else
+    const bool background_pacing = window && frame_cap_allowed && !mobile;
+#endif
+    const int background_fps = proj->settings().background_fps;
+    bool was_paced = false;
     for (;;) {
 #if defined(__EMSCRIPTEN__)
         // ADR-0902: hand control back to the browser once per frame so it can present the
@@ -952,6 +964,10 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         for (const auto& ev : (*plat)->poll_events()) {
             if (ev.type == platform::EventType::WindowFocusLost) window_focused = false;
             if (ev.type == platform::EventType::WindowFocusGained) window_focused = true;
+            if (background_pacing && activity.on_event(ev.type))
+                GAMUT_LOG_INFO("player", "window {}", !activity.visible() ? "not visible: rendering paused"
+                                                     : activity.focused()  ? "in the foreground"
+                                                                           : "in the background");
             if (ev.type == platform::EventType::AppLowMemory) GAMUT_LOG_WARN("player", "the OS reports low memory");
             if (!lifecycle.on_event(ev.type)) continue;
             if (audio_engine) {
@@ -1004,15 +1020,20 @@ Result<PlayerReport> run(const PlayerOptions& o) {
 #endif
         }
         if (mouse_released && (*plat)->input().mouse_pressed(platform::MouseButton::Left)) mouse_released = false;
-        if (frame_cap) {
+        const double period = background_pacing ? activity.frame_period(frame_cap ? frame_period : 0.0, background_fps)
+                                                : (frame_cap ? frame_period : 0.0);
+        const bool paced = period > 0.0;
+        if (paced && !was_paced) frame_begin = platform::Platform::seconds(); // pacing starts now
+        was_paced = paced;
+        if (paced) {
             const double t = platform::Platform::seconds();
             busy_ms = static_cast<float>((t - frame_begin) * 1000.0);
-            const double wait = frame_begin + frame_period - t;
+            const double wait = frame_begin + period - t;
             if (wait > 0.001) std::this_thread::sleep_for(std::chrono::duration<double>(wait - 0.0005));
             const double after = platform::Platform::seconds();
             // Keep a fixed cadence; resynchronise after a long frame instead of bursting to catch up.
-            frame_begin = after - frame_begin > 2.0 * frame_period ? after : frame_begin + frame_period;
-            if (frame_begin > after + frame_period) frame_begin = after;
+            frame_begin = after - frame_begin > 2.0 * period ? after : frame_begin + period;
+            if (frame_begin > after + period) frame_begin = after;
         }
         const double now = platform::Platform::seconds();
         if (reloader) {
@@ -1028,9 +1049,9 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 report.assets_reloaded += changes.reimported.size() + changes.audio.size() + changes.prefabs.size() + changes.materials.size() + changes.shaders.size() + changes.sprite_sheets.size() + changes.tilesets.size() + changes.terrains.size() + changes.behavior_trees.size() + changes.sequences.size() + changes.string_tables.size() + changes.anim_controllers.size();
             }
         }
-        if (dynamic_resolution) {
+        if (dynamic_resolution && (!background_pacing || activity.visible())) { // hidden frames render nothing
             const float before = dynamic_resolution->scale();
-            const float scale = dynamic_resolution->update(frame_cap ? busy_ms : static_cast<float>(now - last) * 1000.0f);
+            const float scale = dynamic_resolution->update(paced ? busy_ms : static_cast<float>(now - last) * 1000.0f);
             if (scale != before) {
                 render::RenderSettings rs = view->renderer().settings();
                 rs.render_scale = scale;
@@ -1166,12 +1187,18 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 break;
             }
         }
+        // Nothing on screen to draw into (ADR-1525): the game keeps running at the paced rate.
+        if (background_pacing && !activity.visible()) continue;
         auto cmd = dev->begin_commands();
         std::uint32_t sw = 0, sh = 0;
         const rhi::TextureHandle swap = cmd.acquire_swapchain(**window, sw, sh);
         if (!swap) {
             cmd.submit();
             device_lost = dev->lost();
+            // No swapchain image without a minimise event (some window systems send none):
+            // vsync paces nothing, so wait a hidden window's period instead of spinning.
+            if (background_pacing && !paced && !device_lost)
+                std::this_thread::sleep_for(std::chrono::duration<double>(1.0 / player::kHiddenWindowFps));
             continue;
         }
         if (!frame || fw != sw || fh != sh) {
@@ -1235,7 +1262,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                                      scale, platform::Platform::seconds());
                 if (draw_fps)
                     draw_fps_overlay(ImGui::GetForegroundDrawList(), gameplay::graphics_settings(scene).fps,
-                                     frame_cap ? busy_ms : dt * 1000.0f, static_cast<float>(fw), scale);
+                                     paced ? busy_ms : dt * 1000.0f, static_cast<float>(fw), scale);
                 if (auto st = console_ui->render_to(cmd, frame, false); !st)
                     GAMUT_LOG_WARN("player", "developer console: {}", st.error().message);
             }

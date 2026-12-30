@@ -7,6 +7,7 @@
 #include "gamut/platform/platform.hpp"
 #include "gamut/player/export.hpp"
 #include "gamut/player/mobile.hpp"
+#include "gamut/player/pacing.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -124,4 +125,43 @@ TEST_CASE("mobile: the lifecycle gate suspends in the background and counts resu
     CHECK(g.resumes() == 1);
     CHECK_FALSE(g.on_event(EventType::AppDidEnterForeground));
     CHECK(g.resumes() == 1);
+}
+
+TEST_CASE("player: desktop windows pace in the background and stop drawing when not visible (ADR-1525)") {
+    using platform::EventType;
+    player::WindowActivity a;
+    CHECK(a.focused());
+    CHECK(a.visible());
+    // Foreground: the game's own period, uncapped when it has none.
+    CHECK(a.frame_period(0.0, 30) == 0.0);
+    CHECK(a.frame_period(1.0 / 60.0, 30) == doctest::Approx(1.0 / 60.0));
+    CHECK_FALSE(a.on_event(EventType::WindowResized));
+    // Unfocused: capped at the background rate, and a slower game cap is kept.
+    CHECK(a.on_event(EventType::WindowFocusLost));
+    CHECK_FALSE(a.focused());
+    CHECK(a.visible());
+    CHECK(a.frame_period(0.0, 30) == doctest::Approx(1.0 / 30.0));
+    CHECK(a.frame_period(1.0 / 60.0, 30) == doctest::Approx(1.0 / 30.0));
+    CHECK(a.frame_period(1.0 / 20.0, 30) == doctest::Approx(1.0 / 20.0));
+    CHECK(a.frame_period(0.0, 0) == 0.0); // background_fps 0: no cap while visible
+    // Minimised: not visible, and paced even with no background cap.
+    CHECK(a.on_event(EventType::WindowMinimized));
+    CHECK_FALSE(a.visible());
+    CHECK(a.minimized());
+    CHECK(a.frame_period(0.0, 0) == doctest::Approx(1.0 / player::kHiddenWindowFps));
+    CHECK(a.frame_period(0.0, 10) == doctest::Approx(0.1));
+    CHECK(a.frame_period(0.0, 240) == doctest::Approx(1.0 / player::kHiddenWindowFps));
+    CHECK(a.on_event(EventType::WindowRestored));
+    CHECK(a.visible());
+    // Hidden and covered windows are not visible either; Exposed brings a covered one back.
+    CHECK(a.on_event(EventType::WindowHidden));
+    CHECK_FALSE(a.visible());
+    CHECK(a.on_event(EventType::WindowShown));
+    CHECK(a.on_event(EventType::WindowOccluded));
+    CHECK_FALSE(a.visible());
+    CHECK_FALSE(a.on_event(EventType::WindowOccluded)); // repeated: no change
+    CHECK(a.on_event(EventType::WindowExposed));
+    CHECK(a.visible());
+    CHECK(a.on_event(EventType::WindowFocusGained));
+    CHECK(a.frame_period(0.0, 30) == 0.0);
 }

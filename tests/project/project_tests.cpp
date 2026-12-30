@@ -230,8 +230,10 @@ TEST_CASE("project: rendering quality settings round-trip and validate") {
     CHECK_FALSE(q->settings().extra.find("rendering")); // a known key, not preserved as "extra"
     CHECK(q->settings().mobile_quality == "auto"); // device-class selection by default (ADR-0127)
     CHECK(q->settings().mobile_target_fps == 30);
+    CHECK(q->settings().background_fps == 30); // ADR-1525 default
     q->settings().mobile_quality = "low";
     q->settings().mobile_target_fps = 0;
+    q->settings().background_fps = 0;
     CHECK(q->settings().asset_budget_mb == -1); // auto by default (ADR-0302)
     q->settings().asset_budget_mb = 0;           // an explicit "unlimited" is saved and kept
     REQUIRE(q->save().ok());
@@ -248,6 +250,7 @@ TEST_CASE("project: rendering quality settings round-trip and validate") {
     REQUIRE(m.ok());
     CHECK(m->settings().mobile_quality == "low");
     CHECK(m->settings().mobile_target_fps == 0);
+    CHECK(m->settings().background_fps == 0);
     CHECK(m->settings().asset_budget_mb == 512);
     CHECK(m->settings().texture_streaming);
 
