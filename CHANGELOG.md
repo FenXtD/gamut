@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC soft tissue: `gamut body --soft-tissue` (with `--physique`) adds breast and buttock jiggle joints and bakes the character's simulated tissue into every exported clip, so walks, runs and landings show it in any glTF player; clips read back from a GLB keep only the joints they animate, so face clips stay layers (ADR-1752).
 - MIMIC wardrobe: garments span hollows of the body (navel, small of the back, cleft) with a rolling-ball bridge and settle into a drape, so long sleeves stack above the cuff, trousers break over the shoe and sweatshirts blouse over their rib hem; `drape` on `wear` lines scales it, and `mimic::cloth_penetration` counts garment vertices inside the skin at rest or in a pose (ADR-1700).
 - MIMIC skin: the painted vermilion now follows each body's own lip crest, so the whole upper lip and the Cupid's bow are coloured instead of stopping halfway, and fuller lips get fuller colour (ADR-1900).
 - MIMIC soft tissue: `tissue::character_tissue` gives a body its own breast and buttock regions, measured from the mounds and tuned to published running and walking kinematics, with firmness, support and amount controls and a stiffer spring below rest (ADR-1751); `anatomy::read_clips` reads a character GLB's animations back as motion clips (ADR-1750).

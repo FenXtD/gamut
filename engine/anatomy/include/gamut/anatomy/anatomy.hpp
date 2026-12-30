@@ -400,6 +400,14 @@ struct MotionClip {
     std::vector<float> times;                 // seconds, ascending, starting at 0
     std::vector<math::Quat> rotations;        // times.size() * joint count, local (empty = no joints)
     std::vector<math::Vec3> root_translation; // times.size() (empty = the root stays)
+    // Local translations of every joint (ADR-1752), times.size() * joint count; empty = each joint
+    // keeps its rest translation (the root's still comes from root_translation). Soft-tissue jiggle
+    // joints (tissue::bake_jiggle) move this way; write_glb exports a channel per joint that moves.
+    std::vector<math::Vec3> translations;
+    // Which joints the clip keys (ADR-1752), one flag per joint; empty = every joint. A clip read
+    // from a GLB (read_clips) keys only the joints its channels target, so a face clip that turns
+    // the jaw alone stays a layer and write_glb writes no rest rotations over the body.
+    std::vector<std::uint8_t> keyed;
     std::vector<float> face_weights;          // times.size() * expression_names().size() (empty = none)
     // Ground-level character root (ADR-1161): where the character stands on the floor (y = 0)
     // and which way it faces (radians about +Y), the parent of the root joint. write_glb puts it

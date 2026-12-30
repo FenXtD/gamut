@@ -5,6 +5,7 @@
 #include "gamut/anatomy/capture.hpp"
 #include "gamut/anatomy/live_face.hpp"
 #include "gamut/anatomy/mimic.hpp"
+#include "gamut/anatomy/tissue.hpp"
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/gameui/localization.hpp"
 #include "gamut/gameui/localization_exchange.hpp"
@@ -558,6 +559,8 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("groom", "MIMIC: also write the hair as a strand groom (.vgroom): scalp, brows, lashes and beard (ADR-1130)")
         .option("groom-density", "strands per cm^2 of scalp for --groom", "150")
         .flag("lods", "MIMIC: bake four LODs into the GLB as MSFT_lod (ADR-0620; about 2 s)")
+        .flag("soft-tissue", "bake breast and buttock soft tissue onto jiggle joints in every clip (ADR-1752)")
+        .option("physique", "soft-tissue response for --soft-tissue: amount=1,breast_firmness=0,glute_firmness=0,body_firmness=0,support=0 (ADR-1751)")
         .option("mocap", "retarget a BVH or FBX capture (RGB MoCap, Mixamo, Rokoko, SMPL, Unreal names) into a clip")
         .option("mocap-take", "FBX take (animation stack) for --mocap; empty = the first animated take")
         .option("face", "add a face capture: Live Link Face CSV or RGB MoCap face TXT")
@@ -1152,6 +1155,35 @@ int cmd_body(const std::vector<std::string>& a) {
         if (!anatomy::mimic::bake_materials(body, look, bake))
             return error("--textures needs a power of two in 256..8192");
     }
+    // Soft tissue on jiggle joints (ADR-1752): rigged before the LODs so they carry the joints.
+    anatomy::tissue::CharacterTissue soft_tissue;
+    anatomy::tissue::JiggleRig jiggle;
+    if (p.has("physique") && !p.has("soft-tissue")) return error("--physique needs --soft-tissue");
+    if (p.has("soft-tissue")) {
+        anatomy::tissue::Physique ph;
+        const std::string spec = p.get("physique");
+        std::size_t at = 0;
+        while (at < spec.size()) {
+            const std::size_t comma = std::min(spec.find(',', at), spec.size());
+            const std::string item = spec.substr(at, comma - at);
+            const std::size_t eq = item.find('=');
+            if (eq == std::string::npos) return error(std::format("--physique: '{}' is not name=value", item));
+            const std::string key = item.substr(0, eq);
+            char* end = nullptr;
+            const float v = std::strtof(item.c_str() + eq + 1, &end);
+            if (end == item.c_str() + eq + 1) return error(std::format("--physique: '{}' needs a number", key));
+            if (key == "amount") ph.amount = v;
+            else if (key == "breast_firmness") ph.breast_firmness = v;
+            else if (key == "glute_firmness") ph.glute_firmness = v;
+            else if (key == "body_firmness") ph.body_firmness = v;
+            else if (key == "support") ph.support = v;
+            else return error(std::format("--physique: unknown control '{}'", key));
+            at = comma + 1;
+        }
+        soft_tissue = anatomy::tissue::character_tissue(body, ph.clamped());
+        jiggle = anatomy::tissue::rig_jiggle(body, soft_tissue);
+        if (jiggle.joints.empty()) std::fprintf(stderr, "warning: --soft-tissue: no breast or buttock regions to rig\n");
+    }
     if (p.has("lods")) {
         if (!mimic_model) return error("--lods needs --model mimic");
         // Keep the near levels within their error in every expression too (ADR-0745).
@@ -1239,6 +1271,18 @@ int cmd_body(const std::vector<std::string>& a) {
         clip.name = p.get("clip-name");
         if (clip.frames() == 0) return error("the capture has no frames");
         motion.push_back(std::move(clip));
+    }
+    if (!jiggle.joints.empty()) {
+        // The starter clips come across as sampled clips so their jiggle joints can be baked.
+        std::vector<anatomy::MotionClip> baked = clips.empty() ? std::vector<anatomy::MotionClip>{} : anatomy::read_clips(body, clips);
+        for (anatomy::MotionClip& m : motion) baked.push_back(std::move(m));
+        for (anatomy::MotionClip& m : baked) {
+            const anatomy::tissue::JiggleBake bk = anatomy::tissue::bake_jiggle(body, soft_tissue, jiggle, m);
+            std::fprintf(stderr, "soft tissue: %s, %u frames, up to %.0f mm, fit %.1f mm RMS\n", m.name.c_str(), bk.frames,
+                         double(bk.travel_mm), double(bk.fit_rms_mm));
+        }
+        motion = std::move(baked);
+        clips = {};
     }
     const std::vector<std::uint8_t> glb = anatomy::write_glb(body, p.get("name"), clips, color, !p.has("no-poses"), shown_pose,
                                                                  !p.has("no-face"), face_weights, motion, p.has("runtime-correctives"));

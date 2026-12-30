@@ -582,9 +582,10 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
         if (F == 0) continue;
         const bool joints = clip.rotations.size() == F * J;
         const bool moves_root = clip.root_translation.size() == F;
+        const bool moves_joints = clip.translations.size() == F * J;
         const bool face = clip.face_weights.size() == F * E && target_count > 0;
         const bool trajectory = clip.has_trajectory();
-        if (!joints && !moves_root && !face && !trajectory) continue;
+        if (!joints && !moves_root && !moves_joints && !face && !trajectory) continue;
         const int tv = w.view(clip.times.data(), F * 4);
         const int ti = w.accessor(tv, 5126, F, "SCALAR");
         w.accessors.as_array().back().set("min", vec({double(clip.times.front())}));
@@ -609,7 +610,9 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
             channels.push(std::move(ch));
         };
         std::vector<float> buf;
+        const bool keyed_only = clip.keyed.size() == J;
         for (std::size_t j = 0; joints && j < J; ++j) {
+            if (keyed_only && !clip.keyed[j]) continue;
             buf.resize(F * 4);
             math::Quat prev{};
             for (std::size_t f = 0; f < F; ++f) {
@@ -632,6 +635,23 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
                     buf[f * 3 + 0] = clip.root_translation[f].x;
                     buf[f * 3 + 1] = clip.root_translation[f].y;
                     buf[f * 3 + 2] = clip.root_translation[f].z;
+                }
+                channel(sampler(buf.data(), buf.size() * 4, F, "VEC3"), 2 + j, "translation");
+            }
+        }
+        // Moving joints other than the root (ADR-1752: soft-tissue jiggle joints).
+        if (clip.translations.size() == F * J) {
+            for (std::size_t j = 0; j < J; ++j) {
+                if (body.joints[j].parent < 0) continue;
+                bool moves = false;
+                for (std::size_t f = 0; f < F && !moves; ++f)
+                    moves = math::length(clip.translations[f * J + j] - body.joints[j].translation) > 1e-6f;
+                if (!moves) continue;
+                buf.resize(F * 3);
+                for (std::size_t f = 0; f < F; ++f) {
+                    buf[f * 3 + 0] = clip.translations[f * J + j].x;
+                    buf[f * 3 + 1] = clip.translations[f * J + j].y;
+                    buf[f * 3 + 2] = clip.translations[f * J + j].z;
                 }
                 channel(sampler(buf.data(), buf.size() * 4, F, "VEC3"), 2 + j, "translation");
             }
@@ -1109,6 +1129,8 @@ std::vector<MotionClip> read_clips(const Body& body, std::span<const std::uint8_
         const std::size_t frames = std::size_t(std::lround(length * fps)) + 1;
         clip.times.resize(frames);
         clip.rotations.resize(frames * J);
+        clip.keyed.assign(J, 0);
+        for (const Track& t : tracks) clip.keyed[t.joint] = 1;
         bool moves_root = false;
         for (const Track& t : tracks) moves_root |= !t.rotation;
         if (moves_root) clip.root_translation.resize(frames);

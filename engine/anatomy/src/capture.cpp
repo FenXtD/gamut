@@ -686,7 +686,7 @@ Pose pose_at(const Body& body, const Clip& clip, std::size_t frame) {
     for (std::size_t j = 0; j < J; ++j) {
         const Joint& bj = body.joints[j];
         P.rotation[j] = joints ? clip.rotations[f * J + j] : bj.rotation;
-        P.translation[j] = bj.translation;
+        P.translation[j] = clip.translations.size() == clip.times.size() * J && !clip.times.empty() ? clip.translations[f * J + j] : bj.translation;
         if (bj.parent < 0 && clip.root_translation.size() == clip.times.size() && !clip.times.empty())
             P.translation[j] = clip.root_translation[f];
         if (bj.parent < 0) {

@@ -155,6 +155,36 @@ struct CharacterTissue {
 // the upper arms. Masks are rest-pose vertex sets, so rebuild after the body changes.
 [[nodiscard]] CharacterTissue character_tissue(const Body& body, const Physique& physique = {});
 
+// ---- Soft tissue baked onto joints (ADR-1752) ----------------------------------------------------
+
+// One jiggle joint per breast and buttock region of a CharacterTissue ("Breast.L", "Breast.R",
+// "Glute.L", "Glute.R"; .L is the body's left, +x), parented to Chest or Hips at the mound's
+// weighted centre with its parent's orientation.
+struct JiggleRig {
+    std::vector<std::uint32_t> joints;  // the added joints
+    std::vector<std::string> regions;   // the region (and mask) each one carries
+    std::vector<std::vector<std::uint32_t>> vertices; // per joint: the vertices it took weight from
+    std::vector<std::vector<float>> share;            // matching share of each vertex's skin weight
+};
+// Adds the jiggle joints to `body` and moves each region's share of skin weight onto its joint
+// (the mask weight times the tissue's mobility, so the joint moves the mound as the simulator
+// does). The body deforms as before while the joints stay at rest. `tissue` must have been made
+// from this body (same vertices). Call before build_lods(). Empty when there is nothing to rig
+// (no breast or buttock regions, Physique::enabled off, or the joints already exist).
+JiggleRig rig_jiggle(Body& body, const CharacterTissue& tissue);
+
+struct JiggleBake {
+    std::uint32_t frames{0};
+    float travel_mm{0};    // largest simulated offset of a rigged vertex
+    float fit_rms_mm{0};   // RMS between the simulated offsets and what the joints reproduce
+};
+// Runs the soft-tissue simulation over `clip` on the rigged `body` and writes each jiggle joint's
+// motion into it (its rotations and `translations`, which grow to the body's joint count): the
+// per-frame rigid motion of the joint that best reproduces the simulated offsets of its region.
+// Clips that end where they start (walk and run cycles) are simulated once to settle first, so
+// the baked loop has no start-up transient. Joints the clip lacks keep their rest.
+JiggleBake bake_jiggle(const Body& body, const CharacterTissue& tissue, const JiggleRig& rig, MotionClip& clip);
+
 struct Stats {
     std::uint32_t handles{0};     // simulated springs
     std::uint32_t vertices{0};    // vertices that can move

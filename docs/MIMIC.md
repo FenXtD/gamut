@@ -992,6 +992,26 @@ positions. Each frame the renderer evaluates the network once per character from
 It reproduces `mimic::pose_correctives` to 0.1 % (test: `MIMIC export: the pose-corrective network
 round-trips ...`).
 
+## Baked soft tissue
+
+`--soft-tissue` gives the character jiggle joints and bakes its breast and buttock motion into
+every clip it exports (ADR-1752), so any glTF player shows it without a simulator:
+
+```sh
+gamut body --model mimic --preset average_female --soft-tissue --out runner.glb
+gamut body --model mimic --soft-tissue --physique amount=1.2,breast_firmness=-0.3,support=0.5 --out soft.glb
+```
+
+`tissue::rig_jiggle` adds `Breast.L`/`Breast.R` (children of `Chest`) and `Glute.L`/`Glute.R`
+(children of `Hips`) at each mound's weighted centre, and hands them part of their parent's weight
+by the region mask and its mobility, so the skinned body is unchanged at rest and in any pose while
+the joints stay at rest. `tissue::bake_jiggle` runs the character's soft tissue (ADR-1751) on the clip
+(cyclic clips are warmed up for at least 2.5 s so the loop starts settled) and fits each joint's
+translation and small rotation per frame by least squares to the simulated vertex offsets. Clips
+that leave the tissue still (the face clips) do not key the jiggle joints, and clips read from a
+GLB key only the joints they animated, so face clips stay layers. `--physique` takes `amount`,
+`breast_firmness`, `glute_firmness`, `body_firmness` and `support` (ADR-1751).
+
 ## Verification
 
 ### Anatomical foundation inspection
