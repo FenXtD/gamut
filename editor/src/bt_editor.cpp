@@ -206,7 +206,8 @@ bool utility_editor(ai::Node& n) {
     ImGui::SeparatorText("Utility score");
     field("Weight");
     changed |= ImGui::DragFloat("##uw", &n.utility_weight, 0.01f, 0.0f, 100.0f, "%.2f");
-    static constexpr const char* kInputs[] = {"Blackboard number", "Distance to a key"};
+    static constexpr const char* kInputs[] = {"Blackboard number", "Distance to a key", "Own attribute", "Own tag (0 or 1)",
+                                              "Angle to a key (degrees)"};
     static constexpr const char* kCurves[] = {"Linear", "Power", "Logistic (S-curve)", "Step", "Points (custom)"};
     int remove = -1;
     for (std::size_t k = 0; k < n.considerations.size(); ++k) {
@@ -214,10 +215,13 @@ bool utility_editor(ai::Node& n) {
         ImGui::PushID(static_cast<int>(k));
         int input = static_cast<int>(c.input);
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 30);
-        if (ImGui::Combo("##in", &input, kInputs, 2)) c.input = static_cast<ai::ConsiderationInput>(input), changed = true;
+        if (ImGui::Combo("##in", &input, kInputs, IM_ARRAYSIZE(kInputs))) c.input = static_cast<ai::ConsiderationInput>(input), changed = true;
         ImGui::SameLine();
         if (ImGui::SmallButton("x")) remove = static_cast<int>(k);
-        field(c.input == ai::ConsiderationInput::Distance ? "Position or entity key" : "Blackboard key");
+        field(c.input == ai::ConsiderationInput::Distance || c.input == ai::ConsiderationInput::Angle ? "Position or entity key"
+              : c.input == ai::ConsiderationInput::Attribute                                          ? "Attribute name"
+              : c.input == ai::ConsiderationInput::Tag                                                ? "Gameplay tag"
+                                                                                                      : "Blackboard key");
         changed |= ImGui::InputText("##key", &c.key);
         field("Range (input at 0 and at 1)");
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f - 4);

@@ -108,6 +108,10 @@ enum class NodeType : std::uint8_t {
 enum class ConsiderationInput : std::uint8_t {
     Value,    // number or bool on the blackboard (`key`)
     Distance, // metres from the entity to the position or entity stored in `key`
+    // ADR-1592: inputs read without a script copying them to the blackboard.
+    Attribute, // current value of the entity's gameplay attribute `key` (missing: score 0)
+    Tag,       // 1 when the entity has gameplay tag `key` (hierarchical, as has_tag), else 0
+    Angle,     // ground-plane degrees (0..180) between the entity's +Z facing and the position or entity in `key`
 };
 enum class ResponseCurve : std::uint8_t {
     Linear,   // y = x

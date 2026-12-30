@@ -17543,3 +17543,17 @@ Evidence: tests/script/behaviour_tests.cpp "a BodyShape sizes the character caps
 
 Consequences: Players reshaped at run time see from their new height. The factor is the standing-height estimate of ADR-1382, not a measured head position.
 
+### ADR-1592: Utility considerations read attributes, tags and angles
+
+Status: Accepted
+
+Context: Utility considerations (ADR-0494) read only blackboard numbers and distances, so an NPC that should heal when hurt, flee while it has a "Scared" status or turn to an enemy behind it needed a script that copied its health, tags and facing angle to the blackboard every tick. The limitations listed "no direct reads of components, angles or time-since inputs".
+
+Decision: Three more `ConsiderationInput` values, written `attribute`, `tag` and `angle` in `.vbt` files. `attribute` reads `gameplay::attribute` of the tree's own entity by the key's name (missing scores 0, like a missing blackboard key); `tag` is 1 when `gameplay::has_tag` matches the key (hierarchical, so "Status.Scared" counts for "Status.Scared.Badly"), else 0, and is never missing; `angle` is the ground-plane angle in degrees (0 to 180) between the entity's +Z facing, the convention of environment-query facing tests (ADR-1233), and the position or entity in the key. The Behaviour Tree Editor's input list offers the three with a matching key label.
+
+Alternatives considered: A generic component-field reader by path (needs reflection lookups per tick and type checks for every field type); reading other entities' attributes through a key (`target.health`; possible later, it needs a syntax for the entity part); a time-since input (needs per-key change times that blackboards do not keep).
+
+Evidence: tests/ai/ai_tests.cpp "utility considerations read attributes, tags and the angle to a key" checks scores for 80 and 10 health, a hierarchical tag, enemies at 45 and 180 degrees, that a missing attribute or target scores 0, the JSON round trip and the error that lists all five inputs. The Behaviour Tree Editor change was compiled (the editor test binary is not linked in this environment).
+
+Consequences: Common NPC decisions need no glue script. Other entities' attributes and time-since inputs still go through the blackboard.
+

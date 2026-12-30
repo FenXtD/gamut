@@ -169,8 +169,8 @@ the Infinite Axis Utility System (Dave Mark, GDC 2013 and 2015). Each child may 
 
 | Consideration field | Meaning |
 |---|---|
-| `key` | Blackboard key the input comes from |
-| `input` | `value` (a number or bool; default) or `distance` (metres from the entity to the position or entity in `key`) |
+| `key` | Blackboard key the input comes from (for `attribute` the attribute name, for `tag` the gameplay tag) |
+| `input` | `value` (a number or bool; default), `distance` (metres from the entity to the position or entity in `key`), `angle` (ground-plane degrees, 0 to 180, between the entity's +Z facing and that position or entity), `attribute` (the current value of the entity's own gameplay attribute; missing scores 0) or `tag` (1 when the entity has the gameplay tag, matched hierarchically like `has_tag`, else 0) (ADR-1592) |
 | `min`, `max` | Input mapped to 0 and 1 (clamped); `max < min` counts down |
 | `curve` | `linear`, `power` (`exponent`), `logistic` (`steepness`, `midpoint`), `step` (`midpoint`) or `points` (`points`) |
 | `points` | For `points` curves: 2 to 16 `[x, y]` pairs in 0..1 (x is the normalised input, y the score), joined by straight lines and flat before the first and after the last; sorted by x on load, and two points at the same x make a jump |
@@ -217,6 +217,6 @@ drops the cached tree and restarts every entity using it (blackboards are kept).
 
 ## Limits
 
-No team/faction relationships beyond bit masks. Utility considerations read blackboard numbers and
-distances only (no direct reads of components, angles or time-since inputs; scripts write such
-values to the blackboard), and curves are the four built-in shapes (no custom curve points).
+No team/faction relationships beyond bit masks. Utility considerations read blackboard numbers, distances, angles and
+the entity's own gameplay attributes and tags (ADR-1592); other components, other entities'
+attributes and time-since inputs still need a script to write them to the blackboard.

@@ -1069,7 +1069,7 @@ TEST_CASE("ai: utility trees round-trip through tree_to_json and reject bad cons
         R"({"root": {"type": "succeed", "utility": 3}})",
         R"({"root": {"type": "succeed", "utility": {"considerations": [{"min": 0}]}}})",
         R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "curve": "cubic"}]}}})",
-        R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "input": "angle"}]}}})",
+        R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "input": "mood"}]}}})",
         R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "min": 4, "max": 4}]}}})",
         R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "curve": "points"}]}}})",
         R"({"root": {"type": "succeed", "utility": {"considerations": [{"key": "a", "curve": "points", "points": [[0, 0]]}]}}})",
@@ -1241,4 +1241,63 @@ TEST_CASE("ai: the facing test keeps points in front of or behind an entity (ADR
     REQUIRE(f.items.size() == 2); // the ring's centre (on top of self: 0 degrees) and the point ahead
     CHECK(f.items[1].position.x == doctest::Approx(6).epsilon(0.01));
     CHECK(std::fabs(f.items[1].position.z) < 0.01f);
+}
+
+TEST_CASE("ai: utility considerations read attributes, tags and the angle to a key (ADR-1592)") {
+    Scene s;
+    AiSystem ai;
+    Recorder rec;
+    for (const char* n : {"heal", "flee", "face"}) rec.install(ai, n);
+    const Entity e = actor(s);                          // faces +Z
+    const Entity enemy = actor(s, {4, 0, 4}, "Enemy"); // 45 degrees to the right
+    gameplay::set_attribute_base(s, e, "health", 80);
+    ai.set_tree(s, e, tree(R"({"root": {"type": "utility", "momentum": 0, "children": [
+        {"type": "action", "action": "heal", "utility": {"considerations": [
+            {"key": "health", "input": "attribute", "min": 0, "max": 100, "invert": true}]}},
+        {"type": "action", "action": "flee", "utility": {"considerations": [
+            {"key": "Status.Scared", "input": "tag"}]}},
+        {"type": "action", "action": "face", "utility": {"considerations": [
+            {"key": "enemy", "input": "angle", "min": 0, "max": 180}]}}]}})"));
+    rec.result["heal"] = rec.result["flee"] = rec.result["face"] = NodeStatus::Running;
+    ai.blackboard(s, e)->set("enemy", enemy);
+    ai.update(s, 0.1f);
+    auto d = ai.debug(s, e);
+    REQUIRE(d);
+    CHECK(d->nodes[1].score == doctest::Approx(0.2f));  // 80 health, inverted
+    CHECK(d->nodes[2].score == doctest::Approx(0.0f));  // not scared
+    CHECK(d->nodes[3].score == doctest::Approx(0.25f)); // 45 of 180 degrees
+    CHECK(rec.calls["face"] == 1);
+    // Hurt, scared and the enemy behind: each input follows the entity's own state.
+    gameplay::set_attribute_base(s, e, "health", 10);
+    CHECK(gameplay::add_tag(s, e, "Status.Scared.Badly"));
+    s.world().get<Transform>(enemy)->position = {0, 0, -5};
+    ai.update(s, 0.1f);
+    d = ai.debug(s, e);
+    CHECK(d->nodes[1].score == doctest::Approx(0.9f));
+    CHECK(d->nodes[2].score == doctest::Approx(1.0f)); // hierarchical tag match
+    CHECK(d->nodes[3].score == doctest::Approx(1.0f)); // dead behind
+    CHECK(rec.calls["flee"] == 1);
+    // A missing attribute or target scores 0, as a missing blackboard key does.
+    ai.blackboard(s, e)->erase("enemy");
+    ai.set_tree(s, e, tree(R"({"root": {"type": "utility", "children": [
+        {"type": "action", "action": "heal", "utility": {"considerations": [{"key": "mana", "input": "attribute"}]}},
+        {"type": "action", "action": "face", "utility": {"considerations": [{"key": "enemy", "input": "angle"}]}}]}})"));
+    ai.update(s, 0.1f);
+    CHECK(ai.debug(s, e)->last_root == NodeStatus::Failure);
+    // The new inputs round-trip and an unknown one names all five.
+    const auto t = tree(R"({"root": {"type": "utility", "children": [{"type": "succeed", "utility": {"considerations": [
+        {"key": "health", "input": "attribute"}, {"key": "Status", "input": "tag"}, {"key": "enemy", "input": "angle"}]}}]}})");
+    auto j = tree_to_json(t->nodes(), t->defaults());
+    REQUIRE(j);
+    auto back = BehaviorTree::from_json(*j, "back");
+    REQUIRE(back);
+    REQUIRE((*back)->nodes()[1].considerations.size() == 3);
+    CHECK((*back)->nodes()[1].considerations[0].input == ConsiderationInput::Attribute);
+    CHECK((*back)->nodes()[1].considerations[1].input == ConsiderationInput::Tag);
+    CHECK((*back)->nodes()[1].considerations[2].input == ConsiderationInput::Angle);
+    auto bad = json::parse(R"({"root": {"type": "utility", "children": [{"type": "succeed", "utility": {"considerations": [{"key": "x", "input": "mood"}]}}]}})");
+    REQUIRE(bad);
+    auto r = BehaviorTree::from_json(*bad, "bad");
+    REQUIRE_FALSE(r);
+    CHECK(r.error().message.find("attribute, tag or angle") != std::string::npos);
 }

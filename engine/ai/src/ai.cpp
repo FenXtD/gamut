@@ -404,6 +404,25 @@ struct AiSystem::Impl {
                 }
                 if (!p) return 0.0f; // nothing to measure to: the option is not available
                 input = math::length(*p - world_position(*s, e));
+            } else if (k.input == ConsiderationInput::Angle) { // ADR-1592
+                const Value* v = bb->find(k.key);
+                std::optional<math::Vec3> p;
+                if (const math::Vec3* q = v ? std::get_if<math::Vec3>(v) : nullptr) p = *q;
+                else if (const Entity* t = v ? std::get_if<Entity>(v) : nullptr) {
+                    if (!t->is_null() && s->world().alive(*t)) p = world_position(*s, *t);
+                }
+                if (!p) return 0.0f;
+                const math::Vec3 f = s->world_matrix(e).transform_vector({0, 0, 1});
+                const math::Vec3 d = *p - world_position(*s, e);
+                const double fl = std::hypot(f.x, f.z), dl = std::hypot(d.x, d.z);
+                if (fl < 1e-6 || dl < 1e-6) input = 0; // on top of it or facing straight up: dead ahead
+                else input = std::acos(std::clamp((f.x * d.x + f.z * d.z) / (fl * dl), -1.0, 1.0)) * (180.0 / std::numbers::pi);
+            } else if (k.input == ConsiderationInput::Attribute) { // ADR-1592
+                const std::optional<float> a = gameplay::attribute(*s, e, k.key);
+                if (!a) return 0.0f;
+                input = *a;
+            } else if (k.input == ConsiderationInput::Tag) { // ADR-1592
+                input = gameplay::has_tag(*s, e, k.key) ? 1.0 : 0.0;
             } else {
                 const Value* v = bb->find(k.key);
                 const double* d = v ? std::get_if<double>(v) : nullptr;

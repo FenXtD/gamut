@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- AI: utility considerations read the entity's own gameplay attributes and tags and the angle to a key directly (`attribute`, `tag` and `angle` inputs, also in the Behaviour Tree Editor) (ADR-1592).
 - Behaviours: a First Person Movement player's eye height and crouch eye height follow its Body shape's standing height, as the capsule already did (ADR-1591).
 - Data tables: a `~` cell in a table with a base column is explicitly empty, so a variant row can clear a value its base row sets (ADR-1590).
 - Motion matching: `root_motion` moves and turns the entity by the playing clip's hips travel from the pose database, for clips that travel instead of playing in place (ADR-1589).

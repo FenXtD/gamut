@@ -178,7 +178,10 @@ Status parse_utility(const json::Value& v, Node& n, const std::string& path) {
         const std::string input = c["input"].as_string_or("value");
         if (input == "value") k.input = ConsiderationInput::Value;
         else if (input == "distance") k.input = ConsiderationInput::Distance;
-        else return make_error(ErrorCode::ParseError, at + ": unknown input \"" + input + "\" (value or distance)");
+        else if (input == "attribute") k.input = ConsiderationInput::Attribute;
+        else if (input == "tag") k.input = ConsiderationInput::Tag;
+        else if (input == "angle") k.input = ConsiderationInput::Angle;
+        else return make_error(ErrorCode::ParseError, at + ": unknown input \"" + input + "\" (value, distance, attribute, tag or angle)");
         const std::string curve = c["curve"].as_string_or("linear");
         const auto rc = response_curve_from_name(curve);
         if (!rc) return make_error(ErrorCode::ParseError, at + ": unknown curve \"" + curve + "\" (linear, power, logistic, step or points)");
@@ -344,7 +347,14 @@ std::optional<ResponseCurve> response_curve_from_name(std::string_view name) noe
 }
 
 std::string_view consideration_input_name(ConsiderationInput i) noexcept {
-    return i == ConsiderationInput::Distance ? "distance" : "value";
+    switch (i) {
+    case ConsiderationInput::Distance: return "distance";
+    case ConsiderationInput::Attribute: return "attribute";
+    case ConsiderationInput::Tag: return "tag";
+    case ConsiderationInput::Angle: return "angle";
+    case ConsiderationInput::Value: break;
+    }
+    return "value";
 }
 
 namespace {
