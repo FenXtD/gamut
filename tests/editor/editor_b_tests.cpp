@@ -43,6 +43,7 @@
 #include <map>
 #include <iterator>
 #include <chrono>
+#include <optional>
 #include <filesystem>
 #include <set>
 
@@ -2162,6 +2163,67 @@ TEST_CASE("editor: Hair panel grows hair on a character's head, edits it in undo
     h.frames(1);
     CHECK(ed.panel_open(editor::Panel::Hair));
     CHECK(std::string_view(editor::panel_title(editor::Panel::Hair)) == "Hair");
+}
+
+TEST_CASE("editor: Hair panel shows the live strand LOD the viewport chose (ADR-1627)") {
+    runtime::GroomLodReport r;
+    r.head_pixels = 140.4f;
+    r.layers = 4;
+    r.layers_drawn = 4;
+    r.strands = 0.45f;
+    r.segments = 8;
+    r.full_segments = 16;
+    r.sim_tier = 1;
+    CHECK(editor::hair_lod_text(r) == "Head 140 px tall: 45% of strands, 8 of 16 segments, simulation at half substeps");
+    r.layers_drawn = 3;
+    r.sim_tier = 2;
+    CHECK(editor::hair_lod_text(r).ends_with("rest pose (no simulation) (3 of 4 layers in view)"));
+    r.layers_drawn = 0;
+    CHECK(editor::hair_lod_text(r) == "Head 140 px tall: out of view, nothing drawn");
+
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "HairLod", "HairLod", "3d").ok());
+    h.ed->set_viewport_size_override(320, 180);
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity head = s.create("Head");
+    CHECK_FALSE(ed.hair_lod(head)); // no hair
+    REQUIRE(ed.add_hair(head, editor::HairLook::Fur) == head); // fur grows on a bare object
+    ed.select(head);
+    ed.frame_selected();
+    ed.show_panel(editor::Panel::Hair);
+    // The groom builds off the frame; the readout appears once the viewport has drawn it.
+    std::optional<runtime::GroomLodReport> lod;
+    for (int i = 0; i < 300 && !lod; ++i) {
+        h.frames(1);
+        lod = ed.hair_lod(head);
+        if (!lod) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(lod);
+    CHECK(lod->layers >= 1);
+    CHECK(lod->head_pixels > 0.0f);
+    CHECK(lod->sim_tier <= 2);
+    if (lod->layers_drawn > 0) {
+        CHECK(lod->strands > 0.0f);
+        CHECK(lod->strands <= 1.0f);
+        CHECK(lod->segments >= 1);
+        CHECK(lod->segments <= lod->full_segments);
+    }
+    // Farther away, the head is smaller on screen and never keeps more strands.
+    const float near_px = lod->head_pixels;
+    const float near_strands = lod->strands;
+    s.world().get<Transform>(head)->position = {0, 0, -400};
+    h.frames(3);
+    const auto far = ed.hair_lod(head);
+    REQUIRE(far);
+    CHECK(far->head_pixels < near_px);
+    if (far->layers_drawn > 0 && lod->layers_drawn > 0) CHECK(far->strands <= near_strands);
+    s.world().remove<groom::GroomComponent>(head);
+    CHECK_FALSE(ed.hair_lod(head));
+    h.frames(1);
 }
 
 TEST_CASE("editor: Face panel sets emotions, previews reactions and lines live, and the preview leaves no trace (ADR-0569)") {

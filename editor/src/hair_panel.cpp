@@ -458,7 +458,32 @@ void Editor::draw_hair_panel() {
         for (const std::string& warn : r.warnings) ImGui::TextColored(tk::kWarning, "%s", warn.c_str());
         ImGui::PopTextWrapPos();
     }
+    // Live LOD (ADR-1627): what the viewport drew last frame.
+    kit::section_label("Detail now");
+    ImGui::PushTextWrapPos(0);
+    if (const auto lod = hair_lod(e))
+        ImGui::TextUnformatted(hair_lod_text(*lod).c_str());
+    else
+        ImGui::TextDisabled("Not drawn yet: the readout appears once the viewport shows the hair");
+    ImGui::PopTextWrapPos();
+    kit::tooltip("Strands thin out and segments drop as the head gets smaller on screen; Detail distance and the "
+                 "project's hair detail setting move the thresholds");
     ImGui::End();
+}
+
+std::optional<runtime::GroomLodReport> Editor::hair_lod(Entity e) {
+    Scene& s = active_scene();
+    if (!cache_ || !s.world().alive(e) || !s.world().get<groom::GroomComponent>(e)) return std::nullopt;
+    return cache_->groom_lod(s.uuid(e));
+}
+
+std::string hair_lod_text(const runtime::GroomLodReport& r) {
+    if (r.layers_drawn == 0) return std::format("Head {:.0f} px tall: out of view, nothing drawn", r.head_pixels);
+    const char* sim = r.sim_tier == 0 ? "full simulation" : r.sim_tier == 1 ? "simulation at half substeps" : "rest pose (no simulation)";
+    std::string out = std::format("Head {:.0f} px tall: {:.0f}% of strands, {} of {} segments, {}", r.head_pixels,
+                                  std::clamp(r.strands, 0.0f, 1.0f) * 100.0f, r.segments, r.full_segments, sim);
+    if (r.layers_drawn < r.layers) out += std::format(" ({} of {} layers in view)", r.layers_drawn, r.layers);
+    return out;
 }
 
 } // namespace gamut::editor

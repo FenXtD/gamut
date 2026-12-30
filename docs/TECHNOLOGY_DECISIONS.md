@@ -18032,3 +18032,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Material steps can be seen and jumped to. The history still belongs to the open material only and is still cleared when another material is opened, the project closes or the file changes outside Studio.
 
+### ADR-1627: The Hair panel shows the live strand LOD
+
+**Status:** Accepted
+
+**Context:** Strand hair thins its strands and drops segments as the head gets smaller on screen (ADR-0370, ADR-1120) and steps its simulation at half rate or not at all below set sizes (ADR-0995). The Hair panel (ADR-0568) showed only the full-detail cost, so a designer tuning Detail distance could not see what the viewport was actually drawing; the limitations listed "no live LOD readout".
+
+**Decision:** The groom renderer keeps, per Groom, the projected head height (after the hair detail setting) and each layer's chosen `groom::Lod` from the last view that drew it, with culled layers marked. `GpuAssetCache::groom_lod(entity uuid)` returns a `GroomLodReport`: head pixels, simulation tier, layers and layers in view, the mean strand fraction and the largest rendered and full segment counts over the drawn layers, and the extract call it came from. `Editor::hair_lod(e)` reads it for the edited scene, and the Hair panel shows it under "Detail now" as one line from `hair_lod_text` ("Head 140 px tall: 45% of strands, 8 of 16 segments, simulation at half substeps"), or says the hair has not been drawn yet.
+
+**Alternatives considered:** Recomputing the LOD in the panel from the camera, which would duplicate the renderer's rules (hair detail scaling, curl-aware segments, hysteresis of the simulation tier) and drift from them; per-layer rows, which make the panel long for six regions while the mean and maximum answer "how much is drawn".
+
+**Evidence:** `editor: Hair panel shows the live strand LOD the viewport chose (ADR-1627)` in tests/editor/editor_b_tests.cpp checks the text for a drawn, partly culled and hidden groom, that hair is reported after the viewport draws it with a positive head size and consistent strand and segment figures, that moving the head 400 m away gives a smaller head and no more strands, and that removing the Groom removes the report.
+
+**Consequences:** The readout reflects the last view drawn (with several viewports, the last one rendered this frame), not a chosen camera, and it covers the edited scene's viewport, not a running game's.
+

@@ -51,6 +51,12 @@ GroomCache& GpuAssetCache::grooms() {
     return *grooms_;
 }
 
+std::optional<GroomLodReport> GpuAssetCache::groom_lod(const Uuid& entity) const {
+    GroomLodReport r;
+    if (!grooms_ || !grooms_->lod_report(entity, r)) return std::nullopt;
+    return r;
+}
+
 namespace {
 std::shared_ptr<text::Font> world_font(std::span<const unsigned char> data, const char* name) {
     auto f = text::Font::create({reinterpret_cast<const std::uint8_t*>(data.data()), data.size()}, name, false);

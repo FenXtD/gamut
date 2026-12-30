@@ -125,6 +125,19 @@ struct GpuModel {
 
 class GroomCache;
 
+// What strand hair level of detail chose for one Groom component the last time it was drawn
+// (ADR-1627), for tools such as the Studio Hair panel.
+struct GroomLodReport {
+    float head_pixels{0.0f};          // projected head height in pixels, scaled by the hair detail setting
+    std::uint8_t sim_tier{0};         // groom::SimLod: 0 full, 1 half substeps, 2 rest pose
+    std::uint32_t layers{0};          // hair layers (one per region)
+    std::uint32_t layers_drawn{0};    // layers inside the view
+    float strands{1.0f};              // mean fraction of render strands kept by the drawn layers
+    std::uint32_t segments{0};        // largest segment count the drawn layers render with
+    std::uint32_t full_segments{0};   // the same at full detail
+    std::uint64_t frame{0};           // extract call that produced it (grows every rendered view)
+};
+
 } // namespace gamut::runtime
 namespace gamut::text {
 class FontStack;
@@ -413,6 +426,9 @@ public:
     [[nodiscard]] assets::AssetDatabase* database() noexcept { return db_; }
     // Per-entity groom state (simulation, strands, chunk meshes; ADR-0370), created on first use.
     [[nodiscard]] GroomCache& grooms();
+    // The strand LOD of the Groom on `entity` (its scene uuid) the last time it was drawn
+    // (ADR-1627); nullopt when it has not been drawn by this cache.
+    [[nodiscard]] std::optional<GroomLodReport> groom_lod(const Uuid& entity) const;
     // World-space text (ADR-0424): `text` rendered at kWorldTextLinePixels per line into a white
     // texture whose alpha is the glyph coverage, cached by content. Wraps at `wrap_lines` line
     // heights when > 0; align is 0 left, 1 centre, 2 right. `font` is a .ttf/.otf path under the

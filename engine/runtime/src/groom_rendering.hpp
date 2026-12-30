@@ -37,6 +37,7 @@ namespace gamut::runtime {
 struct ExtractStats;
 class GpuAssetCache;
 struct GpuModel;
+struct GroomLodReport;
 
 // Defined in scene_rendering.cpp: per-joint bind-space-to-world skin matrices of a skinned mesh
 // entity (the GPU palette before its inverse-model factor).
@@ -64,6 +65,8 @@ public:
     // Releases the GPU chunk meshes and every groom (their next use rebuilds them).
     void clear(render::GpuContext& ctx);
     [[nodiscard]] std::size_t instance_count() const noexcept { return instances_.size(); }
+    // ADR-1627: what the LOD chose for `entity` when it was last drawn.
+    [[nodiscard]] bool lod_report(const Uuid& entity, GroomLodReport& out) const;
 
 private:
     // GPU strand deform (ADR-0982): cooked strand records and the palette the compute pass
@@ -148,6 +151,9 @@ private:
         Uuid tried_model;   // surface Mesh: the model and mesh the surface was last built from
         std::uint32_t tried_index{0};
         std::uint64_t seen{0};
+        // ADR-1627: the last drawn view's LOD inputs and choices (per layer; strands < 0 = culled).
+        float last_pixels{0.0f};
+        std::vector<groom::Lod> last_lod;
     };
     const render::GpuMesh* chunk_mesh(render::GpuContext& ctx, std::uint32_t points);
     // Creates `ls.gpu` for `layer` (records uploaded); false when buffers cannot be made.

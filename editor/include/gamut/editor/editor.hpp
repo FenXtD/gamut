@@ -386,6 +386,9 @@ struct HairColor {
 // Undo History label of a Material Editor step (ADR-1626): the changed fields by name, up to
 // three ("Roughness", "Base Color, Metallic"), else "N values".
 [[nodiscard]] std::string material_step_label(const assets::MaterialAsset& before, const assets::MaterialAsset& after);
+// One line for the Hair panel's live LOD readout (ADR-1627), e.g. "Head 140 px tall: 45% of
+// strands, 8 of 16 segments, simulation at half substeps".
+[[nodiscard]] std::string hair_lod_text(const runtime::GroomLodReport& r);
 // Agent sizes for the Navigation panel (ADR-0570): a NavMeshSurface tuned for that agent.
 struct NavAgentPreset {
     const char* name;
@@ -2323,6 +2326,9 @@ public:
         std::vector<std::string> warnings;
     };
     [[nodiscard]] const HairReport& hair_report(scene::Entity e);
+    // Live LOD readout (ADR-1627): what strand level of detail chose for `e`'s hair the last time
+    // the viewport drew it (nullopt before that, or when `e` has no Groom).
+    [[nodiscard]] std::optional<runtime::GroomLodReport> hair_lod(scene::Entity e);
     // Face panel (ADR-0569): emotions, reactions, eyes and lip sync of a character's face
     // (animation::ExpressionComponent, EyesComponent, LipSyncComponent). face_root is the
     // character the selection belongs to: the nearest of `e` and its ancestors with one of those

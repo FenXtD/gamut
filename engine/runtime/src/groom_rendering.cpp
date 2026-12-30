@@ -594,6 +594,8 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
             // the rest pose; the hair_detail setting scales it as the strand LOD. Several views in
             // one frame: the first one that steps decides.
             if (step) inst.sim_lod = groom::select_sim_lod(px * detail, c.quality, c.sim_pixels, inst.sim_lod);
+            inst.last_pixels = px * detail;
+            inst.last_lod.assign(inst.layers.size(), groom::Lod{-1.0f, 0});
             const groom::Sphere head{head_centre, head_radius * 0.97f};
             if (env && std::isfinite(c.scene_wind) && c.scene_wind > 0)
                 air = air + render::wind_at(*env, head_centre, clock) * std::min(c.scene_wind, 4.0f);
@@ -639,6 +641,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     }
                 }
                 const groom::Lod lod = groom::select_lod(px * detail, c.quality, layer.style);
+                if (li < inst.last_lod.size()) inst.last_lod[li] = lod;
                 render::Material m;
                 m.base_color = {1, 1, 1, 1};
                 m.roughness = std::clamp(c.roughness, 0.05f, 1.0f);
@@ -790,6 +793,30 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
         });
     // Forget grooms whose entity is gone (or disabled) for a while.
     std::erase_if(instances_, [&](const auto& kv) { return calls_ - kv.second.seen > 600; });
+}
+
+bool GroomCache::lod_report(const Uuid& entity, GroomLodReport& out) const {
+    const auto it = instances_.find(entity);
+    if (it == instances_.end() || !it->second.stepped) return false;
+    const Instance& inst = it->second;
+    out = {};
+    out.head_pixels = inst.last_pixels;
+    out.sim_tier = static_cast<std::uint8_t>(inst.sim_lod);
+    out.layers = static_cast<std::uint32_t>(inst.layers.size());
+    out.frame = inst.seen;
+    float strands = 0.0f;
+    for (std::size_t i = 0; i < inst.last_lod.size() && i < inst.groom.layers.size(); ++i) {
+        const groom::Lod& l = inst.last_lod[i];
+        if (l.strands < 0.0f) continue;
+        const groom::Style& st = inst.groom.layers[i].style;
+        const std::uint32_t full = st.render_segments ? st.render_segments : st.segments;
+        ++out.layers_drawn;
+        strands += l.strands;
+        out.full_segments = std::max(out.full_segments, full);
+        out.segments = std::max(out.segments, l.max_segments ? std::min(l.max_segments, full) : full);
+    }
+    out.strands = out.layers_drawn ? strands / static_cast<float>(out.layers_drawn) : 0.0f;
+    return true;
 }
 
 } // namespace gamut::runtime

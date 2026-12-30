@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the Hair panel shows the hair's live level of detail (head size on screen, share of strands, segments and simulation tier) from what the viewport last drew, through the new `GpuAssetCache::groom_lod` (ADR-1627).
 - Studio: Edit > Undo History lists the open material's Material Editor steps, each labelled with what it changed, and clicking one jumps back or forward to it (ADR-1626).
 - Studio: the Face panel's Speech section picks a voice clip from the project's audio (or takes one dropped from Assets) and lip-syncs the line to the recording, playing it at the character during Play (ADR-1625).
 - Studio: the Navigation panel places NavLinks (Walk, Jump, Drop, Ladder, Door) between the From and To points, snapped to the navmesh, and NavArea volumes (Mud, Water, Road verge, Blocked), lists both, and flags links whose ends are off the navmesh (ADR-1624).
