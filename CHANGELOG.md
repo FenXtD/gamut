@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the Reference Viewer reads the project's files on a worker thread, so opening it or pressing Refresh no longer pauses Studio on large projects; the previous graph stays on screen until the new one is ready (ADR-1536).
 - Assets: binary .glb models list the external textures and buffers they name: Find References, the Reference Viewer, Delete and Trash see them, renaming such a texture rewrites the URI inside the .glb's JSON chunk (binary data kept byte for byte), and a .glb naming files beside it stays with its folder on rename (ADR-1535).
 - The `game.max_fps` console variable now retargets dynamic resolution, so capping a slow machine at 30 fps lets the image return to full resolution instead of chasing the old rate (ADR-1533).
 - Fixed: the rim of each MIMIC nostril and the sill below it no longer glow pale in three-quarter views; the skin bake shades them as the nose's overhang does (ADR-1534).

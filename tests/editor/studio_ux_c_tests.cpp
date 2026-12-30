@@ -1507,6 +1507,10 @@ TEST_CASE("studio reference viewer: graph of users and dependencies (ADR-1152)")
     CHECK(std::string_view(editor::panel_title(editor::Panel::ReferenceViewer)) == "Reference Viewer");
     CHECK_FALSE(h.ed->open_reference_viewer("").ok());
     REQUIRE(h.ed->open_reference_viewer("assets/scripts/spin.luau").ok());
+    // The index is read on a worker thread (ADR-1536); Studio keeps drawing meanwhile.
+    CHECK(h.ed->reference_viewer_busy());
+    h.ed->wait_reference_viewer();
+    CHECK_FALSE(h.ed->reference_viewer_busy());
     REQUIRE(h.ed->reference_viewer_graph());
     const auto& g = *h.ed->reference_viewer_graph();
     REQUIRE_FALSE(g.nodes.empty());
@@ -1520,7 +1524,16 @@ TEST_CASE("studio reference viewer: graph of users and dependencies (ADR-1152)")
     REQUIRE(h.ed->reference_viewer_graph());
     CHECK(h.ed->reference_viewer_graph()->find(h.ed->scene_path()) == std::string::npos);
     h.ed->refresh_reference_viewer();
+    CHECK(h.ed->reference_viewer_busy());
+    REQUIRE(h.ed->reference_viewer_graph()); // the old graph stays until the new index arrives
     h.frames(1);
+    h.ed->wait_reference_viewer();
+    REQUIRE(h.ed->reference_viewer_graph());
+    CHECK(h.ed->reference_viewer_graph()->find(h.ed->scene_path()) == std::string::npos);
+    // Opening another file reuses the index: no new read.
+    REQUIRE(h.ed->open_reference_viewer(h.ed->scene_path()).ok());
+    CHECK_FALSE(h.ed->reference_viewer_busy());
+    REQUIRE(h.ed->reference_viewer_graph());
     h.ed->set_panel_open(editor::Panel::ReferenceViewer, false);
     h.frames(1);
 }

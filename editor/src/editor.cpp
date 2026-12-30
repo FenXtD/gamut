@@ -157,6 +157,7 @@ Editor::~Editor() {
     for (auto& f : abandoned_bakes_) f.wait();     // cancelled bakes too (ADR-1217)
     if (find_future_.valid()) find_future_.wait();  // Find in Files (ADR-1307)
     for (auto& f : abandoned_finds_) f.wait();
+    if (ref_view_job_.valid()) ref_view_job_.wait(); // Reference Viewer (ADR-1536)
     stop_editor_clients();
     if (play_server_) play_server_->shutdown(sim_.time().time); // tell joined players we are gone
     play_server_.reset();

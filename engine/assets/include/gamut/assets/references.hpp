@@ -35,6 +35,9 @@ public:
     // files with NUL bytes are skipped. .gltf and .obj models also list the files they name beside
     // them (model_companions, ADR-1356).
     [[nodiscard]] static ReferenceIndex build(const AssetDatabase& db);
+    // The same scan over a copy of the records (AssetDatabase::records()) of the project at
+    // `project_root`: touches no database, so it may run on a worker thread (ADR-1536).
+    [[nodiscard]] static ReferenceIndex build(const fs::Path& project_root, std::vector<AssetRecord> records);
 
     // Files that refer to `asset`, sorted by file. An asset never lists itself.
     [[nodiscard]] std::vector<AssetReference> users(const Uuid& asset) const;

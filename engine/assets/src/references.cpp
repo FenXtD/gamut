@@ -14,6 +14,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <unordered_map>
 
 namespace gamut::assets {
 namespace {
@@ -52,7 +53,29 @@ bool uuid_at(std::string_view text, std::size_t i) {
     return i + 36 == text.size() || !is_hex(text[i + 36]);
 }
 
-void scan_text(const AssetDatabase& db, const std::string& file, std::string_view text, std::vector<AssetReference>& out) {
+// The records the scan looks names up in (ADR-1536): a copy, so the scan can run on a worker
+// thread while the database refreshes on the UI thread.
+struct RecordLookup {
+    std::vector<AssetRecord> recs;
+    std::unordered_map<Uuid, std::size_t, UuidHash> by_uuid;
+    std::unordered_map<std::string, std::size_t> by_path;
+    explicit RecordLookup(std::vector<AssetRecord> r) : recs(std::move(r)) {
+        for (std::size_t i = 0; i < recs.size(); ++i) {
+            by_uuid.emplace(recs[i].uuid, i);
+            by_path.emplace(recs[i].path, i);
+        }
+    }
+    [[nodiscard]] const AssetRecord* find(const Uuid& u) const {
+        const auto it = by_uuid.find(u);
+        return it == by_uuid.end() ? nullptr : &recs[it->second];
+    }
+    [[nodiscard]] const AssetRecord* find_path(std::string_view p) const {
+        const auto it = by_path.find(std::string(p));
+        return it == by_path.end() ? nullptr : &recs[it->second];
+    }
+};
+
+void scan_text(const RecordLookup& db, const std::string& file, std::string_view text, std::vector<AssetReference>& out) {
     std::map<std::pair<Uuid, bool>, std::uint32_t> found;
     const AssetRecord* self = file.starts_with("assets/") ? db.find_path(std::string_view(file).substr(7)) : nullptr;
     // UUIDs.
@@ -80,7 +103,7 @@ void scan_text(const AssetDatabase& db, const std::string& file, std::string_vie
     for (const auto& [key, n] : found) out.push_back({file, key.first, key.second, n});
 }
 
-void scan_dir(const AssetDatabase& db, const fs::Path& root, const fs::Path& dir, std::vector<AssetReference>& out, std::size_t& scanned) {
+void scan_dir(const RecordLookup& db, const fs::Path& root, const fs::Path& dir, std::vector<AssetReference>& out, std::size_t& scanned) {
     std::error_code ec;
     if (!sfs::is_directory(dir, ec)) return;
     for (auto it = sfs::recursive_directory_iterator(dir, ec); !ec && it != sfs::recursive_directory_iterator(); it.increment(ec)) {
@@ -177,11 +200,14 @@ bool replace_glb_json(std::vector<std::uint8_t>& bytes, std::string_view json) {
 
 std::string project_relative(const AssetRecord& r) { return "assets/" + r.path; }
 
-ReferenceIndex ReferenceIndex::build(const AssetDatabase& db) {
+ReferenceIndex ReferenceIndex::build(const AssetDatabase& db) { return build(db.project_root(), db.records()); }
+
+ReferenceIndex ReferenceIndex::build(const fs::Path& root, std::vector<AssetRecord> records) {
     ReferenceIndex idx;
-    const fs::Path& root = db.project_root();
+    const RecordLookup db(std::move(records));
+    const fs::Path assets_dir = root / "assets";
     scan_dir(db, root, root / "scenes", idx.refs_, idx.files_scanned_);
-    scan_dir(db, root, db.assets_dir(), idx.refs_, idx.files_scanned_);
+    scan_dir(db, root, assets_dir, idx.refs_, idx.files_scanned_);
     if (auto text = fs::read_text(root / "gamut.project", kMaxScanBytes); text) {
         ++idx.files_scanned_;
         scan_text(db, "gamut.project", *text, idx.refs_);
@@ -190,11 +216,11 @@ ReferenceIndex ReferenceIndex::build(const AssetDatabase& db) {
     // .mtl's maps. Relative to the model's folder, so the quoted-path scan above misses them.
     std::set<std::pair<std::string, Uuid>> seen;
     for (const AssetReference& r : idx.refs_) seen.emplace(r.file, r.target);
-    for (const AssetRecord& rec : db.records()) {
+    for (const AssetRecord& rec : db.recs) {
         const std::string ext = lower(fs::Path(rec.path).extension().string());
         if (ext != ".gltf" && ext != ".glb" && ext != ".obj") continue;
         const std::string file = project_relative(rec);
-        for (const std::string& c : model_companions(db.source_path(rec))) {
+        for (const std::string& c : model_companions(assets_dir / fs::Path(rec.path))) {
             const std::string path = (fs::Path(rec.path).parent_path() / c).lexically_normal().generic_string();
             const AssetRecord* t = db.find_path(path);
             if (!t || t->uuid == rec.uuid) continue;

@@ -16537,3 +16537,17 @@ Evidence: tests/assets/reference_tests.cpp "a .glb lists external textures and r
 
 Consequences: .fbx files are still not read for external textures. A rename that rewrites a .glb rewrites the whole file, which for a large model costs one read and one write of it.
 
+### ADR-1536: The Reference Viewer reads references on a worker thread
+
+Status: Accepted
+
+Context: The Reference Viewer (ADR-1152) built `assets::ReferenceIndex` on the UI thread when it opened and on Refresh. The build reads every text file under scenes/ and assets/ (up to 16 MiB each) and the model companions (ADR-1356, ADR-1535), so a large project froze Studio for that long. KNOWN_LIMITATIONS listed the pause. The index could not simply move to a worker: it looked names up in the `AssetDatabase`, whose `find` and `find_path` return pointers into a record vector that a refresh on the UI thread replaces.
+
+Decision: `ReferenceIndex::build(project_root, records)` scans with a private lookup over a copy of the records (`AssetDatabase::records()` copies under the database's lock), and the existing `build(db)` forwards to it, so results are identical. Studio starts that build with `std::async` when the viewer needs an index, keeps the previous graph on screen with a "Reading the project's files..." note, and applies the result on the UI thread when it is ready. The result is dropped when the project, the centre or the panel changed meanwhile. A Refresh during a read queues one more read instead of blocking. The redraw loop keeps drawing while a read runs ("reading references"), so the result appears without input, and Studio waits for the read on exit. `Editor::reference_viewer_busy` and `wait_reference_viewer` expose it to tests.
+
+Alternatives considered: Running the build on the editor's job system would share threads with imports and bakes, which already saturate two-core machines. Making `AssetDatabase` lookups return copies would change every caller. Incremental updates from file watching were left for later; they are a larger change.
+
+Evidence: tests/editor/studio_ux_c_tests.cpp (Reference Viewer case) checks that opening starts a read, that the graph appears after it, that Refresh keeps the old graph until the new one arrives, and that opening another file reuses the index without a new read. All 166 asset test cases pass, including the reference, trash and folder cases.
+
+Consequences: Find References, Delete and Rename still build the index on the UI thread. The worker holds one copy of the asset records while it runs.
+

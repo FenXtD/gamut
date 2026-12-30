@@ -3132,6 +3132,10 @@ public:
     void set_reference_viewer_depths(int users, int dependencies); // 0..6 each
     [[nodiscard]] const std::optional<assets::ReferenceGraph>& reference_viewer_graph() const noexcept { return ref_view_graph_; }
     [[nodiscard]] const std::string& reference_viewer_centre() const noexcept { return ref_view_centre_; }
+    // True while the project's files are being read for the viewer (ADR-1536); the panel shows the
+    // previous graph, or a note, until the new index arrives. wait_reference_viewer blocks until then.
+    [[nodiscard]] bool reference_viewer_busy() const noexcept { return ref_view_job_.valid(); }
+    void wait_reference_viewer();
 
     // ---- Data Table Editor (ADR-1154) ----
     // `.vtable` data tables (ADR-1153) as an editable grid. open_data_table loads an
@@ -3960,6 +3964,13 @@ private:
     std::optional<assets::ReferenceGraph> ref_view_graph_;
     std::string ref_view_centre_, ref_view_selected_;
     int ref_view_user_depth_{2}, ref_view_dependency_depth_{2};
+    // The index is read on a worker thread (ADR-1536) from a copy of the asset records; the result
+    // is applied on the UI thread, and dropped when it belongs to another project.
+    std::future<assets::ReferenceIndex> ref_view_job_;
+    fs::Path ref_view_job_root_;
+    bool ref_view_rescan_{false};
+    void start_reference_scan();
+    void apply_reference_scan(bool wait);
     void draw_reference_viewer();
     bool show_data_table_{false};
     std::string dt_path_, dt_error_, dt_filter_, dt_new_column_, dt_rename_;

@@ -1066,6 +1066,7 @@ const char* Editor::continuous_frame_reason() const {
     if (gpu_capture_wait_ > 0) return "GPU capture"; // RenderDoc records a presented frame (ADR-0979)
     if (imports_ && imports_->progress().busy()) return "importing";
     if (checking_project() || baking_lighting() || exporting() || creating_bundle() || video_exporting()) return "background task";
+    if (reference_viewer_busy()) return "reading references"; // ADR-1536
     if (asset_store_ && asset_store_->installing()) return "asset store install";
     if (recording() || replaying()) return "input recording";
     if (show_profiler_ && !profiler_paused()) return "profiler";

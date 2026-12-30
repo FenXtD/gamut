@@ -10,6 +10,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <map>
 #include <vector>
@@ -40,18 +41,55 @@ Status Editor::open_reference_viewer(std::string_view project_file) {
     ref_view_centre_ = std::string(project_file);
     ref_view_selected_ = ref_view_centre_;
     show_reference_viewer_ = true;
-    if (!ref_view_index_) ref_view_index_ = assets::ReferenceIndex::build(*db_);
-    ref_view_graph_ = assets::reference_graph(*ref_view_index_, *db_, ref_view_centre_, ref_view_user_depth_, ref_view_dependency_depth_);
+    if (ref_view_index_) {
+        ref_view_graph_ = assets::reference_graph(*ref_view_index_, *db_, ref_view_centre_, ref_view_user_depth_, ref_view_dependency_depth_);
+    } else {
+        ref_view_graph_.reset();
+        if (!ref_view_job_.valid()) start_reference_scan();
+    }
     show_panel(Panel::ReferenceViewer);
     return {};
 }
 
-void Editor::refresh_reference_viewer() {
-    ref_view_index_.reset();
-    ref_view_graph_.reset();
-    if (!db_ || ref_view_centre_.empty()) return;
-    ref_view_index_ = assets::ReferenceIndex::build(*db_);
+// Reads the project's files on a worker thread (ADR-1536). The worker gets the project root and a
+// copy of the records only, never the database, which the UI thread keeps refreshing.
+void Editor::start_reference_scan() {
+    if (!db_) return;
+    if (ref_view_job_.valid()) { // a Refresh while reading: read again once this one ends
+        ref_view_rescan_ = true;
+        return;
+    }
+    ref_view_job_root_ = db_->project_root();
+    ref_view_job_ = std::async(std::launch::async, [root = ref_view_job_root_, records = db_->records()]() mutable {
+        return assets::ReferenceIndex::build(root, std::move(records));
+    });
+}
+
+void Editor::apply_reference_scan(bool wait) {
+    if (!ref_view_job_.valid()) return;
+    if (!wait && ref_view_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    assets::ReferenceIndex idx = ref_view_job_.get();
+    if (ref_view_rescan_) {
+        ref_view_rescan_ = false;
+        start_reference_scan();
+        if (wait) apply_reference_scan(true);
+        return;
+    }
+    if (!db_ || db_->project_root() != ref_view_job_root_ || !show_reference_viewer_ || ref_view_centre_.empty()) return;
+    ref_view_index_ = std::move(idx);
     ref_view_graph_ = assets::reference_graph(*ref_view_index_, *db_, ref_view_centre_, ref_view_user_depth_, ref_view_dependency_depth_);
+}
+
+void Editor::wait_reference_viewer() { apply_reference_scan(true); }
+
+void Editor::refresh_reference_viewer() {
+    if (!db_ || ref_view_centre_.empty()) {
+        ref_view_index_.reset();
+        ref_view_graph_.reset();
+        return;
+    }
+    // The current graph stays on screen until the new index arrives.
+    start_reference_scan();
 }
 
 void Editor::set_reference_viewer_depths(int users, int dependencies) {
@@ -65,8 +103,10 @@ void Editor::draw_reference_viewer() {
     if (!show_reference_viewer_) {
         ref_view_index_.reset(); // rebuilt when the panel opens again; files change meanwhile
         ref_view_graph_.reset();
+        apply_reference_scan(false); // collects (and drops) a finished read
         return;
     }
+    apply_reference_scan(false);
     ImGui::SetNextWindowSize(ImVec2(820, 460), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(panel_title(Panel::ReferenceViewer), &show_reference_viewer_)) {
         ImGui::End();
@@ -85,7 +125,7 @@ void Editor::draw_reference_viewer() {
         ImGui::End();
         return;
     }
-    if (!ref_view_graph_) refresh_reference_viewer();
+    if (!ref_view_graph_ && !ref_view_index_ && !ref_view_job_.valid()) start_reference_scan();
 
     // Toolbar.
     int users = ref_view_user_depth_, deps = ref_view_dependency_depth_;
@@ -102,6 +142,10 @@ void Editor::draw_reference_viewer() {
     kit::tooltip("Reads the project's files again");
     ImGui::SameLine();
     ImGui::TextColored(tk::kTextMuted, "%s", ref_view_centre_.c_str());
+    if (ref_view_job_.valid()) {
+        ImGui::SameLine();
+        ImGui::TextColored(tk::kTextMuted, "  Reading the project's files...");
+    }
     if (!ref_view_graph_) {
         ImGui::End();
         return;
