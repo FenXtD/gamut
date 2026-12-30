@@ -510,3 +510,84 @@ TEST_CASE("asset references: .gltf and .obj models list the files beside them (A
     REQUIRE(r3.ok());
     CHECK(r3->rewritten.empty());
 }
+
+namespace {
+
+void put32(std::string& s, std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) s += static_cast<char>((v >> (8 * i)) & 0xFF);
+}
+std::uint32_t get32(const std::string& s, std::size_t at) {
+    std::uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) v |= static_cast<std::uint32_t>(static_cast<unsigned char>(s[at + i])) << (8 * i);
+    return v;
+}
+// A glTF 2 binary: header, the JSON chunk (space padded) and a BIN chunk.
+std::string make_glb(std::string json, const std::string& bin) {
+    while (json.size() % 4) json += ' ';
+    std::string out;
+    put32(out, 0x46546C67u);
+    put32(out, 2);
+    put32(out, static_cast<std::uint32_t>(12 + 8 + json.size() + 8 + bin.size()));
+    put32(out, static_cast<std::uint32_t>(json.size()));
+    put32(out, 0x4E4F534Au);
+    out += json;
+    put32(out, static_cast<std::uint32_t>(bin.size()));
+    put32(out, 0x004E4942u);
+    out += bin;
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("asset references: a .glb lists external textures and rename rewrites its JSON chunk (ADR-1535)") {
+    Proj p;
+    sfs::create_directories(p.root / "assets" / "models" / "tex");
+    p.write("assets/models/tex/hero_albedo.png", "\x89PNG not really");
+    const std::string bin("\x01\x02\x03\x04\x00\xFF\x7F\x80", 8);
+    p.write("assets/models/hero.glb",
+            make_glb("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":8}],"
+                     "\"images\":[{\"uri\":\"tex/hero_albedo.png\"},{\"uri\":\"gone.png\"},{\"bufferView\":0,\"mimeType\":\"image/png\"}]}",
+                     bin));
+    p.write("assets/models/packed.glb", make_glb("{\"asset\":{\"version\":\"2.0\"}}", bin));
+    p.write("assets/models/broken.glb", "glTF but not really a binary glTF file");
+
+    CHECK(assets::model_companions(p.root / "assets/models/hero.glb") == std::vector<std::string>{"tex/hero_albedo.png"});
+    CHECK(assets::model_companions(p.root / "assets/models/packed.glb").empty());
+    CHECK(assets::model_companions(p.root / "assets/models/broken.glb").empty());
+
+    auto db = assets::AssetDatabase::open(p.root);
+    REQUIRE(db.ok());
+    auto& d = **db;
+    const Uuid albedo = d.find_path("models/tex/hero_albedo.png")->uuid;
+    const auto idx = assets::ReferenceIndex::build(d);
+    const auto users = idx.users(albedo);
+    REQUIRE(users.size() == 1);
+    CHECK(users[0].file == "assets/models/hero.glb");
+    CHECK(users[0].by_model);
+    const auto unref = idx.unreferenced(d);
+    CHECK(std::find(unref.begin(), unref.end(), albedo) == unref.end());
+
+    // Renaming the texture rewrites the URI inside the binary; the BIN chunk is kept byte for byte
+    // and the lengths stay consistent (the new name is longer, so the chunk grows and re-pads).
+    auto r = assets::rename_asset(d, albedo, "models/tex/hero_base_color.png");
+    REQUIRE(r.ok());
+    REQUIRE(r->rewritten.size() == 1);
+    CHECK(r->rewritten[0] == "assets/models/hero.glb");
+    const auto bytes = fs::read_binary(p.root / "assets/models/hero.glb");
+    REQUIRE(bytes.ok());
+    const std::string glb(bytes->begin(), bytes->end());
+    CHECK(get32(glb, 8) == glb.size());
+    const std::uint32_t json_len = get32(glb, 12);
+    CHECK(json_len % 4 == 0);
+    const std::string json = glb.substr(20, json_len);
+    CHECK(json.find("\"tex/hero_base_color.png\"") != std::string::npos);
+    CHECK(json.find("hero_albedo") == std::string::npos);
+    REQUIRE(glb.size() == 20 + json_len + 8 + bin.size());
+    CHECK(get32(glb, 20 + json_len) == bin.size());
+    CHECK(glb.substr(28 + json_len) == bin);
+    CHECK(assets::model_companions(p.root / "assets/models/hero.glb") == std::vector<std::string>{"tex/hero_base_color.png"});
+
+    // A .glb naming a file beside it stays in its folder; a self-contained one moves freely.
+    CHECK_FALSE(assets::rename_asset(d, d.find_path("models/hero.glb")->uuid, "textures/hero.glb").ok());
+    CHECK(assets::rename_asset(d, d.find_path("models/packed.glb")->uuid, "textures/packed.glb").ok());
+}

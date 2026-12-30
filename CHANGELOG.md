@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Assets: binary .glb models list the external textures and buffers they name: Find References, the Reference Viewer, Delete and Trash see them, renaming such a texture rewrites the URI inside the .glb's JSON chunk (binary data kept byte for byte), and a .glb naming files beside it stays with its folder on rename (ADR-1535).
 - The `game.max_fps` console variable now retargets dynamic resolution, so capping a slow machine at 30 fps lets the image return to full resolution instead of chasing the old rate (ADR-1533).
 - Fixed: the rim of each MIMIC nostril and the sill below it no longer glow pale in three-quarter views; the skin bake shades them as the nose's overhang does (ADR-1534).
 - Changed: MIMIC builds faster with the same result: `generate()` takes about 43 ms instead of 50 (Linux x86-64, release), and the 52 ARKit expressions about 150 ms instead of 370. The eye and teeth clearance tests skip points and arch segments that cannot move or win, the contact sweep reads boxes from a cache-friendly copy, and expression rows no longer sort lists whose order does not matter.

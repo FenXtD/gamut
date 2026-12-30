@@ -16523,3 +16523,17 @@ lip; the view from below is unchanged. `gamut_anatomy_tests` nostril and skin ba
 Consequences: Positions, topology and counts are unchanged; only the skin maps differ near the
 nostrils. The shade is static and does not follow nostril flare (which expressions do not make).
 
+### ADR-1535: Binary glTF (.glb) models list and rewrite their external files
+
+Status: Accepted
+
+Context: The reference index (ADR-0175, ADR-1356) read the buffer and image URIs of .gltf files and the .mtl libraries and maps of .obj files, but not binary .glb files. A .glb exported with "glTF Separate"-style external textures (Blender's "Keep original" option, several DCC tools) showed no dependencies in the Reference Viewer, its textures were reported unreferenced by the Asset Audit and Select Unused, renaming one of those textures silently broke the model, and moving the .glb to another folder broke it too. KNOWN_LIMITATIONS listed this under the Reference Viewer.
+
+Decision: `model_companions` reads a .glb's 12-byte header and the first chunk (glTF 2.0 binary format: magic `glTF`, version 2, a JSON chunk first) without loading the binary chunk, and reuses the .gltf URI scan on that JSON. Only URIs naming files that exist count, so an exporter's stale URI does not pin a move. The reference index, owned companions (Delete and Trash) and the rename refusal treat .glb like .gltf, except that a .glb naming no files beside it still moves freely. Renaming a texture a .glb names rewrites the URI in the JSON chunk: the file is read whole (up to 1 GiB), the JSON chunk is replaced and padded with spaces to a four-byte boundary as the specification requires, the chunk length and total length are updated, the following chunks are copied byte for byte, and the result is written atomically.
+
+Alternatives considered: Parsing the .glb with cgltf (the importer's parser) would load and validate buffers the index does not need. Rewriting by patching the URI in place only works when the new name is no longer than the old one. Converting such files to .gltf was rejected because it changes the user's asset.
+
+Evidence: tests/assets/reference_tests.cpp "a .glb lists external textures and rename rewrites its JSON chunk" builds a .glb with an external image, a missing one and an embedded one, and checks the reference index, the unreferenced list, the rename rewrite (a longer name: chunk length a multiple of 4, total length correct, BIN chunk unchanged), a malformed .glb (no companions) and the move rules. The existing reference, trash and folder tests still pass.
+
+Consequences: .fbx files are still not read for external textures. A rename that rewrites a .glb rewrites the whole file, which for a large model costs one read and one write of it.
+

@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <chrono>
 #include <format>
+#include <optional>
+#include <fstream>
 #include <map>
 #include <set>
 
@@ -18,6 +20,7 @@ namespace {
 
 namespace sfs = std::filesystem;
 constexpr std::uint64_t kMaxScanBytes = 16ull << 20;
+constexpr std::uint64_t kMaxGlbRewriteBytes = 1ull << 30; // a .glb whose texture URI is rewritten (ADR-1535)
 
 std::string lower(std::string_view s) {
     std::string out(s);
@@ -124,6 +127,52 @@ void replace_all(std::string& s, std::string_view from, std::string_view to, std
     }
 }
 
+constexpr std::size_t kMaxModelTextBytes = 64u << 20; // only the JSON or text is read
+
+// Binary glTF (ADR-1535): a 12-byte header ("glTF", version 2, total length) and chunks of
+// (length, type, data); the first chunk is the JSON document. Only that chunk is read.
+constexpr std::uint32_t kGlbMagic = 0x46546C67u;  // "glTF"
+constexpr std::uint32_t kGlbJson = 0x4E4F534Au;   // "JSON"
+std::uint32_t le32(const std::uint8_t* p) noexcept {
+    return static_cast<std::uint32_t>(p[0]) | static_cast<std::uint32_t>(p[1]) << 8 | static_cast<std::uint32_t>(p[2]) << 16 |
+           static_cast<std::uint32_t>(p[3]) << 24;
+}
+void put_le32(std::uint8_t* p, std::uint32_t v) noexcept {
+    for (int i = 0; i < 4; ++i) p[i] = static_cast<std::uint8_t>(v >> (8 * i));
+}
+
+// The JSON chunk of a .glb, or nothing when the file is not a well-formed glTF 2 binary.
+std::optional<std::string> glb_json(const fs::Path& glb) {
+    std::ifstream in(glb, std::ios::binary);
+    std::uint8_t head[20];
+    if (!in.read(reinterpret_cast<char*>(head), sizeof head)) return std::nullopt;
+    const std::uint32_t total = le32(head + 8), length = le32(head + 12);
+    if (le32(head) != kGlbMagic || le32(head + 4) != 2 || le32(head + 16) != kGlbJson) return std::nullopt;
+    if (length == 0 || length > kMaxModelTextBytes || 20ull + length > total) return std::nullopt;
+    std::string json(length, '\0');
+    if (!in.read(json.data(), static_cast<std::streamsize>(length))) return std::nullopt;
+    return json;
+}
+
+// Replaces the JSON chunk of a .glb held in `bytes`, padding it with spaces to four bytes as the
+// format requires and fixing the chunk and total lengths. Binary chunks are kept byte for byte.
+bool replace_glb_json(std::vector<std::uint8_t>& bytes, std::string_view json) {
+    if (bytes.size() < 20 || le32(bytes.data()) != kGlbMagic || le32(bytes.data() + 4) != 2 || le32(bytes.data() + 16) != kGlbJson)
+        return false;
+    const std::uint64_t old_len = le32(bytes.data() + 12);
+    if (20 + old_len > bytes.size() || le32(bytes.data() + 8) != bytes.size()) return false;
+    std::string padded(json);
+    while (padded.size() % 4) padded += ' ';
+    if (bytes.size() - old_len + padded.size() > 0xFFFFFFFFull) return false;
+    std::vector<std::uint8_t> out(bytes.begin(), bytes.begin() + 20);
+    out.insert(out.end(), padded.begin(), padded.end());
+    out.insert(out.end(), bytes.begin() + static_cast<std::ptrdiff_t>(20 + old_len), bytes.end());
+    put_le32(out.data() + 8, static_cast<std::uint32_t>(out.size()));
+    put_le32(out.data() + 12, static_cast<std::uint32_t>(padded.size()));
+    bytes = std::move(out);
+    return true;
+}
+
 } // namespace
 
 std::string project_relative(const AssetRecord& r) { return "assets/" + r.path; }
@@ -143,7 +192,7 @@ ReferenceIndex ReferenceIndex::build(const AssetDatabase& db) {
     for (const AssetReference& r : idx.refs_) seen.emplace(r.file, r.target);
     for (const AssetRecord& rec : db.records()) {
         const std::string ext = lower(fs::Path(rec.path).extension().string());
-        if (ext != ".gltf" && ext != ".obj") continue;
+        if (ext != ".gltf" && ext != ".glb" && ext != ".obj") continue;
         const std::string file = project_relative(rec);
         for (const std::string& c : model_companions(db.source_path(rec))) {
             const std::string path = (fs::Path(rec.path).parent_path() / c).lexically_normal().generic_string();
@@ -209,7 +258,9 @@ Result<RenameReport> rename_asset(AssetDatabase& db, const Uuid& asset, std::str
     const std::string old_ext = lower(fs::Path(r.path).extension().string());
     if (lower(fs::Path(std::string(new_relative)).extension().string()) != old_ext)
         return make_error(ErrorCode::InvalidArgument, std::format("keep the {} extension so the asset stays the same type", old_ext));
-    if ((old_ext == ".gltf" || old_ext == ".obj") && parent_of(new_relative) != parent_of(r.path))
+    // A .glb moves freely unless it names files beside it (ADR-1535); most embed everything.
+    if ((old_ext == ".gltf" || old_ext == ".obj" || (old_ext == ".glb" && !model_companions(db.source_path(r)).empty())) &&
+        parent_of(new_relative) != parent_of(r.path))
         return make_error(ErrorCode::InvalidArgument,
                           std::format("{} files name their buffers and textures relative to their folder; move the whole folder instead", old_ext));
     const fs::Path from = db.source_path(r);
@@ -264,7 +315,24 @@ Result<RenameReport> rename_asset(AssetDatabase& db, const Uuid& asset, std::str
         const std::string old_rel = r.path.substr(pre.size()), new_rel = std::string(new_relative.substr(pre.size()));
         const fs::Path model_file = db.project_root() / fs::Path(u.file);
         std::vector<std::pair<fs::Path, std::string>> targets; // file, project-relative name
-        if (lower(model_file.extension().string()) == ".gltf") {
+        const std::string model_ext = lower(model_file.extension().string());
+        if (model_ext == ".glb") {
+            // ADR-1535: rewrite the URI inside the binary's JSON chunk.
+            const auto json_text = glb_json(model_file);
+            if (!json_text) continue;
+            std::string text = *json_text;
+            std::size_t n = 0;
+            replace_all(text, std::format("\"{}\"", old_rel), std::format("\"{}\"", new_rel), n);
+            if (n == 0) continue;
+            auto bytes = fs::read_binary(model_file, kMaxGlbRewriteBytes);
+            if (!bytes || !replace_glb_json(*bytes, text))
+                return make_error(ErrorCode::IoError, std::format("moved, but could not update {}", u.file));
+            if (auto st = fs::write_atomic(model_file, *bytes); !st)
+                return make_error(ErrorCode::IoError, std::format("moved, but could not update {}: {}", u.file, st.error().message));
+            report.rewritten.push_back(u.file);
+            continue;
+        }
+        if (model_ext == ".gltf") {
             targets.emplace_back(model_file, u.file);
         } else {
             for (const std::string& c : model_companions(model_file))
@@ -372,7 +440,6 @@ Result<FolderRenameReport> rename_folder(AssetDatabase& db, std::string_view fro
 
 namespace {
 
-constexpr std::size_t kMaxModelTextBytes = 64u << 20; // only the JSON or text is read
 
 // A relative path that stays inside the model's folder, '/' separated; empty when it leaves it.
 std::string companion_relative(std::string u) {
@@ -384,11 +451,9 @@ std::string companion_relative(std::string u) {
     return out;
 }
 
-std::vector<std::string> gltf_companions(const fs::Path& gltf) {
+std::vector<std::string> gltf_json_companions(std::string_view text) {
     std::vector<std::string> out;
-    auto text = fs::read_text(gltf, kMaxModelTextBytes);
-    if (!text) return out;
-    auto doc = json::parse(*text);
+    auto doc = json::parse(text);
     if (!doc || !doc->is_object()) return out;
     for (const char* key : {"buffers", "images"}) {
         const json::Value* list = doc->find(key);
@@ -403,6 +468,22 @@ std::vector<std::string> gltf_companions(const fs::Path& gltf) {
             if (std::string r = companion_relative(std::move(u)); !r.empty()) out.push_back(std::move(r));
         }
     }
+    return out;
+}
+
+std::vector<std::string> gltf_companions(const fs::Path& gltf) {
+    auto text = fs::read_text(gltf, kMaxModelTextBytes);
+    return text ? gltf_json_companions(*text) : std::vector<std::string>{};
+}
+
+// External buffers and images of a .glb (most embed theirs and name none). Only files that exist
+// count, so an exporter's leftover URI does not pin a move.
+std::vector<std::string> glb_companions(const fs::Path& glb) {
+    const auto text = glb_json(glb);
+    if (!text) return {};
+    std::vector<std::string> out = gltf_json_companions(*text);
+    std::error_code ec;
+    std::erase_if(out, [&](const std::string& r) { return !sfs::is_regular_file(glb.parent_path() / r, ec); });
     return out;
 }
 
@@ -449,7 +530,7 @@ std::vector<std::string> obj_companions(const fs::Path& obj) {
 
 bool model_extension(const fs::Path& p) {
     const std::string ext = lower(p.extension().string());
-    return ext == ".gltf" || ext == ".obj";
+    return ext == ".gltf" || ext == ".glb" || ext == ".obj";
 }
 
 // Assets-relative path of a companion `rel` of the model at assets-relative `model`.
@@ -487,7 +568,10 @@ std::vector<std::string> owned_companions(const AssetDatabase& db, const AssetRe
 
 std::vector<std::string> model_companions(const fs::Path& model) {
     const std::string ext = lower(model.extension().string());
-    std::vector<std::string> out = ext == ".gltf" ? gltf_companions(model) : ext == ".obj" ? obj_companions(model) : std::vector<std::string>{};
+    std::vector<std::string> out = ext == ".gltf" ? gltf_companions(model)
+                                   : ext == ".glb" ? glb_companions(model)
+                                   : ext == ".obj" ? obj_companions(model)
+                                                   : std::vector<std::string>{};
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
