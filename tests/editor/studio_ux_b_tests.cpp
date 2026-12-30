@@ -2937,6 +2937,19 @@ TEST_CASE("studio: grid size, spacing and snap steps are settings that persist (
     CHECK(cs.x == doctest::Approx(0.0f));
     CHECK(cs.y == doctest::Approx(8.0f));
     CHECK(cs.z == doctest::Approx(-4.0f));
+    // A grid origin (ADR-1543): lines cross at it and the plane sits at its height.
+    G shifted{true, 2.0f, 20.0f, true};
+    shifted.origin = {0.5f, 3.0f, -0.25f};
+    const math::Vec3 co = editor::Editor::grid_center(shifted, {3.1f, 7.0f, -4.9f});
+    CHECK(co.x == doctest::Approx(2.5f));
+    CHECK(co.y == doctest::Approx(3.0f));
+    CHECK(co.z == doctest::Approx(-4.25f));
+    const math::Vec3 cfo = editor::Editor::grid_center(shifted, {3.1f, 7.0f, -4.9f}, GP::XY);
+    CHECK(cfo.y == doctest::Approx(7.0f));
+    CHECK(cfo.z == doctest::Approx(-0.25f));
+    shifted.origin = {std::nanf(""), 2e7f, -1.0f};
+    shifted = editor::Editor::clamp_grid(shifted);
+    CHECK(shifted.origin == math::Vec3{0.0f, 1e6f, -1.0f});
 
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;
@@ -2958,9 +2971,20 @@ TEST_CASE("studio: grid size, spacing and snap steps are settings that persist (
     h.frames(2); // the grid draws around the camera at the new spacing
     ed.camera().view = editor::ViewportView::Front;
     h.frames(1); // Auto: upright on the front plane
+    // Grid to Selection puts the origin on the selected object's pivot (ADR-1543).
+    ed.clear_selection();
+    CHECK_FALSE(ed.grid_to_selection());
+    const scene::Entity box = ed.create_entity(editor::Primitive::Cube);
+    ed.edit_scene().world().get<scene::Transform>(box)->position = {1.0f, 4.0f, 2.0f};
+    ed.edit_scene().update_transforms();
+    ed.select(box);
+    REQUIRE(ed.grid_to_selection());
+    CHECK(ed.grid_settings().origin == math::Vec3{1.0f, 4.0f, 2.0f});
+    h.frames(1);
     ed.camera().view = editor::ViewportView::Perspective;
     G side{false, 0.25f, 10.0f, true};
     side.plane = G::Plane::Side;
+    side.origin = {0.0f, 2.0f, 0.0f};
     ed.set_grid(side);
     h.frames(1); // and not at all when hidden
     {
@@ -2971,6 +2995,8 @@ TEST_CASE("studio: grid size, spacing and snap steps are settings that persist (
         CHECK_FALSE(doc.value()["grid"]["visible"].as_bool(true));
         CHECK(doc.value()["grid"]["spacing"].as_float(0) == doctest::Approx(0.25f));
         CHECK(doc.value()["grid"]["plane"].as_string_or("") == "side");
+        REQUIRE(doc.value()["grid"]["origin"].is_array());
+        CHECK(doc.value()["grid"]["origin"][1].as_float(0) == doctest::Approx(2.0f));
         CHECK(doc.value()["snap"]["enabled"].as_bool(false));
     }
 
@@ -2988,6 +3014,7 @@ TEST_CASE("studio: grid size, spacing and snap steps are settings that persist (
     CHECK(h.ed->grid_settings().spacing == doctest::Approx(0.25f));
     CHECK(h.ed->grid_settings().half_size == doctest::Approx(10.0f));
     CHECK(h.ed->grid_settings().plane == G::Plane::Side);
+    CHECK(h.ed->grid_settings().origin == math::Vec3{0.0f, 2.0f, 0.0f});
     CHECK(h.ed->gizmo_settings().snap);
     CHECK(h.ed->gizmo_settings().steps.translate == doctest::Approx(0.25f));
     CHECK(h.ed->gizmo_settings().steps.rotate_degrees == doctest::Approx(45.0f));

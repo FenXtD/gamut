@@ -570,10 +570,18 @@ void Editor::draw_gizmo_toolbar(math::Vec2 origin, math::Vec2 size) {
             ImGui::EndCombo();
         }
         kit::tooltip("Auto lays the grid on the ground, and upright in the Front, Back, Left and Right views");
+        ImGui::SetNextItemWidth(180);
+        ImGui::DragFloat3("Origin (m)", &g.origin.x, 0.05f, -1e6f, 1e6f, "%.2f");
+        grid_changed |= ImGui::IsItemDeactivatedAfterEdit();
+        kit::tooltip("A point the grid passes through: raise it to an upper floor or shift its lines");
+        ImGui::SameLine();
+        const bool to_selection = ImGui::SmallButton("To selection");
+        kit::tooltip("Move the grid origin to the selected object's pivot");
         grid_changed |= ImGui::Checkbox("Follow camera", &g.follow_camera);
         kit::tooltip("Centre the grid under the camera so it never runs out while you move around");
         grid_ = clamp_grid(g); // live while dragging; saved when the drag ends
         if (grid_changed) set_grid(grid_);
+        if (to_selection) grid_to_selection();
         if (ImGui::Button("Snap Move to grid")) match_snap_to_grid();
         kit::tooltip("Set the Move snap step to the grid spacing so objects land on grid lines");
         ImGui::Separator();

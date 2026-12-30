@@ -2884,21 +2884,28 @@ public:
         // grid would be seen edge-on, as in Blender's and Unreal's orthographic views.
         enum class Plane : std::uint8_t { Auto, Ground, Front, Side };
         Plane plane{Plane::Auto};
+        // A point the grid passes through (ADR-1543): its lines cross here and the plane sits at
+        // its height (ground), depth (front) or x (side), e.g. an upper floor or a shifted layout.
+        math::Vec3 origin{};
     };
     static constexpr float kMaxGridCells = 200.0f;
     [[nodiscard]] static const char* grid_plane_name(GridSettings::Plane p) noexcept;
     // The plane actually drawn for setting `p` in viewport view `view`.
     [[nodiscard]] static render::SceneRenderer::GridPlane resolve_grid_plane(GridSettings::Plane p,
                                                                              ViewportView view) noexcept;
-    // Where a grid on `plane` is centred for camera target `target` (in-plane components rounded
-    // to the spacing, the third component 0).
+    // Where a grid on `plane` is centred for camera target `target`: in-plane components rounded
+    // to whole cells from the grid origin, the third component the origin's.
     [[nodiscard]] static math::Vec3 grid_center(const GridSettings& g, math::Vec3 target,
                                                 render::SceneRenderer::GridPlane plane) noexcept;
-    // Clamps spacing to [0.01, 100] m and half_size to [spacing, 5000] m within kMaxGridCells.
+    // Clamps spacing to [0.01, 100] m and half_size to [spacing, 5000] m within kMaxGridCells;
+    // the origin to +-1e6 m (non-finite parts 0).
     [[nodiscard]] static GridSettings clamp_grid(GridSettings g) noexcept;
-    // Where the grid is centred for camera target `target` (x/z rounded to the spacing, y = 0).
+    // The ground grid's centre for camera target `target` (x/z on whole cells, y the origin's).
     [[nodiscard]] static math::Vec3 grid_center(const GridSettings& g, math::Vec3 target) noexcept;
     [[nodiscard]] const GridSettings& grid_settings() const noexcept { return grid_; }
+    // Moves the grid origin to the last selected object's pivot and saves it (ADR-1543); false
+    // with nothing selected.
+    bool grid_to_selection();
     // Applies (clamped) and saves the preferences.
     void set_grid(GridSettings g);
     // Sets the gizmo Move snap step to the grid spacing, so moved objects land on grid lines.

@@ -386,6 +386,8 @@ void Editor::load_preferences() {
         gs.spacing = g["spacing"].as_float(gs.spacing);
         gs.half_size = g["size"].as_float(gs.half_size);
         gs.follow_camera = g["follow_camera"].as_bool(gs.follow_camera);
+        if (const json::Value& o = g["origin"]; o.is_array() && o.size() == 3)
+            gs.origin = {o[0].as_float(0.0f), o[1].as_float(0.0f), o[2].as_float(0.0f)};
         const std::string plane = g["plane"].as_string_or("auto");
         for (int i = 0; i < 4; ++i) {
             const auto p = static_cast<GridSettings::Plane>(i);
@@ -487,6 +489,11 @@ void Editor::save_preferences() const {
         g.set("spacing", static_cast<double>(grid_.spacing));
         g.set("size", static_cast<double>(grid_.half_size));
         g.set("follow_camera", grid_.follow_camera);
+        if (grid_.origin != math::Vec3{}) {
+            json::Value o = json::Value::array();
+            for (const float f : {grid_.origin.x, grid_.origin.y, grid_.origin.z}) o.push(json::Value(static_cast<double>(f)));
+            g.set("origin", std::move(o));
+        }
         g.set("plane", std::string(grid_plane_key(grid_.plane)));
         doc.set("grid", std::move(g));
         json::Value sn = json::Value::object();

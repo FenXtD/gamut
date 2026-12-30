@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- The Studio viewport grid can pass through any origin, set in the gizmo settings or with "View: Grid to Selection", so it can sit on an upper floor or match a shifted layout; the origin is saved with the other grid preferences (ADR-1543).
 - Vertex snap (hold V in Studio) also lands on edge midpoints and quad face centres when no corner is within reach (ADR-1542).
 - The built-in foliage impostor shader now compiles on a worker when asynchronous loading starts, like the terrain, eye and wrinkle shaders, so the first impostor bake no longer stalls a frame on it (ADR-1541).
 - Aseprite sprite sheets exported with Split Layers import one clip per layer and tag (`Body/run`) instead of mixing every layer's frames into one clip; frames left out by Ignore Empty are skipped with a warning (ADR-1539).

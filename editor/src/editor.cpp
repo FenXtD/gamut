@@ -2513,13 +2513,12 @@ Editor::GridSettings Editor::clamp_grid(GridSettings g) noexcept {
     g.spacing = std::clamp(g.spacing, 0.01f, 100.0f);
     g.half_size = std::clamp(g.half_size, g.spacing, 5000.0f);
     g.half_size = std::min(g.half_size, g.spacing * kMaxGridCells * 0.5f);
+    for (float* v : {&g.origin.x, &g.origin.y, &g.origin.z}) *v = std::isfinite(*v) ? std::clamp(*v, -1e6f, 1e6f) : 0.0f;
     return g;
 }
 
 math::Vec3 Editor::grid_center(const GridSettings& g, math::Vec3 target) noexcept {
-    const float s = g.spacing > 0 ? g.spacing : 1.0f;
-    const auto snap = [s](float v) { return std::isfinite(v) ? std::round(v / s) * s : 0.0f; };
-    return {snap(target.x), 0.0f, snap(target.z)};
+    return grid_center(g, target, render::SceneRenderer::GridPlane::XZ);
 }
 
 const char* Editor::grid_plane_name(GridSettings::Plane p) noexcept {
@@ -2547,16 +2546,32 @@ render::SceneRenderer::GridPlane Editor::resolve_grid_plane(GridSettings::Plane 
 
 math::Vec3 Editor::grid_center(const GridSettings& g, math::Vec3 target, render::SceneRenderer::GridPlane plane) noexcept {
     const float s = g.spacing > 0 ? g.spacing : 1.0f;
-    const auto snap = [s](float v) { return std::isfinite(v) ? std::round(v / s) * s : 0.0f; };
+    // Whole cells away from the origin, so the lines keep crossing at it (ADR-1543).
+    const auto snap = [s](float v, float o) { return std::isfinite(v) ? o + std::round((v - o) / s) * s : o; };
+    const math::Vec3 o = g.origin;
     using GP = render::SceneRenderer::GridPlane;
-    if (plane == GP::XY) return {snap(target.x), snap(target.y), 0.0f};
-    if (plane == GP::YZ) return {0.0f, snap(target.y), snap(target.z)};
-    return {snap(target.x), 0.0f, snap(target.z)};
+    if (plane == GP::XY) return {snap(target.x, o.x), snap(target.y, o.y), o.z};
+    if (plane == GP::YZ) return {o.x, snap(target.y, o.y), snap(target.z, o.z)};
+    return {snap(target.x, o.x), o.y, snap(target.z, o.z)};
 }
 
 void Editor::set_grid(GridSettings g) {
     grid_ = clamp_grid(g);
     save_preferences();
+}
+
+bool Editor::grid_to_selection() {
+    prune_selection();
+    if (selection_.empty()) return false;
+    Scene& s = active_scene();
+    const Entity e = s.find(selection_.back());
+    if (e.is_null()) return false;
+    GridSettings g = grid_;
+    g.origin = s.world_matrix(e).transform_point({0, 0, 0});
+    set_grid(g);
+    notify(std::format("Grid passes through ({:g}, {:g}, {:g})", static_cast<double>(grid_.origin.x), static_cast<double>(grid_.origin.y),
+                       static_cast<double>(grid_.origin.z)));
+    return true;
 }
 
 void Editor::match_snap_to_grid() {
@@ -2622,7 +2637,7 @@ void Editor::draw_overlays_3d(render::SceneRenderer& r) {
     if (play_state_ == PlayState::Editing && grid_.visible) {
         const auto plane = resolve_grid_plane(grid_.plane, camera_.view);
         r.grid(grid_.half_size, grid_.spacing, {0.35f, 0.36f, 0.4f, 1},
-               grid_.follow_camera ? grid_center(grid_, camera_.target, plane) : math::Vec3{}, plane);
+               grid_.follow_camera ? grid_center(grid_, camera_.target, plane) : grid_.origin, plane);
     }
     for (const Uuid& u : selection_) {
         const Entity e = s.find(u);
