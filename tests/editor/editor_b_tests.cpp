@@ -2333,6 +2333,48 @@ TEST_CASE("editor: Face panel picks a voice clip and lip-syncs the line to the r
     CHECK_FALSE(s.world().get<animation::LipSyncComponent>(hero)->playing);
 }
 
+TEST_CASE("editor: Face panel lists each blend shape with its weight this frame (ADR-1637)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "FaceShapes", "FaceShapes", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity hero = s.create("Hero");
+    (void)s.world().add<animation::AnimatorComponent>(hero);
+    const Entity face = s.create("FaceMesh", hero);
+    const Entity rock = s.create("Rock", hero); // a mesh without targets is not listed
+    REQUIRE(ed.add_face(hero) == hero);
+    auto set = std::make_shared<animation::AnimationSet>();
+    set->nodes.push_back({.name = "FaceMesh", .parent = -1, .rest = {}});
+    set->mesh_morphs.push_back({.names = {"Smile", "", "Blink"}, .defaults = {0.0f, 0.0f, 0.25f}});
+    const Uuid model = Uuid::generate();
+    s.world().add<scene::MeshRendererComponent>(face).mesh_asset = model;
+    s.world().add<scene::MeshRendererComponent>(rock).mesh_asset = Uuid::generate();
+    CHECK(ed.face_blend_shapes(hero).empty()); // needs the live preview
+    REQUIRE(ed.begin_face_preview(hero));
+    animation::AnimationSystem* sys = ed.animation_inspected();
+    REQUIRE(sys != nullptr);
+    sys->add_set(model, set);
+    auto shapes = ed.face_blend_shapes(hero);
+    REQUIRE(shapes.size() == 3);
+    CHECK(shapes[0].mesh == "FaceMesh");
+    CHECK(shapes[0].shape == "Smile");
+    CHECK(shapes[1].shape == "#1");
+    CHECK(shapes[2].shape == "Blink");
+    CHECK(shapes[2].weight == doctest::Approx(0.25f));
+    REQUIRE(sys->set_morph_weight(s, face, "Smile", 0.75f));
+    shapes = ed.face_blend_shapes(hero);
+    REQUIRE(shapes.size() == 3);
+    CHECK(shapes[0].weight == doctest::Approx(0.75f));
+    ed.show_panel(editor::Panel::Face);
+    ed.select(hero);
+    h.frames(3); // draws the Blend shapes section
+    ed.end_face_preview();
+    CHECK(ed.face_blend_shapes(hero).empty());
+}
+
 TEST_CASE("editor: Face panel connects a Live Link Face stream to the character and leaves no trace (ADR-1387)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

@@ -18179,3 +18179,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Handle ends are not snapped onto the navmesh while dragging; Problems still warns when an end is off it. A selected entity with both a Joint and a NavLink shows the joint.
 
+### ADR-1637: The Face panel lists each blend shape with its weight this frame
+
+**Status:** Accepted
+
+**Context:** The Face panel (ADR-0569) shows the dominant emotion, blinks and the phonemes being spoken, but not what the face meshes actually do. When a smile looks lopsided or a blink never closes, the only way to see the shape weights was a script calling `morph_weight` for each name. Known limitations listed "no per-blend-shape view".
+
+**Decision:** `Editor::face_blend_shapes(root)` walks the character's hierarchy and lists every morph target with the weight it has this frame: entities holding a `MorphWeightsComponent`, and mesh entities with targets whose parent does not hold the weights (a node entity drives its primitive children, so they are listed once). Names come from the running animation system (`morph_targets`, unnamed targets as `#<index>`). The panel shows them under Now in a collapsible Blend shapes section as weight bars, strongest first, hiding shapes at rest unless Show resting shapes is ticked and naming the mesh when there is more than one. It is empty while editing without Preview face.
+
+**Alternatives considered:** Editable sliders, which the expression, eyes and lip-sync systems would overwrite on the next frame; reading the mesh asset directly while editing, which shows only defaults (the faces are still) and needs the model loaded on the UI thread.
+
+**Evidence:** `editor: Face panel lists each blend shape with its weight this frame (ADR-1637)` in tests/editor/editor_b_tests.cpp registers a face mesh with three targets (one unnamed), checks the list is empty before the preview, lists the targets with their default weights during it while skipping a mesh without targets, follows a weight set this frame, draws the panel and is empty again after the preview ends; the ADR-0569 and ADR-1625 face tests still pass.
+
+**Consequences:** The list is read-only. A character with hundreds of shapes draws hundreds of rows when resting shapes are shown; the section starts collapsed.
+

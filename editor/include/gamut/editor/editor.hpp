@@ -2356,6 +2356,15 @@ public:
     [[nodiscard]] std::vector<std::string> face_voice_clips();
     Status face_say_voice(scene::Entity root, std::string_view line, const std::string& clip);
     void face_forget_voices() noexcept { face_voices_.clear(); }
+    // Blend shapes (ADR-1637): every morph target of the meshes under `root` with the weight it
+    // has this frame, meshes in hierarchy order and targets in mesh order. Empty unless the face
+    // is previewed or playing (targets are resolved by the running animation system).
+    struct FaceBlendShape {
+        std::string mesh;  // the mesh entity's name
+        std::string shape; // the target's name, or "#<index>" when unnamed
+        float weight{0};
+    };
+    [[nodiscard]] std::vector<FaceBlendShape> face_blend_shapes(scene::Entity root);
     // Live face (ADR-1387): connect_live_face opens a Live Link Face receiver (ADR-1162) on `port`
     // (0 = any free port) and drives `root`'s face performance (ADR-1165) from it, with the
     // stream's newest tracked frame each Studio frame (One Euro smoothing when `smooth`). While

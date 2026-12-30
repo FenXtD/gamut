@@ -526,6 +526,33 @@ void Editor::draw_face_panel() {
             ImGui::Text("Eyes %s, %u blinks, %u glances%s", es.blink > 0.5f ? "closed" : "open", es.blinks, es.saccades,
                         es.averted ? ", looking away" : "");
         if (ls.valid && ls.playing) ImGui::Text("Speaking %.1f / %.1f s: %s", ls.time, ls.duration, ls.phonemes.c_str());
+        // Blend shapes (ADR-1637): what each face shape is at this frame, strongest first.
+        const auto shapes = face_blend_shapes(root);
+        if (!shapes.empty()) {
+            ImGuiStorage* st = ImGui::GetStateStorage();
+            const ImGuiID all_id = ImGui::GetID("##face_shapes_all");
+            bool all = st->GetBool(all_id, false);
+            if (ImGui::CollapsingHeader(std::format("Blend shapes ({})###face_shapes", shapes.size()).c_str())) {
+                if (ImGui::Checkbox("Show resting shapes", &all)) st->SetBool(all_id, all);
+                kit::tooltip("Also list shapes at zero this frame");
+                std::vector<const FaceBlendShape*> rows;
+                for (const auto& b : shapes)
+                    if (all || std::abs(b.weight) > 0.005f) rows.push_back(&b);
+                std::stable_sort(rows.begin(), rows.end(), [](const FaceBlendShape* a, const FaceBlendShape* b) {
+                    return std::abs(a->weight) > std::abs(b->weight);
+                });
+                if (rows.empty()) ImGui::TextDisabled("Every shape is at rest.");
+                bool many_meshes = false;
+                for (const auto& b : shapes) many_meshes = many_meshes || b.mesh != shapes.front().mesh;
+                const float bar = std::max(60.0f, ImGui::GetContentRegionAvail().x * 0.4f);
+                for (const auto* b : rows) {
+                    ImGui::ProgressBar(std::clamp(b->weight, 0.0f, 1.0f), ImVec2(bar, 0), std::format("{:.2f}", b->weight).c_str());
+                    ImGui::SameLine();
+                    if (many_meshes) ImGui::Text("%s  (%s)", b->shape.c_str(), b->mesh.c_str());
+                    else ImGui::TextUnformatted(b->shape.c_str());
+                }
+            }
+        }
         const std::uint32_t meshes = std::max(xs.meshes, ls.meshes);
         if (meshes == 0) {
             ImGui::PushTextWrapPos(0);
@@ -535,6 +562,34 @@ void Editor::draw_face_panel() {
         }
     }
     ImGui::End();
+}
+
+std::vector<Editor::FaceBlendShape> Editor::face_blend_shapes(Entity root) {
+    std::vector<FaceBlendShape> out;
+    if (play_state_ == PlayState::Editing && !face_previewing()) return out;
+    animation::AnimationSystem* sys = animation_inspected();
+    Scene& s = active_scene();
+    auto& w = s.world();
+    if (!sys || root.is_null() || !w.alive(root)) return out;
+    // A node entity with weights drives its primitive children, so a child is listed only when
+    // no parent carries the weights.
+    std::vector<Entity> stack{root};
+    while (!stack.empty()) {
+        const Entity e = stack.back();
+        stack.pop_back();
+        const auto kids = s.children(e);
+        for (auto it = kids.rbegin(); it != kids.rend(); ++it) stack.push_back(*it);
+        const bool holds = w.get<animation::MorphWeightsComponent>(e) != nullptr;
+        const Entity p = s.parent(e);
+        const bool parent_holds = !p.is_null() && w.get<animation::MorphWeightsComponent>(p) != nullptr;
+        if (!holds && (parent_holds || !w.get<MeshRendererComponent>(e))) continue;
+        const auto names = sys->morph_targets(s, e);
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const float v = sys->morph_weight(s, e, i).value_or(0.0f);
+            out.push_back({name_of(s, e), names[i].empty() ? std::format("#{}", i) : names[i], std::isfinite(v) ? v : 0.0f});
+        }
+    }
+    return out;
 }
 
 } // namespace gamut::editor
