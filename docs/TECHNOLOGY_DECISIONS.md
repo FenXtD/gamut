@@ -18262,3 +18262,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** "studio reference viewer: the graph zooms, fits and pans (ADR-1642)" in tests/editor/studio_ux_c_tests.cpp covers clamping, NaN, drawing at 200% and 25%, the fit maths (wide, tall, small, huge and empty content) and that Fit through frames changes the zoom without passing 100%. The ADR-1152 viewer test still passes. Ctrl+wheel and drag panning are not driven by a test.
 
 **Consequences:** The zoom is per session, not saved; panning uses the canvas scroll, so it stops at the graph's edges.
+
+### ADR-1643: Nova pass 5: an East Asian face built with Head Sculpt, clean skin and light makeup
+
+**Status:** Accepted
+
+**Context:** Review of the ADR-1633 Nova renders: she did not read as East Asian (the recipe had a projecting nose, `face.nose_projection 0.57`, and deep-set eyes, `face.eye_depth 0.41`, both opposite to the heritage's averages), the skin looked etched around the mouth, nose and cheeks (full pore and crease relief on a young face), and the makeup was heavy (liner 1 at 1.8 width, shadow 0.75, dark lipstick 0.75).
+
+**Decision:** tools/anatomy/fit/nova.gbody keeps its head identity and body but takes the East Asian heritage's direction (ADR-0792) in its face shapes: a low, narrow nose bridge and a less projecting, shorter nose, shallow eyes and brow ridge, a soft lid fold with the eyes more open and tilted, a narrow V jaw and small chin, fuller cheeks and a shorter lower face. Head Sculpt handles (ADR-1641) set the nasion back 1.2 mm, fill the cheeks and under-eyes, pull the jaw angles and jaw in by 2.5 to 3 mm and point the chin, and lift the columella and tuck the lower lip. Skin relief drops to `look.pores 0.55` and `look.creases 0.6`, sheen to 0.35. Makeup lightens to liner 0.55 (width 1.1), lower liner 0.1, shadow 0.3 and a rose lipstick at 0.35. The irises are a lighter dark brown.
+
+**Alternatives considered:** Using heritage_design()'s head identity as is: its face came out wide and mature for this character; the old identity with the heritage's face directions kept her narrow oval.
+
+**Evidence:** Review renders (mimic_look front, three-quarter and profile, bald and groomed) against the ADR-1633 renders and the reference image: the nose is smaller and lower, the eyes are monolid and open, the jaw tapers, and the etched texture around the mouth is gone. The anatomy tests do not depend on this recipe.
+
+**Consequences:** Still well short of the reference: the lower lip sits forward, the face reads younger and rounder than the reference's, the eyes sit in dark sockets under the fringe, and the brows read as dots without fibres.

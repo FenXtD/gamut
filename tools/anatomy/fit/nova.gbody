@@ -1,9 +1,6 @@
 # Nova: full replica of docs/images/mimic/baseline_reference.jpg (face, hair, outfit, pose).
 #   expr=eyeSquintLeft:0.3,eyeSquintRight:0.3,mouthSmileRight:0.25
 model mimic
-height 168
-identity.body01 1.044
-identity.body04 -0.40800002
 identity.head00 -1.5893291
 identity.head01 -0.61493903
 identity.head02 -0.17858577
@@ -24,6 +21,50 @@ identity.head16 -0.1845468
 identity.head17 -0.09494293
 identity.head18 0.13311233
 identity.head19 0.17949136
+face.jaw_width -0.85
+face.jaw_taper 0.6
+face.chin_width -0.7
+face.chin_projection 0.05
+face.chin_height -0.35
+face.lower_face -0.8
+face.cheekbones 0.45
+face.cheek_fullness 0.35
+face.eye_size 0.8
+face.eye_scale 0.6
+face.eye_open 0.75
+face.lid_fold 0.15
+face.nose_size -0.6
+face.nose_width -0.35
+face.nose_projection -0.3
+face.nose_bridge -0.5
+face.nose_tip 0.1
+face.mouth_width -0.3
+face.upper_lip 0.1
+face.lower_lip 0.05
+face.eye_tilt 0.3
+face.eye_depth -0.5
+face.brow_ridge -0.6
+face.forehead 0.2
+face.eye_spacing 0.3
+face.eye_height 0.3
+sculpt.nasion 0 0 -1.2
+face.nose_length -0.5
+sculpt.cheek 0 0 1.5
+sculpt.columella 0 1 0
+sculpt.lower_lip 0 0.8 -1.2
+sculpt.mentolabial 0 0 -0.8
+sculpt.under_eye 0 0 0.8
+sculpt.jaw_angle -3 1.5 0
+sculpt.jaw -2.5 1 0
+sculpt.cheek_lower -1.5 0 0
+sculpt.chin_front 0 -1 1
+sculpt.chin 0 -1 0.5
+sculpt.face_side -1.5 0 0
+brow.arch 0.1
+brow.height -0.3
+height 168
+identity.body01 1.044
+identity.body04 -0.40800002
 proportion.spine_length -0.036000002
 proportion.neck_length 0
 proportion.shoulder_width -0.0906
@@ -39,24 +80,6 @@ detail.bust_height 1
 detail.landmarks 1
 detail.navel 0.6
 head_size 1
-face.nose_width -0.8
-face.nose_length 0
-face.nose_projection 0.5675
-face.nose_bridge 0.07683
-face.cheekbones 0.339
-face.chin_projection -0.1081
-face.chin_height 0.609
-face.lower_lip 0.1
-face.brow_ridge -0.36
-face.forehead -0.2087
-face.eye_spacing 0.55
-face.eye_height 0.987
-face.eye_depth 0.4124
-face.eye_tilt -0.0345
-face.eye_size 1
-face.nose_size -0.7
-face.lower_face -0.2
-face.eye_scale 0.7
 brow.length 1.2
 slider.fullness -0.6
 slider.muscle 0.45
@@ -69,11 +92,11 @@ slider.upper_arm -7
 slider.forearm -16
 slider.wrist -1
 look.hair_color 0.01 0.009 0.01
-makeup.liner 1
-makeup.liner_width 1.8
+makeup.liner 0.55
+makeup.liner_width 1.1
 makeup.wing 0.55
-makeup.lower_liner 0.45
-makeup.shadow 0.75
+makeup.lower_liner 0.1
+makeup.shadow 0.3
 makeup.mascara 1
 look.textures 2048
 hair.style bob
@@ -128,11 +151,9 @@ hair.clump 0.8
 hair.wisp 0.6
 accessory.glasses.wire_mm 1.0
 accessory.glasses.frame_color 0.55 0.55 0.57
-brow.arch -0.3
 brow.tail 0.35
-look.tone 0.2
-look.warmth 0.25
-brow.height -0.8
+look.tone 0.15
+look.warmth 0.35
 hair.frame 0.5
 hair.tips 0.3
 hair.back 1.0
@@ -140,28 +161,20 @@ hair.shine 0.6
 
 # Face pass 2: slimmer V jaw and narrower chin, dusty-rose matte lips with a fuller upper lip,
 # upturned corners, a defined lid crease, less flush.
-face.cheek_fullness 0.3
-face.jaw_width -0.65
-face.jaw_taper 0.5
-face.chin_width -0.4
-makeup.lip_color 0.38 0.12 0.12
-makeup.lipstick 0.75
+makeup.lip_color 0.5 0.2 0.2
+makeup.lipstick 0.35
 makeup.gloss 0.15
-makeup.blush 0.35
+makeup.blush 0.25
 look.flush 0.15
-face.upper_lip 0.35
-face.mouth_width -0.25
-face.mouth_corners 0.3
-face.lid_fold 0.5
-look.sheen 0.6
+look.sheen 0.35
+look.pores 0.55
+look.creases 0.6
 # Face pass 3: fully open lids and darker irises (eyes RMS 2.48 to 2.12).
-face.eye_open 1
-look.iris 0.05 0.035 0.028
+look.iris 0.09 0.055 0.035
 # ADR-0780: strand bundles on the outer hair layer.
 hair.strands 1
 # ADR-0781: stylised large irises, lids lowered to cover the iris top like the photo (eyes RMS 2.12 to 2.27 with strands; best of the sweep).
 look.iris_size 1
-face.eye_open 0.6
 # Face and groom pass 4 (ADR-1633): sleek forward fringe ending at the eyes, smoother bob, longer
 # neck clear of the choker, smaller rectangular-oval lenses, shorter V lower face.
 slider.neck 2
@@ -178,10 +191,3 @@ accessory.glasses.lens_width_mm 50
 accessory.glasses.lens_height_mm 33
 accessory.glasses.roundness 0.55
 accessory.choker.width_mm 14
-face.jaw_width -0.9
-face.chin_width -0.6
-face.chin_height -0.2
-face.lower_face -0.6
-face.cheekbones 0.7
-face.cheek_fullness 0
-face.upper_lip 0.1
