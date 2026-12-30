@@ -1165,7 +1165,7 @@ void Editor::draw_curve_editor() {
         // Handle weights for every selected key with a cubic side (ADR-1587); the fields show the
         // primary key's (or the first selected key's that has the side).
         const auto first_with = [&](bool in_side) -> std::optional<std::size_t> {
-            if (in_side ? gameplay::curve_key_has_in_handle(ch, *cv_key_) : gameplay::curve_key_has_out_handle(ch, *cv_key_)) return *cv_key_;
+            if (in_side ? gameplay::curve_key_has_in_handle(ch, *cv_key_) : gameplay::curve_key_has_out_handle(ch, *cv_key_)) return cv_key_;
             for (std::size_t i : cv_sel_)
                 if (in_side ? gameplay::curve_key_has_in_handle(ch, i) : gameplay::curve_key_has_out_handle(ch, i)) return i;
             return std::nullopt;

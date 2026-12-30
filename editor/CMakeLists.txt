@@ -118,6 +118,10 @@ add_library(gamut_editor_core STATIC
     src/bt_document.cpp
     src/bt_editor.cpp)
 add_library(GAMUT::EditorCore ALIAS gamut_editor_core)
+if(MSVC)
+    # editor.cpp outgrew the default 65,279 COFF sections (C1128 on windows-latest).
+    set_source_files_properties(src/editor.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
+endif()
 
 # Template preview pictures for the New Project page (captured with `gamut run --screenshot`,
 # see editor/data/template_previews/README.md), embedded like the starter characters (ADR-0069).

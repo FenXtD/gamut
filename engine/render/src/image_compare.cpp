@@ -266,15 +266,14 @@ bool finite_range(const CompareOptions& o) { return std::isfinite(o.hdr_start_ex
 Result<ExposureRange> exposure_range(const CompareOptions& options, std::span<const std::vector<float>* const> references,
                                      std::span<const std::vector<float>* const> tests, std::uint32_t w, std::uint32_t h) {
     ExposureRange r;
-    bool have = false;
     if (finite_range(options)) {
         if (options.hdr_start_exposure > options.hdr_stop_exposure)
             return make_error(ErrorCode::InvalidArgument, std::format("start exposure {} is above stop exposure {}",
                                                                       options.hdr_start_exposure, options.hdr_stop_exposure));
         r.start = options.hdr_start_exposure;
         r.stop = options.hdr_stop_exposure;
-        have = true;
     } else {
+        bool have = false;
         for (const auto* set : {&references, &tests}) {
             for (const auto* rgb : *set) {
                 float s = 0, e = 0;

@@ -917,11 +917,11 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         if (cvars.add_string("r.debug_view", "lit", "debug view: lit, wireframe, overdraw, lod, base_color, normals, ...", ids)) {
             cvar_scope.names.emplace_back("r.debug_view");
             cvars.on_change("r.debug_view", [&debug_view_request](const cvar::Var& var) {
-                if (const auto v = render::parse_debug_view(var.get_string())) debug_view_request = *v;
+                if (const auto v = render::parse_debug_view(var.get_string())) debug_view_request = v;
             });
             // A `+set r.debug_view wireframe` given before the variable existed has applied now.
             if (const auto* v = cvars.find("r.debug_view"))
-                if (const auto dv = render::parse_debug_view(v->get_string()); dv && *dv != render::DebugView::None) debug_view_request = *dv;
+                if (const auto dv = render::parse_debug_view(v->get_string()); dv && *dv != render::DebugView::None) debug_view_request = dv;
         }
     }
     // ADR-1558: the bus volume variables, re-read from the engine every frame so a game's own
