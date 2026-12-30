@@ -144,6 +144,23 @@ namespace {
 constexpr std::size_t kMaterialUndoLimit = 128;
 } // namespace
 
+std::string material_step_label(const assets::MaterialAsset& before, const assets::MaterialAsset& after) {
+    std::vector<std::string> changed;
+    for (std::size_t i = 0; i < assets::kMaterialFieldCount; ++i) {
+        const auto f = static_cast<assets::MaterialField>(i);
+        assets::MaterialAsset one = before;
+        one.copy_field(after, f);
+        if (!(one == before)) changed.push_back(kit::humanize(assets::field_key(f)));
+    }
+    if (before.parent != after.parent) changed.emplace_back("Parent");
+    else if (before.overrides != after.overrides && changed.empty()) changed.emplace_back("Overrides");
+    if (changed.empty()) return "Material change";
+    if (changed.size() > 3) return std::format("{} values", changed.size());
+    std::string out;
+    for (const auto& c : changed) out += (out.empty() ? "" : ", ") + c;
+    return out;
+}
+
 void Editor::clear_material_history() noexcept {
     material_undo_.clear();
     material_redo_.clear();
@@ -154,7 +171,7 @@ Status Editor::commit_material_edit() {
     if (material_editing_.is_nil()) return make_error(ErrorCode::InvalidArgument, "no material open");
     if (material_edit_ == material_saved_) return {}; // e.g. a slider released where it started
     GAMUT_TRY_STATUS(save_material(material_editing_, material_edit_));
-    material_undo_.push_back(material_saved_);
+    material_undo_.push_back({material_saved_, material_step_label(material_saved_, material_edit_)});
     if (material_undo_.size() > kMaterialUndoLimit) material_undo_.erase(material_undo_.begin());
     material_redo_.clear();
     material_saved_ = material_edit_;
@@ -178,13 +195,14 @@ bool Editor::material_undo() {
     if (!db_ || material_editing_.is_nil()) return false;
     if (material_dirty_) (void)commit_material_edit();
     if (material_undo_.empty()) return false;
-    assets::MaterialAsset target = material_undo_.back();
+    assets::MaterialAsset target = material_undo_.back().state;
     if (auto st = save_material(material_editing_, target); !st) {
         notify("Material undo failed: " + st.error().message, true);
         return false;
     }
+    std::string label = std::move(material_undo_.back().label);
     material_undo_.pop_back();
-    material_redo_.push_back(material_saved_);
+    material_redo_.push_back({material_saved_, std::move(label)});
     // Instances show inherited values; re-resolve so they match the parent as it is now.
     if (target.is_instance())
         if (auto fresh = db_->resolve_material(material_editing_); fresh) target = *fresh;
@@ -195,17 +213,41 @@ bool Editor::material_undo() {
 
 bool Editor::material_redo() {
     if (!db_ || material_editing_.is_nil() || material_redo_.empty()) return false;
-    assets::MaterialAsset target = material_redo_.back();
+    assets::MaterialAsset target = material_redo_.back().state;
     if (auto st = save_material(material_editing_, target); !st) {
         notify("Material redo failed: " + st.error().message, true);
         return false;
     }
+    std::string label = std::move(material_redo_.back().label);
     material_redo_.pop_back();
-    material_undo_.push_back(material_saved_);
+    material_undo_.push_back({material_saved_, std::move(label)});
     if (target.is_instance())
         if (auto fresh = db_->resolve_material(material_editing_); fresh) target = *fresh;
     material_saved_ = target;
     material_edit_ = target;
+    return true;
+}
+
+Editor::MaterialHistory Editor::material_history() const {
+    MaterialHistory h;
+    if (!db_ || material_editing_.is_nil()) return h;
+    if (const auto* rec = db_->find(material_editing_)) h.material = fs::Path(rec->path).filename().string();
+    for (const auto& st : material_undo_) h.steps.push_back(st.label);
+    h.position = h.steps.size();
+    for (auto it = material_redo_.rbegin(); it != material_redo_.rend(); ++it) h.steps.push_back(it->label);
+    return h;
+}
+
+bool Editor::material_undo_to(std::ptrdiff_t index) {
+    if (play_state_ != PlayState::Editing || !db_ || material_editing_.is_nil()) return false;
+    if (material_dirty_) (void)commit_material_edit();
+    const auto total = static_cast<std::ptrdiff_t>(material_undo_.size() + material_redo_.size());
+    if (index < -1 || index >= total) return false;
+    const auto target = static_cast<std::size_t>(index + 1);
+    while (material_undo_.size() > target)
+        if (!material_undo()) return false;
+    while (material_undo_.size() < target)
+        if (!material_redo()) return false;
     return true;
 }
 

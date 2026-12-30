@@ -18018,3 +18018,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Recorded lines can be previewed on a face from the Studio. While editing there is no sound, only the mouth, because the editor does not run the game's audio engine outside Play; the cache is dropped with `face_forget_voices` and does not notice a changed file by itself.
 
+### ADR-1626: Material Editor steps are listed in Undo History
+
+**Status:** Accepted
+
+**Context:** The Material Editor keeps its own undo history (ADR-0514), separate from the scene's, but Edit > Undo History listed only scene steps. A designer who changed a material several times could only step back blindly with Ctrl+Z, and the limitations said material steps were not listed.
+
+**Decision:** Each material step records a label made from what it changed: `material_step_label(before, after)` compares every override-able field (`MaterialField`, with `copy_field`) plus the parent, and names up to three changed fields ("Roughness", "Base Color, Metallic"), else "N values". `Editor::material_history()` returns the open material's file name, its steps oldest first (done, then undone in redo order) and how many are done; `Editor::material_undo_to(i)` undoes or redoes until step i is the last one done (-1 = as opened), as `undo_to` does for the scene. The Undo History window shows a "Material Editor: <file>" list above the scene list while the open material has steps, with undone steps greyed and clickable to redo.
+
+**Alternatives considered:** Merging material steps into the scene undo stack, which would make Ctrl+Z in the viewport rewrite .vmat files and break the separation ADR-0514 chose (scene undo must not overwrite asset files); a generic text label ("Material change") for every step, which does not help find a moment.
+
+**Evidence:** `editor: Material Editor steps are labelled and listed in Undo History (ADR-1626)` in tests/editor/editor_tests.cpp checks the labels for no change, one, two and four changed fields, the listed steps and position after three edits, jumping back to a step, to the opened state and forward again with values restored, out-of-range jumps failing, the scene history untouched, the window drawing, and another material starting with an empty list.
+
+**Consequences:** Material steps can be seen and jumped to. The history still belongs to the open material only and is still cleared when another material is opened, the project closes or the file changes outside Studio.
+

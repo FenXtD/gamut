@@ -1510,6 +1510,69 @@ TEST_CASE("editor: Material Editor previews the material on a shape under a ligh
     ed.set_material_preview(Shape::Sphere, Light::Studio);
 }
 
+TEST_CASE("editor: Material Editor steps are labelled and listed in Undo History (ADR-1626)") {
+    assets::MaterialAsset a;
+    assets::MaterialAsset b = a;
+    CHECK(editor::material_step_label(a, b) == "Material change");
+    b.roughness = 0.9f;
+    CHECK(editor::material_step_label(a, b) == "Roughness");
+    b.base_color = {1, 0, 0, 1};
+    CHECK(editor::material_step_label(a, b) == "Base Color, Roughness");
+    b.metallic = 1.0f;
+    b.unlit = true;
+    CHECK(editor::material_step_label(a, b) == "4 values");
+
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "MatHistory", "MatHistory", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    const Entity box = ed.create_entity(editor::Primitive::Cube);
+    ed.rename(box, "Crate");
+    ed.select(box);
+    ed.new_material_for_selection();
+    CHECK(ed.material_history().steps.empty());
+    REQUIRE(ed.edit_material([](assets::MaterialAsset& m) { m.roughness = 0.9f; }));
+    REQUIRE(ed.edit_material([](assets::MaterialAsset& m) { m.metallic = 1.0f; }));
+    REQUIRE(ed.edit_material([](assets::MaterialAsset& m) { m.unlit = true; }));
+    auto hist = ed.material_history();
+    CHECK(hist.material == "Crate.vmat");
+    REQUIRE(hist.steps.size() == 3);
+    CHECK(hist.steps[0] == "Roughness");
+    CHECK(hist.steps[1] == "Metallic");
+    CHECK(hist.steps[2] == "Unlit");
+    CHECK(hist.position == 3);
+    const std::size_t scene_steps = ed.undo_stack().position();
+
+    // Jumping back keeps the undone steps, in order, for redo.
+    REQUIRE(ed.material_undo_to(0));
+    hist = ed.material_history();
+    CHECK(hist.position == 1);
+    REQUIRE(hist.steps.size() == 3);
+    CHECK(hist.steps[2] == "Unlit");
+    CHECK(ed.editing_material_values().roughness == doctest::Approx(0.9f));
+    CHECK(ed.editing_material_values().metallic == doctest::Approx(0.0f));
+    REQUIRE(ed.material_undo_to(-1));
+    CHECK(ed.material_history().position == 0);
+    CHECK(ed.editing_material_values().roughness != doctest::Approx(0.9f));
+    REQUIRE(ed.material_undo_to(2));
+    CHECK(ed.editing_material_values().unlit);
+    CHECK_FALSE(ed.material_undo_to(3));
+    CHECK_FALSE(ed.material_undo_to(-2));
+    CHECK(ed.undo_stack().position() == scene_steps); // scene history untouched
+
+    ed.show_panel(editor::Panel::History);
+    h.frames(2);
+    // The history belongs to the open material: another one starts empty.
+    const Uuid mat = ed.editing_material();
+    auto inst = ed.create_material_instance(mat);
+    REQUIRE(inst.ok());
+    ed.open_material_editor(*inst);
+    CHECK(ed.material_history().steps.empty());
+    h.frames(1);
+}
+
 TEST_CASE("editor: Material Editor edits have their own undo and redo") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

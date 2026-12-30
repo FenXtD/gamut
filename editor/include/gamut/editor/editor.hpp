@@ -383,6 +383,9 @@ struct HairColor {
 [[nodiscard]] std::span<const HairColor> hair_colors() noexcept;
 // "a" alone when `mix` is 0 or `b` is empty, else "a <1-mix>, b <mix>" (Face panel, ADR-0569).
 [[nodiscard]] std::string face_emotion_mix(std::string_view a, std::string_view b, float mix);
+// Undo History label of a Material Editor step (ADR-1626): the changed fields by name, up to
+// three ("Roughness", "Base Color, Metallic"), else "N values".
+[[nodiscard]] std::string material_step_label(const assets::MaterialAsset& before, const assets::MaterialAsset& after);
 // Agent sizes for the Navigation panel (ADR-0570): a NavMeshSurface tuned for that agent.
 struct NavAgentPreset {
     const char* name;
@@ -1319,6 +1322,18 @@ public:
     bool material_redo();
     [[nodiscard]] bool material_can_undo() const noexcept { return !material_undo_.empty(); }
     [[nodiscard]] bool material_can_redo() const noexcept { return !material_redo_.empty(); }
+    // Material steps in Edit > Undo History (ADR-1626). Each step is labelled with what it
+    // changed ("Roughness", "Base Color, Metallic", "4 values"); material_history lists the open
+    // material's steps oldest first, done ones then undone ones, and material_history_position
+    // is how many are done. material_undo_to(i) undoes or redoes until step i is the last one
+    // done (-1 = as opened); false while playing, with no material open, or out of range.
+    struct MaterialHistory {
+        std::string material;            // file name of the open material
+        std::vector<std::string> steps;  // labels, oldest first
+        std::size_t position{0};         // steps[0..position) are done
+    };
+    [[nodiscard]] MaterialHistory material_history() const;
+    bool material_undo_to(std::ptrdiff_t index);
 
     // ---- sequencer (.vseq timelines, docs/SEQUENCER.md; sequencer_panel.cpp) ----
     // The Sequencer panel edits one sequence file with its own undo history; edits are saved
@@ -4719,7 +4734,11 @@ private:
     Uuid material_editing_;
     assets::MaterialAsset material_edit_;
     assets::MaterialAsset material_saved_; // last state written (or loaded) for material_editing_
-    std::vector<assets::MaterialAsset> material_undo_, material_redo_;
+    struct MaterialStep {
+        assets::MaterialAsset state; // the material before (undo) or after (redo) the step
+        std::string label;
+    };
+    std::vector<MaterialStep> material_undo_, material_redo_;
     bool material_focused_{false};
     // Saves material_edit_ when it differs from material_saved_ and records one undo step.
     Status commit_material_edit();

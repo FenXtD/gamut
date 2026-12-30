@@ -941,6 +941,30 @@ void Editor::draw_history() {
         ImGui::TextColored(tk::kWarning, "Playing: changes made now are thrown away on Stop, so they are not listed.");
         ImGui::PopTextWrapPos();
     }
+    // The open material's own history (ADR-1626), above the scene's.
+    if (const MaterialHistory mh = material_history(); !mh.steps.empty()) {
+        kit::heading(("Material Editor: " + mh.material).c_str());
+        ImGui::TextColored(tk::kTextMuted, "Ctrl+Z in the Material Editor steps through these.");
+        const float rows = static_cast<float>(std::min<std::size_t>(mh.steps.size() + 1, 8));
+        ImGui::BeginChild("##mat_history", ImVec2(0, rows * ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().WindowPadding.y * 2),
+                          ImGuiChildFlags_Borders);
+        if (ImGui::Selectable("Opened material", mh.position == 0, editing ? 0 : ImGuiSelectableFlags_Disabled)) (void)material_undo_to(-1);
+        for (std::size_t i = 0; i < mh.steps.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            const bool undone = i >= mh.position;
+            if (undone) ImGui::PushStyleColor(ImGuiCol_Text, tk::kTextDisabled);
+            if (ImGui::Selectable(mh.steps[i].c_str(), mh.position == i + 1, editing ? 0 : ImGuiSelectableFlags_Disabled))
+                (void)material_undo_to(static_cast<std::ptrdiff_t>(i));
+            if (undone) {
+                ImGui::PopStyleColor();
+                kit::tooltip("Undone - click to redo up to here");
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::Dummy(ImVec2(0, tk::kSpace2));
+        kit::heading("Scene");
+    }
     if (undo_.size() == 0) {
         kit::empty_state(kit::Icon::Undo, "No changes yet", "Every change you make to the scene shows up here. Click a "
                                                              "line to go back to that moment.");
