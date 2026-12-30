@@ -18090,3 +18090,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** Eye macro (`dist=0.12 tx=0.032`) and eye-strip renders before and after, with `fibres=1`: the band and its edge across the iris are gone, the upper sclera still darkens smoothly toward the lid, and the caruncle reads smaller and tucked in. `gamut_anatomy_tests -tc='*tear*,*caruncle*,*eye*'`: 17 cases, 7,836 assertions pass.
 
 **Consequences:** Review renders no longer match a plain glTF viewer's look of the shells. The lid-to-globe gap of about 1 mm noted in ADR-1602 remains, and the `eye_socket` strip still shows as a thin dark-mauve ring at macro range.
+
+### ADR-1631: Skin normal-map filtering with Toksvig specular anti-aliasing
+
+**Status:** Accepted
+
+**Context:** The review renderer point-sampled the skin normal map. At the 4096² bake used for final renders a portrait pixel covers about two texels, and the pores (0.05-0.2 mm) aliased into white glitter on the side of the nose and the cheeks. Real skin at that distance shows a smooth, slightly broader sheen. Unreal avoids this with mipmapped normal maps and roughness that is widened where they are filtered (composite or Toksvig roughness), so MetaHuman skin never sparkles at range.
+
+**Decision:** For `skin`, `mimic_look` computes the normal map's texel footprint per triangle (texels per pixel along one axis, from the UV and screen areas). Where the footprint is over one texel, it box-filters the map over the footprint with N×N taps (N = ceil(footprint), at most 4). The shortening of the mean normal, length L, is the variance of the bumps the pixel averages, σ² = (1 − L) / L (Toksvig 2005, capped at 0.25). It widens the GGX lobe: α′² = α² + 2σ². `skin_aa=0` turns the filter off for comparison.
+
+**Alternatives considered:** More supersampling (ss=4 costs 4× the render time and still aliases at higher map sizes). A full mip chain for the skin maps like the cloth maps (ADR-1518) filters the normal but does not widen the lobe, and that loss of variance is what shows as glitter.
+
+**Evidence:** `leading_female` portrait (`dist=0.75 ty=0.01 w=800 h=800 ss=2 size=4096`), `skin_aa=0` versus the default: the glitter on the nose sidewall and bridge is gone while the T-zone sheen stays. At `size=2048` the footprint is below one texel and the image is unchanged.
+
+**Consequences:** Skin shading costs up to 16 normal-map taps per pixel at high map sizes. The filter is isotropic, so grazing surfaces get slightly less filtering than an anisotropic footprint would give.

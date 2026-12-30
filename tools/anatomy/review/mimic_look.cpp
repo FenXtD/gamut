@@ -193,7 +193,7 @@ int main(int argc, char** argv) {
     float yaw = 0, dist = 0.55f, pitch = 0, target_dy = -0.03f, target_dx = 0, target_dz = 0, exposure = 1;
     std::string recipe_path;
     std::string bg, light_rig, exprs, maps, hide, pose_id, hair_style, preset_id, faces, faceside, brows, groom, beard_style, bgroom, ids, sliders, gbody, makeup, acc, asym, genitals;
-    bool occ_mesh = false;
+    bool occ_mesh = false, aa_off = false;
     float hair_len = 1.0f, hair_density = 1.0f;
     bool fibres = false;
     bool brow_fibres = true; // brow_fibres=0: keep the ribbon brows under fibres=1 (ADR-1621)
@@ -252,6 +252,7 @@ int main(int argc, char** argv) {
         else if (k == "expr") exprs = v;
         else if (k == "wrinkles") wrinkles = f;
         else if (k == "maps") maps = v;
+        else if (k == "skin_aa") aa_off = f == 0; // ADR-1631 normal filtering off for comparison
         else if (k == "occ_mesh") occ_mesh = f != 0; // keep the stepped eye-occlusion shells (ADR-1630)
         else if (k == "hide") hide = "," + v + ","; // part-name prefixes to skip, comma separated
         else if (k == "w") W = int(f);
@@ -980,6 +981,8 @@ int main(int argc, char** argv) {
             const float det = du1 * dv2 - du2 * dv1;
             const Vec3 dPdu = std::abs(det) > 1e-12f ? (e1 * dv2 - e2 * dv1) / det : Vec3{1, 0, 0};
             const Vec3 dPdv = std::abs(det) > 1e-12f ? (e2 * du1 - e1 * du2) / det : Vec3{0, 1, 0};
+            // Normal-map texels per pixel (one axis) over this triangle (ADR-1631).
+            const float skin_fp = skin && tn.t && !aa_off ? std::sqrt(std::abs(det) * float(tn.t->width) * float(tn.t->height) / std::abs(area)) : 0.0f;
             if (cloth) {
                 Tex* tt[3] = {&tc, &tn, &to};
                 for (int k = 0; k < 3; ++k) {
@@ -1029,7 +1032,29 @@ int main(int argc, char** argv) {
                         if (skin) fuzz = (1.0f - o[3]) * peach; // vellus density (ADR-1510)
                     }
                     if (tn.t && !nonormal) {
-                        const auto m = tn.at(u, v);
+                        auto m = tn.at(u, v);
+                        // ADR-1631: skin normal-map filtering with Toksvig specular anti-aliasing. Pores
+                        // (0.05-0.2 mm) are finer than a pixel at portrait range, so a point sample
+                        // aliased into glitter on the nose. The map is box-filtered over the pixel's
+                        // texel footprint; the shortening of the mean normal is the bump variance the
+                        // pixel averages, which widens the specular lobe (Toksvig 2005), as filtered
+                        // normal and roughness maps do in Unreal.
+                        if (skin && skin_fp > 1.0f) {
+                            const int N = std::min(4, int(std::ceil(skin_fp)));
+                            const float su = skin_fp / float(tn.t->width), sv = skin_fp / float(tn.t->height);
+                            Vec3 acc{0, 0, 0};
+                            for (int j = 0; j < N; ++j)
+                                for (int i = 0; i < N; ++i) {
+                                    const auto mm = tn.at(u + ((float(i) + 0.5f) / float(N) - 0.5f) * su, v + ((float(j) + 0.5f) / float(N) - 0.5f) * sv);
+                                    acc = acc + math::normalize(Vec3{2 * mm[0] - 1, 2 * mm[1] - 1, 2 * mm[2] - 1});
+                                }
+                            acc = acc * (1.0f / float(N * N));
+                            const float L = std::max(math::length(acc), 1e-3f);
+                            m = {0.5f + 0.5f * acc.x / L, 0.5f + 0.5f * acc.y / L, 0.5f + 0.5f * acc.z / L, 1};
+                            const float s2 = std::min(0.25f, (1 - L) / L);
+                            const float a = rough * rough;
+                            rough = std::min(1.0f, std::sqrt(std::sqrt(a * a + 2 * s2)));
+                        }
                         const Vec3 T = math::normalize(dPdu - n * math::dot(n, dPdu));
                         Vec3 B = math::cross(n, T);
                         if (math::dot(B, dPdv) > 0) B = B * -1.0f;
