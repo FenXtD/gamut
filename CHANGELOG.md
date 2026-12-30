@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Changed: MIMIC builds faster with the same result: `generate()` takes about 43 ms instead of 50 (Linux x86-64, release), and the 52 ARKit expressions about 150 ms instead of 370. The eye and teeth clearance tests skip points and arch segments that cannot move or win, the contact sweep reads boxes from a cache-friendly copy, and expression rows no longer sort lists whose order does not matter.
 - On Intel and AMD integrated desktop GPUs the Low tier uses 2x MSAA instead of 4x, halving its multisample memory traffic (ADR-1530).
 - Exported games ship their shaders precompiled in `game/shader_cache/` (surface shaders, material graphs and the built-in terrain, eye, wrinkle and impostor shaders), so the first launch no longer compiles them; `gamut export --no-shader-cache` turns it off (ADR-1529).
 - The automatic asset budget now covers desktop Intel and AMD integrated GPUs too: a quarter of system RAM with texture streaming on, so large projects stop pushing 8 GB laptops into swapping (ADR-1527).

@@ -1148,14 +1148,17 @@ Expression make_expression(const Body& body, std::string_view name, std::span<co
 Expression finish_expression(const Body& body, std::string_view name, std::vector<std::uint32_t>& moved, std::vector<Vec3>& dp,
                              std::vector<char>& touched, std::vector<Vec3>& wp) {
     const Asset& A = asset_of(body);
-    std::sort(moved.begin(), moved.end());
-    // Positions whose normal can change: every vertex of a triangle touching a moved position.
+    // Positions whose normal can change: every vertex of a triangle touching a moved position,
+    // each once. Neither list needs sorting: every row is computed on its own and the rows are
+    // sorted by render vertex below (sorting the two lists was a quarter of expressions()).
     std::vector<std::uint32_t> affected;
+    std::vector<char> seen(A.np, 0);
     for (const std::uint32_t p : moved)
         for (std::uint32_t k = A.tri_start[p]; k < A.tri_start[p + 1]; ++k)
-            for (int e = 0; e < 3; ++e) affected.push_back(A.map[A.tri[3 * A.tri_of[k] + std::uint32_t(e)]]);
-    std::sort(affected.begin(), affected.end());
-    affected.erase(std::unique(affected.begin(), affected.end()), affected.end());
+            for (int e = 0; e < 3; ++e) {
+                const std::uint32_t q = A.map[A.tri[3 * A.tri_of[k] + std::uint32_t(e)]];
+                if (!seen[q]) seen[q] = 1, affected.push_back(q);
+            }
     // Saved, not subtracted back afterwards: wp + dp - dp is not wp in floating point, and the drift
     // let one expression's rows depend on which expressions were built before it.
     std::vector<Vec3> rest(moved.size());
@@ -1682,7 +1685,12 @@ const std::vector<Vec3>& gazes() {
 // Pushes `p` out of the eye, for every sampled gaze in the cone, to its surface + gap; returns
 // whether it moved. The eye turns about its pivot, so its centre moves with the gaze.
 bool conform(const EyeShape& e, Vec3& p, float gap) {
-    if (len(p - e.pivot) > 0.03f) return false;
+    const float from_pivot = len(p - e.pivot);
+    if (from_pivot > 0.03f) return false;
+    // Every gaze's centre is `ahead` from the pivot and its surface at most max(r, the cornea's
+    // far point) from the centre (eye_extent), so a point farther out is never moved: the 146
+    // gaze tests below would all pass. The 10 um margin covers float rounding.
+    if (from_pivot - e.ahead > std::max(e.r, e.cornea_z + e.cornea_r) + gap + 1e-5f) return false;
     bool moved = false;
     for (int pass = 0; pass < 2; ++pass)
         for (const Vec3& f : gazes()) {
@@ -3649,6 +3657,7 @@ bool tri_tri(const std::array<Vec3, 3>& a, const std::array<Vec3, 3>& b) {
 // with at least one focused triangle are tested (the others are known not to have changed).
 std::vector<std::array<std::uint32_t, 2>> intersecting_pairs(const Asset& A, const std::vector<Vec3>& P, const std::vector<std::uint32_t>& ts,
                                                              const std::vector<char>* focus = nullptr) {
+
     constexpr float kCell = 0.02f;
     struct Box {
         Vec3 lo, hi;
@@ -3693,6 +3702,7 @@ std::vector<std::array<std::uint32_t, 2>> intersecting_pairs(const Asset& A, con
         }
         if (keep_ts.size() < ts.size()) return intersecting_pairs(A, P, keep_ts, &keep_focus);
     }
+
     // Counting sort of (cell, box) entries.
     std::vector<std::uint32_t> start(std::size_t(nx) * std::size_t(ny) * std::size_t(nz) + 1, 0);
     for (const Box& b : box)
@@ -3707,32 +3717,51 @@ std::vector<std::array<std::uint32_t, 2>> intersecting_pairs(const Asset& A, con
             for (int z = b.c0[2]; z <= b.c1[2]; ++z)
                 for (int x = b.c0[0]; x <= b.c1[0]; ++x) entry[fill[id(x, y, z)]++] = i;
     }
+
     // Narrow phase over y slabs of cells, one thread per slab range; results concatenate in slab
     // order, so the pair list is identical to a serial sweep.
     const auto sweep = [&](int ya, int yb, std::vector<std::array<std::uint32_t, 2>>& out) {
-        // Sort each cell by the boxes' low x, so the sweep stops at the first box past a.hi.x (cells
-        // are independent, so each thread sorts its own slab).
-        for (std::size_t c = id(0, ya, 0); c < id(0, yb, 0); ++c)
-            if (start[c + 1] - start[c] > 1)
-                std::sort(entry.begin() + start[c], entry.begin() + start[c + 1], [&](std::uint32_t p, std::uint32_t q) { return box[p].lo.x < box[q].lo.x; });
+        // Each cell's boxes are copied, sorted by low x, into a contiguous scratch array, so the
+        // sweep stops at the first box past a.hi.x and reads neighbours from cache instead of
+        // chasing entry[] into box[] (about 1.4 million inner steps over the whole body). The
+        // pairs found do not depend on the order within a cell; resolve_rest_contacts treats
+        // them as a set.
+        struct Item {
+            float lx, hx, ly, hy, lz, hz;
+            std::array<std::uint32_t, 3> v;
+            std::array<int, 3> c0;
+            std::uint32_t e;
+            bool f;
+        };
+        std::vector<std::pair<float, std::uint32_t>> key;
+        std::vector<Item> it;
         for (int y = ya; y < yb; ++y)
             for (int z = 0; z < nz; ++z)
                 for (int x = 0; x < nx; ++x) {
                     const std::size_t c = id(x, y, z);
-                    for (std::uint32_t i = start[c]; i < start[c + 1]; ++i) {
-                        const Box& a = box[entry[i]];
-                        const bool fa = !focus || (*focus)[entry[i]];
-                        for (std::uint32_t j = i + 1; j < start[c + 1]; ++j) {
-                            const Box& b = box[entry[j]];
-                            if (b.lo.x > a.hi.x) break; // sorted by lo.x: no later box overlaps a
-                            if (!fa && !(*focus)[entry[j]]) continue;
-                            if (b.hi.x < a.lo.x || a.hi.y < b.lo.y || b.hi.y < a.lo.y || a.hi.z < b.lo.z || b.hi.z < a.lo.z) continue;
+                    const std::uint32_t n = start[c + 1] - start[c];
+                    if (n < 2) continue;
+                    key.resize(n);
+                    for (std::uint32_t k = 0; k < n; ++k) key[k] = {box[entry[start[c] + k]].lo.x, entry[start[c] + k]};
+                    std::sort(key.begin(), key.end());
+                    it.resize(n);
+                    for (std::uint32_t k = 0; k < n; ++k) {
+                        const Box& b = box[key[k].second];
+                        it[k] = {b.lo.x, b.hi.x, b.lo.y, b.hi.y, b.lo.z, b.hi.z, b.v, b.c0, key[k].second, !focus || (*focus)[key[k].second] != 0};
+                    }
+                    for (std::uint32_t i = 0; i < n; ++i) {
+                        const Item& a = it[i];
+                        for (std::uint32_t j = i + 1; j < n; ++j) {
+                            const Item& b = it[j];
+                            if (b.lx > a.hx) break; // sorted by low x: no later box overlaps a
+                            if (!a.f && !b.f) continue;
+                            if (b.hx < a.lx || a.hy < b.ly || b.hy < a.ly || a.hz < b.lz || b.hz < a.lz) continue;
                             // Each overlapping pair is tested once: in the cell holding its overlap's low corner.
                             if (std::max(a.c0[0], b.c0[0]) != x || std::max(a.c0[1], b.c0[1]) != y || std::max(a.c0[2], b.c0[2]) != z) continue;
                             bool share = false;
                             for (const std::uint32_t u : a.v) share |= u == b.v[0] || u == b.v[1] || u == b.v[2];
                             if (share) continue;
-                            if (tri_tri({P[a.v[0]], P[a.v[1]], P[a.v[2]]}, {P[b.v[0]], P[b.v[1]], P[b.v[2]]})) out.push_back({ts[entry[i]], ts[entry[j]]});
+                            if (tri_tri({P[a.v[0]], P[a.v[1]], P[a.v[2]]}, {P[b.v[0]], P[b.v[1]], P[b.v[2]]})) out.push_back({ts[a.e], ts[b.e]});
                         }
                     }
                 }
@@ -3766,6 +3795,7 @@ std::vector<std::array<std::uint32_t, 2>> intersecting_pairs(const Asset& A, con
     sweep(cut[0], cut[1], part[0]);
     for (auto& th : pool) th.join();
     for (const auto& v : part) out.insert(out.end(), v.begin(), v.end());
+
     return out;
 }
 

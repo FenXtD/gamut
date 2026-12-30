@@ -93,7 +93,17 @@ struct Arch {
         p[0][0] = 0; // the midline
         s.assign(p.size(), 0.0f);
         for (std::size_t i = 1; i < p.size(); ++i) s[i] = s[i - 1] + std::hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+        for (std::size_t i = 1; i < p.size(); i += kChunk) {
+            std::array<float, 4> b{p[i - 1][0], p[i - 1][0], p[i - 1][1], p[i - 1][1]};
+            for (std::size_t k = i; k < std::min(i + kChunk, p.size()); ++k)
+                b = {std::min(b[0], p[k][0]), std::max(b[1], p[k][0]), std::min(b[2], p[k][1]), std::max(b[3], p[k][1])};
+            box.push_back(b);
+        }
     }
+    // Segments i (from p[i - 1] to p[i]) in runs of kChunk, each run's bounds (x lo, x hi, z lo,
+    // z hi), so keep_out can skip runs that cannot hold the nearest segment.
+    static constexpr std::size_t kChunk = 8;
+    std::vector<std::array<float, 4>> box;
     // Point (x, z) and unit tangent at arc length a (extrapolated linearly past the end).
     void at(float a, float& x, float& z, float& tx, float& tz) const {
         std::size_t i = std::size_t(std::upper_bound(s.begin(), s.end(), a) - s.begin());
@@ -407,16 +417,28 @@ bool keep_out(const Arch& arch, float a_end, float y0, float y1, Vec3& p) {
     const float sx = p.x < 0 ? -1.0f : 1.0f, x = std::fabs(p.x);
     float best = 1e9f, sd = 0, nx = 0, nz = 0;
     for (std::size_t i = 1; i < arch.p.size() && arch.s[i - 1] < a_end; ++i) {
+        if ((i - 1) % Arch::kChunk == 0) {
+            // A run whose bounds are farther than the nearest segment so far holds no nearer one
+            // (the margin covers the rounding of d2 below, so the chosen segment is unchanged).
+            const std::array<float, 4>& b = arch.box[(i - 1) / Arch::kChunk];
+            const float ox = std::max({0.0f, b[0] - x, x - b[1]}), oz = std::max({0.0f, b[2] - p.z, p.z - b[3]});
+            if ((ox * ox + oz * oz) * 0.999f > best) {
+                i += Arch::kChunk - 1;
+                continue;
+            }
+        }
         const float ax = arch.p[i - 1][0], az = arch.p[i - 1][1], dx = arch.p[i][0] - ax, dz = arch.p[i][1] - az;
         const float l2 = dx * dx + dz * dz;
         if (l2 <= 0) continue;
         const float t = ((x - ax) * dx + (p.z - az) * dz) / l2;
         if (t > 1.0f && arch.s[i] >= a_end) continue; // beyond the distal end
         const float tc = std::clamp(t, 0.0f, 1.0f);
-        const float cx = ax + dx * tc, cz = az + dz * tc, d = std::hypot(x - cx, p.z - cz);
-        if (d < best) {
+        // Squared distances: hypot per segment was most of keep_out's cost, and only the
+        // nearest segment is wanted.
+        const float cx = ax + dx * tc, cz = az + dz * tc, d2 = (x - cx) * (x - cx) + (p.z - cz) * (p.z - cz);
+        if (d2 < best) {
             const float l = std::sqrt(l2);
-            best = d, nx = -dz / l, nz = dx / l;
+            best = d2, nx = -dz / l, nz = dx / l;
             sd = (x - cx) * nx + (p.z - cz) * nz;
         }
     }
