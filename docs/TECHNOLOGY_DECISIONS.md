@@ -17099,3 +17099,37 @@ Evidence: tests/export/dev_console_tests.cpp "non-ASCII lines are shaped into th
 
 Consequences: Scripts no installed font covers still draw as missing glyphs. In a right-to-left typed line the caret follows the logical prefix's width, so it is only approximate while editing mixed-direction text.
 
+### ADR-1567: Cellular facial microrelief, half-texel slopes and a single skin softening
+
+Status: Accepted
+
+Context: Close up, MIMIC's face rendered as smooth peach wax next to a MetaHuman, and the baked maps showed why. On the cheek of a 4096² atlas (about 0.16 mm per texel) the skin normal map's channel standard deviation was 4.5/255, a tilt of about 2 degrees; scanned facial skin tilts 6-9. The colour map's was about 3/255. Four causes:
+- The pores were isolated Gaussian pits about 50 µm deep, and the skin lines were zero crossings of value noise at 22 % weight. Neither has the structure of real skin. Graham et al. 2013 ("Measurement-based synthesis of facial microgeometry") describe a network of primary furrows that divides the skin into slightly domed plateaus 0.5-1.5 mm across, finer secondary furrows inside the plateaus, and follicular pores that are funnels 0.1-0.25 mm wide.
+- The bake took the slope as a central difference over a whole texel on each side (0.32 mm in total). That straddles a 0.09 mm furrow or pore and cancels most of its slope, however deep the relief is.
+- Pores darkened the albedo by at most 4.5 %, which is below what the eye notices. In a cross-polarised scan, pores and furrows are 10-25 % darker than the plateaus around them.
+- The review renderer's skin used a fully wrapped, red-shifted diffuse and then also the six-Gaussian scattering blur. Both carry light past the terminator and both flatten normal-map shading, so the skin was softened twice.
+
+Unreal's digital humans (the Subsurface Profile shading model with dual-lobe specular) put the pore-level detail in the normal map and a cavity map, and reduce specular inside pores and wrinkles ([UE Digital Humans](https://dev.epicgames.com/documentation/unreal-engine/digital-humans?application_version=4.27)).
+
+Decision:
+- `SkinShader::face_microrelief` is a new cellular (F1/F2 Worley) relief, weighted by the face mask (`PoreMix::face`, with `PoreMix::eye` for the thin lid skin). It is only computed on the face, so body texels keep the cheaper ADR-1510 scatter. The relief is built from:
+  - domain-warped primary furrows with 0.9 mm plateaus (0.55 mm on the lids), a slight dome on each plateau, and secondary furrows at 0.38 of the cell size that fade out when they fall below the texel;
+  - funnel-shaped pores on their own jittered grid at the region's ADR-1510 spacing, each with its own size, depth and whether it is present at all.
+
+  Heights are about twice the measured depths, because a furrow widened to the texel keeps its slope only if it is deeper; scan normal maps are sharpened for the same reason. On the face this relief replaces the ADR-1510 pits and the noise line network.
+- On the face, the normal bake differences over half a texel each way, and the slope factor is capped at 10 instead of 5.
+- The cavity term includes the primary furrows. It darkens the face's colour by up to 12 % (was 2.5 % + 2 %), and through the existing terms it also raises roughness and lowers the ORM occlusion (specular occlusion). The face's 6 mm melanin mottling goes from ±7 % to ±11 %, and the 1.3 mm speckle from ±5 % to ±8 %.
+- In `tools/anatomy/review/mimic_look.cpp`, the skin's diffuse wrap drops from (0.45, 0.22, 0.16) to (0.15, 0.06, 0.04) whenever the scattering blur is on, so the blur does the subsurface work alone.
+
+Alternatives considered:
+- A tiling micro-normal texture, as MetaHuman uses. No scan data may ship, and the engine has no detail-normal slot yet. That remains the next step for texel-independent close-ups.
+- Raising the global normal strength `k`. That would exaggerate the body, the creases and the nails along with the face.
+- Displacement. That is out of reach of the 32k-vertex cage.
+
+Evidence: The leading_female preset was baked at 4096² and measured on a 350² cheek crop of the atlas:
+- normal-map channel standard deviation: 4.5 → 12.6 (about 2° → 5.5° of tilt);
+- colour standard deviation: 3.5 → 3.8, with a colour mean that is unchanged to within one level.
+
+In the close-up portrait render (`hair=none dist=0.14 yaw=25 light=portrait`), the cheek and temple highlights now break up into plateaus and pores instead of an even sheen. The bake took 52 s, against 47 s before, on 2 cores. `gamut_anatomy_tests` passes (ctest, 396 s).
+
+Consequences: At 2048² the furrows and pores are mostly filtered out, as before, so close-ups still need 4096². The cell layout is isotropic apart from a slight vertical stretch on the cheeks; it does not follow the face's real tension-line directions. Pores are not placed at furrow junctions. The relief is baked into the atlas with no tiling detail normal, so at very close range texel softness remains.

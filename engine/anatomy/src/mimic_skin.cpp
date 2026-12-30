@@ -357,7 +357,112 @@ public:
         float stretch{0};  // pores drawn out downward (cheeks: gravity and age)
         float spacing{0.5f}; // mm between the main scatter's pits
         float depth{1.0f};   // depth scale of the main scatter
+        float face{0.0f};    // the face mask: the cellular microrelief (ADR-1567) is face-weighted
+        float eye{0.0f};     // thin periorbital skin: finer, shallower relief
     };
+
+    // ADR-1567: cellular noise in millimetre space. F1 and F2 are the distances (mm) to the
+    // nearest and second-nearest jittered feature point of cells `cell` mm across, and `id` the
+    // nearest point's hash. F2 - F1 is the distance to the cell wall (times about two), which is
+    // where the skin's furrows run.
+    struct Cells {
+        float f1{1e9f}, f2{1e9f};
+        std::uint32_t id{0};
+        Vec3 at{};
+    };
+    Cells cells(Vec3 pm, float cell, std::uint32_t salt) const noexcept {
+        const Vec3 sc = pm * (1.0f / cell);
+        const float bx = std::floor(sc.x), by = std::floor(sc.y), bz = std::floor(sc.z);
+        Cells c;
+        for (int dz = -1; dz <= 1; ++dz)
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int ix = int(bx) + dx, iy = int(by) + dy, iz = int(bz) + dz;
+                    std::uint32_t h = std::uint32_t(ix) * 73856093u ^ std::uint32_t(iy) * 19349663u ^ std::uint32_t(iz) * 83492791u ^
+                                      std::uint32_t(look_.seed) * 2654435761u ^ salt;
+                    const auto rnd = [&h] {
+                        h ^= h >> 16, h *= 0x7FEB352Du, h ^= h >> 15, h *= 0x846CA68Bu, h ^= h >> 16;
+                        return float(h & 0xFFFFu) / 65535.0f;
+                    };
+                    const Vec3 fp{float(ix) + 0.1f + 0.8f * rnd(), float(iy) + 0.1f + 0.8f * rnd(), float(iz) + 0.1f + 0.8f * rnd()};
+                    const Vec3 d = (sc - fp) * cell;
+                    const float dd = math::length(d);
+                    if (dd < c.f1) c.f2 = c.f1, c.f1 = dd, c.id = h, c.at = fp * cell;
+                    else if (dd < c.f2) c.f2 = dd;
+                }
+        return c;
+    }
+
+    // ADR-1567: the face's microrelief as skin actually is, in relief units (0.1 mm of height).
+    // A close photograph or scan of facial skin shows (Graham et al. 2013, "Measurement-based
+    // synthesis of facial microgeometry"): a network of primary furrows
+    // (dermatoglyphs, 20-80 um deep) that divide the skin into slightly domed plateaus 0.5-1.5 mm
+    // across, finer secondary furrows inside them, and follicular pores (funnels 0.1-0.25 mm wide
+    // and up to about 0.15 mm deep) that sit in the furrow network, most often where furrows meet.
+    // The old relief had pits as isolated Gaussians 50 um deep and the lines as zero crossings of
+    // noise at 22 % weight, so the face's normal map tilted about 2 degrees on average (a scan
+    // tilts 6-9) and rendered as polished wax. `fmm`: texel footprint in mm.
+    float face_microrelief(Vec3 pm, float fmm, const PoreMix& mix, float& pore_out) const {
+        pore_out = 0;
+        if (mix.face <= 0) return 0.0f;
+        // A slow domain warp so the cell walls meander instead of running as straight Voronoi edges.
+        const Vec3 warp{n_(pm * (1 / 1.3f) + Vec3{11, 5, 3}), n_(pm * (1 / 1.3f) + Vec3{2, 41, 7}), n_(pm * (1 / 1.3f) + Vec3{9, 9, 71})};
+        // Plateaus are longer across the face's tension lines than along them; the cheeks' lines
+        // run downward and outward, so the cells are drawn out a little along y.
+        const Vec3 q = Vec3{pm.x, pm.y * (1.0f / (1.0f + 0.25f * mix.stretch)), pm.z} + warp * 0.22f;
+        const float thin = clamp01(mix.eye);
+        // Primary furrows: plateaus about 0.9 mm on the cheeks, 0.6 mm on the thin lid skin.
+        const float c1 = lerp(0.9f, 0.55f, thin);
+        const Cells A = cells(q, c1, 0x51A1u);
+        const float wall1 = 0.5f * (A.f2 - A.f1); // mm to the wall
+        const float w1 = 0.045f, we1 = std::max(w1, 0.55f * fmm);
+        const float groove1 = (w1 / we1) * std::exp(-wall1 * wall1 / (we1 * we1));
+        // Each plateau domes slightly between its walls (the soft cobbles the highlight breaks on).
+        const float dome = smooth(0.0f, 0.45f * c1, wall1) - 0.5f;
+        // Secondary furrows inside the plateaus, finer and shallower; they fade out under the texel.
+        const float c2 = c1 * 0.38f;
+        float groove2 = 0;
+        if (const float f2fade = smooth(1.5f, 3.0f, c2 / fmm); f2fade > 0) {
+            const Cells B = cells(q * 1.0f + Vec3{3.1f, 7.7f, 1.3f}, c2, 0x7E57u);
+            const float wall2 = 0.5f * (B.f2 - B.f1);
+            const float w2 = 0.025f, we2 = std::max(w2, 0.55f * fmm);
+            groove2 = f2fade * (w2 / we2) * std::exp(-wall2 * wall2 / (we2 * we2));
+        }
+        // Pores: one candidate per cell of the region's pore spacing, on its own jittered grid;
+        // each has its own size and depth, and about a quarter of the cells have none (fewer on
+        // the sebaceous nose), so the pattern is irregular. Funnel profile: a steep core inside
+        // soft shoulders, so a pore reads as a dark dot with a soft rim rather than a pinhole.
+        float pore = 0;
+        {
+            const Cells P = cells(q + Vec3{17.3f, 5.1f, 29.9f}, std::max(0.35f, mix.spacing), 0xF0A5u);
+            std::uint32_t h = P.id ^ 0x9E3779B9u;
+            const auto rnd = [&h] {
+                h ^= h >> 15, h *= 0x2C1B3C6Du, h ^= h >> 12, h *= 0x297A2D39u, h ^= h >> 15;
+                return float(h & 0xFFFFu) / 65535.0f;
+            };
+            const float present = rnd();
+            if (present > 0.28f - 0.2f * mix.large) {
+                const float own = 0.55f + 0.9f * rnd() * rnd();
+                const float big = mix.large > 0 && rnd() < 0.5f * mix.large ? 1.6f : 1.0f;
+                const float r = 0.085f * mix.size * own * big * (1.0f - 0.35f * thin); // core radius mm
+                const float re = std::max(r, 0.6f * fmm);
+                const float x = P.f1 / re;
+                const float core = std::exp(-x * x);
+                const float shoulder = std::exp(-x * x * 0.18f);
+                pore = (r / re) * (r / re) * (0.75f * core + 0.25f * shoulder) * own * big;
+            }
+        }
+        // The cavity the colour, roughness and occlusion read: the pore funnels plus the primary
+        // furrows (the dark lines a cross-polarised scan shows between the plateaus).
+        pore_out = std::min(pore * mix.depth + 0.45f * groove1 * mix.lines, 1.5f);
+        const float k = (1.0f - 0.45f * thin) * mix.face;
+        // Heights in relief units (0.1 mm): furrows 100 um and 40 um, domes +-30 um, pores to
+        // 250 um. About twice the measured depths: a furrow 45 um wide is widened to the 0.1 mm
+        // texel and loses most of its slope, and the bake has to keep the slope the eye sees in a
+        // photograph (the same reason scan normal maps are sharpened), so the face's map tilts
+        // 5-8 degrees like a scan's instead of 3.
+        return k * (-1.0f * groove1 * mix.lines - 0.4f * groove2 * mix.lines + 0.6f * dome * mix.lines - 2.4f * pore * mix.depth);
+    }
     PoreMix pore_mix(Vec3 p, Vec3 nrm) const { return mix_of(face(p, nrm)); }
 
     Relief relief(Vec3 p, float footprint) const { return relief(p, footprint, PoreMix{}); }
@@ -434,10 +539,15 @@ public:
         }
         // Age (ADR-0720): coarser pores and crepey fine lines.
         const float age = clamp01(look_.age);
-        return {(-0.5f * pore * (1.0f + 0.35f * age) + 0.3f * lines * (1.0f + 0.8f * age) - 0.22f * net * (1.0f + 0.6f * age) +
-                 0.25f * undul + 0.6f * mix.main * cobble - 0.9f * furrow) *
+        // ADR-1567: on the face the cellular microrelief replaces the isolated pits and the noise
+        // line network; the body keeps them.
+        float fpore = 0;
+        const float micro = face_microrelief(pm, fmm, mix, fpore) * (1.0f + 0.5f * age);
+        const float body = 1.0f - clamp01(mix.face);
+        return {(body * (-0.5f * pore * (1.0f + 0.35f * age) - 0.22f * net * (1.0f + 0.6f * age)) + 0.3f * lines * (1.0f + 0.8f * age) +
+                 0.25f * undul + 0.6f * mix.main * cobble - 0.9f * furrow + micro) *
                     look_.pores,
-                pore, undul};
+                std::max(pore * body, fpore), undul};
     }
 
     // Upper-lid crease (supratarsal fold): where the levator's fibres insert into the lid skin, the
@@ -538,7 +648,7 @@ public:
         if (f.face > 0) {
             const float mel = n_.fbm(pm * (1 / 6.0f) + Vec3{91, 13, 5}, 2);
             const float hb = n_.fbm(pm * (1 / 11.0f) + Vec3{23, 61, 2}, 2);
-            c = c * (1.0f + 0.07f * f.face * mel);
+            c = c * (1.0f + 0.11f * f.face * mel);
             c = mul(c, Vec3{1.0f, 1.0f - 0.06f * f.face * hb, 1.0f - 0.05f * f.face * hb});
         }
         // Regional undertones (as on photographed faces): a yellower forehead, a redder middle
@@ -636,8 +746,10 @@ public:
         }
         const float liner = clamp01(std::max(clamp01(mk.liner) * f.liner, clamp01(mk.lower_liner) * f.lower_liner));
         if (liner > 0) c = lerp(c, rgb(mk.liner_color), liner);
-        // Pores read slightly darker (cavity), the large sebaceous ones on the nose a little more.
-        const float cavity = 1.0f - (0.02f + 0.025f * f.face) * pore;
+        // Pores read darker (cavity), the large sebaceous ones on the nose a little more. ADR-1567:
+        // 12 % on the face (it was 4.5 %, under the eye's threshold, so the albedo showed no pores
+        // at all; a cross-polarised scan's pores and furrows are 10-25 % darker than the plateaus).
+        const float cavity = 1.0f - (0.02f + 0.12f * f.face) * pore;
         c = c * cavity;
         // ADR-1510: fine pigment variation and small imperfections, kept faint so the skin stays
         // clean: melanin speckle at 1-2 mm, a few flat pale-brown macules (1-2 mm), a pinker alar
@@ -645,7 +757,7 @@ public:
         if (f.face > 0) {
             const float tone = clamp01(look_.tone);
             const float speck = m_(pm * (1 / 1.3f) + Vec3{61, 2, 37});
-            c = c * (1.0f + 0.05f * f.face * speck);
+            c = c * (1.0f + 0.08f * f.face * speck);
             const float mac = smooth(0.80f, 0.86f, m_(pm * (1 / 1.8f) + Vec3{7, 77, 3})) *
                               smooth(0.1f, 0.5f, m_.fbm(pm * (1 / 30.0f) + Vec3{4, 8, 15}, 2));
             c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.90f, 0.84f, 0.78f}, 0.55f * mac * f.face * (1.0f - f.lip)));
@@ -720,6 +832,8 @@ private:
         m.fine = lerp(0.6f, 0.3f, face) * (1.0f - 0.3f * nose);
         m.lines = lerp(1.0f, 0.75f, face) + 0.5f * eye; // finer, denser lines on the thin lid skin
         m.stretch = 0.35f * clamp01(f.cheek + peri) * (1.0f - nose);
+        m.face = face * (1.0f - lip);
+        m.eye = eye;
         // The vermilion has no follicles; its relief is the lip furrows.
         m.large *= 1.0f - lip, m.main *= 1.0f - lip, m.fine *= 1.0f - lip, m.lines *= 1.0f - 0.8f * lip;
         return m;
@@ -1301,8 +1415,11 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                         if (bc > 0) s.albedo = lerp(s.albedo, hair_tone, 0.7f * bc);
                     }
                     // Height slope by central differences along T and B over ~one texel.
-                    const float h = std::max(footprint, 0.05f * L.mm);
                     const SkinShader::PoreMix pmix = shade.pore_mix(p, n); // ADR-1510
+                    // ADR-1567: on the face, over half a texel each way: a difference across two
+                    // whole texels (0.32 mm at 4096) straddled a 0.09 mm furrow or pore and
+                    // cancelled most of its slope, so the face's map stayed flat whatever its relief.
+                    const float h = std::max(footprint * (1.0f - 0.5f * clamp01(pmix.face)), 0.05f * L.mm);
                     float hx = shade.relief(p + T * h, footprint, pmix).height - shade.relief(p - T * h, footprint, pmix).height;
                     float hy = shade.relief(p + B * h, footprint, pmix).height - shade.relief(p - B * h, footprint, pmix).height;
                     {
@@ -1310,7 +1427,7 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                         // creases below): the raw difference under-tilted fine maps, so at 0.2 mm
                         // texels a 0.05 mm deep pore leaned 3 degrees instead of about 10. Never
                         // weaker than before (coarse body texels keep their look).
-                        const float slope = std::clamp(0.5f * L.mm / h, 1.0f, 5.0f);
+                        const float slope = std::clamp(0.5f * L.mm / h, 1.0f, 10.0f);
                         hx *= slope, hy *= slope;
                     }
                     if (nfine > 0) {

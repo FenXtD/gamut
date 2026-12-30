@@ -956,7 +956,13 @@ int main(int argc, char** argv) {
                         // Wrapped diffuse with a red-shifted wrap for skin (cheap subsurface look).
                         Vec3 diff;
                         if (skin) {
-                            const float wr = 0.45f, wg = 0.22f, wb = 0.16f;
+                            // ADR-1567: with the scattering blur on, the blur is the subsurface
+                            // light; the full wrap on top softened the skin twice (wrap and blur both
+                            // bleed light past the terminator and flatten the normal map's shading),
+                            // which read as wax. Only a little red wrap remains for the light the
+                            // screen-space blur cannot carry around the silhouette.
+                            const bool blur = sss > 0 && !clay;
+                            const float wr = blur ? 0.15f : 0.45f, wg = blur ? 0.06f : 0.22f, wb = blur ? 0.04f : 0.16f;
                             diff = Vec3{std::max(0.0f, (nl + wr) / (1 + wr)), std::max(0.0f, (nl + wg) / (1 + wg)), std::max(0.0f, (nl + wb) / (1 + wb))};
                         } else {
                             const float d = std::max(0.0f, nl);

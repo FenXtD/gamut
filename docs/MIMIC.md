@@ -511,6 +511,12 @@ survive at 2048². Since ADR-1544 the face also carries what a 2048² atlas can 
 surface texture 1-3 mm across (the "orange peel" that breaks up the highlight), pigment and blood
 mottling at 4-15 mm (about ±7 % brightness and ±6 % redness), and roughness that varies in patches
 around 0.55 on the face and 0.45 on the T-zone, so the skin no longer reads as polished wax.
+Since ADR-1567 the face's microrelief is cellular, as scanned skin is. Domain-warped primary
+furrows divide it into slightly domed plateaus about 0.9 mm across (0.55 mm on the lids), with
+finer secondary furrows inside them, and funnel-shaped pores lie on their own irregular grid. The
+face's normal map is differenced over half a texel, so 0.1 mm features keep their slope (the cheek
+tilts about 5.5°, against 2° before). Pores and furrows darken the colour by up to 12 % and raise
+the roughness and specular occlusion in the ORM map.
 
 The nostrils are real cavities (ADR-1511, ADR-1528): the template is refined around each nostril
 and a teardrop naris carved into the nasal base at load, so every identity and expression keeps

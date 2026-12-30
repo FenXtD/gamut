@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC: the face's skin has a cellular microrelief of furrows, domed plateaus and funnel-shaped pores, baked with half-texel slopes and darker cavities. The cheek normal map now tilts about 5.5° instead of 2°. The review renderer no longer softens skin twice (ADR-1567).
 - Player: the developer console shapes non-Latin and right-to-left text with the engine's text layout (ADR-1566).
 - Player: `stats` shows how much CPU memory scripts, components, entities and decoded audio hold (ADR-1565).
 - Studio: scripts in Play get the game's own console variables, which the Studio Console can read and set; Stop forgets them (ADR-1564).
