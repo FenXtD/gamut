@@ -29,6 +29,9 @@ struct Shape {
     enum class Limits : std::uint8_t { None, Angle, Linear } limits_kind{Limits::None};
     bool limits_on{false};
     float min_limit{0}, max_limit{0}; // degrees or metres, clamped as physics uses them
+    // ADR-1640: a distance joint's min and max distance, measured from the anchor along the line
+    // to the connected anchor (`axis`), as Linear limits that stay at or above zero.
+    bool distance{false};
     float handle{1.0f};
     struct Handle {
         Part part{Part::None};

@@ -42,10 +42,15 @@ Shape shape(const physics::JointComponent& j, const math::Mat4& world, const std
     if (j.type == JT::Distance) {
         s.connected_anchor = connected_world ? connected_world->transform_point(j.connected_anchor) : j.connected_anchor;
         s.handles.push_back({Part::ConnectedAnchor, *s.connected_anchor});
-        s.limits_kind = Shape::Limits::None; // distances are drawn as text; the line shows the link
         s.limits_on = j.limits;
         s.min_limit = std::max(0.0f, std::min(j.min_limit, j.max_limit));
         s.max_limit = std::max(s.min_limit, std::max(j.min_limit, j.max_limit));
+        // ADR-1640: min and max distance handles along the link (the axis is not drawn).
+        s.distance = true;
+        s.axis = unit_or(*s.connected_anchor - s.anchor, unit_or(world.transform_vector({1, 0, 0}), {1, 0, 0}));
+        s.normal = hinge_normal(s.axis);
+        s.limits_kind = Shape::Limits::Linear;
+        add_limit_handles(s);
     }
     if (j.type == JT::Hinge || j.type == JT::Slider) {
         s.has_axis = s.axis_editable = true;
@@ -80,6 +85,15 @@ Shape shape(const physics::Joint2DComponent& j, const math::Mat4& world, const s
         const math::Vec3 l{j.connected_anchor.x, j.connected_anchor.y, 0};
         s.connected_anchor = connected_world ? connected_world->transform_point(l) : l;
         s.handles.push_back({Part::ConnectedAnchor, *s.connected_anchor});
+        s.distance = true; // ADR-1640, as for 3D distance joints
+        const math::Vec3 d = *s.connected_anchor - s.anchor;
+        s.axis = unit_or({d.x, d.y, 0}, {1, 0, 0});
+        s.normal = {-s.axis.y, s.axis.x, 0};
+        s.limits_kind = Shape::Limits::Linear;
+        s.limits_on = j.limits;
+        s.min_limit = std::max(0.0f, std::min(j.min_limit, j.max_limit));
+        s.max_limit = std::max(s.min_limit, std::max(j.min_limit, j.max_limit));
+        add_limit_handles(s);
     }
     if (j.type == J2::Revolute) {
         s.has_axis = true;
@@ -159,6 +173,18 @@ bool apply(physics::JointComponent& j, Part part, math::Vec3 p, const Shape& s, 
     case Part::MinLimit:
     case Part::MaxLimit: {
         float v = limit_value(s, p);
+        if (s.distance) { // ADR-1640: 0 <= min <= max
+            v = std::max(0.0f, round_to(v, 0.005f));
+            const float lo = std::max(0.0f, std::min(j.min_limit, j.max_limit)), hi = std::max(lo, std::max(j.min_limit, j.max_limit));
+            if (part == Part::MinLimit) {
+                j.min_limit = std::min(v, hi);
+                j.max_limit = hi;
+            } else {
+                j.max_limit = std::max(v, lo);
+                j.min_limit = lo;
+            }
+            break;
+        }
         if (s.limits_kind == Shape::Limits::Angle) {
             v = round_to(v, 0.5f);
             v = part == Part::MinLimit ? std::clamp(v, -180.0f, 0.0f) : std::clamp(v, 0.0f, 180.0f);
@@ -202,6 +228,7 @@ bool apply(physics::Joint2DComponent& j, Part part, math::Vec3 p, const Shape& s
     case Part::MaxLimit: {
         float v = limit_value(s, p);
         v = s.limits_kind == Shape::Limits::Angle ? round_to(v, 0.5f) : round_to(v, 0.005f);
+        if (s.distance) v = std::max(0.0f, v); // ADR-1640
         if (part == Part::MinLimit) j.min_limit = std::min(v, std::max(j.min_limit, j.max_limit));
         else j.max_limit = std::max(v, std::min(j.min_limit, j.max_limit));
         break;
@@ -521,8 +548,13 @@ bool Editor::joint_gizmo_viewport(math::Vec2 origin, math::Vec2 size, bool usabl
         }
         case P::MinLimit:
         case P::MaxLimit:
-            std::snprintf(text, sizeof text, angle ? "%s limit  %.1f deg  (range %.1f to %.1f)" : "%s limit  %.3f m  (range %.3f to %.3f)",
-                          hot == P::MinLimit ? "Min" : "Max", double(hot == P::MinLimit ? mn : mx), double(mn), double(mx));
+            if (sh.distance) // ADR-1640
+                std::snprintf(text, sizeof text, "%s distance  %.3f m  (now %.3f m apart)", hot == P::MinLimit ? "Min" : "Max",
+                              double(hot == P::MinLimit ? mn : mx),
+                              double(sh.connected_anchor ? math::length(*sh.connected_anchor - sh.anchor) : 0.0f));
+            else
+                std::snprintf(text, sizeof text, angle ? "%s limit  %.1f deg  (range %.1f to %.1f)" : "%s limit  %.3f m  (range %.3f to %.3f)",
+                              hot == P::MinLimit ? "Min" : "Max", double(hot == P::MinLimit ? mn : mx), double(mn), double(mx));
             break;
         case P::None: break;
         }

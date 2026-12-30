@@ -18221,3 +18221,16 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Move snapping and Align moves to grid still follow the gizmo's axes and the grid origin, not the tilted grid's axes. A grid tilted to an object stays where it was when the object moves.
 
+### ADR-1640: Distance joints get min and max distance handles
+
+**Status:** Accepted
+
+**Context:** The joint gizmo (ADR-1519) dragged anchors, axes and hinge, slider, prismatic and wheel limits, but a distance joint's min and max distance could only be typed in the Inspector, which KNOWN_LIMITATIONS listed under the Physics panel.
+
+**Decision:** `joint_gizmo::Shape` gains `distance`. For 3D `Joint` and 2D `Joint2D` distance joints with limits on, the shape uses Linear limits along the unit line from the anchor to the connected anchor (no axis handle) and adds MinLimit and MaxLimit diamonds at those distances. `apply()` rounds to 5 mm, keeps both limits at or above zero and keeps min at or below max (a slider's min is kept at or below zero, which is wrong here). The pointer label reads "Min distance" / "Max distance" with the current separation. Drags reuse the "Set Joint Limit" undo step, Esc cancel and every-viewport support.
+
+**Alternatives considered:** A sphere of radius min and max around the anchor shows the true constraint shape but cannot be picked reliably and clutters the view; handles on the link line match how physics measures the distance. Allowing min above max and swapping later would let the band flip mid-drag.
+
+**Evidence:** "editor: the joint gizmo drags a distance joint's min and max distance (ADR-1640)" in tests/editor/editor_tests.cpp covers hover, max drag and undo, min clamped at zero and at the max, cancel, no handles without limits, and the 2D shape and clamp. The ADR-1519 joint gizmo test still passes.
+
+**Consequences:** Every joint limit can now be dragged in the viewport; springs and motors stay Inspector fields.

@@ -2052,6 +2052,77 @@ TEST_CASE("editor: the joint gizmo drags a joint's anchor, axis and limits in th
     }
 }
 
+TEST_CASE("editor: the joint gizmo drags a distance joint's min and max distance (ADR-1640)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "DistanceGizmo", "DistanceGizmo", "3d").ok());
+    editor::Editor& ed = *h.ed;
+    const math::Vec2 vs{float(Harness::VW), float(Harness::VH)};
+    Scene& s = ed.edit_scene();
+    const Entity lamp = s.create("Lamp");
+    const Uuid lamp_id = s.uuid(lamp);
+    s.world().get<Transform>(lamp)->position = {0, 0, -1};
+    auto& jc = s.world().add<physics::JointComponent>(lamp);
+    jc.type = physics::JointComponent::Type::Distance;
+    jc.connected_anchor = {2, 0, -1}; // a world point: hung from the world
+    jc.limits = true;
+    jc.min_limit = 0.5f;
+    jc.max_limit = 1.5f;
+    s.update_transforms();
+    ed.camera().target = {1, 0, -1};
+    ed.camera().distance = 10.0f;
+    ed.select(lamp);
+    h.frames(2); // draws the distance band
+    const auto joint = [&]() { return *s.world().get<physics::JointComponent>(s.find(lamp_id)); };
+    using P = editor::joint_gizmo::Part;
+    const auto target = ed.joint_gizmo_target(vs);
+    REQUIRE(target);
+    CHECK(target->shape.distance);
+    REQUIRE(target->shape.handles.size() == 4); // anchor, connected anchor, min, max
+    CHECK(ed.joint_gizmo_hover(gizmo_px(ed, {0.5f, 0, -1}), vs) == P::MinLimit);
+    CHECK(ed.joint_gizmo_hover(gizmo_px(ed, {1.5f, 0, -1}), vs) == P::MaxLimit);
+    const std::size_t depth = ed.undo_stack().size();
+
+    // Max out along the link to 1.8 m; one undo step.
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, {1.5f, 0, -1}), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, {1.8f, 0, -1}), vs);
+    ed.joint_gizmo_release();
+    CHECK(joint().max_limit == doctest::Approx(1.8f).epsilon(0.02));
+    CHECK(joint().min_limit == doctest::Approx(0.5f));
+    REQUIRE(ed.undo_stack().size() == depth + 1);
+    CHECK(ed.undo_stack().commands().back().label == "Set Joint Limit");
+
+    // Min cannot go below zero (dragged past the anchor) or above the max.
+    REQUIRE(ed.joint_gizmo_press(gizmo_px(ed, {0.5f, 0, -1}), vs));
+    ed.joint_gizmo_drag(gizmo_px(ed, {-0.6f, 0, -1}), vs);
+    CHECK(joint().min_limit == 0.0f);
+    ed.joint_gizmo_drag(gizmo_px(ed, {1.95f, 0, -1}), vs);
+    CHECK(joint().min_limit == doctest::Approx(joint().max_limit));
+    ed.joint_gizmo_cancel();
+    CHECK(joint().min_limit == doctest::Approx(0.5f));
+    ed.undo();
+    CHECK(joint().max_limit == doctest::Approx(1.5f));
+
+    // Without limits there are no distance handles; a 2D distance joint gets them too.
+    s.world().get<physics::JointComponent>(lamp)->limits = false;
+    CHECK(ed.joint_gizmo_target(vs)->shape.handles.size() == 2);
+    physics::Joint2DComponent j2;
+    j2.type = physics::Joint2DComponent::Type::Distance;
+    j2.connected_anchor = {3, 0};
+    j2.limits = true;
+    j2.min_limit = -1.0f; // clamped to zero as a distance
+    j2.max_limit = 2.0f;
+    const auto sh2 = editor::joint_gizmo::shape(j2, math::Mat4{}, std::nullopt, 1.0f);
+    CHECK(sh2.distance);
+    CHECK(sh2.handles.size() == 4);
+    CHECK(sh2.min_limit == 0.0f);
+    CHECK(editor::joint_gizmo::limit_point(sh2, 2.0f).x == doctest::Approx(2.0f));
+    CHECK(editor::joint_gizmo::apply(j2, P::MinLimit, {-2, 0, 0}, sh2, math::Mat4{}, std::nullopt));
+    CHECK(j2.min_limit == 0.0f);
+    h.frames(1);
+}
+
 TEST_CASE("editor: a selected NavLink's start and end drag in the viewport with undo (ADR-1636)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;
