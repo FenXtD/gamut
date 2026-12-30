@@ -145,7 +145,7 @@ constexpr const char* kUsage =
     "  debug-adapter                                              Debug Adapter Protocol server on stdio (script debugging)\n"
     "  migrate <project> [--write]                                upgrade files written by an older Gamut (keeps originals)\n"
     "  compute <command> ...                                      remote/local GPU jobs: providers, submit, status, wait (docs/REMOTE_COMPUTE.md)\n"
-    "  compare <reference> <test> [--heatmap PNG] [--json F] [--max-flip X] ...  perceptual image/sequence diff (FLIP, SSIM)\n"
+    "  compare <reference> <test> [--heatmap PNG] [--json F] [--max-flip X] ...  perceptual image/sequence diff (FLIP, HDR-FLIP, SSIM)\n"
     "  check <project>                                            validate scenes and script syntax\n"
     "  strings <project> [--write] [--no-speakers]                add dialogue #id keys to the default locale's table\n"
     "  strings-sheet <project> --export F | --import F [--locale L] [--write]  string tables <-> CSV, PO or XLIFF\n"
@@ -2926,25 +2926,59 @@ int cmd_migrate(const std::vector<std::string>& a) {
     return scan->pending() ? 3 : 0;
 }
 
-// Loads one PNG, or every *.png of a folder in name order (a captured frame sequence).
-Result<std::vector<std::pair<std::string, render::Image>>> load_frames(const fs::Path& path) {
+// Frame files of a compare input: the file itself, or every file of a folder with `extension` in
+// name order (a captured frame sequence).
+Result<std::vector<fs::Path>> frame_files(const fs::Path& path, const char* extension) {
     std::vector<fs::Path> files;
     std::error_code ec;
     if (std::filesystem::is_directory(path, ec)) {
         for (const auto& e : std::filesystem::directory_iterator(path, ec))
-            if (e.is_regular_file() && e.path().extension() == ".png") files.push_back(e.path());
+            if (e.is_regular_file() && e.path().extension() == extension) files.push_back(e.path());
         std::sort(files.begin(), files.end());
-        if (files.empty()) return make_error(ErrorCode::NotFound, "no .png files in " + path.string());
+        if (files.empty()) return make_error(ErrorCode::NotFound, std::string("no ") + extension + " files in " + path.string());
     } else {
         files.push_back(path);
     }
+    return files;
+}
+
+// Loads one PNG, or every *.png of a folder in name order (a captured frame sequence).
+Result<std::vector<std::pair<std::string, render::Image>>> load_frames(const fs::Path& path) {
+    auto files = frame_files(path, ".png");
+    if (!files) return files.error();
     std::vector<std::pair<std::string, render::Image>> out;
-    for (const auto& f : files) {
+    for (const auto& f : *files) {
         auto img = render::load_image(f);
         if (!img) return make_error(img.error().code, f.string() + ": " + img.error().message);
         out.emplace_back(f.filename().string(), std::move(img).value());
     }
     return out;
+}
+
+// Loads one Radiance .hdr image, or every *.hdr of a folder in name order (ADR-1644).
+Result<std::vector<std::pair<std::string, render::ImageF>>> load_hdr_frames(const fs::Path& path) {
+    auto files = frame_files(path, ".hdr");
+    if (!files) return files.error();
+    std::vector<std::pair<std::string, render::ImageF>> out;
+    for (const auto& f : *files) {
+        auto img = render::load_image_hdr(f);
+        if (!img) return make_error(img.error().code, f.string() + ": " + img.error().message);
+        out.emplace_back(f.filename().string(), std::move(img).value());
+    }
+    return out;
+}
+
+// True when a compare input is a .hdr file or a folder holding .hdr frames and no .png frames.
+bool is_hdr_input(const fs::Path& path) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(path, ec)) return path.extension() == ".hdr";
+    bool hdr = false;
+    for (const auto& e : std::filesystem::directory_iterator(path, ec)) {
+        if (!e.is_regular_file()) continue;
+        if (e.path().extension() == ".png") return false;
+        if (e.path().extension() == ".hdr") hdr = true;
+    }
+    return hdr;
 }
 
 int cmd_photo(const std::vector<std::string>& a) {
@@ -3010,14 +3044,18 @@ int cmd_photo(const std::vector<std::string>& a) {
 
 int cmd_compare(const std::vector<std::string>& a) {
     cli::Parser p("gamut compare",
-                  "Compare a rendered image or frame sequence with a reference (FLIP, SSIM, worst tile, temporal)");
-    p.positional("reference", "reference PNG, or folder of frame PNGs", true)
-        .positional("test", "test PNG, or folder with the same frame names", true)
+                  "Compare a rendered image or frame sequence with a reference (FLIP, SSIM, worst tile, temporal); "
+                  "Radiance .hdr inputs use HDR-FLIP");
+    p.positional("reference", "reference PNG or .hdr, or folder of frame PNGs or .hdr files", true)
+        .positional("test", "test PNG or .hdr, or folder with the same frame names", true)
         .option("heatmap", "write the FLIP error map (magma) of the worst frame to this PNG")
         .option("json", "write all metrics as JSON to this file")
         .option("ppd", "viewing condition in pixels per degree (default: FLIP's 67, 0.7 m from a 4K 0.7 m monitor)", "0")
         .option("tile", "pooling tile size in pixels", "64")
         .option("threads", "worker threads (0 = all cores, 1 = single-threaded); results do not depend on it", "0")
+        .option("start-exposure", "HDR: first exposure of the sweep in stops (default: from the reference's brightest pixel)")
+        .option("stop-exposure", "HDR: last exposure of the sweep in stops (default: from the reference's median)")
+        .option("exposures", "HDR: number of exposures evaluated (default: one per stop, at least 2, at most 32)", "0")
         .option("max-flip", "fail (exit 4) if a frame's mean FLIP is above this")
         .option("max-tile-flip", "fail if any tile's mean FLIP is above this")
         .option("min-ssim", "fail if a frame's SSIM is below this")
@@ -3025,35 +3063,62 @@ int cmd_compare(const std::vector<std::string>& a) {
         .option("max-temporal", "fail if the frame-to-frame change differs from the reference's by more than this");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
     if (auto st = p.parse(a); !st) return error(st.error().message + "\n" + p.help());
-    auto ref = load_frames(p.get("reference"));
-    if (!ref) return error(ref.error().message);
-    auto test = load_frames(p.get("test"));
-    if (!test) return error(test.error().message);
-    if (ref->size() != test->size()) return error(std::format("reference has {} frames, test has {}", ref->size(), test->size()));
-    std::vector<render::Image> ri, ti;
-    for (std::size_t i = 0; i < ref->size(); ++i) {
-        if (ref->size() > 1 && (*ref)[i].first != (*test)[i].first)
-            return error("frame names differ: " + (*ref)[i].first + " vs " + (*test)[i].first);
-        ri.push_back(std::move((*ref)[i].second));
-        ti.push_back(std::move((*test)[i].second));
-    }
     render::CompareOptions co;
     co.pixels_per_degree = static_cast<float>(p.get_number("ppd", 0));
     co.tile = static_cast<std::uint32_t>(std::max(8.0, p.get_number("tile", 64)));
     co.keep_maps = p.has("heatmap");
     co.threads = static_cast<std::uint32_t>(std::clamp(p.get_number("threads", 0), 0.0, 256.0));
-    auto r = render::compare_sequences(ri, ti, co);
+    if (p.has("start-exposure")) co.hdr_start_exposure = static_cast<float>(p.get_number("start-exposure", 0));
+    if (p.has("stop-exposure")) co.hdr_stop_exposure = static_cast<float>(p.get_number("stop-exposure", 0));
+    co.hdr_exposures = static_cast<std::uint32_t>(std::clamp(p.get_number("exposures", 0), 0.0, 1e6));
+    const bool hdr = is_hdr_input(p.get("reference"));
+    if (hdr != is_hdr_input(p.get("test")))
+        return error("reference and test must both be .hdr or both be PNG (HDR-FLIP needs linear HDR frames on both sides)");
+    std::vector<std::string> names, test_names;
+    Result<render::SequenceComparison> r = make_error(ErrorCode::InvalidArgument, "no frames");
+    if (hdr) {
+        auto ref = load_hdr_frames(p.get("reference"));
+        if (!ref) return error(ref.error().message);
+        auto test = load_hdr_frames(p.get("test"));
+        if (!test) return error(test.error().message);
+        std::vector<render::ImageF> ri, ti;
+        for (auto& [name, img] : *ref) names.push_back(name), ri.push_back(std::move(img));
+        for (auto& [name, img] : *test) test_names.push_back(name), ti.push_back(std::move(img));
+        if (ri.size() != ti.size()) return error(std::format("reference has {} frames, test has {}", ri.size(), ti.size()));
+        if (ri.size() > 1)
+            for (std::size_t i = 0; i < ri.size(); ++i)
+                if (names[i] != test_names[i]) return error("frame names differ: " + names[i] + " vs " + test_names[i]);
+        r = render::compare_sequences_hdr(ri, ti, co);
+    } else {
+        auto ref = load_frames(p.get("reference"));
+        if (!ref) return error(ref.error().message);
+        auto test = load_frames(p.get("test"));
+        if (!test) return error(test.error().message);
+        if (ref->size() != test->size()) return error(std::format("reference has {} frames, test has {}", ref->size(), test->size()));
+        std::vector<render::Image> ri, ti;
+        for (std::size_t i = 0; i < ref->size(); ++i) {
+            if (ref->size() > 1 && (*ref)[i].first != (*test)[i].first)
+                return error("frame names differ: " + (*ref)[i].first + " vs " + (*test)[i].first);
+            names.push_back((*ref)[i].first);
+            ri.push_back(std::move((*ref)[i].second));
+            ti.push_back(std::move((*test)[i].second));
+        }
+        r = render::compare_sequences(ri, ti, co);
+    }
     if (!r) return error(r.error().message);
     for (std::size_t i = 0; i < r->frames.size(); ++i) {
         const auto& f = r->frames[i];
         std::printf("%s: FLIP mean %.4f p95 %.4f max %.4f worst tile %.4f at %u,%u %ux%u | SSIM %.4f worst tile %.4f | PSNR %.2f dB | visible %.2f%%\n",
-                    (*ref)[i].first.c_str(), f.flip_mean, f.flip_p95, f.flip_max, f.flip_worst_tile, f.worst_tile_x, f.worst_tile_y,
+                    names[i].c_str(), f.flip_mean, f.flip_p95, f.flip_max, f.flip_worst_tile, f.worst_tile_x, f.worst_tile_y,
                     f.worst_tile_w, f.worst_tile_h, f.ssim, f.ssim_worst_tile, f.psnr, 100.0 * f.visible_fraction);
+        if (f.hdr)
+            std::printf("  HDR-FLIP over %u exposures from %.2f to %.2f stops, largest error at %.2f\n", f.exposures,
+                        f.exposure_start, f.exposure_stop, f.worst_exposure);
     }
     if (r->frames.size() > 1)
         std::printf("sequence: %zu frames, FLIP mean %.4f, worst frame %s (%.4f), worst tile %.4f, temporal error %.5f (at %s)\n",
-                    r->frames.size(), r->flip_mean, (*ref)[r->worst_frame].first.c_str(), r->flip_worst_frame, r->flip_worst_tile,
-                    r->temporal_error, (*ref)[r->temporal_worst_frame].first.c_str());
+                    r->frames.size(), r->flip_mean, names[r->worst_frame].c_str(), r->flip_worst_frame, r->flip_worst_tile,
+                    r->temporal_error, names[r->temporal_worst_frame].c_str());
     if (p.has("heatmap")) {
         if (auto st = render::save_png(p.get("heatmap"), render::flip_heatmap(r->frames[r->worst_frame])); !st)
             return error(st.error().message);
@@ -3074,7 +3139,7 @@ int cmd_compare(const std::vector<std::string>& a) {
         for (std::size_t i = 0; i < r->frames.size(); ++i) {
             const auto& f = r->frames[i];
             auto o = json::Value::object();
-            o.set("name", (*ref)[i].first);
+            o.set("name", names[i]);
             o.set("flip_mean", f.flip_mean);
             o.set("flip_p95", f.flip_p95);
             o.set("flip_max", f.flip_max);
@@ -3086,9 +3151,16 @@ int cmd_compare(const std::vector<std::string>& a) {
             o.set("ssim_worst_tile", f.ssim_worst_tile);
             o.set("psnr", std::isinf(f.psnr) ? 999.0 : f.psnr);
             o.set("visible_fraction", f.visible_fraction);
+            if (f.hdr) {
+                o.set("exposure_start", static_cast<double>(f.exposure_start));
+                o.set("exposure_stop", static_cast<double>(f.exposure_stop));
+                o.set("exposures", static_cast<double>(f.exposures));
+                o.set("worst_exposure", static_cast<double>(f.worst_exposure));
+            }
             frames.push(std::move(o));
         }
         root.set("frames", std::move(frames));
+        root.set("hdr", hdr);
         root.set("flip_mean", r->flip_mean);
         root.set("flip_worst_frame", r->flip_worst_frame);
         root.set("flip_worst_tile", r->flip_worst_tile);

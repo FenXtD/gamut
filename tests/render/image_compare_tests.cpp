@@ -2,10 +2,12 @@
 #include "doctest.h"
 #include "gamut/render/image_compare.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <vector>
+#include <limits>
 #include <string>
+#include <vector>
 
 using namespace gamut;
 using namespace gamut::render;
@@ -194,4 +196,173 @@ TEST_CASE("sequence results do not depend on the thread count") {
     auto bad = compare_sequences(ref, test, many);
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("frame 4") != std::string::npos);
+}
+
+namespace {
+// Linear HDR scene: a soft ring over a gradient, with a bright "sky" band in the top quarter whose
+// radiance is `sky` (well above 1, so an LDR clamp flattens it).
+ImageF hdr_scene(std::uint32_t w, std::uint32_t h, float sky = 6.0f, float phase = 0) {
+    ImageF img{w, h, std::vector<float>(std::size_t(w) * h * 4)};
+    for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const float fx = float(x) / float(w), fy = float(y) / float(h);
+            const float ring = 0.5f + 0.5f * std::sin(40.0f * std::hypot(fx - 0.5f, fy - 0.5f) + phase);
+            const std::size_t i = (std::size_t(y) * w + x) * 4;
+            const bool top = y < h / 4;
+            img.pixels[i] = top ? sky * (0.8f + 0.2f * fx) : 0.05f + 0.4f * fx;
+            img.pixels[i + 1] = top ? sky * 0.9f : 0.03f + 0.5f * ring;
+            img.pixels[i + 2] = top ? sky : 0.08f + 0.3f * fy;
+            img.pixels[i + 3] = 1.0f;
+        }
+    return img;
+}
+
+// sRGB RGBA8 of an HDR image clamped to [0, 1]: what an LDR capture of it would hold.
+Image clamped_ldr(const ImageF& src) {
+    Image out{src.width, src.height, std::vector<std::uint8_t>(src.pixels.size())};
+    for (std::size_t i = 0; i < src.pixels.size(); ++i) {
+        const float v = std::clamp(src.pixels[i], 0.0f, 1.0f);
+        const float s = i % 4 == 3 ? v : (v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f);
+        out.pixels[i] = static_cast<std::uint8_t>(std::lround(s * 255.0f));
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("HDR-FLIP: identical HDR images score zero over an automatic exposure range (ADR-1644)") {
+    const ImageF a = hdr_scene(96, 64);
+    auto r = compare_images_hdr(a, a, {.keep_maps = true});
+    REQUIRE(r.ok());
+    CHECK(r->hdr);
+    CHECK(r->flip_mean == 0.0);
+    CHECK(r->flip_max == 0.0);
+    CHECK(r->ssim == doctest::Approx(1.0));
+    CHECK(std::isinf(r->psnr));
+    CHECK(r->exposures >= 2);
+    CHECK(r->exposure_start < r->exposure_stop);
+    CHECK(r->flip_map.size() == std::size_t(96) * 64);
+}
+
+TEST_CASE("HDR-FLIP: a highlight change that an LDR clamp hides is visible (ADR-1644)") {
+    const ImageF ref = hdr_scene(128, 96, 6.0f), test = hdr_scene(128, 96, 12.0f);
+    // Clamped to LDR, both skies are pure white: LDR-FLIP sees nothing.
+    auto ldr = compare_images(clamped_ldr(ref), clamped_ldr(test));
+    REQUIRE(ldr.ok());
+    CHECK(ldr->flip_mean == 0.0);
+    auto hdr = compare_images_hdr(ref, test);
+    REQUIRE(hdr.ok());
+    CHECK(hdr->flip_mean > 0.01);
+    // The error is in the sky band, at a low (dark) exposure where the sky is not saturated.
+    CHECK(hdr->worst_tile_y < 96 / 4);
+    CHECK(hdr->worst_exposure < 0.5f * (hdr->exposure_start + hdr->exposure_stop));
+    // A small change scores lower than a large one.
+    auto slight = compare_images_hdr(ref, hdr_scene(128, 96, 6.5f));
+    REQUIRE(slight.ok());
+    CHECK(slight->flip_mean > 0.0);
+    CHECK(slight->flip_mean < hdr->flip_mean);
+}
+
+TEST_CASE("HDR-FLIP: black, NaN and infinite pixels are handled without aborting (ADR-1644)") {
+    const ImageF black{32, 32, std::vector<float>(32 * 32 * 4, 0.0f)};
+    auto both_black = compare_images_hdr(black, black);
+    REQUIRE(both_black.ok());
+    CHECK(both_black->flip_mean == 0.0);
+    // A black reference takes the exposure range from the test instead.
+    auto black_ref = compare_images_hdr(black, hdr_scene(32, 32));
+    REQUIRE(black_ref.ok());
+    CHECK(black_ref->flip_mean > 0.1);
+
+    const ImageF ref = hdr_scene(48, 48);
+    ImageF broken = ref;
+    broken.pixels[(20 * 48 + 20) * 4] = std::numeric_limits<float>::quiet_NaN();
+    broken.pixels[(30 * 48 + 30) * 4 + 1] = std::numeric_limits<float>::infinity();
+    broken.pixels[(30 * 48 + 10) * 4 + 2] = -5.0f;
+    auto r = compare_images_hdr(ref, broken, {.keep_maps = true});
+    REQUIRE(r.ok());
+    CHECK(std::isfinite(r->flip_mean));
+    CHECK(r->flip_mean > 0.0);
+    CHECK(r->flip_map[30 * 48 + 30] > 0.1f);
+}
+
+TEST_CASE("HDR-FLIP: explicit exposure ranges are used and bad ones rejected (ADR-1644)") {
+    const ImageF ref = hdr_scene(64, 48), test = hdr_scene(64, 48, 9.0f);
+    CompareOptions o;
+    o.hdr_start_exposure = -3.0f;
+    o.hdr_stop_exposure = 1.0f;
+    o.hdr_exposures = 5;
+    auto r = compare_images_hdr(ref, test, o);
+    REQUIRE(r.ok());
+    CHECK(r->exposure_start == -3.0f);
+    CHECK(r->exposure_stop == 1.0f);
+    CHECK(r->exposures == 5);
+    // The worst exposure is one of the five evaluated (one stop apart).
+    CHECK(r->worst_exposure == std::round(r->worst_exposure));
+    CHECK(r->worst_exposure >= -3.0f);
+    CHECK(r->worst_exposure <= 1.0f);
+
+    // One end given: the other comes from the reference.
+    CompareOptions half;
+    half.hdr_stop_exposure = 2.0f;
+    auto h = compare_images_hdr(ref, test, half);
+    REQUIRE(h.ok());
+    CHECK(h->exposure_stop == 2.0f);
+
+    CompareOptions reversed = o;
+    reversed.hdr_start_exposure = 2.0f;
+    CHECK_FALSE(compare_images_hdr(ref, test, reversed).ok());
+    CompareOptions too_many = o;
+    too_many.hdr_exposures = kMaxHdrExposures + 1;
+    CHECK_FALSE(compare_images_hdr(ref, test, too_many).ok());
+    CompareOptions too_wide;
+    too_wide.hdr_start_exposure = -40.0f;
+    too_wide.hdr_stop_exposure = 40.0f;
+    CHECK_FALSE(compare_images_hdr(ref, test, too_wide).ok());
+    CHECK_FALSE(compare_images_hdr(hdr_scene(8, 8), hdr_scene(8, 8)).ok());
+    CHECK_FALSE(compare_images_hdr(hdr_scene(32, 32), hdr_scene(33, 32)).ok());
+}
+
+TEST_CASE("HDR-FLIP: results do not depend on the thread count (ADR-1644)") {
+    const ImageF ref = hdr_scene(80, 60), test = hdr_scene(80, 60, 8.0f, 0.4f);
+    CompareOptions one;
+    one.threads = 1;
+    one.keep_maps = true;
+    CompareOptions many = one;
+    many.threads = 4;
+    auto a = compare_images_hdr(ref, test, one);
+    auto b = compare_images_hdr(ref, test, many);
+    REQUIRE(a.ok());
+    REQUIRE(b.ok());
+    CHECK(a->flip_map == b->flip_map);
+    CHECK(a->worst_exposure == b->worst_exposure);
+    CHECK(a->ssim == b->ssim);
+}
+
+TEST_CASE("HDR-FLIP: sequences share one exposure range and a temporal term (ADR-1644)") {
+    std::vector<ImageF> ref, same, flicker;
+    for (int f = 0; f < 4; ++f) {
+        ref.push_back(hdr_scene(64, 48, 4.0f + 2.0f * float(f), 0.3f * float(f)));
+        same.push_back(ref.back());
+        flicker.push_back(hdr_scene(64, 48, f % 2 ? 3.0f : 9.0f, 0.3f * float(f)));
+    }
+    auto s = compare_sequences_hdr(ref, same);
+    REQUIRE(s.ok());
+    CHECK(s->flip_mean == 0.0);
+    CHECK(s->temporal_error == 0.0);
+    REQUIRE(s->frames.size() == 4);
+    for (const auto& f : s->frames) {
+        CHECK(f.exposure_start == s->frames[0].exposure_start);
+        CHECK(f.exposure_stop == s->frames[0].exposure_stop);
+    }
+    auto t = compare_sequences_hdr(ref, flicker);
+    REQUIRE(t.ok());
+    CHECK(t->flip_mean > 0.0);
+    CHECK(t->temporal_error > 0.0);
+
+    std::vector<ImageF> short_seq{ref[0]};
+    CHECK_FALSE(compare_sequences_hdr(ref, short_seq).ok());
+    std::vector<ImageF> resized = same;
+    resized[2] = hdr_scene(63, 48);
+    auto bad = compare_sequences_hdr(ref, resized);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("frame 2") != std::string::npos);
 }

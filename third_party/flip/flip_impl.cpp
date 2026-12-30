@@ -17,6 +17,11 @@
 #pragma warning(pop)
 #endif
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <limits>
+#include <thread>
 #include <vector>
 
 namespace gamut_flip {
@@ -33,6 +38,110 @@ std::vector<float> ldr_error_map(const float* reference, const float* test, int 
     std::vector<float> out(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) out[static_cast<std::size_t>(y) * width + x] = map.get(x, y);
+    return out;
+}
+
+// Exposure range HDR-FLIP sweeps for a reference image (FLIP's rule, ACES tone mapper): from the
+// exposure that maps the brightest pixel to 0.85 to the one that maps the median there. Returns
+// false when the image has no positive luminance (FLIP itself would abort the process).
+bool hdr_exposure_range(const float* reference, int width, int height, float& start, float& stop) {
+    FLIP::image<FLIP::color3> ref;
+    ref.setPixels(reference, width, height);
+    const float* tc = FLIP::ToneMappingCoefficients[1];
+    const float t = 0.85f;
+    float x_min = 0.0f, x_max = 0.0f;
+    FLIP::solveSecondDegree(x_min, x_max, tc[0] - t * tc[3], tc[1] - t * tc[4], tc[2] - t * tc[5]);
+    std::vector<float> lum(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    float y_max = 0.0f;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const float l = FLIP::color3::linearRGBToLuminance(ref.get(x, y));
+            lum[static_cast<std::size_t>(y) * width + x] = l;
+            y_max = std::max(y_max, l);
+        }
+    if (!(y_max > 0.0f) || !std::isfinite(y_max)) return false;
+    const std::size_t mid = lum.size() / 2;
+    std::nth_element(lum.begin(), lum.begin() + static_cast<std::ptrdiff_t>(mid), lum.end());
+    const float y_median = std::max(lum[mid], std::numeric_limits<float>::epsilon());
+    start = std::log2(x_max / y_max);
+    stop = std::log2(x_max / y_median);
+    return std::isfinite(start) && std::isfinite(stop) && start <= stop;
+}
+
+// HDR-FLIP (Andersson et al. 2021) of two linear-RGB images (3 floats per pixel, finite and
+// non-negative): the per-pixel maximum of LDR-FLIP over `exposures` ACES-tone-mapped exposures
+// evenly spaced from `start` to `stop` (exposures >= 2). Exposures are independent, so they run on
+// up to `threads` threads, each keeping a running maximum; the merged result does not depend on
+// the thread count. `worst_exposure` receives, per pixel, the index of the exposure that gave the
+// maximum (the lowest index on ties).
+std::vector<float> hdr_error_map(const float* reference, const float* test, int width, int height, float ppd, float start,
+                                 float stop, int exposures, unsigned threads, std::vector<int>* worst_exposure) {
+    const std::size_t n = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    exposures = std::max(2, exposures);
+    FLIP::image<FLIP::color3> ref_in, test_in;
+    ref_in.setPixels(reference, width, height);
+    test_in.setPixels(test, width, height);
+    const float step = (stop - start) / float(exposures - 1);
+    struct Running {
+        std::vector<float> error;
+        std::vector<int> index;
+    };
+    const unsigned workers = std::max(1u, std::min<unsigned>(threads, static_cast<unsigned>(exposures)));
+    std::vector<Running> running(workers);
+    const auto run = [&](unsigned worker, int i) {
+        FLIP::image<FLIP::color3> r(width, height), t(width, height);
+        r.copy(ref_in);
+        t.copy(test_in);
+        const float exposure = start + float(i) * step;
+        r.expose(exposure);
+        t.expose(exposure);
+        r.toneMap("aces");
+        t.toneMap("aces");
+        r.clamp();
+        t.clamp();
+        FLIP::image<float> map(width, height, 0.0f);
+        map.LDR_FLIP(r, t, ppd);
+        auto& acc = running[worker];
+        if (acc.error.empty()) {
+            acc.error.assign(n, -1.0f);
+            acc.index.assign(n, 0);
+        }
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const std::size_t p = static_cast<std::size_t>(y) * width + x;
+                const float e = map.get(x, y);
+                if (e > acc.error[p] || (e == acc.error[p] && i < acc.index[p])) {
+                    acc.error[p] = e;
+                    acc.index[p] = i;
+                }
+            }
+    };
+    if (workers == 1) {
+        for (int i = 0; i < exposures; ++i) run(0, i);
+    } else {
+        std::atomic<int> next{0};
+        std::vector<std::thread> pool;
+        pool.reserve(workers);
+        for (unsigned k = 0; k < workers; ++k)
+            pool.emplace_back([&, k] {
+                for (int i = next.fetch_add(1); i < exposures; i = next.fetch_add(1)) run(k, i);
+            });
+        for (auto& th : pool) th.join();
+    }
+    std::vector<float> out(n, 0.0f);
+    std::vector<int> index(n, 0);
+    bool first = true;
+    for (const auto& acc : running) {
+        if (acc.error.empty()) continue;
+        for (std::size_t p = 0; p < n; ++p)
+            if (first || acc.error[p] > out[p] || (acc.error[p] == out[p] && acc.index[p] < index[p])) {
+                out[p] = acc.error[p];
+                index[p] = acc.index[p];
+            }
+        first = false;
+    }
+    for (float& e : out) e = std::max(e, 0.0f);
+    if (worst_exposure) *worst_exposure = std::move(index);
     return out;
 }
 

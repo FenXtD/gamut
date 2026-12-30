@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- `gamut compare` scores Radiance `.hdr` images and frame folders with HDR-FLIP over a sweep of exposures (automatic or `--start-exposure`, `--stop-exposure`, `--exposures`), so highlight errors that an LDR clamp hides are caught; exposures run in parallel and black or broken pixels no longer abort (`compare_images_hdr`, `compare_sequences_hdr`, ADR-1644).
 - Nova: East Asian face built with Head Sculpt (low nose bridge, smaller nose, monolid eyes, V jaw), softer skin relief and lighter makeup (ADR-1643).
 - Editor: the Reference Viewer graph zooms (Ctrl+wheel about the pointer, - / + / 100% / Fit buttons) and pans by dragging empty space or with the middle button (ADR-1642).
 - MIMIC Head Sculpt: 34 landmark handles (nose, lips, jaw, cheeks, brows, lids) moving the skin with a surface falloff, symmetric or per side, stored in .gbody (ADR-1641).

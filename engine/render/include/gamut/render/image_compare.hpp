@@ -4,15 +4,18 @@
 //
 // FLIP (NVIDIA, HPG 2020) approximates the difference a viewer sees when flipping between two
 // images at a given viewing distance; SSIM (Wang et al. 2004) measures structural change; PSNR
-// is reported for diagnosis only. Means hide local breakage, so every metric is also pooled per
-// tile and the worst tile is reported. Sequences add a temporal term: how much the test's
-// frame-to-frame change differs from the reference's (flicker, ghosting, popping).
+// is reported for diagnosis only. HDR-FLIP (Andersson et al. 2021) compares linear HDR frames
+// across the range of exposures a viewer might see them at (ADR-1644). Means hide local
+// breakage, so every metric is also pooled per tile and the worst tile is reported. Sequences add
+// a temporal term: how much the test's frame-to-frame change differs from the reference's
+// (flicker, ghosting, popping).
 #pragma once
 
 #include "gamut/core/result.hpp"
 #include "gamut/render/image.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <vector>
@@ -31,7 +34,16 @@ struct CompareOptions {
     // Worker threads: 0 = one per hardware thread, 1 = run on the calling thread only. Frames are
     // scored in parallel and SSIM runs beside FLIP; results are identical for any thread count.
     std::uint32_t threads{0};
+    // HDR comparisons only (compare_images_hdr): the exposure sweep in stops. When either end is
+    // not finite, FLIP's rule picks it from the reference (brightest pixel to median); a sequence
+    // uses one range covering every reference frame. hdr_exposures < 2 = one per stop.
+    float hdr_start_exposure{std::numeric_limits<float>::quiet_NaN()};
+    float hdr_stop_exposure{std::numeric_limits<float>::quiet_NaN()};
+    std::uint32_t hdr_exposures{0};
 };
+
+// Most exposures one HDR comparison evaluates; longer sweeps are rejected.
+inline constexpr std::uint32_t kMaxHdrExposures = 32;
 
 struct ImageComparison {
     std::uint32_t width{0}, height{0};
@@ -45,11 +57,23 @@ struct ImageComparison {
     double visible_fraction{0}; // pixels with FLIP above CompareOptions::visible_flip
     std::uint32_t worst_tile_x{0}, worst_tile_y{0}, worst_tile_w{0}, worst_tile_h{0}; // by FLIP
     std::vector<float> flip_map; // width*height, when CompareOptions::keep_maps
+    // HDR comparisons: FLIP is the maximum of LDR-FLIP over `exposures` exposures from
+    // exposure_start to exposure_stop (stops). SSIM, PSNR and the temporal term are measured on an
+    // ACES tone map of both images at the middle of that range.
+    bool hdr{false};
+    float exposure_start{0}, exposure_stop{0};
+    std::uint32_t exposures{0};
+    float worst_exposure{0}; // the exposure (stops) at which the largest per-pixel FLIP error appears
 };
 
 // Images must have the same size, at least 11x11 (SSIM window). Alpha is ignored.
 [[nodiscard]] Result<ImageComparison> compare_images(const Image& reference, const Image& test,
                                                      const CompareOptions& options = {});
+
+// HDR-FLIP of two linear HDR images (RGBA float, alpha ignored). NaN and negative values count as
+// 0 and infinities as 65504 (the largest half float), so a broken pixel is an error, not a crash.
+[[nodiscard]] Result<ImageComparison> compare_images_hdr(const ImageF& reference, const ImageF& test,
+                                                         const CompareOptions& options = {});
 
 // FLIP map as an RGBA image in FLIP's magma colour map (black = no visible difference).
 [[nodiscard]] Image flip_heatmap(const ImageComparison& comparison);
@@ -69,6 +93,9 @@ struct SequenceComparison {
 
 [[nodiscard]] Result<SequenceComparison> compare_sequences(std::span<const Image> reference, std::span<const Image> test,
                                                            const CompareOptions& options = {});
+
+[[nodiscard]] Result<SequenceComparison> compare_sequences_hdr(std::span<const ImageF> reference,
+                                                               std::span<const ImageF> test, const CompareOptions& options = {});
 
 // Tolerances for `gamut compare` and tests; unset (negative) limits are not checked.
 struct CompareLimits {

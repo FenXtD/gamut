@@ -645,6 +645,15 @@ add_test(NAME gamut_cli_render_compare
 set_tests_properties(gamut_cli_render_compare PROPERTIES LABELS "cli;gpu" SKIP_REGULAR_EXPRESSION "GAMUT_COMPARE_SKIPPED"
     TIMEOUT 600)
 
+# HDR-FLIP on Radiance .hdr inputs through `gamut compare` (ADR-1644; no GPU needed).
+add_test(NAME gamut_cli_compare_hdr
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/data/hdr_compare
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_compare_hdr
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/compare_hdr.cmake)
+set_tests_properties(gamut_cli_compare_hdr PROPERTIES LABELS "cli" TIMEOUT 120)
+
 # Perceptual reference scenes vs committed software-renderer goldens (ADR-0104; skipped without a GPU).
 add_test(NAME gamut_reference_scenes
     COMMAND ${CMAKE_COMMAND}
