@@ -126,6 +126,12 @@ struct Landmarks {
     float mouth_half{0.025f};
     std::vector<Vec3> rim;                      // the lip line (mouth bag rim)
     std::vector<std::array<Vec3, 2>> rim_edges; // its edges: lip distances are to these segments
+    // ADR-1900: each lip's crest (its most forward point) in vertical columns across the mouth,
+    // as the distance from the lip line in `mm` units, so the painted vermilion follows this
+    // body's own lips. Index 0 upper, 1 lower; column i is at t = -1 + 2 i / (kLipColumns - 1)
+    // mouth half-widths from the mouth's middle; 0 = no crest found there.
+    static constexpr int kLipColumns = 21;
+    std::array<std::array<float, kLipColumns>, 2> lip_crest{};
     BrowShape brows;       // the groom, so the painted under-tone matches the strands (ADR-0630)
     BrowSide brow_side;    // and its left-right differences (ADR-1365)
     std::array<float, 2> lid_fold{}; // ADR-0734, per eye
@@ -211,6 +217,69 @@ void find_limbs(const Body& b, Landmarks& L) {
     }
 }
 
+// Distance (metres) from p to the nearest lip-line edge, and that point's height.
+float lip_line_distance(const Landmarks& L, Vec3 p, float& qy) {
+    float d2 = std::numeric_limits<float>::max();
+    qy = L.mouth_mid.y;
+    for (const auto& [ea, eb] : L.rim_edges) {
+        const Vec3 ab = eb - ea;
+        const float tt = std::clamp(math::dot(p - ea, ab) / std::max(math::dot(ab, ab), 1e-12f), 0.0f, 1.0f);
+        const Vec3 r = ea + ab * tt, d = p - r;
+        const float dd = math::dot(d, d);
+        if (dd < d2) d2 = dd, qy = r.y;
+    }
+    if (L.rim_edges.empty())
+        for (const Vec3& r : L.rim) {
+            const Vec3 d = p - r;
+            const float dd = math::dot(d, d);
+            if (dd < d2) d2 = dd, qy = r.y;
+        }
+    return std::sqrt(d2);
+}
+
+// ADR-1900: finds each lip's crest per column by slicing the skin with vertical planes across the
+// mouth. The crest is the most forward point of the lip within 16 mm of the lip line; the painted
+// vermilion then reaches a little past it, onto the lip's upper (or lower) slope, where the
+// vermilion border lies on real lips. Before, the border sat at fixed distances from the lip line
+// (7 and 10.5 mm at mid-lip), which on the mean body ended the upper vermilion right at its crest,
+// so the upper lip's top slope was skin coloured and read as a thin lip under a fleshy band, and
+// fuller or thinner lips (the UpperLip and LowerLip shapes) kept the same painted outline.
+void find_lip_crests(const Body& b, const std::vector<std::uint8_t>& is_skin, Landmarks& L) {
+    const BodyPart& skin = b.parts[0];
+    const float mm = L.mm;
+    std::vector<std::array<Vec3, 3>> near;
+    for (std::uint32_t i = 0; i + 2 < skin.index_count; i += 3) {
+        std::array<Vec3, 3> t{};
+        bool keep = true;
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t v = b.indices[skin.first_index + i + std::uint32_t(k)];
+            t[std::size_t(k)] = b.positions[v];
+            const Vec3 q = t[std::size_t(k)];
+            keep = keep && is_skin[v] && std::abs(q.y - L.mouth_mid.y) < 22 * mm && q.z > L.mouth_mid.z - 25 * mm &&
+                   std::abs(q.x - L.mouth_mid.x) < 1.35f * L.mouth_half;
+        }
+        if (keep) near.push_back(t);
+    }
+    for (int c = 0; c < Landmarks::kLipColumns; ++c) {
+        const float t = -1.0f + 2.0f * float(c) / float(Landmarks::kLipColumns - 1);
+        const float x = L.mouth_mid.x + t * L.mouth_half;
+        std::array<float, 2> best_z{-1e9f, -1e9f}, best_d{0, 0};
+        for (const auto& tri : near)
+            for (int e = 0; e < 3; ++e) {
+                const Vec3 a = tri[std::size_t(e)], o = tri[std::size_t((e + 1) % 3)];
+                const float da = a.x - x, db = o.x - x;
+                if ((da < 0) == (db < 0) || da == db) continue;
+                const Vec3 q = a + (o - a) * (da / (da - db));
+                float qy = 0;
+                const float d = lip_line_distance(L, q, qy) / mm;
+                if (d > 16.0f || d < 1.0f) continue;
+                const int k = q.y > qy ? 0 : 1;
+                if (q.z > best_z[std::size_t(k)]) best_z[std::size_t(k)] = q.z, best_d[std::size_t(k)] = d;
+            }
+        for (int k = 0; k < 2; ++k) L.lip_crest[std::size_t(k)][std::size_t(c)] = best_z[std::size_t(k)] > -1e8f ? best_d[std::size_t(k)] : 0.0f;
+    }
+}
+
 bool find_landmarks(const Body& b, Landmarks& L) {
     const BodyPart* sclera = find_part(b, "eye_sclera");
     const BodyPart* bag = find_part(b, "mouth_bag");
@@ -282,6 +351,7 @@ bool find_landmarks(const Body& b, Landmarks& L) {
         const float side = k == 0 ? 1.0f : -1.0f;
         L.ear[k] = {L.cx + side * 74 * mm, ec.y - 12 * mm, ec.z - 88 * mm};
     }
+    find_lip_crests(b, is_skin, L);
     find_rims(b, L);
     find_limbs(b, L);
     return true;
@@ -324,22 +394,8 @@ public:
         upper_out = false;
         const float t = (p.x - L_.mouth_mid.x) / L_.mouth_half;
         if (std::abs(t) < 1.25f && std::abs(p.y - L_.mouth_mid.y) < 20 * L_.mm && p.z > L_.mouth_mid.z - 25 * L_.mm) {
-            float d2 = std::numeric_limits<float>::max();
             float qy = L_.mouth_mid.y;
-            for (const auto& [ea, eb] : L_.rim_edges) {
-                const Vec3 ab = eb - ea;
-                const float tt = std::clamp(math::dot(p - ea, ab) / std::max(math::dot(ab, ab), 1e-12f), 0.0f, 1.0f);
-                const Vec3 r = ea + ab * tt, d = p - r;
-                const float dd = math::dot(d, d);
-                if (dd < d2) d2 = dd, qy = r.y;
-            }
-            if (L_.rim_edges.empty())
-                for (const Vec3& r : L_.rim) {
-                    const Vec3 d = p - r;
-                    const float dd = math::dot(d, d);
-                    if (dd < d2) d2 = dd, qy = r.y;
-                }
-            const float d = std::sqrt(d2) / L_.mm;
+            const float d = lip_line_distance(L_, p, qy) / L_.mm;
             const float shape = std::sqrt(std::max(0.0f, 1.0f - t * t));
             const bool upper = p.y > qy;
             const float bow = upper ? 0.8f * std::exp(-std::pow((std::abs(t) - 0.18f) / 0.13f, 2.0f)) +
@@ -348,13 +404,31 @@ public:
                                           0.7f * std::exp(-t * t / 0.004f)
                                     : 0.0f;
             // ADR-1618: lower 10.5 mm (was 9): a pale band of skin showed between the vermilion and the shadow under the lip.
-            const float h = (upper ? 7.0f : 10.5f) * shape + 1.2f + bow;
+            float h = (upper ? 7.0f : 10.5f) * shape + 1.2f + bow;
+            // ADR-1900: the border lies past the lip's own crest, onto its outer slope (22 % of the
+            // crest's distance on the upper lip, 12 % on the lower), never nearer than the fixed
+            // outline and at most 3.5 mm past it; it fades back to the fixed outline at the corners,
+            // where the slices run along the lip line rather than across the lips.
+            if (const float c = lip_crest(upper ? 0 : 1, t); c > 0) {
+                const float fit = std::clamp(c * (upper ? 1.22f : 1.12f) + (upper ? bow * 0.5f : 0.0f), h, h + 3.5f);
+                const float w = clamp01((1.0f - std::abs(t)) / 0.55f);
+                h = lerp(h, fit, w * w * (3.0f - 2.0f * w));
+            }
             lip = smooth(h + 0.8f, h - 0.6f, d);
             edge = std::exp(-std::pow((d - h) / 0.7f, 2.0f));
             in = clamp01(d / std::max(h, 1.0f));
             side = clamp01(std::abs(t));
             upper_out = upper;
         }
+    }
+
+    // ADR-1900: the lip crest at t mouth half-widths, interpolated between columns (0 = none).
+    [[nodiscard]] float lip_crest(int k, float t) const {
+        const float f = (std::clamp(t, -1.0f, 1.0f) + 1.0f) * 0.5f * float(Landmarks::kLipColumns - 1);
+        const int i = std::min(int(f), Landmarks::kLipColumns - 2);
+        const float a = L_.lip_crest[std::size_t(k)][std::size_t(i)], b = L_.lip_crest[std::size_t(k)][std::size_t(i + 1)];
+        if (a <= 0 || b <= 0) return std::max(a, b);
+        return lerp(a, b, f - float(i));
     }
 
     // Regional pore and microrelief mix (ADR-1510), from the face masks at a point. Facial pores

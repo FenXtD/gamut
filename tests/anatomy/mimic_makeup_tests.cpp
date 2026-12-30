@@ -88,6 +88,77 @@ TEST_CASE("MIMIC makeup: liner darkens the lash line, lipstick colours the lips,
     CHECK(rg_made / nr > 1.5 * rg_bare / nr);
 }
 
+// ADR-1900: the painted upper vermilion reaches past the lip's crest onto its upper slope, as the
+// border does on real lips, and follows the lip's own shape. Walks the skin map up the midline from
+// the upper lip's most forward vertex to the philtrum and measures how far the lip colour goes.
+namespace {
+struct UpperLipWalk {
+    float lip_share{0}; // part of the crest-to-philtrum path still lip coloured (0..1)
+};
+UpperLipWalk walk_upper_lip(const Body& b) {
+    UpperLipWalk w;
+    const BodyPart* bag = part(b, "mouth_bag");
+    if (!bag) return w;
+    std::vector<std::uint8_t> skin(b.positions.size(), 0);
+    for (std::uint32_t v : part_vertices(b, b.parts[0])) skin[v] = 1;
+    float lip_y = -1e9f;
+    for (std::uint32_t v : part_vertices(b, *bag))
+        if (skin[v] && std::abs(b.positions[v].x) < 0.004f) lip_y = std::max(lip_y, b.positions[v].y);
+    // Crest: the most forward midline skin vertex within 12 mm above the lip line; philtrum: the
+    // midline vertex nearest 9 mm above the crest.
+    std::uint32_t crest = 0, phil = 0;
+    float best = -1e9f, near = 1e9f;
+    for (std::uint32_t v = 0; v < b.positions.size(); ++v) {
+        const math::Vec3 p = b.positions[v];
+        if (!skin[v] || std::abs(p.x) > 0.002f || p.y < lip_y || p.y > lip_y + 0.012f) continue;
+        if (p.z > best) best = p.z, crest = v;
+    }
+    for (std::uint32_t v = 0; v < b.positions.size(); ++v) {
+        const math::Vec3 p = b.positions[v];
+        if (!skin[v] || std::abs(p.x) > 0.002f || p.z < best - 0.02f) continue;
+        const float d = std::abs(p.y - (b.positions[crest].y + 0.009f));
+        if (d < near) near = d, phil = v;
+    }
+    const Texture& t = b.textures[std::size_t(b.parts[0].base_color_texture)];
+    const auto rg = [&](float u, float vv) {
+        const int x = std::clamp(int(u * float(t.width)), 0, int(t.width) - 1);
+        const int y = std::clamp(int(vv * float(t.height)), 0, int(t.height) - 1);
+        const std::uint8_t* q = &t.rgba[(std::size_t(y) * t.width + std::size_t(x)) * 4];
+        return float(q[0]) / std::max(float(q[1]), 1.0f);
+    };
+    const auto& a = b.uvs[crest];
+    const auto& c = b.uvs[phil];
+    const float lip = rg(a[0], a[1]), skin_rg = rg(c[0], c[1]), mid = 0.5f * (lip + skin_rg);
+    constexpr int kSteps = 64;
+    int red = 0;
+    for (int i = 0; i < kSteps; ++i) {
+        const float f = (float(i) + 0.5f) / float(kSteps);
+        if (rg(a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f) > mid) ++red;
+        else break;
+    }
+    w.lip_share = float(red) / float(kSteps);
+    return w;
+}
+} // namespace
+
+TEST_CASE("MIMIC skin: the upper vermilion reaches past the lip's crest and follows the lip's shape (ADR-1900)") {
+    mimic::BakeOptions o;
+    o.skin_size = 1024;
+    Body mean = mimic::generate();
+    REQUIRE(mimic::bake_materials(mean, {}, o));
+    const UpperLipWalk m = walk_upper_lip(mean);
+    mimic::Params full;
+    full.face[std::size_t(mimic::FaceShape::UpperLip)] = 1.0f;
+    Body fuller = mimic::generate(full);
+    REQUIRE(mimic::bake_materials(fuller, {}, o));
+    const UpperLipWalk f = walk_upper_lip(fuller);
+    MESSAGE("upper vermilion past the crest: mean " << m.lip_share << ", fuller upper lip " << f.lip_share);
+    // Before ADR-1900 the border sat at the crest on the mean body (0.09 of the way up when measured).
+    CHECK(m.lip_share > 0.2f);
+    CHECK(m.lip_share < 0.7f); // and stops well below the philtrum
+    CHECK(f.lip_share > 0.2f);
+}
+
 TEST_CASE("MIMIC makeup: .gbody makeup lines round-trip and the design parser skips them") {
     mimic::Look l;
     l.skin.makeup.liner = 0.8f;

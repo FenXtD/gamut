@@ -1,0 +1,85 @@
+# MIMIC and MetaHuman, side by side
+
+This page compares what MIMIC Human (Gamut's digital-human system, [MIMIC.md](MIMIC.md)) can do
+with what Epic's MetaHuman offers in Unreal Engine 5.6 and 5.7, and lists the work that would take
+MIMIC to the same level or past it. It is kept up to date as MIMIC passes land; each pass names its
+ADR in [TECHNOLOGY_DECISIONS.md](TECHNOLOGY_DECISIONS.md).
+
+The MetaHuman column is taken from Epic's public documentation, not from running MetaHuman:
+Gamut does not ship, copy or measure against MetaHuman assets, and no Epic data is used to build
+MIMIC. Sources:
+
+- MetaHuman 5.6 release notes: <https://dev.epicgames.com/documentation/metahuman/metahuman-5-6-release-notes?application_version=5.6>
+- MetaHuman 5.7 release notes: <https://dev.epicgames.com/documentation/metahuman/metahuman-5-7-release-notes?application_version=5.7>
+- Navigating MetaHuman Creator: <https://dev.epicgames.com/documentation/metahuman/navigating-metahuman-creator?application_version=5.7>
+- Audio-driven animation: <https://dev.epicgames.com/documentation/metahuman/audio-driven-animation>
+- Real-time animation: <https://dev.epicgames.com/documentation/metahuman/realtime-animation-for-metahumans-in-unreal-engine?lang=en-US>
+
+## Before and after: the lip pass (ADR-1900)
+
+The first pass of this round fixed the most visible flaw in MIMIC's portraits: the lip colour
+stopped at the crest of the upper lip, so the upper half of the lip and the Cupid's bow looked like
+skin. The colour now follows each face's own lip shape. Left is before, right is after; all three
+were rendered with `tools/anatomy/review/mimic_look` under the portrait light.
+
+Mouth close-up, mean face:
+
+![Lip colour before and after, close-up](images/mimic/vermilion_mouth_before_after.jpg)
+
+Front view, mean face:
+
+![Lip colour before and after, front view](images/mimic/vermilion_front_before_after.jpg)
+
+The Nova recipe (tools/anatomy/fit/nova.gbody), a face built with Head Sculpt:
+
+![Lip colour before and after on Nova](images/mimic/vermilion_nova_before_after.jpg)
+
+## Feature by feature
+
+"At par" means MIMIC covers what MetaHuman documents. "Ahead" means MIMIC does something
+MetaHuman's documentation does not describe. "Behind" lists the gap.
+
+| Area | MetaHuman (UE 5.6/5.7) | MIMIC today | Standing |
+|---|---|---|---|
+| Where it runs | Creator inside the Unreal Editor on Windows, Linux and macOS since 5.7 | Inside Gamut Studio (Character Creator), the `gamut body` CLI and a C++ API; Linux tested, no cloud service | At par; MIMIC also runs headless from the CLI |
+| Licence of the result | Epic's MetaHuman licence; assets tied to Unreal use rules | Built from Meta MHR (Apache-2.0) and Google GNM (Apache-2.0) data plus Gamut code; export to GLB for any engine | Ahead on freedom of use |
+| Head shape | Presets, blend between presets, conform to a scan or mesh, transform and sculpt handles (including teeth and eyelashes) | 45 MHR identity components, 126 GNM head components, 34 Head Sculpt handles with a surface falloff (ADR-1641), heritage blends | Behind: no conform to a scan or mesh, no teeth or lash sculpt |
+| Body shape | Parametric body (5.6), pose-agnostic conform (5.7), hand and foot circumference | MHR body components, proportions, local girths, pinned measurements solved with `mimic::solve`, breast and buttock soft tissue (ADR-1751) | At par on sliders and measurements; behind on conform to a scan |
+| Skin | Scan-based texture library, skin tone, texture variation, freckles, custom textures | Procedural skin (`mimic::bake_materials`): ancestry tone, pores, creases, veins, moles, age, wrinkle maps, lip colour that follows the lip shape (ADR-1900) | Behind on photographic detail, ahead on resolution independence and no texture library to ship |
+| Makeup | Foundation, eyeshadow, eyeliner, blush, lipstick | Makeup layers in the skin bake, lipstick following the painted lip border | Close; fewer presets |
+| Eyes | Iris colour and detail, sclera, eye occlusion and tear line | Procedural iris and sclera, caruncle and tear line geometry, eye occlusion in three translucent bands | Behind: eye occlusion is stepped, no plica |
+| Teeth and mouth | Teeth shape and variation, sculptable | Procedural teeth, gums, tongue and cavity; no wear, gaps or per-tooth variation | Behind |
+| Hair | Strand grooms, custom grooms (5.6), Maya groom exporter, joint-based groom workflow (5.7), eyebrows, lashes, beard, peach fuzz | Hair cards in four styles, review-only fibre hair, engine strand groom with simulation (`engine/groom`), dye controls (ADR-1800), lash clumps | Behind: no shipping strand hair on characters, no curly or braided styles, no peach fuzz |
+| Clothing | Custom clothing (5.6), Fab marketplace content | Fitted garments with a drape solve (ADR-1700), accessories | Behind on content, close on fitting |
+| Face rig | Rig Logic with hundreds of controls, the same rig on every MetaHuman | 72 FACS shapes, 52 ARKit shapes, GNM expressions as an option (ADR-1362), pose correctives | Behind on rig depth and control-board editing |
+| Animation from video or a phone | Live Link Face, webcam, performance capture | Live Link Face packets (version 6) and face capture files | Close; no webcam solver |
+| Animation from audio | Audio-driven facial animation with head movement, blinks and moods | Lip sync from English text and loudness (ADR-0349) | Behind |
+| Scripting | Python and Blueprint API (5.7) | C++ API, `.gbody` recipes, CLI | Behind on editor scripting |
+| Export | Assemble for cinematic or optimised quality, UE assets | Skinned GLB with ARKit morphs, four LODs, optional textures | At par for engines other than Unreal |
+
+## Roadmap to parity and past it
+
+The order follows what a viewer notices first in a portrait.
+
+1. Face finish, the near-term passes:
+   - nostrils that read as shaped openings rather than dark holes from the front;
+   - continuous eye occlusion instead of three bands;
+   - nostril flare and lip roll at expression time;
+   - lashes with thickness and taper instead of flat ribbons, and an upper-lid crease that follows the blink;
+   - a tiling micro-detail normal map for pores at close range.
+2. Conform: fit MIMIC's head and body to a scan or any mesh, using the existing `mimic::solve`
+   landmarks, so a user can start from a photo-built or sculpted head the way MetaHuman's conform
+   tools allow.
+3. Shipping strand hair: move the review fibres and the engine strand groom onto exported
+   characters, add curly, coily and braided styles and peach fuzz.
+4. Rig depth: a control board in Studio with face controls grouped by region, plus correctives
+   for blends of several expressions.
+5. Audio to face: drive visemes, blinks and head movement from a voice clip without a text
+   script.
+6. Scripting: expose the Creator to Luau scripts so characters can be built and batch-varied from
+   scripts, matching MetaHuman's Python and Blueprint API.
+
+Where MIMIC can go beyond MetaHuman: it is open data and code, it runs without an account or
+cloud step, its procedural materials scale to any resolution, it exports to any engine through
+GLB, and its whole pipeline runs from the command line, so characters can be generated in bulk and
+checked in tests.

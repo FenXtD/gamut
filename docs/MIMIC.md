@@ -1,7 +1,9 @@
 # MIMIC Human
 
 MIMIC Human is the base body every Gamut digital human starts from. It is measured, validated and
-tested to the millimetre, and it is still not as good-looking as it wants to be.
+tested to the millimetre, and it is still not as good-looking as it wants to be. How it compares
+with Epic's MetaHuman, with before-and-after renders and a roadmap, is in
+[MIMIC_VS_METAHUMAN.md](MIMIC_VS_METAHUMAN.md).
 
 MIMIC Human is Gamut's high-fidelity digital-human base model. It sits beside the
 Gamut Anatomy mannequin generator and produces the same `anatomy::Body`, so skinning,
@@ -1058,7 +1060,8 @@ and animation export.
   are 0.17 mm at the root with less curl; the
   tear line and caruncle are simple geometry; no plica. The eye occlusion
   fades in three steps (three translucent bands), not continuously.
-- Lips are base x (0.76, 0.40, 0.46) at roughness 0.52; the large nose pores are shallow enough to read as
+- Lips are base x (0.76, 0.40, 0.46) at roughness 0.52, painted up to a border placed past each
+  lip's measured crest (ADR-1900; still a painted height, not a measured colour edge); the large nose pores are shallow enough to read as
   texture, not dots. Closed lips can leave a hairline gap that shows the teeth (ADR-1610).
 - Upper lashes leave 0.1 rad below the eyeball radial and curl 0.45 rad, so from the front they read as a
   short dense fringe; the strip between lid and globe is a dark matte shadow, but the millimetre gap itself
