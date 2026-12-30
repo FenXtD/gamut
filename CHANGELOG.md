@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Traffic: `TrafficNetwork.brake_for_bodies` makes cars brake for moving physics bodies in their lane, without needing a `TrafficObstacle`. They are sized from the body's collider, and static bodies, triggers and the cars' own bodies are skipped (ADR-1614).
 - Traffic: cars on the outer lanes of curved roads no longer drive faster than their speed. `LaneGraph::stretch_at` gives the lane metres per centre-line metre, and cars divide their travel by it (ADR-1613).
 - AI: time-sliced environment queries take `restart_distance` and start over from the new positions when their centre or a test's `from` moves farther than that, at most eight times per run; Studio's Behaviour Tree Editor shows it as "Restart when moved" (ADR-1612).
 - Script debugger: table entries keyed by tables or functions are listed as `[table 1]`, `[function 1]` and can be edited with Set Value (ADR-1611).

@@ -315,6 +315,10 @@ struct TrafficWorld {
     std::vector<std::uint32_t> committed;
     double time{0};
     TrafficStats stats;
+    // ADR-1614: moving physics bodies (Dynamic or Kinematic RigidBody, not triggers, not part of a
+    // traffic car) are obstacles too, as if they had a TrafficObstacle sized from their collider.
+    bool brake_for_bodies{false};
+    std::unordered_map<Entity, math::Vec3, ecs::EntityHash> body_last; // runtime: for the speed estimate
 };
 
 void register_components();
@@ -380,6 +384,7 @@ struct TrafficNetworkComponent {
     bool left_hand{false};
     float green{12.0f};           // seconds of green per approach
     bool turn_lanes{true};        // LaneGraphSettings::turn_lanes (ADR-1452)
+    bool brake_for_bodies{false}; // TrafficWorld::brake_for_bodies (ADR-1614)
     bool built{false};            // runtime: set once the network is active
 };
 

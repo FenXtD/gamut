@@ -8,6 +8,7 @@
 #include "gamut/core/profiler.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/sim_lod.hpp"
+#include "gamut/physics/physics.hpp"
 #include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
@@ -850,6 +851,7 @@ void register_components() {
             .field(&N::left_hand, "left_hand", {.label = "Drive On Left"})
             .field(&N::green, "green", {.min = 1, .max = 120, .speed = 0.1f, .label = "Green Seconds", .tooltip = "Green time per approach at signalled intersections"})
             .field(&N::turn_lanes, "turn_lanes", {.label = "Turn Lanes", .tooltip = "Turn towards the kerb from the kerb lane and across traffic from the inner lane only; any lane goes straight"})
+            .field(&N::brake_for_bodies, "brake_for_bodies", {.label = "Brake For Bodies", .tooltip = "Cars also brake for moving physics bodies in their lane (crates, players, ragdolls), sized from their colliders"})
             .commit();
     });
 }
@@ -1321,6 +1323,43 @@ void update_traffic(scene::Scene& scene, float dt) {
             obstacles.push_back({e, p, vel, std::max(o.radius, 0.0f)});
         });
     }
+    // Physics bodies (ADR-1614), when the world asks for them.
+    if (tw.brake_for_bodies && w.count<physics::RigidBodyComponent>() > 0) {
+        const bool framed = !tw.frame.is_null() && w.alive(tw.frame);
+        const math::Mat4 to_graph = framed ? math::inverse(scene.world_matrix(tw.frame)) : math::Mat4::identity();
+        std::unordered_map<Entity, Vec3, ecs::EntityHash> seen;
+        w.each<physics::RigidBodyComponent>([&](Entity e, physics::RigidBodyComponent& rb) {
+            if (rb.type == physics::BodyType::Static || w.has<TrafficObstacleComponent>(e)) return;
+            for (Entity up = e; !up.is_null(); up = scene.parent(up))
+                if (w.has<TrafficAgentComponent>(up)) return; // a car's own body
+            const auto* col = w.get<physics::ColliderComponent>(e);
+            if (col && col->is_trigger) return;
+            const math::Mat4 m = scene.world_matrix(e);
+            const float scale = std::max({math::length(m.transform_vector({1, 0, 0})), math::length(m.transform_vector({0, 0, 1})), 1e-3f});
+            float r = 0.5f;
+            Vec3 local{};
+            if (col) {
+                using S = physics::ColliderComponent::Shape;
+                local = col->offset;
+                switch (col->shape) {
+                case S::Box: r = 0.5f * std::sqrt(col->size.x * col->size.x + col->size.z * col->size.z); break;
+                case S::Sphere:
+                case S::Capsule:
+                case S::Cylinder: r = col->radius; break;
+                default: r = 1.0f; break;
+                }
+            }
+            const Vec3 p = to_graph.transform_point(m.transform_point(local));
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return;
+            const auto last = tw.body_last.find(e);
+            const Vec3 vel = last != tw.body_last.end() && dt > 1e-5f ? (p - last->second) * (1.0f / dt) : Vec3{};
+            seen[e] = p;
+            obstacles.push_back({e, p, vel, std::max(r * scale, 0.0f)});
+        });
+        tw.body_last = std::move(seen);
+    } else if (!tw.body_last.empty()) {
+        tw.body_last.clear();
+    }
     stats.obstacles = static_cast<std::uint32_t>(obstacles.size());
 
     // Per-lane occupancy sorted by distance (snapshot at frame start).
@@ -1785,6 +1824,7 @@ bool build_authored_network(scene::Scene& scene, const NetworkLoader& loader) {
     const LaneGraphSettings settings = authored_lane_settings(*net_c);
     const std::uint32_t vehicles = net_c->vehicles, seed = net_c->seed;
     set_traffic_graph(scene, std::make_shared<LaneGraph>(build_lane_graph(*net, settings)), owner);
+    traffic_world(scene).brake_for_bodies = net_c->brake_for_bodies;
     // Copy the template before spawning so the agents become its siblings' children (not its).
     const std::vector<Entity> kids = scene.children(owner);
     const Entity templ = kids.empty() ? Entity{} : kids.front();

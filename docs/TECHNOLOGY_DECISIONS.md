@@ -17849,3 +17849,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** A traffic test builds a two-lane quarter bend of 30 m radius. Its two same-direction lanes have stretch values of about 1.18 and 1.06 at the middle, and a straight lane has 1. A car cruising at 6 m/s on each lane covers 6 m/s × 2 s of ground, measured from its transform, within 2 percent. The whole traffic suite passes, including the bend speed and lateral-acceleration tests.
 
 **Consequences:** Outer-lane cars take bends at their true speed. Gaps to the car ahead and lane lengths used for routing are still measured along the centre line, so following distances on a bend's outer lane are slightly longer in metres than they read.
+
+### ADR-1614: Traffic can brake for moving physics bodies
+
+**Status:** Accepted
+
+**Context:** Traffic agents brake only for entities that have a `TrafficObstacle` (ADR-0290). A crate knocked into the road, a ragdoll, or a physics-driven player without that component was driven through. Every gameplay object that might end up on a road had to be tagged by hand.
+
+**Decision:** `TrafficWorld::brake_for_bodies` is set from the new `TrafficNetworkComponent::brake_for_bodies` field (Brake For Bodies, default off so existing scenes behave as before). When it is on, each update adds the Dynamic and Kinematic `RigidBody` entities to the obstacle list. Excluded are static bodies, trigger colliders, entities that already have a `TrafficObstacle`, and bodies on a traffic car or its children. The position is the collider offset in graph space. The radius is the half diagonal of a box's ground footprint or the radius of a sphere, capsule or cylinder, 1 m for convex and mesh shapes, and 0.5 m with no collider, all scaled by the entity's ground scale. The speed is estimated from last frame's position, kept in `TrafficWorld::body_last`. The traffic module now links the physics module, which is a lower layer (4 below 5), for the component types only; no physics world is needed.
+
+**Alternatives considered:** Ray or shape queries ahead of each car against the physics world would be more exact. They would cost a query per car per tick and would not work in headless traffic without a physics world. Turning the option on by default would change existing cities in which props roll near the kerb.
+
+**Evidence:** A traffic test puts a 2 m crate on a lane with the option on. The car stops 3.4 m short of the crate's centre (beyond its 1.41 m half diagonal) and does not count its own kinematic chassis. A kinematic crate also stops it. With the option off, with a static crate, or with a trigger crate, the car drives through. The schema has the field. The full traffic suite passes.
+
+**Consequences:** Physics props block traffic with one tick box. Bodies are circles on the ground, so a long beam lying across the road blocks according to its half diagonal, not its shape. Every moving body is checked against every car's lane, the same cost as obstacles.

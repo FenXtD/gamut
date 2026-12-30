@@ -3,6 +3,7 @@
 #include "gamut/traffic/traffic.hpp"
 
 #include "gamut/gameplay/framework.hpp"
+#include "gamut/physics/physics.hpp"
 #include "gamut/scene/reflect.hpp"
 #include "gamut/scene/scene.hpp"
 
@@ -415,6 +416,54 @@ TEST_CASE("traffic: lane changes in dense multi-lane traffic keep every gap open
         CHECK(std::isfinite(p.x));
         CHECK(std::isfinite(p.z));
     }
+}
+
+TEST_CASE("traffic: with Brake For Bodies cars stop for moving physics bodies in their lane (ADR-1614)") {
+    RoadNetwork net;
+    net.add_node({0, 0, 0});
+    net.add_node({0, 0, 1000});
+    net.add_road({0, 1, 1, 0, 3.5f, 15.0f});
+    const LaneGraph built = build_lane_graph(net);
+    std::uint32_t lane = kNone;
+    for (std::uint32_t i = 0; i < built.lanes.size(); ++i)
+        if (!built.lanes[i].connector) lane = i;
+    REQUIRE(lane != kNone);
+    const auto run = [&](bool brake, physics::BodyType type, bool trigger, bool on_car) {
+        scene::Scene s;
+        register_components();
+        set_traffic_graph(s, std::make_shared<LaneGraph>(built));
+        s.world().resource<TrafficWorld>()->brake_for_bodies = brake;
+        const scene::Entity car = s.create("Car");
+        TrafficAgentComponent c;
+        c.lane = lane;
+        c.distance = 50;
+        c.speed = 15;
+        c.max_speed = 15;
+        s.world().add<TrafficAgentComponent>(car, c);
+        // A crate on the lane, and (optionally) a body on the car itself, which never counts.
+        const scene::Entity crate = s.create("Crate");
+        s.world().get<scene::Transform>(crate)->position = built.point_at(lane, 250);
+        s.world().add<physics::RigidBodyComponent>(crate).type = type;
+        auto& col = s.world().add<physics::ColliderComponent>(crate);
+        col.size = {2, 2, 2};
+        col.is_trigger = trigger;
+        if (on_car) s.world().add<physics::RigidBodyComponent>(s.create("Chassis", car)).type = physics::BodyType::Kinematic;
+        for (int f = 0; f < 30 * 40; ++f) update_traffic(s, kDt);
+        return std::pair{s.world().get<TrafficAgentComponent>(car)->distance, traffic_stats(s)->obstacles};
+    };
+    const auto [stopped, seen] = run(true, physics::BodyType::Dynamic, false, true);
+    MESSAGE("stopped " << 250 - stopped << " m before the crate");
+    CHECK(seen == 1); // the crate, not the car's own chassis
+    CHECK(stopped < 250 - 1.4f); // short of the box's half diagonal
+    CHECK(stopped > 250 - 1.5f - 6.0f);
+    CHECK(run(true, physics::BodyType::Kinematic, false, false).first < 250);  // kinematic bodies count
+    CHECK(run(false, physics::BodyType::Dynamic, false, false).first > 300);   // off: driven through
+    CHECK(run(true, physics::BodyType::Static, false, false).first > 300);     // scenery never counts
+    CHECK(run(true, physics::BodyType::Dynamic, true, false).first > 300);     // triggers never count
+    // The authored component sets it, and it is saved.
+    const auto* info = scene::find_schema("TrafficNetwork");
+    REQUIRE(info);
+    CHECK(info->field("brake_for_bodies") != nullptr);
 }
 
 TEST_CASE("traffic: cars brake for an obstacle in their lane, follow it when it moves and ignore it beside the road") {
