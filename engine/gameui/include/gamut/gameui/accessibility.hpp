@@ -2,7 +2,8 @@
 // Game accessibility kit (ADR-0609): player-facing options that every game built on the
 // in-game UI gets without extra work.
 //
-// - Text scale: every UiText and text field draws `text_scale` times larger (0.5..3).
+// - Text scale: every UiText and text field draws `text_scale` times larger (0.5..3); elements
+//   with UiRect::grow_with_text grow with it (ADR-1584).
 // - Subtitles: show_subtitle() queues a line (with an optional speaker and colour) that the UI
 //   draws in a box at the bottom of the screen for its duration; size and background are options.
 // - Colour vision: a filter applied to every game UI colour, either simulating protanopia,

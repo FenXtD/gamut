@@ -331,3 +331,61 @@ TEST_CASE("accessibility: subtitle boxes use the installed text measure (ADR-157
     build_draw_list(s, items);
     CHECK(seen.size() == 2);
 }
+
+TEST_CASE("accessibility: grow_with_text resizes element rectangles and reflows layouts (ADR-1584)") {
+    register_components();
+    Scene s;
+    set_screen_size(s, {1280, 720});
+    const Entity c = make_canvas(s);
+    const Entity fixed = make_element(s, c, "Fixed", {10, 10}, {300, 60});
+    const Entity tall = make_element(s, c, "Tall", {10, 100}, {300, 60});
+    s.world().get<UiRectComponent>(tall)->grow_with_text = TextScaleGrow::Height;
+    const Entity both = make_element(s, c, "Both", {10, 200}, {300, 60});
+    s.world().get<UiRectComponent>(both)->grow_with_text = TextScaleGrow::Both;
+    // A stretched width keeps following the parent; its fixed height grows.
+    const Entity bar = make_element(s, c, "Bar", {0, 300}, {0, 40});
+    {
+        auto& r = *s.world().get<UiRectComponent>(bar);
+        r.anchor_max = {1, 0};
+        r.grow_with_text = TextScaleGrow::Both;
+    }
+    // A vertical list: grown rows push the rows below down.
+    const Entity list = make_element(s, c, "List", {700, 10}, {400, 600});
+    s.world().add<UiLayoutComponent>(list).spacing = 10;
+    Entity rows[3];
+    for (int i = 0; i < 3; ++i) {
+        rows[i] = make_element(s, list, "Row", {0, 0}, {380, 50});
+        s.world().get<UiRectComponent>(rows[i])->grow_with_text = TextScaleGrow::Height;
+    }
+    auto rect = [&](Entity e) { return s.world().get<UiStateComponent>(e)->rect; };
+    layout(s);
+    CHECK(rect(tall).h == doctest::Approx(60));
+    CHECK(rect(rows[1]).y == doctest::Approx(10 + 12 + 50 + 10));
+
+    AccessibilitySettings a;
+    a.text_scale = 1.5f;
+    set_accessibility(s, a);
+    layout(s);
+    CHECK(rect(fixed).h == doctest::Approx(60));
+    CHECK(rect(fixed).w == doctest::Approx(300));
+    CHECK(rect(tall).h == doctest::Approx(90));
+    CHECK(rect(tall).w == doctest::Approx(300));
+    CHECK(rect(tall).y == doctest::Approx(100)); // pivot at the top: grows downwards
+    CHECK(rect(both).w == doctest::Approx(450));
+    CHECK(rect(both).h == doctest::Approx(90));
+    CHECK(rect(bar).w == doctest::Approx(1280));
+    CHECK(rect(bar).h == doctest::Approx(60));
+    CHECK(rect(rows[0]).h == doctest::Approx(75));
+    CHECK(rect(rows[1]).y == doctest::Approx(10 + 12 + 75 + 10));
+    CHECK(rect(rows[2]).y == doctest::Approx(10 + 12 + 2 * (75 + 10)));
+
+    // A centred pivot grows about the centre; the field round-trips through the schema.
+    auto& r = *s.world().get<UiRectComponent>(tall);
+    r.pivot = {0.5f, 0.5f};
+    layout(s);
+    CHECK(rect(tall).y == doctest::Approx(100 - 45));
+    a.text_scale = 1.0f;
+    set_accessibility(s, a);
+    layout(s);
+    CHECK(rect(tall).h == doctest::Approx(60));
+}

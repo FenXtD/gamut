@@ -42,6 +42,8 @@ enum class TextDirection : std::uint8_t { Auto, LeftToRight, RightToLeft };
 enum class TextCount : std::uint8_t { None, Cardinal, Ordinal, Range, Select };
 enum class LayoutDirection : std::uint8_t { Vertical, Horizontal };
 enum class LayoutAlign : std::uint8_t { Start, Center, End, Stretch };
+// Which fixed-size axes of an element grow with the accessibility text scale (ADR-1584).
+enum class TextScaleGrow : std::uint8_t { None, Height, Width, Both };
 
 struct UiCanvasComponent {
     bool visible{true};
@@ -71,6 +73,11 @@ struct UiRectComponent {
     bool visible{true};   // false hides the element and its children
     float opacity{1.0f};  // multiplied down the tree
     bool clip_children{false};
+    // Accessibility (ADR-1584): `size` along these axes is multiplied by the player's text scale
+    // (AccessibilitySettings::text_scale), so a button or a row of a UiLayout list gets taller
+    // with its text and the list moves the rows below down. Only fixed axes (anchor_min ==
+    // anchor_max, or the main axis inside a UiLayout) grow; stretched axes follow their parent.
+    TextScaleGrow grow_with_text{TextScaleGrow::None};
 };
 
 // Filled rounded rectangle with an optional border.

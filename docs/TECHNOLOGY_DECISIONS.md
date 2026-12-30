@@ -17430,3 +17430,17 @@ Evidence: tests/animation/motion_matching_tests.cpp "mirror names, pairs and pos
 
 Consequences: The database and its build time double with `mirror` on. Rigs with asymmetric rest poses or naming outside the rules need renamed joints.
 
+### ADR-1584: Element rectangles that grow with the text scale
+
+Status: Accepted
+
+Context: The accessibility text scale (ADR-0609) multiplied UiText font sizes after layout, so a 1.5x player setting overflowed fixed-size buttons and the rows of UiLayout lists overlapped. The Xbox Accessibility Guidelines (XAG 101) and Apple's Dynamic Type both expect containers to grow with the text size.
+
+Decision: `UiRectComponent::grow_with_text` (`TextScaleGrow`: none, height, width, both; default none so existing UIs keep their layout) multiplies the element's size by `AccessibilitySettings::text_scale` along the chosen axes during layout. Only fixed axes grow: anchored-stretch axes keep their authored size offset and follow the parent. Inside a UiLayout the grown main-axis size advances the cursor, so the rows below move down; the cross axis grows unless the layout stretches it. The element grows about its pivot. The field is in the UiRect schema, so scenes, the inspector and `entity:set("UiRect", {grow_with_text = "height"})` reach it without a script API change.
+
+Alternatives considered: Growing every element with text (breaks authored layouts, icons and backgrounds); sizing from the measured text (needs the renderer's shaping during layout, which headless runs and the editor do not have; a later step); a per-canvas switch (too coarse for a mix of text and art).
+
+Evidence: tests/gameui/accessibility_tests.cpp "grow_with_text resizes element rectangles and reflows layouts" covers none, height, both, a stretched width, a vertical list whose rows move down, a centred pivot and returning to scale 1.
+
+Consequences: Growth follows the scale, not the shaped text, so a translation much longer than the source still needs `wrap`.
+

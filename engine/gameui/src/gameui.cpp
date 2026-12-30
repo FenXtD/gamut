@@ -110,7 +110,20 @@ float canvas_scale(const UiCanvasComponent& c, math::Vec2 screen) {
     return std::exp2(lw + (lh - lw) * m);
 }
 
-Rect place(const UiRectComponent& r, const Rect& parent, float scale) {
+// The element's size with its text-scale growth (ADR-1584).
+math::Vec2 grown_size(const UiRectComponent& r, float text_scale) noexcept {
+    math::Vec2 s = r.size;
+    if (text_scale == 1.0f) return s;
+    if (r.grow_with_text == TextScaleGrow::Width || r.grow_with_text == TextScaleGrow::Both) s.x *= text_scale;
+    if (r.grow_with_text == TextScaleGrow::Height || r.grow_with_text == TextScaleGrow::Both) s.y *= text_scale;
+    return s;
+}
+
+Rect place(const UiRectComponent& r, const Rect& parent, float scale, float text_scale = 1.0f) {
+    const math::Vec2 grown = grown_size(r, text_scale);
+    // Stretched axes keep their authored size offset.
+    const float sx = r.anchor_min.x == r.anchor_max.x ? grown.x : r.size.x;
+    const float sy = r.anchor_min.y == r.anchor_max.y ? grown.y : r.size.y;
     const auto axis = [scale](float p0, float span, float amin, float amax, float pivot, float pos, float size, float& out_p,
                               float& out_s) {
         const float a0 = p0 + span * amin, a1 = p0 + span * amax;
@@ -119,8 +132,8 @@ Rect place(const UiRectComponent& r, const Rect& parent, float scale) {
         out_p = pivot_point - pivot * out_s;
     };
     Rect out;
-    axis(parent.x, parent.w, r.anchor_min.x, r.anchor_max.x, r.pivot.x, r.position.x, r.size.x, out.x, out.w);
-    axis(parent.y, parent.h, r.anchor_min.y, r.anchor_max.y, r.pivot.y, r.position.y, r.size.y, out.y, out.h);
+    axis(parent.x, parent.w, r.anchor_min.x, r.anchor_max.x, r.pivot.x, r.position.x, sx, out.x, out.w);
+    axis(parent.y, parent.h, r.anchor_min.y, r.anchor_max.y, r.pivot.y, r.position.y, sy, out.y, out.h);
     return out;
 }
 
@@ -130,6 +143,7 @@ struct Walker {
     Entity canvas;
     float scale{1};
     std::uint32_t next_order{1};
+    float text_scale{1}; // accessibility text scale for grow_with_text (ADR-1584)
 
     template <class Fn>
     void for_children(Entity e, Fn&& fn) {
@@ -172,9 +186,10 @@ struct Walker {
             if (lay && r->visible) {
                 const float pad = lay->padding * scale;
                 const bool vertical = lay->direction == LayoutDirection::Vertical;
-                const float main = (vertical ? r->size.y : r->size.x) * scale;
+                const math::Vec2 grown = grown_size(*r, text_scale);
+                const float main = (vertical ? grown.y : grown.x) * scale;
                 const float cross_span = (vertical ? pr.w : pr.h) - 2 * pad;
-                float cross = (vertical ? r->size.x : r->size.y) * scale, cross_pos = pad;
+                float cross = (vertical ? grown.x : grown.y) * scale, cross_pos = pad;
                 switch (lay->align) {
                 case LayoutAlign::Stretch: cross = std::max(0.0f, cross_span); break;
                 case LayoutAlign::Start: break;
@@ -185,7 +200,7 @@ struct Walker {
                 else rect = {pr.x + cursor, pr.y + cross_pos, main, cross};
                 cursor += main + lay->spacing * scale;
             } else {
-                rect = place(*r, pr, scale);
+                rect = place(*r, pr, scale, text_scale);
             }
             auto& st = *w.get<UiStateComponent>(c); // added up front by layout(): no structural changes here
             st.rect = rect;
@@ -848,6 +863,8 @@ void register_components() {
             .field(&UiRectComponent::visible, "visible")
             .field(&UiRectComponent::opacity, "opacity", {.min = 0, .max = 1, .speed = 0.01f})
             .field(&UiRectComponent::clip_children, "clip_children")
+            .enumeration(&UiRectComponent::grow_with_text, "grow_with_text", {"none", "height", "width", "both"},
+                         {.tooltip = "Fixed-size axes that grow with the player's accessibility text scale"})
             .commit();
         scene::Schema<UiPanelComponent>("UiPanel", "UI")
             .field(&UiPanelComponent::color, "color")
@@ -1022,6 +1039,7 @@ void layout(Scene& scene) {
     });
     std::stable_sort(roots.begin(), roots.end(), [](const Root& a, const Root& b) { return a.sort < b.sort; });
     Walker walker{scene, f, {}, 1, 1};
+    walker.text_scale = accessibility(scene).text_scale;
     const Rect screen{0, 0, f.screen.x, f.screen.y};
     const Rect safe = safe_rect(f);
     for (const Root& r : roots) {
