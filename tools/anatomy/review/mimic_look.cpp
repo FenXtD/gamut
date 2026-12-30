@@ -812,8 +812,46 @@ int main(int argc, char** argv) {
         return bp.name.starts_with("teeth_") || bp.name.starts_with("gum_") || bp.name == "tongue" || bp.name == "mouth_bag";
     };
     bool mouth_done = false;
+    // ADR-1620: eye occlusion, as MetaHuman's eye-occlusion mesh does. The upper lid, its lashes and
+    // the lid margins shade the globe: light from above is cut off by the lid's 1-2 mm overhang, and
+    // everywhere along the lids the contact line sits in shadow. The key shadow map is far too coarse
+    // for a millimetre lid, so the eye was lit edge to edge and read as pasted in. Each visible globe
+    // pixel (sclera, iris, pupil) is darkened by its distance up to the lid (fading over 3 mm) and to
+    // the nearest lid in any direction (over 0.9 mm), with a slight warm tint from light through the lid.
+    std::vector<char> eye_px(std::size_t(W * H), 0);
+    const auto eye_part = [](const BodyPart& bp) { return bp.name == "eye_sclera" || bp.name == "eye_iris" || bp.name == "eye_pupil"; };
+    const auto occlude_eyes = [&] {
+        constexpr int kDirs = 16;
+        std::vector<Vec3> out = col;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const std::size_t pi = std::size_t(y * W + x);
+                if (!eye_px[pi]) continue;
+                const float mm = 0.001f / std::max(depth[pi], 1e-3f) * focal * float(H) * 0.5f; // pixels per mm
+                const int up_max = std::max(2, int(std::ceil(3.0f * mm)));
+                int up = up_max;
+                for (int k = 1; k <= up_max; ++k)
+                    if (y - k < 0 || !eye_px[std::size_t((y - k) * W + x)]) { up = k; break; }
+                const float r_any = std::max(1.0f, 0.9f * mm);
+                float near = 1.0f;
+                for (int k = 0; k < kDirs; ++k) {
+                    const float a = 6.2831853f * (float(k) + 0.5f) / float(kDirs);
+                    for (const float rr : {0.33f, 0.66f, 1.0f}) {
+                        const int sx = x + int(std::lround(std::cos(a) * rr * r_any)), sy = y + int(std::lround(std::sin(a) * rr * r_any));
+                        if (sx < 0 || sy < 0 || sx >= W || sy >= H || !eye_px[std::size_t(sy * W + sx)]) { near = std::min(near, rr); break; }
+                    }
+                }
+                const float tu = std::clamp(float(up) / float(up_max), 0.0f, 1.0f);
+                const float su = tu * tu * (3 - 2 * tu);
+                const float occ = (1.0f - 0.6f * (1.0f - su)) * (1.0f - 0.45f * (1.0f - near));
+                const Vec3 tint{1.0f - 0.0f * occ, 0.86f + 0.14f * occ, 0.80f + 0.20f * occ};
+                out[pi] = Vec3{col[pi].x * tint.x, col[pi].y * tint.y, col[pi].z * tint.z} * occ;
+            }
+        col = std::move(out);
+    };
     const auto occlude_mouth = [&] {
         mouth_done = true;
+        occlude_eyes();
         constexpr int kDirs = 24;
         for (int y = 0; y < H; ++y)
             for (int x = 0; x < W; ++x) {
@@ -979,6 +1017,7 @@ int main(int argc, char** argv) {
                         const float occl = 0.8f + 0.2f * std::clamp(v * 8.0f, 0.0f, 1.0f);
                         zb = z;
                         mouth_px[std::size_t(y * W + x)] = 0;
+                        eye_px[std::size_t(y * W + x)] = 0;
                         if (!sss_mask.empty()) sss_mask[std::size_t(y * W + x)] = 0;
                         col[std::size_t(y * W + x)] = (hc + alb * 0.10f) * occl;
                         continue;
@@ -1094,6 +1133,7 @@ int main(int argc, char** argv) {
                     }
                     zb = z;
                     mouth_px[pi] = mouth_part(part) ? 1 : 0;
+                    eye_px[pi] = eye_part(part) ? 1 : 0;
                     if (!sss_mask.empty()) {
                         sss_mask[pi] = 0;
                         if (skin && !clay) { // keep the diffuse light apart for the scattering blur

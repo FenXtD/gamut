@@ -17933,3 +17933,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** Nova close-ups (`fov=24 dist=0.8 ty=-0.33` and `dist=0.45 ty=-0.27 yaw=-15`, `hide=cloth_jacket`), before and after: the buckles show rounded frames with continuous highlights, and the halter straps run unbroken from the cups up the neck. `leading_female` strand renders (`fibres=1`, `dist=0.55 ty=0.07` and `dist=1.2`): with the new rim the frosty patch on the lit side is gone, and the sheen sits on the silhouette. The anatomy test suite passes, apart from one wall-clock expression timing check that ran at 1.19 ms against 1.0 ms while renders shared the two cores.
 
 **Consequences:** Hardware costs about 10× the triangles of the boxes (still a few hundred per buckle). On the Nova recipe, chest bridging changes little, because the plunge opens the centre front. It matters for closed tops. Older portrait renders are lit slightly differently on the right side of the face and hair.
+
+### ADR-1620: Screen-space eye occlusion in the review renderer
+
+**Status:** Accepted
+
+**Context:** The eye-occlusion meshes (`eye_occlusion`, `_mid`, `_outer`) lay translucent bands over the globe. But in `mimic_look` the key shadow map is far too coarse for a 1-2 mm lid overhang, so the globe was lit almost edge to edge: the top of the iris and the sclera right under the upper lid were as bright as the centre. MetaHuman grades the eye with its occlusion mesh so that the upper lid and lashes visibly shade the globe, and the corners sink into shadow.
+
+**Decision:** Opaque z-writes of `eye_sclera`, `eye_iris` and `eye_pupil` mark an eye mask (hair writes clear it). This works like the mouth mask of ADR-1618 and runs with it before the translucent pass. Each eye pixel finds its screen distance up to the first non-eye pixel, out to 3 mm projected, and the nearest non-eye pixel in 16 directions, out to 0.9 mm. Occlusion = (1 − 0.6·(1 − smoothstep(up/3 mm))) × (1 − 0.45·(1 − near)), with a slight warm tint (light through the lid) where it is strong. The cornea refracts the occluded image.
+
+**Alternatives considered:** A finer shadow map around the eyes would need a second map per light, and it would still miss the lashes' soft shadow. Darkening the sclera albedo near the rim would not follow the lids in expressions or gaze. Stronger occlusion meshes would also tint the lids, which they overlap.
+
+**Evidence:** The `leading_female` eye macro (`dist=0.12 tx=0.032`) differs from the previous render only on the globe: the top of the iris, the band under the upper lid and the corners get darker (the ×6 difference image shows it). The portrait (`dist=0.5`) shows the lid line seated on the eye. The anatomy suite is unaffected, since the change is in the tool only.
+
+**Consequences:** In the review tool the globe reads as sitting under the lids. Like ADR-1618 it lives only in `mimic_look`: engine scenes rely on the occlusion meshes and their own SSAO. Head tilt changes the screen's "up", which is only right for roughly upright heads.
