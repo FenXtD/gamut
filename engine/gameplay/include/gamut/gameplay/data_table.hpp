@@ -87,8 +87,10 @@ struct DataRow {
 
 // In a table with a base column, a cell holding only `~` is explicitly empty (ADR-1590): it
 // reads as the column's default instead of inheriting the base row's value, and so do rows
-// based on it that leave the cell empty. Elsewhere `~` is ordinary text.
+// based on it that leave the cell empty. Elsewhere `~` is ordinary text. There, `\~` writes a
+// literal `~` (ADR-1597); it too is ordinary text in tables without a base column.
 inline constexpr std::string_view kDataNoInherit = "~";
+inline constexpr std::string_view kDataLiteralTilde = "\\~";
 
 class DataTable {
 public:

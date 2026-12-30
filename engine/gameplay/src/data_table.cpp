@@ -424,6 +424,7 @@ DataValue DataTable::value(std::size_t row_index, std::size_t column_index) cons
     if (from == npos) return data_value(t, {});
     // `~` in a table with a base column: explicitly empty, the default (ADR-1590).
     if (rows[from].cells[column_index] == kDataNoInherit && base_column() != npos) return data_value(t, {});
+    if (rows[from].cells[column_index] == kDataLiteralTilde && base_column() != npos) return data_value(t, kDataNoInherit); // ADR-1597
     return data_value(t, rows[from].cells[column_index]);
 }
 
@@ -483,7 +484,7 @@ std::vector<std::string> DataTable::problems() const {
             out.push_back(std::format("line {}: key '{}' is already used on line {}", line, row.key(), it->second));
         for (std::size_t c = 1; c < columns.size(); ++c)
             if (row.cells[c] == kDataNoInherit && has_base && columns[c].type != DataType::Base) continue; // ADR-1590
-            else if (auto st = check_data_cell(columns[c].type, row.cells[c]); !st)
+            else if (auto st = check_data_cell(columns[c].type, row.cells[c] == kDataLiteralTilde && has_base ? kDataNoInherit : std::string_view(row.cells[c])); !st)
                 out.push_back(std::format("line {}: {} {}", line, columns[c].name, st.error().message));
     }
     // Base rows (ADR-1449): one base column, naming rows that exist, without loops.

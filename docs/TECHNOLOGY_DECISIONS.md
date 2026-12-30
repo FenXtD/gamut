@@ -17613,3 +17613,17 @@ Consequences: Balancing values can be tried while playing; to keep one, it is st
 **Evidence:** `gameplay attributes: rewriting a definition keeps its layout` in tests/script/gameplay_framework_tests.cpp covers verbatim round trips, in-place edits, removal of middle and last entries, appends in both styles, and the broken-definition fallback.
 
 **Consequences:** Hand-written definitions survive table edits. The attribute grammar has no comment syntax, so there is nothing else to preserve.
+
+### ADR-1597: Literal tilde escape in data tables
+
+**Status:** Accepted
+
+**Context:** ADR-1590 made a `~` cell explicitly empty in tables with a base column, which left no way to write a string cell whose text is exactly `~` there.
+
+**Decision:** In a table with a base column, a cell holding exactly `\~` (`gameplay::kDataLiteralTilde`) reads as the text `~`. `DataTable::value` returns `data_value(type, "~")` for it, and `problems()` checks the unescaped `~` against the column type, so an int column still reports it. The cell is inherited like any other value. Without a base column `\~` stays ordinary text, as `~` does, so existing tables read the same.
+
+**Alternatives considered:** Quoting (`"~"`), which the CSV reader already strips; a different marker for empty cells, which would break ADR-1590 tables.
+
+**Evidence:** `data table: \~ writes a literal ~ in tables with a base column` in tests/gameplay/data_table_tests.cpp.
+
+**Consequences:** Only the exact two-character cell is special, so text such as `\~x` is unaffected.

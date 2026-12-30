@@ -414,3 +414,21 @@ TEST_CASE("data table: ~ is an explicitly empty cell that does not inherit (ADR-
     bad.rows[0].cells[2] = "~";
     CHECK(bad.problems().size() == 1u);
 }
+
+TEST_CASE("data table: \\~ writes a literal ~ in tables with a base column (ADR-1597)") {
+    const DataTable t = parse_ok("id,parent:base,name,tags:list\n"
+                                 "a,,\\~,x\n"
+                                 "b,a,,\\~\n");
+    CHECK(t.problems().empty());
+    CHECK(std::get<std::string>(t.value(0, 2)) == "~");
+    CHECK(std::get<std::string>(t.value(1, 2)) == "~"); // inherited like any value
+    CHECK(std::get<std::vector<std::string>>(t.value(1, 3)) == std::vector<std::string>{"~"});
+    CHECK(parse_ok(write_data_table(t)) == t);
+    // A bad value is still bad once unescaped.
+    DataTable bad = parse_ok("id,parent:base,count:int\nrow,,1\n");
+    bad.rows[0].cells[2] = "\\~";
+    CHECK(bad.problems().size() == 1u);
+    // Without a base column \~ is ordinary text.
+    const DataTable plain = parse_ok("id,label\nrow,\\~\n");
+    CHECK(std::get<std::string>(plain.value(0, 1)) == "\\~");
+}
