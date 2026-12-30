@@ -862,6 +862,7 @@ void GpuAssetCache::set_async_loading(jobs::JobSystem* jobs, const AsyncLoadingS
     }
     async_settings_ = settings;
     jobs_ = jobs;
+    warm_builtin_shaders(); // ADR-1537: needs no database
     if (!jobs || !db_) return;
     assets::AssetDatabase* db = db_;
     loader_ = std::make_unique<assets::AsyncLoader>(
@@ -1184,6 +1185,48 @@ Result<rhi::ShaderHandle> create_surface_fragment(rhi::Device& device, std::stri
 }
 } // namespace
 
+struct GpuAssetCache::PendingBuiltin {
+    std::string code;
+    Result<SurfaceShaderProgram> program{make_error(ErrorCode::Pending, "compiling")};
+    std::atomic<bool> done{false};
+};
+
+void GpuAssetCache::warm_builtin_shaders() {
+    if (!jobs_) return;
+    const rhi::Backend backend = ctx_->device().capabilities().backend;
+    const bool arrays = backend != rhi::Backend::GLES; // ADR-1286, as terrain_shader() and wrinkle_shader()
+    const auto start = [&](BuiltinShader which, std::string code, const char* name) {
+        if (builtin_compiles_[which]) return;
+        auto p = std::make_shared<PendingBuiltin>();
+        p->code = std::move(code);
+        builtin_compiles_[which] = p;
+        jobs_->submit(
+            [p, backend, name] {
+                GAMUT_PROFILE_SCOPE("compile built-in shader");
+                p->program = compile_surface_program(p->code, name, backend);
+                p->done.store(true, std::memory_order_release);
+            },
+            shader_jobs_.get(), jobs::Priority::Background);
+    };
+    if (!terrain_shader_) start(kBuiltinTerrain, std::string(terrain::terrain_surface_code(arrays)), "terrain");
+    if (!eye_shader_) start(kBuiltinEye, std::string(eye_surface_code()), "eye");
+    if (!wrinkle_shader_ && arrays) start(kBuiltinWrinkles, std::string(wrinkle_surface_code()), "wrinkles");
+}
+
+Result<rhi::ShaderHandle> GpuAssetCache::builtin_fragment(BuiltinShader which, std::string_view code, const char* name) {
+    std::shared_ptr<PendingBuiltin> p = std::move(builtin_compiles_[which]);
+    builtin_compiles_[which].reset();
+    if (p && !p->done.load(std::memory_order_acquire) && jobs_) jobs_->wait(*shader_jobs_); // already under way
+    if (p && p->done.load(std::memory_order_acquire) && p->code == code) {
+        ++builtin_prewarmed_;
+        if (!p->program) return std::move(p->program).error();
+        auto objects = create_surface_program(ctx_->device(), *p->program, name);
+        if (!objects) return std::move(objects).error();
+        return objects->fragment;
+    }
+    return create_surface_fragment(ctx_->device(), code, name);
+}
+
 struct GpuAssetCache::PendingShader {
     std::string path, code;
     Result<SurfaceShaderProgram> program{make_error(ErrorCode::Pending, "compiling")};
@@ -1277,7 +1320,7 @@ Result<rhi::ShaderHandle> GpuAssetCache::terrain_shader() {
     if (!terrain_shader_) {
         // The 16-layer variant samples texture arrays, which OpenGL ES surface shaders lack (ADR-1286).
         const bool arrays = ctx_->device().capabilities().backend != rhi::Backend::GLES;
-        terrain_shader_ = create_surface_fragment(ctx_->device(), terrain::terrain_surface_code(arrays), "terrain");
+        terrain_shader_ = builtin_fragment(kBuiltinTerrain, terrain::terrain_surface_code(arrays), "terrain");
         terrain_arrays_ = arrays;
         if (!*terrain_shader_) GAMUT_LOG_ERROR("assets", "built-in terrain shader: {}", terrain_shader_->error().message);
     }
@@ -1454,7 +1497,7 @@ Result<rhi::ShaderHandle> GpuAssetCache::wrinkle_shader() {
         if (ctx_->device().capabilities().backend == rhi::Backend::GLES)
             wrinkle_shader_ = Result<rhi::ShaderHandle>(make_error(ErrorCode::Unsupported, "wrinkle maps need texture arrays"));
         else
-            wrinkle_shader_ = create_surface_fragment(ctx_->device(), wrinkle_surface_code(), "wrinkles");
+            wrinkle_shader_ = builtin_fragment(kBuiltinWrinkles, wrinkle_surface_code(), "wrinkles");
         if (!*wrinkle_shader_ && wrinkle_shader_->error().code != ErrorCode::Unsupported)
             GAMUT_LOG_ERROR("assets", "built-in wrinkle shader: {}", wrinkle_shader_->error().message);
     }
@@ -1463,7 +1506,7 @@ Result<rhi::ShaderHandle> GpuAssetCache::wrinkle_shader() {
 
 Result<rhi::ShaderHandle> GpuAssetCache::eye_shader() {
     if (!eye_shader_) {
-        eye_shader_ = create_surface_fragment(ctx_->device(), eye_surface_code(), "eye");
+        eye_shader_ = builtin_fragment(kBuiltinEye, eye_surface_code(), "eye");
         if (!*eye_shader_) GAMUT_LOG_ERROR("assets", "built-in eye shader: {}", eye_shader_->error().message);
     }
     return *eye_shader_;

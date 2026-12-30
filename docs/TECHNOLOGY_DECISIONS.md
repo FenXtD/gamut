@@ -16551,3 +16551,17 @@ Evidence: tests/editor/studio_ux_c_tests.cpp (Reference Viewer case) checks that
 
 Consequences: Find References, Delete and Rename still build the index on the UI thread. The worker holds one copy of the asset records while it runs.
 
+### ADR-1537: Built-in terrain, eye and wrinkle shaders compile on a worker
+
+Status: Accepted
+
+Context: Project surface shaders compile on worker jobs when asynchronous loading is on (ADR-0469), but the built-in terrain shader (ADR-1286), the eye shader and the expression-wrinkle shader (ADR-1381) were compiled on the render thread the first time a draw needed them. On a cold shader cache (a new engine build, or Studio's first run) that is tens to hundreds of milliseconds of glslang, SPIRV-Cross and optimiser work inside one frame, a visible hitch the moment terrain or a face first appears. It hurts most on the two-core machines the low-end work targets (ADR-1526). Godot 4.4 and 4.5 handle the same problem by compiling pipelines ahead of use in the background ([pipeline compilations](https://docs.godotengine.org/en/4.5/tutorials/performance/pipeline_compilations.html)). KNOWN_LIMITATIONS listed it under the off-thread surface shader compile.
+
+Decision: `GpuAssetCache::set_async_loading` with a job system submits background compiles (`compile_surface_program`, the path project shaders use) of those three built-ins. It uses the same variant choices as their first use: the 16-layer terrain and the wrinkle shader only where texture arrays exist, so not on OpenGL ES. The first `terrain_shader()`, `eye_shader()` or `wrinkle_shader()` takes the finished program and only creates the GPU object; if the compile is still running it waits for the shader jobs, which is never longer than the compile it replaces. A prewarmed program is used only when its code matches what the call asks for; otherwise the call compiles as before. Without a job system nothing changes. `builtin_shaders_prewarmed()` counts the uses served this way.
+
+Alternatives considered: Returning Pending and drawing terrain with built-in PBR until the compile lands would pop worse than for a material, because the terrain's splat weights are meaningless to the PBR shader. Compiling only when a scene with terrain or eyes loads would delay the start until the first draw anyway. Including the impostor shader was left out: it is used only by foliage impostor bakes, which already run in the background (ADR-0963).
+
+Evidence: tests/render/gpu_terrain_tests.cpp (foliage impostor case, async block) checks that the first draw of a terrain with asynchronous loading uses the prewarmed compile. The player smoke run over tests/reference_scenes (5 frames, offscreen) is clean.
+
+Consequences: Each start with asynchronous loading spends background worker time on up to three compiles even when the scene has no terrain or eyes; with a warm disk cache (ADR-0468) or an exported game's baked cache (ADR-1529) these are cache reads. The impostor shader still compiles on first use.
+

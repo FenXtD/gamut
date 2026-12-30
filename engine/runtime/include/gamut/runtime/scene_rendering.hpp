@@ -322,6 +322,8 @@ public:
     [[nodiscard]] const Impostor* impostor(const scene::MeshRendererComponent& renderer, const scene::ProceduralMesh* procedural,
                                            const render::ImpostorBakeSettings& bake = {});
     [[nodiscard]] std::uint32_t impostor_bakes() const noexcept { return impostor_bakes_; }
+    // Built-in shaders whose first use took a worker's compile rather than compiling (ADR-1537).
+    [[nodiscard]] std::uint32_t builtin_shaders_prewarmed() const noexcept { return builtin_prewarmed_; }
     [[nodiscard]] std::uint32_t impostor_bakes_pending() const noexcept;
     // Runs impostor bakes on `jobs` (Background priority) without turning on asynchronous asset
     // loading (ADR-0963): Studio keeps synchronous model and texture loads but no longer stalls a
@@ -495,6 +497,13 @@ private:
     struct PendingShader; // a surface-shader compile on a worker job
     std::unordered_map<Uuid, std::shared_ptr<PendingShader>, UuidHash> pending_shaders_;
     std::unique_ptr<jobs::Counter> shader_jobs_{std::make_unique<jobs::Counter>()};
+    // Built-in terrain, eye and wrinkle shaders compiled on a worker as soon as asynchronous
+    // loading starts (ADR-1537), so their first use creates the GPU object instead of compiling.
+    struct PendingBuiltin;
+    enum BuiltinShader : std::size_t { kBuiltinTerrain, kBuiltinEye, kBuiltinWrinkles, kBuiltinCount };
+    std::array<std::shared_ptr<PendingBuiltin>, kBuiltinCount> builtin_compiles_{};
+    void warm_builtin_shaders();
+    [[nodiscard]] Result<rhi::ShaderHandle> builtin_fragment(BuiltinShader which, std::string_view code, const char* name);
     void wait_shader_compiles();
     bool install_compiled_shaders(); // pump(): true when a shader arrived
     void install_shader(const Uuid& uuid, const std::string& path, const std::string& code, Result<SurfaceShaderProgram> program);
@@ -517,6 +526,7 @@ private:
     std::optional<Result<SurfaceShaderObjects>> impostor_shader_; // ADR-0956, compiled on first use
     std::unordered_map<std::uint64_t, Impostor> impostors_;
     std::uint32_t impostor_bakes_{0};
+    std::uint32_t builtin_prewarmed_{0};
     const Impostor* finish_impostor(Impostor& out, Result<render::ImpostorAtlas> atlas);
     std::optional<Result<rhi::ShaderHandle>> eye_shader_;
     std::optional<Result<rhi::ShaderHandle>> wrinkle_shader_;
