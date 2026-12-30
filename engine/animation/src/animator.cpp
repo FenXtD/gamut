@@ -1666,6 +1666,20 @@ bool evaluate_motion_matching(Scene& scene, Work& w, float dt) {
     w.mm_switched = step.switched;
     s.mm_active = true;
     s.motion = {};
+    if (step.root_active) { // root motion from the database (ADR-1589)
+        s.motion.active = true;
+        auto* t = scene.world().get<scene::Transform>(w.entity);
+        const Quat rot = t ? t->rotation : Quat{};
+        const Vec3 scl = t ? t->scale : Vec3{1, 1, 1};
+        const Vec3 d = step.root_delta;
+        s.motion.position = rot.rotate(Vec3{d.x * scl.x, d.y * scl.y, d.z * scl.z});
+        s.motion.yaw = step.root_yaw;
+        if (w.a->apply_root_motion && t) {
+            t->position = t->position + s.motion.position;
+            t->rotation = normalize(t->rotation * Quat::axis_angle({0, 1, 0}, step.root_yaw));
+            s.motion.applied = true;
+        }
+    }
     s.finished = false;
     w.a->time = run.time;
     apply_hands(scene, w, dt);

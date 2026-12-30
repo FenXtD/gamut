@@ -17501,3 +17501,17 @@ Evidence: tests/animation/motion_matching_tests.cpp "clip loop flags and turn na
 
 Consequences: Databases that listed turn clips explicitly now play them once and search again at their end; the default clip list is unchanged.
 
+### ADR-1589: Root motion from the motion matching database
+
+Status: Accepted
+
+Context: Motion matching (ADR-0366) only played in-place clips: a clip whose hips travel (raw capture, turns in place, starts and stops authored with travel) walked out of the entity and snapped back at every loop or switch, while controller states have had root motion since ADR-0225. The limitations list carried "no root motion from the database".
+
+Decision: `MotionMatchingComponent::root_motion` (off by default). The database already measures the hips' model-space position and yaw for every frame; it now keeps them, plus the hips at a loop's closing key, and `MotionDatabase::root_at(range, time)` interpolates them. Each update, the travel of the playing clip between the previous and new time (adding whole cycles across loop wraps) is expressed in the frame the character faced at the previous time and handed to the Animator, which moves and turns the entity like a controller root-motion state (honouring `apply_root_motion`, reported through `AnimationSystem::root_motion`). The pose pins the hips to the clip's start position and yaw, in model space so a rotated parent such as an Armature node works. Mirrored ranges use the mirrored hips, since the samples come from the mirrored poses.
+
+Alternatives considered: Sampling the clip twice per update to measure travel (more channel work per character, and the database already holds the samples); a separate root bone setting (most rigs in the starter content carry travel on the hips; a root bone can be added later); applying root motion while following the entity's movement (the desired velocity would follow the motion it causes and never stop).
+
+Evidence: tests/animation/motion_matching_tests.cpp "root motion from the database moves the entity" checks `root_at` over a 1.4 m/s travelling walk, that the entity covers 2.8 m in two seconds across loop wraps with the hips pinned within 2 cm, that the travel follows a 90 degree turn of the entity, that `apply_root_motion` off reports without moving, and that turning the option off stops reporting.
+
+Consequences: Travelling clips can feed motion matching. Travel is horizontal only, comes from the hips, and is not applied on the update that switches clips (the switch is inertialized), so a character loses at most one frame of travel per switch.
+

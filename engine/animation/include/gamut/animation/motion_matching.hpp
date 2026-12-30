@@ -69,6 +69,12 @@ struct MotionMatchingComponent {
     // turn or a left-foot start also serves as the right one. Needs a symmetric rest pose with the
     // character's left-right axis along model x.
     bool mirror{false};
+    // Root motion (ADR-1589): the hips' horizontal travel and turn in the playing clip move and
+    // turn the entity (when the Animator's apply_root_motion is on; always reported through
+    // AnimationSystem::root_motion), and the pose keeps the hips at the clip's start. For clips
+    // that travel instead of playing in place; use it with a scripted desired velocity
+    // (follow_movement off), since following the entity's own movement would feed back.
+    bool root_motion{false};
 };
 
 // Feature layout (all in the character's frame, x right, y up, z forward).
@@ -107,6 +113,15 @@ public:
         float step{0};  // seconds between frames
         float duration{0};
         bool mirrored{false}; // the clip played mirrored (ADR-1583)
+        // Hips in model space at the clip's end (the loop's closing key), for root motion
+        // across a loop (ADR-1589).
+        math::Vec3 root_end;
+        float root_end_yaw{0};
+    };
+    // Horizontal hips position and yaw (radians about +Y, from the rest pose) in model space.
+    struct RootSample {
+        math::Vec3 position;
+        float yaw{0};
     };
     struct Match {
         std::int32_t frame{-1};
@@ -125,6 +140,11 @@ public:
     [[nodiscard]] std::int32_t frame_at(std::int32_t clip, float time) const noexcept;
     // Frame nearest to `time` in range `range` (wrapping or clamped as the range plays).
     [[nodiscard]] std::int32_t frame_in(std::size_t range, float time) const noexcept;
+    // The hips at `time` in range `range`, interpolated between frames; `time` at the duration of
+    // a loop gives its closing key, so travel over one cycle is root_at(r, duration) - root_at(r, 0).
+    [[nodiscard]] RootSample root_at(std::size_t range, float time) const noexcept;
+    // The hips node the database measures (AnimationSet node index).
+    [[nodiscard]] std::int32_t hips_node() const noexcept { return hips_; }
     // Left/right node pairs used for mirrored ranges (empty without mirroring).
     [[nodiscard]] std::span<const std::int32_t> mirror_pairs() const noexcept { return mirror_pairs_; }
     // Normalised features of a frame.
@@ -162,6 +182,9 @@ private:
     std::vector<float> small_min_, small_max_, large_min_, large_max_;
     std::vector<std::uint8_t> animated_; // node -> some database clip animates it
     std::vector<std::int32_t> mirror_pairs_;
+    std::vector<math::Vec3> root_pos_; // per frame, model space
+    std::vector<float> root_yaw_;
+    std::int32_t hips_{-1};
     float frame_dt_{1.0f / 30.0f};
 };
 

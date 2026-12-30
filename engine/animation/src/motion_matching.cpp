@@ -228,6 +228,7 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
     const float rate = std::clamp(settings.sample_rate, 5.0f, 120.0f);
     db->frame_dt_ = 1.0f / rate;
     db->animated_.assign(set.nodes.size(), 0);
+    db->hips_ = hips;
 
     std::vector<NodePose> rest(set.nodes.size()), pose(set.nodes.size());
     for (std::size_t i = 0; i < set.nodes.size(); ++i) rest[i] = set.nodes[i].rest;
@@ -311,6 +312,18 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
         r.step = step;
         r.duration = dur;
         r.mirrored = mirrored;
+        r.root_end = hp[count - 1];
+        r.root_end_yaw = yaw[count - 1];
+        if (loop) { // the closing key: where one cycle ends
+            pose = rest;
+            sample(clip, dur, pose);
+            if (mirrored) mirror_motion_pose(set, db->mirror_pairs_, pose);
+            const Global h = global_of(set, pose, hips);
+            r.root_end = h.p;
+            r.root_end_yaw = yaw[0] + wrap_angle(yaw_of(math::normalize(h.r * hips_rest.conjugate())) - yaw[0]);
+        }
+        db->root_pos_.insert(db->root_pos_.end(), hp.begin(), hp.end());
+        db->root_yaw_.insert(db->root_yaw_.end(), yaw.begin(), yaw.end());
         const auto range_index = static_cast<std::uint32_t>(db->ranges_.size());
         db->ranges_.push_back(r);
         for (std::size_t f = 0; f < count; ++f) {
@@ -420,6 +433,30 @@ std::int32_t MotionDatabase::frame_in(std::size_t range, float time) const noexc
     const auto c = static_cast<std::int64_t>(r.count);
     i = r.loop ? ((i % c) + c) % c : std::clamp<std::int64_t>(i, 0, c - 1);
     return static_cast<std::int32_t>(r.first + static_cast<std::uint32_t>(i));
+}
+
+MotionDatabase::RootSample MotionDatabase::root_at(std::size_t range, float time) const noexcept {
+    if (range >= ranges_.size()) return {};
+    const Range& r = ranges_[range];
+    if (r.count == 0 || root_pos_.size() < r.first + r.count) return {};
+    const float t = std::clamp(std::isfinite(time) ? time : 0.0f, 0.0f, r.duration);
+    const float fi = r.step > 0 ? t / r.step : 0.0f;
+    auto i0 = static_cast<std::uint32_t>(std::floor(fi));
+    i0 = std::min(i0, r.count - 1);
+    const float u = std::clamp(fi - static_cast<float>(i0), 0.0f, 1.0f);
+    const Vec3 p0 = root_pos_[r.first + i0];
+    const float y0 = root_yaw_[r.first + i0];
+    Vec3 p1 = p0;
+    float y1 = y0;
+    if (i0 + 1 < r.count) {
+        p1 = root_pos_[r.first + i0 + 1];
+        y1 = y0 + wrap_angle(root_yaw_[r.first + i0 + 1] - y0);
+    } else if (r.loop) {
+        p1 = r.root_end;
+        y1 = y0 + wrap_angle(r.root_end_yaw - y0);
+    }
+    const Vec3 p = p0 + (p1 - p0) * u;
+    return {{p.x, 0.0f, p.z}, y0 + (y1 - y0) * u};
 }
 
 std::array<float, kMotionFeatureCount> MotionDatabase::raw_features(std::size_t frame) const noexcept {
@@ -675,6 +712,8 @@ void register_motion_matching_components() {
                    {.tooltip = "Tags in force, e.g. crouch: only clips with these tags are searched"})
             .field(&MotionMatchingComponent::mirror, "mirror",
                    {.tooltip = "Also search every clip mirrored left to right (joints paired by .L/.R, Left/Right names)"})
+            .field(&MotionMatchingComponent::root_motion, "root_motion",
+                   {.tooltip = "The clips' hips travel moves and turns this entity; use with a scripted desired velocity"})
             .commit();
     });
 }
@@ -749,6 +788,29 @@ bool attach_motion_database(MotionMatchRun& run, const MotionMatchingComponent& 
     return run.db != nullptr;
 }
 
+namespace {
+
+// Root motion (ADR-1589): keeps the hips at the range's start (horizontal position and yaw) so
+// the entity carries the travel.
+void pin_motion_root(const AnimationSet& set, const MotionDatabase& db, std::size_t range, float time,
+                     std::vector<NodePose>& pose) {
+    const std::int32_t hips = db.hips_node();
+    if (hips < 0 || static_cast<std::size_t>(hips) >= pose.size()) return;
+    const MotionDatabase::RootSample start = db.root_at(range, 0.0f), now = db.root_at(range, time);
+    const Global h = global_of(set, pose, hips);
+    const Quat turn = Quat::axis_angle({0, 1, 0}, -(now.yaw - start.yaw));
+    const Quat g_rot = normalize(turn * h.r);
+    const Vec3 g_pos{start.position.x, h.p.y, start.position.z};
+    const std::int32_t parent = set.nodes[static_cast<std::size_t>(hips)].parent;
+    const Global pg = parent >= 0 ? global_of(set, pose, parent) : Global{};
+    const Quat inv = pg.r.conjugate();
+    NodePose& p = pose[static_cast<std::size_t>(hips)];
+    p.rotation = normalize(inv * g_rot);
+    p.translation = inv.rotate(g_pos - pg.p);
+}
+
+} // namespace
+
 MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingComponent& c, const AnimationSet& set,
                                 const Mat4& world, float dt, std::vector<NodePose>& pose, std::uint8_t max_lod) {
     MotionStep out;
@@ -788,13 +850,33 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
     bool ended = false;
     if (run.frame >= 0) {
         const auto& r = db.range_of(static_cast<std::size_t>(run.frame));
+        const std::size_t ri = db.range_index(static_cast<std::size_t>(run.frame));
+        const float before = run.time;
         run.time += adt * run.rate;
-        if (r.loop && r.duration > 0) run.time = std::fmod(run.time, r.duration);
-        else if (run.time >= r.duration - 0.5f * r.step) {
+        float cycles = 0;
+        if (r.loop && r.duration > 0) {
+            cycles = std::floor(run.time / r.duration);
+            run.time -= cycles * r.duration;
+        } else if (run.time >= r.duration - 0.5f * r.step) {
             run.time = std::min(run.time, r.duration);
             ended = true;
         }
-        run.frame = db.frame_in(db.range_index(static_cast<std::size_t>(run.frame)), run.time);
+        run.frame = db.frame_in(ri, run.time);
+        if (c.root_motion) { // the playing clip's hips travel moves the entity (ADR-1589)
+            const MotionDatabase::RootSample start = db.root_at(ri, 0.0f), p0 = db.root_at(ri, before),
+                                             p1 = db.root_at(ri, run.time);
+            Vec3 d = p1.position - p0.position;
+            float turn = p1.yaw - p0.yaw;
+            if (cycles != 0.0f) {
+                const MotionDatabase::RootSample end = db.root_at(ri, r.duration);
+                d = d + (end.position - start.position) * cycles;
+                turn += wrap_angle(end.yaw - start.yaw) * cycles;
+            }
+            d.y = 0;
+            out.root_active = true;
+            out.root_delta = rot_y(d, -(p0.yaw - start.yaw)); // in the frame the entity faced at p0
+            out.root_yaw = turn;
+        }
     }
 
     run.search_timer -= adt;
@@ -843,6 +925,7 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
     for (std::size_t i = 0; i < set.nodes.size(); ++i) pose[i] = set.nodes[i].rest;
     out.channels = sample(clip, run.time, pose, set.nodes, max_lod);
     if (r.mirrored) mirror_motion_pose(set, db.mirror_pairs(), pose);
+    if (c.root_motion) pin_motion_root(set, db, db.range_index(static_cast<std::size_t>(run.frame)), run.time, pose);
     if (switched && !run.hist_last.empty() && c.transition > 0.0f)
         run.inertia.begin(run.hist_prev, run.hist_last, run.hist_dt, pose, c.transition);
     if (run.inertia.active()) run.inertia.apply(pose, adt);

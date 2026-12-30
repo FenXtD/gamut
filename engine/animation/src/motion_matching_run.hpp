@@ -37,6 +37,10 @@ struct MotionMatchRun {
 struct MotionStep {
     bool searched{false}, switched{false};
     std::uint32_t channels{0};
+    // Root motion of this step (ADR-1589), in the entity's local frame before its scale.
+    bool root_active{false};
+    math::Vec3 root_delta{};
+    float root_yaw{0};
 };
 
 // (Re)binds the shared database for the component's clip list; false when it cannot be built

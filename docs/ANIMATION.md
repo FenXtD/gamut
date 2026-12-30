@@ -736,6 +736,7 @@ speed so feet slide less.
 | `tags` | Named groups of database clips by pattern, such as `crouch: Crouch*; armed: *Rifle*` (`*` matches anything, case is ignored) |
 | `mirror` | Also search every clip mirrored left to right, so a left turn or left-foot start also serves as the right one |
 | `active_tags` | The tags in force, such as `crouch`: the search uses clips whose tags are all active and that carry at least one of them; with none active, only untagged clips |
+| `root_motion` | The clips' hips travel moves and turns the entity instead of the pose (for clips that travel rather than play in place) |
 
 Tags pick a subset of one database without building another: put the standing and crouching
 clips in `clips`, tag the crouching ones, and a script calls
@@ -749,6 +750,16 @@ takes its partner's motion relative to the rest pose, reflected across the model
 so rigs whose left and right bones have different local axes mirror correctly as long as the rest
 pose itself is symmetric. `motion_matching_status().mirrored` says whether the playing clip is a
 mirrored copy; `mirror_motion_pose` is available to tools.
+
+`root_motion` (ADR-1589) is for clips that travel, such as raw capture or turns in place. The
+database stores the hips' horizontal position and yaw for every frame (and at a loop's closing
+key, `MotionDatabase::root_at`); each update the travel between the previous and the new time in
+the playing clip, across loop wraps, moves and turns the entity in the direction it faces, and the
+pose keeps the hips at the clip's start. The motion is reported through
+`AnimationSystem::root_motion` and `entity:root_motion()` like a controller's root-motion state, and
+the Animator's `apply_root_motion` off leaves applying it to a script (for example through a
+CharacterController). Use it with a scripted `desired_velocity`: with `follow_movement` the desire
+would follow the motion it causes.
 
 Characters with the same model share one database. `AnimationSystem::motion_matching_status`
 reports the clip and time playing, the match cost, the speed, the playback rate and the number of

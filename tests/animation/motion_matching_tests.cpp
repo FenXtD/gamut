@@ -600,3 +600,84 @@ TEST_CASE("motion matching: clip loop flags and turn names decide one-shots (ADR
     CHECK(r[1].count == 30u);
     CHECK(r[2].loop);
 }
+
+namespace {
+// A walk that travels: the hips move forward 1.4 m/s, so the planted feet stay put in model space.
+Clip travelling_walk() {
+    Clip c = gait("WalkTravel", 1.4f, 1.0f);
+    Channel ch;
+    ch.node = 0;
+    ch.path = Path::Translation;
+    for (int k = 0; k <= 10; ++k) {
+        const float t = 0.1f * static_cast<float>(k);
+        ch.times.push_back(t);
+        ch.values.insert(ch.values.end(), {0, 1.0f, 1.4f * t});
+    }
+    c.channels.push_back(std::move(ch));
+    return c;
+}
+} // namespace
+
+TEST_CASE("motion matching: root motion from the database moves the entity (ADR-1589)") {
+    auto set = biped();
+    set->clips.push_back(travelling_walk());
+    MotionDatabaseSettings s;
+    s.clips = {"Idle", "WalkTravel"};
+    auto db = MotionDatabase::build(*set, s);
+    REQUIRE(db.ok());
+    const auto ranges = (*db)->ranges();
+    REQUIRE(ranges.size() == 2);
+    CHECK((*db)->hips_node() == 0);
+    // One loop of the travelling walk covers its 1.4 m; the closing key is the end of the cycle.
+    const auto a = (*db)->root_at(1, 0.0f), b = (*db)->root_at(1, ranges[1].duration), m = (*db)->root_at(1, 0.25f);
+    CHECK(b.position.z - a.position.z == doctest::Approx(1.4f).epsilon(0.01));
+    CHECK(m.position.z == doctest::Approx(0.35f).epsilon(0.02));
+    CHECK(a.position.y == 0.0f);
+    // The travelling walk still reads as a 1.4 m/s walk.
+    CHECK(ranges[1].speed == doctest::Approx(1.4f).epsilon(0.1));
+
+    Rig rig(set);
+    rig.mm().clips = "Idle, WalkTravel";
+    rig.mm().root_motion = true;
+    rig.mm().desired_velocity = {0, 0, 1.4f};
+    rig.run(1.0f);
+    REQUIRE(rig.system.motion_matching_status(rig.scene, rig.character).clip == "WalkTravel");
+    const float z0 = rig.scene.world().get<scene::Transform>(rig.character)->position.z;
+    float hips_drift = 0;
+    for (int i = 0; i < 120; ++i) { // two seconds, across loop wraps
+        rig.system.update(rig.scene, 1.0f / 60.0f);
+        const Vec3 hp = rig.scene.world().get<scene::Transform>(rig.hips)->position;
+        hips_drift = std::max(hips_drift, std::abs(hp.z));
+        const RootMotion rm = rig.system.root_motion(rig.scene, rig.character);
+        REQUIRE(rm.active);
+        CHECK(rm.applied);
+    }
+    const float travelled = rig.scene.world().get<scene::Transform>(rig.character)->position.z - z0;
+    CHECK(travelled == doctest::Approx(2.8f).epsilon(0.1)); // the entity walks; speed warp stays near 1
+    CHECK(hips_drift < 0.02f); // the pose keeps the hips at the clip's start
+
+    // Turned 90 degrees, the travel follows the entity's facing.
+    auto* t = rig.scene.world().get<scene::Transform>(rig.character);
+    t->rotation = Quat::axis_angle({0, 1, 0}, kPi / 2);
+    rig.mm().desired_velocity = {1.4f, 0, 0};
+    const Vec3 p0 = t->position;
+    rig.run(0.5f);
+    const Vec3 p1 = rig.scene.world().get<scene::Transform>(rig.character)->position;
+    CHECK(p1.x - p0.x > 0.5f);
+    CHECK(std::abs(p1.z - p0.z) < 0.05f);
+
+    // Reported only: apply_root_motion off leaves the entity for a script to move.
+    rig.scene.world().get<AnimatorComponent>(rig.character)->apply_root_motion = false;
+    const Vec3 p2 = rig.scene.world().get<scene::Transform>(rig.character)->position;
+    rig.run(0.5f);
+    const RootMotion rm = rig.system.root_motion(rig.scene, rig.character);
+    CHECK(rm.active);
+    CHECK_FALSE(rm.applied);
+    CHECK(rm.position.x > 0.0f);
+    CHECK(math::length(rig.scene.world().get<scene::Transform>(rig.character)->position - p2) < 1e-5f);
+
+    // Off: the hips travel in the pose and the entity stays.
+    rig.mm().root_motion = false;
+    rig.run(0.2f);
+    CHECK_FALSE(rig.system.root_motion(rig.scene, rig.character).active);
+}
