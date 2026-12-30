@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Audio: the mixer profiles itself. `AudioStats` reports each block's mix time (last, mean and peak) and the load against the block's play time, `reset_mix_profile()` clears the peaks, and the Studio Audio Mixer shows both (ADR-1617).
 - In-game UI: rich-text links get a rounded hover fill behind each of their lines while the pointer is over them, set by `UiText.link_hover` (alpha 0 turns it off) (ADR-1616).
 - Conversation Auto Advance waits for a line's `#voice` recording to finish before moving on (ADR-1615).
 - Traffic: `TrafficNetwork.brake_for_bodies` makes cars brake for moving physics bodies in their lane, without needing a `TrafficObstacle`. They are sized from the body's collider, and static bodies, triggers and the cars' own bodies are skipped (ADR-1614).

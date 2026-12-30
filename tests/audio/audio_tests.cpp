@@ -75,6 +75,36 @@ scene::Entity add_source(scene::Scene& s, const char* clip, bool spatial, math::
 
 } // namespace
 
+TEST_CASE("audio: the mixer profile times every block and resets (ADR-1617)") {
+    const auto dir = temp_dir("mixprofile");
+    auto a = make_engine(dir);
+    auto st = a->stats();
+    CHECK(st.mix_blocks == 0);
+    CHECK(st.mix_ms_peak == 0.0);
+    for (int i = 0; i < 5; ++i) (void)mix(*a, 480);
+    (void)mix(*a, 960);
+    st = a->stats();
+    CHECK(st.mix_blocks == 6);
+    CHECK(st.mix_frames == 5 * 480 + 960);
+    CHECK(st.mix_ms_last > 0.0);
+    CHECK(st.mix_ms_peak >= st.mix_ms_last);
+    CHECK(st.mix_ms_peak >= st.mix_ms_mean);
+    CHECK(st.mix_ms_mean > 0.0);
+    // Load is mix time over play time: 960 frames at the engine rate play for 960 / rate s.
+    CHECK(st.mix_load == doctest::Approx(st.mix_ms_last * 1e-3 * a->sample_rate() / 960.0));
+    CHECK(st.mix_load_peak >= st.mix_load);
+    CHECK(st.mix_load < 1.0); // a silent mix keeps up easily
+    a->reset_mix_profile();
+    st = a->stats();
+    CHECK(st.mix_blocks == 0);
+    CHECK(st.mix_frames == 0);
+    CHECK(st.mix_ms_peak == 0.0);
+    CHECK(st.mix_load == 0.0);
+    CHECK(st.mix_load_peak == 0.0);
+    (void)mix(*a, 480);
+    CHECK(a->stats().mix_blocks == 1);
+}
+
 TEST_CASE("audio: bus names round-trip") {
     for (std::size_t i = 0; i < audio::kBusCount; ++i) {
         const auto b = static_cast<audio::Bus>(i);

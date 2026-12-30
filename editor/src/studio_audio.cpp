@@ -67,6 +67,14 @@ void Editor::draw_audio_mixer() {
     // Wrapped on its own line: next to the status dot it ran past a docked panel's edge.
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("%u playing  |  %u mixed  |  %u waiting  |  %u one-shots", st.playing, st.real, st.virtual_voices, st.one_shots);
+    // Mixer profile (ADR-1617): time per block and how much of the block's play time it uses.
+    if (st.mix_blocks > 0) {
+        ImGui::TextWrapped("Mix %.2f ms (mean %.2f, peak %.2f)  |  load %.0f%% (peak %.0f%%)", st.mix_ms_last, st.mix_ms_mean, st.mix_ms_peak,
+                           st.mix_load * 100.0, st.mix_load_peak * 100.0);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Time the mixer spends on each audio block. Load is that time over the block's play time; near 100%% the sound breaks up. Click to reset the peaks.");
+        if (ImGui::IsItemClicked()) a->reset_mix_profile();
+    }
     ImGui::PopStyleColor();
 
     // Channel strips.

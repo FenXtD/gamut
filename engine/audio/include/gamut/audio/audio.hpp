@@ -183,6 +183,17 @@ struct AudioStats {
     // ADR-0565: decoded (non-streamed) clips held by a voice, one-shot or preload, and their size.
     std::uint32_t resident_clips{0};
     std::uint64_t decoded_bytes{0};
+    // ADR-1617: mixer profiling. Time spent mixing each block on the audio thread (or in
+    // render() without a device): the last block, the mean and the peak since reset_mix_profile(),
+    // in milliseconds, and `mix_load`, the last block's mix time over its play time (1 = the mixer
+    // only just keeps up; above 1 the output glitches).
+    std::uint64_t mix_blocks{0};
+    std::uint64_t mix_frames{0};
+    double mix_ms_last{0};
+    double mix_ms_mean{0};
+    double mix_ms_peak{0};
+    double mix_load{0};
+    double mix_load_peak{0};
 };
 
 // One decoded clip held in memory (AudioEngine::clip_memory, ADR-0565).
@@ -353,6 +364,8 @@ public:
     std::size_t render(float* out, std::size_t frames);
 
     [[nodiscard]] AudioStats stats() const;
+    // Clears the mixer profile counters and peaks in stats() (ADR-1617).
+    void reset_mix_profile() noexcept;
     // Decoded clips currently held, largest first (memory profiler, ADR-0565).
     [[nodiscard]] std::vector<ClipMemory> clip_memory() const;
     // ADR-1235: the level measured for a decoded clip once it has been opened (loudest 50 ms as

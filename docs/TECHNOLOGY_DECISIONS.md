@@ -17891,3 +17891,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** A gameui test sets spans for a two-line link and a one-line link. It checks that there is no fill with the pointer away, two fills while over the two-line link, one over the other link, and none when the alpha is 0 or the pointer leaves. Every fill is queued before the text item and has no border. The schema exposes `link_hover`. The ADR-1461 navigation test, which counts focus rings, still passes.
 
 **Consequences:** Links read as clickable on every canvas. The text colour does not change on hover, and the fill follows last frame's spans, so it is one frame behind a moving layout, as the focus ring is.
+
+### ADR-1617: Audio mixer profiling
+
+**Status:** Accepted
+
+**Context:** Nothing measured the cost of audio. The convolution reverb (ADR-1297), voice budgets and effects all add work on the audio thread, but a game could only find out it was too much when the sound began to crackle. The limitations listed "no audio profiling".
+
+**Decision:** Every block the engine mixes is timed with `steady_clock`. This covers blocks pulled by the output device and blocks pulled by `render()` when there is no device. The timings go into lock-free counters (`MixProfile`: blocks, frames, total, last and peak in nanoseconds, peak load). `AudioStats` reports `mix_blocks`, `mix_frames`, `mix_ms_last`, `mix_ms_mean`, `mix_ms_peak`, `mix_load` (the last block's mix time over its play time) and `mix_load_peak`. `AudioEngine::reset_mix_profile()` clears them. With a device, Gamut installs its own miniaudio `dataCallback` that calls `ma_engine_read_pcm_frames` inside the timer, as the built-in callback does. It finds the profile through the engine's `pProcessUserData`, which is otherwise unused. The Studio Audio Mixer shows a line with the timings, and clicking it resets the peaks.
+
+**Alternatives considered:** A profiler zone on the audio thread would only show up in captures and would not give a running load figure. Per-node timing through miniaudio's node graph would need hooks inside miniaudio. Measuring the time between callbacks gives the device period, not the work done.
+
+**Evidence:** An audio test renders five 480-frame blocks and one 960-frame block on the null-device engine. It checks six blocks and 3360 frames, positive last and mean times, a peak at or above both, a load equal to mix time × rate / frames, and a silent mix staying below a load of 1. After a reset every counter is zero, and one more block counts as one. The full audio suite passes, and the Studio panel object compiles.
+
+**Consequences:** Games and the Studio can see the cost of the audio thread and its peaks. There is no breakdown by bus, effect or voice. The figures are wall-clock time, so a preempted audio thread reads as a slow mix.

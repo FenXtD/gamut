@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -413,8 +414,41 @@ ma_node_vtable kReverbVtable{reverb_process, nullptr, 1, 1, MA_NODE_FLAG_CONTINU
 // roughly the same loudness at the same send (ADR-1297).
 constexpr double kImpulseEnergy = 0.17;
 
+// Mixer profile (ADR-1617), written by the audio thread and read by stats(). Times in ns.
+struct MixProfile {
+    std::atomic<std::uint64_t> blocks{0}, frames{0}, total_ns{0}, last_ns{0}, peak_ns{0};
+    std::atomic<std::uint32_t> last_frames{0};
+    std::atomic<double> peak_load{0};
+    void record(std::uint64_t ns, std::uint32_t n, std::uint32_t rate) noexcept {
+        blocks.fetch_add(1, std::memory_order_relaxed);
+        frames.fetch_add(n, std::memory_order_relaxed);
+        total_ns.fetch_add(ns, std::memory_order_relaxed);
+        last_ns.store(ns, std::memory_order_relaxed);
+        last_frames.store(n, std::memory_order_relaxed);
+        std::uint64_t p = peak_ns.load(std::memory_order_relaxed);
+        while (ns > p && !peak_ns.compare_exchange_weak(p, ns, std::memory_order_relaxed)) {}
+        if (n > 0 && rate > 0) {
+            const double load = static_cast<double>(ns) * 1e-9 * rate / n;
+            double pl = peak_load.load(std::memory_order_relaxed);
+            while (load > pl && !peak_load.compare_exchange_weak(pl, load, std::memory_order_relaxed)) {}
+        }
+    }
+};
+
+// Reads one block from the engine and times it.
+static ma_uint64 timed_read(ma_engine* engine, MixProfile& prof, void* out, ma_uint64 frames) {
+    const auto t0 = std::chrono::steady_clock::now();
+    ma_uint64 read = 0;
+    const ma_result r = ma_engine_read_pcm_frames(engine, out, frames, &read);
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    if (r == MA_SUCCESS)
+        prof.record(static_cast<std::uint64_t>(std::max<std::int64_t>(ns, 0)), static_cast<std::uint32_t>(frames), ma_engine_get_sample_rate(engine));
+    return r == MA_SUCCESS ? read : 0;
+}
+
 struct AudioEngine::Impl {
     EngineOptions options;
+    MixProfile mix; // ADR-1617
     Microphone mic; // ADR-0393: opened only on request
     PackVfs vfs; // outlives `engine` (uninitialized explicitly in ~AudioEngine)
     ma_engine engine{};
@@ -1496,6 +1530,14 @@ Result<std::unique_ptr<AudioEngine>> AudioEngine::create(const EngineOptions& op
     impl->volume.fill(1.0f);
     ma_engine_config cfg = ma_engine_config_init();
     cfg.pResourceManagerVFS = reinterpret_cast<ma_vfs*>(&impl->vfs);
+    // The device callback times each block (ADR-1617). miniaudio passes the engine as the
+    // device's user data; the profile is found through the engine's process user data, which
+    // is otherwise unused (no onProcess callback is set).
+    cfg.pProcessUserData = &impl->mix;
+    cfg.dataCallback = [](ma_device* dev, void* out, const void*, ma_uint32 frames) {
+        auto* engine = static_cast<ma_engine*>(dev->pUserData);
+        (void)timed_read(engine, *static_cast<MixProfile*>(engine->pProcessUserData), out, frames);
+    };
     cfg.channels = std::clamp<std::uint32_t>(options.channels, 1, 8);
     cfg.sampleRate = std::clamp<std::uint32_t>(options.sample_rate, 8000, 192000);
     ma_result r = MA_ERROR;
@@ -1932,9 +1974,14 @@ bool AudioEngine::reverb_convolving() const noexcept { return impl_->reverb_node
 
 std::size_t AudioEngine::render(float* out, std::size_t frames) {
     if (impl_->device || !out || frames == 0) return 0;
-    ma_uint64 read = 0;
-    if (ma_engine_read_pcm_frames(&impl_->engine, out, frames, &read) != MA_SUCCESS) return 0;
-    return static_cast<std::size_t>(read);
+    return static_cast<std::size_t>(timed_read(&impl_->engine, impl_->mix, out, frames));
+}
+
+void AudioEngine::reset_mix_profile() noexcept {
+    auto& m = impl_->mix;
+    for (auto* a : {&m.blocks, &m.frames, &m.total_ns, &m.last_ns, &m.peak_ns}) a->store(0, std::memory_order_relaxed);
+    m.last_frames.store(0, std::memory_order_relaxed);
+    m.peak_load.store(0, std::memory_order_relaxed);
 }
 
 AudioStats AudioEngine::stats() const {
@@ -1956,6 +2003,18 @@ AudioStats AudioEngine::stats() const {
     st.virtualised = impl_->virtualised;
     st.clips_loaded = static_cast<std::uint32_t>(impl_->loaded.size());
     st.load_errors = impl_->load_errors;
+    {
+        const auto& m = impl_->mix;
+        st.mix_blocks = m.blocks.load(std::memory_order_relaxed);
+        st.mix_frames = m.frames.load(std::memory_order_relaxed);
+        st.mix_ms_last = static_cast<double>(m.last_ns.load(std::memory_order_relaxed)) * 1e-6;
+        st.mix_ms_peak = static_cast<double>(m.peak_ns.load(std::memory_order_relaxed)) * 1e-6;
+        st.mix_ms_mean = st.mix_blocks ? static_cast<double>(m.total_ns.load(std::memory_order_relaxed)) * 1e-6 / static_cast<double>(st.mix_blocks) : 0.0;
+        const std::uint32_t lf = m.last_frames.load(std::memory_order_relaxed);
+        const std::uint32_t rate = ma_engine_get_sample_rate(&impl_->engine);
+        st.mix_load = lf && rate ? st.mix_ms_last * 1e-3 * rate / lf : 0.0;
+        st.mix_load_peak = m.peak_load.load(std::memory_order_relaxed);
+    }
     for (const auto& c : clip_memory()) {
         ++st.resident_clips;
         st.decoded_bytes += c.bytes;
