@@ -451,7 +451,7 @@ public:
             const float present = rnd();
             if (present > 0.28f - 0.2f * mix.large) {
                 const float own = 0.55f + 0.9f * rnd() * rnd();
-                const float big = mix.large > 0 && rnd() < 0.5f * mix.large ? 1.6f : 1.0f;
+                const float big = mix.large > 0 && rnd() < 0.5f * mix.large ? 1.3f : 1.0f; // ADR-1610: was 1.6, orange craters on the nose
                 const float r = 0.085f * mix.size * own * big * (1.0f - 0.35f * thin); // core radius mm
                 const float re = std::max(r, 0.6f * fmm);
                 const float x = P.f1 / re;
@@ -513,7 +513,7 @@ public:
         }
         // The large sebaceous pores (0.9 mm apart) still resolve at about 0.45 mm texels, so a
         // 2048 body atlas keeps them on the nose and beside it.
-        if (const float fq = smooth(2.0f, 4.0f, 1.8f / fmm); fq > 0) pore += 1.25f * mix.large * scatter(0.9f, 0.15f * vary, 0xB16u, fq) * vary;
+        if (const float fq = smooth(2.0f, 4.0f, 1.8f / fmm); fq > 0) pore += 0.7f * mix.large * scatter(0.9f, 0.15f * vary, 0xB16u, fq) * vary;
         const float lines = fl * (std::abs(n_(pm * (1 / 2.4f) + Vec3{41, 7, 3})) - 0.25f);
         // The skin-line network: zero crossings of two anisotropic noises make thin grooves that
         // meet in small polygons (0.3-1 mm across), the plateaus the pores sit in.
@@ -701,7 +701,7 @@ public:
         // Broken capillaries and small red spots around the nose and on the cheeks.
         const float spot = smooth(0.55f, 0.75f, m_(pm * (1 / 2.2f) + Vec3{13, 17, 19})) *
                            clamp01(f.nose + 0.6f * f.cheek + 0.3f * f.chin);
-        c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.98f, 0.80f, 0.82f}, 0.5f * spot * (1.0f - 0.6f * clamp01(look_.tone))));
+        c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.98f, 0.80f, 0.82f}, 0.2f * spot * /* ADR-1610: was 0.5, an orange-red rash of dots on the nose */ (1.0f - 0.6f * clamp01(look_.tone))));
         // Beard shadow: shaved follicles read as a blue-grey cast plus dark dots ~0.8 mm apart.
         float follicle = 0;
         if (look_.stubble > 0 && f.beard > 0) {
@@ -757,7 +757,7 @@ public:
         if (f.lip > 0) {
             // ADR-1581: rosier (more blue against the skin's own warm base; was 0.80, 0.48, 0.50,
             // which turned salmon-orange on a warm base), and the colour furrows vertical (no z).
-            const Vec3 lip = mul(base_, Vec3{0.80f, 0.50f, 0.60f}) * (1.0f - 0.15f * clamp01(look_.tone));
+            const Vec3 lip = mul(base_, Vec3{0.76f, 0.40f, 0.46f}) /* ADR-1610: was 0.80/0.50/0.60, the lit lower lip read skin-salmon */ * (1.0f - 0.15f * clamp01(look_.tone));
             const float furrow = 0.06f * n_(pm.x * 1.6f, pm.y * 0.25f, 0.0f);
             c = lerp(c, lip * (1.0f + furrow), f.lip);
         }
@@ -792,7 +792,9 @@ public:
         // Pores read darker (cavity), the large sebaceous ones on the nose a little more. ADR-1567:
         // 12 % on the face (it was 4.5 %, under the eye's threshold, so the albedo showed no pores
         // at all; a cross-polarised scan's pores and furrows are 10-25 % darker than the plateaus).
-        const float cavity = 1.0f - (0.02f + 0.12f * f.face) * pore;
+        // ADR-1610: half as dark on the nose, whose sparse 0.9 mm sebaceous pits read as an orange rash
+        // of separate dots; their relief still shades them.
+        const float cavity = 1.0f - (0.02f + 0.12f * f.face) * pore * (1.0f - 0.5f * clamp01(f.nose * 1.3f));
         c = c * cavity;
         // ADR-1510: fine pigment variation and small imperfections, kept faint so the skin stays
         // clean: melanin speckle at 1-2 mm, a few flat pale-brown macules (1-2 mm), a pinker alar
@@ -819,7 +821,7 @@ public:
             rough = lerp(rough, 0.30f, clamp01(look_.sheen) * oily);
             rough = lerp(rough, 0.48f, 0.5f * clamp01(look_.sheen) * f.face * (1.0f - oily));
         }
-        rough = lerp(rough, 0.45f, f.lip);      // moist lips (ADR-1581: 0.45, was 0.38, a plastic sheen)
+        rough = lerp(rough, 0.52f, f.lip);      // moist lips (ADR-1581: 0.45, was 0.38, a plastic sheen; ADR-1610: 0.52, the broad sheen washed the lower lip out)
         rough = lerp(rough, 0.38f - 0.2f * clamp01(mk.gloss), clamp01(mk.lipstick + mk.gloss) * f.lip);
         rough = lerp(rough, 0.45f, liner);
         rough = lerp(rough, 0.52f, f.under_eye);

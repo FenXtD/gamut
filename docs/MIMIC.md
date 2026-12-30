@@ -1058,6 +1058,8 @@ and animation export.
   are 0.17 mm at the root with less curl; the
   tear line and caruncle are simple geometry; no plica. The eye occlusion
   fades in three steps (three translucent bands), not continuously.
+- Lips are base x (0.76, 0.40, 0.46) at roughness 0.52; the large nose pores are shallow enough to read as
+  texture, not dots. Closed lips can leave a hairline gap that shows the teeth (ADR-1610).
 - Upper lashes leave 0.1 rad below the eyeball radial and curl 0.45 rad, so from the front they read as a
   short dense fringe; the strip between lid and globe is a dark matte shadow, but the millimetre gap itself
   remains (ADR-1602). The leading woman preset tapers the lower face with head components 6, 8 and 12 (ADR-1601).

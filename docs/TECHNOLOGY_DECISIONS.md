@@ -17794,3 +17794,16 @@ Consequences: Mascara still scales from the new, shorter base. A gap of about a 
 **Evidence:** A behaviour test offers nine choices. It checks the first six, that moving down to the eighth scrolls the window by two, that moving up inside the window does not scroll it, that the window follows the selection past the top, that wrapping to the last choice shows it, and the "(1/9)" and "(8/9)" counters. Picking the ninth choice fires `dialogue_choice` with choice 9. The existing conversation tests still pass.
 
 **Consequences:** Long menus work in both the built-in and the authored boxes. The cursor is still a "> " text prefix, and there is no scroll-bar part.
+### ADR-1610: MIMIC skin: redder, more matte lips and quieter nose pores
+
+Status: Accepted
+
+Context: In mouth and nose close-ups of the leading woman, the lower lip read as a pale salmon slab: its median colour was (222, 160, 136), a red-to-green ratio of 1.39 against 1.17 for the chin and 1.72 for the shadowed upper lip, because it faces the key light and its broad roughness-0.45 sheen washed it out. The nose carried a scatter of discrete orange dots about a millimetre across. Renders with freckles off, with the capillary spots cut and with the albedo cavity halved left the dots in place; a render without normal maps removed them, so they were the large sebaceous pores' relief (the cellular layer's 1.6x pits and the 0.9 mm scatter at weight 1.25) shading as craters.
+
+Decision: The vermilion is base x (0.76, 0.40, 0.46) (was 0.80, 0.50, 0.60) at roughness 0.52 (was 0.45). Large-pore pits are 1.3x (was 1.6x) in the cellular layer and the 0.9 mm scatter weighs 0.7 (was 1.25). The pore albedo cavity is halved on the nose, and the red capillary spots around the nose and cheeks are 20 % (was 50 %).
+
+Alternatives considered: Removing the large pores (the nose would lose the texture a real one has); denser, smaller nose pores (changes the pore layout other ADR-1510 and ADR-1567 tuning depends on).
+
+Evidence: Mouth crops before and after: lower lip (222, 160, 136) -> (220, 146, 118), upper (203, 118, 92) -> (196, 103, 81). Nose crops before and after show fine texture in place of the orange dots. The full gamut_anatomy_tests suite passes.
+
+Consequences: The lower lip still lacks volume shading, and a hairline gap between the closed lips shows the teeth as a thin white line.
