@@ -262,6 +262,7 @@ struct ScriptHost::Impl {
             Entity player;
             float shown{0};            // characters typed out so far
             float held{0};             // seconds the fully typed line has been shown (auto_advance)
+            float voice_left{0};       // seconds of the line's #voice clip still to play (ADR-1615)
             int selected{0};           // highlighted choice
             int first_choice{0};       // first choice in the box's slots when they scroll (ADR-1609)
             float prev_move{0};        // move_y last frame, for one step per push

@@ -206,7 +206,7 @@ movement, looking, jumping, shooting and its own scripts' input are held (untick
 let it walk during the conversation).
 
 Set **Auto Advance** to a number of seconds and each line, once typed out, moves on by itself after
-that long (E still skips ahead); choices always wait for the player. Narrators, barks
+that long (E still skips ahead); a line with a `#voice=` recording also waits until the clip has finished, so spoken narration is never cut off. Choices always wait for the player. Narrators, barks
 and briefings use it: the Dungeon Crawler demo's Keeper ([`dungeon_crawler`](https://github.com/FenXtD/gamut-demo-projects/tree/main/dungeon_crawler)) briefs the
 hero on every floor with `keeper:talk()` and Auto Advance, so the headless autoplay never waits.
 

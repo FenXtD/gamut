@@ -2862,6 +2862,10 @@ void conversations(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
             }
             t.speaker = sp;
             ++t.line_serial;
+            // Auto Advance waits for the line's recording to finish (ADR-1615).
+            t.voice_left = 0;
+            if (const std::string_view voice = line.tag("voice"); !voice.empty() && cfg.auto_advance > 0)
+                if (const auto* venv = voice_envelope(h, sp.is_null() ? tr : sp, std::string(voice))) t.voice_left = venv->duration();
             if (cfg.gaze) look_at_speaker(s, t, tr, sp);
             if (!sp.is_null()) {
                 float duration = 0;
@@ -2967,6 +2971,7 @@ void conversations(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
             case gameplay::DialogueState::Line: {
                 const float total = static_cast<float>(utf8_length(t.runner->line().text));
                 if (t.shown < total) t.shown += dt * cfg.text_speed;
+                t.voice_left = std::max(0.0f, t.voice_left - dt);
                 if (confirm) {
                     if (t.shown < total) {
                         t.shown = total; // first press finishes the typing
@@ -2976,7 +2981,7 @@ void conversations(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
                     }
                 } else if (cfg.auto_advance > 0 && t.shown >= total) { // ADR-1337
                     t.held += dt;
-                    if (t.held >= cfg.auto_advance) {
+                    if (t.held >= cfg.auto_advance && t.voice_left <= 0) { // and the #voice clip has ended (ADR-1615)
                         t.runner->advance();
                         settle(true);
                     }

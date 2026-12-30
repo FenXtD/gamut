@@ -17863,3 +17863,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** A traffic test puts a 2 m crate on a lane with the option on. The car stops 3.4 m short of the crate's centre (beyond its 1.41 m half diagonal) and does not count its own kinematic chassis. A kinematic crate also stops it. With the option off, with a static crate, or with a trigger crate, the car drives through. The schema has the field. The full traffic suite passes.
 
 **Consequences:** Physics props block traffic with one tick box. Bodies are circles on the ground, so a long beam lying across the road blocks according to its half diagonal, not its shape. Every moving body is checked against every car's lane, the same cost as obstacles.
+
+### ADR-1615: Conversation Auto Advance waits for the line's voice clip
+
+**Status:** Accepted
+
+**Context:** `ConversationComponent::auto_advance` (ADR-1337) moved each typed-out line on after a fixed number of seconds. A recorded line (`#voice=`) longer than that was cut off by the next line's clip. Narrators had to set Auto Advance to the length of the longest recording, which made short lines drag.
+
+**Decision:** When a line starts and Auto Advance is on, the duration of its `#voice` clip is read from the voice envelope cache that lip sync already fills (decoded once per path) and stored as `Talk::voice_left`. It counts down while the line is shown. Auto Advance moves on only when the line is fully typed, `auto_advance` seconds have passed since then, and `voice_left` has reached zero. Pressing Interact still skips at once. Lines without a clip, and clips that cannot be read, keep the time-only behaviour.
+
+**Alternatives considered:** Asking the audio engine whether the one-shot is still playing would need a voice handle, would fail without an audio device (headless), and would end early when the voice is culled by distance. A separate "advance on voice end" option would add a setting that nobody wants turned off.
+
+**Evidence:** A behaviour test uses Auto Advance of 0.5 s and a 1.5 s WAV. The voiced line is still shown after 1 s and has moved on after 1.6 s. A plain line and a line whose clip is missing then move on after 0.5 s. The rest of the script suite passes, including the ADR-1337 Auto Advance test and the voice lip-sync test.
+
+**Consequences:** Voiced narration plays in full under Auto Advance. Lines still do not wait according to their text length, and Auto Advance never picks a choice.

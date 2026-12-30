@@ -2139,6 +2139,45 @@ TEST_CASE("behaviours: Conversation lines follow the locale through #id (ADR-041
     CHECK(text_of("Choice 2") == "   Bye."); // untranslated: as written
 }
 
+TEST_CASE("behaviours: Auto Advance waits for a line's #voice clip to finish (ADR-1615)") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    (void)g.player_2d({0, 0.6f});
+    constexpr std::uint32_t rate = 16000;
+    std::vector<float> pcm(rate * 3 / 2); // 1.5 s of voice
+    for (std::size_t i = 0; i < pcm.size(); ++i) pcm[i] = 0.5f * std::sin(2.0f * 3.14159265f * 200.0f * static_cast<float>(i) / rate);
+    std::filesystem::create_directories(g.project.root / "assets" / "voices");
+    REQUIRE(audio::write_wav(g.project.root / "assets" / "voices" / "long.wav", pcm.data(), pcm.size(), 1, rate).ok());
+    const Entity keeper = g.sprite("Keeper", {1, 0.5f});
+    auto& cv = g.scene.world().add<ConversationComponent>(keeper);
+    cv.script = "Keeper: Listen carefully. #voice=voices/long.wav\n"
+                "Keeper: Short.\n"
+                "Keeper: Gone. #voice=voices/missing.wav\n"
+                "Keeper: End.\n";
+    cv.text_speed = 0;
+    cv.press_to_talk = false;
+    cv.auto_advance = 0.5f;
+    const auto text = [&]() -> std::string {
+        const Entity root = g.scene.find_by_name("Dialogue (Conversation)");
+        if (root.is_null() || g.scene.children(root).empty()) return {};
+        const Entity b = g.scene.children(root).front();
+        if (!g.scene.world().get<gameui::UiRectComponent>(b)->visible) return {};
+        for (const Entity c : g.scene.children(b))
+            if (g.scene.world().get<scene::Name>(c)->value == "Text") return g.scene.world().get<gameui::UiTextComponent>(c)->text;
+        return {};
+    };
+    g.run(5);
+    REQUIRE(text() == "Listen carefully.");
+    g.run(60); // 1 s: past auto_advance, but the recording still plays
+    CHECK(text() == "Listen carefully.");
+    g.run(36); // past 1.5 s: it moves on
+    CHECK(text() == "Short.");
+    g.run(36); // a line without a voice keeps the plain 0.5 s
+    CHECK(text() == "Gone.");
+    g.run(36); // a missing clip does not hold the line either
+    CHECK(text() == "End.");
+}
+
 TEST_CASE("behaviours: a Conversation line with #voice= lip-syncs from the recording") {
     Game g;
     g.ground_2d({0, -0.5f}, {40, 1});
