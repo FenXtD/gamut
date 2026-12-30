@@ -39,8 +39,9 @@ struct DeviceClass {
 // one pool of RAM between the OS, the game's CPU heap and the GPU, and the OS kills a game that
 // grows too far, so on mobile the budget is a sixth of system RAM (256 MB to 1536 MB, in 64 MB
 // steps; 512 MB when RAM is unknown; three quarters of that at the Low tier) and texture mip
-// streaming is on. On desktop the budget stays unlimited and streaming stays as the project says,
-// so "auto" changes nothing there.
+// streaming is on. Desktop Intel and AMD integrated GPUs share system RAM too (ADR-1527): a quarter
+// of RAM (512 MB to 3072 MB; 1024 MB when unknown; three quarters at Low) with streaming on. Other
+// desktop GPUs stay unlimited and streaming stays as the project says.
 struct ResidencyPolicy {
     std::uint32_t budget_mb{0}; // 0 = unlimited
     bool mip_streaming{false};

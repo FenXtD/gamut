@@ -380,7 +380,8 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         ~DetachLoader() { cache.set_async_loading(nullptr); }
     } detach_loader{cache};
     // Residency budget (ADR-0088); "auto" (-1, ADR-0302) sizes it from a phone's RAM and turns
-    // texture streaming on there, and leaves desktop unlimited.
+    // texture streaming on there and on desktop integrated GPUs (ADR-1527), and leaves other
+    // desktops unlimited.
     std::size_t asset_budget_mb = static_cast<std::size_t>(std::max(proj->settings().asset_budget_mb, 0));
     bool texture_streaming = proj->settings().texture_streaming;
     if (proj->settings().asset_budget_mb < 0) {
@@ -392,7 +393,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         const render::ResidencyPolicy policy = render::residency_policy(profile, *tier);
         asset_budget_mb = policy.budget_mb;
         texture_streaming = texture_streaming || policy.mip_streaming;
-        if (mobile) GAMUT_LOG_INFO("player", "asset budget auto -> {}", policy.reason);
+        if (mobile || policy.budget_mb > 0) GAMUT_LOG_INFO("player", "asset budget auto -> {}", policy.reason);
     }
     if (asset_budget_mb > 0 || texture_streaming)
         cache.set_residency({.budget_bytes = asset_budget_mb << 20,

@@ -147,3 +147,29 @@ TEST_CASE("device class: weak desktop GPUs and dual-core CPUs get lower tiers (A
     DeviceProfile phone2{"vulkan (Adreno (TM) 750)", true, 8192, true, 2};
     CHECK(classify_device(phone2, QualityTier::Medium).tier == QualityTier::High);
 }
+
+TEST_CASE("residency policy: desktop integrated GPUs get a shared-RAM budget and streaming (ADR-1527)") {
+    const auto policy = [](const char* gpu, std::uint32_t ram, QualityTier tier = QualityTier::Medium) {
+        return residency_policy({gpu, false, ram, true}, tier);
+    };
+    const char* uhd = "vulkan (Intel(R) UHD Graphics 620)";
+    const char* apu = "vulkan (AMD Radeon Graphics (RADV RENOIR))";
+    const char* deck = "vulkan (AMD Custom GPU 0405 (RADV VANGOGH))";
+    CHECK(policy(uhd, 8192).budget_mb == 2048);
+    CHECK(policy(uhd, 4096).budget_mb == 1024);
+    CHECK(policy(uhd, 2048).budget_mb == 512);   // floor
+    CHECK(policy(uhd, 65536).budget_mb == 3072); // cap
+    CHECK(policy(uhd, 0).budget_mb == 1024);     // RAM unknown
+    CHECK(policy(uhd, 8192, QualityTier::Low).budget_mb == 1536);
+    CHECK(policy(uhd, 8192).mip_streaming);
+    CHECK(policy(apu, 16384).budget_mb == 3072);
+    CHECK(policy(deck, 16384).mip_streaming);
+    CHECK(policy("vulkan (Intel(R) Iris(R) Xe Graphics)", 8192).budget_mb == 2048);
+    CHECK(policy(uhd, 8192).reason.find("2048 MB asset budget") != std::string::npos);
+    for (std::uint32_t mb = 1024; mb <= 32768; mb += 1000) CHECK(policy(apu, mb).budget_mb % 64 == 0);
+    // Discrete and software GPUs keep no budget.
+    CHECK(policy("vulkan (NVIDIA GeForce GTX 1650)", 8192).budget_mb == 0);
+    CHECK(policy("vulkan (Intel(R) Arc(TM) B580 Graphics)", 8192).budget_mb == 0);
+    CHECK(policy("vulkan (llvmpipe (LLVM 15.0.7, 256 bits))", 4096).budget_mb == 0);
+    CHECK_FALSE(policy("vulkan (AMD Radeon RX 7800 XT (RADV NAVI32))", 8192).mip_streaming);
+}

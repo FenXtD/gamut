@@ -249,7 +249,21 @@ DeviceClass classify_device(const DeviceProfile& device, QualityTier fallback) {
 ResidencyPolicy residency_policy(const DeviceProfile& device, QualityTier tier) {
     ResidencyPolicy out;
     if (!device.mobile) {
-        out.reason = "desktop: no asset budget";
+        // ADR-1527: Intel and AMD integrated GPUs have no video memory of their own; textures come
+        // out of the same system RAM as the game and the OS, so they get a budget like a phone's.
+        const GpuFamily family = classify_device(device, tier).family;
+        if (family != GpuFamily::IntelIntegrated && family != GpuFamily::AmdIntegrated) {
+            out.reason = "desktop: no asset budget";
+            return out;
+        }
+        std::uint32_t mb = device.ram_mb > 0 ? std::clamp<std::uint32_t>(device.ram_mb / 4u, 512u, 3072u) : 1024u;
+        if (tier == QualityTier::Low) mb = mb * 3u / 4u;
+        mb = mb / 64u * 64u;
+        out.budget_mb = mb;
+        out.mip_streaming = true;
+        out.reason = device.ram_mb > 0
+                         ? std::format("integrated GPU with {} MB shared RAM: {} MB asset budget, texture streaming on", device.ram_mb, mb)
+                         : std::format("integrated GPU, RAM unknown: {} MB asset budget, texture streaming on", mb);
         return out;
     }
     std::uint32_t mb = device.ram_mb > 0 ? std::clamp<std::uint32_t>(device.ram_mb / 6u, 256u, 1536u) : 512u;
