@@ -48,6 +48,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -214,6 +215,17 @@ struct CurveChannel {
     [[nodiscard]] std::optional<std::pair<float, float>> range() const noexcept;
     bool operator==(const CurveChannel&) const = default;
 };
+
+// Handle weights for several keys at once (ADR-1587). `in` sets the arriving handle of each key
+// whose previous segment is Cubic, `out` the leaving handle of each key whose own segment is
+// Cubic and has a next key; other sides, and a side left nullopt, keep their weight. Weights are
+// clamped to [0.01, 1]; returns how many keys changed (0 for out-of-range indices or non-finite
+// weights, which change nothing).
+std::size_t set_curve_key_weights(CurveChannel& channel, std::span<const std::size_t> keys, std::optional<float> in,
+                                  std::optional<float> out);
+// Whether key `i` has a weightable arriving / leaving cubic handle.
+[[nodiscard]] bool curve_key_has_in_handle(const CurveChannel& channel, std::size_t i) noexcept;
+[[nodiscard]] bool curve_key_has_out_handle(const CurveChannel& channel, std::size_t i) noexcept;
 
 class Curve {
 public:

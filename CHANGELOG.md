@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the Curve Editor sets In and Out handle weights (and Unweight) for every selected key at once; `gameplay::set_curve_key_weights` does it for tools (ADR-1587).
 - Studio: Data Table Editor `color` and `rgba` cells get a swatch with a colour picker, written back in the cell's own hex or linear-number style; `gameplay::format_data_color` formats colours as cell text (ADR-1585).
 - MIMIC brows: 0.13 mm matte hairs over a denser, softer skin under-tone, so brows read as a solid band rather than speckle (ADR-1586).
 - Game UI: `UiRect.grow_with_text` (`height`, `width`, `both`) grows an element's fixed size with the accessibility text scale, and UiLayout lists reflow around the taller rows (ADR-1584).

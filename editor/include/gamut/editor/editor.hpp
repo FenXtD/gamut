@@ -3255,6 +3255,11 @@ public:
     // the field edit in progress (a drag of the key bar). Refused for non-finite slopes.
     Status curve_set_keys_slopes(std::size_t channel, const std::vector<std::size_t>& keys, std::optional<float> in, std::optional<float> out,
                                  bool merge = false);
+    // Sets the in and/or out handle weight of several keys (ADR-1587) through
+    // gameplay::set_curve_key_weights: only cubic sides change, weights clamp to [0.01, 1]. Undo
+    // and `merge` as for slopes. Refused for non-finite weights.
+    Status curve_set_keys_weights(std::size_t channel, const std::vector<std::size_t>& keys, std::optional<float> in,
+                                  std::optional<float> out, bool merge = false);
     // Opens a result: scripts and shaders in the Script Editor (or code editor) at the match,
     // assets in the Assets panel.
     Status open_find_result(const text_search::Match& m);

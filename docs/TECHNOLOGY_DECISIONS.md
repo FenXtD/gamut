@@ -17472,3 +17472,18 @@ Alternatives considered: More hairs (changes the pinned 2 x 650 x 6 x 3 index co
 Evidence: Portrait crops before and after (same camera and light) show the brow as a continuous dark-brown band with a soft fill instead of separated dots; darkest-2 % brow pixels are dark brown (85, 61, 48), not grey. The full gamut_anatomy_tests suite passes.
 
 Consequences: Thin, sparse brows (density well under 1) read slightly heavier than before. Brow shape is still the same arched groom for every preset; flat, straight brows such as the reference's need a brow-style control.
+
+### ADR-1587: Handle weights for several curve keys
+
+Status: Accepted
+
+Context: The Curve Editor set time, value, segment, tangent (ADR-1308) and slopes (ADR-1450) for a multi-key selection, but weighted handles (ADR-1373) could only be set one key at a time, so giving a row of keys the same ease meant selecting and typing each one.
+
+Decision: `gameplay::set_curve_key_weights(channel, keys, in, out)` sets the arriving weight of each listed key whose previous segment is Cubic and the leaving weight of each key whose own segment is Cubic and has a next key (`curve_key_has_in_handle` / `curve_key_has_out_handle`); other sides, a side left nullopt, duplicate and out-of-range indices are left alone, weights clamp to [0.01, 1] and non-finite input changes nothing. `Editor::curve_set_keys_weights` wraps it with one undo step (or merged into the field drag in progress, like slopes). The multi-key bar shows In weight and Out weight (the primary key's, else the first selected key with that side) and Unweight when a selected cubic side is weighted.
+
+Alternatives considered: Offsetting each key's weight by the change (weights are fractions in (0, 1], so offsets clip unevenly and are harder to reason about than one value, matching the ADR-1450 choice for slopes); weighting non-cubic sides as well (they have no handle, so the number would be invisible until the segment turns cubic).
+
+Evidence: tests/gameplay/curve_tests.cpp "handle weights for several keys at once" covers which sides have handles, one call over mixed segments, one side only, clamping, no-op, out-of-range and NaN input and that the curve stays valid. tests/editor/studio_ux_c_tests.cpp extends the multi-key Curve Editor case with weights, undo, merged drags and drawing the bar (compiled locally; the editor test binary is run by CI).
+
+Consequences: One number for all selected keys; per-key relative edits still go one key at a time.
+

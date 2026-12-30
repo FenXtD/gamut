@@ -1885,6 +1885,27 @@ TEST_CASE("studio curve editor: several keys are selected, moved, deleted and pa
         CHECK_FALSE(h.ed->curve_set_keys_slopes(0, {1}, std::numeric_limits<float>::quiet_NaN(), std::nullopt).ok());
         CHECK_FALSE(h.ed->curve_set_keys_slopes(0, {}, 1.0f, std::nullopt).ok());
         CHECK_FALSE(h.ed->curve_set_keys_slopes(9, {0}, 1.0f, std::nullopt).ok());
+        // Handle weights for several keys (ADR-1587): cubic sides only, one undo step.
+        REQUIRE(h.ed->curve_set_keys_interp(0, {1, 2, 3}, gameplay::CurveInterp::Cubic).ok());
+        REQUIRE(h.ed->curve_set_keys_weights(0, {2, 3}, 0.6f, 0.2f).ok());
+        CHECK(keys()[2].in_weight == 0.6f);
+        CHECK(keys()[3].in_weight == 0.6f);
+        CHECK(keys()[2].out_weight == 0.2f);
+        CHECK(keys()[3].out_weight == 0.2f);
+        REQUIRE(h.ed->undo_curve());
+        CHECK(keys()[2].in_weight == gameplay::kCurveDefaultWeight);
+        h.frames(1); // ends the merged slope edit above
+        REQUIRE(h.ed->curve_set_keys_weights(0, {2, 3}, std::nullopt, 0.5f, true).ok());
+        REQUIRE(h.ed->curve_set_keys_weights(0, {2, 3}, std::nullopt, 0.7f, true).ok());
+        CHECK(keys()[3].out_weight == 0.7f);
+        h.ed->curve_select_keys({2, 3});
+        h.frames(1); // the shared weight fields and Unweight draw
+        h.ed->curve_select_keys({});
+        REQUIRE(h.ed->undo_curve());
+        CHECK(keys()[3].out_weight == gameplay::kCurveDefaultWeight);
+        CHECK_FALSE(h.ed->curve_set_keys_weights(0, {2}, std::numeric_limits<float>::infinity(), std::nullopt).ok());
+        CHECK_FALSE(h.ed->curve_set_keys_weights(0, {}, 0.5f, std::nullopt).ok());
+        REQUIRE(h.ed->undo_curve()); // the Cubic segments
         // The key bar draws the shared fields for a mixed and an all-User selection.
         h.ed->curve_select_keys({1, 2, 3});
         h.frames(1);

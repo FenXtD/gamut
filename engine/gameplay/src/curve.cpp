@@ -784,4 +784,31 @@ Curve default_curve() {
     return c;
 }
 
+bool curve_key_has_in_handle(const CurveChannel& channel, std::size_t i) noexcept {
+    return i > 0 && i < channel.keys.size() && channel.keys[i - 1].interp == CurveInterp::Cubic;
+}
+
+bool curve_key_has_out_handle(const CurveChannel& channel, std::size_t i) noexcept {
+    return i + 1 < channel.keys.size() && channel.keys[i].interp == CurveInterp::Cubic;
+}
+
+std::size_t set_curve_key_weights(CurveChannel& channel, std::span<const std::size_t> keys, std::optional<float> in,
+                                  std::optional<float> out) {
+    if ((in && !std::isfinite(*in)) || (out && !std::isfinite(*out))) return 0;
+    const auto clamp_w = [](float w) { return std::clamp(w, 0.01f, 1.0f); };
+    std::size_t changed = 0;
+    for (std::size_t n = 0; n < keys.size(); ++n) {
+        const std::size_t i = keys[n];
+        if (i >= channel.keys.size()) continue;
+        if (std::find(keys.begin(), keys.begin() + static_cast<std::ptrdiff_t>(n), i) != keys.begin() + static_cast<std::ptrdiff_t>(n))
+            continue; // listed twice
+        CurveKey& k = channel.keys[i];
+        bool any = false;
+        if (in && curve_key_has_in_handle(channel, i) && k.in_weight != clamp_w(*in)) k.in_weight = clamp_w(*in), any = true;
+        if (out && curve_key_has_out_handle(channel, i) && k.out_weight != clamp_w(*out)) k.out_weight = clamp_w(*out), any = true;
+        changed += any ? 1 : 0;
+    }
+    return changed;
+}
+
 } // namespace gamut::gameplay

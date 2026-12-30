@@ -499,6 +499,21 @@ Status Editor::curve_set_keys_slopes(std::size_t channel, const std::vector<std:
     return {};
 }
 
+Status Editor::curve_set_keys_weights(std::size_t channel, const std::vector<std::size_t>& keys, std::optional<float> in,
+                                      std::optional<float> out, bool merge) {
+    if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
+    if ((in && !std::isfinite(*in)) || (out && !std::isfinite(*out))) return make_error(ErrorCode::InvalidArgument, "weights must be finite numbers");
+    CurveChannel& ch = cv_curve_->channels[channel];
+    const std::vector<std::size_t> sel = clean_keys(keys, ch.keys.size());
+    if (sel.empty()) return make_error(ErrorCode::InvalidArgument, "no keys to change");
+    CurveChannel probe = ch;
+    if (gameplay::set_curve_key_weights(probe, sel, in, out) == 0) return {};
+    if (!merge || !cv_field_edit_) cv_checkpoint();
+    if (merge) cv_field_edit_ = true;
+    ch = std::move(probe);
+    return {};
+}
+
 Status Editor::curve_remove_keys(std::size_t channel, const std::vector<std::size_t>& keys) {
     if (!cv_curve_ || channel >= cv_curve_->channels.size()) return make_error(ErrorCode::InvalidArgument, "no such channel");
     auto& list = cv_curve_->channels[channel].keys;
@@ -1146,6 +1161,40 @@ void Editor::draw_curve_editor() {
             if (ImGui::DragFloat("Out", &so, 0.01f, 0, 0, "%.3g"))
                 if (auto st = curve_set_keys_slopes(cv_channel_, cv_sel_, std::nullopt, so, true); !st) notify(st.error().message, true);
             kit::tooltip("Gives every selected key this leaving slope (the keys become Broken)");
+        }
+        // Handle weights for every selected key with a cubic side (ADR-1587); the fields show the
+        // primary key's (or the first selected key's that has the side).
+        const auto first_with = [&](bool in_side) -> std::optional<std::size_t> {
+            if (in_side ? gameplay::curve_key_has_in_handle(ch, *cv_key_) : gameplay::curve_key_has_out_handle(ch, *cv_key_)) return *cv_key_;
+            for (std::size_t i : cv_sel_)
+                if (in_side ? gameplay::curve_key_has_in_handle(ch, i) : gameplay::curve_key_has_out_handle(ch, i)) return i;
+            return std::nullopt;
+        };
+        const std::optional<std::size_t> win = first_with(true), wout = first_with(false);
+        if (win) {
+            float w = ch.keys[*win].in_weight;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(60);
+            if (ImGui::DragFloat("In weight", &w, 0.005f, 0.01f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+                if (auto st = curve_set_keys_weights(cv_channel_, cv_sel_, w, std::nullopt, true); !st) notify(st.error().message, true);
+            kit::tooltip("Gives every selected key with a cubic segment arriving this handle weight (1/3 is unweighted)");
+        }
+        if (wout) {
+            float w = ch.keys[*wout].out_weight;
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(60);
+            if (ImGui::DragFloat("Out weight", &w, 0.005f, 0.01f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+                if (auto st = curve_set_keys_weights(cv_channel_, cv_sel_, std::nullopt, w, true); !st) notify(st.error().message, true);
+            kit::tooltip("Gives every selected key with a cubic segment leaving this handle weight (1/3 is unweighted)");
+        }
+        if (std::ranges::any_of(cv_sel_, [&](std::size_t i) {
+                return (gameplay::curve_key_has_in_handle(ch, i) && ch.keys[i].in_weight != gameplay::kCurveDefaultWeight) ||
+                       (gameplay::curve_key_has_out_handle(ch, i) && ch.keys[i].out_weight != gameplay::kCurveDefaultWeight);
+            })) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Unweight"))
+                if (auto st = curve_set_keys_weights(cv_channel_, cv_sel_, gameplay::kCurveDefaultWeight, gameplay::kCurveDefaultWeight); !st)
+                    notify(st.error().message, true);
         }
         ImGui::SameLine();
         ImGui::TextColored(tk::kTextMuted, "%zu keys", cv_sel_.size());

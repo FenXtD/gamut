@@ -717,3 +717,47 @@ TEST_CASE("curve: back and elastic keys take an overshoot, amplitude and period 
         CHECK_FALSE(parse_curve(bad, "c.vcurve").ok());
     }
 }
+
+TEST_CASE("curve: handle weights for several keys at once (ADR-1587)") {
+    CurveChannel ch;
+    for (int i = 0; i < 5; ++i) {
+        CurveKey k;
+        k.time = static_cast<float>(i);
+        k.value = static_cast<float>(i % 2);
+        k.interp = i == 2 ? CurveInterp::Linear : CurveInterp::Cubic;
+        ch.keys.push_back(k);
+    }
+    CHECK_FALSE(curve_key_has_in_handle(ch, 0));
+    CHECK(curve_key_has_in_handle(ch, 1));
+    CHECK_FALSE(curve_key_has_in_handle(ch, 3)); // key 2 leaves linearly
+    CHECK(curve_key_has_out_handle(ch, 1));
+    CHECK_FALSE(curve_key_has_out_handle(ch, 2));
+    CHECK_FALSE(curve_key_has_out_handle(ch, 4)); // the last key leaves nowhere
+    const std::array<std::size_t, 6> keys{0, 1, 2, 3, 4, 3};
+    CHECK(set_curve_key_weights(ch, keys, 0.5f, 0.25f) == 5);
+    CHECK(ch.keys[0].in_weight == kCurveDefaultWeight);
+    CHECK(ch.keys[0].out_weight == 0.25f);
+    CHECK(ch.keys[1].in_weight == 0.5f);
+    CHECK(ch.keys[1].out_weight == 0.25f);
+    CHECK(ch.keys[2].in_weight == 0.5f);
+    CHECK(ch.keys[2].out_weight == kCurveDefaultWeight);
+    CHECK(ch.keys[3].in_weight == kCurveDefaultWeight);
+    CHECK(ch.keys[3].out_weight == 0.25f);
+    CHECK(ch.keys[4].in_weight == 0.5f);
+    CHECK(ch.keys[4].out_weight == kCurveDefaultWeight);
+    // One side only, clamping, nothing to change, bad input.
+    const std::array<std::size_t, 2> two{1, 3};
+    CHECK(set_curve_key_weights(ch, two, std::nullopt, 5.0f) == 2);
+    CHECK(ch.keys[1].out_weight == 1.0f);
+    CHECK(ch.keys[1].in_weight == 0.5f);
+    CHECK(set_curve_key_weights(ch, two, std::nullopt, 1.0f) == 0);
+    CHECK(set_curve_key_weights(ch, two, -1.0f, std::nullopt) == 1); // key 3 has no in handle
+    CHECK(ch.keys[1].in_weight == 0.01f);
+    const std::array<std::size_t, 1> far{99};
+    CHECK(set_curve_key_weights(ch, far, 0.5f, 0.5f) == 0);
+    CHECK(set_curve_key_weights(ch, two, std::nanf(""), 0.5f) == 0);
+    CHECK(ch.keys[3].out_weight == 1.0f);
+    Curve c;
+    c.channels.push_back(ch);
+    CHECK(c.problems().empty());
+}
