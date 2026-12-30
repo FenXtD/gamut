@@ -12,12 +12,17 @@
 #include "gamut/gameplay/spline.hpp"
 #include "gamut/particles/particles.hpp"
 #include "gamut/script/behaviours.hpp"
+#include "gamut/script/script.hpp"
+#include "gamut/core/fs.hpp"
 #include "gamut/runtime/scene_view.hpp"
 #include "gamut/ui/style.hpp"
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
+#include <cctype>
+#include <filesystem>
 #include <cmath>
 #include <unordered_set>
 
@@ -44,8 +49,34 @@ kit::Icon glyph(Editor::ViewportIconKind k) {
     case Editor::ViewportIconKind::Decal: return kit::Icon::Texture;
     case Editor::ViewportIconKind::FogVolume: return kit::Icon::Fog;
     case Editor::ViewportIconKind::Spline: return kit::Icon::Graph;
+    case Editor::ViewportIconKind::Script: return kit::Icon::Script;
+    case Editor::ViewportIconKind::Plugin: return kit::Icon::Gear;
     }
     return kit::Icon::Entity;
+}
+
+// Script-chosen glyphs (ADR-1628), in the order of Editor::viewport_icon_glyphs().
+struct NamedGlyph {
+    std::string_view name;
+    kit::Icon icon;
+};
+constexpr NamedGlyph kNamedGlyphs[] = {
+    {"script", kit::Icon::Script},     {"entity", kit::Icon::Entity},   {"cube", kit::Icon::Cube},
+    {"camera", kit::Icon::Camera},     {"light", kit::Icon::Light},     {"audio", kit::Icon::Audio},
+    {"particles", kit::Icon::Particles}, {"globe", kit::Icon::Globe},   {"focus", kit::Icon::Focus},
+    {"graph", kit::Icon::Graph},       {"physics", kit::Icon::Physics}, {"ui", kit::Icon::Ui},
+    {"info", kit::Icon::Info},         {"warning", kit::Icon::Warning}, {"eye", kit::Icon::Eye},
+    {"lock", kit::Icon::Lock},         {"network", kit::Icon::Network}, {"rocket", kit::Icon::Rocket},
+    {"animation", kit::Icon::Animation}, {"tree", kit::Icon::Tree},     {"terrain", kit::Icon::Terrain},
+    {"cloud", kit::Icon::Cloud},       {"rain", kit::Icon::Rain},       {"snow", kit::Icon::Snow},
+    {"moon", kit::Icon::Moon},         {"fog", kit::Icon::Fog},         {"gear", kit::Icon::Gear},
+};
+
+kit::Icon glyph(const Editor::ViewportIcon& ic) {
+    if (!ic.glyph.empty())
+        for (const NamedGlyph& g : kNamedGlyphs)
+            if (g.name == ic.glyph) return g.icon;
+    return glyph(ic.kind);
 }
 
 ImVec4 tint(Editor::ViewportIconKind k) {
@@ -58,6 +89,62 @@ ImVec4 tint(Editor::ViewportIconKind k) {
 }
 
 } // namespace
+
+std::span<const std::string_view> Editor::viewport_icon_glyphs() noexcept {
+    static const auto names = [] {
+        std::array<std::string_view, std::size(kNamedGlyphs)> out{};
+        for (std::size_t i = 0; i < out.size(); ++i) out[i] = kNamedGlyphs[i].name;
+        return out;
+    }();
+    return names;
+}
+
+std::string Editor::script_icon_directive(std::string_view source) {
+    int line = 0;
+    std::size_t pos = 0;
+    while (pos < source.size() && line++ < 30) {
+        std::size_t end = source.find('\n', pos);
+        if (end == std::string_view::npos) end = source.size();
+        std::string_view l = source.substr(pos, end - pos);
+        pos = end + 1;
+        while (!l.empty() && (l.front() == ' ' || l.front() == '\t')) l.remove_prefix(1);
+        if (!l.starts_with("--!icon")) continue;
+        l.remove_prefix(7);
+        if (l.empty() || (l.front() != ' ' && l.front() != '\t' && l.front() != ':' && l.front() != '=')) continue;
+        std::string name;
+        for (const char c : l) {
+            if (c == ' ' || c == '\t' || c == ':' || c == '=' || c == '"' || c == '\'') {
+                if (!name.empty()) break;
+                continue;
+            }
+            if (c == '\r') break;
+            name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        for (const NamedGlyph& g : kNamedGlyphs)
+            if (g.name == name) return name;
+        return {};
+    }
+    return {};
+}
+
+const std::string& Editor::script_icon(const std::string& script) {
+    static const std::string none;
+    if (script.empty() || !project_) return none;
+    std::error_code ec;
+    const std::filesystem::path file = project_->assets_dir() / script;
+    const auto stamp = std::filesystem::last_write_time(file, ec);
+    ScriptIconCache& c = script_icons_[script];
+    if (ec) {
+        c = {};
+        return c.glyph;
+    }
+    if (c.stamp != stamp) {
+        c.stamp = stamp;
+        c.glyph.clear();
+        if (auto text = fs::read_text(file)) c.glyph = script_icon_directive(*text);
+    }
+    return c.glyph;
+}
 
 std::vector<Editor::ViewportIcon> Editor::viewport_icons(math::Vec2 size) {
     std::vector<ViewportIcon> out;
@@ -79,6 +166,8 @@ std::vector<Editor::ViewportIcon> Editor::viewport_icons(math::Vec2 size) {
         else if (w.has<gameplay::DecalComponent>(e)) kind = ViewportIconKind::Decal;
         else if (w.has<gameplay::FogVolumeComponent>(e)) kind = ViewportIconKind::FogVolume;
         else if (w.has<gameplay::SplineComponent>(e)) kind = ViewportIconKind::Spline;
+        else if (w.has<script::ScriptComponent>(e)) kind = ViewportIconKind::Script;
+        else if (const auto* u = w.get<UnknownComponents>(e); u && !u->components.empty()) kind = ViewportIconKind::Plugin;
         else return;
         if (is_editor_hidden(e)) return;
         const math::Vec3 p = wt.matrix.transform_point({});
@@ -89,7 +178,9 @@ std::vector<Editor::ViewportIcon> Editor::viewport_icons(math::Vec2 size) {
         const Uuid id = s.uuid(e);
         if (id.is_nil()) return;
         const float scale = std::clamp(kFullSizeDistance / std::max(dist, 1e-3f), 0.0f, 1.0f);
-        out.push_back({id, kind, *px, kIconMin + (kIconMax - kIconMin) * scale, dist, p, false});
+        std::string chosen;
+        if (kind == ViewportIconKind::Script) chosen = script_icon(w.get<script::ScriptComponent>(e)->script);
+        out.push_back({id, kind, *px, kIconMin + (kIconMax - kIconMin) * scale, dist, p, false, std::move(chosen)});
     });
     std::ranges::sort(out, [](const ViewportIcon& a, const ViewportIcon& b) { return a.distance > b.distance; });
     // ADR-1502: re-test a bounded number of icons per call, round robin, and reuse the last
@@ -168,7 +259,7 @@ void Editor::draw_viewport_icons(math::Vec2 origin, math::Vec2 size) {
         dl->AddCircle(c, r, ImGui::GetColorU32(ui::with_alpha(selected ? tk::kAccent : tk::kBorderField, (selected ? 1.0f : 0.9f) * a)), 0,
                       selected ? 2.0f : 1.0f);
         const float g = ic.size * 0.62f;
-        kit::draw_icon(dl, glyph(ic.kind), ImVec2(c.x - g * 0.5f, c.y - g * 0.5f), g,
+        kit::draw_icon(dl, glyph(ic), ImVec2(c.x - g * 0.5f, c.y - g * 0.5f), g,
                        ImGui::GetColorU32(ui::with_alpha(selected ? tk::kAccent : tint(ic.kind), a)));
     }
     dl->PopClipRect();

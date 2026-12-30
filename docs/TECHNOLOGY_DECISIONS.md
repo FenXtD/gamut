@@ -18046,3 +18046,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** The readout reflects the last view drawn (with several viewports, the last one rendered this frame), not a chosen camera, and it covers the edited scene's viewport, not a running game's.
 
+### ADR-1628: Viewport icons for scripted objects and plugin components
+
+**Status:** Accepted
+
+**Context:** Viewport icons (ADR-1146, ADR-1209) covered the built-in kinds only. An empty object that only carries a script (a spawner, a game manager, a waypoint) or a plugin's component had nothing to see or click in the 3D view and could be found only through the Hierarchy. The limitations listed "no icons for custom components and no per-script icons".
+
+**Decision:** Two new icon kinds come after the built-in ones and, like triggers, only for objects with no mesh or sprite: Script (an object with a Script component) and Plugin (an object holding components saved by a plugin, `UnknownComponents`). A script picks its own glyph with a `--!icon <name>` line among its first 30 lines (`--!icon rocket`, also `--!icon: rocket` or `--!icon = "rocket"`); the name is one of 27 Studio glyphs (`Editor::viewport_icon_glyphs()`: script, cube, camera, light, audio, particles, globe, focus, graph, physics, ui, info, warning, eye, lock, network, rocket, animation, tree, terrain, weather icons and gear). `Editor::script_icon_directive` parses it, and Studio reads each script once and again when its file time changes. `ViewportIcon.glyph` carries the chosen name. Luau ignores `--!` lines it does not know, so the directive changes nothing at run time.
+
+**Alternatives considered:** A field in the module table (`icon = "rocket"`), which would need running the script to read; a per-component icon in the plugin ABI, which would change the `gamut.editor.2` interface for every plugin, so plugin components share one gear icon for now.
+
+**Evidence:** `studio viewport icons: scripted objects and plugin components get icons, and a script picks its glyph (ADR-1628)` in tests/editor/studio_ux_c_tests.cpp checks the directive parser (forms, case, unknown names, a directive inside code, beyond line 30), that a scripted object gets a Script icon with its chosen glyph and another without, a plugin component a Plugin icon, an empty object none, that the icon picks its object, that editing the file changes the glyph and that adding a mesh removes the icon.
+
+**Consequences:** Script-only and plugin-only objects can be seen and clicked in the viewport. Plugin components cannot choose their own glyph, and a script's glyph is a fixed set of Studio icons, not an image of its own.
+

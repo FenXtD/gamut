@@ -96,7 +96,7 @@ Messages such as "Saved scene" or an export error appear in the status bar. Afte
 
 ### Viewport icons
 
-In the 3D viewport, objects without a mesh show a small round icon: lights (yellow), cameras (blue), sound sources, particle emitters and reflection probes. Click an icon to select its object; the selected one gets an accent outline. Icons get smaller with distance and disappear beyond 400 m. Turn them off with View > Icons, the viewport's Show menu or "Viewport Icons" in the command palette (Ctrl+Shift+P).
+In the 3D viewport, objects without a mesh show a small round icon: lights (yellow), cameras (blue), sound sources, particle emitters and reflection probes, and, when they have no mesh, triggers, decals, fog volumes, splines, scripted objects (a script icon) and objects with a plugin's component (a gear). A script can choose its own icon with a line such as `--!icon rocket` near its top; the names are script, entity, cube, camera, light, audio, particles, globe, focus, graph, physics, ui, info, warning, eye, lock, network, rocket, animation, tree, terrain, cloud, rain, snow, moon, fog and gear. Click an icon to select its object; the selected one gets an accent outline. Icons get smaller with distance and disappear beyond 400 m. Turn them off with View > Icons, the viewport's Show menu or "Viewport Icons" in the command palette (Ctrl+Shift+P).
 
 ### Checking what makes the game big
 

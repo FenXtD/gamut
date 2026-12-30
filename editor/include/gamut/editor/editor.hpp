@@ -3148,7 +3148,9 @@ public:
     // ADR-1209: triggers, decals, fog volumes and splines too, when the entity has no mesh or
     // sprite of its own to click.
     enum class ViewportIconKind : std::uint8_t {
-        Light, Camera, Audio, Particles, ReflectionProbe, Trigger, Decal, FogVolume, Spline
+        Light, Camera, Audio, Particles, ReflectionProbe, Trigger, Decal, FogVolume, Spline,
+        Script, // ADR-1628: a scripted object with nothing else to click; `--!icon <name>` picks the glyph
+        Plugin  // ADR-1628: a plugin (custom) component with nothing else to click
     };
     struct ViewportIcon {
         Uuid entity;
@@ -3160,7 +3162,15 @@ public:
         // ADR-1502: a visible mesh or terrain lies between the camera and the entity. Drawn
         // faded and never picked, so a click on it selects the mesh in front instead.
         bool occluded{false};
+        // ADR-1628: the glyph a script asked for with `--!icon <name>` (viewport_icon_glyphs()),
+        // empty for the kind's own glyph.
+        std::string glyph;
     };
+    // Glyph names a script may give in a `--!icon <name>` line (ADR-1628).
+    [[nodiscard]] static std::span<const std::string_view> viewport_icon_glyphs() noexcept;
+    // The `--!icon <name>` directive among the first 30 lines of a script's source, lower-cased;
+    // empty when there is none or the name is not one of viewport_icon_glyphs().
+    [[nodiscard]] static std::string script_icon_directive(std::string_view source);
     // Icons of the active scene for a viewport of `size` pixels, farthest first (the draw order);
     // empty in 2D scenes, while playing or with Show > Icons off. Hidden entities have none.
     // Occlusion (ADR-1502) is refreshed for at most kIconOcclusionRaysPerCall icons per call
@@ -3170,6 +3180,12 @@ public:
     // Whether a visible mesh or terrain hides the icon's entity from the editor camera (ADR-1502).
     // Meshes on the entity, its children and its parents never count (a bulb in its own lamp).
     [[nodiscard]] bool viewport_icon_occluded(const ViewportIcon& icon, math::Vec2 size);
+    struct ScriptIconCache {
+        std::filesystem::file_time_type stamp{};
+        std::string glyph;
+    };
+    std::unordered_map<std::string, ScriptIconCache> script_icons_; // script path -> its --!icon (ADR-1628)
+    [[nodiscard]] const std::string& script_icon(const std::string& script);
     [[nodiscard]] bool show_viewport_icons() const noexcept { return show_icons_; }
     void set_show_viewport_icons(bool on) noexcept { show_icons_ = on; }
     // Background Tasks (ADR-1147): every job Studio runs off the main thread or in a child

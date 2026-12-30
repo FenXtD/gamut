@@ -15,6 +15,7 @@
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/core/fs.hpp"
+#include "gamut/script/script.hpp"
 #include "gamut/core/zip.hpp"
 #include "gamut/core/json.hpp"
 #include "gamut/render/image.hpp"
@@ -1103,6 +1104,77 @@ TEST_CASE("studio viewport icons: lights and cameras are drawn and clicked as ic
     CHECK(h.ed->viewport_icons(size).empty());
     h.ed->set_show_viewport_icons(true);
     CHECK_FALSE(h.ed->viewport_icons(size).empty());
+}
+
+TEST_CASE("studio viewport icons: scripted objects and plugin components get icons, and a script picks its glyph (ADR-1628)") {
+    using E = editor::Editor;
+    CHECK(E::script_icon_directive("--!icon rocket\nreturn {}") == "rocket");
+    CHECK(E::script_icon_directive("--!strict\n  --!icon: Camera\r\nreturn {}") == "camera");
+    CHECK(E::script_icon_directive("--!icon = \"lock\"\n") == "lock");
+    CHECK(E::script_icon_directive("--!icon spaceship\n").empty()); // not a known glyph
+    CHECK(E::script_icon_directive("--!iconic rocket\n").empty());
+    CHECK(E::script_icon_directive("local x = 1 --!icon rocket\n").empty());
+    std::string late;
+    for (int i = 0; i < 40; ++i) late += "-- filler\n";
+    CHECK(E::script_icon_directive(late + "--!icon rocket\n").empty()); // only the first 30 lines
+    CHECK(E::viewport_icon_glyphs().size() >= 20);
+
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "ScriptIcons", "ScriptIcons", "empty").ok());
+    h.frames(2);
+    scene::Scene& s = h.ed->edit_scene();
+    const auto scripts = h.ed->assets()->assets_dir() / "scripts";
+    std::filesystem::create_directories(scripts);
+    REQUIRE(fs::write_text_atomic(scripts / "spawner.luau", "--!strict\n--!icon rocket\nreturn {}\n").ok());
+    REQUIRE(fs::write_text_atomic(scripts / "plain.luau", "return {}\n").ok());
+    h.ed->camera().target = {0.0f, 0.0f, 0.0f};
+    const math::Vec3 eye = h.ed->camera().camera3d().position;
+    const auto place = [&](const char* name, float dx) {
+        const scene::Entity e = s.create(name);
+        s.world().get<scene::Transform>(e)->position = eye * 0.5f + math::Vec3{dx, 0, 0};
+        return e;
+    };
+    const scene::Entity spawner = place("Spawner", -0.5f);
+    s.world().add<script::ScriptComponent>(spawner).script = "scripts/spawner.luau";
+    const scene::Entity plain = place("Plain", 0.0f);
+    s.world().add<script::ScriptComponent>(plain).script = "scripts/plain.luau";
+    const scene::Entity custom = place("Custom", 0.5f);
+    s.world().add<scene::UnknownComponents>(custom).components.emplace_back("MyGame.Waypoint", json::Value::object());
+    const scene::Entity empty = place("Empty", 0.25f);
+    s.update_transforms();
+    const math::Vec2 size{640.0f, 360.0f};
+    const auto find = [&](scene::Entity e) -> std::optional<E::ViewportIcon> {
+        for (const auto& ic : h.ed->viewport_icons(size))
+            if (ic.entity == s.uuid(e)) return ic;
+        return std::nullopt;
+    };
+    auto a = find(spawner);
+    REQUIRE(a);
+    CHECK(a->kind == E::ViewportIconKind::Script);
+    CHECK(a->glyph == "rocket");
+    auto b = find(plain);
+    REQUIRE(b);
+    CHECK(b->kind == E::ViewportIconKind::Script);
+    CHECK(b->glyph.empty());
+    auto c = find(custom);
+    REQUIRE(c);
+    CHECK(c->kind == E::ViewportIconKind::Plugin);
+    CHECK_FALSE(find(empty));
+    CHECK(h.ed->pick(a->pixel, size) == spawner);
+    h.frames(2); // drawn
+
+    // Editing the script's directive changes the icon on the next look.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    REQUIRE(fs::write_text_atomic(scripts / "spawner.luau", "--!icon lock\nreturn {}\n").ok());
+    std::filesystem::last_write_time(scripts / "spawner.luau", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+    a = find(spawner);
+    REQUIRE(a);
+    CHECK(a->glyph == "lock");
+    // A mesh makes the object clickable, so the icon goes.
+    (void)s.world().add<scene::MeshRendererComponent>(spawner);
+    CHECK_FALSE(find(spawner));
 }
 
 TEST_CASE("studio viewport icons: an icon behind a mesh is faded and the mesh takes the click (ADR-1502)") {
