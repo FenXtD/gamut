@@ -17513,5 +17513,5 @@ Alternatives considered: Sampling the clip twice per update to measure travel (m
 
 Evidence: tests/animation/motion_matching_tests.cpp "root motion from the database moves the entity" checks `root_at` over a 1.4 m/s travelling walk, that the entity covers 2.8 m in two seconds across loop wraps with the hips pinned within 2 cm, that the travel follows a 90 degree turn of the entity, that `apply_root_motion` off reports without moving, and that turning the option off stops reporting.
 
-Consequences: Travelling clips can feed motion matching. Travel is horizontal only, comes from the hips, and is not applied on the update that switches clips (the switch is inertialized), so a character loses at most one frame of travel per switch.
+Consequences: Travelling clips can feed motion matching. Travel is horizontal only and comes from the hips; on an update that switches clips it is measured in the clip that was playing (the switch is inertialized), so no travel is lost.
 
