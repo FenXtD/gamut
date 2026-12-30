@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the Inspector's running Attributes list edits base values in place, with bounds and active effects applied (ADR-1595).
 - AI: `attribute` and `tag` utility inputs read another entity through a blackboard key, written `target:health` (ADR-1594).
 - AI: a `time_since` utility input scores the seconds since a blackboard key last changed, so an NPC can give up a search as a noise gets old (ADR-1593).
 - AI: utility considerations read the entity's own gameplay attributes and tags and the angle to a key directly (`attribute`, `tag` and `angle` inputs, also in the Behaviour Tree Editor) (ADR-1592).

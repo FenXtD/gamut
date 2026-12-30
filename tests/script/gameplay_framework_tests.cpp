@@ -6,6 +6,7 @@
 #include "doctest.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -298,4 +299,24 @@ TEST_CASE("gameplay: a paused game runs only PreUpdate and PostUpdate, with no t
     CHECK(std::count(ran.begin(), ran.end(), "fixed") >= 1);
     CHECK(std::count(ran.begin(), ran.end(), "update") == 1);
     CHECK(s.world().get<scene::Transform>(e)->rotation.w < 1);
+}
+
+TEST_CASE("gameplay: editing a base value under active effects keeps them applied (ADR-1595)") {
+    // Studio's running Attributes list edits base values in place through set_attribute_base.
+    Scene s;
+    const Entity e = actor(s, "hero", "health = 100 [0..max_health]; max_health = 100; speed = 5");
+    const auto haste = apply_effect(s, e, {.name = "haste", .attribute = "speed", .op = ModifierOp::Multiply, .magnitude = 2, .duration = -1});
+    set_attribute_base(s, e, "speed", 7);
+    CHECK(attribute_base(s, e, "speed").value() == doctest::Approx(7));
+    CHECK(attr(s, e, "speed") == doctest::Approx(14)); // the multiplier stays on top
+    CHECK(remove_effect(s, e, haste));
+    CHECK(attr(s, e, "speed") == doctest::Approx(7));
+    // Bounds by another attribute clamp the edit, and a non-finite value is ignored.
+    set_attribute_base(s, e, "health", 250);
+    CHECK(attribute_base(s, e, "health").value() == doctest::Approx(100));
+    set_attribute_base(s, e, "max_health", 300);
+    set_attribute_base(s, e, "health", 250);
+    CHECK(attr(s, e, "health") == doctest::Approx(250));
+    set_attribute_base(s, e, "health", std::numeric_limits<float>::infinity());
+    CHECK(attr(s, e, "health") == doctest::Approx(250));
 }

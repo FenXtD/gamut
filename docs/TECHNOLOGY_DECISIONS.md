@@ -17585,3 +17585,17 @@ Evidence: tests/ai/ai_tests.cpp "attribute and tag considerations read another e
 
 Consequences: Target-dependent choices need no glue script; reading other component fields still goes through the blackboard.
 
+### ADR-1595: Edit running attribute base values in the Inspector
+
+Status: Accepted
+
+Context: The Inspector's Attributes section (ADR-1309) listed each attribute's value and base and could apply effects, but trying a different health or speed while playing meant stopping, editing the Attribute Set definition and starting again. The limitations listed "attribute base values are typed in the Attribute Set, not in the running list".
+
+Decision: Each attribute row is the name, a drag field for its base value and, when an effect changes it, the current value. An edit calls `gameplay::set_attribute_base` after the list is drawn (so the list is not changed while it is drawn), which clamps to the attribute's bounds, including bounds from other attributes, re-applies active effects and emits `attribute_changed` as a script's `entity:set_attribute` would. The Attribute Set definition is left alone: it stays the authored starting value.
+
+Alternatives considered: Writing the edit back to the Attribute Set (would change the authored data from a play session); a separate dialog (slower to use than the row itself).
+
+Evidence: tests/script/gameplay_framework_tests.cpp "editing a base value under active effects keeps them applied" checks that a multiplier stays on top of an edited base, that bounds from another attribute clamp the edit and that a non-finite value is ignored. The Inspector change was compiled (the editor test binary is not linked in this environment).
+
+Consequences: Balancing values can be tried while playing; to keep one, it is still typed into the Attribute Set.
+

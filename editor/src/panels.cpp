@@ -2742,10 +2742,31 @@ bool Editor::inspect_components(Entity e) {
     }
     if (auto* at = w.get<gameplay::AttributesComponent>(e); at && removable(ecs::component_id<gameplay::AttributesComponent>(), "Attributes", remove_attrs)) {
         if (at->attributes.empty()) ImGui::TextDisabled("Filled in from the Attribute Set when the game runs.");
+        // Base values are edited in place (ADR-1595): set_attribute_base clamps to the bounds and
+        // re-applies the active effects, as `entity:set_attribute` does from a script.
+        std::string edit_name;
+        float edit_base = 0;
         for (const auto& a : at->attributes) {
-            if (a.value != a.base)
-                ImGui::BulletText("%s  %g  (base %g)", a.name.c_str(), static_cast<double>(a.value), static_cast<double>(a.base));
-            else ImGui::BulletText("%s  %g", a.name.c_str(), static_cast<double>(a.value));
+            ImGui::PushID(a.name.c_str());
+            ImGui::Bullet();
+            ImGui::TextUnformatted(a.name.c_str());
+            ImGui::SameLine();
+            float base = a.base;
+            ImGui::SetNextItemWidth(90);
+            if (ImGui::DragFloat("##base", &base, 0.1f, 0, 0, "%g") && std::isfinite(base) && base != a.base) {
+                edit_name = a.name;
+                edit_base = base;
+            }
+            kit::tooltip("Base value (clamped to the attribute's bounds); active effects apply on top");
+            if (a.value != a.base) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("now %g", static_cast<double>(a.value));
+            }
+            ImGui::PopID();
+        }
+        if (!edit_name.empty()) {
+            gameplay::set_attribute_base(s, e, edit_name, edit_base);
+            changed = true;
         }
         std::uint64_t drop_fx = 0;
         for (const auto& fx : at->effects) {
