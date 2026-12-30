@@ -43,6 +43,11 @@ struct Region {
                                       // rest "down" turns away from gravity, it settles this far
                                       // toward the new down (the rest mesh already holds its sag)
     float mass{0.6f};                 // share of a bone speed change the tissue lags by, 0 .. 2
+    // ADR-1751: piecewise stiffness (after a piecewise mass-spring-damper breast model, J. Biomech.
+    // 2018, whose spring is about nine
+    // times stiffer below its static equilibrium than above it): the natural frequency, in Hz, of
+    // the part of the offset that hangs below the rest point along gravity. 0 = `frequency_hz`.
+    float frequency_below{0.0f};
     std::uint32_t handles{6};         // springs at Medium quality (Low halves, High doubles)
     std::vector<std::string> collide; // Profile::colliders this region's tissue may not sink into
     // ADR-0742: authorable masks and enablement. `mask` names a Mask passed to the Simulator; its
@@ -116,6 +121,40 @@ struct ProfileResult {
 };
 [[nodiscard]] ProfileResult parse_profile(std::string_view text);
 
+// ---- A character's own tissue (ADR-1751) -------------------------------------------------------
+
+// Per-character response controls. Breast and buttock size are measured from the body itself,
+// so these are only about how the tissue behaves.
+struct Physique {
+    bool enabled{true};          // false: no secondary motion at all
+    float amount{1.0f};          // 0 .. 2: every region's travel (1 = measured human response)
+    float breast_firmness{0.0f}; // -1 soft .. +1 firm: frequency, damping, travel and sag
+    float glute_firmness{0.0f};  // -1 soft .. +1 firm
+    float body_firmness{0.0f};   // -1 soft .. +1 firm: belly, thighs, upper arms, calves
+    float support{0.0f};         // 0 bare .. 1 a firm sports bra (garment support of the bust)
+    [[nodiscard]] Physique clamped() const noexcept;
+    [[nodiscard]] bool operator==(const Physique&) const noexcept = default;
+};
+
+// What character_tissue() measured and built.
+struct CharacterTissue {
+    Profile profile;           // the conservative regions plus breast_l/r and glute_l/r
+    std::vector<Mask> masks;   // breast_l, breast_r, glute_l, glute_r, chest_wall, pelvis_rest
+    float bust_projection{0};  // metres the nipples stand in front of the sternum
+    float seat_projection{0};  // metres the buttocks stand behind the sacrum
+    float bust{0}, seat{0};    // the 0 .. 1 size factors the regions were scaled by
+    std::array<std::uint32_t, 2> nipple{~0u, ~0u}; // per side (0 = +x): breast apex vertices
+    std::array<std::uint32_t, 2> buttock{~0u, ~0u}; // buttock apex vertices
+};
+
+// A tuned soft-tissue setup for `body` (any MIMIC identity, LOD or the mannequin): the default
+// profile, with breast and buttock regions masked to each side's mound and scaled by its measured
+// size (a flat chest gets a small, stiff pectoral response), the chest and pelvis regions masked
+// off the mounds, and every region shaped by `physique`. Breasts follow published bare-breasted
+// kinematics (see ADR-1751): soft above rest and stiff below it, lightly damped, colliding with
+// the upper arms. Masks are rest-pose vertex sets, so rebuild after the body changes.
+[[nodiscard]] CharacterTissue character_tissue(const Body& body, const Physique& physique = {});
+
 struct Stats {
     std::uint32_t handles{0};     // simulated springs
     std::uint32_t vertices{0};    // vertices that can move
@@ -143,6 +182,8 @@ class Simulator {
     Simulator(const Body& body, const Profile& profile);
     // With the masks the profile's regions name (looked up by Mask::name; copied).
     Simulator(const Body& body, const Profile& profile, std::span<const Mask> masks);
+    // A character's own setup (character_tissue).
+    Simulator(const Body& body, const CharacterTissue& tissue);
 
     // Advances by `dt` seconds. `positions` (and `normals`, for the compression limit) are the
     // body's skinned vertices for this frame; tissue offsets are added to `positions` in place.
@@ -185,6 +226,7 @@ class Simulator {
     };
     struct RegionState {
         float omega, zeta, max_offset, compression, mass, sag;
+        float omega_below; // ADR-1751: below the rest point along gravity (= omega when unset)
         std::uint32_t colliders; // bit mask over colliders_
         std::uint32_t profile_index; // into profile_.regions
         bool on;                     // enabled now

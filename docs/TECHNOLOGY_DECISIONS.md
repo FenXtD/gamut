@@ -18318,3 +18318,31 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** `gamut_anatomy_tests` "MIMIC hair dye" (6 cases): neutral dye leaves cards and atlas byte-identical; an ombre keeps the roots within 2 % and lightens the ends of near-black hair more than eight times, warm rather than grey; the quarter-length group's tips keep the root colour while the full-length group's are dyed; highlights cover about 31 % of the hair at 0.3 and the face frame sits about 85 % in front; fibres carry the highlight and tip colours; the controls round-trip in `.gbody`. The existing hair, fibre and groom cases pass (31 anatomy and 9 groom `mimic` cases). Review renders (mimic_look, long style, near-black with a warm blonde ombre) before and after the length groups: the light patches on the shorter side layers are gone.
 
 **Consequences:** Dyed atlases are twice as wide (16 MB more at 2048²). The ombre on engine strands is linear from root to tip (no position or sharpness curve). Strand-bundle ribbons take the gradient over their own length rather than the style's, the highlight colour has no ombre of its own (a highlight takes the same ombre), and there is no per-region colour beyond the face frame.
+
+### ADR-1750: Clips read back from a character GLB
+
+**Status:** Accepted
+
+**Context:** Soft tissue, pose correctives and other per-vertex layers need real locomotion to be tuned and tested against, but the starter clips existed only inside the starter character GLBs; `anatomy::MotionClip` could be built from BVH or FBX captures (ADR-0623) but not from Gamut's own characters.
+
+**Decision:** `anatomy::read_clips(body, glb, fps, names)` samples each glTF animation (optionally only the named ones) at a fixed rate into a `MotionClip` on the body's joints, matched by name. LINEAR, STEP and CUBICSPLINE samplers are read (spline tangents are dropped, values interpolated linearly); joints the file does not animate keep their rest rotation; root translation keys stay relative to the file's rest and are scaled by the hip-height ratio, as `write_glb` does when it copies clips. Accessors are bounds-checked, non-float or non-finite data is skipped, and a file without usable animation gives an empty list.
+
+**Alternatives considered:** Re-exporting the starter clips as BVH next to the GLBs would duplicate data that can drift from the shipped characters.
+
+**Evidence:** `gamut_anatomy_tests` "Tissue: starter clips read back from the mannequin GLB": every starter clip comes back with more than 10 frames, unit quaternions and plausible hip travel, a name filter returns only the requested clip, garbage bytes give no clips, and 24 truncated and 24 bit-flipped copies of the GLB load or come back empty without crashing.
+
+**Consequences:** Cubic-spline tangents are not honoured, scale and morph-weight channels are ignored, and translation on joints other than the root is dropped.
+
+### ADR-1751: A character's own breast and buttock soft tissue
+
+**Status:** Accepted
+
+**Context:** The soft-tissue layer (ADR-0625) shipped one conservative profile in which every region used the same modest response. Breasts and buttocks, the regions whose secondary motion players notice most when a character walks, runs or lands, had no region of their own, so on a full bust running looked rigid, and nothing measured the body to size the response.
+
+**Decision:** `tissue::character_tissue(body, physique)` builds a profile and masks for one body. It finds each breast's apex (the nipple vertex MIMIC records, else the most forward chest skin) and each buttock's apex, measures their projection in front of the inframammary fold and behind the gluteal fold in 1 cm slices, and masks each mound with a falloff that pins its base to the chest wall or pelvis and moves the apex most; the chest and pelvis regions are masked off the mounds. Breast regions follow published bare-breasted kinematics: relative nipple travel of about 4 cm walking and 4-10 cm vertically running across cup sizes (Scurr et al. 2010, 2011; McGhee et al. 2013), a damping ratio near 0.2, and a spring about 2.5 times stiffer below the static equilibrium than above it (a piecewise mass-spring-damper fit to free-falling breasts, J. Biomech. 2018). That asymmetry is the new `Region::frequency_below` (profile text `frequency_below`, 0 .. 24 Hz; 0 keeps one frequency): the Simulator uses it for the part of a handle's offset that hangs below its rest point along gravity. A flat chest gets a small, stiff pectoral layer. Buttocks get a stiffer, more damped response that collides with the other thigh. `tissue::Physique` shapes it per character: overall amount (0 .. 2), breast, glute and body firmness (-1 soft .. +1 firm: frequency, damping, travel and sag) and garment support (0 bare .. 1 a firm sports bra). `Simulator(body, CharacterTissue)` runs it.
+
+**Alternatives considered:** A finite-element breast model is far more faithful but costs orders of magnitude more than a handful of springs per character; a fixed per-preset profile would not follow identity changes.
+
+**Evidence:** `gamut_anatomy_tests` "Tissue:" cases (16, including the 10 earlier ones) on the average female and male presets, driven by the mannequin's starter clips: female nipple vertical travel about 6.0 cm running and between 1 and 4 cm walking, both sides within 25 %, the low point within 0-150 ms after the chest's, settling within 1 s after stopping; buttock travel 0.5 to 5 cm running and more than walking; a male chest stays under 1.2 cm. Soft firmness raises the running travel to 8.2 cm, firm lowers it to 4.0 cm and a sports bra to 2.0 cm (published support reductions are of this order); amount 0.5 and 1.5 scale it to 3.1 and 8.8 cm. A jump lifts the bust 2.4 cm in flight, the landing throws it 3.3 cm down at 100 ms, it overshoots and settles in 0.87 s. All values are offsets measured on the CPU simulator at 60 Hz.
+
+**Consequences:** Physique is a C++ API only: it is not yet in `.gbody`, the Character Creator, the CLI or export, and no engine system steps the simulator on an animated character. Masks are rest-pose vertex sets and must be rebuilt after the body changes. Nipple and buttock apexes on non-MIMIC bodies are found by position, so unusual proportions may be measured off the mound.

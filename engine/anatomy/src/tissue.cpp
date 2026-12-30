@@ -281,6 +281,7 @@ std::string to_text(const Profile& p) {
         out += "\n  min_weight " + fmt_float(r.min_weight);
         out += "\n  depth " + fmt_float(r.depth_min) + " " + fmt_float(r.depth_max);
         out += "\n  frequency " + fmt_float(r.frequency_hz);
+        if (r.frequency_below > 0) out += "\n  frequency_below " + fmt_float(r.frequency_below);
         out += "\n  damping " + fmt_float(r.damping);
         out += "\n  max_offset " + fmt_float(r.max_offset);
         out += "\n  compression " + fmt_float(r.compression);
@@ -362,6 +363,8 @@ ProfileResult parse_profile(std::string_view text) {
                     return fail("depth needs two distances in metres, min <= max");
             } else if (key == "frequency") {
                 if (!number(1, 0.5f, 12.0f, region->frequency_hz)) return fail("frequency needs 0.5 .. 12 Hz");
+            } else if (key == "frequency_below") {
+                if (!number(1, 0.0f, 24.0f, region->frequency_below)) return fail("frequency_below needs 0 .. 24 Hz");
             } else if (key == "damping") {
                 if (!number(1, 0.05f, 2.0f, region->damping)) return fail("damping needs 0.05 .. 2");
             } else if (key == "max_offset") {
@@ -563,6 +566,9 @@ Simulator::Simulator(const Body& body, const Profile& profile)
     : body_(&body), profile_(profile), quality_(profile.quality) {
     build();
 }
+
+Simulator::Simulator(const Body& body, const CharacterTissue& tissue)
+    : Simulator(body, tissue.profile, tissue.masks) {}
 
 Simulator::Simulator(const Body& body, const Profile& profile, std::span<const Mask> masks)
     : body_(&body), profile_(profile), masks_(masks.begin(), masks.end()), quality_(profile.quality) {
@@ -879,12 +885,13 @@ void Simulator::build() {
         for (const std::uint32_t pk : picks)
             handles_.push_back(Handle{verts[pk], std::uint32_t(regions_.size()), {}, {}, verts[pk], verts[pk], {}});
         const float omega = 2.0f * 3.14159265f * reg.frequency_hz;
+        const float omega_below = reg.frequency_below > 0 ? 2.0f * 3.14159265f * reg.frequency_below : omega;
         std::uint32_t mask = 0;
         for (const std::string& cn : reg.collide)
             for (std::size_t c = 0; c < profile_.colliders.size(); ++c)
                 if (profile_.colliders[c].name == cn && collider_slot[c] >= 0) mask |= 1u << collider_slot[c];
         regions_.push_back(RegionState{omega, reg.damping, reg.max_offset, reg.compression * reg.max_offset, reg.mass, reg.sag,
-                                       mask, std::uint32_t(r), reg.enabled, reg.enabled ? 1.0f : 0.0f});
+                                       omega_below, mask, std::uint32_t(r), reg.enabled, reg.enabled ? 1.0f : 0.0f});
         for (std::size_t i = 0; i < verts.size(); ++i) {
             const Vec3 p = b.positions[verts[i]];
             // The four nearest handles, plus the fifth's distance: each weight is the Gaussian
@@ -1175,6 +1182,8 @@ void Simulator::step(float dt, std::span<math::Vec3> positions, std::span<const 
         return pushed;
     };
 
+    const float g_len = math::length(profile_.gravity);
+    const Vec3 g_dir = g_len > 0 ? profile_.gravity * (1.0f / g_len) : Vec3{0, 0, 0};
     // Fixed internal rate; a long hitch is clamped (the tissue catches up rather than exploding).
     const float rate = quality_rate(quality_);
     const float h = 1.0f / rate;
@@ -1207,7 +1216,12 @@ void Simulator::step(float dt, std::span<math::Vec3> positions, std::span<const 
         prev_target_[i] = target;
         const Vec3 rest_at = sag_target(hd, positions);
         for (std::uint32_t s = 0; s < steps; ++s) {
-            const Vec3 a = (hd.x - rest_at) * (-rs.omega * rs.omega) - hd.v * (2.0f * rs.zeta * rs.omega);
+            const Vec3 d = hd.x - rest_at;
+            Vec3 a = d * (-rs.omega * rs.omega) - hd.v * (2.0f * rs.zeta * rs.omega);
+            // Piecewise stiffness (ADR-1751): the part hanging below rest along gravity is stiffer.
+            if (rs.omega_below != rs.omega && g_len > 0)
+                if (const float down = math::dot(d, g_dir); down > 0)
+                    a = a - g_dir * (down * (rs.omega_below * rs.omega_below - rs.omega * rs.omega));
             hd.v = hd.v + a * h;
             hd.x = hd.x + hd.v * h;
             const float l = math::length(hd.x);

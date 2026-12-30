@@ -433,6 +433,15 @@ struct MotionClip {
                                                   bool face_shapes = true, std::span<const float> face_weights = {},
                                                   std::span<const MotionClip> motion = {}, bool pose_network = false);
 
+// Clips read back from a glTF binary (ADR-1750), such as a starter character
+// (project::starter_character_glb) or a saved character: each animation (only those in `names`,
+// when given) is sampled at `fps` into a MotionClip on this body's joints, matched by name, with
+// the root's translation keys kept relative to the file's rest and scaled by the hip-height ratio
+// as write_glb copies them. Joints the file does not animate keep their rest rotation; translation
+// keys on joints other than the root are ignored. Empty when the file has no usable animation.
+[[nodiscard]] std::vector<MotionClip> read_clips(const Body& body, std::span<const std::uint8_t> glb, float fps = 60.0f,
+                                                 std::span<const std::string_view> names = {});
+
 // Face expressions (ADR-0606): ARKit-named blend shapes made for this body's face. Each is a
 // sparse set of vertex offsets at full weight. The template has no eyeballs, lids, mouth opening
 // or tongue, so its eye-look shapes and tongueOut are empty, a blink fills the eye socket and

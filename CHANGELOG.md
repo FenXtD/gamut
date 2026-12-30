@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC soft tissue: `tissue::character_tissue` gives a body its own breast and buttock regions, measured from the mounds and tuned to published running and walking kinematics, with firmness, support and amount controls and a stiffer spring below rest (ADR-1751); `anatomy::read_clips` reads a character GLB's animations back as motion clips (ADR-1750).
 - MIMIC hair: dye controls (ombre with position, sharpness and colour, highlight streaks dyed in whole sections, a face-framing "money piece"), on cards, strand bundles, fibres and the engine strand groom (ADR-1800).
 - `gamut compare` scores Radiance `.hdr` images and frame folders with HDR-FLIP over a sweep of exposures (automatic or `--start-exposure`, `--stop-exposure`, `--exposures`), so highlight errors that an LDR clamp hides are caught; exposures run in parallel and black or broken pixels no longer abort (`compare_images_hdr`, `compare_sequences_hdr`, ADR-1644).
 - `gamut compare` splits one frame's FLIP into row bands across worker threads, so a single large image or HDR exposure no longer runs on one core; scores are bit-identical to a single pass (ADR-1645).

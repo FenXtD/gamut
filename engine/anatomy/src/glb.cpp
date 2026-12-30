@@ -985,4 +985,162 @@ std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std
     return out;
 }
 
+// ---- Clips read back from a GLB (ADR-1750) ----------------------------------------------------
+
+namespace {
+
+// One float accessor as tightly packed floats (empty when it is not float data or is out of range).
+std::vector<float> read_floats(const SourceGlb& src, std::int64_t index, std::size_t& width) {
+    width = 0;
+    const Value& accs = src.doc["accessors"];
+    if (index < 0 || std::size_t(index) >= accs.size()) return {};
+    const Value& a = accs[std::size_t(index)];
+    const Value& views = src.doc["bufferViews"];
+    const std::int64_t vi = a["bufferView"].as_int(-1);
+    if (vi < 0 || std::size_t(vi) >= views.size() || a["componentType"].as_int() != 5126) return {};
+    const Value& v = views[std::size_t(vi)];
+    const std::size_t wdt = type_width(a["type"].as_string_or("SCALAR"));
+    const std::size_t elem = 4 * wdt;
+    const std::int64_t count_i = a["count"].as_int(), stride_i = v.find("byteStride") ? v["byteStride"].as_int() : std::int64_t(elem),
+                       view_off = v["byteOffset"].as_int(), acc_off = a["byteOffset"].as_int();
+    if (elem == 0 || count_i <= 0 || count_i > (1 << 24) || stride_i < std::int64_t(elem) || view_off < 0 || acc_off < 0) return {};
+    const std::uint64_t size = src.bin.size(), count = std::uint64_t(count_i), stride = std::uint64_t(stride_i);
+    if (std::uint64_t(view_off) > size || std::uint64_t(acc_off) > size - std::uint64_t(view_off)) return {};
+    const std::uint64_t off = std::uint64_t(view_off) + std::uint64_t(acc_off);
+    if (elem > size - off || count - 1 > (size - off - elem) / stride) return {};
+    std::vector<float> out(wdt * count);
+    for (std::size_t i = 0; i < count; ++i) std::memcpy(out.data() + i * wdt, src.bin.data() + off + i * stride, elem);
+    for (const float f : out)
+        if (!std::isfinite(f)) return {};
+    width = wdt;
+    return out;
+}
+
+// The keyframe pair around `t` in ascending `times` and the blend between them.
+void bracket(const std::vector<float>& times, float t, std::size_t& a, std::size_t& b, float& u) {
+    const auto it = std::upper_bound(times.begin(), times.end(), t);
+    if (it == times.begin()) {
+        a = b = 0, u = 0;
+    } else if (it == times.end()) {
+        a = b = times.size() - 1, u = 0;
+    } else {
+        b = std::size_t(it - times.begin());
+        a = b - 1;
+        const float span = times[b] - times[a];
+        u = span > 0 ? (t - times[a]) / span : 0.0f;
+    }
+}
+
+} // namespace
+
+std::vector<MotionClip> read_clips(const Body& body, std::span<const std::uint8_t> glb, float fps,
+                                   std::span<const std::string_view> names) {
+    std::vector<MotionClip> out;
+    SourceGlb src;
+    if (!read_glb(glb, src) || !src.doc.find("animations") || body.joints.empty()) return out;
+    fps = std::isfinite(fps) ? std::clamp(fps, 1.0f, 240.0f) : 30.0f;
+    const std::size_t J = body.joints.size();
+    std::map<std::string, std::size_t, std::less<>> by_name;
+    for (std::size_t j = 0; j < J; ++j) by_name.emplace(body.joints[j].name, j);
+    const Value& snodes = src.doc["nodes"];
+    // Translation keys keep their motion relative to the source's rest, scaled by the hip-height
+    // ratio, as write_glb does when it copies the clips.
+    float src_hips = 0, dst_hips = 0;
+    for (std::size_t i = 0; i < snodes.size(); ++i)
+        if (snodes[i]["name"].as_string_or("") == "Hips") src_hips = snodes[i]["translation"][1].as_float();
+    for (const Joint& jt : body.joints)
+        if (jt.name == "Hips") dst_hips = jt.translation.y;
+    const float ratio = src_hips > 1e-4f && dst_hips > 0 ? dst_hips / src_hips : 1.0f;
+    const Value& anims = src.doc["animations"];
+    for (std::size_t a = 0; a < anims.size(); ++a) {
+        const Value& A = anims[a];
+        const std::string name = A["name"].as_string_or("Clip");
+        if (!names.empty() && std::find(names.begin(), names.end(), std::string_view(name)) == names.end()) continue;
+        struct Track {
+            std::size_t joint;
+            bool rotation;
+            bool step;
+            std::vector<float> times, values;
+            math::Vec3 src_rest, dst_rest;
+        };
+        std::vector<Track> tracks;
+        float length = 0;
+        const Value& ss = A["samplers"];
+        const Value& cs = A["channels"];
+        for (std::size_t c = 0; c < cs.size(); ++c) {
+            const Value& C = cs[c];
+            const std::int64_t node = C["target"]["node"].as_int(-1);
+            if (node < 0 || std::size_t(node) >= snodes.size()) continue;
+            const auto hit = by_name.find(snodes[std::size_t(node)]["name"].as_string_or(""));
+            if (hit == by_name.end()) continue;
+            const std::string path = C["target"]["path"].as_string_or("");
+            const bool rot = path == "rotation";
+            if (!rot && path != "translation") continue;
+            // Only the root joint carries translation in a MotionClip.
+            if (!rot && body.joints[hit->second].parent >= 0) continue;
+            const std::int64_t si = C["sampler"].as_int(-1);
+            if (si < 0 || std::size_t(si) >= ss.size()) continue;
+            const Value& S = ss[std::size_t(si)];
+            const std::string interp = S["interpolation"].as_string_or("LINEAR");
+            std::size_t wi = 0, wo = 0;
+            Track t{hit->second, rot, interp == "STEP", read_floats(src, S["input"].as_int(-1), wi),
+                    read_floats(src, S["output"].as_int(-1), wo), {}, {}};
+            const std::size_t want = rot ? 4 : 3;
+            if (wi != 1 || wo != want || t.times.empty()) continue;
+            if (interp == "CUBICSPLINE") { // in-tangent, value, out-tangent: keep the values
+                if (t.values.size() != t.times.size() * 3 * want) continue;
+                std::vector<float> v(t.times.size() * want);
+                for (std::size_t k = 0; k < t.times.size(); ++k)
+                    std::copy_n(t.values.begin() + std::ptrdiff_t((3 * k + 1) * want), want, v.begin() + std::ptrdiff_t(k * want));
+                t.values = std::move(v);
+            }
+            if (t.values.size() != t.times.size() * want || !std::is_sorted(t.times.begin(), t.times.end())) continue;
+            if (!rot) {
+                const Value& tr = snodes[std::size_t(node)]["translation"];
+                t.src_rest = {tr[0].as_float(), tr[1].as_float(), tr[2].as_float()};
+                t.dst_rest = body.joints[hit->second].translation;
+            }
+            length = std::max(length, t.times.back());
+            tracks.push_back(std::move(t));
+        }
+        if (tracks.empty()) continue;
+        MotionClip clip;
+        clip.name = name;
+        const std::size_t frames = std::size_t(std::lround(length * fps)) + 1;
+        clip.times.resize(frames);
+        clip.rotations.resize(frames * J);
+        bool moves_root = false;
+        for (const Track& t : tracks) moves_root |= !t.rotation;
+        if (moves_root) clip.root_translation.resize(frames);
+        std::size_t root = 0;
+        while (root < J && body.joints[root].parent >= 0) ++root;
+        for (std::size_t f = 0; f < frames; ++f) {
+            const float time = std::min(length, float(f) / fps);
+            clip.times[f] = time;
+            for (std::size_t j = 0; j < J; ++j) clip.rotations[f * J + j] = body.joints[j].rotation;
+            if (moves_root && root < J) clip.root_translation[f] = body.joints[root].translation;
+            for (const Track& t : tracks) {
+                std::size_t i0 = 0, i1 = 0;
+                float u = 0;
+                bracket(t.times, time, i0, i1, u);
+                if (t.step) u = 0;
+                if (t.rotation) {
+                    const float* p = t.values.data() + i0 * 4;
+                    const float* q = t.values.data() + i1 * 4;
+                    const math::Quat qa = math::normalize(math::Quat{p[0], p[1], p[2], p[3]});
+                    const math::Quat qb = math::normalize(math::Quat{q[0], q[1], q[2], q[3]});
+                    clip.rotations[f * J + t.joint] = math::normalize(math::slerp(qa, qb, u));
+                } else {
+                    const float* p = t.values.data() + i0 * 3;
+                    const float* q = t.values.data() + i1 * 3;
+                    const math::Vec3 v{p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u};
+                    clip.root_translation[f] = t.dst_rest + (v - t.src_rest) * ratio;
+                }
+            }
+        }
+        out.push_back(std::move(clip));
+    }
+    return out;
+}
+
 } // namespace gamut::anatomy

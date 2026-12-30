@@ -68,7 +68,7 @@ gamut_add_module(anatomy
     SOURCES src/anatomy.cpp src/face.cpp src/glb.cpp src/measure.cpp src/pose.cpp src/mimic.cpp src/mimic_mouth.cpp src/mimic_solve.cpp src/mimic_creator.cpp src/mimic_heritage.cpp src/mimic_design_tools.cpp src/mimic_skin.cpp src/mimic_lashes.cpp src/mimic_adnexa.cpp src/mimic_brows.cpp src/mimic_lod.cpp src/mimic_correctives.cpp src/mimic_hair.cpp src/mimic_beard.cpp src/mimic_appearance.cpp src/mimic_photo_fit.cpp src/mimic_accessories.cpp src/mimic_wrinkles.cpp src/mimic_creases.cpp src/mimic_face_joints.cpp
     src/mimic_muscles.cpp
     src/mimic_toes.cpp src/mimic_nails.cpp src/mimic_body_detail.cpp src/mimic_genitals.cpp src/subdivide.cpp src/capture.cpp src/capture_fbx.cpp src/capture_contacts.cpp src/capture_root.cpp src/live_face.cpp
-        src/tissue.cpp src/mimic_wardrobe.cpp src/gnm_head.cpp src/mimic_gnm.cpp
+        src/tissue.cpp src/tissue_character.cpp src/mimic_wardrobe.cpp src/gnm_head.cpp src/mimic_gnm.cpp
             ${_gamut_anatomy_embedded} ${_gamut_mimic_embedded} ${_gamut_corr_embedded} ${_gamut_gnm_embedded}
     DEPS GAMUT::Core
     PRIVATE_DEPS gamut_ufbx gamut_enet)
