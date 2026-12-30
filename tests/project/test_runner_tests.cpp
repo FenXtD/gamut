@@ -411,6 +411,86 @@ return T
     CHECK_MESSAGE(d->status == TestStatus::Passed, d->message);
 }
 
+TEST_CASE("tests: cases drive several gamepads and touch (ADR-1649)") {
+    TempProject p;
+    write_game(p);
+    p.write("tests/pads.test.luau", R"lua(local T = {}
+
+function T:test_two_pads(t)
+    t:hold("Pad.South")
+    t:pad(1)
+    t:axis("Pad.LeftX", -0.5)
+    t:press("Pad.East", 2)
+    t:wait(1)
+    t:expect(input.gamepad_button("South", 0), "pad 0 holds South")
+    t:expect(not input.gamepad_button("South", 1), "pad 1 does not")
+    t:expect(input.gamepad_button("East", 1), "pad 1 presses East")
+    t:expect(not input.gamepad_button("East", 0), "pad 0 does not")
+    t:near(input.gamepad_axis("LeftX", 1), -0.5, 1e-4, "pad 1 stick")
+    t:equal(input.gamepad_axis("LeftX", 0), 0, "pad 0 stick")
+    t:expect(input.gamepad_connected(1), "pad 1 connected")
+    t:expect(not input.gamepad_connected(2), "pad 2 untouched")
+    t:release("Pad.South") -- on pad 1: pad 0 keeps it
+    t:wait(2)
+    t:expect(input.gamepad_button("South", 0), "still held on pad 0")
+    t:expect(not input.gamepad_button("East", 1), "the press ended")
+    t:pad(0)
+    t:release("Pad.South")
+    t:wait(1)
+    t:expect(not input.gamepad_button("South", 0), "released on pad 0")
+end
+
+function T:test_touch(t)
+    t:equal(input.touch_count(), 0, "no fingers")
+    t:touch(7, 0.25, 0.5, 0.8)
+    t:touch(9, 0.75, 0.1)
+    t:wait(1)
+    t:equal(input.touch_count(), 2, "two fingers")
+    local at, id = input.touch(1)
+    t:near(at, vector.create(0.25, 0.5, 0.8), 1e-4, "first finger")
+    t:equal(id, 7, "first id")
+    t:touch(7, 0.3, 0.6) -- a move keeps its place
+    t:lift(9)
+    t:wait(1)
+    t:equal(input.touch_count(), 1, "one lifted")
+    at, id = input.touch(1)
+    t:near(at, vector.create(0.3, 0.6, 1), 1e-4, "moved")
+    t:equal(id, 7, "same finger")
+    t:lift(7)
+    t:tap(0.5, 0.5, 2)
+    t:wait(1)
+    t:equal(input.touch_count(), 1, "a tap is down")
+    t:wait(2)
+    t:equal(input.touch_count(), 0, "and lifts by itself")
+end
+
+function T:test_bad_pad(t)
+    t:pad(4)
+end
+
+function T:test_bad_touch(t)
+    t:touch(1, "left", 0)
+end
+
+return T
+)lua");
+    auto run = run_tests(p.root, {}, mini_factory(p.root), {});
+    REQUIRE(run);
+    for (const char* name : {"test_two_pads", "test_touch"}) {
+        const auto* r = find(*run, name);
+        REQUIRE(r);
+        CHECK_MESSAGE(r->status == TestStatus::Passed, name, ": ", r->message);
+    }
+    const auto* bad_pad = find(*run, "test_bad_pad");
+    REQUIRE(bad_pad);
+    CHECK(bad_pad->status != TestStatus::Passed);
+    CHECK(bad_pad->message.find("gamepad index from 0 to 3") != std::string::npos);
+    const auto* bad_touch = find(*run, "test_bad_touch");
+    REQUIRE(bad_touch);
+    CHECK(bad_touch->status != TestStatus::Passed);
+    CHECK(bad_touch->message.find("x and y from 0 to 1") != std::string::npos);
+}
+
 TEST_CASE("tests: recorded sessions replay as cases and fail where the game changed") {
     TempProject p;
     write_game(p);

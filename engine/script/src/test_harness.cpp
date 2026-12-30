@@ -215,6 +215,51 @@ function Context:compose(text: string, cursor: number?)
     table.insert(H.state.input, { op = "compose", text = text, cursor = cursor or #text })
 end
 
+-- Several gamepads and touch (ADR-1649). Pad.* controls go to gamepad 0 until t:pad(n) picks
+-- another (0..3); controls held on one pad stay on it. Fingers use window-normalised positions.
+function Context:pad(index: number)
+    if type(index) ~= "number" or index ~= math.floor(index) or index < 0 or index > 3 then
+        error("pad() needs a gamepad index from 0 to 3", 2)
+    end
+    table.insert(H.state.input, { op = "pad", value = index })
+end
+
+local function finger(op: string, id: any, x: any, y: any, extra: any)
+    if type(id) ~= "number" or id ~= math.floor(id) or id < 0 then
+        error(op .. "() needs a finger id (a whole number, 0 or more)", 3)
+    end
+    if op ~= "lift" and (type(x) ~= "number" or type(y) ~= "number") then
+        error(op .. "() needs x and y from 0 to 1 (window-normalised)", 3)
+    end
+    local q = { op = if op == "lift" then "lift" else "touch", id = id }
+    if op ~= "lift" then
+        q.x = math.clamp(x, 0, 1)
+        q.y = math.clamp(y, 0, 1)
+        q.pressure = 1
+        q.frames = 0
+        if op == "touch" and type(extra) == "number" then
+            q.pressure = math.clamp(extra, 0, 1)
+        elseif op == "tap" then
+            q.frames = math.max(1, math.floor(if type(extra) == "number" then extra else 1))
+        end
+    end
+    table.insert(H.state.input, q)
+end
+
+function Context:touch(id: number, x: number, y: number, pressure: number?)
+    finger("touch", id, x, y, pressure)
+end
+
+function Context:lift(id: number)
+    finger("lift", id, nil, nil, nil)
+end
+
+local next_tap = 0
+function Context:tap(x: number, y: number, frames: number?)
+    next_tap += 1
+    finger("tap", 1000000 + next_tap, x, y, frames) -- an id of its own, so taps never move a finger
+end
+
 function Context:log(...: any)
     local parts = {}
     for i = 1, select("#", ...) do

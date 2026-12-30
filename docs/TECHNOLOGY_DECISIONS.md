@@ -18469,3 +18469,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** `export: a project texture budget warns and names the largest assets (ADR-1648)` (no budget: no warning or manifest keys; half of the shipped bytes: warning, flag and manifest keys, export still succeeds; double: no warning) and the texture budget round-trip and validation in `gamut_project_tests`; `gamut_project_tests` (61 cases) and the four `gamut_export_tests` shards pass, Debug GCC, 2-core Linux VM, 2026-12-30.
 
 **Consequences:** Projects can hold their texture size in check at every export. The budget is not shown in Studio's project settings yet, applies to the whole export rather than per folder, and does not fail the export.
+
+### ADR-1649: Project tests drive several gamepads and touch
+
+**Status:** Accepted
+
+**Context:** `gamut test` cases (ADR-1056) sent every `Pad.*` control to gamepad 0 and had no touch input, so local multiplayer (`input.gamepad_button(name, pad)`) and touch controls (`input.touch`) could not be tested. KNOWN_LIMITATIONS listed both.
+
+**Decision:** The test context gains `t:pad(index)` (0..3; later `Pad.*` presses, holds, releases and axes go to that gamepad; each held control remembers its pad, so the same control can be held on two pads and `t:release` acts on the current one), `t:touch(id, x, y, pressure = 1)` (a finger down at a window-normalised position, or moved in place), `t:lift(id)` and `t:tap(x, y, frames = 1)` (a fresh finger that lifts by itself). The runner keeps the fingers in touch order and publishes them to `ManualInput::set_touches`; like other input, changes show from the next frame. Arguments are checked in Luau, so a bad pad or position fails the case on the test's line.
+
+**Alternatives considered:** A pad prefix in control names (`Pad2.South`; changes binding parsing used by input maps); a pad argument on each call (`press` already takes frames, so the argument order would differ per call); synthesising mouse clicks from taps as the platform layer does (would make mouse assertions ambiguous in tests).
+
+**Evidence:** `tests: cases drive several gamepads and touch (ADR-1649)` (two pads with independent buttons and sticks, a release on the wrong pad keeps the other held, two fingers with ids and pressure, move in place, lift, a two-frame tap, and the error messages); the full `gamut_project_tests` (62 cases) passes, Debug GCC, 2-core Linux VM, 2026-12-30.
+
+**Consequences:** Local multiplayer and touch games can be covered by project tests. Taps are not turned into mouse clicks, and captures recorded with `gamut run --record` still replay through the same pads they were recorded on.

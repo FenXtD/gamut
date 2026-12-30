@@ -16,6 +16,8 @@
 #include <charconv>
 #include <format>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace gamut::project {
 
@@ -64,16 +66,34 @@ struct HeldControl {
     gameplay::InputBinding binding;
     std::string text;
     int frames_left{0}; // 0: held until released
+    int pad{0};         // gamepad the control went to (t:pad, ADR-1649)
 };
 
-void apply(gameplay::ManualInput& in, const gameplay::InputBinding& b, const std::string& text, bool down) {
+void apply(gameplay::ManualInput& in, const gameplay::InputBinding& b, const std::string& text, bool down, int pad) {
     using Kind = gameplay::InputBinding::Kind;
     switch (b.kind) {
     case Kind::Key: in.set_key(text, down); break;
     case Kind::Mouse: in.set_mouse(b.index, down); break;
-    case Kind::GamepadButton: in.set_gamepad_button(0, b.index, down); break;
-    case Kind::GamepadAxis: in.set_gamepad_axis(0, b.index, down ? (b.direction < 0 ? -1.0f : 1.0f) : 0.0f); break;
+    case Kind::GamepadButton: in.set_gamepad_button(pad, b.index, down); break;
+    case Kind::GamepadAxis: in.set_gamepad_axis(pad, b.index, down ? (b.direction < 0 ? -1.0f : 1.0f) : 0.0f); break;
     }
+}
+
+[[nodiscard]] bool is_pad_control(const gameplay::InputBinding& b) {
+    return b.kind == gameplay::InputBinding::Kind::GamepadButton || b.kind == gameplay::InputBinding::Kind::GamepadAxis;
+}
+
+// Fingers a test has put down (t:touch / t:tap, ADR-1649), in the order they touched.
+struct HeldTouch {
+    gameplay::Touch touch;
+    int frames_left{0}; // 0: down until t:lift
+};
+
+void publish_touches(gameplay::ManualInput& in, const std::vector<HeldTouch>& touches) {
+    std::vector<gameplay::Touch> out;
+    out.reserve(touches.size());
+    for (const HeldTouch& h : touches) out.push_back(h.touch);
+    in.set_touches(std::move(out));
 }
 
 Result<std::string> read_test_file(const fs::Path& root, const std::string& rel) {
@@ -137,6 +157,8 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
     const float step = list.fps > 0 ? 1.0f / static_cast<float>(list.fps) : options.frame_seconds;
     attach_harness(s.scene(), file, name, timeout);
     std::vector<HeldControl> held;
+    std::vector<HeldTouch> touches;
+    int pad = 0; // gamepad that Pad.* controls go to (t:pad, ADR-1649)
     // The harness enforces the per-case frame limit; this guards against a harness that never
     // starts (its entity destroyed by the game every frame, a script error before start).
     const int hard_limit = timeout + 120;
@@ -154,12 +176,14 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
                 release = it->frames_left == 0;
             }
             if (release) {
-                apply(s.input(), it->binding, it->text, false);
+                apply(s.input(), it->binding, it->text, false, it->pad);
                 it = held.erase(it);
             } else {
                 ++it;
             }
         }
+        if (std::erase_if(touches, [](HeldTouch& h) { return h.frames_left > 0 && --h.frames_left == 0; }) > 0)
+            publish_touches(s.input(), touches); // taps lift after their frames
         auto st = s.host().eval(kPollChunk, &s.scene(), "test_runner");
         if (!st) {
             r.status = TestStatus::Error;
@@ -193,6 +217,26 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
                     s.input().set_composition(text, static_cast<std::size_t>(std::max(0.0, q["cursor"].as_number(0))));
                     continue;
                 }
+                if (op == "pad") { // later Pad.* controls go to this gamepad (ADR-1649)
+                    pad = std::clamp(static_cast<int>(q["value"].as_int(0)), 0, gameplay::kMaxGamepads - 1);
+                    continue;
+                }
+                if (op == "touch" || op == "lift") { // fingers (ADR-1649), from the next frame
+                    const auto id = static_cast<std::uint64_t>(std::max(0.0, q["id"].as_number(0)));
+                    auto at = std::find_if(touches.begin(), touches.end(), [&](const HeldTouch& h) { return h.touch.id == id; });
+                    if (op == "lift") {
+                        if (at != touches.end()) touches.erase(at);
+                    } else {
+                        gameplay::Touch t{.id = id,
+                                          .position = {static_cast<float>(q["x"].as_number(0)), static_cast<float>(q["y"].as_number(0))},
+                                          .pressure = static_cast<float>(q["pressure"].as_number(1))};
+                        const int frames = std::max(0, static_cast<int>(q["frames"].as_int(0)));
+                        if (at != touches.end()) *at = {t, frames}; // a move keeps the finger's place
+                        else touches.push_back({t, frames});
+                    }
+                    publish_touches(s.input(), touches);
+                    continue;
+                }
                 const std::string control = q["control"].as_string_or("");
                 auto b = gameplay::parse_binding(control);
                 if (!b) {
@@ -201,9 +245,10 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
                     done = true;
                     break;
                 }
-                std::erase_if(held, [&](const HeldControl& h) { return h.text == control; });
+                const int to = is_pad_control(*b) ? pad : 0;
+                std::erase_if(held, [&](const HeldControl& h) { return h.text == control && h.pad == to; });
                 if (op == "release") {
-                    apply(s.input(), *b, control, false);
+                    apply(s.input(), *b, control, false, to);
                     continue;
                 }
                 if (op == "axis") {
@@ -213,11 +258,11 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
                         done = true;
                         break;
                     }
-                    s.input().set_gamepad_axis(0, b->index, static_cast<float>(q["value"].as_number(0)));
+                    s.input().set_gamepad_axis(to, b->index, static_cast<float>(q["value"].as_number(0)));
                     continue;
                 }
-                apply(s.input(), *b, control, true);
-                held.push_back({*b, control, op == "press" ? std::max(1, static_cast<int>(q["frames"].as_int(1))) : 0});
+                apply(s.input(), *b, control, true, to);
+                held.push_back({*b, control, op == "press" ? std::max(1, static_cast<int>(q["frames"].as_int(1))) : 0, to});
             }
             if (done) break;
         }

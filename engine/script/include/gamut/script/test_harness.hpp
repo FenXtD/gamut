@@ -25,7 +25,7 @@
 // exact for vectors), `near(actual, expected, eps?, msg?)` (numbers and vectors, eps 1e-4),
 // `fail(msg)`, `skip(reason)`, `wait(frames?)`, `wait_seconds(s)`, `wait_until(fn, frames?, msg?)`,
 // `press(control, frames?)`, `hold(control)`, `release(control)`, `axis(control, value)`,
-// `mouse_to(x, y)`, `mouse_by(dx, dy)`, `scroll(notches)`, `type(text)` (ADR-1056), `log(...)` and the fields
+// `mouse_to(x, y)`, `mouse_by(dx, dy)`, `scroll(notches)`, `type(text)` (ADR-1056), `pad(n)`, `touch(id, x, y, pressure?)`, `lift(id)`, `tap(x, y, frames?)` (ADR-1649), `log(...)` and the fields
 // `frame` and `time`. A failed expectation ends the case and reports the line that made it.
 // Controls are input binding names (`Space`, `Mouse0`, `Pad.South`, `Pad.LeftX+`).
 //
