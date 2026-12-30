@@ -324,6 +324,7 @@ TEST_CASE("emitter components serialize; runtime state is rebuilt") {
     c.trail_lifetime = 0.4f;
     c.trail_max_points = 9;
     c.trail_billboards = false;
+    c.visible = false; // ADR-1554
     ParticleSystem sys;
     sys.update(s, 0.5f);
     const std::string text = json::stringify(s.save());
@@ -338,6 +339,7 @@ TEST_CASE("emitter components serialize; runtime state is rebuilt") {
     CHECK(near(lc->rate, 42));
     CHECK(near(lc->color_start.r, 4));
     CHECK(lc->texture == c.texture);
+    CHECK_FALSE(lc->visible);
     CHECK(lc->layer == 3);
     CHECK(lc->flipbook_columns == 4);
     CHECK(lc->flipbook_rows == 2);

@@ -307,6 +307,7 @@ struct TerrainLayer {
 
 struct TerrainComponent {
     Uuid data;                         // .vterrain asset
+    bool visible{true};                // false: not drawn; collision and height queries still work (ADR-1554)
     math::Vec3 size{256, 40, 256};     // x/z extent and the height of a normalized 1.0 (m)
     // Material layers blended by the splat map. A layer without a texture uses its tint only;
     // tiling is the number of texture repeats across the whole terrain.

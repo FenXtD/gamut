@@ -16878,3 +16878,18 @@ Alternatives considered: a third `Projection` value (`orthographic_3d`; changes 
 Evidence: `scene: orthographic 3D cameras round trip (ADR-1553)`, `runtime: an orthographic camera with ortho_3d keeps the 3D view (ADR-1553)` (2D without the flag, 3D with it, no 2D camera) and the model instantiation test (the imported orthographic camera has `ortho_3d`, one primary). Scene, asset and export tests pass; the player renders the reference scenes; the editor inspector compiles.
 
 Consequences: isometric and top-down 3D games can use a real orthographic camera. These views lose the screen-space effects and sky gradient ADR-0954 drops for orthographic frames, and existing scenes are unchanged (the flag defaults off).
+
+### ADR-1554: Editor-only hide covers lights, particles, terrain, tilemaps and hair
+
+Status: Accepted
+
+Context: ADR-0509 hides entities in the Studio viewport by clearing their drawables' `visible` flags for one edit-mode frame. Lights, particle emitters, terrain and tilemaps had no per-entity flag, so they kept drawing when hidden: a level designer hiding a ceiling still saw its lamps, a hidden campfire kept its flames, and a hidden terrain blocked the view of what was under it. This was the remaining technical limitation of the editor-only hide and lock entry; the per-computer state and its absence from Undo are that ADR's deliberate design (the state is the user's view, not the scene).
+
+Decision: `TerrainComponent`, `TilemapComponent` and `ParticleEmitterComponent` gain a reflected `visible` flag (default on). The renderer skips invisible terrains and tilemaps, and drops invisible emitters right after `particles::gather` in both the 3D and 2D paths, so they draw nothing and add no particle lights while simulation, colliders and height queries are unchanged. The editor's hide pass clears `visible` on those three, `enabled` on lights and grooms, and restores them through the same RAII guard. Picking already skipped hidden terrain and tilemaps. The flags are game features too (a hidden-until-triggered effect, a tilemap layer for collision only). The limitation entry is removed and its design facts moved to the user guide.
+
+Alternatives considered: an entity set in `SceneViewOptions` that every extraction loop checks (one more parameter through every draw path, and no game-facing toggle); toggling `emitting` on particles (existing particles would keep drawing and the emitter's cycle would change).
+
+Evidence: tilemap and particle serialization tests round trip `visible = false`; the studio hide test adds a light and an emitter under a hidden entity and checks their flags are restored after rendering (GPU editor test, compiled in CI). Scene, project, export, tilemap and particle suites pass; the player renders the reference scenes.
+
+Consequences: hidden entities draw nothing in the editor viewport. Saved scenes gain a `visible` field on these components; older scenes load with it on. A hidden GPU emitter is not simulated while hidden and restarts after 300 frames.
+

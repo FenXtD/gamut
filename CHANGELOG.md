@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Hiding an entity in Studio now also hides its lights, particles, terrain, tilemaps and hair. Terrain, Tilemap and ParticleEmitter gain a `visible` option that stops drawing while colliders and simulation carry on (ADR-1554).
 - Orthographic game cameras in 3D: a Camera's "3D Scene" option (`ortho_3d`) draws the 3D scene with a parallel projection for isometric and top-down games instead of switching to the 2D sprite view; imported orthographic cameras use it and can become primary (ADR-1553).
 - The String Tables window shows, on a plural message's `other` row, which plural forms each language needs but lacks (`few`, `many` for Russian) and adds them in one click; `gameui::plural_categories()` lists a language's forms (ADR-1550).
 - Dropping a model with cameras into a scene that has no primary camera makes the model's first camera primary, so the game looks through it; scenes with a camera keep theirs (ADR-1549).

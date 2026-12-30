@@ -2991,7 +2991,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
     };
     w.each<terrain::TerrainComponent, terrain::TerrainRuntime, WorldTransform>(
         [&](Entity entity, const terrain::TerrainComponent& t, const terrain::TerrainRuntime& rt, const WorldTransform& wt) {
-            if (!rt.data || rt.chunks.empty()) return;
+            if (!t.visible || !rt.data || rt.chunks.empty()) return;
             render::Material m;
             m.base_color = {1, 1, 1, 1};
             m.metallic = 0.0f;
@@ -3643,6 +3643,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
     std::vector<particles::EmitterView> emitters;
     std::vector<particles::Billboard> stretched;
     particles::gather(scene, emitters);
+    std::erase_if(emitters, [](const particles::EmitterView& v) { return !v.emitter->visible; }); // ADR-1554
     {
         // Particle lights (ADR-0347): the kMaxParticleLights nearest to the camera, unshadowed.
         constexpr std::size_t kMaxParticleLights = 64;
@@ -3990,7 +3991,7 @@ std::uint32_t extract_sprites(Scene& scene, GpuAssetCache& assets, render::Sprit
     // Tilemaps: one sprite per painted cell, through the map's transform.
     scene.world().each<tilemap::TilemapComponent, tilemap::TilemapRuntime, WorldTransform>(
         [&](const tilemap::TilemapComponent& map, const tilemap::TilemapRuntime& rt, const WorldTransform& wt) {
-            if (!rt.tileset || map.cells.empty()) return;
+            if (!map.visible || !rt.tileset || map.cells.empty()) return;
             const tilemap::Tileset& ts = *rt.tileset;
             rhi::TextureHandle texture{};
             bool nearest = false;
@@ -4084,6 +4085,7 @@ std::uint32_t extract_sprites(Scene& scene, GpuAssetCache& assets, render::Sprit
     // 2D particles: one sprite per billboard on the emitter's layer (XY plane, Z ignored).
     std::vector<particles::EmitterView> emitters;
     particles::gather(scene, emitters);
+    std::erase_if(emitters, [](const particles::EmitterView& v) { return !v.emitter->visible; }); // ADR-1554
     for (const particles::EmitterView& v : emitters) {
         if (v.gpu != nullptr) continue; // GPU particles are 3D only (ADR-0097)
         rhi::TextureHandle texture = assets.context().builtin_particle(static_cast<render::BuiltinParticleTexture>(v.emitter->builtin_texture));

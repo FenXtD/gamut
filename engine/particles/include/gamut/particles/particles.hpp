@@ -57,6 +57,7 @@ enum class Lod : std::uint8_t { Full, Throttled, Paused, Culled };
 // Emits along the entity's local +Y axis (Sphere emits outward in all directions).
 struct ParticleEmitterComponent {
     bool emitting{true};
+    bool visible{true}; // false: still simulates but is not drawn and its particle lights are off (ADR-1554)
     bool loop{true};           // with duration > 0: restart the cycle (and its burst) when it ends
     bool world_space{true};    // false: particles follow the entity
     float duration{0};         // cycle length in seconds; 0 = emit forever

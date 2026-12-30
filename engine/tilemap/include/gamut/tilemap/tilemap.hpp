@@ -92,6 +92,7 @@ struct TilemapComponent {
     math::Vec2 cell_size{1, 1};      // world units per cell
     math::Color tint{1, 1, 1, 1};
     std::int32_t layer{0};           // sprite sorting layer
+    bool visible{true};              // false: not drawn; colliders stay (ADR-1554)
     bool collision{true};            // build static 2D colliders from solid/one-way tiles
     // Solid tiles collide through merged one-sided edge loops (no ghost bumps where tiles meet);
     // off = filled boxes, which also push out bodies that start inside solid tiles.

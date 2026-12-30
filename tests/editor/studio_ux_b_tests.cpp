@@ -2813,6 +2813,16 @@ TEST_CASE("studio: editor-only hide and lock change the viewport, not the scene"
     const scene::Entity child = s.create("Child", cube);
     CHECK(ed.is_editor_hidden(child));
     CHECK_FALSE(ed.editor_hidden_self(child));
+    // ADR-1554: lights, particles, terrain and tilemaps under a hidden entity are hidden for the
+    // frame too, and their own flags are restored afterwards.
+    auto& lamp = s.world().add<scene::LightComponent>(child);
+    lamp.type = scene::LightComponent::Type::Point;
+    s.world().add<particles::ParticleEmitterComponent>(child);
+    h.frames(2);
+    CHECK(s.world().get<scene::LightComponent>(child)->enabled);
+    CHECK(s.world().get<particles::ParticleEmitterComponent>(child)->visible);
+    s.world().remove<particles::ParticleEmitterComponent>(child);
+    s.world().remove<scene::LightComponent>(child);
 
     // Show again, then lock: drawn but not pickable or box-selectable.
     ed.select(cube, false);

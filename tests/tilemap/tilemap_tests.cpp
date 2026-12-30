@@ -213,6 +213,7 @@ TEST_CASE("tilemap: scene JSON keeps cells, flips and terrains") {
     m->cell_size = {2, 1};
     m->layer = -3;
     m->collision = false;
+    m->visible = false; // ADR-1554
     set_tile(*m, -4, 7, 3, true, true);
     set_tile(*m, 0, 0, 1);
     paint_terrain(*m, *blocks(), 5, 5, 0);
@@ -227,6 +228,7 @@ TEST_CASE("tilemap: scene JSON keeps cells, flips and terrains") {
     CHECK(cm->cell_size.x == doctest::Approx(2.0f));
     CHECK(cm->layer == -3);
     CHECK_FALSE(cm->collision);
+    CHECK_FALSE(cm->visible);
     CHECK(cm->cells.size() == 3);
     CHECK(cm->tile(-4, 7) == 3);
     CHECK(cm->cell(-4, 7)->flip_x);

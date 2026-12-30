@@ -198,6 +198,7 @@ void register_components() {
                    {.min = 0, .max = 4, .speed = 0.01f, .tooltip = "Scales layer normal maps and the height-map bump"})
             .field(&TerrainComponent::roughness, "roughness", {.min = 0.045f, .max = 1, .speed = 0.01f})
             .field(&TerrainComponent::cast_shadows, "cast_shadows")
+            .field(&TerrainComponent::visible, "visible", {.tooltip = "Off: not drawn; the collider stays"})
             .field(&TerrainComponent::collision, "collision", {.tooltip = "Static height-field collider (3D physics)"})
             .field(&TerrainComponent::friction, "friction", {.min = 0, .max = 10, .speed = 0.01f})
             .field(&TerrainComponent::collision_layer, "collision_layer", {.min = 0, .max = 15})

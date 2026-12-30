@@ -9,6 +9,10 @@
 #include "gamut/core/json.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/gameplay/water.hpp"
+#include "gamut/groom/component.hpp"
+#include "gamut/particles/particles.hpp"
+#include "gamut/terrain/terrain.hpp"
+#include "gamut/tilemap/tilemap.hpp"
 
 #include <format>
 #include <algorithm>
@@ -281,6 +285,12 @@ void Editor::hide_editor_hidden(HiddenDrawables& out) {
         if (auto* c = w.get<gameplay::FogVolumeComponent>(e)) hide(c->visible);
         if (auto* c = w.get<gameplay::MirrorComponent>(e)) hide(c->visible);
         if (auto* c = w.get<gameplay::WaterComponent>(e)) hide(c->visible);
+        // ADR-1554: lights, particles, terrain, tilemaps and groom strands hide too.
+        if (auto* c = w.get<LightComponent>(e)) hide(c->enabled);
+        if (auto* c = w.get<particles::ParticleEmitterComponent>(e)) hide(c->visible);
+        if (auto* c = w.get<terrain::TerrainComponent>(e)) hide(c->visible);
+        if (auto* c = w.get<tilemap::TilemapComponent>(e)) hide(c->visible);
+        if (auto* c = w.get<groom::GroomComponent>(e)) hide(c->enabled);
         for (const Entity c : s.children(e)) self(self, c);
     };
     for (const Uuid& id : editor_hidden_)

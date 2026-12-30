@@ -261,6 +261,7 @@ void register_components() {
                 .field(&TilemapComponent::cell_size, "cell_size", {.min = 0.001f, .max = 1e4f, .speed = 0.01f})
                 .field(&TilemapComponent::tint, "tint")
                 .field(&TilemapComponent::layer, "layer", {.min = -1000, .max = 1000})
+                .field(&TilemapComponent::visible, "visible", {.tooltip = "Off: not drawn; colliders stay"})
                 .field(&TilemapComponent::collision, "collision", {.tooltip = "Solid and one-way tiles collide (2D physics)"})
                 .field(&TilemapComponent::edge_collision, "edge_collision",
                        {.tooltip = "Merge solid tiles into one-sided edge outlines (smooth sliding across tile seams); "

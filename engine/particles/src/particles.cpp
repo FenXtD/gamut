@@ -1190,6 +1190,7 @@ void register_components() {
     std::call_once(once, [] {
         scene::Schema<ParticleEmitterComponent>("ParticleEmitter", "Effects")
             .field(&ParticleEmitterComponent::emitting, "emitting")
+            .field(&ParticleEmitterComponent::visible, "visible", {.tooltip = "Off: keeps simulating but is not drawn"})
             .field(&ParticleEmitterComponent::loop, "loop")
             .field(&ParticleEmitterComponent::world_space, "world_space", {.tooltip = "Off: particles follow the entity"})
             .field(&ParticleEmitterComponent::duration, "duration", {.min = 0, .max = 1e4f, .speed = 0.05f, .tooltip = "Cycle length in seconds; 0 = forever"})
