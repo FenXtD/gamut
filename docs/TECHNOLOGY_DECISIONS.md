@@ -17835,3 +17835,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** An AI test runs a nearest-to-enemy query in slices of three and moves the enemy from +10 to -10 on x after two slices. Without restart_distance the best point stays on the +x side, with no restarts. With 1 m the run restarts once and gives the same point as `run_query` for the new position. An enemy that moves every slice stops restarting after eight restarts, and the run finishes. The field parses, rejects negative values, round-trips, and is omitted when 0. The ADR-1167 equivalence test still passes.
 
 **Consequences:** Sliced queries can track a moving target, at the cost of repeating work. Each restart throws away the slices already tested. A small distance on a fast target spends the eight restarts quickly.
+
+### ADR-1613: Traffic cars drive true ground speed on every lane of a bend
+
+**Status:** Accepted
+
+**Context:** Lanes of a curved road (ADR-0304) all measure distance along the trimmed road centre line, so a lane change keeps a car at the same place. A car advanced its `distance` by its speed times the step. On a lane offset from the centre line, one metre of `distance` covers more or less than a metre of ground, so on bends outer lanes drove faster than the car's speed and inner lanes slower. In the quarter-bend test the outer lane of a two-lane road is 18 percent longer than the centre line. Bend speed caps are computed from the lane's real radius, so those cars took bends faster than their cap.
+
+**Decision:** `LaneGraph::stretch_at(lane, s)` returns the lane-metres per unit of distance on the segment at `s`: the segment's polyline length divided by its distance step. It is 1 for straight lanes and connectors and is clamped to the range 0.25 to 4. The car's substep travel is divided by it before it is added to `distance`. `speed` therefore stays the car's speed over the ground, and bend caps, IDM free-road speeds and lateral acceleration (ADR-1606) apply in real metres. Lane alignment for changes is kept.
+
+**Alternatives considered:** Giving each lane its own distance would need lane changes to map positions between lanes, which touches overtaking, leaders and goals. Scaling speed limits per lane would make the stated speeds untrue and would still mis-time bends.
+
+**Evidence:** A traffic test builds a two-lane quarter bend of 30 m radius. Its two same-direction lanes have stretch values of about 1.18 and 1.06 at the middle, and a straight lane has 1. A car cruising at 6 m/s on each lane covers 6 m/s × 2 s of ground, measured from its transform, within 2 percent. The whole traffic suite passes, including the bend speed and lateral-acceleration tests.
+
+**Consequences:** Outer-lane cars take bends at their true speed. Gaps to the car ahead and lane lengths used for routing are still measured along the centre line, so following distances on a bend's outer lane are slightly longer in metres than they read.

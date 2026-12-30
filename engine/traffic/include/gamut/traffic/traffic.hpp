@@ -155,7 +155,8 @@ struct Lane {
     // scaled by their own TrafficAgent::lateral_accel (ADR-1606), so bends up to twice
     // `speed_limit` are listed for cautious drivers; a car never exceeds `speed_limit`.
     // Neighbouring lanes measure distance along the shared road centre line, so on a bend the
-    // inner lane is a little shorter in metres and the outer a little longer than `length`.
+    // inner lane is a little shorter in metres and the outer a little longer than `length`;
+    // cars move by LaneGraph::stretch_at so their speeds are true (ADR-1613).
     std::vector<std::pair<float, float>> bends;
     // Connectors (ADR-1606): the turn's curvature speed at 3 m/s^2 lateral, before the road
     // limits and the 2 m/s floor that `speed_limit` includes; infinity for straight ones.
@@ -180,6 +181,11 @@ struct LaneGraph {
 
     // Position (and unit tangent when `tangent` is set) at distance `s` along `lane`, clamped.
     [[nodiscard]] math::Vec3 point_at(std::uint32_t lane, float s, math::Vec3* tangent = nullptr) const;
+    // Metres of lane per unit of `distance` at `s` (ADR-1613): 1 on straight lanes and connectors;
+    // on curved roads, where every lane measures the shared centre line, above 1 on the outside
+    // of a bend and below 1 on the inside. Cars divide their travel by it, so their speed is
+    // their speed over the ground on every lane.
+    [[nodiscard]] float stretch_at(std::uint32_t lane, float s) const;
     // State of the light for connector `lane` at simulation time `t`; connectors without a
     // signal and driving lanes are always Green.
     [[nodiscard]] Light light(std::uint32_t lane, double t) const;

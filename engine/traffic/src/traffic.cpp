@@ -417,6 +417,18 @@ Vec3 LaneGraph::point_at(std::uint32_t lane, float s, Vec3* tangent) const {
     return l.points[i - 1] + (l.points[i] - l.points[i - 1]) * t;
 }
 
+float LaneGraph::stretch_at(std::uint32_t lane, float s) const {
+    if (lane >= lanes.size()) return 1.0f;
+    const Lane& l = lanes[lane];
+    if (l.connector || l.road == kNone || l.points.size() < 2) return 1.0f;
+    auto it = std::upper_bound(l.distance.begin(), l.distance.end(), std::clamp(s, 0.0f, l.length));
+    std::size_t i = static_cast<std::size_t>(it - l.distance.begin());
+    i = std::clamp<std::size_t>(i, 1, l.points.size() - 1);
+    const float dd = l.distance[i] - l.distance[i - 1];
+    if (dd < 1e-3f) return 1.0f;
+    return std::clamp(math::length(l.points[i] - l.points[i - 1]) / dd, 0.25f, 4.0f);
+}
+
 Light LaneGraph::light(std::uint32_t lane, double t) const {
     if (lane >= lanes.size()) return Light::Green;
     const Lane& l = lanes[lane];
@@ -1654,6 +1666,7 @@ void update_traffic(scene::Scene& scene, float dt) {
                 ds = 0.5f * (v + nv) * h;
             }
             c.speed = nv;
+            ds /= g.stretch_at(c.lane, c.distance); // ground metres -> lane distance (ADR-1613)
             c.distance += ds;
             if (std::isfinite(lead.gap)) lead.gap += lead.speed * h - ds;
             while (c.distance >= g.lanes[c.lane].length) {

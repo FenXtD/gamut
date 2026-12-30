@@ -1218,6 +1218,48 @@ TEST_CASE("traffic: lane arrows in .vroads choose each lane's turns (ADR-1605)")
     CHECK_FALSE(counted.ok());
 }
 
+TEST_CASE("traffic: cars on every lane of a bend drive at their true ground speed (ADR-1613)") {
+    const RoadNetwork net = quarter_bend(30.0f, 150.0f, 2);
+    const LaneGraph built = build_lane_graph(net);
+    std::vector<std::uint32_t> bend_lanes;
+    for (std::uint32_t i = 0; i < built.lanes.size(); ++i)
+        if (!built.lanes[i].connector && built.lanes[i].road == 1 && built.lanes[i].node == 2) bend_lanes.push_back(i);
+    REQUIRE(bend_lanes.size() == 2);
+    // The two lanes share the centre line's distance but differ in metres (both lie on one side
+    // of the centre line, so on this bend both are longer, the outer one more).
+    const float mid = 0.5f * built.lanes[bend_lanes[0]].length;
+    const float k0 = built.stretch_at(bend_lanes[0], mid), k1 = built.stretch_at(bend_lanes[1], mid);
+    MESSAGE("stretch: " << k0 << ", " << k1);
+    CHECK(std::abs(k0 - k1) > 0.05f);
+    CHECK(std::max(k0, k1) > 1.0f);
+    CHECK(built.stretch_at(bend_lanes[0] == 0 ? 1 : 0, 1.0f) == doctest::Approx(1.0f)); // a straight lane
+    for (const std::uint32_t lane : bend_lanes) {
+        CAPTURE(lane);
+        scene::Scene s;
+        register_components();
+        set_traffic_graph(s, std::make_shared<LaneGraph>(built));
+        const scene::Entity car = s.create("Car");
+        TrafficAgentComponent c;
+        c.lane = lane;
+        c.distance = 8.0f;
+        c.max_speed = 6.0f; // below every bend cap, so it cruises
+        c.speed = 6.0f;
+        s.world().add<TrafficAgentComponent>(car, c);
+        update_traffic(s, kDt);
+        Vec3 last = s.world().get<scene::Transform>(car)->position;
+        float travelled = 0;
+        const int frames = 60; // two seconds, well inside the bend
+        for (int f = 0; f < frames; ++f) {
+            update_traffic(s, kDt);
+            const Vec3 now = s.world().get<scene::Transform>(car)->position;
+            travelled += math::length(now - last);
+            last = now;
+            REQUIRE(s.world().get<TrafficAgentComponent>(car)->lane == lane);
+        }
+        CHECK(travelled == doctest::Approx(6.0f * kDt * frames).epsilon(0.02));
+    }
+}
+
 TEST_CASE("traffic: each car's lateral acceleration sets its bend and turn speeds (ADR-1606)") {
     // Bends: the 30 m quarter bend, driven by a cautious, a typical and a sporty car.
     const RoadNetwork net = quarter_bend(30.0f, 150.0f);
