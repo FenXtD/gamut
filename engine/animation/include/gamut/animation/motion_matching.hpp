@@ -77,6 +77,11 @@ struct MotionMatchingComponent {
     // that travel instead of playing in place; use it with a scripted desired velocity
     // (follow_movement off), since following the entity's own movement would feed back.
     bool root_motion{false};
+    // ADR-1600: the node root motion reads (empty: the hips), for rigs that carry travel on a
+    // separate root bone above the hips; it is pinned instead of the hips, so the hips keep their
+    // sway. `root_vertical` also moves the entity by the node's vertical travel (steps, climbs).
+    std::string root_node;
+    bool root_vertical{false};
 };
 
 // Feature layout (all in the character's frame, x right, y up, z forward).
@@ -89,6 +94,7 @@ struct MotionDatabaseSettings {
     float sample_rate{30.0f};
     float pose_weight{1.0f}, trajectory_weight{1.5f};
     bool mirror{false}; // add a mirrored copy of every clip (ADR-1583)
+    std::string root;   // node root motion reads; empty = the hips (ADR-1600)
 };
 
 // Whether a clip without its own loop flag loops in the database: names containing Start, Stop,
@@ -119,11 +125,13 @@ public:
         // across a loop (ADR-1589).
         math::Vec3 root_end;
         float root_end_yaw{0};
+        float root_end_height{0};
     };
     // Horizontal hips position and yaw (radians about +Y, from the rest pose) in model space.
     struct RootSample {
         math::Vec3 position;
         float yaw{0};
+        float height{0}; // the travel node's model-space height (ADR-1600)
     };
     struct Match {
         std::int32_t frame{-1};
@@ -142,11 +150,13 @@ public:
     [[nodiscard]] std::int32_t frame_at(std::int32_t clip, float time) const noexcept;
     // Frame nearest to `time` in range `range` (wrapping or clamped as the range plays).
     [[nodiscard]] std::int32_t frame_in(std::size_t range, float time) const noexcept;
-    // The hips at `time` in range `range`, interpolated between frames; `time` at the duration of
+    // The travel node (the hips unless a root is set) at `time` in range `range`, interpolated between frames; `time` at the duration of
     // a loop gives its closing key, so travel over one cycle is root_at(r, duration) - root_at(r, 0).
     [[nodiscard]] RootSample root_at(std::size_t range, float time) const noexcept;
     // The hips node the database measures (AnimationSet node index).
     [[nodiscard]] std::int32_t hips_node() const noexcept { return hips_; }
+    // The node root_at measures: MotionDatabaseSettings::root, else the hips (ADR-1600).
+    [[nodiscard]] std::int32_t travel_node() const noexcept { return travel_; }
     // Left/right node pairs used for mirrored ranges (empty without mirroring).
     [[nodiscard]] std::span<const std::int32_t> mirror_pairs() const noexcept { return mirror_pairs_; }
     // Normalised features of a frame.
@@ -194,6 +204,8 @@ private:
     std::vector<math::Vec3> root_pos_; // per frame, model space
     std::vector<float> root_yaw_;
     std::int32_t hips_{-1};
+    std::int32_t travel_{-1};
+    std::vector<float> root_height_;
     float frame_dt_{1.0f / 30.0f};
 };
 

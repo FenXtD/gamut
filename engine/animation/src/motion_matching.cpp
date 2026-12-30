@@ -230,10 +230,15 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
     db->frame_dt_ = 1.0f / rate;
     db->animated_.assign(set.nodes.size(), 0);
     db->hips_ = hips;
+    // Root motion's travel node (ADR-1600): a named root bone, else the hips.
+    const std::int32_t travel = settings.root.empty() ? hips : find_node(set, settings.root);
+    if (travel < 0)
+        return make_error(ErrorCode::NotFound, std::format("motion matching: the model has no root node '{}'", settings.root));
+    db->travel_ = travel;
 
     std::vector<NodePose> rest(set.nodes.size()), pose(set.nodes.size());
     for (std::size_t i = 0; i < set.nodes.size(); ++i) rest[i] = set.nodes[i].rest;
-    const Quat hips_rest = global_of(set, rest, hips).r;
+    const Quat travel_rest = global_of(set, rest, travel).r;
 
     if (settings.mirror) db->mirror_pairs_ = motion_mirror_pairs(set);
     std::vector<float> raw;
@@ -254,7 +259,7 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
         if (!loop) ++count;
         const float step = count > 1 ? (loop ? dur / static_cast<float>(count) : dur / static_cast<float>(count - 1)) : db->frame_dt_;
         // Per-frame model-space samples.
-        std::vector<Vec3> fp[2], hp;
+        std::vector<Vec3> fp[2], hp, travel_p(count);
         std::vector<float> yaw;
         for (auto& v : fp) v.resize(count);
         hp.resize(count);
@@ -264,9 +269,10 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
             sample(clip, std::min(static_cast<float>(f) * step, dur), pose);
             if (mirrored) mirror_motion_pose(set, db->mirror_pairs_, pose);
             for (int s = 0; s < 2; ++s) fp[s][f] = global_of(set, pose, foot[s]).p;
-            const Global h = global_of(set, pose, hips);
-            hp[f] = h.p;
-            yaw[f] = yaw_of(math::normalize(h.r * hips_rest.conjugate()));
+            hp[f] = global_of(set, pose, hips).p;
+            const Global tr = global_of(set, pose, travel);
+            travel_p[f] = tr.p;
+            yaw[f] = yaw_of(math::normalize(tr.r * travel_rest.conjugate()));
         }
         auto at = [&](std::ptrdiff_t f) -> std::size_t {
             const auto c = static_cast<std::ptrdiff_t>(count);
@@ -313,17 +319,18 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
         r.step = step;
         r.duration = dur;
         r.mirrored = mirrored;
-        r.root_end = hp[count - 1];
+        r.root_end = travel_p[count - 1];
         r.root_end_yaw = yaw[count - 1];
         if (loop) { // the closing key: where one cycle ends
             pose = rest;
             sample(clip, dur, pose);
             if (mirrored) mirror_motion_pose(set, db->mirror_pairs_, pose);
-            const Global h = global_of(set, pose, hips);
+            const Global h = global_of(set, pose, travel);
             r.root_end = h.p;
-            r.root_end_yaw = yaw[0] + wrap_angle(yaw_of(math::normalize(h.r * hips_rest.conjugate())) - yaw[0]);
+            r.root_end_yaw = yaw[0] + wrap_angle(yaw_of(math::normalize(h.r * travel_rest.conjugate())) - yaw[0]);
         }
-        db->root_pos_.insert(db->root_pos_.end(), hp.begin(), hp.end());
+        r.root_end_height = r.root_end.y;
+        db->root_pos_.insert(db->root_pos_.end(), travel_p.begin(), travel_p.end());
         db->root_yaw_.insert(db->root_yaw_.end(), yaw.begin(), yaw.end());
         const auto range_index = static_cast<std::uint32_t>(db->ranges_.size());
         db->ranges_.push_back(r);
@@ -457,7 +464,7 @@ MotionDatabase::RootSample MotionDatabase::root_at(std::size_t range, float time
         y1 = y0 + wrap_angle(r.root_end_yaw - y0);
     }
     const Vec3 p = p0 + (p1 - p0) * u;
-    return {{p.x, 0.0f, p.z}, y0 + (y1 - y0) * u};
+    return {{p.x, 0.0f, p.z}, y0 + (y1 - y0) * u, p.y};
 }
 
 std::array<float, kMotionFeatureCount> MotionDatabase::raw_features(std::size_t frame) const noexcept {
@@ -760,6 +767,10 @@ void register_motion_matching_components() {
                    {.tooltip = "Also search every clip mirrored left to right (joints paired by .L/.R, Left/Right names)"})
             .field(&MotionMatchingComponent::root_motion, "root_motion",
                    {.tooltip = "The clips' hips travel moves and turns this entity; use with a scripted desired velocity"})
+            .field(&MotionMatchingComponent::root_node, "root_node",
+                   {.tooltip = "Node whose travel root motion reads (empty: the hips), for rigs with a root bone"})
+            .field(&MotionMatchingComponent::root_vertical, "root_vertical",
+                   {.tooltip = "Root motion also moves this entity up and down with the clip (steps, climbs)"})
             .commit();
     });
 }
@@ -773,6 +784,7 @@ struct DbKey {
     std::string clips;
     float pose, trajectory;
     bool mirror;
+    std::string root;
     auto operator<=>(const DbKey&) const = default;
 };
 struct DbEntry {
@@ -803,7 +815,7 @@ bool attach_motion_database(MotionMatchRun& run, const MotionMatchingComponent& 
                             const std::shared_ptr<const AnimationSet>& set) {
     if (!set) return false;
     if (run.set.lock() == set && run.clips == c.clips && run.pose_weight == c.pose_weight &&
-        run.trajectory_weight == c.trajectory_weight && run.mirror == c.mirror)
+        run.trajectory_weight == c.trajectory_weight && run.mirror == c.mirror && run.root_node == c.root_node)
         return run.db != nullptr;
     run = MotionMatchRun{};
     run.set = set;
@@ -811,7 +823,8 @@ bool attach_motion_database(MotionMatchRun& run, const MotionMatchingComponent& 
     run.pose_weight = c.pose_weight;
     run.trajectory_weight = c.trajectory_weight;
     run.mirror = c.mirror;
-    const DbKey key{set.get(), c.clips, c.pose_weight, c.trajectory_weight, c.mirror};
+    run.root_node = c.root_node;
+    const DbKey key{set.get(), c.clips, c.pose_weight, c.trajectory_weight, c.mirror, c.root_node};
     std::lock_guard lock(g_db_mutex);
     // Forget databases of unloaded models.
     for (auto it = g_dbs.begin(); it != g_dbs.end();) it = it->second.set.expired() ? g_dbs.erase(it) : std::next(it);
@@ -822,6 +835,7 @@ bool attach_motion_database(MotionMatchRun& run, const MotionMatchingComponent& 
         s.pose_weight = c.pose_weight;
         s.trajectory_weight = c.trajectory_weight;
         s.mirror = c.mirror;
+        s.root = c.root_node;
         auto built = MotionDatabase::build(*set, s);
         DbEntry e;
         e.set = set;
@@ -838,15 +852,16 @@ namespace {
 
 // Root motion (ADR-1589): keeps the hips at the range's start (horizontal position and yaw) so
 // the entity carries the travel.
-void pin_motion_root(const AnimationSet& set, const MotionDatabase& db, std::size_t range, float time,
+void pin_motion_root(const AnimationSet& set, const MotionDatabase& db, std::size_t range, float time, bool vertical,
                      std::vector<NodePose>& pose) {
-    const std::int32_t hips = db.hips_node();
+    const std::int32_t hips = db.travel_node(); // the hips, or the root bone (ADR-1600)
     if (hips < 0 || static_cast<std::size_t>(hips) >= pose.size()) return;
     const MotionDatabase::RootSample start = db.root_at(range, 0.0f), now = db.root_at(range, time);
     const Global h = global_of(set, pose, hips);
     const Quat turn = Quat::axis_angle({0, 1, 0}, -(now.yaw - start.yaw));
     const Quat g_rot = normalize(turn * h.r);
-    const Vec3 g_pos{start.position.x, h.p.y, start.position.z};
+    // With vertical travel the entity carries the height change too, so the node keeps its start height.
+    const Vec3 g_pos{start.position.x, vertical ? h.p.y - (now.height - start.height) : h.p.y, start.position.z};
     const std::int32_t parent = set.nodes[static_cast<std::size_t>(hips)].parent;
     const Global pg = parent >= 0 ? global_of(set, pose, parent) : Global{};
     const Quat inv = pg.r.conjugate();
@@ -913,12 +928,14 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
                                              p1 = db.root_at(ri, run.time);
             Vec3 d = p1.position - p0.position;
             float turn = p1.yaw - p0.yaw;
+            float rise = p1.height - p0.height;
             if (cycles != 0.0f) {
                 const MotionDatabase::RootSample end = db.root_at(ri, r.duration);
                 d = d + (end.position - start.position) * cycles;
                 turn += wrap_angle(end.yaw - start.yaw) * cycles;
+                rise += (end.height - start.height) * cycles;
             }
-            d.y = 0;
+            d.y = c.root_vertical ? rise : 0.0f; // vertical travel only when asked (ADR-1600)
             out.root_active = true;
             out.root_delta = rot_y(d, -(p0.yaw - start.yaw)); // in the frame the entity faced at p0
             out.root_yaw = turn;
@@ -971,7 +988,7 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
     for (std::size_t i = 0; i < set.nodes.size(); ++i) pose[i] = set.nodes[i].rest;
     out.channels = sample(clip, run.time, pose, set.nodes, max_lod);
     if (r.mirrored) mirror_motion_pose(set, db.mirror_pairs(), pose);
-    if (c.root_motion) pin_motion_root(set, db, db.range_index(static_cast<std::size_t>(run.frame)), run.time, pose);
+    if (c.root_motion) pin_motion_root(set, db, db.range_index(static_cast<std::size_t>(run.frame)), run.time, c.root_vertical, pose);
     if (switched && !run.hist_last.empty() && c.transition > 0.0f)
         run.inertia.begin(run.hist_prev, run.hist_last, run.hist_dt, pose, c.transition);
     if (run.inertia.active()) run.inertia.apply(pose, adt);

@@ -17655,3 +17655,17 @@ Consequences: Balancing values can be tried while playing; to keep one, it is st
 **Evidence:** `motion matching: tag patterns with time ranges filter frames inside a clip` in tests/animation/motion_matching_tests.cpp checks the per-frame flags with the tag active and inactive, open ends mixed with whole-clip patterns, the malformed-range fallback, the pruned search against a filtered brute force, and the animator staying on the tagged clip.
 
 **Consequences:** A per-frame filter costs one byte per database frame (about 12 KB for the 12,026-frame benchmark database), rebuilt only when tags change.
+
+### ADR-1600: Motion matching root motion from a root bone, with vertical travel
+
+**Status:** Accepted
+
+**Context:** Motion matching root motion (ADR-1589) measured the hips' horizontal travel only. Many capture rigs carry travel on a root bone above the hips, and climbs and steps need vertical travel.
+
+**Decision:** `MotionDatabaseSettings::root` (from the new `MotionMatchingComponent::root_node`) names the travel node. Empty means the hips, as before, and a name the model lacks fails the build with NotFound. The database stores that node's position, yaw (relative to its rest rotation) and height per frame and at a loop's closing key. `RootSample` gains `height`, and `MotionDatabase::travel_node()` reports the node. Pose features still use the hips. `pin_motion_root` pins the travel node, so with a root bone the hips keep their sway. With `root_vertical` the step's `root_delta.y` is the node's height change (across loop wraps too), and the pin holds the node at its start height. Without it vertical motion stays in the pose. The database cache key and the run include the root node, so changing it rebuilds the database.
+
+**Alternatives considered:** Detecting a root bone automatically (it would change rigs whose root bone is not animated, which would then stop travelling); always carrying vertical travel (it would fight character controllers on flat ground).
+
+**Evidence:** `motion matching: root motion from a separate root bone, with vertical travel` in tests/animation/motion_matching_tests.cpp checks the missing-node error, the travel and height per cycle, the hips fallback, and the animator moving the entity 2.8 m in two seconds with the root pinned and the hips still bobbing: 0.6 m up with `root_vertical`, and level without it.
+
+**Consequences:** Vertical travel is applied to the Transform when `apply_root_motion` is on. With a CharacterController a script should apply it so gravity and collisions stay in charge.

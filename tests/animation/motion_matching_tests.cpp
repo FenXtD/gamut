@@ -741,3 +741,102 @@ TEST_CASE("motion matching: root motion from the database moves the entity (ADR-
     rig.run(0.2f);
     CHECK_FALSE(rig.system.root_motion(rig.scene, rig.character).active);
 }
+
+TEST_CASE("motion matching: root motion from a separate root bone, with vertical travel (ADR-1600)") {
+    // Root -> Hips -> feet; the climbing walk carries its travel (1.4 m forward and 0.3 m up a
+    // cycle) on Root, while the hips bob.
+    auto set = std::make_shared<AnimationSet>();
+    set->nodes.push_back({.name = "Root", .parent = -1, .rest = {Vec3{0, 0, 0}, Quat{}, Vec3{1, 1, 1}}});
+    set->nodes.push_back({.name = "Hips", .parent = 0, .rest = {Vec3{0, 1, 0}, Quat{}, Vec3{1, 1, 1}}});
+    set->nodes.push_back({.name = "Foot.L", .parent = 1, .rest = {Vec3{0.1f, -1, 0}, Quat{}, Vec3{1, 1, 1}}});
+    set->nodes.push_back({.name = "Foot.R", .parent = 1, .rest = {Vec3{-0.1f, -1, 0}, Quat{}, Vec3{1, 1, 1}}});
+    const auto shifted = [](Clip c) {
+        for (Channel& ch : c.channels) ++ch.node;
+        return c;
+    };
+    set->clips.push_back(shifted(idle()));
+    Clip climb = shifted(gait("Climb", 1.4f, 1.0f));
+    Channel root;
+    root.node = 0;
+    root.path = Path::Translation;
+    Channel bob;
+    bob.node = 1;
+    bob.path = Path::Translation;
+    for (int k = 0; k <= 10; ++k) {
+        const float t = 0.1f * static_cast<float>(k);
+        root.times.push_back(t);
+        root.values.insert(root.values.end(), {0, 0.3f * t, 1.4f * t});
+        bob.times.push_back(t);
+        bob.values.insert(bob.values.end(), {0, 1.0f + 0.03f * std::sin(t * 2 * kPi), 0});
+    }
+    climb.channels.push_back(std::move(root));
+    climb.channels.push_back(std::move(bob));
+    set->clips.push_back(std::move(climb));
+
+    MotionDatabaseSettings s;
+    s.clips = {"Idle", "Climb"};
+    s.root = "Missing";
+    CHECK_FALSE(MotionDatabase::build(*set, s).ok());
+    s.root = "Root";
+    auto db = MotionDatabase::build(*set, s);
+    REQUIRE(db.ok());
+    CHECK((*db)->hips_node() == 1);
+    CHECK((*db)->travel_node() == 0);
+    const auto ranges = (*db)->ranges();
+    REQUIRE(ranges.size() == 2);
+    const auto a = (*db)->root_at(1, 0.0f), b = (*db)->root_at(1, ranges[1].duration);
+    CHECK(b.position.z - a.position.z == doctest::Approx(1.4f).epsilon(0.01));
+    CHECK(b.height - a.height == doctest::Approx(0.3f).epsilon(0.01));
+    CHECK(a.position.y == 0.0f);
+    // Without a root setting the hips are measured, as before.
+    s.root.clear();
+    auto by_hips = MotionDatabase::build(*set, s);
+    REQUIRE(by_hips.ok());
+    CHECK((*by_hips)->travel_node() == 1);
+
+    const auto make = [&](bool vertical) {
+        auto scene = std::make_unique<Scene>();
+        const Uuid model = Uuid::generate();
+        auto system = std::make_unique<AnimationSystem>();
+        system->add_set(model, set);
+        const Entity character = scene->create("Character");
+        const Entity root_e = scene->create("Root", character);
+        const Entity hips = scene->create("Hips", root_e);
+        scene->create("Foot.L", hips);
+        scene->create("Foot.R", hips);
+        auto& an = scene->world().add<AnimatorComponent>(character);
+        an.model = model;
+        an.clip = "Idle";
+        auto& mm = scene->world().add<MotionMatchingComponent>(character);
+        mm.follow_movement = false;
+        mm.clips = "Idle, Climb";
+        mm.root_motion = true;
+        mm.root_node = "Root";
+        mm.root_vertical = vertical;
+        mm.desired_velocity = {0, 0, 1.4f};
+        for (int i = 0; i < 60; ++i) system->update(*scene, 1.0f / 60.0f);
+        REQUIRE(system->motion_matching_status(*scene, character).clip == "Climb");
+        const Vec3 p0 = scene->world().get<scene::Transform>(character)->position;
+        float root_drift = 0, root_rise = 0, hips_bob = 0;
+        for (int i = 0; i < 120; ++i) {
+            system->update(*scene, 1.0f / 60.0f);
+            const Vec3 rp = scene->world().get<scene::Transform>(root_e)->position;
+            root_drift = std::max(root_drift, std::abs(rp.z));
+            root_rise = std::max(root_rise, std::abs(rp.y));
+            hips_bob = std::max(hips_bob, std::abs(scene->world().get<scene::Transform>(hips)->position.y - 1.0f));
+        }
+        const Vec3 p1 = scene->world().get<scene::Transform>(character)->position;
+        CHECK(p1.z - p0.z == doctest::Approx(2.8f).epsilon(0.1)); // the entity walks
+        CHECK(root_drift < 0.02f);                                // the root bone is pinned
+        CHECK(hips_bob > 0.01f);                                  // the hips keep their bob
+        return std::pair{p1.y - p0.y, root_rise};
+    };
+    // Vertical travel moves the entity up 0.3 m a cycle and keeps the root at its start height.
+    const auto [rise, root_rise] = make(true);
+    CHECK(rise == doctest::Approx(0.6f).epsilon(0.1));
+    CHECK(root_rise < 0.02f);
+    // Without it the entity stays level and the root climbs in the pose (within a cycle).
+    const auto [flat, root_climb] = make(false);
+    CHECK(std::abs(flat) < 1e-4f);
+    CHECK(root_climb > 0.1f);
+}

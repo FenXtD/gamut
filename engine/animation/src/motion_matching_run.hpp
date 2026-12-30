@@ -15,6 +15,7 @@ struct MotionMatchRun {
     std::string clips;                     // component clip list it was built with
     float pose_weight{-1}, trajectory_weight{-1};
     bool mirror{false};
+    std::string root_node;
     std::shared_ptr<const MotionDatabase> db;
     std::string error;
     std::int32_t frame{-1}; // database frame playing (-1 = not started)

@@ -742,6 +742,8 @@ speed so feet slide less.
 | `mirror` | Also search every clip mirrored left to right, so a left turn or left-foot start also serves as the right one |
 | `active_tags` | The tags in force, such as `crouch`: the search uses clips whose tags are all active and that carry at least one of them; with none active, only untagged clips |
 | `root_motion` | The clips' hips travel moves and turns the entity instead of the pose (for clips that travel rather than play in place) |
+| `root_node` | The node root motion reads instead of the hips, for rigs with a root bone (ADR-1600) |
+| `root_vertical` | Root motion also moves the entity up and down with the clip |
 
 Tags pick a subset of one database without building another: put the standing and crouching
 clips in `clips`, tag the crouching ones, and a script calls
@@ -768,6 +770,12 @@ pose keeps the hips at the clip's start. The motion is reported through
 the Animator's `apply_root_motion` off leaves applying it to a script (for example through a
 CharacterController). Use it with a scripted `desired_velocity`: with `follow_movement` the desire
 would follow the motion it causes.
+
+Rigs that carry travel on a separate root bone above the hips name it in `root_node` (ADR-1600):
+the database then measures that node, the pose pins it instead of the hips (so the hips keep
+their sway and bob), and a model without the node reports an error. `root_vertical` also moves
+the entity by the node's height change (stairs, ledges, a climb), keeping the node at its start
+height in the pose; without it vertical motion stays in the pose as before.
 
 Characters with the same model share one database. `AnimationSystem::motion_matching_status`
 reports the clip and time playing, the match cost, the speed, the playback rate and the number of
