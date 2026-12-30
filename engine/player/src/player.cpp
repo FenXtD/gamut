@@ -234,6 +234,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         profile.mobile = mobile;
         profile.ram_mb = platform::Platform::system_ram_mb();
         profile.compute = dev->capabilities().compute;
+        profile.cpu_cores = std::thread::hardware_concurrency();
         const render::DeviceClass dc = render::classify_device(profile, mobile ? render::QualityTier::Medium : render::QualityTier::High);
         tier = dc.tier;
         device_class = dc.reason;

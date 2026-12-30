@@ -64,7 +64,7 @@ TEST_CASE("device class: desktop") {
     CHECK(classify_device({"direct3d12 (Microsoft Basic Render Driver)", false, 16384, true}, QualityTier::High).tier ==
           QualityTier::Low);
     CHECK(classify_device({"vulkan (Intel(R) UHD Graphics 620)", false, 8192, true}, QualityTier::High).tier ==
-          QualityTier::Medium);
+          QualityTier::Low); // ADR-1526: Gen 9 integrated graphics are entry level
     CHECK(classify_device({"vulkan (Intel(R) Arc(TM) A770 Graphics)", false, 16384, true}, QualityTier::High).tier ==
           QualityTier::High);
     CHECK(classify_device({"vulkan (NVIDIA GeForce RTX 4070)", false, 32768, true}, QualityTier::Ultra).tier == QualityTier::Ultra);
@@ -92,4 +92,58 @@ TEST_CASE("residency policy: phones get a RAM-sized asset budget and streaming, 
     // Desktop: unlimited, streaming left to the project.
     CHECK(policy(false, 2048).budget_mb == 0);
     CHECK_FALSE(policy(false, 65536).mip_streaming);
+}
+
+TEST_CASE("device class: weak desktop GPUs and dual-core CPUs get lower tiers (ADR-1526)") {
+    const auto desk = [](const char* gpu, QualityTier fallback = QualityTier::High) {
+        return classify_device({gpu, false, 16384, true}, fallback);
+    };
+    // Intel integrated: HD/UHD and old Iris are entry level, Iris Xe and integrated Arc mid-range.
+    CHECK(desk("vulkan (Intel(R) HD Graphics 4000)").tier == QualityTier::Low);
+    CHECK(desk("vulkan (Mesa Intel(R) UHD Graphics 630 (CFL GT2), Intel open-source Mesa driver)").tier == QualityTier::Low);
+    CHECK(desk("vulkan (Intel(R) Iris(R) Plus Graphics 655)").tier == QualityTier::Low);
+    CHECK(desk("vulkan (Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2))").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (Intel(R) Arc(TM) Graphics)").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (Intel(R) Arc(TM) 140V GPU (16GB))").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (Intel(R) Arc(TM) B580 Graphics)").tier == QualityTier::High);
+    CHECK(desk("vulkan (Intel(R) Arc(TM) B580 Graphics)").family == GpuFamily::Desktop);
+    CHECK(desk("vulkan (Intel(R) Iris(R) Xe Graphics)", QualityTier::Low).tier == QualityTier::Low); // never raised
+    // AMD APUs, named by codename (RADV) or model.
+    const DeviceClass renoir = desk("vulkan (AMD Radeon Graphics (RADV RENOIR), radv)");
+    CHECK(renoir.tier == QualityTier::Low);
+    CHECK(renoir.family == GpuFamily::AmdIntegrated);
+    CHECK(desk("vulkan (AMD Radeon(TM) Graphics)").tier == QualityTier::Low);
+    CHECK(desk("vulkan (AMD Radeon(TM) Vega 8 Graphics)").tier == QualityTier::Low);
+    const DeviceClass deck = desk("vulkan (AMD Custom GPU 0405 (RADV VANGOGH), radv)");
+    CHECK(deck.tier == QualityTier::Medium);
+    CHECK(deck.family == GpuFamily::AmdIntegrated);
+    CHECK(desk("vulkan (AMD Radeon 780M Graphics)").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (AMD Radeon 680M (RADV REMBRANDT))").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (AMD Radeon RX 7800 XT (RADV NAVI32))").tier == QualityTier::High);
+    CHECK(desk("vulkan (AMD Radeon RX 7800 XT (RADV NAVI32))").family == GpuFamily::Desktop);
+    CHECK(desk("vulkan (AMD Radeon RX 560 Series)").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (AMD Radeon R7 200 Series)").tier == QualityTier::Low);
+    // NVIDIA entry level.
+    CHECK(desk("vulkan (NVIDIA GeForce MX150)").tier == QualityTier::Low);
+    CHECK(desk("vulkan (NVIDIA GeForce MX450)").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (NVIDIA GeForce GT 1030)").tier == QualityTier::Low);
+    CHECK(desk("vulkan (NVIDIA GeForce GT 730)").tier == QualityTier::Low);
+    CHECK(desk("vulkan (NVIDIA GeForce GTX 750 Ti)").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (NVIDIA GeForce GTX 1650)").tier == QualityTier::Medium);
+    CHECK(desk("vulkan (NVIDIA GeForce GTX 1070)").tier == QualityTier::High);
+    CHECK(desk("vulkan (NVIDIA GeForce RTX 3060)", QualityTier::Ultra).tier == QualityTier::Ultra);
+    const DeviceClass mx = desk("vulkan (NVIDIA GeForce MX150)");
+    CHECK(mx.reason == "GeForce MX: entry-level GPU");
+    CHECK(desk("vulkan (NVIDIA GeForce RTX 3060)").reason == "discrete GPU: project default");
+    // Dual-core desktops are capped at Medium; phones and unknown core counts are not.
+    DeviceProfile two{"vulkan (NVIDIA GeForce RTX 3060)", false, 16384, true, 2};
+    const DeviceClass capped = classify_device(two, QualityTier::Ultra);
+    CHECK(capped.tier == QualityTier::Medium);
+    CHECK(capped.reason.find("capped by 2 CPU cores") != std::string::npos);
+    two.cpu_cores = 4;
+    CHECK(classify_device(two, QualityTier::Ultra).tier == QualityTier::Ultra);
+    two.cpu_cores = 0;
+    CHECK(classify_device(two, QualityTier::Ultra).tier == QualityTier::Ultra);
+    DeviceProfile phone2{"vulkan (Adreno (TM) 750)", true, 8192, true, 2};
+    CHECK(classify_device(phone2, QualityTier::Medium).tier == QualityTier::High);
 }

@@ -2869,6 +2869,7 @@ render::QualityTier Editor::auto_quality_tier() const {
     profile.gpu = caps.driver_name;
     profile.compute = caps.compute;
     profile.ram_mb = platform::Platform::system_ram_mb();
+    profile.cpu_cores = std::thread::hardware_concurrency();
     return render::classify_device(profile, render::QualityTier::High).tier;
 }
 

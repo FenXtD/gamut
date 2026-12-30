@@ -17,10 +17,13 @@ struct DeviceProfile {
     bool mobile{false};         // Android or iOS
     std::uint32_t ram_mb{0};    // system RAM; 0 = unknown
     bool compute{true};         // compute pipelines (SSAO, occlusion culling, GPU particles)
+    std::uint32_t cpu_cores{0}; // logical CPU cores; 0 = unknown (ADR-1526: 2 or fewer cap desktops at Medium)
 };
 
 // The GPU families the classifier knows. Unknown keeps the platform default.
-enum class GpuFamily : std::uint8_t { Unknown, Software, Mali, Adreno, PowerVr, Xclipse, Apple, IntelIntegrated, Desktop };
+// AmdIntegrated (ADR-1526) is a Ryzen APU or handheld (Steam Deck) GPU; Desktop covers discrete
+// NVIDIA, AMD and Intel Arc cards, whose entry-level parts are also rated.
+enum class GpuFamily : std::uint8_t { Unknown, Software, Mali, Adreno, PowerVr, Xclipse, Apple, IntelIntegrated, Desktop, AmdIntegrated };
 
 struct DeviceClass {
     QualityTier tier{QualityTier::High};

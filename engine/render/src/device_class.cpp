@@ -66,6 +66,88 @@ QualityTier adreno_tier(int n) {
     return QualityTier::High;
 }
 
+
+bool has(std::string_view g, std::string_view what) { return g.find(what) != std::string_view::npos; }
+
+// Desktop parts (ADR-1526). Names come from the Vulkan driver, e.g. "Intel(R) UHD Graphics 620",
+// "Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2)", "AMD Radeon Graphics (RADV RENOIR)",
+// "AMD Custom GPU 0405 (RADV VANGOGH)", "NVIDIA GeForce MX150", "NVIDIA GeForce GT 1030".
+struct DesktopRating {
+    QualityTier tier{QualityTier::High};
+    bool rated{false}; // false: keep the project default
+    std::string what;
+};
+
+// Intel: HD/UHD Graphics and GMA (Gen 9 to Gen 12 parts with 12 to 32 EUs) and the older Iris
+// Plus/Pro are entry level; Iris Xe and the integrated Arc GPUs (Meteor Lake "Arc Graphics", Lunar
+// Lake "Arc 140V") are mid-range. Discrete Arc (A/B-series numbers) is a desktop card.
+std::optional<DesktopRating> intel_rating(std::string_view g, QualityTier fallback) {
+    if (!has(g, "intel")) return std::nullopt;
+    if (const auto a = g.find("arc"); a != std::string_view::npos) {
+        std::size_t i = a + 3;
+        while (i < g.size() && (g[i] == '(' || g[i] == 't' || g[i] == 'm' || g[i] == ')' || g[i] == ' ')) ++i;
+        if (i + 1 < g.size() && (g[i] == 'a' || g[i] == 'b') && std::isdigit(static_cast<unsigned char>(g[i + 1])) != 0)
+            return DesktopRating{fallback, false, "discrete GPU"};
+        return DesktopRating{lower_of(fallback, QualityTier::Medium), true, "Intel Arc integrated GPU"};
+    }
+    if (has(g, "iris") && has(g, "xe")) return DesktopRating{lower_of(fallback, QualityTier::Medium), true, "Intel Iris Xe"};
+    if (has(g, "hd graphics") || has(g, "uhd graphics") || has(g, "gma") || has(g, "iris"))
+        return DesktopRating{QualityTier::Low, true, "older Intel integrated GPU"};
+    return DesktopRating{lower_of(fallback, QualityTier::Medium), true, "Intel integrated GPU"};
+}
+
+// AMD APUs: Vega-based (Raven, Picasso, Renoir, Cezanne, Lucienne, Barcelo), Mendocino and the
+// two-CU desktop Raphael/Granite Ridge GPUs are entry level; RDNA 2/3 APUs (Van Gogh in the Steam
+// Deck, Rembrandt 660M/680M, Phoenix 740M-780M, Strix 880M/890M) are mid-range. Discrete
+// entry-level Radeons (R5/R7, HD, RX 550/560 and older) are rated too.
+std::optional<DesktopRating> amd_rating(std::string_view g, QualityTier fallback) {
+    if (!has(g, "amd") && !has(g, "radeon") && !has(g, "radv")) return std::nullopt;
+    static constexpr std::string_view kLowApus[] = {"raven", "picasso", "renoir", "cezanne", "lucienne", "barcelo",
+                                                    "mendocino", "raphael", "granite", "stoney", "carrizo", "bristol"};
+    static constexpr std::string_view kMidApus[] = {"vangogh", "custom gpu 0405", "custom gpu 0932", "rembrandt", "phoenix",
+                                                    "hawk", "strix", "krackan", "gfx1103", "gfx1150"};
+    for (const auto n : kMidApus)
+        if (has(g, n)) return DesktopRating{lower_of(fallback, QualityTier::Medium), true, "AMD RDNA integrated GPU"};
+    for (const auto n : kLowApus)
+        if (has(g, n)) return DesktopRating{QualityTier::Low, true, "AMD Vega integrated GPU"};
+    if (const auto v = g.find("vega "); v != std::string_view::npos)
+        if (const auto n = number_after(g, v + 5); n && *n <= 11) return DesktopRating{QualityTier::Low, true, "AMD Vega integrated GPU"};
+    // "Radeon 780M": the M-suffixed three-digit names are APUs.
+    if (const auto r = g.find("radeon "); r != std::string_view::npos) {
+        const auto n = number_after(g, r + 7);
+        std::size_t e = r + 7;
+        while (e < g.size() && std::isdigit(static_cast<unsigned char>(g[e])) == 0) ++e;
+        while (e < g.size() && std::isdigit(static_cast<unsigned char>(g[e])) != 0) ++e;
+        if (n && *n >= 600 && *n < 1000 && e < g.size() && g[e] == 'm')
+            return DesktopRating{lower_of(fallback, QualityTier::Medium), true, "AMD RDNA integrated GPU"};
+    }
+    // "AMD Radeon(TM) Graphics" with no model is an APU the driver does not name further.
+    if (has(g, "radeon(tm) graphics") || has(g, "radeon graphics"))
+        return DesktopRating{QualityTier::Low, true, "AMD integrated GPU"};
+    if (has(g, "radeon r5") || has(g, "radeon r7") || has(g, "radeon hd") || has(g, "rx 550") || has(g, "rx 560") ||
+        has(g, "rx 460") || has(g, "rx 640") || has(g, "rx 6400") || has(g, "rx 6500"))
+        return DesktopRating{lower_of(fallback, has(g, "rx 6") || has(g, "rx 5") || has(g, "rx 4") ? QualityTier::Medium : QualityTier::Low), true,
+                             "entry-level Radeon"};
+    return DesktopRating{fallback, false, "discrete GPU"};
+}
+
+// NVIDIA: GeForce MX1xx/2xx and GT cards are entry level, MX3xx-5xx and GTX 6xx-9xx and the
+// GTX 1050/1650 class mid-range; anything newer keeps the project default.
+std::optional<DesktopRating> nvidia_rating(std::string_view g, QualityTier fallback) {
+    if (!has(g, "nvidia") && !has(g, "geforce") && !has(g, "quadro")) return std::nullopt;
+    if (const auto m = g.find("geforce mx"); m != std::string_view::npos) {
+        const auto n = number_after(g, m + 10);
+        return DesktopRating{n && *n >= 300 ? lower_of(fallback, QualityTier::Medium) : QualityTier::Low, true, "GeForce MX"};
+    }
+    if (const auto t = g.find("geforce gt "); t != std::string_view::npos) return DesktopRating{QualityTier::Low, true, "GeForce GT"};
+    if (const auto x = g.find("gtx "); x != std::string_view::npos) {
+        if (const auto n = number_after(g, x + 4)) {
+            if (*n < 1000 || *n == 1050 || *n == 1630 || *n == 1650)
+                return DesktopRating{lower_of(fallback, QualityTier::Medium), true, std::format("GeForce GTX {}", *n)};
+        }
+    }
+    return DesktopRating{fallback, false, "discrete GPU"};
+}
 } // namespace
 
 DeviceClass classify_device(const DeviceProfile& device, QualityTier fallback) {
@@ -73,6 +155,7 @@ DeviceClass classify_device(const DeviceProfile& device, QualityTier fallback) {
     out.tier = fallback;
     const std::string g = lower(device.gpu);
     std::string what = "unknown GPU";
+    bool desktop_rated = false; // a desktop part with a rating of its own (ADR-1526)
     if (g.find("llvmpipe") != std::string::npos || g.find("lavapipe") != std::string::npos ||
         g.find("swiftshader") != std::string::npos || g.find("softpipe") != std::string::npos ||
         g.find("microsoft basic render") != std::string::npos) {
@@ -106,14 +189,22 @@ DeviceClass classify_device(const DeviceProfile& device, QualityTier fallback) {
         out.family = GpuFamily::Apple;
         out.tier = QualityTier::High;
         what = "Apple GPU";
-    } else if (g.find("intel") != std::string::npos && g.find(" arc") == std::string::npos) {
-        out.family = GpuFamily::IntelIntegrated;
-        out.tier = lower_of(fallback, QualityTier::Medium);
-        what = "Intel integrated GPU";
-    } else if (g.find("nvidia") != std::string::npos || g.find("geforce") != std::string::npos ||
-               g.find("radeon") != std::string::npos || g.find("amd") != std::string::npos || g.find(" arc") != std::string::npos) {
+    } else if (const auto intel = intel_rating(g, fallback)) {
+        out.family = intel->rated ? GpuFamily::IntelIntegrated : GpuFamily::Desktop;
+        out.tier = intel->tier;
+        what = intel->what;
+        desktop_rated = intel->rated;
+    } else if (const auto amd = amd_rating(g, fallback)) {
+        const bool apu = amd->what.find("integrated") != std::string::npos;
+        out.family = apu ? GpuFamily::AmdIntegrated : GpuFamily::Desktop;
+        out.tier = amd->tier;
+        what = amd->what;
+        desktop_rated = amd->rated;
+    } else if (const auto nv = nvidia_rating(g, fallback)) {
         out.family = GpuFamily::Desktop;
-        what = "discrete GPU";
+        out.tier = nv->tier;
+        what = nv->what;
+        desktop_rated = nv->rated;
     }
     if (out.family == GpuFamily::Mali && g.find("mali-") != std::string::npos) {
         // "mali-g52 mc2" -> "Mali-G52"
@@ -130,7 +221,7 @@ DeviceClass classify_device(const DeviceProfile& device, QualityTier fallback) {
     case QualityTier::High: why = "high-end"; break;
     case QualityTier::Ultra: why = "high-end"; break;
     }
-    out.reason = out.family == GpuFamily::Unknown || out.family == GpuFamily::Desktop
+    out.reason = out.family == GpuFamily::Unknown || (out.family == GpuFamily::Desktop && !desktop_rated)
                      ? std::format("{}: project default", what)
                      : std::format("{}: {} GPU", what, why);
     // Memory: textures, lightmaps and shadow maps of a higher tier do not fit next to the OS.
@@ -141,6 +232,12 @@ DeviceClass classify_device(const DeviceProfile& device, QualityTier fallback) {
             out.tier = cap;
             out.reason += std::format(", capped by {} MB RAM", device.ram_mb);
         }
+    }
+    // A dual-core desktop (logical cores) cannot feed a High frame's shadow cascades, culling and
+    // simulation at once (ADR-1526). Phones are rated by their GPU family instead.
+    if (!device.mobile && device.cpu_cores > 0 && device.cpu_cores <= 2 && static_cast<int>(out.tier) > static_cast<int>(QualityTier::Medium)) {
+        out.tier = QualityTier::Medium;
+        out.reason += std::format(", capped by {} CPU cores", device.cpu_cores);
     }
     if (!device.compute && static_cast<int>(out.tier) > static_cast<int>(QualityTier::Medium)) {
         out.tier = QualityTier::Medium;
