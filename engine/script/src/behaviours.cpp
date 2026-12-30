@@ -942,11 +942,14 @@ Entity first_person_camera(Scene& s, Entity body, bool& is_child) {
     return found;
 }
 
+struct BodyFit;
+float body_eye_scale(Scene& s, Entity e);
+
 void first_person_init(Scene& s, Entity e, FirstPersonMovementComponent& m) {
     if (m.initialised) return;
     m.initialised = true;
     if (const auto* t = s.world().get<Transform>(e)) m.yaw = math::to_euler(t->rotation).y / kDegToRad;
-    m.eye = m.eye_height;
+    m.eye = m.eye_height * body_eye_scale(s, e); // ADR-1591: a reshaped body's eyes start at its height
 }
 
 // Turns the body and places the camera. Runs every frame so the view follows the mouse smoothly.
@@ -1024,6 +1027,9 @@ BodyFit body_fit(Scene& s, Entity e) {
     return {scale * stature, scale * width * bulk};
 }
 
+// The first-person eye height follows the body's standing height (ADR-1591), like the capsule.
+float body_eye_scale(Scene& s, Entity e) { return body_fit(s, e).height; }
+
 // Characters without first-person movement (that one fits while crouching) take their body's
 // size; growing waits until there is room.
 void fit_characters(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw) {
@@ -1056,12 +1062,12 @@ void first_person_step(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw,
     const Vec3 forward{-std::sin(yaw), 0, -std::cos(yaw)};
     const Vec3 right{std::cos(yaw), 0, -std::sin(yaw)};
     const bool want_crouch = action_down(h, in, m->crouch_action);
+    const BodyFit fit = body_fit(s, e); // ADR-1382: a reshaped body stands taller or wider
     m->crouched = want_crouch;
     // ADR-1370: with a character controller the capsule shrinks too (by the eye-height ratio), and
     // standing back up waits until there is headroom, so ducking under a low gap works.
     if (has_character(pw, e))
         if (const auto* cc = s.world().get<physics::CharacterControllerComponent>(e)) {
-            const BodyFit fit = body_fit(s, e); // ADR-1382: a reshaped body stands taller or wider
             const float stand = cc->height * fit.height;
             const float radius = cc->radius * fit.radius;
             const float ratio = m->eye_height > 0.01f ? math::clamp(m->crouch_eye_height / m->eye_height, 0.0f, 1.0f) : 1.0f;
@@ -1089,7 +1095,8 @@ void first_person_step(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw,
     }
     m = s.world().get<FirstPersonMovementComponent>(e);
     m->air_time = grounded ? 0.0f : m->air_time + dt;
-    const float target_eye = m->crouched ? m->crouch_eye_height : m->eye_height;
+    // ADR-1591: the eyes stand and crouch at the body's height, as the capsule does.
+    const float target_eye = (m->crouched ? m->crouch_eye_height : m->eye_height) * fit.height;
     m->eye = approach(m->eye, target_eye, 4.0f * dt);
     const float ground = math::length(Vec3{vel.x, 0, vel.z});
     bool step = false;

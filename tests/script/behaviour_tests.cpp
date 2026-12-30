@@ -1400,6 +1400,13 @@ TEST_CASE("behaviours: a BodyShape sizes the character capsule it drives (ADR-13
     REQUIRE(g.scene.world().has<physics::CharacterControllerComponent>(hero));
     const float stand = g.scene.world().get<physics::CharacterControllerComponent>(hero)->height;
     CHECK(g.world->character_state(hero).height == doctest::Approx(stand * 0.6f).epsilon(0.01));
+    // ADR-1591: the eyes stand at the child's height too.
+    const auto* fpm = g.scene.world().get<FirstPersonMovementComponent>(hero);
+    CHECK(fpm->eye == doctest::Approx(fpm->eye_height * 0.6f).epsilon(0.01));
+    g.scene.world().get<animation::BodyShapeComponent>(hero)->height = 1.2f;
+    g.run(60); // the eyes rise at 4 m/s
+    fpm = g.scene.world().get<FirstPersonMovementComponent>(hero);
+    CHECK(fpm->eye == doctest::Approx(fpm->eye_height * 1.2f).epsilon(0.01));
 }
 
 TEST_CASE("behaviours: first-person crouch shrinks the capsule to pass under low gaps and stays down beneath them") {

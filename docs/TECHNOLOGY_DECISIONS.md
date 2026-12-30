@@ -17529,3 +17529,17 @@ Evidence: tests/gameplay/data_table_tests.cpp "~ is an explicitly empty cell tha
 
 Consequences: Variants can drop a base value. A string cell whose text is exactly `~` cannot be written in a table with a base column.
 
+### ADR-1591: First-person eye height follows the body shape
+
+Status: Accepted
+
+Context: ADR-1382 made a character controller's capsule follow a BodyShape's standing height, but the First Person Movement camera stayed at the authored `eye_height`, so a child-sized player looked out from above its own head and a giant from its chest. The limitations list carried "the first-person eye height does not follow".
+
+Decision: The eye target (`eye_height` standing, `crouch_eye_height` crouched) is multiplied by the same body-fit height factor the capsule uses, computed once per step; the eye eases to it at the existing 4 m/s, and the first step starts at the scaled height so a reshaped player does not rise into place on spawn.
+
+Alternatives considered: Reading the head joint's height from the posed skeleton (follows animation bob and needs an animated model; the capsule rule works for capsule-only players); a separate eye-scale field (another number to keep in step with the shape).
+
+Evidence: tests/script/behaviour_tests.cpp "a BodyShape sizes the character capsule it drives" now checks that a 0.6 height body starts with its eyes at 0.6 x `eye_height` and that changing the body to 1.2 brings them to 1.2 x `eye_height`.
+
+Consequences: Players reshaped at run time see from their new height. The factor is the standing-height estimate of ADR-1382, not a measured head position.
+

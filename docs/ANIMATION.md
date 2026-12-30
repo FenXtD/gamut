@@ -588,6 +588,11 @@ per joint that the renderer applies in the skinning palette: it is not inherited
 thigh does not inflate the foot and a sword in `Socket.Hand.R` keeps its size. It works on any rig
 with the Gamut humanoid joint names. A neutral or disabled shape costs nothing.
 
+A character controller under a reshaped body takes the body's standing height and width
+(ADR-1382; growing waits for headroom), and a First Person Movement player's eye height and crouch
+eye height scale with the same standing height (ADR-1591), so a child's camera sits low and a
+giant's high.
+
 ```lua
 self.entity:set_body("heroic")
 self.entity:set_body({ preset = "slender", height = 1.08, legs = 1.05 })  -- a preset, then changes
