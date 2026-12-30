@@ -319,7 +319,7 @@ TEST_CASE("convex and mesh colliders reflect, round-trip and draw their triangle
     CHECK(lines.empty()); // no cache: nothing to draw
     CollisionMeshCache cache([](const CollisionMeshSource&) { return cube_mesh(); });
     collider_lines(scene, lines, {}, &cache);
-    CHECK(lines.size() == 12 * 3);
+    CHECK(lines.size() == 6 * 5); // ADR-1563: per face four edges and the shared diagonal once
     CHECK(cache.size() == 1);
     cache.invalidate(c.mesh_asset);
     CHECK(cache.size() == 0);

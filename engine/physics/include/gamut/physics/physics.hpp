@@ -30,6 +30,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -114,6 +115,9 @@ struct CollisionMesh {
 };
 // Builds a CollisionMesh, validating indices (out of range or not a multiple of three fail) and
 // computing bounds. Degenerate triangles are kept; the backends drop them.
+// Unique undirected edges of the first `max_triangles` triangles as index pairs, in first-seen
+// order (ADR-1563). Degenerate edges (both ends the same index) are dropped.
+[[nodiscard]] std::vector<std::uint32_t> unique_edges(std::span<const std::uint32_t> indices, std::size_t max_triangles);
 [[nodiscard]] Result<std::shared_ptr<const CollisionMesh>> make_collision_mesh(std::vector<math::Vec3> positions,
                                                                                std::vector<std::uint32_t> indices);
 
@@ -180,9 +184,20 @@ public:
     void invalidate(const Uuid& model);
     void invalidate();
     [[nodiscard]] std::size_t size() const noexcept { return models_.size() + procedural_.size(); }
+    // Wireframe edges of `mesh` (ADR-1563): index pairs into its positions, each edge shared by
+    // several triangles listed once, from its first `max_triangles` triangles. Built on first use
+    // and kept while the mesh lives; collider_lines draws these instead of three lines per triangle.
+    [[nodiscard]] const std::vector<std::uint32_t>& wire_edges(const std::shared_ptr<const CollisionMesh>& mesh,
+                                                               std::size_t max_triangles);
 
 private:
     CollisionMeshProvider provider_;
+    struct Edges {
+        std::weak_ptr<const CollisionMesh> mesh;
+        std::size_t max_triangles{0};
+        std::vector<std::uint32_t> pairs;
+    };
+    std::unordered_map<const CollisionMesh*, Edges> edges_;
     std::unordered_map<std::string, std::shared_ptr<const CollisionMesh>> models_;
     struct Procedural {
         std::weak_ptr<const scene::ProceduralMesh> source;

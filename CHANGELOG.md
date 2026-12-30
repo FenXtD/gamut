@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Physics: mesh collider wireframes draw each shared edge once, about half the debug lines (ADR-1563).
 - Player: hold three fingers on a touch screen to open or close the developer console (ADR-1561).
 - Player: `net.conditions` (live network emulation) and `net.status` console entries in multiplayer runs (ADR-1560).
 - Player: `stats` shows GPU memory and, with `r.gpu_timing 1`, GPU frame and pass times (ADR-1559).

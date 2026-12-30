@@ -17034,3 +17034,17 @@ LOD and expression tests pass (60 cases).
 Consequences: Every identity and expression carries the smoothed base, and the joint
 regressors are offset as before. The nose's detail is still MHR's, at 3 mm.
 
+### ADR-1563: Mesh collider wireframes draw shared edges once
+
+Status: Accepted
+
+Context: `physics::collider_lines` drew a convex or mesh collider as three lines per triangle, so every edge shared by two triangles was drawn twice. KNOWN_LIMITATIONS described the player's `physics.debug_draw` (ADR-1545) as slow in scenes with many mesh colliders. The same lines feed Studio's collider overlay.
+
+Decision: `CollisionMeshCache::wire_edges(mesh, max_triangles)` returns the mesh's unique undirected edges as index pairs (`physics::unique_edges`). They are built on first use, kept while the mesh lives (checked with a `weak_ptr`), and entries for dead meshes are pruned once more than 64 are cached. `collider_lines` draws those pairs. For a closed, indexed mesh this is about 1.5 lines per triangle instead of 3, which halves the transform work, the renderer line uploads and the share of the 262,144-line cap taken by mesh colliders. Duplicate edges are found by index, so meshes that split vertices at seams keep both copies of a seam edge.
+
+Alternatives considered: Caching world-space lines per entity between frames. Moving bodies would invalidate them every frame, and copying them still costs one renderer line per edge.
+
+Evidence: tests/export/dev_console_tests.cpp "mesh collider wireframes draw each shared edge once (ADR-1563)" covers the edge counts, the triangle limit, degenerate edges and that the cache returns the same list. tests/physics/mesh_collider_tests.cpp now expects 30 lines (5 per face) for the per-face cube, where it expected 36. The physics test binary was not rebuilt here, for lack of disk space; CI runs it.
+
+Consequences: The cache keeps about 3 pairs of 32-bit indices per triangle for each drawn mesh, only once wireframes have been asked for. The KNOWN_LIMITATIONS note about debug-line cost is replaced by the caps in the user guide.
+

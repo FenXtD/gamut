@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <unordered_set>
 
 namespace gamut::physics {
 
@@ -151,6 +152,39 @@ void CollisionMeshCache::invalidate(const Uuid& model) {
 void CollisionMeshCache::invalidate() {
     models_.clear();
     procedural_.clear();
+    edges_.clear();
+}
+
+std::vector<std::uint32_t> unique_edges(std::span<const std::uint32_t> indices, std::size_t max_triangles) {
+    const std::size_t n = std::min(indices.size() / 3, max_triangles);
+    std::vector<std::uint32_t> out;
+    out.reserve(n * 3); // about 1.5 pairs a triangle on closed meshes, 3 on triangle soups
+    std::unordered_set<std::uint64_t> seen;
+    seen.reserve(n * 2);
+    for (std::size_t t = 0; t < n; ++t)
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t a = indices[t * 3 + static_cast<std::size_t>(k)], b = indices[t * 3 + static_cast<std::size_t>((k + 1) % 3)];
+            if (a == b) continue;
+            const std::uint64_t key = (static_cast<std::uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
+            if (!seen.insert(key).second) continue;
+            out.push_back(a);
+            out.push_back(b);
+        }
+    return out;
+}
+
+const std::vector<std::uint32_t>& CollisionMeshCache::wire_edges(const std::shared_ptr<const CollisionMesh>& mesh, std::size_t max_triangles) {
+    static const std::vector<std::uint32_t> kNone;
+    if (!mesh) return kNone;
+    // Drop entries of meshes that are gone (their address may be reused).
+    if (edges_.size() > 64) std::erase_if(edges_, [](const auto& kv) { return kv.second.mesh.expired(); });
+    Edges& e = edges_[mesh.get()];
+    if (e.mesh.lock() != mesh || e.max_triangles != max_triangles) {
+        e.mesh = mesh;
+        e.max_triangles = max_triangles;
+        e.pairs = unique_edges(mesh->indices, max_triangles);
+    }
+    return e.pairs;
 }
 
 struct PhysicsWorld::Impl {
@@ -650,15 +684,11 @@ void collider_lines(scene::Scene& scene, std::vector<DebugLine>& out, Entity onl
             const auto mesh = meshes ? meshes->resolve(scene, e, c) : nullptr;
             if (!mesh) break;
             constexpr std::size_t kMaxTriangles = 4096;
-            const std::size_t n = std::min(mesh->indices.size() / 3, kMaxTriangles);
-            for (std::size_t t = 0; t < n; ++t) {
-                const math::Vec3 a = o + mesh->positions[mesh->indices[t * 3]];
-                const math::Vec3 b = o + mesh->positions[mesh->indices[t * 3 + 1]];
-                const math::Vec3 d = o + mesh->positions[mesh->indices[t * 3 + 2]];
-                em.line(a, b);
-                em.line(b, d);
-                em.line(d, a);
-            }
+            // ADR-1563: each shared edge once (about half the lines of three per triangle).
+            const std::vector<std::uint32_t>& edges = meshes->wire_edges(mesh, kMaxTriangles);
+            out.reserve(out.size() + edges.size() / 2);
+            for (std::size_t i = 0; i + 1 < edges.size(); i += 2)
+                em.line(o + mesh->positions[edges[i]], o + mesh->positions[edges[i + 1]]);
             break;
         }
         }

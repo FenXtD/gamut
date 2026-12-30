@@ -672,3 +672,18 @@ TEST_CASE("dev console: a three-finger hold toggles it on touch screens (ADR-156
     CHECK(c.read_input(in, 0.25f).toggle);
 }
 
+TEST_CASE("physics: mesh collider wireframes draw each shared edge once (ADR-1563)") {
+    // Two triangles sharing the 1-2 edge: five unique edges, not six lines.
+    const std::vector<std::uint32_t> quad{0, 1, 2, 2, 1, 3};
+    const auto e = physics::unique_edges(quad, 4096);
+    CHECK(e.size() == 10u);
+    CHECK(physics::unique_edges(quad, 1).size() == 6u);  // the first triangle only
+    CHECK(physics::unique_edges(std::vector<std::uint32_t>{0, 0, 1}, 8).size() == 2u); // 0-0 dropped, 0-1 once
+    auto mesh = physics::make_collision_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}}, quad);
+    REQUIRE(mesh);
+    physics::CollisionMeshCache cache;
+    const auto& w = cache.wire_edges(*mesh, 4096);
+    CHECK(w.size() == 10u);
+    CHECK(&cache.wire_edges(*mesh, 4096) == &w); // cached
+}
+
