@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- AI: time-sliced environment queries take `restart_distance` and start over from the new positions when their centre or a test's `from` moves farther than that, at most eight times per run; Studio's Behaviour Tree Editor shows it as "Restart when moved" (ADR-1612).
 - Script debugger: table entries keyed by tables or functions are listed as `[table 1]`, `[function 1]` and can be edited with Set Value (ADR-1611).
 - Conversations with more choices than the dialogue box has slots scroll them with the selection instead of hiding the rest, the hint counts "(8/9)", and an authored box uses as many `Choice N` parts as it has, up to 32 (ADR-1609).
 - Trigger Hide pauses audio sources and Show resumes them where they were; `AudioEngine::is_paused` and `playback_seconds` report a voice's state (ADR-1608).

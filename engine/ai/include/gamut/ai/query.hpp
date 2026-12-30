@@ -65,12 +65,17 @@ struct EnvQuery {
     bool project{true};         // snap candidates to the navmesh (dropped when no navmesh point is near)
     // Time slicing (ADR-1167): candidates tested per tick by a query node, 0 = all in one tick.
     // A sliced query keeps the node Running until it has tested them all; the positions of
-    // `around` and every test's `from` are taken when it starts.
+    // `around` and every test's `from` are taken when it starts, unless `restart_distance` is set.
     std::uint32_t per_tick{0};
+    // Sliced queries only (ADR-1612): when `around` or a test's `from` has moved farther than
+    // this from where the run started, the run starts over from the new positions (at most
+    // kMaxRestarts times, then it finishes from the positions it has). 0 = never.
+    float restart_distance{0.0f};
     std::vector<QueryTest> tests;
     friend bool operator==(const EnvQuery&, const EnvQuery&) = default;
 
     static constexpr std::uint32_t kMaxCandidates = 1024;
+    static constexpr std::uint32_t kMaxRestarts = 8;
 };
 
 // Parses the query fields of a `"type": "query"` node (or a script table converted to JSON).
@@ -137,6 +142,8 @@ struct QueryProgress {
     std::vector<math::Vec3> from;   // per test, resolved at the start
     std::vector<math::Vec3> toward; // per test: Angle position, Facing direction, resolved at the start
     std::vector<Survivor> survivors;
+    math::Vec3 center;              // `around` when the run started
+    std::uint32_t restarts{0};      // times restart_distance started the run over (ADR-1612)
     std::uint32_t next{0};          // candidates tested so far
     bool started{false}, finished{false};
     QueryResult result;

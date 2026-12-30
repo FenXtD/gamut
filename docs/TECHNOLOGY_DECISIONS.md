@@ -17821,3 +17821,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** A debugger test adds a table key and a function key to a local table while it is stopped. It checks that they are listed as "[table 1]" and "[function 1]" with their values, sets both through `set_child`, reads them back with an expression ("78"), and checks that naming a missing "[table 2]" is refused. The existing ADR-1188 test and the rest of the debugger suite still pass.
 
 **Consequences:** Every key the view lists can be edited, except entries of read-only tables. The numbering depends on table order, so adding keys can renumber the others; the view is refreshed after each edit.
+
+### ADR-1612: Sliced environment queries restart when their origins move
+
+**Status:** Accepted
+
+**Context:** A time-sliced environment query (ADR-1167) reads `around` and every test's `from` once, when it starts. A grid of a thousand points tested at 64 per tick takes 16 ticks. If the enemy being hidden from runs to the other side during that time, the node still succeeds with cover from where the enemy was, which is a wrong answer delivered late.
+
+**Decision:** `EnvQuery::restart_distance` (JSON `restart_distance`, metres, 0 by default, which means never) applies to sliced runs. Before each slice, `query_step` resolves `around` and each test's `from` again. If any of them has moved more than that distance from where the run started, the run starts over: candidates are generated again from the new positions and nothing earlier is kept. This happens at most `EnvQuery::kMaxRestarts` (8) times per run, so an origin that never stops moving still gets an answer, from the positions of the last restart. Keys that are no longer set do not trigger a restart. Budget-0 runs, `run_query`, and the one-call script `ai.query` are unchanged. Studio shows the field as "Restart when moved" once Points tested per tick is set.
+
+**Alternatives considered:** Re-reading positions on every slice without starting over would mix distances measured from different places in one score normalisation. Restarting on any movement at all would never finish while a character walks. An unlimited number of restarts would leave the node Running forever when chasing a moving target.
+
+**Evidence:** An AI test runs a nearest-to-enemy query in slices of three and moves the enemy from +10 to -10 on x after two slices. Without restart_distance the best point stays on the +x side, with no restarts. With 1 m the run restarts once and gives the same point as `run_query` for the new position. An enemy that moves every slice stops restarting after eight restarts, and the run finishes. The field parses, rejects negative values, round-trips, and is omitted when 0. The ADR-1167 equivalence test still passes.
+
+**Consequences:** Sliced queries can track a moving target, at the cost of repeating work. Each restart throws away the slices already tested. A small distance on a fast target spends the eight restarts quickly.

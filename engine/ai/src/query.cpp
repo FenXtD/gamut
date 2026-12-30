@@ -85,6 +85,9 @@ Result<EnvQuery> query_from_json(const json::Value& v, std::string_view path) {
     auto per_tick = number_field(v, "per_tick", static_cast<float>(q.per_tick), 0.0f, static_cast<float>(EnvQuery::kMaxCandidates), path);
     if (!per_tick) return std::move(per_tick).error();
     q.per_tick = static_cast<std::uint32_t>(*per_tick);
+    auto restart = number_field(v, "restart_distance", q.restart_distance, 0.0f, 10000.0f, path);
+    if (!restart) return std::move(restart).error();
+    q.restart_distance = *restart;
 
     if (const json::Value* tests = v.find("tests")) {
         if (!tests->is_array()) return make_error(ErrorCode::ParseError, std::format("{}: \"tests\" must be an array", path));
@@ -149,6 +152,7 @@ void query_to_json(const EnvQuery& q, json::Value& o) {
     if (q.eye_height != def.eye_height) o.set("eye_height", q.eye_height);
     if (q.project != def.project) o.set("project", q.project);
     if (q.per_tick != def.per_tick) o.set("per_tick", q.per_tick);
+    if (q.restart_distance != def.restart_distance) o.set("restart_distance", q.restart_distance);
     json::Value tests = json::Value::array();
     const QueryTest tdef;
     for (const QueryTest& t : q.tests) {
@@ -275,12 +279,37 @@ bool query_begin(const EnvQuery& q, const QueryWorld& world, QueryProgress& run)
     if (q.generator == QueryGenerator::Tagged && world.tagged) pool = world.tagged(q.tag);
     run.points = query_candidates(q, *center, pool);
     run.result.generated = static_cast<std::uint32_t>(run.points.size());
+    run.center = *center;
     return true;
 }
+
+namespace {
+
+// True when `around` or a test's `from` has moved more than restart_distance since the run
+// started (ADR-1612). Keys that are no longer set do not count.
+bool origins_moved(const EnvQuery& q, const QueryWorld& world, const QueryProgress& run) {
+    const float lim2 = q.restart_distance * q.restart_distance;
+    const auto moved = [&](const std::string& key, math::Vec3 was) {
+        const auto now = resolve_key(world, key);
+        return now && math::dot(*now - was, *now - was) > lim2;
+    };
+    if (moved(q.around, run.center)) return true;
+    for (std::size_t t = 0; t < q.tests.size() && t < run.from.size(); ++t)
+        if (moved(q.tests[t].from, run.from[t])) return true;
+    return false;
+}
+
+} // namespace
 
 bool query_step(const EnvQuery& q, const QueryWorld& world, QueryProgress& run, std::uint32_t budget) {
     if (!run.started) query_begin(q, world, run);
     if (run.finished) return true;
+    if (q.restart_distance > 0 && budget > 0 && run.restarts < EnvQuery::kMaxRestarts && origins_moved(q, world, run)) {
+        const std::uint32_t restarts = run.restarts + 1;
+        query_begin(q, world, run);
+        run.restarts = restarts;
+        if (run.finished) return true;
+    }
     QueryResult& res = run.result;
     auto& cands = run.survivors;
     const std::size_t end = budget == 0 ? run.points.size() : std::min<std::size_t>(run.points.size(), std::size_t(run.next) + budget);

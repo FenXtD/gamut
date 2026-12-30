@@ -686,6 +686,69 @@ TEST_CASE("ai: the query node finds cover behind a physics wall") {
     CHECK_FALSE(lines.empty()); // every candidate is drawn as rejected
 }
 
+TEST_CASE("ai: a sliced query starts over when its origins move (ADR-1612)") {
+    math::Vec3 enemy{10, 0, 0};
+    QueryWorld w;
+    w.self = {0, 0, 0};
+    w.resolve = [&](std::string_view k) -> std::optional<math::Vec3> {
+        if (k == "enemy") return enemy;
+        return std::nullopt;
+    };
+    EnvQuery q;
+    q.radius = 4;
+    q.rings = 2;
+    q.per_ring = 12;
+    q.tests = {QueryTest{.kind = QueryTestKind::Distance, .from = "enemy", .prefer = QueryPrefer::Near}};
+    const auto best_now = [&]() { return *run_query(q, w).best(); };
+    const auto sliced = [&](float restart, bool move_every_step) {
+        q.restart_distance = restart;
+        enemy = {10, 0, 0};
+        QueryProgress run;
+        int steps = 0;
+        while (!query_step(q, w, run, 3)) {
+            ++steps;
+            if (steps == 2) enemy = {-10, 0, 0}; // the enemy runs to the other side
+            if (move_every_step) enemy.z += 2.0f;
+            REQUIRE(steps < 1000);
+        }
+        return run;
+    };
+    // Without restart_distance the run finishes from where the enemy was: near +x.
+    auto fixed = sliced(0, false);
+    CHECK(fixed.restarts == 0);
+    REQUIRE(fixed.result.best());
+    CHECK(fixed.result.best()->x > 0);
+    // With it the run starts over once and ends with run_query's answer for the new position.
+    auto follow = sliced(1.0f, false);
+    CHECK(follow.restarts == 1);
+    REQUIRE(follow.result.best());
+    CHECK(follow.result.best()->x < 0);
+    CHECK(math::length(*follow.result.best() - best_now()) < 1e-5f);
+    CHECK(follow.result.generated == fixed.result.generated);
+    // An origin that never settles restarts at most kMaxRestarts times, then the run finishes.
+    auto chase = sliced(1.0f, true);
+    CHECK(chase.restarts == EnvQuery::kMaxRestarts);
+    CHECK(chase.finished);
+    // restart_distance parses, is limited and round-trips; 0 is the default and left out.
+    auto parse = [](std::string_view extra) {
+        return BehaviorTree::parse(std::string(R"({"root": {"type": "query", "key": "p")") + std::string(extra) + "}}", "t");
+    };
+    CHECK_FALSE(parse(R"(, "restart_distance": -1)").ok());
+    auto t = parse(R"(, "per_tick": 4, "restart_distance": 2.5)");
+    REQUIRE(t.ok());
+    CHECK((*t)->nodes()[0].query.restart_distance == doctest::Approx(2.5f));
+    auto j = tree_to_json((*t)->nodes(), (*t)->defaults());
+    REQUIRE(j.ok());
+    auto again = BehaviorTree::parse(json::stringify(*j), "again");
+    REQUIRE(again.ok());
+    CHECK((*again)->nodes()[0].query.restart_distance == doctest::Approx(2.5f));
+    auto zero = parse("");
+    REQUIRE(zero.ok());
+    auto jz = tree_to_json((*zero)->nodes(), (*zero)->defaults());
+    REQUIRE(jz.ok());
+    CHECK((*jz)["root"].find("restart_distance") == nullptr);
+}
+
 TEST_CASE("ai: time-sliced environment queries match one-tick runs (ADR-1167)") {
     QueryWorld w;
     w.self = {0, 0, 0};

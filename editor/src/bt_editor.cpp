@@ -137,6 +137,12 @@ bool query_editor(ai::EnvQuery& q) {
     if (ImGui::DragInt("##qtick", &per_tick, 1.0f, 0, static_cast<int>(ai::EnvQuery::kMaxCandidates)))
         q.per_tick = static_cast<std::uint32_t>(std::clamp(per_tick, 0, static_cast<int>(ai::EnvQuery::kMaxCandidates))), changed = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Spread the query over several ticks; the node stays Running until every point is tested");
+    if (q.per_tick > 0) { // ADR-1612
+        field("Restart when moved (0 = never)");
+        changed |= ImGui::DragFloat("##qrestart", &q.restart_distance, 0.05f, 0.0f, 10000.0f, "%.2f m");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Start the sliced query over when its centre or a test's From moves farther than this");
+    }
     ImGui::SeparatorText("Tests");
     static constexpr const char* kKinds[] = {"Distance", "Line of sight", "Reachable", "Angle", "Facing"};
     static constexpr const char* kPrefer[] = {"Filter only", "Prefer near", "Prefer far"};
