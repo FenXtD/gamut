@@ -16796,3 +16796,17 @@ Evidence: the `model_scene_objects` instantiation test now expects exactly one p
 
 Consequences: dropping a camera-carrying model into an empty scene now changes what Play shows. Imported aspect ratios are still ignored (the camera uses the window's aspect, with no letterbox).
 
+### ADR-1550: String Tables flags missing plural forms per language
+
+Status: Accepted
+
+Context: plural messages (ADR-0286) are objects of CLDR forms, and the String Tables window (ADR-0562) lists each form as its own row (`coins.one`, `coins.other`). Nothing told a developer that a Russian or Polish table copied from English, with only `one` and `other`, also needs `few` and `many`, so those counts silently fell back to `other` and read wrongly. The known limitation lists the window's separate plural rows.
+
+Decision: `gameui::plural_categories(locale, type)` returns the categories a language uses, always ending with `other`, by evaluating Gamut's own rules over integers 0-1099, powers of ten to 10^7 (French and Spanish `many`) and decimals with one and two fraction digits. Sampling the implemented rules, rather than keeping a second table, means the list cannot drift from what `loc.plural` picks. In the String Tables window, a message's `other` cell in each language shows a warning-coloured `+ few, many` button with the missing forms; `Editor::add_missing_plural_forms()` adds them in one undoable write (`set_table_strings`), each seeded with the `other` text so it is visibly untranslated rather than missing.
+
+Alternatives considered: a single plural-aware row with per-form sub-cells (the full fix, a larger table rewrite that also affects filtering, CSV round trips and rename); a `gamut check` warning only (no fix in place); a hand-written per-language category table (duplicates the rules and can disagree with them).
+
+Evidence: `localization: plural_categories lists the forms a language needs (ADR-1550)` checks English, Japanese, Russian, Arabic (all six), Polish, French (`many`), English ordinals and an unknown language. All script test cases pass; the editor panel compiles (editor tests cannot be linked in this sandbox).
+
+Consequences: translators see which counts their language needs. Forms stay separate rows, exact `=N` forms are never suggested, and the seed copies must still be translated.
+

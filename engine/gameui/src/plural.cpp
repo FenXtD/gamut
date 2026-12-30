@@ -501,4 +501,18 @@ PluralCategory plural_range_category(std::string_view locale, double start, doub
     return range_of(plural_category(locale, start), plural_category(locale, end), l.view());
 }
 
+std::vector<PluralCategory> plural_categories(std::string_view locale, PluralType type) {
+    std::array<bool, 6> seen{};
+    const auto mark = [&](double n) { seen[static_cast<std::size_t>(plural_category(locale, n, type))] = true; };
+    for (int i = 0; i < 1100; ++i) mark(i);
+    for (double p = 1e4; p <= 1e7; p *= 10.0) mark(p);
+    for (int i = 1; i <= 120; ++i) mark(i / 10.0);
+    for (int i = 1; i < 100; ++i) mark(1.0 + i / 100.0);
+    std::vector<PluralCategory> out;
+    for (std::size_t c = 0; c < seen.size(); ++c)
+        if (seen[c] || c == static_cast<std::size_t>(PluralCategory::Other)) out.push_back(static_cast<PluralCategory>(c));
+    return out;
+}
+
 } // namespace gamut::gameui
+

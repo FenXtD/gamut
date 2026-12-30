@@ -1980,6 +1980,11 @@ public:
     Status set_string_note(std::string_view key, const std::optional<std::string>& note);
     // Adds `key` to the default locale's table with `text` (creating that table if needed).
     Status add_string_key(std::string_view key, std::string_view text);
+    // The plural forms `locale`'s language uses (gameui::plural_categories) that `message` lacks in
+    // its table ("few", "many" for a Russian table with only coins.one and coins.other; ADR-1550).
+    [[nodiscard]] std::vector<std::string> missing_plural_forms(std::string_view locale, std::string_view message) const;
+    // Adds those forms in one undo step, each starting as a copy of the message's "other" form.
+    Status add_missing_plural_forms(std::string_view locale, std::string_view message);
     // Renames `from` to `to` in every table (plural forms and the note included), as one undo
     // step (ADR-1172), together with the files that use it (ADR-1482): literal keys passed to
     // loc.text / loc.plural / loc.ordinal / loc.plural_range / loc.select and :set_text_key in

@@ -127,6 +127,36 @@ Status Editor::set_string_note(std::string_view key, const std::optional<std::st
     return write_string_tables(StringTableEdit{{std::move(f)}});
 }
 
+std::vector<std::string> Editor::missing_plural_forms(std::string_view locale, std::string_view message) const {
+    std::vector<std::string> out;
+    const auto col = std::ranges::find(string_columns_, locale, &StringTableColumn::locale);
+    if (col == string_columns_.end() || !col->error.empty() || !col->table.has_message(message)) return out;
+    for (const gameui::PluralCategory c : gameui::plural_categories(locale)) {
+        const std::string_view name = gameui::plural_category_name(c);
+        if (!col->table.find(std::format("{}.{}", message, name))) out.emplace_back(name);
+    }
+    return out;
+}
+
+Status Editor::add_missing_plural_forms(std::string_view locale, std::string_view message) {
+    if (!db_ || !project_) return make_error(ErrorCode::InvalidArgument, "no project is open");
+    if (!string_tables_loaded_) reload_string_tables();
+    const std::vector<std::string> forms = missing_plural_forms(locale, message);
+    if (forms.empty()) return {};
+    const auto col = std::ranges::find(string_columns_, locale, &StringTableColumn::locale);
+    const std::string* other = col->table.find(std::format("{}.other", message));
+    const std::string seed = other ? *other : std::string();
+    std::vector<std::pair<std::string, std::optional<std::string>>> edits;
+    for (const std::string& f : forms) edits.emplace_back(std::format("{}.{}", message, f), seed);
+    const fs::Path path = db_->assets_dir() / std::string(gameui::kLocalizationFolder) /
+                          (std::string(locale) + std::string(gameui::kStringTableExtension));
+    StringTableEdit::File f{path, read_file(path), {}};
+    auto next = gameui::set_table_strings(f.before.value_or(std::string()), edits);
+    if (!next) return std::move(next).error();
+    f.after = std::move(*next);
+    return write_string_tables(StringTableEdit{{std::move(f)}});
+}
+
 Status Editor::add_string_key(std::string_view key, std::string_view text) {
     if (!project_) return make_error(ErrorCode::InvalidArgument, "no project is open");
     if (!string_tables_loaded_) reload_string_tables();
@@ -759,6 +789,20 @@ void Editor::draw_string_tables() {
                         if (v && ImGui::BeginPopupContextItem("##cellmenu")) {
                             if (ImGui::MenuItem("Clear Translation")) report(set_translation(c.locale, key, std::nullopt));
                             ImGui::EndPopup();
+                        }
+                        // ADR-1550: the "other" row of a plural message lists the forms this
+                        // language needs but the table lacks; clicking adds them, seeded with "other".
+                        if (v && key.ends_with(".other") && key.size() > 6) {
+                            const std::string message = key.substr(0, key.size() - 6);
+                            if (const auto forms = missing_plural_forms(c.locale, message); !forms.empty()) {
+                                std::string label = "+ ";
+                                for (const auto& form : forms) label += (label.size() > 2 ? ", " : "") + form;
+                                ImGui::PushStyleColor(ImGuiCol_Text, tk::kWarning);
+                                if (ImGui::SmallButton(std::format("{}##plural", label).c_str()))
+                                    report(add_missing_plural_forms(c.locale, message));
+                                ImGui::PopStyleColor();
+                                kit::tooltip(std::format("{} uses these plural forms too; add them as copies of 'other' to translate", c.locale).c_str());
+                            }
                         }
                     }
                     ImGui::PopID();

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace gamut::gameui {
 
@@ -34,6 +35,12 @@ enum class PluralType : std::uint8_t { Cardinal, Ordinal };
 // unknown languages use "other" for every number.
 [[nodiscard]] PluralCategory ordinal_category(std::string_view locale, double n) noexcept;
 [[nodiscard]] PluralCategory plural_category(std::string_view locale, double n, PluralType type) noexcept;
+
+// The categories `locale` uses (ADR-1550), in zero..other order, always ending with Other: what a
+// plural message needs to cover in that language ("ru": one, few, many, other; "ja": other).
+// Found by evaluating the rules over integers 0-1099, powers of ten up to 10^7 and decimals with
+// one and two fraction digits, which reaches every category of the CLDR rules Gamut implements.
+[[nodiscard]] std::vector<PluralCategory> plural_categories(std::string_view locale, PluralType type = PluralType::Cardinal);
 
 // The category of the range "start-end" ("1-3 days", ADR-1194): CLDR plural ranges combine the
 // categories of both ends (in Russian 1-2 is "few", 1-5 "many"; in English every range with an

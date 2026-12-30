@@ -224,6 +224,22 @@ TEST_CASE("localization: CLDR plural categories for representative languages") {
     CHECK_FALSE(gameui::parse_plural_category("lots").has_value());
 }
 
+TEST_CASE("localization: plural_categories lists the forms a language needs (ADR-1550)") {
+    using gameui::PluralCategory;
+    using gameui::plural_categories;
+    using V = std::vector<PluralCategory>;
+    CHECK(plural_categories("en") == V{PluralCategory::One, PluralCategory::Other});
+    CHECK(plural_categories("ja") == V{PluralCategory::Other});
+    CHECK(plural_categories("ru") == V{PluralCategory::One, PluralCategory::Few, PluralCategory::Many, PluralCategory::Other});
+    CHECK(plural_categories("ar") == V{PluralCategory::Zero, PluralCategory::One, PluralCategory::Two, PluralCategory::Few,
+                                       PluralCategory::Many, PluralCategory::Other});
+    CHECK(plural_categories("pl") == V{PluralCategory::One, PluralCategory::Few, PluralCategory::Many, PluralCategory::Other});
+    CHECK(plural_categories("fr") == V{PluralCategory::One, PluralCategory::Many, PluralCategory::Other}); // many: 1000000
+    CHECK(plural_categories("en", gameui::PluralType::Ordinal) ==
+          V{PluralCategory::One, PluralCategory::Two, PluralCategory::Few, PluralCategory::Other});
+    CHECK(plural_categories("xx-unknown") == V{PluralCategory::One, PluralCategory::Other});
+}
+
 TEST_CASE("localization: plural messages pick exact, category, other and fallback forms") {
     gameui::Localization loc("en");
     auto en = gameui::StringTable::parse(
