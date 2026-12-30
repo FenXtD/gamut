@@ -17,6 +17,9 @@
 #include "gamut/player/video.hpp"
 #include "gamut/project/project.hpp"
 #include "gamut/render/image.hpp"
+#include "gamut/runtime/surface_shader.hpp"
+#include "gamut/shadercompiler/shader_compiler.hpp"
+#include "gamut/terrain/terrain.hpp"
 #include "gamut/scene/scene.hpp"
 #include "gamut/script/behaviours.hpp"
 #include "gamut/script/script.hpp"
@@ -1140,4 +1143,60 @@ TEST_CASE("export presets save, load and drive an export (ADR-0965)") {
     CHECK(future.error().message.find("export_presets.json") != std::string::npos);
     REQUIRE(fs::write_text_atomic(project / player::kExportPresetsFile, "[1, 2").ok());
     CHECK_FALSE(player::load_export_presets(project));
+}
+
+TEST_CASE("export: shaders are precompiled into game/shader_cache and the player reads them (ADR-1529)") {
+    namespace sc = gamut::shadercompiler;
+    TempDir tmp("gamut_export_shader_cache");
+    project::register_components();
+    const fs::Path src = tmp.path / "src";
+    REQUIRE(project::Project::create(src, "Lava", "nocode3d").ok());
+    const fs::Path fake_player = tmp.path / "fake_player";
+    REQUIRE(fs::write_text_atomic(fake_player, "#!/bin/sh\n").ok());
+    player::ExportOptions o;
+    o.project = src;
+    o.output = tmp.path / "out";
+    o.player_executable = fake_player;
+    o.bundle = "none";
+    auto r = player::export_game(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+    const fs::Path cache = tmp.path / "out" / "game" / std::string(player::kShaderCacheFolder);
+    CHECK(r->baked_shaders > 0);
+    std::size_t files = 0;
+    for (const auto& e : std::filesystem::directory_iterator(cache)) files += e.path().extension() == ".vxsc" ? 1 : 0;
+    CHECK(files == r->baked_shaders);
+    auto manifest = json::parse(fs::read_text(tmp.path / "out" / "export.json").value());
+    REQUIRE(manifest.ok());
+    CHECK((*manifest)["baked_shaders"].as_number() == static_cast<double>(r->baked_shaders));
+
+    // What the player compiles (same names, the asset database path, and backends) is served from
+    // the baked layer.
+    const std::filesystem::path previous = sc::cache_directory();
+    const auto previous_layers = sc::read_only_cache_directories();
+    sc::set_cache_directory({});
+    sc::set_read_only_cache_directories({cache});
+    sc::reset_cache_stats();
+    const std::string lava = fs::read_text(src / "assets" / "shaders" / "lava.vshader").value();
+    CHECK(runtime::compile_surface_program(lava, "shaders/lava.vshader", rhi::Backend::Vulkan).ok());
+    CHECK(runtime::compile_surface_program(terrain::terrain_surface_code(true), "terrain", rhi::Backend::Vulkan).ok());
+#if !defined(__APPLE__)
+    CHECK(runtime::compile_surface_program(lava, "shaders/lava.vshader", rhi::Backend::GLES).ok());
+#endif
+    CHECK(sc::cache_stats().compiles == 0);
+    CHECK(sc::cache_stats().baked_hits > 0);
+    sc::set_read_only_cache_directories(previous_layers);
+    sc::set_cache_directory(previous);
+
+    // Turned off, or a pack-only export: no folder, and a previous one is removed.
+    o.bake_shaders = false;
+    auto off = player::export_game(o);
+    REQUIRE(off.ok());
+    CHECK(off->baked_shaders == 0);
+    CHECK_FALSE(std::filesystem::exists(cache));
+    o.bake_shaders = true;
+    o.include_player = false;
+    auto pack_only = player::export_game(o);
+    REQUIRE(pack_only.ok());
+    CHECK(pack_only->baked_shaders == 0);
+    CHECK_FALSE(std::filesystem::exists(cache));
 }

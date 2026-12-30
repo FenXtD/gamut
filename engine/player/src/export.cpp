@@ -23,6 +23,10 @@
 #include "gamut/project/project.hpp"
 #include "gamut/terrain/terrain.hpp"
 #include "gamut/runtime/surface_shader.hpp"
+#include "gamut/runtime/eye_shading.hpp"
+#include "gamut/runtime/wrinkle_shading.hpp"
+#include "gamut/render/impostor.hpp"
+#include "gamut/shadercompiler/shader_compiler.hpp"
 #include "gamut/scene/scene.hpp"
 #include "gamut/ai/ai.hpp"
 #include "gamut/sequencer/sequencer.hpp"
@@ -114,6 +118,41 @@ std::string resolve_export_target(std::string_view target, bool include_player) 
     if (target.empty() || target == "auto") return include_player ? "desktop" : "all";
     return std::string(target);
 }
+
+namespace {
+// ADR-1529: compiles what the player would compile at run time into `dir`, keyed exactly as the
+// player's own compile_glsl calls are (same names, backends and sources).
+std::size_t bake_shader_cache(const assets::AssetDatabase& db, const fs::Path& dir) {
+    namespace sfs = std::filesystem;
+    std::error_code ec;
+    sfs::remove_all(dir, ec);
+    sfs::create_directories(dir, ec);
+    const shadercompiler::ScopedBakeDirectory scope(dir);
+#if defined(__APPLE__)
+    const rhi::Backend backends[] = {rhi::Backend::Metal};
+#else
+    // Vulkan (and D3D12, which reads the same SPIR-V entries) plus the OpenGL ES fallback.
+    const rhi::Backend backends[] = {rhi::Backend::Vulkan, rhi::Backend::GLES};
+#endif
+    std::vector<std::pair<std::string, std::string>> sources; // name, code
+    for (const assets::AssetRecord& r : db.records()) {
+        if (r.kind != assets::AssetKind::Shader) continue;
+        if (auto code = runtime::load_surface_shader_code(db, r.uuid)) sources.emplace_back(r.path, std::move(code).value());
+    }
+    sources.emplace_back("terrain", std::string(terrain::terrain_surface_code(false)));
+    sources.emplace_back("terrain", std::string(terrain::terrain_surface_code(true)));
+    sources.emplace_back("eye", std::string(runtime::eye_surface_code()));
+    sources.emplace_back("wrinkles", std::string(runtime::wrinkle_surface_code()));
+    sources.emplace_back("impostor", std::string(render::impostor_surface_code()));
+    for (const rhi::Backend b : backends)
+        for (const auto& [name, code] : sources) (void)runtime::compile_surface_program(code, name, b); // failures: not cached
+    std::size_t n = 0;
+    for (sfs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".vxsc") ++n;
+    if (n == 0) sfs::remove_all(dir, ec);
+    return n;
+}
+} // namespace
 
 Result<ExportReport> export_game(const ExportOptions& o) {
     project::register_components();
@@ -575,6 +614,9 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         sfs::permissions(report.executable, sfs::perms::owner_exec | sfs::perms::group_exec | sfs::perms::others_exec,
                          sfs::perm_options::add, ec);
     }
+    // Precompiled shaders (ADR-1529), loose next to the pack so the player's cache reads them.
+    if (o.bake_shaders && o.include_player && !web) report.baked_shaders = bake_shader_cache(**db, game_dir / std::string(kShaderCacheFolder));
+    else sfs::remove_all(game_dir / std::string(kShaderCacheFolder), ec);
     // Native plugins (ADR-0078) ship as loose files next to the pack: shared libraries cannot be
     // loaded from inside an archive. Only plugins the player loads, with a library for this
     // platform, are copied.
@@ -681,6 +723,7 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     manifest.set("textures_compressed", static_cast<double>(profile_stats.textures_compressed + profile_stats.textures_cached));
     manifest.set("files", std::move(files));
     manifest.set("plugins", std::move(plugin_names));
+    manifest.set("baked_shaders", static_cast<double>(report.baked_shaders));
     GAMUT_TRY_STATUS(fs::write_text_atomic(res / "export.json", json::stringify(manifest, true) + "\n"));
     if (appimage) {
         render::Image img;

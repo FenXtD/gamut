@@ -257,6 +257,9 @@ std::filesystem::path g_cache_dir;
 std::atomic<std::uint64_t> g_cache_limit{kShaderCacheLimitBytes};
 std::atomic<std::uint64_t> g_written_since_trim{0};
 std::mutex g_trim_mutex; // one trimming pass at a time; other writers skip rather than wait
+std::vector<std::filesystem::path> g_read_only_dirs; // guarded by g_cache_mutex
+thread_local std::filesystem::path t_bake_dir;      // ScopedBakeDirectory
+std::atomic<std::uint64_t> g_baked_hits{0};
 
 std::filesystem::path default_cache_dir() {
     if (const char* e = std::getenv("GAMUT_SHADER_CACHE")) {
@@ -413,12 +416,19 @@ bool decode(std::span<const std::uint8_t> in, const Key& k, CompiledShader& s) {
 
 Result<CompiledShader> compile_glsl(std::string_view source, Stage stage, const CompileOptions& options,
                                     std::vector<Diagnostic>* diagnostics) {
-    const std::filesystem::path dir = active_cache_dir();
-    if (dir.empty()) return compile_uncached(source, stage, options, diagnostics);
+    const bool baking = !t_bake_dir.empty();
+    const std::filesystem::path dir = baking ? t_bake_dir : active_cache_dir();
+    std::vector<std::filesystem::path> layers;
+    if (!baking) {
+        std::lock_guard lock(g_cache_mutex);
+        layers = g_read_only_dirs;
+    }
+    if (dir.empty() && layers.empty()) return compile_uncached(source, stage, options, diagnostics);
     const Key key = cache_key(source, stage, options);
-    const std::filesystem::path file = dir / std::format("{:016x}{:016x}.vxsc", key.a, key.b);
+    const std::string file_name = std::format("{:016x}{:016x}.vxsc", key.a, key.b);
+    const std::filesystem::path file = dir.empty() ? std::filesystem::path{} : dir / file_name;
     std::error_code ec;
-    if (std::filesystem::is_regular_file(file, ec)) {
+    if (!dir.empty() && std::filesystem::is_regular_file(file, ec)) {
         if (auto bytes = fs::read_binary(file, 64ull << 20)) {
             CompiledShader cached;
             if (decode(*bytes, key, cached)) {
@@ -433,8 +443,24 @@ Result<CompiledShader> compile_glsl(std::string_view source, Stage stage, const 
             std::filesystem::remove(file, ec);
         }
     }
+    // Read-only layers (ADR-1529): an export's baked cache. Never modified.
+    for (const std::filesystem::path& layer : layers) {
+        const std::filesystem::path baked = layer / file_name;
+        if (!std::filesystem::is_regular_file(baked, ec)) continue;
+        auto bytes = fs::read_binary(baked, 64ull << 20);
+        if (!bytes) continue;
+        CompiledShader cached;
+        if (decode(*bytes, key, cached)) {
+            g_hits.fetch_add(1, std::memory_order_relaxed);
+            g_baked_hits.fetch_add(1, std::memory_order_relaxed);
+            if (diagnostics) diagnostics->clear();
+            return cached;
+        }
+        g_rejected.fetch_add(1, std::memory_order_relaxed);
+        GAMUT_LOG_WARN("render", "shader cache: skipping damaged baked entry {}", baked.string());
+    }
     auto compiled = compile_uncached(source, stage, options, diagnostics);
-    if (compiled) {
+    if (compiled && !dir.empty()) {
         std::filesystem::create_directories(dir, ec);
         const auto bytes = encode(key, *compiled);
         if (auto st = fs::write_atomic(file, bytes); st) {
@@ -442,7 +468,7 @@ Result<CompiledShader> compile_glsl(std::string_view source, Stage stage, const 
             // Trim again once this process has added an eighth of the limit, so a long session
             // (hot reload, many materials) stays near the cap instead of only at startup.
             const std::uint64_t written = g_written_since_trim.fetch_add(bytes.size(), std::memory_order_relaxed) + bytes.size();
-            if (written > g_cache_limit.load(std::memory_order_relaxed) / 8) {
+            if (!baking && written > g_cache_limit.load(std::memory_order_relaxed) / 8) {
                 std::unique_lock trim_lock(g_trim_mutex, std::try_to_lock);
                 if (trim_lock.owns_lock()) {
                     g_written_since_trim.store(0, std::memory_order_relaxed);
@@ -464,11 +490,24 @@ void set_cache_directory(std::filesystem::path dir) {
 
 std::filesystem::path cache_directory() { return active_cache_dir(); }
 
+void set_read_only_cache_directories(std::vector<std::filesystem::path> dirs) {
+    std::lock_guard lock(g_cache_mutex);
+    g_read_only_dirs = std::move(dirs);
+}
+
+std::vector<std::filesystem::path> read_only_cache_directories() {
+    std::lock_guard lock(g_cache_mutex);
+    return g_read_only_dirs;
+}
+
+ScopedBakeDirectory::ScopedBakeDirectory(std::filesystem::path dir) : previous_(std::move(t_bake_dir)) { t_bake_dir = std::move(dir); }
+ScopedBakeDirectory::~ScopedBakeDirectory() { t_bake_dir = std::move(previous_); }
+
 void set_cache_limit(std::uint64_t bytes) { g_cache_limit.store(bytes ? bytes : kShaderCacheLimitBytes, std::memory_order_relaxed); }
 
 CacheStats cache_stats() noexcept {
     return {g_hits.load(std::memory_order_relaxed), g_compiles.load(std::memory_order_relaxed), g_writes.load(std::memory_order_relaxed),
-            g_rejected.load(std::memory_order_relaxed)};
+            g_rejected.load(std::memory_order_relaxed), g_baked_hits.load(std::memory_order_relaxed)};
 }
 
 void reset_cache_stats() noexcept {
@@ -476,6 +515,7 @@ void reset_cache_stats() noexcept {
     g_compiles = 0;
     g_writes = 0;
     g_rejected = 0;
+    g_baked_hits = 0;
 }
 
 Result<ResourceCounts> reflect(const std::vector<std::uint8_t>& spirv) {

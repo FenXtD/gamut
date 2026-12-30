@@ -3,6 +3,7 @@
 //
 //   <output>/<Executable>[.exe]          copy of gamut_player
 //   <output>/game/game.vpak              project file, scenes, scripts, audio and cooked assets
+//   <output>/game/shader_cache/          precompiled shaders the player reads first (ADR-1529)
 //   <output>/THIRD_PARTY_NOTICES.txt     licenses of everything linked into the player
 //   <output>/export.json                 manifest: engine version, file list, sizes, hashes
 //
@@ -45,6 +46,11 @@ struct ExportOptions {
     // Ed25519 key file (pack::save_signing_key) to sign game.vpak with; empty = unsigned. The
     // public key is recorded in export.json, and the player then refuses a pack not signed by it.
     fs::Path signing_key;
+    // Shader cache (ADR-1529): compile every surface shader and material graph of the project, and
+    // the engine's built-in surface shaders, for the backends the shipped player uses, into
+    // <game>/shader_cache, so players do not run glslang on first launch. Only with the player
+    // and not for web exports.
+    bool bake_shaders{true};
 };
 
 struct ExportReport {
@@ -62,6 +68,7 @@ struct ExportReport {
     std::size_t textures_compressed{0}; // block-compressed by this export or its cache (ADR-0435)
     std::size_t compressed_entries{0};  // entries stored as zstd frames
     std::string signer;                // hex Ed25519 public key, empty when unsigned
+    std::size_t baked_shaders{0};      // entries in <game>/shader_cache (ADR-1529)
     std::vector<std::string> warnings;
 };
 
@@ -94,4 +101,9 @@ inline constexpr std::string_view kPackFile = "game.vpak";
 // export.json or the executable (platform code signing covers those).
 [[nodiscard]] Result<pack::OpenOptions> pack_open_options(const fs::Path& game_dir, std::string_view explicit_key = {});
 
+} // namespace gamut::player
+
+namespace gamut::player {
+// Name of the baked shader cache folder inside the game folder (ADR-1529).
+inline constexpr std::string_view kShaderCacheFolder = "shader_cache";
 } // namespace gamut::player

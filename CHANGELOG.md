@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Exported games ship their shaders precompiled in `game/shader_cache/` (surface shaders, material graphs and the built-in terrain, eye, wrinkle and impostor shaders), so the first launch no longer compiles them; `gamut export --no-shader-cache` turns it off (ADR-1529).
 - The automatic asset budget now covers desktop Intel and AMD integrated GPUs too: a quarter of system RAM with texture streaming on, so large projects stop pushing 8 GB laptops into swapping (ADR-1527).
 - Auto quality starts weak desktop GPUs (Intel HD/UHD/Iris, AMD APUs, GeForce MX and GT, entry Radeons) at Low or Medium and caps dual-core desktops at Medium (ADR-1526).
 - Changed: a desktop game stops drawing while its window is minimised, hidden or covered and runs at most 30 frames a second while it is not focused (new `rendering.background_fps`, 0 = off, also in Project Settings), instead of using a whole CPU core and the GPU for a window nobody can see (ADR-1525).

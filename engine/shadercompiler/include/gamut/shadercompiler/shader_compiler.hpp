@@ -70,11 +70,30 @@ void set_cache_limit(std::uint64_t bytes);
 // Overrides the directory; an empty path turns the cache off.
 void set_cache_directory(std::filesystem::path dir);
 [[nodiscard]] std::filesystem::path cache_directory();
+// Read-only layers (ADR-1529): folders searched after the cache directory, in order, for entries
+// it does not have, such as the shader_cache folder an export ships next to game.vpak. Entries
+// are read with the same key and checksum rules, but these folders are never written, refreshed,
+// trimmed or cleaned; a damaged entry there is skipped and compiled again into the writable cache.
+void set_read_only_cache_directories(std::vector<std::filesystem::path> dirs);
+[[nodiscard]] std::vector<std::filesystem::path> read_only_cache_directories();
+// While alive, compile_glsl on this thread uses only `dir` (no read-only layers), writes every
+// successful result there and never trims it. Exports bake their shader cache with it.
+class ScopedBakeDirectory {
+public:
+    explicit ScopedBakeDirectory(std::filesystem::path dir);
+    ~ScopedBakeDirectory();
+    ScopedBakeDirectory(const ScopedBakeDirectory&) = delete;
+    ScopedBakeDirectory& operator=(const ScopedBakeDirectory&) = delete;
+
+private:
+    std::filesystem::path previous_;
+};
 struct CacheStats {
-    std::uint64_t hits{0};     // results read from disk
+    std::uint64_t hits{0};     // results read from disk (including baked_hits)
     std::uint64_t compiles{0}; // glslang runs (misses, uncached calls and failures)
     std::uint64_t writes{0};   // entries stored
-    std::uint64_t rejected{0}; // damaged entries deleted
+    std::uint64_t rejected{0}; // damaged entries deleted (or, in a read-only layer, skipped)
+    std::uint64_t baked_hits{0}; // hits that came from a read-only layer (ADR-1529)
 };
 [[nodiscard]] CacheStats cache_stats() noexcept;
 void reset_cache_stats() noexcept;

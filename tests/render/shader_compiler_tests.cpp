@@ -364,3 +364,78 @@ TEST_CASE("shader compiler: disk cache trims during a session, least recently us
     sc::set_cache_directory(previous);
     std::filesystem::remove_all(dir);
 }
+
+// ADR-1529: an export's baked cache is a read-only layer searched after the writable cache.
+TEST_CASE("shader compiler: baked read-only cache layers are used and never modified") {
+    const std::filesystem::path previous = sc::cache_directory();
+    const auto previous_layers = sc::read_only_cache_directories();
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "gamut_shader_bake_test";
+    std::filesystem::remove_all(root);
+    const std::filesystem::path baked = root / "baked", user = root / "user";
+    const std::string src = render::surface_shader_source("void surface(SurfaceInput i, inout Surface s) { s.base_color *= 0.5; }\n");
+    sc::CompileOptions o;
+    o.name = "baked.vshader";
+    sc::set_cache_directory(user);
+    sc::set_read_only_cache_directories({});
+    sc::reset_cache_stats();
+    {
+        // Baking writes only to the bake folder, even with a user cache configured.
+        const sc::ScopedBakeDirectory bake(baked);
+        REQUIRE(sc::compile_glsl(src, sc::Stage::Fragment, o).ok());
+        REQUIRE(sc::compile_glsl(src, sc::Stage::Fragment, o).ok()); // hit in the bake folder
+    }
+    CHECK(sc::cache_stats().compiles == 1);
+    CHECK(sc::cache_stats().writes == 1);
+    CHECK_FALSE(std::filesystem::exists(user));
+    std::vector<std::filesystem::path> files;
+    for (const auto& e : std::filesystem::directory_iterator(baked)) files.push_back(e.path());
+    REQUIRE(files.size() == 1);
+    const auto stamp = std::filesystem::last_write_time(files[0]);
+
+    // A player with the layer: no compile, no write, nothing touched in the layer.
+    sc::set_read_only_cache_directories({baked});
+    CHECK(sc::read_only_cache_directories().size() == 1);
+    sc::reset_cache_stats();
+    auto hit = sc::compile_glsl(src, sc::Stage::Fragment, o);
+    REQUIRE(hit.ok());
+    CHECK(sc::cache_stats().compiles == 0);
+    CHECK(sc::cache_stats().hits == 1);
+    CHECK(sc::cache_stats().baked_hits == 1);
+    CHECK(sc::cache_stats().writes == 0);
+    CHECK(std::filesystem::last_write_time(files[0]) == stamp);
+    // A different shader misses the layer and lands in the user cache.
+    sc::CompileOptions other = o;
+    other.name = "other.vshader";
+    REQUIRE(sc::compile_glsl(src, sc::Stage::Fragment, other).ok());
+    CHECK(sc::cache_stats().compiles == 1);
+    CHECK(sc::cache_stats().writes == 1);
+    CHECK(std::filesystem::is_directory(user));
+
+    // A damaged baked entry is skipped (and kept), compiled and cached in the user cache.
+    auto bytes = fs::read_binary(files[0]).value();
+    bytes[bytes.size() / 2] ^= 0x5a;
+    REQUIRE(fs::write_atomic(files[0], bytes).ok());
+    sc::reset_cache_stats();
+    REQUIRE(sc::compile_glsl(src, sc::Stage::Fragment, o).ok());
+    CHECK(sc::cache_stats().baked_hits == 0);
+    CHECK(sc::cache_stats().rejected == 1);
+    CHECK(sc::cache_stats().compiles == 1);
+    CHECK(std::filesystem::exists(files[0]));
+    REQUIRE(sc::compile_glsl(src, sc::Stage::Fragment, o).ok()); // now a user-cache hit
+    CHECK(sc::cache_stats().compiles == 1);
+
+    // With the writable cache off the layer still serves hits.
+    sc::set_cache_directory({});
+    {
+        const sc::ScopedBakeDirectory bake(baked);
+        REQUIRE(sc::compile_glsl(src, sc::Stage::Fragment, other).ok());
+    }
+    sc::reset_cache_stats();
+    REQUIRE(sc::compile_glsl(src, sc::Stage::Fragment, other).ok());
+    CHECK(sc::cache_stats().baked_hits == 1);
+    CHECK(sc::cache_stats().compiles == 0);
+
+    sc::set_read_only_cache_directories(previous_layers);
+    sc::set_cache_directory(previous);
+    std::filesystem::remove_all(root);
+}

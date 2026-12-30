@@ -33,6 +33,7 @@
 #include "gamut/physics/physics.hpp"
 #include "gamut/platform/platform.hpp"
 #include "gamut/player/export.hpp"
+#include "gamut/shadercompiler/shader_compiler.hpp"
 #include "gamut/player/mobile.hpp"
 #include "gamut/player/pacing.hpp"
 #include "gamut/player/platform_input.hpp"
@@ -134,6 +135,17 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         if (!pk) return std::move(pk).error();
         fs::mount(o.project, std::move(pk).value());
         mount.root = o.project;
+    }
+    // A baked shader cache next to the pack (ADR-1529) is read before compiling anything.
+    struct BakedShaderLayer {
+        bool set{false};
+        ~BakedShaderLayer() {
+            if (set) shadercompiler::set_read_only_cache_directories({});
+        }
+    } baked_layer;
+    if (const fs::Path baked = o.project / std::string(kShaderCacheFolder); std::filesystem::is_directory(baked, ec)) {
+        shadercompiler::set_read_only_cache_directories({baked});
+        baked_layer.set = true;
     }
     auto proj = project::Project::open(o.project);
     if (!proj) return std::move(proj).error();

@@ -152,6 +152,7 @@ constexpr const char* kUsage =
     "  plugins <project> [--load] [--new NAME]                    list, load or create native plugins\n"
     "  export <project> --out DIR [--name EXE] [--player PATH]    package a runnable game folder\n"
     "         [--sign-key FILE] [--no-compress] [--compression-level N]  ...sign / compress game.vpak\n"
+    "         [--no-shader-cache]                                 ...skip precompiling shaders\n"
     "  pack keygen --out FILE | verify PAK [--key HEX] | list PAK  pack signing keys, verification, contents\n"
     "  world <project> --scene S --out DIR [--cell-size N]       split a scene into streamed world cells (.vworld)\n"
     "  bake-lighting <project> [--scene S] [--samples N] [--density T] [--mark-static]  bake lightmaps for Static Lighting meshes\n"
@@ -3117,6 +3118,7 @@ int cmd_export(const std::vector<std::string>& a) {
         .option("sign-key", "Ed25519 key file (`gamut pack keygen`) to sign game.vpak with; the player then requires it", "")
         .flag("no-compress", "store every entry raw (faster export, larger pack)")
         .flag("no-texture-compression", "ship 3D textures uncompressed (default: BC7; cached)")
+        .flag("no-shader-cache", "do not precompile shaders into game/shader_cache (players compile them on first launch)")
         .option("compression-level", "zstd level 1..19 (decoding speed does not depend on it)", "12")
         .option("preset", "use a saved export preset from <project>/export_presets.json (Studio: Export Game > Preset); --out still overrides its folder", "")
         .flag("list-presets", "print the project's export presets and exit");
@@ -3154,6 +3156,7 @@ int cmd_export(const std::vector<std::string>& a) {
         o.bundle = p.get("bundle");
         o.compress = !p.has("no-compress");
         o.compress_textures = !p.has("no-texture-compression");
+        o.bake_shaders = !p.has("no-shader-cache");
         o.compression_level = static_cast<int>(p.get_number("compression-level", 12));
         if (o.compression_level < 1 || o.compression_level > 19) return error("--compression-level must be 1..19");
         o.signing_key = p.get("sign-key");
@@ -3167,6 +3170,7 @@ int cmd_export(const std::vector<std::string>& a) {
         std::printf("target %s: cooked assets %llu -> %llu bytes\n", r->target.c_str(), static_cast<unsigned long long>(r->cooked_bytes_in),
                     static_cast<unsigned long long>(r->cooked_bytes_out));
     if (r->textures_compressed) std::printf("%zu textures block-compressed for the GPU\n", r->textures_compressed);
+    if (r->baked_shaders) std::printf("%zu shaders precompiled into %s\n", r->baked_shaders, std::string(player::kShaderCacheFolder).c_str());
     std::printf("pack payload %llu bytes, %zu entries zstd-compressed\n", static_cast<unsigned long long>(r->payload_bytes),
                 r->compressed_entries);
     if (!r->signer.empty()) std::printf("signed by %s\n", r->signer.c_str());
