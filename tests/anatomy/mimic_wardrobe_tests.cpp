@@ -2,6 +2,7 @@
 // MIMIC wardrobe (ADR-0770): garments cut from the body's own surface.
 #include "gamut/anatomy/mimic.hpp"
 #include <doctest.h>
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -316,4 +317,51 @@ TEST_CASE("MIMIC wardrobe: garments follow the skin's pose correctives (ADR-1701
     }
     CHECK(follow == cloth);
     CHECK(anatomy::validate(b).empty());
+}
+
+TEST_CASE("MIMIC wardrobe: tops raise their arms without armpit spikes (ADR-1702)") {
+    // A spike is fabric pulled out of the armpit when the arm is raised: in the T pose it hangs
+    // far from any skin. Measured over the upper body, the farthest garment vertex may sit no
+    // more than a little farther from the skin than it did at rest.
+    for (const char* preset : {"casual", "winter"}) {
+        const std::string name = preset;
+        CAPTURE(name);
+        Body b = mimic::generate();
+        mimic::Outfit o = mimic::outfit_preset(preset);
+        o.texture_size = 0;
+        REQUIRE(mimic::dress(b, o));
+        const auto pose = anatomy::pose(b, "t_pose");
+        REQUIRE(pose);
+        std::vector<math::Vec3> X, N;
+        mimic::skin_corrected(b, *pose, X, N);
+        std::vector<std::uint32_t> skin;
+        for (const BodyPart& p : b.parts)
+            if (p.name.starts_with("skin"))
+                for (std::uint32_t i = 0; i < p.index_count; ++i) skin.push_back(b.indices[p.first_index + i]);
+        std::sort(skin.begin(), skin.end());
+        skin.erase(std::unique(skin.begin(), skin.end()), skin.end());
+        for (const char* top : {"cloth_t_shirt", "cloth_long_sleeve", "cloth_sweatshirt"}) {
+            const BodyPart* p = part(b, top);
+            if (!p) continue;
+            const std::string garment = top;
+            CAPTURE(garment);
+            std::vector<std::uint32_t> verts(b.indices.begin() + p->first_index, b.indices.begin() + p->first_index + p->index_count);
+            std::sort(verts.begin(), verts.end());
+            verts.erase(std::unique(verts.begin(), verts.end()), verts.end());
+            const auto farthest = [&](const std::vector<math::Vec3>& at) {
+                float worst = 0;
+                for (const std::uint32_t v : verts) {
+                    if (at[v].y < 1.0f) continue; // the shoulders and armpits, not the hem
+                    float best = 1e9f;
+                    for (const std::uint32_t s : skin) best = std::min(best, math::length(at[s] - at[v]));
+                    worst = std::max(worst, best);
+                }
+                return worst;
+            };
+            const float rest = farthest(b.positions), raised = farthest(X);
+            MESSAGE(garment << ": farthest from the skin at rest " << rest * 1000 << " mm, arms raised " << raised * 1000 << " mm");
+            CHECK(raised < rest + 0.035f); // before ADR-1702: +61 mm (t-shirt), +83 mm (sweatshirt)
+        }
+        CHECK(mimic::cloth_penetration(b, X).inside < 40); // before ADR-1702: 89 (casual), 99 (winter)
+    }
 }

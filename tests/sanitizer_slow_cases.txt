@@ -48,3 +48,4 @@ Tissue: a jump lifts the breasts in flight*
 Tissue: a character's breasts and buttocks are measured*
 Tissue: firmness*
 MIMIC wardrobe: garments follow the skin's pose correctives*
+MIMIC wardrobe: tops raise their arms without armpit spikes*

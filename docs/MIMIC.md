@@ -999,6 +999,13 @@ bend does not push the corrected skin through the cloth.
 
 ![Winter outfit in the T pose with run-time correctives: garments without them (left) and following the skin (right)](images/mimic/garment_correctives_before_after.jpg)
 
+Raised arms no longer pull spikes out of the armpit (ADR-1702). The fit's collision only pushes
+fabric away from skin it lies on, never into the chest wall facing the inside of the arm, a layer is
+pushed off the one beneath along its own normal, and around each armpit the garment's weights are
+diffused over its own mesh, so the cloth bridging the crease deforms as one piece.
+
+![T pose, winter and casual tops: before ADR-1702 (first and third) and after (second and fourth)](images/mimic/armpit_spikes_before_after.jpg)
+
 ## Baked soft tissue
 
 `--soft-tissue` gives the character jiggle joints and bakes its breast and buttock motion into

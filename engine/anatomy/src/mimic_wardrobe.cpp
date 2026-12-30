@@ -1378,6 +1378,11 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
             for (std::size_t i = 0; i < nv; ++i)
                 if (ring[i] >= 0) edge_clear[i] = 0.0015f * (1.0f - float(ring[i]) / 3.0f);
         }
+        // A layer is pushed off the one beneath along its own outward normal, at most this far
+        // per pass (ADR-1702). Where the garment beneath is crumpled (its armpit) its inside is
+        // not a volume, and an unbounded push along that garment's near-tangent normal walked the
+        // vertex across the chest, its arm weights with it.
+        constexpr float kLayerStep = 0.006f;
         const auto collide = [&] {
         for (int pass = 0; pass < 3; ++pass)
             for (std::size_t i = 0; i < nv; ++i) {
@@ -1388,13 +1393,17 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                 // garment's own outward normal instead.
                 const auto dir = [&](Vec3 nn) { return math::dot(nn, N0[i]) < 0.3f ? N0[i] : nn; };
                 const float d = skin_grid.side(P[i], &n);
-                if (d < clear + edge_clear[i]) P[i] = P[i] + dir(n) * (clear + edge_clear[i] - d);
+                // Skin facing against the fabric (the chest wall beside the inside of the arm) is
+                // the far side of a pinched gap, not the surface this fabric lies on: a push along
+                // the fabric's own normal only drives it into that skin, deeper every pass, and it
+                // walked a sleeve vertex 21 cm across the chest (ADR-1702).
+                if (d < clear + edge_clear[i] && math::dot(n, N0[i]) > 0.0f) P[i] = P[i] + dir(n) * (clear + edge_clear[i] - d);
                 if (any_worn) {
                     float facing = 1;
                     const float dw = worn.side(P[i], &n, &facing);
                     const float need = thick + 0.0006f;
                     // Beside an under-garment's open hem (facing < 0.5) there is no inside to leave.
-                    if (dw < need && dw > -0.05f && (facing > 0.5f || dw > -0.006f)) P[i] = P[i] + dir(n) * (need - dw);
+                    if (dw < need && dw > -0.05f && (facing > 0.5f || dw > -0.006f)) if (math::dot(n, N0[i]) > 0.0f) P[i] = P[i] + N0[i] * std::min(need - dw, kLayerStep);
                 }
             }
         };
@@ -1510,6 +1519,18 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                             }
                         }
                 up[i] = std::min(t, R);
+            }
+            // The ball closes hollows of this surface only: a lift that would carry the shell into
+            // other skin (the arm beside the chest in the armpit) is shortened to stop at it, or the
+            // collision would later shoot the vertex out through the far side of the arm (ADR-1702).
+            for (std::size_t i = 0; i < nv; ++i) {
+                if (up[i] <= 0) continue;
+                const auto in_skin = [&](float t) { return skin_grid.side(P[i] + nb[i] * t, nullptr) < clear * 0.5f; };
+                if (in_skin(up[i]) && !in_skin(0)) {
+                    float lo = 0, hi = up[i];
+                    for (int b = 0; b < 8; ++b) (in_skin(0.5f * (lo + hi)) ? hi : lo) = 0.5f * (lo + hi);
+                    up[i] = lo;
+                }
             }
             for (std::size_t i = 0; i < nv; ++i) P[i] = P[i] + nb[i] * up[i];
         }
@@ -1929,6 +1950,43 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
             for (const std::uint32_t v : t.v) N[v] = N[v] + fn;
         }
         for (std::size_t i = 0; i < nv; ++i) N[i] = unit_or(N[i], N0[i]);
+
+        // Armpit weights (ADR-1702). The fit lifts fabric off the skin it was cut from to bridge
+        // the armpit, so neighbouring vertices of the bridge carry the weights of different sides
+        // of the crease (the chest wall, the inside of the arm) and tear apart into spikes when the
+        // arm is raised. Around each armpit the weights are diffused over the garment's own mesh,
+        // fading out within a hand's breadth, so the bridge deforms as one piece of cloth.
+        {
+            const float k = L.U / 0.59f, reach = 0.10f * k;
+            const std::array<Vec3, 2> pit = {L.arm[0].p[0] - Vec3{0, 0.13f * k, 0}, L.arm[1].p[0] - Vec3{0, 0.13f * k, 0}};
+            std::vector<float> gate(nv, 0.0f);
+            bool any = false;
+            for (std::size_t i = 0; i < nv; ++i) {
+                for (const Vec3& c : pit) gate[i] = std::max(gate[i], 1.0f - smooth01(0.6f * reach, reach, math::length(P[i] - c)));
+                any = any || gate[i] > 0;
+            }
+            if (any) {
+                std::vector<std::vector<std::uint32_t>> nbr(nv);
+                for (const GTri& t : m.t)
+                    for (int e = 0; e < 3; ++e) {
+                        const std::uint32_t a = t.v[std::size_t(e)], b = t.v[std::size_t((e + 1) % 3)];
+                        nbr[a].push_back(b), nbr[b].push_back(a);
+                    }
+                std::vector<std::array<float, kJ>> nw(nv);
+                for (int it = 0; it < 40; ++it) {
+                    for (std::size_t i = 0; i < nv; ++i) {
+                        nw[i] = m.v[i].w;
+                        if (gate[i] <= 0 || nbr[i].empty()) continue;
+                        std::array<float, kJ> avg{};
+                        for (const std::uint32_t j : nbr[i])
+                            for (std::size_t q = 0; q < kJ; ++q) avg[q] += m.v[j].w[q];
+                        const float inv = 1.0f / float(nbr[i].size());
+                        for (std::size_t q = 0; q < kJ; ++q) nw[i][q] = m.v[i].w[q] + (avg[q] * inv - m.v[i].w[q]) * 0.5f * gate[i];
+                    }
+                    for (std::size_t i = 0; i < nv; ++i) m.v[i].w = nw[i];
+                }
+            }
+        }
 
         // 5. Hem facing band: within 15 mm (along the surface) of an opening.
         std::vector<float> dist(nv, 1e9f);
