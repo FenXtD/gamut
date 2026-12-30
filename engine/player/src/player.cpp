@@ -898,13 +898,17 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         }
     }
     std::optional<fs::Path> screenshot_pending;
+    player::ScreenshotRequest screenshot_options; // ADR-1557: noui and xN for the pending shot
     const fs::Path screenshot_dir = so.save_directory / "screenshots";
     if (window && frame_cap_allowed) {
-        (void)cvars.add_command("screenshot", "save the next frame as a PNG: screenshot [name]",
+        (void)cvars.add_command("screenshot", "save the next frame as a PNG: screenshot [name] [noui] [x2|x3|x4]",
                                 [&](std::span<const std::string> args) -> Result<std::string> {
-                                    auto shot = screenshot_path(screenshot_dir, args.empty() ? std::string_view{} : std::string_view{args[0]});
+                                    auto req = player::parse_screenshot_args(args);
+                                    if (!req) return std::move(req).error();
+                                    auto shot = screenshot_path(screenshot_dir, req->name);
                                     if (!shot) return std::move(shot).error();
                                     screenshot_pending = *shot;
+                                    screenshot_options = *std::move(req);
                                     return std::format("saving {}", shot->string());
                                 });
     }
@@ -1296,7 +1300,32 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                     b.draw_line({l.a.x, l.a.y}, {l.b.x, l.b.y}, 1.5f * px, l.color, std::numeric_limits<std::int32_t>::max());
             };
         }
+        if (screenshot_pending && !screenshot_options.ui) view_options.draw_ui = false;
         auto rendered = view->render(cmd, scene, cache, frame, fw, fh, view_options);
+        // ADR-1557: an `xN` screenshot renders the same frame again at N times the size.
+        rhi::TextureHandle shot_frame{};
+        std::uint32_t shot_w = fw, shot_h = fh;
+        if (rendered && screenshot_pending) {
+            const std::uint32_t k = player::screenshot_scale(screenshot_options.scale, fw, fh);
+            if (k > 1) {
+                rhi::TextureDesc d;
+                d.name = "player_screenshot";
+                d.width = shot_w = fw * k;
+                d.height = shot_h = fh * k;
+                d.usage = rhi::TextureUsageColorTarget | rhi::TextureUsageSampled;
+                if (auto t = dev->create_texture(d)) {
+                    shot_frame = *t;
+                    if (auto big = view->render(cmd, scene, cache, shot_frame, shot_w, shot_h, view_options); !big) {
+                        GAMUT_LOG_WARN("player", "screenshot: {}", big.error().message);
+                        dev->destroy(shot_frame);
+                        shot_frame = {};
+                    }
+                } else {
+                    GAMUT_LOG_WARN("player", "screenshot: {}", t.error().message);
+                }
+                if (!shot_frame) shot_w = fw, shot_h = fh;
+            }
+        }
         if (!rendered) {
             result = std::move(rendered).error();
             cmd.submit();
@@ -1304,6 +1333,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         }
         if (dev->lost()) { // submissions kept failing while the swapchain still worked
             cmd.submit();
+            if (shot_frame) dev->destroy(shot_frame);
             device_lost = true;
             continue;
         }
@@ -1371,11 +1401,24 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         if (screenshot_pending) {
             std::error_code dir_ec;
             std::filesystem::create_directories(screenshot_pending->parent_path(), dir_ec);
-            if (auto st = save_frame(*screenshot_pending); st)
-                GAMUT_LOG_INFO("player", "screenshot saved to {}", screenshot_pending->string());
+            Status st = shot_frame ? Status{} : save_frame(*screenshot_pending);
+            if (shot_frame) {
+                auto px = dev->read_texture(shot_frame);
+                if (px) {
+                    render::Image img{shot_w, shot_h, std::move(px).value()};
+                    for (std::size_t i = 3; i < img.pixels.size(); i += 4) img.pixels[i] = 255;
+                    st = render::save_png(*screenshot_pending, img);
+                } else {
+                    st = std::move(px).error();
+                }
+                dev->destroy(shot_frame);
+            }
+            if (st)
+                GAMUT_LOG_INFO("player", "screenshot saved to {} ({}x{})", screenshot_pending->string(), shot_w, shot_h);
             else
                 GAMUT_LOG_WARN("player", "screenshot: {}", st.error().message);
             screenshot_pending.reset();
+            screenshot_options = {};
         }
         if (video_frame) {
             if (!video_out) {

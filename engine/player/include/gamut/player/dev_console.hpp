@@ -160,6 +160,20 @@ void draw_dev_console(ImDrawList* dl, DevConsole& console, float width, float he
 // portable in file names are refused, so a console line cannot write outside `dir`.
 [[nodiscard]] Result<fs::Path> screenshot_path(const fs::Path& dir, std::string_view name);
 
+// `screenshot [name] [noui] [x2|x3|x4]` (ADR-1557): `noui` leaves the game's UI canvases and
+// subtitles out, and `xN` renders the shot at N times the window size (each side capped at
+// kMaxScreenshotSide). Options may come in any order; the one other word is the name.
+inline constexpr std::uint32_t kMaxScreenshotSide = 8192;
+struct ScreenshotRequest {
+    std::string name;
+    bool ui{true};
+    std::uint32_t scale{1};
+};
+[[nodiscard]] Result<ScreenshotRequest> parse_screenshot_args(std::span<const std::string> args);
+// The shot's scale for a frame of `w` x `h`: `scale`, lowered until both sides fit
+// kMaxScreenshotSide (at least 1).
+[[nodiscard]] std::uint32_t screenshot_scale(std::uint32_t scale, std::uint32_t w, std::uint32_t h) noexcept;
+
 // The `r.show_fps` overlay text: frames per second and frame time, e.g. "60 fps  16.7 ms".
 [[nodiscard]] std::string fps_overlay_text(float fps, float frame_ms);
 // Draws that text in the top-right corner of a `width` wide frame, on a dark backing.

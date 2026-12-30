@@ -615,6 +615,31 @@ Result<json::Value> parse_scene_params(std::span<const std::string> words) {
     return json::Value{std::move(out)};
 }
 
+Result<ScreenshotRequest> parse_screenshot_args(std::span<const std::string> args) {
+    ScreenshotRequest r;
+    bool named = false, scaled = false;
+    for (const std::string& a : args) {
+        if (a == "noui") {
+            r.ui = false;
+        } else if (a.size() == 2 && (a[0] == 'x' || a[0] == 'X') && a[1] >= '1' && a[1] <= '4') {
+            if (scaled) return Error{ErrorCode::InvalidArgument, "screenshot: give one scale (x1 to x4)"};
+            r.scale = static_cast<std::uint32_t>(a[1] - '0');
+            scaled = true;
+        } else {
+            if (named) return Error{ErrorCode::InvalidArgument, "usage: screenshot [name] [noui] [x2|x3|x4]"};
+            r.name = a;
+            named = true;
+        }
+    }
+    return r;
+}
+
+std::uint32_t screenshot_scale(std::uint32_t scale, std::uint32_t w, std::uint32_t h) noexcept {
+    std::uint32_t k = std::max<std::uint32_t>(scale, 1u);
+    while (k > 1 && (static_cast<std::uint64_t>(w) * k > kMaxScreenshotSide || static_cast<std::uint64_t>(h) * k > kMaxScreenshotSide)) --k;
+    return k;
+}
+
 Result<fs::Path> screenshot_path(const fs::Path& dir, std::string_view name) {
     if (name.empty()) {
         for (int i = 1; i <= 9999; ++i) {

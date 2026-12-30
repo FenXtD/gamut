@@ -16921,3 +16921,17 @@ Evidence: gamut_player builds with -Werror, and the reference scenes run with `+
 
 Consequences: 2D views draw navmesh and AI lines on XY as well. Those systems work on XZ, so in a 2D game the lines show only what the 3D systems would see.
 
+### ADR-1557: UI-free and high-resolution console screenshots
+
+Status: Accepted
+
+Context: The `screenshot [name]` console command (ADR-1003) saved the window-sized frame, game UI included. That is no use for key art, store captures or marketing shots, which want the world without the HUD and at more pixels than the window has.
+
+Decision: `screenshot` takes options in any order: `noui` and `x2`, `x3` or `x4`. Any other word is the name. `player::parse_screenshot_args` checks them and refuses two names or two scales. With `noui`, the shot's frame renders with `SceneViewOptions::draw_ui` off. With `xN`, the player renders the same frame again, after the normal one and in the same command buffer, into a temporary `fw*N x fh*N` target, then saves and frees it. `player::screenshot_scale` lowers N until both sides fit within 8,192 pixels. The window still shows the normal frame.
+
+Alternatives considered: Raising `r.render_scale` for one frame. That would supersample but still save at window size, and it would reset temporal history for the frame the player sees. Tiled rendering with offset projections would allow larger shots, but screen-space effects and bloom show seams between tiles.
+
+Evidence: tests/export/dev_console_tests.cpp "screenshot options noui and xN (ADR-1557)" covers the parsing, the errors and the scale capping. gamut_player builds with -Werror.
+
+Consequences: An `xN` shot costs one extra full render at N squared times the pixels, plus a readback, on that frame only. The renderer resizes its targets for that render and again on the next frame, so temporal effects restart from that frame.
+

@@ -543,3 +543,28 @@ TEST_CASE("dev console: ai.debug_draw gathers perception sight cones (ADR-1555)"
     gamut::ai::bind(s, nullptr);
 }
 
+TEST_CASE("dev console: screenshot options noui and xN (ADR-1557)") {
+    const std::vector<std::string> none;
+    auto r = player::parse_screenshot_args(none);
+    REQUIRE(r);
+    CHECK(r->name.empty());
+    CHECK(r->ui);
+    CHECK(r->scale == 1u);
+    const std::vector<std::string> all{"x3", "boss", "noui"};
+    r = player::parse_screenshot_args(all);
+    REQUIRE(r);
+    CHECK(r->name == "boss");
+    CHECK_FALSE(r->ui);
+    CHECK(r->scale == 3u);
+    CHECK_FALSE(player::parse_screenshot_args(std::vector<std::string>{"a", "b"}));
+    CHECK_FALSE(player::parse_screenshot_args(std::vector<std::string>{"x2", "x4"}));
+    // x5 is not a scale, so it is the name.
+    r = player::parse_screenshot_args(std::vector<std::string>{"x5"});
+    REQUIRE(r);
+    CHECK(r->name == "x5");
+    CHECK(player::screenshot_scale(4, 1920, 1080) == 4u);
+    CHECK(player::screenshot_scale(4, 3840, 2160) == 2u);
+    CHECK(player::screenshot_scale(2, 9000, 100) == 1u);
+    CHECK(player::screenshot_scale(0, 640, 480) == 1u);
+}
+
