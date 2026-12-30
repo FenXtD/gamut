@@ -3394,9 +3394,10 @@ public:
     [[nodiscard]] bool vertex_snap_held() const noexcept { return vertex_snap_held_; }
     // Mesh vertex (world space) of an unselected object nearest `pixel`, if one is within
     // `radius` pixels; nearer the camera wins a tie. With no vertex in reach, the nearest edge
-    // midpoint (a quad's diagonal gives its centre, ADR-1542).
+    // midpoint or face centre (ADR-1542, ADR-1578), then the nearest point along an edge (ADR-1579).
     struct SnapPoints {
         std::vector<math::Vec3> vertices, midpoints;
+        std::vector<std::array<math::Vec3, 2>> edges; // unique triangle edges, for points along them (ADR-1579)
     };
     [[nodiscard]] std::optional<math::Vec3> vertex_snap_target(math::Vec2 pixel, math::Vec2 viewport_size,
                                                                float radius = kVertexSnapPixels);

@@ -17352,3 +17352,17 @@ Evidence: tests/editor/gizmo_tests.cpp "gizmo: face centres of triangles, split 
 
 Consequences: Curved meshes offer one centre per triangle (thinned with the other points past 65536); polygons with a centre vertex average it in, which keeps symmetric caps centred.
 
+### ADR-1579: Vertex snap along edges
+
+Status: Accepted
+
+Context: Vertex snapping offered corners, edge midpoints and face centres (ADR-1542, ADR-1578). A pointer over an edge away from those points found nothing, so butting a beam against a wall's edge at an arbitrary height, or sitting a prop on a ledge's rim, needed manual typing. Blender's Edge snap and Maya's curve/edge snap slide along the edge.
+
+Decision: The per-mesh snap cache also keeps its unique triangle edges (quantised to 1e-4 units in either direction, thinned past 65536 like the points). `vertex_snap_target` gains a third tier, tried only when no corner and no midpoint or face centre is within the radius: for each edge of a candidate mesh, `gizmo::nearest_on_segment` finds the point of the segment closest to the pointer's ray (clamped to the ends) and that point competes on screen distance and depth like the others.
+
+Alternatives considered: Snapping in screen space and unprojecting (the screen parameter is not linear in depth under perspective); trying edges before midpoints (the pointer near an edge middle would slide past it); fixed fractions along an edge (thirds, quarters) as extra points (more points, still not arbitrary positions).
+
+Evidence: tests/editor/gizmo_tests.cpp "gizmo: nearest point along a segment under the pointer (ADR-1579)" covers a point on the edge, clamping past an end, a pointer beside the edge and a degenerate segment; the GPU vertex snapping test's corner, middle and empty-space cases are unchanged by the later tier.
+
+Consequences: Hidden back edges can be chosen when nearer on screen than a front one by more than a pixel; there are no fixed fractions; an edge seen end-on is skipped (its end is a corner).
+

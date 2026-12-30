@@ -71,6 +71,47 @@ Editor::SnapPoints snap_points(const render::MeshData& m) {
     for (const auto& v : m.vertices) positions.push_back(v.position);
     for (const math::Vec3& c : gizmo::face_centres(positions, m.indices)) mids.push_back(c);
     out.midpoints = unique_points(mids.size(), [&](std::size_t i) { return mids[i]; });
+    // Unique edges (either direction), thinned like the points (ADR-1579).
+    struct EdgeKey {
+        std::int32_t a[3], b[3];
+        bool operator==(const EdgeKey& o) const noexcept {
+            return std::equal(a, a + 3, o.a) && std::equal(b, b + 3, o.b);
+        }
+    };
+    struct EdgeHash {
+        std::size_t operator()(const EdgeKey& k) const noexcept {
+            std::size_t h = 1469598103u;
+            for (int i = 0; i < 3; ++i) h = (h ^ static_cast<std::size_t>(k.a[i])) * 1099511628211u ^ static_cast<std::size_t>(k.b[i]) * 2654435761u;
+            return h;
+        }
+    };
+    auto quant = [](math::Vec3 v, std::int32_t (&q)[3]) {
+        q[0] = static_cast<std::int32_t>(std::lround(v.x * 1e4f));
+        q[1] = static_cast<std::int32_t>(std::lround(v.y * 1e4f));
+        q[2] = static_cast<std::int32_t>(std::lround(v.z * 1e4f));
+    };
+    std::unordered_set<EdgeKey, EdgeHash> seen_edges;
+    for (std::size_t t = 0; t + 2 < m.indices.size(); t += 3)
+        for (std::size_t c = 0; c < 3; ++c) {
+            const std::uint32_t ia = m.indices[t + c], ib = m.indices[t + (c + 1) % 3];
+            if (ia >= m.vertices.size() || ib >= m.vertices.size()) continue;
+            math::Vec3 pa = m.vertices[ia].position, pb = m.vertices[ib].position;
+            EdgeKey k{};
+            quant(pa, k.a);
+            quant(pb, k.b);
+            if (std::lexicographical_compare(k.b, k.b + 3, k.a, k.a + 3)) {
+                std::swap(k.a, k.b);
+                std::swap(pa, pb);
+            }
+            if (std::equal(k.a, k.a + 3, k.b)) continue;
+            if (seen_edges.insert(k).second) out.edges.push_back({pa, pb});
+        }
+    if (out.edges.size() > kMaxSnapVertices) {
+        const std::size_t step = (out.edges.size() + kMaxSnapVertices - 1) / kMaxSnapVertices;
+        std::size_t w = 0;
+        for (std::size_t i = 0; i < out.edges.size(); i += step) out.edges[w++] = out.edges[i];
+        out.edges.resize(w);
+    }
     return out;
 }
 
@@ -110,11 +151,13 @@ std::optional<math::Vec3> Editor::vertex_snap_target(math::Vec2 pixel, math::Vec
         return false;
     };
 
-    // Corners first; edge midpoints and quad centres (ADR-1542) only when no corner is in reach,
-    // so V still lands on the corner a user aims at.
+    // Corners first; edge midpoints and face centres (ADR-1542, ADR-1578) only when no corner is
+    // in reach, and points along edges (ADR-1579) only when neither is, so V still lands on the
+    // corner a user aims at.
     std::optional<math::Vec3> best;
     const render::Camera3D cam = camera_.camera3d();
-    for (const bool midpoints : {false, true}) {
+    // Tier 0: corners; 1: edge midpoints and face centres; 2: any point along an edge (ADR-1579).
+    for (const int tier : {0, 1, 2}) {
         float best_d2 = radius * radius, best_depth = std::numeric_limits<float>::max();
         s.world().each<MeshRendererComponent, WorldTransform>([&](Entity e, const MeshRendererComponent& mr, const WorldTransform& wt) {
             if (!mr.visible || moves(e) || is_editor_unpickable(e) || is_editor_hidden(e)) return;
@@ -137,12 +180,11 @@ std::optional<math::Vec3> Editor::vertex_snap_target(math::Vec2 pixel, math::Vec
             if (!any_front) return;
             if (!any_behind && (pixel.x < lo.x - radius || pixel.x > hi.x + radius || pixel.y < lo.y - radius || pixel.y > hi.y + radius)) return;
             const SnapPoints& points = snap_vertices(e);
-            for (const math::Vec3& v : midpoints ? points.midpoints : points.vertices) {
-                const math::Vec3 w = wt.matrix.transform_point(v);
+            auto consider = [&](math::Vec3 w) {
                 const auto p = view.project(w);
-                if (!p) continue;
+                if (!p) return;
                 const float dx = p->x - pixel.x, dy = p->y - pixel.y, d2 = dx * dx + dy * dy;
-                if (d2 > best_d2 + 1.0f) continue;
+                if (d2 > best_d2 + 1.0f) return;
                 const float depth = math::length(w - cam.position);
                 // Within a pixel of the best so far, the nearer point wins (front corners over back ones).
                 if (d2 < best_d2 - 1.0f || depth < best_depth) {
@@ -150,6 +192,13 @@ std::optional<math::Vec3> Editor::vertex_snap_target(math::Vec2 pixel, math::Vec
                     best_d2 = std::min(d2, best_d2);
                     best_depth = depth;
                 }
+            };
+            if (tier < 2) {
+                for (const math::Vec3& v : tier == 1 ? points.midpoints : points.vertices) consider(wt.matrix.transform_point(v));
+            } else {
+                for (const auto& edge : points.edges)
+                    if (const auto w = gizmo::nearest_on_segment(view, wt.matrix.transform_point(edge[0]), wt.matrix.transform_point(edge[1]), pixel))
+                        consider(*w);
             }
         });
         if (best) break;

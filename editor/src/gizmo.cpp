@@ -548,6 +548,16 @@ std::string describe(Mode mode, const Delta& d) {
     return buf;
 }
 
+std::optional<Vec3> nearest_on_segment(const View& view, Vec3 a, Vec3 b, Vec2 pixel) noexcept {
+    const Vec3 ab = b - a;
+    const float len = math::length(ab);
+    if (!(len > 1e-6f) || !std::isfinite(len)) return std::nullopt;
+    const Vec3 u = ab * (1.0f / len);
+    const auto s = closest_on_line(a, u, view.ray(pixel));
+    if (!s || !std::isfinite(*s)) return std::nullopt;
+    return a + u * std::clamp(*s, 0.0f, len);
+}
+
 std::vector<Vec3> face_centres(std::span<const Vec3> positions, std::span<const std::uint32_t> indices) {
     // Weld positions so split vertices (per-face normals or UVs) join their neighbours.
     struct Key {

@@ -165,4 +165,8 @@ void build(Mode mode, const View& view, const Frame& frame, Handle hot, const Dr
 // Rounds `v` to the nearest multiple of `step` (step <= 0 leaves v unchanged).
 [[nodiscard]] float snap_value(float v, float step) noexcept;
 
+// The point of segment a-b nearest the ray through `pixel` (ADR-1579), for snapping onto any
+// point along an edge; nullopt for a degenerate segment or one seen end-on.
+[[nodiscard]] std::optional<math::Vec3> nearest_on_segment(const View& view, math::Vec3 a, math::Vec3 b, math::Vec2 pixel) noexcept;
+
 } // namespace gamut::editor::gizmo

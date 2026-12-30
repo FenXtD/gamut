@@ -192,6 +192,26 @@ TEST_CASE("gizmo: face centres of triangles, split quads and polygon fans (ADR-1
     CHECK(gizmo::face_centres(tri, bad).empty());
 }
 
+TEST_CASE("gizmo: nearest point along a segment under the pointer (ADR-1579)") {
+    const gizmo::View v = perspective({6, 5, 8});
+    const Vec3 a{-2, 1, 0}, b{2, 1, 0};
+    // The pointer over a point of the edge finds that point.
+    const auto on = gizmo::nearest_on_segment(v, a, b, px(v, {0.7f, 1, 0}));
+    REQUIRE(on.has_value());
+    check_vec(*on, {0.7f, 1, 0}, 1e-3f);
+    // Off to the side it is the nearest point; past an end it stops at the end.
+    const auto past = gizmo::nearest_on_segment(v, a, b, px(v, {5, 1, 0}));
+    REQUIRE(past.has_value());
+    check_vec(*past, b, 1e-4f);
+    const auto above = gizmo::nearest_on_segment(v, a, b, px(v, {-1.0f, 1.3f, 0}));
+    REQUIRE(above.has_value());
+    CHECK(above->y == doctest::Approx(1.0f));
+    CHECK(above->x > -2.0f);
+    CHECK(above->x < 0.0f);
+    // A zero-length segment has no nearest point.
+    CHECK_FALSE(gizmo::nearest_on_segment(v, a, a, px(v, a)).has_value());
+}
+
 TEST_CASE("gizmo: rotate rings, unwrapping, snapping and the view ring") {
     const gizmo::View v = perspective({0.01f, 10, 0.02f}); // looking down -Y
     const gizmo::Frame f{{0, 0, 0}, {}};
