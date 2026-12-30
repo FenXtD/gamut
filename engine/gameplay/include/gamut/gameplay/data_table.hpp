@@ -85,6 +85,11 @@ struct DataRow {
 // Column names: identifiers.
 [[nodiscard]] bool is_data_column_name(std::string_view name) noexcept;
 
+// In a table with a base column, a cell holding only `~` is explicitly empty (ADR-1590): it
+// reads as the column's default instead of inheriting the base row's value, and so do rows
+// based on it that leave the cell empty. Elsewhere `~` is ordinary text.
+inline constexpr std::string_view kDataNoInherit = "~";
+
 class DataTable {
 public:
     static constexpr std::size_t npos = static_cast<std::size_t>(-1);

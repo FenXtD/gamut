@@ -386,3 +386,31 @@ TEST_CASE("data tables: colour cells format back from picker values (ADR-1585)")
     CHECK(data_color_to_srgb(-1.0) == 0.0);
     CHECK(data_color_to_srgb(std::nan("")) == 0.0);
 }
+
+TEST_CASE("data table: ~ is an explicitly empty cell that does not inherit (ADR-1590)") {
+    const DataTable t = parse_ok("id,parent:base,name,damage:int,speed:number,tags:list,icon:asset\n"
+                                 "sword,,Sword,10,1.5,melee,icons/sword.png\n"
+                                 "stick,sword,Stick,~,,~,~\n"
+                                 "twig,stick,,,,,\n");
+    CHECK(t.problems().empty()); // ~ passes the int, list and asset checks
+    const std::size_t name = t.column("name"), damage = t.column("damage"), speed = t.column("speed"),
+                      tags = t.column("tags"), icon = t.column("icon");
+    CHECK(std::get<std::int64_t>(t.value(1, damage)) == 0);
+    CHECK(std::get<double>(t.value(1, speed)) == doctest::Approx(1.5)); // empty still inherits
+    CHECK(std::get<std::vector<std::string>>(t.value(1, tags)).empty());
+    CHECK(std::get<std::string>(t.value(1, icon)).empty());
+    CHECK(t.source_row(1, damage) == 1);
+    // A row based on it inherits the explicit emptiness, not the grandparent's value.
+    CHECK(std::get<std::int64_t>(t.value(2, damage)) == 0);
+    CHECK(std::get<std::vector<std::string>>(t.value(2, tags)).empty());
+    CHECK(std::get<std::string>(t.value(2, name)) == "Stick");
+    CHECK(t.source_row(2, damage) == 1);
+    CHECK(parse_ok(write_data_table(t)) == t);
+
+    // Without a base column ~ is ordinary text, and still a bad int.
+    const DataTable plain = parse_ok("id,label,count:int\nrow,~,1\n");
+    CHECK(std::get<std::string>(plain.value(0, 1)) == "~");
+    DataTable bad = plain;
+    bad.rows[0].cells[2] = "~";
+    CHECK(bad.problems().size() == 1u);
+}

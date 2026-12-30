@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Data tables: a `~` cell in a table with a base column is explicitly empty, so a variant row can clear a value its base row sets (ADR-1590).
 - Motion matching: `root_motion` moves and turns the entity by the playing clip's hips travel from the pose database, for clips that travel instead of playing in place (ADR-1589).
 - Motion matching: a clip's own loop flag decides whether it loops in the pose database, and Default clips named Turn or Pivot play once like Start and Stop (ADR-1588).
 - Studio: the Curve Editor sets In and Out handle weights (and Unweight) for every selected key at once; `gameplay::set_curve_key_weights` does it for tools (ADR-1587).

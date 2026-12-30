@@ -17515,3 +17515,17 @@ Evidence: tests/animation/motion_matching_tests.cpp "root motion from the databa
 
 Consequences: Travelling clips can feed motion matching. Travel is horizontal only and comes from the hips; on an update that switches clips it is measured in the clip that was playing (the switch is inertialized), so no travel is lost.
 
+### ADR-1590: Explicitly empty data-table cells
+
+Status: Accepted
+
+Context: Since ADR-1449 an empty cell of a row with a base reads the base row's value. A variant could therefore not clear a value its base sets (a stick based on a sword with no icon, or a tag list that should be empty); the limitations list carried "no way to inherit an explicitly empty value".
+
+Decision: In a table with a base column, a cell holding only `~` (`gameplay::kDataNoInherit`) is explicitly empty: `DataTable::value` returns the column default (0, false, empty text or list, no asset, which scripts see as nil like any default), `source_row` reports the row itself, and rows based on it that leave the cell empty inherit the emptiness. `problems()` accepts `~` in every typed column except the base column. In tables without a base column `~` stays ordinary text, so existing tables read as before.
+
+Alternatives considered: A per-row list of cleared columns (a second place to look when reading a row); treating `~` as empty in every table (would change the text of existing string cells); a quoted empty string `""` (CSV writes an empty quoted field and an empty field the same).
+
+Evidence: tests/gameplay/data_table_tests.cpp "~ is an explicitly empty cell that does not inherit" covers int, list and asset columns, inheritance of the emptiness through a second row, the round trip and the plain-table behaviour; tests/script/data_table_script_tests.cpp "data API reads ~ cells as empty instead of inherited" checks the values scripts see.
+
+Consequences: Variants can drop a base value. A string cell whose text is exactly `~` cannot be written in a table with a base column.
+

@@ -422,6 +422,8 @@ DataValue DataTable::value(std::size_t row_index, std::size_t column_index) cons
     if (row_index >= rows.size() || column_index >= rows[row_index].cells.size()) return data_value(t, {});
     const std::size_t from = source_row(row_index, column_index);
     if (from == npos) return data_value(t, {});
+    // `~` in a table with a base column: explicitly empty, the default (ADR-1590).
+    if (rows[from].cells[column_index] == kDataNoInherit && base_column() != npos) return data_value(t, {});
     return data_value(t, rows[from].cells[column_index]);
 }
 
@@ -468,6 +470,7 @@ std::vector<std::string> DataTable::problems() const {
             if (columns[d].name == columns[c].name) out.push_back(std::format("line 1: column '{}' appears twice", columns[c].name));
     }
     std::unordered_map<std::string_view, std::size_t> seen;
+    const bool has_base = base_column() != npos;
     for (std::size_t r = 0; r < rows.size(); ++r) {
         const DataRow& row = rows[r];
         const std::size_t line = r + 2;
@@ -479,7 +482,8 @@ std::vector<std::string> DataTable::problems() const {
         else if (const auto [it, fresh] = seen.emplace(row.key(), line); !fresh)
             out.push_back(std::format("line {}: key '{}' is already used on line {}", line, row.key(), it->second));
         for (std::size_t c = 1; c < columns.size(); ++c)
-            if (auto st = check_data_cell(columns[c].type, row.cells[c]); !st)
+            if (row.cells[c] == kDataNoInherit && has_base && columns[c].type != DataType::Base) continue; // ADR-1590
+            else if (auto st = check_data_cell(columns[c].type, row.cells[c]); !st)
                 out.push_back(std::format("line {}: {} {}", line, columns[c].name, st.error().message));
     }
     // Base rows (ADR-1449): one base column, naming rows that exist, without loops.

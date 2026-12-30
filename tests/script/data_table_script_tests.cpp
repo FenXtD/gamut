@@ -151,6 +151,15 @@ TEST_CASE("script: data API rows inherit from their base row (ADR-1449)") {
     CHECK(eval_str(*host, "local c = data.columns('data/weapons') return c[2].type") == "base");
 }
 
+TEST_CASE("script: data API reads ~ cells as empty instead of inherited (ADR-1590)") {
+    DataDir d;
+    d.write("data/weapons.vtable", "id,parent:base,name,damage:int,icon:asset\n"
+                                   "sword,,Sword,10,icons/sword.png\n"
+                                   "stick,sword,Stick,~,~\n");
+    auto host = host_for(d);
+    CHECK(eval_str(*host, "local r = data.get('data/weapons', 'stick') return r.damage .. ':' .. tostring(r.icon)") == "0:nil");
+}
+
 TEST_CASE("script: data API gives arrays of numbers for numbers cells (ADR-1372)") {
     DataDir d;
     d.write("data/levels.vtable", "id,xp:numbers\n"
