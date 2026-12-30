@@ -653,3 +653,22 @@ TEST_CASE("dev console: net.status text (ADR-1560)") {
     CHECK(player::format_net_status(d) == "server connected, 1 client, 12.0 kB/s up, 30.5 kB/s down, 24 entities, tick 1200, unencrypted");
 }
 
+TEST_CASE("dev console: a three-finger hold toggles it on touch screens (ADR-1561)") {
+    cvar::Registry reg;
+    player::DevConsole c(reg);
+    platform::InputState in;
+    in.touches_mut() = {{1, {0.2f, 0.5f}, 1}, {2, {0.5f, 0.5f}, 1}};
+    CHECK_FALSE(c.read_input(in, 1.0f).toggle); // two fingers: the game's
+    in.touches_mut().push_back({3, {0.8f, 0.5f}, 1});
+    CHECK_FALSE(c.read_input(in, 0.25f).toggle);
+    CHECK_FALSE(c.read_input(in, 0.25f).toggle);
+    CHECK(c.read_input(in, 0.25f).toggle); // 0.75 s held
+    CHECK_FALSE(c.read_input(in, 0.25f).toggle); // once per hold
+    in.touches_mut().clear();
+    CHECK_FALSE(c.read_input(in, 0.1f).toggle);
+    in.touches_mut() = {{4, {}, 1}, {5, {}, 1}, {6, {}, 1}, {7, {}, 1}};
+    CHECK_FALSE(c.read_input(in, 0.5f).toggle); // frame steps are capped at 0.25 s
+    CHECK_FALSE(c.read_input(in, 0.25f).toggle);
+    CHECK(c.read_input(in, 0.25f).toggle);
+}
+

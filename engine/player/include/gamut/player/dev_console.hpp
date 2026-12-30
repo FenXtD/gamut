@@ -45,11 +45,15 @@ class CollisionMeshCache;
 
 namespace gamut::player {
 
+// Phones and tablets open and close the console by holding three or more fingers on the screen
+// this long (ADR-1561); it fires once per hold. The on-screen keyboard follows the console.
+inline constexpr float kConsoleTouchHold = 0.6f;
+
 // One frame of console input. `text` is the UTF-8 typed this frame (IME and keyboard layouts
 // already applied); the other fields are key presses (true on the frame the key went down, and
 // again on every auto-repeat while held).
 struct ConsoleInput {
-    bool toggle{false}; // backquote / tilde
+    bool toggle{false}; // backquote / tilde, or three fingers held kConsoleTouchHold seconds (ADR-1561)
     bool enter{false}, escape{false}, tab{false};
     bool backspace{false}, del{false};
     bool left{false}, right{false}, home{false}, end{false};
@@ -148,6 +152,8 @@ private:
         float next{0};
     };
     std::vector<Repeat> repeat_;
+    float touch_hold_{0};      // seconds three or more fingers have been down
+    bool touch_fired_{false};  // this hold already toggled
 };
 
 // Draws the console as a translucent panel over the top `height_fraction` of a width x height

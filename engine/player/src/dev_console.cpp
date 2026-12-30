@@ -303,6 +303,16 @@ ConsoleInput DevConsole::read_input(const platform::InputState& state, float dt)
     repeat_.resize(kRepeat.size());
     constexpr float kDelay = 0.4f, kRate = 0.035f;
     const float step = std::clamp(dt, 0.0f, 0.25f);
+    if (state.touches().size() >= 3) {
+        touch_hold_ += step;
+        if (!touch_fired_ && touch_hold_ >= kConsoleTouchHold) {
+            in.toggle = true;
+            touch_fired_ = true;
+        }
+    } else {
+        touch_hold_ = 0;
+        touch_fired_ = false;
+    }
     for (std::size_t i = 0; i < kRepeat.size(); ++i) {
         Repeat& r = repeat_[i];
         if (state.key_pressed(kRepeat[i])) {

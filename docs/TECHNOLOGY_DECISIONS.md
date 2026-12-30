@@ -16985,3 +16985,19 @@ The player also hosts the reference scenes with `+set net.conditions` and exits 
 
 Consequences: The random seed is read once, when the transport is wrapped. Offline runs do not register the variables.
 
+### ADR-1561: Opening the developer console by touch
+
+Status: Accepted
+
+Context: The in-game developer console (ADR-1001) opened only with the backquote key, so phones and tablets needed a hardware keyboard. The on-screen keyboard was already handled: the player turns text input on while the console is open, which brings up the system keyboard on Android and iOS.
+
+Decision: `DevConsole::read_input` also toggles the console when three or more fingers stay on the screen for `kConsoleTouchHold` (0.6 s) of frame time, with each step capped at 0.25 s as the key-repeat code already does. It fires once per hold and re-arms when fewer than three fingers remain. No on-screen button is drawn.
+
+Alternatives considered:
+- A corner button would cover game UI in every developer build.
+- A double tap or a two-finger gesture would collide with common game controls (pinch zoom, twin-stick touch input).
+
+Evidence: tests/export/dev_console_tests.cpp "a three-finger hold toggles it on touch screens (ADR-1561)" covers two fingers (no toggle), the hold time, once per hold, re-arming after release, four fingers, and the step cap.
+
+Consequences: A game whose own controls use a sustained three-finger hold toggles the console as well, in builds where the console is enabled. Exported games have it off unless `developer_console` is `always`.
+
