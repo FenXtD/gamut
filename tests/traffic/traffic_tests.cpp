@@ -1217,3 +1217,82 @@ TEST_CASE("traffic: lane arrows in .vroads choose each lane's turns (ADR-1605)")
                                       "roads": [{"a": 0, "b": 1, "lanes": 1, "arrows": ["s", "s"]}]})"));
     CHECK_FALSE(counted.ok());
 }
+
+TEST_CASE("traffic: each car's lateral acceleration sets its bend and turn speeds (ADR-1606)") {
+    // Bends: the 30 m quarter bend, driven by a cautious, a typical and a sporty car.
+    const RoadNetwork net = quarter_bend(30.0f, 150.0f);
+    auto bend_speed = [&](float lateral) {
+        scene::Scene s;
+        register_components();
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(net)));
+        const LaneGraph& g = *traffic_graph(s);
+        std::uint32_t lead_in = kNone, bend = kNone;
+        for (std::uint32_t i = 0; i < g.lanes.size(); ++i) {
+            const Lane& l = g.lanes[i];
+            if (l.connector) continue;
+            if (l.road == 0 && l.node == 1) lead_in = i;
+            if (l.road == 1 && l.node == 2) bend = i;
+        }
+        REQUIRE(lead_in != kNone);
+        REQUIRE(bend != kNone);
+        const scene::Entity car = s.create("Car");
+        TrafficAgentComponent c;
+        c.lane = lead_in;
+        c.max_speed = 30.0f;
+        c.speed = 15.0f;
+        c.lateral_accel = lateral;
+        s.world().add<TrafficAgentComponent>(car, c);
+        float worst = 0;
+        for (int f = 0; f < 30 * 40; ++f) {
+            update_traffic(s, kDt);
+            const auto* t = s.world().get<TrafficAgentComponent>(car);
+            if (t->lane == bend && t->distance > 0.3f * g.lanes[bend].length && t->distance < 0.7f * g.lanes[bend].length)
+                worst = std::max(worst, t->speed);
+        }
+        return worst;
+    };
+    const float slow = bend_speed(1.5f), typical = bend_speed(3.0f), fast = bend_speed(6.0f);
+    MESSAGE("bend speeds: " << slow << ", " << typical << ", " << fast << " m/s");
+    REQUIRE(slow > 0.0f);
+    CHECK(slow < typical * 0.8f);
+    CHECK(fast > typical * 1.2f);
+    CHECK(fast / slow == doctest::Approx(2.0f).epsilon(0.2)); // sqrt(6 / 1.5)
+
+    // Turns: a corner connector's speed scales the same way (no signal at a two-road corner).
+    auto turn_speed = [&](float lateral, float* curve) {
+        scene::Scene s;
+        register_components();
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(2, 2, 150.0f, 1, {}, 25.0f))));
+        const LaneGraph& g = *traffic_graph(s);
+        std::uint32_t turn = kNone;
+        for (std::uint32_t i = 0; i < g.lanes.size() && turn == kNone; ++i)
+            if (g.lanes[i].connector && std::isfinite(g.lanes[i].curve_speed) && g.lanes[i].prev[0] != kNone) turn = i;
+        REQUIRE(turn != kNone);
+        const Lane& tl = g.lanes[turn];
+        *curve = tl.curve_speed;
+        CHECK(tl.speed_limit == doctest::Approx(std::max(std::min(tl.curve_speed, 25.0f), 2.0f)));
+        const scene::Entity car = s.create("Car");
+        TrafficAgentComponent c;
+        c.lane = tl.prev[0];
+        c.distance = g.lanes[c.lane].length - 80.0f;
+        c.max_speed = 30.0f;
+        c.speed = 10.0f;
+        c.lateral_accel = lateral;
+        c.seed = 1;
+        s.world().add<TrafficAgentComponent>(car, c);
+        float worst = 0;
+        for (int f = 0; f < 30 * 30; ++f) {
+            update_traffic(s, kDt);
+            const auto* t = s.world().get<TrafficAgentComponent>(car);
+            if (t->lane == turn && t->distance > 0.4f * tl.length && t->distance < 0.6f * tl.length) worst = std::max(worst, t->speed);
+        }
+        return worst;
+    };
+    float curve = 0;
+    const float t_slow = turn_speed(1.5f, &curve), t_fast = turn_speed(12.0f, &curve);
+    MESSAGE("turn curve speed " << curve << " m/s; driven " << t_slow << " and " << t_fast << " m/s");
+    REQUIRE(t_slow > 0.0f);
+    CHECK(t_slow <= std::max(curve * std::sqrt(0.5f), 2.0f) + 0.3f);
+    CHECK(t_fast > t_slow * 1.5f);
+    // (No upper bound for the fast car: on a corner this short, the IDM approach is still braking at the midpoint.)
+}

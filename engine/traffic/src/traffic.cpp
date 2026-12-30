@@ -119,6 +119,20 @@ void slice(const std::vector<Vec3>& p, const std::vector<float>& d, float s0, fl
     out_d.push_back(s1 - s0);
 }
 
+// A car's curve speeds scale with sqrt(its lateral acceleration / 3 m/s^2) (ADR-1606).
+float curve_scale(const TrafficAgentComponent& c) {
+    return std::sqrt(std::clamp(c.lateral_accel, 0.5f, 20.0f) / kLateralAccel);
+}
+
+// The speed limit of `lane` for car `c` (ADR-1606): a connector's turn speed scaled by the car's
+// lateral acceleration, within the roads it joins and above 2 m/s; other lanes' limits as they are.
+float agent_lane_limit(const LaneGraph& g, const TrafficAgentComponent& c, std::uint32_t lane) {
+    const Lane& l = g.lanes[lane];
+    if (!l.connector || !std::isfinite(l.curve_speed) || l.prev.empty() || l.next.empty()) return l.speed_limit;
+    const float road = std::min(g.lanes[l.prev[0]].speed_limit, g.lanes[l.next[0]].speed_limit);
+    return std::max(std::min(road, l.curve_speed * curve_scale(c)), 2.0f);
+}
+
 struct Incident {
     std::uint32_t road;
     Vec3 out; // horizontal unit direction from the node along the road
@@ -477,7 +491,7 @@ void build_curved_lanes(LaneGraph& g, const Road& r, std::uint32_t ri, int dir, 
             while (lo > 0 && qd[i] - qd[lo] < spacing) --lo;
             while (hi + 1 < q.size() && qd[hi] - qd[i] < spacing) ++hi;
             const float v = std::sqrt(kLateralAccel * flat_radius(lane.points[lo], lane.points[i], lane.points[hi]));
-            if (v < r.speed_limit) lane.bends.emplace_back(qd[i], std::max(v, 2.0f));
+            if (v < 2.0f * r.speed_limit) lane.bends.emplace_back(qd[i], std::max(v, 2.0f)); // ADR-1606: x2 for cautious cars
         }
         ids.push_back(static_cast<std::uint32_t>(g.lanes.size()));
         g.lanes.push_back(std::move(lane));
@@ -677,7 +691,10 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
                     // Curvature speed cap: radius from the turn angle and the arc length.
                     const float angle = std::acos(cosang);
                     float limit = std::min(li.speed_limit, lo.speed_limit);
-                    if (angle > 0.05f) limit = std::min(limit, std::sqrt(kLateralAccel * c.length / angle));
+                    if (angle > 0.05f) {
+                        c.curve_speed = std::sqrt(kLateralAccel * c.length / angle);
+                        limit = std::min(limit, c.curve_speed);
+                    }
                     c.speed_limit = std::max(limit, 2.0f);
                     if (signal_of[n] != kNone) {
                         c.signal = signal_of[n];
@@ -768,6 +785,7 @@ void register_components() {
             .field(&C::enabled, "enabled")
             .field(&C::change_lanes, "change_lanes", {.label = "Change Lanes", .tooltip = "Overtake slower cars on roads with more than one lane each way"})
             .field(&C::politeness, "politeness", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How much the braking it causes other cars holds a lane change back (0 = selfish, 1 = fully considerate)"})
+            .field(&C::lateral_accel, "lateral_accel", {.min = 0.5f, .max = 20, .speed = 0.05f, .label = "Lateral Acceleration", .tooltip = "Sideways acceleration accepted on bends and turns, m/s^2 (3 = typical car; lower slows more)"})
             .field(&C::route, "route", {.label = "Drive To Destination", .tooltip = "Drive to Destination, stop there and send traffic_arrived"})
             .field(&C::destination, "destination", {.tooltip = "Where to drive, in the traffic network's space; the nearest road point is used"})
             .field(&C::avoid_traffic, "avoid_traffic", {.label = "Avoid Traffic", .tooltip = "Take the quickest way given speed limits, red lights and current traffic; off takes the shortest way"})
@@ -943,7 +961,8 @@ void ensure_congestion(TrafficWorld& tw) {
         for (std::size_t b = 0; b < l.bends.size(); ++b) {
             const float next = b + 1 < l.bends.size() ? l.bends[b + 1].first : l.length;
             const float stretch = std::clamp(next - l.bends[b].first, 0.0f, 2.0f * tw.graph->settings.curve_spacing);
-            t += stretch * (1.0f / l.bends[b].second - 1.0f / std::max(l.speed_limit, 0.5f));
+            const float vb = std::min(l.bends[b].second, std::max(l.speed_limit, 0.5f)); // ADR-1606 lists gentler bends too
+            t += stretch * (1.0f / vb - 1.0f / std::max(l.speed_limit, 0.5f));
         }
         if (l.signal < g.signals.size()) {
             const float red = red_time(g, l), cycle = g.signals[l.signal].cycle();
@@ -1412,7 +1431,7 @@ void update_traffic(scene::Scene& scene, float dt) {
         return r;
     };
     auto desired = [&](const TrafficAgentComponent& c, std::uint32_t lane) {
-        return std::min(std::max(c.max_speed, 0.1f), g.lanes[lane].speed_limit);
+        return std::min(std::max(c.max_speed, 0.1f), agent_lane_limit(g, c, lane));
     };
     auto gap_ahead = [&](float front, std::int64_t lead) {
         return lead < 0 ? std::numeric_limits<float>::infinity()
@@ -1572,10 +1591,10 @@ void update_traffic(scene::Scene& scene, float dt) {
             const float h = std::min(remaining_dt, kMaxSubstep);
             remaining_dt -= h;
             const Lane& lane = g.lanes[c.lane];
-            float v0 = std::min(std::max(c.max_speed, 0.1f), lane.speed_limit);
+            float v0 = std::min(std::max(c.max_speed, 0.1f), agent_lane_limit(g, c, c.lane));
             const float rem = lane.length - c.distance;
             if (c.next != kNone) {
-                const float vn = std::min(std::max(c.max_speed, 0.1f), g.lanes[c.next].speed_limit);
+                const float vn = std::min(std::max(c.max_speed, 0.1f), agent_lane_limit(g, c, c.next));
                 if (vn < v0) v0 = std::max(std::min(v0, std::sqrt(vn * vn + 2.0f * b * std::max(rem, 0.0f))), 0.1f);
             }
             // Bends ahead on this lane and the next (ADR-0304): arrive at each at its speed. The
@@ -1583,7 +1602,8 @@ void update_traffic(scene::Scene& scene, float dt) {
             // the constant deceleration that reaches the bend speed at the bend (`bend_brake`).
             float bend_brake = std::numeric_limits<float>::infinity();
             const auto brake_for = [&](const Lane& l, float offset) {
-                for (const auto& [at, vb] : l.bends) {
+                for (const auto& [at, vb_raw] : l.bends) {
+                    const float vb = std::max(vb_raw * curve_scale(c), 2.0f); // ADR-1606
                     const float ahead = at + offset - c.distance;
                     if (ahead < -g.settings.curve_spacing) continue;
                     if (ahead > 250.0f) break;

@@ -17738,3 +17738,17 @@ Consequences: Mascara still scales from the new, shorter base. A gap of about a 
 **Evidence:** traffic_tests check, in both hands and with `turn_lanes` on and off, that an arrowed approach to the centre crossroads gets exactly `r` on its kerb lane and `l`, `s`, `u` on its inner lane, while the other approaches keep the rule. They also check parse and format, the JSON round trip, a lane-count mismatch, and the error for a bad letter.
 
 **Consequences:** Hand-written or tool-written `.vroads` files can model real junction markings. There are still no turn pockets, protected turn phases or Studio road editor.
+
+### ADR-1606: Per-car lateral acceleration in traffic
+
+**Status:** Accepted
+
+**Context:** Curve speeds on bends (ADR-0304) and on junction connectors came from one lateral acceleration, 3 m/s², built into the lane graph. Buses and sports cars took every curve at the same speed, which KNOWN_LIMITATIONS listed.
+
+**Decision:** `TrafficAgentComponent::lateral_accel` (default 3, clamped to 0.5 to 20) scales a car's curve speeds by \(\sqrt{a/3}\), because \(v = \sqrt{a r}\). The lane graph stays shared. Connectors store their raw `curve_speed`, and a car's connector limit is that speed scaled, held within the two roads' limits and kept above 2 m/s. Bend speeds are scaled when a car brakes for them, and the graph now lists bends up to twice the road limit so cautious cars slow for gentle ones. Route times clamp listed bends to the lane limit, so routing is unchanged. As a new component field it needs no script API bump.
+
+**Alternatives considered:** Per-vehicle-class lane graphs (memory and rebuild cost). Storing curvature radii instead of speeds (an API change for `Lane::bends`, which tools may read).
+
+**Evidence:** traffic_tests drive the 30 m quarter bend at 1.5, 3 and 6 m/s². The bend speeds are about 6.1, 8.8 and 12.3 m/s, a 2.02 ratio against the expected \(\sqrt{4} = 2\). On a corner turn, a 12 m/s² car is more than 1.5 times faster than a 1.5 m/s² car, and the slow car stays at its scaled limit.
+
+**Consequences:** Mixed traffic feels varied. Bends are not banked, and the soft IDM approach still lets a fast car be braking in the middle of very short turns.

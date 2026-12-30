@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -149,11 +150,16 @@ struct Lane {
     std::uint32_t inner{kNone};
     std::uint32_t outer{kNone};
     bool connector{false};
-    // Curved driving lanes (ADR-0304): places where a bend caps the speed below `speed_limit`,
-    // as (distance along the lane, m/s) in increasing distance. Cars brake to reach each one.
+    // Curved driving lanes (ADR-0304): places where a bend caps the speed, as (distance along
+    // the lane, m/s at 3 m/s^2 lateral) in increasing distance. Cars brake to reach each one,
+    // scaled by their own TrafficAgent::lateral_accel (ADR-1606), so bends up to twice
+    // `speed_limit` are listed for cautious drivers; a car never exceeds `speed_limit`.
     // Neighbouring lanes measure distance along the shared road centre line, so on a bend the
     // inner lane is a little shorter in metres and the outer a little longer than `length`.
     std::vector<std::pair<float, float>> bends;
+    // Connectors (ADR-1606): the turn's curvature speed at 3 m/s^2 lateral, before the road
+    // limits and the 2 m/s floor that `speed_limit` includes; infinity for straight ones.
+    float curve_speed{std::numeric_limits<float>::infinity()};
 };
 
 // A split-phase controller: each approach road gets green, then amber, then all-red, in turn.
@@ -216,6 +222,9 @@ struct TrafficAgentComponent {
     bool enabled{true};
     bool change_lanes{true};      // overtake on roads with more than one lane each way
     float politeness{0.3f};       // MOBIL p: 0 = selfish, 1 = weighs other cars' braking like its own
+    // Lateral acceleration it accepts on bends and turns (ADR-1606), m/s^2, 0.5 to 20: curve
+    // speeds scale with sqrt(lateral_accel / 3), so a bus (2) slows more than a sports car (6).
+    float lateral_accel{3.0f};
     // Routing (ADR-0291): with `route` on, the car takes the shortest way along the lanes to the
     // road point nearest `destination` (graph space), stops there and emits `traffic_arrived`
     // {lane, distance} to itself once. Turning `route` off (or changing `destination`) drives on.
