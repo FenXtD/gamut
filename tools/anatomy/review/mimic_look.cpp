@@ -1067,11 +1067,18 @@ int main(int argc, char** argv) {
         for (int t = 0; t < kTaps; ++t) {
             const float u = float(t - kTaps / 2) / float(kTaps / 2); // -1..1
             off[t] = kReach * u * std::abs(u);                         // denser near the centre
-            const float du = kReach * 2.0f * std::abs(u) / float(kTaps / 2) + 1e-3f; // tap spacing (mm)
+            // Each tap carries the exact integral of every Gaussian over its interval, halfway to
+            // its neighbours (ADR-1552). Weighting by peak x spacing gave the centre tap a width of
+            // 0.001 mm, so the narrow lobes, which carry most of the green and blue light and keep
+            // the surface detail, almost vanished and the wide red lobe smeared the face.
+            const auto at = [&](int k) { const float w = float(k - kTaps / 2) / float(kTaps / 2); return kReach * w * std::abs(w); };
+            const float lo = t == 0 ? -1e9f : 0.5f * (at(t - 1) + off[t]);
+            const float hi = t == kTaps - 1 ? 1e9f : 0.5f * (at(t + 1) + off[t]);
             float r[3] = {0, 0, 0};
             for (int g = 0; g < 6; ++g) {
-                const float e = std::exp(-off[t] * off[t] / (2 * var[g] * sss)) / std::sqrt(2 * 3.14159f * var[g] * sss);
-                for (int ch = 0; ch < 3; ++ch) r[ch] += wt[g][ch] * e * du;
+                const float sd = std::sqrt(2 * var[g] * sss);
+                const float e = 0.5f * (std::erf(hi / sd) - std::erf(lo / sd));
+                for (int ch = 0; ch < 3; ++ch) r[ch] += wt[g][ch] * e;
             }
             kw[t] = Vec3{r[0], r[1], r[2]};
         }

@@ -16835,3 +16835,33 @@ goes from about RGB 150, 125, 135 to a pink band, with the occlusion's shade on 
 kept. The eye, socket, LOD and export tests pass (31 cases).
 
 Consequences: Exports and LODs carry the new colour. The lining is still one flat colour.
+
+
+### ADR-1552: MIMIC review skin scattering taps weighted by exact Gaussian integrals
+
+Status: Accepted
+
+Context: In the MIMIC review renderer, skin read as blurred and the lid creases glowed orange.
+Turning scattering off brought back pores and fine relief. The separable screen-space filter
+(ADR-0779; Jimenez 2015 over the d'Eon and Luebke 2007 six-Gaussian skin profile) weighted each of
+its 17 taps by the Gaussian's peak times the tap spacing. That spacing was zero at the centre
+(0.001 mm with its guard), so the centre tap carried only 0.2 % of the red, 0.4 % of the green and
+0.5 % of the blue light. The profile's narrow lobes (sigma 0.08 to 0.22 mm), which carry most of
+the green and blue light and keep the surface detail, nearly vanished, and the wide red lobes
+(up to 2.7 mm) dominated. Over-wide scattering is a known cause of waxy skin (Mimic Productions,
+https://www.mimicproductions.com/post/what-is-subsurface-scattering-the-secret-behind-realistic-digital-human-skin).
+
+Decision: Each tap now carries the exact integral of every Gaussian, through erf, over its
+interval, which runs halfway to its neighbours; the outer taps take the tails. The centre tap
+carries 19 % (red), 36 % (green) and 44 % (blue) of the light, as the profile's narrow lobes
+require.
+
+Alternatives considered: More taps with the old weighting (the centre stays at zero width).
+Lowering the scattering width (shrinks the wide red lobes too, which are real).
+
+Evidence: The per-channel centre weights above, computed from the kernel before and after.
+Portrait and eye close-ups at 2048² and 4096²: sharper skin texture, lid creases shaded rather
+than orange.
+
+Consequences: Review renders only; Gamut's renderer and exports are unchanged.
+

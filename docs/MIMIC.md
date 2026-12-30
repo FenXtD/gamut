@@ -479,7 +479,7 @@ Whether or not maps are baked, `write_glb` gives MIMIC materials glTF extension 
 `KHR_materials_diffuse_transmission` (subsurface light) on the skin, sclera, caruncle, mouth
 cavity, gums, tongue and teeth, and `KHR_materials_clearcoat` (a wet film) on the sclera, cornea,
 tear line, caruncle and mouth parts. They are listed as used, not required, so other viewers show
-the base material. The eye occlusion is three dark translucent parts,
+the base material. The review tool (`tools/anatomy/review/mimic_look.cpp`) draws skin scattering as a screen-space blur with d'Eon and Luebke's six-Gaussian skin profile; since ADR-1552 each blur tap carries the exact integral of every Gaussian over its interval, so the narrow near-surface lobes keep fine detail sharp and only the red light spreads wide. The eye occlusion is three dark translucent parts,
 `eye_occlusion`, `eye_occlusion_mid` and `eye_occlusion_outer`, after the caruncle. Since ADR-1532
 the bands reach 4.6 mm onto the eye under the upper lid (half that under the lower lid, and 45 %
 wider in the canthi) at alphas 0.66, 0.40 and 0.17, and lie 0.12 mm clear of the eye so the
