@@ -7,6 +7,7 @@
 // whenever the (function, line) of a stack depth changes. A step started from a breakpoint in a
 // call that is not single-stepping cannot switch interpreters mid-call, so it temporarily
 // "floods" every line of every module with breakpoints until the call returns.
+#include <array>
 #include "script_internal.hpp"
 
 #include <charconv>
@@ -66,6 +67,21 @@ std::string plain_text(lua_State* L, int idx) {
     }
     default: return luaL_typename(L, idx);
     }
+}
+
+// The name children() shows for the key at idx (ADR-1188). Keys that are tables, functions,
+// userdata or threads have no literal, so they are numbered in table order per type:
+// "[table 1]", "[function 2]" (ADR-1611). `counts` carries the numbering through one traversal.
+bool reference_key(int type) {
+    return type == LUA_TTABLE || type == LUA_TFUNCTION || type == LUA_TUSERDATA || type == LUA_TLIGHTUSERDATA ||
+           type == LUA_TTHREAD;
+}
+std::string key_name(lua_State* L, int idx, std::array<int, LUA_T_COUNT>& counts) {
+    const int kt = lua_type(L, idx);
+    if (kt == LUA_TSTRING) return std::string(lua_tostring(L, idx));
+    if (reference_key(kt) && kt >= 0 && kt < LUA_T_COUNT)
+        return std::format("[{} {}]", luaL_typename(L, idx), ++counts[static_cast<std::size_t>(kt)]);
+    return "[" + plain_text(L, idx) + "]";
 }
 
 // Calls __tostring on userdata in protected mode.
@@ -300,12 +316,12 @@ std::vector<DebugVariable> DebugStop::children(int reference) {
     };
     std::vector<Entry> entries;
     std::size_t total = 0;
+    std::array<int, LUA_T_COUNT> counts{};
     lua_pushnil(L);
     while (lua_next(L, t) != 0) {
+        std::string name = key_name(L, -2, counts); // numbered even past the cap, as set_child counts
         if (++total <= kMaxChildren) {
             Entry e{lua_type(L, -2) == LUA_TNUMBER, lua_type(L, -2) == LUA_TNUMBER ? lua_tonumber(L, -2) : 0.0, {}};
-            std::string name = lua_type(L, -2) == LUA_TSTRING ? std::string(lua_tostring(L, -2))
-                                                              : "[" + plain_text(L, -2) + "]";
             e.var = impl_->describe(std::move(name), -1);
             entries.push_back(std::move(e));
         }
@@ -392,12 +408,11 @@ Result<DebugVariable> DebugStop::set_child(int reference, std::string_view name,
     }
     // Find the key whose display name (as children() shows it) matches.
     bool found = false;
+    std::array<int, LUA_T_COUNT> counts{};
     lua_pushnil(L);
     while (lua_next(L, t) != 0) {
         lua_pop(L, 1); // value
-        const int kt = lua_type(L, -1);
-        const std::string shown = kt == LUA_TSTRING ? std::string(lua_tostring(L, -1)) : "[" + plain_text(L, -1) + "]";
-        if (shown == name && kt != LUA_TTABLE && kt != LUA_TFUNCTION && kt != LUA_TUSERDATA && kt != LUA_TTHREAD) {
+        if (key_name(L, -1, counts) == name) {
             found = true;
             break; // key stays on the stack
         }

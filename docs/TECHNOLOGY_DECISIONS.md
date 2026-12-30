@@ -17807,3 +17807,17 @@ Alternatives considered: Removing the large pores (the nose would lose the textu
 Evidence: Mouth crops before and after: lower lip (222, 160, 136) -> (220, 146, 118), upper (203, 118, 92) -> (196, 103, 81). Nose crops before and after show fine texture in place of the orange dots. The full gamut_anatomy_tests suite passes.
 
 Consequences: The lower lip still lacks volume shading, and a hairline gap between the closed lips shows the teeth as a thin white line.
+
+### ADR-1611: Debugger names table entries keyed by tables and functions
+
+**Status:** Accepted
+
+**Context:** Set Value on table entries (ADR-1188) finds an entry by the name the Variables view shows. Keys that are tables, functions, userdata or threads were all shown by their type name ("[table]"), so two such keys looked the same and could not be told apart, and set_child refused them. Tables used as sets or as weak maps keyed by objects could therefore be viewed but not edited.
+
+**Decision:** These keys are numbered per type in table order, giving names such as "[table 1]", "[table 2]" and "[function 1]". `children()` and `set_child()` share one naming helper and walk the table with `lua_next` in the same order, so a name from the listing finds the same key, as long as the table is not changed between the two calls, and a stopped script cannot change it. String, number, boolean and vector keys are named as before.
+
+**Alternatives considered:** Naming keys by address ("[table: 0x55...]") would be unique, but the address changes between runs and is noisy. Keeping a per-stop table of keys, indexed by DAP variable references, would require changes to the protocol layer to give the same result. Refusing the edit, the old behaviour, leaves these entries read-only.
+
+**Evidence:** A debugger test adds a table key and a function key to a local table while it is stopped. It checks that they are listed as "[table 1]" and "[function 1]" with their values, sets both through `set_child`, reads them back with an expression ("78"), and checks that naming a missing "[table 2]" is refused. The existing ADR-1188 test and the rest of the debugger suite still pass.
+
+**Consequences:** Every key the view lists can be edited, except entries of read-only tables. The numbering depends on table order, so adding keys can renumber the others; the view is refreshed after each edit.

@@ -72,8 +72,8 @@ public:
                                                      std::string_view expression);
     // Assigns the value of `expression` (evaluated in `frame`) to the entry `name` of a table
     // listed by children(reference); `name` is the entry's name as children() shows it ("hp",
-    // "[3]", "[true]"). A raw set: __newindex is not called. Read-only tables are refused, and
-    // entries keyed by tables or functions cannot be named (ADR-1188).
+    // "[3]", "[true]", "[table 1]" for the first table key in table order, ADR-1611). A raw set:
+    // __newindex is not called. Read-only tables are refused (ADR-1188).
     [[nodiscard]] Result<DebugVariable> set_child(int reference, std::string_view name, std::string_view expression,
                                                   std::size_t frame = 0);
 

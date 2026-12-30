@@ -490,6 +490,39 @@ TEST_CASE("script errors name the script and method that failed") {
     CHECK(err.find("boom 2") != std::string::npos);
 }
 
+TEST_CASE("script debugger: entries keyed by tables and functions are named and can be set (ADR-1611)") {
+    Fixture fx;
+    int seen = 0;
+    fx.host->set_debug_handler([&seen](DebugStop& s) {
+        if (++seen != 1) return StepAction::Continue;
+        const auto locals = s.locals(0);
+        const auto* t = find(locals, "t");
+        REQUIRE(t);
+        REQUIRE(s.evaluate("t[t.list] = 1").ok()); // tables are shared, so this changes t
+        REQUIRE(s.evaluate("t[tostring] = 2").ok());
+        const auto kids = s.children(t->reference);
+        const auto* tk = find(kids, "[table 1]");
+        const auto* fk = find(kids, "[function 1]");
+        REQUIRE(tk);
+        REQUIRE(fk);
+        CHECK(tk->value == "1");
+        CHECK(fk->value == "2");
+        auto set = s.set_child(t->reference, "[table 1]", "7");
+        REQUIRE(set.ok());
+        CHECK(set->value == "7");
+        CHECK(s.set_child(t->reference, "[function 1]", "8").ok());
+        auto back = s.evaluate("t[t.list] * 10 + t[tostring]");
+        REQUIRE(back.ok());
+        CHECK(back->value == "78");
+        CHECK_FALSE(s.set_child(t->reference, "[table 2]", "1").ok()); // no second table key
+        return StepAction::Continue;
+    });
+    fx.tick();
+    fx.host->set_breakpoints(kPath, {{.line = 11}});
+    fx.tick();
+    CHECK(seen == 1);
+}
+
 TEST_CASE("script debugger: table entries can be set (ADR-1188)") {
     Fixture fx;
     int seen = 0;
