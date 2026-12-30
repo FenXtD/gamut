@@ -80,11 +80,15 @@ void occlusion_strip(const LashRig& rig, int side, const std::vector<Vec3>& rp, 
     const Vec3 c = rig.centre[std::size_t(side)];
     const float s = rig.radius[std::size_t(side)] / 0.012f;
     Vec3 mid{0, 0, 0};
-    float ylo = 1e9f, yhi = -1e9f;
-    for (const Vec3& p : rp) mid = mid + p, ylo = std::min(ylo, p.y), yhi = std::max(yhi, p.y);
+    float ylo = 1e9f, yhi = -1e9f, xlo = 1e9f, xhi = -1e9f;
+    for (const Vec3& p : rp)
+        mid = mid + p, ylo = std::min(ylo, p.y), yhi = std::max(yhi, p.y), xlo = std::min(xlo, p.x), xhi = std::max(xhi, p.x);
     mid = mid * (1.0f / float(std::max<std::size_t>(1, n)));
-    const float half = std::max(0.5f * (yhi - ylo), 0.0005f * s);
-    constexpr float kAt[kOccAcross] = {0.0f, 0.9f, 2.0f, 3.4f}; // mm from the margin (upper lid)
+    const float half = std::max(0.5f * (yhi - ylo), 0.0005f * s), half_x = std::max(0.5f * (xhi - xlo), 0.0005f * s);
+    const float mid_x = 0.5f * (xlo + xhi);
+    // ADR-1532: a wider band (4.6 mm under the upper lid) so the lid, its thickness and the lashes
+    // visibly shade the top of the eye, and wider again in the canthi, where the eye sits deepest.
+    constexpr float kAt[kOccAcross] = {0.0f, 1.2f, 2.8f, 4.6f}; // mm from the margin (upper lid)
     pos.assign(n * kOccAcross, Vec3{});
     nrm.assign(n * kOccAcross, Vec3{});
     for (std::size_t i = 0; i < n; ++i) {
@@ -93,10 +97,13 @@ void occlusion_strip(const LashRig& rig, int side, const std::vector<Vec3>& rp, 
         Vec3 o = mid - p;
         o = unit_or(o - rad * math::dot(o, rad), Vec3{0, 1, 0});
         const float t = std::clamp(0.5f + 0.5f * (p.y - mid.y) / half, 0.0f, 1.0f);
-        const float wide = 0.5f + 0.5f * t * t * (3 - 2 * t); // lower lid half as wide
+        const float cx = std::clamp((std::abs(p.x - mid_x) / half_x - 0.6f) / 0.4f, 0.0f, 1.0f);
+        const float wide = (0.5f + 0.5f * t * t * (3 - 2 * t)) * (1.0f + 0.45f * cx * cx * (3 - 2 * cx)); // lower lid half as wide
         pos[i * kOccAcross] = p + o * (0.05f * 0.001f * s) - rad * (0.10f * 0.001f * s);
         for (int k = 1; k < kOccAcross; ++k)
-            pos[i * kOccAcross + std::size_t(k)] = onto_eye(rig, side, p + o * (kAt[k] * wide * 0.001f * s), 0.00002f * s);
+            // 0.12 mm clear of the eye (ADR-1532): the strip's chords cut under the corneal bulge
+            // at 0.02 mm, so the cornea hid the shade wherever it lay over the iris.
+            pos[i * kOccAcross + std::size_t(k)] = onto_eye(rig, side, p + o * (kAt[k] * wide * 0.001f * s), 0.00012f * s);
     }
     for (std::size_t i = 0; i < n; ++i)
         for (int k = 0; k < kOccAcross; ++k) {
@@ -265,13 +272,13 @@ void mimic_add_eye_adnexa(Body& body, const LashRig& rig) {
             }
         }
     }
-    constexpr float kAlpha[kOccAcross - 1] = {0.55f, 0.30f, 0.12f};
+    constexpr float kAlpha[kOccAcross - 1] = {0.66f, 0.40f, 0.17f};
     for (int k = 0; k + 1 < kOccAcross; ++k) {
         BodyPart occ;
         occ.name = k == 0 ? "eye_occlusion" : (k == 1 ? "eye_occlusion_mid" : "eye_occlusion_outer");
         occ.first_index = std::uint32_t(body.indices.size());
         occ.index_count = std::uint32_t(band[std::size_t(k)].size());
-        occ.base_color = {0.10f, 0.055f, 0.045f, kAlpha[k]};
+        occ.base_color = {0.075f, 0.045f, 0.038f, kAlpha[k]};
         occ.roughness = 1.0f;
         occ.double_sided = true;
         body.indices.insert(body.indices.end(), band[std::size_t(k)].begin(), band[std::size_t(k)].end());

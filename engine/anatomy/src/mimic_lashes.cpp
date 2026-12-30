@@ -91,6 +91,8 @@ struct Lash {
     float lean;   // lateral lean (fraction of the tangent)
     float row;    // root offset along the lid direction (m, unit scale)
     float width;  // root width (m, unit scale)
+    int leader;   // layout index of the lash this one clumps onto (itself for leaders and strays)
+    float pull;   // how far the tip is drawn onto the leader (0 .. 1)
 };
 
 const std::array<std::vector<Lash>, 2>& layout() {
@@ -99,11 +101,20 @@ const std::array<std::vector<Lash>, 2>& layout() {
         for (int side = 0; side < 2; ++side) {
             std::uint32_t s = 0x1A5Fu + 977u * std::uint32_t(side);
             std::vector<Lash>& v = out[std::size_t(side)];
-            const auto add_row = [&](int arc, int count, float a0, float a1, float row, float len_scale) {
-                // Clumps of about four lashes share a direction jitter.
+            // ADR-1532: lashes stick together in clumps of 3-7 whose tips converge onto the
+            // clump's middle lash (the spiky clusters that make a real lash line read dark),
+            // and about one in sixteen is a stray that crosses its neighbours.
+            const auto add_row = [&](int arc, int count, float a0, float a1, float row, float len_scale, bool join_front) {
+                const std::size_t first = v.size();
                 float clump_lift = 0, clump_lean = 0;
+                int left = 0, leader = 0;
                 for (int i = 0; i < count; ++i) {
-                    if (i % 4 == 0) clump_lift = (frand(s) - 0.5f) * 0.25f, clump_lean = (frand(s) - 0.5f) * 0.12f;
+                    if (left == 0) {
+                        left = 3 + int(frand(s) * 5.0f);
+                        leader = int(first) + std::min(i + left / 2, count - 1);
+                        clump_lift = (frand(s) - 0.5f) * 0.30f, clump_lean = (frand(s) - 0.5f) * 0.16f;
+                    }
+                    --left;
                     Lash l{};
                     l.arc = arc;
                     l.at = std::clamp(a0 + (a1 - a0) * (float(i) + 0.5f + 0.6f * (frand(s) - 0.5f)) / float(count), 0.0f, 1.0f);
@@ -111,25 +122,40 @@ const std::array<std::vector<Lash>, 2>& layout() {
                     float len;
                     if (arc == 0) {
                         len = 0.0050f + 0.0038f * std::sin(3.14159f * std::pow(a, 0.75f));
-                        // Forward out of the lid, curling up only toward the tip (the radial at the
-                        // upper margin already tilts up ~30 degrees).
-                        l.lift = 0.02f + clump_lift + 0.08f * (frand(s) - 0.5f);
-                        l.curl = 0.55f + 0.2f * (frand(s) - 0.5f);
+                        // Forward out of the lid, then a strong upward curl over the outer half
+                        // (the radial at the upper margin already tilts up ~30 degrees).
+                        l.lift = 0.0f + clump_lift + 0.10f * (frand(s) - 0.5f);
+                        l.curl = 0.80f + 0.30f * (frand(s) - 0.5f);
                     } else {
                         len = 0.0018f + 0.0016f * std::sin(3.14159f * a);
                         l.lift = 0.10f + clump_lift + 0.1f * (frand(s) - 0.5f);
                         l.curl = 0.25f + 0.15f * (frand(s) - 0.5f);
                     }
-                    l.length = len * len_scale * (0.88f + 0.24f * frand(s));
+                    l.length = len * len_scale * (0.82f + 0.36f * frand(s));
                     l.lean = (a - 0.45f) * 0.55f + clump_lean;
                     l.row = row;
-                    l.width = arc == 0 ? 0.00012f : 0.00007f;
+                    l.width = arc == 0 ? 0.00013f : 0.00007f;
+                    l.leader = leader;
+                    l.pull = (arc == 0 ? 0.55f : 0.35f) + 0.25f * frand(s);
+                    if (frand(s) < 0.0625f) l.lean += (frand(s) - 0.5f) * 0.6f, l.pull = 0;
                     v.push_back(l);
                 }
+                if (join_front) // the back row clumps onto the nearest front-row leader
+                    for (std::size_t i = first; i < v.size(); ++i) {
+                        if (v[i].pull == 0) continue;
+                        std::size_t best = 0;
+                        float bd = 1e9f;
+                        for (std::size_t j = 0; j < first; ++j)
+                            if (v[j].arc == v[i].arc && v[j].leader == int(j) && std::abs(v[j].at - v[i].at) < bd)
+                                bd = std::abs(v[j].at - v[i].at), best = j;
+                        v[i].leader = int(best);
+                    }
+                for (std::size_t i = first; i < v.size(); ++i)
+                    if (v[i].leader == int(i)) v[i].pull = 0;
             };
-            add_row(0, kUpperFront, 0.10f, 0.97f, 0.0006f, 1.0f);
-            add_row(0, kUpperBack, 0.16f, 0.94f, 0.0009f, 0.85f);
-            add_row(1, kLower, 0.22f, 0.94f, 0.0006f, 1.0f);
+            add_row(0, kUpperFront, 0.10f, 0.97f, 0.0006f, 1.0f, false);
+            add_row(0, kUpperBack, 0.16f, 0.94f, 0.0009f, 0.85f, true);
+            add_row(1, kLower, 0.22f, 0.94f, 0.0006f, 1.0f, false);
         }
         return out;
     }();
@@ -157,11 +183,17 @@ void grow(int side, const std::vector<Vec3>& rest, const std::vector<Vec3>& rp, 
     const float s = r / 0.012f;
     pos.clear(), nrm.clear();
     if (root_rim) root_rim->clear();
-    for (const Lash& l : layout()[std::size_t(side)]) {
+    const std::vector<Lash>& L = layout()[std::size_t(side)];
+    // Centre lines first, so each lash can be drawn onto its clump leader's.
+    std::vector<std::array<Vec3, kSegments + 1>> line(L.size());
+    std::vector<Vec3> rads(L.size());
+    std::vector<std::size_t> nears(L.size());
+    if (!A.ok) return;
+    for (std::size_t i = 0; i < L.size(); ++i) {
+        const Lash& l = L[i];
         Vec3 p, t, p0, t0;
-        std::size_t near = 0, near0 = 0;
-        if (!A.ok) return;
-        on_arc(A, l.arc, rp, l.at, p, t, near);
+        std::size_t near0 = 0;
+        on_arc(A, l.arc, rp, l.at, p, t, nears[i]);
         on_arc(A, l.arc, rest, l.at, p0, t0, near0);
         // Lid direction: perpendicular to the radial and the rim, pointing away from the opening
         // (up on the upper lid, down on the lower) in the rest pose.
@@ -174,20 +206,40 @@ void grow(int side, const std::vector<Vec3>& rest, const std::vector<Vec3>& rp, 
         Vec3 dir = rotate_toward(rad, u, l.lift);
         dir = math::normalize(dir + lateral * l.lean);
         const float seg = l.length * s / float(kSegments);
+        rads[i] = rad;
         Vec3 q = root;
         for (int k = 0; k <= kSegments; ++k) {
             const float sk = float(k) / float(kSegments);
-            const Vec3 d = math::normalize(rotate_toward(dir, u, l.curl * sk));
+            line[i][std::size_t(k)] = q;
+            if (k < kSegments) q = q + math::normalize(rotate_toward(dir, u, l.curl * (sk + 0.5f / float(kSegments)))) * seg;
+        }
+    }
+    for (std::size_t i = 0; i < L.size(); ++i) {
+        const Lash& l = L[i];
+        std::array<Vec3, kSegments + 1> q = line[i];
+        if (l.pull > 0) {
+            const std::array<Vec3, kSegments + 1>& m = line[std::size_t(l.leader)];
+            for (int k = 1; k <= kSegments; ++k) {
+                const float sk = float(k) / float(kSegments);
+                const float f = l.pull * std::pow(sk, 1.6f);
+                // Converge onto the leader at the same fraction of this lash's own length.
+                q[std::size_t(k)] = q[std::size_t(k)] + (m[std::size_t(k)] - q[std::size_t(k)]) * f;
+            }
+        }
+        const Vec3 rad = rads[i];
+        for (int k = 0; k <= kSegments; ++k) {
+            const float sk = float(k) / float(kSegments);
+            const std::size_t kk = std::size_t(k);
+            const Vec3 d = math::normalize(k < kSegments ? q[kk + 1] - q[kk] : q[kk] - q[kk - 1]);
             const Vec3 side_v = math::normalize(math::cross(d, rad)); // across the lash, along the lid
             const float w = l.width * s * (1.0f - 0.85f * sk) * 0.5f;
             Vec3 n = math::normalize(math::cross(side_v, d));
             if (math::dot(n, rad) < 0) n = n * -1.0f;
-            pos.push_back(q - side_v * w);
-            pos.push_back(q + side_v * w);
+            pos.push_back(q[kk] - side_v * w);
+            pos.push_back(q[kk] + side_v * w);
             nrm.push_back(n);
             nrm.push_back(n);
-            if (root_rim) root_rim->push_back(near), root_rim->push_back(near);
-            if (k < kSegments) q = q + math::normalize(rotate_toward(dir, u, l.curl * (sk + 0.5f / float(kSegments)))) * seg;
+            if (root_rim) root_rim->push_back(nears[i]), root_rim->push_back(nears[i]);
         }
     }
 }

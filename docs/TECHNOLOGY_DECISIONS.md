@@ -16450,3 +16450,37 @@ Alternatives considered: Changing `column` itself to characters; Replace and eve
 Evidence: `text search: character columns count code points, byte columns bytes (ADR-1531)` in tests/core/text_search_tests.cpp checks a line with `café` and `日本` (byte column 17, character 12), a tab and a four-byte emoji, that the byte column still slices the match out of the text, a regular expression giving the same characters, and invalid bytes counting one each; the earlier text search cases are unchanged (`gamut_core_tests -tc="*text search*"` 15/15).
 
 Consequences: Jumping from a result lands on the match in Studio and external editors on non-ASCII lines. Characters built from a base letter and combining marks count as several, and emoji count one where UTF-16 editors count two.
+
+### ADR-1532: MIMIC lash clumps, a visible lid shadow and a limbal ring
+
+Status: Accepted
+
+Context: Close-ups of MIMIC's eyes looked synthetic next to film-quality digital humans. The 160
+lashes per eye were spread evenly like a comb, each clump only sharing a direction jitter, so the
+lash line read as fine pale lines instead of the dark, spiky clusters real lashes form. The eye
+occlusion bands (ADR-0618) sat 0.02 mm off the eye sphere; their chords cut under the corneal
+bulge, so wherever the band lay over the iris the cornea hid it and the top of the eye had no lid
+shadow at all. The iris edge had no limbal ring on the sclera side, and the sclera read lavender.
+
+Decision: Each lash row is split into clumps of 3-7 lashes; every lash but the clump's middle one
+is drawn toward that leader's centre line by 55-80 % (upper) or 35-60 % (lower) at the tip,
+weighted by the length fraction to the power 1.6, so roots stay spread and tips converge. The back
+upper row joins the nearest front-row clump, one lash in sixteen is a stray with an extra lateral
+lean and no pull, upper lashes curl 0.80 rad (was 0.55) and are 0.13 mm wide at the root. The
+occlusion bands reach 1.2, 2.8 and 4.6 mm (was 0.9, 2.0, 3.4), 45 % wider in the canthi, at alphas
+0.66, 0.40 and 0.17 in a darker brown, and sit 0.12 mm clear of the eye. The eye map adds a
+grey-brown limbal ring about 0.5 mm wide on the sclera side, darkens the iris's outer edge more,
+and warms the sclera base colour slightly.
+
+Alternatives considered: Turning lash clumps into separate ribbons (changes topology, the lash
+tests and mascara rows); drawing the occlusion without a depth test (a renderer change for every
+viewer, and the band would then show through the lids).
+
+Evidence: `gamut_anatomy_tests` eye, lash, occlusion and mascara cases pass unchanged (lashes
+still clear the eyes in blinks, wide and squint); review renders with `mimic_look` at
+`yaw=15 dist=0.07` show clustered lashes, a shaded upper iris and a limbal ring.
+
+Consequences: Lash topology, vertex counts and UVs are unchanged; lash shapes change on every
+body. The occlusion band is wider, so on very round eyes looking up the shade covers a little more
+of the iris.
+

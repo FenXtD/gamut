@@ -1506,7 +1506,7 @@ EyeMaps bake_eye(const SkinLook& look, std::uint32_t size, float limbus_uv, floa
     out.normal.assign(std::size_t(size) * size * 4, 255);
     const Noise n(look.seed ^ 0xE7Eull), m(look.seed ^ 0x1A15ull);
     const Vec3 iris{look.iris_color[0], look.iris_color[1], look.iris_color[2]};
-    const Vec3 sclera{0.68f, 0.63f, 0.58f}, vessel{0.50f, 0.10f, 0.09f};
+    const Vec3 sclera{0.71f, 0.645f, 0.575f}, vessel{0.50f, 0.10f, 0.09f};
     constexpr float kPi = 3.14159265f;
     // Iris layers at (rn: 0 pupil margin .. 1 limbus, angle a). Returns height (unitless, about
     // +-1) and writes the colour.
@@ -1545,7 +1545,7 @@ EyeMaps bake_eye(const SkinLook& look, std::uint32_t size, float limbus_uv, floa
             const float fleck = smooth(0.80f, 0.86f, m(ca * 12.0f, sa * 12.0f, rn * 6.0f)) * smooth(0.2f, 0.4f, rn) * smooth(0.9f, 0.7f, rn);
             ic = lerp(ic, mul(iris, Vec3{0.75f, 0.50f, 0.30f}) * 0.7f + Vec3{0.05f, 0.025f, 0.01f}, 0.6f * fleck);
             ic = lerp(ic, Vec3{0.035f, 0.020f, 0.012f}, 0.85f * ruff);
-            ic = ic * (1.0f - 0.55f * limbal * limbal);
+            ic = ic * (1.0f - 0.70f * limbal * limbal);
             *colour = ic;
         }
         return height;
@@ -1568,6 +1568,10 @@ EyeMaps bake_eye(const SkinLook& look, std::uint32_t size, float limbus_uv, floa
             sc = sc * (1.0f + 0.03f * bump);
             sc = lerp(sc, vessel, 0.65f * vessels);
             sc = lerp(sc, sc * 0.80f, smooth(limbus_uv + 0.035f, limbus_uv, r)); // shaded limbus edge
+            // ADR-1532: the limbal ring, a soft grey-brown band about half a millimetre wide where
+            // the clear cornea meets the sclera; it is what makes an iris read as set into the eye.
+            const float ring = smooth(limbus_uv + 0.026f, limbus_uv + 0.004f, r);
+            sc = lerp(sc, mul(iris, Vec3{0.35f, 0.33f, 0.34f}) + Vec3{0.05f, 0.048f, 0.05f}, 0.80f * ring);
             *colour = sc;
         }
         return 0.15f * bump + 0.6f * vessels;

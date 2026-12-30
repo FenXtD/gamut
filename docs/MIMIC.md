@@ -399,7 +399,9 @@ MHR or MetaHuman.
   ciliary zone, crypts of Fuchs, contraction furrows, pigment flecks, the crenellated pigment ruff
   and the limbal ring) and a matching `EyeNormal` relief map; the sclera is slightly blue near the
   limbus and warmer toward the canthi, with conjunctival vessels from the canthi that taper toward
-  the cornea, and a tear-film roughness of 0.14. The GLB cornea declares
+  the cornea, and a tear-film roughness of 0.14. A soft grey-brown limbal ring about half a
+  millimetre wide sits just outside the iris edge on the sclera (ADR-1532), so the iris reads as
+  set into the eye rather than painted on it. The GLB cornea declares
   `KHR_materials_transmission` (1.0) and `KHR_materials_ior` (1.376); the review renderer refracts
   through it into the aqueous (IOR 1.336, screen-space march against the opaque depth, `refract=0`
   turns it off), so the iris shifts and magnifies with the view. The cornea's rim tucks onto the
@@ -478,7 +480,10 @@ Whether or not maps are baked, `write_glb` gives MIMIC materials glTF extension 
 cavity, gums, tongue and teeth, and `KHR_materials_clearcoat` (a wet film) on the sclera, cornea,
 tear line, caruncle and mouth parts. They are listed as used, not required, so other viewers show
 the base material. The eye occlusion is three dark translucent parts,
-`eye_occlusion`, `eye_occlusion_mid` and `eye_occlusion_outer`, after the caruncle.
+`eye_occlusion`, `eye_occlusion_mid` and `eye_occlusion_outer`, after the caruncle. Since ADR-1532
+the bands reach 4.6 mm onto the eye under the upper lid (half that under the lower lid, and 45 %
+wider in the canthi) at alphas 0.66, 0.40 and 0.17, and lie 0.12 mm clear of the eye so the
+corneal bulge does not hide them over the iris.
 
 ```cpp
 mimic::SkinLook look;      // tone 0 light .. 1 deep, warmth 0 rose .. 1 gold, flush, freckles, stubble,
@@ -1030,7 +1035,9 @@ and animation export.
   cannot undo penetration that skinning already creates (crossed legs), has no GPU path and no
   editor, CLI or GLB-bake hook yet.
 
-- Eyelashes are lid-margin ribbons (160 per eye, double-sided, fixed dark colour); the
+- Eyelashes are lid-margin ribbons (160 per eye, double-sided, fixed dark colour), stuck into
+  clumps of 3-7 whose tips converge onto the clump's middle lash, with the back row joining the
+  front row's clumps and about one lash in sixteen a crossing stray (ADR-1532); the
   tear line and caruncle are simple geometry; no plica. The eye occlusion
   fades in three steps (three translucent bands), not continuously.
 - Brows are 650 opaque strands each with a fixed shape and density; no brow styles yet. The eye-look shapes
