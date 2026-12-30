@@ -100,7 +100,11 @@ std::vector<Editor::BackgroundTask> Editor::background_tasks() {
     }
     note(K::ProjectCheck, checking_project(), "scenes, scripts and assets", -1.0f, true);
     note(K::LightingBake, baking_lighting(), bake_scene_, -1.0f, true);
-    note(K::Export, exporting(), std::format("{} to {}", export_target_, export_output_));
+    if (const player::ExportProgress* ep = export_progress())
+        note(K::Export, true, std::format("{}: {} to {}", player::export_stage_label(ep->stage.load()), export_target_, export_output_),
+             ep->fraction(), ep->cancellable() && !ep->cancel.load());
+    else
+        note(K::Export, exporting(), std::format("{} to {}", export_target_, export_output_));
     note(K::DiagnosticsBundle, creating_bundle(), bundle_output_);
     note(K::Tests, tests_running(), test_status_, -1.0f, true);
     note(K::VcsPull, vcs_pulling());
@@ -136,6 +140,10 @@ Status Editor::cancel_background_task(BackgroundTaskKind kind) {
         abandoned_bakes_.push_back(std::move(bake_future_)); // its result is never written
         bake_future_ = {};
         notify("Bake Lighting cancelled; the scene keeps its previous lighting");
+        return {};
+    case BackgroundTaskKind::Export:
+        if (!exporting()) return make_error(ErrorCode::NotFound, "no export is running");
+        if (!cancel_export()) return make_error(ErrorCode::Unsupported, "the export is writing its files and cannot be stopped now");
         return {};
     default:
         return make_error(ErrorCode::Unsupported, std::format("{} cannot be cancelled", background_task_name(kind)));

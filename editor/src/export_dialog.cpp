@@ -169,14 +169,29 @@ Status Editor::start_export(const fs::Path& output, std::string executable_name)
         o.player_executable = options_.player_executable;
     }
     export_started_at_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    export_future_ = std::async(std::launch::async, [o] { return player::export_game(o); });
+    export_progress_ = std::make_shared<player::ExportProgress>();
+    o.progress = export_progress_.get();
+    export_future_ = std::async(std::launch::async, [o, keep = export_progress_] {
+        (void)keep;
+        return player::export_game(o);
+    });
     return {};
+}
+
+bool Editor::cancel_export() {
+    if (!export_future_.valid() || !export_progress_ || !export_progress_->cancellable()) return false;
+    export_progress_->cancel = true;
+    return true;
 }
 
 void Editor::poll_export() {
     if (!export_future_.valid()) return;
     if (export_future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     auto r = export_future_.get();
+    if (!r && r.error().code == ErrorCode::Cancelled) {
+        notify("Export cancelled; the output folder was left as it was");
+        return;
+    }
     if (r) {
         export_report_ = std::move(r).value();
         complete_guide_step(GuideStep::Export);
@@ -351,7 +366,19 @@ void Editor::draw_export_dialog() {
     if (running) {
         const double t =
             std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - export_started_at_;
-        line(kit::Icon::Export, tk::kInfo, std::format("Exporting... {:.0f} s", t));
+        const player::ExportProgress* p = export_progress();
+        const std::string what = p ? std::string(player::export_stage_label(p->stage.load())) : std::string("Exporting");
+        line(kit::Icon::Export, tk::kInfo, std::format("{}... {:.0f} s", what, t));
+        if (p) {
+            ImGui::ProgressBar(p->fraction(), ImVec2(-1.0f, 0.0f));
+            const bool can_cancel = p->cancellable() && !p->cancel.load();
+            ImGui::BeginDisabled(!can_cancel);
+            if (ImGui::SmallButton("Cancel Export")) (void)cancel_export();
+            ImGui::EndDisabled();
+            kit::tooltip(p->cancel.load() ? "Cancelling..."
+                         : can_cancel     ? "Stops before anything is written; the output folder stays as it was"
+                                          : "Too late to cancel: the export is writing its files");
+        }
     } else if (!export_error_.empty()) {
         line(kit::Icon::Error, tk::kDanger, "Export failed: " + export_error_);
     } else if (export_report_) {

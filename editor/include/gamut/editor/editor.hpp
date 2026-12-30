@@ -2824,6 +2824,12 @@ public:
     // playing. The result lands in last_export()/export_error().
     Status start_export(const fs::Path& output, std::string executable_name);
     [[nodiscard]] bool exporting() const noexcept { return export_future_.valid(); }
+    // ADR-1629: the running export's stage and progress (null when none), and a cancel that
+    // stops it before anything is written (false once it is writing, or when none runs).
+    [[nodiscard]] const player::ExportProgress* export_progress() const noexcept {
+        return export_future_.valid() ? export_progress_.get() : nullptr;
+    }
+    bool cancel_export();
     void wait_for_export();
     [[nodiscard]] const std::optional<player::ExportReport>& last_export() const noexcept { return export_report_; }
     [[nodiscard]] const std::string& export_error() const noexcept { return export_error_; }
@@ -4595,6 +4601,7 @@ private:
     void poll_lighting_bake();
     // Export Game
     std::future<Result<player::ExportReport>> export_future_;
+    std::shared_ptr<player::ExportProgress> export_progress_; // ADR-1629, shared with the export thread
     std::optional<player::ExportReport> export_report_;
     std::string export_error_, export_output_, export_name_;
     bool export_run_request_{false}, export_close_request_{false};

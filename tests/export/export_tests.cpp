@@ -224,6 +224,76 @@ TEST_CASE("export: pack contains cooked assets and runs in packaged mode") {
     CHECK(player::export_game(o).error().code == ErrorCode::InvalidArgument);
 }
 
+TEST_CASE("export: progress reports each stage and a cancel before writing leaves the folder untouched (ADR-1629)") {
+    CHECK(player::export_stage_label(player::ExportStage::Packing) == "Packing assets");
+    TempDir tmp("gamut_export_cancel");
+    const fs::Path src = make_project(tmp.path);
+
+    // Cancelled from the start: fails with Cancelled and creates nothing.
+    {
+        player::ExportProgress prog;
+        prog.cancel = true;
+        CHECK(prog.cancellable());
+        player::ExportOptions o;
+        o.project = src;
+        o.output = tmp.path / "cancelled";
+        o.include_player = false;
+        o.progress = &prog;
+        auto r = player::export_game(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().code == ErrorCode::Cancelled);
+        CHECK_FALSE(std::filesystem::exists(tmp.path / "cancelled"));
+    }
+    // A previous export is left exactly as it was by a cancelled re-export.
+    const fs::Path out = tmp.path / "out";
+    {
+        player::ExportProgress prog;
+        player::ExportOptions o;
+        o.project = src;
+        o.output = out;
+        o.include_player = false;
+        o.progress = &prog;
+        auto r = player::export_game(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+        CHECK(prog.stage.load() == player::ExportStage::Finishing);
+        CHECK_FALSE(prog.cancellable());
+        CHECK(prog.fraction() >= 0.97f);
+        CHECK(prog.fraction() <= 1.0f);
+    }
+    const auto pack_time = std::filesystem::last_write_time(out / "game" / "game.vpak");
+    const std::string manifest = fs::read_text(out / "export.json").value();
+    {
+        player::ExportProgress prog;
+        prog.cancel = true;
+        player::ExportOptions o;
+        o.project = src;
+        o.output = out;
+        o.include_player = false;
+        o.progress = &prog;
+        auto r = player::export_game(o);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().code == ErrorCode::Cancelled);
+    }
+    CHECK(std::filesystem::last_write_time(out / "game" / "game.vpak") == pack_time);
+    CHECK(fs::read_text(out / "export.json").value() == manifest);
+
+    // Fractions rise through the stages.
+    player::ExportProgress p;
+    float last = -1.0f;
+    for (int st = 0; st < static_cast<int>(player::ExportStage::Count); ++st) {
+        p.stage = static_cast<player::ExportStage>(st);
+        p.total = 4;
+        p.done = 0;
+        const float start = p.fraction();
+        CHECK(start >= last);
+        p.done = 2;
+        CHECK(p.fraction() > start);
+        p.done = 4;
+        last = p.fraction();
+        CHECK(last > start);
+    }
+}
+
 TEST_CASE("export: packs are compressed by default and can be signed (ADR-0154)") {
     TempDir tmp("gamut_export_sign");
     const fs::Path src = make_project(tmp.path);

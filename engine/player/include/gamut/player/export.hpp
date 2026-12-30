@@ -15,12 +15,27 @@
 #include "gamut/core/fs.hpp"
 #include "gamut/core/result.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace gamut::player {
+
+// Progress and cancellation of a running export (ADR-1629), shared with the thread that runs it.
+// Stages up to Checking write nothing to the output folder, so a cancel there leaves it as it
+// was; from Writing on the export runs to the end (a half-written export would not load).
+enum class ExportStage : std::uint8_t { Starting, Importing, Packing, Checking, Writing, Player, Shaders, Finishing, Count };
+[[nodiscard]] std::string_view export_stage_label(ExportStage stage) noexcept;
+struct ExportProgress {
+    std::atomic<bool> cancel{false};                          // set by the caller to stop the export
+    std::atomic<ExportStage> stage{ExportStage::Starting};
+    std::atomic<std::uint32_t> done{0}, total{0};             // items of the current stage (total 0 = unknown)
+    // 0..1 over the whole export (stages weighted by their usual share of the time).
+    [[nodiscard]] float fraction() const noexcept;
+    [[nodiscard]] bool cancellable() const noexcept { return stage.load() < ExportStage::Writing; }
+};
 
 struct ExportOptions {
     fs::Path project;               // project folder or gamut.project
@@ -51,6 +66,9 @@ struct ExportOptions {
     // <game>/shader_cache, so players do not run glslang on first launch. Only with the player
     // and not for web exports.
     bool bake_shaders{true};
+    // Optional progress and cancel flag (ADR-1629); must outlive the call. A cancel before the
+    // Writing stage makes export_game fail with ErrorCode::Cancelled and write nothing.
+    ExportProgress* progress{nullptr};
 };
 
 struct ExportReport {

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Export shows its stage and a progress bar in the Export dialog and Background Tasks, and Cancel Export stops it before anything is written, leaving the output folder as it was (`ExportOptions::progress`, ADR-1629).
 - Studio: objects that only have a script or a plugin component get a viewport icon, and a script picks its own glyph with a `--!icon <name>` line (ADR-1628).
 - Studio: the Hair panel shows the hair's live level of detail (head size on screen, share of strands, segments and simulation tier) from what the viewport last drew, through the new `GpuAssetCache::groom_lod` (ADR-1627).
 - Studio: Edit > Undo History lists the open material's Material Editor steps, each labelled with what it changed, and clicking one jumps back or forward to it (ADR-1626).

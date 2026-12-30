@@ -154,7 +154,44 @@ std::size_t bake_shader_cache(const assets::AssetDatabase& db, const fs::Path& d
 }
 } // namespace
 
+std::string_view export_stage_label(ExportStage stage) noexcept {
+    switch (stage) {
+    case ExportStage::Starting: return "Starting";
+    case ExportStage::Importing: return "Importing assets";
+    case ExportStage::Packing: return "Packing assets";
+    case ExportStage::Checking: return "Checking scenes and assets";
+    case ExportStage::Writing: return "Writing the pack";
+    case ExportStage::Player: return "Copying the player";
+    case ExportStage::Shaders: return "Compiling shaders";
+    case ExportStage::Finishing: return "Finishing";
+    case ExportStage::Count: break;
+    }
+    return "Exporting";
+}
+
+float ExportProgress::fraction() const noexcept {
+    // Start of each stage on the 0..1 bar; packing (texture compression) and shaders dominate.
+    static constexpr float kStart[] = {0.0f, 0.02f, 0.10f, 0.55f, 0.65f, 0.75f, 0.80f, 0.97f, 1.0f};
+    const auto i = static_cast<std::size_t>(stage.load());
+    if (i >= static_cast<std::size_t>(ExportStage::Count)) return 1.0f;
+    const std::uint32_t t = total.load(), d = done.load();
+    const float within = t ? std::min(1.0f, static_cast<float>(d) / static_cast<float>(t)) : 0.0f;
+    return kStart[i] + (kStart[i + 1] - kStart[i]) * within;
+}
+
 Result<ExportReport> export_game(const ExportOptions& o) {
+    ExportProgress* const prog = o.progress;
+    const auto stage = [prog](ExportStage st, std::size_t total = 0) {
+        if (!prog) return;
+        prog->done = 0;
+        prog->total = static_cast<std::uint32_t>(total);
+        prog->stage = st;
+    };
+    const auto tick = [prog] {
+        if (prog) prog->done.fetch_add(1, std::memory_order_relaxed);
+    };
+    const auto cancelled = [prog] { return prog && prog->cancel.load(std::memory_order_relaxed); };
+    const auto cancel_error = [] { return make_error(ErrorCode::Cancelled, "export cancelled; nothing was written"); };
     project::register_components();
     auto proj = project::Project::open(o.project);
     if (!proj) return std::move(proj).error();
@@ -201,13 +238,15 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     const fs::Path app_dir = appimage ? out / (exe_base + ".AppDir") : fs::Path{};
     const fs::Path res = appimage ? app_dir / "usr" / "bin" : bundle_dir.empty() ? out : bundle_dir / "Contents" / "Resources";
     const fs::Path exe_dir = appimage ? res : bundle_dir.empty() ? out : bundle_dir / "Contents" / "MacOS";
-    if (appimage) sfs::remove_all(app_dir, ec);
 
     ExportReport report;
     report.bundle = bundle_dir;
+    if (cancelled()) return cancel_error();
+    stage(ExportStage::Importing);
     auto db = assets::AssetDatabase::open(proj->root());
     if (!db) return std::move(db).error();
     const auto imported = (*db)->import_all();
+    if (cancelled()) return cancel_error();
     if (imported.failed) {
         std::string msg = std::format("{} asset(s) failed to import", imported.failed);
         for (const auto& m : imported.messages) msg += "\n  " + m;
@@ -235,7 +274,10 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     // Assets: cooked form for imported kinds, verbatim bytes for everything else.
     std::set<std::string> asset_paths;
     const std::vector<std::string> project_scenes = proj->scenes(); // targets of scene.load
+    stage(ExportStage::Packing, (*db)->records().size());
     for (const assets::AssetRecord& r : (*db)->records()) {
+        if (cancelled()) return cancel_error();
+        tick();
         asset_paths.insert(r.path);
         if (r.importer == "texture" || r.importer == "gltf") {
             const fs::Path cooked = (*db)->cooked_path(r.uuid);
@@ -295,6 +337,8 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     }
     GAMUT_TRY_STATUS(pw.add_text(".gamut/assets.index.json", json::stringify((*db)->index_json(), false)));
 
+    if (cancelled()) return cancel_error();
+    stage(ExportStage::Checking, proj->scenes().size() + 1);
     // Prefabs: every prefab must load, with its nested prefabs and variant base (ADR-0270, all
     // packed above as ordinary assets); its scripts must exist.
     const scene::PrefabLoader prefab_loader = [assets = db->get()](const Uuid& asset) -> Result<scene::Prefab> {
@@ -437,7 +481,10 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         scenes.push_back(proj->settings().startup_scene);
     std::set<std::string> packed_worlds;
     std::set<std::string> packed_lightmaps;
+    if (prog) prog->total = static_cast<std::uint32_t>(scenes.size());
     for (std::size_t scene_index = 0; scene_index < scenes.size(); ++scene_index) {
+        if (cancelled()) return cancel_error();
+        tick();
         const std::string rel = scenes[scene_index]; // copy: streamed worlds append their cells
         auto path = proj->resolve(rel);
         if (!path) {
@@ -551,6 +598,10 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         return make_error(ErrorCode::InvalidArgument, msg);
     }
 
+    // Last point a cancel is honoured: nothing has been written to the output folder yet.
+    if (cancelled()) return cancel_error();
+    stage(ExportStage::Writing);
+    if (appimage) sfs::remove_all(app_dir, ec); // a fresh AppDir (moved here so a cancel deletes nothing)
     const fs::Path game_dir = res / std::string(kGameFolder);
     sfs::create_directories(game_dir, ec);
     if (ec) return make_error(ErrorCode::IoError, std::format("cannot create {}: {}", game_dir.string(), ec.message()));
@@ -576,6 +627,7 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     report.textures_compressed = profile_stats.textures_compressed + profile_stats.textures_cached;
     report.pack_bytes = sfs::file_size(report.pack, ec);
 
+    stage(ExportStage::Player);
     // Validate the archive we just wrote (and its signature) before declaring success.
     auto written = pack::Pack::open(report.pack, verify);
     if (!written) return std::move(written).error();
@@ -615,8 +667,10 @@ Result<ExportReport> export_game(const ExportOptions& o) {
                          sfs::perm_options::add, ec);
     }
     // Precompiled shaders (ADR-1529), loose next to the pack so the player's cache reads them.
+    stage(ExportStage::Shaders);
     if (o.bake_shaders && o.include_player && !web) report.baked_shaders = bake_shader_cache(**db, game_dir / std::string(kShaderCacheFolder));
     else sfs::remove_all(game_dir / std::string(kShaderCacheFolder), ec);
+    stage(ExportStage::Finishing);
     // Native plugins (ADR-0078) ship as loose files next to the pack: shared libraries cannot be
     // loaded from inside an archive. Only plugins the player loads, with a library for this
     // platform, are copied.

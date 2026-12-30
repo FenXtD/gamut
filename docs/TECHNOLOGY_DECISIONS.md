@@ -18060,3 +18060,16 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Script-only and plugin-only objects can be seen and clicked in the viewport. Plugin components cannot choose their own glyph, and a script's glyph is a fixed set of Studio icons, not an image of its own.
 
+### ADR-1629: Export reports its stage and progress and can be cancelled before it writes
+
+**Status:** Accepted
+
+**Context:** Export Game ran to the end once started (ADR-1147). Packing compresses textures and the shader cache compiles every surface shader, so an export of a large project could take minutes with only elapsed time to show and no way to stop a mistaken one. The limitations listed export among the tasks that cannot be cancelled and have no progress.
+
+**Decision:** `player::ExportOptions::progress` points at an `ExportProgress` shared with the export thread: an atomic cancel flag, the current `ExportStage` (Starting, Importing, Packing, Checking, Writing, Player, Shaders, Finishing) and done/total counters for the stage (assets while packing, scenes while checking). `fraction()` maps them onto one 0..1 bar with fixed stage shares. `export_game` checks the flag before importing, after importing, for every asset while packing and every scene while checking, and once more just before it creates the game folder; a cancel returns `ErrorCode::Cancelled` ("nothing was written"). Up to that point the export only reads the project, so the output folder is left as it was; the AppImage's AppDir is now cleared at that point too, not earlier. From Writing on the export runs to the end, since stopping half way would leave a pack that does not match its manifest. Studio's Export dialog shows the stage, a progress bar and Cancel Export (disabled once writing), the Background Tasks popup shows the same progress and its Cancel, and a cancelled export is a plain notification, not an error.
+
+**Alternatives considered:** Running the export in a child process and killing it, which would leave partial files and lose the in-process report; cancelling during Writing and deleting what was written, which would destroy a previous export the user may still need.
+
+**Evidence:** `export: progress reports each stage and a cancel before writing leaves the folder untouched (ADR-1629)` in tests/export/export_tests.cpp checks that a cancelled export fails with Cancelled and creates no folder, that a full export ends in Finishing with a fraction of at least 0.97 and is no longer cancellable, that a cancelled re-export leaves the previous pack's time and export.json unchanged, and that the fraction never falls from stage to stage.
+
+**Consequences:** Exports can be stopped during their long reading, compression and checking stages. Writing the pack, copying the player and compiling the shader cache cannot be interrupted; the shader stage has no item count, so its part of the bar does not move until it ends.
