@@ -195,6 +195,7 @@ int main(int argc, char** argv) {
     std::string bg, light_rig, exprs, maps, hide, pose_id, hair_style, preset_id, faces, faceside, brows, groom, beard_style, bgroom, ids, sliders, gbody, makeup, acc, asym, genitals;
     float hair_len = 1.0f, hair_density = 1.0f;
     bool fibres = false;
+    bool brow_fibres = true; // brow_fibres=0: keep the ribbon brows under fibres=1 (ADR-1621)
     mimic::FibreOptions fibre_opt;
     review_fibre::Look fibre_look;
     std::optional<mimic::HairOptions> grown_hair; // the options the scalp hair was grown with
@@ -257,6 +258,7 @@ int main(int argc, char** argv) {
         else if (k == "lod") lod = std::max(0, int(f)); // draw baked LOD N (ADR-0620); 0 = full detail
         else if (k == "hair") hair_style = v; // ADR-0622 scalp hair cards
         else if (k == "fibres") fibres = f != 0.0f; // ADR-0784
+        else if (k == "brow_fibres") brow_fibres = f != 0.0f;
         else if (k == "fibre_density") fibre_opt.density = f;
         else if (k == "fibre_radius") fibre_opt.radius_mm = f;
         else if (k == "hair_bm") fibre_look.beta_m = f;
@@ -593,6 +595,47 @@ int main(int argc, char** argv) {
             std::vector<Vec3> hn;
             skin(hb, *P, fib_pos, hn);
         }
+    }
+    // ADR-1621: with fibres on, the brows are drawn as fibres too (the same Chiang BSDF, deep
+    // shadows and root shading as the scalp), not as flat-shaded ribbons. Each brow hair is a
+    // ribbon of kSeg + 1 vertex pairs (mimic_brows.cpp); its centre line and half-width become a
+    // fibre, posed and expressed with the mesh.
+    if (fibres && brow_fibres) {
+        for (const BodyPart& bp : body.parts) {
+            if (bp.name != "eye_brows" || bp.index_count == 0) continue;
+            std::uint32_t v0 = ~0u, v1 = 0;
+            for (std::uint32_t i = 0; i < bp.index_count; ++i) {
+                const std::uint32_t v = body.indices[bp.first_index + i];
+                v0 = std::min(v0, v), v1 = std::max(v1, v);
+            }
+            constexpr std::uint32_t kPairs = 4, kVerts = 2 * kPairs;
+            if (hair_fib.first.empty()) hair_fib.first.push_back(0);
+            const Vec3 bc{bp.base_color[0], bp.base_color[1], bp.base_color[2]};
+            std::size_t added = 0;
+            for (std::uint32_t h = v0; h + kVerts - 1 <= v1; h += kVerts) {
+                for (std::uint32_t k = 0; k < kPairs; ++k) {
+                    const Vec3 a = body.positions[h + 2 * k], b = body.positions[h + 2 * k + 1];
+                    const Vec3 m = (a + b) * 0.5f;
+                    hair_fib.points.push_back(m);
+                    fib_pos.push_back(m);
+                    // Ribbons are drawn wider than the hair to read at a distance; a fibre needs
+                    // the true radius (35-50 um at the root), tapering to the tip.
+                    const float r = std::clamp(0.5f * math::length(a - b), 0.00002f, 0.000045f) * (1.0f - 0.6f * float(k) / float(kPairs - 1));
+                    hair_fib.radius.push_back(r);
+                    hair_fib.skin_joints.push_back({});
+                    hair_fib.skin_weights.push_back({});
+                }
+                hair_fib.first.push_back(std::uint32_t(hair_fib.points.size()));
+                // Per-hair tone variation (a few hairs lighter, a few darker), as in real brows.
+                const std::uint32_t hs = (h * 2654435761u) >> 8;
+                const float var = 0.8f + 0.45f * float(hs & 0xffff) / 65535.0f;
+                hair_fib.color.push_back({std::clamp(bc.x * var, 0.004f, 0.9f), std::clamp(bc.y * var, 0.004f, 0.9f), std::clamp(bc.z * var, 0.004f, 0.9f)});
+                hair_fib.layer.push_back(0);
+                ++added;
+            }
+            std::fprintf(stderr, "brow fibres %zu\n", added);
+        }
+        hide += hide.empty() ? ",eye_brows," : "eye_brows,";
     }
     if (!maps.empty())
         for (const Texture& t : body.textures) write_ppm(maps + "/" + t.name + ".ppm", int(t.width), int(t.height), t.rgba, 4);

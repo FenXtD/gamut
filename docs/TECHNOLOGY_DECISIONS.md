@@ -17947,3 +17947,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** The `leading_female` eye macro (`dist=0.12 tx=0.032`) differs from the previous render only on the globe: the top of the iris, the band under the upper lid and the corners get darker (the ×6 difference image shows it). The portrait (`dist=0.5`) shows the lid line seated on the eye. The anatomy suite is unaffected, since the change is in the tool only.
 
 **Consequences:** In the review tool the globe reads as sitting under the lids. Like ADR-1618 it lives only in `mimic_look`: engine scenes rely on the occlusion meshes and their own SSAO. Head tilt changes the screen's "up", which is only right for roughly upright heads.
+
+### ADR-1621: Brows drawn as fibres in strand renders
+
+**Status:** Accepted
+
+**Context:** With `fibres=1` the scalp hair is rendered as fibres with the Chiang 2016 BSDF, deep opacity shadows and root shading (ADR-0784, ADR-1040). The brows (ADR-0616) stayed flat-shaded ribbons, drawn wider than real hairs so they read at a distance. In close-ups beside strand hair they looked grey, with a plastic GGX highlight on each ribbon, and their colour did not match the scalp's. MetaHuman renders brows as a strand groom with the same hair shader as the scalp.
+
+**Decision:** When `fibres=1` (and `brow_fibres` is not 0), `mimic_look` turns every brow hair into a fibre. The ribbon is laid out as four vertex pairs from root to tip, so each pair's midpoint becomes a fibre point, taken from the posed and expressed mesh. The radius is half the pair's width, clamped to 20-45 µm (real brow hairs) and tapering by 60 % to the tip. Each hair takes the brow colour scaled by a hashed 0.8-1.25, so a few hairs are lighter and a few darker. The fibres join the scalp fibres, so they share the deep shadow maps and BSDF, and the ribbon part is hidden.
+
+**Alternatives considered:** Giving the ribbons a Kajiya-Kay branch like the scalp cards would still shade them as wide flat cards. Growing brows as a groom layer in the engine is the full solution, but it belongs with the groom's face layers (`groom/mimic_face.cpp`). This change gives the review renderer the right look from the existing brow layout.
+
+**Evidence:** A `leading_female` brow macro (`fibres=1 dist=0.25 ty=0.012 tx=0.035`), before and after: the brows go from grey ribbons with white highlights to dark, fine, individually readable hairs whose tone matches the hair. The run logs `brow fibres 1300` (650 per brow, as in `mimic_brows.cpp`).
+
+**Consequences:** Strand renders get believable brows at no visible cost (1300 short fibres beside about 100k scalp fibres). The layout is read as consecutive 8-vertex ribbons, so a change to the brow mesh layout must update `mimic_look`. Card renders (`fibres=0`) still use the ribbons.
