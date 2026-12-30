@@ -428,11 +428,11 @@ float neck_term(const Fit& f, const Landmarks& L, const Coords& c) {
         const float fr = smooth01(0.2f, 0.6f, c.neck_front);
         const float v_half = 0.05f * k + 0.4f * f.plunge;
         if (f.plunge > 0) edge -= f.plunge * std::max(0.0f, 1.0f - std::abs(c.x) / v_half) * fr;
-        const float top = L.neck_y + 0.01f * k, base = edge;
+        const float top = L.neck_y + 0.05f * k, base = edge; // ADR-1619: up to the choker line (was + 1 cm, at the collarbones)
         const float t = std::clamp((c.y - base) / std::max(top - base, 1e-3f), 0.0f, 1.0f);
         const float x0 = v_half + 0.5f * f.halter, x1 = 0.045f * k;
         const float strap = std::min({0.5f * f.halter - std::abs(std::abs(c.x) - (x0 + (x1 - x0) * t)), top - c.y,
-                                      0.1f * (c.neck_front - 0.3f)});
+                                      0.1f * (c.neck_front + 0.25f)}); // ADR-1619: up the side of the neck (was > 0.3, cut the straps off as wings)
         return std::max(edge - c.y, strap);
     }
     const float ring = 0.068f * k + 0.4f * smooth01(0.15f, 0.6f, c.neck_front);
@@ -1232,6 +1232,51 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                 std::swap(P, next);
             }
         }
+        // Bridging (ADR-1619): a top is pulled taut across the front of the chest, so it spans the
+        // cleavage instead of following the skin down into it. Per 1 cm horizontal slice of the
+        // front, the shell is lifted forward onto the slice's upper convex hull in (x, z). A slice
+        // is split where the fabric has a gap (a plunge), so each side of a V neckline keeps
+        // hugging its own breast and only continuous fabric bridges.
+        if (cut.kind == Kind::Top) {
+            const float strength = fabric == Fabric::Leather ? 1.0f : (fabric == Fabric::Rib || fabric == Fabric::Jersey ? 0.85f : 0.7f);
+            std::unordered_map<int, std::vector<std::uint32_t>> slices;
+            for (std::size_t i = 0; i < nv; ++i) {
+                const float y = P[i].y;
+                if (y < L.spine_y || y > L.neck_y || N0[i].z < 0.25f || std::fabs(P[i].x - L.neck.x) > 0.2f) continue;
+                if (m.v[i].c.w_arm[0] + m.v[i].c.w_arm[1] > 0.3f) continue;
+                slices[int(std::floor(y / 0.01f))].push_back(std::uint32_t(i));
+            }
+            std::vector<std::uint32_t> hull;
+            for (auto& [bin, ids] : slices) {
+                std::sort(ids.begin(), ids.end(), [&](std::uint32_t a, std::uint32_t b) { return P[a].x < P[b].x; });
+                std::size_t run0 = 0;
+                for (std::size_t k = 1; k <= ids.size(); ++k) {
+                    if (k < ids.size() && P[ids[k]].x - P[ids[k - 1]].x < 0.025f) continue;
+                    // Upper hull (largest z) of ids[run0, k) by the monotone chain.
+                    hull.clear();
+                    for (std::size_t q = run0; q < k; ++q) {
+                        const Vec3 c = P[ids[q]];
+                        while (hull.size() >= 2) {
+                            const Vec3 a = P[hull[hull.size() - 2]], b = P[hull.back()];
+                            if ((b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x) >= 0) hull.pop_back();
+                            else break;
+                        }
+                        hull.push_back(ids[q]);
+                    }
+                    std::size_t h = 0;
+                    for (std::size_t q = run0; q < k; ++q) {
+                        Vec3& pq = P[ids[q]];
+                        while (h + 1 < hull.size() && P[hull[h + 1]].x < pq.x) ++h;
+                        if (h + 1 >= hull.size()) continue;
+                        const Vec3 a = P[hull[h]], b = P[hull[h + 1]];
+                        const float t = (pq.x - a.x) / std::max(b.x - a.x, 1e-6f);
+                        const float hz = a.z + (b.z - a.z) * std::clamp(t, 0.0f, 1.0f);
+                        if (hz > pq.z) pq.z += (hz - pq.z) * strength;
+                    }
+                    run0 = k;
+                }
+            }
+        }
         collide();
         // Steps left by the push (a waistband under a shirt hem, a sock top under a trouser leg)
         // are bridged the way cloth bridges them: outward-only smoothing again, then collide.
@@ -1719,36 +1764,70 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                     js[q] = top[q].first > 0 ? top[q].second : 0;
                     ws[q] = sum > 0 ? top[q].first / sum : (q == 0 ? 1.0f : 0.0f);
                 }
-                // A box with bevel-free faces: centre, half extents along rt, up, n.
-                const auto box = [&](Vec3 c, float hx, float hy, float hz) {
-                    const Vec3 ax[3] = {rt, up, n};
-                    const float he[3] = {hx, hy, hz};
-                    for (int a = 0; a < 3; ++a)
-                        for (int sgn = -1; sgn <= 1; sgn += 2) {
-                            const Vec3 fn = ax[a] * float(sgn);
-                            const Vec3 u = ax[(a + 1) % 3] * he[(a + 1) % 3], w = ax[(a + 2) % 3] * he[(a + 2) % 3];
-                            const Vec3 fc = c + fn * he[a];
-                            const auto base = std::uint32_t(body.positions.size());
-                            const Vec3 q[4] = {fc - u - w, fc + u - w, fc + u + w, fc - u + w};
-                            for (int k = 0; k < 4; ++k) {
-                                body.positions.push_back(q[k]);
-                                body.normals.push_back(fn);
-                                body.uvs.push_back({float(k & 1), float(k >> 1)});
-                                body.skin_joints.push_back(js);
-                                body.skin_weights.push_back(ws);
-                            }
-                            if (sgn > 0) idx_hw.insert(idx_hw.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
-                            else idx_hw.insert(idx_hw.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+                // Cast hardware is a rounded wire (ADR-1619): a tube of elliptical section (hb across
+                // in the plane, hd deep) swept along a centre line, with smooth normals, so the frame
+                // catches a rolling highlight instead of reading as flat-shaded boxes.
+                const auto tube = [&](const std::vector<Vec3>& path, bool closed, float ra, float rd) {
+                    constexpr int kSides = 10;
+                    const std::size_t np = path.size();
+                    if (np < 2) return;
+                    const auto base = std::uint32_t(body.positions.size());
+                    for (std::size_t i = 0; i < np; ++i) {
+                        const Vec3 prev = path[closed ? (i + np - 1) % np : (i == 0 ? 0 : i - 1)];
+                        const Vec3 nxt = path[closed ? (i + 1) % np : std::min(i + 1, np - 1)];
+                        const Vec3 tg = unit_or(nxt - prev, rt);
+                        const Vec3 side = unit_or(math::cross(n, tg), up); // in the plane, across the wire
+                        for (int k = 0; k < kSides; ++k) {
+                            const float an = 6.2831853f * float(k) / float(kSides);
+                            const float cs = std::cos(an), sn = std::sin(an);
+                            body.positions.push_back(path[i] + side * (ra * cs) + n * (rd * sn));
+                            body.normals.push_back(unit_or(side * (cs / ra) + n * (sn / rd), n));
+                            body.uvs.push_back({float(i) / float(np), float(k) / float(kSides)});
+                            body.skin_joints.push_back(js);
+                            body.skin_weights.push_back(ws);
+                        }
+                    }
+                    const std::size_t segs = closed ? np : np - 1;
+                    for (std::size_t i = 0; i < segs; ++i) {
+                        const auto r0 = base + std::uint32_t(i * kSides), r1 = base + std::uint32_t(((i + 1) % np) * kSides);
+                        for (int k = 0; k < kSides; ++k) {
+                            const auto k1 = std::uint32_t((k + 1) % kSides), k0 = std::uint32_t(k);
+                            idx_hw.insert(idx_hw.end(), {r0 + k0, r1 + k0, r1 + k1, r0 + k0, r1 + k1, r0 + k1});
+                        }
+                    }
+                    if (!closed) // round caps: collapse each end ring onto its centre
+                        for (const std::size_t e : {std::size_t(0), np - 1}) {
+                            const auto c = std::uint32_t(body.positions.size());
+                            const Vec3 tg = unit_or(path[e == 0 ? 0 : np - 1] - path[e == 0 ? 1 : np - 2], rt);
+                            body.positions.push_back(path[e] + tg * (0.6f * ra));
+                            body.normals.push_back(tg);
+                            body.uvs.push_back({0, 0});
+                            body.skin_joints.push_back(js);
+                            body.skin_weights.push_back(ws);
+                            const auto r = base + std::uint32_t(e * kSides);
+                            for (int k = 0; k < kSides; ++k)
+                                idx_hw.insert(idx_hw.end(), {r + std::uint32_t(k), r + std::uint32_t((k + 1) % kSides), c});
                         }
                 };
                 const float hb = 0.5f * bar, hd = 0.5f * depth;
-                box(c0 + up * (half_h - hb), half_w, hb, hd);  // top
-                box(c0 - up * (half_h - hb), half_w, hb, hd);  // bottom
-                box(c0 + rt * (half_w - hb), hb, half_h - bar, hd); // sides
-                box(c0 - rt * (half_w - hb), hb, half_h - bar, hd);
+                // Rounded-rectangle centre line, inset by the wire's half width, corner radius 1.2 bars.
+                {
+                    const float ex = half_w - hb, ey = half_h - hb, cr = std::min({1.2f * bar, 0.9f * ex, 0.9f * ey});
+                    std::vector<Vec3> loop;
+                    const float cx[4] = {ex - cr, -(ex - cr), -(ex - cr), ex - cr}, cy[4] = {ey - cr, ey - cr, -(ey - cr), -(ey - cr)};
+                    for (int q = 0; q < 4; ++q)
+                        for (int k = 0; k <= 4; ++k) {
+                            const float an = 1.5707963f * (float(q) + float(k) / 4.0f);
+                            loop.push_back(c0 + rt * (cx[q] + cr * std::cos(an)) + up * (cy[q] + cr * std::sin(an)));
+                        }
+                    tube(loop, true, hb, hd);
+                }
                 if (prong) {
-                    box(c0 - rt * (0.25f * half_w), hb * 0.8f, half_h - bar, hd); // centre bar
-                    box(c0 + rt * (0.15f * half_w) + n * (0.6f * depth), 0.5f * half_w, 0.45f * hb, hd * 0.7f); // prong
+                    const Vec3 bx = c0 - rt * (0.25f * half_w);
+                    tube({bx + up * (half_h - bar), bx - up * (half_h - bar)}, false, 0.8f * hb, hd); // centre bar
+                    // The prong: from the centre bar over the frame's right side, arched off the strap.
+                    tube({bx + n * (0.4f * depth), c0 + rt * (0.3f * half_w) + n * (0.9f * depth),
+                          c0 + rt * (half_w - hb) + n * (0.9f * depth)}, false, 0.45f * hb, 0.6f * hd);
                 }
             };
             if (f.kind == Kind::Band) {

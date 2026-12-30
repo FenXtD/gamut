@@ -180,6 +180,8 @@ int main(int argc, char** argv) {
     mimic::BakeOptions opt;
     float roll = 0;
     float keydir[3] = {0, 0, 0}; // keydir=x,y,z overrides the rig's key direction (towards the light)
+    float rim_dir[3] = {0, 0, 0}; // rim_dir=x,y,z overrides the rim direction
+    float light_k[3] = {1, 1, 1}; // key_k= fill_k= rim_k=: scale each light (diagnosis)
     float fov_deg = 24.0f; // fov=DEG: vertical field of view (a long portrait lens is about 10)
     float keyrgb[3] = {-1, -1, -1}; // keyrgb=r,g,b overrides the rig's key radiance (linear)
     float sss = 1.0f;     // sss=S: skin scattering width scale (0 off; ADR-0779)
@@ -263,6 +265,12 @@ int main(int argc, char** argv) {
         else if (k == "hair_ms") fibre_look.ms = f;
         else if (k == "hair_shadow") fibre_look.shadow_k = f;
         else if (k == "hair_wide") fibre_look.wide = f != 0.0f;
+        else if (k == "hair_ellipse") fibre_look.ellipse = f;
+        else if (k == "key_k") light_k[0] = f;
+        else if (k == "fill_k") light_k[1] = f;
+        else if (k == "rim_k") light_k[2] = f;
+        else if (k == "rim_dir") std::sscanf(v.c_str(), "%f,%f,%f", &rim_dir[0], &rim_dir[1], &rim_dir[2]);
+        else if (k == "hair_ms") fibre_look.ms = f;
         else if (k == "fibre_wander") fibre_opt.wander = f;
         else if (k == "fibre_fly") fibre_opt.flyaways = f;
         else if (k == "hair_len") hair_len = f;
@@ -625,7 +633,9 @@ int main(int argc, char** argv) {
     if (light_rig == "portrait") { // night portrait: soft warm-neutral key from camera left-above, cool rims behind
         key = math::normalize(Vec3{-0.25f, 0.6f, 0.76f}), key_rad = Vec3{1.75f, 1.62f, 1.5f}; // high and near the camera, as in the Nova photo
         fill = math::normalize(Vec3{0.7f, 0.0f, 0.6f}), fill_rad = Vec3{0.30f, 0.36f, 0.50f};
-        rim = math::normalize(Vec3{0.75f, 0.35f, -0.6f}), rim_rad = Vec3{1.4f, 1.6f, 2.1f};
+        // ADR-1619: the rim sits further behind (was 0.75, 0.35, -0.6). From the side it grazed the whole
+        // camera-facing side of the hair, and the R lobe of the surface fibres lit it up as blue-white frost.
+        rim = math::normalize(Vec3{0.4f, 0.35f, -0.87f}), rim_rad = Vec3{1.4f, 1.6f, 2.1f};
         ambient = 0.07f;
     }
     if (light_rig == "back") { // raking key from behind and to one side, for back views (yaw near 180)
@@ -633,6 +643,8 @@ int main(int argc, char** argv) {
         fill = math::normalize(Vec3{0.6f, 0.1f, -0.6f}), fill_rad = Vec3{0.35f, 0.4f, 0.5f};
         rim = math::normalize(Vec3{0.3f, 0.4f, 0.9f});
     }
+    if (rim_dir[0] != 0 || rim_dir[1] != 0 || rim_dir[2] != 0) rim = math::normalize(Vec3{rim_dir[0], rim_dir[1], rim_dir[2]});
+    key_rad = key_rad * light_k[0], fill_rad = fill_rad * light_k[1], rim_rad = rim_rad * light_k[2];
     const auto hidden = [&](const BodyPart& part) {
         for (std::size_t a = 1; a < hide.size();) {
             const std::size_t b = hide.find(',', a);
