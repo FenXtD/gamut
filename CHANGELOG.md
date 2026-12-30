@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Traffic lane arrows: a `.vroads` road's `arrows` and `arrows_back` list each lane's allowed moves (`l`, `s`, `r`, `u`) at junctions, overriding the fixed turn-lane rule and allowing U-turns there (ADR-1605).
 - Script API 1.15: `data.peek(path, key)` returns the shared, read-only data-table row without copying it, and `data.value(path, key, column)` returns one cell (ADR-1604).
 - Ragdoll bones follow a BodyShape's girth: the Animator publishes per-bone girth on `BodySkinComponent::girth`, and behaviours scale each `RagdollBoneComponent`'s radius by it while the ragdoll is off or kinematic (ADR-1603).
 - Motion matching: root motion reads a separate root bone (`MotionMatching.root_node`, pinned instead of the hips) and can carry vertical travel (`root_vertical`); `MotionDatabaseSettings::root`, `MotionDatabase::travel_node` and `RootSample::height` (ADR-1600).

@@ -21,7 +21,10 @@
 //     {"format": "gamut.roads", "version": 1,
 //      "nodes": [{"position": [x, y, z]}, ...],
 //      "roads": [{"a": 0, "b": 1, "lanes": 1, "lanes_back": 1, "lane_width": 3.5, "speed_limit": 13.9,
-//                 "shape": [[x, y, z], ...]}, ...]}
+//                 "shape": [[x, y, z], ...], "arrows": ["sr", "s", "lu"], "arrows_back": [...]}, ...]}
+//
+// `arrows` and `arrows_back` (optional, ADR-1605) are lane arrows: one string per lane of that
+// direction, kerb lane first, of the letters l (left), s (straight), r (right) and u (U-turn).
 //
 // `shape` (optional, ADR-0304) lists points the road passes through between its nodes; the road
 // follows a smooth centripetal Catmull-Rom curve through node a, the shape points and node b, and
@@ -64,7 +67,19 @@ struct Road {
     // Curved roads (ADR-0304): points the centre line passes through between a and b, in order.
     // Empty = straight.
     std::vector<math::Vec3> shape;
+    // Lane arrows (ADR-1605): per lane of each direction (kerb lane first), the TurnArrow bits
+    // the lane may take at the junction it arrives at (`arrows` at node b, `arrows_back` at a).
+    // Empty = the turn-lane rule of LaneGraphSettings::turn_lanes. Only junctions of 3+ roads
+    // read them; a `u` there adds a U-turn connector.
+    std::vector<std::uint8_t> arrows, arrows_back;
 };
+
+// Lane arrow bits (ADR-1605). Left and right are as the driver sees them, in either hand.
+enum TurnArrow : std::uint8_t { kArrowLeft = 1, kArrowStraight = 2, kArrowRight = 4, kArrowUTurn = 8 };
+// "lsr" -> bits; 0 for an empty string or a letter other than l, s, r, u (any case).
+[[nodiscard]] std::uint8_t parse_turn_arrows(std::string_view letters) noexcept;
+// Bits -> letters in the order l, s, r, u.
+[[nodiscard]] std::string format_turn_arrows(std::uint8_t arrows);
 
 struct RoadNetwork {
     std::vector<RoadNode> nodes;
@@ -106,6 +121,7 @@ struct LaneGraphSettings {
     // towards the kerb only from its kerb lane and away from it (and U-turns) only from its
     // innermost lane; every lane may go straight. Routed cars change lanes ahead of the junction
     // to reach the lane their route needs. Off = every lane may turn every way (before ADR-1452).
+    // Roads with lane arrows (ADR-1605) follow their arrows either way.
     bool turn_lanes{true};
     // Signal timing for intersections with 3+ roads, seconds per approach.
     float green{12.0f};

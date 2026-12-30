@@ -1145,3 +1145,75 @@ TEST_CASE("traffic: a routed car in the kerb lane moves over to turn across traf
     CHECK(g.lanes[g.lanes[through].prev[0]].index == 1); // ... from the inner lane
     CHECK(g.lanes[through].next[0] == exit_lane);         // straight onto the destination road
 }
+
+TEST_CASE("traffic: lane arrows in .vroads choose each lane's turns (ADR-1605)") {
+    CHECK(parse_turn_arrows("lsr") == (kArrowLeft | kArrowStraight | kArrowRight));
+    CHECK(parse_turn_arrows("U") == kArrowUTurn);
+    CHECK(parse_turn_arrows("") == 0);
+    CHECK(parse_turn_arrows("sx") == 0);
+    CHECK(format_turn_arrows(kArrowUTurn | kArrowLeft) == "lu");
+
+    // Driver's left/right/straight/U-turn of a connector (the turn_of helper calls U-turns straight).
+    auto move_of = [](const LaneGraph& g, const Lane& c) {
+        const Lane& in = g.lanes[c.prev[0]];
+        const Lane& out = g.lanes[c.next[0]];
+        if (out.road == in.road) return 'u';
+        Vec3 f = in.points.back() - in.points[in.points.size() - 2];
+        Vec3 o = out.points[1] - out.points[0];
+        f = math::normalize(Vec3{f.x, 0, f.z});
+        o = math::normalize(Vec3{o.x, 0, o.z});
+        const float r = math::dot(o, math::cross(f, Vec3{0, 1, 0}));
+        return std::abs(r) < 0.5f ? 's' : r > 0 ? 'r' : 'l';
+    };
+    for (const bool left_hand : {false, true}) {
+        CAPTURE(left_hand);
+        RoadNetwork net = grid_network(3, 3, 150.0f, 2);
+        std::uint32_t arrowed = kNone;
+        for (std::uint32_t i = 0; i < net.roads.size() && arrowed == kNone; ++i)
+            if (net.roads[i].b == 4) arrowed = i;
+        REQUIRE(arrowed != kNone);
+        net.roads[arrowed].arrows = {kArrowRight, static_cast<std::uint8_t>(kArrowLeft | kArrowStraight | kArrowUTurn)};
+        LaneGraphSettings st;
+        st.left_hand = left_hand;
+        for (const bool rule : {true, false}) { // authored arrows apply with or without the turn-lane rule
+            st.turn_lanes = rule;
+            const LaneGraph g = build_lane_graph(net, st);
+            int lanes = 0;
+            for (const Lane& l : g.lanes) {
+                if (l.connector || l.node != 4) continue;
+                std::string moves;
+                for (const std::uint32_t n : l.next) moves += move_of(g, g.lanes[n]);
+                std::sort(moves.begin(), moves.end());
+                if (l.road == arrowed) {
+                    ++lanes;
+                    CHECK(moves == (l.index == 0 ? "r" : "lsu"));
+                } else if (rule) {
+                    CHECK(moves.size() == 2); // the ADR-1452 rule elsewhere
+                } else {
+                    CHECK(moves == "lrs");
+                }
+            }
+            CHECK(lanes == 2);
+        }
+    }
+
+    // Round trip and validation.
+    RoadNetwork net = grid_network(2, 1, 100.0f, 2);
+    net.roads[0].arrows = {kArrowStraight, static_cast<std::uint8_t>(kArrowLeft | kArrowUTurn)};
+    auto back = parse_road_network(road_network_to_json(net));
+    REQUIRE(back.ok());
+    CHECK(back->roads[0].arrows == net.roads[0].arrows);
+    CHECK(back->roads[0].arrows_back.empty());
+    const std::string text = json::stringify(road_network_to_json(net));
+    CHECK(text.find("\"arrows\"") != std::string::npos);
+    CHECK(text.find("\"lu\"") != std::string::npos);
+    net.roads[0].arrows.pop_back();
+    CHECK_FALSE(validate(net).empty());
+    auto bad = parse_road_network(std::string_view(R"({"format": "gamut.roads", "version": 1, "nodes": [{"position": [0,0,0]}, {"position": [50,0,0]}],
+                                      "roads": [{"a": 0, "b": 1, "lanes": 1, "arrows": ["q"]}]})"));
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("arrows 0") != std::string::npos);
+    auto counted = parse_road_network(std::string_view(R"({"format": "gamut.roads", "version": 1, "nodes": [{"position": [0,0,0]}, {"position": [50,0,0]}],
+                                      "roads": [{"a": 0, "b": 1, "lanes": 1, "arrows": ["s", "s"]}]})"));
+    CHECK_FALSE(counted.ok());
+}

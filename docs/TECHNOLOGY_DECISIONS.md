@@ -17724,3 +17724,17 @@ Consequences: Mascara still scales from the new, shorter base. A gap of about a 
 **Evidence:** The data_table_script_tests check rawequal identity, a value match with `data.get`, errors on writes at every depth, that `data.get` copies stay writable, `data.value` nil and error cases, and a fresh row after a file edit. 20,000 `peek` plus `value` pairs take about 38 ms in a Debug build, including the Luau loop. The 1.15 snapshot is frozen.
 
 **Consequences:** Hot loops no longer need a hand-written cache. `data.rows` still copies; a `peek`-style `rows` can follow if needed.
+
+### ADR-1605: Lane arrows in .vroads
+
+**Status:** Accepted
+
+**Context:** ADR-1452 gave junction approaches a fixed turn-lane rule: the kerb lane turns towards the kerb, the inner lane turns across traffic, and every lane goes straight. Real roads mark their lanes differently, with dual right-turn lanes, no-left-turn streets and U-turn lanes. KNOWN_LIMITATIONS listed "no lane arrows in `.vroads`".
+
+**Decision:** `Road` gains `arrows` and `arrows_back`: one `TurnArrow` bit set per lane of that direction, kerb lane first. They are written in JSON as strings of `l`, `s`, `r` and `u`. Left and right are the driver's, so the same file reads naturally in left-hand traffic. At junctions of three or more roads, an approach with arrows makes connectors only for the moves each lane allows, classified with the same forward and right test as ADR-1452. A `u` adds a U-turn connector, which junctions never had before. Arrows override the rule whether `turn_lanes` is on or off. `parse_road_network` rejects unknown letters, `validate` requires one non-empty entry per lane, and `road_network_to_json` writes the arrows back. Routing, lane changes towards the needed lane and the re-route fallback already work from the lane graph's connectivity, so they need no change.
+
+**Alternatives considered:** Kerb-relative letters (in, out), which read badly next to real signage. Arrows per junction rather than per road end (more verbose, and an approach lane belongs to one road end anyway). Turn pockets (a separate geometry feature, left for later).
+
+**Evidence:** traffic_tests check, in both hands and with `turn_lanes` on and off, that an arrowed approach to the centre crossroads gets exactly `r` on its kerb lane and `l`, `s`, `u` on its inner lane, while the other approaches keep the rule. They also check parse and format, the JSON round trip, a lane-count mismatch, and the error for a bad letter.
+
+**Consequences:** Hand-written or tool-written `.vroads` files can model real junction markings. There are still no turn pockets, protected turn phases or Studio road editor.

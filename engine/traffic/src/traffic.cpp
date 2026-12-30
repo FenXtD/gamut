@@ -176,6 +176,17 @@ Result<RoadNetwork> parse_road_network(const json::Value& doc) {
         road.lanes_back = static_cast<std::uint32_t>(std::clamp<std::int64_t>(r["lanes_back"].as_int(1), 0, kU32));
         road.lane_width = r["lane_width"].as_float(3.5f);
         road.speed_limit = r["speed_limit"].as_float(13.9f);
+        // Lane arrows (ADR-1605): validate() checks the counts; a bad letter is a parse error.
+        for (const auto& [key, out] : {std::pair{"arrows", &road.arrows}, std::pair{"arrows_back", &road.arrows_back}}) {
+            const json::Value& list = r[key];
+            for (std::size_t k = 0; k < list.size(); ++k) {
+                const std::uint8_t bits = parse_turn_arrows(list[k].as_string());
+                if (!bits)
+                    return make_error(ErrorCode::ParseError, "road network: road " + std::to_string(i) + " " + key + " " + std::to_string(k) +
+                                                                 " needs letters l, s, r or u");
+                out->push_back(bits);
+            }
+        }
         const json::Value& shape = r["shape"];
         for (std::size_t k = 0; k < shape.size(); ++k) {
             const json::Value& p = shape[k];
@@ -231,6 +242,12 @@ json::Value road_network_to_json(const RoadNetwork& net) {
                 shape.push(std::move(q));
             }
             o.set("shape", std::move(shape));
+        }
+        for (const auto& [key, list] : {std::pair{"arrows", &r.arrows}, std::pair{"arrows_back", &r.arrows_back}}) {
+            if (list->empty()) continue;
+            json::Value a = json::Value::array();
+            for (const std::uint8_t bits : *list) a.push(format_turn_arrows(bits));
+            o.set(key, std::move(a));
         }
         roads.push(std::move(o));
     }
@@ -296,6 +313,14 @@ std::vector<std::string> validate(const RoadNetwork& net) {
         if (!(r.lane_width > 0.5f)) out.push_back(name + " lane width must be above 0.5 m");
         if (!(r.speed_limit > 0)) out.push_back(name + " speed limit must be positive");
         if (r.shape.size() > 1024) out.push_back(name + " has more than 1024 shape points");
+        if (!r.arrows.empty() && r.arrows.size() != r.lanes) out.push_back(name + " needs one arrow per lane (arrows)");
+        if (!r.arrows_back.empty() && r.arrows_back.size() != r.lanes_back) out.push_back(name + " needs one arrow per lane (arrows_back)");
+        for (const auto* list : {&r.arrows, &r.arrows_back})
+            for (const std::uint8_t bits : *list)
+                if (bits == 0 || bits > 15) {
+                    out.push_back(name + " has a lane with no arrow");
+                    break;
+                }
         bool finite = true;
         for (const Vec3& p : r.shape) finite = finite && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
         if (!finite) out.push_back(name + " has a non-finite shape point");
@@ -311,6 +336,29 @@ std::vector<std::string> validate(const RoadNetwork& net) {
             out.push_back("node " + std::to_string(i) + " has a non-finite position");
     }
     return out;
+}
+
+std::uint8_t parse_turn_arrows(std::string_view letters) noexcept {
+    std::uint8_t bits = 0;
+    for (const char ch : letters) {
+        switch (ch) {
+        case 'l': case 'L': bits |= kArrowLeft; break;
+        case 's': case 'S': bits |= kArrowStraight; break;
+        case 'r': case 'R': bits |= kArrowRight; break;
+        case 'u': case 'U': bits |= kArrowUTurn; break;
+        default: return 0;
+        }
+    }
+    return bits;
+}
+
+std::string format_turn_arrows(std::uint8_t arrows) {
+    std::string s;
+    if (arrows & kArrowLeft) s += 'l';
+    if (arrows & kArrowStraight) s += 's';
+    if (arrows & kArrowRight) s += 'r';
+    if (arrows & kArrowUTurn) s += 'u';
+    return s;
 }
 
 // ---- lane graph ----------------------------------------------------------------------------
@@ -568,12 +616,29 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
             const std::uint32_t in_road = list[pi].road;
             const auto& ins = arriving(in_road, n);
             const auto in_count = static_cast<std::uint32_t>(ins.size());
+            // Lane arrows (ADR-1605) of this approach, read at junctions of 3+ roads.
+            const Road& in_r = net.roads[in_road];
+            const auto& arrows = in_r.b == n ? in_r.arrows : in_r.arrows_back;
+            const bool arrowed = list.size() >= 3 && arrows.size() == in_count;
             for (const std::uint32_t in_lane : ins) {
                 for (const Incident& outgoing : list) {
-                    if (outgoing.road == in_road && !(dead_end && settings.u_turns_at_dead_ends)) continue;
+                    if (arrowed) {
+                        const Lane& from = g.lanes[in_lane];
+                        const std::uint8_t allowed = arrows[std::min<std::uint32_t>(from.index, in_count - 1)];
+                        std::uint8_t move = kArrowUTurn;
+                        if (outgoing.road != in_road) {
+                            const Vec3 fwd = safe_normalize(flat(from.points.back() - from.points[from.points.size() - 2]), {0, 0, 1});
+                            const float right = math::dot(outgoing.out, math::cross(fwd, kUp)); // driver's right, either hand
+                            const bool straight = math::dot(outgoing.out, fwd) > 0.0f && std::abs(right) < 0.5f;
+                            move = straight ? kArrowStraight : right > 0.0f ? kArrowRight : kArrowLeft;
+                        }
+                        if (!(allowed & move)) continue;
+                    } else if (outgoing.road == in_road && !(dead_end && settings.u_turns_at_dead_ends)) {
+                        continue;
+                    }
                     const auto& outs = leaving(outgoing.road, n);
                     if (outs.empty()) continue;
-                    if (settings.turn_lanes && list.size() >= 3 && in_count >= 2) {
+                    if (!arrowed && settings.turn_lanes && list.size() >= 3 && in_count >= 2) {
                         // Turn lanes (ADR-1452): which way this movement turns, seen from the
                         // approach (towards the kerb is right in right-hand traffic).
                         const Lane& from = g.lanes[in_lane];
