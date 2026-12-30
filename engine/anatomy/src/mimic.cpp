@@ -1973,7 +1973,7 @@ void add_eyes(Body& body, float eye_scale) {
     body.parts[0].index_count = std::uint32_t(body.indices.size());
     // ADR-1551: the palpebral conjunctiva is a deep wet pink; the old salmon read lavender under the
     // occlusion bands and the cool fill, a pale rim round the whole eye.
-    part("eye_socket", socket_idx, {0.50f, 0.16f, 0.15f, 1}, 0.32f);
+    part("eye_socket", socket_idx, {0.30f, 0.12f, 0.10f, 1}, 0.32f);
     // The tear film keeps the conjunctiva glossy (ADR-1509): a tighter highlight than bare tissue.
     part("eye_sclera", sclera, {0.86f, 0.83f, 0.78f, 1}, 0.14f);
     part("eye_iris", iris, {0.22f, 0.13f, 0.06f, 1}, 0.4f);

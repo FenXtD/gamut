@@ -1051,7 +1051,9 @@ and animation export.
 
 - Eyelashes are lid-margin ribbons (160 per eye, double-sided, fixed dark colour), stuck into
   clumps of 3-7 whose tips converge onto the clump's middle lash, with the back row joining the
-  front row's clumps and about one lash in sixteen a crossing stray (ADR-1532); the
+  front row's clumps and about one lash in sixteen a crossing stray (ADR-1532). Since ADR-1571 the
+  upper rows start at the lacrimal punctum, the inner lashes are about 5 mm and stand upright, and
+  the clumps are tighter; the
   tear line and caruncle are simple geometry; no plica. The eye occlusion
   fades in three steps (three translucent bands), not continuously.
 - Brows are 650 opaque strands each with a fixed shape and density; no brow styles yet. The eye-look shapes

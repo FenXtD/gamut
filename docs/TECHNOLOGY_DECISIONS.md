@@ -17204,3 +17204,36 @@ Evidence:
 - `editor/src/studio_character.cpp` compiles.
 
 Consequences: Random and heritage looks still pick from the six reference colours, and their positions on the square are approximate. Dye, ombre, highlights and per-region colour from MetaHuman's hair overrides are not modelled; the existing grey, roots and tips groom controls remain.
+
+### ADR-1571: Shorter inner lashes, a narrower fan, tighter clumps and a shadowed waterline
+
+Status: Accepted
+
+Context: In a 9 cm close-up of the leading_female eye under the portrait light, the upper lashes fanned out radially like a spiky insect's legs. The inner lashes swept across toward the nose and started beside the caruncle. The lashes read as evenly spaced black pins rather than clustered strands, and a bright magenta tube ran round the opening. Causes:
+- The upper length profile was 7 mm at the inner corner, 8.8 mm just past mid-lid and 5.3 mm at the outer corner. On real lids the inner lashes are the shortest, about 4-5 mm.
+- The rows started a tenth of the way along the lid. Real lashes stop at the lacrimal punctum, about a sixth of the way along.
+- The fan, (a − 0.45)·0.55 rad, tilted the inner lashes toward the nose.
+- The upper clump pull was 0.55-0.8 of the way to the clump leader.
+- The palpebral conjunctiva (the `eye_socket` part, ADR-1551) was a saturated (0.50, 0.16, 0.15). It shows in the gap between the lids and the eyeball, where a real eye shows a thin waterline in the lashes' shadow.
+
+Decision:
+- The upper lash length is 3.5 mm + 5.3 mm·sin(π·a^0.9), which gives about 5.6 mm at the inner end of the row, 8.5 mm just past mid-lid and 4 mm at the outer corner.
+- The upper rows start at a = 0.15 (front row) and 0.19 (back row).
+- The fan is (a − 0.3)·0.3 rad, so the inner lashes stand upright.
+- The upper clump pull is 0.7-0.9.
+- The conjunctiva's base colour is (0.30, 0.12, 0.10).
+- The lash counts and topology are unchanged.
+
+Alternatives considered:
+- Fitting the lids tighter to the eyeball to close the gap. That is the real fix for the visible lining, but it touches the lid fit that every expression and the 30° gaze test rely on.
+- More lashes. That would change the vertex and index counts that tests and LODs pin.
+
+Evidence: Close-up renders before and after (`hair=none size=4096 dist=0.09 tx=0.032 ty=-0.005 yaw=10 light=portrait`) show:
+- the inner corner clear of lashes;
+- the lashes standing up from the lid rather than sweeping across to the nose;
+- visible clusters with converging tips;
+- the rim reading as a darker, muted waterline instead of a bright magenta band.
+
+`gamut_anatomy_tests` passes.
+
+Consequences: The waterline is still a separate lining seen through a gap rather than a wet lid margin pressed against the eye, and it still takes a slight lavender cast under the cool fill. Lashes remain uniform black ribbons with no per-lash colour or translucency.

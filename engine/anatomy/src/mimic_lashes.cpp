@@ -3,7 +3,7 @@
 // anterior lid margin: the root sits just outside the lid-opening rim, the lash leaves along a
 // mix of the eyeball's outward radial and the lid's "away from the opening" direction, curls
 // away from the opening, fans out toward the lateral canthus and gathers into small clumps.
-// Lengths follow the usual adult profile (upper 6-10.5 mm, longest past mid-lid; lower 3-6 mm).
+// Lengths follow the usual adult profile (upper about 4.5-10 mm, shortest at the inner corner and longest just past mid-lid, ADR-1571; lower 3-6 mm).
 // The layout is a fixed pseudo-random pattern, so topology and UVs are the same on every body.
 // Everything is expressed in the frame (tangent along the rim, eyeball radial, lid direction)
 // and regrown from the moved rim in expressions, so a blink turns the lashes with the lid.
@@ -121,7 +121,9 @@ const std::array<std::vector<Lash>, 2>& layout() {
                     const float a = l.at;
                     float len;
                     if (arc == 0) {
-                        len = 0.0050f + 0.0038f * std::sin(3.14159f * std::pow(a, 0.75f));
+                        // ADR-1571: about 5 mm at the inner corner, 8.5 mm just past mid-lid and 4 mm at the
+                        // outer corner (was 7, 8.8 and 5.3 mm: the inner lashes reached across to the nose).
+                        len = 0.0035f + 0.0053f * std::sin(3.14159f * std::pow(a, 0.9f));
                         // Forward out of the lid, then a strong upward curl over the outer half
                         // (the radial at the upper margin already tilts up ~30 degrees).
                         l.lift = 0.0f + clump_lift + 0.10f * (frand(s) - 0.5f);
@@ -132,11 +134,11 @@ const std::array<std::vector<Lash>, 2>& layout() {
                         l.curl = 0.25f + 0.15f * (frand(s) - 0.5f);
                     }
                     l.length = len * len_scale * (0.82f + 0.36f * frand(s));
-                    l.lean = (a - 0.45f) * 0.55f + clump_lean;
+                    l.lean = (a - 0.3f) * 0.3f + clump_lean; // ADR-1571: a narrower fan, inner lashes upright (was (a - 0.45) * 0.55)
                     l.row = row;
                     l.width = arc == 0 ? 0.00013f : 0.00007f;
                     l.leader = leader;
-                    l.pull = (arc == 0 ? 0.55f : 0.35f) + 0.25f * frand(s);
+                    l.pull = (arc == 0 ? 0.70f : 0.35f) + 0.20f * frand(s); // ADR-1571: upper clumps tighter (was 0.55)
                     if (frand(s) < 0.0625f) l.lean += (frand(s) - 0.5f) * 0.6f, l.pull = 0;
                     v.push_back(l);
                 }
@@ -153,8 +155,10 @@ const std::array<std::vector<Lash>, 2>& layout() {
                 for (std::size_t i = first; i < v.size(); ++i)
                     if (v[i].leader == int(i)) v[i].pull = 0;
             };
-            add_row(0, kUpperFront, 0.10f, 0.97f, 0.0006f, 1.0f, false);
-            add_row(0, kUpperBack, 0.16f, 0.94f, 0.0009f, 0.85f, true);
+            // ADR-1571: the lash rows start at the lacrimal punctum, about a sixth of the way along the
+            // lid (was a tenth: lashes grew on the caruncle side of it).
+            add_row(0, kUpperFront, 0.15f, 0.97f, 0.0006f, 1.0f, false);
+            add_row(0, kUpperBack, 0.19f, 0.94f, 0.0009f, 0.85f, true);
             add_row(1, kLower, 0.22f, 0.94f, 0.0006f, 1.0f, false);
         }
         return out;

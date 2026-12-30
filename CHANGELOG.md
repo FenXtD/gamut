@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC: upper eyelashes are shorter at the inner corner, start at the punctum, fan less and clump tighter, and the lining seen between the lids and the eye is a shadowed waterline instead of bright magenta (ADR-1571).
 - MIMIC: hair colour can be picked as natural pigment on a MetaHuman-style melanin × redness square in the Character Creator, using eumelanin and pheomelanin absorption (`hair_color_from_pigment`, ADR-1570).
 - Character Creator: a MetaHuman-style Blend card blends up to three presets, snapshots or random people per face region on a triangle of handles, and a Design tools card offers symmetrise, flip, caricature, re-roll and child-of-two, which were only available from the CLI before (ADR-1568).
 - MIMIC: the hairline is irregular and differs left to right, fibres in a lock wander and cross by 1-3 mm, and flyaways arc 6-30 mm off the hair mass (ADR-1569).
