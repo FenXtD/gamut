@@ -170,7 +170,7 @@ Result<text_search::ReplaceReport> Editor::replace_in_project(std::vector<std::s
 }
 
 Status Editor::open_find_result(const text_search::Match& m) {
-    if (script_editor_supports(m.file)) return open_script(m.file, static_cast<int>(m.line), static_cast<int>(m.column));
+    if (script_editor_supports(m.file)) return open_script(m.file, static_cast<int>(m.line), static_cast<int>(m.character));
     if (db_) {
         std::string rel = m.file;
         if (rel.starts_with("assets/")) rel = rel.substr(7);
@@ -181,7 +181,7 @@ Status Editor::open_find_result(const text_search::Match& m) {
             return {};
         }
     }
-    return open_in_code_editor(m.file, static_cast<int>(m.line), static_cast<int>(m.column));
+    return open_in_code_editor(m.file, static_cast<int>(m.line), static_cast<int>(m.character));
 }
 
 void Editor::draw_find_in_files() {
@@ -304,7 +304,7 @@ void Editor::draw_find_in_files() {
                     const std::string row = std::format("{:>5}: {}###m{}", m.line, shown, k);
                     if (ImGui::Selectable(row.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick))
                         if (auto st = open_find_result(m); !st) notify(st.error().message, true);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s:%u:%u", m.file.c_str(), m.line, m.column);
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s:%u:%u", m.file.c_str(), m.line, m.character);
                 }
                 ImGui::TreePop();
             }

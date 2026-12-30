@@ -670,6 +670,10 @@ Match make_match(std::string_view file, std::uint32_t line_no, std::string_view 
     m.file = std::string(file);
     m.line = line_no;
     m.column = static_cast<std::uint32_t>(pos + 1);
+    std::uint32_t chars = 0;
+    for (std::size_t i = 0; i < pos && i < line.size(); ++i)
+        if ((static_cast<unsigned char>(line[i]) & 0xC0) != 0x80) ++chars;
+    m.character = chars + 1;
     m.length = static_cast<std::uint32_t>(len);
     if (line.size() <= kContext) {
         m.text = std::string(line);

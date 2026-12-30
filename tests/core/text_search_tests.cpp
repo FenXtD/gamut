@@ -504,3 +504,35 @@ TEST_CASE("text search: [[:alpha:]], [[:upper:]] and \\p{L} know every script (A
     CHECK(first("ǅemal", re("\\p{Lt}")) == "ǅ");
     CHECK_FALSE(ts::find_in_text("x", re("\\p{Klingon}")).ok()); // not a property
 }
+
+TEST_CASE("text search: character columns count code points, byte columns bytes (ADR-1531)") {
+    const std::string text = "-- caf\xC3\xA9 \xE6\x97\xA5\xE6\x9C\xAC health\n\theal \xF0\x9F\x98\x80 heal\nheal\n";
+    auto m = ts::find_in_text(text, query("heal"), "s.luau");
+    REQUIRE(m.ok());
+    REQUIRE(m->size() == 4);
+    // "-- café 日本 " is 11 characters and 3 + 5 + 1 + 6 + 1 = 16 bytes.
+    CHECK((*m)[0].column == 17);
+    CHECK((*m)[0].character == 12);
+    // A tab is one character; the emoji is one character and four bytes.
+    CHECK((*m)[1].column == 2);
+    CHECK((*m)[1].character == 2);
+    CHECK((*m)[2].column == 12);
+    CHECK((*m)[2].character == 9);
+    CHECK(text.substr(text.find('\n') + 1 + (*m)[2].column - 1, 4) == "heal");
+    CHECK((*m)[3].column == 1);
+    CHECK((*m)[3].character == 1);
+    // Regular expressions report the same columns.
+    auto o = query("h[e]al");
+    o.regex = true;
+    auto r = ts::find_in_text(text, o, "s.luau");
+    REQUIRE(r.ok());
+    REQUIRE(r->size() == 4);
+    CHECK((*r)[0].character == 12);
+    CHECK((*r)[2].character == 9);
+    // Invalid UTF-8 bytes count one character each.
+    auto bad = ts::find_in_text(std::string("\xFF\xFEheal"), query("heal"));
+    REQUIRE(bad.ok());
+    REQUIRE(bad->size() == 1);
+    CHECK(bad->front().column == 3);
+    CHECK(bad->front().character == 3);
+}

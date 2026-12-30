@@ -110,7 +110,7 @@ Edit > Find in Files (Ctrl+Shift+F) searches every text file of the project: scr
 
 Replace All rewrites every listed match after asking first. With a regular expression, `$1` and `$&` in the replacement insert a group or the whole match. Scripts with unsaved edits in the Script Editor and the open scene with unsaved changes are skipped (save them and replace again); the open scene without changes is reopened from the rewritten file. The `.gamut` and `build` folders, dot folders, binary files and files over 8 MiB are not searched, and one search stops at 5,000 matches.
 
-From a terminal, `gamut find <project> <text>` prints the same matches as `file:line:column: text` (exit code 0 with matches, 1 without, 2 on an error). `--regex`, `--case`, `--word`, `--include "*.luau"` and `--max N` work as in the panel, and `--json` prints them as JSON. `--replace TEXT` shows what would change; add `--write` to rewrite the files.
+From a terminal, `gamut find <project> <text>` prints the same matches as `file:line:column: text`, where the column counts characters as code editors do (a tab, an accented letter, a CJK character or an emoji is one; `--json` gives both `character` and the byte `column`) (exit code 0 with matches, 1 without, 2 on an error). `--regex`, `--case`, `--word`, `--include "*.luau"` and `--max N` work as in the panel, and `--json` prints them as JSON. `--replace TEXT` shows what would change; add `--write` to rewrite the files.
 
 ### Debugging scripts
 

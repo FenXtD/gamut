@@ -16436,3 +16436,17 @@ Alternatives considered: MSAA off on integrated GPUs; thin alpha-tested cards fl
 Evidence: `device msaa: integrated desktop GPUs get at most 2x MSAA (ADR-1530)` in tests/render/device_class_tests.cpp checks UHD 620, Iris Xe (8x preset), Renoir and the Steam Deck at 2, that 2 and 1 are kept, and that Mali, Adreno, GTX 1650, Arc B580, llvmpipe and Apple M1 keep 4. The bandwidth saving follows from the target sizes; frame times on a physical integrated GPU were not measured here.
 
 Consequences: Low on an integrated desktop GPU has slightly softer foliage coverage than on a phone, in exchange for half the multisample traffic. `gamut run --msaa 4` restores 4x. Studio's viewport keeps the tier preset.
+
+### ADR-1531: Find in Files columns count characters
+
+Status: Accepted
+
+Context: `text_search::Match::column` was a 1-based byte offset into the UTF-8 line. Studio passed it to its Script Editor, whose `TextEditor::DocPos` index counts glyphs, and to external editors (`code -g file:line:column`, Zed, Sublime), which count characters, so on a line with accented letters, CJK text or emoji the cursor landed to the right of the match. The `gamut find` output showed the same byte numbers, unlike what an editor's status bar shows for that spot. KNOWN_LIMITATIONS listed "columns count UTF-8 bytes".
+
+Decision: `Match` gains `character`, the 1-based column in Unicode code points (a tab and each invalid UTF-8 byte count one), computed in `make_match` for plain and regex searches alike. `column` keeps its byte meaning, since Replace, highlighting and callers slice the line with it. Studio's Find in Files opens the Script Editor or code editor at `character` and shows it in the result tooltip; `gamut find` prints `file:line:character: text`, and `--json` adds a `character` field next to the unchanged byte `column`. On ASCII lines both numbers are the same, so existing output does not change there.
+
+Alternatives considered: Changing `column` itself to characters; Replace and every caller that slices by it would need converting back, and JSON consumers of the byte offset would break. UTF-16 code units (what VS Code and LSP count internally); they differ from code points only after characters outside the Basic Multilingual Plane, Studio's editor counts code points, and VS Code's `-g` accepts code-point columns for everything in the BMP. Grapheme clusters; editors other than Studio do not count them either.
+
+Evidence: `text search: character columns count code points, byte columns bytes (ADR-1531)` in tests/core/text_search_tests.cpp checks a line with `café` and `日本` (byte column 17, character 12), a tab and a four-byte emoji, that the byte column still slices the match out of the text, a regular expression giving the same characters, and invalid bytes counting one each; the earlier text search cases are unchanged (`gamut_core_tests -tc="*text search*"` 15/15).
+
+Consequences: Jumping from a result lands on the match in Studio and external editors on non-ASCII lines. Characters built from a base letter and combining marks count as several, and emoji count one where UTF-16 editors count two.

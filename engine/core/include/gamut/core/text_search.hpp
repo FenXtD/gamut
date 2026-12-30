@@ -37,6 +37,9 @@ struct Match {
     std::string file;         // relative to the searched folder, '/' separators
     std::uint32_t line{0};    // 1-based
     std::uint32_t column{0};  // 1-based, in bytes of the UTF-8 line
+    // 1-based, in Unicode code points (characters) of the line, as text editors count columns
+    // (ADR-1531); equal to `column` on ASCII lines. Invalid UTF-8 bytes count one each.
+    std::uint32_t character{0};
     std::uint32_t length{0};  // bytes
     std::string text;         // the whole line (cut to 400 bytes around the match when longer)
     std::uint32_t text_offset{0}; // where the match starts in `text`

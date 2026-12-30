@@ -3897,7 +3897,8 @@ int cmd_ci(const std::vector<std::string>& a) {
     return 0;
 }
 
-// Find in files (ADR-1144): grep-style results (path:line:column: text), exit 0 when something
+// Find in files (ADR-1144): grep-style results (path:line:column: text; the column counts
+// characters, ADR-1531, and --json also gives the byte column), exit 0 when something
 // matched, 1 when nothing did, 2 on errors.
 // Asset size audit (ADR-1145): what each asset adds to an export and which assets nothing uses.
 int cmd_size(const std::vector<std::string>& a) {
@@ -4024,6 +4025,7 @@ int cmd_find(const std::vector<std::string>& a) {
             v.set("file", json::Value(m.file));
             v.set("line", json::Value(static_cast<double>(m.line)));
             v.set("column", json::Value(static_cast<double>(m.column)));
+            v.set("character", json::Value(static_cast<double>(m.character)));
             v.set("length", json::Value(static_cast<double>(m.length)));
             v.set("text", json::Value(m.text));
             arr.push(std::move(v));
@@ -4036,7 +4038,7 @@ int cmd_find(const std::vector<std::string>& a) {
         out.set("lines_skipped", json::Value(static_cast<double>(r->lines_skipped)));
         std::printf("%s\n", json::stringify(out, true).c_str());
     } else {
-        for (const auto& m : r->matches) std::printf("%s:%u:%u: %s\n", m.file.c_str(), m.line, m.column, m.text.c_str());
+        for (const auto& m : r->matches) std::printf("%s:%u:%u: %s\n", m.file.c_str(), m.line, m.character, m.text.c_str());
         std::fprintf(stderr, "%zu match%s in %zu of %zu files%s\n", r->matches.size(), r->matches.size() == 1 ? "" : "es",
                      r->files_matched, r->files_searched, r->truncated ? " (stopped at --max)" : "");
     }
