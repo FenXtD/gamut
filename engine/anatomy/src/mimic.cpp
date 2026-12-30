@@ -3319,8 +3319,8 @@ void apply_sculpt(const Asset& A, const std::array<std::array<float, 3>, kSculpt
             const float t = std::max(d - core, 0.0f) / (r - core), w = (1 - t * t) * (1 - t * t) * head_w(p);
             D[p] = D[p] + off_mm * (mm * w);
             for (std::uint32_t e = A.tri_start[p]; e < A.tri_start[p + 1]; ++e)
-                for (std::uint32_t k = 0; k < 3; ++k) {
-                    const std::uint32_t v = A.map[A.tri[3 * A.tri_of[e] + k]];
+                for (std::uint32_t corner = 0; corner < 3; ++corner) {
+                    const std::uint32_t v = A.map[A.tri[3 * A.tri_of[e] + corner]];
                     if (v == p) continue;
                     const float nd = d + math::length(P[v] - P[p]);
                     if (nd < r && nd < dist[v]) {
