@@ -497,13 +497,15 @@ private:
     struct PendingShader; // a surface-shader compile on a worker job
     std::unordered_map<Uuid, std::shared_ptr<PendingShader>, UuidHash> pending_shaders_;
     std::unique_ptr<jobs::Counter> shader_jobs_{std::make_unique<jobs::Counter>()};
-    // Built-in terrain, eye and wrinkle shaders compiled on a worker as soon as asynchronous
+    // Built-in terrain, eye, wrinkle and foliage impostor (ADR-1541) shaders compiled on a worker as soon as asynchronous
     // loading starts (ADR-1537), so their first use creates the GPU object instead of compiling.
     struct PendingBuiltin;
-    enum BuiltinShader : std::size_t { kBuiltinTerrain, kBuiltinEye, kBuiltinWrinkles, kBuiltinCount };
+    enum BuiltinShader : std::size_t { kBuiltinTerrain, kBuiltinEye, kBuiltinWrinkles, kBuiltinImpostor, kBuiltinCount };
     std::array<std::shared_ptr<PendingBuiltin>, kBuiltinCount> builtin_compiles_{};
     void warm_builtin_shaders();
     [[nodiscard]] Result<rhi::ShaderHandle> builtin_fragment(BuiltinShader which, std::string_view code, const char* name);
+    // The prewarmed program when there is one, else compiled now; with its vertex shaders.
+    [[nodiscard]] Result<SurfaceShaderObjects> builtin_program(BuiltinShader which, std::string_view code, const char* name);
     void wait_shader_compiles();
     bool install_compiled_shaders(); // pump(): true when a shader arrived
     void install_shader(const Uuid& uuid, const std::string& path, const std::string& code, Result<SurfaceShaderProgram> program);

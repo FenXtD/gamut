@@ -1211,6 +1211,7 @@ void GpuAssetCache::warm_builtin_shaders() {
     if (!terrain_shader_) start(kBuiltinTerrain, std::string(terrain::terrain_surface_code(arrays)), "terrain");
     if (!eye_shader_) start(kBuiltinEye, std::string(eye_surface_code()), "eye");
     if (!wrinkle_shader_ && arrays) start(kBuiltinWrinkles, std::string(wrinkle_surface_code()), "wrinkles");
+    if (!impostor_shader_) start(kBuiltinImpostor, std::string(render::impostor_surface_code()), "impostor"); // ADR-1541
 }
 
 Result<rhi::ShaderHandle> GpuAssetCache::builtin_fragment(BuiltinShader which, std::string_view code, const char* name) {
@@ -1225,6 +1226,21 @@ Result<rhi::ShaderHandle> GpuAssetCache::builtin_fragment(BuiltinShader which, s
         return objects->fragment;
     }
     return create_surface_fragment(ctx_->device(), code, name);
+}
+
+Result<SurfaceShaderObjects> GpuAssetCache::builtin_program(BuiltinShader which, std::string_view code, const char* name) {
+    std::shared_ptr<PendingBuiltin> p = std::move(builtin_compiles_[which]);
+    builtin_compiles_[which].reset();
+    if (p && !p->done.load(std::memory_order_acquire) && jobs_) jobs_->wait(*shader_jobs_);
+    Result<SurfaceShaderProgram> program = make_error(ErrorCode::Pending, "compiling");
+    if (p && p->done.load(std::memory_order_acquire) && p->code == code) {
+        ++builtin_prewarmed_;
+        program = std::move(p->program);
+    } else {
+        program = compile_surface_program(code, name, ctx_->device().capabilities().backend);
+    }
+    if (!program) return std::move(program).error();
+    return create_surface_program(ctx_->device(), *program, name);
 }
 
 struct GpuAssetCache::PendingShader {
@@ -1547,9 +1563,7 @@ const GpuAssetCache::Impostor* GpuAssetCache::impostor(const scene::MeshRenderer
         return nullptr;
     };
     if (!impostor_shader_) {
-        auto program = compile_surface_program(render::impostor_surface_code(), "impostor", ctx_->device().capabilities().backend);
-        if (!program) impostor_shader_ = Result<SurfaceShaderObjects>(std::move(program).error());
-        else impostor_shader_ = create_surface_program(ctx_->device(), *program, "impostor");
+        impostor_shader_ = builtin_program(kBuiltinImpostor, render::impostor_surface_code(), "impostor"); // ADR-1541
         if (!*impostor_shader_) GAMUT_LOG_ERROR("render", "built-in impostor shader: {}", impostor_shader_->error().message);
     }
     if (!*impostor_shader_ || !(*impostor_shader_)->vertex) return fail("the impostor shader is unavailable");

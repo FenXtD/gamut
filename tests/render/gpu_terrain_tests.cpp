@@ -383,13 +383,14 @@ TEST_CASE("gpu: foliage beyond its impostor distance draws baked octahedral card
         s.world().get<terrain::FoliageComponent>(bushes)->impostor_distance = 5.0f;
         const Frame first = draw(s, async_cache);
         // The terrain shader was compiled on a worker when async loading began (ADR-1537); the
-        // first draw only created the GPU object from it.
-        CHECK(async_cache.builtin_shaders_prewarmed() == 1u);
+        // first draw only created the GPU object from it. So was the impostor bake's (ADR-1541).
+        CHECK(async_cache.builtin_shaders_prewarmed() >= 1u);
         CHECK(first.stats.foliage_instances == rt->instances);
         CHECK(first.stats.foliage_impostors <= rt->instances);
         if (async_cache.impostor_bakes_pending() == 1u) CHECK(first.stats.foliage_impostors == 0u);
         async_cache.finish_loads();
         const Frame later = draw(s, async_cache);
+        CHECK(async_cache.builtin_shaders_prewarmed() == 2u);
         CHECK(async_cache.impostor_bakes_pending() == 0u);
         CHECK(async_cache.impostor_bakes() == 1u);
         CHECK(later.stats.foliage_impostors == rt->instances);

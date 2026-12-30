@@ -16630,3 +16630,18 @@ scalp and groom cases pass.
 Consequences: Hair covers more of the side and back of the head, so card counts rise slightly.
 The ear measurement relies on the template's dense ear mesh; bodies without it fall back to
 the old lateral-extreme estimate.
+
+### ADR-1541: Prewarm the foliage impostor shader
+
+Status: Accepted
+
+Context: ADR-1537 moved the built-in terrain, eye and wrinkle shader compiles to a worker when asynchronous loading starts, but the foliage impostor shader, which has a vertex function, still compiled on the render thread at the first impostor bake. KNOWN_LIMITATIONS listed it as the exception.
+
+Decision: `warm_builtin_shaders()` also starts the impostor program, and a new `GpuAssetCache::builtin_program()` returns the full program objects (fragment and vertex variants) from the prewarmed compile when its code matches, or compiles in place otherwise. The impostor bake uses it.
+
+Alternatives considered: compiling the impostor shader only when a scene has foliage with an impostor distance was rejected because the compile runs at Background priority and the check would need the scene before loading starts; baking impostors offline is a larger change.
+
+Evidence: tests/render/gpu_terrain_tests.cpp checks that two built-in shaders (terrain and impostor) were prewarmed after the asynchronous impostor bake.
+
+Consequences: The first foliage impostor bake no longer compiles on the render thread; scenes without foliage spend one more Background compile when asynchronous loading starts.
+
