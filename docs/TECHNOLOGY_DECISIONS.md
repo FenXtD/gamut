@@ -16484,3 +16484,16 @@ Consequences: Lash topology, vertex counts and UVs are unchanged; lash shapes ch
 body. The occlusion band is wider, so on very round eyes looking up the shade covers a little more
 of the iris.
 
+### ADR-1533: game.max_fps retargets dynamic resolution
+
+Status: Accepted
+
+Context: The `game.max_fps` console variable (ADR-1003) changed the player's frame cap, but dynamic resolution (ADR-0045) kept measuring frames against the project's `target_fps`. Lowering the cap to 30 on a weak laptop therefore left the render scale shrinking towards its minimum to chase 60 fps that the cap no longer allowed, and raising it left the scale tuned for the old rate. KNOWN_LIMITATIONS listed it.
+
+Decision: `render::DynamicResolution::set_target_frame_ms` replaces the frame-time target, keeps the current scale and restarts the smoothing and the grow/shrink counters; it ignores non-finite and non-positive values. The player's `game.max_fps` handler calls it with `1000 / fps`, or with the project's `target_fps` when the cap goes back to 0. Dynamic resolution still exists only when the project sets `target_fps` above 0 and the run is interactive.
+
+Alternatives considered: Rebuilding the controller with `emplace` as tier changes do; it resets the scale to the maximum, a visible jump. Leaving the target alone and documenting it; the scale then fights the cap on exactly the slow machines that lower it.
+
+Evidence: `dynamic resolution: a new frame-time target keeps the scale and restarts smoothing (ADR-1533)` in tests/render/quality_settings_tests.cpp drives 25 ms frames at a 60 fps target until the scale drops, retargets to 30 fps, checks the scale is kept and the average cleared, that the same frames then grow the scale back, and that 0, negative and NaN targets are ignored. The console path compiles in the player; it was not exercised interactively here.
+
+Consequences: `game.max_fps 30` on a slow machine lets the image climb back to full resolution once 30 fps is held. A project with `target_fps` 0 gets no dynamic resolution from the console variable.

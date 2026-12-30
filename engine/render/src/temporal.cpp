@@ -63,6 +63,14 @@ void DynamicResolution::reset(float scale) noexcept {
     cooldown_ = 0;
 }
 
+void DynamicResolution::set_target_frame_ms(float ms) noexcept {
+    if (!std::isfinite(ms) || ms <= 0.0f) return;
+    settings_.target_frame_ms = ms;
+    average_ = 0.0f;
+    good_frames_ = 0;
+    cooldown_ = 0;
+}
+
 float DynamicResolution::update(float frame_ms) noexcept {
     if (!std::isfinite(frame_ms) || frame_ms <= 0.0f) return scale_;
     frame_ms = std::min(frame_ms, settings_.target_frame_ms * 10.0f); // hitches must not collapse the scale

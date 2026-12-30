@@ -48,6 +48,10 @@ public:
     [[nodiscard]] float smoothed_frame_ms() const noexcept { return average_; }
     [[nodiscard]] const DynamicResolutionSettings& settings() const noexcept { return settings_; }
     void reset(float scale) noexcept;
+    // A new frame-time target (ADR-1533: `game.max_fps` from the console). Keeps the current
+    // scale and restarts the smoothing, so the next frames measure against the new target.
+    // Non-finite or non-positive values are ignored.
+    void set_target_frame_ms(float ms) noexcept;
 
 private:
     DynamicResolutionSettings settings_;

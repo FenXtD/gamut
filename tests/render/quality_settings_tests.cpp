@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "doctest.h"
+#include "gamut/render/temporal.hpp"
+#include <limits>
 #include "gamut/render/scene_renderer.hpp"
 
 #include <cmath>
@@ -53,4 +55,29 @@ TEST_CASE("quality tiers: sanitized clamps hostile values") {
     CHECK(s.sanitized().render_scale == 2.0f);
     s.render_scale = 0.01f;
     CHECK(s.sanitized().render_scale == 0.25f);
+}
+
+TEST_CASE("dynamic resolution: a new frame-time target keeps the scale and restarts smoothing (ADR-1533)") {
+    gamut::render::DynamicResolutionSettings s;
+    s.target_frame_ms = 1000.0f / 60.0f;
+    s.min_scale = 0.5f;
+    s.max_scale = 1.0f;
+    gamut::render::DynamicResolution dr(s, 1.0f);
+    // 25 ms frames are too slow for 60 fps: the scale drops.
+    for (int i = 0; i < 40; ++i) (void)dr.update(25.0f);
+    const float lowered = dr.scale();
+    CHECK(lowered < 1.0f);
+    // Retarget to 30 fps (game.max_fps 30): the scale is kept, then 25 ms frames are fast enough
+    // and it grows back.
+    dr.set_target_frame_ms(1000.0f / 30.0f);
+    CHECK(dr.settings().target_frame_ms == doctest::Approx(33.333f).epsilon(0.001));
+    CHECK(dr.scale() == lowered);
+    CHECK(dr.smoothed_frame_ms() == 0.0f);
+    for (int i = 0; i < 400; ++i) (void)dr.update(25.0f);
+    CHECK(dr.scale() > lowered);
+    // Invalid targets are ignored.
+    dr.set_target_frame_ms(0.0f);
+    dr.set_target_frame_ms(-5.0f);
+    dr.set_target_frame_ms(std::numeric_limits<float>::quiet_NaN());
+    CHECK(dr.settings().target_frame_ms == doctest::Approx(33.333f).epsilon(0.001));
 }

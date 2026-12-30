@@ -850,6 +850,10 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             frame_cap = frame_cap_allowed && fps > 0;
             frame_period = frame_cap ? 1.0 / static_cast<double>(fps) : 0.0;
             frame_begin = platform::Platform::seconds();
+            // ADR-1533: dynamic resolution holds the new rate (0 returns to the project's).
+            if (dynamic_resolution)
+                dynamic_resolution->set_target_frame_ms(fps > 0 ? 1000.0f / static_cast<float>(fps)
+                                                                : 1000.0f / static_cast<float>(target_fps));
         });
     }
     const cvar::Var* show_fps = cvars.add_bool("r.show_fps", false, "draw frames per second in the corner").value_or(nullptr);
