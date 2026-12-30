@@ -62,7 +62,9 @@ Entity instantiate_model(scene::Scene& scene, const Uuid& model_uuid, const Cook
         if (node.light >= 0) scene.world().add<scene::LightComponent>(e, light_component(model.lights[static_cast<std::size_t>(node.light)]));
         if (node.camera >= 0) {
             auto& cam = scene.world().add<scene::CameraComponent>(e, camera_component(model.cameras[static_cast<std::size_t>(node.camera)]));
-            cam.primary = std::exchange(take_primary, false);
+            // Orthographic cameras still select the 2D view (ADR-0954), so only a perspective one
+            // takes over a 3D scene.
+            if (cam.projection == scene::CameraComponent::Projection::Perspective) cam.primary = std::exchange(take_primary, false);
         }
         if (node.meshes.empty()) continue;
         auto add_mesh = [&](Entity target, std::uint32_t mi) {

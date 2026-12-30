@@ -16796,6 +16796,8 @@ Evidence: the `model_scene_objects` instantiation test now expects exactly one p
 
 Consequences: dropping a camera-carrying model into an empty scene now changes what Play shows. Imported aspect ratios are still ignored (the camera uses the window's aspect, with no letterbox).
 
+Follow-up: only perspective cameras are made primary. An orthographic primary CameraComponent still selects the 2D sprite view in `scene_view_mode` (ADR-0954), so an imported orthographic camera taking over would have switched a 3D scene to the 2D path; such cameras stay non-primary.
+
 ### ADR-1550: String Tables flags missing plural forms per language
 
 Status: Accepted
@@ -16833,4 +16835,3 @@ goes from about RGB 150, 125, 135 to a pink band, with the occlusion's shade on 
 kept. The eye, socket, LOD and export tests pass (31 cases).
 
 Consequences: Exports and LODs carry the new colour. The lining is still one flat colour.
-
