@@ -88,7 +88,7 @@ A `.vgraph` file is a script made of nodes instead of text (Assets > New Visual 
 
 ### Background tasks
 
-When Studio works in the background (importing assets, checking the project, baking lighting, exporting, creating a diagnostics bundle, running tests, pulling or pushing), the status bar at the bottom shows what it is doing, or "N background tasks" when several run at once. Click it to see each task with how long it has run and, for imports, a progress bar. Show opens the panel or dialog of the task; Cancel stops imports and test runs.
+When Studio works in the background (importing assets, checking the project, baking lighting, exporting, creating a diagnostics bundle, running tests, pulling or pushing), the status bar at the bottom shows what it is doing, or "N background tasks" when several run at once. Click it to see each task with how long it has run and, for imports and exports, a progress bar. Show opens the panel or dialog of the task; Cancel stops imports, test runs, the project check, a lighting bake and an export that has not started writing. Under "Recently finished" each task that ended says how: Done, Failed or Cancelled, with its result (for example "2 passed, 1 failed", "3 imported, 1 failed" or the error), and the status bar shows the latest one for a few seconds ("Failed: Running tests").
 
 ### Notifications
 

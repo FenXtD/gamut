@@ -54,6 +54,7 @@ void Editor::poll_lighting_bake() {
     if (!r) {
         bake_error_ = r.error().message;
         notify("Bake Lighting failed: " + bake_error_, true);
+        set_task_outcome(BackgroundTaskKind::LightingBake, BackgroundTaskOutcome::Failed, bake_error_);
         return;
     }
     for (const auto& w : r->warnings) GAMUT_LOG_WARN("editor", "bake lighting: {}", w);
@@ -62,9 +63,11 @@ void Editor::poll_lighting_bake() {
     if (auto st = fs::write_atomic(bake_target_path_, render::encode_lightmap_file(r->file)); !st) {
         bake_error_ = st.error().message;
         notify("Bake Lighting could not write " + bake_target_ + ": " + bake_error_, true);
+        set_task_outcome(BackgroundTaskKind::LightingBake, BackgroundTaskOutcome::Failed, "could not write " + bake_target_ + ": " + bake_error_);
         return;
     }
     last_bake_ = std::move(r).value();
+    set_task_outcome(BackgroundTaskKind::LightingBake, BackgroundTaskOutcome::Done, "Baked into " + bake_target_);
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - bake_started_at_).count();
     if (scene_path_ != bake_scene_ || play_state_ != PlayState::Editing) {
         notify(std::format("Baked lighting for {} into {}; set its Environment > Lightmap to use it", bake_scene_, bake_target_));

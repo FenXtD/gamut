@@ -299,6 +299,8 @@ bool Editor::vcs_pull_finished(int wait_ms) {
                     else notify("Reopened " + rel + " with the pulled changes");
                 }
     }
+    set_task_outcome(BackgroundTaskKind::VcsPull, vcs_message_is_error_ ? BackgroundTaskOutcome::Failed : BackgroundTaskOutcome::Done,
+                     vcs_message_);
     (void)vcs_refresh();
     return true;
 }
@@ -358,6 +360,8 @@ bool Editor::vcs_push_finished(int wait_ms) {
                                        : std::format("Pushed {} to {}", r->branch, r->remote);
         vcs_message_is_error_ = false;
     }
+    set_task_outcome(BackgroundTaskKind::VcsPush, vcs_message_is_error_ ? BackgroundTaskOutcome::Failed : BackgroundTaskOutcome::Done,
+                     vcs_message_);
     (void)vcs_refresh();
     return true;
 }

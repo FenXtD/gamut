@@ -60,6 +60,21 @@ const char* Editor::background_task_name(BackgroundTaskKind kind) noexcept {
     return "Background task";
 }
 
+const char* Editor::background_task_outcome_name(BackgroundTaskOutcome o) noexcept {
+    switch (o) {
+    case BackgroundTaskOutcome::Done: return "Done";
+    case BackgroundTaskOutcome::Failed: return "Failed";
+    case BackgroundTaskOutcome::Cancelled: return "Cancelled";
+    case BackgroundTaskOutcome::Unknown: break;
+    }
+    return "Finished";
+}
+
+void Editor::set_task_outcome(BackgroundTaskKind kind, BackgroundTaskOutcome outcome, std::string result) {
+    if (kind >= BackgroundTaskKind::Count) return;
+    task_outcome_[static_cast<std::size_t>(kind)] = {outcome, std::move(result)};
+}
+
 std::vector<Editor::BackgroundTask> Editor::background_tasks() {
     using K = BackgroundTaskKind;
     std::vector<BackgroundTask> out;
@@ -67,10 +82,12 @@ std::vector<Editor::BackgroundTask> Editor::background_tasks() {
     const auto note = [&](K kind, bool running, std::string detail = {}, float fraction = -1.0f, bool cancellable = false) {
         double& since = task_started_[static_cast<std::size_t>(kind)];
         std::string& last_detail = task_detail_[static_cast<std::size_t>(kind)];
+        auto& outcome = task_outcome_[static_cast<std::size_t>(kind)];
         if (!running) {
             if (since > 0.0) { // it was running when last listed: keep it as finished (ADR-1202)
                 finished_tasks_.push_front({kind, background_task_name(kind), std::move(last_detail), now - since,
-                                            std::chrono::system_clock::now()});
+                                            std::chrono::system_clock::now(), outcome.first, std::move(outcome.second)});
+                outcome = {};
                 if (finished_tasks_.size() > 8) finished_tasks_.pop_back();
                 last_task_finish_ = now;
             }
@@ -78,7 +95,10 @@ std::vector<Editor::BackgroundTask> Editor::background_tasks() {
             last_detail.clear();
             return;
         }
-        if (since <= 0.0) since = now;
+        if (since <= 0.0) {
+            since = now;
+            outcome = {}; // an outcome left from a run too short to be listed is not this run's
+        }
         last_detail = detail;
         out.push_back({kind, background_task_name(kind), std::move(detail), fraction, now - since, cancellable});
     };
@@ -89,6 +109,16 @@ std::vector<Editor::BackgroundTask> Editor::background_tasks() {
         if (imports_) {
             const assets::ImportProgress ip = imports_->progress();
             busy = ip.busy();
+            if (!busy && task_started_[static_cast<std::size_t>(K::Import)] > 0.0) {
+                // The queue's counts still describe the batch that just ended (ADR-1635).
+                std::string r = std::format("{} imported", ip.imported);
+                if (ip.up_to_date) r += std::format(", {} up to date", ip.up_to_date);
+                if (ip.failed) r += std::format(", {} failed", ip.failed);
+                if (ip.cancelled) r += std::format(", {} cancelled", ip.cancelled);
+                const auto o = ip.failed ? BackgroundTaskOutcome::Failed
+                               : ip.cancelled ? BackgroundTaskOutcome::Cancelled : BackgroundTaskOutcome::Done;
+                set_task_outcome(K::Import, o, std::move(r));
+            }
             if (busy) {
                 fraction = ip.fraction();
                 detail = std::format("{} of {}", ip.total - ip.queued - ip.running, ip.total);
@@ -123,10 +153,11 @@ Status Editor::cancel_background_task(BackgroundTaskKind kind) {
     case BackgroundTaskKind::Import:
         if (!imports_ || !imports_->progress().busy()) return make_error(ErrorCode::NotFound, "no import is running");
         (void)imports_->cancel_all();
-        return {};
+        return {}; // the outcome comes from the queue's counts once it is idle
     case BackgroundTaskKind::Tests:
         if (!tests_running()) return make_error(ErrorCode::NotFound, "no test run is running");
         stop_tests();
+        set_task_outcome(kind, BackgroundTaskOutcome::Cancelled, test_status_);
         return {};
     case BackgroundTaskKind::ProjectCheck:
         if (!check_future_.valid()) return make_error(ErrorCode::NotFound, "no project check is running");
@@ -134,12 +165,14 @@ Status Editor::cancel_background_task(BackgroundTaskKind kind) {
         check_future_ = {};
         check_again_ = false;
         notify("Project check cancelled; the Problems panel keeps the previous results");
+        set_task_outcome(kind, BackgroundTaskOutcome::Cancelled, "the Problems panel keeps the previous results");
         return {};
     case BackgroundTaskKind::LightingBake:
         if (!bake_future_.valid()) return make_error(ErrorCode::NotFound, "lighting is not baking");
         abandoned_bakes_.push_back(std::move(bake_future_)); // its result is never written
         bake_future_ = {};
         notify("Bake Lighting cancelled; the scene keeps its previous lighting");
+        set_task_outcome(kind, BackgroundTaskOutcome::Cancelled, "the scene keeps its previous lighting");
         return {};
     case BackgroundTaskKind::Export:
         if (!exporting()) return make_error(ErrorCode::NotFound, "no export is running");
@@ -170,7 +203,8 @@ void Editor::draw_background_tasks_button(const std::vector<BackgroundTask>& tas
     if (tasks.empty() && !just_finished) return;
     std::string label;
     if (tasks.empty()) {
-        label = std::format("Done: {}", finished_tasks_.front().label);
+        const FinishedBackgroundTask& f = finished_tasks_.front();
+        label = std::format("{}: {}", background_task_outcome_name(f.outcome), f.label);
     } else if (tasks.size() == 1) {
         const BackgroundTask& t = tasks.front();
         label = t.kind == BackgroundTaskKind::Import && t.fraction >= 0.0f
@@ -221,9 +255,20 @@ void Editor::draw_background_tasks_button(const std::vector<BackgroundTask>& tas
         int id = 1000;
         for (const FinishedBackgroundTask& f : finished_tasks_) {
             ImGui::PushID(id++);
+            const ImVec4 tone = f.outcome == BackgroundTaskOutcome::Failed      ? tk::kDanger
+                                : f.outcome == BackgroundTaskOutcome::Cancelled ? tk::kWarning
+                                : f.outcome == BackgroundTaskOutcome::Done      ? tk::kSuccess
+                                                                                : tk::kTextMuted;
+            ImGui::TextColored(tone, "%s", background_task_outcome_name(f.outcome));
+            ImGui::SameLine();
             ImGui::TextUnformatted(f.label.c_str());
             ImGui::SameLine();
             ImGui::TextColored(tk::kTextMuted, "took %s, at %s", elapsed(f.seconds).c_str(), clock_time(f.at).c_str());
+            if (!f.result.empty()) {
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 38.0f);
+                ImGui::TextColored(f.outcome == BackgroundTaskOutcome::Failed ? tk::kDanger : tk::kText, "%s", f.result.c_str());
+                ImGui::PopTextWrapPos();
+            }
             if (!f.detail.empty()) {
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 38.0f);
                 ImGui::TextColored(tk::kTextMuted, "%s", f.detail.c_str());

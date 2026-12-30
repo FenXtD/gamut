@@ -105,9 +105,15 @@ void Editor::poll_project_check() {
     if (r) {
         problems_ = std::move(r).value();
         problems_error_.clear();
+        const std::size_t errors = problems_->errors(), warnings = problems_->warnings();
+        set_task_outcome(BackgroundTaskKind::ProjectCheck, errors ? BackgroundTaskOutcome::Failed : BackgroundTaskOutcome::Done,
+                         errors || warnings ? std::format("{} error{}, {} warning{}", errors, errors == 1 ? "" : "s", warnings,
+                                                          warnings == 1 ? "" : "s")
+                                            : std::string("No problems"));
     } else {
         problems_.reset();
         problems_error_ = r.error().message;
+        set_task_outcome(BackgroundTaskKind::ProjectCheck, BackgroundTaskOutcome::Failed, problems_error_);
     }
     problems_checked_at_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (check_again_) {

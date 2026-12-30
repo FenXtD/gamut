@@ -190,6 +190,7 @@ void Editor::poll_export() {
     auto r = export_future_.get();
     if (!r && r.error().code == ErrorCode::Cancelled) {
         notify("Export cancelled; the output folder was left as it was");
+        set_task_outcome(BackgroundTaskKind::Export, BackgroundTaskOutcome::Cancelled, "the output folder was left as it was");
         return;
     }
     if (r) {
@@ -197,9 +198,11 @@ void Editor::poll_export() {
         complete_guide_step(GuideStep::Export);
         const fs::Path out = export_report_->executable.empty() ? export_report_->pack : export_report_->executable;
         notify_file(std::format("Exported the game to {}", out.parent_path().string()), out);
+        set_task_outcome(BackgroundTaskKind::Export, BackgroundTaskOutcome::Done, "Exported to " + out.parent_path().string());
     } else {
         export_error_ = r.error().message;
         notify("export failed: " + export_error_, true);
+        set_task_outcome(BackgroundTaskKind::Export, BackgroundTaskOutcome::Failed, export_error_);
     }
 }
 

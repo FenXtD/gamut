@@ -1301,6 +1301,70 @@ TEST_CASE("studio background tasks: running jobs are listed with progress, shown
         CHECK(std::string(editor::Editor::background_task_name(static_cast<K>(k))).size() > 3);
 }
 
+TEST_CASE("studio background tasks: finished tasks keep how they ended (ADR-1635)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Outcomes", "Outcomes", "empty").ok());
+    auto& ed = *h.ed;
+    CHECK(ed.wait_for_imports(std::chrono::minutes(2)));
+    using K = editor::Editor::BackgroundTaskKind;
+    using O = editor::Editor::BackgroundTaskOutcome;
+    (void)ed.background_tasks();
+    ed.clear_finished_background_tasks();
+
+    // A check that runs to the end is Done with its counts.
+    ed.check_project();
+    REQUIRE(ed.checking_project());
+    (void)ed.background_tasks(); // listed while running
+    ed.wait_for_project_check();
+    (void)ed.background_tasks();
+    REQUIRE(ed.finished_background_tasks().size() == 1);
+    const auto& done = ed.finished_background_tasks().front();
+    CHECK(done.kind == K::ProjectCheck);
+    CHECK((done.outcome == O::Done || done.outcome == O::Failed));
+    CHECK_FALSE(done.result.empty());
+    REQUIRE(ed.problems());
+    CHECK((done.outcome == O::Failed) == (ed.problems()->errors() > 0));
+
+    // A cancelled one says so.
+    ed.check_project();
+    (void)ed.background_tasks();
+    REQUIRE(ed.cancel_background_task(K::ProjectCheck).ok());
+    (void)ed.background_tasks();
+    REQUIRE(ed.finished_background_tasks().size() == 2);
+    CHECK(ed.finished_background_tasks().front().outcome == O::Cancelled);
+    CHECK(ed.finished_background_tasks().front().result.find("previous results") != std::string::npos);
+
+    // An import batch reports its counts; a cancelled one is Cancelled.
+    const sfs::path tex = ed.project()->root() / "assets" / "textures";
+    sfs::create_directories(tex);
+    auto png = render::encode_png(render::make_checker(64, 4, 0xff3366ccu, 0xff000000u));
+    REQUIRE(png.ok());
+    REQUIRE(fs::write_atomic(tex / "a.png", *png).ok());
+    REQUIRE(fs::write_atomic(tex / "b.png", *png).ok());
+    auto* q = ed.import_queue();
+    REQUIRE(q);
+    q->set_paused(true);
+    REQUIRE(ed.reimport_assets().ok());
+    (void)ed.background_tasks();
+    REQUIRE(ed.cancel_background_task(K::Import).ok());
+    (void)ed.background_tasks();
+    REQUIRE(ed.finished_background_tasks().size() == 3);
+    CHECK(ed.finished_background_tasks().front().kind == K::Import);
+    CHECK(ed.finished_background_tasks().front().outcome == O::Cancelled);
+    CHECK(ed.finished_background_tasks().front().result.find("cancelled") != std::string::npos);
+    q->set_paused(false);
+
+    // The popup draws every outcome; the names are distinct.
+    h.frames(2);
+    CHECK(std::string(editor::Editor::background_task_outcome_name(O::Done)) == "Done");
+    CHECK(std::string(editor::Editor::background_task_outcome_name(O::Failed)) == "Failed");
+    CHECK(std::string(editor::Editor::background_task_outcome_name(O::Cancelled)) == "Cancelled");
+    CHECK(std::string(editor::Editor::background_task_outcome_name(O::Unknown)) == "Finished");
+}
+
 TEST_CASE("studio notification history is saved per project and comes back when it reopens (ADR-1522)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;

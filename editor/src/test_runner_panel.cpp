@@ -188,6 +188,7 @@ void Editor::poll_tests() {
             test_status_ += std::format(" (gamut test exited with code {})", *code);
     }
     notify(test_failed_ ? "Tests failed: " + test_status_ : "Tests passed: " + test_status_, test_failed_);
+    set_task_outcome(BackgroundTaskKind::Tests, test_failed_ ? BackgroundTaskOutcome::Failed : BackgroundTaskOutcome::Done, test_status_);
 }
 
 bool Editor::tests_finished(int wait_ms) {

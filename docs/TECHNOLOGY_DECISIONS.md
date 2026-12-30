@@ -18151,3 +18151,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** An instance's history is compared with its resolved values, so editing its parent while the instance is closed drops the instance's kept history rather than risk undoing to values that no longer match.
 
+### ADR-1635: Finished background tasks keep how they ended
+
+**Status:** Accepted
+
+**Context:** Background Tasks (ADR-1147) keeps recently finished tasks (ADR-1202), but only their name, last progress line and duration. A failed test run, a cancelled bake and a successful export all appeared the same way, and the status bar said "Done: ..." even after a failure, so the outcome had to be looked up in Notifications.
+
+**Decision:** Each job reports its outcome where it completes: `set_task_outcome(kind, Done | Failed | Cancelled, result)` from the export, lighting bake, project check, test run, diagnostics bundle and VCS pull and push, and from the cancel paths. Imports take theirs from the queue's final counts (failed beats cancelled beats done). `background_tasks()` attaches the pending outcome when it notes the task finished and clears it when the kind starts again, so an outcome cannot be carried onto a later run. The popup shows the outcome in its colour with the result line, and the status bar names it.
+
+**Alternatives considered:** Matching the last notification to the task, which is ambiguous when two jobs finish in the same frame; storing the outcome in each job's own state and reading it back, which needs a different accessor per job and still loses it once the next run starts.
+
+**Evidence:** `studio background tasks: finished tasks keep how they ended (ADR-1635)` in tests/editor/studio_ux_c_tests.cpp runs a project check to the end (Done or Failed matching its error count, with a result line), cancels one (Cancelled, "previous results") and cancels an import batch (Cancelled, with its counts), then draws the popup; the ADR-1147/ADR-1202 background tasks test still passes.
+
+**Consequences:** Finished entries carry no buttons; Show in Folder and Open stay on the notification. A job that ends without reporting (none today) shows "Finished".
+

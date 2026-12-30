@@ -138,9 +138,11 @@ void Editor::poll_bundle() {
     if (r) {
         bundle_result_ = std::move(r).value();
         notify_file("Saved a diagnostics bundle to " + bundle_result_->path.string(), bundle_result_->path);
+        set_task_outcome(BackgroundTaskKind::DiagnosticsBundle, BackgroundTaskOutcome::Done, "Saved " + bundle_result_->path.string());
     } else {
         bundle_error_ = r.error().message;
         notify("could not create the diagnostics bundle: " + bundle_error_, true);
+        set_task_outcome(BackgroundTaskKind::DiagnosticsBundle, BackgroundTaskOutcome::Failed, bundle_error_);
     }
 }
 
