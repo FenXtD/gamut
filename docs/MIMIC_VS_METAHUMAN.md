@@ -34,6 +34,13 @@ The Nova recipe (tools/anatomy/fit/nova.gbody), a face built with Head Sculpt:
 
 ![Lip colour before and after on Nova](images/mimic/vermilion_nova_before_after.jpg)
 
+## Before and after: a soft lip border (ADR-1902)
+
+With the colour over the whole lip, bare lips looked outlined in lipstick. The natural colour now pales
+toward the border, which is set off by the white roll, the pale ridge of skin just outside it:
+
+![Lip border before and after](images/mimic/lip_border_before_after.jpg)
+
 ## Before and after: the eye occlusion (ADR-1901)
 
 The shade where the lids meet the eye used to fall in three visible steps, and its outer step left a

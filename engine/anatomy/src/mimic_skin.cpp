@@ -414,8 +414,10 @@ public:
                 const float w = clamp01((1.0f - std::abs(t)) / 0.55f);
                 h = lerp(h, fit, w * w * (3.0f - 2.0f * w));
             }
-            lip = smooth(h + 0.8f, h - 0.6f, d);
-            edge = std::exp(-std::pow((d - h) / 0.7f, 2.0f));
+            lip = smooth(h + 1.0f, h - 0.8f, d);
+            // ADR-1902: the white roll is the pale ridge of skin just outside the border (strongest on
+            // the upper lip), not the border line itself.
+            edge = (upper ? 1.0f : 0.6f) * std::exp(-std::pow((d - (h + 0.7f)) / 0.65f, 2.0f));
             in = clamp01(d / std::max(h, 1.0f));
             side = clamp01(std::abs(t));
             upper_out = upper;
@@ -873,10 +875,14 @@ public:
             tone = mul(tone, f.lip_upper ? Vec3{0.93f, 0.91f, 0.92f} : Vec3{1.03f, 1.02f, 1.02f});
             tone = tone * (1.0f - 0.10f * groove * (1.0f - inner));
             lip_tone = tone;
-            c = lerp(c, mul(lip, tone) * (1.0f + furrow), f.lip);
+            // ADR-1902: natural vermilion pales over its outer quarter toward the border, so the lip
+            // reads as a soft volume edged by the white roll rather than a painted outline (lipstick
+            // below still fills to the border).
+            const float outer = smooth(0.62f, 1.0f, f.lip_in);
+            c = lerp(c, mul(lip, tone) * (1.0f + furrow), f.lip * (1.0f - 0.30f * outer));
         }
         // The vermilion border: a thin, slightly lighter ridge (the "white roll").
-        c = c * (1.0f + 0.06f * f.lip_edge);
+        c = c * (1.0f + 0.08f * f.lip_edge); // ADR-1902: 8 % (was 6 % on the border line)
         // Brow under-tone beneath the hair strands: stroke noise stretched along the brow.
         float brow = 0;
         if (f.brow > 0 && look_.brows > 0) {

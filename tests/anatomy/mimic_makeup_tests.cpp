@@ -94,6 +94,7 @@ TEST_CASE("MIMIC makeup: liner darkens the lash line, lipstick colours the lips,
 namespace {
 struct UpperLipWalk {
     float lip_share{0}; // part of the crest-to-philtrum path still lip coloured (0..1)
+    std::vector<float> redness, luma; // R/G and mean RGB (0..1) along the path (ADR-1902)
 };
 UpperLipWalk walk_upper_lip(const Body& b) {
     UpperLipWalk w;
@@ -129,12 +130,22 @@ UpperLipWalk walk_upper_lip(const Body& b) {
     const auto& a = b.uvs[crest];
     const auto& c = b.uvs[phil];
     const float lip = rg(a[0], a[1]), skin_rg = rg(c[0], c[1]), mid = 0.5f * (lip + skin_rg);
+    const auto luma = [&](float u, float vv) {
+        const int x = std::clamp(int(u * float(t.width)), 0, int(t.width) - 1);
+        const int y = std::clamp(int(vv * float(t.height)), 0, int(t.height) - 1);
+        const std::uint8_t* q = &t.rgba[(std::size_t(y) * t.width + std::size_t(x)) * 4];
+        return (float(q[0]) + float(q[1]) + float(q[2])) / (3.0f * 255.0f);
+    };
     constexpr int kSteps = 64;
     int red = 0;
+    bool inside = true;
     for (int i = 0; i < kSteps; ++i) {
         const float f = (float(i) + 0.5f) / float(kSteps);
-        if (rg(a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f) > mid) ++red;
-        else break;
+        const float u = a[0] + (c[0] - a[0]) * f, vv = a[1] + (c[1] - a[1]) * f;
+        w.redness.push_back(rg(u, vv));
+        w.luma.push_back(luma(u, vv));
+        if (inside && w.redness.back() > mid) ++red;
+        else inside = false;
     }
     w.lip_share = float(red) / float(kSteps);
     return w;
@@ -157,6 +168,38 @@ TEST_CASE("MIMIC skin: the upper vermilion reaches past the lip's crest and foll
     CHECK(m.lip_share > 0.2f);
     CHECK(m.lip_share < 0.7f); // and stops well below the philtrum
     CHECK(f.lip_share > 0.2f);
+}
+
+// ADR-1902: natural vermilion pales over its outer quarter toward the border, and the white roll
+// (a pale ridge of skin) lies just outside the border instead of on it.
+TEST_CASE("MIMIC skin: the natural vermilion pales toward its border, edged by the white roll (ADR-1902)") {
+    mimic::BakeOptions o;
+    o.skin_size = 1024;
+    Body mean = mimic::generate();
+    REQUIRE(mimic::bake_materials(mean, {}, o));
+    const UpperLipWalk w = walk_upper_lip(mean);
+    const int n = int(w.redness.size());
+    const int border = int(std::lround(w.lip_share * float(n)));
+    REQUIRE(border > 8);
+    REQUIRE(border + 20 < n);
+    float inner = 0, outer = 0;
+    for (int i = 0; i < border / 3; ++i) inner = std::max(inner, w.redness[std::size_t(i)]);
+    for (int i = border - 3; i < border; ++i) outer += w.redness[std::size_t(i)] / 3.0f;
+    float roll = 0, beyond = 0;
+    // The roll is a local brightness peak between the border and the philtrum, above the skin at
+    // the far end of the walk.
+    for (int i = border; i < n; ++i) roll = std::max(roll, w.luma[std::size_t(i)]);
+    for (int i = n - 10; i < n; ++i) beyond += w.luma[std::size_t(i)] / 10.0f;
+    // Sharpest fall in R/G between neighbouring texels anywhere along the walk.
+    float sharpest = 0;
+    for (int i = 1; i < n; ++i) sharpest = std::max(sharpest, w.redness[std::size_t(i - 1)] - w.redness[std::size_t(i)]);
+    MESSAGE("sharpest R/G fall per texel " << sharpest);
+    MESSAGE("vermilion R/G inner " << inner << ", at the border " << outer << "; skin luma at the roll " << roll << ", beyond " << beyond);
+    CHECK(outer < inner - 0.08f); // paler (less red) at the border than inside the lip
+    CHECK(roll > beyond * 1.03f); // the roll is lighter than the skin above it
+    // The border is a soft transition, not a painted outline: before ADR-1902 R/G fell by 0.20
+    // between two neighbouring texels of a 1024 map at the border; now by under 0.08.
+    CHECK(sharpest < 0.12f);
 }
 
 TEST_CASE("MIMIC makeup: .gbody makeup lines round-trip and the design parser skips them") {
