@@ -448,3 +448,127 @@ TEST_CASE("motion matching: active tags switch the animator to the tagged clips 
     rig.run(0.5f);
     CHECK(rig.system.motion_matching_status(rig.scene, rig.character).clip != "CrouchWalk");
 }
+
+namespace {
+
+// Sideways in-place gait: the planted foot slides toward +x, so the body moves toward -x.
+Clip strafe(const char* name, float speed, float period) {
+    Clip c = gait(name, speed, period);
+    for (Channel& ch : c.channels)
+        for (std::size_t k = 0; k + 2 < ch.values.size(); k += 3) {
+            // The gait's -z slide (body moves +z) becomes a +x slide (body moves -x).
+            ch.values[k] = (ch.values[k] > 0 ? 0.1f : -0.1f) - ch.values[k + 2];
+            ch.values[k + 2] = 0.0f;
+        }
+    return c;
+}
+
+float qdot(Quat a, Quat b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
+// Sign of the yaw a rotation applies to +z (positive turns toward +x).
+float yaw_sign(Quat q) { return q.rotate({0, 0, 1}).x; }
+
+} // namespace
+
+TEST_CASE("motion matching: mirror names, pairs and poses (ADR-1583)") {
+    CHECK(motion_mirror_name("Foot.L") == "Foot.R");
+    CHECK(motion_mirror_name("Hand_R") == "Hand_L");
+    CHECK(motion_mirror_name("LeftUpLeg") == "RightUpLeg");
+    CHECK(motion_mirror_name("mixamorig:RightArm") == "mixamorig:LeftArm");
+    CHECK(motion_mirror_name("l_thigh") == "r_thigh");
+    CHECK(motion_mirror_name("Hips").empty());
+
+    // Arms whose rest rotations are mirror images (local axes not mirrored), with a forearm.
+    AnimationSet set;
+    const Quat rl = Quat::axis_angle({0, 0, 1}, 1.2f), rr = Quat{rl.x, -rl.y, -rl.z, rl.w};
+    set.nodes.push_back({.name = "Hips", .parent = -1, .rest = {Vec3{0, 1, 0}, Quat{}, Vec3{1, 1, 1}}});
+    set.nodes.push_back({.name = "Arm.L", .parent = 0, .rest = {Vec3{0.2f, 0.4f, 0}, rl, Vec3{1, 1, 1}}});
+    set.nodes.push_back({.name = "Arm.R", .parent = 0, .rest = {Vec3{-0.2f, 0.4f, 0}, rr, Vec3{1, 1, 1}}});
+    set.nodes.push_back({.name = "Hand.L", .parent = 1, .rest = {Vec3{0, 0.3f, 0}, Quat{}, Vec3{1, 1, 1}}});
+    set.nodes.push_back({.name = "Hand.R", .parent = 2, .rest = {Vec3{0, 0.3f, 0}, Quat{}, Vec3{1, 1, 1}}});
+    set.nodes.push_back({.name = "Tail", .parent = 0, .rest = {Vec3{0, 0, -0.2f}, Quat{}, Vec3{1, 1, 1}}});
+    const auto pairs = motion_mirror_pairs(set);
+    CHECK(pairs == std::vector<std::int32_t>{0, 2, 1, 4, 3, 5});
+
+    std::vector<NodePose> rest;
+    for (const auto& n : set.nodes) rest.push_back(n.rest);
+    // The rest pose mirrors onto itself.
+    std::vector<NodePose> m = rest;
+    mirror_motion_pose(set, pairs, m);
+    for (std::size_t i = 0; i < m.size(); ++i) {
+        CHECK(m[i].translation.x == doctest::Approx(rest[i].translation.x).epsilon(1e-4));
+        CHECK(std::abs(qdot(m[i].rotation, rest[i].rotation)) == doctest::Approx(1.0f).epsilon(1e-4));
+    }
+    // Raise the left arm forward and shift the hips: the mirror raises the right arm the same way.
+    std::vector<NodePose> pose = rest;
+    pose[0].translation = {0.3f, 1, 0.1f};
+    pose[0].rotation = Quat::axis_angle({0, 1, 0}, 0.4f);
+    pose[1].rotation = normalize(Quat::axis_angle({1, 0, 0}, -0.7f) * rl);
+    m = pose;
+    mirror_motion_pose(set, pairs, m);
+    auto hand = [&](const std::vector<NodePose>& p, std::size_t arm) {
+        const Quat hr = p[0].rotation, ar = normalize(hr * p[arm].rotation);
+        const Vec3 h{p[0].translation.x, p[0].translation.y, p[0].translation.z};
+        const Vec3 a = h + hr.rotate({p[arm].translation.x, p[arm].translation.y, p[arm].translation.z});
+        return a + ar.rotate({0, 0.3f, 0});
+    };
+    const Vec3 left = hand(pose, 1), right = hand(m, 2);
+    CHECK(right.x == doctest::Approx(-left.x).epsilon(1e-4));
+    CHECK(right.y == doctest::Approx(left.y).epsilon(1e-4));
+    CHECK(right.z == doctest::Approx(left.z).epsilon(1e-4));
+    CHECK(m[0].translation.x == doctest::Approx(-0.3f));
+    CHECK(yaw_sign(m[0].rotation) < 0.0f);
+    // Mirroring twice is the identity.
+    mirror_motion_pose(set, pairs, m);
+    for (std::size_t i = 0; i < m.size(); ++i) {
+        CHECK(m[i].translation.x == doctest::Approx(pose[i].translation.x).epsilon(1e-4));
+        CHECK(m[i].translation.z == doctest::Approx(pose[i].translation.z).epsilon(1e-4));
+        CHECK(std::abs(qdot(m[i].rotation, pose[i].rotation)) == doctest::Approx(1.0f).epsilon(1e-4));
+    }
+}
+
+TEST_CASE("motion matching: mirrored clips double the database and flip its features (ADR-1583)") {
+    auto set = biped();
+    MotionDatabaseSettings s;
+    s.mirror = true;
+    auto built = MotionDatabase::build(*set, s);
+    REQUIRE(built.ok());
+    const auto& db = **built;
+    const auto plain = build_db();
+    REQUIRE(db.ranges().size() == 6);
+    CHECK(db.frames() == 2 * plain->frames());
+    for (std::size_t r = 0; r < 6; ++r) CHECK(db.ranges()[r].mirrored == (r % 2 == 1));
+    CHECK(db.frame_at(1, 0.3f) == static_cast<std::int32_t>(db.ranges()[2].first + 9)); // the plain copy
+    CHECK(db.frame_in(3, 0.3f) == static_cast<std::int32_t>(db.ranges()[3].first + 9));
+    const auto a = db.raw_features(db.ranges()[2].first + 9), b = db.raw_features(db.ranges()[3].first + 9);
+    CHECK(b[0] == doctest::Approx(-a[3]).epsilon(1e-3)); // left foot = mirrored right foot
+    CHECK(b[2] == doctest::Approx(a[5]).epsilon(1e-3));
+    CHECK(b[20] == doctest::Approx(a[20]).epsilon(1e-3)); // straight walking stays straight
+    CHECK(db.ranges()[3].speed == doctest::Approx(db.ranges()[2].speed).epsilon(1e-3));
+}
+
+TEST_CASE("motion matching: a mirrored strafe serves the other direction (ADR-1583)") {
+    auto set = biped();
+    set->clips.push_back(strafe("Strafe", 1.4f, 1.0f));
+    Rig rig(set);
+    rig.mm().clips = "Idle, Strafe";
+    rig.mm().face_movement = false;
+    rig.mm().desired_velocity = {-1.4f, 0, 0};
+    rig.run(1.5f);
+    auto st = rig.system.motion_matching_status(rig.scene, rig.character);
+    REQUIRE(st.active);
+    CHECK(st.clip == "Strafe");
+    CHECK_FALSE(st.mirrored);
+    CHECK(st.database_frames == 90u);
+
+    rig.mm().mirror = true;
+    rig.mm().desired_velocity = {1.4f, 0, 0};
+    rig.run(1.5f);
+    st = rig.system.motion_matching_status(rig.scene, rig.character);
+    REQUIRE(st.active);
+    CHECK(st.database_frames == 180u);
+    CHECK(st.clip == "Strafe");
+    CHECK(st.mirrored);
+    const auto* t = rig.scene.world().get<scene::Transform>(rig.foot_l);
+    REQUIRE(t);
+    CHECK(std::isfinite(t->position.x));
+}

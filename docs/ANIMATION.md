@@ -732,6 +732,7 @@ speed so feet slide less.
 | `pose_weight`, `trajectory_weight` | How much the current pose versus the future path matters |
 | `trajectory_halflife` | How fast the predicted path reaches the desired velocity |
 | `tags` | Named groups of database clips by pattern, such as `crouch: Crouch*; armed: *Rifle*` (`*` matches anything, case is ignored) |
+| `mirror` | Also search every clip mirrored left to right, so a left turn or left-foot start also serves as the right one |
 | `active_tags` | The tags in force, such as `crouch`: the search uses clips whose tags are all active and that carry at least one of them; with none active, only untagged clips |
 
 Tags pick a subset of one database without building another: put the standing and crouching
@@ -739,6 +740,13 @@ clips in `clips`, tag the crouching ones, and a script calls
 `entity:set("MotionMatching", { active_tags = "crouch" })` when the player crouches. The next
 search happens at once and leaves a clip outside the subset (inertialized as usual). A tag set
 that matches no clip searches every clip.
+
+`mirror` doubles the database with mirrored copies of the clips. Joints are paired by name
+(`Foot.L`/`Foot.R`, `Hand_L`/`Hand_R`, `LeftArm`/`RightArm`, `l_thigh`/`r_thigh`); each joint
+takes its partner's motion relative to the rest pose, reflected across the model's x = 0 plane,
+so rigs whose left and right bones have different local axes mirror correctly as long as the rest
+pose itself is symmetric. `motion_matching_status().mirrored` says whether the playing clip is a
+mirrored copy; `mirror_motion_pose` is available to tools.
 
 Characters with the same model share one database. `AnimationSystem::motion_matching_status`
 reports the clip and time playing, the match cost, the speed, the playback rate and the number of

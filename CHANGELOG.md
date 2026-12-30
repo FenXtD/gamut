@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Motion matching: `mirror` adds left-right mirrored copies of every clip to the pose database (joints paired by name, rest-relative reflection), so one-sided turns, strafes and starts serve both sides (ADR-1583).
 - Motion matching: `tags` and `active_tags` restrict the search to tagged clip subsets (crouch, armed and so on) of one database, switched from scripts with `entity:set` (ADR-1582).
 - Studio: vertex snap (hold V) slides along an edge when no corner, edge middle or face centre is in reach, so the pivot can land anywhere on an edge (ADR-1579).
 - Studio: vertex snap (hold V) also lands on the centres of flat faces: triangles and polygons such as cylinder caps, not only quads (ADR-1578).

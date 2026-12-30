@@ -293,6 +293,7 @@ struct MotionMatchingStatus {
     bool active{false};
     std::string error;
     std::string clip;
+    bool mirrored{false}; // the clip plays mirrored left to right (ADR-1583)
     float time{0};
     float cost{0};       // cost of the frame playing at the last search
     float speed{0};      // desired speed (m/s)

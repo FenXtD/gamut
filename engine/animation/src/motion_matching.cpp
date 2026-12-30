@@ -87,6 +87,101 @@ float box_distance(std::span<const float> q, const float* lo, const float* hi) n
 
 } // namespace
 
+std::string motion_mirror_name(std::string_view name) {
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 5> kSuffix{
+        {{".L", ".R"}, {"_L", "_R"}, {".l", ".r"}, {"_l", "_r"}, {" L", " R"}}};
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kPrefix{
+        {{"L_", "R_"}, {"l_", "r_"}, {"L.", "R."}, {"l.", "r."}}};
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 3> kWord{
+        {{"Left", "Right"}, {"left", "right"}, {"LEFT", "RIGHT"}}};
+    std::string s(name);
+    for (const auto& [a, b] : kSuffix) {
+        if (s.ends_with(a)) return s.substr(0, s.size() - a.size()) + std::string(b);
+        if (s.ends_with(b)) return s.substr(0, s.size() - b.size()) + std::string(a);
+    }
+    for (const auto& [a, b] : kPrefix) {
+        if (s.starts_with(a)) return std::string(b) + s.substr(a.size());
+        if (s.starts_with(b)) return std::string(a) + s.substr(b.size());
+    }
+    for (const auto& [a, b] : kWord) {
+        if (const auto i = s.find(a); i != std::string::npos) return s.replace(i, a.size(), b);
+        if (const auto i = s.find(b); i != std::string::npos) return s.replace(i, b.size(), a);
+    }
+    return {};
+}
+
+std::vector<std::int32_t> motion_mirror_pairs(const AnimationSet& set) {
+    std::vector<std::int32_t> out(set.nodes.size());
+    for (std::size_t i = 0; i < set.nodes.size(); ++i) {
+        out[i] = static_cast<std::int32_t>(i);
+        if (const std::string other = motion_mirror_name(set.nodes[i].name); !other.empty())
+            if (const std::int32_t j = find_node(set, other); j >= 0) out[i] = j;
+    }
+    // Pairs must be symmetric; a one-sided match maps to itself.
+    for (std::size_t i = 0; i < out.size(); ++i)
+        if (out[static_cast<std::size_t>(out[i])] != static_cast<std::int32_t>(i)) out[i] = static_cast<std::int32_t>(i);
+    return out;
+}
+
+namespace {
+
+// Reflection across x = 0 of a rotation (M R M with M = diag(-1, 1, 1)).
+Quat reflect(Quat q) noexcept { return {q.x, -q.y, -q.z, q.w}; }
+Vec3 reflect(Vec3 v) noexcept { return {-v.x, v.y, v.z}; }
+
+void globals_of(const AnimationSet& set, std::span<const NodePose> pose, std::vector<Global>& out) {
+    const std::size_t n = set.nodes.size();
+    out.assign(n, Global{});
+    std::vector<std::uint8_t> done(n, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        // Walk up to the first computed ancestor, then down.
+        std::array<std::int32_t, 64> chain{};
+        std::size_t c = 0;
+        for (auto k = static_cast<std::int32_t>(i); k >= 0 && !done[static_cast<std::size_t>(k)] && c < chain.size();
+             k = set.nodes[static_cast<std::size_t>(k)].parent)
+            chain[c++] = k;
+        while (c-- > 0) {
+            const auto k = static_cast<std::size_t>(chain[c]);
+            const std::int32_t parent = set.nodes[k].parent;
+            const Global g = parent >= 0 && static_cast<std::size_t>(parent) < n ? out[static_cast<std::size_t>(parent)] : Global{};
+            const NodePose& p = pose[k];
+            out[k].p = g.p + g.r.rotate({p.translation.x, p.translation.y, p.translation.z});
+            out[k].r = normalize(g.r * p.rotation);
+            done[k] = 1;
+        }
+    }
+}
+
+} // namespace
+
+void mirror_motion_pose(const AnimationSet& set, std::span<const std::int32_t> pairs, std::span<NodePose> pose) {
+    const std::size_t n = set.nodes.size();
+    if (pose.size() < n || pairs.size() < n) return;
+    thread_local std::vector<NodePose> rest;
+    thread_local std::vector<Global> rest_g, cur_g, out_g;
+    rest.resize(n);
+    for (std::size_t i = 0; i < n; ++i) rest[i] = set.nodes[i].rest;
+    globals_of(set, rest, rest_g);
+    globals_of(set, pose.first(n), cur_g);
+    out_g.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto j = static_cast<std::size_t>(pairs[i]);
+        out_g[i].p = reflect(cur_g[j].p);
+        out_g[i].r = normalize(reflect(cur_g[j].r) * reflect(rest_g[j].r).conjugate() * rest_g[i].r);
+    }
+    std::vector<Vec3> scale(n);
+    for (std::size_t i = 0; i < n; ++i) scale[i] = pose[static_cast<std::size_t>(pairs[i])].scale;
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::int32_t parent = set.nodes[i].parent;
+        const Global g = parent >= 0 && static_cast<std::size_t>(parent) < n ? out_g[static_cast<std::size_t>(parent)] : Global{};
+        const Quat inv = g.r.conjugate();
+        const Vec3 t = inv.rotate(out_g[i].p - g.p);
+        pose[i].translation = {t.x, t.y, t.z};
+        pose[i].rotation = normalize(inv * out_g[i].r);
+        pose[i].scale = scale[i];
+    }
+}
+
 std::vector<std::string> default_motion_clips(const AnimationSet& set) {
     std::vector<std::string> out;
     for (const Clip& c : set.clips) {
@@ -117,8 +212,11 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
     for (std::size_t i = 0; i < set.nodes.size(); ++i) rest[i] = set.nodes[i].rest;
     const Quat hips_rest = global_of(set, rest, hips).r;
 
+    if (settings.mirror) db->mirror_pairs_ = motion_mirror_pairs(set);
     std::vector<float> raw;
-    for (const std::string& name : names) {
+    for (std::size_t pass = 0; pass < names.size() * (settings.mirror ? 2 : 1); ++pass) {
+        const bool mirrored = settings.mirror && (pass % 2) == 1;
+        const std::string& name = names[settings.mirror ? pass / 2 : pass];
         const std::int32_t ci = set.find_clip(name);
         if (ci < 0) continue;
         const Clip& clip = set.clips[static_cast<std::size_t>(ci)];
@@ -139,6 +237,7 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
         for (std::size_t f = 0; f < count; ++f) {
             pose = rest;
             sample(clip, std::min(static_cast<float>(f) * step, dur), pose);
+            if (mirrored) mirror_motion_pose(set, db->mirror_pairs_, pose);
             for (int s = 0; s < 2; ++s) fp[s][f] = global_of(set, pose, foot[s]).p;
             const Global h = global_of(set, pose, hips);
             hp[f] = h.p;
@@ -188,6 +287,7 @@ Result<std::shared_ptr<const MotionDatabase>> MotionDatabase::build(const Animat
         r.speed = speed_sum / static_cast<float>(count);
         r.step = step;
         r.duration = dur;
+        r.mirrored = mirrored;
         const auto range_index = static_cast<std::uint32_t>(db->ranges_.size());
         db->ranges_.push_back(r);
         for (std::size_t f = 0; f < count; ++f) {
@@ -288,6 +388,15 @@ std::int32_t MotionDatabase::frame_at(std::int32_t clip, float time) const noexc
         return static_cast<std::int32_t>(r.first + static_cast<std::uint32_t>(i));
     }
     return -1;
+}
+
+std::int32_t MotionDatabase::frame_in(std::size_t range, float time) const noexcept {
+    if (range >= ranges_.size()) return -1;
+    const Range& r = ranges_[range];
+    auto i = static_cast<std::int64_t>(std::lround(time / std::max(r.step, 1e-6f)));
+    const auto c = static_cast<std::int64_t>(r.count);
+    i = r.loop ? ((i % c) + c) % c : std::clamp<std::int64_t>(i, 0, c - 1);
+    return static_cast<std::int32_t>(r.first + static_cast<std::uint32_t>(i));
 }
 
 std::array<float, kMotionFeatureCount> MotionDatabase::raw_features(std::size_t frame) const noexcept {
@@ -541,6 +650,8 @@ void register_motion_matching_components() {
                    {.tooltip = "Clip groups by pattern, e.g. crouch: Crouch*; armed: *Rifle* (ADR-1582)"})
             .field(&MotionMatchingComponent::active_tags, "active_tags",
                    {.tooltip = "Tags in force, e.g. crouch: only clips with these tags are searched"})
+            .field(&MotionMatchingComponent::mirror, "mirror",
+                   {.tooltip = "Also search every clip mirrored left to right (joints paired by .L/.R, Left/Right names)"})
             .commit();
     });
 }
@@ -553,6 +664,7 @@ struct DbKey {
     const AnimationSet* set;
     std::string clips;
     float pose, trajectory;
+    bool mirror;
     auto operator<=>(const DbKey&) const = default;
 };
 struct DbEntry {
@@ -583,14 +695,15 @@ bool attach_motion_database(MotionMatchRun& run, const MotionMatchingComponent& 
                             const std::shared_ptr<const AnimationSet>& set) {
     if (!set) return false;
     if (run.set.lock() == set && run.clips == c.clips && run.pose_weight == c.pose_weight &&
-        run.trajectory_weight == c.trajectory_weight)
+        run.trajectory_weight == c.trajectory_weight && run.mirror == c.mirror)
         return run.db != nullptr;
     run = MotionMatchRun{};
     run.set = set;
     run.clips = c.clips;
     run.pose_weight = c.pose_weight;
     run.trajectory_weight = c.trajectory_weight;
-    const DbKey key{set.get(), c.clips, c.pose_weight, c.trajectory_weight};
+    run.mirror = c.mirror;
+    const DbKey key{set.get(), c.clips, c.pose_weight, c.trajectory_weight, c.mirror};
     std::lock_guard lock(g_db_mutex);
     // Forget databases of unloaded models.
     for (auto it = g_dbs.begin(); it != g_dbs.end();) it = it->second.set.expired() ? g_dbs.erase(it) : std::next(it);
@@ -600,6 +713,7 @@ bool attach_motion_database(MotionMatchRun& run, const MotionMatchingComponent& 
         s.clips = split_clips(c.clips);
         s.pose_weight = c.pose_weight;
         s.trajectory_weight = c.trajectory_weight;
+        s.mirror = c.mirror;
         auto built = MotionDatabase::build(*set, s);
         DbEntry e;
         e.set = set;
@@ -657,7 +771,7 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
             run.time = std::min(run.time, r.duration);
             ended = true;
         }
-        run.frame = db.frame_at(r.clip, run.time);
+        run.frame = db.frame_in(db.range_index(static_cast<std::size_t>(run.frame)), run.time);
     }
 
     run.search_timer -= adt;
@@ -705,6 +819,7 @@ MotionStep step_motion_matching(MotionMatchRun& run, const MotionMatchingCompone
     pose.resize(set.nodes.size());
     for (std::size_t i = 0; i < set.nodes.size(); ++i) pose[i] = set.nodes[i].rest;
     out.channels = sample(clip, run.time, pose, set.nodes, max_lod);
+    if (r.mirrored) mirror_motion_pose(set, db.mirror_pairs(), pose);
     if (switched && !run.hist_last.empty() && c.transition > 0.0f)
         run.inertia.begin(run.hist_prev, run.hist_last, run.hist_dt, pose, c.transition);
     if (run.inertia.active()) run.inertia.apply(pose, adt);

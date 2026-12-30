@@ -2367,6 +2367,7 @@ MotionMatchingStatus AnimationSystem::motion_matching_status(Scene& scene, Entit
     if (run.frame >= 0 && s->set) {
         const auto& r = run.db->range_of(static_cast<std::size_t>(run.frame));
         out.clip = s->set->clips[static_cast<std::size_t>(r.clip)].name;
+        out.mirrored = r.mirrored;
     }
     out.time = run.time;
     out.cost = run.cost;

@@ -14,6 +14,7 @@ struct MotionMatchRun {
     std::weak_ptr<const AnimationSet> set; // the set the database was built for
     std::string clips;                     // component clip list it was built with
     float pose_weight{-1}, trajectory_weight{-1};
+    bool mirror{false};
     std::shared_ptr<const MotionDatabase> db;
     std::string error;
     std::int32_t frame{-1}; // database frame playing (-1 = not started)

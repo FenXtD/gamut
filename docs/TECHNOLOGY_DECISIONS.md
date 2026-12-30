@@ -17416,3 +17416,17 @@ Evidence: tests/animation/motion_matching_tests.cpp "motion matching: clip patte
 
 Consequences: Tags are by clip, not by time range; mirroring is still missing.
 
+### ADR-1583: Motion matching mirroring
+
+Status: Accepted
+
+Context: Motion matching (ADR-0366) only searched clips as authored, so a database with a left turn, a left strafe or a left-foot start had nothing for the other side unless the animator authored and imported both. Mirroring the database is the standard answer (Unreal Pose Search mirror data tables, Holden's Learned Motion Matching data set, Ubisoft's motion matching talks).
+
+Decision: `MotionMatchingComponent::mirror` (and `MotionDatabaseSettings::mirror`) adds, after each clip's range, a second range with `Range::mirrored` set, sampled through `mirror_motion_pose`. Joints are paired by `motion_mirror_name` (suffixes `.L`/`.R`, `_L`/`_R`, lower-case forms and ` L`/` R`; prefixes `L_`/`R_`, `l_`/`r_`, `L.`/`R.`; the words Left/Right in any case), one-sided matches map to themselves. The mirror is rest-relative in model space: each joint's global position is its partner's reflected across x = 0, and its global rotation is the partner's model-space delta from rest, reflected (quaternion (x, -y, -z, w)), applied to its own rest rotation; locals are then rebuilt from the parents. That handles rigs whose left and right bones have unmirrored local axes (Mixamo, Blender exports), needing only a symmetric rest pose. Features are computed from the mirrored pose, so feet, velocities and trajectory flip naturally. Playback advances within the playing range (`MotionDatabase::frame_in`) instead of looking up the clip, so a mirrored clip stays mirrored; `MotionMatchingStatus::mirrored` reports it. The flag is part of the shared database key.
+
+Alternatives considered: Mirroring local transforms only (wrong for unmirrored bone axes); an explicit mirror table asset (more authoring, later if names fail); mirroring the query instead of the database (doubles every search and complicates the box pruning); mirroring at import (doubles clip memory and the clip lists).
+
+Evidence: tests/animation/motion_matching_tests.cpp "mirror names, pairs and poses" (naming rules, pairs, a rig with mirrored rest rotations whose raised left hand maps to the right hand's reflected position, hips yaw flips, mirroring twice is the identity), "mirrored clips double the database and flip its features" and "a mirrored strafe serves the other direction" (a left-only strafe clip plays mirrored for a rightward desire).
+
+Consequences: The database and its build time double with `mirror` on. Rigs with asymmetric rest poses or naming outside the rules need renamed joints.
+

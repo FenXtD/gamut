@@ -64,6 +64,11 @@ struct MotionMatchingComponent {
     // search. Empty `tags`: every clip, as before. No clip in the subset: every clip.
     std::string tags;
     std::string active_tags;
+    // Mirroring (ADR-1583): the database also holds every clip mirrored left to right (joints
+    // paired by name: Foot.L / Foot.R, Hand_L / Hand_R, LeftArm / RightArm, l_ / r_), so a left
+    // turn or a left-foot start also serves as the right one. Needs a symmetric rest pose with the
+    // character's left-right axis along model x.
+    bool mirror{false};
 };
 
 // Feature layout (all in the character's frame, x right, y up, z forward).
@@ -75,7 +80,18 @@ struct MotionDatabaseSettings {
     std::string left_foot{"Foot.L"}, right_foot{"Foot.R"}, hips{"Hips"};
     float sample_rate{30.0f};
     float pose_weight{1.0f}, trajectory_weight{1.5f};
+    bool mirror{false}; // add a mirrored copy of every clip (ADR-1583)
 };
+
+// Left/right counterpart of every node of `set` by name (a node without one maps to itself).
+[[nodiscard]] std::vector<std::int32_t> motion_mirror_pairs(const AnimationSet& set);
+// Name of the counterpart of `name` ("Foot.L" -> "Foot.R", "LeftHand" -> "RightHand"), empty when
+// it has no side.
+[[nodiscard]] std::string motion_mirror_name(std::string_view name);
+// Mirrors a local pose across the model's x = 0 plane: each node takes its counterpart's
+// model-space motion relative to the rest pose, reflected (ADR-1583). `pairs` from
+// motion_mirror_pairs; the rest pose is assumed symmetric. Scale is taken from the counterpart.
+void mirror_motion_pose(const AnimationSet& set, std::span<const std::int32_t> pairs, std::span<NodePose> pose);
 
 class MotionDatabase {
 public:
@@ -86,6 +102,7 @@ public:
         float speed{0}; // mean implied root speed (m/s)
         float step{0};  // seconds between frames
         float duration{0};
+        bool mirrored{false}; // the clip played mirrored (ADR-1583)
     };
     struct Match {
         std::int32_t frame{-1};
@@ -102,6 +119,10 @@ public:
     [[nodiscard]] float time_of(std::size_t frame) const noexcept;
     // Frame index nearest to `time` in clip `clip` (-1 when the clip is not in the database).
     [[nodiscard]] std::int32_t frame_at(std::int32_t clip, float time) const noexcept;
+    // Frame nearest to `time` in range `range` (wrapping or clamped as the range plays).
+    [[nodiscard]] std::int32_t frame_in(std::size_t range, float time) const noexcept;
+    // Left/right node pairs used for mirrored ranges (empty without mirroring).
+    [[nodiscard]] std::span<const std::int32_t> mirror_pairs() const noexcept { return mirror_pairs_; }
     // Normalised features of a frame.
     [[nodiscard]] std::span<const float> features(std::size_t frame) const noexcept {
         return {features_.data() + frame * kMotionFeatureCount, kMotionFeatureCount};
@@ -136,6 +157,7 @@ private:
     std::array<float, kMotionFeatureCount> mean_{}, scale_{};
     std::vector<float> small_min_, small_max_, large_min_, large_max_;
     std::vector<std::uint8_t> animated_; // node -> some database clip animates it
+    std::vector<std::int32_t> mirror_pairs_;
     float frame_dt_{1.0f / 30.0f};
 };
 
