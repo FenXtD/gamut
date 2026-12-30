@@ -35,6 +35,7 @@ struct MimicNails {
 // v of a body's skin reads depth[map[v]]; empty if the template could not be carved).
 struct MimicNostrils {
     std::span<const float> depth;
+    std::span<const float> rim; // ADR-1534
     std::span<const std::uint32_t> map;
 };
 [[nodiscard]] MimicNostrils mimic_nostrils(bool genitals = false);

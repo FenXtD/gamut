@@ -516,7 +516,9 @@ behind the tip, between the columella and the alar rim (about 10 x 5 mm, rounded
 narrowing toward the tip), and rises up to 6.5 mm into the vestibule. The skin bake darkens the
 vestibule (redder, poreless, its ambient occlusion falling to under a tenth at depth), so the
 openings read as dark from below and from the side. The review renderer also shadows direct light
-in deep cavities from the baked occlusion (`micro=0` turns it off).
+in deep cavities from the baked occlusion (`micro=0` turns it off). The rim and the skin up to 1.8 radii around each opening (the sill toward the lip, the soft
+triangle toward the tip) take up to 60 % less ambient light and a slightly darker, redder colour
+(ADR-1534), since the shadow maps cannot resolve the nose's 3 mm overhang there.
 
 ### Limb muscles
 

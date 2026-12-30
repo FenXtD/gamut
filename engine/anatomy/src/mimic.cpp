@@ -106,6 +106,7 @@ struct Asset {
     // Nostril vestibules (ADR-1528): per position, how far into the carved naris it lies (0 outside
     // the opening, 1 at full depth), so the skin bake can darken the cavity.
     std::vector<float> nostril_depth;
+    std::vector<float> nostril_rim; // ADR-1534: 1 on the naris rim, fading to 0 1.8 radii out
     // Micro-detail sites (ADR-0646): navel, nipple on +x, nipple on -x.
     std::array<detail::MicroSite, 3> micro;
     // MakeHuman forefoot transfer (ADR-0647).
@@ -762,6 +763,7 @@ void carve_nostrils(Asset& a) {
         return x * x * (3.0f - 2.0f * x);
     };
     std::vector<Vec3> d(a.np, Vec3{0, 0, 0});
+    a.nostril_rim.assign(a.np, 0.0f);
     for (int side = 0; side < 2; ++side) {
         const NostrilAxes X = nostril_axes(F, side);
         const Vec3 c = F.c[std::size_t(side)], nb = F.nb[std::size_t(side)];
@@ -771,6 +773,10 @@ void carve_nostrils(Asset& a) {
             const float h = -math::dot(q, nb); // height above the basal plane, into the nose
             if (h > 3.0f * mm || h < -3.0f * mm) continue;
             const float r = naris_radius(math::dot(q, X.l) / (kNostrilLong * mm), math::dot(q, X.b) / (kNostrilWide * mm));
+            // ADR-1534: the rim and the skin just around the opening (the sill toward the lip, the
+            // soft triangle toward the tip) sit in the nose's own shadow; record how close they are
+            // so the skin bake can shade them.
+            if (r < 1.8f && h < 2.5f * mm) a.nostril_rim[p] = std::max(a.nostril_rim[p], smooth((1.8f - r) / 0.8f));
             if (r >= 1.0f || math::dot(pn[p], pn[p]) <= 0) continue;
             // The basal skin only: not the ala's outside or the tip above the opening.
             const float facing = smooth((math::dot(math::normalize(pn[p]), nb) + 0.1f) / 0.5f);
@@ -4393,7 +4399,7 @@ detail::MimicNails detail::mimic_nails(bool genitals) {
 
 detail::MimicNostrils detail::mimic_nostrils(bool genitals) {
     const Asset& a = asset(genitals);
-    return {a.nostril_depth, a.map};
+    return {a.nostril_depth, a.nostril_rim, a.map};
 }
 
 } // namespace gamut::anatomy

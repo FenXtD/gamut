@@ -1429,6 +1429,16 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                             s.roughness = lerp(s.roughness, 0.42f, sm(nd / 0.5f));
                             hx *= 1.0f - sm(nd / 0.4f), hy *= 1.0f - sm(nd / 0.4f);
                         }
+                        // ADR-1534: the rim and the skin around it sit under the nose; the
+                        // shadow maps are too coarse for a 3 mm overhang, so shade it here.
+                        if (nostrils.rim.size() == nostrils.depth.size()) {
+                            const float nr = nostrils.rim[nostrils.map[i0]] * w0 + nostrils.rim[nostrils.map[i1]] * w1 +
+                                             nostrils.rim[nostrils.map[i2]] * w2;
+                            if (nr > 0.0f) {
+                                s.occlusion *= 1.0f - 0.60f * nr;
+                                s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.80f, 0.70f, 0.69f}), nr);
+                            }
+                        }
                     }
                     const float k = 0.10f; // relief strength (height units per texel)
                     const Vec3 tn = math::normalize(Vec3{-k * hx, -k * hy, 1.0f});

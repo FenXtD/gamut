@@ -16497,3 +16497,29 @@ Alternatives considered: Rebuilding the controller with `emplace` as tier change
 Evidence: `dynamic resolution: a new frame-time target keeps the scale and restarts smoothing (ADR-1533)` in tests/render/quality_settings_tests.cpp drives 25 ms frames at a 60 fps target until the scale drops, retargets to 30 fps, checks the scale is kept and the average cleared, that the same frames then grow the scale back, and that 0, negative and NaN targets are ignored. The console path compiles in the player; it was not exercised interactively here.
 
 Consequences: `game.max_fps 30` on a slow machine lets the image climb back to full resolution once 30 fps is held. A project with `target_fps` 0 gets no dynamic resolution from the console variable.
+
+### ADR-1534: MIMIC nostril rims shaded in the skin bake
+
+Status: Accepted
+
+Context: After ADR-1528 the nostrils open on the nasal base, but in three-quarter views the rim
+of the near nostril and the sill below it read as a pale, lit lip under a thin dark slit. That
+skin faces forward and up and is lit by the key light; on a real face the ala and tip overhang
+it and it sits in shadow, but a 3 mm overhang is far below what shadow maps resolve, and the
+baked ambient occlusion rays see open air in front of it.
+
+Decision: While carving the nostrils (ADR-1511, ADR-1528) the asset records a rim weight per
+position: 1 inside the naris outline, falling smoothly to 0 at 1.8 radii, below 2.5 mm into the
+nose. The skin bake multiplies the ambient occlusion by 1 - 0.6 times the weight and darkens the
+albedo toward (0.80, 0.70, 0.69) of itself, on top of the vestibule shading inside the opening.
+
+Alternatives considered: Deepening the carve so the opening is larger (the opening is already
+at a realistic 10 x 5 mm; larger reads as flared); contact shadows (renderer-wide and still too
+coarse at this scale).
+
+Evidence: `mimic_look` three-quarter nose views at `yaw=35` show a dark opening without the pale
+lip; the view from below is unchanged. `gamut_anatomy_tests` nostril and skin bake cases pass.
+
+Consequences: Positions, topology and counts are unchanged; only the skin maps differ near the
+nostrils. The shade is static and does not follow nostril flare (which expressions do not make).
+

@@ -10,6 +10,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 ## [Unreleased]
 
 - The `game.max_fps` console variable now retargets dynamic resolution, so capping a slow machine at 30 fps lets the image return to full resolution instead of chasing the old rate (ADR-1533).
+- Fixed: the rim of each MIMIC nostril and the sill below it no longer glow pale in three-quarter views; the skin bake shades them as the nose's overhang does (ADR-1534).
 - Changed: MIMIC builds faster with the same result: `generate()` takes about 43 ms instead of 50 (Linux x86-64, release), and the 52 ARKit expressions about 150 ms instead of 370. The eye and teeth clearance tests skip points and arch segments that cannot move or win, the contact sweep reads boxes from a cache-friendly copy, and expression rows no longer sort lists whose order does not matter.
 - Find in Files and `gamut find` report columns in characters, so jumping to a result on a line with accented letters, CJK text or emoji lands on the match; `--json` keeps the byte `column` and adds `character` (ADR-1531).
 - On Intel and AMD integrated desktop GPUs the Low tier uses 2x MSAA instead of 4x, halving its multisample memory traffic (ADR-1530).
