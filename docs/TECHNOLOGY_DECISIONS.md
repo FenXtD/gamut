@@ -17001,3 +17001,36 @@ Evidence: tests/export/dev_console_tests.cpp "a three-finger hold toggles it on 
 
 Consequences: A game whose own controls use a sustained three-finger hold toggles the console as well, in builds where the console is enabled. Exported games have it off unless `developer_console` is `always`.
 
+### ADR-1562: MIMIC nasal base smoothed, with shallow nostril fronts
+
+Status: Accepted
+
+Context: The MIMIC nose looked wrong, worst from the front. Each nostril showed as a dark notch,
+with a square block of columella between them, and the alar rims had hard creases in the side
+view. Turning the vestibule carving of ADR-1511 and ADR-1528 off left most of this in place. The
+cause is MHR's 3 mm nose: the template's 1-to-4 refinement around the nostrils splits triangles
+at their midpoints, so it adds vertices but keeps the facets. The carving then cut to full depth
+right up to the opening's front end, by the soft triangle, which is what shows from the front. The
+bake's vestibule tint and the ADR-1534 rim shade painted brown-pink smears round the openings.
+In a real nose the alar rim is a soft rolled edge, and the front of the naris is narrow and shallow.
+
+Decision: In `carve_nostrils`, the carved depth falls to 30 % toward the opening's front end.
+After the carve, the nasal base (15 mm round each naris, fading over 4 mm) gets 30 rounds of
+Taubin smoothing (lambda 0.5, mu -0.53), which rounds facets without shrinking the nose. The
+skin bake's vestibule tint is at 60 % strength, and the rim shade at half (occlusion 0.30, tint
+0.5).
+
+Alternatives considered: Only the bake tints (the notches are geometry). Shallower or tilted
+vestibules (the deep walls are hidden anyway; renders barely changed). Butterfly or Loop
+refinement of the nose zone (it would also smooth the template's shared indices and the shapes
+built on it).
+
+Evidence: Front, three-quarter and below views at 4096², before and after, and the same views
+in clay: the rims and columella are rounded, and the front openings are soft shadows. The
+stylisation test's small nose narrows the alae by 0.87 mm rather than 1 mm, because smoothing
+rounds their widest point; its threshold is now 0.5 mm. The nostril, nose, joint, skin, bake,
+LOD and expression tests pass (60 cases).
+
+Consequences: Every identity and expression carries the smoothed base, and the joint
+regressors are offset as before. The nose's detail is still MHR's, at 3 mm.
+

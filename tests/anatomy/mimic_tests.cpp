@@ -4113,7 +4113,9 @@ TEST_CASE("MIMIC: stylization face controls shrink the nose, shorten the lower f
     const Body small = with(mimic::FaceShape::NoseSize, -1);
     MESSAGE("nose tip " << tip(base) << " -> " << tip(small) << ", alae " << alar(base) << " -> " << alar(small));
     CHECK(tip(small) < tip(base) - 0.005f);
-    CHECK(alar(small) < alar(base) - 0.001f);
+    // 0.5 mm: since ADR-1562 the smoothed nasal base rounds the alae's widest point, and the small
+    // nose narrows them by about 0.9 mm (1 mm before).
+    CHECK(alar(small) < alar(base) - 0.0005f);
     // The chin: the lowest midline skin in front of the neck rises with a short lower face.
     const auto chin = [&](const Body& b) {
         return -skin_max(b, [&](Vec3 q) { return std::fabs(q.x - cx) < 0.004f && q.y > ey - 0.16f && q.z > el.z - 0.01f; },

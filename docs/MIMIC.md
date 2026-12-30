@@ -516,7 +516,7 @@ The nostrils are real cavities (ADR-1511, ADR-1528): the template is refined aro
 and a teardrop naris carved into the nasal base at load, so every identity and expression keeps
 them. Each opening is placed from the nose's landmarks, 6.5 mm out from the midline and 9.5 mm
 behind the tip, between the columella and the alar rim (about 10 x 5 mm, rounded behind and
-narrowing toward the tip), and rises up to 6.5 mm into the vestibule. The skin bake darkens the
+narrowing toward the tip), and rises up to 6.5 mm into the vestibule. Since ADR-1562 the opening is shallow toward the tip (30 % of the depth at its front end), and the whole nasal base, 15 mm round each naris, is smoothed (volume-preserving Taubin rounds), so the alar rims and columella are rounded rather than faceted and from the front the openings read as thin shadows, not notches. The bake's vestibule tint is 60 % and the rim shade half of what ADR-1534 set. The skin bake darkens the
 vestibule (redder, poreless, its ambient occlusion falling to under a tenth at depth), so the
 openings read as dark from below and from the side. The review renderer also shadows direct light
 in deep cavities from the baked occlusion (`micro=0` turns it off). The rim and the skin up to 1.8 radii around each opening (the sill toward the lip, the soft

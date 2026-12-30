@@ -32,6 +32,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 - Studio: the Reference Viewer reads the project's files on a worker thread, so opening it or pressing Refresh no longer pauses Studio on large projects; the previous graph stays on screen until the new one is ready (ADR-1536).
 - Assets: binary .glb models list the external textures and buffers they name: Find References, the Reference Viewer, Delete and Trash see them, renaming such a texture rewrites the URI inside the .glb's JSON chunk (binary data kept byte for byte), and a .glb naming files beside it stays with its folder on rename (ADR-1535).
 - The `game.max_fps` console variable now retargets dynamic resolution, so capping a slow machine at 30 fps lets the image return to full resolution instead of chasing the old rate (ADR-1533).
+- Fixed: the MIMIC nose no longer looks punched: the nostril rims and columella are rounded, and from the front the openings are soft shadows instead of dark notches (ADR-1562).
 - Fixed: the MIMIC review renderer's skin scattering no longer smears the face: fine skin detail stays sharp and the lid creases are shaded rather than orange (ADR-1552).
 - Fixed: MIMIC eyes no longer have a pale lavender rim between the lids and the eyeball; the lining shows as a wet pink waterline (ADR-1551).
 - Changed: MIMIC card hair looks like locks of hair instead of loose particles: each strand clump has a solid core, and strands end near the tip of the card instead of all along it (ADR-1546).

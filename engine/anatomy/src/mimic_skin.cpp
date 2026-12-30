@@ -1447,7 +1447,7 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                                 e = std::clamp(e, 0.0f, 1.0f);
                                 return e * e * (3.0f - 2.0f * e);
                             };
-                            s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.62f, 0.44f, 0.42f}), sm(nd / 0.55f));
+                            s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.62f, 0.44f, 0.42f}), 0.6f * sm(nd / 0.55f)); // ADR-1562: 60 %
                             s.occlusion *= 1.0f - 0.93f * sm((nd - 0.12f) / 0.7f);
                             s.roughness = lerp(s.roughness, 0.42f, sm(nd / 0.5f));
                             hx *= 1.0f - sm(nd / 0.4f), hy *= 1.0f - sm(nd / 0.4f);
@@ -1458,8 +1458,8 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                             const float nr = nostrils.rim[nostrils.map[i0]] * w0 + nostrils.rim[nostrils.map[i1]] * w1 +
                                              nostrils.rim[nostrils.map[i2]] * w2;
                             if (nr > 0.0f) {
-                                s.occlusion *= 1.0f - 0.60f * nr;
-                                s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.80f, 0.70f, 0.69f}), nr);
+                                s.occlusion *= 1.0f - 0.30f * nr; // ADR-1562: half the ADR-1534 shade
+                                s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.80f, 0.70f, 0.69f}), 0.5f * nr);
                             }
                         }
                     }

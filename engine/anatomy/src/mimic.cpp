@@ -772,7 +772,8 @@ void carve_nostrils(Asset& a) {
             if (math::dot(q, q) > 144.0f * mm * mm) continue;
             const float h = -math::dot(q, nb); // height above the basal plane, into the nose
             if (h > 3.0f * mm || h < -3.0f * mm) continue;
-            const float r = naris_radius(math::dot(q, X.l) / (kNostrilLong * mm), math::dot(q, X.b) / (kNostrilWide * mm));
+            const float la = math::dot(q, X.l) / (kNostrilLong * mm);
+            const float r = naris_radius(la, math::dot(q, X.b) / (kNostrilWide * mm));
             // ADR-1534: the rim and the skin just around the opening (the sill toward the lip, the
             // soft triangle toward the tip) sit in the nose's own shadow; record how close they are
             // so the skin bake can shade them.
@@ -782,7 +783,10 @@ void carve_nostrils(Asset& a) {
             const float facing = smooth((math::dot(math::normalize(pn[p]), nb) + 0.1f) / 0.5f);
             // Full depth from 0.45 of the radius in: the rim keeps its place and the wall turns
             // steeply in just inside it, as a real naris's does.
-            const float w = smooth((1.0f - r) / 0.55f) * facing * smooth((3.0f * mm - h) / (2.0f * mm));
+            // ADR-1562: the front of the opening, toward the soft triangle, is shallow (30 % of the depth
+            // at its apex), so from the front it reads as a thin shadow, not a notch.
+            const float front = 0.3f + 0.7f * smooth((la + 1.0f) / 1.2f);
+            const float w = front * smooth((1.0f - r) / 0.55f) * facing * smooth((3.0f * mm - h) / (2.0f * mm));
             d[p] = d[p] + X.u * (kNostrilDepth * mm * w);
         }
     }
@@ -813,6 +817,42 @@ void carve_nostrils(Asset& a) {
                 const std::uint32_t p = welded[t + std::size_t(e)];
                 if (moved[p] && cnt[p] > 0) d[p] = d[p] * 0.5f + acc[p] * (0.5f / cnt[p]), cnt[p] = 0;
             }
+    }
+    // ADR-1562: Taubin smoothing of the whole nasal base (the alar rims, the columella, the sills,
+    // 15 mm round each naris, fading over 4 mm; 30 rounds of lambda 0.5 / mu -0.53): MHR's
+    // 3 mm nose refined by 1-to-4 midpoint passes keeps the original facets, so the rims read as
+    // hard creases and the columella as a square block, worst from the front.
+    {
+        const float reach = 15.0f * mm, fade = 4.0f * mm;
+        std::vector<float> wv(a.np, 0.0f);
+        for (std::uint32_t p = 0; p < a.np; ++p)
+            for (const Vec3& c : F.c) wv[p] = std::max(wv[p], smooth((reach - math::length(a.pos[p] - c)) / fade));
+        std::vector<Vec3> P(a.np);
+        for (std::uint32_t p = 0; p < a.np; ++p) P[p] = a.pos[p] + d[p];
+        std::vector<std::size_t> tz;
+        for (std::size_t t = 0; t + 2 < welded.size(); t += 3)
+            if (wv[welded[t]] > 0 || wv[welded[t + 1]] > 0 || wv[welded[t + 2]] > 0) tz.push_back(t);
+        const int iters = 30;
+        for (int it = 0; it < 2 * iters; ++it) {
+            const float k = (it & 1) ? -0.53f : 0.5f;
+            for (const std::size_t t : tz)
+                for (int e = 0; e < 3; ++e) acc[welded[t + std::size_t(e)]] = Vec3{0, 0, 0}, cnt[welded[t + std::size_t(e)]] = 0;
+            for (const std::size_t t : tz)
+                for (int e = 0; e < 3; ++e) {
+                    const std::uint32_t i = welded[t + std::size_t(e)], j = welded[t + std::size_t((e + 1) % 3)];
+                    acc[i] = acc[i] + P[j], cnt[i] += 1;
+                    acc[j] = acc[j] + P[i], cnt[j] += 1;
+                }
+            std::vector<Vec3> Q = P;
+            for (const std::size_t t : tz)
+                for (int e = 0; e < 3; ++e) {
+                    const std::uint32_t p = welded[t + std::size_t(e)];
+                    if (wv[p] > 0 && cnt[p] > 0) Q[p] = P[p] + (acc[p] * (1.0f / cnt[p]) - P[p]) * (k * wv[p]);
+                }
+            P.swap(Q);
+        }
+        for (std::uint32_t p = 0; p < a.np; ++p)
+            if (wv[p] > 0) d[p] = P[p] - a.pos[p];
     }
     if (a.reg_offset.size() != a.reg.size()) a.reg_offset.assign(a.reg.size(), Vec3{0, 0, 0});
     for (std::size_t j = 0; j < a.reg.size(); ++j) {
