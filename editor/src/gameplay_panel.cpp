@@ -52,18 +52,7 @@ std::string format_attributes(std::span<const gameplay::Attribute> attributes) {
     std::string out;
     for (const gameplay::Attribute& a : attributes) {
         if (!out.empty()) out += "; ";
-        out += std::format("{} = {}", a.name, number(a.base));
-        const bool lo = !a.min_attribute.empty() || std::isfinite(a.min);
-        const bool hi = !a.max_attribute.empty() || std::isfinite(a.max);
-        if (lo || hi) {
-            out += " [";
-            if (!a.min_attribute.empty()) out += a.min_attribute;
-            else if (lo) out += number(a.min);
-            out += "..";
-            if (!a.max_attribute.empty()) out += a.max_attribute;
-            else if (hi) out += number(a.max);
-            out += "]";
-        }
+        out += gameplay::format_attribute(a);
     }
     return out;
 }
@@ -251,7 +240,7 @@ void Editor::draw_gameplay_panel() {
                     if (auto p = gameplay::parse_attributes(kAttributePresets[i].definition))
                         for (auto& a : *p)
                             if (std::none_of(merged.begin(), merged.end(), [&](const auto& m) { return m.name == a.name; })) merged.push_back(a);
-                    if (auto st = set_attributes(sel, format_attributes(merged)); !st) notify(st.error().message, true);
+                    if (auto st = set_attributes(sel, gameplay::rewrite_attribute_definition(set ? std::string_view(set->definition) : std::string_view{}, merged)); !st) notify(st.error().message, true);
                 }
                 kit::tooltip(kAttributePresets[i].definition);
             }
@@ -321,7 +310,7 @@ void Editor::draw_gameplay_panel() {
                     changed = true;
                 }
                 if (changed)
-                    if (auto st = set_attributes(sel, format_attributes(attrs)); !st) notify(st.error().message, true);
+                    if (auto st = set_attributes(sel, gameplay::rewrite_attribute_definition(set ? std::string_view(set->definition) : std::string_view{}, attrs)); !st) notify(st.error().message, true);
             }
             if (!attrs.empty()) ImGui::TextColored(tk::kTextMuted, "Right-click a name to remove it. Scripts read them with attribute(\"name\").");
             if (live && !attrs.empty()) {

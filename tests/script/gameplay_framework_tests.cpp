@@ -320,3 +320,36 @@ TEST_CASE("gameplay: editing a base value under active effects keeps them applie
     set_attribute_base(s, e, "health", std::numeric_limits<float>::infinity());
     CHECK(attr(s, e, "health") == doctest::Approx(250));
 }
+
+TEST_CASE("gameplay attributes: rewriting a definition keeps its layout (ADR-1596)") {
+    const std::string def = "health = 80 [0..max_health]\n\n  max_health   =  100\nspeed = 5 [1..10]\n";
+    auto attrs = *parse_attributes(def);
+    // Unchanged attributes keep the text verbatim.
+    CHECK(rewrite_attribute_definition(def, attrs) == def);
+    // A changed attribute is rewritten in place, with the whitespace around it.
+    attrs[1].base = 120;
+    CHECK(rewrite_attribute_definition(def, attrs) == "health = 80 [0..max_health]\n\n  max_health = 120\nspeed = 5 [1..10]\n");
+    // A removed attribute loses its line; a new one is appended on its own line.
+    std::vector<Attribute> fewer{attrs[0], attrs[2]};
+    Attribute stamina;
+    stamina.name = "stamina";
+    stamina.base = 3;
+    stamina.value = 3;
+    fewer.push_back(stamina);
+    const std::string rewritten = rewrite_attribute_definition(def, fewer);
+    CHECK(rewritten == "health = 80 [0..max_health]\n\nspeed = 5 [1..10]\nstamina = 3");
+    auto back = parse_attributes(rewritten);
+    REQUIRE(back.ok());
+    CHECK(back->size() == 3);
+    // ';' definitions stay on one line.
+    const std::string one = "a = 1; b = 2;  c = 3";
+    auto abc = *parse_attributes(one);
+    CHECK(rewrite_attribute_definition(one, std::vector<Attribute>{abc[0], abc[2]}) == "a = 1;  c = 3");
+    CHECK(rewrite_attribute_definition(one, std::vector<Attribute>{abc[0], abc[1]}) == "a = 1; b = 2");
+    CHECK(rewrite_attribute_definition(one, std::vector<Attribute>{abc[0], abc[1], abc[2], stamina}) == "a = 1; b = 2;  c = 3; stamina = 3");
+    CHECK(rewrite_attribute_definition("a = 1;", std::vector<Attribute>{abc[0], stamina}) == "a = 1; stamina = 3");
+    // An empty or broken definition is replaced by the joined entries.
+    CHECK(rewrite_attribute_definition("", std::vector<Attribute>{abc[0], stamina}) == "a = 1; stamina = 3");
+    CHECK(rewrite_attribute_definition("oops", std::vector<Attribute>{abc[0]}) == "a = 1");
+    CHECK(format_attribute(*parse_attributes("hp = 5 [0..max_hp]")->begin()) == "hp = 5 [0..max_hp]");
+}

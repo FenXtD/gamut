@@ -311,6 +311,100 @@ bool attribute_name(std::string_view s) {
 
 } // namespace
 
+std::string format_attribute(const Attribute& a) {
+    const auto number = [](float v) { return std::format("{:g}", v); };
+    std::string out = std::format("{} = {}", a.name, number(a.base));
+    const bool lo = !a.min_attribute.empty() || std::isfinite(a.min);
+    const bool hi = !a.max_attribute.empty() || std::isfinite(a.max);
+    if (lo || hi) {
+        out += " [";
+        if (!a.min_attribute.empty()) out += a.min_attribute;
+        else if (lo) out += number(a.min);
+        out += "..";
+        if (!a.max_attribute.empty()) out += a.max_attribute;
+        else if (hi) out += number(a.max);
+        out += "]";
+    }
+    return out;
+}
+
+namespace {
+bool same_definition(const Attribute& x, const Attribute& y) noexcept {
+    const auto same = [](float p, float q) { return p == q || (std::isnan(p) && std::isnan(q)); };
+    return x.name == y.name && same(x.base, y.base) && same(x.min, y.min) && same(x.max, y.max) &&
+           x.min_attribute == y.min_attribute && x.max_attribute == y.max_attribute;
+}
+} // namespace
+
+std::string rewrite_attribute_definition(std::string_view definition, std::span<const Attribute> attributes) {
+    const auto joined = [&] {
+        std::string out;
+        for (const Attribute& a : attributes) {
+            if (!out.empty()) out += "; ";
+            out += format_attribute(a);
+        }
+        return out;
+    };
+    if (!parse_attributes(definition)) return joined();
+    // Pieces: each entry's text and the separator that ends it (';', '\n' or none at the end).
+    struct Piece {
+        std::string_view text;
+        char sep{0};
+    };
+    std::vector<Piece> pieces;
+    for (std::size_t start = 0; start <= definition.size();) {
+        std::size_t end = definition.find_first_of(";\n", start);
+        const bool last = end == std::string_view::npos;
+        if (last) end = definition.size();
+        pieces.push_back({definition.substr(start, end - start), last ? '\0' : definition[end]});
+        start = end + 1;
+    }
+    std::string out;
+    std::vector<bool> written(attributes.size(), false);
+    bool lines = definition.find('\n') != std::string_view::npos;
+    for (const Piece& p : pieces) {
+        const std::string_view entry = trim(p.text);
+        std::string piece;
+        bool keep = true;
+        if (!entry.empty()) {
+            const std::string_view name = trim(entry.substr(0, entry.find('=')));
+            const auto it = std::find_if(attributes.begin(), attributes.end(), [&](const Attribute& a) { return a.name == name; });
+            if (it == attributes.end()) keep = false; // removed: drop the entry and its separator
+            else {
+                const auto index = static_cast<std::size_t>(it - attributes.begin());
+                written[index] = true;
+                const auto old = parse_attributes(entry);
+                if (old && old->size() == 1 && same_definition(old->front(), *it)) piece = std::string(p.text);
+                else {
+                    const std::size_t lead = p.text.find(entry); // keep the whitespace around it
+                    piece = std::string(p.text.substr(0, lead)) + format_attribute(*it) + std::string(p.text.substr(lead + entry.size()));
+                }
+            }
+        } else piece = std::string(p.text);
+        if (!keep) {
+            // A removed last entry: drop the separator that led to it instead.
+            if (p.sep == '\0' && !out.empty() && (out.back() == ';' || out.back() == '\n')) {
+                const char sep = out.back();
+                out.pop_back();
+                while (!out.empty() && sep == ';' && (out.back() == ' ' || out.back() == '\t')) out.pop_back();
+            }
+            continue;
+        }
+        out += piece;
+        if (p.sep != '\0') out += p.sep;
+    }
+    for (std::size_t i = 0; i < attributes.size(); ++i) {
+        if (written[i]) continue;
+        std::string_view tail = out;
+        while (!tail.empty() && (tail.back() == ' ' || tail.back() == '\t')) tail.remove_suffix(1);
+        const bool ends = tail.empty() || tail.back() == ';' || tail.back() == '\n';
+        if (!ends) out += lines ? "\n" : "; ";
+        else if (!tail.empty() && tail.back() == ';' && out.size() == tail.size()) out += ' ';
+        out += format_attribute(attributes[i]);
+    }
+    return out;
+}
+
 Result<std::vector<Attribute>> parse_attributes(std::string_view definition) {
     std::vector<Attribute> out;
     std::size_t start = 0;

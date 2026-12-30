@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Gameplay panel: editing the Attributes table keeps the definition's layout, rewriting only changed entries in place, dropping removed ones and appending new ones on their own line, via `gameplay::rewrite_attribute_definition` and `format_attribute` (ADR-1596).
 - Studio: the Inspector's running Attributes list edits base values in place, with bounds and active effects applied (ADR-1595).
 - AI: `attribute` and `tag` utility inputs read another entity through a blackboard key, written `target:health` (ADR-1594).
 - AI: a `time_since` utility input scores the seconds since a blackboard key last changed, so an NPC can give up a search as a noise gets old (ADR-1593).

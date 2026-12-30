@@ -13,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -138,6 +139,14 @@ struct AttributesComponent {
 };
 // Parses an AttributeSet definition; fails with the offending entry.
 [[nodiscard]] Result<std::vector<Attribute>> parse_attributes(std::string_view definition);
+// One attribute written as a definition entry: `health = 100 [0..max_health]`.
+[[nodiscard]] std::string format_attribute(const Attribute& a);
+// Rewrites `definition` to define `attributes` while keeping its layout (ADR-1596): entries whose
+// attribute is unchanged keep their text, changed ones are rewritten in place (with the
+// whitespace around them), removed ones are dropped with their separator, and new ones are
+// appended on their own line when the definition uses line breaks (else after "; "). A
+// definition that does not parse is replaced by the attributes joined with "; ".
+[[nodiscard]] std::string rewrite_attribute_definition(std::string_view definition, std::span<const Attribute> attributes);
 
 [[nodiscard]] bool has_attribute(scene::Scene& scene, Entity e, std::string_view name);
 // Current value: (base + adds) * multipliers, or the latest override, clamped to the bounds.

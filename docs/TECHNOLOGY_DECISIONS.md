@@ -17599,3 +17599,17 @@ Evidence: tests/script/gameplay_framework_tests.cpp "editing a base value under 
 
 Consequences: Balancing values can be tried while playing; to keep one, it is still typed into the Attribute Set.
 
+
+### ADR-1596: Attribute table edits keep the definition layout
+
+**Status:** Accepted
+
+**Context:** The Gameplay panel's Attributes table rebuilt the whole `AttributeSet` definition from the parsed list joined with "; ", so one change collapsed a hand-written multi-line definition onto a single line and reformatted every entry.
+
+**Decision:** `gameplay::rewrite_attribute_definition(definition, attributes)` splits the original text at ';' and newlines like `parse_attributes`. An entry whose attribute is unchanged keeps its exact text. A changed entry is replaced by `format_attribute` inside its original surrounding whitespace. An entry whose attribute is gone is dropped with its separator, or with the separator before it when it is last. Attributes not yet in the text are appended on a new line when the definition uses line breaks, else after "; ". A definition that does not parse falls back to the joined form. The panel's table edits and preset merges use it, and `editor::format_attributes` now delegates to `format_attribute`.
+
+**Alternatives considered:** Keeping the joined form (loses authored layout); a full concrete syntax tree for the definition (more than the one-entry-per-separator grammar needs).
+
+**Evidence:** `gameplay attributes: rewriting a definition keeps its layout` in tests/script/gameplay_framework_tests.cpp covers verbatim round trips, in-place edits, removal of middle and last entries, appends in both styles, and the broken-definition fallback.
+
+**Consequences:** Hand-written definitions survive table edits. The attribute grammar has no comment syntax, so there is nothing else to preserve.
