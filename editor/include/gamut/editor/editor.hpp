@@ -389,6 +389,23 @@ struct NavAgentPreset {
     float radius, height, climb, slope;
 };
 [[nodiscard]] std::span<const NavAgentPreset> nav_agent_presets() noexcept;
+// Kinds of NavLink and NavArea the Navigation panel places (ADR-1624). A link preset sets the tag
+// animation reads, the arc of the crossing, whether it is one way and how many cross at once; an
+// area preset sets the travel cost or cuts the navmesh out.
+struct NavLinkPreset {
+    const char* name;
+    const char* tag;
+    float arc_height;
+    bool bidirectional;
+    std::uint32_t capacity;
+};
+[[nodiscard]] std::span<const NavLinkPreset> nav_link_presets() noexcept;
+struct NavAreaPreset {
+    const char* name;
+    float cost;
+    bool walkable;
+};
+[[nodiscard]] std::span<const NavAreaPreset> nav_area_presets() noexcept;
 // Gameplay panel helpers (ADR-0573): writes attributes back as an AttributeSet definition that
 // gameplay::parse_attributes reads unchanged, and ready-made attribute sets.
 [[nodiscard]] std::string format_attributes(std::span<const gameplay::Attribute> attributes);
@@ -2350,6 +2367,22 @@ public:
     [[nodiscard]] const NavPathTest& nav_path_test() const noexcept { return nav_path_; }
     void clear_nav_path_test() noexcept { nav_path_ = {}; }
     [[nodiscard]] std::vector<std::string> nav_problems();
+    // NavLinks and NavArea volumes from the panel (ADR-1624). add_nav_link creates a "Nav Link"
+    // object at `from` whose link runs to `to` (world positions; each end moves onto the navmesh
+    // when the navmesh has a point within 1 m across and 2 m up or down), with the named preset
+    // (unknown names use the first). add_nav_area creates a "Nav Area" box of `size` centred on
+    // `centre`. Both are one undo step and return the new object. nav_links reports every link
+    // with its world ends and whether each end reaches the navmesh within the link's radius.
+    scene::Entity add_nav_link(math::Vec3 from, math::Vec3 to, std::string_view preset = {});
+    scene::Entity add_nav_area(math::Vec3 centre, math::Vec3 size, std::string_view preset = {});
+    struct NavLinkReport {
+        scene::Entity entity;
+        std::string name, tag;
+        math::Vec3 start, end;
+        float length{0};
+        bool start_on_navmesh{false}, end_on_navmesh{false}, bidirectional{true}, enabled{true};
+    };
+    [[nodiscard]] std::vector<NavLinkReport> nav_links();
 
     // Embodiment panel (ADR-1444): the Embodied characters of the scene and, during Play, the
     // live balance of one: its strategy, stability margin and the strength left in each joint
@@ -3982,6 +4015,8 @@ private:
     NavPathTest nav_path_;
     math::Vec3 nav_from_{0, 0, 0}, nav_to_{5, 0, 5};
     std::vector<EntityState> nav_drag_before_;
+    int nav_link_preset_{0};
+    int nav_area_preset_{0};
     bool show_physics_{false};
     void draw_physics_panel();
     bool show_gameplay_{false};

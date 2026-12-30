@@ -17990,3 +17990,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** The authored settings are copied into the resource every frame even before any entity opts into Simulation LOD, so code that reads `simulation_lod_settings()` sees the scene's values from the first frame (the editor test caught them being skipped in a scene with no SimulationLod entities). Every authored gameplay framework setting now has a panel section; abilities stay script-only (ADR-1598). The settings are per scene, and a streamed world (`.vworld`) uses the settings of the scene that holds the component.
 
+### ADR-1624: The Navigation panel places NavLinks and NavArea volumes
+
+**Status:** Accepted
+
+**Context:** The Navigation panel (ADR-0570) counted NavLinks but could not place them, and NavArea volumes (ADR-1229) had to be added as bare components and typed in by hand. Off-mesh connections (jumps, drops, ladders, doors) and cost areas (mud, water) are the first thing a level designer adds after baking, so the panel stopped short of the usual workflow.
+
+**Decision:** The panel gains a Links and areas section. `Editor::add_nav_link(from, to, preset)` creates a "NavLink" object whose two ends snap to the nearest navmesh point (within 0.5 m horizontally and 2 m vertically) when a mesh is baked, and fills the link from a preset: Walk, Jump (arc height 1), Drop (one way), Ladder and Door (capacity 1, so agents queue). `Editor::add_nav_area(centre, size, preset)` creates a "NavArea" volume from Mud (cost 3), Water (cost 5), Road verge (cost 1.5) or Blocked (not walkable). Each is one undo step. `Editor::nav_links()` reports each link's ends and whether each lies on the navmesh (within the link radius horizontally and 1 m vertically), the panel lists links and areas in tables with Select buttons, and `nav_problems` flags a link whose end is off the navmesh so agents would never take it.
+
+**Alternatives considered:** Clicking the two ends in the viewport, which needs a modal placement tool and is left for later; the panel uses the From/To points it already has for path tests, so placing a link is one click after testing a path. Painting areas onto the mesh, which needs per-polygon area storage the navmesh does not have.
+
+**Evidence:** `editor: Navigation panel places NavLinks and NavArea volumes in undo steps and flags links off the navmesh (ADR-1624)` in tests/editor/editor_b_tests.cpp bakes a floor, adds a Jump link and a Mud area, checks the snapped ends, preset values, the report, undo and redo, and that a link moved off the mesh is flagged, and draws the panel.
+
+**Consequences:** Links and cost areas are placed from the panel. Their ends and extents are still moved with the Transform gizmo or the Inspector; there is no dedicated link-end gizmo or area painting, and the scene still has one agent size.
+

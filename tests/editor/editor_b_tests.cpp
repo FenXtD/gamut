@@ -31,6 +31,7 @@
 #include "gamut/particles/effects.hpp"
 #include "gamut/particles/particles.hpp"
 #include <limits>
+#include <cmath>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <fstream>
@@ -2414,6 +2415,84 @@ TEST_CASE("editor: Navigation panel makes ground walkable, tunes the agent size 
     ed.clear_nav_path_test();
     CHECK_FALSE(ed.nav_path_test().found);
     CHECK(std::string_view(editor::panel_title(editor::Panel::Navigation)) == "Navigation");
+}
+
+TEST_CASE("editor: Navigation panel places NavLinks and NavArea volumes in undo steps and flags links off the navmesh (ADR-1624)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "NavL", "NavL", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    auto& w = s.world();
+    CHECK(editor::nav_link_presets().size() == 5);
+    CHECK(std::string_view(editor::nav_link_presets()[1].name) == "Jump");
+    CHECK(editor::nav_area_presets().size() == 4);
+
+    // Two slabs with a 3 m gap between them.
+    for (const float x : {100.0f, 113.0f}) {
+        const Entity g = s.create("Slab");
+        w.get<Transform>(g)->position = {x, -0.5f, 100};
+        w.add<physics::ColliderComponent>(g).size = {10, 1, 10};
+    }
+    s.update_transforms();
+    REQUIRE(ed.rebuild_navmesh().ok());
+    REQUIRE(ed.navigation_tools());
+    REQUIRE(ed.navigation_tools()->valid());
+
+    // A jump across the gap: ends snap onto the navmesh, the preset sets tag and arc; undo removes it.
+    const Entity link = ed.add_nav_link({104, 0.3f, 100}, {109, 0.3f, 100}, "Jump");
+    REQUIRE_FALSE(link.is_null());
+    const auto* lc = w.get<navigation::NavLinkComponent>(link);
+    REQUIRE(lc);
+    CHECK(lc->tag == "jump");
+    CHECK(lc->arc_height == doctest::Approx(1.0f));
+    CHECK(lc->bidirectional);
+    CHECK(w.get<Name>(link)->value == "Nav Link (Jump)");
+    auto links = ed.nav_links();
+    REQUIRE(links.size() == 1);
+    CHECK(links[0].entity == link);
+    CHECK(links[0].length == doctest::Approx(5.0f).epsilon(0.05));
+    CHECK(links[0].start_on_navmesh);
+    CHECK(links[0].end_on_navmesh);
+    for (const auto& msg : ed.nav_problems()) CHECK(msg.find("Nav Link (Jump)") == std::string::npos);
+    ed.undo();
+    CHECK(ed.nav_links().empty());
+    ed.redo();
+    CHECK(ed.nav_links().size() == 1);
+
+    // A drop is one way; a link that ends in the air is reported as a problem.
+    const Entity drop = ed.add_nav_link({102, 0, 102}, {130, 0, 130}, "Drop");
+    REQUIRE_FALSE(drop.is_null());
+    CHECK_FALSE(w.get<navigation::NavLinkComponent>(drop)->bidirectional);
+    bool flagged = false;
+    for (const auto& msg : ed.nav_problems()) flagged |= msg.find("\"Nav Link (Drop)\": its end is not on the navmesh") != std::string::npos;
+    CHECK(flagged);
+    // Unknown preset names fall back to the first; non-finite points are refused.
+    const Entity walk = ed.add_nav_link({101, 0, 101}, {103, 0, 101}, "nope");
+    REQUIRE_FALSE(walk.is_null());
+    CHECK(w.get<navigation::NavLinkComponent>(walk)->tag.empty());
+    CHECK(ed.add_nav_link({std::numeric_limits<float>::quiet_NaN(), 0, 0}, {1, 0, 0}).is_null());
+
+    // An area volume, one undo step, with the preset's cost or cut-out.
+    const Entity mud = ed.add_nav_area({100, 0, 100}, {4, 2, 4}, "Mud");
+    REQUIRE_FALSE(mud.is_null());
+    CHECK(w.get<navigation::NavAreaComponent>(mud)->cost == doctest::Approx(3.0f));
+    CHECK(w.get<navigation::NavAreaComponent>(mud)->walkable);
+    const Entity wall = ed.add_nav_area({98, 0, 98}, {-1, 2, 0}, "Blocked");
+    REQUIRE_FALSE(wall.is_null());
+    CHECK_FALSE(w.get<navigation::NavAreaComponent>(wall)->walkable);
+    CHECK(w.get<navigation::NavAreaComponent>(wall)->size.x == doctest::Approx(1.0f));
+    CHECK(w.get<navigation::NavAreaComponent>(wall)->size.z == doctest::Approx(0.1f));
+    const Uuid wall_id = s.uuid(wall);
+    ed.undo();
+    CHECK(s.find(wall_id).is_null());
+
+    // The panel draws its links and areas tables.
+    ed.show_panel(editor::Panel::Navigation);
+    ed.select(link);
+    h.frames(2);
 }
 
 TEST_CASE("editor: Physics panel makes objects physical in one undo step and explains what will not behave (ADR-0571)") {

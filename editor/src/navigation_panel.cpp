@@ -2,7 +2,8 @@
 // Navigation panel (ADR-0570): where AI characters can walk, in one place. The navmesh's state
 // (built from static colliders by navigation::NavigationSystem, ADR-0417), the NavMeshSurface
 // agent size with presets, a rebuild button, a path tester drawn in the viewport, every NavAgent
-// (with live state during Play) and plain-language problems.
+// (with live state during Play), NavLinks and NavArea volumes placed from the path tester's ends
+// (ADR-1624) and plain-language problems.
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
 
@@ -40,9 +41,114 @@ math::Vec3 world_pos(const Scene& s, Entity e) {
     return {};
 }
 
+constexpr std::array<NavLinkPreset, 5> kLinkPresets{{
+    {"Walk", "", 0.0f, true, 0},
+    {"Jump", "jump", 1.0f, true, 0},
+    {"Drop", "drop", 0.0f, false, 0},
+    {"Ladder", "ladder", 0.0f, true, 1},
+    {"Door", "door", 0.0f, true, 1},
+}};
+
+constexpr std::array<NavAreaPreset, 4> kAreaPresets{{
+    {"Mud", 3.0f, true},
+    {"Water", 5.0f, true},
+    {"Road verge", 1.5f, true},
+    {"Blocked", 1.0f, false},
+}};
+
+template <typename T>
+const T& preset_named(std::span<const T> presets, std::string_view name) {
+    for (const T& p : presets)
+        if (name == p.name) return p;
+    return presets.front();
+}
+
+bool finite3(math::Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
 } // namespace
 
 std::span<const NavAgentPreset> nav_agent_presets() noexcept { return kPresets; }
+std::span<const NavLinkPreset> nav_link_presets() noexcept { return kLinkPresets; }
+std::span<const NavAreaPreset> nav_area_presets() noexcept { return kAreaPresets; }
+
+Entity Editor::add_nav_link(math::Vec3 from, math::Vec3 to, std::string_view preset) {
+    if (!finite3(from) || !finite3(to)) return {};
+    const NavLinkPreset& p = preset_named<NavLinkPreset>(kLinkPresets, preset);
+    if (navigation::NavigationSystem* nav = navigation_tools(); nav && nav->valid()) {
+        if (auto a = nav->nearest(from, {0.5f, 2.0f, 0.5f})) from = *a;
+        if (auto b = nav->nearest(to, {0.5f, 2.0f, 0.5f})) to = *b;
+    }
+    Scene& s = active_scene();
+    const Entity e = s.create(std::string("Nav Link (") + p.name + ")");
+    s.world().get<Transform>(e)->position = from;
+    auto& l = s.world().add<navigation::NavLinkComponent>(e);
+    l.start = {0, 0, 0};
+    l.end = to - from;
+    l.tag = p.tag;
+    l.arc_height = p.arc_height;
+    l.bidirectional = p.bidirectional;
+    l.capacity = p.capacity;
+    s.update_transforms();
+    if (play_state_ == PlayState::Editing) {
+        auto after = capture(s, {s.uuid(e)});
+        undo_.push({std::string("Add Nav Link: ") + p.name, absent(after), std::move(after)});
+        update_title();
+    }
+    return e;
+}
+
+Entity Editor::add_nav_area(math::Vec3 centre, math::Vec3 size, std::string_view preset) {
+    if (!finite3(centre) || !finite3(size)) return {};
+    const NavAreaPreset& p = preset_named<NavAreaPreset>(kAreaPresets, preset);
+    Scene& s = active_scene();
+    const Entity e = s.create(std::string("Nav Area (") + p.name + ")");
+    s.world().get<Transform>(e)->position = centre;
+    auto& a = s.world().add<navigation::NavAreaComponent>(e);
+    a.size = {std::clamp(std::abs(size.x), 0.1f, 10000.0f), std::clamp(std::abs(size.y), 0.1f, 10000.0f),
+              std::clamp(std::abs(size.z), 0.1f, 10000.0f)};
+    a.cost = p.cost;
+    a.walkable = p.walkable;
+    s.update_transforms();
+    if (play_state_ == PlayState::Editing) {
+        auto after = capture(s, {s.uuid(e)});
+        undo_.push({std::string("Add Nav Area: ") + p.name, absent(after), std::move(after)});
+        update_title();
+    }
+    return e;
+}
+
+std::vector<Editor::NavLinkReport> Editor::nav_links() {
+    std::vector<NavLinkReport> out;
+    Scene& s = active_scene();
+    navigation::NavigationSystem* nav = navigation_tools();
+    const bool have_mesh = nav && nav->valid() && !nav->stats().building;
+    s.world().each<navigation::NavLinkComponent>([&](Entity e, const navigation::NavLinkComponent& l) {
+        NavLinkReport r;
+        r.entity = e;
+        r.name = label_of(s, e);
+        r.tag = l.tag;
+        const auto* wt = s.world().get<WorldTransform>(e);
+        r.start = wt ? wt->matrix.transform_point(l.start) : l.start;
+        r.end = wt ? wt->matrix.transform_point(l.end) : l.end;
+        r.length = math::length(r.end - r.start);
+        r.bidirectional = l.bidirectional;
+        r.enabled = l.enabled;
+        if (have_mesh) {
+            // Detour connects an end within the link's radius across and about a step up or down.
+            const float rad = std::max(l.radius, 0.05f);
+            const auto reaches = [&](math::Vec3 p) {
+                const auto q = nav->nearest(p, {rad, 1.0f, rad});
+                if (!q) return false;
+                const float dx = q->x - p.x, dz = q->z - p.z;
+                return std::sqrt(dx * dx + dz * dz) <= rad + 1e-3f && std::abs(q->y - p.y) <= 1.0f;
+            };
+            r.start_on_navmesh = reaches(r.start);
+            r.end_on_navmesh = reaches(r.end);
+        }
+        out.push_back(std::move(r));
+    });
+    return out;
+}
 
 navigation::NavigationSystem* Editor::navigation_tools() {
     if (play_state_ != PlayState::Editing && play_navigation_) {
@@ -149,6 +255,13 @@ std::vector<std::string> Editor::nav_problems() {
     else if (st.polygons == 0)
         out.emplace_back("The ground is too steep, too narrow or too low for the agent size, so no walkable area was found. Try a "
                          "smaller preset or a higher Max slope.");
+    for (const NavLinkReport& l : nav_links()) {
+        if (!l.enabled) continue;
+        if (!l.start_on_navmesh || !l.end_on_navmesh)
+            out.push_back(std::format("\"{}\": its {} is not on the navmesh, so agents never use it. Move the end onto walkable "
+                                      "ground or raise the link's radius.",
+                                      l.name, !l.start_on_navmesh && !l.end_on_navmesh ? "start and end are" : !l.start_on_navmesh ? "start" : "end"));
+    }
     if (agents > 0 && surf.is_null())
         out.emplace_back("Agents use default walking settings: press Make Ground Walkable to tune the agent size.");
     return out;
@@ -285,6 +398,87 @@ void Editor::draw_navigation_panel() {
                            nav_path_.points.size());
     else if (nav_path_.from != nav_path_.to)
         ImGui::TextColored(tk::kWarning, "No path: one end is off the navmesh.");
+
+    // --- Links and areas (ADR-1624) -----------------------------------------------------------
+    ImGui::Spacing();
+    kit::section_label("Links and areas");
+    ImGui::TextColored(tk::kTextMuted, "Links let agents jump gaps, drop off ledges or climb ladders between the path tester's From and "
+                                       "To. Areas make ground cost more to cross, or cut it out.");
+    {
+        nav_link_preset_ = std::clamp(nav_link_preset_, 0, static_cast<int>(kLinkPresets.size()) - 1);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+        if (ImGui::BeginCombo("##link_kind", kLinkPresets[static_cast<std::size_t>(nav_link_preset_)].name)) {
+            for (int i = 0; i < static_cast<int>(kLinkPresets.size()); ++i)
+                if (ImGui::Selectable(kLinkPresets[static_cast<std::size_t>(i)].name, i == nav_link_preset_)) nav_link_preset_ = i;
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        const bool can_link = math::length(nav_to_ - nav_from_) > 0.05f;
+        ImGui::BeginDisabled(!can_link);
+        if (kit::icon_text_button("Add Link From -> To", kit::Icon::Plus, true)) {
+            const Entity e = add_nav_link(nav_from_, nav_to_, kLinkPresets[static_cast<std::size_t>(nav_link_preset_)].name);
+            if (!e.is_null()) select(e);
+        }
+        ImGui::EndDisabled();
+        kit::tooltip(can_link ? "Adds a Nav Link object from the path tester's From to its To (ends snap onto the navmesh), one undo step"
+                              : "Set the path tester's From and To first (Selected or Random)");
+
+        nav_area_preset_ = std::clamp(nav_area_preset_, 0, static_cast<int>(kAreaPresets.size()) - 1);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+        if (ImGui::BeginCombo("##area_kind", kAreaPresets[static_cast<std::size_t>(nav_area_preset_)].name)) {
+            for (int i = 0; i < static_cast<int>(kAreaPresets.size()); ++i)
+                if (ImGui::Selectable(kAreaPresets[static_cast<std::size_t>(i)].name, i == nav_area_preset_)) nav_area_preset_ = i;
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (kit::icon_text_button("Add Area at From", kit::Icon::Plus, false)) {
+            const Entity e = add_nav_area(nav_from_, {4, 2, 4}, kAreaPresets[static_cast<std::size_t>(nav_area_preset_)].name);
+            if (!e.is_null()) select(e);
+        }
+        kit::tooltip("Adds a 4 x 2 x 4 m Nav Area box centred on the path tester's From, one undo step");
+
+        const auto links = nav_links();
+        std::vector<Entity> areas;
+        w.each<navigation::NavAreaComponent>([&](Entity e, const navigation::NavAreaComponent&) { areas.push_back(e); });
+        if (!links.empty() && ImGui::BeginTable("nav_links", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Link");
+            ImGui::TableSetupColumn("Length");
+            ImGui::TableSetupColumn("Ends");
+            ImGui::TableHeadersRow();
+            for (const auto& l : links) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(static_cast<int>(l.entity.index));
+                if (ImGui::Selectable(l.name.c_str(), sel == l.entity)) select(l.entity);
+                ImGui::PopID();
+                ImGui::TableNextColumn();
+                ImGui::Text("%.1f m%s", l.length, l.bidirectional ? "" : ", one way");
+                ImGui::TableNextColumn();
+                if (!l.enabled) ImGui::TextColored(tk::kTextMuted, "off");
+                else if (l.start_on_navmesh && l.end_on_navmesh) ImGui::TextColored(tk::kSuccess, "on navmesh");
+                else ImGui::TextColored(tk::kWarning, "%s off", !l.start_on_navmesh && !l.end_on_navmesh ? "both" : !l.start_on_navmesh ? "start" : "end");
+            }
+            ImGui::EndTable();
+        }
+        if (!areas.empty() && ImGui::BeginTable("nav_areas", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Area");
+            ImGui::TableSetupColumn("Effect");
+            ImGui::TableHeadersRow();
+            for (const Entity e : areas) {
+                const auto* a = w.get<navigation::NavAreaComponent>(e);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(static_cast<int>(e.index));
+                if (ImGui::Selectable(label_of(s, e).c_str(), sel == e)) select(e);
+                ImGui::PopID();
+                ImGui::TableNextColumn();
+                if (!a->enabled) ImGui::TextColored(tk::kTextMuted, "off");
+                else if (!a->walkable) ImGui::TextUnformatted("blocked");
+                else ImGui::Text("costs %.1fx", a->cost);
+            }
+            ImGui::EndTable();
+        }
+    }
 
     // --- Agents --------------------------------------------------------------------------------
     ImGui::Spacing();
