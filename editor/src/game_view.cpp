@@ -65,6 +65,21 @@ DeviceInsets game_view_safe_insets(const GameViewSize& size, bool landscape) noe
     return landscape ? d.landscape : d.portrait;
 }
 
+void sanitize_cutout(CustomDevice& d) noexcept {
+    const auto fin = [](float v) { return std::isfinite(v) ? v : 0.0f; };
+    const float w = static_cast<float>(d.width), h = static_cast<float>(d.height);
+    d.cutout_w = std::clamp(fin(d.cutout_w), 0.0f, w);
+    d.cutout_h = std::clamp(fin(d.cutout_h), 0.0f, h);
+    d.cutout_x = std::clamp(fin(d.cutout_x), 0.0f, w - d.cutout_w);
+    d.cutout_y = std::clamp(fin(d.cutout_y), 0.0f, h - d.cutout_h);
+    if (d.cutout == CutoutShape::Circle) d.cutout_h = d.cutout_w = std::min(d.cutout_w, h - d.cutout_y);
+    if (d.cutout != CutoutShape::Pill && d.cutout != CutoutShape::Circle) d.cutout = CutoutShape::None;
+    if (d.cutout == CutoutShape::None || d.cutout_w <= 0 || d.cutout_h <= 0) {
+        d.cutout = CutoutShape::None;
+        d.cutout_x = d.cutout_y = d.cutout_w = d.cutout_h = 0;
+    }
+}
+
 GameViewSize Editor::game_view_size_at(std::size_t index) const noexcept {
     if (index < std::size(kGameViewSizes)) return kGameViewSizes[index];
     const std::size_t k = index - std::size(kGameViewSizes);
@@ -97,7 +112,7 @@ void Editor::rebuild_custom_profiles() {
     custom_profiles_.clear();
     for (const CustomDevice& d : custom_devices_)
         custom_profiles_.push_back({d.name.c_str(), d.width, d.height, d.pixel_ratio, d.portrait, d.landscape, d.corner_radius,
-                                    CutoutShape::None, 0, 0, 0, 0});
+                                    d.cutout, d.cutout_x, d.cutout_y, d.cutout_w, d.cutout_h});
 }
 
 std::optional<std::size_t> Editor::add_custom_device(CustomDevice device) {
@@ -107,6 +122,7 @@ std::optional<std::size_t> Editor::add_custom_device(CustomDevice device) {
     device.width = std::min<std::uint32_t>(device.width, 16384);
     device.height = std::min<std::uint32_t>(device.height, 16384);
     device.pixel_ratio = std::clamp(device.pixel_ratio, 0.5f, 8.0f);
+    sanitize_cutout(device); // ADR-1638
     const std::string selected = game_view_size_at(game_view_size_).name;
     std::size_t k = 0;
     while (k < custom_devices_.size() && custom_devices_[k].name != device.name) ++k;
@@ -170,6 +186,41 @@ void Editor::draw_add_device_popup() {
     kit::tooltip("Pixels per point (2 or 3 on most phones)");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
     ImGui::DragFloat("Corner radius", &new_device_.corner_radius, 1.0f, 0.0f, 400.0f, "%.0f px");
+    ImGui::SeparatorText("Cutout");
+    static constexpr const char* kCutouts[] = {"None", "Notch (pill)", "Camera hole (circle)"};
+    int shape = static_cast<int>(new_device_.cutout);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+    if (ImGui::Combo("Shape", &shape, kCutouts, 3)) {
+        new_device_.cutout = static_cast<CutoutShape>(shape);
+        if (new_device_.cutout != CutoutShape::None && new_device_.cutout_w <= 0) { // a starting size, centred at the top
+            const float w = static_cast<float>(new_device_.width);
+            new_device_.cutout_w = new_device_.cutout == CutoutShape::Pill ? std::round(w * 0.3f) : std::round(w * 0.07f);
+            new_device_.cutout_h = new_device_.cutout == CutoutShape::Pill ? std::round(new_device_.cutout_w * 0.3f) : new_device_.cutout_w;
+            new_device_.cutout_x = std::round((w - new_device_.cutout_w) * 0.5f);
+            new_device_.cutout_y = std::round(w * 0.03f);
+        }
+    }
+    kit::tooltip("A notch or front camera hole drawn by the device frame; set the safe area to keep the UI clear of it");
+    if (new_device_.cutout != CutoutShape::None) {
+        float pos[2] = {new_device_.cutout_x, new_device_.cutout_y};
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+        if (ImGui::DragFloat2("Position", pos, 1.0f, 0.0f, 16384.0f, "%.0f")) {
+            new_device_.cutout_x = pos[0];
+            new_device_.cutout_y = pos[1];
+        }
+        kit::tooltip("Top-left corner in pixels while upright");
+        if (new_device_.cutout == CutoutShape::Circle) {
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+            if (ImGui::DragFloat("Diameter", &new_device_.cutout_w, 1.0f, 1.0f, 2000.0f, "%.0f px")) new_device_.cutout_h = new_device_.cutout_w;
+        } else {
+            float sz[2] = {new_device_.cutout_w, new_device_.cutout_h};
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+            if (ImGui::DragFloat2("Size", sz, 1.0f, 1.0f, 4000.0f, "%.0f")) {
+                new_device_.cutout_w = sz[0];
+                new_device_.cutout_h = sz[1];
+            }
+        }
+    }
     ImGui::SeparatorText("Safe area");
     const auto insets = [](const char* id, DeviceInsets& in) {
         float v[4] = {in.left, in.top, in.right, in.bottom};

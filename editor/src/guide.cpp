@@ -366,6 +366,15 @@ void Editor::load_preferences() {
             };
             d.portrait = insets(v["portrait"]);
             d.landscape = insets(v["landscape"]);
+            if (const std::string c = v["cutout"].as_string_or(""); c == "pill" || c == "circle") { // ADR-1638
+                d.cutout = c == "pill" ? CutoutShape::Pill : CutoutShape::Circle;
+                const json::Value& r = v["cutout_rect"];
+                d.cutout_x = r[0].as_float(0.0f);
+                d.cutout_y = r[1].as_float(0.0f);
+                d.cutout_w = r[2].as_float(0.0f);
+                d.cutout_h = r[3].as_float(0.0f);
+                sanitize_cutout(d);
+            }
             if (!d.name.empty() && d.width > 0 && d.height > 0) custom_devices_.push_back(std::move(d));
         }
     rebuild_custom_profiles();
@@ -476,6 +485,12 @@ void Editor::save_preferences() const {
             };
             v.set("portrait", insets(d.portrait));
             v.set("landscape", insets(d.landscape));
+            if (d.cutout != CutoutShape::None) {
+                v.set("cutout", d.cutout == CutoutShape::Pill ? "pill" : "circle");
+                json::Value r = json::Value::array();
+                for (const float f : {d.cutout_x, d.cutout_y, d.cutout_w, d.cutout_h}) r.push(json::Value(static_cast<double>(f)));
+                v.set("cutout_rect", std::move(r));
+            }
             cd.push(std::move(v));
         }
         doc.set("custom_devices", std::move(cd));

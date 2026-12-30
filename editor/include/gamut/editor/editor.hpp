@@ -214,8 +214,14 @@ struct CustomDevice {
     float pixel_ratio{3};
     DeviceInsets portrait, landscape;
     float corner_radius{0}; // pixels
+    // ADR-1638: a notch (Pill) or camera hole (Circle), in portrait pixels from the top left.
+    CutoutShape cutout{CutoutShape::None};
+    float cutout_x{0}, cutout_y{0}, cutout_w{0}, cutout_h{0};
 };
 inline constexpr std::size_t kMaxCustomDevices = 64;
+// Keeps a custom device's cutout inside its screen (a circle stays round); an empty or unknown
+// cutout becomes None.
+void sanitize_cutout(CustomDevice& d) noexcept;
 // The size actually rendered: a device turned to landscape swaps width and height.
 [[nodiscard]] GameViewSize oriented_game_view_size(const GameViewSize& size, bool landscape) noexcept;
 // The simulated device's safe insets in its rendered pixels, for the orientation; all zero for

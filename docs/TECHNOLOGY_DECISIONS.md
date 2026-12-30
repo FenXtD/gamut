@@ -18193,3 +18193,16 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** The list is read-only. A character with hundreds of shapes draws hundreds of rows when resting shapes are shown; the section starts collapsed.
 
+### ADR-1638: Devices of your own get a notch or camera hole
+
+**Status:** Accepted
+
+**Context:** The device simulator (ADR-1155) draws the built-in phones' notch or camera cutout in the device frame, but devices added from the size picker (ADR-1215) had no cutout: their profiles were built with `CutoutShape::None`. A phone with a punch-hole camera could only be approximated by its safe-area insets, and the frame did not show where the hole is.
+
+**Decision:** `CustomDevice` gains the same cutout fields as the built-in profiles (shape, and x, y, width and height in upright pixels), passed through to its profile, so the frame draws it upright and turned exactly as for the built-ins. The Add Device form has a Cutout section: None, Notch (pill) or Camera hole (circle), starting centred at the top at a size proportioned to the width, then Position and Size (or Diameter). `sanitize_cutout` keeps the cutout inside the screen, keeps a circle round and turns an empty or unknown shape into None; it runs when a device is added and when one is read from the preferences, where the cutout is stored as `"cutout": "pill" | "circle"` and `"cutout_rect": [x, y, w, h]` (absent for None, so older preference files read as before).
+
+**Alternatives considered:** Deriving the cutout from the top inset, which cannot place a hole off centre or size it; free-form cutout outlines, which would need a path editor for a preview aid.
+
+**Evidence:** `studio device simulator: devices of your own get a notch or camera hole (ADR-1638)` in tests/editor/studio_ux_c_tests.cpp checks the clamping, the round circle and the dropped empty and unknown cutouts, adds a punch-hole device whose profile carries the hole, plays with the frame upright and turned, and finds the cutout in the preferences file; the ADR-1215 custom device test still passes.
+
+**Consequences:** Only pill and circle shapes, one per device. The cutout is drawn only; the safe area is still set by the insets.

@@ -3359,6 +3359,74 @@ TEST_CASE("studio device simulator: devices of your own play with their size and
     CHECK_FALSE(ed.remove_custom_device(0));
 }
 
+TEST_CASE("studio device simulator: devices of your own get a notch or camera hole (ADR-1638)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "MyCutout", "MyCutout", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    const std::size_t builtin = std::size(editor::kGameViewSizes);
+
+    // Kept inside the screen; a circle stays round; an empty cutout is dropped.
+    editor::CustomDevice c;
+    c.width = 1000;
+    c.height = 2000;
+    c.cutout = editor::CutoutShape::Pill;
+    c.cutout_x = 900;
+    c.cutout_y = -5;
+    c.cutout_w = 300;
+    c.cutout_h = 90;
+    editor::sanitize_cutout(c);
+    CHECK(c.cutout_x == 700.0f);
+    CHECK(c.cutout_y == 0.0f);
+    c.cutout = editor::CutoutShape::Circle;
+    c.cutout_w = 80;
+    c.cutout_h = 30;
+    editor::sanitize_cutout(c);
+    CHECK(c.cutout_w == 80.0f);
+    CHECK(c.cutout_h == 80.0f);
+    c.cutout_w = 0;
+    editor::sanitize_cutout(c);
+    CHECK(c.cutout == editor::CutoutShape::None);
+    c.cutout = static_cast<editor::CutoutShape>(9);
+    c.cutout_w = c.cutout_h = 10;
+    editor::sanitize_cutout(c);
+    CHECK(c.cutout == editor::CutoutShape::None);
+
+    editor::CustomDevice d;
+    d.name = "Punch Hole";
+    d.width = 1080;
+    d.height = 2400;
+    d.portrait = {0, 120, 0, 0};
+    d.cutout = editor::CutoutShape::Circle;
+    d.cutout_x = 500;
+    d.cutout_y = 30;
+    d.cutout_w = 80;
+    d.cutout_h = 80;
+    const auto index = ed.add_custom_device(d);
+    REQUIRE(index == std::optional<std::size_t>(builtin));
+    ed.set_game_view_size(*index);
+    const editor::DeviceProfile* p = ed.game_view_device();
+    REQUIRE(p);
+    CHECK(p->cutout == editor::CutoutShape::Circle);
+    CHECK(p->cutout_x == 500.0f);
+    CHECK(p->cutout_w == 80.0f);
+    ed.set_device_frame_visible(true);
+    ed.play();
+    h.frames(3); // the frame draws the hole, upright and turned
+    ed.set_game_view_landscape(true);
+    h.frames(2);
+    ed.stop();
+    ed.set_game_view_landscape(false);
+    auto text = fs::read_text(ed.preferences_file());
+    REQUIRE(text);
+    CHECK(text.value().find("\"cutout\"") != std::string::npos);
+    CHECK(text.value().find("circle") != std::string::npos);
+    CHECK(text.value().find("cutout_rect") != std::string::npos);
+    CHECK(ed.remove_custom_device(0));
+}
+
 TEST_CASE("studio console: the playing game's variables, dropped on Stop (ADR-1564)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;
