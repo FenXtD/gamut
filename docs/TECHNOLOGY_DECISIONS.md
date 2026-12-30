@@ -16768,3 +16768,17 @@ Evidence: `assets fbx: OBJ bump maps become normal maps unless they already are 
 
 Consequences: Imported FBX and OBJ materials keep their surface detail. A coloured height map or a grey normal map is misread, and the depth scale is a fixed guess that `-bm` or the bump factor adjusts.
 
+### ADR-1548: FBX and OBJ import packs separate roughness and metalness maps
+
+Status: Accepted
+
+Context: Gamut's PBR shader reads roughness from the green and metalness from the blue channel of one texture, as glTF does. The FBX/OBJ importer (ufbx, ADR-0173) used a texture only when roughness and metalness shared it; separate maps, which is how most FBX exporters, Substance's non-glTF presets and OBJ's `map_Pr`/`map_Pm` deliver them, were dropped with a warning and the flat material factors used instead, so imported metal and painted wear lost all their variation. Known limitation in the asset pipeline row.
+
+Decision: `pack_metallic_roughness(roughness, metalness, glossiness)` builds one RGBA8 texture at the larger map's size: G is the roughness map's luminance (inverted when the material uses glossiness), B the metalness map's luminance, R and A 255. Each map is sampled at the nearest texel, so maps of different sizes still line up in UV. A missing map writes 255 into its channel and the importer keeps that material factor (roughness factor kept when only metalness is mapped, and the reverse), so the shader's factor x texture product gives the same result as before for the unmapped channel. Packed textures are cooked linear, cached per (roughness, metalness, glossiness) so materials sharing the pair share one texture, and named after the roughness map with `_metal_rough`. `kModelImporterVersion` 20 reimports models.
+
+Alternatives considered: separate roughness and metalness slots in the material and shader (one more sampler in every PBR permutation, against the GLES four-texture budget); bilinear resampling when sizes differ (smoother, but sizes nearly always match and nearest keeps the pass exact for equal sizes); reading the red channel instead of luminance (matches grey maps the same way but misreads maps saved with the data in another channel less gracefully).
+
+Evidence: `assets fbx: separate roughness and metalness maps are packed into one (ADR-1548)` checks the channel layout, size choice, glossiness inversion and the missing-map 255, then imports an OBJ with `map_Pr`/`map_Pm` and with only `map_Pm` and checks the packed texels and kept factors. All 168 asset test cases pass.
+
+Consequences: imported materials keep their roughness and metalness detail. Occlusion is not packed into R (FBX ambient-occlusion maps are not read), layered and procedural textures are still skipped, and a coloured map is read by its brightness.
+

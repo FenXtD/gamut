@@ -362,6 +362,58 @@ TEST_CASE("assets fbx: OBJ bump maps become normal maps unless they already are 
     CHECK(nt.pixel(8, 8) == n.pixel(8, 8));
 }
 
+TEST_CASE("assets fbx: separate roughness and metalness maps are packed into one (ADR-1548)") {
+    const auto grey = [](std::uint32_t size, std::uint8_t v) {
+        render::Image img;
+        img.width = img.height = size;
+        img.pixels.assign(static_cast<std::size_t>(size) * size * 4, v);
+        for (std::size_t i = 3; i < img.pixels.size(); i += 4) img.pixels[i] = 255;
+        return img;
+    };
+    const render::Image rough = grey(8, 200), metal = grey(4, 60);
+    const render::Image packed = pack_metallic_roughness(&rough, &metal);
+    REQUIRE(packed.width == 8); // the larger of the two
+    REQUIRE(packed.height == 8);
+    CHECK(packed.pixels[0] == 255);
+    CHECK(packed.pixels[1] == 200);
+    CHECK(packed.pixels[2] == 60);
+    CHECK(packed.pixels[3] == 255);
+    CHECK(pack_metallic_roughness(&rough, &metal, true).pixels[1] == 55); // glossiness inverted
+    const render::Image only_metal = pack_metallic_roughness(nullptr, &metal);
+    CHECK(only_metal.width == 4);
+    CHECK(only_metal.pixels[1] == 255); // the roughness factor alone applies
+    CHECK(only_metal.pixels[2] == 60);
+
+    TempDir dir("gamut_obj_metal_rough");
+    REQUIRE(render::save_png(dir.path / "assets" / "rough.png", rough).ok());
+    REQUIRE(render::save_png(dir.path / "assets" / "metal.png", metal).ok());
+    write_text(dir.path / "assets" / "pbr.mtl", "newmtl Both\nKd 1 1 1\nPr 0.25\nPm 0.5\nmap_Pr rough.png\nmap_Pm metal.png\n"
+                                                "newmtl Metal\nKd 1 1 1\nPr 0.25\nmap_Pm metal.png\n");
+    write_text(dir.path / "assets" / "pbr.obj", "mtllib pbr.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 2 0 0\nv 2 1 0\n"
+                                                "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\n"
+                                                "usemtl Both\nf 1/1/1 2/2/1 3/3/1 4/4/1\nusemtl Metal\nf 2/1/1 5/2/1 6/3/1 3/4/1\n");
+    ImportResult r;
+    auto m = import_fbx(dir.path / "assets" / "pbr.obj", {}, dir.path / "assets", &r);
+    REQUIRE(m.ok());
+    REQUIRE(m->materials.size() == 2);
+    for (const std::string& w : r.warnings) CHECK(w.find("not packed") == std::string::npos);
+    const ModelMaterial* both = nullptr;
+    const ModelMaterial* metal_only = nullptr;
+    for (const auto& mat : m->materials) (mat.name == "Both" ? both : metal_only) = &mat;
+    REQUIRE(both);
+    REQUIRE(metal_only);
+    REQUIRE(both->metallic_roughness_texture >= 0);
+    const auto& bt = m->textures[static_cast<std::size_t>(both->metallic_roughness_texture)].mips[0];
+    CHECK(((bt.pixel(1, 1) >> 8) & 0xffu) == 200u);
+    CHECK(((bt.pixel(1, 1) >> 16) & 0xffu) == 60u);
+    CHECK(both->roughness == doctest::Approx(1.0f));
+    CHECK(both->metallic == doctest::Approx(1.0f));
+    // Metalness only: its texture is packed and the roughness factor is kept.
+    REQUIRE(metal_only->metallic_roughness_texture >= 0);
+    CHECK(metal_only->roughness == doctest::Approx(0.25f));
+    CHECK(metal_only->metallic == doctest::Approx(1.0f));
+}
+
 TEST_CASE("assets fbx: the asset database imports .fbx and .obj as models") {
     CHECK(kind_for_extension(".fbx") == AssetKind::Model);
     CHECK(kind_for_extension(".FBX") == AssetKind::Model);

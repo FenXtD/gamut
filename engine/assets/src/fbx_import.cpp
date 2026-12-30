@@ -280,6 +280,43 @@ private:
         return index;
     }
 
+    // Separate roughness and metalness maps (either may be null) packed into one texture, G and B
+    // (ADR-1548); -1 when neither loads.
+    std::int32_t packed_metal_rough(const ufbx_texture* rough, const ufbx_texture* metal, bool gloss) {
+        if (import_cancel_requested() || !settings_.import_textures) return -1;
+        const auto key = std::make_tuple(rough, metal, gloss);
+        if (const auto it = packed_.find(key); it != packed_.end()) return it->second;
+        const auto load = [&](const ufbx_texture* t, const char* slot) -> std::optional<render::Image> {
+            if (!t) return std::nullopt;
+            if (t->type == UFBX_TEXTURE_LAYERED && t->layers.count) t = t->layers.data[0].texture;
+            if (t->type != UFBX_TEXTURE_FILE) {
+                warn(std::format("{} texture '{}' is procedural or layered; skipped", slot, to_string(t->name)));
+                return std::nullopt;
+            }
+            auto img = load_image(*t);
+            if (!img) {
+                warn(std::format("{} texture '{}': {}", slot, to_string(t->name), img.error().message));
+                return std::nullopt;
+            }
+            return std::move(*img);
+        };
+        const std::optional<render::Image> r = load(rough, "roughness"), mt = load(metal, "metalness");
+        std::int32_t index = -1;
+        if (r || mt) {
+            const render::Image packed = pack_metallic_roughness(r ? &*r : nullptr, mt ? &*mt : nullptr, gloss);
+            const ufbx_texture* named = rough ? rough : metal;
+            std::string name = (named->name.length ? to_string(named->name) : std::format("texture{}", named->typed_id)) + "_metal_rough";
+            CookedTexture ct = cook_texture(packed, std::move(name), false, true, settings_.max_texture_size);
+            if (auto c = compress_cooked_texture(ct, settings_.texture_compression); !c)
+                warn(std::format("metallicRoughness texture '{}': {}", ct.name, c.error().message));
+            strip_rgba8_levels(ct, settings_.rgba8_max_size);
+            index = static_cast<std::int32_t>(model_.textures.size());
+            model_.textures.push_back(std::move(ct));
+        }
+        packed_.emplace(key, index);
+        return index;
+    }
+
     static const ufbx_texture* map_texture(const ufbx_material_map& m) { return m.texture_enabled || m.texture ? m.texture : nullptr; }
 
     std::uint32_t material(const ufbx_material* m) {
@@ -308,14 +345,16 @@ private:
         if (m->features.roughness_as_glossiness.enabled) roughness = 1.0f - roughness;
         out.roughness = std::clamp(roughness, 0.0f, 1.0f);
         out.base_color_texture = texture(map_texture(pbr.base_color), true, "baseColor", out.alpha_cutoff);
-        // Gamut samples roughness (G) and metallic (B) from one texture: use a shared one.
+        // Gamut samples roughness (G) and metallic (B) from one texture: a shared one is used as it
+        // is, separate ones are packed (ADR-1548). A missing map's channel is 255, so its factor holds.
         const ufbx_texture* rough = map_texture(pbr.roughness);
         const ufbx_texture* metal = map_texture(pbr.metalness);
-        if (rough && (rough == metal || !metal)) out.metallic_roughness_texture = texture(rough, false, "metallicRoughness");
-        else if (rough || metal) warn(out.name + ": separate roughness/metalness textures are not packed yet; factors used");
+        const bool gloss = m->features.roughness_as_glossiness.enabled;
+        if (rough && rough == metal) out.metallic_roughness_texture = texture(rough, false, "metallicRoughness");
+        else if (rough || metal) out.metallic_roughness_texture = packed_metal_rough(rough, metal, gloss); // ADR-1548
         if (out.metallic_roughness_texture >= 0) {
             out.metallic = metal ? 1.0f : out.metallic;
-            out.roughness = 1.0f;
+            out.roughness = rough ? 1.0f : out.roughness;
         }
         // ADR-1547: height maps become normal maps; a normal map exported as a bump map (Blender's
         // OBJ map_Bump) is used as it is. OBJ's -bm or FBX's BumpFactor scales the height.
@@ -710,6 +749,7 @@ private:
     std::map<const ufbx_camera*, std::int32_t> camera_map_;
     std::map<const ufbx_material*, std::uint32_t> materials_;
     std::map<std::tuple<const ufbx_texture*, bool, float, float, bool>, std::int32_t> textures_; // + bump strength, normal slot (ADR-1547)
+    std::map<std::tuple<const ufbx_texture*, const ufbx_texture*, bool>, std::int32_t> packed_; // ADR-1548
     std::map<const ufbx_skin_deformer*, std::int32_t> skin_map_;
     std::map<const ufbx_skin_deformer*, std::int32_t> rigid_joint_;
 };

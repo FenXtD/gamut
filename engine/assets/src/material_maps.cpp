@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Bump (height) maps from model files turned into tangent-space normal maps (ADR-1547).
+// Material maps from model files (FBX, OBJ): bump (height) maps turned into tangent-space normal
+// maps (ADR-1547) and separate roughness and metalness maps packed into one (ADR-1548).
 #include "gamut/assets/importers.hpp"
 
 #include <algorithm>
@@ -84,4 +85,33 @@ render::Image height_to_normal_map(const render::Image& height, float strength) 
     return out;
 }
 
+render::Image pack_metallic_roughness(const render::Image* roughness, const render::Image* metalness, bool glossiness) {
+    const auto usable = [](const render::Image* i) {
+        return i && i->width > 0 && i->height > 0 && i->pixels.size() >= static_cast<std::size_t>(i->width) * i->height * 4;
+    };
+    if (!usable(roughness)) roughness = nullptr;
+    if (!usable(metalness)) metalness = nullptr;
+    render::Image out;
+    out.width = std::max(roughness ? roughness->width : 1u, metalness ? metalness->width : 1u);
+    out.height = std::max(roughness ? roughness->height : 1u, metalness ? metalness->height : 1u);
+    out.pixels.assign(static_cast<std::size_t>(out.width) * out.height * 4, 255);
+    const auto sample = [&](const render::Image& img, std::uint32_t x, std::uint32_t y) {
+        const std::uint32_t sx = static_cast<std::uint32_t>(static_cast<std::uint64_t>(x) * img.width / out.width);
+        const std::uint32_t sy = static_cast<std::uint32_t>(static_cast<std::uint64_t>(y) * img.height / out.height);
+        const std::uint8_t* p = &img.pixels[(static_cast<std::size_t>(sy) * img.width + sx) * 4];
+        return static_cast<std::uint8_t>(std::lround(0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]));
+    };
+    for (std::uint32_t y = 0; y < out.height; ++y)
+        for (std::uint32_t x = 0; x < out.width; ++x) {
+            std::uint8_t* o = &out.pixels[(static_cast<std::size_t>(y) * out.width + x) * 4];
+            if (roughness) {
+                const std::uint8_t r = sample(*roughness, x, y);
+                o[1] = glossiness ? static_cast<std::uint8_t>(255 - r) : r;
+            }
+            if (metalness) o[2] = sample(*metalness, x, y);
+        }
+    return out;
+}
+
 } // namespace gamut::assets
+
