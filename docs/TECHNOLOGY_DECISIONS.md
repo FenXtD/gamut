@@ -17571,3 +17571,17 @@ Evidence: tests/ai/ai_tests.cpp "time_since considerations score how long ago a 
 
 Consequences: Ageing memories need no script. Times count AI updates, so a paused AiSystem pauses them, and a script's write between updates is stamped with the previous update's time.
 
+### ADR-1594: Utility considerations read other entities' attributes and tags
+
+Status: Accepted
+
+Context: ADR-1592 let `attribute` and `tag` considerations read the tree's own entity, and listed other entities' attributes as still needing a script ("finish off a stunned, weakened target").
+
+Decision: A key `entity_key:name` reads attribute or tag `name` of the entity stored in blackboard key `entity_key`; a key without a colon still reads the tree's own entity. Attribute names are identifiers and gameplay tags cannot contain a colon, so the form is unambiguous. When the blackboard key holds no live entity the consideration scores 0, like a missing distance target, so the option is not chosen.
+
+Alternatives considered: A separate `entity` field on the consideration (another field in the file format and the editor for the same meaning); dotted paths (`target.health`), which clash with hierarchical tag names.
+
+Evidence: tests/ai/ai_tests.cpp "attribute and tag considerations read another entity through a key" checks that the target's health and tag are read rather than the tree's own, that the score is 0 without a target, without the tag and after the target is destroyed.
+
+Consequences: Target-dependent choices need no glue script; reading other component fields still goes through the blackboard.
+

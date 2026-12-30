@@ -389,6 +389,18 @@ struct AiSystem::Impl {
 
     // ---- utility (ADR-0494) ----
 
+    // `entity_key:name` reads another entity's attribute or tag through the entity in blackboard
+    // key `entity_key` (ADR-1594); a plain name reads the tree's own entity. Null when the key
+    // holds no live entity.
+    std::pair<Entity, std::string_view> subject(std::string_view key) const {
+        const std::size_t colon = key.find(':');
+        if (colon == std::string_view::npos) return {e, key};
+        const Value* v = bb->find(key.substr(0, colon));
+        const Entity* t = v ? std::get_if<Entity>(v) : nullptr;
+        if (!t || t->is_null() || !s->world().alive(*t)) return {Entity{}, {}};
+        return {*t, key.substr(colon + 1)};
+    }
+
     float score_child(const Node& c) const {
         constexpr std::size_t kMax = 32;
         float responses[kMax];
@@ -419,7 +431,9 @@ struct AiSystem::Impl {
                 if (fl < 1e-6 || dl < 1e-6) input = 0; // on top of it or facing straight up: dead ahead
                 else input = std::acos(std::clamp((f.x * d.x + f.z * d.z) / (fl * dl), -1.0, 1.0)) * (180.0 / std::numbers::pi);
             } else if (k.input == ConsiderationInput::Attribute) { // ADR-1592
-                const std::optional<float> a = gameplay::attribute(*s, e, k.key);
+                const auto [who, name] = subject(k.key);
+                if (who.is_null()) return 0.0f;
+                const std::optional<float> a = gameplay::attribute(*s, who, name);
                 if (!a) return 0.0f;
                 input = *a;
             } else if (k.input == ConsiderationInput::TimeSince) { // ADR-1593
@@ -427,7 +441,9 @@ struct AiSystem::Impl {
                 if (!at) return 0.0f;
                 input = std::max(0.0, bb->clock() - *at);
             } else if (k.input == ConsiderationInput::Tag) { // ADR-1592
-                input = gameplay::has_tag(*s, e, k.key) ? 1.0 : 0.0;
+                const auto [who, name] = subject(k.key);
+                if (who.is_null()) return 0.0f; // no such entity: the option is not available
+                input = gameplay::has_tag(*s, who, name) ? 1.0 : 0.0;
             } else {
                 const Value* v = bb->find(k.key);
                 const double* d = v ? std::get_if<double>(v) : nullptr;

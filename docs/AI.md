@@ -169,7 +169,7 @@ the Infinite Axis Utility System (Dave Mark, GDC 2013 and 2015). Each child may 
 
 | Consideration field | Meaning |
 |---|---|
-| `key` | Blackboard key the input comes from (for `attribute` the attribute name, for `tag` the gameplay tag) |
+| `key` | Blackboard key the input comes from (for `attribute` the attribute name, for `tag` the gameplay tag; `target:health` or `target:Status.Stunned` reads the entity stored in blackboard key `target` instead of the tree's own, and scores 0 while it holds no live entity, ADR-1594) |
 | `input` | `value` (a number or bool; default), `distance` (metres from the entity to the position or entity in `key`), `angle` (ground-plane degrees, 0 to 180, between the entity's +Z facing and that position or entity), `attribute` (the current value of the entity's own gameplay attribute; missing scores 0) `tag` (1 when the entity has the gameplay tag, matched hierarchically like `has_tag`, else 0) (ADR-1592) or `time_since` (seconds since the blackboard key last changed value, counted in AI updates; missing scores 0, ADR-1593) |
 | `min`, `max` | Input mapped to 0 and 1 (clamped); `max < min` counts down |
 | `curve` | `linear`, `power` (`exponent`), `logistic` (`steepness`, `midpoint`), `step` (`midpoint`) or `points` (`points`) |
@@ -217,8 +217,9 @@ drops the cached tree and restarts every entity using it (blackboards are kept).
 
 ## Limits
 
-No team/faction relationships beyond bit masks. Utility considerations read blackboard numbers, distances, angles and
-the entity's own gameplay attributes and tags (ADR-1592) and how long ago a key changed (ADR-1593); other components and other entities'
-attributes still need a script to write them to the blackboard. `time_since` counts from the
+No team/faction relationships beyond bit masks. Utility considerations read blackboard numbers, distances, angles, the
+gameplay attributes and tags of the entity or of an entity in a key (ADR-1592, ADR-1594) and how
+long ago a key changed (ADR-1593); other components still need a script to write them to the
+blackboard. `time_since` counts from the
 update in which a key changed (a script's change between updates is stamped with the previous
 update's time), and the change times are not saved with the game.

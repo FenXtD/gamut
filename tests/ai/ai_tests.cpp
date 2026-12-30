@@ -1342,3 +1342,34 @@ TEST_CASE("ai: time_since considerations score how long ago a key changed (ADR-1
     ai.update(s, 1.0f);
     CHECK(ai.debug(s, e)->nodes[1].score == doctest::Approx(0.9f));
 }
+
+TEST_CASE("ai: attribute and tag considerations read another entity through a key (ADR-1594)") {
+    Scene s;
+    AiSystem ai;
+    Recorder rec;
+    for (const char* n : {"finish", "wait"}) rec.install(ai, n);
+    const Entity e = actor(s);
+    const Entity enemy = actor(s, {2, 0, 0}, "Enemy");
+    gameplay::set_attribute_base(s, enemy, "health", 75);
+    gameplay::set_attribute_base(s, e, "health", 5); // its own health must not be read
+    ai.set_tree(s, e, tree(R"({"root": {"type": "utility", "momentum": 0, "children": [
+        {"type": "action", "action": "finish", "utility": {"considerations": [
+            {"key": "target:health", "input": "attribute", "min": 0, "max": 100, "invert": true},
+            {"key": "target:Status.Stunned", "input": "tag"}]}},
+        {"type": "action", "action": "wait", "utility": {"weight": 0.1}}]}})"));
+    rec.result["finish"] = rec.result["wait"] = NodeStatus::Running;
+    ai.update(s, 0.1f);
+    CHECK(ai.debug(s, e)->nodes[1].score == 0.0f); // no target yet
+    ai.blackboard(s, e)->set("target", enemy);
+    ai.update(s, 0.1f);
+    CHECK(ai.debug(s, e)->nodes[1].score == 0.0f); // not stunned
+    CHECK(gameplay::add_tag(s, enemy, "Status.Stunned"));
+    ai.update(s, 0.1f);
+    const float both = ai.debug(s, e)->nodes[1].score;
+    CHECK(both > 0.25f);
+    CHECK(both < 0.5f); // 0.25 from the enemy's 75 health, compensated for two considerations
+    CHECK(rec.calls["finish"] == 1);
+    s.destroy(enemy);
+    ai.update(s, 0.1f);
+    CHECK(ai.debug(s, e)->nodes[1].score == 0.0f);
+}
