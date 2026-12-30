@@ -18004,3 +18004,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Links and cost areas are placed from the panel. Their ends and extents are still moved with the Transform gizmo or the Inspector; there is no dedicated link-end gizmo or area painting, and the scene still has one agent size.
 
+### ADR-1625: The Face panel picks a voice clip for Speech
+
+**Status:** Accepted
+
+**Context:** Scripts could lip-sync a line to a recording (`entity:speak{voice = ...}`, ADR-0349), but the Face panel only said typed lines, so a designer could not hear or see how a recorded line looked on a character without writing a script. The limitations listed "no voice-clip picker".
+
+**Decision:** The Speech section has a voice clip combo listing the project's audio assets (`Editor::face_voice_clips`, sorted assets-relative paths), which also accepts an audio asset dropped from the Assets panel. With a clip chosen, Say it calls `Editor::face_say_voice(root, line, clip)`: it reads the clip from the assets folder, decodes it to mono (`audio::decode_clip_mono`), analyses its loudness (`animation::analyse_voice`), caches the envelope per path and starts the line with it, as scripts do; an empty line is spoken from the recording alone. When an audio engine runs (Play) the clip also plays at the character on the Voice bus. Errors (no preview, no clip, unreadable file) come back as a message and are shown as a notification.
+
+**Alternatives considered:** Reusing the script host's voice cache, which lives inside the script runtime and does not exist while editing; playing the clip through the editor's own audio preview, which would need a second engine during Preview face.
+
+**Evidence:** `editor: Face panel picks a voice clip and lip-syncs the line to the recording (ADR-1625)` in tests/editor/editor_b_tests.cpp writes a WAV into a project, checks it is listed, that saying needs the preview, a clip and a readable file, that a line and a recording-only line play with a voice attached, and draws the panel.
+
+**Consequences:** Recorded lines can be previewed on a face from the Studio. While editing there is no sound, only the mouth, because the editor does not run the game's audio engine outside Play; the cache is dropped with `face_forget_voices` and does not notice a changed file by itself.
+

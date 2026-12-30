@@ -7,6 +7,8 @@
 #include "gamut/editor/editor.hpp"
 #include "gamut/core/process.hpp"
 #include "gamut/animation/animation.hpp"
+#include "gamut/audio/audio.hpp"
+#include "gamut/animation/lipsync.hpp"
 #include "gamut/gameplay/capture.hpp"
 #include "gamut/editor/undo.hpp"
 #include "gamut/traffic/traffic.hpp"
@@ -2229,6 +2231,44 @@ TEST_CASE("editor: Face panel sets emotions, previews reactions and lines live, 
     ed.clear_selection();
     h.frames(1);
     CHECK(std::string_view(editor::panel_title(editor::Panel::Face)) == "Face");
+}
+
+TEST_CASE("editor: Face panel picks a voice clip and lip-syncs the line to the recording (ADR-1625)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "FaceVoice", "FaceVoice", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    // A half-second voiced burst between silences, written as a project audio asset.
+    std::vector<float> pcm(24000, 0.0f);
+    for (std::size_t i = 6000; i < 18000; ++i) pcm[i] = 0.6f * std::sin(static_cast<float>(i) * 0.08f);
+    const std::filesystem::path dir = ed.assets()->assets_dir() / "audio";
+    std::filesystem::create_directories(dir);
+    REQUIRE(audio::write_wav(dir / "hello.wav", pcm.data(), pcm.size(), 1, 24000).ok());
+    (void)ed.assets()->refresh();
+    const std::vector<std::string> clips = ed.face_voice_clips();
+    REQUIRE(std::find(clips.begin(), clips.end(), "audio/hello.wav") != clips.end());
+
+    Scene& s = ed.edit_scene();
+    const Entity hero = s.create("Hero");
+    (void)s.world().add<animation::AnimatorComponent>(hero);
+    REQUIRE(ed.add_face(hero) == hero);
+    CHECK_FALSE(ed.face_say_voice(hero, "Hello there.", "audio/hello.wav").ok()); // needs the preview
+    REQUIRE(ed.begin_face_preview(hero));
+    CHECK_FALSE(ed.face_say_voice(hero, "Hello there.", "").ok());
+    CHECK_FALSE(ed.face_say_voice(hero, "Hello there.", "audio/missing.wav").ok());
+    REQUIRE(ed.face_say_voice(hero, "Hello there.", "audio/hello.wav").ok());
+    CHECK(s.world().get<animation::LipSyncComponent>(hero)->playing);
+    CHECK(animation::lipsync_status(s, hero).has_voice);
+    // From the recording alone, with the cached envelope.
+    REQUIRE(ed.face_say_voice(hero, "", "audio/hello.wav").ok());
+    CHECK(animation::lipsync_status(s, hero).has_voice);
+    ed.show_panel(editor::Panel::Face);
+    ed.select(hero);
+    h.frames(3);
+    ed.end_face_preview();
+    CHECK_FALSE(s.world().get<animation::LipSyncComponent>(hero)->playing);
 }
 
 TEST_CASE("editor: Face panel connects a Live Link Face stream to the character and leaves no trace (ADR-1387)") {

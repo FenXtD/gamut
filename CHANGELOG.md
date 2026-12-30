@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the Face panel's Speech section picks a voice clip from the project's audio (or takes one dropped from Assets) and lip-syncs the line to the recording, playing it at the character during Play (ADR-1625).
 - Studio: the Navigation panel places NavLinks (Walk, Jump, Drop, Ladder, Door) between the From and To points, snapped to the navmesh, and NavArea volumes (Mud, Water, Road verge, Blocked), lists both, and flags links whose ends are off the navmesh (ADR-1624).
 - Gameplay: the scene-wide Simulation LOD settings (tier distances, intervals, hysteresis, camera fallback) are saved with the scene in a `SimulationLodSettings` component and edited in the Gameplay panel's new Simulation LOD (scene) section, one undo step per edit, with live tier counts during Play (ADR-1623).
 - MIMIC review renderer: in strand renders the lashes are also fibres: 80-140 µm across, tapered, near-black (ADR-1622).

@@ -2326,6 +2326,15 @@ public:
     [[nodiscard]] bool face_previewing() noexcept;
     bool face_react(scene::Entity root, std::string_view reaction);
     bool face_say(scene::Entity root, std::string_view line);
+    // Voice clips for Speech (ADR-1625). face_voice_clips lists the project's audio assets
+    // (assets-relative paths, sorted). face_say_voice says `line` (empty: from the recording
+    // alone) aligned to `clip`'s loudness, like entity:speak{voice = clip}, and plays the clip at
+    // the character on the Voice bus when an audio engine is running. The clip is decoded and
+    // analysed once per path (face_forget_voices drops the cache, e.g. after the file changed).
+    // Fails with a message when nothing is previewed or playing, or the clip cannot be read.
+    [[nodiscard]] std::vector<std::string> face_voice_clips();
+    Status face_say_voice(scene::Entity root, std::string_view line, const std::string& clip);
+    void face_forget_voices() noexcept { face_voices_.clear(); }
     // Live face (ADR-1387): connect_live_face opens a Live Link Face receiver (ADR-1162) on `port`
     // (0 = any free port) and drives `root`'s face performance (ADR-1165) from it, with the
     // stream's newest tracked frame each Studio frame (One Euro smoothing when `smooth`). While
@@ -4008,6 +4017,8 @@ private:
     int live_face_port_{anatomy::capture::kLiveLinkFacePort};
     std::vector<EntityState> face_drag_before_;
     std::string face_line_{"Hello there. Is anyone home?"};
+    std::string face_voice_clip_; // Speech voice clip (ADR-1625); empty = typed line only
+    std::unordered_map<std::string, std::shared_ptr<const animation::VoiceEnvelope>> face_voices_;
     std::string face_mix_with_;
     float face_mix_{0.0f};
     bool show_navigation_{false};

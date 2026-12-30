@@ -7,12 +7,17 @@
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
 
+#include "gamut/audio/audio.hpp"
+#include "gamut/core/fs.hpp"
+
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <format>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,6 +25,8 @@ namespace gamut::editor {
 
 namespace tk = ui::tokens;
 using namespace scene;
+
+constexpr const char* kAssetPayload = "GAMUT_ASSET"; // matches the asset browser's drag source
 
 namespace {
 
@@ -212,6 +219,48 @@ bool Editor::face_say(Entity root, std::string_view line) {
     Scene& s = active_scene();
     if (!s.world().alive(root)) return false;
     return animation::speak(s, root, line);
+}
+
+std::vector<std::string> Editor::face_voice_clips() {
+    std::vector<std::string> out;
+    if (!db_) return out;
+    for (const auto& r : db_->records())
+        if (r.kind == assets::AssetKind::Audio) out.push_back(r.path);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+Status Editor::face_say_voice(Entity root, std::string_view line, const std::string& clip) {
+    if (play_state_ == PlayState::Editing && !face_previewing())
+        return Error{ErrorCode::InvalidArgument, "turn on Preview face (or Play) first"};
+    Scene& s = active_scene();
+    if (!s.world().alive(root)) return Error{ErrorCode::InvalidArgument, "no character"};
+    if (clip.empty()) return Error{ErrorCode::InvalidArgument, "no voice clip chosen"};
+    if (!project_) return Error{ErrorCode::InvalidArgument, "no project open"};
+    std::shared_ptr<const animation::VoiceEnvelope> env;
+    if (const auto it = face_voices_.find(clip); it != face_voices_.end()) {
+        env = it->second;
+    } else {
+        auto file = fs::resolve_under(project_->assets_dir(), clip);
+        if (!file) return Error{ErrorCode::InvalidArgument, std::format("voice clip '{}': {}", clip, file.error().message)};
+        auto bytes = fs::read_binary(*file, 64ull << 20);
+        if (!bytes) return Error{ErrorCode::InvalidArgument, std::format("voice clip '{}': {}", clip, bytes.error().message)};
+        auto pcm = audio::decode_clip_mono(*bytes);
+        if (!pcm) return Error{ErrorCode::InvalidArgument, std::format("voice clip '{}': {}", clip, pcm.error().message)};
+        auto v = std::make_shared<animation::VoiceEnvelope>(animation::analyse_voice(pcm->samples, pcm->sample_rate));
+        if (v->openness.empty()) return Error{ErrorCode::InvalidArgument, std::format("voice clip '{}' has no samples", clip)};
+        env = std::move(v);
+        face_voices_.emplace(clip, env);
+    }
+    if (!animation::speak(s, root, line, env.get())) return Error{ErrorCode::InvalidArgument, "the character cannot speak"};
+    if (auto* a = audio::engine_of(s)) {
+        audio::OneShot shot;
+        shot.bus = audio::Bus::Voice;
+        if (const auto* wt = s.world().get<WorldTransform>(root)) shot.position = wt->matrix[3].xyz();
+        if (auto st = a->play_one_shot(clip, shot); !st) notify(std::format("Voice clip '{}': {}", clip, st.error().message), true);
+    }
+    return {};
 }
 
 void Editor::draw_face_panel() {
@@ -426,14 +475,42 @@ void Editor::draw_face_panel() {
         kit::section_label("Speech");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##face_line", "Type a line to say", &face_line_);
-        ImGui::BeginDisabled(!live || face_line_.empty());
-        if (kit::icon_text_button("Say it", kit::Icon::Play, true)) (void)face_say(root, face_line_);
+        // Voice clip (ADR-1625): the mouth follows the recording's loudness and the clip plays.
+        const std::vector<std::string> clips = face_voice_clips();
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##face_voice", face_voice_clip_.empty() ? "No voice clip (typed line only)" : face_voice_clip_.c_str())) {
+            if (ImGui::Selectable("No voice clip (typed line only)", face_voice_clip_.empty())) face_voice_clip_.clear();
+            for (const auto& c : clips)
+                if (ImGui::Selectable(c.c_str(), c == face_voice_clip_)) face_voice_clip_ = c;
+            if (clips.empty()) ImGui::TextDisabled("No audio in this project yet: import a .wav, .ogg, .flac or .mp3");
+            ImGui::EndCombo();
+        }
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                Uuid id;
+                std::memcpy(&id, pl->Data, sizeof(Uuid));
+                if (const auto* rec = db_ ? db_->find(id) : nullptr; rec && rec->kind == assets::AssetKind::Audio) face_voice_clip_ = rec->path;
+            }
+            ImGui::EndDragDropTarget();
+        }
+        kit::tooltip("A recording of the line: the mouth follows its loudness and the clip plays (drop an audio asset here)");
+        const bool with_voice = !face_voice_clip_.empty();
+        ImGui::BeginDisabled(!live || (face_line_.empty() && !with_voice));
+        if (kit::icon_text_button("Say it", kit::Icon::Play, true)) {
+            if (with_voice) {
+                if (auto st = face_say_voice(root, face_line_, face_voice_clip_); !st) notify(st.error().message, true);
+            } else {
+                (void)face_say(root, face_line_);
+            }
+        }
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(!live);
         if (kit::icon_text_button("Stop", kit::Icon::Stop)) animation::stop_speaking(s, root);
         ImGui::EndDisabled();
-        if (!live) ImGui::TextDisabled("Turn on Preview face (or Play) to hear the mouth move. Scripts: entity:speak(\"...\")");
+        if (!live)
+            ImGui::TextDisabled("Turn on Preview face (or Play) to see the mouth move. Scripts: entity:speak(\"...\", {voice = \"%s\"})",
+                                with_voice ? face_voice_clip_.c_str() : "audio/line.ogg");
     }
 
     // What the face is doing now.
