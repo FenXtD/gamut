@@ -568,3 +568,14 @@ TEST_CASE("dev console: screenshot options noui and xN (ADR-1557)") {
     CHECK(player::screenshot_scale(0, 640, 480) == 1u);
 }
 
+TEST_CASE("dev console: audio.volume variables follow script changes (ADR-1558)") {
+    CHECK_FALSE(player::volume_var_stale(1.0f, 1.0f));
+    CHECK_FALSE(player::volume_var_stale(0.5f, 0.50001f));
+    CHECK(player::volume_var_stale(1.0f, 0.25f));
+    // The player writes the engine value back through the registry, which round-trips floats.
+    cvar::Registry r;
+    REQUIRE(r.add_float("audio.volume.music", 1.0, "", 0.0, 4.0));
+    REQUIRE(r.set("audio.volume.music", std::format("{}", 0.3f), true));
+    CHECK_FALSE(player::volume_var_stale(r.find("audio.volume.music")->get_float(), 0.3f));
+}
+

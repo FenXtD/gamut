@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Player: `audio.volume.*` console variables follow volumes a game script sets (ADR-1558).
 - Player: `screenshot [name] [noui] [x2|x3|x4]` saves UI-free and higher-resolution shots (ADR-1557).
 - Player: collider, navmesh and AI debug lines also draw in 2D games (ADR-1556).
 - Player: `ai.debug_draw` draws AI sight cones, target lines, heard noises and environment queries over the 3D view (ADR-1555).

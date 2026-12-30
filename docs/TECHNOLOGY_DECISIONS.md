@@ -16935,3 +16935,17 @@ Evidence: tests/export/dev_console_tests.cpp "screenshot options noui and xN (AD
 
 Consequences: An `xN` shot costs one extra full render at N squared times the pixels, plus a readback, on that frame only. The renderer resizes its targets for that render and again on the next frame, so temporal effects restart from that frame.
 
+### ADR-1558: `audio.volume.*` follows script volume changes
+
+Status: Accepted
+
+Context: The player's `audio.volume.<bus>` console variables (ADR-1062) pushed console changes into the audio engine. A game's options menu calling `audio.set_bus_volume` from Luau did not update them, so the console showed stale values, and `reset` restored a value the player no longer had.
+
+Decision: The player keeps the `Var*` for each bus. At the start of every frame it compares the variable with `AudioEngine::bus_volume` and, when they differ by more than 1e-4 (`player::volume_var_stale`), forces the variable to the engine's value through `Registry::set`. The on-change callback then sets the same value back on the engine, which has no effect.
+
+Alternatives considered: A change callback in the audio engine. That would add a per-call hook to the audio API, which the audio module would have to call on its mixing thread or under a lock. Six float comparisons per frame cost less.
+
+Evidence: tests/export/dev_console_tests.cpp "audio.volume variables follow script changes (ADR-1558)" checks the staleness test and the float round trip through the registry. gamut_player builds with -Werror and runs the reference scenes.
+
+Consequences: The console's volume values lag a script change by at most one frame.
+

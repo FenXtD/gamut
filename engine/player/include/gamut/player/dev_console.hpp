@@ -160,6 +160,12 @@ void draw_dev_console(ImDrawList* dl, DevConsole& console, float width, float he
 // portable in file names are refused, so a console line cannot write outside `dir`.
 [[nodiscard]] Result<fs::Path> screenshot_path(const fs::Path& dir, std::string_view name);
 
+// True when an `audio.volume.<bus>` variable holding `var` no longer matches the engine's bus
+// volume `engine` (a game script changed it, ADR-1558); values within 1e-4 count as equal.
+[[nodiscard]] constexpr bool volume_var_stale(float var, float engine) noexcept {
+    return var - engine > 1e-4f || engine - var > 1e-4f;
+}
+
 // `screenshot [name] [noui] [x2|x3|x4]` (ADR-1557): `noui` leaves the game's UI canvases and
 // subtitles out, and `xN` renders the shot at N times the window size (each side capped at
 // kMaxScreenshotSide). Options may come in any order; the one other word is the name.

@@ -886,13 +886,17 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 if (const auto dv = render::parse_debug_view(v->get_string()); dv && *dv != render::DebugView::None) debug_view_request = *dv;
         }
     }
+    // ADR-1558: the bus volume variables, re-read from the engine every frame so a game's own
+    // options menu (audio.set_bus_volume) shows in the console.
+    std::vector<std::pair<cvar::Var*, audio::Bus>> volume_vars;
     if (audio_engine) {
         for (std::size_t i = 0; i < audio::kBusCount; ++i) {
             const auto bus = static_cast<audio::Bus>(i);
             std::string name = "audio.volume.";
             for (const char c : audio::bus_name(bus)) name += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (!cvars.add_float(name, (*audio_engine)->bus_volume(bus), std::format("{} bus volume (1 = unchanged)", audio::bus_name(bus)), 0.0, 4.0))
-                continue;
+            auto added = cvars.add_float(name, (*audio_engine)->bus_volume(bus), std::format("{} bus volume (1 = unchanged)", audio::bus_name(bus)), 0.0, 4.0);
+            if (!added) continue;
+            volume_vars.emplace_back(*added, bus);
             cvar_scope.names.push_back(name);
             cvars.on_change(name, [&audio_engine, bus](const cvar::Var& var) { (*audio_engine)->set_bus_volume(bus, var.get_float()); });
         }
@@ -1280,6 +1284,10 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             const platform::WindowInsets in = (*window)->safe_insets();
             gameui::set_safe_insets(scene, {in.left, in.top, in.right, in.bottom});
         }
+        if (audio_engine)
+            for (const auto& [var, bus] : volume_vars)
+                if (const float v = (*audio_engine)->bus_volume(bus); player::volume_var_stale(var->get_float(), v))
+                    (void)cvars.set(var->name(), std::format("{}", v), true);
         runtime::SceneViewOptions view_options;
         view_options.draw_world = gameplay::graphics_settings(scene).draw_world; // ADR-0404
         const bool draw_colliders = physics_debug && physics_debug->get_bool(), draw_navmesh = nav_debug && nav_debug->get_bool();
