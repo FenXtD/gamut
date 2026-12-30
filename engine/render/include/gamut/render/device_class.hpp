@@ -35,6 +35,11 @@ struct DeviceClass {
 // tier). RAM and missing compute only ever lower the result.
 [[nodiscard]] DeviceClass classify_device(const DeviceProfile& device, QualityTier fallback);
 
+// Multisample count for a tier's preset `samples` on this device (ADR-1530). Low's 4x MSAA
+// (ADR-0152) resolves in tile memory on phones but costs shared memory bandwidth on desktop
+// integrated GPUs, so Intel and AMD integrated GPUs get at most 2x; everything else keeps `samples`.
+[[nodiscard]] std::uint32_t device_msaa_samples(const DeviceProfile& device, QualityTier tier, std::uint32_t samples);
+
 // Asset residency defaults for `rendering.asset_budget_mb = -1` ("auto", ADR-0302). Phones share
 // one pool of RAM between the OS, the game's CPU heap and the GPU, and the OS kills a game that
 // grows too far, so on mobile the budget is a sixth of system RAM (256 MB to 1536 MB, in 64 MB

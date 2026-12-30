@@ -173,3 +173,22 @@ TEST_CASE("residency policy: desktop integrated GPUs get a shared-RAM budget and
     CHECK(policy("vulkan (llvmpipe (LLVM 15.0.7, 256 bits))", 4096).budget_mb == 0);
     CHECK_FALSE(policy("vulkan (AMD Radeon RX 7800 XT (RADV NAVI32))", 8192).mip_streaming);
 }
+
+TEST_CASE("device msaa: integrated desktop GPUs get at most 2x MSAA (ADR-1530)") {
+    const auto msaa = [](const char* gpu, bool mobile, std::uint32_t samples) {
+        return device_msaa_samples({gpu, mobile, 8192, true}, QualityTier::Low, samples);
+    };
+    CHECK(msaa("vulkan (Intel(R) UHD Graphics 620)", false, 4) == 2);
+    CHECK(msaa("vulkan (Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2))", false, 8) == 2);
+    CHECK(msaa("vulkan (AMD Radeon Graphics (RADV RENOIR))", false, 4) == 2);
+    CHECK(msaa("vulkan (AMD Custom GPU 0405 (RADV VANGOGH))", false, 4) == 2);
+    CHECK(msaa("vulkan (Intel(R) UHD Graphics 620)", false, 2) == 2);
+    CHECK(msaa("vulkan (Intel(R) UHD Graphics 620)", false, 1) == 1); // never raised
+    // Tile-based phones, discrete and software GPUs keep the preset.
+    CHECK(msaa("vulkan (Mali-G52 MC2)", true, 4) == 4);
+    CHECK(msaa("vulkan (Adreno (TM) 610)", true, 4) == 4);
+    CHECK(msaa("vulkan (NVIDIA GeForce GTX 1650)", false, 4) == 4);
+    CHECK(msaa("vulkan (Intel(R) Arc(TM) B580 Graphics)", false, 4) == 4);
+    CHECK(msaa("vulkan (llvmpipe (LLVM 15.0.7, 256 bits))", false, 4) == 4);
+    CHECK(msaa("vulkan (Apple M1)", false, 4) == 4);
+}

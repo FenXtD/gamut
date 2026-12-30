@@ -240,13 +240,13 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // High on unknown desktops.
     std::optional<render::QualityTier> tier;
     std::string device_class;
+    render::DeviceProfile profile;
+    profile.gpu = dev->capabilities().driver_name;
+    profile.mobile = mobile;
+    profile.ram_mb = platform::Platform::system_ram_mb();
+    profile.compute = dev->capabilities().compute;
+    profile.cpu_cores = std::thread::hardware_concurrency();
     if (quality_name == "auto") {
-        render::DeviceProfile profile;
-        profile.gpu = dev->capabilities().driver_name;
-        profile.mobile = mobile;
-        profile.ram_mb = platform::Platform::system_ram_mb();
-        profile.compute = dev->capabilities().compute;
-        profile.cpu_cores = std::thread::hardware_concurrency();
         const render::DeviceClass dc = render::classify_device(profile, mobile ? render::QualityTier::Medium : render::QualityTier::High);
         tier = dc.tier;
         device_class = dc.reason;
@@ -275,7 +275,9 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         if (o.taa) q.taa = *o.taa;
         if (o.taa && !*o.taa) q.taa_below_scale = 0.0f; // --taa off: no switch at low scales either
         if (o.reactive_mask) q.reactive_mask = *o.reactive_mask;
+        // ADR-1530: integrated desktop GPUs pay for Low's 4x MSAA in shared bandwidth.
         if (o.msaa_samples) q.msaa_samples = *o.msaa_samples;
+        else q.msaa_samples = render::device_msaa_samples(profile, t, q.msaa_samples);
         return q.sanitized();
     };
     render::RenderSettings quality = settings_for(*tier);
@@ -397,11 +399,6 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     std::size_t asset_budget_mb = static_cast<std::size_t>(std::max(proj->settings().asset_budget_mb, 0));
     bool texture_streaming = proj->settings().texture_streaming;
     if (proj->settings().asset_budget_mb < 0) {
-        render::DeviceProfile profile;
-        profile.gpu = dev->capabilities().driver_name;
-        profile.mobile = mobile;
-        profile.ram_mb = platform::Platform::system_ram_mb();
-        profile.compute = dev->capabilities().compute;
         const render::ResidencyPolicy policy = render::residency_policy(profile, *tier);
         asset_budget_mb = policy.budget_mb;
         texture_streaming = texture_streaming || policy.mip_streaming;

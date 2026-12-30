@@ -246,6 +246,12 @@ DeviceClass classify_device(const DeviceProfile& device, QualityTier fallback) {
     return out;
 }
 
+std::uint32_t device_msaa_samples(const DeviceProfile& device, QualityTier tier, std::uint32_t samples) {
+    if (device.mobile || samples <= 2) return samples;
+    const GpuFamily family = classify_device(device, tier).family;
+    return family == GpuFamily::IntelIntegrated || family == GpuFamily::AmdIntegrated ? 2u : samples;
+}
+
 ResidencyPolicy residency_policy(const DeviceProfile& device, QualityTier tier) {
     ResidencyPolicy out;
     if (!device.mobile) {
