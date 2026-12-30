@@ -252,7 +252,7 @@ int main(int argc, char** argv) {
         else if (k == "expr") exprs = v;
         else if (k == "wrinkles") wrinkles = f;
         else if (k == "maps") maps = v;
-        else if (k == "occ_mesh") occ_mesh = f != 0; // keep the stepped eye-occlusion shells (ADR-1623)
+        else if (k == "occ_mesh") occ_mesh = f != 0; // keep the stepped eye-occlusion shells (ADR-1630)
         else if (k == "hide") hide = "," + v + ","; // part-name prefixes to skip, comma separated
         else if (k == "w") W = int(f);
         else if (k == "h") H = int(f);
@@ -644,7 +644,7 @@ int main(int argc, char** argv) {
         }
         hide += hide.empty() ? ",eye_brows,eye_lashes," : "eye_brows,eye_lashes,";
     }
-    // ADR-1623: the screen-space eye occlusion (ADR-1620) replaces the three stepped shells, whose
+    // ADR-1630: the screen-space eye occlusion (ADR-1620) replaces the three stepped shells, whose
     // outer step read as a grey glass band across the iris in close-ups.
     if (!occ_mesh) hide += hide.empty() ? ",eye_occlusion," : "eye_occlusion,";
     if (!maps.empty())
@@ -1179,7 +1179,7 @@ int main(int argc, char** argv) {
                             const float nv = std::max(0.0f, math::dot(n, V));
                             const float F = 0.025f + 0.975f * std::pow(1 - nv, 5.0f);
                             dst = refracted(p, n, V, dst) * (1 - F) + spec_sum * ao;
-                        } else if (part.name.starts_with("eye_occlusion")) // ADR-1623: a shade, never a reflector
+                        } else if (part.name.starts_with("eye_occlusion")) // ADR-1630: a shade, never a reflector
                             dst = dst * (1 - alpha) + (c - spec_sum * ao) * alpha;
                         else
                             dst = dst * (1 - alpha) + (c - spec_sum * ao) * alpha + spec_sum * ao;

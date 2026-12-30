@@ -18074,7 +18074,7 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Exports can be stopped during their long reading, compression and checking stages. Writing the pack, copying the player and compiling the shader cache cannot be interrupted; the shader stage has no item count, so its part of the bar does not move until it ends.
 
-### ADR-1623: Eye close-ups: screen-space occlusion replaces the stepped shells, tucked caruncle
+### ADR-1630: Eye close-ups: screen-space occlusion replaces the stepped shells, tucked caruncle
 
 **Status:** Accepted
 

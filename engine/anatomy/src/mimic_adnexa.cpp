@@ -199,7 +199,7 @@ void mimic_add_eye_adnexa(Body& body, const LashRig& rig) {
         Vec3 a = mid - m;
         a = unit_or(a - nrad * math::dot(a, nrad), Vec3{1, 0, 0});
         const Vec3 b = unit_or(math::cross(nrad, a), Vec3{0, 1, 0});
-        // Tucked into the canthus (ADR-1623): partly under the lids and low, so it reads as moist
+        // Tucked into the canthus (ADR-1630): partly under the lids and low, so it reads as moist
         // tissue filling the corner rather than a bead sitting on the eye.
         const Vec3 centre = m + a * (0.95f * 0.001f * s);
         const float ra = 1.35f * 0.001f * s, rb = 0.85f * 0.001f * s, h = 0.32f * 0.001f * s;
