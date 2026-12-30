@@ -125,6 +125,42 @@ TEST_CASE("gizmo: axis, plane and view drags follow the pointer and snap") {
     CHECK(moved.x == doctest::Approx(px(v, f.pivot).x + 40).epsilon(0.01));
 }
 
+TEST_CASE("gizmo: grid-aligned Move snapping lands on the grid through its origin (ADR-1577)") {
+    gizmo::Snap rel;
+    rel.translate = 1.0f;
+    CHECK(gizmo::snap_translate(rel, {0.3f, 0, 0}, {1, 0, 0}, 1.2f) == doctest::Approx(1.0f)); // relative: whole steps of drag
+    gizmo::Snap abs = rel;
+    abs.absolute = true;
+    // Pivot at x = 0.3 dragged 1.2: lands on x = 2 (whole metres from the origin), not 1.3.
+    CHECK(gizmo::snap_translate(abs, {0.3f, 0, 0}, {1, 0, 0}, 1.2f) == doctest::Approx(1.7f));
+    abs.origin = {0.25f, 0, 0}; // grid lines at 0.25 + k
+    CHECK(0.3f + gizmo::snap_translate(abs, {0.3f, 0, 0}, {1, 0, 0}, 1.2f) == doctest::Approx(1.25f));
+    CHECK(0.3f + gizmo::snap_translate(abs, {0.3f, 0, 0}, {-1, 0, 0}, 0.0f) * -1.0f == doctest::Approx(0.25f));
+    abs.translate = 0.0f; // no step: unchanged
+    CHECK(gizmo::snap_translate(abs, {0.3f, 0, 0}, {1, 0, 0}, 1.2f) == doctest::Approx(1.2f));
+
+    // Through a drag: an axis and a ground-plane handle put an off-grid pivot onto grid points.
+    const gizmo::View v = perspective({6, 5, 8});
+    const gizmo::Frame f{{1.3f, 0.4f, -0.8f}, {}};
+    const float L = handle_length(v, f.pivot);
+    gizmo::Snap grid;
+    grid.translate = 0.5f;
+    grid.absolute = true;
+    grid.origin = {0.1f, 0, 0.2f};
+    const Vec3 grab = f.pivot + Vec3{L * 0.7f, 0, 0};
+    auto d = gizmo::Drag::begin(gizmo::Mode::Translate, gizmo::Handle::X, v, f, px(v, grab));
+    REQUIRE(d.has_value());
+    const Vec3 tx = d->update(v, px(v, grab + Vec3{1.0f, 0, 0}), &grid).translation;
+    CHECK(f.pivot.x + tx.x == doctest::Approx(2.1f).epsilon(1e-3)); // 2.3 -> nearest 0.1 + 0.5k
+    const Vec3 pgrab = f.pivot + Vec3{L * 0.34f, 0, L * 0.34f};
+    auto p = gizmo::Drag::begin(gizmo::Mode::Translate, gizmo::Handle::ZX, v, f, px(v, pgrab));
+    REQUIRE(p.has_value());
+    const Vec3 tp = p->update(v, px(v, pgrab + Vec3{0.9f, 0, -0.3f}), &grid).translation;
+    CHECK(f.pivot.x + tp.x == doctest::Approx(2.1f).epsilon(1e-3)); // 2.2 -> 2.1
+    CHECK(f.pivot.z + tp.z == doctest::Approx(-1.3f).epsilon(1e-3)); // -1.1 -> -1.3
+    CHECK(tp.y == doctest::Approx(0).scale(1));
+}
+
 TEST_CASE("gizmo: rotate rings, unwrapping, snapping and the view ring") {
     const gizmo::View v = perspective({0.01f, 10, 0.02f}); // looking down -Y
     const gizmo::Frame f{{0, 0, 0}, {}};

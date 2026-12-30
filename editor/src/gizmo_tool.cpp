@@ -141,7 +141,9 @@ void Editor::apply_gizmo_delta(const gizmo::Delta& d) {
 void Editor::gizmo_drag(math::Vec2 pixel, math::Vec2 size, bool invert_snap) {
     if (!gizmo_active_) return;
     const bool snap = gizmo_.snap != invert_snap;
-    gizmo::Delta d = gizmo_active_->update(gizmo_view(size), pixel, snap ? &gizmo_.steps : nullptr);
+    gizmo::Snap steps = gizmo_.steps;
+    steps.origin = grid_.origin; // grid-aligned Move snapping measures from the grid origin (ADR-1577)
+    gizmo::Delta d = gizmo_active_->update(gizmo_view(size), pixel, snap ? &steps : nullptr);
     vertex_snap_point_.reset();
     if (vertex_snap_held_ && gizmo_active_->mode() == gizmo::Mode::Translate) {
         // The pivot goes onto the vertex in all three axes, whichever handle was grabbed (as in Unreal).
@@ -544,6 +546,8 @@ void Editor::draw_gizmo_toolbar(math::Vec2 origin, math::Vec2 size) {
         ImGui::SetNextItemWidth(120);
         ImGui::DragFloat("Scale", &gizmo_.steps.scale, 0.005f, 0.001f, 10.0f, "%.3f");
         changed |= ImGui::IsItemDeactivatedAfterEdit();
+        changed |= ImGui::Checkbox("Align moves to grid", &gizmo_.steps.absolute);
+        kit::tooltip("Snap moved objects onto whole Move steps from the grid origin instead of in steps from where they started");
         gizmo_.steps.translate = std::max(gizmo_.steps.translate, 0.001f);
         gizmo_.steps.rotate_degrees = std::max(gizmo_.steps.rotate_degrees, 0.1f);
         gizmo_.steps.scale = std::max(gizmo_.steps.scale, 0.001f);

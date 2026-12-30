@@ -17324,3 +17324,17 @@ Evidence: tests/gameplay/data_table_tests.cpp "data table: color_list and rgba_l
 
 Consequences: No colour picker for list cells yet (text editing, as for `rgba`); no nested rows.
 
+### ADR-1577: Grid-aligned Move snapping
+
+Status: Accepted
+
+Context: Gizmo Move snapping (ADR-0563) rounds the drag distance to the Move step, so an object whose pivot started off the grid stays off it by the same amount, and the grid origin (ADR-1543) had no effect on snapping. Unity's grid snapping and Unreal's grid snap put the object on the grid instead.
+
+Decision: `gizmo::Snap` gains `absolute` and `origin`. With `absolute`, `snap_translate` picks the drag distance along each dragged direction (the axis, each plane axis, or each world axis for the view handle) that puts the pivot on `origin` plus whole steps along that direction; with a world-aligned handle that is a grid line through the grid origin. Studio passes the grid origin at every drag, offers "Align moves to grid" in the snap settings popup and saves it with the snap preferences (`align_to_grid`). Relative snapping remains the default.
+
+Alternatives considered: Always snapping absolutely (changes how existing projects' drags feel and breaks moving an off-grid object by exact steps); snapping the final world position on all three axes for every handle (moves objects along axes the user did not drag); snapping in the grid plane only (vertical moves would ignore the step).
+
+Evidence: tests/editor/gizmo_tests.cpp "gizmo: grid-aligned Move snapping lands on the grid through its origin (ADR-1577)" covers relative and absolute distances, an offset origin, negative directions, a zero step, and axis and ground-plane drags of an off-grid pivot.
+
+Consequences: Spline points, joint anchors and plugin handles still snap relative; a local-space axis aligns along its own direction, which matches the grid lines only when it is world-aligned.
+

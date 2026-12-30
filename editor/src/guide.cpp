@@ -400,6 +400,7 @@ void Editor::load_preferences() {
         gizmo_.steps.translate = std::clamp(sn["move"].as_float(gizmo_.steps.translate), 0.001f, 1000.0f);
         gizmo_.steps.rotate_degrees = std::clamp(sn["rotate"].as_float(gizmo_.steps.rotate_degrees), 0.1f, 180.0f);
         gizmo_.steps.scale = std::clamp(sn["scale"].as_float(gizmo_.steps.scale), 0.001f, 10.0f);
+        gizmo_.steps.absolute = sn["align_to_grid"].as_bool(gizmo_.steps.absolute); // ADR-1577
     }
     if (const json::Value& td = (*doc)["texel_density"]; td.is_number()) // ADR-1061
         texel_density_target_ = std::clamp(td.as_float(512.0f), 1.0f, 16384.0f);
@@ -501,6 +502,7 @@ void Editor::save_preferences() const {
         sn.set("move", static_cast<double>(gizmo_.steps.translate));
         sn.set("rotate", static_cast<double>(gizmo_.steps.rotate_degrees));
         sn.set("scale", static_cast<double>(gizmo_.steps.scale));
+        sn.set("align_to_grid", gizmo_.steps.absolute);
         doc.set("snap", std::move(sn));
     }
     if (texel_density_target_ != 512.0f) doc.set("texel_density", static_cast<double>(texel_density_target_));

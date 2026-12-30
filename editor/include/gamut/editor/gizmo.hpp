@@ -31,7 +31,16 @@ struct Snap {
     float translate{0.5f};       // world units per step
     float rotate_degrees{15.0f}; // degrees per step
     float scale{0.1f};           // scale factor step
+    // Grid-aligned Move snapping (ADR-1577): the moved pivot lands on `origin` plus whole steps
+    // along each dragged direction (a world-aligned handle lands on the grid lines through the
+    // grid origin), instead of the drag distance being rounded to steps from where it began.
+    bool absolute{false};
+    math::Vec3 origin{};
 };
+// The drag distance `s` along unit direction `dir` that snap would produce for a pivot at
+// `pivot` (ADR-1577): relative steps, or with `absolute` the nearest distance putting the pivot
+// on origin + k * translate along `dir`.
+[[nodiscard]] float snap_translate(const Snap& snap, math::Vec3 pivot, math::Vec3 dir, float s) noexcept;
 
 struct Options {
     float size_pixels{96.0f};   // axis length on screen

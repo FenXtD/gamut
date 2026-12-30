@@ -166,6 +166,13 @@ const char* handle_name(Handle h) noexcept {
 
 float snap_value(float v, float step) noexcept { return step > 0.0f ? std::round(v / step) * step : v; }
 
+float snap_translate(const Snap& snap, Vec3 pivot, Vec3 dir, float s) noexcept {
+    if (!snap.absolute || !(snap.translate > 0.0f)) return snap_value(s, snap.translate);
+    const float base = math::dot(pivot - snap.origin, dir); // where the pivot is along dir
+    if (!std::isfinite(base)) return snap_value(s, snap.translate);
+    return std::round((base + s) / snap.translate) * snap.translate - base;
+}
+
 // ---- View ---------------------------------------------------------------------------------------
 
 View::View(const math::Mat4& vp, Vec2 size) : vp_(vp), inv_vp_(math::inverse(vp)), size_(size) {
@@ -355,7 +362,11 @@ Delta Drag::update(const View& view, Vec2 pixel, const Snap* snap) {
             if (!hit) return delta_;
             Vec3 t = *hit - start_point_;
             if (snap)
-                for (int i = 0; i < 3; ++i) t[i] = snap_value(t[i], snap->translate);
+                for (int i = 0; i < 3; ++i) {
+                    Vec3 dir{};
+                    dir[i] = 1.0f;
+                    t[i] = snap_translate(*snap, frame_.pivot, dir, t[i]);
+                }
             out.translation = t;
         } else if (plane_of(handle_)) {
             const auto hit = intersect_plane(ray, start_point_, axis_);
@@ -363,14 +374,14 @@ Delta Drag::update(const View& view, Vec2 pixel, const Snap* snap) {
             const Vec3 diff = *hit - start_point_;
             float du = math::dot(diff, plane_u_), dv = math::dot(diff, plane_v_);
             if (snap) {
-                du = snap_value(du, snap->translate);
-                dv = snap_value(dv, snap->translate);
+                du = snap_translate(*snap, frame_.pivot, plane_u_, du);
+                dv = snap_translate(*snap, frame_.pivot, plane_v_, dv);
             }
             out.translation = plane_u_ * du + plane_v_ * dv;
         } else {
             const auto s = closest_on_line(start_point_, axis_, ray);
             if (!s) return delta_;
-            out.translation = axis_ * (snap ? snap_value(*s, snap->translate) : *s);
+            out.translation = axis_ * (snap ? snap_translate(*snap, frame_.pivot, axis_, *s) : *s);
         }
         break;
     case Mode::Scale: {
