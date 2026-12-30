@@ -16706,3 +16706,18 @@ material, age and makeup cases pass (48 cases).
 
 Consequences: Skin maps change on every body; geometry and counts do not. The face is slightly
 glossier overall. Pores still need a 4096² atlas.
+
+### ADR-1545: In-game collider and navmesh debug drawing
+
+Status: Accepted
+
+Context: KNOWN_LIMITATIONS listed "no in-game collider, navmesh or AI debug drawing": Studio drew collider wireframes and navmesh outlines while authoring, but a running game (`gamut run`, exported players with the developer console) had no way to show why a character fell through a floor or an agent took a detour. Unreal has `show Collision` and Godot has "Visible Collision Shapes" and "Visible Navigation" in its Debug menu for the same reason.
+
+Decision: The player registers two console variables, `physics.debug_draw` and `nav.debug_draw` (bools, off). While either is on, each frame's `SceneViewOptions::overlay_3d` calls `player::debug_draw_lines`, which gathers `physics::collider_lines` (with the physics world's collision mesh cache, so convex and mesh colliders draw their triangles) and the scene navigation system's `debug_lines` (polygon outlines and agent paths), capped at `kMaxDebugDrawLines` (262,144), and draws them with `SceneRenderer::line`. They can be set with `+set`, from scripts through `cvar.set`, or from the developer console, and are left in screenshots, like `r.debug_view`.
+
+Alternatives considered: caching the lines between frames was rejected because moving bodies and agents would draw stale; drawing them depth-tested needs a second line pass in the renderer and is left for later; drawing 2D colliders over 2D views needs the sprite batch's line path and is also left out.
+
+Evidence: `dev console: physics.debug_draw gathers collider wireframes (ADR-1545)` in tests/export/dev_console_tests.cpp; `gamut_player tests/reference_scenes --frames 5 +set physics.debug_draw 1 +set nav.debug_draw 1` runs cleanly.
+
+Consequences: Collision and navigation problems can be inspected in a running game. The lines draw only in 3D views, are recomputed every frame and show through walls; AI debug drawing is still missing.
+

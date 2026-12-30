@@ -5,7 +5,9 @@
 #include "gamut/core/fs.hpp"
 #include "gamut/core/hash.hpp"
 #include "gamut/platform/platform.hpp"
+#include "gamut/physics/physics.hpp"
 #include "gamut/player/dev_console.hpp"
+#include "gamut/scene/scene.hpp"
 #include "gamut/project/project.hpp"
 
 #include <imgui.h>
@@ -493,3 +495,21 @@ TEST_CASE("dev console: scene.load passes key=value params and physics.gravity2d
     CHECK_FALSE(reg.execute("physics.gravity2d 1 2 3").ok());
     CHECK_FALSE(reg.execute("physics.gravity2d sideways").ok());
 }
+
+TEST_CASE("dev console: physics.debug_draw gathers collider wireframes (ADR-1545)") {
+    scene::Scene s;
+    std::vector<physics::DebugLine> lines;
+    CHECK(player::debug_draw_lines(s, true, true, lines) == 0u); // nothing to draw, no navmesh
+    const auto box = s.create("Crate");
+    s.world().add<physics::ColliderComponent>(box, physics::ColliderComponent{});
+    s.update_transforms();
+    CHECK(player::debug_draw_lines(s, false, false, lines) == 0u);
+    CHECK(lines.empty());
+    const std::size_t n = player::debug_draw_lines(s, true, false, lines);
+    CHECK(n >= 12u); // a box's twelve edges
+    CHECK(lines.size() == n);
+    // Appends after what is already there.
+    CHECK(player::debug_draw_lines(s, true, false, lines) == n);
+    CHECK(lines.size() == 2 * n);
+}
+

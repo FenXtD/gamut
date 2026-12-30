@@ -857,6 +857,13 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         });
     }
     const cvar::Var* show_fps = cvars.add_bool("r.show_fps", false, "draw frames per second in the corner").value_or(nullptr);
+    // ADR-1545: collider and navmesh wireframes over the 3D view.
+    const cvar::Var* physics_debug =
+        cvars.add_bool("physics.debug_draw", false, "draw collider wireframes over the 3D view").value_or(nullptr);
+    const cvar::Var* nav_debug = cvars.add_bool("nav.debug_draw", false, "draw the navmesh and agent paths over the 3D view").value_or(nullptr);
+    if (physics_debug) cvar_scope.names.emplace_back("physics.debug_draw");
+    if (nav_debug) cvar_scope.names.emplace_back("nav.debug_draw");
+    std::vector<physics::DebugLine> debug_lines;
     // ADR-1538: the renderer's debug views (wireframe, overdraw, LOD colours...), applied between
     // frames and kept across quality changes.
     std::optional<render::DebugView> debug_view_request;
@@ -1267,6 +1274,14 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         }
         runtime::SceneViewOptions view_options;
         view_options.draw_world = gameplay::graphics_settings(scene).draw_world; // ADR-0404
+        const bool draw_colliders = physics_debug && physics_debug->get_bool(), draw_navmesh = nav_debug && nav_debug->get_bool();
+        if (draw_colliders || draw_navmesh) {
+            view_options.overlay_3d = [&](render::SceneRenderer& r) {
+                debug_lines.clear();
+                (void)player::debug_draw_lines(scene, draw_colliders, draw_navmesh, debug_lines, &(*physics_world)->mesh_cache());
+                for (const physics::DebugLine& l : debug_lines) r.line(l.a, l.b, l.color);
+            };
+        }
         auto rendered = view->render(cmd, scene, cache, frame, fw, fh, view_options);
         if (!rendered) {
             result = std::move(rendered).error();

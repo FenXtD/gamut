@@ -2,7 +2,10 @@
 // In-game developer console (ADR-1001). See dev_console.hpp.
 #include "gamut/player/dev_console.hpp"
 
+#include "gamut/navigation/navigation.hpp"
+#include "gamut/physics/physics.hpp"
 #include "gamut/platform/platform.hpp"
+#include "gamut/scene/scene.hpp"
 
 #include <imgui.h>
 
@@ -654,6 +657,21 @@ void draw_fps_overlay(ImDrawList* dl, float fps, float frame_ms, float width, fl
                         : fps >= 28.0f ? IM_COL32(255, 205, 90, 255)
                                        : IM_COL32(255, 110, 100, 255);
     dl->AddText(font, size, {lo.x + pad, lo.y + pad}, color, text.c_str());
+}
+
+std::size_t debug_draw_lines(scene::Scene& scene, bool colliders, bool navmesh, std::vector<physics::DebugLine>& out,
+                             physics::CollisionMeshCache* meshes) {
+    const std::size_t before = out.size();
+    if (colliders) physics::collider_lines(scene, out, {}, meshes);
+    if (navmesh)
+        if (const navigation::NavigationSystem* nav = navigation::navigation_of(scene)) {
+            std::vector<navigation::DebugLine> lines;
+            nav->debug_lines(lines);
+            out.reserve(out.size() + lines.size());
+            for (const navigation::DebugLine& l : lines) out.push_back({l.a, l.b, l.color});
+        }
+    if (out.size() > before + kMaxDebugDrawLines) out.resize(before + kMaxDebugDrawLines);
+    return out.size() - before;
 }
 
 } // namespace gamut::player

@@ -33,6 +33,14 @@ namespace gamut::platform {
 class InputState;
 }
 
+namespace gamut::scene {
+class Scene;
+}
+namespace gamut::physics {
+struct DebugLine;
+class CollisionMeshCache;
+} // namespace gamut::physics
+
 namespace gamut::player {
 
 // One frame of console input. `text` is the UTF-8 typed this frame (IME and keyboard layouts
@@ -190,5 +198,14 @@ struct GameConsoleHooks {
 // Whether the console is available: "off" never, "development" in `gamut run` and Studio
 // projects but not exported games, "always" also in exports. Unknown words read as "development".
 [[nodiscard]] bool console_enabled(std::string_view setting, bool packaged) noexcept;
+
+// In-game debug drawing (ADR-1545), switched by the `physics.debug_draw` and `nav.debug_draw`
+// console variables: appends collider wireframes (3D and 2D colliders, character capsules and
+// joints, as Studio draws them; convex and mesh colliders when `meshes` can resolve them) and the
+// scene's navmesh outlines and agent paths to `out`, at most kMaxDebugDrawLines in all. Returns
+// how many were added.
+inline constexpr std::size_t kMaxDebugDrawLines = 262144;
+std::size_t debug_draw_lines(scene::Scene& scene, bool colliders, bool navmesh, std::vector<physics::DebugLine>& out,
+                             physics::CollisionMeshCache* meshes = nullptr);
 
 } // namespace gamut::player
