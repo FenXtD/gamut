@@ -18206,3 +18206,18 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** `studio device simulator: devices of your own get a notch or camera hole (ADR-1638)` in tests/editor/studio_ux_c_tests.cpp checks the clamping, the round circle and the dropped empty and unknown cutouts, adds a punch-hole device whose profile carries the hole, plays with the frame upright and turned, and finds the cutout in the preferences file; the ADR-1215 custom device test still passes.
 
 **Consequences:** Only pill and circle shapes, one per device. The cutout is drawn only; the safe area is still set by the insets.
+
+### ADR-1639: The grid tilts to the selected object's axes and sits at its origin's height
+
+**Status:** Accepted
+
+**Context:** The viewport grid lies on the ground, front or side plane (ADR-1208) through a chosen origin (ADR-1543). Building along a ramp, a roof or a wall turned 30 degrees had no matching grid; known limitations listed "never tilted to an object's local axes". While checking this, the renderer's `SceneRenderer::grid` turned out to drop the centre's off-plane component (the ground grid was always at y = 0, the front at z = 0, the side at x = 0), so a grid origin on an upper floor moved the lines sideways but never up, contrary to ADR-1543.
+
+**Decision:** `GridSettings` gains a `rotation` (identity: level). Tilt to Selection (grid popup and command palette) sets the origin to the selected object's pivot and the rotation to its world rotation (scale is dropped); Level puts the rotation back and keeps the origin. `Editor::grid_frame` returns the frame while tilted, and `SceneRenderer::grid` takes an optional frame: the lattice, its fade and its tinted origin lines are laid out in the frame's local space, with Follow camera centring on the camera target expressed in that frame. `SceneRenderer::grid_point` is the mapping it uses, and it now puts the plane at the centre's off-plane component, so the level grid sits at the origin's height. The rotation is normalised by `clamp_grid` (non-finite or zero is level) and saved in the preferences as `grid.rotation` only while tilted.
+
+**Alternatives considered:** Following the selection live, which moves the grid whenever the object it should help place is dragged; snapping in the tilted frame too, which needs the gizmo's absolute snap (ADR-1577) to measure along the grid's axes rather than the drag axes, left for later.
+
+**Evidence:** `studio: the grid tilts to the selected object's axes and sits at its origin's height (ADR-1639)` in tests/editor/studio_ux_b_tests.cpp checks `grid_point` on all three planes with an off-plane centre, a 30 degree frame, the normalisation of bad rotations, Tilt to Selection on a scaled, pitched cube (origin, unit length along the ramp, the ramp dipping), drawing with and without Follow camera, the saved rotation and Level; the ADR-0563/ADR-1208/ADR-1543 grid test passes, and all 125 gamut_render_tests cases pass, including the 3D scene test that counts the grid lines.
+
+**Consequences:** Move snapping and Align moves to grid still follow the gizmo's axes and the grid origin, not the tilted grid's axes. A grid tilted to an object stays where it was when the object moves.
+

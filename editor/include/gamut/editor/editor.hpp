@@ -2989,8 +2989,13 @@ public:
         // A point the grid passes through (ADR-1543): its lines cross here and the plane sits at
         // its height (ground), depth (front) or x (side), e.g. an upper floor or a shifted layout.
         math::Vec3 origin{};
+        // ADR-1639: the grid's tilt about its origin (identity: level). Tilt to Selection takes
+        // the selected object's rotation; the plane is then that object's local XZ, XY or YZ.
+        math::Quat rotation{};
     };
     static constexpr float kMaxGridCells = 200.0f;
+    // The tilted grid's frame (origin and rotation), nullopt while the grid is level.
+    [[nodiscard]] static std::optional<math::Mat4> grid_frame(const GridSettings& g) noexcept;
     [[nodiscard]] static const char* grid_plane_name(GridSettings::Plane p) noexcept;
     // The plane actually drawn for setting `p` in viewport view `view`.
     [[nodiscard]] static render::SceneRenderer::GridPlane resolve_grid_plane(GridSettings::Plane p,
@@ -3008,6 +3013,10 @@ public:
     // Moves the grid origin to the last selected object's pivot and saves it (ADR-1543); false
     // with nothing selected.
     bool grid_to_selection();
+    // ADR-1639: lays the grid on the selected object's local axes through its pivot (false
+    // without a selection); level_grid puts it back on the world axes, keeping the origin.
+    bool tilt_grid_to_selection();
+    void level_grid();
     // Applies (clamped) and saves the preferences.
     void set_grid(GridSettings g);
     // Sets the gizmo Move snap step to the grid spacing, so moved objects land on grid lines.

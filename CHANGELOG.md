@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Editor: the viewport grid can be tilted to the selected object's own axes through its pivot (Tilt to selection, Level), and a grid origin above or below the ground now actually raises or lowers the drawn grid (ADR-1639).
 - Studio: devices of your own in the game view's device simulator can have a notch (pill) or camera hole (circle) with its position and size, drawn by the device frame and saved with the device (ADR-1638).
 - Studio: the Face panel lists every blend shape of the character's face meshes with its weight this frame, strongest first, while the face is previewed or playing (ADR-1637).
 - Editor: a selected NavLink shows handles on its start and end in the viewport; drag either one (Shift for vertical, Ctrl to toggle snapping, Escape to cancel) to move just that end, with one undo step (ADR-1636).

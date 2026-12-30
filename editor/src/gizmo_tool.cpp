@@ -581,11 +581,21 @@ void Editor::draw_gizmo_toolbar(math::Vec2 origin, math::Vec2 size) {
         ImGui::SameLine();
         const bool to_selection = ImGui::SmallButton("To selection");
         kit::tooltip("Move the grid origin to the selected object's pivot");
+        const bool tilt = ImGui::SmallButton("Tilt to selection");
+        kit::tooltip("Lay the grid on the selected object's own axes through its pivot, e.g. a ramp or a turned wall");
+        bool level = false;
+        if (grid_frame(g)) {
+            ImGui::SameLine();
+            level = ImGui::SmallButton("Level");
+            kit::tooltip("Put the tilted grid back on the world axes");
+        }
         grid_changed |= ImGui::Checkbox("Follow camera", &g.follow_camera);
         kit::tooltip("Centre the grid under the camera so it never runs out while you move around");
         grid_ = clamp_grid(g); // live while dragging; saved when the drag ends
         if (grid_changed) set_grid(grid_);
         if (to_selection) grid_to_selection();
+        if (tilt) (void)tilt_grid_to_selection();
+        if (level) level_grid();
         if (ImGui::Button("Snap Move to grid")) match_snap_to_grid();
         kit::tooltip("Set the Move snap step to the grid spacing so objects land on grid lines");
         ImGui::Separator();

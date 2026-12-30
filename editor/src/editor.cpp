@@ -2520,7 +2520,18 @@ Editor::GridSettings Editor::clamp_grid(GridSettings g) noexcept {
     g.half_size = std::clamp(g.half_size, g.spacing, 5000.0f);
     g.half_size = std::min(g.half_size, g.spacing * kMaxGridCells * 0.5f);
     for (float* v : {&g.origin.x, &g.origin.y, &g.origin.z}) *v = std::isfinite(*v) ? std::clamp(*v, -1e6f, 1e6f) : 0.0f;
+    // ADR-1639: a unit rotation; anything non-finite or degenerate is level.
+    const math::Quat q = g.rotation;
+    const float n = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (!std::isfinite(n) || n < 1e-6f) g.rotation = {};
+    else g.rotation = {q.x / n, q.y / n, q.z / n, q.w / n};
     return g;
+}
+
+std::optional<math::Mat4> Editor::grid_frame(const GridSettings& g) noexcept {
+    const math::Quat q = g.rotation;
+    if (std::abs(std::abs(q.w) - 1.0f) < 1e-6f) return std::nullopt; // level (q or -q identity)
+    return math::Mat4::trs(g.origin, q, {1, 1, 1});
 }
 
 math::Vec3 Editor::grid_center(const GridSettings& g, math::Vec3 target) noexcept {
@@ -2578,6 +2589,31 @@ bool Editor::grid_to_selection() {
     notify(std::format("Grid passes through ({:g}, {:g}, {:g})", static_cast<double>(grid_.origin.x), static_cast<double>(grid_.origin.y),
                        static_cast<double>(grid_.origin.z)));
     return true;
+}
+
+bool Editor::tilt_grid_to_selection() {
+    prune_selection();
+    if (selection_.empty()) return false;
+    Scene& s = active_scene();
+    const Entity e = s.find(selection_.back());
+    if (e.is_null()) return false;
+    math::Vec3 pos, scale;
+    math::Quat rot;
+    math::decompose(s.world_matrix(e), pos, rot, scale);
+    GridSettings g = grid_;
+    g.origin = pos;
+    g.rotation = rot;
+    set_grid(g);
+    const auto* nm = s.world().get<Name>(e);
+    const std::string who = nm ? nm->value : std::string("the selection");
+    notify(grid_frame(grid_) ? std::format("Grid tilted to {}", who) : std::format("Grid through {} (it is level)", who));
+    return true;
+}
+
+void Editor::level_grid() {
+    GridSettings g = grid_;
+    g.rotation = {};
+    set_grid(g);
 }
 
 void Editor::match_snap_to_grid() {
@@ -2642,8 +2678,17 @@ void Editor::draw_overlays_3d(render::SceneRenderer& r) {
     Scene& s = active_scene();
     if (play_state_ == PlayState::Editing && grid_.visible) {
         const auto plane = resolve_grid_plane(grid_.plane, camera_.view);
-        r.grid(grid_.half_size, grid_.spacing, {0.35f, 0.36f, 0.4f, 1},
-               grid_.follow_camera ? grid_center(grid_, camera_.target, plane) : grid_.origin, plane);
+        if (const auto frame = grid_frame(grid_)) {
+            // ADR-1639: tilted, laid out in the grid's own frame (the origin is its local zero).
+            GridSettings local = grid_;
+            local.origin = {};
+            const math::Vec3 c = grid_.follow_camera ? grid_center(local, math::inverse(*frame).transform_point(camera_.target), plane)
+                                                     : math::Vec3{};
+            r.grid(grid_.half_size, grid_.spacing, {0.35f, 0.36f, 0.4f, 1}, c, plane, &*frame);
+        } else {
+            r.grid(grid_.half_size, grid_.spacing, {0.35f, 0.36f, 0.4f, 1},
+                   grid_.follow_camera ? grid_center(grid_, camera_.target, plane) : grid_.origin, plane);
+        }
     }
     for (const Uuid& u : selection_) {
         const Entity e = s.find(u);

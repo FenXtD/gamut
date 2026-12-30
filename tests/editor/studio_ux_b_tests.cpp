@@ -3037,6 +3037,78 @@ TEST_CASE("studio: grid size, spacing and snap steps are settings that persist (
     CHECK(h.ed->gizmo_settings().steps.translate == doctest::Approx(0.5f));
 }
 
+TEST_CASE("studio: the grid tilts to the selected object's axes and sits at its origin's height (ADR-1639)") {
+    using G = editor::Editor::GridSettings;
+    using GP = render::SceneRenderer::GridPlane;
+    using R = render::SceneRenderer;
+    // The plane passes through the centre's off-plane component (it used to stay at 0).
+    CHECK(R::grid_point(GP::XZ, {9, 3, 9}, nullptr, 1, 2) == math::Vec3{1, 3, 2});
+    CHECK(R::grid_point(GP::XY, {9, 9, -4}, nullptr, 1, 2) == math::Vec3{1, 2, -4});
+    CHECK(R::grid_point(GP::YZ, {5, 9, 9}, nullptr, 1, 2) == math::Vec3{5, 2, 1});
+    // Level grids have no frame; a turned one is laid out in its own frame.
+    CHECK_FALSE(editor::Editor::grid_frame(G{}));
+    G tilted;
+    tilted.origin = {2, 1, 0};
+    tilted.rotation = math::Quat::axis_angle({0, 0, 1}, math::radians(30.0f));
+    const auto frame = editor::Editor::grid_frame(tilted);
+    REQUIRE(frame);
+    const math::Vec3 p = R::grid_point(GP::XZ, {}, &*frame, 1, 0); // 1 m along the tilted X
+    CHECK(p.x == doctest::Approx(2.0f + std::cos(math::radians(30.0f))));
+    CHECK(p.y == doctest::Approx(1.0f + std::sin(math::radians(30.0f))));
+    CHECK(R::grid_point(GP::XZ, {}, &*frame, 0, 0).x == doctest::Approx(2.0f));
+    G bad;
+    bad.rotation = {0, 0, 0, 0};
+    CHECK_FALSE(editor::Editor::grid_frame(editor::Editor::clamp_grid(bad)));
+    bad.rotation = {0, 0, 2, 0};
+    CHECK(editor::Editor::clamp_grid(bad).rotation.z == doctest::Approx(1.0f));
+
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "TiltGrid", "TiltGrid", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    ed.clear_selection();
+    CHECK_FALSE(ed.tilt_grid_to_selection());
+    const scene::Entity ramp = ed.create_entity(editor::Primitive::Cube);
+    auto* tr = ed.edit_scene().world().get<scene::Transform>(ramp);
+    tr->position = {3, 1, -2};
+    tr->rotation = math::Quat::axis_angle({1, 0, 0}, math::radians(20.0f));
+    tr->scale = {2, 0.5f, 4}; // scale is not part of the grid
+    ed.edit_scene().update_transforms();
+    ed.select(ramp);
+    REQUIRE(ed.tilt_grid_to_selection());
+    const G g = ed.grid_settings();
+    CHECK(g.origin.x == doctest::Approx(3.0f));
+    CHECK(g.origin.y == doctest::Approx(1.0f));
+    CHECK(g.origin.z == doctest::Approx(-2.0f));
+    REQUIRE(editor::Editor::grid_frame(g));
+    const math::Mat4 tilt_frame = *editor::Editor::grid_frame(g);
+    const math::Vec3 ahead = R::grid_point(GP::XZ, {}, &tilt_frame, 0, 1); // 1 m along the ramp
+    CHECK(math::length(ahead - g.origin) == doctest::Approx(1.0f));
+    CHECK(ahead.y < g.origin.y); // the ramp's +Z dips with a +X turn
+    h.frames(2); // draws the tilted grid, following the camera
+    G still = ed.grid_settings();
+    still.follow_camera = false;
+    ed.set_grid(still);
+    h.frames(1);
+    {
+        auto text = fs::read_text(ed.preferences_file());
+        REQUIRE(text);
+        auto doc = json::parse(text.value());
+        REQUIRE(doc);
+        REQUIRE(doc.value()["grid"]["rotation"].is_array());
+        CHECK(std::abs(doc.value()["grid"]["rotation"][0].as_float(0)) == doctest::Approx(std::sin(math::radians(10.0f))));
+    }
+    ed.level_grid();
+    CHECK_FALSE(editor::Editor::grid_frame(ed.grid_settings()));
+    CHECK(ed.grid_settings().origin.y == doctest::Approx(1.0f)); // Level keeps the origin
+    h.frames(1);
+    auto text = fs::read_text(ed.preferences_file());
+    REQUIRE(text);
+    CHECK(text.value().find("rotation") == std::string::npos);
+}
+
 TEST_CASE("studio: Hierarchy search finds objects by component type") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;

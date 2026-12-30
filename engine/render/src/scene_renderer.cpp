@@ -3354,7 +3354,17 @@ void SceneRenderer::box(const Aabb& bx, Color color) {
     for (int i = 0; i < 24; i += 2) line(v[e[i]], v[e[i + 1]], color);
 }
 
-void SceneRenderer::grid(float half, float spacing, Color color, Vec3 center, GridPlane plane) {
+Vec3 SceneRenderer::grid_point(GridPlane plane, Vec3 center, const Mat4* frame, float u, float v) noexcept {
+    Vec3 p{u, center.y, v};
+    switch (plane) {
+    case GridPlane::XY: p = Vec3{u, v, center.z}; break;
+    case GridPlane::YZ: p = Vec3{center.x, v, u}; break;
+    case GridPlane::XZ: break;
+    }
+    return frame ? frame->transform_point(p) : p;
+}
+
+void SceneRenderer::grid(float half, float spacing, Color color, Vec3 center, GridPlane plane, const Mat4* frame) {
     if (!(spacing > 0) || !(half > 0)) return;
     // Lines are emitted as short segments: long lines that cross the camera plane are clipped
     // into degenerate, screen-filling primitives by some rasterizers (observed on llvmpipe).
@@ -3374,14 +3384,9 @@ void SceneRenderer::grid(float half, float spacing, Color color, Vec3 center, Gr
     case GridPlane::XY: cv = center.y; v_axis = green; break;
     case GridPlane::YZ: cu = center.z; cv = center.y; u_axis = blue; v_axis = green; break;
     }
-    const auto world = [plane](float u, float v) {
-        switch (plane) {
-        case GridPlane::XY: return Vec3{u, v, 0};
-        case GridPlane::YZ: return Vec3{0, v, u};
-        case GridPlane::XZ: break;
-        }
-        return Vec3{u, 0, v};
-    };
+    // ADR-1639: the plane sits at the centre's off-plane component (it was always 0), and a frame
+    // tilts the whole lattice.
+    const auto world = [plane, center, frame](float u, float v) { return grid_point(plane, center, frame, u, v); };
     const float fade_start = 0.4f * half;
     const float fade_len = std::max(half - fade_start, 1e-4f);
     const auto faded = [&](Color c, float pu, float pv) {

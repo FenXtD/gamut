@@ -272,6 +272,8 @@ std::vector<EditorCommand> Editor::commands() {
     });
     add("View: Snap Move to Grid", {}, true, [this] { match_snap_to_grid(); });
     add("View: Grid to Selection", {}, !selection_.empty(), [this] { grid_to_selection(); });
+    add("View: Tilt Grid to Selection", {}, !selection_.empty(), [this] { (void)tilt_grid_to_selection(); }); // ADR-1639
+    add("View: Level Grid", {}, grid_frame(grid_).has_value(), [this] { level_grid(); });
     add("View: Reset Grid Origin", {}, grid_.origin != math::Vec3{}, [this] {
         GridSettings g = grid_;
         g.origin = {};

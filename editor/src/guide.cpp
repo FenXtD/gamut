@@ -397,6 +397,8 @@ void Editor::load_preferences() {
         gs.follow_camera = g["follow_camera"].as_bool(gs.follow_camera);
         if (const json::Value& o = g["origin"]; o.is_array() && o.size() == 3)
             gs.origin = {o[0].as_float(0.0f), o[1].as_float(0.0f), o[2].as_float(0.0f)};
+        if (const json::Value& q = g["rotation"]; q.is_array() && q.size() == 4) // ADR-1639
+            gs.rotation = {q[0].as_float(0.0f), q[1].as_float(0.0f), q[2].as_float(0.0f), q[3].as_float(1.0f)};
         const std::string plane = g["plane"].as_string_or("auto");
         for (int i = 0; i < 4; ++i) {
             const auto p = static_cast<GridSettings::Plane>(i);
@@ -509,6 +511,11 @@ void Editor::save_preferences() const {
             json::Value o = json::Value::array();
             for (const float f : {grid_.origin.x, grid_.origin.y, grid_.origin.z}) o.push(json::Value(static_cast<double>(f)));
             g.set("origin", std::move(o));
+        }
+        if (grid_frame(grid_)) {
+            json::Value q = json::Value::array();
+            for (const float f : {grid_.rotation.x, grid_.rotation.y, grid_.rotation.z, grid_.rotation.w}) q.push(json::Value(static_cast<double>(f)));
+            g.set("rotation", std::move(q));
         }
         g.set("plane", std::string(grid_plane_key(grid_.plane)));
         doc.set("grid", std::move(g));

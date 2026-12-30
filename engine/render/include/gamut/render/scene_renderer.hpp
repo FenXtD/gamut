@@ -1508,11 +1508,17 @@ public:
     void line(math::Vec3 a, math::Vec3 b, math::Color color);
     void box(const math::Aabb& box, math::Color color);
     // Grid lines every `spacing` out to `half_size` from `center` on one world plane: the ground
-    // (y = 0, the default), the front plane (z = 0) or the side plane (x = 0). Only the two
-    // in-plane components of `center` are used (ADR-1208).
+    // (y = 0, the default), the front plane (z = 0) or the side plane (x = 0) (ADR-1208); the
+    // plane passes through `center` (its off-plane component is the plane's height, depth or x,
+    // ADR-1639). With `frame`, the lattice is laid out in that frame's local space (a tilted grid:
+    // `center` and the plane are local) and the origin lines are tinted along its axes.
     enum class GridPlane : std::uint8_t { XZ, XY, YZ };
     void grid(float half_size, float spacing, math::Color color, math::Vec3 center = {},
-              GridPlane plane = GridPlane::XZ);
+              GridPlane plane = GridPlane::XZ, const math::Mat4* frame = nullptr);
+    // Where grid() puts plane coordinates (u, v): XZ (u, c.y, v), XY (u, v, c.z), YZ (c.x, v, u),
+    // then through `frame` when given.
+    [[nodiscard]] static math::Vec3 grid_point(GridPlane plane, math::Vec3 center, const math::Mat4* frame, float u,
+                                               float v) noexcept;
 
     // Renders into `target` (any colour-target format; sRGB encoding is applied for UNORM targets).
     [[nodiscard]] Status render(rhi::CommandBuffer& cmd, rhi::TextureHandle target, std::uint32_t width,
