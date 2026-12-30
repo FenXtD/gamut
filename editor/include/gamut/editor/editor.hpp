@@ -67,6 +67,7 @@
 #include "gamut/core/jobs.hpp"
 #include "gamut/gameplay/capture.hpp"
 #include "gamut/gameplay/gameplay.hpp"
+#include "gamut/gameplay/sim_lod.hpp"
 #include "gamut/audio/audio.hpp"
 #include "gamut/audio/mix.hpp"
 #include "gamut/physics/physics.hpp"
@@ -2437,6 +2438,11 @@ public:
     bool set_starting_timers(scene::Entity e, std::optional<std::vector<gameplay::Timer>> timers);
     bool set_starting_inventory(scene::Entity e, std::optional<gameplay::InventoryComponent> inventory);
     bool set_simulation_lod(scene::Entity e, std::optional<float> bias, bool always_full = false);
+    // Scene-wide Simulation LOD settings (ADR-1623): tier distances, intervals, hysteresis and the
+    // camera fallback, kept in a SimulationLodSettings component on its own "Simulation LOD"
+    // object (the first such object drives the scene). A value adds or replaces it (normalised
+    // as the runtime reads it); nullopt removes the component (the object stays). One undo step; unchanged is a no-op.
+    bool set_scene_simulation_lod(std::optional<gameplay::SimulationLodSettingsComponent> settings);
     [[nodiscard]] std::vector<std::pair<std::string, std::uint32_t>> scene_tags();
     // Version Control panel (ADR-0580): git status of the project, a structural change summary of
     // scenes and assets against the last commit, commit, fast-forward pull and discard. Runs the

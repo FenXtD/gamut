@@ -2740,6 +2740,64 @@ TEST_CASE("editor: Gameplay panel edits starting timers, inventory and Simulatio
     h.frames(2);
 }
 
+TEST_CASE("editor: Gameplay panel edits the scene-wide Simulation LOD settings in undo steps (ADR-1623)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Sl", "Sl", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    auto& w = s.world();
+    CHECK(gameplay::simulation_lod_settings_entity(s).is_null());
+
+    // Adding creates a "Simulation LOD" object; undo removes it.
+    gameplay::SimulationLodSettingsComponent c;
+    c.near_distance = 50;
+    c.mid_distance = 20; // below near: stored as 50, the value the runtime uses
+    c.distant_interval = 16;
+    REQUIRE(ed.set_scene_simulation_lod(c));
+    Entity le = gameplay::simulation_lod_settings_entity(s);
+    REQUIRE(!le.is_null());
+    CHECK(w.get<scene::Name>(le)->value == "Simulation LOD");
+    CHECK(w.get<gameplay::SimulationLodSettingsComponent>(le)->mid_distance == doctest::Approx(50));
+    CHECK(w.get<gameplay::SimulationLodSettingsComponent>(le)->distant_interval == 16u);
+    ed.undo();
+    CHECK(gameplay::simulation_lod_settings_entity(s).is_null());
+    ed.redo();
+    le = gameplay::simulation_lod_settings_entity(s);
+    REQUIRE(!le.is_null());
+
+    // Changing is one step; an unchanged value records nothing.
+    const std::uint64_t steps = ed.undo_stack().revision();
+    c = *w.get<gameplay::SimulationLodSettingsComponent>(le);
+    REQUIRE(ed.set_scene_simulation_lod(c));
+    CHECK(ed.undo_stack().revision() == steps);
+    c.far_distance = 400;
+    c.enabled = false;
+    REQUIRE(ed.set_scene_simulation_lod(c));
+    CHECK(ed.undo_stack().revision() != steps);
+    CHECK_FALSE(w.get<gameplay::SimulationLodSettingsComponent>(le)->enabled);
+    ed.undo();
+    CHECK(w.get<gameplay::SimulationLodSettingsComponent>(le)->enabled);
+    CHECK(w.get<gameplay::SimulationLodSettingsComponent>(le)->far_distance == doctest::Approx(200));
+
+    // Removing takes the component off the object; undo brings it back.
+    REQUIRE(ed.set_scene_simulation_lod(std::nullopt));
+    CHECK(gameplay::simulation_lod_settings_entity(s).is_null());
+    ed.undo();
+    CHECK(!gameplay::simulation_lod_settings_entity(s).is_null());
+
+    // The panel draws the section while editing and during Play, where the settings drive tiers.
+    ed.show_panel(editor::Panel::Gameplay);
+    h.frames(2);
+    ed.play();
+    h.frames(2);
+    CHECK(gameplay::simulation_lod_settings(ed.active_scene()).distances[0] == doctest::Approx(50));
+    ed.stop();
+    h.frames(1);
+}
+
 TEST_CASE("editor: Version Control panel starts git, summarises scene changes, commits, pulls and discards (ADR-0580)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     if (!process::find_executable("git")) {

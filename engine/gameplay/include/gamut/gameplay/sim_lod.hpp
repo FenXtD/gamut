@@ -54,6 +54,30 @@ struct SimulationLodSettings {
     bool camera_fallback{true};
 };
 
+// Authored scene-wide settings (ADR-1623). Serialized as "SimulationLodSettings"; the first entity
+// with it drives the scene, like Environment. While one exists, update_simulation_lod copies it
+// into the SimulationLodSettings resource every frame (normalised: distances ascending and
+// positive, intervals at least 1), so the scene file wins over code that set the resource.
+struct SimulationLodSettingsComponent {
+    bool enabled{true};
+    float near_distance{30.0f};  // upper distance of tier 0
+    float mid_distance{80.0f};   // upper distance of tier 1
+    float far_distance{200.0f};  // upper distance of tier 2; beyond is tier 3
+    std::uint32_t near_interval{1};
+    std::uint32_t mid_interval{2};
+    std::uint32_t far_interval{4};
+    std::uint32_t distant_interval{8};
+    float hysteresis{0.1f};
+    bool camera_fallback{true};
+};
+
+// The settings a component describes, normalised as update_simulation_lod uses them.
+[[nodiscard]] SimulationLodSettings simulation_lod_settings_from(const SimulationLodSettingsComponent& c) noexcept;
+// The component holding `s` (inverse of simulation_lod_settings_from for normalised settings).
+[[nodiscard]] SimulationLodSettingsComponent simulation_lod_settings_component(const SimulationLodSettings& s) noexcept;
+// First entity with SimulationLodSettingsComponent, or a null entity.
+[[nodiscard]] scene::Entity simulation_lod_settings_entity(scene::Scene& scene);
+
 // Scene resource written by update_simulation_lod.
 struct SimulationLodStats {
     std::uint32_t entities{0};

@@ -177,6 +177,40 @@ bool Editor::set_simulation_lod(Entity e, std::optional<float> bias, bool always
     return true;
 }
 
+bool Editor::set_scene_simulation_lod(std::optional<gameplay::SimulationLodSettingsComponent> settings) {
+    Scene& s = active_scene();
+    auto& w = s.world();
+    const Entity cur = gameplay::simulation_lod_settings_entity(s);
+    if (!settings) {
+        if (cur.is_null()) return true;
+        auto before = capture(s, {s.uuid(cur)});
+        w.remove<gameplay::SimulationLodSettingsComponent>(cur);
+        if (play_state_ == PlayState::Editing) record_edit("Remove Simulation LOD Settings", std::move(before));
+        return true;
+    }
+    // Store what the runtime will use, so the panel shows the effective values.
+    const gameplay::SimulationLodSettingsComponent next =
+        gameplay::simulation_lod_settings_component(gameplay::simulation_lod_settings_from(*settings));
+    if (cur.is_null()) {
+        const Entity e = s.create("Simulation LOD");
+        w.add<gameplay::SimulationLodSettingsComponent>(e) = next;
+        if (play_state_ == PlayState::Editing) record_edit("Add Simulation LOD Settings", {EntityState{s.uuid(e), std::nullopt}});
+        return true;
+    }
+    auto* c = w.get<gameplay::SimulationLodSettingsComponent>(cur);
+    const auto same = [](const gameplay::SimulationLodSettingsComponent& a, const gameplay::SimulationLodSettingsComponent& b) {
+        return a.enabled == b.enabled && a.near_distance == b.near_distance && a.mid_distance == b.mid_distance &&
+               a.far_distance == b.far_distance && a.near_interval == b.near_interval && a.mid_interval == b.mid_interval &&
+               a.far_interval == b.far_interval && a.distant_interval == b.distant_interval && a.hysteresis == b.hysteresis &&
+               a.camera_fallback == b.camera_fallback;
+    };
+    if (same(*c, next)) return true;
+    auto before = capture(s, {s.uuid(cur)});
+    *c = next;
+    if (play_state_ == PlayState::Editing) record_edit("Edit Simulation LOD Settings", std::move(before));
+    return true;
+}
+
 std::vector<std::pair<std::string, std::uint32_t>> Editor::scene_tags() {
     std::map<std::string, std::uint32_t> counts;
     active_scene().world().each<gameplay::TagsComponent>([&](Entity, const gameplay::TagsComponent& t) {
@@ -377,6 +411,71 @@ void Editor::draw_gameplay_panel() {
                 ImGui::TextColored(tk::kInfo, "Now: %s, score %.0f, lives %u, %.0f s", st, g->score, g->lives_left, g->elapsed);
             }
             if (ImGui::SmallButton("Select Game Rules")) select(re);
+        }
+    }
+
+    // --- Scene-wide Simulation LOD (ADR-1623) ------------------------------------------------------
+    if (ImGui::CollapsingHeader("Simulation LOD (scene)")) {
+        const Entity le = gameplay::simulation_lod_settings_entity(s);
+        auto* c = le.is_null() ? nullptr : w.get<gameplay::SimulationLodSettingsComponent>(le);
+        if (!c) {
+            ImGui::TextColored(tk::kTextMuted, "Default tiers: full rate within 30 m, every 2nd frame to 80 m, every 4th to 200 m and "
+                                               "every 8th beyond. Add settings to change them for this scene.");
+            if (kit::icon_text_button("Add Simulation LOD Settings", kit::Icon::Plus, true, true, ImVec2(-1, 0)))
+                (void)set_scene_simulation_lod(gameplay::SimulationLodSettingsComponent{});
+        } else {
+            // Fields edit the component in place; the edit is normalised and recorded as one undo
+            // step when it ends, as in Game Rules.
+            const auto edit = [&]() {
+                if (ImGui::IsItemActivated()) gameplay_drag_before_ = capture(s, {s.uuid(le)});
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    *c = gameplay::simulation_lod_settings_component(gameplay::simulation_lod_settings_from(*c));
+                    if (!playing) record_edit("Edit Simulation LOD Settings", std::move(gameplay_drag_before_));
+                }
+            };
+            kit::begin_props();
+            ImGui::DragFloat(kit::prop("Full rate within"), &c->near_distance, 0.5f, 0.01f, 100000.0f, "%.1f m");
+            edit();
+            kit::tooltip("Objects closer than this to the player (or a SimulationLodSource) update every frame");
+            ImGui::DragFloat(kit::prop("Tier 1 within"), &c->mid_distance, 0.5f, 0.01f, 100000.0f, "%.1f m");
+            edit();
+            ImGui::DragFloat(kit::prop("Tier 2 within"), &c->far_distance, 0.5f, 0.01f, 100000.0f, "%.1f m");
+            edit();
+            kit::tooltip("Beyond this distance objects are in tier 3");
+            std::array<int, gameplay::kSimulationLodTiers> iv{static_cast<int>(c->near_interval), static_cast<int>(c->mid_interval),
+                                                              static_cast<int>(c->far_interval), static_cast<int>(c->distant_interval)};
+            if (ImGui::DragInt4(kit::prop("Intervals (frames)"), iv.data(), 0.1f, 1, 240)) {
+                c->near_interval = static_cast<std::uint32_t>(std::clamp(iv[0], 1, 240));
+                c->mid_interval = static_cast<std::uint32_t>(std::clamp(iv[1], 1, 240));
+                c->far_interval = static_cast<std::uint32_t>(std::clamp(iv[2], 1, 240));
+                c->distant_interval = static_cast<std::uint32_t>(std::clamp(iv[3], 1, 240));
+            }
+            edit();
+            kit::tooltip("Frames between updates in tiers 0, 1, 2 and 3");
+            ImGui::DragFloat(kit::prop("Hysteresis"), &c->hysteresis, 0.005f, 0.0f, 0.9f, "%.2f");
+            edit();
+            kit::tooltip("Fraction of a boundary an object must cross beyond it before it changes tier, so it does not flicker");
+            kit::end_props();
+            const auto flag = [&](const char* label, bool* v, const char* tip) {
+                bool val = *v;
+                if (ImGui::Checkbox(label, &val)) {
+                    auto before = capture(s, {s.uuid(le)});
+                    *v = val;
+                    if (!playing) record_edit("Edit Simulation LOD Settings", std::move(before));
+                }
+                kit::tooltip(tip);
+            };
+            flag("Enabled##simlod", &c->enabled, "Off: every object with Simulation LOD updates every frame");
+            ImGui::SameLine();
+            flag("Camera fallback", &c->camera_fallback, "Measure from the primary camera when no SimulationLodSource is enabled");
+            if (playing) {
+                if (const auto* st = gameplay::simulation_lod_stats(s))
+                    ImGui::TextColored(tk::kInfo, "Now: %u objects (%u / %u / %u / %u per tier), %u due this frame, %u sources", st->entities,
+                                       st->tiers[0], st->tiers[1], st->tiers[2], st->tiers[3], st->due, st->sources);
+            }
+            if (ImGui::SmallButton("Select##simlod")) select(le);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove Simulation LOD Settings")) (void)set_scene_simulation_lod(std::nullopt);
         }
     }
 

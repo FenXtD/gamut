@@ -585,3 +585,64 @@ TEST_CASE("built-in systems: rotator and uv_scroll share a batch, oscillator run
     REQUIRE(parallel.size() == serial.size());
     CHECK(std::memcmp(parallel.data(), serial.data(), serial.size() * sizeof(float)) == 0);
 }
+
+TEST_CASE("simulation lod: authored scene settings are saved and drive the tiers (ADR-1623)") {
+    register_components();
+    Scene s;
+    Simulation sim;
+    add_builtin_systems(sim);
+    source(s, {0, 0, 0});
+    const scene::Entity a = at(s, {50, 0, 0}); // tier 1 with the defaults (30 / 80 / 200)
+    sim.tick(s, kDt);
+    sim.tick(s, kDt);
+    CHECK(s.world().get<SimulationLodComponent>(a)->tier == 1);
+
+    const scene::Entity settings = s.create("Simulation LOD");
+    auto& c = s.world().add<SimulationLodSettingsComponent>(settings);
+    c.near_distance = 60;  // 50 m is now full rate
+    c.mid_distance = 10;   // below near: normalised up to 60
+    c.far_distance = 500;
+    c.distant_interval = 0; // clamped to 1
+    c.hysteresis = 5;       // clamped to 0.9
+    CHECK(simulation_lod_settings_entity(s) == settings);
+
+    const json::Value doc = s.save();
+    Scene loaded;
+    REQUIRE(loaded.load(doc).ok());
+    const scene::Entity le = simulation_lod_settings_entity(loaded);
+    REQUIRE(!le.is_null());
+    const auto* lc = loaded.world().get<SimulationLodSettingsComponent>(le);
+    REQUIRE(lc);
+    CHECK(lc->near_distance == doctest::Approx(60));
+    CHECK(lc->far_distance == doctest::Approx(500));
+
+    sim.tick(s, kDt);
+    sim.tick(s, kDt);
+    const SimulationLodSettings& applied = simulation_lod_settings(s);
+    CHECK(applied.distances[0] == doctest::Approx(60));
+    CHECK(applied.distances[1] == doctest::Approx(60));
+    CHECK(applied.distances[2] == doctest::Approx(500));
+    CHECK(applied.intervals[3] == 1);
+    CHECK(applied.hysteresis == doctest::Approx(0.9f));
+    // With 90 % hysteresis it must come within 6 m before it leaves tier 1; without, it is full rate.
+    CHECK(s.world().get<SimulationLodComponent>(a)->tier == 1);
+    s.world().get<SimulationLodSettingsComponent>(settings)->hysteresis = 0;
+    sim.tick(s, kDt);
+    CHECK(s.world().get<SimulationLodComponent>(a)->tier == 0);
+
+    // The scene file wins over code that set the resource, and the round trip is lossless.
+    simulation_lod_settings(s).distances[0] = 1;
+    sim.tick(s, kDt);
+    CHECK(simulation_lod_settings(s).distances[0] == doctest::Approx(60));
+    const SimulationLodSettingsComponent back = simulation_lod_settings_component(applied);
+    const SimulationLodSettings again = simulation_lod_settings_from(back);
+    CHECK(again.distances == applied.distances);
+    CHECK(again.intervals == applied.intervals);
+
+    // Disabling it in the authored settings puts everyone back at full rate.
+    s.world().get<SimulationLodSettingsComponent>(settings)->enabled = false;
+    s.world().get<scene::Transform>(a)->position = {1000, 0, 0};
+    sim.tick(s, kDt);
+    sim.tick(s, kDt);
+    CHECK(s.world().get<SimulationLodComponent>(a)->tier == 0);
+}

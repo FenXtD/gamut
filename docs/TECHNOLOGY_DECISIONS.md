@@ -17975,3 +17975,18 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** A `leading_female` brow/eye macro: the ribbons, then fibres at 30-60 µm (fine but grey and faint at portrait distance), then the chosen 40-70 µm at 0.45 tone, which gives a dark, defined lash line of individual curved hairs. The run logs `eye_lashes fibres 320`.
 
 **Consequences:** Strand renders get strand lashes. Lash density stays at what `mimic_lashes.cpp` grows (160 per eye).
+
+### ADR-1623: Scene-wide Simulation LOD settings are saved and edited in the Gameplay panel
+
+**Status:** Accepted
+
+**Context:** Simulation LOD (ADR-0165) reads its tier distances, intervals, hysteresis and camera fallback from a `SimulationLodSettings` scene resource that was created with defaults and never saved. Only C++ code could change it, so a scene could not keep its own tiers, and the Gameplay panel (ADR-1598) listed the settings as missing.
+
+**Decision:** A new `SimulationLodSettings` component (`SimulationLodSettingsComponent`) holds the scene-wide settings as reflected fields: enabled, the three tier distances (`near_distance`, `mid_distance`, `far_distance`), the four tier intervals, hysteresis and camera fallback. Like Environment, the first entity with it drives the scene. While one exists, `update_simulation_lod` copies it into the resource every frame through `simulation_lod_settings_from`, which normalises it (non-finite values take the defaults, distances never decrease and stay above 0.01 m, intervals are clamped to 1..240, hysteresis to 0..0.9). Scenes without the component behave as before. The Gameplay panel has a Simulation LOD (scene) section: Add creates a "Simulation LOD" object, the fields edit it in place and record one undo step when an edit ends, and during Play it shows the tier counts, due objects and sources. `Editor::set_scene_simulation_lod` adds, replaces (normalised) or removes the component in one undo step and does nothing when the value is unchanged.
+
+**Alternatives considered:** A project setting, which would force one set of tiers on every scene, while a city and an interior need different distances; serialising the resource itself, which no other scene setting does (scene-wide settings are components, as Environment and Game Rules are).
+
+**Evidence:** `simulation lod: authored scene settings are saved and drive the tiers (ADR-1623)` in tests/gameplay/schedule_tests.cpp saves and loads a scene with the component, checks normalisation, that the authored values change an agent's tier, win over code that set the resource and that disabling them restores full rate; the gameplay suite passes (96 cases). `editor: Gameplay panel edits the scene-wide Simulation LOD settings in undo steps (ADR-1623)` in tests/editor/editor_b_tests.cpp covers add, change, no-op, remove and undo, and draws the panel while editing and during Play.
+
+**Consequences:** The authored settings are copied into the resource every frame even before any entity opts into Simulation LOD, so code that reads `simulation_lod_settings()` sees the scene's values from the first frame (the editor test caught them being skipped in a scene with no SimulationLod entities). Every authored gameplay framework setting now has a panel section; abilities stay script-only (ADR-1598). The settings are per scene, and a streamed world (`.vworld`) uses the settings of the scene that holds the component.
+

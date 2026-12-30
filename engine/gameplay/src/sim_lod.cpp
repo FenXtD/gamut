@@ -5,6 +5,7 @@
 #include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <mutex>
@@ -47,6 +48,28 @@ void register_simulation_lod_components() {
                     .tooltip = "Multiplies every simulation LOD distance around this source"})
             .field(&S::enabled, "enabled")
             .commit();
+        using G = SimulationLodSettingsComponent;
+        scene::Schema<G>("SimulationLodSettings", "Gameplay")
+            .field(&G::enabled, "enabled", {.tooltip = "Off: every entity with Simulation LOD updates every frame"})
+            .field(&G::near_distance, "near_distance",
+                   {.min = 0.01f, .max = 100000, .speed = 0.5f, .label = "Full Rate Within",
+                    .tooltip = "Metres from the nearest source within which entities stay in tier 0"})
+            .field(&G::mid_distance, "mid_distance",
+                   {.min = 0.01f, .max = 100000, .speed = 0.5f, .label = "Tier 1 Within", .tooltip = "Upper distance of tier 1"})
+            .field(&G::far_distance, "far_distance",
+                   {.min = 0.01f, .max = 100000, .speed = 0.5f, .label = "Tier 2 Within",
+                    .tooltip = "Upper distance of tier 2; farther entities are in tier 3"})
+            .field(&G::near_interval, "near_interval", {.min = 1, .max = 240, .label = "Tier 0 Interval", .tooltip = "Frames between updates"})
+            .field(&G::mid_interval, "mid_interval", {.min = 1, .max = 240, .label = "Tier 1 Interval", .tooltip = "Frames between updates"})
+            .field(&G::far_interval, "far_interval", {.min = 1, .max = 240, .label = "Tier 2 Interval", .tooltip = "Frames between updates"})
+            .field(&G::distant_interval, "distant_interval",
+                   {.min = 1, .max = 240, .label = "Tier 3 Interval", .tooltip = "Frames between updates"})
+            .field(&G::hysteresis, "hysteresis",
+                   {.min = 0, .max = 0.9f, .speed = 0.01f,
+                    .tooltip = "Fraction of a boundary an entity must cross beyond it before it changes tier"})
+            .field(&G::camera_fallback, "camera_fallback",
+                   {.label = "Camera Fallback", .tooltip = "Use the primary camera when no SimulationLodSource is enabled"})
+            .commit();
     });
 }
 
@@ -54,6 +77,46 @@ SimulationLodSettings& simulation_lod_settings(scene::Scene& scene) {
     auto& w = scene.world();
     if (auto* s = w.resource<SimulationLodSettings>()) return *s;
     return w.set_resource<SimulationLodSettings>();
+}
+
+SimulationLodSettings simulation_lod_settings_from(const SimulationLodSettingsComponent& c) noexcept {
+    SimulationLodSettings s;
+    s.enabled = c.enabled;
+    const auto finite_or = [](float v, float fallback) { return std::isfinite(v) ? v : fallback; };
+    float prev = 0.01f;
+    const std::array<float, kSimulationLodTiers - 1> raw{c.near_distance, c.mid_distance, c.far_distance};
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        prev = std::max(finite_or(raw[i], s.distances[i]), prev);
+        s.distances[i] = prev;
+    }
+    const std::array<std::uint32_t, kSimulationLodTiers> iv{c.near_interval, c.mid_interval, c.far_interval, c.distant_interval};
+    for (std::size_t i = 0; i < kSimulationLodTiers; ++i) s.intervals[i] = std::clamp<std::uint32_t>(iv[i], 1, 240);
+    s.hysteresis = std::clamp(finite_or(c.hysteresis, 0.1f), 0.0f, 0.9f);
+    s.camera_fallback = c.camera_fallback;
+    return s;
+}
+
+SimulationLodSettingsComponent simulation_lod_settings_component(const SimulationLodSettings& s) noexcept {
+    SimulationLodSettingsComponent c;
+    c.enabled = s.enabled;
+    c.near_distance = s.distances[0];
+    c.mid_distance = s.distances[1];
+    c.far_distance = s.distances[2];
+    c.near_interval = s.intervals[0];
+    c.mid_interval = s.intervals[1];
+    c.far_interval = s.intervals[2];
+    c.distant_interval = s.intervals[3];
+    c.hysteresis = s.hysteresis;
+    c.camera_fallback = s.camera_fallback;
+    return c;
+}
+
+scene::Entity simulation_lod_settings_entity(scene::Scene& scene) {
+    scene::Entity found{};
+    scene.world().each<SimulationLodSettingsComponent>([&](scene::Entity e, const SimulationLodSettingsComponent&) {
+        if (found.is_null()) found = e;
+    });
+    return found;
 }
 
 const SimulationLodStats* simulation_lod_stats(const scene::Scene& scene) noexcept {
@@ -76,6 +139,13 @@ std::uint8_t simulation_lod_tier(const SimulationLodSettings& s, float distance,
 void update_simulation_lod(scene::Scene& scene, const FrameTime& t) {
     GAMUT_PROFILE_SCOPE("simlod.assign");
     auto& w = scene.world();
+    // The authored settings apply even before any entity opts in, so scripts and tools that read
+    // simulation_lod_settings() see the scene's values from the first frame.
+    if (w.count<SimulationLodSettingsComponent>() > 0) {
+        const scene::Entity se = simulation_lod_settings_entity(scene);
+        if (const auto* authored = w.get<SimulationLodSettingsComponent>(se))
+            simulation_lod_settings(scene) = simulation_lod_settings_from(*authored);
+    }
     if (w.count<SimulationLodComponent>() == 0) return;
     if (game_paused(scene)) return;
     const SimulationLodSettings& settings = simulation_lod_settings(scene);
