@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC wardrobe: garments follow the skin's pose correctives, on the CPU and through the run-time network a saved character carries, so raised arms and deep bends no longer push the corrected skin through the cloth (T pose: 626 to 99 garment vertices inside on the office outfit) (ADR-1701).
 - MIMIC skin: bare lips pale toward a soft border set off by the white roll, instead of reading as an outline drawn in lipstick (ADR-1902).
 - MIMIC soft tissue: `gamut body --soft-tissue` (with `--physique`) adds breast and buttock jiggle joints and bakes the character's simulated tissue into every exported clip, so walks, runs and landings show it in any glTF player; clips read back from a GLB keep only the joints they animate, so face clips stay layers (ADR-1752).
 - MIMIC eyes: the baked eye occlusion fades smoothly from the lid margin to nothing through one fade texture, instead of three visible steps that left a faint grey band across the iris (ADR-1901).

@@ -992,6 +992,13 @@ positions. Each frame the renderer evaluates the network once per character from
 It reproduces `mimic::pose_correctives` to 0.1 % (test: `MIMIC export: the pose-corrective network
 round-trips ...`).
 
+Garments follow the correctives too (ADR-1701). `mimic::dress` records in `Body::corrective_source`, for
+every garment vertex, the skin vertex it was cut from, and both `mimic::pose_correctives` and the
+network's vertex table give the garment vertex that skin vertex's offset, so a raised arm or a deep
+bend does not push the corrected skin through the cloth.
+
+![Winter outfit in the T pose with run-time correctives: garments without them (left) and following the skin (right)](images/mimic/garment_correctives_before_after.jpg)
+
 ## Baked soft tissue
 
 `--soft-tissue` gives the character jiggle joints and bakes its breast and buttock motion into

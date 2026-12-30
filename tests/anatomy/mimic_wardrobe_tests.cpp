@@ -2,6 +2,7 @@
 // MIMIC wardrobe (ADR-0770): garments cut from the body's own surface.
 #include "gamut/anatomy/mimic.hpp"
 #include <doctest.h>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -271,4 +272,48 @@ TEST_CASE("MIMIC wardrobe: the drape amount round-trips through wear lines (ADR-
     CHECK(*o.items[0].drape == doctest::Approx(0.5f));
     const std::string text = mimic::write_outfit(o);
     CHECK(text.find(" drape 0.5") != std::string::npos);
+}
+
+TEST_CASE("MIMIC wardrobe: garments follow the skin's pose correctives (ADR-1701)") {
+    Body b = mimic::generate();
+    mimic::Outfit o = mimic::outfit_preset("office");
+    o.texture_size = 0;
+    const std::size_t template_vertices = b.positions.size();
+    REQUIRE(mimic::dress(b, o));
+    REQUIRE(b.corrective_source.size() == b.positions.size());
+    std::size_t cloth = 0, mapped = 0;
+    for (std::size_t v = template_vertices; v < b.positions.size(); ++v)
+        ++cloth, mapped += b.corrective_source[v] < template_vertices ? 1 : 0;
+    CHECK(mapped == cloth); // every garment vertex has a skin vertex to follow
+    Body unmapped = b;
+    unmapped.corrective_source.clear();
+    for (const char* name : {"t_pose", "squat"}) {
+        const std::string pose_name = name;
+        CAPTURE(pose_name);
+        const auto pose = anatomy::pose(b, name);
+        REQUIRE(pose);
+        std::vector<math::Vec3> X, N;
+        anatomy::skin(b, *pose, X, N);
+        const std::uint32_t lbs = mimic::cloth_penetration(b, X).inside;
+        mimic::skin_corrected(unmapped, *pose, X, N);
+        const std::uint32_t before = mimic::cloth_penetration(b, X).inside;
+        mimic::skin_corrected(b, *pose, X, N);
+        const std::uint32_t after = mimic::cloth_penetration(b, X).inside;
+        MESSAGE(pose_name << ": skinned " << lbs << ", corrected skin under uncorrected cloth " << before << ", cloth follows " << after);
+        CHECK(before > 2 * lbs);             // the corrected skin pushes through cloth that does not follow
+        CHECK(after * 2 < before);           // following it removes most of that
+        CHECK(after <= lbs + lbs / 10);      // and is no worse than skinning alone
+    }
+    // The run-time network maps garment vertices to their skin's welded positions.
+    const std::vector<std::uint8_t> blob = mimic::pose_network_blob(b);
+    REQUIRE(blob.size() > 4 + 4 * b.positions.size());
+    const std::uint8_t* table = blob.data() + blob.size() - 4 - 4 * b.positions.size();
+    std::size_t follow = 0;
+    for (std::size_t v = template_vertices; v < b.positions.size(); ++v) {
+        std::uint32_t at;
+        std::memcpy(&at, table + 4 * v, 4);
+        follow += at != ~0u ? 1 : 0;
+    }
+    CHECK(follow == cloth);
+    CHECK(anatomy::validate(b).empty());
 }

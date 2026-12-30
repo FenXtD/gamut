@@ -206,6 +206,9 @@ bool pose_correctives(const Body& body, const Pose& pose, std::vector<Vec3>& off
     std::vector<Vec3> po;
     position_offsets(body, pose, po);
     for (std::size_t v = 0; v < topo.map.size(); ++v) offsets[v] = po[topo.map[v]] * body.model_scale;
+    // Added vertices (garments, ADR-1701) take the offset of their source skin vertex.
+    for (std::size_t v = topo.map.size(); v < std::min(body.corrective_source.size(), offsets.size()); ++v)
+        if (const std::uint32_t s = body.corrective_source[v]; s < topo.map.size()) offsets[v] = offsets[s];
     return true;
 }
 
@@ -251,7 +254,12 @@ std::vector<std::uint8_t> pose_network_blob(const Body& body) {
         u32(pr[0]);
         u32(pr[1]);
     }
-    for (std::size_t v = 0; v < body.positions.size(); ++v) u32(v < topo.map.size() ? topo.map[v] : ~0u);
+    for (std::size_t v = 0; v < body.positions.size(); ++v) {
+        std::uint32_t at = v < topo.map.size() ? topo.map[v] : ~0u;
+        if (v >= topo.map.size() && v < body.corrective_source.size() && body.corrective_source[v] < topo.map.size())
+            at = topo.map[body.corrective_source[v]]; // a garment vertex follows its skin (ADR-1701)
+        u32(at);
+    }
     put("GPCE", 4);
     return out;
 }

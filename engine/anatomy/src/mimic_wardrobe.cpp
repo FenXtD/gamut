@@ -1138,6 +1138,14 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
     if (!landmarks(body, L)) return false;
     const Groups G = groups(body);
     const Skin S = weld_skin(body, L, G);
+    // Garment vertices take the pose correctives of the skin vertex they were cut from (ADR-1701).
+    body.corrective_source.resize(body.positions.size(), ~0u);
+    const auto source_of = [&S](const GVert& g) {
+        std::size_t k = 0;
+        for (std::size_t q = 1; q < 3; ++q)
+            if (g.bw[q] > g.bw[k]) k = q;
+        return g.src[k] < S.render_of.size() ? S.render_of[g.src[k]] : ~0u;
+    };
     L.floor_y = 1e9f;
     for (const Point& p : S.pts)
         if (p.c.w_foot[0] + p.c.w_foot[1] > 0.5f) L.floor_y = std::min(L.floor_y, p.p.y);
@@ -2028,6 +2036,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
             }
             body.skin_joints.push_back(js);
             body.skin_weights.push_back(ws);
+            body.corrective_source.push_back(source_of(g));
             rv.emplace(k, id);
             return id;
         };
@@ -2069,6 +2078,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                         body.uvs.push_back({body.uvs[base][0] + 2.0f * kPi * r / kTile, body.uvs[base][1]});
                         body.skin_joints.push_back(body.skin_joints[base]);
                         body.skin_weights.push_back(body.skin_weights[base]);
+                        body.corrective_source.push_back(body.corrective_source[base]);
                         it = rv.emplace(key, id).first;
                     }
                     o3[std::size_t(k)] = it->second;
@@ -2089,6 +2099,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                         body.uvs.push_back(body.uvs[base]);
                         body.skin_joints.push_back(body.skin_joints[base]);
                         body.skin_weights.push_back(body.skin_weights[base]);
+                        body.corrective_source.push_back(body.corrective_source[base]);
                         it = rv.emplace(key | (std::uint64_t(1) << 63), id).first;
                     }
                     i3[std::size_t(k)] = it->second;
@@ -2181,6 +2192,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                             body.uvs.push_back({float(i) / float(np), float(k) / float(kSides)});
                             body.skin_joints.push_back(js);
                             body.skin_weights.push_back(ws);
+                            body.corrective_source.push_back(source_of(m.v[v]));
                         }
                     }
                     const std::size_t segs = closed ? np : np - 1;
@@ -2200,6 +2212,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                             body.uvs.push_back({0, 0});
                             body.skin_joints.push_back(js);
                             body.skin_weights.push_back(ws);
+                            body.corrective_source.push_back(source_of(m.v[v]));
                             const auto r = base + std::uint32_t(e * kSides);
                             for (int k = 0; k < kSides; ++k)
                                 idx_hw.insert(idx_hw.end(), {r + std::uint32_t(k), r + std::uint32_t((k + 1) % kSides), c});

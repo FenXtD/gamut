@@ -1,5 +1,6 @@
 // MIMIC wardrobe review (developer tool, not built by CMake; see README.md), ADR-1700.
 // mimic_wardrobe OUT_DIR [presets=a,b] [outfits=casual,winter] [poses=a_pose,squat] [drape=1] [dump=1]
+//                [correct=0|1|2]  pose correctives: 0 none, 1 skin and garments (ADR-1701), 2 skin only
 // Dresses each preset body in each outfit, then for each pose skins the dressed body and counts the
 // garment vertices inside the skin (mimic::cloth_penetration). Prints one row per case and, with
 // dump=1, writes NAME.bin / NAME.parts for render.py (posed positions).
@@ -55,6 +56,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> presets{"mean"}, outfits{"casual"}, poses{"a_pose"};
     float drape = -1;
     bool dump_on = false;
+    int correct = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         const auto e = a.find('=');
@@ -64,6 +66,7 @@ int main(int argc, char** argv) {
         else if (k == "poses") poses = split(v);
         else if (k == "drape") drape = std::strtof(v.c_str(), nullptr);
         else if (k == "dump") dump_on = v != "0";
+        else if (k == "correct") correct = std::atoi(v.c_str());
         else return std::fprintf(stderr, "unknown option %s\n", k.c_str()), 2;
     }
     std::printf("%-12s %-10s %-12s %8s %7s %6s %9s %8s\n", "preset", "outfit", "pose", "checked", "inside", "draped", "move_mm", "ms");
@@ -89,7 +92,12 @@ int main(int argc, char** argv) {
                 if (po != "rest") {
                     const auto pose = anatomy::pose(b, po);
                     if (!pose) return std::fprintf(stderr, "unknown pose %s\n", po.c_str()), 2;
-                    anatomy::skin(b, *pose, X, N);
+                    if (correct == 0) anatomy::skin(b, *pose, X, N);
+                    else {
+                        Body c = b;
+                        if (correct == 2) c.corrective_source.clear(); // garments without correctives
+                        mm::skin_corrected(c, *pose, X, N);
+                    }
                 }
                 const mm::ClothPenetration cp = mm::cloth_penetration(b, X);
                 std::printf("%-12s %-10s %-12s %8u %7u %6u %9.1f %8.0f\n", pr.c_str(), of.c_str(), po.c_str(), cp.checked, cp.inside, st.draped,

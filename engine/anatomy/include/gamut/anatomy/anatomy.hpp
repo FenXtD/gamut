@@ -324,6 +324,11 @@ struct Body {
     // template-indexed calls (expressions, facs, pose_correctives) refuse subdivided bodies: build
     // them on the cage and carry them across with Subdivision::apply / subdivide_expressions.
     std::uint8_t subdivision{0};
+    // Pose correctives for vertices added after the template (ADR-1701): per vertex, the template
+    // render vertex whose corrective offset it takes (~0u = none; shorter than `positions` = the
+    // rest take none). mimic::dress sets it for garment vertices, so cloth follows the skin under
+    // it in mimic::pose_correctives and the run-time network.
+    std::vector<std::uint32_t> corrective_source;
     GenerateStats stats;
 };
 
