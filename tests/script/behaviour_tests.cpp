@@ -1938,6 +1938,63 @@ TEST_CASE("behaviours: a Conversation shows in the game's own authored dialogue 
     CHECK_FALSE(shown(box));
 }
 
+TEST_CASE("behaviours: a Conversation with more choices than the box has slots scrolls them (ADR-1609)") {
+    Game g;
+    g.ground_2d({0, -0.5f}, {40, 1});
+    const Entity p = g.player_2d({0, 0.6f});
+    const Entity clerk = g.sprite("Clerk", {6, 0.5f});
+    auto& cv = g.scene.world().add<ConversationComponent>(clerk);
+    cv.script = "Clerk: Which floor?\n";
+    for (const char* f : {"A", "B", "C", "D", "E", "F", "G", "H", "I"}) cv.script += std::string("* ") + f + " -> END\n";
+    cv.text_speed = 0;
+    double chosen = 0;
+    gameplay::listen(g.scene, "dialogue_choice", [&](Scene&, const gameplay::GameplayEvent& ev) { chosen = ev.payload["choice"].as_number(); });
+    const auto text_of = [&](const std::string& name) -> std::string {
+        const Entity root = g.scene.find_by_name("Dialogue (Conversation)");
+        if (root.is_null() || g.scene.children(root).empty()) return {};
+        for (const Entity c : g.scene.children(g.scene.children(root).front()))
+            if (g.scene.world().get<scene::Name>(c)->value == name)
+                return g.scene.world().get<gameui::UiRectComponent>(c)->visible ? g.scene.world().get<gameui::UiTextComponent>(c)->text : std::string{};
+        return {};
+    };
+    g.run(10);
+    g.scene.world().get<Transform>(p)->position = {5, 0.6f, 0};
+    g.run(5);
+    g.hold("E", 3);
+    g.run(2);
+    CHECK(text_of("Text") == "Which floor?");
+    g.hold("E", 3);
+    g.run(2);
+    CHECK(text_of("Choice 1") == "> A");
+    CHECK(text_of("Choice 6") == "   F");
+    CHECK(text_of("Hint").find("(1/9)") != std::string::npos);
+    for (int i = 0; i < 7; ++i) { // down to H, the eighth: the window scrolls by two
+        g.hold("S", 3);
+        g.run(2);
+    }
+    CHECK(text_of("Choice 6") == "> H");
+    CHECK(text_of("Choice 1") == "   C");
+    CHECK(text_of("Hint").find("(8/9)") != std::string::npos);
+    for (int i = 0; i < 5; ++i) { // up to C: still in the window, so it stays put
+        g.hold("W", 3);
+        g.run(2);
+    }
+    CHECK(text_of("Choice 1") == "> C");
+    g.hold("W", 3); // B: the window follows
+    g.run(2);
+    CHECK(text_of("Choice 1") == "> B");
+    CHECK(text_of("Choice 6") == "   G");
+    g.hold("W", 3);
+    g.run(2);
+    g.hold("W", 3); // wraps to the last, I: the window jumps to the end
+    g.run(2);
+    CHECK(text_of("Choice 6") == "> I");
+    CHECK(text_of("Choice 1") == "   D");
+    g.hold("E", 3);
+    g.run(2);
+    CHECK(chosen == 9.0);
+}
+
 TEST_CASE("behaviours: a Conversation plays a screenplay with choices, variables, events and speakers") {
     Game g;
     g.ground_2d({0, -0.5f}, {40, 1});

@@ -2486,7 +2486,8 @@ void messages(ScriptHost::Impl& h, Scene& s, float dt) {
 // ---- conversations (ADR-0351) -----------------------------------------------------------------
 
 constexpr const char* kDialogueName = "Dialogue (Conversation)";
-constexpr int kMaxChoices = 6;
+constexpr int kMaxChoices = 6;        // slots of the built-in box; more choices scroll (ADR-1609)
+constexpr int kMaxCustomChoices = 32; // an authored box may have up to this many Choice N parts
 
 // The Face layer of the starter characters: 0 neutral, 1 talk, 2 smile, 3 frown, 4 surprise.
 int expression_for(std::string_view emotion) {
@@ -2622,7 +2623,10 @@ Entity descendant_named(Scene& s, Entity root, std::string_view name) {
 }
 
 // `custom` is an authored box (ADR-1377): its parts are found at any depth and keep their colours.
-void draw_dialogue(ScriptHost::Impl& h, Scene& s, const ScriptHost::Impl::Behaviours::Talk& t, Entity custom = {}) {
+// Scrolling choices (ADR-1609): a conversation may offer more choices than the box has slots
+// (six built in, or an authored box's Choice 1..N parts). The slots show a window that follows
+// the highlighted choice, moving only as far as needed, and the hint counts "3/9".
+void draw_dialogue(ScriptHost::Impl& h, Scene& s, ScriptHost::Impl::Behaviours::Talk& t, Entity custom = {}) {
     const Entity box = custom.is_null() ? dialogue_box(s) : custom;
     if (auto* r = s.world().get<gameui::UiRectComponent>(box)) r->visible = true;
     const auto part = [&](std::string_view name) {
@@ -2643,19 +2647,36 @@ void draw_dialogue(ScriptHost::Impl& h, Scene& s, const ScriptHost::Impl::Behavi
         put(part("Speaker"), run.line().speaker_label, accent);
         put(part("Text"), {});
         const auto& ch = run.choices();
-        for (int i = 0; i < kMaxChoices; ++i) {
+        const int n = static_cast<int>(ch.size());
+        int slots = kMaxChoices;
+        if (!custom.is_null()) {
+            slots = 0;
+            while (slots < kMaxCustomChoices && !part("Choice " + std::to_string(slots + 1)).is_null()) ++slots;
+        }
+        const int sel_i = std::clamp(t.selected, 0, std::max(n - 1, 0));
+        if (sel_i < t.first_choice) t.first_choice = sel_i;
+        if (slots > 0 && sel_i >= t.first_choice + slots) t.first_choice = sel_i - slots + 1;
+        t.first_choice = std::clamp(t.first_choice, 0, std::max(n - slots, 0));
+        for (int i = 0; i < std::max(slots, kMaxChoices); ++i) {
             const Entity e = part("Choice " + std::to_string(i + 1));
-            if (i >= static_cast<int>(ch.size())) {
+            const int c = t.first_choice + i;
+            if (i >= slots || c >= n) {
                 put(e, {});
                 continue;
             }
-            const bool sel = i == t.selected;
-            put(e, (sel ? "> " : "   ") + ch[static_cast<std::size_t>(i)].text, sel ? accent : dim);
+            const bool sel = c == t.selected;
+            put(e, (sel ? "> " : "   ") + ch[static_cast<std::size_t>(c)].text, sel ? accent : dim);
         }
-        put(part("Hint"), "W/S choose   " + interact_key(h) + " select", dim);
+        const std::string count = n > slots ? std::format("({}/{}) ", sel_i + 1, n) : std::string{};
+        put(part("Hint"), "W/S choose " + count + "  " + interact_key(h) + " select", dim);
         return;
     }
-    for (int i = 0; i < kMaxChoices; ++i) put(part("Choice " + std::to_string(i + 1)), {});
+    t.first_choice = 0;
+    for (int i = 0; i < kMaxCustomChoices; ++i) {
+        const Entity e = part("Choice " + std::to_string(i + 1));
+        if (e.is_null() && i >= kMaxChoices) break;
+        put(e, {});
+    }
     const std::string& full = run.line().text;
     const std::string shown = full.substr(0, utf8_prefix(full, static_cast<std::size_t>(t.shown)));
     put(part("Speaker"), run.line().speaker_label, accent);

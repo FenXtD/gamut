@@ -199,7 +199,9 @@ Add a **Conversation** behaviour to a character and set **Dialogue** to a `.vdlg
 (or type the screenplay into **Script**). When the player comes within **Range** and presses
 Interact (E), the conversation plays in a dialogue box at the bottom of the screen: the speaker's
 name, the line typed out at **Text Speed**, and the choices (W/S or the arrow keys pick, E selects;
-E during typing shows the whole line). While the box is open the player stands still: its
+E during typing shows the whole line). The box shows six choices at a time; a longer menu
+scrolls with the selection and the hint shows where you are ("(8/9)"). A box you author in your
+game's UI (the **Box** field) shows as many as it has `Choice 1`, `Choice 2`, ... parts (up to 32). While the box is open the player stands still: its
 movement, looking, jumping, shooting and its own scripts' input are held (untick **Lock Player** to
 let it walk during the conversation).
 

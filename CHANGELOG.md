@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Conversations with more choices than the dialogue box has slots scroll them with the selection instead of hiding the rest, the hint counts "(8/9)", and an authored box uses as many `Choice N` parts as it has, up to 32 (ADR-1609).
 - Trigger Hide pauses audio sources and Show resumes them where they were; `AudioEngine::is_paused` and `playback_seconds` report a voice's state (ADR-1608).
 - Routed traffic cars that pull over no longer park in junction approaches or exits: the stop moves 12 m clear of signalled junctions (ADR-1607).
 - `TrafficAgent.lateral_accel` sets how fast each car takes bends and junction turns; the curve speeds scale with its square root (ADR-1606).

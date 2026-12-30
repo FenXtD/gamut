@@ -263,6 +263,7 @@ struct ScriptHost::Impl {
             float shown{0};            // characters typed out so far
             float held{0};             // seconds the fully typed line has been shown (auto_advance)
             int selected{0};           // highlighted choice
+            int first_choice{0};       // first choice in the box's slots when they scroll (ADR-1609)
             float prev_move{0};        // move_y last frame, for one step per push
             Entity speaker;            // speaking object (lip sync, expression)
             std::uint32_t line_serial{0};

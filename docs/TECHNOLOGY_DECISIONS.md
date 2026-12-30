@@ -17780,3 +17780,17 @@ Consequences: Mascara still scales from the new, shorter base. A gap of about a 
 **Evidence:** audio_tests check that a paused voice keeps its playhead across renders and updates, resumes from it, that a stopped voice is not paused (even after a further `set_paused(true)`), and that a finished clip is not paused. A behaviour test walks the player through a Hide trigger and then a Show trigger around a radio with a null-device engine. The radio is paused, not stopped, while a second of audio renders, and after Show it plays from within 5% of where it was hidden.
 
 **Consequences:** Scripts and tools can ask whether a source is paused and where it is. Pausing does not survive a save, which goes through the frozen save code.
+
+### ADR-1609: Conversation choices scroll past the box's slots
+
+**Status:** Accepted
+
+**Context:** The Conversation dialogue box (ADR-0351, ADR-1377) drew at most six choices. Players could still move the selection onto a seventh choice or beyond, but it was not shown, so a menu longer than six had choices you could pick without seeing them. An authored box was also limited to Choice 1 to Choice 6, even when it had more slots.
+
+**Decision:** The box's choice slots show a window of the menu. The built-in box has six slots. An authored box has as many as its consecutive `Choice 1`, `Choice 2`, ... parts, up to 32. The window follows the highlighted choice and moves only as far as needed to keep it visible, so wrapping from the first choice to the last jumps the window to the end. When the menu is longer than the slots, the hint shows the position, such as "(8/9)". The window's first index is kept in the conversation's state and reset when no menu is shown.
+
+**Alternatives considered:** Raising the cap and making the built-in box taller would push the box off small screens and still leave a cap. Pages that flip six at a time make the selection jump around and need more input. Hiding the extra choices with a warning would leave the bug.
+
+**Evidence:** A behaviour test offers nine choices. It checks the first six, that moving down to the eighth scrolls the window by two, that moving up inside the window does not scroll it, that the window follows the selection past the top, that wrapping to the last choice shows it, and the "(1/9)" and "(8/9)" counters. Picking the ninth choice fires `dialogue_choice` with choice 9. The existing conversation tests still pass.
+
+**Consequences:** Long menus work in both the built-in and the authored boxes. The cursor is still a "> " text prefix, and there is no scroll-bar part.
