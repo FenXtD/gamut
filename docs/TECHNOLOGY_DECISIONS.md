@@ -17338,3 +17338,17 @@ Evidence: tests/editor/gizmo_tests.cpp "gizmo: grid-aligned Move snapping lands 
 
 Consequences: Spline points, joint anchors and plugin handles still snap relative; a local-space axis aligns along its own direction, which matches the grid lines only when it is world-aligned.
 
+### ADR-1578: Vertex snap to face centres
+
+Status: Accepted
+
+Context: Vertex snapping (Unreal's V, ADR-1542) offered corners and edge midpoints; a quad's centre came for free as its diagonal's midpoint, but a triangle's centroid or the centre of a polygon such as a cylinder cap was out of reach, so lining a prop up on a round pillar or a triangular roof face needed manual numbers.
+
+Decision: `gizmo::face_centres` welds a mesh's positions (1e-4 units, so per-face split vertices join), joins triangles that share an edge and whose normals agree within 0.9999 into one flat face, and returns each face's centre as the mean of its distinct corners. The editor adds those centres to the second snap tier with the edge midpoints, after duplicates are removed, so corners still win when in reach. Degenerate triangles and bad indices are skipped.
+
+Alternatives considered: Area-weighted centroids (differs from the corner mean only for irregular polygons, and a user aiming at a cap expects its middle); centroids of every triangle only (puts many points on a cylinder cap and none at its centre); snapping to the nearest point on an edge (a separate feature, still open).
+
+Evidence: tests/editor/gizmo_tests.cpp "gizmo: face centres of triangles, split quads and polygon fans (ADR-1578)" covers a triangle, a split quad with duplicated corners, a hexagon fan, a folded pair that stays two faces and degenerate input; the GPU vertex snapping test still lands on corners, edge middles and the cube's face centre.
+
+Consequences: Curved meshes offer one centre per triangle (thinned with the other points past 65536); polygons with a centre vertex average it in, which keeps symmetric caps centred.
+

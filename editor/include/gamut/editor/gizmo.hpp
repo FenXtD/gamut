@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,12 @@ struct Snap {
 // `pivot` (ADR-1577): relative steps, or with `absolute` the nearest distance putting the pivot
 // on origin + k * translate along `dir`.
 [[nodiscard]] float snap_translate(const Snap& snap, math::Vec3 pivot, math::Vec3 dir, float s) noexcept;
+// Centres of a triangle mesh's flat faces for vertex snapping (ADR-1578): triangles that share
+// an edge (positions welded to 1e-4 units) and face the same way form one polygon face, whose
+// centre is the mean of its distinct corners: a triangle's centroid, a quad's or a cylinder cap's
+// centre. Degenerate triangles and out-of-range indices are skipped. Order follows the first
+// triangle of each face.
+[[nodiscard]] std::vector<math::Vec3> face_centres(std::span<const math::Vec3> positions, std::span<const std::uint32_t> indices);
 
 struct Options {
     float size_pixels{96.0f};   // axis length on screen

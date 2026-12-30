@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/editor/gizmo.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <numeric>
+#include <unordered_map>
 
 namespace gamut::editor::gizmo {
 
@@ -543,6 +546,79 @@ std::string describe(Mode mode, const Delta& d) {
     case Mode::Scale: std::snprintf(buf, sizeof buf, "Scale %.3f, %.3f, %.3f", d.scale.x, d.scale.y, d.scale.z); break;
     }
     return buf;
+}
+
+std::vector<Vec3> face_centres(std::span<const Vec3> positions, std::span<const std::uint32_t> indices) {
+    // Weld positions so split vertices (per-face normals or UVs) join their neighbours.
+    struct Key {
+        std::int64_t x, y, z;
+        bool operator==(const Key&) const = default;
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key& k) const noexcept {
+            return static_cast<std::size_t>(k.x) * 73856093u ^ static_cast<std::size_t>(k.y) * 19349663u ^ static_cast<std::size_t>(k.z) * 83492791u;
+        }
+    };
+    std::unordered_map<Key, std::uint32_t, KeyHash> weld;
+    std::vector<std::uint32_t> welded(positions.size());
+    std::vector<Vec3> points;
+    for (std::size_t i = 0; i < positions.size(); ++i) {
+        const Vec3 p = positions[i];
+        const Key k{std::llround(static_cast<double>(p.x) * 1e4), std::llround(static_cast<double>(p.y) * 1e4), std::llround(static_cast<double>(p.z) * 1e4)};
+        const auto [it, added] = weld.emplace(k, static_cast<std::uint32_t>(points.size()));
+        if (added) points.push_back(p);
+        welded[i] = it->second;
+    }
+    struct Tri {
+        std::array<std::uint32_t, 3> v;
+        Vec3 n;
+    };
+    std::vector<Tri> tris;
+    tris.reserve(indices.size() / 3);
+    for (std::size_t t = 0; t + 2 < indices.size(); t += 3) {
+        if (indices[t] >= positions.size() || indices[t + 1] >= positions.size() || indices[t + 2] >= positions.size()) continue;
+        const std::array<std::uint32_t, 3> v{welded[indices[t]], welded[indices[t + 1]], welded[indices[t + 2]]};
+        if (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]) continue;
+        const Vec3 c = math::cross(points[v[1]] - points[v[0]], points[v[2]] - points[v[0]]);
+        const float len = math::length(c);
+        if (!(len > 1e-12f) || !std::isfinite(len)) continue;
+        tris.push_back({v, c * (1.0f / len)});
+    }
+    std::vector<std::uint32_t> parent(tris.size());
+    std::iota(parent.begin(), parent.end(), 0u);
+    auto find = [&](std::uint32_t a) {
+        while (parent[a] != a) a = parent[a] = parent[parent[a]];
+        return a;
+    };
+    // Triangles sharing an edge with (almost) the same normal are one flat face.
+    std::unordered_map<std::uint64_t, std::uint32_t> edges;
+    edges.reserve(tris.size() * 3);
+    for (std::uint32_t t = 0; t < tris.size(); ++t)
+        for (int c = 0; c < 3; ++c) {
+            const std::uint32_t a = tris[t].v[static_cast<std::size_t>(c)], b = tris[t].v[static_cast<std::size_t>((c + 1) % 3)];
+            const std::uint64_t key = (static_cast<std::uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
+            const auto [it, added] = edges.emplace(key, t);
+            if (added) continue;
+            if (math::dot(tris[it->second].n, tris[t].n) > 0.9999f) parent[find(t)] = find(it->second);
+        }
+    std::vector<Vec3> out;
+    std::unordered_map<std::uint32_t, std::size_t> group_of; // root -> index into corners
+    std::vector<std::vector<std::uint32_t>> corners;
+    for (std::uint32_t t = 0; t < tris.size(); ++t) {
+        const std::uint32_t r = find(t);
+        const auto [it, added] = group_of.emplace(r, corners.size());
+        if (added) corners.emplace_back();
+        for (const std::uint32_t v : tris[t].v) corners[it->second].push_back(v);
+    }
+    out.reserve(corners.size());
+    for (auto& c : corners) {
+        std::sort(c.begin(), c.end());
+        c.erase(std::unique(c.begin(), c.end()), c.end());
+        Vec3 sum{};
+        for (const std::uint32_t v : c) sum = sum + points[v];
+        out.push_back(sum * (1.0f / static_cast<float>(c.size())));
+    }
+    return out;
 }
 
 } // namespace gamut::editor::gizmo

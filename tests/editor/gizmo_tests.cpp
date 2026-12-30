@@ -161,6 +161,37 @@ TEST_CASE("gizmo: grid-aligned Move snapping lands on the grid through its origi
     CHECK(tp.y == doctest::Approx(0).scale(1));
 }
 
+TEST_CASE("gizmo: face centres of triangles, split quads and polygon fans (ADR-1578)") {
+    // One triangle: its centroid.
+    const std::vector<Vec3> tri{{0, 0, 0}, {3, 0, 0}, {0, 3, 0}};
+    const std::vector<std::uint32_t> tri_i{0, 1, 2};
+    auto c = gizmo::face_centres(tri, tri_i);
+    REQUIRE(c.size() == 1);
+    check_vec(c[0], {1, 1, 0});
+    // A quad split into two triangles with its own copies of the shared corners (as in a cube
+    // with per-face normals): one face, its centre.
+    const std::vector<Vec3> quad{{0, 0, 0}, {2, 0, 0}, {2, 0, 2}, {0, 0, 0}, {2, 0, 2}, {0, 0, 2}};
+    const std::vector<std::uint32_t> quad_i{0, 2, 1, 3, 5, 4};
+    c = gizmo::face_centres(quad, quad_i);
+    REQUIRE(c.size() == 1);
+    check_vec(c[0], {1, 0, 1});
+    // A hexagon fan (no centre vertex): one face at its centre.
+    std::vector<Vec3> hex;
+    for (int k = 0; k < 6; ++k) hex.push_back({5 + std::cos(math::radians(60.0f * k)), 2, std::sin(math::radians(60.0f * k))});
+    std::vector<std::uint32_t> hex_i;
+    for (std::uint32_t k = 1; k + 1 < 6; ++k) hex_i.insert(hex_i.end(), {0u, k + 1, k});
+    c = gizmo::face_centres(hex, hex_i);
+    REQUIRE(c.size() == 1);
+    check_vec(c[0], {5, 2, 0}, 1e-3f);
+    // A folded pair (two faces at a right angle along a shared edge) stays two faces.
+    const std::vector<Vec3> fold{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    const std::vector<std::uint32_t> fold_i{0, 1, 2, 0, 3, 1};
+    CHECK(gizmo::face_centres(fold, fold_i).size() == 2);
+    // Degenerate triangles and bad indices are skipped.
+    const std::vector<std::uint32_t> bad{0, 0, 1, 0, 1, 9};
+    CHECK(gizmo::face_centres(tri, bad).empty());
+}
+
 TEST_CASE("gizmo: rotate rings, unwrapping, snapping and the view ring") {
     const gizmo::View v = perspective({0.01f, 10, 0.02f}); // looking down -Y
     const gizmo::Frame f{{0, 0, 0}, {}};

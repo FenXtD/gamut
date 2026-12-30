@@ -53,8 +53,8 @@ std::vector<math::Vec3> unique_points(std::size_t count, Position&& position) {
     return out;
 }
 
-// Corners, and the midpoints of triangle edges (ADR-1542). A quad's diagonal is an edge too, so
-// its midpoint is the quad's centre: a cube offers its edge middles and face centres.
+// Corners, the midpoints of triangle edges (ADR-1542) and the centres of flat faces (ADR-1578):
+// a cube offers its edge middles and face centres, a cylinder its cap centres.
 Editor::SnapPoints snap_points(const render::MeshData& m) {
     Editor::SnapPoints out;
     out.vertices = unique_points(m.vertices.size(), [&](std::size_t i) { return m.vertices[i].position; });
@@ -65,6 +65,11 @@ Editor::SnapPoints snap_points(const render::MeshData& m) {
             const std::uint32_t a = m.indices[t + c], b = m.indices[t + (c + 1) % 3];
             if (a < m.vertices.size() && b < m.vertices.size()) mids.push_back((m.vertices[a].position + m.vertices[b].position) * 0.5f);
         }
+    // Face centres (ADR-1578): triangles, and polygons such as a cylinder's caps.
+    std::vector<math::Vec3> positions;
+    positions.reserve(m.vertices.size());
+    for (const auto& v : m.vertices) positions.push_back(v.position);
+    for (const math::Vec3& c : gizmo::face_centres(positions, m.indices)) mids.push_back(c);
     out.midpoints = unique_points(mids.size(), [&](std::size_t i) { return mids[i]; });
     return out;
 }

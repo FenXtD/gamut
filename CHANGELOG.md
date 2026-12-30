@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: vertex snap (hold V) also lands on the centres of flat faces: triangles and polygons such as cylinder caps, not only quads (ADR-1578).
 - Studio: Align moves to grid (snap settings) makes snapped gizmo moves land the pivot on whole Move steps from the grid origin instead of in steps from where the drag began (ADR-1577).
 - Data tables: `color_list` and `rgba_list` columns hold palettes and colour ramps (`#FF0000 | #FFAA00 | #FFFF00`); scripts get arrays of vectors or `{color, alpha}` tables (ADR-1576).
 - Subtitle boxes are sized from the shaped text the game UI renderer will draw (real font metrics, wrapping and rich speaker names) through a per-scene `gameui::set_text_measure` hook, falling back to the character estimate headless (ADR-1575).
