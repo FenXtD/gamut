@@ -123,6 +123,7 @@ struct AtlasImportReport {
     std::uint32_t slices{0};            // Aseprite slices read (ADR-1524)
     std::uint32_t slice_pivots{0};      // frames whose pivot came from a slice
     std::uint32_t slice_regions{0};     // named frames added for slice regions
+    std::uint32_t layers{0};            // Aseprite split layers recognised (ADR-1539), 0 = not split
     std::vector<std::string> warnings;  // e.g. tags with no frames, mixed durations
 };
 
@@ -133,7 +134,10 @@ struct AtlasImportReport {
 // and are marked rotated (ADR-1523). Aseprite slices (meta.slices, ADR-1524): the first slice with
 // a pivot sets the pivot of the frames its keys cover, and each slice adds a named frame (after
 // the animation frames) for its region in the frame of its first key. Frames outside meta.size
-// and unknown documents are errors; malformed slices are skipped with a warning.
+// and unknown documents are errors; malformed slices are skipped with a warning. Aseprite sheets
+// exported with Split Layers (ADR-1539; two or more meta.layers and every frame named "(Layer) N",
+// as Aseprite does by default) get one clip per layer
+// and tag, "Layer/tag" (or "Layer" without tags), over that layer's frames.
 // `texture` is stored as the sheet texture (nil = assign later).
 [[nodiscard]] Result<SpriteSheet> import_atlas_json(const json::Value& doc, const Uuid& texture,
                                                     const AtlasImportOptions& options = {},

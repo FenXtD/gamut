@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Aseprite sprite sheets exported with Split Layers import one clip per layer and tag (`Body/run`) instead of mixing every layer's frames into one clip; frames left out by Ignore Empty are skipped with a warning (ADR-1539).
 - Player: the `r.debug_view` console variable switches the renderer's debug views in a running game (`+set r.debug_view wireframe`, or from the developer console: wireframe, overdraw, lod, base_color, normals, roughness, metallic, lighting_only, texel_density, lit), and the view is kept across quality changes (ADR-1538).
 - Rendering: with asynchronous loading on, the built-in terrain, eye and wrinkle shaders compile on a background worker as soon as loading starts, so the first frame showing terrain or a face no longer stalls on a shader compile (ADR-1537).
 - Studio: the Reference Viewer reads the project's files on a worker thread, so opening it or pressing Refresh no longer pauses Studio on large projects; the previous graph stays on screen until the new one is ready (ADR-1536).

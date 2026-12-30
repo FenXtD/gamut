@@ -477,3 +477,66 @@ TEST_CASE("sprite atlas: slices cut to trimmed pixels or outside them are report
     CHECK(std::any_of(rep.warnings.begin(), rep.warnings.end(), [](const std::string& w) { return w.find("cut to the trimmed") != std::string::npos; }));
     CHECK(std::any_of(rep.warnings.begin(), rep.warnings.end(), [](const std::string& w) { return w.find("covers no pixels") != std::string::npos; }));
 }
+
+TEST_CASE("sprite atlas: Aseprite split layers give one clip per layer and tag (ADR-1539)") {
+    // Two layers (Body, Hat) of a three-frame sprite exported with Split Layers and Ignore Empty:
+    // the hat has no image on frame 1. Tags count the sprite's frames, not the listed ones.
+    std::string frames;
+    const auto add = [&](const char* name, int x, int duration) {
+        if (!frames.empty()) frames += ",";
+        frames += std::format(R"({{ "filename": "{}", "frame": {{"x":{},"y":0,"w":8,"h":8}}, "rotated": false, "trimmed": false,
+            "spriteSourceSize": {{"x":0,"y":0,"w":8,"h":8}}, "sourceSize": {{"w":8,"h":8}}, "duration": {} }})",
+                              name, x, duration);
+    };
+    add("hero (Body) 0.aseprite", 0, 100);
+    add("hero (Body) 1.aseprite", 8, 100);
+    add("hero (Body) 2.aseprite", 16, 100);
+    add("hero (Hat) 0.aseprite", 24, 100);
+    add("hero (Hat) 2.aseprite", 32, 100);
+    const std::string doc = std::format(R"({{ "frames": [{}], "meta": {{ "app": "https://www.aseprite.org/", "size": {{"w":40,"h":8}},
+        "frameTags": [ {{ "name": "idle", "from": 0, "to": 0, "direction": "forward" }},
+                       {{ "name": "walk", "from": 0, "to": 2, "direction": "pingpong" }} ],
+        "layers": [ {{ "name": "Body", "opacity": 255, "blendMode": "normal" }}, {{ "name": "Hat", "opacity": 255, "blendMode": "normal" }} ] }} }})",
+                                        frames);
+    AtlasImportReport rep;
+    auto s = import_atlas_json(parse(doc), Uuid{}, {}, &rep);
+    REQUIRE(s.ok());
+    CHECK(rep.layers == 2);
+    REQUIRE(s->find("Body/idle"));
+    CHECK(s->find("Body/idle")->frames == std::vector<std::uint32_t>{0});
+    REQUIRE(s->find("Hat/idle"));
+    CHECK(s->find("Hat/idle")->frames == std::vector<std::uint32_t>{3});
+    REQUIRE(s->find("Body/walk"));
+    CHECK(s->find("Body/walk")->frames == std::vector<std::uint32_t>{0, 1, 2, 1});
+    REQUIRE(s->find("Hat/walk"));
+    CHECK(s->find("Hat/walk")->frames == std::vector<std::uint32_t>{3, 4}); // frame 1 is empty
+    CHECK_FALSE(s->find("walk"));
+    CHECK(std::any_of(rep.warnings.begin(), rep.warnings.end(),
+                      [](const std::string& w) { return w.find("layer 'Hat' has no image on 1 of the frames of 'walk'") != std::string::npos; }));
+
+    // Without tags each layer is one looping clip named after it.
+    const std::string untagged = std::format(R"({{ "frames": [{}], "meta": {{ "app": "https://www.aseprite.org/", "size": {{"w":40,"h":8}},
+        "layers": [ {{ "name": "Body" }}, {{ "name": "Hat" }} ] }} }})",
+                                             frames);
+    auto u = import_atlas_json(parse(untagged), Uuid{}, {}, &rep);
+    REQUIRE(u.ok());
+    REQUIRE(u->clips.size() == 2);
+    CHECK(u->find("Body")->frames == std::vector<std::uint32_t>{0, 1, 2});
+    CHECK(u->find("Hat")->frames == std::vector<std::uint32_t>{3, 4});
+    CHECK(u->find("Hat")->loop);
+
+    // A merged sheet that only lists its layers is not split: tags work as before.
+    AtlasImportReport merged_rep;
+    auto merged = import_atlas_json(parse(R"({ "frames": [
+        { "filename": "hero 0.aseprite", "frame": {"x":0,"y":0,"w":8,"h":8}, "duration": 100 },
+        { "filename": "hero 1.aseprite", "frame": {"x":8,"y":0,"w":8,"h":8}, "duration": 100 } ],
+      "meta": { "app": "https://www.aseprite.org/", "size": {"w":16,"h":8},
+        "frameTags": [ { "name": "walk", "from": 0, "to": 1, "direction": "forward" } ],
+        "layers": [ { "name": "Body" }, { "name": "Hat" } ] } })"),
+                                    Uuid{}, {}, &merged_rep);
+    REQUIRE(merged.ok());
+    CHECK(merged_rep.layers == 0);
+    REQUIRE(merged->find("walk"));
+    CHECK(merged->find("walk")->frames == std::vector<std::uint32_t>{0, 1});
+    CHECK(merged_rep.warnings.empty());
+}

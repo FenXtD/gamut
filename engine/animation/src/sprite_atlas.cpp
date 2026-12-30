@@ -4,6 +4,8 @@
 #include "gamut/animation/sprite.hpp"
 
 #include <algorithm>
+#include <optional>
+#include <map>
 #include <cctype>
 #include <cmath>
 #include <format>
@@ -174,6 +176,61 @@ void import_slices(const Value& meta, SpriteSheet& s, const std::vector<std::pai
     }
 }
 
+
+// Aseprite "Split Layers" sheets (ADR-1539): every layer's frames are listed one after another
+// and tags still count the sprite's own frames. Each listed frame is matched to a layer of
+// meta.layers by the "(Layer) N" in its file name: Aseprite's default "hero (Body) 0.aseprite",
+// or a custom format keeping "({layer}) {frame}". Position is not used: a merged sheet that only
+// lists its layers looks the same.
+struct SplitLayers {
+    std::vector<std::string> names;                // meta.layers, bottom to top
+    std::vector<std::uint32_t> layer, frame;       // per listed frame: its layer and sprite frame
+};
+
+std::optional<SplitLayers> split_layers(const Value& meta, const std::vector<std::string>& raw_names, std::vector<std::string>& warnings) {
+    const Value* ls = meta.find("layers");
+    if (!ls || !ls->is_array() || ls->size() < 2) return std::nullopt;
+    SplitLayers out;
+    for (const Value& l : ls->as_array()) {
+        const std::string n = l["name"].as_string_or("");
+        if (n.empty() || std::find(out.names.begin(), out.names.end(), n) != out.names.end()) return std::nullopt;
+        out.names.push_back(n);
+    }
+    const std::size_t count = raw_names.size(), layers = out.names.size();
+    out.layer.assign(count, 0);
+    out.frame.assign(count, 0);
+    std::size_t named = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::string& raw = raw_names[i];
+        std::size_t best = layers, best_at = std::string::npos, best_len = 0;
+        for (std::size_t l = 0; l < layers; ++l) {
+            const std::string tag = "(" + out.names[l] + ")";
+            const std::size_t at = raw.rfind(tag);
+            if (at != std::string::npos && tag.size() > best_len) {
+                best = l;
+                best_at = at;
+                best_len = tag.size();
+            }
+        }
+        if (best == layers) continue;
+        std::size_t d = best_at + best_len;
+        while (d < raw.size() && raw[d] == ' ') ++d;
+        std::uint32_t n = 0;
+        std::size_t digits = 0;
+        for (; d < raw.size() && std::isdigit(static_cast<unsigned char>(raw[d])) && digits < 9; ++d, ++digits)
+            n = n * 10 + static_cast<std::uint32_t>(raw[d] - '0');
+        if (digits == 0) continue;
+        out.layer[i] = static_cast<std::uint32_t>(best);
+        out.frame[i] = n;
+        ++named;
+    }
+    if (named == count) return out;
+    // A merged sheet that only lists its layers (--list-layers) names none; say nothing then.
+    if (named > 0)
+        warnings.push_back(std::format("{} of {} frames name no layer of meta.layers; layers are not split", count - named, count));
+    return std::nullopt;
+}
+
 } // namespace
 
 Result<SpriteSheet> import_atlas_json(const Value& doc, const Uuid& texture, const AtlasImportOptions& options,
@@ -284,30 +341,74 @@ Result<SpriteSheet> import_atlas_json(const Value& doc, const Uuid& texture, con
     };
 
     const auto count = static_cast<std::uint32_t>(s.frames.size());
+    std::optional<SplitLayers> split;
+    if (rep.source == "aseprite") {
+        std::vector<std::string> raw_names;
+        raw_names.reserve(raw.size());
+        for (const RawFrame& r : raw) raw_names.push_back(r.name);
+        split = split_layers(meta, raw_names, rep.warnings);
+    }
+    // ADR-1539: on a split-layer sheet a sprite frame range picks that layer's listed frames.
+    std::uint32_t sprite_frames = count;
+    std::vector<std::map<std::uint32_t, std::uint32_t>> by_layer; // per layer: sprite frame -> listed frame
+    if (split) {
+        rep.layers = static_cast<std::uint32_t>(split->names.size());
+        by_layer.resize(split->names.size());
+        sprite_frames = 0;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            by_layer[split->layer[i]].emplace(split->frame[i], i);
+            sprite_frames = std::max(sprite_frames, split->frame[i] + 1);
+        }
+    }
+    // The listed frames a sprite frame range covers: itself, or one list per layer.
+    const auto ranges = [&](std::uint32_t from, std::uint32_t to, const std::string& name) {
+        std::vector<std::pair<std::string, std::vector<std::uint32_t>>> out;
+        if (!split) {
+            std::vector<std::uint32_t> frames;
+            for (std::uint32_t i = from; i <= to; ++i) frames.push_back(i);
+            out.emplace_back(name, std::move(frames));
+            return out;
+        }
+        for (std::size_t l = 0; l < split->names.size(); ++l) {
+            std::vector<std::uint32_t> frames;
+            for (std::uint32_t i = from; i <= to; ++i)
+                if (const auto it = by_layer[l].find(i); it != by_layer[l].end()) frames.push_back(it->second);
+            if (frames.empty()) continue; // an empty layer there ("Ignore empty")
+            if (frames.size() != to - from + 1)
+                rep.warnings.push_back(std::format("layer '{}' has no image on {} of the frames of '{}'; its clip is shorter",
+                                                   split->names[l], to - from + 1 - frames.size(), name.empty() ? "default" : name));
+            out.emplace_back(name.empty() ? split->names[l] : split->names[l] + "/" + name, std::move(frames));
+        }
+        return out;
+    };
     if (const Value* tags = meta.find("frameTags"); tags && tags->is_array() && tags->size() > 0) {
         for (const Value& t : tags->as_array()) {
             const std::string name = t["name"].as_string_or("");
             std::uint32_t from = 0, to = 0;
-            if (name.empty() || !whole(t["from"], 0, count - 1.0, from) || !whole(t["to"], 0, count - 1.0, to) || to < from) {
+            if (name.empty() || !whole(t["from"], 0, sprite_frames - 1.0, from) || !whole(t["to"], 0, sprite_frames - 1.0, to) || to < from) {
                 rep.warnings.push_back(std::format("tag '{}' has no valid frame range and is skipped", name));
                 continue;
             }
             const std::string dir = t["direction"].as_string_or("forward");
-            std::vector<std::uint32_t> frames;
-            for (std::uint32_t i = from; i <= to; ++i) frames.push_back(i);
-            if (dir == "reverse") {
-                std::reverse(frames.begin(), frames.end());
-            } else if (dir == "pingpong" || dir == "pingpong_reverse") {
-                if (dir == "pingpong_reverse") std::reverse(frames.begin(), frames.end());
-                // There and back without repeating the ends: 0 1 2 3 2 1.
-                for (std::size_t i = frames.size() - 1; i-- > 1;) frames.push_back(frames[i]);
-            } else if (dir != "forward") {
-                rep.warnings.push_back(std::format("tag '{}': unknown direction '{}', playing forward", name, dir));
+            for (auto& [clip_name, listed] : ranges(from, to, name)) {
+                std::vector<std::uint32_t> frames = std::move(listed);
+                if (dir == "reverse") {
+                    std::reverse(frames.begin(), frames.end());
+                } else if (dir == "pingpong" || dir == "pingpong_reverse") {
+                    if (dir == "pingpong_reverse") std::reverse(frames.begin(), frames.end());
+                    // There and back without repeating the ends: 0 1 2 3 2 1.
+                    for (std::size_t i = frames.size() - 1; i-- > 1;) frames.push_back(frames[i]);
+                } else if (dir != "forward") {
+                    rep.warnings.push_back(std::format("tag '{}': unknown direction '{}', playing forward", name, dir));
+                }
+                // Aseprite "repeat": a finite count means the clip does not loop forever.
+                const std::string repeat = t["repeat"].is_string() ? t["repeat"].as_string() : std::string();
+                add_clip(clip_name, std::move(frames), repeat.empty() || repeat == "0");
             }
-            // Aseprite "repeat": a finite count means the clip does not loop forever.
-            const std::string repeat = t["repeat"].is_string() ? t["repeat"].as_string() : std::string();
-            add_clip(name, std::move(frames), repeat.empty() || repeat == "0");
         }
+    } else if (split) {
+        // No tags: one looping clip per layer over its frames, named after the layer.
+        for (auto& [clip_name, frames] : ranges(0, sprite_frames - 1, std::string())) add_clip(clip_name, std::move(frames), true);
     } else {
         // No tags: numbered frame names ("run_01", "run_02") become clips; otherwise one clip.
         std::vector<std::pair<std::string, std::vector<std::uint32_t>>> groups;

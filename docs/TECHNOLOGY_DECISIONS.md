@@ -16579,3 +16579,17 @@ Evidence: tests/render/quality_settings_tests.cpp "debug view ids round-trip" ch
 
 Consequences: Only renderer views exist. Physics colliders, navmeshes and AI debug drawing remain Studio-only. Debug views are not blocked in exported games; like the rest of the console, players reach them only where `developer_console` allows it or through `+set`.
 
+### ADR-1539: Aseprite Split Layers sheets give one clip per layer
+
+Status: Accepted
+
+Context: Aseprite's "Split Layers" export lists every layer's frames in turn, named "hero (Body) 0", "hero (Hat) 0" and so on, while `frameTags` keep counting the sprite's frames (aseprite/aseprite#3611). The importer treated listed frames as sprite frames, so a "run" tag of a two-layer sheet played half the body and the start of the hat, and KNOWN_LIMITATIONS listed layers as ungrouped.
+
+Decision: When an Aseprite sheet has two or more `meta.layers` and every frame name holds "(Layer) N" with a listed layer, `import_atlas_json` maps each (layer, sprite frame) to its listed frame and makes one clip per layer and tag named "Layer/tag" (or one looping clip per layer without tags). Tag directions and repeats apply per layer; frames missing because of Ignore Empty are skipped with a warning naming the layer and tag. `AtlasImportReport::layers` reports the split. Sheets where no name carries a layer import as before; a partial match warns and does not split.
+
+Alternatives considered: assigning frames by position (layer-major, equal counts) was rejected because a merged sheet exported with only "--list-layers" looks the same and would be split wrongly; compositing the layers back into one frame per sprite frame needs blend modes and a re-pack and is left for later.
+
+Evidence: `sprite atlas: Aseprite split layers give one clip per layer and tag (ADR-1539)` in tests/animation/sprite_atlas_tests.cpp covers tagged, ping-pong, Ignore Empty, untagged and merged sheets.
+
+Consequences: Layered characters exported from Aseprite play each layer as its own clip, so separate Sprites can stack them. Layer groups, opacity and blend modes are still ignored and custom filename formats without "(Layer) N" are not split.
+
