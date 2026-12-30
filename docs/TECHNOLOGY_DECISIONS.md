@@ -17181,3 +17181,26 @@ Evidence:
 - `editor/src/studio_character.cpp` compiles without warnings in the release build. The Creator UI itself has no automated test of the drag.
 
 Consequences: The triangle blends shape only, not skin, brows or hair. There is no separate features or proportions blend space, so a region blends both its shape and its size. Blending is non-destructive until Keep as base.
+
+### ADR-1570: Hair colour from melanin and redness, with a Creator pigment picker
+
+Status: Accepted
+
+Context: MIMIC's hair colour was a free linear-RGB colour editor plus six hand-set reference colours. Any colour could be picked, including ones no natural hair has, and finding a believable auburn or ash blonde took trial and error. MetaHuman Creator picks natural hair colour on a 2D Melanin (U) × Redness (V) square, with dye, ombre and highlights layered on top ([Hair Overrides](https://dev.epicgames.com/documentation/metahuman/hair-overrides?lang=en-US)). Physically, hair colour comes from two pigments. Eumelanin is brown-black and pheomelanin is red-yellow. pbrt-v3 gives their absorption per unit concentration from d'Eon et al. 2011: (0.419, 0.697, 1.37) and (0.187, 0.4, 1.05). Chiang et al. 2016 map a fibre's absorption to the colour it shows as c = exp(−D(βn)·√σa).
+
+Decision:
+- `hair_color_from_pigment(melanin, redness)` returns a linear-RGB `SkinLook::hair_color`. The total concentration is 0.015 + 0.97·melanin^1.6, split between the two pigments by redness. The colour comes from Chiang's mapping with D = 5.888 (βn = 0.3).
+- The result is then compressed in chroma toward its luminance, because MIMIC's card and fibre shading has no per-fibre multiple scattering and a white specular lobe. The compression is roughly half for ash and dark hair, near none for strong reds, and strongest at jet black, which is nearly neutral.
+- `hair_pigment_from_color(rgb)` inverts the model with a three-level grid search in log RGB, so an existing colour lands at its picker position.
+- The Creator's Skin & eyes card gains a picker under the hair colour row: melanin runs left to right and redness bottom to top, each cell is drawn in its own colour, and a ring marks the current colour. Dragging writes the natural colour; the RGB editor stays for dyed colours.
+
+Alternatives considered:
+- Using the raw single-scattering colour. In MIMIC's renderer it makes every brown an over-saturated orange, because the shading adds no white multiple scattering.
+- Replacing `hair_color` with stored pigment values. That would change `.gbody` files and lose dyed colours. The picker is a view onto the same RGB value.
+
+Evidence:
+- The new test case "MIMIC: hair colour from melanin and redness (ADR-1570)" checks the following: luminance falls monotonically with melanin at every redness; red/blue rises with redness; platinum has a luminance above 0.3 and jet black below 0.02, with red/blue under 2; NaN input is clamped; the six reference colours are reachable (brown and blonde within 25 % per channel, black and red within 40 %); and a pigment's own colour inverts to itself.
+- Renders of the leading_female preset with long hair at four pigments read as ash blonde, copper, brown and black under the portrait light.
+- `editor/src/studio_character.cpp` compiles.
+
+Consequences: Random and heritage looks still pick from the six reference colours, and their positions on the square are approximate. Dye, ombre, highlights and per-region colour from MetaHuman's hair overrides are not modelled; the existing grey, roots and tips groom controls remain.

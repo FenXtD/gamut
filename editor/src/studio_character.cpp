@@ -199,6 +199,48 @@ bool color_row(const char* label, std::array<float, 3>& c) {
     return ImGui::IsItemDeactivatedAfterEdit();
 }
 
+// ADR-1570: MetaHuman-style hair pigment picker. Melanin runs left (platinum) to right (jet
+// black), redness bottom (ash) to top (ginger); dragging writes the natural colour of that
+// pigment into `c`. Returns true when a drag ends.
+bool hair_pigment_picker(const char* id, std::array<float, 3>& c) {
+    const auto srgb = [](float v) {
+        v = std::clamp(v, 0.0f, 1.0f);
+        return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+    };
+    const auto to_col = [&](const std::array<float, 3>& rgb) {
+        return ImGui::ColorConvertFloat4ToU32(ImVec4{srgb(rgb[0]), srgb(rgb[1]), srgb(rgb[2]), 1.0f});
+    };
+    ImGui::PushID(id);
+    ImGui::TextDisabled("Hair pigment: melanin (left to right), redness (bottom to top)");
+    const float w = std::max(ImGui::GetContentRegionAvail().x, 120.0f), h = std::min(w * 0.4f, 110.0f);
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##pigment", ImVec2{w, h});
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    constexpr int kU = 32, kV = 12;
+    for (int j = 0; j < kV; ++j)
+        for (int i = 0; i < kU; ++i) {
+            const float u = (float(i) + 0.5f) / kU, r = 1.0f - (float(j) + 0.5f) / kV;
+            const ImVec2 a{p0.x + w * float(i) / kU, p0.y + h * float(j) / kV};
+            const ImVec2 b{p0.x + w * float(i + 1) / kU, p0.y + h * float(j + 1) / kV};
+            dl->AddRectFilled(a, b, to_col(mimic::hair_color_from_pigment(u, r)));
+        }
+    const mimic::HairPigment now = mimic::hair_pigment_from_color(c);
+    bool done = false;
+    if (ImGui::IsItemActive()) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        const float u = std::clamp((m.x - p0.x) / w, 0.0f, 1.0f), r = std::clamp(1.0f - (m.y - p0.y) / h, 0.0f, 1.0f);
+        c = mimic::hair_color_from_pigment(u, r);
+    }
+    if (ImGui::IsItemDeactivated()) done = true;
+    const ImVec2 at{p0.x + w * now.melanin, p0.y + h * (1.0f - now.redness)};
+    dl->AddCircle(at, 6.0f, IM_COL32(255, 255, 255, 230), 16, 2.0f);
+    dl->AddCircle(at, 7.5f, IM_COL32(0, 0, 0, 200), 16, 1.0f);
+    if (ImGui::IsItemHovered())
+        kit::tooltip(std::format("Melanin {:.2f}, redness {:.2f}", now.melanin, now.redness).c_str());
+    ImGui::PopID();
+    return done;
+}
+
 // MIMIC Human controls: presets, measurement sliders, height, identity components, look, hair.
 // Returns true when an edit finished this frame.
 bool mimic_controls(CreatorState& s) {
@@ -671,6 +713,9 @@ bool mimic_controls(CreatorState& s) {
         committed |= float_row("Pores", l.skin.pores, 0.0f, 2.0f, def.skin.pores, "%.2f", "Relief in the normal map");
         committed |= color_row("Iris", l.skin.iris_color);
         committed |= color_row("Hair & brows", l.skin.hair_color);
+        kit::end_props();
+        committed |= hair_pigment_picker("hair_pigment", l.skin.hair_color);
+        kit::begin_props();
         committed |= color_row("Flat skin", l.flat_color);
         kit::tooltip("Skin colour when saved without textures");
         static constexpr const char* kSizes[] = {"No textures", "1024", "2048", "4096"};

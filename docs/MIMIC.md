@@ -1191,6 +1191,8 @@ Fibre hair (`fibres=1`, `grow_hair_fibres`) splits each lock into 2 to 12 sub-cl
 
 Since ADR-1569 the hairline is irregular: it wanders about 2 mm over a few centimetres and zig-zags about half a millimetre every few millimetres, differently on each side, as a natural hairline does, and both card and fibre hair follow it. Fibres in a lock wander by 1-3 mm and 0.5-1.5 mm, so they cross instead of lying combed and parallel. Flyaways arc 6-30 mm off the mass.
 
+Since ADR-1570 hair colour can be chosen as pigment, as in MetaHuman Creator: `hair_color_from_pigment(melanin, redness)` turns the amounts of eumelanin and pheomelanin into the colour a fibre shows (d'Eon's absorption spectra through Chiang et al.'s absorption-to-colour mapping). Melanin 0 is platinum and 1 is jet black; redness 0 is ash and 1 is ginger. The Creator's Skin & eyes card draws this as a square under the hair colour row, and `hair_pigment_from_color` places an existing colour on it.
+
 ## Forefoot transfer bake
 
 The toes take a per-vertex displacement baked from the MakeHuman CC0 base mesh

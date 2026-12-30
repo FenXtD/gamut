@@ -219,3 +219,49 @@ TEST_CASE("MIMIC look: look.wrinkles bakes the wrinkle maps with the textures (A
     l.texture_size = 0; // no textures, no wrinkle maps
     CHECK_FALSE(mimic::generate(mimic::Design{}, l, true).wrinkles.ok());
 }
+
+// ADR-1570: hair colour from melanin and redness.
+TEST_CASE("MIMIC: hair colour from melanin and redness (ADR-1570)") {
+    namespace m = gamut::anatomy::mimic;
+    const auto lum = [](const std::array<float, 3>& c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    // More melanin is darker; more redness is redder (r / b); everything is a valid colour.
+    for (float r = 0.0f; r <= 1.0f; r += 0.25f) {
+        float prev = 2.0f;
+        for (float u = 0.0f; u <= 1.0f; u += 0.1f) {
+            const auto c = m::hair_color_from_pigment(u, r);
+            for (const float v : c) CHECK((v >= 0.0f && v <= 1.0f));
+            CHECK(lum(c) < prev);
+            prev = lum(c);
+        }
+    }
+    for (float u = 0.0f; u <= 0.8f; u += 0.2f) {
+        const auto ash = m::hair_color_from_pigment(u, 0.0f), red = m::hair_color_from_pigment(u, 1.0f);
+        CHECK(red[0] / red[2] > ash[0] / ash[2]);
+    }
+    // Platinum is light, jet black is near black and nearly neutral.
+    CHECK(lum(m::hair_color_from_pigment(0.0f, 0.0f)) > 0.3f);
+    const auto black = m::hair_color_from_pigment(1.0f, 0.0f);
+    CHECK(lum(black) < 0.02f);
+    CHECK(black[0] / std::max(black[2], 1e-6f) < 2.0f);
+    // Bad input is clamped.
+    const auto nan = m::hair_color_from_pigment(NAN, NAN);
+    for (const float v : nan) CHECK(std::isfinite(v));
+    // MIMIC's reference colours (black, dark brown, brown, light brown, blonde) are reachable: the
+    // inverse finds a pigment whose colour is within 25 % on every channel (black and red 40 %).
+    const std::array<std::array<float, 3>, 6> ref{{{0.018f, 0.015f, 0.014f},
+                                                   {0.045f, 0.032f, 0.024f},
+                                                   {0.09f, 0.06f, 0.045f},
+                                                   {0.18f, 0.12f, 0.07f},
+                                                   {0.42f, 0.30f, 0.16f},
+                                                   {0.30f, 0.10f, 0.04f}}};
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+        CAPTURE(i);
+        const m::HairPigment p = m::hair_pigment_from_color(ref[i]);
+        const auto c = m::hair_color_from_pigment(p.melanin, p.redness);
+        for (std::size_t k = 0; k < 3; ++k) CHECK(std::abs(c[k] / ref[i][k] - 1.0f) < (i == 0 || i == 5 ? 0.4f : 0.25f));
+    }
+    // A pigment's own colour inverts to (nearly) itself.
+    const m::HairPigment back = m::hair_pigment_from_color(m::hair_color_from_pigment(0.6f, 0.3f));
+    CHECK(back.melanin == doctest::Approx(0.6f).epsilon(0.03));
+    CHECK(back.redness == doctest::Approx(0.3f).epsilon(0.05));
+}

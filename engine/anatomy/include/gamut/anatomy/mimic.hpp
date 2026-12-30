@@ -1005,6 +1005,20 @@ struct SkinLook {
     Makeup makeup; // ADR-0671
     [[nodiscard]] bool operator==(const SkinLook&) const noexcept = default;
 };
+// Hair pigment (ADR-1570): natural hair colour from its two melanins, as MetaHuman
+// Creator's Melanin/Redness picker. melanin 0 (platinum) .. 1 (jet black); redness 0 (pure
+// eumelanin, ash/brown/black) .. 1 (pure pheomelanin, ginger/strawberry). The absorption is
+// d'Eon's eumelanin and pheomelanin spectra (pbrt-v3), turned into a colour through Chiang et
+// al. 2016's absorption-to-albedo mapping, with the chroma compressed toward the luminance (most
+// for dark, ashy hair) so the colours match the shading of MIMIC's card and fibre hair. Returns
+// linear RGB, a value for SkinLook::hair_color.
+[[nodiscard]] std::array<float, 3> hair_color_from_pigment(float melanin, float redness) noexcept;
+struct HairPigment {
+    float melanin{0}, redness{0};
+};
+// The pigment whose colour is nearest `rgb` (in log RGB): the picker position for an existing
+// colour. Dyed colours outside the natural range land on the nearest natural one.
+[[nodiscard]] HairPigment hair_pigment_from_color(const std::array<float, 3>& rgb) noexcept;
 struct BakeOptions {
     std::uint32_t skin_size{2048}; // skin maps (square, power of two, 256..8192)
     std::uint32_t eye_size{512};

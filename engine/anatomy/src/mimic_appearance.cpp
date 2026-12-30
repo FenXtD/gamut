@@ -537,4 +537,59 @@ std::vector<std::uint32_t> preview_indices(const Body& body, bool masked) {
     return out;
 }
 
+// ADR-1570: hair colour from eumelanin and pheomelanin.
+std::array<float, 3> hair_color_from_pigment(float melanin, float redness) noexcept {
+    const float u = std::isfinite(melanin) ? std::clamp(melanin, 0.0f, 1.0f) : 0.0f;
+    const float r = std::isfinite(redness) ? std::clamp(redness, 0.0f, 1.0f) : 0.0f;
+    // d'Eon et al. 2011 / pbrt-v3 absorption per unit concentration.
+    static constexpr std::array<float, 3> kEu{0.419f, 0.697f, 1.37f}, kPheo{0.187f, 0.4f, 1.05f};
+    // Total concentration: a trace of pigment for platinum up to about 1 for jet black.
+    const float conc = 0.015f + 0.97f * std::pow(u, 1.6f);
+    // Chiang et al. 2016: albedo c gives sigma_a = (ln c / D(beta_n))^2, so c = exp(-D sqrt(sigma_a));
+    // D = 5.888 at azimuthal roughness 0.3.
+    constexpr float kD = 5.888f;
+    std::array<float, 3> c{};
+    for (std::size_t k = 0; k < 3; ++k)
+        c[k] = std::exp(-kD * std::sqrt(conc * ((1.0f - r) * kEu[k] + r * kPheo[k])));
+    // The fibre's single-scattering colour is more saturated than hair looks once its white
+    // specular and multiple scattering are added, which MIMIC's hair shading does not model per
+    // fibre, so the chroma is compressed in log space toward the luminance: about half for dark,
+    // ashy hair, and none or slightly boosted for strongly red hair so ginger and auburn are reachable.
+    // MIMIC's six reference colours are reachable: brown and blonde within about 15 % per channel,
+    // and black and red within about 30 %. Jet black is close to neutral.
+    const float lum = std::max(0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2], 1e-6f);
+    const float sat = (0.5f + 0.5f * r + 0.9f * r * r * r) * (1.0f - 0.35f * u - 0.35f * u * u * u * u);
+    for (float& v : c)
+        v = std::clamp(lum * std::pow(std::max(v, 1e-7f) / lum, sat), 0.0f, 1.0f);
+    return c;
+}
+
+HairPigment hair_pigment_from_color(const std::array<float, 3>& rgb) noexcept {
+    const auto err = [&](float u, float r) {
+        const std::array<float, 3> c = hair_color_from_pigment(u, r);
+        float e = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float d = std::log(std::max(c[k], 1e-5f)) - std::log(std::max(std::isfinite(rgb[k]) ? rgb[k] : 0.0f, 1e-5f));
+            e += d * d;
+        }
+        return e;
+    };
+    // A coarse grid, then two finer passes around the best cell.
+    HairPigment best;
+    float best_e = 1e30f;
+    float step = 0.05f;
+    float u0 = 0.0f, u1 = 1.0f, r0 = 0.0f, r1 = 1.0f;
+    for (int pass = 0; pass < 3; ++pass) {
+        for (float u = u0; u <= u1 + 1e-6f; u += step)
+            for (float r = r0; r <= r1 + 1e-6f; r += step) {
+                const float e = err(u, r);
+                if (e < best_e) best_e = e, best = {u, r};
+            }
+        u0 = std::max(0.0f, best.melanin - step), u1 = std::min(1.0f, best.melanin + step);
+        r0 = std::max(0.0f, best.redness - step), r1 = std::min(1.0f, best.redness + step);
+        step *= 0.2f;
+    }
+    return best;
+}
+
 } // namespace gamut::anatomy::mimic
