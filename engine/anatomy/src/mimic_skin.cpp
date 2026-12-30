@@ -1171,6 +1171,7 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
     // Nails (ADR-0643): per-vertex plate coordinates from the asset (skin render vertices come
     // first in a MIMIC body, in the asset's order).
     const detail::MimicNails nails = detail::mimic_nails(b.genitals.ok);
+    const detail::MimicNostrils nostrils = detail::mimic_nostrils(b.genitals.ok);
     const AreolaPaint areola(b, look.seed);
     // Fine landmark relief (ADR-0662) from the fades generate() recorded.
     detail::FineRelief fine;
@@ -1410,6 +1411,24 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                         hx *= 1.0f - 0.85f * nl.plate, hy *= 1.0f - 0.85f * nl.plate; // the plate has no pores
                         hx += kNailRelief * (nrel(T * h) - nrel(T * -h));
                         hy += kNailRelief * (nrel(B * h) - nrel(B * -h));
+                    }
+                    // Nostril vestibules (ADR-1528): inside the naris the skin turns redder and
+                    // darker, loses its pores and, deeper in, all but a trace of ambient light, so
+                    // the openings read as dark from below and from the side as real ones do (no
+                    // light reaches 5 mm up a 5 mm opening; the 25 mm occlusion rays cannot see it).
+                    if (i0 < nostrils.map.size() && i1 < nostrils.map.size() && i2 < nostrils.map.size() && !nostrils.depth.empty()) {
+                        const float nd = nostrils.depth[nostrils.map[i0]] * w0 + nostrils.depth[nostrils.map[i1]] * w1 +
+                                         nostrils.depth[nostrils.map[i2]] * w2;
+                        if (nd > 0.0f) {
+                            const auto sm = [](float e) {
+                                e = std::clamp(e, 0.0f, 1.0f);
+                                return e * e * (3.0f - 2.0f * e);
+                            };
+                            s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.62f, 0.44f, 0.42f}), sm(nd / 0.55f));
+                            s.occlusion *= 1.0f - 0.93f * sm((nd - 0.12f) / 0.7f);
+                            s.roughness = lerp(s.roughness, 0.42f, sm(nd / 0.5f));
+                            hx *= 1.0f - sm(nd / 0.4f), hy *= 1.0f - sm(nd / 0.4f);
+                        }
                     }
                     const float k = 0.10f; // relief strength (height units per texel)
                     const Vec3 tn = math::normalize(Vec3{-k * hx, -k * hy, 1.0f});

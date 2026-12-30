@@ -140,10 +140,10 @@ TEST_CASE("MIMIC: the embedded model loads with the baked topology") {
     CHECK(load_ms < 50.0);
 #endif
     // 19,455 baked + forefoot (ADR-0642), fingertip (ADR-0643), navel and nipple (ADR-0646) and
-    // chest (ADR-0687) and nostril (ADR-1511) refinement
-    CHECK(i.vertices == 32572);
-    CHECK(i.positions == 31392);
-    CHECK(i.triangles == 62780);
+    // chest (ADR-0687) and nostril (ADR-1511, ADR-1528) refinement
+    CHECK(i.vertices == 32404);
+    CHECK(i.positions == 31224);
+    CHECK(i.triangles == 62444);
     CHECK(i.rest_height_m == doctest::Approx(1.7342).epsilon(0.001));
     CHECK(mimic::identity_names().size() == mimic::kIdentityCount);
     CHECK(mimic::facs_names().size() == mimic::kFacsCount);
@@ -217,6 +217,48 @@ TEST_CASE("MIMIC: the feet have five sculpted toes (ADR-0642)") {
             for (float a = 0.020f; a <= 0.047f; a += 0.003f) most = std::max(most, toe_clefts(b, side, a));
             CHECK(most >= 3);
         }
+    }
+}
+
+TEST_CASE("MIMIC: each nostril opens under the nose between the columella and the alar rim (ADR-1528)") {
+    // Through the middle of each naris (9.5 mm behind the tip, 6.5 mm out) the lowest skin is the
+    // vestibule's roof, well above the columella at the midline and the columella's side, so the
+    // opening lies on the nasal base, not in the side of the ala (the ADR-1511 carve sat 9 mm out).
+    for (const char* id : {"average_female", "athletic_female", "average_male"}) {
+        CAPTURE(id);
+        const mimic::Preset* pr = mimic::find_preset(id);
+        REQUIRE(pr);
+        const Body b = mimic::generate(pr->design.resolve());
+        math::Vec3 eyes{0, 0, 0};
+        int ne = 0;
+        for (const BodyPart& p : b.parts)
+            if (p.name == "eye_sclera")
+                for (std::uint32_t i = 0; i < p.index_count; ++i) eyes = eyes + b.positions[b.indices[p.first_index + i]], ++ne;
+        REQUIRE(ne > 0);
+        eyes = eyes * (1.0f / float(ne));
+        const BodyPart& skin = b.parts[0];
+        math::Vec3 tip{0, 0, -1e9f};
+        for (std::uint32_t i = 0; i < skin.index_count; ++i) {
+            const math::Vec3 q = b.positions[b.indices[skin.first_index + i]];
+            if (std::abs(q.x - eyes.x) < 0.004f && q.y < eyes.y - 0.015f && q.y > eyes.y - 0.07f && q.z > tip.z) tip = q;
+        }
+        const auto lowest = [&](float dx) { // mm above the tip of the lowest skin in a 1.5 mm column
+            float y = 1e9f;
+            for (std::uint32_t i = 0; i < skin.index_count; ++i) {
+                const math::Vec3 q = b.positions[b.indices[skin.first_index + i]];
+                if (std::hypot(q.x - eyes.x - dx, q.z - (tip.z - 0.0095f)) < 0.0015f && q.y > tip.y - 0.025f && q.y < tip.y + 0.005f)
+                    y = std::min(y, q.y);
+            }
+            return (y - tip.y) * 1e3f;
+        };
+        const float columella = lowest(0.0f);
+        for (const float sx : {1.0f, -1.0f}) {
+            CAPTURE(sx);
+            const float naris = lowest(sx * 0.0065f), inner = lowest(sx * 0.004f);
+            CHECK(naris - columella > 3.5f);
+            CHECK(naris - inner > 2.0f);
+        }
+        CHECK(std::abs(lowest(0.0065f) - lowest(-0.0065f)) < 0.5f);
     }
 }
 

@@ -103,6 +103,9 @@ struct Asset {
     // Nails (ADR-0643): fingers L thumb..pinky, R, then toes L hallux..fifth, R; per-position coords.
     std::array<detail::NailFrame, detail::kNails> nails;
     std::vector<detail::NailCoord> nail_pos;
+    // Nostril vestibules (ADR-1528): per position, how far into the carved naris it lies (0 outside
+    // the opening, 1 at full depth), so the skin bake can darken the cavity.
+    std::vector<float> nostril_depth;
     // Micro-detail sites (ADR-0646): navel, nipple on +x, nipple on -x.
     std::array<detail::MicroSite, 3> micro;
     // MakeHuman forefoot transfer (ADR-0647).
@@ -533,16 +536,19 @@ void refine_genitals(Asset& a, const std::array<Vec3, kLayoutJoints>& J) {
     }
 }
 
-// ADR-1511: the nostril vestibules. MHR's LOD 1 nose has 3 mm edges and its nostrils are 3-4 mm
-// dimples, so from below the nose read as a painted shadow. Each nostril's frame is found on the
-// surface itself: the nose tip (the most forward midline point between 15 and 70 mm below the
-// eyes), then on each side the apex of the downward-facing dimple near the mean nostril position,
-// and the basal plane's normal (the area-weighted normal of the nose's downward-facing triangles
-// around it). Used twice: on the template to refine the zone, and on each body to carve it.
+// ADR-1511, ADR-1528: the nostril vestibules. MHR's LOD 1 nose has 3 mm edges and its nostrils
+// are 3-4 mm dimples, so from below the nose read as a painted shadow. Each nostril is placed from
+// the nose's own landmarks rather than from the deepest dimple (which lies in the alar-facial
+// groove at the side of the nose, ADR-1528): the tip (the most forward midline point between 15
+// and 70 mm below the eyes), then on each side a point of the nasal base 6.5 mm out from the
+// midline and 9.5 mm behind the tip (the middle of an adult naris, which runs from the soft
+// triangle about 4 mm behind the tip to the sill at the alar base), dropped onto the lowest skin
+// there; the basal plane's normal is the area-weighted normal of the downward-facing triangles
+// within 5 mm of it. Used twice: on the template to refine the zone, and once to carve it.
 struct NostrilFrame {
     bool ok{false};
     float mm{1e-3f};
-    std::array<Vec3, 2> c{};  // the dimple's apex, body's left then right
+    std::array<Vec3, 2> c{};  // the naris centre on the basal surface, body's left then right
     std::array<Vec3, 2> nb{}; // the basal plane's outward (downward) normal
     std::array<float, 2> sx{1.0f, -1.0f};
 };
@@ -558,30 +564,38 @@ NostrilFrame nostril_frame(const std::vector<Vec3>& P, const std::vector<std::ui
     if (!std::isfinite(tip.z) || tip.z < ec.z) return F;
     F.sx = {eye_l.x > cx ? 1.0f : -1.0f, eye_l.x > cx ? -1.0f : 1.0f};
     for (int side = 0; side < 2; ++side) {
-        const Vec3 seed = tip + Vec3{F.sx[std::size_t(side)] * 8.5f, -4.5f, -13.0f} * mm;
-        Vec3 apex{0, -kInf, 0}, nsum{0, 0, 0};
+        const Vec3 seed{cx + F.sx[std::size_t(side)] * 6.5f * mm, tip.y, tip.z - 9.5f * mm};
+        // The lowest skin within 1.5 mm (horizontally) of the seed, no more than 25 mm below the tip.
+        Vec3 base{0, kInf, 0};
+        for (const Vec3& q : P) {
+            const float dx = q.x - seed.x, dz = q.z - seed.z;
+            if (dx * dx + dz * dz < 2.25f * mm * mm && q.y < base.y && q.y > tip.y - 25.0f * mm) base = q;
+        }
+        if (!std::isfinite(base.y)) return F;
+        Vec3 nsum{0, 0, 0};
         for (std::size_t t = 0; t + 2 < welded.size(); t += 3) {
             const Vec3 a = P[welded[t]], b = P[welded[t + 1]], c = P[welded[t + 2]];
             const Vec3 m = (a + b + c) * (1.0f / 3.0f);
-            const Vec3 d = m - seed;
-            if (math::dot(d, d) > 49.0f * mm * mm) continue;
+            const Vec3 d = m - base;
+            if (d.x * d.x + d.z * d.z > 25.0f * mm * mm || std::abs(d.y) > 3.0f * mm) continue;
             const Vec3 n = math::cross(b - a, c - a); // area-weighted
             const float nl = math::length(n);
             if (nl <= 0 || n.y > -0.35f * nl) continue;
             nsum = nsum + n;
-            if (d.x * d.x + d.z * d.z < 12.25f * mm * mm && std::abs(d.y) < 4.0f * mm && m.y > apex.y) apex = m;
         }
-        if (!std::isfinite(apex.y) || math::length(nsum) <= 0) return F;
-        F.c[std::size_t(side)] = apex;
+        if (math::length(nsum) <= 0) return F;
+        F.c[std::size_t(side)] = base;
         F.nb[std::size_t(side)] = math::normalize(nsum);
     }
     F.ok = true;
     return F;
 }
 
-// The nostril's opening: an ellipse in the basal plane, its long axis running back and out from
-// the tip (about 10 x 6 mm, nasal-index norms for an adult nose). Returns the ellipse radius of q
-// (0 at the apex, 1 on the rim) and the axes.
+// The naris: a teardrop in the basal plane, its long axis running back and out from the tip at
+// about 25 degrees to the midline, rounded at the alar base behind and narrowing to the soft
+// triangle in front (half-axes 5.2 x 2.5 mm, widening to 1.3x behind and narrowing to 0.7x in
+// front: a 10-11 x 5-6 mm opening, nasal-index norms for an adult). The vestibule rises through
+// the basal plane and leans slightly back and in toward the septum.
 struct NostrilAxes {
     Vec3 l, b, u;
 };
@@ -589,12 +603,14 @@ NostrilAxes nostril_axes(const NostrilFrame& F, int side) {
     const Vec3 nb = F.nb[std::size_t(side)];
     Vec3 l = Vec3{F.sx[std::size_t(side)] * 0.45f, 0, -1};
     l = math::normalize(l - nb * math::dot(l, nb));
-    // Into the nose: up through the basal plane, then back towards the nasal cavity (the vestibule
-    // turns posteriorly about 8 mm in).
-    // and in towards the septum (the alar wall stays about 3 mm thick).
-    return {l, math::cross(nb, l), math::normalize(nb * -1.0f + Vec3{-0.3f * F.sx[std::size_t(side)], 0, -0.45f})};
+    return {l, math::cross(nb, l), math::normalize(nb * -1.0f + Vec3{-0.12f * F.sx[std::size_t(side)], 0, -0.30f})};
 }
-constexpr float kNostrilLong = 4.8f, kNostrilWide = 2.3f, kNostrilDepth = 5.5f; // mm
+constexpr float kNostrilLong = 5.2f, kNostrilWide = 2.5f, kNostrilDepth = 6.5f; // mm
+// Elliptic radius of a basal-plane offset (la, lb in half-axis units, la > 0 behind): the teardrop.
+float naris_radius(float la, float lb) {
+    const float wide = 1.0f + 0.3f * std::clamp(la, -1.0f, 1.0f);
+    return std::sqrt(la * la + (lb / wide) * (lb / wide));
+}
 
 // Two 1-to-4 passes over the nostril zone (3 -> 1.5 -> 0.75 mm edges), so the carved walls have
 // rings to bend through. Run after the torso passes and before the genital ones, so both
@@ -752,14 +768,15 @@ void carve_nostrils(Asset& a) {
         for (std::uint32_t p = 0; p < a.np; ++p) {
             const Vec3 q = a.pos[p] - c;
             if (math::dot(q, q) > 144.0f * mm * mm) continue;
-            const float h = -math::dot(q, nb); // height above the apex, into the nose
-            if (h > 2.5f * mm || h < -6.0f * mm) continue;
-            const float la = math::dot(q, X.l) / (kNostrilLong * mm), lb = math::dot(q, X.b) / (kNostrilWide * mm);
-            const float r = std::sqrt(la * la + lb * lb);
+            const float h = -math::dot(q, nb); // height above the basal plane, into the nose
+            if (h > 3.0f * mm || h < -3.0f * mm) continue;
+            const float r = naris_radius(math::dot(q, X.l) / (kNostrilLong * mm), math::dot(q, X.b) / (kNostrilWide * mm));
             if (r >= 1.0f || math::dot(pn[p], pn[p]) <= 0) continue;
-            // Not the outside of the ala (faces up and out) or the nose above the dimple.
-            const float facing = smooth((math::dot(math::normalize(pn[p]), nb) - 0.2f) / 0.5f);
-            const float w = smooth((1.0f - r) / 0.5f) * facing * smooth((2.5f * mm - h) / (2.0f * mm));
+            // The basal skin only: not the ala's outside or the tip above the opening.
+            const float facing = smooth((math::dot(math::normalize(pn[p]), nb) + 0.1f) / 0.5f);
+            // Full depth from 0.45 of the radius in: the rim keeps its place and the wall turns
+            // steeply in just inside it, as a real naris's does.
+            const float w = smooth((1.0f - r) / 0.55f) * facing * smooth((3.0f * mm - h) / (2.0f * mm));
             d[p] = d[p] + X.u * (kNostrilDepth * mm * w);
         }
     }
@@ -767,25 +784,40 @@ void carve_nostrils(Asset& a) {
     // meets its walls (the rim, where the field is zero, stays fixed).
     std::vector<char> moved(a.np, 0);
     for (std::uint32_t p = 0; p < a.np; ++p) moved[p] = math::dot(d[p], d[p]) > 0;
-    for (int it = 0; it < 4; ++it) {
-        std::vector<Vec3> acc(a.np, Vec3{0, 0, 0});
-        std::vector<float> cnt(a.np, 0.0f);
-        for (std::size_t t = 0; t + 2 < welded.size(); t += 3)
+    std::vector<std::size_t> zone; // triangles touching a moved position
+    for (std::size_t t = 0; t + 2 < welded.size(); t += 3)
+        if (moved[welded[t]] || moved[welded[t + 1]] || moved[welded[t + 2]]) zone.push_back(t);
+    std::vector<Vec3> acc(a.np, Vec3{0, 0, 0});
+    std::vector<float> cnt(a.np, 0.0f);
+    for (int it = 0; it < 10; ++it) {
+        for (const std::size_t t : zone)
+            for (int e = 0; e < 3; ++e) {
+                const std::uint32_t i = welded[t + std::size_t(e)];
+                acc[i] = Vec3{0, 0, 0}, cnt[i] = 0;
+            }
+        for (const std::size_t t : zone)
             for (int e = 0; e < 3; ++e) {
                 const std::uint32_t i = welded[t + std::size_t(e)], j = welded[t + std::size_t((e + 1) % 3)];
                 if (!moved[i] && !moved[j]) continue;
                 acc[i] = acc[i] + d[j], cnt[i] += 1;
                 acc[j] = acc[j] + d[i], cnt[j] += 1;
             }
-        for (std::uint32_t p = 0; p < a.np; ++p)
-            if (moved[p] && cnt[p] > 0) d[p] = d[p] * 0.5f + acc[p] * (0.5f / cnt[p]);
+        for (const std::size_t t : zone)
+            for (int e = 0; e < 3; ++e) {
+                const std::uint32_t p = welded[t + std::size_t(e)];
+                if (moved[p] && cnt[p] > 0) d[p] = d[p] * 0.5f + acc[p] * (0.5f / cnt[p]), cnt[p] = 0;
+            }
     }
     if (a.reg_offset.size() != a.reg.size()) a.reg_offset.assign(a.reg.size(), Vec3{0, 0, 0});
     for (std::size_t j = 0; j < a.reg.size(); ++j) {
         const Regressor& g = a.reg[j];
         for (std::size_t n = 0; n < g.idx.size(); ++n) a.reg_offset[j] = a.reg_offset[j] + d[g.idx[n]] * g.w[n];
     }
-    for (std::uint32_t p = 0; p < a.np; ++p) a.pos[p] = a.pos[p] + d[p];
+    a.nostril_depth.assign(a.np, 0.0f);
+    for (std::uint32_t p = 0; p < a.np; ++p) {
+        a.nostril_depth[p] = std::clamp(math::length(d[p]) / (kNostrilDepth * mm), 0.0f, 1.0f);
+        a.pos[p] = a.pos[p] + d[p];
+    }
 }
 
 Asset load(bool genitals) {
@@ -4327,6 +4359,11 @@ void detail::mimic_skip_makehuman_feet() { g_skip_makehuman_feet = true; }
 detail::MimicNails detail::mimic_nails(bool genitals) {
     const Asset& a = asset(genitals);
     return {a.nails, a.nail_pos, a.map};
+}
+
+detail::MimicNostrils detail::mimic_nostrils(bool genitals) {
+    const Asset& a = asset(genitals);
+    return {a.nostril_depth, a.map};
 }
 
 } // namespace gamut::anatomy

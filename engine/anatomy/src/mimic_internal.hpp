@@ -31,6 +31,14 @@ struct MimicNails {
 };
 [[nodiscard]] MimicNails mimic_nails(bool genitals = false);
 
+// Nostril vestibules (ADR-1528): each position's depth into the carved naris, 0..1 (render vertex
+// v of a body's skin reads depth[map[v]]; empty if the template could not be carved).
+struct MimicNostrils {
+    std::span<const float> depth;
+    std::span<const std::uint32_t> map;
+};
+[[nodiscard]] MimicNostrils mimic_nostrils(bool genitals = false);
+
 // MakeHuman forefoot transfer (ADR-0647): the rest template the bake reads, i.e. the refined,
 // toe-sculpted position surface before the baked MakeHuman displacements are added (call
 // mimic_skip_makehuman_feet() before the first MIMIC use for that state).

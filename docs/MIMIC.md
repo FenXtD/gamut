@@ -266,7 +266,7 @@ verge. It is **off by default** (`vulva` 0): the groin keeps the scan template's
 majora), `clitoral_hood`, `clitoris`, `anus` and `pigment` (-1 .. 1 each). The defaults follow
 published adult averages (labia majora about 80 mm, labia minora about 42 mm long, glans about
 5 mm, perineum 21-31 mm). In `.gbody` the controls are `genitals.<name>` lines. Bodies with the detail
-on are built on a refined-groin variant of the template (64,738 vertices instead of 57,685), so
+on are built on a refined-groin variant of the template (64,570 vertices instead of 57,517), so
 their topology differs from the same body with it off; bodies without it are unchanged.
 
 ### Render subdivision
@@ -504,10 +504,14 @@ faint melanin speckle, a few small macules and a pinker alar crease. Vellus dens
 the ORM alpha as 1 − fuzz and exported as `KHR_materials_sheen` on the skin. Only the large pores
 survive at 2048².
 
-The nostrils are real cavities (ADR-1511): the template is refined around each nostril and the
-dimple carved up, back and in by up to 5.5 mm at load, so every identity and expression keeps them.
-The review renderer shadows direct light in deep cavities from the baked occlusion (`micro=0`
-turns it off).
+The nostrils are real cavities (ADR-1511, ADR-1528): the template is refined around each nostril
+and a teardrop naris carved into the nasal base at load, so every identity and expression keeps
+them. Each opening is placed from the nose's landmarks, 6.5 mm out from the midline and 9.5 mm
+behind the tip, between the columella and the alar rim (about 10 x 5 mm, rounded behind and
+narrowing toward the tip), and rises up to 6.5 mm into the vestibule. The skin bake darkens the
+vestibule (redder, poreless, its ambient occlusion falling to under a tenth at depth), so the
+openings read as dark from below and from the side. The review renderer also shadows direct light
+in deep cavities from the baked occlusion (`micro=0` turns it off).
 
 ### Limb muscles
 
