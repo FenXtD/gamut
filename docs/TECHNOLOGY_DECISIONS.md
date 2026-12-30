@@ -17752,3 +17752,17 @@ Consequences: Mascara still scales from the new, shorter base. A gap of about a 
 **Evidence:** traffic_tests drive the 30 m quarter bend at 1.5, 3 and 6 m/s². The bend speeds are about 6.1, 8.8 and 12.3 m/s, a 2.02 ratio against the expected \(\sqrt{4} = 2\). On a corner turn, a 12 m/s² car is more than 1.5 times faster than a 1.5 m/s² car, and the slow car stays at its scaled limit.
 
 **Consequences:** Mixed traffic feels varied. Bends are not banked, and the soft IDM approach still lets a fast car be braking in the middle of very short turns.
+
+### ADR-1607: Traffic cars park clear of junctions
+
+**Status:** Accepted
+
+**Context:** Kerb parking (ADR-1439) pulled an arrived car over wherever its destination snapped to, including the last metres before a stop line or the first metres after a junction, where the parked car blocked the turn connectors. KNOWN_LIMITATIONS listed "parks on the shoulder ... even in a junction approach".
+
+**Decision:** When a routed car with `park_offset > 0` gets a destination, `keep_parking_clear` moves its goal on the snapped driving lane. Goals are always on driving lanes, because `nearest_lane` skips connectors. If the lane ends at a signalled junction, the goal goes back to 12 m before the end. If the lane starts at one, the goal goes forward to 12 m past the start. Neither move passes the middle of a short lane. Cars that stop in the lane (`park_offset = 0`) keep the exact goal.
+
+**Alternatives considered:** Parking spaces and kerbside lanes (a bigger data model, still listed). Rejecting such destinations (scripts would have to know the rule).
+
+**Evidence:** traffic_tests send a car to 2 m before a crossroads stop line, where it parks about 12 m back, and to 2 m past the crossroads, where it parks at least 9.5 m from either end. With `park_offset` 0 it stops within 4 m of the line, as before.
+
+**Consequences:** Junctions stay clear of parked cars. Unsignalled two-road corners are not treated as junctions, and there are still no parking spaces.

@@ -133,6 +133,26 @@ float agent_lane_limit(const LaneGraph& g, const TrafficAgentComponent& c, std::
     return std::max(std::min(road, l.curve_speed * curve_scale(c)), 2.0f);
 }
 
+// Parking clear of junctions (ADR-1607): a car that will pull over never parks within
+// kParkClear metres of a signalled junction. Goals are on driving lanes (nearest_lane skips
+// connectors), so a destination inside a junction lands on an approach end or a leaving lane's
+// start: the first moves back to kParkClear before the stop line, the second forward to
+// kParkClear past the junction (never past the middle of a short lane).
+constexpr float kParkClear = 12.0f;
+
+void keep_parking_clear(const LaneGraph& g, std::uint32_t lane, float& distance) {
+    if (lane >= g.lanes.size()) return;
+    const Lane& l = g.lanes[lane];
+    const auto signalled = [&](const std::vector<std::uint32_t>& list) {
+        for (const std::uint32_t n : list)
+            if (n < g.lanes.size() && g.lanes[n].signal != kNone) return true;
+        return false;
+    };
+    const float half = 0.5f * l.length;
+    if (signalled(l.next) && distance > l.length - kParkClear) distance = std::max(l.length - kParkClear, half);
+    if (signalled(l.prev) && distance < kParkClear) distance = std::min(kParkClear, half);
+}
+
 struct Incident {
     std::uint32_t road;
     Vec3 out; // horizontal unit direction from the node along the road
@@ -1252,6 +1272,7 @@ void update_traffic(scene::Scene& scene, float dt) {
             float gs = 0;
             c.goal_lane = g.nearest_lane(c.destination, &gs);
             c.goal_distance = gs;
+            if (c.park_offset > 0) keep_parking_clear(g, c.goal_lane, c.goal_distance);
             c.goal_for = c.destination;
             c.arrived = false;
             c.next = kNone; // re-plan

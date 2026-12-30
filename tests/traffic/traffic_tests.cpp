@@ -1296,3 +1296,56 @@ TEST_CASE("traffic: each car's lateral acceleration sets its bend and turn speed
     CHECK(t_fast > t_slow * 1.5f);
     // (No upper bound for the fast car: on a corner this short, the IDM approach is still braking at the midpoint.)
 }
+
+TEST_CASE("traffic: a car that pulls over parks clear of junctions (ADR-1607)") {
+    const RoadNetwork net = grid_network(3, 3, 150.0f, 1);
+    auto park = [&](bool in_junction, float park_offset) {
+        scene::Scene s;
+        register_components();
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(net)));
+        const LaneGraph& g = *traffic_graph(s);
+        std::uint32_t start = kNone; // a lane arriving at the centre crossroads
+        for (std::uint32_t i = 0; i < g.lanes.size() && start == kNone; ++i)
+            if (!g.lanes[i].connector && g.lanes[i].node == 4) start = i;
+        REQUIRE(start != kNone);
+        const scene::Entity e = s.create("Taxi");
+        TrafficAgentComponent c;
+        c.lane = start;
+        c.distance = 10.0f;
+        c.route = true;
+        c.avoid_traffic = false;
+        // A leaving lane's start (just past the crossroads) or the approach's last 2 m.
+        const std::uint32_t leave = g.lanes[g.lanes[start].next[0]].next[0];
+        c.destination = in_junction ? g.point_at(leave, 2.0f) : g.point_at(start, g.lanes[start].length - 2.0f);
+        c.park_offset = park_offset;
+        s.world().add<TrafficAgentComponent>(e, c);
+        const auto* a = s.world().get<TrafficAgentComponent>(e);
+        for (int f = 0; f < 30 * 90 && !a->arrived; ++f) update_traffic(s, kDt);
+        CAPTURE(park_offset);
+        CAPTURE(a->lane);
+        CAPTURE(a->distance);
+        CAPTURE(a->goal_lane);
+        CAPTURE(a->goal_distance);
+        CAPTURE(a->speed);
+        REQUIRE(a->arrived);
+        struct Out {
+            bool connector;
+            float to_end, from_start;
+        };
+        const Lane& l = g.lanes[a->lane];
+        return Out{l.connector, l.length - a->distance, a->distance};
+    };
+    // 2 m before the stop line: it parks about 12 m back instead.
+    const auto approach = park(false, 1.75f);
+    CHECK_FALSE(approach.connector);
+    CHECK(approach.to_end > 10.0f);
+    CHECK(approach.to_end < 14.5f);
+    // In the middle of the crossroads (goals snap to driving lanes, here the end of an approach
+    // or the start of a road leaving it): it parks at least about 12 m from the junction.
+    const auto inside = park(true, 1.75f);
+    CHECK_FALSE(inside.connector);
+    CHECK(std::min(inside.to_end, inside.from_start) > 9.5f);
+    // park_offset 0 stops where it was sent, in the lane (as before ADR-1607).
+    const auto in_lane = park(false, 0.0f);
+    CHECK(in_lane.to_end < 4.0f);
+}

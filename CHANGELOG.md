@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Routed traffic cars that pull over no longer park in junction approaches or exits: the stop moves 12 m clear of signalled junctions (ADR-1607).
 - `TrafficAgent.lateral_accel` sets how fast each car takes bends and junction turns; the curve speeds scale with its square root (ADR-1606).
 - Traffic lane arrows: a `.vroads` road's `arrows` and `arrows_back` list each lane's allowed moves (`l`, `s`, `r`, `u`) at junctions, overriding the fixed turn-lane rule and allowing U-turns there (ADR-1605).
 - Script API 1.15: `data.peek(path, key)` returns the shared, read-only data-table row without copying it, and `data.value(path, key, column)` returns one cell (ADR-1604).

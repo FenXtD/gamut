@@ -237,6 +237,8 @@ struct TrafficAgentComponent {
     // Kerb parking (ADR-1439): on arrival the car pulls over this far sideways from the kerb
     // lane's centre (plus a lane width per lane further in) over 2.5 s, then stops taking part
     // in traffic, so cars behind drive past. 0 = stop in the lane, holding up the cars behind.
+    // A car that pulls over never parks in a junction or within 12 m of a signalled stop line:
+    // its stop moves just past or just before (ADR-1607).
     float park_offset{1.75f};
     // Runtime
     std::uint32_t lane{kNone};
