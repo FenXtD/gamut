@@ -16905,5 +16905,19 @@ Alternatives considered: A separate AI overlay pass in the player. That would du
 
 Evidence: tests/export/dev_console_tests.cpp "ai.debug_draw gathers perception sight cones (ADR-1555)" checks that nothing is drawn without perceivers or with the flag off, and that a perceiver's cone arc and edges are drawn with the flag on.
 
-Consequences: Like the collider and navmesh drawing, the AI lines show in 3D views only and draw through walls.
+Consequences: The AI lines share the collider and navmesh overlay and its line cap (see ADR-1556 for 2D views and depth).
+
+### ADR-1556: Player debug lines in 2D views
+
+Status: Accepted
+
+Context: The player's `physics.debug_draw`, `nav.debug_draw` and `ai.debug_draw` lines (ADR-1545, ADR-1555) were only handed to the 3D renderer through `SceneViewOptions::overlay_3d`, so they did not show in 2D games. Yet `physics::collider_lines` already emits 2D collider, one-way arrow, chain-side and 2D joint lines on the XY plane. KNOWN_LIMITATIONS also said the 3D lines draw through walls. That was wrong: the `debug_lines` pipeline depth-tests with LessEqual against the scene depth, and the lines are drawn inside the forward pass after the blended geometry.
+
+Decision: The player also sets `overlay_2d` whenever any of the three cvars is on. It gathers the same lines with `debug_draw_lines` and draws each one as a `SpriteBatch::draw_line` on XY. Each line is 1.5 pixels wide, worked out from the batch's visible world height and the frame height, on the highest sprite layer so it sits above every sprite. The incorrect "draws through walls" note is removed.
+
+Alternatives considered: A dedicated 2D line pipeline. `draw_line` already batches quads with the sprites, and debug line counts are small in 2D scenes.
+
+Evidence: gamut_player builds with -Werror, and the reference scenes run with `+set physics.debug_draw 1 +set ai.debug_draw 1`. The 2D colliders' lines come from `collider_lines`, which is covered by the physics tests and the ADR-1545 dev console test. The depth state is in engine/render/src/scene_renderer.cpp (`lines.depth_test = true`, `CompareOp::LessEqual`).
+
+Consequences: 2D views draw navmesh and AI lines on XY as well. Those systems work on XZ, so in a 2D game the lines show only what the 3D systems would see.
 

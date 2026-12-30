@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Player: collider, navmesh and AI debug lines also draw in 2D games (ADR-1556).
 - Player: `ai.debug_draw` draws AI sight cones, target lines, heard noises and environment queries over the 3D view (ADR-1555).
 - Hiding an entity in Studio now also hides its lights, particles, terrain, tilemaps and hair. Terrain, Tilemap and ParticleEmitter gain a `visible` option that stops drawing while colliders and simulation carry on (ADR-1554).
 - Orthographic game cameras in 3D: a Camera's "3D Scene" option (`ortho_3d`) draws the 3D scene with a parallel projection for isometric and top-down games instead of switching to the 2D sprite view; imported orthographic cameras use it and can become primary (ADR-1553).

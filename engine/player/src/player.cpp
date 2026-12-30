@@ -45,6 +45,7 @@
 #include "gamut/script/script.hpp"
 #include "gamut/core/cvar.hpp"
 #include "gamut/player/dev_console.hpp"
+#include "gamut/render/sprite_batch.hpp"
 #include "gamut/ui/ui.hpp"
 
 #if defined(__EMSCRIPTEN__)
@@ -1284,6 +1285,15 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 debug_lines.clear();
                 (void)player::debug_draw_lines(scene, draw_colliders, draw_navmesh, debug_lines, &(*physics_world)->mesh_cache(), draw_ai);
                 for (const physics::DebugLine& l : debug_lines) r.line(l.a, l.b, l.color);
+            };
+            // ADR-1556: 2D views draw the same lines on the XY plane (2D colliders live there),
+            // about 1.5 pixels wide, above every sprite layer.
+            view_options.overlay_2d = [&](render::SpriteBatch& b) {
+                debug_lines.clear();
+                (void)player::debug_draw_lines(scene, draw_colliders, draw_navmesh, debug_lines, &(*physics_world)->mesh_cache(), draw_ai);
+                const float px = (b.view_max().y - b.view_min().y) / static_cast<float>(std::max<std::uint32_t>(fh, 1u));
+                for (const physics::DebugLine& l : debug_lines)
+                    b.draw_line({l.a.x, l.a.y}, {l.b.x, l.b.y}, 1.5f * px, l.color, std::numeric_limits<std::int32_t>::max());
             };
         }
         auto rendered = view->render(cmd, scene, cache, frame, fw, fh, view_options);
