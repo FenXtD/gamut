@@ -898,6 +898,7 @@ void register_components() {
             .field(&UiTextComponent::shadow_offset, "shadow_offset", {.speed = 0.25f})
             .field(&UiTextComponent::font, "font", {.tooltip = "Font asset path under assets/ (.ttf/.otf); empty = built-in"})
             .field(&UiTextComponent::rich, "rich", {.tooltip = "Markup: <b>bold</b>, <i>italic</i>, <u>underline</u>, <s>strike</s>, <color=#ff8800>colour</color>, <link=id>clickable</link> (on_link_clicked)"})
+            .field(&UiTextComponent::link_hover, "link_hover", {.label = "Link Hover", .tooltip = "Fill behind a <link> while the pointer is over it; alpha 0 = none"})
             .enumeration(&UiTextComponent::direction, "direction", {"auto", "ltr", "rtl"})
             .commit();
         scene::Schema<UiButtonComponent>("UiButton", "UI")
@@ -1680,6 +1681,14 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
             d.rich = txt->rich;
             d.direction = txt->direction;
             d.opacity = st->opacity;
+            // Hover fill behind each line of the link under the pointer (ADR-1616), from the
+            // last frame's spans, drawn before the text so the glyphs stay on top.
+            if (txt->rich && txt->link_hover.a > 0 && f.hover_link.text == e)
+                for (const LinkSpan& l : f.links)
+                    if (l.text == e && l.id == f.hover_link.id) {
+                        const float pad = 2.0f * st->scale;
+                        rect_item({l.rect.x - pad, l.rect.y, l.rect.w + 2 * pad, l.rect.h}, txt->link_hover, 3.0f * st->scale, math::Color{0, 0, 0, 0}, 0.0f);
+                    }
             if (d.color.a > 0 || d.rich) out.push_back(std::move(d));
             // Focus ring around each line of the focused link (ADR-1461), from the last frame's spans.
             if (txt->rich && f.focus_link.text == e)

@@ -126,6 +126,9 @@ struct UiTextComponent {
     // `on_link_clicked(text, id)` to scripts on the text and its ancestors. Links are not styled
     // by themselves; wrap them in <u> or <color> to show them. Unknown tags stay literal.
     bool rich{false};
+    // Fill drawn behind each line of the link under the pointer (ADR-1616), rounded and with
+    // the text's opacity; alpha 0 = no hover look.
+    math::Color link_hover{1, 1, 1, 0.18f};
     TextDirection direction{TextDirection::Auto};
 };
 

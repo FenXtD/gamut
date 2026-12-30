@@ -17877,3 +17877,17 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 **Evidence:** A behaviour test uses Auto Advance of 0.5 s and a 1.5 s WAV. The voiced line is still shown after 1 s and has moved on after 1.6 s. A plain line and a line whose clip is missing then move on after 0.5 s. The rest of the script suite passes, including the ADR-1337 Auto Advance test and the voice lip-sync test.
 
 **Consequences:** Voiced narration plays in full under Auto Advance. Lines still do not wait according to their text length, and Auto Advance never picks a choice.
+
+### ADR-1616: Hover fill for rich-text links
+
+**Status:** Accepted
+
+**Context:** Rich-text `<link>` spans (ADR-1458) track the link under the pointer (ADR-1461). On a canvas with keyboard navigation, hovering focuses the link and draws the focus ring. On any other canvas, nothing showed the player that a span could be clicked until they clicked it.
+
+**Decision:** `UiTextComponent::link_hover` (Link Hover, a colour, faint white `{1,1,1,0.18}` by default, alpha 0 for none) is drawn as a rounded fill rectangle behind each line of the hovered link. The rectangles come from the spans the renderer reported in the last frame, the same ones the focus ring uses, padded 2 px sideways and scaled with the element. They are queued before the text item so the glyphs are drawn on top, and they take the element's opacity.
+
+**Alternatives considered:** Recolouring the link's glyphs on hover would mean re-shaping the text with a style override inside the layout cache, which is keyed by markup, for a single frame of hover. Underlining on hover would conflict with links that are already underlined. Leaving hover looks to scripts through `ui.hovered_link()` works, but every game would have to write it.
+
+**Evidence:** A gameui test sets spans for a two-line link and a one-line link. It checks that there is no fill with the pointer away, two fills while over the two-line link, one over the other link, and none when the alpha is 0 or the pointer leaves. Every fill is queued before the text item and has no border. The schema exposes `link_hover`. The ADR-1461 navigation test, which counts focus rings, still passes.
+
+**Consequences:** Links read as clickable on every canvas. The text colour does not change on hover, and the fill follows last frame's spans, so it is one frame behind a moving layout, as the focus ring is.

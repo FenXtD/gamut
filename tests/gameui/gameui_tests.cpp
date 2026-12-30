@@ -343,6 +343,56 @@ TEST_CASE("ui: clicking a rich-text link sends a Link event, ahead of the button
     CHECK(link_at(s, {300, 130}) == nullptr);
 }
 
+TEST_CASE("ui: the link under the pointer gets a hover fill behind its lines (ADR-1616)") {
+    register_components();
+    Scene s;
+    const Entity c = canvas(s);
+    const Entity label = element(s, c, "Terms", corner({0, 0}, {0, 0}, {100, 120}, {400, 60}));
+    auto& t = s.world().add<UiTextComponent>(label);
+    t.rich = true;
+    t.text = "Read the <link=terms>terms</link> and <link=privacy>privacy</link> notes";
+    gameplay::ManualInput in;
+    in.set_mouse_position({-100, -100});
+    update(s, &in);
+    set_link_spans(s, {{label, "terms", {200, 120, 50, 30}}, {label, "terms", {100, 150, 30, 30}}, {label, "privacy", {170, 150, 70, 30}}});
+    const auto fills = [&]() {
+        layout(s);
+        std::vector<DrawItem> items;
+        build_draw_list(s, items);
+        int n = 0;
+        bool before_text = true, text_seen = false;
+        for (const DrawItem& d : items) {
+            if (d.entity != label) continue;
+            if (d.kind == DrawItem::Kind::Text) text_seen = true;
+            if (d.kind == DrawItem::Kind::Rect && d.color.a > 0) {
+                ++n;
+                before_text = before_text && !text_seen;
+                CHECK(d.border_width == 0.0f);
+            }
+        }
+        CHECK(before_text); // glyphs stay on top
+        return n;
+    };
+    CHECK(fills() == 0);
+    in.end_frame();
+    in.set_mouse_position({210, 130}); // over the first line of "terms"
+    update(s, &in);
+    REQUIRE(hovered_link(s) == LinkRef{label, "terms"});
+    CHECK(fills() == 2); // both lines of the link
+    in.end_frame();
+    in.set_mouse_position({200, 160}); // "privacy"
+    update(s, &in);
+    CHECK(fills() == 1);
+    s.world().get<UiTextComponent>(label)->link_hover.a = 0; // turned off
+    CHECK(fills() == 0);
+    s.world().get<UiTextComponent>(label)->link_hover.a = 0.3f;
+    in.end_frame();
+    in.set_mouse_position({150, 70}); // off every link
+    update(s, &in);
+    CHECK(fills() == 0);
+    CHECK(scene::find_schema("UiText")->field("link_hover") != nullptr);
+}
+
 TEST_CASE("ui: keyboard navigation stops on rich-text links and Enter follows them (ADR-1461)") {
     register_components();
     Scene s;
