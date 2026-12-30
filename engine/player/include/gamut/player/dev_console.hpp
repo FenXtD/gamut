@@ -14,6 +14,7 @@
 #include "gamut/core/log.hpp"
 
 #include "gamut/core/math.hpp"
+#include "gamut/rhi/rhi.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -159,6 +160,24 @@ void draw_dev_console(ImDrawList* dl, DevConsole& console, float width, float he
 // when it has no extension. Names with path separators, ".." or characters that are not
 // portable in file names are refused, so a console line cannot write outside `dir`.
 [[nodiscard]] Result<fs::Path> screenshot_path(const fs::Path& dir, std::string_view name);
+
+// GPU time of the newest frame whose pass timings have all come back (ADR-1559), for `stats` with
+// `r.gpu_timing` on. Timings arrive 1-3 frames late, grouped by GpuPassTiming::frame; a frame
+// counts as complete once a later frame's first timing arrives.
+class GpuFrameTimes {
+public:
+    void add(std::span<const rhi::GpuPassTiming> timings);
+    [[nodiscard]] bool has_frame() const noexcept { return last_frame_ != 0; }
+    [[nodiscard]] double total_ms() const noexcept { return last_total_; }
+    // "GPU 4.2 ms (opaque 2.1, shadows 1.0, bloom 0.5)": the `top` slowest labels (passes with
+    // the same label are summed); "GPU timing pending" before the first complete frame.
+    [[nodiscard]] std::string summary(std::size_t top = 3) const;
+
+private:
+    std::uint64_t frame_{0}, last_frame_{0};
+    std::vector<std::pair<std::string, double>> passes_, last_passes_;
+    double last_total_{0};
+};
 
 // True when an `audio.volume.<bus>` variable holding `var` no longer matches the engine's bus
 // volume `engine` (a game script changed it, ADR-1558); values within 1e-4 count as equal.

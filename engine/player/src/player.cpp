@@ -692,11 +692,18 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         // GPU pass times in the --profile report where the build and device have timestamps (ADR-0500).
         dev->set_gpu_timing(true);
     }
+    // ADR-1559: the newest complete frame's GPU pass times for `stats` while r.gpu_timing is on.
+    player::GpuFrameTimes gpu_times;
+    bool gpu_timing_cvar = false;
     const auto profile_frame = [&] {
-        if (!frame_profiler) return;
-        if (dev && dev->gpu_timing())
-            for (const rhi::GpuPassTiming& t : dev->take_gpu_timings()) frame_profiler->gpu_pass(t.label, t.ms);
-        frame_profiler->frame();
+        if (!frame_profiler && !gpu_timing_cvar) return;
+        if (dev && dev->gpu_timing()) {
+            const std::vector<rhi::GpuPassTiming> timings = dev->take_gpu_timings();
+            if (frame_profiler)
+                for (const rhi::GpuPassTiming& t : timings) frame_profiler->gpu_pass(t.label, t.ms);
+            gpu_times.add(timings);
+        }
+        if (frame_profiler) frame_profiler->frame();
     };
     // Engine counters appended to a frame report: the --profile file and the live link (ADR-0964).
     const auto add_profile_counters = [&](profiler::FrameReport& r) {
@@ -781,7 +788,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         }
         if (!device) return make_error(ErrorCode::DeviceError, reason + "; recreating the device failed: " + create_error);
         dev = device.get();
-        if (frame_profiler) dev->set_gpu_timing(true);
+        if (frame_profiler || gpu_timing_cvar) dev->set_gpu_timing(true);
         // GLES needs an OpenGL window; switching between GLES and Vulkan/Metal would need a new window.
         if ((dev->capabilities().backend == rhi::Backend::GLES) != wd.opengl)
             return make_error(ErrorCode::DeviceError, reason + "; the new device uses a different graphics API");
@@ -867,6 +874,18 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // ADR-1555: perception sight cones and target lines.
     const cvar::Var* ai_debug = cvars.add_bool("ai.debug_draw", false, "draw AI sight cones and target lines over the 3D view").value_or(nullptr);
     if (ai_debug) cvar_scope.names.emplace_back("ai.debug_draw");
+    // ADR-1559: GPU pass timestamps for `stats` (the --profile report turns them on by itself).
+    if (cvars.add_bool("r.gpu_timing", false, "time GPU passes for the stats command").value_or(nullptr)) {
+        cvar_scope.names.emplace_back("r.gpu_timing");
+        cvars.on_change("r.gpu_timing", [&](const cvar::Var& var) {
+            gpu_timing_cvar = var.get_bool();
+            if (dev) {
+                (void)dev->set_gpu_timing(gpu_timing_cvar || frame_profiler.has_value());
+                if (!dev->gpu_timing()) (void)dev->take_gpu_timings();
+            }
+            if (!gpu_timing_cvar) gpu_times = {};
+        });
+    }
     std::vector<physics::DebugLine> debug_lines;
     // ADR-1538: the renderer's debug views (wireframe, overdraw, LOD colours...), applied between
     // frames and kept across quality changes.
@@ -946,12 +965,21 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         hooks.set_gravity = [w = physics_world->get()](math::Vec3 g) { w->set_gravity(g); };
         hooks.gravity_2d = [w = physics_world->get()] { return w->gravity_2d(); };
         hooks.set_gravity_2d = [w = physics_world->get()](math::Vec2 g) { w->set_gravity_2d(g); };
-        hooks.stats = [&scene, &report] {
+        hooks.stats = [&scene, &report, &dev, &gpu_times, &gpu_timing_cvar] {
             const auto& g = gameplay::graphics_settings(scene);
             const memory::ProcessMemory mem = memory::process_memory(); // ADR-1200
-            return std::format("{:.0f} fps, frame {}, {} entities, quality {} at {:.0f}% scale, memory {} (peak {})", g.fps,
-                               report.frames, scene.world().alive_count(), g.quality, g.render_scale * 100.0f,
-                               memory::format_megabytes(mem.resident_bytes), memory::format_megabytes(mem.peak_resident_bytes));
+            std::string s = std::format("{:.0f} fps, frame {}, {} entities, quality {} at {:.0f}% scale, memory {} (peak {})", g.fps,
+                                        report.frames, scene.world().alive_count(), g.quality, g.render_scale * 100.0f,
+                                        memory::format_megabytes(mem.resident_bytes), memory::format_megabytes(mem.peak_resident_bytes));
+            // ADR-1559: GPU memory the device allocated, and pass times with r.gpu_timing on.
+            if (dev) {
+                const rhi::DeviceStats ds = dev->stats();
+                s += std::format(", GPU memory {} ({} textures, {} buffers)", memory::format_megabytes(ds.texture_bytes + ds.buffer_bytes),
+                                 memory::format_megabytes(ds.texture_bytes), memory::format_megabytes(ds.buffer_bytes));
+                if (gpu_timing_cvar && dev->gpu_timing()) s += ", " + gpu_times.summary();
+                else if (gpu_timing_cvar) s += ", GPU timing unavailable on this device";
+            }
+            return s;
         };
         for (auto& n : player::register_game_commands(cvars, std::move(hooks))) cvar_scope.names.push_back(std::move(n));
     }

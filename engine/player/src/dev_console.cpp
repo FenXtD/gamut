@@ -615,6 +615,35 @@ Result<json::Value> parse_scene_params(std::span<const std::string> words) {
     return json::Value{std::move(out)};
 }
 
+void GpuFrameTimes::add(std::span<const rhi::GpuPassTiming> timings) {
+    for (const rhi::GpuPassTiming& t : timings) {
+        if (t.frame < frame_) continue; // a straggler of a frame already summed
+        if (t.frame > frame_) {
+            if (frame_ != 0 && !passes_.empty()) {
+                last_frame_ = frame_;
+                last_passes_ = std::move(passes_);
+                last_total_ = 0;
+                for (const auto& p : last_passes_) last_total_ += p.second;
+            }
+            passes_.clear();
+            frame_ = t.frame;
+        }
+        const auto it = std::find_if(passes_.begin(), passes_.end(), [&](const auto& p) { return p.first == t.label; });
+        if (it != passes_.end()) it->second += t.ms;
+        else passes_.emplace_back(t.label, t.ms);
+    }
+}
+
+std::string GpuFrameTimes::summary(std::size_t top) const {
+    if (!has_frame()) return "GPU timing pending";
+    std::vector<std::pair<std::string, double>> p = last_passes_;
+    std::sort(p.begin(), p.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    std::string s = std::format("GPU {:.1f} ms", last_total_);
+    for (std::size_t i = 0; i < std::min(top, p.size()); ++i) s += std::format("{}{} {:.1f}", i == 0 ? " (" : ", ", p[i].first, p[i].second);
+    if (top > 0 && !p.empty()) s += ")";
+    return s;
+}
+
 Result<ScreenshotRequest> parse_screenshot_args(std::span<const std::string> args) {
     ScreenshotRequest r;
     bool named = false, scaled = false;

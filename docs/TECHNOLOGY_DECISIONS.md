@@ -16949,3 +16949,17 @@ Evidence: tests/export/dev_console_tests.cpp "audio.volume variables follow scri
 
 Consequences: The console's volume values lag a script change by at most one frame.
 
+### ADR-1559: GPU memory and GPU pass times in `stats`
+
+Status: Accepted
+
+Context: `stats` (ADR-1054, ADR-1200) printed CPU-side numbers only. When a game runs slowly on weak hardware, the first question is whether it is GPU-bound and which pass costs most, and the only way to answer it was a `--profile` run. The device already counts its texture and buffer bytes (`DeviceStats`) and can time passes with timestamp queries (ADR-0500).
+
+Decision: `stats` appends the device's GPU memory, as the total plus its texture and buffer parts. A new `r.gpu_timing` bool turns on device pass timing (it stays on while a frame profiler is running). Each frame the player takes the timings once and feeds both the frame profiler and a `player::GpuFrameTimes`. That class groups the timings by submitted frame, treats a frame as complete when a later frame's timing arrives, and ignores stragglers. `stats` then prints the last complete frame's total and its three slowest labels, with passes of the same label summed. Devices without timestamps say so.
+
+Alternatives considered: Timing passes all the time. That adds a fence per submit with a window (ADR-0500), a cost a weak machine should not pay unasked.
+
+Evidence: tests/export/dev_console_tests.cpp "stats GPU frame times (ADR-1559)" covers the frame grouping, stragglers, label merging and the summary text. The reference scenes run with `+set r.gpu_timing 1`, and the whole export suite passes.
+
+Consequences: GPU memory counts only what Gamut allocated through the RHI; it is not the driver's own figure. Per-system CPU memory is still not broken down.
+

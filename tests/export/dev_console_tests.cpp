@@ -579,3 +579,18 @@ TEST_CASE("dev console: audio.volume variables follow script changes (ADR-1558)"
     CHECK_FALSE(player::volume_var_stale(r.find("audio.volume.music")->get_float(), 0.3f));
 }
 
+TEST_CASE("dev console: stats GPU frame times (ADR-1559)") {
+    player::GpuFrameTimes g;
+    CHECK_FALSE(g.has_frame());
+    CHECK(g.summary() == "GPU timing pending");
+    const std::vector<rhi::GpuPassTiming> f1{{"opaque", 2.0, 5}, {"shadows", 1.0, 5}, {"opaque", 0.5, 5}};
+    g.add(f1);
+    CHECK_FALSE(g.has_frame()); // frame 5 may still be arriving
+    const std::vector<rhi::GpuPassTiming> f2{{"bloom", 0.25, 6}, {"opaque", 9.0, 4}};
+    g.add(f2);
+    REQUIRE(g.has_frame());
+    CHECK(g.total_ms() == doctest::Approx(3.5)); // the frame-4 straggler is ignored
+    CHECK(g.summary(2) == "GPU 3.5 ms (opaque 2.5, shadows 1.0)");
+    CHECK(g.summary(0) == "GPU 3.5 ms");
+}
+
