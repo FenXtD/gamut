@@ -16593,3 +16593,40 @@ Evidence: `sprite atlas: Aseprite split layers give one clip per layer and tag (
 
 Consequences: Layered characters exported from Aseprite play each layer as its own clip, so separate Sprites can stack them. Layer groups, opacity and blend modes are still ignored and custom filename formats without "(Layer) N" are not split.
 
+
+### ADR-1540: MIMIC scalp hairline evaluated exactly, with the real ear and nape
+
+Status: Accepted
+
+Context: The scalp mask was computed per skin vertex and interpolated across triangles. The
+skull's mesh is about 15 mm per vertex, so the hairline drew as a blocky staircase and the
+temples, the sides and the nape lost hair wherever a corner fell outside it. Two measurements
+were also wrong. The ear top was taken from the most lateral skin in the ear band, which on
+broad heads includes the temples, and landed about 25 mm above the real ear. The ear exclusion
+ellipse was large enough to shave the skull 35 mm up the side of the head. The nape's hair grows
+on skin skinned to the neck, which the Head-weight test excluded, so the hair stopped at the
+occiput.
+
+Decision: The mask is evaluated at the exact point: per texel in the skin bake, per root when
+cards are planted, and per triangle at its corners, edge midpoints and centre to decide which
+triangles can carry roots (`detail::mimic_scalp_sampler`). The ear is found as the dense mesh
+at the side of the head (at least five neighbours within 4 mm), which gives its centre, top and
+half-height; the exclusion ellipse is the ear's own size. The hairline knots behind the ear and
+at the back are lowered to the mastoid and to a nape a little below the earlobes, and
+neck-skinned skin behind and below the occiput counts as scalp. Card roots stay at least about
+12 mm clear of the ear, whose folds are finer than the 5 mm collision field and flung nearby
+cards out sideways; the baked scalp tone and painted hairline hairs cover that band.
+
+Alternatives considered: Refining the scalp mesh (more vertices on every body for one mask);
+taking the ear out of the collision field (tried: the ear then poked through the hair and the
+cards above it kinked).
+
+Evidence: `mimic_look` side and back views with the hair hidden show a smooth hairline that
+wraps the ear and reaches the nape on athletic_female, slim_male, heavy_male, slim_female and
+heavy_female; the ponytail's side above the ear is free of splayed cards. The crop test's lowest
+point now allows the nape (120 mm below the eyes instead of 90). `gamut_anatomy_tests` hair,
+scalp and groom cases pass.
+
+Consequences: Hair covers more of the side and back of the head, so card counts rise slightly.
+The ear measurement relies on the template's dense ear mesh; bodies without it fall back to
+the old lateral-extreme estimate.

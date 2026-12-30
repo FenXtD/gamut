@@ -21,6 +21,7 @@
 // rests on the back and shoulders.
 #include "gamut/anatomy/mimic.hpp"
 #include "hair_internal.hpp"
+#include "mimic_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -107,6 +108,7 @@ struct ScalpModel {
     float ear_x{0};    // |x| beyond which a vertex near the ear band is ear (metres from the centre)
     float ear_top_mm{0}; // top of the ear above the eye line (head mm)
     float ear_cy{0}, ear_cz{0}, ear_maxx{0}; // ear centre (head mm) and lateral extreme
+    float ear_ry{31.0f};                      // ear half-height (head mm)
 };
 
 ScalpModel scalp_model(const Body& body, const Frame& F) {
@@ -145,17 +147,37 @@ ScalpModel scalp_model(const Body& body, const Frame& F) {
     S.ear_x = (maxx - 9.0f) * mm;
     S.ear_top_mm = top;
     S.ear_maxx = maxx;
-    double sy = 0, sz = 0;
-    int cnt = 0;
+    // ADR-1540: the ear is the dense mesh at the side of the head (vertices a few mm apart; the
+    // skull around it is ~15 mm per vertex). The lateral extreme alone also took the temples,
+    // which are as wide as the ear on broad heads, and put the ear top 25 mm too high.
+    std::vector<Vec3> side;
     for (std::uint32_t v = 0; v < nr; ++v) {
         const Vec3 q = (body.positions[v] - F.eyes) / mm;
-        if (q.y < -45.0f || q.y > 30.0f || q.z < -75.0f || q.z > 5.0f || std::abs(q.x) < maxx - 6.0f) continue;
-        sy += q.y, sz += q.z, ++cnt;
+        if (q.y < -60.0f || q.y > 40.0f || q.z < -110.0f || q.z > 5.0f || std::abs(q.x) < maxx - 14.0f) continue;
+        side.push_back(Vec3{std::abs(q.x), q.y, q.z});
     }
-    if (cnt) S.ear_cy = float(sy / cnt), S.ear_cz = float(sz / cnt);
-    // The ear top (~30 mm above its centre) sets the hairline over the ear; the temples can be as
-    // wide as the ear, so the band maximum alone is not the ear.
-    S.ear_top_mm = std::min(top, S.ear_cy + 30.0f);
+    double sy = 0, sz = 0;
+    int cnt = 0;
+    float etop = -1e9f;
+    for (const Vec3& a : side) {
+        int near = 0;
+        for (const Vec3& c : side) near += math::length(c - a) < 4.0f;
+        if (near < 6) continue; // itself and at least five neighbours within 4 mm
+        sy += a.y, sz += a.z, ++cnt, etop = std::max(etop, a.y);
+    }
+    if (cnt > 20) {
+        S.ear_cy = float(sy / cnt), S.ear_cz = float(sz / cnt);
+        S.ear_top_mm = etop;
+        S.ear_ry = std::max(31.0f, etop - S.ear_cy + 3.0f);
+    } else {
+        for (std::uint32_t v = 0; v < nr; ++v) {
+            const Vec3 q = (body.positions[v] - F.eyes) / mm;
+            if (q.y < -45.0f || q.y > 30.0f || q.z < -75.0f || q.z > 5.0f || std::abs(q.x) < maxx - 6.0f) continue;
+            sy += q.y, sz += q.z, ++cnt;
+        }
+        if (cnt) S.ear_cy = float(sy / cnt), S.ear_cz = float(sz / cnt);
+        S.ear_top_mm = std::min(top, S.ear_cy + 30.0f);
+    }
     S.ear_top = elev(F.eyes + Vec3{maxx * mm, S.ear_top_mm * mm, S.ear_cz * mm});
     return S;
 }
@@ -171,8 +193,8 @@ float hairline(const ScalpModel& S, float a, const HairShape& g) {
     // turns down in front of the ear into the sideburn, wraps over the ear and descends to the nape.
     const K k[] = {{0, S.forehead},       {24, S.forehead - 1},  {38, S.forehead - 5},  {50, S.forehead - 14},
                    {58, S.ear_top + 6},    {66, S.ear_top - 22},  {74, S.ear_top - 32},  {82, S.ear_top - 28},
-                   {88, S.ear_top + 2},    {112, S.ear_top + 4},  {128, S.ear_top - 10}, {150, S.ear_top - 34},
-                   {180, S.ear_top - 44}};
+                   {88, S.ear_top - 2},    {100, S.ear_top - 10}, {112, S.ear_top - 24}, {128, S.ear_top - 38},
+                   {150, S.ear_top - 50},  {180, S.ear_top - 56}};
     float e = k[std::size(k) - 1].e;
     for (std::size_t i = 1; i < std::size(k); ++i)
         if (a <= k[i].a) {
@@ -208,9 +230,11 @@ float mask_at(const ScalpModel& S, const Frame& F, Vec3 p, const HairShape& g) {
     float m = smooth(h - 1.0f, h + 5.0f, el);
     // Ears and the face in front of the sideburns never grow scalp hair.
     const Vec3 q = (p - F.eyes) / F.mm;
-    if (std::abs(q.x) > S.ear_maxx - 16.0f) { // the ear: an ellipse around its measured centre
-        const float ey = (q.y - S.ear_cy) / 34.0f, ez = (q.z - S.ear_cz) / 22.0f;
-        m *= smooth(0.85f, 1.15f, std::sqrt(ey * ey + ez * ez));
+    if (std::abs(q.x) > S.ear_maxx - 12.0f) { // the ear: an ellipse around its measured centre
+        // ADR-1540: the ear's own size (about 60 x 35 mm); the wider ellipse it replaced also
+        // shaved the skull above and behind the ear, 35 mm up the side of the head.
+        const float ey = (q.y - S.ear_cy) / S.ear_ry, ez = (q.z - S.ear_cz) / 18.0f;
+        m *= smooth(0.92f, 1.06f, std::sqrt(ey * ey + ez * ez));
     }
     if (q.z > 10.0f && q.y < 40.0f) m = 0;
     return m * (1.0f - crown_loss(S, p, g.crown));
@@ -702,23 +726,58 @@ std::vector<float> scalp_mask_for(const Body& body, const HairShape& groom);
 }
 std::vector<float> scalp_mask(const Body& body) { return scalp_mask_for(body, body.hair); }
 namespace {
+// 1 per skin render vertex weighted mostly to Head and its descendants (jaw, eyes, face joints).
+std::vector<float> head_weighted(const Body& body) {
+    std::vector<float> w(body.positions.size(), 0.0f);
+    const int head = joint_index(body, "Head");
+    const Frame F = frame_of(body);
+    if (head < 0 || !F.ok) return w;
+    for (std::uint32_t v = 0; v < info().vertices && v < body.positions.size(); ++v) {
+        float hw = 0;
+        for (int k = 0; k < kSkinInfluences; ++k) {
+            int j = int(body.skin_joints[v][std::size_t(k)]);
+            while (j >= 0 && j != head) j = body.joints[std::size_t(j)].parent;
+            if (j == head) hw += body.skin_weights[v][std::size_t(k)];
+        }
+        // ADR-1540: the nape's hair grows on skin skinned to the neck, below the occiput.
+        const Vec3 q = (body.positions[v] - F.eyes) / F.mm;
+        const bool nape = q.z < -55.0f && q.y > -95.0f && std::abs(q.x) < 70.0f;
+        w[v] = hw > 0.5f || nape ? 1.0f : 0.0f;
+    }
+    return w;
+}
+
 std::vector<float> scalp_mask_for(const Body& body, const HairShape& groom) {
     std::vector<float> m(body.positions.size(), 0.0f);
     const Frame F = frame_of(body);
     if (body.model != Model::Mimic || !F.ok || body.parts.empty() || body.positions.size() < info().vertices) return m;
     const ScalpModel S = scalp_model(body, F);
     const HairShape g = groom.clamped();
-    const int head = joint_index(body, "Head");
-    for (std::uint32_t v = 0; v < info().vertices; ++v) {
-        float hw = 0; // weight on Head and its descendants (jaw, eyes, face joints)
-        for (int k = 0; k < kSkinInfluences; ++k) {
-            int j = int(body.skin_joints[v][std::size_t(k)]);
-            while (j >= 0 && j != head) j = body.joints[std::size_t(j)].parent;
-            if (j == head) hw += body.skin_weights[v][std::size_t(k)];
-        }
-        m[v] = hw > 0.5f ? mask_at(S, F, body.positions[v], g) : 0.0f;
-    }
+    const std::vector<float> hw = head_weighted(body);
+    for (std::uint32_t v = 0; v < info().vertices; ++v) m[v] = hw[v] > 0 ? mask_at(S, F, body.positions[v], g) : 0.0f;
     return m;
+}
+
+// The exact sampler (ADR-1540) for a groom.
+detail::ScalpSampler sampler_for(const Body& body, const HairShape& groom) {
+    detail::ScalpSampler out;
+    const Frame F = frame_of(body);
+    if (body.model != Model::Mimic || !F.ok || body.parts.empty() || body.positions.size() < info().vertices) return out;
+    const ScalpModel S = scalp_model(body, F);
+    const HairShape g = groom.clamped();
+    out.head = head_weighted(body);
+    out.at = [S, F, g](Vec3 p) { return mask_at(S, F, p, g); };
+    return out;
+}
+
+// A skin triangle's largest mask: at its corners, edge midpoints and centre, so a 15 mm triangle
+// the hairline crosses between its corners still counts.
+float tri_mask_max(const detail::ScalpSampler& X, const std::vector<float>& mask, Vec3 a, Vec3 b, Vec3 c, std::uint32_t ia,
+                   std::uint32_t ib, std::uint32_t ic) {
+    float hi = std::max({mask[ia], mask[ib], mask[ic]});
+    if (!X.ok() || X.head[ia] + X.head[ib] + X.head[ic] <= 0) return hi;
+    for (const Vec3 p : {(a + b) * 0.5f, (b + c) * 0.5f, (c + a) * 0.5f, (a + b + c) * (1.0f / 3.0f)}) hi = std::max(hi, X.at(p));
+    return hi;
 }
 } // namespace
 
@@ -774,7 +833,17 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
     // Gravity (ADR-0684): straight down unless the body grows its hair for a pose.
     const Vec3 down = unit_or(Vec3{options.down[0], options.down[1], options.down[2]}, Vec3{0, -1, 0});
     const std::vector<float> mask = scalp_mask_for(body, g); // the hairline follows the groom
+    const detail::ScalpSampler exact = sampler_for(body, g); // ADR-1540: roots test the exact mask
     const Sdf sdf = build_sdf(body, F, (volume + 30.0f) * mm);
+    // ADR-1540: cards root at least ~12 mm clear of the ear (its folds, finer than the 5 mm
+    // field, would fling them out sideways); the baked scalp tone and painted hairline hairs
+    // cover the band between.
+    const ScalpModel SM = scalp_model(body, F);
+    const auto ear_clear = [&](Vec3 p) {
+        const Vec3 q = (p - F.eyes) / mm;
+        const float ey = (q.y - SM.ear_cy) / (SM.ear_ry + 12.0f), ez = (q.z - SM.ear_cz) / 30.0f;
+        return std::abs(q.x) < SM.ear_maxx - 24.0f ? 1.0f : smooth(1.0f, 1.25f, std::sqrt(ey * ey + ez * ez));
+    };
     // Tuck (ADR-0672): the ear on the tucked side, in head mm from the eyes.
     const float tuck_s = g.tuck >= 0 ? 1.0f : -1.0f;
     float tuck_w = std::abs(g.tuck);
@@ -805,7 +874,7 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
     double total = 0;
     for (std::uint32_t t = 0; t + 2 < skin.index_count; t += 3) {
         const std::uint32_t a = body.indices[skin.first_index + t], b = body.indices[skin.first_index + t + 1], c = body.indices[skin.first_index + t + 2];
-        const float m = (mask[a] + mask[b] + mask[c]) / 3.0f;
+        const float m = tri_mask_max(exact, mask, body.positions[a], body.positions[b], body.positions[c], a, b, c);
         if (m <= 0.02f) continue;
         total += double(math::length(math::cross(body.positions[b] - body.positions[a], body.positions[c] - body.positions[a])) * 0.5f);
         tri.push_back(t);
@@ -855,9 +924,11 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
             float u = frand(rs), v = frand(rs);
             if (u + v > 1) u = 1 - u, v = 1 - v;
             const float w = 1 - u - v;
-            const float m = mask[ia] * w + mask[ib] * u + mask[ic] * v;
-            if (frand(rs) > m) continue;
             Vec3 root = body.positions[ia] * w + body.positions[ib] * u + body.positions[ic] * v;
+            const float m = (exact.ok() ? exact.at(root) * (exact.head[ia] * w + exact.head[ib] * u + exact.head[ic] * v)
+                                        : mask[ia] * w + mask[ib] * u + mask[ic] * v) *
+                            ear_clear(root);
+            if (frand(rs) > m) continue;
             Vec3 nrm = unit_or(body.normals[ia] * w + body.normals[ib] * u + body.normals[ic] * v, Vec3{0, 1, 0});
             bool close = false;
             for (int dx = -1; dx <= 1 && !close; ++dx)
@@ -2112,3 +2183,7 @@ HairShape HairShape::clamped() const noexcept {
     return r;
 }
 } // namespace gamut::anatomy
+
+namespace gamut::anatomy::detail {
+ScalpSampler mimic_scalp_sampler(const Body& body) { return mimic::sampler_for(body, body.hair); }
+} // namespace gamut::anatomy::detail

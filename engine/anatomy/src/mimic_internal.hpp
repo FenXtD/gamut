@@ -6,9 +6,26 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <span>
+#include <vector>
+
+namespace gamut::anatomy {
+struct Body;
+}
 
 namespace gamut::anatomy::detail {
+
+// Scalp mask evaluated exactly at a point (ADR-1540): the scalp's skin triangles are about 15 mm
+// across, so the per-vertex mask interpolated over them drew the hairline as blocky steps. `head`
+// is 1 per skin render vertex weighted mostly to Head (0 elsewhere); the mask at a point p inside
+// a skin triangle is at(p) times `head` interpolated there. Empty when the body has no MIMIC head.
+struct ScalpSampler {
+    std::vector<float> head;
+    std::function<float(math::Vec3)> at;
+    [[nodiscard]] bool ok() const { return bool(at) && !head.empty(); }
+};
+[[nodiscard]] ScalpSampler mimic_scalp_sampler(const Body& body);
 
 struct MimicTopology {
     std::uint32_t positions{0};            // welded position vertices (MHR LOD 1 order)

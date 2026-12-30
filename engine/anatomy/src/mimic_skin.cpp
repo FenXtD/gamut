@@ -1125,7 +1125,8 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
     // Scalp under hair cards (ADR-0622): the skin takes a dark hair-tinted tone so gaps between
     // cards read as dense hair rather than bare skin.
     std::vector<float> scalp;
-    if (find_part(b, "hair_scalp")) scalp = scalp_mask(b);
+    detail::ScalpSampler scalp_exact;
+    if (find_part(b, "hair_scalp")) scalp = scalp_mask(b), scalp_exact = detail::mimic_scalp_sampler(b);
     const Vec3 hair_tone = Vec3{look.hair_color[0], look.hair_color[1], look.hair_color[2]} * 0.55f;
     // Hairline hairs (ADR-1515): in the scalp mask's soft band the tone is no longer a smooth
     // stain but individual fine hairs painted into the albedo, rooted at a density that follows
@@ -1262,7 +1263,10 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                     if (math::dot(B, dPdv) > 0) B = B * -1.0f; // B follows -v
                     Shade s = shade(p, n, footprint);
                     if (!scalp.empty()) {
-                        const float sm = scalp[i0] * w0 + scalp[i1] * w1 + scalp[i2] * w2;
+                        // ADR-1540: the mask at this texel, not interpolated over 15 mm triangles.
+                        const float hv = scalp_exact.ok() ? scalp_exact.head[i0] * w0 + scalp_exact.head[i1] * w1 + scalp_exact.head[i2] * w2 : 0.0f;
+                        const float sm = scalp_exact.ok() ? (hv > 0 ? hv * scalp_exact.at(p) : 0.0f)
+                                                          : scalp[i0] * w0 + scalp[i1] * w1 + scalp[i2] * w2;
                         if (sm > 0) {
                             // Solid tone only where the hair is dense (0.9 left a mid-brown scalp
                             // under black hair); the soft band gets single hairs (ADR-1515).

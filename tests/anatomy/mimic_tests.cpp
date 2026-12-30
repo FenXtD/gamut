@@ -3238,7 +3238,9 @@ TEST_CASE("MIMIC: scalp hair cards grow on the scalp of any identity, stay outsi
             // Longer styles reach lower (the side part's nape can hang below the bob's cut).
             if (style != mimic::HairStyle::Bob) CHECK(low < prev_low);
             if (style != mimic::HairStyle::SidePart) prev_low = low;
-            if (style == mimic::HairStyle::Crop) CHECK(low > ec.y - 90.0f * mm); // above the earlobes
+            // A crop ends at the nape: since ADR-1540 the nape hairline sits at its real height,
+            // a little below the earlobes (it stopped at the occiput before).
+            if (style == mimic::HairStyle::Crop) CHECK(low > ec.y - 120.0f * mm);
             if (style == mimic::HairStyle::Long) CHECK(low < ec.y - 250.0f * mm); // past the shoulders
         }
     }

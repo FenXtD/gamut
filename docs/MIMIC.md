@@ -592,7 +592,10 @@ mimic::build_lods(b);               // fewer rows and cards per level
 ```
 
 The hairline is measured per body (forehead height, ear position), so it fits any identity;
-`mimic::scalp_mask(b)` returns the per-vertex coverage. Strands are grown in three layers through a
+`mimic::scalp_mask(b)` returns the per-vertex coverage. Since ADR-1540 the bake and the card roots evaluate the hairline at the exact point rather than
+interpolating it over the skull's 15 mm triangles, the ear is measured from its own dense mesh, the
+hairline wraps the ear down to the mastoid and the nape, and card roots stay about 12 mm clear of the
+ear. Strands are grown in three layers through a
 distance field of the body, pushed clear of the skin and laid as tapered, double-sided cards with an
 alpha-mask material (glTF `alphaMode` MASK, cutoff 0.35). Since ADR-0637 roots near a parting start
 at the line (a 2 mm scalp line, not a strip), card normals lean toward the head's shell so the cards
