@@ -313,7 +313,15 @@ public:
     // a Cupid's bow) and tapers to the corners.
     // `lip`: the vermilion (0..1); `edge`: its border ridge.
     void lips(Vec3 p, float& lip, float& edge) const {
-        lip = edge = 0;
+        float in = 0, side = 0;
+        bool up = false;
+        lips(p, lip, edge, in, side, up);
+    }
+    // ADR-1618: also `in`, 0 at the lip line (the wet inner vermilion) to 1 at the border,
+    // `side`, 0 mid-lip to 1 at the corners, and `upper` for the upper lip.
+    void lips(Vec3 p, float& lip, float& edge, float& in, float& side, bool& upper_out) const {
+        lip = edge = in = side = 0;
+        upper_out = false;
         const float t = (p.x - L_.mouth_mid.x) / L_.mouth_half;
         if (std::abs(t) < 1.25f && std::abs(p.y - L_.mouth_mid.y) < 20 * L_.mm && p.z > L_.mouth_mid.z - 25 * L_.mm) {
             float d2 = std::numeric_limits<float>::max();
@@ -334,12 +342,18 @@ public:
             const float d = std::sqrt(d2) / L_.mm;
             const float shape = std::sqrt(std::max(0.0f, 1.0f - t * t));
             const bool upper = p.y > qy;
-            const float bow = upper ? 0.8f * std::exp(-std::pow((std::abs(t) - 0.18f) / 0.13f, 2.0f)) -
-                                          0.5f * std::exp(-t * t / 0.006f)
+            const float bow = upper ? 0.8f * std::exp(-std::pow((std::abs(t) - 0.18f) / 0.13f, 2.0f)) +
+                                          // ADR-1618: fills the midline (was -0.5 over 0.006): the scan's rim
+                                          // already dips there, so a further notch cut a deep pale V.
+                                          0.7f * std::exp(-t * t / 0.004f)
                                     : 0.0f;
-            const float h = (upper ? 7.0f : 9.0f) * shape + 1.2f + bow;
+            // ADR-1618: lower 10.5 mm (was 9): a pale band of skin showed between the vermilion and the shadow under the lip.
+            const float h = (upper ? 7.0f : 10.5f) * shape + 1.2f + bow;
             lip = smooth(h + 0.8f, h - 0.6f, d);
             edge = std::exp(-std::pow((d - h) / 0.7f, 2.0f));
+            in = clamp01(d / std::max(h, 1.0f));
+            side = clamp01(std::abs(t));
+            upper_out = upper;
         }
     }
 
@@ -534,10 +548,20 @@ public:
         const float cobble = smooth(2.0f, 4.0f, 2.2f / fmm) * n_.fbm(pm * (1 / 1.7f) + Vec3{17, 3, 47}, 2);
         // Lip furrows: vertical grooves across the vermilion (1 to 2 mm apart, about 6 mm long),
         // so the lips break up their highlight instead of reading as smooth balloons.
-        float furrow = 0;
+        float furrow = 0, dome = 0;
         if (fl > 0) {
-            float lip = 0, edge = 0;
-            lips(p, lip, edge);
+            float lip = 0, edge = 0, lin = 0, lside = 0;
+            bool lup = false;
+            lips(p, lip, edge, lin, lside, lup);
+            // ADR-1618: the vermilion's own roundness. The template's lower lip is flat-fronted, so it
+            // lit as one bright slab with a hard lower edge; a dome across each lip (peaking mid-lip,
+            // 1.2 mm on the lower lip, 0.6 mm on the upper, fading at the corners) turns its lower
+            // half away from a key light and rolls it into the shadow under the lip.
+            if (lip > 0) {
+                const float across = std::sin(3.14159265f * clamp01(lin * 0.95f));
+                const float along = 1.0f - smooth(0.5f, 1.0f, lside);
+                dome = lip * across * along * (lup ? 6.0f : 12.0f);
+            }
             if (lip > 0) {
                 // Main furrows plus finer, shorter ones between them, broken along their length.
                 // ADR-1581: the noise varies with x and y only. With z in it, its zero contours on the
@@ -556,7 +580,7 @@ public:
         const float body = 1.0f - clamp01(mix.face);
         return {(body * (-0.5f * pore * (1.0f + 0.35f * age) - 0.22f * net * (1.0f + 0.6f * age)) + 0.3f * lines * (1.0f + 0.8f * age) +
                  0.25f * undul + 0.6f * mix.main * cobble - 0.9f * furrow + micro) *
-                    look_.pores,
+                    look_.pores + dome,
                 std::max(pore * body, fpore), undul};
     }
 
@@ -754,12 +778,25 @@ public:
             }
         }
         // Lips: the vermilion, redder and darker, with vertical furrows.
+        Vec3 lip_tone{1, 1, 1};
         if (f.lip > 0) {
             // ADR-1581: rosier (more blue against the skin's own warm base; was 0.80, 0.48, 0.50,
             // which turned salmon-orange on a warm base), and the colour furrows vertical (no z).
             const Vec3 lip = mul(base_, Vec3{0.76f, 0.40f, 0.46f}) /* ADR-1610: was 0.80/0.50/0.60, the lit lower lip read skin-salmon */ * (1.0f - 0.15f * clamp01(look_.tone));
             const float furrow = 0.06f * n_(pm.x * 1.6f, pm.y * 0.25f, 0.0f);
-            c = lerp(c, lip * (1.0f + furrow), f.lip);
+            // ADR-1618: the vermilion is not one colour. It is deepest and most saturated at the
+            // wet inner line where the mucosa shows, darker toward the corners, a little darker on
+            // the upper lip, and the furrows hold a darker tone, so the lip reads as a soft volume
+            // rather than a flat painted slab.
+            const float inner = 1.0f - smooth(0.0f, 0.45f, f.lip_in);
+            const float corner = smooth(0.55f, 0.95f, f.lip_side);
+            const float groove = smooth(0.2f, 0.75f, 1.0f - std::abs(n_(pm.x * (1 / 1.3f), pm.y * (1 / 6.0f), 17.0f)) / 0.35f);
+            Vec3 tone = lerp(Vec3{1, 1, 1}, Vec3{0.80f, 0.66f, 0.72f}, 0.85f * inner);
+            tone = mul(tone, lerp(Vec3{1, 1, 1}, Vec3{0.84f, 0.80f, 0.82f}, corner));
+            tone = mul(tone, f.lip_upper ? Vec3{0.93f, 0.91f, 0.92f} : Vec3{1.03f, 1.02f, 1.02f});
+            tone = tone * (1.0f - 0.10f * groove * (1.0f - inner));
+            lip_tone = tone;
+            c = lerp(c, mul(lip, tone) * (1.0f + furrow), f.lip);
         }
         // The vermilion border: a thin, slightly lighter ridge (the "white roll").
         c = c * (1.0f + 0.06f * f.lip_edge);
@@ -785,7 +822,7 @@ public:
         if (f.shadow > 0) c = lerp(c, mul(rgb(mk.shadow_color), Vec3{1, 1, 1} + c * 0.5f), 0.75f * clamp01(mk.shadow) * f.shadow);
         if (mk.lipstick > 0 && f.lip > 0) {
             const float furrow = 0.08f * n_(pm.x * 1.6f, pm.y * 0.25f, pm.z * 1.6f);
-            c = lerp(c, rgb(mk.lip_color) * (1.0f + furrow), clamp01(mk.lipstick) * f.lip);
+            c = lerp(c, mul(rgb(mk.lip_color), lerp(Vec3{1, 1, 1}, lip_tone, 0.7f)) * (1.0f + furrow), clamp01(mk.lipstick) * f.lip);
         }
         const float liner = clamp01(std::max(clamp01(mk.liner) * f.liner, clamp01(mk.lower_liner) * f.lower_liner));
         if (liner > 0) c = lerp(c, rgb(mk.liner_color), liner);
@@ -818,10 +855,12 @@ public:
         rough = lerp(rough, 0.45f, f.tzone);    // forehead and nose: oilier
         if (look_.sheen > 0) { // ADR-0778: oily highlights on the T-zone, nose tip and cheekbone tops
             const float oily = std::max({f.tzone, f.nose, 0.7f * f.cheek_top});
-            rough = lerp(rough, 0.30f, clamp01(look_.sheen) * oily);
+            rough = lerp(rough, 0.37f, clamp01(look_.sheen) * oily); // ADR-1618: 0.37 (was 0.30): pore normals broke a 0.30 lobe into white glitter on the nose ridge
             rough = lerp(rough, 0.48f, 0.5f * clamp01(look_.sheen) * f.face * (1.0f - oily));
         }
         rough = lerp(rough, 0.52f, f.lip);      // moist lips (ADR-1581: 0.45, was 0.38, a plastic sheen; ADR-1610: 0.52, the broad sheen washed the lower lip out)
+        // ADR-1618: wet at the inner line (the highlight band of a closed mouth), drier at the border.
+        rough = lerp(rough, lerp(0.34f, 0.58f, smooth(0.15f, 0.7f, f.lip_in)), f.lip);
         rough = lerp(rough, 0.38f - 0.2f * clamp01(mk.gloss), clamp01(mk.lipstick + mk.gloss) * f.lip);
         rough = lerp(rough, 0.45f, liner);
         rough = lerp(rough, 0.52f, f.under_eye);
@@ -850,6 +889,8 @@ private:
         float forehead{0}; // above the brows
         float socket{0};   // the orbit around the eye, wider than the lid and tear trough
         float lip_edge{0}; // the vermilion border
+        float lip_in{0}, lip_side{0}; // ADR-1618: lip line (0) to border (1); mid-lip (0) to corner (1)
+        bool lip_upper{false};
         // Makeup (ADR-0671).
         float liner{0}, lower_liner{0}, shadow{0}, blush{0};
     };
@@ -930,7 +971,7 @@ private:
         // T-zone: forehead centre band and the nose bridge.
         const float mid = smooth(28 * mm, 8 * mm, std::abs(p.x - L_.cx));
         f.tzone = front * mid * smooth(L_.nose_tip.y - 10 * mm, L_.nose_tip.y, p.y) * smooth(ec.y + 75 * mm, ec.y + 55 * mm, p.y);
-        lips(p, f.lip, f.lip_edge);
+        lips(p, f.lip, f.lip_edge, f.lip_in, f.lip_side, f.lip_upper);
         // Beard: below a line from under the nose (midline) through the lower cheek to the front of
         // the ear (sideburn), above the jaw's underside, not on the lips or nostrils.
         {
@@ -1611,7 +1652,9 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                                 return e * e * (3.0f - 2.0f * e);
                             };
                             s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.62f, 0.44f, 0.42f}), 0.6f * sm(nd / 0.55f)); // ADR-1562: 60 %
-                            s.occlusion *= 1.0f - 0.93f * sm((nd - 0.12f) / 0.7f);
+                            // ADR-1618: from 0.04 deep (was 0.12 over 0.7): the shallow sill just inside the
+                            // naris lit up as a pale blob under a frontal key.
+                            s.occlusion *= 1.0f - 0.93f * sm((nd - 0.04f) / 0.6f);
                             s.roughness = lerp(s.roughness, 0.42f, sm(nd / 0.5f));
                             hx *= 1.0f - sm(nd / 0.4f), hy *= 1.0f - sm(nd / 0.4f);
                         }

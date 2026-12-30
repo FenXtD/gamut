@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC Human: lips get a wet inner line, darker corners, a 0.34-0.58 roughness gradient and a lip dome. The Cupid's bow notch and the pale band under the lower lip are gone, and the `leading_female` lips are rebalanced. The nostril sills are darker, and the nose highlight is less glittery. The review renderer darkens the inside of the mouth, so closed lips no longer show a white teeth line (ADR-1618).
 - Audio: the mixer profiles itself. `AudioStats` reports each block's mix time (last, mean and peak) and the load against the block's play time, `reset_mix_profile()` clears the peaks, and the Studio Audio Mixer shows both (ADR-1617).
 - In-game UI: rich-text links get a rounded hover fill behind each of their lines while the pointer is over them, set by `UiText.link_hover` (alpha 0 turns it off) (ADR-1616).
 - Conversation Auto Advance waits for a line's `#voice` recording to finish before moving on (ADR-1615).

@@ -117,7 +117,7 @@ std::vector<Preset> build_presets() {
                     {18, 0.03f}},
                    {{"nose_width", -0.36f}, {"nose_bridge", -0.18f}, {"cheekbones", 0.5f}, {"cheek_fullness", -0.2f},
                     {"jaw_width", -0.16f}, {"chin_projection", 0.3f}, {"chin_height", 0.21f}, {"chin_width", 0.04f},
-                    {"upper_lip", 0.5f}, {"lower_lip", 0.35f}, {"mouth_width", 0.26f}, {"brow_ridge", -0.2f},
+                    {"upper_lip", 0.9f}, {"lower_lip", -0.1f}, {"mouth_width", 0.26f}, {"brow_ridge", -0.2f},
                     {"eye_spacing", -0.12f}, {"eye_height", 0.4f}, {"eye_depth", 0.04f}, {"eye_size", 0.36f},
                     {"eye_open", 0.25f}})},
         // Lean and visibly trained (ADR-1508): low body fat shows the deltoids, the abdominal wall and

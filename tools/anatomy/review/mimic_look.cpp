@@ -790,8 +790,41 @@ int main(int argc, char** argv) {
         }
         return fallback;
     };
+    // ADR-1618: mouth-cavity occlusion. The lips rest 0.1 mm apart (seal_lips), and the teeth behind
+    // the slit were lit as if the mouth were open, so closed lips showed a white line of enamel.
+    // Light reaches the cavity only through the opening: each visible interior pixel (teeth, gums,
+    // tongue, lining) is darkened by the share of its 5 mm screen neighbourhood that is also open
+    // mouth, as MetaHuman's teeth and mouth materials darken with the lip aperture.
+    std::vector<char> mouth_px(std::size_t(W * H), 0);
+    const auto mouth_part = [](const BodyPart& bp) {
+        return bp.name.starts_with("teeth_") || bp.name.starts_with("gum_") || bp.name == "tongue" || bp.name == "mouth_bag";
+    };
+    bool mouth_done = false;
+    const auto occlude_mouth = [&] {
+        mouth_done = true;
+        constexpr int kDirs = 24;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const std::size_t pi = std::size_t(y * W + x);
+                if (!mouth_px[pi]) continue;
+                const float rpx = std::max(1.5f, 0.005f / std::max(depth[pi], 1e-3f) * focal * float(H) * 0.5f);
+                int open = 0, total = 0;
+                for (int k = 0; k < kDirs; ++k) {
+                    const float a = 6.2831853f * (float(k) + 0.5f) / float(kDirs);
+                    for (const float rr : {0.35f, 0.7f, 1.0f}) {
+                        const int sx = x + int(std::lround(std::cos(a) * rr * rpx)), sy = y + int(std::lround(std::sin(a) * rr * rpx));
+                        ++total;
+                        if (sx >= 0 && sy >= 0 && sx < W && sy < H && mouth_px[std::size_t(sy * W + sx)]) ++open;
+                    }
+                }
+                const float f = float(open) / float(total);
+                const float t = std::clamp((f - 0.12f) / (0.6f - 0.12f), 0.0f, 1.0f);
+                col[pi] = col[pi] * (0.04f + 0.96f * t * t * (3 - 2 * t));
+            }
+    };
     for (int pass = 0; pass < 2; ++pass)
     for (const BodyPart& part : body.parts) {
+        if (pass == 1 && !mouth_done) occlude_mouth();
         if (pass == 1 && opaque_col.empty()) opaque_col = col;
         const float alpha = part.base_color[3];
         if ((pass == 0) != (alpha >= 1.0f)) continue;
@@ -933,6 +966,7 @@ int main(int argc, char** argv) {
                         // Roots and inner layers sit in the hair's own shadow.
                         const float occl = 0.8f + 0.2f * std::clamp(v * 8.0f, 0.0f, 1.0f);
                         zb = z;
+                        mouth_px[std::size_t(y * W + x)] = 0;
                         if (!sss_mask.empty()) sss_mask[std::size_t(y * W + x)] = 0;
                         col[std::size_t(y * W + x)] = (hc + alb * 0.10f) * occl;
                         continue;
@@ -1047,6 +1081,7 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     zb = z;
+                    mouth_px[pi] = mouth_part(part) ? 1 : 0;
                     if (!sss_mask.empty()) {
                         sss_mask[pi] = 0;
                         if (skin && !clay) { // keep the diffuse light apart for the scattering blur
