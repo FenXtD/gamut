@@ -3,6 +3,7 @@
 // so no translation unit is big enough to crash MSVC (ADR-1475).
 #include "../render/gpu_fixture.hpp"
 #include "../assets/skinned_model.hpp"
+#include "gamut/core/cvar.hpp"
 #include "gamut/assets/importers.hpp"
 #include "gamut/animation/animation.hpp"
 #include "gamut/animation/controller_edit.hpp"
@@ -3200,3 +3201,35 @@ TEST_CASE("studio device simulator: devices of your own play with their size and
     CHECK(ed.game_view_size_count() == builtin);
     CHECK_FALSE(ed.remove_custom_device(0));
 }
+
+TEST_CASE("studio console: the playing game's variables, dropped on Stop (ADR-1564)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "PlayVars", "PlayVars", "3d").ok());
+    const sfs::path root = h.ed->project()->root();
+    sfs::create_directories(root / "assets" / "scripts");
+    std::ofstream(root / "assets" / "scripts" / "tune.luau")
+        << "cvar.add(\"g.enemy_speed\", 3, \"enemy speed\")\n"
+           "assert(cvar.get(\"stop\") == nil)\n" // Studio commands are not the game's
+           "assert(cvar.exec(\"stop\") == nil)\n"
+           "return {}\n";
+    REQUIRE(h.ed->reimport_assets().ok());
+    REQUIRE(h.ed->wait_for_imports());
+    auto& ed = *h.ed;
+    const auto e = ed.create_entity(editor::Primitive::Empty);
+    ed.active_scene().world().add<script::ScriptComponent>(e, script::ScriptComponent{"scripts/tune.luau"});
+    REQUIRE(ed.save_scene().ok());
+    CHECK_FALSE(ed.run_console_line("g.enemy_speed").ok());
+    ed.play();
+    h.frames(3);
+    CHECK(ed.run_console_line("game.playing").value().starts_with("game.playing = true")); // still playing
+    CHECK(ed.run_console_line("g.enemy_speed").value().starts_with("g.enemy_speed = 3"));
+    CHECK(ed.run_console_line("g.enemy_speed 6").ok());
+    CHECK(ed.run_console_line("g.enemy_speed").value().starts_with("g.enemy_speed = 6"));
+    ed.stop();
+    h.frames(1);
+    CHECK_FALSE(ed.run_console_line("g.enemy_speed").ok());
+    CHECK(cvar::global().find("g.enemy_speed") == nullptr); // nothing leaked into the process-wide registry
+}
+

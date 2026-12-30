@@ -84,6 +84,7 @@ void Editor::start_editor_clients() {
             so.script_api = project_->settings().script_api;
             so.save_directory = project_->dev_save_directory();
             so.project_root = project_->root(); // level travel loads project scenes (ADR-0259)
+            so.cvars = play_cvars_.get(); // the session's game variables (ADR-1564)
             so.on_scene_loaded = [cl = c.get()](scene::Scene&, std::string_view) {
                 if (cl->physics) cl->physics->clear();
             };

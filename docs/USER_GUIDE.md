@@ -280,6 +280,8 @@ Scripts use `cvar.get(name)` (a boolean, number or string; nil if unknown), `cva
 local speed = cvar.add("g.enemy_speed", 3, "enemy run speed", {min = 0, max = 10})
 ```
 
+In Studio's Play, scripts get the game's own set of variables, as in the player: `r.quality` (read only; Studio's quality setting changes it), `game.time_scale` (the Play speed) and whatever they declare. Type a declared name in the Studio Console while playing to see or change it (Tab completes it too); Stop forgets them. Studio's own commands, such as `play`, `stop` and `save`, are not visible to scripts.
+
 ## Regression captures
 
 ~~~bash

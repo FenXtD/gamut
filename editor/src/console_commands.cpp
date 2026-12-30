@@ -131,12 +131,40 @@ void Editor::sync_console_vars() {
     (void)r.set("game.time_scale", std::format("{}", play_time_scale_), true);
     (void)r.set("game.view_size", std::to_string(game_view_size_), true);
     (void)r.set("game.playing", play_state_ != PlayState::Editing ? "true" : "false", true);
+    if (play_cvars_) {
+        (void)play_cvars_->set("r.quality", render::quality_tier_name(quality_), true);
+        if (const cvar::Var* v = play_cvars_->find("game.time_scale"); v && v->get_float() != play_time_scale_)
+            (void)play_cvars_->set("game.time_scale", std::format("{}", play_time_scale_), true);
+    }
+}
+
+void Editor::make_play_cvars() {
+    play_cvars_ = std::make_unique<cvar::Registry>();
+    cvar::Registry& r = *play_cvars_;
+    // What the player registers and games read (ADR-1003): the quality tier (read-only here;
+    // Studio's own r.quality changes it) and the game speed, which drives Studio's Play speed.
+    std::vector<std::string> tiers;
+    for (const render::QualityTier t : {render::QualityTier::Low, render::QualityTier::Medium, render::QualityTier::High, render::QualityTier::Ultra})
+        tiers.emplace_back(render::quality_tier_name(t));
+    (void)r.add_string("r.quality", std::string(render::quality_tier_name(quality_)), "Rendering quality (change it with Studio's r.quality)",
+                       tiers, cvar::ReadOnly);
+    (void)r.add_float("game.time_scale", play_time_scale_, "Speed of the game in Play (1 = normal)", 0, 10);
+    r.on_change("game.time_scale", [this](const cvar::Var& v) { set_play_time_scale(v.get_float()); });
 }
 
 Result<std::string> Editor::run_console_line(std::string_view line) {
     sync_console_vars();
     GAMUT_LOG_INFO("console", "> {}", line);
-    auto out = cvars_.execute(line);
+    // ADR-1564: a name only the playing game declared goes to the game's registry.
+    cvar::Registry* target = &cvars_;
+    if (play_cvars_) {
+        const std::size_t b = line.find_first_not_of(' ');
+        const std::string_view rest = b == std::string_view::npos ? std::string_view{} : line.substr(b);
+        const std::string_view name = rest.substr(0, std::min(rest.find_first_of(" ;"), rest.size()));
+        if (!name.empty() && !cvars_.find(name) && !cvars_.has_command(name) && (play_cvars_->find(name) || play_cvars_->has_command(name)))
+            target = play_cvars_.get();
+    }
+    auto out = target->execute(line);
     if (!out) {
         GAMUT_LOG_WARN("console", "{}", out.error().message);
         return out;
@@ -165,7 +193,12 @@ void Editor::draw_console_command_line() {
         if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
             const std::string_view text(data->Buf, static_cast<std::size_t>(data->BufTextLen));
             if (text.find(' ') != std::string_view::npos) return 0; // names only
-            const auto names = ed->cvars_.complete(text);
+            auto names = ed->cvars_.complete(text);
+            if (ed->play_cvars_) { // ADR-1564: the playing game's names too
+                for (auto& n : ed->play_cvars_->complete(text))
+                    if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(std::move(n));
+                std::sort(names.begin(), names.end());
+            }
             if (names.empty()) return 0;
             std::string common = names.front();
             for (const auto& n : names) {

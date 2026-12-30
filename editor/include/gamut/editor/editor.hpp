@@ -4311,6 +4311,12 @@ private:
     void draw_shortcut_preferences();
     void poll_shortcut_capture();
     cvar::Registry cvars_;
+    // ADR-1564: the game's console variables during Play. Scripts declare and set them through
+    // `cvar.*` as they would in the player; the Studio console reaches them by name. A separate
+    // registry keeps Studio commands (stop, play, save) out of scripts' reach and drops what the
+    // game declared when Play stops.
+    std::unique_ptr<cvar::Registry> play_cvars_;
+    void make_play_cvars();
     std::string console_line_;
     std::vector<std::string> console_history_;
     int console_history_pos_{-1};

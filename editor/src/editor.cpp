@@ -2151,6 +2151,8 @@ void Editor::start_play(std::uint64_t seed, bool networked) {
         so.trace_graphs = true;     // the Graph Editor highlights running nodes (ADR-0060)
         so.random_seed = seed;
         so.debugger = true; // breakpoints and stepping in the Script Debugger panel (ADR-0106)
+        make_play_cvars();
+        so.cvars = play_cvars_.get(); // ADR-1564
         if (project_) {
             so.input_map = project_->settings().input;
             so.save_version = project_->settings().save_version;
@@ -2237,6 +2239,7 @@ void Editor::start_play(std::uint64_t seed, bool networked) {
             play_scene_.reset();
             reset_simulation();
             play_scripts_.reset();
+            play_cvars_.reset();
             play_physics_.reset();
             play_animation_.reset();
             play_particles_.reset();
@@ -2412,6 +2415,7 @@ void Editor::stop() {
     play_scene_.reset();
     reset_simulation();
     play_scripts_.reset();
+    play_cvars_.reset(); // what the game declared goes with it (ADR-1564)
     play_physics_.reset();
     play_animation_.reset();
     play_particles_.reset();

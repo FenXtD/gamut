@@ -17048,3 +17048,20 @@ Evidence: tests/export/dev_console_tests.cpp "mesh collider wireframes draw each
 
 Consequences: The cache keeps about 3 pairs of 32-bit indices per triangle for each drawn mesh, only once wireframes have been asked for. The KNOWN_LIMITATIONS note about debug-line cost is replaced by the caps in the user guide.
 
+### ADR-1564: The game's console variables in Studio's Play
+
+Status: Accepted
+
+Context: Studio's play-mode script host left `HostOptions::cvars` null, so scripts read and declared variables in the process-wide `cvar::global()`. The Studio Console runs Studio's own registry (ADR-1001), so a script's `cvar.add("g.enemy_speed", ...)` could not be seen or tuned from it, and the declared variables, holding callbacks into a dead Lua state, outlived Play. Handing scripts Studio's registry instead would let a script run `stop`, which destroys its own host in the middle of a call.
+
+Decision:
+- Each Play gets a fresh `play_cvars_` registry, seeded with what games read in the player: a read-only `r.quality` mirrored from Studio, and `game.time_scale`, wired to Studio's Play speed. The play host and the Studio multiplayer clients' hosts get it through `HostOptions::cvars`.
+- `Editor::run_console_line` sends a line to the play registry when its first name is unknown to Studio's registry and known to the game's, and Tab completion lists both.
+- Stop, and a failed hosting start, drop the registry together with the script host.
+
+Alternatives considered: Deferring Studio's play, stop and save commands so scripts could share Studio's registry. That would expose editor-only commands to game code that ships without them.
+
+Evidence: tests/editor/studio_ux_c_tests.cpp "the playing game's variables, dropped on Stop (ADR-1564)" covers four things: a script declares `g.enemy_speed` and cannot see or run `stop`; the Console reads and sets the variable during Play; it is gone after Stop; nothing reaches `cvar::global()`. That test runs in CI; here, console_commands.cpp, editor.cpp and editor_clients.cpp compile with -Werror.
+
+Consequences: A line chaining several commands with `;` is routed by its first name only. Studio's `help` lists Studio's variables, not the game's.
+
