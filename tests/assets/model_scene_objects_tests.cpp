@@ -115,10 +115,11 @@ TEST_CASE("assets: glTF lights and cameras import, round-trip and instantiate") 
     CHECK(ModelImportSettings::from_json(unitless.to_json()).light_intensity_scale == 1.0f);
     CHECK(ModelImportSettings::from_json(ModelImportSettings{}.to_json()).light_intensity_scale == doctest::Approx(1.0f / 683.0f));
 
-    // Instantiation: components on the light and camera nodes; imported cameras are not primary.
+    // Instantiation: components on the light and camera nodes; the first camera is primary in a
+    // scene without a primary camera (ADR-1549), and a second copy does not take over.
     scene::Scene s;
     const scene::Entity root = instantiate_model(s, Uuid::generate(), *m, "Lit");
-    int lights = 0, cameras = 0;
+    int lights = 0, cameras = 0, primaries = 0;
     s.world().each<scene::LightComponent>([&](scene::Entity e, const scene::LightComponent& l) {
         ++lights;
         if (s.world().get<scene::Name>(e)->value == "SpotNode") {
@@ -135,7 +136,7 @@ TEST_CASE("assets: glTF lights and cameras import, round-trip and instantiate") 
     });
     s.world().each<scene::CameraComponent>([&](scene::Entity e, const scene::CameraComponent& c) {
         ++cameras;
-        CHECK_FALSE(c.primary);
+        primaries += c.primary ? 1 : 0;
         if (s.world().get<scene::Name>(e)->value == "CamNode") {
             CHECK(c.fov_y_degrees == doctest::Approx(34.3775f));
             CHECK(c.z_far == doctest::Approx(500.0f));
@@ -146,7 +147,13 @@ TEST_CASE("assets: glTF lights and cameras import, round-trip and instantiate") 
     });
     CHECK(lights == 3);
     CHECK(cameras == 2);
+    CHECK(primaries == 1);
     CHECK(s.children(root).size() == 1);
+    (void)instantiate_model(s, Uuid::generate(), *m, "Lit2");
+    primaries = 0;
+    s.world().each<scene::CameraComponent>([&](const scene::CameraComponent& c) { primaries += c.primary ? 1 : 0; });
+    CHECK(primaries == 1);
+    CHECK_FALSE(camera_component(m->cameras.front()).primary);
 
     // glTF export writes them back (photometric) and re-imports to the same values.
     auto json_text = export_gltf_json(*m);

@@ -14,7 +14,8 @@ namespace gamut::assets {
 // primitives get one child per primitive named "<node>[<mesh index>]". Meshes of skinned nodes
 // get a SkinnedMesh bound to the root; models with animations get an Animator on the root
 // playing the first clip. Nodes with a light or camera get a LightComponent or CameraComponent
-// (cameras are not primary). Returns the root.
+// (the first camera is primary when the scene has no primary camera, ADR-1549; camera_component()
+// alone is never primary). Returns the root.
 [[nodiscard]] scene::LightComponent light_component(const ModelLight& light);
 [[nodiscard]] scene::CameraComponent camera_component(const ModelCamera& camera);
 scene::Entity instantiate_model(scene::Scene& scene, const Uuid& model_uuid, const CookedModel& model,

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Dropping a model with cameras into a scene that has no primary camera makes the model's first camera primary, so the game looks through it; scenes with a camera keep theirs (ADR-1549).
 - FBX and OBJ import packs separate roughness and metalness maps into one metallic-roughness texture instead of dropping both for the material's numbers; a material with only one map keeps the other's factor, and glossiness maps are inverted (ADR-1548).
 - FBX and OBJ bump (height) maps become tangent-space normal maps on import, scaled by `-bm` or the FBX bump factor; normal maps exported as bump maps are recognised and kept. Models re-import once (model importer v19) (ADR-1547).
 - Running games gain the `physics.debug_draw` and `nav.debug_draw` console variables, which draw collider wireframes and the navmesh with agent paths over the 3D view, as Studio shows them (ADR-1545).

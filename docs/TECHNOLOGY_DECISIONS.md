@@ -16782,3 +16782,17 @@ Evidence: `assets fbx: separate roughness and metalness maps are packed into one
 
 Consequences: imported materials keep their roughness and metalness detail. Occlusion is not packed into R (FBX ambient-occlusion maps are not read), layered and procedural textures are still skipped, and a coloured map is read by its brightness.
 
+### ADR-1549: An imported model's first camera is primary in a scene without one
+
+Status: Accepted
+
+Context: `instantiate_model()` gave every camera node of a glTF/FBX/OBJ model a CameraComponent with `primary = false`, so a scene built from a modelled shot (a level exported from Blender with its camera, a turntable) rendered from the fallback camera until someone found the camera entity and ticked Primary. Known limitation in the asset pipeline row ("imported model cameras are never primary").
+
+Decision: before creating entities, `instantiate_model()` checks whether any CameraComponent in the scene is primary. If none is, the model's first camera node (in node order) becomes primary; every other imported camera, and all cameras of later instances, stay non-primary. `camera_component()` on its own still returns a non-primary component. Thumbnails and other previews pass their own camera override and are unaffected; starter characters carry no cameras.
+
+Alternatives considered: an import setting (`primary_camera`) in the model `.meta` (one more option for the common case, and the right answer depends on the scene, not the model); always making the imported camera primary (would steal the view from a scene's own camera on every drop); leaving it and documenting the checkbox (the existing behaviour).
+
+Evidence: the `model_scene_objects` instantiation test now expects exactly one primary of the two imported cameras, still one after a second instance is dropped into the same scene, and a non-primary `camera_component()`. Asset, project and scene tests pass.
+
+Consequences: dropping a camera-carrying model into an empty scene now changes what Play shows. Imported aspect ratios are still ignored (the camera uses the window's aspect, with no letterbox).
+
