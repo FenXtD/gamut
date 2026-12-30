@@ -32,6 +32,7 @@
 #include <format>
 #include <optional>
 #include <set>
+#include <tuple>
 
 namespace gamut::player {
 
@@ -131,6 +132,9 @@ Result<ValidationReport> validate_project(const project::Project& proj) {
         std::string entity_name; // UiText and TextRender only
         Uuid entity_uuid;
         bool dialogue{false}; // a screenplay `#id=` (ADR-0415): the written line shows when missing
+        // UiText and TextRender (ADR-1574): the placeholders the text fills itself, checked against
+        // the message; nullopt for scripts and dialogue, which pass their own values.
+        std::optional<std::set<std::string>> fills;
     };
     std::vector<KeyUse> key_uses;
 
@@ -459,11 +463,22 @@ Result<ValidationReport> validate_project(const project::Project& proj) {
         };
         scene.world().each<physics::JointComponent>(
             [&](scene::Entity e, physics::JointComponent& j) { joint_bodies(e, j.connected, false); });
+        // What a keyed text fills (ADR-1574): its params, and the numbers its mode puts in.
+        const auto fills = [](gameui::TextCount mode, std::string_view params) {
+            std::set<std::string> out;
+            for (auto& [name, value] : gameui::parse_text_params(params)) out.insert(name);
+            if (mode == gameui::TextCount::Cardinal || mode == gameui::TextCount::Ordinal) out.insert("count");
+            if (mode == gameui::TextCount::Range) out.insert({"start", "end"});
+            return out;
+        };
         scene.world().each<gameui::UiTextComponent>([&](scene::Entity e, gameui::UiTextComponent& t) {
-            if (!t.key.empty()) key_uses.push_back({rel, t.key, entity_name(scene, e), scene.uuid(e)});
+            if (!t.key.empty())
+                key_uses.push_back({rel, t.key, entity_name(scene, e), scene.uuid(e), false, fills(t.plural, t.params)});
         });
         scene.world().each<gameplay::TextRenderComponent>([&](scene::Entity e, gameplay::TextRenderComponent& t) {
-            if (!t.key.empty()) key_uses.push_back({rel, t.key, entity_name(scene, e), scene.uuid(e)});
+            if (!t.key.empty())
+                key_uses.push_back({rel, t.key, entity_name(scene, e), scene.uuid(e), false,
+                                    fills(static_cast<gameui::TextCount>(t.plural), t.params)});
         });
         scene.world().each<physics::Joint2DComponent>(
             [&](scene::Entity e, physics::Joint2DComponent& j) { joint_bodies(e, j.connected, true); });
@@ -649,6 +664,31 @@ Result<ValidationReport> validate_project(const project::Project& proj) {
         if (const gameui::StringTable* def = base.empty() ? nullptr : loc->table(base)) {
             const std::string def_file = "localization/" + base + ".vstrings";
             std::set<std::pair<std::string, std::string>> reported;
+            // A keyed text whose message names a placeholder the text never fills shows it as typed
+            // (ADR-1574). Every form of the message counts (plain, plural, range and select forms).
+            const std::vector<std::string> def_keys = def->keys();
+            std::set<std::tuple<std::string, Uuid, std::string>> unfilled_reported;
+            for (const KeyUse& u : key_uses) {
+                if (!u.fills || !def->has_message(u.key)) continue;
+                std::set<std::string> named;
+                const std::string prefix = u.key + ".";
+                for (const std::string& k : def_keys)
+                    if (k == u.key || k.starts_with(prefix))
+                        if (const std::string* text = def->find(k))
+                            for (std::string& n : gameui::text_placeholders(*text)) named.insert(std::move(n));
+                std::string list;
+                for (const std::string& n : named)
+                    if (!u.fills->contains(n)) list += (list.empty() ? "{" : ", {") + n + "}";
+                if (list.empty() || !unfilled_reported.insert({u.path, u.entity_uuid, u.key}).second) continue;
+                Diagnostic& d = sink.add(Severity::Warning, Category::Entity, u.path,
+                                         std::format("{}: entity '{}' shows localization key '{}', whose text uses {} that the entity does not "
+                                                     "fill, so players see it as typed",
+                                                     u.path, u.entity_name, u.key, list),
+                                         "Set the text's params (name=value; other=value), or the plural mode for {count} and the range "
+                                         "mode for {start} and {end}; a script can fill them with entity:set_text_params.");
+                d.entity_name = u.entity_name;
+                d.entity_uuid = u.entity_uuid;
+            }
             for (const KeyUse& u : key_uses) {
                 if (def->has_message(u.key) || !reported.insert({u.path, u.key}).second) continue;
                 std::string message =

@@ -3598,7 +3598,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
                 return;
             }
             const float wrap = tr.max_width > 0 && std::isfinite(tr.max_width) ? tr.max_width / tr.size : 0.0f;
-            const std::string shown = gameui::shown_text(tr.text, tr.key, static_cast<gameui::TextCount>(tr.plural), tr.count, loc);
+            const std::string shown = gameui::shown_text(tr, loc);
             if (shown.empty()) return;
             auto text = assets.world_text(shown, tr.bold, static_cast<std::uint8_t>(tr.align), wrap, tr.font);
             if (!text) return; // only blank text has nothing to draw

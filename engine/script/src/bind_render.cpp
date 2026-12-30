@@ -6,7 +6,9 @@
 #include "gamut/animation/hand_pose.hpp"
 #include "gamut/animation/body_shape.hpp"
 #include "gamut/animation/motion_matching.hpp"
+#include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace gamut::script::detail {
 
@@ -133,6 +135,79 @@ int entity_set_text_count(lua_State* L) {
     return 0;
 }
 
+// Applies `fn` to the entity's UiText or TextRender keyed-text fields (ADR-1574).
+template <class Fn>
+static void with_keyed_text(lua_State* L, const char* what, Fn&& fn) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    if (auto* t = s.world().get<gameui::UiTextComponent>(e)) {
+        gameui::TextCount mode = t->plural;
+        fn(mode, t->count, t->count_end, t->choice, t->params);
+        t->plural = mode;
+    } else if (auto* tr = s.world().get<gameplay::TextRenderComponent>(e)) {
+        auto mode = static_cast<gameui::TextCount>(tr->plural);
+        fn(mode, tr->count, tr->count_end, tr->choice, tr->params);
+        tr->plural = static_cast<gameplay::TextRenderComponent::Count>(mode);
+    } else {
+        luaL_error(L, "%s: entity has no UiText or TextRender component", what);
+    }
+}
+
+// entity:set_text_range(start, end) (ADR-1574): a keyed UiText or TextRender shows the key's
+// plural-range form for start..end (as loc.plural_range) with {start} and {end} filled.
+int entity_set_text_range(lua_State* L) {
+    const auto start = static_cast<float>(luaL_checknumber(L, 2));
+    const auto end = static_cast<float>(luaL_checknumber(L, 3));
+    with_keyed_text(L, "set_text_range", [&](gameui::TextCount& mode, float& count, float& count_end, std::string&, std::string&) {
+        mode = gameui::TextCount::Range;
+        count = start;
+        count_end = end;
+    });
+    return 0;
+}
+
+// entity:set_text_choice(choice?) (ADR-1574): a keyed text shows `key.<choice>`, then
+// `key.other` (as loc.select); nil or "" goes back to the plain key.
+int entity_set_text_choice(lua_State* L) {
+    const std::string choice = lua_isnoneornil(L, 2) ? std::string() : std::string(luaL_checkstring(L, 2));
+    with_keyed_text(L, "set_text_choice", [&](gameui::TextCount& mode, float&, float&, std::string& c, std::string&) {
+        mode = choice.empty() ? gameui::TextCount::None : gameui::TextCount::Select;
+        c = choice;
+    });
+    return 0;
+}
+
+// entity:set_text_params(params?) (ADR-1574): fills `{name}` placeholders of a keyed text from
+// the table's string, number and boolean values (other values are skipped), in every mode; nil
+// clears them. {count}, {start} and {end} keep coming from the text's numbers.
+int entity_set_text_params(lua_State* L) {
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_pushnil(L);
+        while (lua_next(L, 2) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING) {
+                std::string name = lua_tostring(L, -2);
+                std::optional<std::string> value;
+                if (lua_type(L, -1) == LUA_TSTRING || lua_type(L, -1) == LUA_TNUMBER) {
+                    size_t len = 0;
+                    const char* str = luaL_tolstring(L, -1, &len);
+                    value.emplace(str, len);
+                    lua_pop(L, 1);
+                } else if (lua_isboolean(L, -1)) {
+                    value.emplace(lua_toboolean(L, -1) ? "true" : "false");
+                }
+                if (value) pairs.emplace_back(std::move(name), std::move(*value));
+            }
+            lua_pop(L, 1);
+        }
+        std::sort(pairs.begin(), pairs.end()); // table order is not stable; the saved text should be
+    }
+    const std::string text = gameui::format_text_params(pairs);
+    with_keyed_text(L, "set_text_params", [&](gameui::TextCount&, float&, float&, std::string&, std::string& p) { p = text; });
+    return 0;
+}
+
 // entity:shown_text() -> the string a UiText displays now (translation, plural form, or text).
 int entity_shown_text(lua_State* L) {
     auto& s = scene_of(L);
@@ -140,7 +215,7 @@ int entity_shown_text(lua_State* L) {
     std::string out;
     if (const auto* t = s.world().get<gameui::UiTextComponent>(e)) out = gameui::shown_text(*t, &host_of(L).loc());
     else if (const auto* tr = s.world().get<gameplay::TextRenderComponent>(e))
-        out = gameui::shown_text(tr->text, tr->key, static_cast<gameui::TextCount>(tr->plural), tr->count, &host_of(L).loc());
+        out = gameui::shown_text(*tr, &host_of(L).loc());
     else luaL_error(L, "entity has no UiText or TextRender component");
     lua_pushlstring(L, out.data(), out.size());
     return 1;

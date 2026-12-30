@@ -464,6 +464,57 @@ TEST_CASE("validate: localization keys must be in the default locale, other loca
     CHECK(unused->category == player::Category::Localization);
 }
 
+TEST_CASE("validate: keyed text that leaves a placeholder of its message unfilled is reported (ADR-1574)") {
+    TempDir tmp("gamut_validate_loc_fill");
+    const fs::Path dir = tmp.path / "game";
+    auto created = project::Project::create(dir, "Loc", "3d");
+    REQUIRE(created.ok());
+    const fs::Path assets = dir / "assets";
+    REQUIRE(fs::write_text_atomic(assets / "localization" / "en.vstrings", R"({"strings": {
+        "hello": "Hi {name}",
+        "gold": {"one": "{who} has {count} coin", "other": "{who} has {count} coins"},
+        "days": {"other": "{start}-{end} days"},
+        "plain": "No placeholders {{here}}"
+    }})").ok());
+    {
+        scene::Scene s;
+        auto path = created->startup_scene_path();
+        REQUIRE(path.ok());
+        REQUIRE(s.load_file(*path).ok());
+        auto add = [&](const char* name, const char* key, gameui::TextCount mode, const char* params) {
+            auto& t = s.world().add<gameui::UiTextComponent>(s.create(name));
+            t.key = key;
+            t.plural = mode;
+            t.params = params;
+        };
+        add("Greeting", "hello", gameui::TextCount::None, "");             // {name} unfilled
+        add("Greeting Ok", "hello", gameui::TextCount::None, "name=Ana");   // filled
+        add("Gold", "gold", gameui::TextCount::None, "who=Bo");             // {count} needs a plural mode
+        add("Gold Ok", "gold", gameui::TextCount::Cardinal, "who=Bo");
+        add("Days", "days", gameui::TextCount::Cardinal, "");               // {start} and {end} need the range mode
+        add("Days Ok", "days", gameui::TextCount::Range, "");
+        add("Plain", "plain", gameui::TextCount::None, "");
+        auto& tr = s.world().add<gameplay::TextRenderComponent>(s.create("Sign"));
+        tr.key = "hello";
+        REQUIRE(s.save_file(*path).ok());
+    }
+    auto r = player::validate_project(*created);
+    REQUIRE(r.ok());
+    for (const auto& d : r->diagnostics) MESSAGE(d.line());
+    const auto* greet = find(*r, "entity 'Greeting' shows localization key 'hello', whose text uses {name} that the entity does not fill");
+    REQUIRE(greet);
+    CHECK(greet->severity == player::Severity::Warning);
+    CHECK(greet->category == player::Category::Entity);
+    CHECK_FALSE(greet->entity_uuid.is_nil());
+    CHECK(find(*r, "entity 'Gold' shows localization key 'gold', whose text uses {count}"));
+    CHECK(find(*r, "entity 'Days' shows localization key 'days', whose text uses {end}, {start}"));
+    CHECK(find(*r, "entity 'Sign' shows localization key 'hello', whose text uses {name}"));
+    CHECK_FALSE(find(*r, "entity 'Greeting Ok'"));
+    CHECK_FALSE(find(*r, "entity 'Gold Ok'"));
+    CHECK_FALSE(find(*r, "entity 'Days Ok'"));
+    CHECK_FALSE(find(*r, "entity 'Plain'"));
+}
+
 TEST_CASE("validate: translations with different placeholders are reported (ADR-1174)") {
     TempDir tmp("gamut_validate_loc_ph");
     const fs::Path dir = tmp.path / "game";

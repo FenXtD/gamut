@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gamut::gameui {
@@ -34,7 +35,11 @@ enum class VerticalAlign : std::uint8_t { Top, Middle, Bottom };
 enum class TextDirection : std::uint8_t { Auto, LeftToRight, RightToLeft };
 // How a keyed UiText uses its `count` (ADR-0296): not at all, or to pick a cardinal ("3 coins")
 // or ordinal ("3rd") plural form of the key and fill its {count} placeholder.
-enum class TextCount : std::uint8_t { None, Cardinal, Ordinal };
+// How a keyed text picks its message (ADR-0296, ADR-1574): the plain key, a plural form for
+// `count` (cardinal or ordinal), a plural-range form for `count`..`count_end` (CLDR plural
+// ranges, filling {start} and {end}) or a select form for `choice` (`key.<choice>`, then
+// `key.other`). New values are appended so saved scenes keep their meaning.
+enum class TextCount : std::uint8_t { None, Cardinal, Ordinal, Range, Select };
 enum class LayoutDirection : std::uint8_t { Vertical, Horizontal };
 enum class LayoutAlign : std::uint8_t { Start, Center, End, Stretch };
 
@@ -92,6 +97,12 @@ struct UiTextComponent {
     // is filled with it, as loc.plural / loc.ordinal do (ADR-0296).
     TextCount plural{TextCount::None};
     float count{0};
+    float count_end{0};  // range mode: the end of the range, shown in {end} ({start} is `count`)
+    std::string choice;  // select mode: the choice ("female", "male", "other", or any game word)
+    // Named placeholders for keyed text (ADR-1574): `name=value` pairs separated by `;` (`\;`,
+    // `\=` and `\\` escape), filled into the key's message in every mode. They do not
+    // override {count}, {start} or {end}, which come from the numbers.
+    std::string params;
     float font_size{28};             // canvas units
     math::Color color{1, 1, 1, 1};
     TextAlign align{TextAlign::Center};
@@ -117,9 +128,29 @@ class Localization;
 // The string a UiText shows: its key's translation (choosing the plural form for `count` and
 // filling {count} when `plural` is set) or, without a key, a table or translation, its `text`.
 [[nodiscard]] std::string shown_text(const UiTextComponent& t, const Localization* loc);
+// Everything a keyed text needs to pick and fill its message (UiText and TextRender, ADR-1574).
+struct KeyedText {
+    std::string_view text;  // fallback shown without a key, tables or translation
+    std::string_view key;
+    TextCount mode{TextCount::None};
+    float count{0};
+    float count_end{0};
+    std::string_view choice;
+    std::string_view params; // `name=value; other=value`
+};
+[[nodiscard]] std::string shown_text(const KeyedText& k, const Localization* loc);
+// What a TextRender shows, by the same rule (ADR-0426, ADR-1574).
+[[nodiscard]] std::string shown_text(const gameplay::TextRenderComponent& t, const Localization* loc);
 // The same rule for any keyed text (TextRender uses it too, ADR-0426).
 [[nodiscard]] std::string shown_text(std::string_view text, std::string_view key, TextCount plural, float count,
                                      const Localization* loc);
+// The `name=value` pairs of a keyed text's `params` (ADR-1574), in order. Names and values are
+// trimmed of spaces; `\;`, `\=` and `\\` are a literal `;`, `=` and `\`; a pair without `=`
+// or with an empty name is skipped. When a name repeats, the first pair wins at lookup.
+[[nodiscard]] std::vector<std::pair<std::string, std::string>> parse_text_params(std::string_view params);
+// The `params` text for these pairs, escaping `;`, `=` and `\\` so parse_text_params reads them
+// back (values keep no leading or trailing spaces, which parsing trims).
+[[nodiscard]] std::string format_text_params(const std::vector<std::pair<std::string, std::string>>& params);
 // `count` as shown in {count}: the shortest decimal that reads back as the same float ("3", "2.5").
 [[nodiscard]] std::string format_count(float count);
 

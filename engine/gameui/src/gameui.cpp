@@ -864,9 +864,13 @@ void register_components() {
         scene::Schema<UiTextComponent>("UiText", "UI")
             .field(&UiTextComponent::text, "text")
             .field(&UiTextComponent::key, "key", {.tooltip = "Localization key (assets/localization/<locale>.vstrings); empty = show text"})
-            .enumeration(&UiTextComponent::plural, "plural", {"none", "cardinal", "ordinal"},
-                         {.tooltip = "Pick the key's plural form for count (cardinal: 3 coins, ordinal: 3rd) and fill {count}"})
-            .field(&UiTextComponent::count, "count", {.speed = 1.0f, .tooltip = "Number for the plural form and {count}"})
+            .enumeration(&UiTextComponent::plural, "plural", {"none", "cardinal", "ordinal", "range", "select"},
+                         {.tooltip = "Pick the key's form: plural for count (cardinal: 3 coins, ordinal: 3rd) filling {count}, "
+                                     "a plural range for count..count_end filling {start} and {end}, or select for choice"})
+            .field(&UiTextComponent::count, "count", {.speed = 1.0f, .tooltip = "Number for the plural form and {count}; the range start ({start})"})
+            .field(&UiTextComponent::count_end, "count_end", {.speed = 1.0f, .tooltip = "Range mode: the range end ({end})"})
+            .field(&UiTextComponent::choice, "choice", {.tooltip = "Select mode: picks key.<choice>, then key.other (e.g. female, male, other)"})
+            .field(&UiTextComponent::params, "params", {.tooltip = "Placeholders for the key's text: name=value; other=value (\\; for a literal ;)"})
             .field(&UiTextComponent::font_size, "font_size", {.min = 1, .max = 1000, .speed = 0.5f})
             .field(&UiTextComponent::color, "color")
             .enumeration(&UiTextComponent::align, "align", {"left", "center", "right"})
@@ -1680,22 +1684,92 @@ std::string format_count(float count) {
     return std::string(buf, res.ptr);
 }
 
+std::vector<std::pair<std::string, std::string>> parse_text_params(std::string_view params) {
+    const auto trimmed = [](const std::string& v) {
+        const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+        std::size_t b = 0, e = v.size();
+        while (b < e && blank(v[b])) ++b;
+        while (e > b && blank(v[e - 1])) --e;
+        return v.substr(b, e - b);
+    };
+    std::vector<std::pair<std::string, std::string>> out;
+    std::string name, value;
+    bool in_value = false;
+    const auto flush = [&] {
+        if (in_value)
+            if (std::string n = trimmed(name); !n.empty()) out.emplace_back(std::move(n), trimmed(value));
+        name.clear();
+        value.clear();
+        in_value = false;
+    };
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        const char c = params[i];
+        std::string& part = in_value ? value : name;
+        if (c == '\\' && i + 1 < params.size() && (params[i + 1] == ';' || params[i + 1] == '=' || params[i + 1] == '\\'))
+            part.push_back(params[++i]);
+        else if (c == ';') flush();
+        else if (c == '=' && !in_value) in_value = true;
+        else part.push_back(c);
+    }
+    flush();
+    return out;
+}
+
+std::string format_text_params(const std::vector<std::pair<std::string, std::string>>& params) {
+    std::string out;
+    const auto put = [&out](std::string_view v) {
+        for (const char c : v) {
+            if (c == ';' || c == '=' || c == '\\') out.push_back('\\');
+            out.push_back(c);
+        }
+    };
+    for (const auto& [name, value] : params) {
+        if (!out.empty()) out += "; ";
+        put(name);
+        out.push_back('=');
+        put(value);
+    }
+    return out;
+}
+
 std::string shown_text(const UiTextComponent& t, const Localization* loc) {
-    return shown_text(t.text, t.key, t.plural, t.count, loc);
+    return shown_text(KeyedText{t.text, t.key, t.plural, t.count, t.count_end, t.choice, t.params}, loc);
+}
+
+std::string shown_text(const gameplay::TextRenderComponent& t, const Localization* loc) {
+    return shown_text(KeyedText{t.text, t.key, static_cast<TextCount>(t.plural), t.count, t.count_end, t.choice, t.params}, loc);
 }
 
 std::string shown_text(std::string_view text, std::string_view key, TextCount plural, float count, const Localization* loc) {
-    if (key.empty() || !loc) return std::string(text);
-    if (plural == TextCount::None) {
-        const std::string* s = loc->find(key);
-        return s ? *s : std::string(text);
+    return shown_text(KeyedText{.text = text, .key = key, .mode = plural, .count = count}, loc);
+}
+
+std::string shown_text(const KeyedText& k, const Localization* loc) {
+    if (k.key.empty() || !loc) return std::string(k.text);
+    const std::string* s = nullptr;
+    switch (k.mode) {
+    case TextCount::None: s = loc->find(k.key); break;
+    case TextCount::Cardinal: s = loc->find_plural(k.key, static_cast<double>(k.count), PluralType::Cardinal); break;
+    case TextCount::Ordinal: s = loc->find_plural(k.key, static_cast<double>(k.count), PluralType::Ordinal); break;
+    case TextCount::Range:
+        s = loc->find_plural_range(k.key, static_cast<double>(k.count), static_cast<double>(k.count_end));
+        break;
+    case TextCount::Select: s = loc->find_select(k.key, k.choice); break;
     }
-    const PluralType type = plural == TextCount::Ordinal ? PluralType::Ordinal : PluralType::Cardinal;
-    const std::string* s = loc->find_plural(key, static_cast<double>(count), type);
-    if (!s) return std::string(text);
-    const std::string n = format_count(count);
+    if (!s) return std::string(k.text);
+    // A plain key without params is shown exactly as written, as before ADR-1574.
+    if (k.mode == TextCount::None && k.params.empty()) return *s;
+    const auto params = parse_text_params(k.params);
+    const bool counted = k.mode == TextCount::Cardinal || k.mode == TextCount::Ordinal;
+    const bool ranged = k.mode == TextCount::Range;
+    const std::string n = counted || ranged ? format_count(k.count) : std::string();
+    const std::string end = ranged ? format_count(k.count_end) : std::string();
     return format_text(*s, [&](std::string_view name) -> std::optional<std::string> {
-        if (name == "count") return n;
+        if (counted && name == "count") return n;
+        if (ranged && name == "start") return n;
+        if (ranged && name == "end") return end;
+        for (const auto& [pn, pv] : params)
+            if (pn == name) return pv;
         return std::nullopt;
     });
 }

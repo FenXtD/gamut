@@ -17276,3 +17276,23 @@ Alternatives considered:
 Evidence: `editor/src/studio_character.cpp` compiles. The square calls only `skin_base_color`, which the engine's skin bake uses for the base albedo.
 
 Consequences: The square shows the base albedo before regional colour, flush and detail, so the face reads slightly redder than its cell. MetaHuman's per-region accents (redness, saturation and lightness on the cheeks, nose, lips and so on) are not modelled yet.
+
+### ADR-1574: Range, select and named placeholders for keyed text
+
+Status: Accepted
+
+Context: A keyed `UiText` or `TextRender` could pick a plural form for its `count` (ADR-0296, ADR-0426), and that was all. Plural ranges (ADR-1194), select messages (ADR-1196) and every placeholder other than `{count}` needed a script calling `loc.plural_range`, `loc.select` or `loc.text` and writing the result into the text, which also lost the text's live locale following. Three limitations under Localization came from this one gap.
+
+Decision:
+- `TextCount` (and `TextRenderComponent::Count`) gains `Range` and `Select`, appended so saved scenes keep their meaning, serialised as `"range"` and `"select"`.
+- Both components gain `count_end` (the range end), `choice` (the select choice) and `params`, a string of `name=value` pairs separated by `;`, with `\;`, `\=` and `\\` escapes. A string rather than a map because the reflected field kinds (`scene::FieldKind`) have no map, and the inspector already edits strings; `gameui::parse_text_params` and `format_text_params` read and write it.
+- `gameui::shown_text(KeyedText, loc)` is the one rule for both components. Range uses `Localization::find_plural_range` and fills `{start}`/`{end}`; select uses `find_select`. `params` fill any placeholder in every mode, but `{count}`, `{start}` and `{end}` come from the numbers. A plain key with no params is still returned exactly as written, so existing `{{` text is unchanged.
+- Script API 1.14 adds `entity:set_text_range(start, end)`, `entity:set_text_choice(choice?)` and `entity:set_text_params(table?)`. The params table is written sorted by name so the saved scene does not depend on Luau's table order.
+- `gamut check` (validate.cpp) warns when a keyed text's message, in any of its forms, names a placeholder that the text does not fill from its mode or params.
+
+Alternatives considered: A list-of-pairs reflected field kind. That needs a new inspector widget, prefab override rules and merge support for one component; a string reuses all of them. ICU MessageFormat syntax in the string tables. That changes the table format every tool reads (CSV, PO, XLIFF exchange) for something the existing key forms already express.
+
+Evidence: tests/script/localization_tests.cpp "localization: keyed UiText fills params and has range and select modes (ADR-1574)", "localization: text params parse with escapes and round-trip (ADR-1574)", "script: set_text_range, set_text_choice and set_text_params drive keyed text (ADR-1574)" and "localization: UiText range, select and params survive a scene save and load (ADR-1574)"; tests/export/validate_tests.cpp "validate: keyed text that leaves a placeholder of its message unfilled is reported (ADR-1574)". The script API snapshot test checks `gamut_script_api_1.14.json`.
+
+Consequences: `params` values are fixed strings: a number in one is not formatted for the locale and does not pick a plural form. The Studio inspector edits `params` as plain text, not as a table.
+

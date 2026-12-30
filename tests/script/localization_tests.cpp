@@ -459,6 +459,158 @@ TEST_CASE("localization: keyed UiText picks plural forms for its count (ADR-0296
     CHECK(gameui::format_count(1e7f) == "10000000");
 }
 
+TEST_CASE("localization: keyed UiText fills params and has range and select modes (ADR-1574)") {
+    gameui::Localization loc("en");
+    auto en = gameui::StringTable::parse(R"j({"strings":{
+        "greet":"Hello, {name}! {{literal}}",
+        "days":{"one":"{start}-{end} day","other":"{start}-{end} days"},
+        "invite":{"female":"{name} invited you to her party","male":"{name} invited you to his party","other":"{name} invited you to their party"},
+        "coins":{"one":"{who} has {count} coin","other":"{who} has {count} coins"}}})j");
+    REQUIRE(en.ok());
+    loc.add("en", std::move(*en));
+    gameui::UiTextComponent t;
+    t.text = "fallback";
+    t.key = "greet";
+    CHECK(gameui::shown_text(t, &loc) == "Hello, {name}! {{literal}}"); // no params: exactly as written
+    t.params = " name = Ana ";
+    CHECK(gameui::shown_text(t, &loc) == "Hello, Ana! {literal}");
+    // Range mode: CLDR plural ranges (English 1-3 is "other") with {start} and {end}.
+    t.key = "days";
+    t.plural = gameui::TextCount::Range;
+    t.count = 1;
+    t.count_end = 3;
+    CHECK(gameui::shown_text(t, &loc) == "1-3 days");
+    t.count_end = 2.5f;
+    CHECK(gameui::shown_text(t, &loc) == "1-2.5 days");
+    t.params = "start=ignored";
+    CHECK(gameui::shown_text(t, &loc) == "1-2.5 days"); // the numbers win over params
+    // Select mode: key.<choice>, then key.other; params fill the rest.
+    t.key = "invite";
+    t.plural = gameui::TextCount::Select;
+    t.choice = "female";
+    t.params = "name=Ana";
+    CHECK(gameui::shown_text(t, &loc) == "Ana invited you to her party");
+    t.choice = "robot";
+    CHECK(gameui::shown_text(t, &loc) == "Ana invited you to their party");
+    t.choice.clear();
+    CHECK(gameui::shown_text(t, &loc) == "Ana invited you to their party");
+    // Plural modes fill params besides {count}; a params count does not override the number.
+    t.key = "coins";
+    t.plural = gameui::TextCount::Cardinal;
+    t.count = 1;
+    t.params = "who=Bo; count=99";
+    CHECK(gameui::shown_text(t, &loc) == "Bo has 1 coin");
+    t.key = "missing";
+    CHECK(gameui::shown_text(t, &loc) == "fallback");
+    // TextRender shares the rule.
+    gameplay::TextRenderComponent tr;
+    tr.key = "invite";
+    tr.plural = gameplay::TextRenderComponent::Count::Select;
+    tr.choice = "male";
+    tr.params = "name=Bo";
+    CHECK(gameui::shown_text(tr, &loc) == "Bo invited you to his party");
+}
+
+TEST_CASE("localization: text params parse with escapes and round-trip (ADR-1574)") {
+    using P = std::vector<std::pair<std::string, std::string>>;
+    CHECK(gameui::parse_text_params("").empty());
+    CHECK(gameui::parse_text_params(" ; ;") == P{});
+    CHECK(gameui::parse_text_params("a=1;b = two words ; c=") == P{{"a", "1"}, {"b", "two words"}, {"c", ""}});
+    CHECK(gameui::parse_text_params("novalue; =x; k=v") == P{{"k", "v"}}); // no '=' or no name: skipped
+    CHECK(gameui::parse_text_params("eq=a=b") == P{{"eq", "a=b"}});       // only the first '=' splits
+    CHECK(gameui::parse_text_params(R"(semi=a\;b; slash=c\\d; n\=m=1; odd=\x)") ==
+          P{{"semi", "a;b"}, {"slash", "c\\d"}, {"n=m", "1"}, {"odd", "\\x"}});
+    const P pairs{{"name", "Ana; the=great"}, {"path", "C:\\games"}, {"empty", ""}};
+    const std::string text = gameui::format_text_params(pairs);
+    CHECK(text == R"(name=Ana\; the\=great; path=C:\\games; empty=)");
+    CHECK(gameui::parse_text_params(text) == pairs);
+}
+
+TEST_CASE("script: set_text_range, set_text_choice and set_text_params drive keyed text (ADR-1574)") {
+    LocDir d;
+    d.write("localization/en.vstrings", R"j({"strings":{"hud":{
+        "wave":{"one":"Waves {start}-{end}","other":"Waves {start}-{end}"},
+        "hello":"Hi {name}, you have {gold} gold ({rich})",
+        "pron":{"female":"She is {mood}","male":"He is {mood}","other":"They are {mood}"}}}})j");
+    auto host = host_for(d);
+    gameui::register_components();
+    gameplay::register_components();
+    script::register_components();
+    Scene s;
+    const Entity c = s.create("Canvas");
+    s.world().add<gameui::UiCanvasComponent>(c);
+    const Entity label = s.create("Label", c);
+    s.world().add<gameui::UiRectComponent>(label).size = {200, 40};
+    s.world().add<gameui::UiTextComponent>(label).key = "hud.wave";
+    const Entity sign = s.create("Sign");
+    s.world().add<gameplay::TextRenderComponent>(sign).key = "hud.pron";
+    gameplay::FrameTime ft;
+    ft.dt = 1.0f / 60.0f;
+    host->update(s, ft, nullptr);
+    REQUIRE(host->eval("scene.find('Label'):set_text_range(2, 5)", &s).ok());
+    CHECK(eval_str(*host, "return scene.find('Label'):shown_text()", &s) == "Waves 2-5");
+    const auto* t = s.world().get<gameui::UiTextComponent>(label);
+    CHECK(t->plural == gameui::TextCount::Range);
+    CHECK(t->count == 2);
+    CHECK(t->count_end == 5);
+    REQUIRE(host->eval("local e = scene.find('Label') e:set_text_key('hud.hello') e:set_text_count(0, 'none') "
+                       "e:set_text_params({name = 'Ana', gold = 12, rich = false, skip = {}})",
+                       &s).ok());
+    CHECK(t->params == "gold=12; name=Ana; rich=false"); // sorted, tables skipped
+    gameui::layout(s);
+    std::vector<gameui::DrawItem> items;
+    gameui::build_draw_list(s, items);
+    REQUIRE(items.size() == 1);
+    CHECK(items[0].text == "Hi Ana, you have 12 gold (false)");
+    REQUIRE(host->eval("scene.find('Label'):set_text_params({name = 'a;b=c'})", &s).ok());
+    CHECK(eval_str(*host, "return scene.find('Label'):shown_text()", &s) == "Hi a;b=c, you have {gold} gold ({rich})");
+    REQUIRE(host->eval("scene.find('Label'):set_text_params(nil)", &s).ok());
+    CHECK(t->params.empty());
+    REQUIRE(host->eval("local e = scene.find('Sign') e:set_text_choice('female') e:set_text_params({mood = 'happy'})", &s).ok());
+    CHECK(eval_str(*host, "return scene.find('Sign'):shown_text()", &s) == "She is happy");
+    REQUIRE(host->eval("scene.find('Sign'):set_text_choice('cat')", &s).ok());
+    CHECK(eval_str(*host, "return scene.find('Sign'):shown_text()", &s) == "They are happy");
+    REQUIRE(host->eval("scene.find('Sign'):set_text_choice(nil)", &s).ok());
+    CHECK(s.world().get<gameplay::TextRenderComponent>(sign)->plural == gameplay::TextRenderComponent::Count::None);
+    CHECK_FALSE(host->eval("scene.find('Canvas'):set_text_range(1, 2)", &s).ok());
+    CHECK_FALSE(host->eval("scene.find('Canvas'):set_text_choice('x')", &s).ok());
+    CHECK_FALSE(host->eval("scene.find('Sign'):set_text_params(5)", &s).ok());
+    CHECK_FALSE(host->eval("scene.find('Sign'):set_text_range(1)", &s).ok());
+}
+
+TEST_CASE("localization: UiText range, select and params survive a scene save and load (ADR-1574)") {
+    gameui::register_components();
+    gameplay::register_components();
+    Scene s;
+    auto& t = s.world().add<gameui::UiTextComponent>(s.create("Label"));
+    t.key = "k";
+    t.plural = gameui::TextCount::Range;
+    t.count = 1;
+    t.count_end = 4;
+    t.choice = "female";
+    t.params = R"(name=a\;b)";
+    auto& tr = s.world().add<gameplay::TextRenderComponent>(s.create("Sign"));
+    tr.plural = gameplay::TextRenderComponent::Count::Select;
+    tr.count_end = 7;
+    tr.choice = "male";
+    tr.params = "who=Bo";
+    const json::Value doc = s.save();
+    Scene back;
+    REQUIRE(back.load(doc).ok());
+    const auto* t2 = back.world().get<gameui::UiTextComponent>(back.find_by_name("Label"));
+    REQUIRE(t2);
+    CHECK(t2->plural == gameui::TextCount::Range);
+    CHECK(t2->count_end == 4);
+    CHECK(t2->choice == "female");
+    CHECK(t2->params == t.params);
+    const auto* tr2 = back.world().get<gameplay::TextRenderComponent>(back.find_by_name("Sign"));
+    REQUIRE(tr2);
+    CHECK(tr2->plural == gameplay::TextRenderComponent::Count::Select);
+    CHECK(tr2->count_end == 7);
+    CHECK(tr2->choice == "male");
+    CHECK(tr2->params == "who=Bo");
+}
+
 TEST_CASE("script: entity:set_text_count drives a keyed UiText's plural form (ADR-0296)") {
     LocDir d;
     d.write("localization/en.vstrings",

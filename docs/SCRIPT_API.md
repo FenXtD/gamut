@@ -75,6 +75,7 @@ any arguments and return `any`: completion and unknown-name checks work, argumen
 | 1.11 | `ui.focused_link`, `ui.hovered_link` and `ui.focus_link` for keyboard navigation over rich-text links | `gamut_script_api_1.11.json` |
 | 1.12 | `input.composition` for input-method (IME) readings | `gamut_script_api_1.12.json` |
 | 1.13 | `entity:mass_properties()` for a body's mass, centre of mass and inertia | `gamut_script_api_1.13.json` |
+| 1.14 | `entity:set_text_range`, `entity:set_text_choice`, `entity:set_text_params` for keyed text (ADR-1574) | `gamut_script_api_1.14.json` |
 The repository has no release tag yet, so 1.1 was extended in place by four commits after it was first frozen (2c44a8b, 4d0b22b, f3194ce and the ADR-0205 cloth commit). That is allowed while no engine with 1.1 has been released. After the first release, every addition needs a new minor version.
 
 ## For engine developers

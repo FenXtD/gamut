@@ -694,13 +694,17 @@ std::size_t trail_points(const TrailRendererComponent& trail, math::Vec3 head, s
 struct TextRenderComponent {
     enum class Align : std::uint8_t { Left, Center, Right };
     enum class Billboard : std::uint8_t { None, Upright, Full };
-    enum class Count : std::uint8_t { None, Cardinal, Ordinal };
+    // Same values as gameui::TextCount (ADR-1574 appended Range and Select).
+    enum class Count : std::uint8_t { None, Cardinal, Ordinal, Range, Select };
     std::string text{"Text"};
     // Localization key (ADR-0426): when set and the scene's string tables have it, its translation
     // is shown instead of `text`; with plural != None the key's plural form is picked for `count`.
     std::string key;
     Count plural{Count::None};
     float count{0};
+    float count_end{0}; // range mode: the range end, {end} (ADR-1574)
+    std::string choice; // select mode: key.<choice>, then key.other (ADR-1574)
+    std::string params; // placeholders for the key's text: `name=value; other=value` (ADR-1574)
     std::string font; // .ttf/.otf asset path under assets/; empty = built-in (Inter + Noto)
     float size{0.5f}; // metres per line
     math::Color color{1, 1, 1, 1};

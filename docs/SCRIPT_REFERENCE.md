@@ -248,6 +248,9 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:text() -> string?`: the UiText or world text.
 - `entity:set_text_key(key?)`: shows a localisation key and follows locale changes; nil goes back to literal text.
 - `entity:set_text_count(n, kind = "cardinal")`: a keyed UiText shows the plural form for `n`; `"ordinal"` for ranks, `"none"` stops.
+- `entity:set_text_range(start, finish)`: a keyed UiText or TextRender shows the key's plural-range form for `start`..`finish` (as `loc.plural_range`) with `{start}` and `{end}` filled (ADR-1574).
+- `entity:set_text_choice(choice?)`: a keyed text shows `key.<choice>`, then `key.other` (as `loc.select`); nil or `""` goes back to the plain key (ADR-1574).
+- `entity:set_text_params(params?)`: fills the keyed text's other `{name}` placeholders from the table's string, number and boolean values, in every mode; nil clears them (ADR-1574).
 - `entity:shown_text() -> string`: what the UiText displays now.
 - `entity:ui_state() -> {visible, hovered, pressed, focused, x, y, width, height, clicks}?`
 - `entity:ui_value() -> number | boolean | string | nil`: slider, toggle, text field or progress bar value.

@@ -735,9 +735,13 @@ void register_components() {
         scene::Schema<TR>("TextRender", "Rendering")
             .field(&TR::text, "text", {.tooltip = "What it says; a line break or \\n starts a new line"})
             .field(&TR::key, "key", {.tooltip = "Localization key (assets/localization/<locale>.vstrings); empty = show text"})
-            .enumeration(&TR::plural, "plural", {"none", "cardinal", "ordinal"},
-                         {.tooltip = "Pick the key's plural form for count (\"1 coin\" / \"5 coins\", \"1st\" / \"2nd\")"})
-            .field(&TR::count, "count", {.speed = 1.0f, .tooltip = "Number for the plural form and {count}"})
+            .enumeration(&TR::plural, "plural", {"none", "cardinal", "ordinal", "range", "select"},
+                         {.tooltip = "Pick the key's form: plural for count (\"1 coin\" / \"5 coins\", \"1st\" / \"2nd\"), "
+                                     "a plural range for count..count_end ({start}-{end}) or select for choice"})
+            .field(&TR::count, "count", {.speed = 1.0f, .tooltip = "Number for the plural form and {count}; the range start ({start})"})
+            .field(&TR::count_end, "count_end", {.speed = 1.0f, .tooltip = "Range mode: the range end ({end})"})
+            .field(&TR::choice, "choice", {.tooltip = "Select mode: picks key.<choice>, then key.other (e.g. female, male, other)"})
+            .field(&TR::params, "params", {.tooltip = "Placeholders for the key's text: name=value; other=value (\\; for a literal ;)"})
             .field(&TR::font, "font", {.tooltip = "Font asset path under assets/ (.ttf/.otf); empty = built-in"})
             .field(&TR::size, "size", {.min = 0.001f, .max = 1000, .speed = 0.01f, .tooltip = "Line height in metres"})
             .field(&TR::color, "color")
