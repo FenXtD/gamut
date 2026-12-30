@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // In-game developer console (ADR-1001). See dev_console.hpp.
 #include "gamut/player/dev_console.hpp"
+#include "gamut/ai/ai.hpp"
 
 #include "gamut/navigation/navigation.hpp"
 #include "gamut/physics/physics.hpp"
@@ -660,7 +661,7 @@ void draw_fps_overlay(ImDrawList* dl, float fps, float frame_ms, float width, fl
 }
 
 std::size_t debug_draw_lines(scene::Scene& scene, bool colliders, bool navmesh, std::vector<physics::DebugLine>& out,
-                             physics::CollisionMeshCache* meshes) {
+                             physics::CollisionMeshCache* meshes, bool ai) {
     const std::size_t before = out.size();
     if (colliders) physics::collider_lines(scene, out, {}, meshes);
     if (navmesh)
@@ -669,6 +670,13 @@ std::size_t debug_draw_lines(scene::Scene& scene, bool colliders, bool navmesh, 
             nav->debug_lines(lines);
             out.reserve(out.size() + lines.size());
             for (const navigation::DebugLine& l : lines) out.push_back({l.a, l.b, l.color});
+        }
+    if (ai)
+        if (const ai::AiSystem* a = ai::ai_of(scene)) {
+            std::vector<ai::DebugLine> lines;
+            a->debug_lines(scene, lines);
+            out.reserve(out.size() + lines.size());
+            for (const ai::DebugLine& l : lines) out.push_back({l.a, l.b, l.color});
         }
     if (out.size() > before + kMaxDebugDrawLines) out.resize(before + kMaxDebugDrawLines);
     return out.size() - before;

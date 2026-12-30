@@ -202,10 +202,11 @@ struct GameConsoleHooks {
 // In-game debug drawing (ADR-1545), switched by the `physics.debug_draw` and `nav.debug_draw`
 // console variables: appends collider wireframes (3D and 2D colliders, character capsules and
 // joints, as Studio draws them; convex and mesh colliders when `meshes` can resolve them) and the
-// scene's navmesh outlines and agent paths to `out`, at most kMaxDebugDrawLines in all. Returns
-// how many were added.
+// scene's navmesh outlines and agent paths to `out`, and with `ai` (`ai.debug_draw`, ADR-1555)
+// the AI system's perception sight cones and lines to current targets, at most kMaxDebugDrawLines
+// in all. Returns how many were added.
 inline constexpr std::size_t kMaxDebugDrawLines = 262144;
 std::size_t debug_draw_lines(scene::Scene& scene, bool colliders, bool navmesh, std::vector<physics::DebugLine>& out,
-                             physics::CollisionMeshCache* meshes = nullptr);
+                             physics::CollisionMeshCache* meshes = nullptr, bool ai = false);
 
 } // namespace gamut::player

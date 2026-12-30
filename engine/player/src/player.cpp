@@ -863,6 +863,9 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     const cvar::Var* nav_debug = cvars.add_bool("nav.debug_draw", false, "draw the navmesh and agent paths over the 3D view").value_or(nullptr);
     if (physics_debug) cvar_scope.names.emplace_back("physics.debug_draw");
     if (nav_debug) cvar_scope.names.emplace_back("nav.debug_draw");
+    // ADR-1555: perception sight cones and target lines.
+    const cvar::Var* ai_debug = cvars.add_bool("ai.debug_draw", false, "draw AI sight cones and target lines over the 3D view").value_or(nullptr);
+    if (ai_debug) cvar_scope.names.emplace_back("ai.debug_draw");
     std::vector<physics::DebugLine> debug_lines;
     // ADR-1538: the renderer's debug views (wireframe, overdraw, LOD colours...), applied between
     // frames and kept across quality changes.
@@ -1275,10 +1278,11 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         runtime::SceneViewOptions view_options;
         view_options.draw_world = gameplay::graphics_settings(scene).draw_world; // ADR-0404
         const bool draw_colliders = physics_debug && physics_debug->get_bool(), draw_navmesh = nav_debug && nav_debug->get_bool();
-        if (draw_colliders || draw_navmesh) {
+        const bool draw_ai = ai_debug && ai_debug->get_bool();
+        if (draw_colliders || draw_navmesh || draw_ai) {
             view_options.overlay_3d = [&](render::SceneRenderer& r) {
                 debug_lines.clear();
-                (void)player::debug_draw_lines(scene, draw_colliders, draw_navmesh, debug_lines, &(*physics_world)->mesh_cache());
+                (void)player::debug_draw_lines(scene, draw_colliders, draw_navmesh, debug_lines, &(*physics_world)->mesh_cache(), draw_ai);
                 for (const physics::DebugLine& l : debug_lines) r.line(l.a, l.b, l.color);
             };
         }

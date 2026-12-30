@@ -10,6 +10,7 @@
 #include "gamut/scene/scene.hpp"
 #include "gamut/project/project.hpp"
 #include "gamut/runtime/scene_view.hpp"
+#include "gamut/ai/ai.hpp"
 
 #include <imgui.h>
 
@@ -526,3 +527,19 @@ TEST_CASE("runtime: an orthographic camera with ortho_3d keeps the 3D view (ADR-
     CHECK(gamut::runtime::scene_view_mode(s) == gamut::runtime::ViewMode::ThreeD);
     CHECK_FALSE(gamut::runtime::scene_camera_2d(s, 720.0f).has_value());
 }
+
+TEST_CASE("dev console: ai.debug_draw gathers perception sight cones (ADR-1555)") {
+    scene::Scene s;
+    gamut::ai::AiSystem ai;
+    gamut::ai::bind(s, &ai);
+    std::vector<physics::DebugLine> lines;
+    CHECK(player::debug_draw_lines(s, false, false, lines, nullptr, true) == 0u); // no perceivers
+    const auto guard = s.create("Guard");
+    s.world().add<gamut::ai::PerceptionComponent>(guard);
+    s.update_transforms();
+    CHECK(player::debug_draw_lines(s, false, false, lines, nullptr, false) == 0u); // ai off
+    const std::size_t n = player::debug_draw_lines(s, false, false, lines, nullptr, true);
+    CHECK(n >= 17u); // the cone's arc and its two edges
+    gamut::ai::bind(s, nullptr);
+}
+

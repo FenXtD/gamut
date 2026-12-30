@@ -16893,3 +16893,17 @@ Evidence: tilemap and particle serialization tests round trip `visible = false`;
 
 Consequences: hidden entities draw nothing in the editor viewport. Saved scenes gain a `visible` field on these components; older scenes load with it on. A hidden GPU emitter is not simulated while hidden and restarts after 300 frames.
 
+### ADR-1555: `ai.debug_draw` console variable in the player
+
+Status: Accepted
+
+Context: The player could draw collider and navmesh wireframes (ADR-1545), but there was no way to see what an AI character perceives in a running game. Studio already drew sight cones, target lines, heard noises and the last environment query through `AiSystem::debug_lines` during play mode.
+
+Decision: The player registers an `ai.debug_draw` boolean cvar. `player::debug_draw_lines` takes a new trailing `ai` flag. When the flag is set, it appends the lines from the scene's bound AI system (`ai::ai_of`) to the same overlay, under the same 262,144-line cap. Studio and the shipped game therefore draw the same lines.
+
+Alternatives considered: A separate AI overlay pass in the player. That would duplicate the cap and the conversion that `debug_draw_lines` already does, and Studio's drawing would drift away from the player's.
+
+Evidence: tests/export/dev_console_tests.cpp "ai.debug_draw gathers perception sight cones (ADR-1555)" checks that nothing is drawn without perceivers or with the flag off, and that a perceiver's cone arc and edges are drawn with the flag on.
+
+Consequences: Like the collider and navmesh drawing, the AI lines show in 3D views only and draw through walls.
+
