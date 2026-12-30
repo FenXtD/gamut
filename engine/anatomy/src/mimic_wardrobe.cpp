@@ -27,6 +27,8 @@
 // fleece, ribbing, grained leather, rubber and canvas, each as colour / normal / ORM maps.
 #include "gamut/anatomy/mimic.hpp"
 
+#include "drape_internal.hpp"
+
 #include <algorithm>
 #include <span>
 #include <string>
@@ -36,6 +38,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <limits>
 #include <queue>
 #include <unordered_map>
@@ -45,6 +48,9 @@ namespace gamut::anatomy::mimic {
 namespace {
 
 using math::Vec3;
+using detail::DrapeParams;
+using detail::DrapeProblem;
+using detail::DrapeStats;
 constexpr float kPi = 3.14159265358979f;
 constexpr std::size_t kJ = 60; // joint layout size
 
@@ -131,6 +137,54 @@ constexpr GarmentInfo kGarments[kGarmentCount] = {
     {"strap", "Straps", "belt", Fabric::Leather, {0.02f, 0.018f, 0.018f}, 4, 2.0f, 2.0f, 4},
     {"gloves", "Fingerless gloves", "hands", Fabric::Leather, {0.02f, 0.02f, 0.022f}, 1, 1.2f, 1.0f, 3},
 };
+
+// Drape (ADR-1700): which garments settle under gravity and how much slack their pattern has
+// beyond the fitted shell. Slack is a share of the shell's length along the grain (sleeves, legs,
+// the body above a hem) or across it (girth); bands are rib hems and cuffs that hold.
+struct DrapeSpec {
+    bool on{false};
+    float bend{2}, friction{0.5f}, tether{0.03f};
+    float girth{0}, sleeve_girth{0}, sleeve_slack{0}, elbow_slack{0}, body_slack{0}, leg_slack{0}, knee_slack{0};
+    bool rib_hem{false}, rib_cuff{false};
+};
+DrapeSpec drape_spec(Garment g, Fabric fab) {
+    DrapeSpec d;
+    switch (g) {
+    case Garment::Tank: d = {true, 0, 0.5f, 0.025f, 0, 0, 0, 0, 0, 0, 0, false, false}; break;
+    case Garment::TShirt: d = {true, 0, 0.5f, 0.03f, 0, 0.10f, 0, 0, 0, 0, 0, false, false}; break;
+    case Garment::LongSleeve: d = {true, 0, 0.5f, 0.03f, 0, 0.06f, 0.10f, 0.04f, 0, 0, 0, false, true}; break;
+    case Garment::Sweatshirt: d = {true, 0, 0.5f, 0.04f, 0.05f, 0.08f, 0.14f, 0.05f, 0.12f, 0, 0, true, true}; break;
+    case Garment::Jacket: d = {true, 0, 0.5f, 0.03f, 0, 0.04f, 0.06f, 0.05f, 0, 0, 0, false, true}; break;
+    case Garment::Shorts: d = {true, 0, 0.5f, 0.02f, 0.03f, 0, 0, 0, 0, 0, 0, false, false}; break;
+    case Garment::Trousers: d = {true, 0, 0.5f, 0.03f, 0.02f, 0, 0, 0, 0, 0.06f, 0.03f, false, false}; break;
+    case Garment::Jeans: d = {true, 0, 0.5f, 0.03f, 0.01f, 0, 0, 0, 0, 0.09f, 0.04f, false, false}; break;
+    default: break;
+    }
+    // Bending compliance (XPBD, per unit mass and substep squared): higher folds more easily.
+    constexpr float kBend[kFabricCount] = {3.0f, 1.2f, 0.5f, 1.0f, 2.5f, 0.2f, 0.2f, 0.4f};
+    d.bend = kBend[std::size_t(fab)];
+    return d;
+}
+float sq(float x) { return x * x; }
+
+// Rolling-ball bridging radius per cut and fabric (ADR-1700), at the reference torso size: the
+// narrowest hollow the cloth still follows is about twice this. Stiff and heavy cloth bridges
+// wider; underwear, socks and gloves follow the body closely.
+float bridge_radius(Kind kind, Fabric fab) {
+    float r = 0;
+    switch (kind) {
+    case Kind::Briefs: r = 0.015f; break;
+    case Kind::Leggings: r = 0.015f; break;
+    case Kind::Socks: r = 0.008f; break;
+    case Kind::Gloves: r = 0.004f; break;
+    case Kind::Top: r = 0.04f; break;
+    case Kind::Bottom: r = 0.035f; break;
+    case Kind::Shoes: r = 0.03f; break;
+    default: return 0;
+    }
+    constexpr float kStiff[kFabricCount] = {1.0f, 1.1f, 1.25f, 1.15f, 0.8f, 1.4f, 1.0f, 1.3f};
+    return r * kStiff[std::size_t(fab)];
+}
 
 constexpr std::string_view kFabricNames[kFabricCount] = {"jersey", "cotton", "denim", "fleece", "rib", "leather", "rubber", "canvas"};
 
@@ -649,6 +703,53 @@ public:
         return s;
     }
 
+    // Triangles in the 27 cells about p (candidates for side_among), nearest first, at most `cap`
+    // and none further than the nearest plus `slack` (ADR-1700: the drape solver caches them).
+    void gather(Vec3 p, std::vector<std::uint32_t>& out, std::size_t cap = 24, float slack = 0.008f) const {
+        out.clear();
+        std::vector<std::pair<float, std::uint32_t>> found;
+        const int cx = cellf(p.x), cy = cellf(p.y), cz = cellf(p.z);
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dz = -1; dz <= 1; ++dz) {
+                    const auto it = grid_.find(key(cx + dx, cy + dy, cz + dz));
+                    if (it == grid_.end()) continue;
+                    for (const std::uint32_t t : it->second) {
+                        const auto& T = tri_[t];
+                        found.push_back({math::length(p - closest_on_tri(p, T[0], T[1], T[2])), t});
+                    }
+                }
+        std::sort(found.begin(), found.end());
+        found.erase(std::unique(found.begin(), found.end(), [](auto a, auto b) { return a.second == b.second; }), found.end());
+        for (const auto& [d, t] : found) {
+            if (out.size() >= cap || d > found.front().first + slack) break;
+            out.push_back(t);
+        }
+    }
+    // side() restricted to the triangles `ids` (+cell when the list is empty).
+    float side_among(Vec3 p, const std::vector<std::uint32_t>& ids, Vec3* normal = nullptr) const {
+        float d = 1e30f;
+        Vec3 q{}, n{};
+        for (const std::uint32_t t : ids) {
+            const auto& T = tri_[t];
+            const Vec3 c = closest_on_tri(p, T[0], T[1], T[2]);
+            const float dd = math::length(p - c);
+            if (dd < d) d = dd, q = c, n = unit_or(math::cross(T[1] - T[0], T[2] - T[0]), Vec3{0, 1, 0});
+        }
+        if (d > 1e29f) return cell_;
+        const Vec3 to = p - q;
+        const float s = math::length(to) > 1e-7f && std::abs(math::dot(unit_or(to, n), n)) < 0.999f
+                            ? (math::dot(to, n) >= 0 ? d : -d)
+                            : math::dot(to, n);
+        if (normal) *normal = s >= 0 && d > 1e-6f ? unit_or(to, n) : n;
+        return s;
+    }
+    [[nodiscard]] bool empty() const { return tri_.empty(); }
+    [[nodiscard]] Vec3 normal(std::uint32_t t) const {
+        const auto& T = tri_[t];
+        return unit_or(math::cross(T[1] - T[0], T[2] - T[0]), Vec3{0, 1, 0});
+    }
+
 private:
     int cellf(float x) const { return int(std::floor(x / cell_)); }
     static std::int64_t key(int x, int y, int z) { return (std::int64_t(x) * 73856093) ^ (std::int64_t(y) * 19349663) ^ (std::int64_t(z) * 83492791); }
@@ -865,6 +966,7 @@ constexpr std::pair<std::string_view, std::optional<float> GarmentOptions::*> kC
     {"plunge", &GarmentOptions::plunge}, {"open", &GarmentOptions::open},     {"at", &GarmentOptions::at},
     {"width", &GarmentOptions::width},   {"offset", &GarmentOptions::offset}, {"gloss", &GarmentOptions::gloss},
     {"collar", &GarmentOptions::collar}, {"halter", &GarmentOptions::halter}, {"buckle", &GarmentOptions::buckle},
+    {"drape", &GarmentOptions::drape},
 };
 
 std::string write_outfit(const Outfit& outfit) {
@@ -947,6 +1049,82 @@ std::string parse_outfit_line(Outfit& outfit, std::string_view key, std::span<co
         return {};
     }
     return "unknown outfit line '" + std::string(key) + "'";
+}
+
+// ---- Penetration test (ADR-1700) ---------------------------------------------------------------
+
+ClothPenetration cloth_penetration(const Body& body, std::span<const Vec3> positions) {
+    ClothPenetration r;
+    const std::span<const Vec3> X = positions.size() == body.positions.size() ? positions : std::span<const Vec3>(body.positions);
+    std::vector<std::array<Vec3, 3>> tris;
+    for (const BodyPart& p : body.parts) {
+        if (p.name != "skin" && p.name != "skin_hidden" && !(&p == &body.parts.front())) continue;
+        for (std::uint32_t t = 0; t + 2 < p.index_count; t += 3) {
+            const std::uint32_t* ix = &body.indices[p.first_index + t];
+            tris.push_back({X[ix[0]], X[ix[1]], X[ix[2]]});
+        }
+    }
+    if (tris.empty()) return r;
+    // One 2D grid per ray axis over the two other coordinates; a ray from q along +axis counts
+    // the triangles whose projection holds q and whose crossing lies beyond q.
+    constexpr float kCell = 0.01f;
+    struct Axis {
+        int a, u, v;
+        std::unordered_map<std::int64_t, std::vector<std::uint32_t>> grid;
+    };
+    std::array<Axis, 3> axes{Axis{0, 1, 2, {}}, Axis{2, 0, 1, {}}, Axis{1, 0, 2, {}}};
+    const auto comp = [](Vec3 p, int i) { return i == 0 ? p.x : i == 1 ? p.y : p.z; };
+    const auto key = [](int i, int j) { return std::int64_t(i) * 1000003 + std::int64_t(j); };
+    for (Axis& A : axes)
+        for (std::uint32_t t = 0; t < tris.size(); ++t) {
+            const auto& T = tris[t];
+            float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
+            for (const Vec3 q : T) u0 = std::min(u0, comp(q, A.u)), u1 = std::max(u1, comp(q, A.u)), v0 = std::min(v0, comp(q, A.v)), v1 = std::max(v1, comp(q, A.v));
+            for (int i = int(std::floor(u0 / kCell)); i <= int(std::floor(u1 / kCell)); ++i)
+                for (int j = int(std::floor(v0 / kCell)); j <= int(std::floor(v1 / kCell)); ++j) A.grid[key(i, j)].push_back(t);
+        }
+    const auto crossings = [&](const Axis& A, Vec3 q, bool forward) {
+        const auto it = A.grid.find(key(int(std::floor(comp(q, A.u) / kCell)), int(std::floor(comp(q, A.v) / kCell))));
+        if (it == A.grid.end()) return 0;
+        int n = 0;
+        const float qu = comp(q, A.u), qv = comp(q, A.v), qa = comp(q, A.a);
+        for (const std::uint32_t t : it->second) {
+            const auto& T = tris[t];
+            float u[3], v[3], a[3];
+            for (int k = 0; k < 3; ++k) u[k] = comp(T[std::size_t(k)], A.u) - qu, v[k] = comp(T[std::size_t(k)], A.v) - qv, a[k] = comp(T[std::size_t(k)], A.a);
+            // Signed areas with a half-open tie rule, so a ray through a shared edge counts once.
+            const auto edge = [&](int i, int j) {
+                const float e = u[i] * v[j] - u[j] * v[i];
+                if (e != 0) return e;
+                return (v[j] > v[i] || (v[j] == v[i] && u[j] < u[i])) ? 1e-30f : -1e-30f;
+            };
+            const float w0 = edge(1, 2), w1 = edge(2, 0), w2 = edge(0, 1);
+            if (!((w0 > 0 && w1 > 0 && w2 > 0) || (w0 < 0 && w1 < 0 && w2 < 0))) continue;
+            const float s = w0 + w1 + w2;
+            const float at = (w0 * a[0] + w1 * a[1] + w2 * a[2]) / s;
+            if (forward ? at > qa : at < qa) ++n;
+        }
+        return n;
+    };
+    for (const BodyPart& p : body.parts) {
+        if (!p.name.starts_with("cloth_")) continue;
+        std::unordered_set<std::uint32_t> seen;
+        for (std::uint32_t i = 0; i < p.index_count; ++i) {
+            const std::uint32_t v = body.indices[p.first_index + i];
+            if (!seen.insert(v).second) continue;
+            const Vec3 q = X[v];
+            int votes = 0;
+            votes += crossings(axes[0], q, true) & 1;
+            votes += crossings(axes[0], q, false) & 1;
+            votes += crossings(axes[1], q, true) & 1;
+            ++r.checked;
+            if (votes >= 2) {
+                ++r.inside;
+                if (r.where.size() < 256) r.where.push_back(v);
+            }
+        }
+    }
+    return r;
 }
 
 // ---- dress() -----------------------------------------------------------------------------------
@@ -1277,6 +1455,56 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                 }
             }
         }
+        // Rolling-ball bridging (ADR-1700): cloth spans any hollow of the body narrower than the
+        // fabric can follow (the navel, the cleavage, the gluteal cleft, the groin crease, the
+        // small of the back, the gaps between toes). The shell is lifted along its smoothed normal
+        // until a ball of radius R resting on it there touches no skin: the morphological closing
+        // of the body at the garment's scale. R grows with the fabric's stiffness and looseness.
+        if (const float R = bridge_radius(cut.kind, fabric) * (L.U / 0.59f); R > 0) {
+            std::vector<Vec3> nb(N0), nb_next(nv);
+            for (int it = 0; it < 4; ++it) {
+                for (std::size_t i = 0; i < nv; ++i) {
+                    Vec3 sum = nb[i];
+                    for (const std::uint32_t j : adj[i]) sum = sum + nb[j];
+                    nb_next[i] = unit_or(sum, nb[i]);
+                }
+                std::swap(nb, nb_next);
+            }
+            std::unordered_map<std::int64_t, std::vector<std::uint32_t>> cells;
+            const auto cell_of = [&](float v) { return int(std::floor(v / R)); };
+            const auto ckey = [](int x, int y, int z) { return (std::int64_t(x) * 73856093) ^ (std::int64_t(y) * 19349663) ^ (std::int64_t(z) * 83492791); };
+            for (std::uint32_t q = 0; q < S.pts.size(); ++q) {
+                const Vec3 sp = S.pts[q].p;
+                cells[ckey(cell_of(sp.x), cell_of(sp.y), cell_of(sp.z))].push_back(q);
+            }
+            std::vector<float> up(nv, 0.0f);
+            for (std::size_t i = 0; i < nv; ++i) {
+                if (cut.kind == Kind::Shoes && m.v[i].c.y < sole_top) continue;
+                const Vec3 n = nb[i], p0 = P[i];
+                const int cx = cell_of(p0.x), cy = cell_of(p0.y), cz = cell_of(p0.z);
+                float t = 0;
+                for (int dx = -1; dx <= 1; ++dx)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dz = -1; dz <= 1; ++dz) {
+                            const auto it = cells.find(ckey(cx + dx, cy + dy, cz + dz));
+                            if (it == cells.end()) continue;
+                            for (const std::uint32_t q : it->second) {
+                                const Point& sp = S.pts[q];
+                                // Skin facing the fabric (the other thigh, the far side of the
+                                // arm) is not a hollow of this surface.
+                                if (math::dot(sp.n, n) < -0.3f) continue;
+                                const Vec3 d = sp.p - p0;
+                                const float h = math::dot(d, n);
+                                if (h < -R) continue;
+                                const float r2 = math::dot(d, d) - h * h;
+                                if (r2 >= R * R) continue;
+                                t = std::max(t, h + clear - R + std::sqrt(R * R - r2));
+                            }
+                        }
+                up[i] = std::min(t, R);
+            }
+            for (std::size_t i = 0; i < nv; ++i) P[i] = P[i] + nb[i] * up[i];
+        }
         collide();
         // Steps left by the push (a waistband under a shirt hem, a sock top under a trouser leg)
         // are bridged the way cloth bridges them: outward-only smoothing again, then collide.
@@ -1311,6 +1539,174 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                     if (len > 0.0015f) step = step * (0.0015f / len); // damped: at most 1.5 mm a step
                     P[i] = P[i] + step;
                 }
+            collide();
+        }
+        // Drape (ADR-1700): the fitted shell is only where the garment starts. An XPBD settle
+        // under gravity with the garment's pattern lengths makes it hang and fold: sleeves sag off
+        // the arm, long sleeves and trouser legs carry extra length that stacks into folds above
+        // the cuff and the shoe, a sweatshirt blouses over its rib hem, and stiff fabrics fold in
+        // wide, soft waves where jersey folds in narrow ones. Bands (necklines, waistbands, rib
+        // hems and cuffs) are tethered to the shell; loose cloth may move a few centimetres.
+        if (const DrapeSpec ds = drape_spec(o.type, fabric); ds.on && o.drape.value_or(1.0f) > 0.0f) {
+            const float amount = std::clamp(o.drape.value_or(1.0f), 0.0f, 2.0f);
+            const float k = L.U / 0.59f;
+            // Geodesic distance to the nearest opening, and which opening it is.
+            enum Edge : std::uint8_t { None, Neck, Hem, Cuff, Waist, LegHem };
+            std::vector<float> ed(nv, 1e9f);
+            std::vector<std::uint8_t> et(nv, None);
+            {
+                std::vector<std::vector<std::uint32_t>> full(nv);
+                for (const auto& [key, cnt] : edge_use) {
+                    const auto a = std::uint32_t(key >> 32), b = std::uint32_t(key & 0xffffffffu);
+                    full[a].push_back(b), full[b].push_back(a);
+                }
+                using Q = std::pair<float, std::uint32_t>;
+                std::priority_queue<Q, std::vector<Q>, std::greater<>> q;
+                for (std::uint32_t i = 0; i < nv; ++i) {
+                    if (!boundary[i]) continue;
+                    const Coords& c = m.v[i].c;
+                    Edge e = None;
+                    if (cut.kind == Kind::Top) e = std::max(c.w_arm[0], c.w_arm[1]) > 0.5f ? Cuff : c.y < f.hem_y + 0.04f * k ? Hem : Neck;
+                    else e = c.y > f.waist_y - 0.06f * k ? Waist : LegHem;
+                    ed[i] = 0, et[i] = e, q.push({0.0f, i});
+                }
+                while (!q.empty()) {
+                    const auto [d, i] = q.top();
+                    q.pop();
+                    if (d > ed[i] || d > 0.08f) continue;
+                    for (const std::uint32_t j : full[i]) {
+                        const float nd = d + math::length(m.v[j].p - m.v[i].p);
+                        if (nd < ed[j]) ed[j] = nd, et[j] = et[i], q.push({nd, j});
+                    }
+                }
+            }
+            // Per vertex: the garment's grain axis (vertical on the torso, along the bone on a limb)
+            // and the pattern's slack along it (axial) and across it (girth).
+            std::vector<Vec3> axis(nv, Vec3{0, 1, 0});
+            std::vector<float> ax(nv, 1.0f), gr(nv, 1.0f), teth(nv, ds.tether * k);
+            for (std::size_t i = 0; i < nv; ++i) {
+                const Coords& c = m.v[i].c;
+                int limb = -1;
+                const Chain* ch = nullptr;
+                float s_rel = 0, s_abs = 0;
+                for (std::size_t sd = 0; sd < 2 && !ch; ++sd) {
+                    if (cut.kind == Kind::Top && c.w_arm[sd] > 0.5f) ch = &L.arm[sd], limb = 0, s_abs = c.s_arm[sd], s_rel = s_abs / std::max(L.arm_len[sd], 0.1f);
+                    if (cut.kind == Kind::Bottom && c.w_leg[sd] > 0.5f) ch = &L.leg[sd], limb = 1, s_abs = c.s_leg[sd], s_rel = (s_abs - L.thigh[sd]) / std::max(L.shin[sd], 0.1f);
+                }
+                if (ch) {
+                    int seg = 0;
+                    (void)project(*ch, m.v[i].p, &seg);
+                    axis[i] = unit_or(ch->p[std::size_t(seg + 1)] - ch->p[std::size_t(seg)], Vec3{0, -1, 0});
+                }
+                float a = 0, g = ds.girth;
+                if (limb == 0) { // sleeve: sags round the arm, stacks over the forearm towards the cuff
+                    g = ds.sleeve_girth;
+                    a = ds.sleeve_slack * smooth01(0.40f, 0.80f, s_rel) + ds.elbow_slack * std::exp(-sq((s_rel - 0.47f) / 0.08f));
+                } else if (limb == 1) { // trouser leg: the break over the shoe and slack behind the knee
+                    a = ds.leg_slack * smooth01(0.35f, 0.85f, s_rel) + ds.knee_slack * std::exp(-sq(s_rel / 0.12f));
+                } else if (cut.kind == Kind::Top) { // the body blouses just above its hem
+                    const float above = (c.y - f.hem_y) / std::max(L.U, 0.2f);
+                    a = ds.body_slack * smooth01(0.06f, 0.14f, above) * (1.0f - smooth01(0.22f, 0.40f, above));
+                }
+                // Bands hold their length and stay on the shell.
+                float band = 0, band_teth = teth[i];
+                switch (et[i]) {
+                case Neck: band = 0.025f, band_teth = 0.002f; break;
+                case Hem: band = ds.rib_hem ? 0.045f : 0.0f, band_teth = ds.rib_hem ? 0.002f : teth[i]; break;
+                case Cuff: band = ds.rib_cuff ? 0.035f : 0.0f, band_teth = ds.rib_cuff ? 0.002f : teth[i]; break;
+                case Waist: band = 0.045f, band_teth = 0.0015f; break;
+                case LegHem: band = 0.012f, band_teth = 0.002f; break; // the hem rests on the shoe
+                default: break;
+                }
+                // The torso of a garment without a rib hem stays on the shell: it is held taut
+                // over the bust, the belly and the seat, and a gravity settle there only buckles
+                // it into lumps under the chest. Sleeves and legs hang and fold.
+                if (limb < 0 && !(cut.kind == Kind::Top && ds.rib_hem)) teth[i] = std::min(teth[i], 0.002f * k);
+                const float in_band = band > 0 ? 1.0f - smooth01(band * 0.8f, band * 1.6f, ed[i] * (0.59f / L.U)) : 0.0f;
+                a *= 1.0f - in_band, g *= 1.0f - in_band;
+                teth[i] = band_teth + (teth[i] - band_teth) * (1.0f - in_band);
+                ax[i] = 1.0f + a * amount, gr[i] = 1.0f + g * amount;
+            }
+            // Fabric over a bridged hollow does not sink back into it: each particle keeps to the
+            // outer side of the shell's tangent plane (tops and bottoms; elsewhere nothing to span).
+            std::vector<Vec3> N0f(nv, Vec3{});
+            if (cut.kind == Kind::Top || cut.kind == Kind::Bottom)
+                for (std::size_t i = 0; i < nv; ++i) N0f[i] = N0[i];
+            // Contact: cached nearest skin and under-garment triangles per particle.
+            struct Cache { Vec3 at{1e9f, 1e9f, 1e9f}; std::vector<std::uint32_t> skin, worn; };
+            std::vector<Cache> cache(nv);
+            DrapeProblem dp;
+            dp.x = P;
+            dp.anchor = P;
+            dp.tether = teth;
+            dp.floor = N0f;
+            dp.tris.reserve(m.t.size());
+            for (const GTri& t : m.t) dp.tris.push_back(t.v);
+            dp.seed.resize(nv);
+            for (std::size_t i = 0; i < nv; ++i) {
+                const Vec3 q = P[i];
+                const float nz = vnoise(q.x * 0.5f + 0.5f, q.y * 0.5f, 48, 17u) + vnoise(q.z * 0.5f + 0.5f, q.y * 0.5f + 0.25f, 48, 29u);
+                dp.seed[i] = N0[i] * nz;
+            }
+            // The pattern's base lengths come from a faired copy of the shell: the creases the
+            // collision and bridging passes leave are not part of the pattern, and the slight
+            // shortening of the fairing puts the cloth under the light tension that carries it
+            // across hollows (the navel, the small of the back) rather than into them.
+            std::vector<Vec3> fair = P, fair_next(nv);
+            for (int it = 0; it < 8; ++it) {
+                for (std::size_t i = 0; i < nv; ++i) {
+                    fair_next[i] = fair[i];
+                    if (adj[i].empty()) continue;
+                    Vec3 avg{};
+                    for (const std::uint32_t j : adj[i]) avg = avg + fair[j];
+                    fair_next[i] = fair[i] + (avg * (1.0f / float(adj[i].size())) - fair[i]) * (boundary[i] ? 0.3f : 0.5f);
+                }
+                std::swap(fair, fair_next);
+            }
+            dp.rest = [&](std::uint32_t a, std::uint32_t b, float) {
+                const float len = math::length(fair[a] - fair[b]);
+                const Vec3 d = m.v[b].p - m.v[a].p;
+                const float l0 = math::length(d);
+                if (l0 < 1e-7f) return len;
+                const Vec3 A = unit_or(axis[a] + axis[b], axis[a]);
+                const float along = math::dot(d, A) / l0;
+                const float sa = 0.5f * (ax[a] + ax[b]), sg = 0.5f * (gr[a] + gr[b]);
+                const float perp = std::sqrt(std::max(0.0f, 1.0f - along * along));
+                return len * std::hypot(along * sa, perp * sg);
+            };
+            const float need_worn = thick + 0.0006f;
+            dp.distance = [&](std::uint32_t i, Vec3 q, Vec3& nrm) {
+                Cache& c = cache[i];
+                if (math::length(q - c.at) > 0.004f) {
+                    c.at = q;
+                    skin_grid.gather(q, c.skin);
+                    if (any_worn) worn.gather(q, c.worn);
+                    // Only surfaces facing the way this patch of fabric faces can hold it: the
+                    // other thigh or the far wall of a fold would push it deeper every substep.
+                    const auto facing = [&](const TriGrid& g, std::vector<std::uint32_t>& ids) {
+                        std::erase_if(ids, [&](std::uint32_t t) { return math::dot(g.normal(t), N0[i]) < 0.0f; });
+                    };
+                    facing(skin_grid, c.skin);
+                    if (any_worn) facing(worn, c.worn);
+                }
+                Vec3 ns{};
+                float best = skin_grid.side_among(q, c.skin, &ns) - (clear + edge_clear[i]);
+                nrm = math::dot(ns, N0[i]) < 0.3f ? N0[i] : ns;
+                if (any_worn && !c.worn.empty()) {
+                    Vec3 nw{};
+                    const float dw = worn.side_among(q, c.worn, &nw);
+                    if (dw > -0.01f && dw - need_worn < best) best = dw - need_worn, nrm = math::dot(nw, N0[i]) < 0.3f ? N0[i] : nw;
+                }
+                return best;
+            };
+            DrapeParams prm;
+            prm.bend_compliance = ds.bend;
+            prm.clearance = 0;
+            prm.friction = ds.friction;
+            const DrapeStats dst = detail::drape(dp, prm);
+            P = std::move(dp.x);
+            st.draped += 1;
+            st.drape_max_mm = std::max(st.drape_max_mm, dst.max_move_mm);
             collide();
         }
         // Shoes: the outsole. The upper's open sole line gets a welt (a 3 mm ledge outwards), a

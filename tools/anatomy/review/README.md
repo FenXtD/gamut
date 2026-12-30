@@ -25,6 +25,9 @@ Developer tools for reviewing MIMIC bodies by eye. CMake does not build them, an
   `-pthread` and `-Iengine/groom/include`. `fibres=1` (ADR-0784) grows the scalp hair as about 100 000 fibres
   (ADR-0783) and draws them with deep opacity shadows and exact sub-pixel coverage instead of the hair cards; tune with
   `fibre_density`, `fibre_radius` (mm), `hair_bm`, `hair_bn`, `hair_tilt` (degrees), `hair_ms` and `hair_shadow`.
+- `mimic_wardrobe.cpp` (ADR-1700) dresses presets in outfit presets and counts garment vertices inside the skin per pose:
+  `mimic_wardrobe OUT_DIR presets=mean outfits=casual,winter poses=a_pose,squat drape=1 dump=1` (`dump=1` writes
+  `NAME.bin`/`NAME.parts` of the posed body for `render.py`). Build it like `mimic_dump`.
 - `mimic_tissue.cpp` (ADR-0744) runs the soft-tissue review scenes (rest, walk, reversal, jump, face)
   under off, conservative and lively profiles: `mimic_tissue OUT_DIR [seed=N] [preset=ID] [cell=300]` writes
   `metrics.csv`, `metrics.md`, a side-view offset heat sheet `heat.ppm` and peak curves `curves.ppm`.

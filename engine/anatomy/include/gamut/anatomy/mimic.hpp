@@ -578,6 +578,7 @@ struct GarmentOptions {
     std::optional<float> halter; // tops: halter strap width (m); the upper edge runs level round the body at the
                                  // neckline drop (bare shoulders and back) and two straps rise to the neck (ADR-0774)
     std::optional<float> buckle; // belts: metal buckle height (m) on the centre front; straps: a slider on each (ADR-0776)
+    std::optional<float> drape;  // tops and bottoms: drape amount (ADR-1700), 0 = the fitted shell, 1 = default slack, 2 = twice
     [[nodiscard]] bool operator==(const GarmentOptions&) const noexcept = default;
 };
 struct Outfit {
@@ -603,12 +604,24 @@ struct DressStats {
     std::uint32_t inside{0};       // of those, how many end inside the skin (in folds, ~0.1%)
     std::uint32_t collar_edges{0}; // neckline edges given a collar and lapels (ADR-0773)
     float ground_mm{0};            // how far shoe soles reach below the floor (Y = 0)
+    std::uint32_t draped{0};       // garments given a drape settle (ADR-1700)
+    float drape_max_mm{0};         // furthest a draped vertex moved from the fitted shell
     double ms{0};
 };
 // Adds one "cloth_<name>" part per garment (shoes add "cloth_<name>_sole"), their fabric maps and
 // (hide_skin) the "skin_hidden" part. Call before build_lods(). Returns false (body unchanged)
 // for non-MIMIC bodies, an empty outfit or a body that is already dressed.
 bool dress(Body& body, const Outfit& outfit, DressStats* stats = nullptr);
+// Garment vertices inside the body (ADR-1700): each vertex of every "cloth_" part (outsoles and
+// buckles included) is tested against the closed skin surface (the drawn and the hidden skin) by
+// ray parity along three axes, the majority deciding. `positions` may hold posed positions for
+// every body vertex (as anatomy::skin writes them); empty = the rest positions.
+struct ClothPenetration {
+    std::uint32_t checked{0}; // garment vertices tested
+    std::uint32_t inside{0};  // of those, inside the skin
+    std::vector<std::uint32_t> where; // body vertex index of each one inside (at most 256)
+};
+[[nodiscard]] ClothPenetration cloth_penetration(const Body& body, std::span<const math::Vec3> positions = {});
 // The .gbody text of an outfit ("wear" lines, then "outfit.*" lines that differ from Outfit{}),
 // and one line's parse: key "wear" with fields {garment, then name/value groups} or "outfit"
 // {preset}, "outfit.hide_skin" {0|1}, "outfit.textures" {N}. Returns an empty string or the warning.

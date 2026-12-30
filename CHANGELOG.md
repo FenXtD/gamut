@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC wardrobe: garments span hollows of the body (navel, small of the back, cleft) with a rolling-ball bridge and settle into a drape, so long sleeves stack above the cuff, trousers break over the shoe and sweatshirts blouse over their rib hem; `drape` on `wear` lines scales it, and `mimic::cloth_penetration` counts garment vertices inside the skin at rest or in a pose (ADR-1700).
 - MIMIC soft tissue: `tissue::character_tissue` gives a body its own breast and buttock regions, measured from the mounds and tuned to published running and walking kinematics, with firmness, support and amount controls and a stiffer spring below rest (ADR-1751); `anatomy::read_clips` reads a character GLB's animations back as motion clips (ADR-1750).
 - MIMIC hair: dye controls (ombre with position, sharpness and colour, highlight streaks dyed in whole sections, a face-framing "money piece"), on cards, strand bundles, fibres and the engine strand groom (ADR-1800).
 - `gamut compare` scores Radiance `.hdr` images and frame folders with HDR-FLIP over a sweep of exposures (automatic or `--start-exposure`, `--stop-exposure`, `--exposures`), so highlight errors that an LDR clamp hides are caught; exposures run in parallel and black or broken pixels no longer abort (`compare_images_hdr`, `compare_sequences_hdr`, ADR-1644).

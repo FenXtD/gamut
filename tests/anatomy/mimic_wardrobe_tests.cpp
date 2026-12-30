@@ -239,3 +239,36 @@ TEST_CASE("MIMIC wardrobe: belts and straps carry metal buckles on the front (AD
     REQUIRE(mimic::dress(c, o));
     CHECK(part(c, "cloth_belt_buckle") == nullptr);
 }
+
+TEST_CASE("MIMIC wardrobe: tops and bottoms settle into a drape that stays outside the skin (ADR-1700)") {
+    const Body base = mimic::generate();
+    CHECK(mimic::cloth_penetration(base).checked == 0); // nothing to test on a bare body
+    mimic::Outfit o = mimic::outfit_preset("office");
+    o.texture_size = 0;
+    Body fitted = base, draped = base;
+    mimic::Outfit flat = o;
+    for (auto& it : flat.items) it.drape = 0.0f;
+    mimic::DressStats sf, sd;
+    REQUIRE(mimic::dress(fitted, flat, &sf));
+    REQUIRE(mimic::dress(draped, o, &sd));
+    CHECK(sf.draped == 0);
+    CHECK(sd.draped == 2); // the long-sleeve top and the trousers
+    CHECK(sd.drape_max_mm > 5.0f);  // sleeves and legs hang and fold
+    CHECK(sd.drape_max_mm < 60.0f); // tethered: nothing flies off
+    const mimic::ClothPenetration pf = mimic::cloth_penetration(fitted), pd = mimic::cloth_penetration(draped);
+    CHECK(pf.checked > 20000);
+    CHECK(pd.inside <= pf.inside + pf.checked / 1000); // settling adds no real penetration
+    CHECK(double(pd.inside) < 0.005 * double(pd.checked));
+    CHECK(pd.where.size() <= 256);
+    CHECK(anatomy::validate(draped).empty());
+}
+
+TEST_CASE("MIMIC wardrobe: the drape amount round-trips through wear lines (ADR-1700)") {
+    mimic::Outfit o;
+    CHECK(mimic::parse_outfit_line(o, "wear", std::vector<std::string_view>{"jeans", "drape", "0.5"}).empty());
+    REQUIRE(o.items.size() == 1);
+    REQUIRE(o.items[0].drape.has_value());
+    CHECK(*o.items[0].drape == doctest::Approx(0.5f));
+    const std::string text = mimic::write_outfit(o);
+    CHECK(text.find(" drape 0.5") != std::string::npos);
+}

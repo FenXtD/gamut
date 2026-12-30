@@ -42,3 +42,4 @@ MIMIC: fibre roots cover the lock patches and leave a partin*
 MIMIC: baby hairs soften the hairline: short*
 MIMIC: limbs keep their cross-sections at 120 degrees of elb*
 groom mimic (ADR-1127): every MIMIC hairstyle becomes a vali*
+MIMIC wardrobe: tops and bottoms settle into a drape*
