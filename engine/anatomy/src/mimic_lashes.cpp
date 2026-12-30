@@ -127,7 +127,7 @@ const std::array<std::vector<Lash>, 2>& layout() {
                         // Forward out of the lid, then a strong upward curl over the outer half
                         // (the radial at the upper margin already tilts up ~30 degrees).
                         l.lift = 0.0f + clump_lift + 0.10f * (frand(s) - 0.5f);
-                        l.curl = 0.80f + 0.30f * (frand(s) - 0.5f);
+                        l.curl = 0.60f + 0.25f * (frand(s) - 0.5f); // ADR-1580: was 0.80 +- 0.15, tips hooked back
                     } else {
                         len = 0.0018f + 0.0016f * std::sin(3.14159f * a);
                         l.lift = 0.10f + clump_lift + 0.1f * (frand(s) - 0.5f);
@@ -136,7 +136,7 @@ const std::array<std::vector<Lash>, 2>& layout() {
                     l.length = len * len_scale * (0.82f + 0.36f * frand(s));
                     l.lean = (a - 0.3f) * 0.3f + clump_lean; // ADR-1571: a narrower fan, inner lashes upright (was (a - 0.45) * 0.55)
                     l.row = row;
-                    l.width = arc == 0 ? 0.00013f : 0.00007f;
+                    l.width = arc == 0 ? 0.00017f : 0.00007f; // ADR-1580: upper root 0.17 mm (was 0.13) so the fringe reads dark
                     l.leader = leader;
                     l.pull = (arc == 0 ? 0.70f : 0.35f) + 0.20f * frand(s); // ADR-1571: upper clumps tighter (was 0.55)
                     if (frand(s) < 0.0625f) l.lean += (frand(s) - 0.5f) * 0.6f, l.pull = 0;

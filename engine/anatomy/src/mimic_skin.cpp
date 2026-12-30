@@ -540,8 +540,10 @@ public:
             lips(p, lip, edge);
             if (lip > 0) {
                 // Main furrows plus finer, shorter ones between them, broken along their length.
-                const float f1 = 1.0f - smooth(0.0f, 0.35f, std::abs(n_(pm.x * (1 / 1.3f), pm.y * (1 / 6.0f), pm.z * (1 / 1.3f) + 17.0f)));
-                const float f2 = 1.0f - smooth(0.0f, 0.25f, std::abs(m_(pm.x * (1 / 0.55f), pm.y * (1 / 2.5f), pm.z * (1 / 0.55f) + 5.0f)));
+                // ADR-1581: the noise varies with x and y only. With z in it, its zero contours on the
+                // domed lower lip closed into rings (a fingerprint in the highlight), not vertical grooves.
+                const float f1 = 1.0f - smooth(0.0f, 0.35f, std::abs(n_(pm.x * (1 / 1.3f), pm.y * (1 / 6.0f), 17.0f)));
+                const float f2 = 1.0f - smooth(0.0f, 0.25f, std::abs(m_(pm.x * (1 / 0.55f), pm.y * (1 / 2.5f), 5.0f)));
                 furrow = lip * fl * (f1 + 0.45f * f2 * smooth(-0.2f, 0.3f, n_(pm * 0.4f + Vec3{3, 3, 3})));
             }
         }
@@ -622,6 +624,33 @@ public:
         }
     }
 
+    // ADR-1580: the upper lash line. A hundred or more lash roots in two or three rows within about
+    // a millimetre of the margin, with their shadow on the lid, read as a dark line along the upper
+    // lid from across a room; the lashes themselves are under a pixel wide there and vanish.
+    // 0..1, strongest just above the margin over the lash-bearing part of the lid (from the
+    // punctum to the outer corner), none at the inner canthus.
+    float upper_lash_line(Vec3 p) const {
+        float m = 0;
+        const float mm = L_.mm;
+        for (int k = 0; k < 2; ++k) {
+            const Landmarks::Rim& R = L_.eye_rim[k];
+            if (!R.ok) continue;
+            const Vec3 mid = (R.medial + R.lateral) * 0.5f;
+            if (math::length(p - mid) > 22 * mm || p.y < mid.y - 4 * mm) continue;
+            const float side = k == 0 ? 1.0f : -1.0f;
+            const float span = std::max(std::abs(R.lateral.x - R.medial.x), 10 * mm);
+            const float t = (p.x - R.medial.x) * side / span;
+            Vec3 at, lo_at;
+            const float du = arc_distance(R.arc[0], p, at), dl = arc_distance(R.arc[1], p, lo_at);
+            if (dl < du) continue;
+            const float ends = smooth(0.10f, 0.22f, t) * smooth(1.04f, 0.92f, t);
+            // Darkest over the first 0.5 mm, fading by about 2 mm; wider laterally.
+            const float w = 1.3f + 0.6f * clamp01(t);
+            m = std::max(m, std::exp(-std::pow(std::max(du - 0.3f, 0.0f) / w, 2.0f)) * ends);
+        }
+        return m;
+    }
+
     // Lower lid margin: the last 1-2 mm of skin before the waterline is thin, wet and pinker
     // (capillaries close under a thin epidermis), not the colour of the cheek.
     float lower_margin(Vec3 p) const {
@@ -690,6 +719,8 @@ public:
         limbs(p, nrm, knob, pale);
         if (knob > 0) c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.86f, 0.77f, 0.74f}, 0.55f * knob));
         if (pale > 0) c = lerp(c, mul(c, Vec3{1.10f, 1.02f, 0.98f}) + Vec3{0.02f, 0.01f, 0.01f}, 0.6f * pale * (0.5f + clamp01(look_.tone)));
+        // ADR-1580: the upper lash line, toward the lash colour (near black, a little of the hair's).
+        if (const float ll = upper_lash_line(p); ll > 0) c = lerp(c, math::min(c, hair_ * 0.35f + Vec3{0.012f, 0.010f, 0.009f}), 0.75f * ll);
         const float lmargin = lower_margin(p);
         c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.92f, 0.70f, 0.68f}, 0.7f * lmargin));
         // The lid crease: a soft, slightly pinker shadow line in the fold.
@@ -724,8 +755,10 @@ public:
         }
         // Lips: the vermilion, redder and darker, with vertical furrows.
         if (f.lip > 0) {
-            const Vec3 lip = mul(base_, Vec3{0.80f, 0.48f, 0.50f}) * (1.0f - 0.15f * clamp01(look_.tone));
-            const float furrow = 0.06f * n_(pm.x * 1.6f, pm.y * 0.25f, pm.z * 1.6f);
+            // ADR-1581: rosier (more blue against the skin's own warm base; was 0.80, 0.48, 0.50,
+            // which turned salmon-orange on a warm base), and the colour furrows vertical (no z).
+            const Vec3 lip = mul(base_, Vec3{0.80f, 0.50f, 0.60f}) * (1.0f - 0.15f * clamp01(look_.tone));
+            const float furrow = 0.06f * n_(pm.x * 1.6f, pm.y * 0.25f, 0.0f);
             c = lerp(c, lip * (1.0f + furrow), f.lip);
         }
         // The vermilion border: a thin, slightly lighter ridge (the "white roll").
@@ -784,7 +817,7 @@ public:
             rough = lerp(rough, 0.30f, clamp01(look_.sheen) * oily);
             rough = lerp(rough, 0.48f, 0.5f * clamp01(look_.sheen) * f.face * (1.0f - oily));
         }
-        rough = lerp(rough, 0.38f, f.lip);      // moist lips
+        rough = lerp(rough, 0.45f, f.lip);      // moist lips (ADR-1581: 0.45, was 0.38, a plastic sheen)
         rough = lerp(rough, 0.38f - 0.2f * clamp01(mk.gloss), clamp01(mk.lipstick + mk.gloss) * f.lip);
         rough = lerp(rough, 0.45f, liner);
         rough = lerp(rough, 0.52f, f.under_eye);

@@ -17366,3 +17366,38 @@ Evidence: tests/editor/gizmo_tests.cpp "gizmo: nearest point along a segment und
 
 Consequences: Hidden back edges can be chosen when nearer on screen than a front one by more than a pixel; there are no fixed fractions; an edge seen end-on is skipped (its end is a corner).
 
+### ADR-1580: A painted upper lash line, thicker lash roots and less tip curl
+
+Status: Accepted
+
+Context: In MIMIC's half-metre portrait, the upper lashes broke up into a light brown fuzz of separate hooked hairs, and the eyes had none of the dark upper outline a MetaHuman or a photograph shows at that distance. A real upper lid carries a hundred or more lashes in two or three rows within about a millimetre of the margin. Their roots and shadow form a dark line, while each lash is under a pixel wide at portrait range. MetaHuman's eyelash cards and its eye shading draw this line ([UE Digital Humans](https://dev.epicgames.com/documentation/unreal-engine/digital-humans?application_version=4.27)). MIMIC's skin bake had nothing at the upper margin. Its lashes were 0.13 mm at the root and curled 0.8 rad, so seen from the front their tips hooked back.
+
+Decision:
+- `SkinShader::upper_lash_line` is a band from the upper rim arc onto the lid. It is darkest over the first 0.3 mm and fades over 1.3-1.9 mm, widening laterally. It covers the lash-bearing part of the lid from the punctum to the outer corner. The bake pulls the skin up to 75 % of the way toward a near-black lash colour, with a little of the hair colour.
+- The upper lashes are 0.17 mm wide at the root, and their curl is 0.6 ± 0.125 rad.
+
+Alternatives considered:
+- Widening the lashes further, or drawing them as cards. Lashes wide enough to read at half a metre look like false lashes at 9 cm, and the painted line holds at every distance.
+- Makeup eyeliner (ADR-0671). That is a style choice, and every face has the natural line.
+
+Evidence: Half-metre portraits (`hair=long fibres=1 dist=0.5 light=portrait`) before and after, cropped to the eyes, show the upper lid edge now drawn as a dark line with the lashes as a darker fringe rather than separate light hooks. `gamut_anatomy_tests` passes.
+
+Consequences: The line is painted into the skin map, so it needs at least a 2048² atlas to stay sharp and does not change with mascara. The lower lid has no matching line.
+
+### ADR-1581: Vertical lip furrows without rings, rosier and less glossy lips
+
+Status: Accepted
+
+Context: In a close-up of the mouth, the lower lip's highlight showed concentric rings like a fingerprint, and the lips read as salmon-orange plastic. The lip furrows (ADR-0613 and later) were the zero contours of 3D noise n(x/1.3, y/6, z/1.3). On the lower lip, which domes forward in z, those contours close into rings instead of running as vertical grooves. The vermilion colour was the skin base × (0.80, 0.48, 0.50), which turns orange on a warm base, and its roughness of 0.38 gave a plastic sheen.
+
+Decision:
+- The furrow noise in the relief, and its colour variation, depends on x and y only, so its lines run vertically across the lip at any lip shape.
+- The vermilion is the base × (0.80, 0.50, 0.60), a rosier colour with more blue than the skin.
+- The lip roughness is 0.45; lipstick and gloss still lower it.
+
+Alternatives considered:
+- Furrows in the lip's own parameterisation (the arc along the lip line). That would be cleaner, but the lip mask has no such coordinate yet, and x is close to it across the front of the mouth.
+
+Evidence: Mouth close-ups (`hair=none dist=0.12 ty=-0.075 light=portrait`) before and after: the rings are gone, the lower lip shows vertical grooves, and the lips are rosier with a softer highlight. `gamut_anatomy_tests` passes.
+
+Consequences: At the mouth corners, where the lip turns back, the vertical lines run slightly across the lip's own direction.

@@ -14,6 +14,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 - Studio: Align moves to grid (snap settings) makes snapped gizmo moves land the pivot on whole Move steps from the grid origin instead of in steps from where the drag began (ADR-1577).
 - Data tables: `color_list` and `rgba_list` columns hold palettes and colour ramps (`#FF0000 | #FFAA00 | #FFFF00`); scripts get arrays of vectors or `{color, alpha}` tables (ADR-1576).
 - Subtitle boxes are sized from the shaped text the game UI renderer will draw (real font metrics, wrapping and rich speaker names) through a per-scene `gameui::set_text_measure` hook, falling back to the character estimate headless (ADR-1575).
+- MIMIC: lip furrows run vertically instead of forming rings on the lower lip, and the lips are rosier and less glossy (ADR-1581).
+- MIMIC: the upper lid has a painted lash line, and the upper lashes are thicker at the root and curl less, so the eyes read defined at portrait distance (ADR-1580).
 - Character Creator: skin tone can be picked on a MetaHuman-style square of depth and undertone (ADR-1573).
 - MIMIC: the face's skin plateaus have uneven heights, so the forehead highlight no longer breaks into regular goosebumps (ADR-1572).
 - MIMIC: upper eyelashes are shorter at the inner corner, start at the punctum, fan less and clump tighter, and the lining seen between the lids and the eye is a shadowed waterline instead of bright magenta (ADR-1571).
