@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- CI: the Windows Vulkan GPU tests load Mesa lavapipe. The ICD is registered in the registry, because the loader ignores `VK_DRIVER_FILES` in the runner's elevated processes, and the job fails when no Vulkan device loads (ADR-2301).
 - Engineering workflow: contributors and autonomous agents now work on isolated short-lived branches and integrate through reviewed pull requests; one Principal Engineering Director may coordinate up to seven subordinate agents (eight agents total), with evidence-based engine-wide assessment and completion gates (ADR-1937).
 
 - Studio: the Hair panel imports an Alembic groom (`.abc`) onto the selected hair and fits the procedural head to its scalp, in one undo step (ADR-1936).

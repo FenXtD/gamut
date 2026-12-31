@@ -19218,3 +19218,15 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 **Consequences.** PRs and branch cleanup add process overhead, but they provide an auditable integration boundary and allow independent agents to work concurrently without sharing mutable state. CI and commit-attribution workflows already run for pull requests; maintainers must configure an active GitHub ruleset for main to require PRs and status checks, block force pushes/deletion and restrict bypass permissions. Written instructions alone do not enforce GitHub repository settings.
 
 **Supersession.** This decision supersedes the delivery rule in ADR-0002. The historical entry remains as a record of the former policy.
+
+### ADR-2301: Register the Windows lavapipe ICD in the registry and fail when no Vulkan device loads
+
+**Status:** Accepted (2026-12-31)
+
+**Context.** The Windows lavapipe step (ADR-0471) never ran a GPU case. In CI runs 52910647934, 52918450276 and 52934286776 the loader logged `Registry lookup failed to get ICD manifest files` and `vkCreateInstance: Found no drivers!`, and only the 43 cases that need no device passed. The step pointed `VK_DRIVER_FILES` and `VK_ICD_FILENAMES` at the lavapipe manifest, but GitHub's Windows runners run jobs in an elevated process, and the Vulkan loader ignores both variables in elevated processes (Vulkan-Loader `LoaderInterfaceArchitecture.md`, "Elevated Privilege Caveats"). The step is `continue-on-error`, so the job still passed.
+
+**Decision.** The lavapipe install is its own step. It registers the manifest as a DWORD value of 0 under `HKLM\SOFTWARE\Khronos\Vulkan\Drivers`, which the loader reads in elevated processes, runs `vulkaninfo --summary`, and fails the job with an error annotation when the summary lists no device. The GPU test step that follows stays `continue-on-error` until green runs are recorded in PLATFORM_SUPPORT.md, so a missing driver fails loudly and test failures stay informational.
+
+**Alternatives considered.** `VK_ADD_DRIVER_FILES`: the loader ignores it in elevated processes as well.
+
+**Consequences.** The registry value is per runner and disappears with the runner. If a future runner image ships its own Vulkan driver, the loader enumerates both, and the tests pick the first device SDL_GPU accepts.

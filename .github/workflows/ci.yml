@@ -270,14 +270,16 @@ jobs:
         run: |
           exe=build/bin/gamut_gpu_tests; [ -f "$exe" ] || exe=build/bin/${{ matrix.build_type }}/gamut_gpu_tests
           GAMUT_GPU_DRIVER=direct3d12 GAMUT_REQUIRE_GPU=1 "$exe"
-      - name: GPU tests on Vulkan (Mesa lavapipe for Windows)
+      - name: Install Mesa lavapipe for Windows
         if: runner.os == 'Windows'
         # Plan item 5: Windows runners have no Vulkan driver, so lavapipe from mesa-dist-win
         # (pinned release, MSVC build, SHA-256 checked) is installed as the only ICD, with the
         # LunarG Vulkan runtime loader next to the test binary. CI-only tools, never shipped.
-        # Informational until the first green runs are recorded in docs/PLATFORM_SUPPORT.md.
-        continue-on-error: true
-        timeout-minutes: 45
+        # ADR-2301: the runner's processes are elevated, and the loader ignores VK_DRIVER_FILES
+        # and VK_ICD_FILENAMES in elevated processes, so the ICD is registered under
+        # HKLM\SOFTWARE\Khronos\Vulkan\Drivers instead. This step fails when the loader still
+        # finds no device; only the test step below is informational.
+        timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
@@ -291,9 +293,24 @@ jobs:
           cd ../..
           exe=build/bin/gamut_gpu_tests.exe; [ -f "$exe" ] || exe=build/bin/${{ matrix.build_type }}/gamut_gpu_tests.exe
           cp build/lavapipe/vulkan-1.dll "$(dirname "$exe")/"
-          export VK_DRIVER_FILES="$(cygpath -w "$PWD/build/lavapipe/x64/lvp_icd.x86_64.json")"
-          export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
-          ./build/lavapipe/vulkaninfo.exe --summary || true
+          icd="$(cygpath -w "$PWD/build/lavapipe/x64/lvp_icd.x86_64.json")"
+          ICD="$icd" powershell -NoProfile -Command '$k = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"; New-Item -Path $k -Force | Out-Null; New-ItemProperty -Path $k -Name $env:ICD -Value 0 -PropertyType DWord -Force | Out-Null; Get-ItemProperty -Path $k'
+          VK_LOADER_DEBUG=error,warn ./build/lavapipe/vulkaninfo.exe --summary | tee build/lavapipe/vulkaninfo.txt || true
+          devices=$(grep -c 'deviceName' build/lavapipe/vulkaninfo.txt || true)
+          if [ "${devices:-0}" -eq 0 ]; then
+            echo "::error title=No Vulkan device::The Vulkan loader found no lavapipe device, so the Vulkan GPU tests cannot run (ADR-2301)."
+            exit 1
+          fi
+          echo "lavapipe: $devices Vulkan device(s)"
+      - name: GPU tests on Vulkan (Mesa lavapipe for Windows)
+        if: runner.os == 'Windows'
+        # Informational until the first green runs are recorded in docs/PLATFORM_SUPPORT.md. The
+        # step above already failed the job if there is no Vulkan device.
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          exe=build/bin/gamut_gpu_tests.exe; [ -f "$exe" ] || exe=build/bin/${{ matrix.build_type }}/gamut_gpu_tests.exe
           GAMUT_GPU_DRIVER=vulkan GAMUT_REQUIRE_GPU=1 "$exe"
       - name: GPU tests on OpenGL ES
         if: runner.os == 'Linux' && matrix.part != 'editor'
