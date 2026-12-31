@@ -1810,3 +1810,80 @@ TEST_CASE("traffic: actuated signals let cars through grids faster than fixed ti
             CHECK(speed > fixed_speed);
         }
 }
+
+TEST_CASE("traffic: routing prices actuated signals by the waits their cars got (ADR-1708)") {
+    // The estimate: a 10 s wait and a 20 s one in 100 s, 30 s of it red with nobody calling.
+    PhaseWaits w;
+    CHECK(observed_red_wait(w) < 0.0f); // nothing seen yet: routing keeps the fixed-cycle estimate
+    w.squares = 100.0f + 400.0f;
+    w.sum = 30.0f;
+    w.count = 2.0f;
+    w.uncalled = 30.0f;
+    w.total = 100.0f;
+    CHECK(observed_red_wait(w) == doctest::Approx((250.0f + 30.0f * 15.0f) / 100.0f));
+
+    // A few cars on an actuated grid: their phases come round quickly, so the waits they get are
+    // far below the fixed cycle's red^2 / (2 cycle), and their connectors are priced by them.
+    scene::Scene s;
+    LaneGraphSettings ls;
+    ls.actuated = true;
+    set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(3, 3, 70.0f, 1), ls)));
+    REQUIRE(spawn_traffic(s, 6, 5).size() == 6u);
+    // Also measured: how long cars actually stand at the stop lines, per junction entry.
+    double stopped = 0, estimated = 0;
+    std::uint32_t entries = 0;
+    std::unordered_map<std::uint32_t, std::uint32_t> lane_before;
+    for (int f = 0; f < 30 * 240; ++f) {
+        update_traffic(s, kDt);
+        const auto* t = s.world().resource<TrafficWorld>();
+        const LaneGraph& lg = *t->graph;
+        s.world().each<TrafficAgentComponent>([&](Entity e, TrafficAgentComponent& c) {
+            if (c.lane >= lg.lanes.size()) return;
+            const Lane& at = lg.lanes[c.lane];
+            if (f >= 30 * 60 && !at.connector && c.speed < 0.5f && c.next < lg.lanes.size() && lg.lanes[c.next].signal != kNone)
+                stopped += kDt;
+            const auto it = lane_before.find(e.index);
+            if (f >= 30 * 60 && it != lane_before.end() && it->second != c.lane && at.connector && at.signal != kNone) {
+                ++entries;
+                estimated += t->red_wait[c.lane];
+            }
+            lane_before[e.index] = c.lane;
+        });
+    }
+    const auto* tw = s.world().resource<TrafficWorld>();
+    const LaneGraph& g = *tw->graph;
+    REQUIRE(tw->signal_waits.size() == g.signals.size());
+    REQUIRE(entries > 20u);
+    MESSAGE("per junction entry: stood " << stopped / entries << " s at the stop line, routing estimated " << estimated / entries << " s");
+    // Standing still is most of a red wait (braking and pulling away add the rest).
+    CHECK(estimated / entries == doctest::Approx(stopped / entries).epsilon(1.0));
+    std::uint32_t priced = 0;
+    double fixed_sum = 0, seen_sum = 0;
+    for (std::uint32_t i = 0; i < g.lanes.size(); ++i) {
+        const Lane& l = g.lanes[i];
+        if (!l.connector || l.signal >= g.signals.size()) continue;
+        const PhaseWaits& pw = tw->signal_waits[l.signal][l.phase];
+        CHECK(pw.lead == doctest::Approx(kSignalDetect / g.lanes[0].speed_limit));
+        const Signal& sg = g.signals[l.signal];
+        const float red = std::max(sg.cycle() - sg.phase_green(l.phase), 0.0f);
+        const float fixed = red * red / (2.0f * sg.cycle());
+        const float seen = observed_red_wait(pw);
+        CHECK(lane_travel_time(s, i) >= tw->red_wait[i]);
+        if (seen < 0) {
+            CHECK(tw->red_wait[i] == doctest::Approx(fixed));
+            continue;
+        }
+        ++priced;
+        CHECK(tw->red_wait[i] == doctest::Approx(seen).epsilon(0.05)); // refreshed every 2 s
+        fixed_sum += fixed;
+        seen_sum += seen;
+    }
+    MESSAGE(priced << " actuated connectors priced by observed waits: mean " << seen_sum / std::max(priced, 1u) << " s, fixed cycle "
+                   << fixed_sum / std::max(priced, 1u) << " s");
+    REQUIRE(priced > 4u);
+    CHECK(seen_sum < 0.5 * fixed_sum);
+
+    // A new graph forgets the waits.
+    set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(3, 3, 70.0f, 1), ls)));
+    CHECK(s.world().resource<TrafficWorld>()->signal_waits.empty());
+}

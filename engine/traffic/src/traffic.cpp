@@ -524,6 +524,13 @@ void step_signals(const LaneGraph& graph, std::vector<SignalState>& state, const
     }
 }
 
+float observed_red_wait(const PhaseWaits& w) {
+    if (!(w.count > 0.25f) || !(w.total > 0)) return -1.0f;
+    const float mean = w.sum / w.count;
+    const float v = (0.5f * w.squares + w.uncalled * mean) / w.total;
+    return std::isfinite(v) ? std::max(v, 0.0f) : -1.0f;
+}
+
 float LaneGraph::total_length() const {
     float t = 0;
     for (const Lane& l : lanes) t += l.length;
@@ -1209,6 +1216,8 @@ void set_traffic_graph(scene::Scene& scene, std::shared_ptr<const LaneGraph> gra
     tw.time = 0;
     tw.signal_state.clear();
     tw.signal_holds.clear();
+    tw.signal_waits.clear();
+    tw.red_wait.clear();
     tw.stats = {};
     // Agents placed on the previous graph re-attach to the nearest lane on the next update.
     scene.world().each<TrafficAgentComponent>([](TrafficAgentComponent& c) {
@@ -1241,6 +1250,83 @@ float red_time(const LaneGraph& g, const Lane& lane) {
 // queue); also the cost of one route reservation (ADR-1438).
 constexpr float kSaturationHeadway = 2.0f;
 
+// Expected red wait on connector `l`: a car arriving at a random moment waits red^2 / (2 cycle)
+// at a fixed-time signal; at an actuated signal (ADR-1708), once its phase has given a wait,
+// what its cars have actually waited.
+float expected_red_wait(const TrafficWorld& tw, const Lane& l) {
+    const LaneGraph& g = *tw.graph;
+    if (l.signal >= g.signals.size()) return 0;
+    const Signal& sg = g.signals[l.signal];
+    if (sg.actuated && l.signal < tw.signal_waits.size() && l.phase < tw.signal_waits[l.signal].size()) {
+        const float seen = observed_red_wait(tw.signal_waits[l.signal][l.phase]);
+        if (seen >= 0) return seen;
+    }
+    const float red = red_time(g, l), cycle = sg.cycle();
+    return cycle > 0 ? red * red / (2.0f * cycle) : 0.0f;
+}
+
+// Moves each signalled connector's red-wait share of its free-flow time to the current estimate.
+void refresh_red_waits(TrafficWorld& tw) {
+    const LaneGraph& g = *tw.graph;
+    for (std::size_t i = 0; i < g.lanes.size(); ++i) {
+        if (g.lanes[i].signal >= g.signals.size()) continue;
+        const float w = expected_red_wait(tw, g.lanes[i]);
+        tw.free_time[i] += w - tw.red_wait[i];
+        tw.red_wait[i] = w;
+    }
+}
+
+// Records the waits each actuated phase gives (ADR-1708), after the signals stepped by `dt`.
+void record_signal_waits(TrafficWorld& tw, float dt) {
+    const LaneGraph& g = *tw.graph;
+    if (tw.signal_waits.size() != g.signals.size()) {
+        tw.signal_waits.assign(g.signals.size(), {});
+        for (std::size_t i = 0; i < g.signals.size(); ++i)
+            tw.signal_waits[i].resize(g.signals[i].actuated ? std::min<std::uint32_t>(g.signals[i].phases, 32u) : 0u);
+        // The calling car's drive to the stop line: the detection zone at the approach's limit.
+        for (const Lane& from : g.lanes) {
+            if (from.connector) continue;
+            for (const std::uint32_t n : from.next) {
+                if (n >= g.lanes.size()) continue;
+                const Lane& l = g.lanes[n];
+                if (!l.connector || l.signal >= g.signals.size() || l.phase >= tw.signal_waits[l.signal].size()) continue;
+                float& lead = tw.signal_waits[l.signal][l.phase].lead;
+                const float t = kSignalDetect / std::max(from.speed_limit, 0.5f);
+                lead = lead > 0 ? std::min(lead, t) : t;
+            }
+        }
+    }
+    const float fade = std::exp(-dt / kSignalWaitMemory);
+    for (std::size_t i = 0; i < g.signals.size() && i < tw.signal_state.size(); ++i) {
+        const Signal& sg = g.signals[i];
+        if (!sg.actuated) continue;
+        const SignalState& st = tw.signal_state[i];
+        auto& phases = tw.signal_waits[i];
+        for (std::uint32_t p = 0; p < phases.size(); ++p) {
+            PhaseWaits& w = phases[p];
+            w.squares *= fade;
+            w.sum *= fade;
+            w.count *= fade;
+            w.uncalled *= fade;
+            w.total = w.total * fade + dt;
+            const bool green = st.phase == p && st.stage == Light::Green;
+            if (green) {
+                if (w.open > 0) {
+                    const float waited = std::max(w.open - w.lead, 0.0f);
+                    w.squares += waited * waited;
+                    w.sum += waited;
+                    w.count += 1.0f;
+                    w.open = 0;
+                }
+            } else if (w.open > 0 || (st.calls & (1u << p)) != 0) {
+                w.open += dt;
+            } else {
+                w.uncalled += dt;
+            }
+        }
+    }
+}
+
 // Free-flow time of every lane (ADR-0303): length over the speed limit, plus on a signalled
 // connector the mean wait of a car arriving at a random moment, red^2 / (2 cycle).
 void ensure_congestion(TrafficWorld& tw) {
@@ -1261,12 +1347,10 @@ void ensure_congestion(TrafficWorld& tw) {
             const float vb = std::min(l.bends[b].second, std::max(l.speed_limit, 0.5f)); // ADR-1606 lists gentler bends too
             t += stretch * (1.0f / vb - 1.0f / std::max(l.speed_limit, 0.5f));
         }
-        if (l.signal < g.signals.size()) {
-            const float red = red_time(g, l), cycle = g.signals[l.signal].cycle();
-            if (cycle > 0) t += red * red / (2.0f * cycle);
-        }
         tw.free_time[i] = t;
     }
+    tw.red_wait.assign(g.lanes.size(), 0.0f);
+    refresh_red_waits(tw);
 }
 
 // Seconds to drive `lane` end to end with the current delay estimate.
@@ -1324,6 +1408,8 @@ void refresh_congestion(scene::Scene& scene, TrafficWorld& tw, TrafficStats& sta
             tw.delay[i] += 0.5f * (observed - tw.delay[i]);
             if (tw.delay[i] < 0.05f) tw.delay[i] = 0;
         }
+        // Actuated signals (ADR-1708): price their connectors by the waits they have given.
+        if (!tw.signal_waits.empty()) refresh_red_waits(tw);
         tw.fastest.clear();
         // The observation now counts the cars that reserved; start reserving afresh.
         std::fill(tw.committed.begin(), tw.committed.end(), 0u);
@@ -1582,6 +1668,7 @@ void update_traffic(scene::Scene& scene, float dt) {
             if (at.length - c.distance <= kSignalDetect) calls[into.signal] |= 1u << into.phase;
         }
         step_signals(g, tw.signal_state, calls, dt, &tw.signal_holds);
+        record_signal_waits(tw, dt);
     }
 
     // Obstacles (ADR-0290), in graph space.

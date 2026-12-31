@@ -250,6 +250,24 @@ struct SignalState {
 // Metres before a stop line in which a car calls its phase at an actuated signal (ADR-1706).
 inline constexpr float kSignalDetect = 40.0f;
 
+// Red waits one phase of an actuated signal has given its cars (ADR-1708), for routing. A wait
+// runs from the first call during red to the phase's green, less `lead`, the time the calling
+// car takes to reach the stop line. Totals fade with a 300 s time constant, so they follow the
+// traffic of the last few minutes.
+struct PhaseWaits {
+    float lead{0};      // s to drive the detection zone at the phase's speed limit
+    float open{0};      // s since the call that started the wait running now (0 = none)
+    float squares{0};   // sum of finished waits squared, s^2
+    float sum{0};       // sum of finished waits, s
+    float count{0};     // finished waits
+    float uncalled{0};  // s red with no call (an arrival there starts a wait)
+    float total{0};     // s observed
+};
+inline constexpr float kSignalWaitMemory = 300.0f;
+// Expected red wait of a car reaching `w`'s phase at a random moment, or a negative value when
+// no wait has finished yet: (sum of squares / 2 + uncalled time x mean wait) / time observed.
+[[nodiscard]] float observed_red_wait(const PhaseWaits& w);
+
 
 struct LaneGraph {
     std::vector<Lane> lanes;
@@ -389,7 +407,7 @@ struct TrafficWorld {
     // of the goal lane or a lane beside it (infinity = no way there). Cleared with the graph.
     std::unordered_map<std::uint32_t, std::vector<float>> routes;
     // Congestion-aware routing (ADR-0303). Per lane: free-flow seconds (length over the speed
-    // limit, plus the expected red-light wait on signalled connectors), the smoothed delay
+    // limit, plus the expected red-light wait on signalled connectors, ADR-1708 for actuated ones), the smoothed delay
     // observed from the agents on it, and when an agent last drove off its end. `fastest` holds
     // travel-time tables per goal lane like `routes`; it is rebuilt when the delays are refreshed
     // (every `kCongestionRefresh` seconds of traffic time).
@@ -407,6 +425,11 @@ struct TrafficWorld {
     // Per signal, phases that may not start their green (bit per phase): pedestrians are out on
     // a crossing those cars drive over. The procedural city writes it every step (ADR-1706).
     std::vector<std::uint32_t> signal_holds;
+    // Per actuated signal, per phase (first 32): the waits its cars got (ADR-1708). Routing
+    // prices an actuated connector by them once a wait has finished, instead of the fixed cycle.
+    std::vector<std::vector<PhaseWaits>> signal_waits;
+    // Per lane: the red-wait share of `free_time` (refreshed for actuated signals).
+    std::vector<float> red_wait;
     TrafficStats stats;
     // ADR-1614: moving physics bodies (Dynamic or Kinematic RigidBody, not triggers, not part of a
     // traffic car) are obstacles too, as if they had a TrafficObstacle sized from their collider.
