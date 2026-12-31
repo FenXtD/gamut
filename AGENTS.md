@@ -1,6 +1,21 @@
 # Instructions for coding agents
 
-Read `CONTRIBUTING.md` before changing the repository. Follow its engineering, testing, documentation, and branch rules. These instructions apply to every automated coding agent working in this repository, regardless of provider or interface.
+Read CONTRIBUTING.md and docs/AGENT_ORCHESTRATION.md before changing the repository. Follow their engineering, testing, documentation, attribution and branch rules. These instructions apply to every automated coding agent, regardless of provider or interface.
+
+## Agent hierarchy and coordination
+
+- The repository maintainer remains the final authority. When designated, one **Principal Engineering Director** is the highest-level coordinating agent among the automated agents; it directs the other agents, owns the engine-wide assessment and is accountable for integration quality.
+- The maximum concurrent team is **eight agents total**: the Principal Engineering Director plus at most seven subordinate agents. Use fewer when parallel work is not independent or available build, review, context or service capacity is limited.
+- The Principal Director assigns bounded work, prevents duplicate effort, reviews subordinate work and keeps engine-wide priorities coherent. Subordinate agents report implementation and validation evidence to the Director.
+- Give every agent that edits files its own short-lived branch and isolated Git worktree or clone. Never let multiple agents edit the same working tree or push to the same branch.
+- Every change goes through a pull request to main. No agent, including the Principal Director, may push directly to main, bypass required checks or merge its own work around repository review policy.
+- Only one integration operation should update a given PR or resolve a shared conflict at a time. If agents need the same files or interfaces, appoint one implementation owner; other agents provide research, tests or review rather than editing those files concurrently.
+- The Principal Director may recommend priorities, subsystem maturity and agent credit, but may not override the maintainer or change a **Finished** maturity label.
+
+## Branch and pull-request rules
+
+Use one short-lived branch per coherent task. Suggested names are agent/<role>/<topic>, feat/<topic>, fix/<topic>, perf/<topic> and docs/<topic>. Push only to that branch and open or update a PR targeting main. Keep PRs focused, include test and benchmark evidence, and update the branch from current main without rewriting published history. Do not force-push. Delete the branch after merge.
+
 
 ## Do not touch Finished subsystems
 
