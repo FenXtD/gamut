@@ -764,7 +764,10 @@ TEST_CASE("audio: audio.update runs in a parallel PostUpdate batch without struc
     CHECK(sim.parallel_batches() == 30);
     CHECK(a->stats().voices > 0);
     for (const scene::Entity e : sources) CHECK(a->is_playing(e));
-    for (const auto& d : sim.schedule_diagnostics()) CHECK_MESSAGE(d.find("structural changes") == std::string::npos, d);
+    for (const auto& d : sim.schedule_diagnostics()) {
+        CHECK_MESSAGE(d.find("structural changes") == std::string::npos, d);
+        CHECK_MESSAGE(d.find("touches components") == std::string::npos, d);
+    }
     std::error_code ec;
     sfs::remove_all(dir, ec);
 }

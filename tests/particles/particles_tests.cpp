@@ -357,6 +357,8 @@ TEST_CASE("emitter components serialize; runtime state is rebuilt") {
     add_particle_systems(sim, sys);
     sim.tick(loaded, 1.0f / 60.0f);
     CHECK(sys.stats().emitters == 1);
+    // particles.update is parallel: it touches only the components it declares (ADR-2303).
+    for (const auto& d : sim.schedule_diagnostics()) CHECK_MESSAGE(d.find("touches components") == std::string::npos, d);
     loaded.world().remove<ParticleEmitterComponent>(le);
     sim.tick(loaded, 1.0f / 60.0f);
     CHECK(sys.stats().emitters == 0);

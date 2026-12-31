@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -278,6 +279,8 @@ struct SystemInfo {
     std::uint64_t passes{0};   // passes of its phase seen while enabled
     std::uint64_t runs{0};     // times it actually ran
     double pending_dt{0};      // delta accumulated since its last run (interval > 1)
+    std::shared_ptr<ecs::AccessCheck> access;
+    std::size_t access_reported{0};
 };
 
 // Runs registered systems over a scene. Fixed-update systems run 0..max_steps times per tick
@@ -293,8 +296,8 @@ public:
     [[nodiscard]] const std::vector<SystemInfo>& systems() const noexcept { return systems_; }
     // Names of a phase's systems in the order they run.
     [[nodiscard]] std::vector<std::string> schedule(Phase phase);
-    // Cycles and unknown `after`/`before` names found when the order was last built, and
-    // parallel batches that made structural changes.
+    // Cycles and unknown `after`/`before` names found when the order was last built, parallel
+    // batches that made structural changes, and undeclared parallel-system accesses (ADR-2303).
     [[nodiscard]] const std::vector<std::string>& schedule_diagnostics();
     // A phase's systems grouped into the batches that run together (ADR-0305): each inner list
     // runs at the same time when `jobs` has workers; batches run one after another.
@@ -346,6 +349,8 @@ private:
     std::vector<std::size_t> shown_;       // indices into moving_ written this tick
 
     void run_phase(scene::Scene& scene, Phase phase, const FrameTime& t);
+    static void run_system(scene::Scene& scene, SystemInfo& s, const FrameTime& t);
+    void report_access(SystemInfo& s);
     void build_order();
     std::vector<SystemInfo> systems_;
     std::array<std::vector<std::size_t>, 4> order_; // indices into systems_ per phase

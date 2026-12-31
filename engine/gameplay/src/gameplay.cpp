@@ -6,6 +6,7 @@
 #include "gamut/gameplay/water.hpp"
 
 #include "gamut/core/jobs.hpp"
+#include "gamut/core/log.hpp"
 #include "gamut/core/profiler.hpp"
 #include "gamut/scene/reflect.hpp"
 
@@ -188,6 +189,38 @@ std::vector<std::string> Simulation::schedule(Phase phase) {
     return names;
 }
 
+// Runs one system; a parallel one runs under its declared-access check when enabled (ADR-2303).
+void Simulation::run_system(scene::Scene& scene, SystemInfo& s, const FrameTime& t) {
+    profiler::ScopedZone zone(s.zone ? s.zone : "system");
+    if constexpr (ecs::kAccessChecks) {
+        if (s.options.parallel) {
+            if (!s.access) {
+                std::vector<std::string> keys = s.options.reads;
+                keys.insert(keys.end(), s.options.writes.begin(), s.options.writes.end());
+                s.access = std::make_shared<ecs::AccessCheck>(std::move(keys));
+            }
+            const ecs::World::AccessScope scope(scene.world(), *s.access);
+            s.fn(scene, t);
+            return;
+        }
+    }
+    s.fn(scene, t);
+}
+
+// Reports new undeclared components once, after the system's batch has finished.
+void Simulation::report_access(SystemInfo& s) {
+    if (!s.access) return;
+    const auto& undeclared = s.access->undeclared();
+    if (undeclared.size() <= s.access_reported) return;
+    std::string names;
+    for (std::size_t i = s.access_reported; i < undeclared.size(); ++i)
+        names += (names.empty() ? "" : ", ") + undeclared[i];
+    s.access_reported = undeclared.size();
+    std::string message = "parallel system " + s.name + " touches components its reads and writes do not name: " + names;
+    GAMUT_LOG_WARN("gameplay", "{} (ADR-2303)", message);
+    runtime_diagnostics_.push_back(std::move(message));
+}
+
 const std::vector<std::string>& Simulation::schedule_diagnostics() {
     build_order();
     if (!runtime_diagnostics_.empty()) {
@@ -228,10 +261,8 @@ void Simulation::run_phase(scene::Scene& scene, Phase phase, const FrameTime& t)
             if (due(systems_[i], st)) runs.push_back({&systems_[i], st});
         }
         if (runs.size() < 2 || !workers) {
-            for (const Run& r : runs) {
-                profiler::ScopedZone zone(r.system->zone ? r.system->zone : "system");
-                r.system->fn(scene, r.time);
-            }
+            for (const Run& r : runs) run_system(scene, *r.system, r.time);
+            for (const Run& r : runs) report_access(*r.system);
             scene.world().flush(); // queued structural changes land before the next batch (ADR-1265)
             continue;
         }
@@ -247,16 +278,15 @@ void Simulation::run_phase(scene::Scene& scene, Phase phase, const FrameTime& t)
             jobs->submit(
                 [&scene, r = runs[k], buffer = queued[k].get()] {
                     const ecs::World::CommandScope scope(scene.world(), *buffer);
-                    profiler::ScopedZone zone(r.system->zone ? r.system->zone : "system");
-                    r.system->fn(scene, r.time);
+                    run_system(scene, *r.system, r.time);
                 },
                 &counter);
         {
             const ecs::World::CommandScope scope(scene.world(), *queued[0]);
-            profiler::ScopedZone zone(runs[0].system->zone ? runs[0].system->zone : "system");
-            runs[0].system->fn(scene, runs[0].time);
+            run_system(scene, *runs[0].system, runs[0].time);
         }
         jobs->wait(counter);
+        for (const Run& r : runs) report_access(*r.system);
         ++parallel_batches_;
         if (scene.world().structural_version() != version || scene.world().alive_count() != alive) {
             std::string names;

@@ -457,3 +457,50 @@ TEST_CASE("add and create_with copy from components the structural change reloca
     CHECK(u.get<Named>(copy)->name == long_name + "5");
     CHECK(u.get<Named>(rows[5])->name == long_name + "5");
 }
+
+// ---- declared-access checks (ADR-2303) -------------------------------------------------------
+
+namespace access_check_test { struct Seen { int v{0}; }; struct Hidden { int v{0}; }; template <typename T> struct Wrapped { T v{}; }; }
+
+TEST_CASE("component_short_name drops namespaces, template arguments and MSVC's struct prefix (ADR-2303)") {
+    CHECK(component_short_name(typeid(access_check_test::Seen).name()) == "Seen");
+    CHECK(component_short_name(typeid(access_check_test::Wrapped<access_check_test::Hidden>).name()) == "Wrapped");
+    CHECK(component_short_name("struct gamut::scene::Transform") == "Transform");
+    CHECK(component_short_name("class gamut::ai::Brain") == "Brain");
+    CHECK(component_short_name("Transform") == "Transform");
+    CHECK(component_short_name("script.Health") == "script.Health");
+}
+
+TEST_CASE("an access scope records components outside the declared keys (ADR-2303)") {
+    using access_check_test::Hidden; using access_check_test::Seen;
+    if (!kAccessChecks) { MESSAGE("built without GAMUT_ECS_ACCESS_CHECKS; nothing to check"); return; }
+    World w; const Entity e = w.create(); w.add<Seen>(e); w.add<Hidden>(e);
+    AccessCheck check({"Seen"});
+    {
+        const World::AccessScope scope(w, check);
+        CHECK(w.get<Seen>(e) != nullptr);
+        CHECK(check.undeclared().empty());
+        CHECK(w.has<Hidden>(e));
+        int n = 0; w.each<Seen, Hidden>([&](Seen&, Hidden&) { ++n; }); CHECK(n == 1);
+        const World& cw = w; (void)cw.get<Hidden>(e);
+    }
+    REQUIRE(check.undeclared().size() == 1); CHECK(check.undeclared()[0] == "Hidden");
+    check.clear(); (void)w.get<Hidden>(e);
+    World other; const Entity o = other.create(); other.add<Hidden>(o);
+    { const World::AccessScope scope(w, check); (void)other.get<Hidden>(o); }
+    CHECK(check.undeclared().empty());
+    AccessCheck all({"*"});
+    { const World::AccessScope scope(w, all); (void)w.get<Hidden>(e); w.each<Hidden>([](Hidden&) {}); }
+    CHECK(all.undeclared().empty());
+    AccessCheck outer({"Seen"}), inner({"Hidden"});
+    { const World::AccessScope a(w, outer); { const World::AccessScope b(w, inner); (void)w.get<Hidden>(e); } (void)w.get<Hidden>(e); }
+    CHECK(inner.undeclared().empty()); REQUIRE(outer.undeclared().size() == 1); CHECK(outer.undeclared()[0] == "Hidden");
+    struct Renamed { int v{0}; }; w.add<Renamed>(e);
+    ComponentRegistry::instance().set_name(component_id<Renamed>(), "access.Renamed");
+    AccessCheck by_type({"Renamed"}), by_name({"access.Renamed"}), neither({"Seen"});
+    for (AccessCheck* c : {&by_type, &by_name, &neither}) { const World::AccessScope scope(w, *c); (void)w.get<Renamed>(e); }
+    CHECK(by_type.undeclared().empty()); CHECK(by_name.undeclared().empty());
+    REQUIRE(neither.undeclared().size() == 1); CHECK(neither.undeclared()[0] == "access.Renamed");
+}
+
+

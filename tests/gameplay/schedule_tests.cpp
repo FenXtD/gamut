@@ -10,6 +10,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -410,9 +411,45 @@ TEST_CASE("structural changes inside a parallel batch are reported") {
     Scene s;
     sim.tick(s, 1.0f / 60.0f);
     const auto& d = sim.schedule_diagnostics();
-    REQUIRE(d.size() == 1);
-    CHECK(d.front().find("structural changes") != std::string::npos);
-    CHECK(d.front().find("spawner") != std::string::npos);
+    const auto it = std::find_if(d.begin(), d.end(), [](const std::string& m) { return m.find("structural changes") != std::string::npos; });
+    REQUIRE(it != d.end());
+    CHECK(it->find("spawner") != std::string::npos);
+    CHECK(d.size() == (ecs::kAccessChecks ? 2u : 1u));
+}
+
+TEST_CASE("parallel systems that touch undeclared components are reported once (ADR-2303)") {
+    if (!ecs::kAccessChecks) { MESSAGE("built without GAMUT_ECS_ACCESS_CHECKS; nothing to check"); return; }
+    const auto run = [](jobs::JobSystem* js) {
+        Scene s;
+        for (int i = 0; i < 8; ++i) { const auto e = s.create("e" + std::to_string(i)); s.world().add<ParA>(e); s.world().add<ParB>(e); }
+        Simulation sim; sim.jobs = js;
+        sim.add_system("sneaky", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParA, ParB>([](ParA& a, const ParB& b) { a.v += b.v; }); }, par({}, {"ParA"}));
+        sim.add_system("honest", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParB>([](ParB& b) { b.v += 1; }); }, par({}, {"ParC"}));
+        sim.add_system("clean", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParC>([](ParC& c) { c.v += 1; }); }, par({}, {"ParC"}));
+        sim.add_system("serial", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParA, ParB>([](ParA&, ParB&) {}); });
+        for (int f = 0; f < 5; ++f) sim.tick(s, 1.0f / 60.0f);
+        return sim.schedule_diagnostics();
+    };
+    jobs::JobSystem js(2);
+    for (jobs::JobSystem* j : {static_cast<jobs::JobSystem*>(nullptr), &js}) {
+        const auto d = run(j); REQUIRE(d.size() == 2);
+        CHECK(d[0] == "parallel system sneaky touches components its reads and writes do not name: ParB");
+        CHECK(d[1] == "parallel system honest touches components its reads and writes do not name: ParB");
+    }
+}
+
+TEST_CASE("the built-in parallel systems touch only what they declare (ADR-2303)") {
+    if (!ecs::kAccessChecks) { MESSAGE("built without GAMUT_ECS_ACCESS_CHECKS; nothing to check"); return; }
+    register_components(); Scene s;
+    for (int i = 0; i < 6; ++i) {
+        const auto e = s.create("e" + std::to_string(i)); auto& w = s.world();
+        w.add<RotatorComponent>(e); w.add<OscillatorComponent>(e);
+        MaterialOverridesComponent mo; mo.uv_scroll = {0.5f, 0.25f}; w.add<MaterialOverridesComponent>(e, mo);
+        if (i % 2 == 0) w.add<SimulationLodComponent>(e);
+    }
+    jobs::JobSystem js(2); Simulation sim; sim.jobs = &js; add_builtin_systems(sim);
+    for (int f = 0; f < 10; ++f) sim.tick(s, 1.0f / 60.0f);
+    for (const auto& d : sim.schedule_diagnostics()) CHECK_MESSAGE(d.find("touches components") == std::string::npos, d);
 }
 
 TEST_CASE("commands queued by systems are applied after each batch, in schedule order (ADR-1265)") {
