@@ -4,7 +4,7 @@
 # reports Unsupported and the pure math still works.
 gamut_add_module(xr
     SOURCES src/xr.cpp
-    DEPS GAMUT::Core GAMUT::Rhi GAMUT::Render)
+    DEPS GAMUT::Core GAMUT::Platform GAMUT::Rhi GAMUT::Render)
 if(TARGET gamut_openxr_headers)
     target_link_libraries(gamut_xr PRIVATE gamut_openxr_headers)
 endif()

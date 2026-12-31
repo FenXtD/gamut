@@ -2428,7 +2428,9 @@ int cmd_run(const std::vector<std::string>& all) {
     std::printf("hdr: %s\n", r->hdr_format.c_str());
     if (!r->device_class.empty()) std::printf("device class: %s\n", r->device_class.c_str());
     if (!r->net_status.empty()) std::printf("net: %s\n", r->net_status.c_str());
-    if (o.xr) std::printf("xr: %llu frames to %s\n", static_cast<unsigned long long>(r->xr_frames), r->xr_system.c_str());
+    if (o.xr)
+        std::printf("xr: %llu frames to %s, %u controllers\n", static_cast<unsigned long long>(r->xr_frames), r->xr_system.c_str(),
+                    r->xr_controllers);
     if (p.has("render-report")) {
         if (r->render_path.features.empty()) {
             std::printf("render path: the last frame was not a 3D view\n");

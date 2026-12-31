@@ -153,6 +153,7 @@ struct PlayerReport {
     std::string quality;         // quality tier used
     std::uint64_t xr_frames{0};  // frames submitted to the headset with PlayerOptions::xr
     std::string xr_system;       // the headset, e.g. "Monado: Simulated HMD"
+    std::uint32_t xr_controllers{0}; // most controllers active at once (0..2, ADR-2440)
     std::string hdr_format;      // HDR scene colour format used: "R11G11B10F" or "RGBA16F"
     std::string device_class;    // with quality "auto": why that tier was picked (ADR-0127)
     std::string net_status;      // last multiplayer status when --connect was used

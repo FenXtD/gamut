@@ -396,6 +396,13 @@ jobs:
           ./build/bin/gamut run "$RUNNER_TEMP/xrgame" --xr --frames 10 | tee "$RUNNER_TEMP/xr.txt"
           grep -E '^xr: [1-9][0-9]* frames to ' "$RUNNER_TEMP/xr.txt"
           pkill monado-service || true
+          # Monado's Qwerty headset adds two controllers, read through OpenXR actions (ADR-2440).
+          sleep 1
+          QWERTY_ENABLE=1 sh -c 'sleep infinity | monado-service' > "$RUNNER_TEMP/monado-qwerty.log" 2>&1 &
+          sleep 3
+          ./build/bin/gamut run "$RUNNER_TEMP/xrgame" --xr --frames 10 | tee "$RUNNER_TEMP/xr-qwerty.txt"
+          grep -E '^xr: [1-9][0-9]* frames to .*, 2 controllers$' "$RUNNER_TEMP/xr-qwerty.txt"
+          pkill monado-service || true
       - name: GPU tests (SDL 3.6 preview)
         run: |
           export GAMUT_SYSTEM_FONTS=0

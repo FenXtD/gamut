@@ -7,6 +7,8 @@
 
 #include <doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -133,6 +135,49 @@ TEST_CASE("session lifecycle actions follow the OpenXR state machine") {
     CHECK(xr::reference_space_name(xr::ReferenceSpace::Stage) == "stage");
 }
 
+TEST_CASE("controller bindings are suggested for the common interaction profiles") {
+    const auto profiles = xr::interaction_profiles();
+    CHECK(profiles.size() == 5);
+    CHECK(std::find(profiles.begin(), profiles.end(), "/interaction_profiles/khr/simple_controller") != profiles.end());
+    CHECK(std::find(profiles.begin(), profiles.end(), "/interaction_profiles/oculus/touch_controller") != profiles.end());
+}
+
+TEST_CASE("XR controllers play as a standard gamepad") {
+    std::array<xr::Controller, 2> hands{};
+    platform::GamepadState pad;
+    xr::controllers_to_gamepad(hands, pad);
+    CHECK_FALSE(pad.connected);
+    hands[0].active = hands[1].active = true;
+    hands[0].thumbstick = {0.25f, 1.0f}; // pushed forward
+    hands[1].thumbstick = {-1.0f, 0.0f};
+    hands[0].trigger = 0.3f;
+    hands[1].trigger = 1.0f;
+    hands[1].primary = true;
+    hands[0].secondary = true;
+    hands[0].squeeze = 0.9f;
+    hands[1].squeeze = 0.2f;
+    hands[0].menu = true;
+    xr::controllers_to_gamepad(hands, pad);
+    using A = platform::GamepadAxis;
+    using B = platform::GamepadButton;
+    const auto ax = [&](A a) { return pad.axes[static_cast<std::size_t>(a)]; };
+    const auto bt = [&](B b) { return pad.buttons[static_cast<std::size_t>(b)]; };
+    CHECK(pad.connected);
+    CHECK(pad.name == "XR controllers");
+    CHECK(ax(A::LeftX) == doctest::Approx(0.25f));
+    CHECK(ax(A::LeftY) == doctest::Approx(-1.0f)); // forward is up: negative, as SDL reports sticks
+    CHECK(ax(A::RightX) == doctest::Approx(-1.0f));
+    CHECK(ax(A::LeftTrigger) == doctest::Approx(0.3f));
+    CHECK(ax(A::RightTrigger) == doctest::Approx(1.0f));
+    CHECK(bt(B::South));
+    CHECK_FALSE(bt(B::East));
+    CHECK(bt(B::North));
+    CHECK_FALSE(bt(B::West));
+    CHECK(bt(B::LeftShoulder));
+    CHECK_FALSE(bt(B::RightShoulder));
+    CHECK(bt(B::Start));
+}
+
 TEST_CASE("an XR device is refused without OpenXR support") {
     if (rhi::Device::xr_supported()) return;
     rhi::DeviceDesc dd;
@@ -167,7 +212,9 @@ struct Monado {
     pid_t pid{-1};
     int stdin_write{-1};
     std::string skip;
-    Monado() {
+    // `qwerty`: Monado's keyboard-driven "Qwerty HMD" with two simple controllers instead of the
+    // controller-less simulated HMD.
+    explicit Monado(bool qwerty = false) {
         const char* forced = std::getenv("GAMUT_XR_RUNTIME_EXTERNAL"); // a runtime is already running
         if (forced && forced[0] == '1') return;
         std::string path;
@@ -189,8 +236,10 @@ struct Monado {
         posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
         posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
         setenv("XRT_COMPOSITOR_NULL", "1", 1);
+        if (qwerty) setenv("QWERTY_ENABLE", "1", 1);
         char* argv[] = {path.data(), nullptr};
         const int rc = posix_spawn(&pid, path.c_str(), &fa, nullptr, argv, environ);
+        unsetenv("QWERTY_ENABLE");
         posix_spawn_file_actions_destroy(&fa);
         close(fds[0]);
         stdin_write = fds[1];
@@ -212,6 +261,98 @@ struct Monado {
 };
 
 } // namespace
+
+// Opens a headless XR device and session; empty skip on success.
+struct XrRig {
+    std::unique_ptr<platform::Platform> platform;
+    std::unique_ptr<rhi::Device> device;
+    std::unique_ptr<xr::Session> session;
+    std::string skip;
+    explicit XrRig(const xr::SessionDesc& sd) {
+        if (!std::getenv("SDL_VIDEO_DRIVER") && !std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY")) setenv("SDL_VIDEO_DRIVER", "offscreen", 1);
+        platform::PlatformDesc pd;
+        pd.gamepad = false;
+        auto p = platform::Platform::create(pd);
+        if (!p) {
+            skip = p.error().message;
+            return;
+        }
+        platform = std::move(p).value();
+        rhi::DeviceDesc dd;
+        dd.headless = true;
+        dd.xr.enable = true;
+        dd.xr.application_name = "gamut_xr_tests";
+        auto created = rhi::Device::create(dd);
+        if (!created) {
+            skip = created.error().message;
+            return;
+        }
+        device = std::move(created).value();
+        auto s = xr::Session::create(*device, sd);
+        if (!s) {
+            skip = s.error().message;
+            return;
+        }
+        session = std::move(s).value();
+    }
+    ~XrRig() {
+        session.reset(); // before the device that owns its swapchains
+        device.reset();
+    }
+};
+
+TEST_CASE("OpenXR actions read both controllers of Monado's Qwerty headset") {
+    if (!rhi::Device::xr_supported()) GAMUT_XR_SKIP("build without OpenXR (GAMUT_SDL_PREVIEW=OFF)");
+    if (const char* v = std::getenv("GAMUT_NO_GPU"); v && v[0] == '1') GAMUT_XR_SKIP("GAMUT_NO_GPU=1");
+    if (const char* v = std::getenv("GAMUT_XR_RUNTIME_EXTERNAL"); v && v[0] == '1') GAMUT_XR_SKIP("external runtime: controllers unknown");
+    Monado monado(true);
+    if (!monado.skip.empty()) GAMUT_XR_SKIP("%s", monado.skip.c_str());
+    XrRig rig(xr::SessionDesc{});
+    if (!rig.skip.empty()) GAMUT_XR_SKIP("%s", rig.skip.c_str());
+    xr::Session& session = *rig.session;
+    INFO(session.system_name());
+
+    std::array<xr::Controller, 2> hands{};
+    int frames = 0;
+    for (int i = 0; i < 4000 && frames < 30; ++i) {
+        REQUIRE(session.poll_events());
+        if (!session.running()) {
+            usleep(2000);
+            continue;
+        }
+        auto f = session.begin_frame();
+        REQUIRE_MESSAGE(f, (f ? "" : f.error().message));
+        if (session.state() == xr::SessionState::Focused) {
+            hands = f->hands;
+            ++frames;
+        }
+        REQUIRE(session.end_frame(f.value()));
+    }
+    REQUIRE(frames == 30);
+    for (std::size_t h = 0; h < 2; ++h) {
+        CAPTURE(h);
+        const xr::Controller& c = hands[h];
+        CHECK(c.active);
+        CHECK(c.grip_tracked);
+        CHECK(c.aim_tracked);
+        CHECK(c.trigger >= 0.0f);
+        CHECK(c.trigger <= 1.0f);
+        CHECK_FALSE(c.menu); // nobody is pressing keys
+        CHECK(std::fabs(c.grip.orientation.x * c.grip.orientation.x + c.grip.orientation.y * c.grip.orientation.y +
+                        c.grip.orientation.z * c.grip.orientation.z + c.grip.orientation.w * c.grip.orientation.w - 1.0f) < 1e-3f);
+    }
+    // Qwerty holds the controllers in front of the head, left hand to the left.
+    CHECK(hands[0].grip.position.x < hands[1].grip.position.x);
+    CHECK(hands[0].grip.position.z < 0.0f);
+    // The runtime binds one of the suggested profiles (Monado's Qwerty controllers emulate several).
+    const auto profiles = xr::interaction_profiles();
+    for (xr::Hand hand : {xr::Hand::Left, xr::Hand::Right}) {
+        const std::string& bound = session.interaction_profile(hand);
+        CAPTURE(bound);
+        CHECK(std::find(profiles.begin(), profiles.end(), bound) != profiles.end());
+    }
+    session.vibrate(xr::Hand::Right, 0.5f, 0.1f); // accepted without error on a simulated device
+}
 
 TEST_CASE("an OpenXR session renders stereo frames on Monado's simulated headset") {
     if (!rhi::Device::xr_supported()) GAMUT_XR_SKIP("build without OpenXR (GAMUT_SDL_PREVIEW=OFF)");

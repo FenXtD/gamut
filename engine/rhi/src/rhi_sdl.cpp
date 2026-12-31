@@ -728,6 +728,19 @@ Device::~Device() {
     for (auto& t : impl_->headless_targets)
         if (t.tex) SDL_ReleaseGPUTexture(dev, t.tex);
     SDL_DestroyGPUDevice(dev);
+#if GAMUT_RHI_OPENXR
+    // SDL hands the XrInstance it created to the application and does not destroy it with the
+    // device (the OpenXR loader allows one instance at a time, so a leaked one blocks the next XR
+    // device). Destroyed after the device, whose Vulkan objects the runtime created through it.
+    if (xr_.instance && xr_.get_instance_proc_addr) {
+        const auto gpa = reinterpret_cast<PFN_xrGetInstanceProcAddr>(xr_.get_instance_proc_addr);
+        const auto instance = reinterpret_cast<XrInstance>(xr_.instance);
+        PFN_xrDestroyInstance destroy_instance = nullptr;
+        if (gpa(instance, "xrDestroyInstance", reinterpret_cast<PFN_xrVoidFunction*>(&destroy_instance)) == XR_SUCCESS && destroy_instance)
+            (void)destroy_instance(instance);
+        xr_ = {};
+    }
+#endif
 }
 
 Status Device::attach_window(platform::Window& window, PresentMode mode) {

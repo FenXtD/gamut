@@ -6,9 +6,11 @@
 
 #include "gamut/core/math.hpp"
 #include "gamut/core/result.hpp"
+#include "gamut/platform/platform.hpp"
 #include "gamut/render/scene_renderer.hpp"
 #include "gamut/rhi/rhi.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -72,6 +74,31 @@ struct SessionDesc {
     bool readable{false};
 };
 
+// Controllers through OpenXR actions (ADR-2440). One set of actions with suggested bindings for
+// the Khronos simple controller, Oculus Touch, Valve Index, HTC Vive and Windows Mixed Reality
+// controllers; the runtime maps whichever is in use (and remaps others it knows).
+enum class Hand : std::uint8_t { Left, Right };
+struct Controller {
+    // The runtime has a device bound to this hand's actions (inactive hands keep zeros).
+    bool active{false};
+    // Poses in tracking space, valid when the matching flag is set: grip is the palm (where a
+    // held object sits), aim points along the controller (for rays and pointing).
+    bool grip_tracked{false}, aim_tracked{false};
+    Pose grip, aim;
+    float trigger{0}, squeeze{0}; // 0..1 (click-only buttons read 0 or 1)
+    math::Vec2 thumbstick{};      // -1..1, +Y forward; a Vive trackpad reports here too
+    bool thumbstick_click{false};
+    // A/X (primary) and B/Y (secondary) on Touch and Index; menu where the controller has one.
+    bool primary{false}, secondary{false}, menu{false};
+};
+// The two controllers as one standard gamepad (ADR-2440), so games made for gamepads play in a
+// headset unchanged: thumbsticks to the sticks (+Y forward becomes SDL's up = negative), triggers
+// to the triggers, squeezes to the shoulders, right A/B to South/East, left X/Y to West/North,
+// stick clicks to the stick buttons and menu to Start. `pad.connected` follows either hand.
+void controllers_to_gamepad(const std::array<Controller, 2>& hands, platform::GamepadState& pad) noexcept;
+// The interaction profiles Gamut suggests bindings for, e.g. "/interaction_profiles/khr/simple_controller".
+[[nodiscard]] std::vector<std::string_view> interaction_profiles();
+
 // One eye of a frame: the swapchain image to draw into this frame and its camera.
 struct Eye {
     rhi::TextureHandle target;
@@ -90,6 +117,8 @@ struct Frame {
     // Views located with valid poses; when false the eyes carry the last good poses.
     bool tracked{false};
     std::vector<Eye> eyes;
+    // Controller state synced for this frame and located at its display time (Left, Right).
+    std::array<Controller, 2> hands{};
 };
 
 struct SessionStats {
@@ -123,6 +152,12 @@ public:
     // Releases the eye images and submits them as one projection layer (none when the frame
     // was not rendered). Record and submit the eye command buffers before calling this.
     [[nodiscard]] Status end_frame(const Frame& frame);
+
+    // Rumble on a hand: amplitude 0..1 for `seconds` (OpenXR picks the frequency). Ignored when the
+    // hand has no haptic output or the session is not focused.
+    void vibrate(Hand hand, float amplitude, float seconds);
+    // The interaction profile bound to a hand ("" until the runtime reports one).
+    [[nodiscard]] const std::string& interaction_profile(Hand hand) const noexcept;
 
     [[nodiscard]] const std::string& runtime_name() const noexcept;
     [[nodiscard]] const std::string& system_name() const noexcept;

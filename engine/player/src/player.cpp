@@ -290,6 +290,8 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     }
     render::Camera3D xr_mirror;
     bool xr_mirror_valid = false;
+    std::array<xr::Controller, 2> xr_hands{};
+    int xr_pad = -1; // gamepad slot the controllers fill
     const char* hdr_format = view->renderer().hdr_format() == rhi::Format::R11G11B10_FLOAT ? "R11G11B10F" : "RGBA16F";
     // The tier preset with the project's and the command line's overrides; also used when a
     // game's options screen switches tier at run time (graphics.set_quality, ADR-0404).
@@ -1133,6 +1135,17 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             if (profile_server->take_reset_request()) frame_profiler->reset();
         }
         if ((*plat)->quit_requested()) break;
+        // XR controllers play as a gamepad (ADR-2440), in the first slot no real pad holds; the
+        // state is last headset frame's (one frame behind, like a pad polled before the update).
+        if (xr_session) {
+            if (xr_pad < 0)
+                for (std::size_t i = 0; i < platform::InputState::kMaxGamepads; ++i)
+                    if (!(*plat)->input().gamepad(i).connected) {
+                        xr_pad = static_cast<int>(i);
+                        break;
+                    }
+            if (xr_pad >= 0) xr::controllers_to_gamepad(xr_hands, (*plat)->input().gamepad_mut(static_cast<std::size_t>(xr_pad)));
+        }
         if (lifecycle.suspended()) {
             // The surface may be gone: render nothing. Networked sessions keep simulating so the
             // connection and the shared world stay alive; offline games simply pause.
@@ -1357,6 +1370,8 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                     result = std::move(xf).error();
                     break;
                 }
+                xr_hands = xf->hands;
+                report.xr_controllers = std::max(report.xr_controllers, static_cast<std::uint32_t>(xr_hands[0].active) + static_cast<std::uint32_t>(xr_hands[1].active));
                 Status eyes_ok;
                 if (xf->should_render) {
                     scene.update_transforms();

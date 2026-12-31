@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <format>
 #include <thread>
 #include <type_traits>
@@ -47,6 +48,32 @@ render::Camera3D mirror_camera(const render::Camera3D& eye, float fov_y) noexcep
     c.off_axis = {};
     c.fov_y = fov_y;
     return c;
+}
+
+void controllers_to_gamepad(const std::array<Controller, 2>& hands, platform::GamepadState& pad) noexcept {
+    using B = platform::GamepadButton;
+    using A = platform::GamepadAxis;
+    const Controller& l = hands[0];
+    const Controller& r = hands[1];
+    pad.connected = l.active || r.active;
+    if (pad.name.empty()) pad.name = "XR controllers";
+    const auto axis = [&](A a, float v) { pad.axes[static_cast<std::size_t>(a)] = std::clamp(v, -1.0f, 1.0f); };
+    const auto button = [&](B b, bool v) { pad.buttons[static_cast<std::size_t>(b)] = v; };
+    axis(A::LeftX, l.thumbstick.x);
+    axis(A::LeftY, -l.thumbstick.y);
+    axis(A::RightX, r.thumbstick.x);
+    axis(A::RightY, -r.thumbstick.y);
+    axis(A::LeftTrigger, l.trigger);
+    axis(A::RightTrigger, r.trigger);
+    button(B::South, r.primary);
+    button(B::East, r.secondary);
+    button(B::West, l.primary);
+    button(B::North, l.secondary);
+    button(B::LeftShoulder, l.squeeze > 0.5f);
+    button(B::RightShoulder, r.squeeze > 0.5f);
+    button(B::LeftStick, l.thumbstick_click);
+    button(B::RightStick, r.thumbstick_click);
+    button(B::Start, l.menu || r.menu);
 }
 
 std::string_view session_state_name(SessionState s) noexcept {
@@ -125,7 +152,11 @@ struct Api {
     X(xrGetInstanceProperties) X(xrGetSystemProperties) X(xrEnumerateViewConfigurationViews) X(xrEnumerateReferenceSpaces) \
     X(xrCreateReferenceSpace) X(xrDestroySpace) X(xrDestroySession) X(xrPollEvent) X(xrBeginSession) X(xrEndSession)   \
     X(xrRequestExitSession) X(xrWaitFrame) X(xrBeginFrame) X(xrEndFrame) X(xrLocateViews) X(xrAcquireSwapchainImage)   \
-    X(xrWaitSwapchainImage) X(xrReleaseSwapchainImage) X(xrResultToString)
+    X(xrWaitSwapchainImage) X(xrReleaseSwapchainImage) X(xrResultToString) X(xrStringToPath) X(xrPathToString)           \
+    X(xrCreateActionSet) X(xrDestroyActionSet) X(xrCreateAction) X(xrSuggestInteractionProfileBindings)                 \
+    X(xrAttachSessionActionSets) X(xrCreateActionSpace) X(xrSyncActions) X(xrGetActionStateFloat)                       \
+    X(xrGetActionStateBoolean) X(xrGetActionStateVector2f) X(xrGetActionStatePose) X(xrLocateSpace)                    \
+    X(xrGetCurrentInteractionProfile) X(xrApplyHapticFeedback)
 #define GAMUT_XR_DECLARE(name) PFN_##name name{nullptr};
     GAMUT_XR_FUNCTIONS(GAMUT_XR_DECLARE)
 #undef GAMUT_XR_DECLARE
@@ -140,7 +171,69 @@ struct Api {
     }
 };
 
+// Controller actions (ADR-2440), all per hand (subaction paths /user/hand/left and right).
+enum ActionId : std::uint8_t { kGrip, kAim, kTrigger, kSqueeze, kThumbstick, kThumbClick, kPrimary, kSecondary, kMenu, kHaptic, kActionCount };
+struct ActionInfo {
+    const char* name;
+    const char* label;
+    XrActionType type;
+};
+constexpr ActionInfo kActions[kActionCount] = {
+    {"grip_pose", "Grip pose", XR_ACTION_TYPE_POSE_INPUT},
+    {"aim_pose", "Aim pose", XR_ACTION_TYPE_POSE_INPUT},
+    {"trigger", "Trigger", XR_ACTION_TYPE_FLOAT_INPUT},
+    {"squeeze", "Squeeze", XR_ACTION_TYPE_FLOAT_INPUT},
+    {"thumbstick", "Thumbstick", XR_ACTION_TYPE_VECTOR2F_INPUT},
+    {"thumbstick_click", "Thumbstick click", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    {"primary", "Primary button", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    {"secondary", "Secondary button", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    {"menu", "Menu", XR_ACTION_TYPE_BOOLEAN_INPUT},
+    {"haptic", "Haptic", XR_ACTION_TYPE_VIBRATION_OUTPUT},
+};
+// One suggested binding: `path` under /user/hand/<hand>, on both hands unless `hand` is 0 (left)
+// or 1 (right).
+struct BindingInfo {
+    ActionId action;
+    const char* path;
+    int hand{-1};
+};
+struct ProfileInfo {
+    const char* profile;
+    std::vector<BindingInfo> bindings;
+};
+const std::vector<ProfileInfo>& profile_table() {
+    static const std::vector<ProfileInfo> table = {
+        {"/interaction_profiles/khr/simple_controller",
+         {{kGrip, "/input/grip/pose"}, {kAim, "/input/aim/pose"}, {kTrigger, "/input/select/click"}, {kMenu, "/input/menu/click"},
+          {kHaptic, "/output/haptic"}}},
+        {"/interaction_profiles/oculus/touch_controller",
+         {{kGrip, "/input/grip/pose"}, {kAim, "/input/aim/pose"}, {kTrigger, "/input/trigger/value"}, {kSqueeze, "/input/squeeze/value"},
+          {kThumbstick, "/input/thumbstick"}, {kThumbClick, "/input/thumbstick/click"}, {kPrimary, "/input/x/click", 0},
+          {kSecondary, "/input/y/click", 0}, {kPrimary, "/input/a/click", 1}, {kSecondary, "/input/b/click", 1},
+          {kMenu, "/input/menu/click", 0}, {kHaptic, "/output/haptic"}}},
+        {"/interaction_profiles/valve/index_controller",
+         {{kGrip, "/input/grip/pose"}, {kAim, "/input/aim/pose"}, {kTrigger, "/input/trigger/value"}, {kSqueeze, "/input/squeeze/value"},
+          {kThumbstick, "/input/thumbstick"}, {kThumbClick, "/input/thumbstick/click"}, {kPrimary, "/input/a/click"},
+          {kSecondary, "/input/b/click"}, {kHaptic, "/output/haptic"}}},
+        {"/interaction_profiles/htc/vive_controller",
+         {{kGrip, "/input/grip/pose"}, {kAim, "/input/aim/pose"}, {kTrigger, "/input/trigger/value"}, {kSqueeze, "/input/squeeze/click"},
+          {kThumbstick, "/input/trackpad"}, {kThumbClick, "/input/trackpad/click"}, {kMenu, "/input/menu/click"}, {kHaptic, "/output/haptic"}}},
+        {"/interaction_profiles/microsoft/motion_controller",
+         {{kGrip, "/input/grip/pose"}, {kAim, "/input/aim/pose"}, {kTrigger, "/input/trigger/value"}, {kSqueeze, "/input/squeeze/click"},
+          {kThumbstick, "/input/thumbstick"}, {kThumbClick, "/input/thumbstick/click"}, {kMenu, "/input/menu/click"},
+          {kHaptic, "/output/haptic"}}},
+    };
+    return table;
+}
+constexpr const char* kHandPaths[2] = {"/user/hand/left", "/user/hand/right"};
+
 } // namespace
+
+std::vector<std::string_view> interaction_profiles() {
+    std::vector<std::string_view> out;
+    for (const auto& p : profile_table()) out.emplace_back(p.profile);
+    return out;
+}
 
 struct Session::Impl {
     rhi::Device* device{nullptr};
@@ -163,6 +256,144 @@ struct Session::Impl {
     std::vector<std::uint32_t> acquired; // image index per eye, this frame
     bool frame_open{false};
     SessionStats stats;
+    // Controller actions (ADR-2440); an empty action set means the runtime refused them and the
+    // session runs without controllers.
+    XrActionSet action_set{XR_NULL_HANDLE};
+    std::array<XrAction, kActionCount> actions{};
+    XrPath hand_path[2]{XR_NULL_PATH, XR_NULL_PATH};
+    XrSpace grip_space[2]{XR_NULL_HANDLE, XR_NULL_HANDLE};
+    XrSpace aim_space[2]{XR_NULL_HANDLE, XR_NULL_HANDLE};
+    std::string profile[2];
+
+    Status create_actions() {
+        XrActionSetCreateInfo si{XR_TYPE_ACTION_SET_CREATE_INFO};
+        std::snprintf(si.actionSetName, sizeof si.actionSetName, "gameplay");
+        std::snprintf(si.localizedActionSetName, sizeof si.localizedActionSetName, "Gameplay");
+        if (XrResult r = xr.xrCreateActionSet(instance, &si, &action_set); XR_FAILED(r)) return fail("xrCreateActionSet", r);
+        for (int h = 0; h < 2; ++h)
+            if (XrResult r = xr.xrStringToPath(instance, kHandPaths[h], &hand_path[h]); XR_FAILED(r)) return fail("xrStringToPath", r);
+        for (int a = 0; a < kActionCount; ++a) {
+            XrActionCreateInfo ci{XR_TYPE_ACTION_CREATE_INFO};
+            std::snprintf(ci.actionName, sizeof ci.actionName, "%s", kActions[a].name);
+            std::snprintf(ci.localizedActionName, sizeof ci.localizedActionName, "%s", kActions[a].label);
+            ci.actionType = kActions[a].type;
+            ci.countSubactionPaths = 2;
+            ci.subactionPaths = hand_path;
+            if (XrResult r = xr.xrCreateAction(action_set, &ci, &actions[a]); XR_FAILED(r)) return fail("xrCreateAction", r);
+        }
+        // Each profile on its own: a runtime that does not know one rejects only that one.
+        std::size_t accepted = 0;
+        for (const auto& p : profile_table()) {
+            std::vector<XrActionSuggestedBinding> bindings;
+            for (const auto& b : p.bindings)
+                for (int h = 0; h < 2; ++h) {
+                    if (b.hand >= 0 && b.hand != h) continue;
+                    XrPath path = XR_NULL_PATH;
+                    if (xr.xrStringToPath(instance, std::format("{}{}", kHandPaths[h], b.path).c_str(), &path) != XR_SUCCESS) continue;
+                    bindings.push_back({actions[b.action], path});
+                }
+            XrInteractionProfileSuggestedBinding sb{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+            if (xr.xrStringToPath(instance, p.profile, &sb.interactionProfile) != XR_SUCCESS) continue;
+            sb.countSuggestedBindings = static_cast<std::uint32_t>(bindings.size());
+            sb.suggestedBindings = bindings.data();
+            if (XrResult r = xr.xrSuggestInteractionProfileBindings(instance, &sb); XR_SUCCEEDED(r)) ++accepted;
+            else GAMUT_LOG_INFO("xr", "runtime rejected bindings for {}: {}", p.profile, result_text(r));
+        }
+        if (accepted == 0) return make_error(ErrorCode::Unsupported, "the XR runtime accepted no controller bindings");
+        XrSessionActionSetsAttachInfo ai{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        ai.countActionSets = 1;
+        ai.actionSets = &action_set;
+        if (XrResult r = xr.xrAttachSessionActionSets(session, &ai); XR_FAILED(r)) return fail("xrAttachSessionActionSets", r);
+        for (int h = 0; h < 2; ++h) {
+            XrActionSpaceCreateInfo ci{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+            ci.subactionPath = hand_path[h];
+            ci.poseInActionSpace = to_xr(Pose{});
+            ci.action = actions[kGrip];
+            if (XrResult r = xr.xrCreateActionSpace(session, &ci, &grip_space[h]); XR_FAILED(r)) return fail("xrCreateActionSpace", r);
+            ci.action = actions[kAim];
+            if (XrResult r = xr.xrCreateActionSpace(session, &ci, &aim_space[h]); XR_FAILED(r)) return fail("xrCreateActionSpace", r);
+        }
+        return {};
+    }
+
+    // Action spaces, then the action set (which belongs to SDL's instance and frees its actions).
+    void destroy_actions() {
+        for (XrSpace* action_space : {&grip_space[0], &grip_space[1], &aim_space[0], &aim_space[1]}) {
+            if (*action_space != XR_NULL_HANDLE) xr.xrDestroySpace(*action_space);
+            *action_space = XR_NULL_HANDLE;
+        }
+        if (action_set != XR_NULL_HANDLE) xr.xrDestroyActionSet(action_set);
+        action_set = XR_NULL_HANDLE;
+    }
+
+    void update_profiles() {
+        if (action_set == XR_NULL_HANDLE) return;
+        for (int h = 0; h < 2; ++h) {
+            XrInteractionProfileState st{XR_TYPE_INTERACTION_PROFILE_STATE};
+            profile[h].clear();
+            if (xr.xrGetCurrentInteractionProfile(session, hand_path[h], &st) != XR_SUCCESS || st.interactionProfile == XR_NULL_PATH) continue;
+            char buf[XR_MAX_PATH_LENGTH] = {};
+            std::uint32_t n = 0;
+            if (xr.xrPathToString(instance, st.interactionProfile, sizeof buf, &n, buf) == XR_SUCCESS) profile[h] = buf;
+            GAMUT_LOG_INFO("xr", "{} hand: {}", h == 0 ? "left" : "right", profile[h]);
+        }
+    }
+
+    // xrSyncActions and every hand's state, poses located at `time` in the session's space.
+    void read_controllers(XrTime time, std::array<Controller, 2>& out) {
+        if (action_set == XR_NULL_HANDLE) return;
+        XrActiveActionSet active{action_set, XR_NULL_PATH};
+        XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
+        si.countActiveActionSets = 1;
+        si.activeActionSets = &active;
+        // XR_SESSION_NOT_FOCUSED is a success code: the states then read inactive.
+        if (XR_FAILED(xr.xrSyncActions(session, &si))) return;
+        for (int h = 0; h < 2; ++h) {
+            Controller& c = out[static_cast<std::size_t>(h)];
+            XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
+            gi.subactionPath = hand_path[h];
+            const auto get_float = [&](ActionId a) {
+                gi.action = actions[a];
+                XrActionStateFloat st{XR_TYPE_ACTION_STATE_FLOAT};
+                if (xr.xrGetActionStateFloat(session, &gi, &st) != XR_SUCCESS || !st.isActive) return 0.0f;
+                c.active = true;
+                return std::clamp(st.currentState, 0.0f, 1.0f);
+            };
+            const auto get_bool = [&](ActionId a) {
+                gi.action = actions[a];
+                XrActionStateBoolean st{XR_TYPE_ACTION_STATE_BOOLEAN};
+                if (xr.xrGetActionStateBoolean(session, &gi, &st) != XR_SUCCESS || !st.isActive) return false;
+                c.active = true;
+                return st.currentState == XR_TRUE;
+            };
+            c.trigger = get_float(kTrigger);
+            c.squeeze = get_float(kSqueeze);
+            gi.action = actions[kThumbstick];
+            XrActionStateVector2f v2{XR_TYPE_ACTION_STATE_VECTOR2F};
+            if (xr.xrGetActionStateVector2f(session, &gi, &v2) == XR_SUCCESS && v2.isActive) {
+                c.active = true;
+                c.thumbstick = {std::clamp(v2.currentState.x, -1.0f, 1.0f), std::clamp(v2.currentState.y, -1.0f, 1.0f)};
+            }
+            c.thumbstick_click = get_bool(kThumbClick);
+            c.primary = get_bool(kPrimary);
+            c.secondary = get_bool(kSecondary);
+            c.menu = get_bool(kMenu);
+            const auto locate = [&](ActionId a, XrSpace sp, Pose& pose) {
+                gi.action = actions[a];
+                XrActionStatePose ps{XR_TYPE_ACTION_STATE_POSE};
+                if (xr.xrGetActionStatePose(session, &gi, &ps) != XR_SUCCESS || !ps.isActive) return false;
+                c.active = true;
+                XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+                if (xr.xrLocateSpace(sp, space, time, &loc) != XR_SUCCESS) return false;
+                constexpr XrSpaceLocationFlags kValid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+                if ((loc.locationFlags & kValid) != kValid) return false;
+                pose = to_pose(loc.pose);
+                return true;
+            };
+            c.grip_tracked = locate(kGrip, grip_space[h], c.grip);
+            c.aim_tracked = locate(kAim, aim_space[h], c.aim);
+        }
+    }
 
     std::string result_text(XrResult r) const {
         char buf[XR_MAX_RESULT_STRING_SIZE] = {};
@@ -177,6 +408,7 @@ struct Session::Impl {
         // xrEndSession is only valid once the runtime says Stopping (Session::~Session waits for
         // that); xrDestroySession is valid in any state.
         running = false;
+        destroy_actions();
         for (auto& sc : swapchains) device->destroy_xr_swapchain(sc);
         swapchains.clear();
         if (space != XR_NULL_HANDLE) xr.xrDestroySpace(space);
@@ -293,6 +525,11 @@ Result<std::unique_ptr<Session>> Session::create(rhi::Device& device, const Sess
     s.views.assign(view_count, XrView{XR_TYPE_VIEW});
     for (auto& v : s.views) v.pose.orientation.w = 1.0f;
     s.acquired.assign(view_count, 0);
+    // Controllers are optional: a runtime without them (or refusing the bindings) still renders.
+    if (auto st = s.create_actions(); !st) {
+        GAMUT_LOG_WARN("xr", "no controller input: {}", st.error().message);
+        s.destroy_actions();
+    }
     s.state = SessionState::Idle;
     GAMUT_LOG_INFO("xr", "OpenXR session on {} ({}): {} views {}x{}, {} space", s.system_name, s.runtime_name, view_count, s.width, s.height,
                    reference_space_name(s.space_kind));
@@ -327,6 +564,8 @@ bool Session::poll_events() {
                 break;
             case SessionAction::None: break;
             }
+        } else if (ev.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+            s.update_profiles();
         } else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             s.running = false;
             s.gone = true;
@@ -373,6 +612,7 @@ Result<Frame> Session::begin_frame() {
         s.views = located;
         frame.tracked = true;
     }
+    s.read_controllers(fs.predictedDisplayTime, frame.hands);
     if (!frame.should_render) return frame;
 
     for (std::size_t e = 0; e < s.swapchains.size(); ++e) {
@@ -428,6 +668,20 @@ Status Session::end_frame(const Frame& frame) {
     return {};
 }
 
+void Session::vibrate(Hand hand, float amplitude, float seconds) {
+    Impl& s = *impl_;
+    if (s.action_set == XR_NULL_HANDLE || !s.running || !(amplitude > 0) || !(seconds > 0)) return;
+    XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO};
+    hi.action = s.actions[kHaptic];
+    hi.subactionPath = s.hand_path[hand == Hand::Left ? 0 : 1];
+    XrHapticVibration v{XR_TYPE_HAPTIC_VIBRATION};
+    v.amplitude = std::min(amplitude, 1.0f);
+    v.duration = static_cast<XrDuration>(std::min(seconds, 10.0f) * 1e9f);
+    v.frequency = XR_FREQUENCY_UNSPECIFIED;
+    (void)s.xr.xrApplyHapticFeedback(s.session, &hi, reinterpret_cast<const XrHapticBaseHeader*>(&v));
+}
+const std::string& Session::interaction_profile(Hand hand) const noexcept { return impl_->profile[hand == Hand::Left ? 0 : 1]; }
+
 #else // !GAMUT_HAS_OPENXR
 
 struct Session::Impl {
@@ -446,6 +700,13 @@ bool Session::exit_requested() const noexcept { return false; }
 void Session::request_exit() {}
 Result<Frame> Session::begin_frame() { return make_error(ErrorCode::Unsupported, "OpenXR is not built in"); }
 Status Session::end_frame(const Frame&) { return make_error(ErrorCode::Unsupported, "OpenXR is not built in"); }
+void Session::vibrate(Hand, float, float) {}
+const std::string& Session::interaction_profile(Hand) const noexcept { return impl_->empty; }
+std::vector<std::string_view> interaction_profiles() {
+    return {"/interaction_profiles/khr/simple_controller", "/interaction_profiles/oculus/touch_controller",
+            "/interaction_profiles/valve/index_controller", "/interaction_profiles/htc/vive_controller",
+            "/interaction_profiles/microsoft/motion_controller"};
+}
 
 #endif
 

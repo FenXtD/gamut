@@ -754,6 +754,7 @@
       "summary": "OpenXR sessions, stereo frame loop and eye cameras",
       "deps": [
         "core",
+        "platform",
         "render",
         "rhi"
       ],
