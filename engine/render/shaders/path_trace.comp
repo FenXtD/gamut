@@ -6,7 +6,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 struct Node { vec4 lo; vec4 hi; };               // lo.w = first (bits), hi.w = count (bits)
 struct Tri { vec4 v0; vec4 e1; vec4 e2; vec4 n0; vec4 n1; vec4 n2; }; // v0.w = instance (bits)
-struct Material { vec4 albedo; vec4 emissive; };
+struct Material { vec4 albedo; vec4 emissive; vec4 specular; }; // specular.w = roughness
 struct Light { vec4 pos; vec4 dir; vec4 radiance; vec4 right; vec4 size; };
 // pos.w = type (0 directional, 1 point, 2 spot, 3 area), dir.w = range, radiance.w = cos inner,
 // right.w = cos outer, size = width, height, casts shadows
@@ -165,6 +165,67 @@ void basis(vec3 n, out vec3 t, out vec3 b) {
     b = vec3(bb, s + n.y * n.y * a, -n.y);
 }
 
+// The surface (ADR-2422): Lambert scaled by 1 - max(F0) plus a GGX lobe when F0 is not zero.
+struct Shade { vec3 n; vec3 v; vec3 albedo; vec3 f0; float alpha; float kd; float p_spec; bool spec; };
+
+float max3(vec3 v) { return max(v.x, max(v.y, v.z)); }
+
+Shade make_shade(vec3 n, vec3 v, vec3 albedo, vec4 specular) {
+    Shade s;
+    s.n = n; s.v = v; s.albedo = albedo; s.f0 = specular.xyz;
+    s.alpha = 1.0; s.kd = 1.0; s.p_spec = 0.0;
+    s.spec = max3(s.f0) > 0.0;
+    if (!s.spec) return s;
+    float r = specular.w;
+    s.alpha = r * r;
+    s.kd = 1.0 - max3(s.f0);
+    float sw = max3(s.f0), dw = s.kd * max3(albedo);
+    s.p_spec = clamp(sw / max(sw + dw, 1e-6), 0.1, 0.9);
+    return s;
+}
+
+float ggx_d(Shade s, float ndh) {
+    float a2 = s.alpha * s.alpha;
+    float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    return a2 / (kPi * dd * dd);
+}
+
+vec3 brdf(Shade s, vec3 l) {
+    float ndl = dot(s.n, l);
+    if (ndl <= 0.0) return vec3(0.0);
+    vec3 f = s.albedo * (s.kd / kPi);
+    if (!s.spec) return f;
+    vec3 h = normalize(s.v + l);
+    float ndh = max(dot(s.n, h), 0.0), vdh = max(dot(s.v, h), 0.0);
+    float ndv = max(dot(s.n, s.v), 1e-4);
+    float a2 = s.alpha * s.alpha;
+    float vis = 0.5 / max(ndl * sqrt(ndv * ndv * (1.0 - a2) + a2) + ndv * sqrt(ndl * ndl * (1.0 - a2) + a2), 1e-8);
+    float m = 1.0 - vdh, m5 = m * m * m * m * m;
+    vec3 fr = s.f0 + (vec3(1.0) - s.f0) * m5;
+    return f + fr * (ggx_d(s, ndh) * vis);
+}
+
+float brdf_pdf(Shade s, vec3 l) {
+    float ndl = dot(s.n, l);
+    if (ndl <= 0.0) return 0.0;
+    float pd = ndl / kPi;
+    if (!s.spec) return pd;
+    vec3 h = normalize(s.v + l);
+    float ndh = max(dot(s.n, h), 0.0), vdh = max(dot(s.v, h), 1e-6);
+    return (1.0 - s.p_spec) * pd + s.p_spec * ggx_d(s, ndh) * ndh / (4.0 * vdh);
+}
+
+vec3 ggx_sample(Shade s, float u1, float u2) {
+    float a2 = s.alpha * s.alpha;
+    float ct = sqrt((1.0 - u1) / (1.0 + (a2 - 1.0) * u1));
+    float st = sqrt(max(0.0, 1.0 - ct * ct));
+    float phi = 6.28318530717959 * u2;
+    vec3 t, b;
+    basis(s.n, t, b);
+    vec3 h = normalize(t * (st * cos(phi)) + b * (st * sin(phi)) + s.n * ct);
+    return normalize(h * (2.0 * dot(s.v, h)) - s.v);
+}
+
 vec3 cosine_sample(vec3 n, float u1, float u2) {
     float r = sqrt(u1);
     float phi = 6.28318530717959 * u2;
@@ -176,7 +237,8 @@ vec3 cosine_sample(vec3 n, float u1, float u2) {
 
 // Direct light at p (normal n, geometric normal g): every light, shadowed, one random point per
 // area light. Two random numbers are drawn per area light whether or not it is in front.
-vec3 direct(vec3 p, vec3 n, vec3 g) {
+vec3 direct(vec3 p, Shade sh, vec3 g) {
+    vec3 n = sh.n;
     vec3 e = vec3(0.0);
     vec3 origin = p + g * u.eye.w;
     for (uint li = 0u; li < u.counts.z; ++li) {
@@ -228,7 +290,7 @@ vec3 direct(vec3 p, vec3 n, vec3 g) {
             float tmax = type == 0 ? 1e30 : max(dist - 2.0 * u.eye.w, 0.0);
             if (occluded(origin, ldir, tmax)) continue;
         }
-        e += radiance * (ndl * atten);
+        e += radiance * brdf(sh, ldir) * (ndl * atten);
     }
     return e;
 }
@@ -252,14 +314,25 @@ vec3 trace(vec3 o, vec3 d) {
         n = nl > 1e-6 ? n / nl : g;
         if (dot(n, g) < 0.0) n = -n;
         Material m = materials[floatBitsToUint(tr.v0.w)];
+        Shade sh = make_shade(n, -d, m.albedo.xyz, m.specular);
         radiance += throughput * m.emissive.xyz;
-        radiance += throughput * m.albedo.xyz * direct(p, n, g) * (1.0 / kPi);
+        radiance += throughput * direct(p, sh, g);
         if (bounce >= u.counts.w) break;
-        throughput *= m.albedo.xyz;
-        if (max(throughput.x, max(throughput.y, throughput.z)) < 1e-3) break;
-        float u1 = rnd(), u2 = rnd();
-        d = cosine_sample(n, u1, u2);
-        if (dot(d, g) <= 0.0) d = normalize(d - g * (2.0 * dot(d, g)));
+        if (!sh.spec) {
+            throughput *= m.albedo.xyz;
+            if (max3(throughput) < 1e-3) break;
+            float u1 = rnd(), u2 = rnd();
+            d = cosine_sample(n, u1, u2);
+            if (dot(d, g) <= 0.0) d = normalize(d - g * (2.0 * dot(d, g)));
+        } else {
+            if (max3(throughput) < 1e-3) break;
+            float c = rnd(), u1 = rnd(), u2 = rnd();
+            vec3 l = c < sh.p_spec ? ggx_sample(sh, u1, u2) : cosine_sample(n, u1, u2);
+            float pdf = brdf_pdf(sh, l);
+            if (dot(l, g) <= 0.0 || !(pdf > 1e-8)) break;
+            throughput *= brdf(sh, l) * (dot(n, l) / pdf);
+            d = l;
+        }
         o = p + g * u.eye.w;
     }
     return radiance;

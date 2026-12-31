@@ -19813,3 +19813,20 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 - Tests run against Monado's simulated HMD: `gamut_xr_tests` starts `monado-service` with the null compositor (fed from a pipe, since it exits on stdin EOF), opens a stage session on lavapipe, renders a scene into both eyes for 12 frames, reads the left eye back and exits the session. Without OpenXR in the build or without the service the live case prints why and passes; the math and lifecycle cases always run.
 
 **Consequences.** Gamut can run an OpenXR session and draw SceneRenderer stereo frames, verified end to end on a simulated headset (Experimental in KNOWN_LIMITATIONS). Release builds stay on SDL 3.4 and so have no XR until SDL 3.6 is stable. Still missing: OpenXR actions (controllers, hands), `gamut run` and Studio integration, scripting, multiview single-pass stereo, stereo-correct temporal history (TAA and motion blur keep one history), D3D12, and any run on a real headset.
+
+### ADR-2422: GGX materials in the reference path tracer
+
+**Status:** Accepted (2026-12-31). Extends ADR-2420.
+
+**Context.** ADR-2420's path tracer is diffuse only, so a metal, a polished floor or any highlight is wrong in the one renderer meant to be ground truth. `pbr.frag` lights surfaces with a GGX lobe, Schlick Fresnel and the height-correlated Smith visibility term; the reference should use the same lobe.
+
+**Decision.**
+- `LightmapInstance` gains `specular` (F0, linear RGB, clamped to 0..1) and `roughness` (clamped to 0.02..1, alpha = roughness²). The lightmapper ignores both. F0 = 0, the default, keeps the ADR-2420 Lambert surface and its random numbers bit for bit.
+- With F0 > 0 the surface is Lambert scaled by 1 - max(F0) plus the GGX lobe. Next-event estimation evaluates the whole BRDF for every light. Bounces pick the GGX half-vector distribution with probability max(F0) / (max(F0) + diffuse weight), clamped to 0.1..0.9, and the cosine lobe otherwise, and weight by the mixture pdf, so either choice is unbiased. Directions below the geometric normal end the path.
+- `path_trace.comp` carries F0 and roughness in a third vec4 per material (48 bytes) and mirrors the CPU code.
+
+**Alternatives considered.** Visible-normal (VNDF) sampling (lower variance at grazing angles, more code to keep in step on both sides; a later refinement). Multiple-scattering energy compensation (Kulla-Conty; the real-time shader does not have it either, so the reference would disagree with it). Fresnel-weighted diffuse (`1 - F(v·h)`): not energy-preserving without the compensation tables.
+
+**Consequences.** Metals and glossy dielectrics render with highlights and mirror reflections. Like `pbr.frag`, the lobe is single scattering, so a rough metal loses energy (a roughness 1, F0 1 surface reflects 31 % of a uniform sky). There is still no glass, refraction or clear coat.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `tests/render/path_tracer_tests.cpp`: a sun highlight seen along the normal equals 2 x (0.8 x 0.5 / pi + 0.2 / (pi alpha²) / 4) within 0.2 %; under a uniform sky the traced mean matches midpoint quadrature of the lobe for roughness 0.2, 0.5 and 1 and F0 0.04 and 1 within 0.1 % (0.5198 vs 0.5199 ... 0.3067 vs 0.3069); a roughness 0.02 metal floor mirrors a red ceiling at 0.8 while a matte one shows 0.4; NaN and out-of-range materials stay finite and below the incoming light. The ADR-2420 tests pass unchanged.

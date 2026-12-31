@@ -255,3 +255,128 @@ TEST_CASE("path trace: the random stream is the PCG hash") {
     CHECK(path_trace_hash(0u) == 129708002u);
     CHECK(path_trace_hash(1u) != path_trace_hash(2u));
 }
+
+// --- GGX materials (ADR-2422) ----------------------------------------------------------------
+
+namespace {
+
+// The specular lobe exactly as the tracer evaluates it, for quadrature in the tests.
+float ggx_spec(float ndl, float ndv, float ndh, float vdh, float alpha, float f0) {
+    const float a2 = alpha * alpha;
+    const float dd = ndh * ndh * (a2 - 1.0f) + 1.0f;
+    const float d = a2 / (kPi * dd * dd);
+    const float vis = 0.5f / (ndl * std::sqrt(ndv * ndv * (1 - a2) + a2) + ndv * std::sqrt(ndl * ndl * (1 - a2) + a2));
+    const float m = 1.0f - vdh;
+    return (f0 + (1.0f - f0) * m * m * m * m * m) * d * vis;
+}
+
+// Directional albedo of the lobe for a view straight down the normal (midpoint quadrature).
+double ggx_albedo_normal(float alpha, float f0) {
+    const int nt = 4000;
+    double sum = 0;
+    for (int i = 0; i < nt; ++i) {
+        const double th = (i + 0.5) / nt * (kPi * 0.5);
+        const float ndl = static_cast<float>(std::cos(th));
+        const float ndh = static_cast<float>(std::cos(th * 0.5)); // h halves the angle to n = v
+        sum += ggx_spec(ndl, 1.0f, ndh, ndh, alpha, f0) * ndl * std::sin(th) * (kPi * 0.5 / nt) * 2.0 * kPi;
+    }
+    return sum;
+}
+
+} // namespace
+
+TEST_CASE("path trace ggx: a sun highlight seen along the normal matches the lobe exactly") {
+    const MeshData plane = make_plane({400, 400}, 1);
+    LightmapScene scene;
+    LightmapInstance floor{&plane};
+    floor.albedo = Vec3{0.5f};
+    floor.specular = Vec3{0.2f};
+    floor.roughness = 0.5f;
+    scene.instances.push_back(floor);
+    scene.sky = uniform_sky(0.0f);
+    LightmapLight sun;
+    sun.type = LightmapLight::Type::Directional;
+    sun.direction = {0, -1, 0};
+    sun.radiance = Vec3{2.0f};
+    scene.lights.push_back(sun);
+    PathTraceSettings s = looking_down(9, 1);
+    s.bounces = 0;
+    s.camera.fov_y = 0.001f;
+    auto img = path_trace_cpu(scene, s);
+    REQUIRE(img.ok());
+    // v = l = n = h: D = 1 / (pi alpha^2), the visibility term is 1/4 and F = F0.
+    const float alpha = 0.25f;
+    const float expect = 2.0f * (0.8f * 0.5f / kPi + 0.2f / (kPi * alpha * alpha) * 0.25f);
+    CHECK(img.value().at(4, 4).x == doctest::Approx(expect).epsilon(2e-3));
+}
+
+TEST_CASE("path trace ggx: importance sampling reflects the sky by the lobe's integral") {
+    // Under a uniform sky every bounce escapes, so the mean is sky x (kd albedo + lobe albedo);
+    // the lobe albedo comes from quadrature, the image from the tracer's mixed lobe sampling.
+    const MeshData plane = make_plane({400, 400}, 1);
+    for (float rough : {0.2f, 0.5f, 1.0f}) {
+        for (float f0 : {0.04f, 1.0f}) {
+            LightmapScene scene;
+            LightmapInstance floor{&plane};
+            floor.albedo = Vec3{f0 < 0.5f ? 0.5f : 0.0f};
+            floor.specular = Vec3{f0};
+            floor.roughness = rough;
+            scene.instances.push_back(floor);
+            scene.sky = uniform_sky(1.0f);
+            PathTraceSettings s = looking_down(16, 256);
+            s.camera.fov_y = 0.001f;
+            s.bounces = 1;
+            auto img = path_trace_cpu(scene, s);
+            REQUIRE(img.ok());
+            const double expect = (1.0 - f0) * floor.albedo.x + ggx_albedo_normal(rough * rough, f0);
+            const double got = mean_red(img.value());
+            MESSAGE("roughness " << rough << " F0 " << f0 << ": traced " << got << " quadrature " << expect);
+            CHECK(got == doctest::Approx(expect).epsilon(0.02));
+            CHECK(got <= 1.0 + 1e-3); // never more energy than arrives
+        }
+    }
+}
+
+TEST_CASE("path trace ggx: a smooth metal mirrors what is in front of it") {
+    // A mirror floor reflects a red emissive ceiling into the camera; a matte floor does not
+    // tint, it shows the dim ambient.
+    const MeshData plane = make_plane({400, 400}, 1);
+    const MeshData panel = make_plane({400, 400}, 1);
+    for (bool mirror : {true, false}) {
+        LightmapScene scene;
+        LightmapInstance floor{&plane};
+        floor.albedo = Vec3{mirror ? 0.0f : 0.5f};
+        floor.specular = Vec3{mirror ? 1.0f : 0.0f};
+        floor.roughness = 0.02f;
+        scene.instances.push_back(floor);
+        LightmapInstance ceiling{&panel, math::Mat4::translation({0, 5, 0})};
+        ceiling.albedo = Vec3{0.0f};
+        ceiling.emissive = {0.8f, 0.0f, 0.0f};
+        scene.instances.push_back(ceiling);
+        scene.sky = uniform_sky(0.0f);
+        PathTraceSettings s = looking_down(8, 16);
+        s.bounces = 1;
+        auto img = path_trace_cpu(scene, s);
+        REQUIRE(img.ok());
+        const math::Vec4 c = img.value().at(4, 4);
+        if (mirror) CHECK(c.x == doctest::Approx(0.8f).epsilon(0.03));
+        else CHECK(c.x == doctest::Approx(0.4f).epsilon(0.03)); // albedo x emitted radiance
+        CHECK(c.y == doctest::Approx(0.0f));
+    }
+}
+
+TEST_CASE("path trace ggx: bad material values are clamped") {
+    const MeshData plane = make_plane({400, 400}, 1);
+    LightmapScene scene;
+    LightmapInstance floor{&plane};
+    floor.specular = {std::numeric_limits<float>::quiet_NaN(), 5.0f, -1.0f};
+    floor.roughness = -3.0f;
+    scene.instances.push_back(floor);
+    scene.sky = uniform_sky(1.0f);
+    auto img = path_trace_cpu(scene, looking_down(4, 4));
+    REQUIRE(img.ok());
+    for (float v : img.value().pixels) {
+        CHECK(std::isfinite(v));
+        CHECK(v <= 1.0f + 1e-3f);
+    }
+}

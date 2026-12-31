@@ -126,7 +126,63 @@ std::vector<TraceLight> trace_lights(const LightmapScene& scene) {
 }
 
 struct Material {
-    Vec3 albedo, emissive;
+    Vec3 albedo, emissive, specular;
+    float roughness{1.0f};
+};
+
+Vec3 clamp_specular(Vec3 f0) {
+    if (!finite3(f0)) return {0, 0, 0};
+    return math::min(math::max(f0, Vec3{0.0f}), Vec3{1.0f});
+}
+float clamp_roughness(float r) { return std::isfinite(r) ? std::clamp(r, 0.02f, 1.0f) : 1.0f; }
+float max3(Vec3 v) { return std::max({v.x, v.y, v.z}); }
+
+// The surface at a hit (ADR-2422): Lambert diffuse scaled by 1 - max(F0), plus a GGX lobe with
+// Schlick Fresnel and the height-correlated Smith term when F0 is not zero. Without specular the
+// surface is the plain Lambert of ADR-2420 and draws the same random numbers.
+struct Shade {
+    Vec3 n, v, albedo, f0;
+    float alpha{1}, kd{1}, p_spec{0};
+    bool spec{false};
+
+    Shade(Vec3 normal, Vec3 view, Vec3 albedo_in, Vec3 f0_in, float roughness)
+        : n(normal), v(view), albedo(albedo_in), f0(f0_in) {
+        spec = max3(f0) > 0.0f;
+        if (!spec) return;
+        const float r = clamp_roughness(roughness);
+        alpha = r * r;
+        kd = 1.0f - max3(f0);
+        const float sw = max3(f0), dw = kd * max3(albedo);
+        p_spec = std::clamp(sw / std::max(sw + dw, 1e-6f), 0.1f, 0.9f);
+    }
+    float ggx_d(float ndh) const {
+        const float a2 = alpha * alpha;
+        const float dd = ndh * ndh * (a2 - 1.0f) + 1.0f;
+        return a2 / (kPi * dd * dd);
+    }
+    Vec3 eval(Vec3 l) const {
+        const float ndl = math::dot(n, l);
+        if (ndl <= 0.0f) return {0, 0, 0};
+        Vec3 f = albedo * (kd / kPi);
+        if (!spec) return f;
+        const Vec3 h = math::normalize(v + l);
+        const float ndh = std::max(math::dot(n, h), 0.0f), vdh = std::max(math::dot(v, h), 0.0f);
+        const float ndv = std::max(math::dot(n, v), 1e-4f);
+        const float a2 = alpha * alpha;
+        const float vis = 0.5f / std::max(ndl * std::sqrt(ndv * ndv * (1.0f - a2) + a2) + ndv * std::sqrt(ndl * ndl * (1.0f - a2) + a2), 1e-8f);
+        const float m = 1.0f - vdh, m5 = m * m * m * m * m;
+        const Vec3 fr = f0 + (Vec3{1.0f} - f0) * m5;
+        return f + fr * (ggx_d(ndh) * vis);
+    }
+    float pdf(Vec3 l) const {
+        const float ndl = math::dot(n, l);
+        if (ndl <= 0.0f) return 0.0f;
+        const float pd = ndl / kPi;
+        if (!spec) return pd;
+        const Vec3 h = math::normalize(v + l);
+        const float ndh = std::max(math::dot(n, h), 0.0f), vdh = std::max(math::dot(v, h), 1e-6f);
+        return (1.0f - p_spec) * pd + p_spec * ggx_d(ndh) * ndh / (4.0f * vdh);
+    }
 };
 
 // The CPU side of the tracer, written to match path_trace.comp line for line.
@@ -135,7 +191,8 @@ public:
     CpuTracer(const LightmapScene& scene, const PathTraceGeometry& geo, const PathTraceSettings& settings)
         : scene_(scene), geo_(geo), settings_(settings), lights_(trace_lights(scene)) {
         materials_.reserve(scene.instances.size());
-        for (const LightmapInstance& inst : scene.instances) materials_.push_back({inst.albedo, inst.emissive});
+        for (const LightmapInstance& inst : scene.instances)
+            materials_.push_back({inst.albedo, inst.emissive, clamp_specular(inst.specular), clamp_roughness(inst.roughness)});
         const PathTraceCamera& c = settings.camera;
         fwd_ = math::normalize(c.target - c.position);
         if (!finite3(fwd_) || math::length(fwd_) < 0.5f) fwd_ = {0, 0, -1};
@@ -296,6 +353,17 @@ private:
         b = {bb, s + n.y * n.y * a, -n.y};
     }
 
+    static Vec3 ggx_sample(const Shade& s, float u1, float u2) {
+        const float a2 = s.alpha * s.alpha;
+        const float ct = std::sqrt((1.0f - u1) / (1.0f + (a2 - 1.0f) * u1));
+        const float st = std::sqrt(std::max(0.0f, 1.0f - ct * ct));
+        const float phi = 6.28318530717959f * u2;
+        Vec3 t, b;
+        basis(s.n, t, b);
+        const Vec3 h = math::normalize(t * (st * std::cos(phi)) + b * (st * std::sin(phi)) + s.n * ct);
+        return math::normalize(h * (2.0f * math::dot(s.v, h)) - s.v);
+    }
+
     static Vec3 cosine_sample(Vec3 n, float u1, float u2) {
         const float r = std::sqrt(u1);
         const float phi = 6.28318530717959f * u2;
@@ -305,7 +373,8 @@ private:
         return math::normalize(t * (r * std::cos(phi)) + b * (r * std::sin(phi)) + n * z);
     }
 
-    Vec3 direct(Vec3 p, Vec3 n, Vec3 g, Rng& rng) const {
+    Vec3 direct(Vec3 p, const Shade& sh, Vec3 g, Rng& rng) const {
+        const Vec3 n = sh.n;
         Vec3 e{0, 0, 0};
         const float eps = geo_.epsilon;
         const Vec3 origin = p + g * eps;
@@ -356,7 +425,7 @@ private:
                 const float tmax = l.type == 0 ? 1e30f : std::max(dist - 2.0f * eps, 0.0f);
                 if (occluded(origin, ldir, tmax)) continue;
             }
-            e += l.radiance * (ndl * atten);
+            e += l.radiance * sh.eval(ldir) * (ndl * atten);
         }
         return e;
     }
@@ -385,14 +454,25 @@ private:
             if (inst.albedo_texture && !inst.albedo_texture->empty())
                 albedo = albedo * texel_linear(*inst.albedo_texture, tr.uv0 * w + tr.uv1 * bu + tr.uv2 * bv);
             albedo = clamp_albedo(albedo);
+            const Shade sh(n, -d, albedo, m.specular, m.roughness);
             radiance += throughput * m.emissive;
-            radiance += throughput * albedo * direct(p, n, g, rng) * (1.0f / kPi);
+            radiance += throughput * direct(p, sh, g, rng);
             if (bounce >= settings_.bounces) break;
-            throughput = throughput * albedo;
-            if (std::max({throughput.x, throughput.y, throughput.z}) < 1e-3f) break;
-            const float u1 = rng.next(), u2 = rng.next();
-            d = cosine_sample(n, u1, u2);
-            if (math::dot(d, g) <= 0.0f) d = math::normalize(d - g * (2.0f * math::dot(d, g)));
+            if (!sh.spec) {
+                throughput = throughput * albedo;
+                if (max3(throughput) < 1e-3f) break;
+                const float u1 = rng.next(), u2 = rng.next();
+                d = cosine_sample(n, u1, u2);
+                if (math::dot(d, g) <= 0.0f) d = math::normalize(d - g * (2.0f * math::dot(d, g)));
+            } else {
+                if (max3(throughput) < 1e-3f) break;
+                const float c = rng.next(), u1 = rng.next(), u2 = rng.next();
+                const Vec3 l = c < sh.p_spec ? ggx_sample(sh, u1, u2) : cosine_sample(n, u1, u2);
+                const float pdf = sh.pdf(l);
+                if (math::dot(l, g) <= 0.0f || !(pdf > 1e-8f)) break;
+                throughput = throughput * sh.eval(l) * (math::dot(n, l) / pdf);
+                d = l;
+            }
             o = p + g * geo_.epsilon;
         }
         return radiance;
@@ -526,6 +606,7 @@ struct GpuTri {
 struct GpuMaterial {
     float albedo[4];
     float emissive[4];
+    float specular[4]; // w = roughness
 };
 struct GpuLight {
     float v[5][4];
@@ -536,7 +617,7 @@ struct Params {
     std::uint32_t seed[4];
     float eye[4], right[4], up[4], fwd[4], sky[4], horizon[4], ground[4];
 };
-static_assert(sizeof(GpuNode) == 32 && sizeof(GpuTri) == 96 && sizeof(GpuMaterial) == 32 && sizeof(GpuLight) == 80);
+static_assert(sizeof(GpuNode) == 32 && sizeof(GpuTri) == 96 && sizeof(GpuMaterial) == 48 && sizeof(GpuLight) == 80);
 static_assert(sizeof(Params) == 160);
 
 void put(float* dst, Vec3 v, float w) {
@@ -605,6 +686,7 @@ Status GpuPathTracer::upload(const LightmapScene& scene, const PathTraceSettings
         if (inst.albedo_texture && !inst.albedo_texture->empty()) albedo = albedo * image_mean(*inst.albedo_texture);
         put(mats[i].albedo, clamp_albedo(albedo), 1);
         put(mats[i].emissive, inst.emissive, 0);
+        put(mats[i].specular, clamp_specular(inst.specular), clamp_roughness(inst.roughness));
     }
     const std::vector<TraceLight> tl = trace_lights(scene);
     std::vector<GpuLight> lights(std::max<std::size_t>(tl.size(), 1));

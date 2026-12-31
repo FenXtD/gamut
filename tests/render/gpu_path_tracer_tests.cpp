@@ -91,6 +91,8 @@ TEST_CASE("gpu path trace: matches the CPU tracer and accumulates progressively"
     LightmapScene scene;
     LightmapInstance floor{&floor_mesh};
     floor.albedo = {0.7f, 0.7f, 0.7f};
+    floor.specular = Vec3{0.04f};
+    floor.roughness = 0.4f;
     scene.instances.push_back(floor);
     LightmapInstance block{&cube, math::Mat4::translation({-0.6f, 0.5f, 0})};
     block.albedo = {0.8f, 0.2f, 0.2f};
@@ -98,6 +100,8 @@ TEST_CASE("gpu path trace: matches the CPU tracer and accumulates progressively"
     LightmapInstance ball{&sphere, math::Mat4::translation({0.8f, 0.4f, 0.3f})};
     ball.albedo = {0.2f, 0.3f, 0.8f};
     ball.emissive = {0.1f, 0.1f, 0.0f};
+    ball.specular = {0.9f, 0.6f, 0.3f}; // a copper-like GGX metal (ADR-2422)
+    ball.roughness = 0.3f;
     scene.instances.push_back(ball);
     LightmapLight sun;
     sun.type = LightmapLight::Type::Directional;

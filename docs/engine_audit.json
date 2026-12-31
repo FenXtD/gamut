@@ -166,8 +166,8 @@
    "area": "Ray and path tracing",
    "group": "Rendering",
    "gamut": 1.0,
-   "gamut_evidence": "Reference path tracer over a BVH on the CPU and in SDL_GPU compute (diffuse, NEE, sky); no hardware RT",
-   "gap": "No hardware RT, no GGX/glass in the path tracer, no Studio reference mode or denoiser",
+   "gamut_evidence": "Reference path tracer over a BVH on the CPU and in SDL_GPU compute (Lambert + GGX, NEE, sky); no hardware RT",
+   "gap": "No hardware RT, no glass or refraction in the path tracer, no Studio reference mode or denoiser",
    "godot": 2,
    "godot_features": [
     {

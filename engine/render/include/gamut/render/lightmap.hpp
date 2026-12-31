@@ -81,6 +81,10 @@ struct LightmapInstance {
     math::Vec3 albedo{0.8f, 0.8f, 0.8f}; // linear base colour (times the texture when given)
     math::Vec3 emissive{0, 0, 0};         // linear emitted radiance
     const Image* albedo_texture{nullptr}; // optional sRGB RGBA8, sampled with the mesh UVs (wrap)
+    // Specular reflectance at normal incidence (F0) and GGX roughness. Only the reference path
+    // tracer reads them (ADR-2422); the lightmapper bakes diffuse light. F0 = 0 is a matte surface.
+    math::Vec3 specular{0, 0, 0};
+    float roughness{0.5f};
     bool receives{true};
 };
 
