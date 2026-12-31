@@ -71,6 +71,10 @@ public:
     std::size_t reload_assets(const std::vector<std::string>& paths);
     // ADR-1627: what the LOD chose for `entity` when it was last drawn.
     [[nodiscard]] bool lod_report(const Uuid& entity, GroomLodReport& out) const;
+    // ADR-1934: the groom `entity` grew for `component` (rest guides and strands, in the space
+    // of its surface: the procedural head's or the mesh's), or null when it has not been built
+    // for a component with the same build fields (same_build), or failed.
+    [[nodiscard]] const groom::Groom* grown(const Uuid& entity, const groom::GroomComponent& component) const;
 
 private:
     // GPU strand deform (ADR-0982): cooked strand records and the palette the compute pass

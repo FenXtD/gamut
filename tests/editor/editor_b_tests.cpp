@@ -2204,7 +2204,8 @@ TEST_CASE("editor: Hair panel saves grown hair as a .vgroom the Groom then draws
     CHECK(report.total.strands == grown); // the file keeps the count
     CHECK(report.warnings.empty());
 
-    // Errors: already a file, a path out of the project, hair grown on a mesh.
+    // Errors: already a file, a path out of the project, mesh hair the viewport has not grown
+    // (this entity has no MeshRenderer, so nothing grows; ADR-1934).
     CHECK_FALSE(ed.save_hair_groom(head, "hair/again").ok());
     ed.undo();
     CHECK(s.world().get<groom::GroomComponent>(head)->asset.empty());
@@ -2233,6 +2234,83 @@ TEST_CASE("editor: Hair panel saves grown hair as a .vgroom the Groom then draws
     h.frames(2);
     ed.undo();
     h.frames(1);
+}
+
+TEST_CASE("editor: Hair panel saves hair grown on a character mesh, in mesh space, and it rebinds there (ADR-1934)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "MeshHair", "MeshHair", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity hero = ed.add_character("mannequin_m", kNullEntity, {0, 0, 0});
+    REQUIRE(hero != kNullEntity);
+    Entity body = kNullEntity;
+    s.world().each<animation::SkinnedMeshComponent, scene::MeshRendererComponent>(
+        [&](Entity e, const animation::SkinnedMeshComponent&, const scene::MeshRendererComponent&) {
+            if (body == kNullEntity) body = e;
+        });
+    REQUIRE(body != kNullEntity);
+    groom::GroomComponent c;
+    c.surface = groom::GroomSurface::Mesh;
+    c.regions = "scalp";
+    c.simulate = false;
+    c.density_scale = 0.5f;
+    s.world().add<groom::GroomComponent>(body) = c;
+
+    // Before the viewport has grown it there is nothing to save, and nothing changes.
+    const std::size_t undo_before = ed.undo_stack().size();
+    auto early = ed.save_hair_groom(body, "hair/early");
+    CHECK_FALSE(early.ok());
+    CHECK(ed.undo_stack().size() == undo_before);
+
+    auto saved = ed.save_hair_groom(body, "hair/mesh");
+    for (int i = 0; i < 60 && !saved.ok(); ++i) {
+        h.frames(1);
+        saved = ed.save_hair_groom(body, "hair/mesh");
+    }
+    REQUIRE(saved.ok());
+    CHECK(*saved == "hair/mesh.vgroom");
+    const auto* g = s.world().get<groom::GroomComponent>(body);
+    CHECK(g->asset == "hair/mesh.vgroom");
+    CHECK(g->surface == groom::GroomSurface::Mesh);
+    CHECK(g->density_scale == doctest::Approx(1.0f));
+    const assets::AssetRecord* rec = ed.assets()->find_path("hair/mesh.vgroom");
+    REQUIRE(rec != nullptr);
+    auto text = fs::read_text(ed.assets()->source_path(*rec));
+    REQUIRE(text.ok());
+    auto file = groom::parse_groom(*text);
+    REQUIRE(file.ok());
+    REQUIRE(file->layers.size() == 1);
+    const groom::Layer& scalp = file->layers[0];
+    REQUIRE(scalp.guides.size() > 50);
+    CHECK(scalp.authored_strands > 1000);
+    // Mesh space: roots sit on the mannequin's head (the model is about 1.8 m tall), not on the
+    // procedural head at the origin.
+    float min_y = 1e9f, max_y = -1e9f;
+    for (const groom::Guide& gd : scalp.guides) {
+        min_y = std::min(min_y, gd.root.y);
+        max_y = std::max(max_y, gd.root.y);
+    }
+    MESSAGE("mesh hair file: " << scalp.guides.size() << " guides, " << scalp.authored_strands
+                               << " strands, roots y " << min_y << ".." << max_y << " m");
+    CHECK(min_y > 1.3f);
+    CHECK(max_y < 2.1f);
+
+    // The Groom now draws the file, rebound on the same mesh.
+    std::optional<runtime::GroomLodReport> lod;
+    for (int i = 0; i < 30 && !(lod && lod->layers == 1); ++i) {
+        h.frames(1);
+        lod = ed.hair_lod(body);
+    }
+    REQUIRE(lod.has_value());
+    CHECK(lod->layers == 1);
+
+    // One undo step restores the grown hair and its density.
+    ed.undo();
+    CHECK(s.world().get<groom::GroomComponent>(body)->asset.empty());
+    CHECK(s.world().get<groom::GroomComponent>(body)->density_scale == doctest::Approx(0.5f));
 }
 
 TEST_CASE("editor: Hair panel keys hair joints into the groom file with undo (ADR-1933)") {

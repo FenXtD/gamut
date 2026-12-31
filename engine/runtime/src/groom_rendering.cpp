@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "groom_rendering.hpp"
+#include "gamut/runtime/groom_access.hpp"
 
 #include "gamut/animation/animation.hpp"
 #include "gamut/assets/database.hpp"
@@ -957,6 +958,20 @@ std::size_t GroomCache::reload_assets(const std::vector<std::string>& paths) {
             }
     }
     return marked;
+}
+
+const groom::Groom* GroomCache::grown(const Uuid& entity, const groom::GroomComponent& component) const {
+    const auto it = instances_.find(entity);
+    if (it == instances_.end()) return nullptr;
+    const Instance& inst = it->second;
+    if (inst.failed || inst.reload || inst.groom.layers.empty() || !groom::same_build(inst.key, component)) return nullptr;
+    if (component.surface == groom::GroomSurface::Mesh && !inst.mesh) return nullptr;
+    return &inst.groom;
+}
+
+std::optional<groom::Groom> grown_groom(GpuAssetCache& cache, const Uuid& entity, const groom::GroomComponent& component) {
+    if (const groom::Groom* g = cache.grooms().grown(entity, component)) return *g;
+    return std::nullopt;
 }
 
 bool GroomCache::lod_report(const Uuid& entity, GroomLodReport& out) const {

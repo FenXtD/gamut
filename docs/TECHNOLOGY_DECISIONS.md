@@ -18442,6 +18442,25 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1934: Studio saves hair grown on a character mesh
+
+**Status:** Accepted
+
+**Context:** ADR-1930 let Studio's Hair panel save grown hair as a `.vgroom`, but only hair on the procedural head: hair with `surface = mesh` grows in the runtime from the skinned surface (the triangles skinned to `bind_joint`, read once from the asset database, with a distance field built on a job), which the editor does not hold, so "Save groom" was disabled for it. Character hair is the case that matters most. In Unreal, artists author grooms in DCC tools against the character and bind the imported groom to the skeletal mesh ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)). Without saving, mesh hair could not be keyed (ADR-1933), given an authored rig (ADR-1931) or edited as a file.
+
+**Decision:** `GroomCache::grown(entity, component)` returns the groom the runtime grew for an entity, but only when it was built from the same build fields (`groom::same_build`) and did not fail; for mesh hair it also needs the bound mesh surface. A new public header, `gamut/runtime/groom_access.hpp`, exposes it as `runtime::grown_groom(GpuAssetCache&, uuid, component)` and returns a copy, so `scene_rendering.hpp` is unchanged. For surface Mesh, `Editor::save_hair_groom` writes that groom (mesh space, rest pose, with `density_scale` and `width_scale` already applied) and then points the component at the file, as for head hair. Until the viewport has drawn the hair, it fails with `ErrorCode::Pending` and changes nothing. The component keeps `surface = mesh`, so the file rebinds on the same mesh through `bind_authored_groom` (ADR-1929).
+
+**Alternatives considered:** Re-growing the hair in the editor from the model asset: this would duplicate the runtime's mesh selection, head-sphere refit and distance field, and the two copies could disagree. Storing the hair in head space and rebinding it to the procedural sphere: this loses the head's shape. Declaring the accessor on `GpuAssetCache`: this would rebuild about 290 objects for one function.
+
+**Evidence:** The editor test "Hair panel saves hair grown on a character mesh, in mesh space, and it rebinds there (ADR-1934)" adds scalp hair at density 0.5 to the starter Mannequin M's skinned body:
+- Saving before any frame fails, and the undo stack is unchanged.
+- After the viewport draws, the file has 1 layer with 309 guides and 21,497 authored strands. The roots lie at y 1.686 to 1.799 m, on the mannequin's head in mesh space, not on the procedural head at the origin.
+- The Groom then draws the file on the mesh, with 1 layer in its LOD report.
+- One undo restores the grown hair and density 0.5.
+- All 5 editor hair cases pass (198 assertions).
+
+**Consequences:** Character hair can be saved, rigged and keyed in Studio. The file belongs to the mesh it was grown on: on a different mesh the roots move to the nearest surface point (ADR-1929), so hair saved from another head may not fit. Saving needs a viewport that has drawn the hair.
+
 ### ADR-1933: Studio keys hair joints into the groom file
 
 **Status:** Accepted

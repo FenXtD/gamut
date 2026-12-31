@@ -2338,8 +2338,9 @@ public:
     [[nodiscard]] const HairReport& hair_report(scene::Entity e);
     // ADR-1930: writes `e`'s grown hair to `path` (relative to assets/, ".vgroom" added when
     // missing) and points the component at it (`asset`) as one undo step; the Groom then draws
-    // the file, and edits to the file reload live. Hair grown on the procedural head only (mesh
-    // hair needs the skinned surface, which Studio does not hold). Returns the asset path.
+    // the file, and edits to the file reload live. Returns the asset path. Hair on a character
+    // mesh (surface Mesh, ADR-1934) saves the groom the viewport grew on the skinned surface, in
+    // mesh space, so it fails until the viewport has drawn that hair.
     Result<std::string> save_hair_groom(scene::Entity e, std::string path);
     // ADR-1933: keyframing the hair rig stored in the groom file `e` draws. Each edit rewrites
     // the .vgroom (which reloads live) as one undo step; undo writes the file back as it was.
