@@ -3,7 +3,7 @@
 
 #include <cstring>
 
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || (defined(__clang__) && !defined(_MSC_VER))
 #include <cxxabi.h>
 #include <cstdlib>
 #endif
@@ -194,7 +194,7 @@ Commands& World::commands() noexcept {
 // ---- declared-access checks (ADR-2303) -------------------------------------------------------
 std::string component_short_name(std::string_view type_name) {
     std::string full(type_name);
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || (defined(__clang__) && !defined(_MSC_VER))
     int status = 0;
     if (char* d = abi::__cxa_demangle(full.c_str(), nullptr, nullptr, &status)) { if (status == 0) full = d; std::free(d); }
 #endif
