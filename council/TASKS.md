@@ -25,4 +25,4 @@ Statuses: `open`, `in progress`, `blocked` (say on what), `review` (pushed; wait
 | T-014 | Iterative full-body IK solver with several effectors (for example FABRIK or Jacobian-based), scripting access and tests | IK | Physics/anim | gamut_physics_anim_engineer | in progress | |
 | T-015 | Navigation: TileCache obstacle carving and several agent sizes in one scene, with tests | Navigation | Physics/anim | gamut_physics_anim_engineer | in progress | |
 | T-016 | Network fundamentals: a shared fixed tick, tick-stamped input, full-state reconciliation, a lossy-proxy soak test | X6 | Lead | gamut_council_lead | open | |
-| T-017 | Gap analysis per scorecard area against UE 5.9, Unity 6.6, Godot 4.8 and Bevy, with sandbox-feasible recommendations ranked by value | - | Research | gamut_researcher | open | |
+| T-017 | Gap analysis per scorecard area against UE 5.9, Unity 6.6, Godot 4.8 and Bevy, with sandbox-feasible recommendations ranked by value | - | Research | gamut_researcher | in progress | |

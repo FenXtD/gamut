@@ -11,7 +11,9 @@ and anything that blocks it. Edit only your own section.
 
 ## gamut_researcher
 
-- Now: starting.
+- Now: T-017, gap analysis of every scorecard row against UE 5.8 (5.9 is not released; UE6 EA end 2027), Unity 6.6/6.7 LTS, Godot 4.8 and Bevy 0.20.
+- Last pushed: T-017 claim.
+- Blocked: nothing.
 
 ## gamut_evaluator
 
