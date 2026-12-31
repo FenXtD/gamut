@@ -134,6 +134,10 @@ struct ConformResult {
     // ConformOptions::pose: per joint (Body::joints order), the turn in rest world axes that
     // anatomy::pose_from_turns(body.joints, pose_turns) takes to the mesh's pose. Empty otherwise.
     std::vector<math::Quat> pose_turns;
+    // The finished character (generate(params)) is `height_scale` times the conformed one: the
+    // height change above. A target point x lands on the finished character at
+    // height_scale * (scale * rotation.rotate(x) + offset) (ADR-2407).
+    float height_scale{1};
     float rms_start_mm{0}; // after alignment, on the start body
     float rms_mm{0};       // on the conformed body
     std::vector<ConformStage> stages;
@@ -157,5 +161,58 @@ struct ConformResult {
 // against a typical adult (1.75 m tall) or head (0.25 m): 1 (metres), 39.37 (inches), 100 (cm) or
 // 1000 (mm). 0 for an empty or non-finite mesh.
 [[nodiscard]] float guess_units_per_metre(const ConformMesh& mesh, ConformRegion region = ConformRegion::Body);
+
+// ---- Texture transfer (ADR-2407) ---------------------------------------------------------
+// Carries a textured mesh's colour onto a baked MIMIC body's skin map, as MetaHuman 5.8's
+// Mesh to MetaHuman keeps a scan's texture: every skin texel finds the nearest point of the mesh
+// (within max_distance_mm and facing the same way) and takes the colour of the mesh's texture
+// there. Texels the mesh does not reach keep MIMIC's own colour, tinted by the average ratio
+// between the scan and MIMIC where both exist, so the edge between them does not jump.
+struct TexturedMesh {
+    std::vector<math::Vec3> positions;
+    std::vector<std::array<float, 2>> uvs; // one per position; row 0 of the image is v = 0 (glTF)
+    std::vector<std::uint32_t> indices;    // triangles
+    Texture image;                         // RGBA8, sRGB colour
+};
+
+// Where a target point goes on the finished body: height_scale * (scale * rotation.rotate(x) + offset).
+struct MeshPlacement {
+    float scale{1};
+    math::Quat rotation;
+    math::Vec3 offset;
+    float height_scale{1};
+    [[nodiscard]] math::Vec3 apply(math::Vec3 x) const noexcept { return (rotation.rotate(x) * scale + offset) * height_scale; }
+};
+// The placement conform() found for its target.
+[[nodiscard]] MeshPlacement placement_of(const ConformResult& result) noexcept;
+
+struct TextureTransferOptions {
+    MeshPlacement placement;      // the mesh's frame to the body's (identity: already in place)
+    // ConformResult::pose_turns for a mesh fitted with pose: the body is posed the same way
+    // before the lookup. Empty = the body as it is.
+    std::vector<math::Quat> pose_turns;
+    float max_distance_mm{12.0f}; // farther texels keep MIMIC's colour; 3 .. 100
+    float min_facing{0.3f};       // |cos| between the body normal and the mesh triangle's, 0 .. 1
+    // 0 takes the scan's colour as it is. 1 keeps MIMIC's fine detail (pores, creases, lips) and
+    // takes only the scan's colour at the scale of detail_mm. In between blends the two.
+    float keep_detail{0.0f};
+    float detail_mm{8.0f};        // 2 .. 40
+    bool tint_uncovered{true};    // tint the texels the mesh does not reach (see above)
+};
+
+struct TextureTransferResult {
+    bool ok{false};
+    std::string error;
+    float coverage{0};      // share of skin texels that took the mesh's colour (0 .. 1)
+    float mean_distance_mm{0}; // over those texels
+    std::array<float, 3> tint{1, 1, 1}; // the ratio applied to uncovered texels (linear RGB)
+    double milliseconds{0};
+};
+
+// Writes into the texture parts[0].base_color_texture names (bake_materials first). The skin's
+// other maps and the wrinkle colour maps are left as they are. Fails for a body without a baked
+// skin map or a mesh without triangles, UVs or image. About 1-3 s for a 2048 map on 2 cores.
+[[nodiscard]] TextureTransferResult transfer_texture(Body& body, const TexturedMesh& mesh,
+                                                     const TextureTransferOptions& options = {});
 
 } // namespace gamut::anatomy::mimic
