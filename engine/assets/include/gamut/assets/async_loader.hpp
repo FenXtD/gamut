@@ -55,6 +55,10 @@ using LoadFetch = std::function<Result<LoadPayload>(const Uuid&, LoadType)>;
 
 struct LoaderSettings {
     std::uint32_t max_in_flight{4}; // decodes running at once (0 is treated as 1)
+    // Soft high-water mark for decoded payloads waiting for take(). 0 means unlimited.
+    // A decode already in flight may take the total above this limit; one oversized asset is
+    // always allowed through so it cannot deadlock the queue.
+    std::size_t max_decoded_bytes{256u << 20};
 };
 
 struct LoaderStats {
