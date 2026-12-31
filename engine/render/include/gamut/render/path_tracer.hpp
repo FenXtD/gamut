@@ -8,12 +8,12 @@
 // sample and seed) and evaluate the same light model, so a GPU render and a CPU render of the
 // same scene agree to within floating-point noise, sample for sample.
 //
-// Light model: two-sided Lambertian surfaces (LightmapInstance::albedo times its texture on the
-// CPU, the albedo alone on the GPU), emissive surfaces found by bounce rays, and next-event
+// Light model: two-sided surfaces (LightmapInstance::albedo times its texture, sampled nearest with
+// wrap on both tracers, ADR-2424), emissive surfaces found by bounce rays, and next-event
 // estimation of every LightmapLight with shadow rays: punctual lights with the shader's range
 // falloff, spot cones and area rectangles sampled at one random point per light per bounce. Rays
-// that leave the scene see LightmapSky's analytic gradient (the CPU also honours a `radiance`
-// override, which the GPU cannot). Output is linear radiance, not exposed or tonemapped.
+// that leave the scene see LightmapSky's analytic gradient, or, when `radiance` is set (an HDR
+// environment), a 256x128 equirect table of it read nearest on both tracers. Output is linear radiance, not exposed or tonemapped.
 #pragma once
 #include "gamut/core/math.hpp"
 #include "gamut/core/result.hpp"
@@ -73,6 +73,8 @@ struct PathTraceStats {
     std::uint32_t samples{0};   // samples per pixel accumulated
     std::uint64_t triangles{0}; // triangles traced
     std::uint32_t nodes{0};     // BVH nodes
+    std::uint32_t textures{0};  // GPU: albedo textures uploaded
+    std::uint32_t mean_colour_textures{0}; // GPU: textures past the budget, traced as their mean
     double trace_ms{0};
 };
 
@@ -109,7 +111,8 @@ private:
     void release_scene();
     rhi::Device& device_;
     rhi::ComputePipelineHandle pipeline_{};
-    rhi::BufferHandle nodes_{}, triangles_{}, materials_{}, lights_{}, accum_{};
+    rhi::BufferHandle nodes_{}, triangles_{}, materials_{}, lights_{}, sky_buffer_{}, textures_{}, accum_{};
+    bool sky_table_{false};
     PathTraceSettings settings_{};
     LightmapSky sky_{};
     std::uint32_t node_count_{0}, triangle_count_{0}, light_count_{0};

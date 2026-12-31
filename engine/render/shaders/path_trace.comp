@@ -5,8 +5,10 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 struct Node { vec4 lo; vec4 hi; };               // lo.w = first (bits), hi.w = count (bits)
-struct Tri { vec4 v0; vec4 e1; vec4 e2; vec4 n0; vec4 n1; vec4 n2; }; // v0.w = instance (bits)
-struct Material { vec4 albedo; vec4 emissive; vec4 specular; }; // specular.w = roughness
+struct Tri { vec4 v0; vec4 e1; vec4 e2; vec4 n0; vec4 n1; vec4 n2; vec4 uv; };
+// v0.w = instance (bits), uv = (uv0, uv1), uv2 = (n0.w, n1.w)
+struct Material { vec4 albedo; vec4 emissive; vec4 specular; uvec4 tex; };
+// specular.w = roughness; tex = first texel, width, height, textured (ADR-2424)
 struct Light { vec4 pos; vec4 dir; vec4 radiance; vec4 right; vec4 size; };
 // pos.w = type (0 directional, 1 point, 2 spot, 3 area), dir.w = range, radiance.w = cos inner,
 // right.w = cos outer, size = width, height, casts shadows
@@ -16,18 +18,22 @@ layout(std430, set = 0, binding = 1) readonly buffer Nodes { Node nodes[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Tris { Tri tris[]; };
 layout(std430, set = 0, binding = 3) readonly buffer Materials { Material materials[]; };
 layout(std430, set = 0, binding = 4) readonly buffer Lights { Light lights[]; };
-layout(std430, set = 1, binding = 5) buffer Accum { vec4 accum[]; };
+layout(std430, set = 0, binding = 5) readonly buffer Sky { vec4 sky_table[]; };
+layout(std430, set = 0, binding = 6) readonly buffer Textures { uint texels[]; };
+layout(std430, set = 1, binding = 7) buffer Accum { vec4 accum[]; };
 #else
 layout(std430, set = 0, binding = 0) readonly buffer Nodes { Node nodes[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Tris { Tri tris[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Materials { Material materials[]; };
 layout(std430, set = 0, binding = 3) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Sky { vec4 sky_table[]; };
+layout(std430, set = 0, binding = 5) readonly buffer Textures { uint texels[]; };
 layout(std430, set = 1, binding = 0) buffer Accum { vec4 accum[]; };
 #endif
 layout(std140, set = 2, binding = 0) uniform Params {
     uvec4 dims;   // width, height, first sample index, samples this dispatch
     uvec4 counts; // nodes, triangles, lights, bounces
-    uvec4 seed;   // x = seed
+    uvec4 seed;   // x = seed, y = HDR sky table present, z, w = its width, height
     vec4 eye;     // w = ray epsilon
     vec4 right;   // camera right * tan(fov/2) * aspect
     vec4 up;      // camera up * tan(fov/2)
@@ -151,7 +157,28 @@ bool occluded(vec3 o, vec3 d, float tmax) {
     return false;
 }
 
+// The HDR sky table, read nearest with environment_map.cpp's equirect mapping.
+vec3 sky_lookup(vec3 d) {
+    float su = atan(d.x, -d.z) / (2.0 * kPi) + 0.5;
+    float sv = acos(clamp(d.y, -1.0, 1.0)) / kPi;
+    uint x = min(uint(max(su, 0.0) * float(u.seed.z)), u.seed.z - 1u);
+    uint y = min(uint(max(sv, 0.0) * float(u.seed.w)), u.seed.w - 1u);
+    return sky_table[y * u.seed.z + x].xyz;
+}
+
+float srgb_to_linear(float c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+
+vec3 texel_linear(uvec4 tex, vec2 uv) {
+    vec2 f = uv - floor(uv);
+    uint x = min(uint(f.x * float(tex.y)), tex.y - 1u);
+    uint y = min(uint(f.y * float(tex.z)), tex.z - 1u);
+    uint px = texels[tex.x + y * tex.y + x];
+    return vec3(srgb_to_linear(float(px & 0xffu) / 255.0), srgb_to_linear(float((px >> 8u) & 0xffu) / 255.0),
+                srgb_to_linear(float((px >> 16u) & 0xffu) / 255.0));
+}
+
 vec3 sky(vec3 d) {
+    if (u.seed.y != 0u) return sky_lookup(d);
     float h = clamp(d.y, -1.0, 1.0);
     vec3 c = h > 0.0 ? mix(u.horizon.xyz, u.sky.xyz, sqrt(h)) : mix(u.horizon.xyz, u.ground.xyz, pow(-h, 0.4));
     return c * u.sky.w;
@@ -314,12 +341,17 @@ vec3 trace(vec3 o, vec3 d) {
         n = nl > 1e-6 ? n / nl : g;
         if (dot(n, g) < 0.0) n = -n;
         Material m = materials[floatBitsToUint(tr.v0.w)];
-        Shade sh = make_shade(n, -d, m.albedo.xyz, m.specular);
+        vec3 albedo = m.albedo.xyz;
+        if (m.tex.w != 0u) {
+            vec2 uv = tr.uv.xy * w + tr.uv.zw * bu + vec2(tr.n0.w, tr.n1.w) * bv;
+            albedo = clamp(albedo * texel_linear(m.tex, uv), vec3(0.0), vec3(0.98));
+        }
+        Shade sh = make_shade(n, -d, albedo, m.specular);
         radiance += throughput * m.emissive.xyz;
         radiance += throughput * direct(p, sh, g);
         if (bounce >= u.counts.w) break;
         if (!sh.spec) {
-            throughput *= m.albedo.xyz;
+            throughput *= albedo;
             if (max3(throughput) < 1e-3) break;
             float u1 = rnd(), u2 = rnd();
             d = cosine_sample(n, u1, u2);

@@ -161,3 +161,62 @@ TEST_CASE("gpu path trace: matches the CPU tracer and accumulates progressively"
     CHECK_FALSE(pt.set_view(bigger).ok());
     CHECK_FALSE(pt.accumulate(0).ok());
 }
+
+TEST_CASE("gpu path trace: HDR skies and albedo textures match the CPU tracer (ADR-2424)") {
+    GAMUT_REQUIRE_COMPUTE_OR_SKIP();
+    auto created = GpuPathTracer::create(*gpu().device);
+    REQUIRE(created.ok());
+    GpuPathTracer& pt = *created.value();
+
+    // A checkerboard floor (red and white texels, tiled twice by uv wrap) under an HDR sky whose
+    // radiance varies with direction, with a bright patch the analytic gradient cannot express.
+    Image checker;
+    checker.width = checker.height = 4;
+    checker.pixels.resize(4 * 4 * 4);
+    for (std::uint32_t y = 0; y < 4; ++y)
+        for (std::uint32_t x = 0; x < 4; ++x) {
+            std::uint8_t* p = &checker.pixels[(y * 4 + x) * 4];
+            const bool red = ((x + y) & 1u) != 0;
+            p[0] = 230;
+            p[1] = red ? 20 : 230;
+            p[2] = red ? 20 : 230;
+            p[3] = 255;
+        }
+    MeshData floor_mesh = make_plane({6, 6}, 2);
+    for (auto& v : floor_mesh.vertices) v.uv = v.uv * 2.0f;
+    const MeshData cube = make_cube({0.5f, 0.5f, 0.5f});
+    LightmapScene scene;
+    LightmapInstance floor{&floor_mesh};
+    floor.albedo = Vec3{1.0f};
+    floor.albedo_texture = &checker;
+    scene.instances.push_back(floor);
+    LightmapInstance block{&cube, math::Mat4::translation({0, 0.5f, 0})};
+    block.albedo = Vec3{0.6f};
+    block.albedo_texture = &checker; // shared image: uploaded once
+    scene.instances.push_back(block);
+    scene.sky.intensity = 0.8f;
+    scene.sky.radiance = [](Vec3 d) {
+        const Vec3 base = Vec3{0.2f, 0.3f, 0.6f} * (0.5f + 0.5f * d.y);
+        return d.x > 0.6f && d.y > 0.4f ? base + Vec3{20.0f, 18.0f, 12.0f} : base;
+    };
+
+    PathTraceSettings s = view(32);
+    s.samples = 8;
+    REQUIRE(pt.upload(scene, s).ok());
+    CHECK(pt.stats().textures == 1);
+    CHECK(pt.stats().mean_colour_textures == 0);
+    REQUIRE(pt.accumulate(8).ok());
+    auto g = pt.image();
+    REQUIRE(g.ok());
+    auto c = path_trace_cpu(scene, s);
+    REQUIRE(c.ok());
+    const double diff = mean_abs_diff(g.value(), c.value());
+    MESSAGE("GPU vs CPU mean |diff| " << diff << " (image mean " << mean(c.value()) << ")");
+    CHECK(diff < 0.01 * std::max(mean(c.value()), 0.05));
+
+    // The texture shows: the floor is not a uniform colour (a mean-colour stand-in would be).
+    double red_bias = 0;
+    for (std::size_t i = 0; i < g.value().pixels.size(); i += 4)
+        red_bias = std::max(red_bias, static_cast<double>(g.value().pixels[i] - g.value().pixels[i + 1]));
+    CHECK(red_bias > 0.05);
+}

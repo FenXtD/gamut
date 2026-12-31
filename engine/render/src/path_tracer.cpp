@@ -60,6 +60,36 @@ Vec3 image_mean(const Image& img) {
     return {static_cast<float>(r * inv), static_cast<float>(g * inv), static_cast<float>(b * inv)};
 }
 
+// An HDR sky (LightmapSky::radiance) as both tracers see it (ADR-2424): an equirect table of
+// kSkyW x kSkyH texels, each the radiance at its centre times the intensity, read nearest with
+// the equirect_uv mapping. Empty for the analytic sky.
+constexpr std::uint32_t kSkyW = 256, kSkyH = 128;
+
+std::vector<Vec3> sky_table(const LightmapSky& sky) {
+    std::vector<Vec3> out;
+    if (!sky.radiance) return out;
+    out.resize(static_cast<std::size_t>(kSkyW) * kSkyH);
+    for (std::uint32_t y = 0; y < kSkyH; ++y) {
+        const float th = (static_cast<float>(y) + 0.5f) / static_cast<float>(kSkyH) * kPi;
+        for (std::uint32_t x = 0; x < kSkyW; ++x) {
+            const float ph = ((static_cast<float>(x) + 0.5f) / static_cast<float>(kSkyW) - 0.5f) * 2.0f * kPi;
+            const Vec3 d{std::sin(th) * std::sin(ph), std::cos(th), -std::sin(th) * std::cos(ph)};
+            Vec3 v = sky.evaluate(d);
+            if (!finite3(v)) v = {0, 0, 0};
+            out[static_cast<std::size_t>(y) * kSkyW + x] = math::max(v, Vec3{0.0f});
+        }
+    }
+    return out;
+}
+
+Vec3 sky_lookup(const std::vector<Vec3>& table, Vec3 d) {
+    const float u = std::atan2(d.x, -d.z) / (2.0f * kPi) + 0.5f;
+    const float v = std::acos(std::clamp(d.y, -1.0f, 1.0f)) / kPi;
+    const auto x = std::min(static_cast<std::uint32_t>(std::max(u, 0.0f) * static_cast<float>(kSkyW)), kSkyW - 1);
+    const auto y = std::min(static_cast<std::uint32_t>(std::max(v, 0.0f) * static_cast<float>(kSkyH)), kSkyH - 1);
+    return table[static_cast<std::size_t>(y) * kSkyW + x];
+}
+
 Vec3 clamp_albedo(Vec3 a) { return math::min(math::max(a, Vec3{0.0f}), Vec3{0.98f}); }
 
 struct Rng {
@@ -189,7 +219,7 @@ struct Shade {
 class CpuTracer {
 public:
     CpuTracer(const LightmapScene& scene, const PathTraceGeometry& geo, const PathTraceSettings& settings)
-        : scene_(scene), geo_(geo), settings_(settings), lights_(trace_lights(scene)) {
+        : scene_(scene), geo_(geo), settings_(settings), lights_(trace_lights(scene)), sky_(sky_table(scene.sky)) {
         materials_.reserve(scene.instances.size());
         for (const LightmapInstance& inst : scene.instances)
             materials_.push_back({inst.albedo, inst.emissive, clamp_specular(inst.specular), clamp_roughness(inst.roughness)});
@@ -436,7 +466,7 @@ private:
             float t = 0, bu = 0, bv = 0;
             std::uint32_t ti = 0;
             if (!closest(o, d, t, ti, bu, bv)) {
-                radiance += throughput * scene_.sky.evaluate(d);
+                radiance += throughput * (sky_.empty() ? scene_.sky.evaluate(d) : sky_lookup(sky_, d));
                 break;
             }
             const PathTraceGeometry::Triangle& tr = geo_.triangles[ti];
@@ -483,6 +513,7 @@ private:
     const PathTraceSettings& settings_;
     std::vector<TraceLight> lights_;
     std::vector<Material> materials_;
+    std::vector<Vec3> sky_;
     Vec3 fwd_, right_, up_;
 };
 
@@ -620,12 +651,13 @@ struct GpuNode {
     float hi[4];
 };
 struct GpuTri {
-    float v[6][4];
+    float v[7][4]; // v0, e1, e2, n0, n1, n2, (uv0, uv1); uv2 in n0.w, n1.w
 };
 struct GpuMaterial {
     float albedo[4];
     float emissive[4];
-    float specular[4]; // w = roughness
+    float specular[4];  // w = roughness
+    std::uint32_t tex[4]; // first texel, width, height, 1 when textured (ADR-2424)
 };
 struct GpuLight {
     float v[5][4];
@@ -636,7 +668,7 @@ struct Params {
     std::uint32_t seed[4];
     float eye[4], right[4], up[4], fwd[4], sky[4], horizon[4], ground[4];
 };
-static_assert(sizeof(GpuNode) == 32 && sizeof(GpuTri) == 96 && sizeof(GpuMaterial) == 48 && sizeof(GpuLight) == 80);
+static_assert(sizeof(GpuNode) == 32 && sizeof(GpuTri) == 112 && sizeof(GpuMaterial) == 64 && sizeof(GpuLight) == 80);
 static_assert(sizeof(Params) == 160);
 
 void put(float* dst, Vec3 v, float w) {
@@ -667,7 +699,7 @@ GpuPathTracer::~GpuPathTracer() {
 }
 
 void GpuPathTracer::release_scene() {
-    for (rhi::BufferHandle* b : {&nodes_, &triangles_, &materials_, &lights_, &accum_})
+    for (rhi::BufferHandle* b : {&nodes_, &triangles_, &materials_, &lights_, &sky_buffer_, &textures_, &accum_})
         if (*b) {
             device_.destroy(*b);
             *b = {};
@@ -694,19 +726,55 @@ Status GpuPathTracer::upload(const LightmapScene& scene, const PathTraceSettings
         put(tris[i].v[0], t.v0, std::bit_cast<float>(t.instance));
         put(tris[i].v[1], t.e1, 0);
         put(tris[i].v[2], t.e2, 0);
-        put(tris[i].v[3], t.n0, 0);
-        put(tris[i].v[4], t.n1, 0);
+        put(tris[i].v[3], t.n0, t.uv2.x);
+        put(tris[i].v[4], t.n1, t.uv2.y);
         put(tris[i].v[5], t.n2, 0);
+        tris[i].v[6][0] = t.uv0.x;
+        tris[i].v[6][1] = t.uv0.y;
+        tris[i].v[6][2] = t.uv1.x;
+        tris[i].v[6][3] = t.uv1.y;
     }
+    // Albedo textures go into one buffer of packed sRGB texels, each image once, up to
+    // kTexelBudget texels; textures past the budget fall back to their mean colour.
+    constexpr std::uint64_t kTexelBudget = 64ull << 20;
+    std::vector<std::uint32_t> texels;
+    std::vector<std::pair<const Image*, std::uint32_t>> placed;
+    std::uint32_t fallback_textures = 0;
     std::vector<GpuMaterial> mats(std::max<std::size_t>(scene.instances.size(), 1));
     for (std::size_t i = 0; i < scene.instances.size(); ++i) {
         const LightmapInstance& inst = scene.instances[i];
         Vec3 albedo = inst.albedo;
-        if (inst.albedo_texture && !inst.albedo_texture->empty()) albedo = albedo * image_mean(*inst.albedo_texture);
-        put(mats[i].albedo, clamp_albedo(albedo), 1);
+        const Image* tex = inst.albedo_texture;
+        if (tex && !tex->empty() && tex->width > 0 && tex->height > 0 &&
+            tex->pixels.size() >= static_cast<std::size_t>(tex->width) * tex->height * 4) {
+            auto it = std::find_if(placed.begin(), placed.end(), [&](const auto& pr) { return pr.first == tex; });
+            const std::uint64_t count = static_cast<std::uint64_t>(tex->width) * tex->height;
+            if (it == placed.end() && texels.size() + count <= kTexelBudget) {
+                placed.emplace_back(tex, static_cast<std::uint32_t>(texels.size()));
+                const std::size_t at = texels.size();
+                texels.resize(at + count);
+                std::memcpy(texels.data() + at, tex->pixels.data(), count * 4);
+                it = placed.end() - 1;
+            }
+            if (it != placed.end()) {
+                mats[i].tex[0] = it->second;
+                mats[i].tex[1] = tex->width;
+                mats[i].tex[2] = tex->height;
+                mats[i].tex[3] = 1;
+            } else {
+                albedo = albedo * image_mean(*tex);
+                ++fallback_textures;
+            }
+        }
+        // Textured materials keep the factor unclamped; the shader clamps after multiplying.
+        put(mats[i].albedo, mats[i].tex[3] ? math::max(albedo, Vec3{0.0f}) : clamp_albedo(albedo), 1);
         put(mats[i].emissive, inst.emissive, 0);
         put(mats[i].specular, clamp_specular(inst.specular), clamp_roughness(inst.roughness));
     }
+    if (texels.empty()) texels.push_back(0);
+    const std::vector<Vec3> sky_texels = sky_table(scene.sky);
+    std::vector<float> sky(std::max<std::size_t>(sky_texels.size(), 1) * 4, 0.0f);
+    for (std::size_t i = 0; i < sky_texels.size(); ++i) put(&sky[i * 4], sky_texels[i], 0);
     const std::vector<TraceLight> tl = trace_lights(scene);
     std::vector<GpuLight> lights(std::max<std::size_t>(tl.size(), 1));
     for (std::size_t i = 0; i < tl.size(); ++i) {
@@ -725,10 +793,12 @@ Status GpuPathTracer::upload(const LightmapScene& scene, const PathTraceSettings
     auto tb = make("path_trace_tris", tris.size() * sizeof(GpuTri), rhi::BufferUsageComputeRead);
     auto mb = make("path_trace_materials", mats.size() * sizeof(GpuMaterial), rhi::BufferUsageComputeRead);
     auto lb = make("path_trace_lights", lights.size() * sizeof(GpuLight), rhi::BufferUsageComputeRead);
+    auto sb = make("path_trace_sky", sky.size() * sizeof(float), rhi::BufferUsageComputeRead);
+    auto xb = make("path_trace_textures", texels.size() * sizeof(std::uint32_t), rhi::BufferUsageComputeRead);
     auto ab = make("path_trace_accum", pixels * 16, rhi::BufferUsageStorageWrite);
-    if (!nb || !tb || !mb || !lb || !ab) {
+    if (!nb || !tb || !mb || !lb || !sb || !xb || !ab) {
         std::string why;
-        for (auto* r : {&nb, &tb, &mb, &lb, &ab}) {
+        for (auto* r : {&nb, &tb, &mb, &lb, &sb, &xb, &ab}) {
             if (r->ok()) device_.destroy(r->value());
             else if (why.empty()) why = r->error().message;
         }
@@ -738,7 +808,10 @@ Status GpuPathTracer::upload(const LightmapScene& scene, const PathTraceSettings
     triangles_ = tb.value();
     materials_ = mb.value();
     lights_ = lb.value();
+    sky_buffer_ = sb.value();
+    textures_ = xb.value();
     accum_ = ab.value();
+    sky_table_ = !sky_texels.empty();
     node_count_ = static_cast<std::uint32_t>(geo.nodes.size());
     triangle_count_ = static_cast<std::uint32_t>(geo.triangles.size());
     light_count_ = static_cast<std::uint32_t>(tl.size());
@@ -751,11 +824,15 @@ Status GpuPathTracer::upload(const LightmapScene& scene, const PathTraceSettings
         cmd.upload_buffer(triangles_, 0, bytes_of(tris));
         cmd.upload_buffer(materials_, 0, bytes_of(mats));
         cmd.upload_buffer(lights_, 0, bytes_of(lights));
+        cmd.upload_buffer(sky_buffer_, 0, bytes_of(sky));
+        cmd.upload_buffer(textures_, 0, bytes_of(texels));
         cmd.submit_and_wait();
     }
     stats_ = {};
     stats_.triangles = triangle_count_;
     stats_.nodes = node_count_;
+    stats_.textures = static_cast<std::uint32_t>(placed.size());
+    stats_.mean_colour_textures = fallback_textures;
     stats_.trace_ms = ms_since(t0);
     reset();
     return {};
@@ -802,6 +879,9 @@ Status GpuPathTracer::accumulate(std::uint32_t samples) {
     p.counts[2] = light_count_;
     p.counts[3] = settings_.bounces;
     p.seed[0] = static_cast<std::uint32_t>(settings_.seed ^ (settings_.seed >> 32u));
+    p.seed[1] = sky_table_ ? 1u : 0u;
+    p.seed[2] = kSkyW;
+    p.seed[3] = kSkyH;
     put(p.eye, c.position, epsilon_);
     put(p.right, right * (th * aspect), 0);
     put(p.up, up * th, 0);
@@ -827,6 +907,8 @@ Status GpuPathTracer::accumulate(std::uint32_t samples) {
         cp.bind_storage_buffer(1, triangles_);
         cp.bind_storage_buffer(2, materials_);
         cp.bind_storage_buffer(3, lights_);
+        cp.bind_storage_buffer(4, sky_buffer_);
+        cp.bind_storage_buffer(5, textures_);
         cmd.push_uniforms(rhi::ShaderStage::Compute, 0, p);
         cp.dispatch(gx, gy);
         cp.end();

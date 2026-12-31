@@ -402,3 +402,30 @@ TEST_CASE("path trace display: exposure, ACES and sRGB to 8 bits") {
     const Image brighter = path_trace_display(img, 1.0f, false);
     CHECK(brighter.pixels[13] > none.pixels[13]);
 }
+
+TEST_CASE("path trace: an HDR sky is read from its equirect table (ADR-2424)") {
+    LightmapScene empty;
+    empty.sky.intensity = 2.0f;
+    empty.sky.radiance = [](Vec3 d) { return Vec3{1.0f + d.x, 1.0f + d.y, 1.0f - d.z}; };
+    PathTraceSettings s;
+    s.width = s.height = 64;
+    s.samples = 1;
+    s.camera.position = {0, 0, 0};
+    s.camera.target = {0.3f, 0.2f, -1.0f};
+    s.camera.fov_y = 0.05f;
+    auto img = path_trace_cpu(empty, s);
+    REQUIRE(img.ok());
+    // Nearest lookup in a 256x128 table: within one texel (~1.4 degrees) of the function.
+    const Vec3 centre = math::normalize(Vec3{0.3f, 0.2f, -1.0f});
+    const math::Vec4 px = img.value().at(32, 32);
+    const Vec3 expect = Vec3{1.0f + centre.x, 1.0f + centre.y, 1.0f - centre.z} * 2.0f;
+    CHECK(px.x == doctest::Approx(expect.x).epsilon(0.08));
+    CHECK(px.y == doctest::Approx(expect.y).epsilon(0.08));
+    CHECK(px.z == doctest::Approx(expect.z).epsilon(0.08));
+
+    // A sky that returns NaN reads as black rather than poisoning the image.
+    empty.sky.radiance = [](Vec3) { return Vec3{std::nanf("")}; };
+    auto dark = path_trace_cpu(empty, s);
+    REQUIRE(dark.ok());
+    CHECK(dark.value().at(3, 3).x == 0.0f);
+}
