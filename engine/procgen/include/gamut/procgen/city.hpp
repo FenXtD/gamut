@@ -208,13 +208,16 @@ struct CityStats {
 struct CrossingSignal {
     std::uint32_t signal{traffic::kNone};
     std::uint32_t phase{0};
+    // Every phase in which the approach's cars drive into the junction, one bit per phase
+    // (protected-turn plans give an approach a turn and a through phase, ADR-1703). 0 = `phase`.
+    std::uint32_t phase_mask{0};
 };
 // Finds, for each crossing, the driving lane that ends just before it heading into a signalled
-// junction and returns that lane's signal phase. Crossings away from signals get kNone.
+// junction and returns that lane's signal phases. Crossings away from signals get kNone.
 [[nodiscard]] std::vector<CrossingSignal> crossing_signals(const City& city, const traffic::LaneGraph& graph);
-// Seconds a pedestrian may still start crossing under `cs` at traffic time `t`: while the
-// approach is red, the time until it turns green; 0 while it is green or amber; +inf without a
-// signal.
+// Seconds a pedestrian may still start crossing under `cs` at traffic time `t`: while every
+// phase of the approach is red, the time until the next of them turns green; 0 while one is
+// green or amber; +inf without a signal.
 [[nodiscard]] float walk_time_left(const traffic::LaneGraph& graph, const CrossingSignal& cs, double t);
 
 // Scene resource: the generated city of the scene (for scripts, debugging, spawning).

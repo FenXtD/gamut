@@ -1132,7 +1132,7 @@ int traffic_signals(lua_State* L) {
                 at = l.points.back();
                 break;
             }
-        lua_createtable(L, 0, 7);
+        lua_createtable(L, 0, 9);
         lua_pushinteger(L, static_cast<int>(sg.node));
         lua_setfield(L, -2, "node");
         push_vec3(L, transform_point(to_world, at));
@@ -1147,13 +1147,18 @@ int traffic_signals(lua_State* L) {
         lua_setfield(L, -2, "all_red");
         lua_pushnumber(L, sg.cycle());
         lua_setfield(L, -2, "cycle");
+        lua_pushstring(L, sg.protected_turns() ? "protected" : "split"); // ADR-1703
+        lua_setfield(L, -2, "plan");
+        lua_pushnumber(L, sg.turn_green);
+        lua_setfield(L, -2, "turn_green");
         lua_rawseti(L, -2, ++i);
     }
     return 1;
 }
 
-// traffic.set_signal_timing(green, amber?, all_red?, node?) -> number of signals retimed
-// (ADR-1436). nil amber or all_red keeps each signal's value; no node retimes every signal.
+// traffic.set_signal_timing(green, amber?, all_red?, node?, turn_green?) -> number of signals
+// retimed (ADR-1436). nil amber, all_red or turn_green (ADR-1703) keeps each signal's value; no
+// node retimes every signal.
 int traffic_set_signal_timing(lua_State* L) {
     auto& s = scene_of(L);
     const auto finite = [&](int idx, const char* what) {
@@ -1166,7 +1171,8 @@ int traffic_set_signal_timing(lua_State* L) {
     const float all_red = lua_isnoneornil(L, 3) ? NAN : finite(3, "all_red must be a finite number of seconds");
     const std::uint32_t node =
         lua_isnoneornil(L, 4) ? traffic::kNone : static_cast<std::uint32_t>(check_whole(L, 4, 0, 4294967294.0));
-    lua_pushinteger(L, static_cast<int>(traffic::set_signal_timing(s, node, green, amber, all_red)));
+    const float turn_green = lua_isnoneornil(L, 5) ? NAN : finite(5, "turn_green must be a finite number of seconds");
+    lua_pushinteger(L, static_cast<int>(traffic::set_signal_timing(s, node, green, amber, all_red, turn_green)));
     return 1;
 }
 

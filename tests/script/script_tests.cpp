@@ -3776,6 +3776,7 @@ assert(#list == 5, "five signalled intersections")
 for _, sg in list do
     assert(math.abs(sg.position.x - 1000) < 130, "world-space position " .. tostring(sg.position))
     assert(sg.phases >= 2 and sg.green > 0 and sg.amber >= 0 and sg.all_red >= 0)
+    assert(sg.plan == "split")
     assert(math.abs(sg.cycle - sg.phases * (sg.green + sg.amber + sg.all_red)) < 1e-3)
 end
 -- One intersection, then all of them; nil keeps amber and all-red.
@@ -3807,6 +3808,33 @@ return true
     std::size_t agents = 0;
     s.world().each<traffic::TrafficAgentComponent>([&](const traffic::TrafficAgentComponent&) { ++agents; });
     CHECK(agents == 4);
+}
+
+TEST_CASE("script: traffic.signals reports protected-turn plans and retimes their turns (ADR-1703)") {
+    TempDir d("gamut_script_traffic_protected");
+    traffic::register_components();
+    auto host = make_host(d);
+    Scene s;
+    traffic::LaneGraphSettings ls;
+    ls.protected_turns = true;
+    traffic::set_traffic_graph(s, std::make_shared<traffic::LaneGraph>(traffic::build_lane_graph(traffic::grid_network(3, 3, 60.0f, 2), ls)));
+    auto q = host->eval(R"lua(
+local list = traffic.signals()
+assert(#list == 5)
+for _, sg in list do
+    assert(sg.plan == "protected", sg.plan)
+    assert(sg.turn_green == 6)
+    assert(sg.cycle < sg.phases * (sg.green + sg.amber + sg.all_red), "turn phases are shorter than through ones")
+end
+assert(traffic.set_signal_timing(10, nil, nil, nil, 4) == 5)
+for _, sg in traffic.signals() do assert(sg.green == 10 and sg.turn_green == 4) end
+assert(traffic.set_signal_timing(10) == 5 and traffic.signals()[1].turn_green == 4, "nil keeps the turn green")
+assert(not pcall(traffic.set_signal_timing, 10, nil, nil, nil, 0 / 0), "NaN turn green is refused")
+return true
+)lua", &s);
+    if (!q.ok()) MESSAGE(q.error().message);
+    REQUIRE(q.ok());
+    CHECK(q->as_bool());
 }
 
 TEST_CASE("script: accessibility settings, subtitles, announcements and names (ADR-0609)") {

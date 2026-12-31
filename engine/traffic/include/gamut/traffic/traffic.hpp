@@ -124,6 +124,18 @@ struct LaneGraphSettings {
     // to reach the lane their route needs. Off = every lane may turn every way (before ADR-1452).
     // Roads with lane arrows (ADR-1605) follow their arrows either way.
     bool turn_lanes{true};
+    // Protected turns (ADR-1703): at signalled intersections, approaches whose roads are roughly
+    // opposite (more than about 135 degrees apart) are paired. Each pair first gets a protected
+    // phase of `turn_green` for the turns across oncoming traffic (left in right-hand traffic)
+    // and U-turns of both, then a phase of `green` in which both go straight and turn towards the
+    // kerb. Approaches without a partner keep a phase of their own for every movement. No two
+    // conflicting movements are ever green together, and opposite through traffic shares its
+    // green, so a four-way junction gives straight traffic half the cycle instead of a quarter.
+    // A pair without turns across traffic skips its turn phase. Off = split phase (each approach
+    // in turn, everything it can do), as before ADR-1703; junctions with no opposite pair stay
+    // split phase either way.
+    bool protected_turns{false};
+    float turn_green{6.0f};
     // Signal timing for intersections with 3+ roads, seconds per approach.
     float green{12.0f};
     float amber{3.0f};
@@ -163,13 +175,30 @@ struct Lane {
     float curve_speed{std::numeric_limits<float>::infinity()};
 };
 
-// A split-phase controller: each approach road gets green, then amber, then all-red, in turn.
+// A fixed-time controller: each phase gets green, then amber, then all-red, in turn. Split phase
+// (the default) has one phase per approach road; protected-turn plans (ADR-1703) have a phase
+// per opposite pair for its turns across traffic and one for its straight and kerbward turns.
 struct Signal {
     std::uint32_t node{0};
     std::uint32_t phases{1};
     float offset{0};                 // seconds into the cycle at time 0
     float green{12}, amber{3}, all_red{1};
-    [[nodiscard]] float cycle() const noexcept { return static_cast<float>(phases) * (green + amber + all_red); }
+    // Protected-turn plans (ADR-1703): per phase, 1 when it is a protected turn phase, whose green
+    // lasts `turn_green` instead of `green`. Empty = split phase (every phase lasts `green`).
+    std::vector<std::uint8_t> turn_phase;
+    float turn_green{6};
+    [[nodiscard]] bool protected_turns() const noexcept { return !turn_phase.empty(); }
+    // Green seconds of phase `p`.
+    [[nodiscard]] float phase_green(std::uint32_t p) const noexcept {
+        return p < turn_phase.size() && turn_phase[p] ? turn_green : green;
+    }
+    // Seconds from the start of the cycle to the start of phase `p`'s green.
+    [[nodiscard]] float phase_start(std::uint32_t p) const noexcept {
+        float t = 0;
+        for (std::uint32_t i = 0; i < p && i < phases; ++i) t += phase_green(i) + amber + all_red;
+        return t;
+    }
+    [[nodiscard]] float cycle() const noexcept { return phase_start(phases); }
 };
 
 enum class Light : std::uint8_t { Green, Amber, Red };
@@ -354,12 +383,14 @@ inline constexpr float kCongestionRefresh = 2.0f;
 [[nodiscard]] float lane_travel_time(scene::Scene& scene, std::uint32_t lane);
 
 // Retimes the signal at intersection `node` (kNone = every signal) to `green`, `amber` and
-// `all_red` seconds per approach while traffic runs (ADR-1436). The clock, the agents, their
+// `all_red` seconds per approach while traffic runs (ADR-1436), and protected-turn phases to
+// `turn_green` (ADR-1703; signals without them keep it for later). The clock, the agents, their
 // routes and the observed congestion are kept; the expected red-light waits that routing uses
-// are recomputed. Values are clamped (green 1-600 s, amber and all-red 0-60 s; NaN keeps the
-// signal's current value). The light shown may jump to another phase at once, as the cycle
-// length changes. Returns how many signals changed (0 without a graph or such a signal).
-std::uint32_t set_signal_timing(scene::Scene& scene, std::uint32_t node, float green, float amber, float all_red);
+// are recomputed. Values are clamped (green and turn green 1-600 s, amber and all-red 0-60 s;
+// NaN keeps the signal's current value). The light shown may jump to another phase at once, as
+// the cycle length changes. Returns how many signals changed (0 without a graph or such a signal).
+std::uint32_t set_signal_timing(scene::Scene& scene, std::uint32_t node, float green, float amber, float all_red,
+                                float turn_green = std::numeric_limits<float>::quiet_NaN());
 
 // Advances every agent by `dt` and writes their Transforms (what the "traffic.update" system runs).
 void update_traffic(scene::Scene& scene, float dt);
@@ -384,6 +415,8 @@ struct TrafficNetworkComponent {
     bool left_hand{false};
     float green{12.0f};           // seconds of green per approach
     bool turn_lanes{true};        // LaneGraphSettings::turn_lanes (ADR-1452)
+    bool protected_turns{false};  // LaneGraphSettings::protected_turns (ADR-1703)
+    float turn_green{6.0f};       // seconds of protected turn green (ADR-1703)
     bool brake_for_bodies{false}; // TrafficWorld::brake_for_bodies (ADR-1614)
     bool built{false};            // runtime: set once the network is active
 };

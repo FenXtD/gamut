@@ -348,7 +348,11 @@ std::vector<CrossingSignal> crossing_signals(const City& city, const traffic::La
             const float d = distance_to_segment(end, x.path[1], x.path[2]);
             if (d < best) {
                 best = d;
-                out[i] = {into.signal, into.phase};
+                std::uint32_t mask = 0;
+                for (const std::uint32_t n : l.next)
+                    if (n < graph.lanes.size() && graph.lanes[n].signal == into.signal && graph.lanes[n].phase < 32)
+                        mask |= 1u << graph.lanes[n].phase;
+                out[i] = {into.signal, into.phase, mask};
             }
         }
     }
@@ -362,13 +366,18 @@ float walk_time_left(const traffic::LaneGraph& graph, const CrossingSignal& cs, 
     if (!(cycle > 0)) return std::numeric_limits<float>::infinity();
     double local = std::fmod(t + static_cast<double>(sig.offset), cycle);
     if (local < 0) local += cycle;
-    const double slot = static_cast<double>(sig.green + sig.amber + sig.all_red);
-    const double start = static_cast<double>(cs.phase) * slot; // this approach's green begins
-    const double into = local - start;
-    if (into >= 0 && into < static_cast<double>(sig.green + sig.amber)) return 0.0f; // cars are going
-    double left = start - local;
-    if (left < 0) left += cycle;
-    return static_cast<float>(left);
+    const std::uint32_t mask = cs.phase_mask != 0 ? cs.phase_mask : (cs.phase < 32 ? 1u << cs.phase : 0u);
+    double soonest = std::numeric_limits<double>::infinity();
+    for (std::uint32_t p = 0; p < sig.phases && p < 32; ++p) {
+        if (!(mask & (1u << p))) continue;
+        const double start = static_cast<double>(sig.phase_start(p)); // this phase's green begins
+        const double into = local - start;
+        if (into >= 0 && into < static_cast<double>(sig.phase_green(p) + sig.amber)) return 0.0f; // cars are going
+        double left = start - local;
+        if (left < 0) left += cycle;
+        soonest = std::min(soonest, left);
+    }
+    return static_cast<float>(soonest);
 }
 
 void update_pedestrians(scene::Scene& scene, float dt) {

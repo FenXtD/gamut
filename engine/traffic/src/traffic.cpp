@@ -439,12 +439,19 @@ Light LaneGraph::light(std::uint32_t lane, double t) const {
     if (!(cycle > 0)) return Light::Green;
     double local = std::fmod(t + static_cast<double>(sig.offset), cycle);
     if (local < 0) local += cycle;
-    const double slot = static_cast<double>(sig.green + sig.amber + sig.all_red);
-    const auto current = std::min<std::uint32_t>(static_cast<std::uint32_t>(local / slot), sig.phases - 1);
+    // Phases may differ in length (protected turns, ADR-1703): walk them to the current one.
+    std::uint32_t current = 0;
+    double start = 0;
+    for (; current + 1 < sig.phases; ++current) {
+        const double slot = static_cast<double>(sig.phase_green(current) + sig.amber + sig.all_red);
+        if (local < start + slot) break;
+        start += slot;
+    }
     if (current != l.phase) return Light::Red;
-    const double within = local - static_cast<double>(current) * slot;
-    if (within < sig.green) return Light::Green;
-    if (within < sig.green + sig.amber) return Light::Amber;
+    const double within = local - start;
+    const double green = sig.phase_green(current);
+    if (within < green) return Light::Green;
+    if (within < green + static_cast<double>(sig.amber)) return Light::Amber;
     return Light::Red;
 }
 
@@ -642,11 +649,71 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
         s.green = std::max(settings.green, 0.1f);
         s.amber = std::max(settings.amber, 0.0f);
         s.all_red = std::max(settings.all_red, 0.0f);
-        if (settings.stagger_signals)
-            s.offset = static_cast<float>(static_cast<double>(mix(n + 1) % 100000) / 100000.0) * s.cycle();
+        s.turn_green = std::max(settings.turn_green, 0.1f);
         signal_of[n] = static_cast<std::uint32_t>(g.signals.size());
         g.signals.push_back(s);
     }
+
+    // Protected-turn plans (ADR-1703): pair each approach with the one most nearly opposite it
+    // (both must choose each other), when both arrive with two or more lanes: on a single lane a
+    // car waiting for its turn phase would hold up the through traffic behind it. In angular order, a pair gets a turn phase (turns across
+    // traffic and U-turns) and then a through phase (straight and towards the kerb); an
+    // approach without a partner gets one phase for everything. phase_plan[n][pi] holds the
+    // through phase in .first and the turn phase in .second; empty = split phase.
+    std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> phase_plan(node_count);
+    if (settings.protected_turns)
+        for (std::uint32_t n = 0; n < node_count; ++n) {
+            if (signal_of[n] == kNone) continue;
+            const auto& list = incident[n];
+            const auto k = static_cast<std::uint32_t>(list.size());
+            const auto wide = [&](std::uint32_t i) {
+                const Road& r = net.roads[list[i].road];
+                return lane_ids[list[i].road][r.b == n ? 0 : 1].size() >= 2;
+            };
+            std::vector<std::uint32_t> best(k, kNone);
+            for (std::uint32_t i = 0; i < k; ++i) {
+                if (!wide(i)) continue;
+                float lowest = -0.7f; // about 135 degrees apart or more
+                for (std::uint32_t j = 0; j < k; ++j) {
+                    if (j == i || !wide(j)) continue;
+                    const float d = math::dot(list[i].out, list[j].out);
+                    if (d < lowest) {
+                        lowest = d;
+                        best[i] = j;
+                    }
+                }
+            }
+            std::vector<std::uint32_t> partner(k, kNone);
+            bool paired = false;
+            for (std::uint32_t i = 0; i < k; ++i)
+                if (best[i] != kNone && best[best[i]] == i) {
+                    partner[i] = best[i];
+                    paired = true;
+                }
+            if (!paired) continue;
+            Signal& sg = g.signals[signal_of[n]];
+            auto& plan = phase_plan[n];
+            plan.assign(k, {0, 0});
+            std::vector<bool> placed(k, false);
+            std::uint32_t phase = 0;
+            sg.turn_phase.clear();
+            for (std::uint32_t i = 0; i < k; ++i) {
+                if (placed[i]) continue;
+                placed[i] = true;
+                if (partner[i] == kNone) {
+                    plan[i] = {phase, phase};
+                    sg.turn_phase.push_back(0);
+                    ++phase;
+                    continue;
+                }
+                placed[partner[i]] = true;
+                plan[i] = plan[partner[i]] = {phase + 1, phase};
+                sg.turn_phase.push_back(1);
+                sg.turn_phase.push_back(0);
+                phase += 2;
+            }
+            sg.phases = phase;
+        }
 
     // Connectors: from every lane arriving at a node to the lanes leaving on the other roads.
     auto arriving = [&](std::uint32_t road, std::uint32_t node) -> const std::vector<std::uint32_t>& {
@@ -708,7 +775,34 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
                     const float chord = math::length(p3 - p0);
                     const float cosang = std::clamp(math::dot(flat(t0), flat(t3)), -1.0f, 1.0f);
                     const bool u_turn = cosang < -0.9f;
-                    const float h = u_turn ? std::max(chord, 3.0f) : 0.5f * chord;
+                    float h = u_turn ? std::max(chord, 3.0f) : 0.5f * chord;
+                    // Which phase lets it go. Under a protected-turn plan (ADR-1703) turns across
+                    // traffic and U-turns take the pair's turn phase, seen from the approach as in
+                    // the turn-lane rule.
+                    std::uint32_t phase = pi;
+                    bool paired_turn = false;
+                    if (signal_of[n] != kNone && !phase_plan[n].empty()) {
+                        const Vec3 fwd = safe_normalize(flat(li.points.back() - li.points[li.points.size() - 2]), {0, 0, 1});
+                        const float kerbward = math::dot(outgoing.out, math::cross(fwd, kUp)) * side;
+                        const bool straight = math::dot(outgoing.out, fwd) > 0.0f && std::abs(kerbward) < 0.5f;
+                        const bool to_kerb = !straight && kerbward > 0.0f && outgoing.road != in_road;
+                        const auto [through_phase, turn_phase] = phase_plan[n][pi];
+                        phase = straight || to_kerb ? through_phase : turn_phase;
+                        paired_turn = !straight && !to_kerb && !u_turn && through_phase != turn_phase;
+                    }
+                    if (paired_turn) {
+                        // The opposite approach turns across at the same time: keep this turn on
+                        // its own side of the junction centre, a quarter lane clear, as opposing
+                        // left (or right) turns pass each other. The cubic's midpoint sits
+                        // 3h/8 (t0 - t3) from the chord's midpoint.
+                        const Vec3 off = flat((p0 + p3) * 0.5f - net.nodes[n].position);
+                        const float dist = math::length(off);
+                        if (dist > 1e-3f) {
+                            const float towards = -math::dot(flat(t0 - t3), off / dist);
+                            const float room = dist - 0.25f * li.width;
+                            if (towards > 1e-3f) h = std::clamp(room * 8.0f / (3.0f * towards), 0.1f * chord, h);
+                        }
+                    }
                     const Vec3 c1 = p0 + t0 * h, c2 = p3 - t3 * h;
                     const float est = chord + (u_turn ? h * 1.5f : 0.0f);
                     const int steps = math::ceil_to_int(est / spacing, 2, 256);
@@ -731,7 +825,7 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
                     c.speed_limit = std::max(limit, 2.0f);
                     if (signal_of[n] != kNone) {
                         c.signal = signal_of[n];
-                        c.phase = pi;
+                        c.phase = phase;
                     }
                     const auto ci = static_cast<std::uint32_t>(g.lanes.size());
                     c.prev = {in_lane};
@@ -743,6 +837,33 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
             }
         }
     }
+
+    // Protected-turn plans drop turn phases that no connector uses (a pair without turns across
+    // traffic, such as the straight legs of a T where only one leg turns, still has one).
+    for (std::uint32_t si = 0; si < g.signals.size(); ++si) {
+        Signal& sg = g.signals[si];
+        if (!sg.protected_turns()) continue;
+        std::vector<bool> used(sg.phases, false);
+        for (const Lane& l : g.lanes)
+            if (l.connector && l.signal == si && l.phase < sg.phases) used[l.phase] = true;
+        std::vector<std::uint32_t> remap(sg.phases, kNone);
+        std::vector<std::uint8_t> kept;
+        for (std::uint32_t ph = 0; ph < sg.phases; ++ph)
+            if (used[ph] || !sg.turn_phase[ph]) {
+                remap[ph] = static_cast<std::uint32_t>(kept.size());
+                kept.push_back(sg.turn_phase[ph]);
+            }
+        for (Lane& l : g.lanes)
+            if (l.connector && l.signal == si && l.phase < remap.size()) l.phase = remap[l.phase];
+        sg.phases = static_cast<std::uint32_t>(kept.size());
+        sg.turn_phase = std::move(kept);
+        if (std::none_of(sg.turn_phase.begin(), sg.turn_phase.end(), [](std::uint8_t t) { return t != 0; }))
+            sg.turn_phase.clear(); // nothing protected left: a plain split-phase cycle
+    }
+    // Staggered cycles, once each plan's length is known.
+    if (settings.stagger_signals)
+        for (Signal& sg : g.signals)
+            sg.offset = static_cast<float>(static_cast<double>(mix(sg.node + 1) % 100000) / 100000.0) * sg.cycle();
     return g;
 }
 
@@ -851,6 +972,8 @@ void register_components() {
             .field(&N::left_hand, "left_hand", {.label = "Drive On Left"})
             .field(&N::green, "green", {.min = 1, .max = 120, .speed = 0.1f, .label = "Green Seconds", .tooltip = "Green time per approach at signalled intersections"})
             .field(&N::turn_lanes, "turn_lanes", {.label = "Turn Lanes", .tooltip = "Turn towards the kerb from the kerb lane and across traffic from the inner lane only; any lane goes straight"})
+            .field(&N::protected_turns, "protected_turns", {.label = "Protected Turns", .tooltip = "Opposite approaches share their green for straight and kerbward turns, after a protected phase for turns across traffic"})
+            .field(&N::turn_green, "turn_green", {.min = 1, .max = 120, .speed = 0.1f, .label = "Turn Green Seconds", .tooltip = "Green time of protected turn phases"})
             .field(&N::brake_for_bodies, "brake_for_bodies", {.label = "Brake For Bodies", .tooltip = "Cars also brake for moving physics bodies in their lane (crates, players, ragdolls), sized from their colliders"})
             .commit();
     });
@@ -967,11 +1090,12 @@ const TrafficStats* traffic_stats(const scene::Scene& scene) {
 
 namespace {
 
-// Seconds an approach is not green (amber included: cars stop for it) per signal cycle.
+// Seconds a connector's movement is not green (amber included: cars stop for it) per signal
+// cycle; protected-turn phases (ADR-1703) have their own green.
 float red_time(const LaneGraph& g, const Lane& lane) {
     if (lane.signal >= g.signals.size()) return 0;
     const Signal& sg = g.signals[lane.signal];
-    return std::max(sg.cycle() - sg.green, 0.0f);
+    return std::max(sg.cycle() - sg.phase_green(lane.phase), 0.0f);
 }
 
 // Seconds each car in a queue adds for the cars behind it (about 1800 cars an hour leave a
@@ -1172,7 +1296,7 @@ float lane_travel_time(scene::Scene& scene, std::uint32_t lane) {
     return lane_cost(*tw, lane);
 }
 
-std::uint32_t set_signal_timing(scene::Scene& scene, std::uint32_t node, float green, float amber, float all_red) {
+std::uint32_t set_signal_timing(scene::Scene& scene, std::uint32_t node, float green, float amber, float all_red, float turn_green) {
     auto* tw = scene.world().resource<TrafficWorld>();
     if (!tw || !tw->graph || tw->graph->signals.empty()) return 0;
     const auto pick = [](float v, float current, float lo, float hi) { return std::isnan(v) ? current : std::clamp(v, lo, hi); };
@@ -1183,6 +1307,7 @@ std::uint32_t set_signal_timing(scene::Scene& scene, std::uint32_t node, float g
         sg.green = pick(green, sg.green, 1.0f, 600.0f);
         sg.amber = pick(amber, sg.amber, 0.0f, 60.0f);
         sg.all_red = pick(all_red, sg.all_red, 0.0f, 60.0f);
+        sg.turn_green = pick(turn_green, sg.turn_green, 1.0f, 600.0f);
         ++changed;
     }
     if (changed == 0) return 0;
@@ -1801,6 +1926,8 @@ LaneGraphSettings authored_lane_settings(const TrafficNetworkComponent& c) {
     settings.left_hand = c.left_hand;
     settings.turn_lanes = c.turn_lanes;
     settings.green = std::max(c.green, 1.0f);
+    settings.protected_turns = c.protected_turns;
+    settings.turn_green = std::max(c.turn_green, 1.0f);
     return settings;
 }
 

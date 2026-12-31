@@ -1440,3 +1440,140 @@ TEST_CASE("traffic: a car that pulls over parks clear of junctions (ADR-1607)") 
     const auto in_lane = park(false, 0.0f);
     CHECK(in_lane.to_end < 4.0f);
 }
+
+namespace {
+
+// True when segments ab and cd cross in the ground (XZ) plane, endpoints excluded.
+bool segments_cross_xz(Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+    const auto side = [](Vec3 p, Vec3 q, Vec3 r) { return (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x); };
+    const float d1 = side(c, d, a), d2 = side(c, d, b), d3 = side(a, b, c), d4 = side(a, b, d);
+    constexpr float kEps = 1e-4f;
+    return ((d1 > kEps && d2 < -kEps) || (d1 < -kEps && d2 > kEps)) &&
+           ((d3 > kEps && d4 < -kEps) || (d3 < -kEps && d4 > kEps));
+}
+
+bool connectors_cross(const Lane& a, const Lane& b) {
+    for (std::size_t i = 1; i < a.points.size(); ++i)
+        for (std::size_t j = 1; j < b.points.size(); ++j)
+            if (segments_cross_xz(a.points[i - 1], a.points[i], b.points[j - 1], b.points[j])) return true;
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("traffic: protected-turn plans give opposite approaches a shared green (ADR-1703)") {
+    LaneGraphSettings split_settings;
+    split_settings.stagger_signals = false;
+    LaneGraphSettings settings = split_settings;
+    settings.protected_turns = true;
+    settings.turn_green = 5.0f;
+    const RoadNetwork net = grid_network(3, 3, 60.0f, 2);
+    const LaneGraph split = build_lane_graph(net, split_settings);
+    const LaneGraph g = build_lane_graph(net, settings);
+    // Single-lane approaches keep split phase: a car waiting for a turn phase would block the lane.
+    for (const Signal& sg : build_lane_graph(grid_network(3, 3, 60.0f), settings).signals) CHECK_FALSE(sg.protected_turns());
+    REQUIRE(g.signals.size() == split.signals.size());
+    REQUIRE(g.signals.size() == 5);
+
+    std::size_t four_way = 0, three_way = 0;
+    for (const Signal& sg : g.signals) {
+        CHECK(sg.protected_turns());
+        CHECK(sg.turn_green == 5.0f);
+        REQUIRE(sg.turn_phase.size() == sg.phases);
+        std::uint32_t turns = 0;
+        for (const std::uint8_t t : sg.turn_phase) turns += t;
+        float expect = 0;
+        for (std::uint32_t p = 0; p < sg.phases; ++p) expect += (sg.turn_phase[p] ? 5.0f : sg.green) + sg.amber + sg.all_red;
+        CHECK(sg.cycle() == doctest::Approx(expect));
+        if (sg.phases == 4) {
+            ++four_way; // two opposite pairs, each a turn phase then a through phase
+            CHECK(turns == 2);
+        } else {
+            ++three_way; // T-junction: the through pair keeps one turn phase, the stem goes alone
+            CHECK(sg.phases == 3);
+            CHECK(turns == 1);
+        }
+    }
+    CHECK(four_way == 1);
+    CHECK(three_way == 4);
+
+    // Every phase is used, and the connectors green together never cross or merge.
+    std::vector<std::vector<std::vector<std::uint32_t>>> by_phase(g.signals.size());
+    for (std::size_t i = 0; i < g.signals.size(); ++i) by_phase[i].resize(g.signals[i].phases);
+    for (std::uint32_t l = 0; l < g.lanes.size(); ++l) {
+        const Lane& lane = g.lanes[l];
+        if (!lane.connector || lane.signal == kNone) continue;
+        REQUIRE(lane.phase < g.signals[lane.signal].phases);
+        by_phase[lane.signal][lane.phase].push_back(l);
+    }
+    for (std::size_t i = 0; i < by_phase.size(); ++i)
+        for (std::size_t p = 0; p < by_phase[i].size(); ++p) {
+            const auto& green = by_phase[i][p];
+            CHECK_FALSE(green.empty());
+            for (std::size_t x = 0; x < green.size(); ++x)
+                for (std::size_t y = x + 1; y < green.size(); ++y) {
+                    const Lane& a = g.lanes[green[x]];
+                    const Lane& b = g.lanes[green[y]];
+                    if (a.prev == b.prev) continue; // same approach lane
+                    CHECK(a.next != b.next);        // no merge into one exit
+                    CHECK_FALSE(connectors_cross(a, b));
+                }
+        }
+
+    // The light walks the phases with their own greens.
+    const Signal& centre = *std::find_if(g.signals.begin(), g.signals.end(), [](const Signal& sg) { return sg.phases == 4; });
+    const std::uint32_t ci = static_cast<std::uint32_t>(&centre - g.signals.data());
+    for (std::uint32_t p = 0; p < centre.phases; ++p) {
+        const auto& lanes = by_phase[ci][p];
+        REQUIRE_FALSE(lanes.empty());
+        const double start = centre.phase_start(p) - centre.offset + centre.cycle() * 4;
+        CHECK(g.light(lanes[0], start + 0.5) == Light::Green);
+        CHECK(g.light(lanes[0], start + centre.phase_green(p) - 0.1) == Light::Green);
+        CHECK(g.light(lanes[0], start + centre.phase_green(p) + 0.5) == Light::Amber);
+        CHECK(g.light(lanes[0], start + centre.phase_green(p) + centre.amber + 0.5) == Light::Red);
+    }
+    // Opposing turns across traffic share the turn phase and pass each other.
+    std::uint32_t across = 0;
+    for (std::uint32_t p = 0; p < centre.phases; ++p)
+        if (centre.turn_phase[p]) across += static_cast<std::uint32_t>(by_phase[ci][p].size());
+    CHECK(across == 4);
+    // Through traffic waits less of the cycle than under split phase.
+    CHECK(centre.cycle() < split.signals[ci].cycle());
+}
+
+TEST_CASE("traffic: cars flow through protected-turn signals and set_signal_timing retimes turns (ADR-1703)") {
+    const auto run = [](bool protect, float& mean_speed, float& gap) {
+        scene::Scene s;
+        LaneGraphSettings ls;
+        ls.protected_turns = protect;
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(4, 4, 70.0f, 2), ls)));
+        const auto cars = spawn_traffic(s, 80, 3);
+        REQUIRE(cars.size() == 80);
+        double speed = 0;
+        gap = std::numeric_limits<float>::infinity();
+        const int warmup = 30 * 60, frames = 30 * 240;
+        for (int f = 0; f < frames; ++f) {
+            update_traffic(s, kDt);
+            if (f >= warmup) speed += traffic_stats(s)->mean_speed;
+            if (f % 15 == 0) gap = std::min(gap, min_same_lane_gap(s));
+        }
+        mean_speed = static_cast<float>(speed / (frames - warmup));
+        if (protect) {
+            CHECK(set_signal_timing(s, kNone, 10.0f, NAN, NAN, 4.0f) == traffic_graph(s)->signals.size());
+            for (const Signal& sg : traffic_graph(s)->signals) {
+                CHECK(sg.turn_green == 4.0f);
+                CHECK(sg.green == 10.0f);
+            }
+            CHECK(set_signal_timing(s, kNone, 10.0f, NAN, NAN, 0.0f) > 0);
+            CHECK(traffic_graph(s)->signals[0].turn_green == 1.0f); // clamped
+        }
+    };
+    float split_speed = 0, split_gap = 0, protected_speed = 0, protected_gap = 0;
+    run(false, split_speed, split_gap);
+    run(true, protected_speed, protected_gap);
+    MESSAGE("mean speed split " << split_speed << " m/s, protected " << protected_speed << " m/s");
+    CHECK(split_gap > 0.0f);
+    CHECK(protected_gap > 0.0f);
+    CHECK(protected_speed > split_speed);
+}
+
