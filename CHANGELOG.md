@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- CLI: `gamut pathtrace --gpu` traces on the GPU with the compute path tracer (headless, 16 samples per submission) and prints which tracer ran (ADR-2425).
 - Render: the GPU path tracer now traces HDR skies and albedo textures exactly like the CPU tracer: an HDR environment becomes a 256 x 128 equirect table both sample, and textures are uploaded once each and sampled per hit, so GPU and CPU agree on textured, HDRI-lit scenes (ADR-2424).
 - CLI: `gamut pathtrace <project> --out F.png|F.hdr` renders a reference image of a scene with the path tracer, from the scene camera or `--camera`, with the scene's metallic-roughness materials (ADR-2423).
 - Rendering: the reference path tracer renders GGX materials (`LightmapInstance::specular` and `roughness`): metals, glossy highlights and mirror reflections, on the CPU and GPU (ADR-2422).

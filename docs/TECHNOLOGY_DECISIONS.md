@@ -19861,3 +19861,17 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Consequences.** GPU renders of textured, HDRI-lit scenes now match the CPU, so the GPU tracer can serve the Studio reference view and `gamut pathtrace`. The CPU tracer's HDR sky is now table-quantised (it already was when it came from an Environment map, which `prepare_scene` downsamples to 256 x 128). Small bright HDRI features are still found only by bounce rays, and memory grows by 4 bytes per texel of every distinct texture.
 
 **Evidence (local, Release, GCC, 2-core sandbox).** `gamut_gpu_tests -tc="*path trac*"` on lavapipe: 3 cases pass; on a 32 x 32, 8 spp scene with a checkerboard-textured floor and box under an HDR sky with a bright patch, the GPU and CPU differ by a mean of 3.0e-6 against an image mean of 0.52, and the shared texture uploads once. `gamut_render_tests -tc="*path trac*"`: 12 cases, 982 assertions pass, including a new one checking that the CPU reads an HDR sky through its table (within 8 % of the function in a narrow view) and that a NaN sky reads as black.
+
+### ADR-2425: `gamut pathtrace --gpu`
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** `gamut pathtrace` (ADR-2423) always traced on the CPU. Since ADR-2424 the compute `GpuPathTracer` produces the same image on project scenes, including HDR skies and textures, and on a real GPU it is the faster way to make high-sample reference renders.
+
+**Decision.** `PathTraceProjectOptions` gains an optional `rhi::Device*`; when set, `path_trace_project` uploads the prepared scene to a `GpuPathTracer` and accumulates in batches of 16 samples (each batch one submission, short enough for desktop GPU watchdogs), and the report records `gpu` and warns when textures exceed the tracer's texel budget. The CLI's `--gpu` flag creates a platform and a headless device (SDL's offscreen video driver on a display-less Linux box, as the GPU tests do) and fails with a `--gpu:` message when there is none instead of silently tracing on the CPU. The summary line says which tracer ran.
+
+**Alternatives considered.** Choosing the GPU automatically when one exists: renders would then differ by float rounding between machines with the same command line, and software rasterisers (lavapipe) are slower than the CPU tracer. Falling back to the CPU on device failure: hides a misconfigured GPU in CI.
+
+**Consequences.** Reference renders can use the GPU from scripts and CI. The CPU stays the default and the deterministic baseline. The GPU path holds the whole scene and image in device memory and has no progress output between batches.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `ctest -R gamut_cli_pathtrace` passes with the new `--gpu` step running on lavapipe. The 3D template at 480 x 270, 64 spp, 4 bounces: CPU 2.2 s, `--gpu` on lavapipe (software Vulkan on the same two cores) 5.7 s; no hardware GPU was available, so no hardware timing is claimed. GPU/CPU image agreement is covered by ADR-2424's tests.

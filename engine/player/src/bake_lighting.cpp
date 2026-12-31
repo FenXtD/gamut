@@ -137,9 +137,29 @@ Result<PathTraceProjectReport> path_trace_project(const project::Project& projec
     const render::LightmapScene ls = runtime::prepared_lightmap_scene(*prepared);
     report.meshes = static_cast<std::uint32_t>(ls.instances.size());
     report.lights = static_cast<std::uint32_t>(ls.lights.size());
-    auto img = render::path_trace_cpu(ls, settings, options.jobs, &report.stats);
-    if (!img) return std::move(img).error();
-    report.image = std::move(*img);
+    if (options.device) {
+        auto pt = render::GpuPathTracer::create(*options.device);
+        if (!pt) return std::move(pt).error();
+        if (auto st = (*pt)->upload(ls, settings); !st) return std::move(st).error();
+        // Batches of 16 samples keep each submission short enough for desktop GPU watchdogs.
+        for (std::uint32_t done = 0; done < settings.samples;) {
+            const std::uint32_t n = std::min(16u, settings.samples - done);
+            if (auto st = (*pt)->accumulate(n); !st) return std::move(st).error();
+            done += n;
+        }
+        auto img = (*pt)->image();
+        if (!img) return std::move(img).error();
+        report.image = std::move(*img);
+        report.stats = (*pt)->stats();
+        report.gpu = true;
+        if (report.stats.mean_colour_textures > 0)
+            report.warnings.push_back(std::to_string(report.stats.mean_colour_textures) +
+                                      " texture(s) exceed the GPU tracer's texel budget and are traced as their mean colour");
+    } else {
+        auto img = render::path_trace_cpu(ls, settings, options.jobs, &report.stats);
+        if (!img) return std::move(img).error();
+        report.image = std::move(*img);
+    }
     report.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return report;
 }

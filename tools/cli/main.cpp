@@ -3954,7 +3954,8 @@ int cmd_pathtrace(const std::vector<std::string>& a) {
         .option("tonemap", "aces|none, for the .png", "aces")
         .option("camera", "x,y,z: camera position (default: the scene's primary camera)", "")
         .option("target", "x,y,z: the point the camera looks at (with --camera)", "0,0,0")
-        .option("fov", "vertical field of view in degrees (with --camera)", "60");
+        .option("fov", "vertical field of view in degrees (with --camera)", "60")
+        .flag("gpu", "trace on the GPU (compute) instead of the CPU; same image, usually much faster");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
     if (auto st = p.parse(a); !st) return error(st.error().message);
     auto vec3 = [](const std::string& text, math::Vec3& out) {
@@ -4011,6 +4012,26 @@ int cmd_pathtrace(const std::vector<std::string>& a) {
     o.scene = p.get("scene");
     jobs::JobSystem workers(threads);
     o.jobs = &workers;
+    std::unique_ptr<platform::Platform> plat;
+    std::unique_ptr<rhi::Device> device;
+    if (p.has("gpu")) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+        // A headless Linux box (CI, SSH) has no display; SDL's offscreen driver still opens a GPU.
+        if (!std::getenv("SDL_VIDEO_DRIVER") && !std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+            setenv("SDL_VIDEO_DRIVER", "offscreen", 1);
+#endif
+        platform::PlatformDesc pd;
+        pd.gamepad = false;
+        auto pr = platform::Platform::create(pd);
+        if (!pr) return error("--gpu: " + pr.error().message);
+        plat = std::move(pr).value();
+        rhi::DeviceDesc dd;
+        dd.headless = true;
+        auto dr = rhi::Device::create(dd);
+        if (!dr) return error("--gpu: no GPU device: " + dr.error().message);
+        device = std::move(dr).value();
+        o.device = device.get();
+    }
     auto r = player::path_trace_project(*proj, o);
     if (!r) return error(r.error().message);
     for (const auto& w : r->warnings) std::fprintf(stderr, "gamut: warning: %s\n", w.c_str());
@@ -4023,9 +4044,9 @@ int cmd_pathtrace(const std::vector<std::string>& a) {
     } else if (auto wr = render::save_png(out, render::path_trace_display(r->image, exposure + std::log2(r->exposure), tonemap == "aces")); !wr) {
         return error(wr.error().message);
     }
-    std::printf("traced %u meshes (%llu triangles) and %u lights at %ux%u, %u samples, %u bounces in %.1f s; wrote %s\n", r->meshes,
-                static_cast<unsigned long long>(r->stats.triangles), r->lights, ps.width, ps.height, ps.samples, ps.bounces, r->seconds,
-                out.c_str());
+    std::printf("traced %u meshes (%llu triangles) and %u lights at %ux%u, %u samples, %u bounces on the %s in %.1f s; wrote %s\n",
+                r->meshes, static_cast<unsigned long long>(r->stats.triangles), r->lights, ps.width, ps.height, ps.samples, ps.bounces,
+                r->gpu ? "GPU" : "CPU", r->seconds, out.c_str());
     return 0;
 }
 

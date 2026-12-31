@@ -64,6 +64,9 @@ struct PathTraceProjectOptions {
     render::PathTraceSettings settings{};
     bool scene_camera{true};           // use the scene's camera (settings.camera when it has none)
     jobs::JobSystem* jobs{nullptr};
+    // Trace with the compute GpuPathTracer on this device instead of the CPU (ADR-2425). The
+    // image matches the CPU tracer's to float rounding (ADR-2424).
+    rhi::Device* device{nullptr};
 };
 
 struct PathTraceProjectReport {
@@ -72,6 +75,7 @@ struct PathTraceProjectReport {
     std::string scene;
     std::uint32_t meshes{0}, lights{0};
     bool used_scene_camera{false};
+    bool gpu{false}; // traced by the GpuPathTracer
     // The Environment's manual exposure x 2^exposure_compensation (linear; 1 without one), so a
     // display image matches the game's brightness. Auto exposure is not applied.
     float exposure{1.0f};

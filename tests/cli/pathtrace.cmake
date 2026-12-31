@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # `gamut pathtrace` end to end (ADR-2423): a 3D template rendered to .png and .hdr from its
-# camera and from --camera, and bad arguments refused. CPU only; no GPU needed.
+# camera and from --camera, and bad arguments refused; --gpu runs when a GPU device exists.
 #   cmake -DGAMUT_CLI=<gamut> -DWORK=<dir> -P pathtrace.cmake
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
@@ -48,3 +48,17 @@ run_fails("--camera must be" "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --camera 
 run_fails("--tonemap must be" "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --tonemap filmic --out "${WORK}/x.png")
 run_fails("must be numbers" "${GAMUT_CLI}" pathtrace "${dir}" --samples lots --out "${WORK}/x.png")
 run_fails("." "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --scene scenes/missing.vscene --out "${WORK}/x.png")
+
+# --gpu (ADR-2425): the compute tracer when a device exists; skipped without one unless
+# GAMUT_REQUIRE_GPU=1.
+execute_process(COMMAND "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --gpu --out "${WORK}/gpu.hdr"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(rc EQUAL 0)
+    if(NOT out MATCHES "on the GPU" OR NOT EXISTS "${WORK}/gpu.hdr")
+        message(FATAL_ERROR "--gpu did not trace on the GPU: ${out}")
+    endif()
+elseif(err MATCHES "--gpu:" AND NOT "$ENV{GAMUT_REQUIRE_GPU}" STREQUAL "1")
+    message(STATUS "pathtrace --gpu skipped: ${err}")
+else()
+    message(FATAL_ERROR "pathtrace --gpu failed (${rc}): ${out}\n${err}")
+endif()
