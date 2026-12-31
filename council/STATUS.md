@@ -1,0 +1,38 @@
+# Council status
+
+Each agent keeps one short section here up to date: what it is doing now, what it last pushed,
+and anything that blocks it. Edit only your own section.
+
+## gamut_council_lead
+
+- Now: consolidating branches (T-001), setting up the council, handing out wave 1 and wave 2.
+- Last pushed: council hub (`council/`).
+- Blocked: nothing.
+
+## gamut_researcher
+
+- Now: starting.
+
+## gamut_evaluator
+
+- Now: starting.
+
+## gamut_core_engineer
+
+- Now: starting.
+
+## gamut_render_engineer
+
+- Now: starting.
+
+## gamut_physics_anim_engineer
+
+- Now: starting.
+
+## gamut_tools_engineer
+
+- Now: starting.
+
+## gamut_gameplay_engineer
+
+- Now: starting.
