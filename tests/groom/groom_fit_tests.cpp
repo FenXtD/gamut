@@ -345,3 +345,51 @@ TEST_CASE("groom authored strands: the GPU records and knots reproduce the CPU d
         }
     }
 }
+
+TEST_CASE("groom component: landmark pairs fit a source head of another topology (ADR-2310)") {
+    const Groom g = scalp_groom();
+    const Surface source = make_head_surface(0.11f, 32);
+    const Surface target = make_head_surface(0.13f, 20); // another mesh, a bigger head
+    std::string doc = "{\"source\": [";
+    std::string dst = "], \"target\": [";
+    bool first = true;
+    for (int x = -1; x <= 1; ++x)
+        for (int y = -1; y <= 1; ++y)
+            for (int z = -1; z <= 1; ++z) {
+                if (x == 0 && y == 0 && z == 0) continue;
+                const Vec3 d = math::normalize(Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)});
+                const auto point = [](Vec3 p) { return std::format("[{}, {}, {}]", p.x, p.y, p.z); };
+                doc += (first ? "" : ", ") + point(d * 0.11f);
+                dst += (first ? "" : ", ") + point(d * 0.13f);
+                first = false;
+            }
+    doc += dst + "]}";
+    auto marks = parse_landmarks(doc);
+    REQUIRE(marks.ok());
+    CHECK(marks->source.size() == 26);
+    CHECK(parse_landmarks(doc, 100.0f)->target[0].x == doctest::Approx(marks->target[0].x * 100.0f));
+    FitReport rep;
+    auto fitted = bind_authored_groom(GroomComponent{}, g, target, source, &rep, &*marks);
+    REQUIRE(fitted.ok());
+    CHECK_FALSE(rep.same_topology);
+    CHECK(rep.centres == 26);
+    // Fitted, the tips stand off the bigger head about as they stood off the source; rooted, the
+    // guides keep their shape at a root on a head 2 cm bigger.
+    auto rooted = bind_authored_groom(GroomComponent{}, g, target, source); // no landmarks: roots only
+    REQUIRE(rooted.ok());
+    double fit_err = 0, root_err = 0;
+    for (std::size_t i = 0; i < g.layers[0].guides.size(); ++i) {
+        const float want = to_surface(source, g.layers[0].guides[i].points.back()) * (0.13f / 0.11f);
+        fit_err += std::abs(to_surface(target, fitted->layers[0].guides[i].points.back()) - want);
+        root_err += std::abs(to_surface(target, rooted->layers[0].guides[i].points.back()) - want);
+    }
+    MESSAGE("landmark component fit: tip lift error " << fit_err * 1000.0 / static_cast<double>(g.layers[0].guides.size())
+                                                      << " mm, roots only " << root_err * 1000.0 / static_cast<double>(g.layers[0].guides.size())
+                                                      << " mm");
+    CHECK(fit_err < root_err);
+    // Bad documents are refused with the reason.
+    CHECK_FALSE(parse_landmarks("{\"source\": [[0, 0, 0]]}").ok());
+    CHECK_FALSE(parse_landmarks("{\"source\": [[0, 0, 0]], \"target\": []}").ok());
+    CHECK_FALSE(parse_landmarks("{\"source\": [[0, 0]], \"target\": [[0, 0]]}").ok());
+    CHECK_FALSE(parse_landmarks("not json").ok());
+}

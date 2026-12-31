@@ -37,6 +37,9 @@ void register_components() {
                                "onto this one. Empty binds by the roots alone",
                     .hint = "model"})
             .field(&G::source_head_mesh, "source_head_mesh", {.min = 0, .max = 1024, .tooltip = "Mesh index in source_head"})
+            .field(&G::landmarks, "landmarks",
+                   {.tooltip = "Landmark pairs (JSON in assets/: {\"source\": [[x,y,z]...], \"target\": [...]}) for a source "
+                               "head of another topology"})
             .field(&G::seed, "seed", {.tooltip = "Changes the random growth"})
             .field(&G::head_radius, "head_radius", {.min = 0.02f, .max = 1, .speed = 0.001f, .tooltip = "Metres"})
             .field(&G::bind_joint, "bind_joint", {.tooltip = "Surface mesh: grow on triangles skinned to this joint and its children"})
@@ -282,8 +285,16 @@ Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored
 }
 
 Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored, const Surface& surface,
-                                  const Surface& source, FitReport* report) {
+                                  const Surface& source, FitReport* report, const LandmarkPairs* landmarks) {
     const bool same = source.positions.size() == surface.positions.size() && source.indices == surface.indices;
+    if (!same && landmarks && !landmarks->source.empty()) {
+        FitOptions o;
+        o.source_landmarks = landmarks->source;
+        o.target_landmarks = landmarks->target;
+        auto fitted = fit_groom(authored, source, surface, o, report);
+        if (!fitted) return fitted.error();
+        return bind_authored_groom(c, *fitted, surface);
+    }
     if (!same) {
         GAMUT_LOG_WARN("groom", "groom '{}': the source head has another topology ({} vs {} vertices); binding by the roots",
                        authored.name, source.positions.size(), surface.positions.size());

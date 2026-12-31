@@ -19,6 +19,7 @@
 namespace gamut::groom {
 
 struct FitReport;
+struct LandmarkPairs;
 
 enum class GroomSurface : std::uint8_t { Head, Mesh };
 
@@ -46,6 +47,10 @@ struct GroomComponent {
     // Nil: bind by the roots alone.
     Uuid source_head{};
     std::uint32_t source_head_mesh{0}; // mesh index within `source_head`
+    // ADR-2310: landmark pairs (JSON, path in assets/, parse_landmarks) for a `source_head` of
+    // another topology: source points on that head and where each lands on this one, mesh space.
+    // Empty: heads of another topology bind by the roots alone.
+    std::string landmarks;
     std::uint32_t seed{1};
     float head_radius{0.11f};    // metres, of the procedural head the groom grows on (surface Head)
     std::string bind_joint{"Head"}; // surface Mesh: grow on triangles skinned to this joint (and its children)
@@ -148,7 +153,8 @@ void register_components();
 // `surface` with fit_groom (ADR-2305). Heads of different topology have no landmarks here, so
 // they bind by the roots alone, with a warning; `report` receives the fit.
 [[nodiscard]] Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored, const Surface& surface,
-                                                const Surface& source, FitReport* report = nullptr);
+                                                const Surface& source, FitReport* report = nullptr,
+                                                const LandmarkPairs* landmarks = nullptr);
 // The same on make_head_surface(head_radius), for surface Head.
 [[nodiscard]] Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored);
 // A .vgroom document's text parsed into a Groom (from_json), with the JSON limits raised for

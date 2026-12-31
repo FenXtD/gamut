@@ -19420,6 +19420,22 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** Grooms can be moved between heads in a pipeline script. Not covered yet: landmarks in the Groom component and Studio, and OBJ heads with normals or UVs are read for positions and triangles only.
 
+### ADR-2310: The Groom component reads landmark pairs for source heads of another topology
+
+**Status:** Accepted (2026-12-31). Extends ADR-2306 (source head) and ADR-2309 (`gamut groom-fit`).
+
+**Context.** ADR-2306 fitted an authored groom from `source_head` only when both heads shared a topology; any other head fell back to binding by the roots, so a groom made on a sculpt or another vendor's head lost its volume on the character. `fit_groom` already took landmark pairs (ADR-2305), but the component had nowhere to keep them. Unreal's groom binding between different meshes also matches points between the source and target ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)).
+
+**Decision.**
+- `GroomComponent::landmarks` names a JSON file in `assets/` with `{"source": [[x, y, z]...], "target": [[x, y, z]...]}` in mesh space. Paths with `..` are refused.
+- `groom::parse_landmarks(text, scale)` reads it and is shared with `gamut groom-fit`, which now uses it for `--landmarks`.
+- `bind_authored_groom(c, authored, surface, source, report, landmarks)` fits through the pairs when the topologies differ and binds by the roots, with the existing warning, when no pairs are given.
+- The field shows in the Studio inspector like every schema field.
+
+**Alternatives considered.** Storing the points in the component (long arrays in every scene file and inspector; a file can be shared by every character on that head). Picking landmarks automatically (left to the MIMIC conform).
+
+**Consequences.** In the new test, a groom on a 32-segment 11 cm head fitted onto a 20-segment 13 cm head through 26 landmarks keeps its tips' lift within 8.8 mm on average, against 26.3 mm when bound by the roots. Not covered yet: picking landmarks in the viewport and reloading the file when it changes.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).

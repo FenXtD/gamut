@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Groom fitting (ADR-2305): carrying a groom from one head to another.
 #include "gamut/groom/fit.hpp"
+#include "gamut/core/json.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -370,6 +371,28 @@ Result<Groom> fit_groom(const Groom& groom, const Surface& source, const Surface
         }
     }
     if (auto v = validate(out); !v) return v.error();
+    return out;
+}
+
+Result<LandmarkPairs> parse_landmarks(std::string_view text, float scale) {
+    auto doc = json::parse(text);
+    if (!doc) return doc.error();
+    LandmarkPairs out;
+    const auto points = [&](const char* key, std::vector<Vec3>& v) {
+        const json::Value* list = doc->find(key);
+        if (!list || !list->is_array()) return false;
+        for (const json::Value& e : list->as_array()) {
+            if (!e.is_array() || e.size() != 3) return false;
+            const Vec3 q{e[0].as_float(NAN), e[1].as_float(NAN), e[2].as_float(NAN)};
+            if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return false;
+            v.push_back(q * scale);
+        }
+        return true;
+    };
+    if (!points("source", out.source) || !points("target", out.target))
+        return make_error(ErrorCode::InvalidArgument, "landmarks need \"source\" and \"target\" arrays of [x, y, z] points");
+    if (out.source.size() != out.target.size())
+        return make_error(ErrorCode::InvalidArgument, "landmarks: \"source\" and \"target\" differ in length");
     return out;
 }
 

@@ -611,8 +611,18 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                         if (!c.source_head.is_nil()) {
                             auto source = source_head_surface(*db, c.source_head, c.source_head_mesh, c.bind_joint, c.bind_weight);
                             if (!source) return fail(std::format("source head: {}", source.error().message));
+                            std::optional<groom::LandmarkPairs> marks;
+                            if (!c.landmarks.empty()) { // ADR-2310
+                                if (c.landmarks.find("..") != std::string::npos)
+                                    return fail(std::format("landmarks '{}': must be a path inside assets/", c.landmarks));
+                                auto text = fs::read_text(db->assets_dir() / fs::Path(c.landmarks));
+                                if (!text) return fail(std::format("landmarks '{}': {}", c.landmarks, text.error().message));
+                                auto parsed = groom::parse_landmarks(*text);
+                                if (!parsed) return fail(std::format("landmarks '{}': {}", c.landmarks, parsed.error().message));
+                                marks = std::move(*parsed);
+                            }
                             groom::FitReport report;
-                            g = groom::bind_authored_groom(c, *authored, ms->selection.surface, *source, &report);
+                            g = groom::bind_authored_groom(c, *authored, ms->selection.surface, *source, &report, marks ? &*marks : nullptr);
                             if (g && report.centres)
                                 GAMUT_LOG_INFO("groom", "groom on '{}': fitted from the source head ({} centres, roots within {:.3g} mm)",
                                                id.to_string(), report.centres, report.max_root_offset * 1000.0f);

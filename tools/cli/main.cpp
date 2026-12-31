@@ -1655,22 +1655,10 @@ int cmd_groom_fit(const std::vector<std::string>& a) {
     if (p.has("landmarks")) {
         auto text = fs::read_text(fs::Path(p.get("landmarks")));
         if (!text) return error(std::format("--landmarks: {}", text.error().message));
-        auto doc = json::parse(*text);
-        if (!doc) return error(std::format("--landmarks: {}", doc.error().message));
-        const auto points = [&](const char* key, std::vector<math::Vec3>& v) {
-            const json::Value* list = doc->find(key);
-            if (!list || !list->is_array()) return false;
-            for (const json::Value& e : list->as_array()) {
-                if (!e.is_array() || e.size() != 3) return false;
-                const math::Vec3 q{e[0].as_float(NAN), e[1].as_float(NAN), e[2].as_float(NAN)};
-                if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return false;
-                v.push_back(q * scale);
-            }
-            return true;
-        };
-        if (!points("source", from_marks) || !points("target", to_marks))
-            return error("--landmarks needs \"source\" and \"target\" arrays of [x, y, z] points");
-        if (from_marks.size() != to_marks.size()) return error("--landmarks: \"source\" and \"target\" differ in length");
+        auto marks = groom::parse_landmarks(*text, scale);
+        if (!marks) return error(std::format("--landmarks: {}", marks.error().message));
+        from_marks = std::move(marks->source);
+        to_marks = std::move(marks->target);
     }
     const fs::Path in(p.get("groom"));
     auto text = fs::read_text(in);

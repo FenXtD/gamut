@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace gamut::groom {
@@ -37,6 +38,14 @@ struct FitReport {
     std::uint32_t guides{0};
     std::uint32_t authored_strands{0};
 };
+
+// ADR-2310: landmark pairs for heads of different topology, from a JSON document
+// {"source": [[x, y, z]...], "target": [[x, y, z]...]} (equal lengths, finite numbers), each
+// point multiplied by `scale`.
+struct LandmarkPairs {
+    std::vector<math::Vec3> source, target;
+};
+[[nodiscard]] Result<LandmarkPairs> parse_landmarks(std::string_view text, float scale = 1.0f);
 
 // A fitted smooth map of space from the source head to the target head.
 class SpaceFit {
