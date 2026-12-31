@@ -182,7 +182,12 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
                 ++it;
             }
         }
-        if (std::erase_if(touches, [](HeldTouch& h) { return h.frames_left > 0 && --h.frames_left == 0; }) > 0)
+        const auto lifts = [](HeldTouch& h) {
+            if (h.frames_left <= 0) return false; // held until lifted
+            --h.frames_left;
+            return h.frames_left == 0;
+        };
+        if (std::erase_if(touches, lifts) > 0)
             publish_touches(s.input(), touches); // taps lift after their frames
         auto st = s.host().eval(kPollChunk, &s.scene(), "test_runner");
         if (!st) {
