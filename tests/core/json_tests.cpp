@@ -3,6 +3,7 @@
 #include "gamut/core/json.hpp"
 
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -113,6 +114,29 @@ TEST_CASE("json: as_int saturates out-of-range numbers instead of overflowing") 
         (void)(*parsed)[0].as_int();
         (void)(*parsed)[1].as_int();
     }
+}
+
+// ADR-1941: narrowing a double past FLT_MAX is undefined behaviour; as_float saturates to
+// infinity so finiteness validators (ADR-1318) keep rejecting 1e300.
+TEST_CASE("json: as_float saturates out-of-range numbers to infinity") {
+    using gamut::json::Value;
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    constexpr float fmax = std::numeric_limits<float>::max();
+    CHECK(Value(1e300).as_float() == inf);
+    CHECK(Value(-1e300).as_float() == -inf);
+    CHECK(Value(1e39).as_float() == inf);
+    CHECK(Value(static_cast<double>(fmax)).as_float() == fmax);
+    CHECK(Value(-static_cast<double>(fmax)).as_float() == -fmax);
+    CHECK(Value(std::numeric_limits<double>::infinity()).as_float() == inf);
+    CHECK(Value(1e-300).as_float() == 0.0f); // underflow is defined and rounds to zero
+    CHECK(Value(0.5).as_float() == 0.5f);
+    CHECK(std::isnan(Value(std::numeric_limits<double>::quiet_NaN()).as_float(7.0f)));
+    CHECK(Value("1.5").as_float(7.0f) == 7.0f);
+    auto parsed = gamut::json::parse("[1e300, -1e300, 3.5]");
+    REQUIRE(parsed.ok());
+    CHECK_FALSE(std::isfinite((*parsed)[0].as_float()));
+    CHECK_FALSE(std::isfinite((*parsed)[1].as_float()));
+    CHECK((*parsed)[2].as_float() == 3.5f);
 }
 
 TEST_CASE("json: escaped and plain runs round trip; Value stays compact") {
