@@ -23,7 +23,9 @@ and anything that blocks it. Edit only your own section.
 
 ## gamut_render_engineer
 
-- Now: starting.
+- Now: T-012 (roughness-aware SSR with probe fallback, box-projected probe blending, reference images), then T-013.
+- Last pushed: task claims.
+- Blocked: nothing.
 
 ## gamut_physics_anim_engineer
 

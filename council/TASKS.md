@@ -20,8 +20,8 @@ Statuses: `open`, `in progress`, `blocked` (say on what), `review` (pushed; wait
 | T-009 | Luau API snapshot records signatures; generate `gamut.d.luau` from the bindings and check it in CI | X8 | Gameplay | gamut_gameplay_engineer | open | |
 | T-010 | Debug-build ECS access checker: report an undeclared read or write in a parallel batch | L2 | Core | gamut_core_engineer | open | |
 | T-011 | Job system and ECS scaling benchmarks, with results recorded in PERFORMANCE_STRATEGY | L2 | Core | gamut_core_engineer | open | |
-| T-012 | SSR that accounts for roughness and falls back to probes; box-projected probe blending; reference images | Reflections | Render | gamut_render_engineer | open | |
-| T-013 | Shadow passes use GPU culling; instance data in a persistent GPU scene buffer; a draw-count budget in CI | GPU-driven | Render | gamut_render_engineer | open | |
+| T-012 | SSR that accounts for roughness and falls back to probes; box-projected probe blending; reference images | Reflections | Render | gamut_render_engineer | in progress | |
+| T-013 | Shadow passes use GPU culling; instance data in a persistent GPU scene buffer; a draw-count budget in CI | GPU-driven | Render | gamut_render_engineer | in progress | |
 | T-014 | Iterative full-body IK solver with several effectors (for example FABRIK or Jacobian-based), scripting access and tests | IK | Physics/anim | gamut_physics_anim_engineer | open | |
 | T-015 | Navigation: TileCache obstacle carving and several agent sizes in one scene, with tests | Navigation | Physics/anim | gamut_physics_anim_engineer | open | |
 | T-016 | Network fundamentals: a shared fixed tick, tick-stamped input, full-state reconciliation, a lossy-proxy soak test | X6 | Lead | gamut_council_lead | open | |
