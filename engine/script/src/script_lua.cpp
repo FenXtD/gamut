@@ -120,9 +120,30 @@ void push_json(lua_State* L, const Value& v, int depth, bool refs) {
 }
 
 
-// `refs`: entities become {"$entity": id} (save data) instead of null.
-Value to_json(lua_State* L, int idx, int depth, bool refs) {
-    if (depth > kMaxConvertDepth) luaL_error(L, "value nested too deeply");
+namespace {
+
+// One Lua -> JSON conversion. Lua tables are references, so a table reachable twice converts
+// twice: `t = {t, t}` repeated 30 times is 2^31 Values from a few kilobytes of Lua heap, outside
+// the script memory limit and the call budget (ADR-1940). The budget counts every Value made
+// and every string byte copied, so shared tables pay once per use.
+struct Conversion {
+    bool refs{false};
+    std::size_t values{0};
+    std::size_t string_bytes{0};
+    std::string error; // set once; conversion then unwinds without building more
+};
+
+Value convert(lua_State* L, int idx, int depth, Conversion& c) {
+    if (!c.error.empty()) return Value();
+    if (depth > kMaxConvertDepth) {
+        c.error = std::format("value nested too deeply (more than {} levels)", kMaxConvertDepth);
+        return Value();
+    }
+    if (++c.values > kMaxConvertValues) {
+        c.error = std::format("value has more than {} elements (a table used in several places counts each time)",
+                              kMaxConvertValues);
+        return Value();
+    }
     idx = lua_absindex(L, idx);
     switch (lua_type(L, idx)) {
     case LUA_TBOOLEAN: return Value(lua_toboolean(L, idx) != 0);
@@ -130,6 +151,12 @@ Value to_json(lua_State* L, int idx, int depth, bool refs) {
     case LUA_TSTRING: {
         std::size_t n = 0;
         const char* s = lua_tolstring(L, idx, &n);
+        if (n > kMaxConvertStringBytes - c.string_bytes) {
+            c.error = std::format("value has more than {} bytes of strings (a string used in several places counts each time)",
+                                  kMaxConvertStringBytes);
+            return Value();
+        }
+        c.string_bytes += n;
         return Value(std::string(s, n));
     }
     case LUA_TVECTOR: {
@@ -141,23 +168,27 @@ Value to_json(lua_State* L, int idx, int depth, bool refs) {
         const int n = lua_objlen(L, idx);
         if (n > 0) {
             Value arr = Value::array();
-            for (int i = 1; i <= n; ++i) {
+            for (int i = 1; i <= n && c.error.empty(); ++i) {
                 lua_rawgeti(L, idx, i);
-                arr.push(to_json(L, -1, depth + 1, refs));
+                arr.push(convert(L, -1, depth + 1, c));
                 lua_pop(L, 1);
             }
-            return arr;
+            return c.error.empty() ? arr : Value();
         }
         Value obj = Value::object();
         lua_pushnil(L);
         while (lua_next(L, idx) != 0) {
-            if (lua_type(L, -2) == LUA_TSTRING) obj.set(lua_tostring(L, -2), to_json(L, -1, depth + 1, refs));
+            if (lua_type(L, -2) == LUA_TSTRING) obj.set(lua_tostring(L, -2), convert(L, -1, depth + 1, c));
             lua_pop(L, 1);
+            if (!c.error.empty()) {
+                lua_pop(L, 1); // the key lua_next left behind
+                return Value();
+            }
         }
         return obj;
     }
     case LUA_TUSERDATA: {
-        if (!refs) return Value();
+        if (!c.refs) return Value();
         auto* ref = static_cast<const EntityRef*>(lua_touserdatatagged(L, idx, kEntityTag));
         auto* h = static_cast<ScriptHost::Impl*>(lua_callbacks(L)->userdata);
         if (!ref || !h->scene) return Value();
@@ -169,6 +200,32 @@ Value to_json(lua_State* L, int idx, int depth, bool refs) {
     }
     default: return Value();
     }
+}
+
+} // namespace
+
+Result<Value> try_to_json(lua_State* L, int idx, bool refs) {
+    Conversion c;
+    c.refs = refs;
+    const int top = lua_gettop(L);
+    Value v = convert(L, idx, 0, c);
+    lua_settop(L, top);
+    if (!c.error.empty()) return make_error(ErrorCode::ScriptError, std::move(c.error));
+    return v;
+}
+
+// `refs`: entities become {"$entity": id} (save data) instead of null.
+Value to_json(lua_State* L, int idx, int depth, bool refs) {
+    Conversion c;
+    c.refs = refs;
+    const int top = lua_gettop(L);
+    Value v = convert(L, idx, depth, c);
+    lua_settop(L, top);
+    if (!c.error.empty()) {
+        v = Value(); // free the partial result before luaL_error unwinds past it
+        luaL_error(L, "%s", c.error.c_str());
+    }
+    return v;
 }
 
 

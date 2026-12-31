@@ -63,6 +63,12 @@ namespace detail {
 
 constexpr int kEntityTag = 1;
 constexpr int kMaxConvertDepth = 32;
+// Lua -> JSON conversion budget (ADR-1940). A converted value costs up to about 100 bytes (the
+// Value, its shared array or object and the parent's slot), so 4M values stay near 400 MiB at
+// worst; both limits are below json::parse's defaults, so whatever converts also reads back.
+constexpr std::size_t kMaxConvertValues = 4u << 20;
+constexpr std::size_t kMaxConvertStringBytes = 64u << 20;
+static_assert(kMaxConvertValues <= json::ParseLimits{}.max_values);
 constexpr std::size_t kMaxRecentErrors = 32;
 constexpr std::uint64_t kMaxScriptBytes = 4ull << 20;
 
@@ -662,7 +668,11 @@ void interrupt(lua_State* L, int gc);
 // Pushes a native function for scripts (wrapped with a timer when GAMUT_SCRIPT_SLOW_CALLS is set).
 void push_native(lua_State* L, lua_CFunction fn, const char* name);
 void push_json(lua_State* L, const Value& v, int depth = 0, bool refs = false);
+// Raises a Lua error (only from inside a protected call) when the value is nested too deeply or
+// exceeds the conversion budget; try_to_json returns that error instead (C++ callers outside
+// pcall, such as ScriptHost::eval).
 Value to_json(lua_State* L, int idx, int depth = 0, bool refs = false);
+Result<Value> try_to_json(lua_State* L, int idx, bool refs = false);
 void push_entity(lua_State* L, Entity e);
 Entity opt_entity(lua_State* L, int idx);
 Entity check_entity(lua_State* L, int idx);

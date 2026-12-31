@@ -133,8 +133,11 @@ int save_migrate(lua_State* L) {
             lua_settop(T, top);
             return make_error(ErrorCode::ScriptError, "the migration function raised an error");
         }
-        Value out = to_json(T, -1, 0, true);
+        auto converted = try_to_json(T, -1, true); // not under pcall here
         lua_settop(T, top);
+        if (!converted)
+            return make_error(ErrorCode::ScriptError, "the migration function returned " + converted.error().message);
+        Value out = std::move(*converted);
         if (out.is_null()) return make_error(ErrorCode::ScriptError, "the migration function returned nil");
         return out;
     });

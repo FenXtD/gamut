@@ -619,6 +619,8 @@ Console variables shared with the Studio Console and `+set` arguments.
 - `json.encode(value, pretty = false) -> string`
 - `json.decode(text) -> value`: raises an error on invalid JSON.
 
+Lua values passed to `json.encode`, `net.send`, `save.write` and the other calls that take script data become JSON with at most 32 levels of nesting, 4,194,304 values and 64 MiB of strings in total. A table or string counts each time it is reached, so a table shared in many places counts many times. Past a limit the call raises an error that names it (ADR-1940).
+
 ## plugins
 
 - `plugins.call(name, args?) -> value`: calls a native plugin function ([Plugins](PLUGINS.md)); arguments and results cross as JSON.
