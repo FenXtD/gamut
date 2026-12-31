@@ -92,6 +92,18 @@ else
     skip character_formats_fuzz "gamut_anatomy / gamut_human / gamut_traffic not built in $dev"
 fi
 
+# alembic_fuzz (ADR-2302) links gamut_groom and its dependencies from build/dev
+# (cmake --build build/dev --target gamut_groom); the Alembic reader is recompiled here with the
+# sanitizers. The seeds are the fixtures written by the reference Alembic library.
+if [[ -f "$dev/engine/groom/libgamut_groom.a" ]]; then
+    compile alembic_fuzz "${flags[@]}" "${includes[@]}" -I"$dev/engine/core/include" \
+        "$root/tools/fuzz/alembic_fuzz.cpp" "$root/engine/groom/src/alembic.cpp" \
+        -Wl,--start-group "$dev"/engine/*/lib*.a "$dev"/lib*.a -Wl,--end-group -ldl -lpthread &&
+        fuzz alembic_fuzz "$out/alembic_fuzz" "$iters" "$seed" "$root"/tests/data/groom/*.abc
+else
+    skip alembic_fuzz "gamut_groom not built in $dev"
+fi
+
 if (( ${#skipped[@]} )) && [[ ${GAMUT_FUZZ_REQUIRE_ALL:-0} == 1 ]]; then
     failed+=("${skipped[@]/%/ (not built)}")
 fi

@@ -7,6 +7,8 @@ All notable changes to Gamut are recorded here. The format follows [Keep a Chang
 
 Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
+- CI: the Alembic groom reader joins the sanitizer fuzz suite. tools/fuzz/alembic_fuzz mutates reference-library fixtures, including their 64-bit offsets and counts, and imports each result; the fuzz workflow now builds the groom module (ADR-2302).
+
 ## [Unreleased]
 
 - CI: the `tools/fuzz` mutation fuzzers run under ASan and UBSan on every pull request and push to main with a fixed seed, and nightly with a new seed. A sanitizer report fails the job and uploads the failing input with its replay command; every fuzzer takes `--replay <target> <file>` and a `GAMUT_FUZZ_SECONDS` time budget (ADR-2300).

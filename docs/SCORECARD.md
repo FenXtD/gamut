@@ -11,6 +11,12 @@ Last reviewed on 2026-12-31. It was checked against:
 - Unity 6.7 LTS, for competitor references only ([what's new](https://docs.unity.com/en-us/engine/6000.7/manual/whats-new/unity67)).
 - Godot 4.8 ([release page](https://godotengine.org/releases/4.8/)).
 
+Bevy, Open 3D Engine and Defold are not graded per row. They are tracked under [Other engines](#other-engines) for the workflow lessons they offer, against:
+
+- Bevy 0.20 ([release notes](https://bevy.org/news/bevy-0-20/)).
+- Open 3D Engine 26.10 ([release notes](https://docs.o3de.org/docs/release-notes/2610-0-release-notes/)).
+- Defold 1.14.2 ([release notes](https://forum.defold.com/t/defold-1-14-2-has-been-released/83657)).
+
 Competitor capability is taken from their own documentation. We have not benchmarked any of them.
 
 ## Scorecard states
@@ -84,6 +90,16 @@ Each row gives the current state, the target state we are pursuing, and the acce
 | Determinism and test tooling | Functional (candidate for Differentiated) | Validated | Replay matches across GCC, Clang and MSVC builds, and between Linux and Windows, or the differences are documented. Backlog item N3 done. | [limits](KNOWN_LIMITATIONS.md#foundation-and-platform); [Jolt determinism](https://jrouwe.github.io/JoltPhysics/) |
 | Platform support | Missing for mobile, XR and consoles; Experimental for desktop | Functional for desktop | Backlog items X1 and X2 done, and a macOS physical-device run is recorded. | [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md), [HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md); [Godot consoles](https://godotengine.org/consoles/) |
 
+## Other engines
+
+These engines are smaller than Unreal and Unity, but each has a workflow Gamut can learn from. Each line names the Gamut backlog item it informs, or records that Gamut already has it.
+
+| Engine | What it does well | What it means for Gamut |
+|---|---|---|
+| Bevy 0.20 | Solari, a real-time path tracer, runs on Metal and supports DLSS. BSN, a text scene format, composes scenes from code and files, and scene entities fire a `Ready` event when their children have spawned ([Bevy 0.20](https://bevy.org/news/bevy-0-20/)) | Path-traced GI stays under "Not pursued yet". A ready event for prefab instances is a small, useful scene-workflow improvement |
+| Open 3D Engine 26.10 | The Editor moved to Qt 6, Apple Silicon support is experimental, and ROS 2 robotics simulation is a first-class use ([O3DE 26.10](https://docs.o3de.org/docs/release-notes/2610-0-release-notes/)) | Gamut Studio uses Dear ImGui rather than Qt. Its Windows and macOS check is L5, and Apple Silicon already has a CI build target |
+| Defold 1.13–1.14.2 | An editor HTTP API with `/eval`, `/ref` and `/preview` endpoints, a headless editor mode in the 1.14.3 beta, and archive manifests that split a game into named downloadable packages ([1.14.2](https://forum.defold.com/t/defold-1-14-2-has-been-released/83657), [1.14.3 beta](https://forum.defold.com/t/defold-1-14-3-beta/83715)) | Gamut already has a Luau DAP debugger (ADR-0099) and headless CLI. Downloadable packages belong to L1's patch packs; synthetic-input editor tests in L5 cover automation |
+
 ## Backlog
 
 Reliability comes first. Feature work waits until the items before it are done.
@@ -93,6 +109,14 @@ Sandbox feasibility describes the usual agent machine (2 cores, CPU only, Linux,
 - Full: it can be finished and verified there.
 - Partial: it can be built and tested there, but the final check needs other hardware.
 - Needs hardware or people.
+
+### Now
+
+Progress on 2026-12-31:
+
+- N2 implementation is in main: the Alembic reader has a sanitizer fuzzer wired into the existing CI workflow (ADR-2302). The first main-branch CI campaign is still pending.
+- N3's CI job runs with a fixed seed on pull requests and pushes, a new seed nightly, and failing-input reproducers (ADR-2300). Coverage-guided targets for glTF, KTX2 and `.vpak` remain.
+- N4 has its signature half: the Luau API snapshot records signatures and `gamut.d.luau` is typed (ADR-2400). The real schema migration remains.
 
 ### Now
 

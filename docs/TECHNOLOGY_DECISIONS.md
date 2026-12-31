@@ -19322,6 +19322,24 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** The fuzzers are still not coverage-guided and have no corpus, so the nightly runs repeat much of the same ground with different mutations. A failure with a nightly seed is reproduced by the uploaded input, or by rerunning the workflow by hand with that seed.
 
+### ADR-2302: The Alembic groom reader is in the sanitizer fuzz suite
+
+**Status:** Accepted (2026-12-31)
+
+**Context.** `import_alembic_groom` (ADR-1935) reads Alembic files that come from outside the project: DCC exports, downloads and asset packs. Its Ogawa reader checks every offset and count, and `groom_alembic_tests` covers truncated and damaged files. But it was the one untrusted-input parser of the groom module outside `tools/fuzz`, and SCORECARD backlog item N2 asked for it there.
+
+**Decision.**
+- `tools/fuzz/alembic_fuzz.cpp` mutates the two fixtures in `tests/data/groom`, which were written by the reference Alembic library, and imports every result under AddressSanitizer and UBSan. The import options (segment count, strands per guide, guide limit, and now and then a scale of 1e30) come from a hash of the input, so a saved input replays exactly.
+- An Ogawa file is a graph of 64-bit offsets and counts. Besides byte flips, truncation, inserts and block copies, the mutator overwrites aligned words with offsets past the end, data offsets (top bit set), the file size, and huge counts such as 2^32 and 2^64 - 1.
+- Each seed must import before it is mutated. Otherwise the fuzzer exits with status 2, so a broken fixture cannot leave the campaign testing only the header check.
+- `tools/fuzz/run.sh` builds it when `gamut_groom` is in `GAMUT_FUZZ_LIBS`, and `.github/workflows/fuzz.yml` adds `groom` to the modules it builds. It uses the harness, seeds, budgets and reproducers of ADR-2300.
+
+**Alternatives considered.** Generating Ogawa files from scratch: they would rarely get past the archive's root group, while mutated real files reach the curves and attribute code. A libFuzzer target: still the next step for every fuzzer (SCORECARD N3).
+
+**Evidence.** Local runs on the 2-core sandbox, GCC 15.2 with `-fsanitize=address,undefined`, linking a Debug `gamut_groom`: seed 2 and seed 20261231 each ran 200 000 inputs (100 000 per fixture) with no reports. About 43 % of mutated inputs still import (4 266 of 10 000 with seed 1), so the campaign reaches the curve and attribute code, not only the header checks. The three Alembic cases of `gamut_groom_tests` pass. These are results reported with the supplied patch; the new main-branch CI run remains the integration check.
+
+**Consequences.** The groom module's untrusted inputs are fuzzed. The campaign is still mutation-based and has no corpus.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).
