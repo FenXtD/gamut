@@ -149,7 +149,18 @@ void AsyncLoader::collect() {
 
 void AsyncLoader::dispatch() {
     const std::uint32_t limit = std::max(settings_.max_in_flight, 1u);
-    while (!jobs_ || running_ < limit) {
+    const auto decoded_bytes = [this] {
+        std::size_t bytes = 0;
+        for (const auto& [key, slot] : slots_)
+            if (slot.state == LoadState::Decoded) bytes += slot.bytes;
+        return bytes;
+    };
+    // Stop feeding the decoded queue once it reaches its high-water mark. In-flight decodes
+    // cannot be sized in advance, so a batch already running may overshoot; the next dispatch
+    // waits for take() to release memory. A single oversized payload is allowed when the queue
+    // is empty, otherwise it could never be uploaded.
+    while ((!jobs_ || running_ < limit) &&
+           (settings_.max_decoded_bytes == 0 || decoded_bytes() < settings_.max_decoded_bytes)) {
         Slot* best = nullptr;
         const Key* best_key = nullptr;
         for (auto& [key, slot] : slots_) {
