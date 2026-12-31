@@ -15,8 +15,6 @@ namespace {
 using math::Quat;
 using math::Vec3;
 
-constexpr float kPi = std::numbers::pi_v<float>;
-
 float len(Vec3 v) noexcept { return std::sqrt(math::dot(v, v)); }
 Vec3 unit(Vec3 v, Vec3 fallback = {0, 1, 0}) noexcept {
     const float l = len(v);
