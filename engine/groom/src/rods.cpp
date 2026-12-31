@@ -179,32 +179,73 @@ void RodSim::reset(const Layer& layer, std::span<const Attachment> roots) {
         tie_.push_back(std::min(gd.tie, per_ - 1));
     }
     rest_len_.assign(std::size_t(guides_) * segs, 0.0f);
-    rest_q_.assign(std::size_t(guides_) * segs, Quat{});
-    darboux_.assign(std::size_t(guides_) * segs, Quat{});
+    normal_.assign(guides_, Vec3{0, 1, 0});
     for (std::uint32_t g = 0; g < guides_; ++g) {
+        normal_[g] = layer.guides[g].normal;
         const Vec3* p = rest_.data() + std::size_t(g) * per_;
+        // Coincident points (a padded guide) keep the previous direction and a tiny length.
+        for (std::size_t i = 0; i < segs; ++i) rest_len_[std::size_t(g) * segs + i] = std::max(len(p[i + 1] - p[i]), 1e-6f);
+    }
+    frames_of(rest_, rest_q_, darboux_);
+    groomed_darboux_ = darboux_;
+    posed_ = false;
+    groomed_rest_.clear(), groomed_rest_q_.clear(), settled_darboux_.clear();
+    material_key_ = -1.0f;
+    snap(roots);
+}
+
+// Material frames and rest Darboux vectors of guide-major points: the first segment's frame from
+// the root normal, the rest parallel-transported.
+void RodSim::frames_of(std::span<const Vec3> pts, std::vector<Quat>& q, std::vector<Quat>& d) const {
+    const std::size_t segs = per_ ? per_ - 1 : 0;
+    q.assign(std::size_t(guides_) * segs, Quat{});
+    d.assign(std::size_t(guides_) * segs, Quat{});
+    for (std::uint32_t g = 0; g < guides_; ++g) {
+        const Vec3* p = pts.data() + std::size_t(g) * per_;
         const std::size_t sb = std::size_t(g) * segs;
+        const Vec3 nrm = normal_[g];
         Vec3 prev_t{};
         for (std::size_t i = 0; i < segs; ++i) {
-            const Vec3 d = p[i + 1] - p[i];
-            // Coincident points (a padded guide) keep the previous direction and a tiny length.
-            rest_len_[sb + i] = std::max(len(d), 1e-6f);
-            const Vec3 t = unit(d, i ? prev_t : unit(layer.guides[g].normal));
+            const Vec3 t = unit(p[i + 1] - p[i], i ? prev_t : unit(nrm));
             if (i == 0) {
-                Vec3 n = layer.guides[g].normal - t * math::dot(layer.guides[g].normal, t);
+                Vec3 n = nrm - t * math::dot(nrm, t);
                 if (len(n) < 1e-6f) n = std::abs(t.y) < 0.9f ? math::cross(t, Vec3{0, 1, 0}) : math::cross(t, Vec3{1, 0, 0});
                 n = unit(n);
-                rest_q_[sb] = from_frame(n, math::cross(t, n), t);
+                q[sb] = from_frame(n, math::cross(t, n), t);
             } else {
-                rest_q_[sb + i] = math::normalize(from_to(prev_t, t) * rest_q_[sb + i - 1]);
-                darboux_[sb + i] = rest_q_[sb + i - 1].conjugate() * rest_q_[sb + i];
+                q[sb + i] = math::normalize(from_to(prev_t, t) * q[sb + i - 1]);
+                d[sb + i] = q[sb + i - 1].conjugate() * q[sb + i];
             }
             prev_t = t;
         }
     }
-    groomed_darboux_ = darboux_;
-    material_key_ = -1.0f;
-    snap(roots);
+}
+
+bool RodSim::set_pose(std::span<const Vec3> pose) {
+    if (pose.empty()) {
+        if (posed_) {
+            rest_ = groomed_rest_, rest_q_ = groomed_rest_q_, darboux_ = settled_darboux_;
+            posed_ = false;
+        }
+        return true;
+    }
+    if (pose.size() != std::size_t(guides_) * per_ || per_ < 2) return false;
+    if (!posed_) groomed_rest_ = rest_, groomed_rest_q_ = rest_q_, settled_darboux_ = darboux_, posed_ = true;
+    rest_.assign(pose.begin(), pose.end());
+    std::vector<Quat> d;
+    frames_of(rest_, rest_q_, d);
+    // Keep settle_rest's sag offsets (in the Darboux vectors' imaginary parts).
+    for (std::size_t i = 0; i < d.size(); ++i) {
+        const Quat a = d[i], sd = settled_darboux_[i], gd = groomed_darboux_[i];
+        // Compare like with like: a Darboux quaternion and its negation are the same rotation.
+        const float sa = a.w < 0 ? -1.0f : 1.0f, ss = sd.w < 0 ? -1.0f : 1.0f, sg = gd.w < 0 ? -1.0f : 1.0f;
+        Vec3 im{a.x * sa + sd.x * ss - gd.x * sg, a.y * sa + sd.y * ss - gd.y * sg, a.z * sa + sd.z * ss - gd.z * sg};
+        const float n2 = math::dot(im, im);
+        if (n2 >= 0.99f) im = im * std::sqrt(0.99f / n2);
+        const float w = std::sqrt(std::max(0.0f, 1.0f - math::dot(im, im)));
+        darboux_[i] = a.w < 0 ? Quat{-im.x, -im.y, -im.z, -w} : Quat{im.x, im.y, im.z, w};
+    }
+    return true;
 }
 
 void RodSim::snap(const Attachment& at) { snap(std::span<const Attachment>(&at, 1)); }
@@ -681,6 +722,7 @@ void RodSim::set_state(std::span<const Vec3> positions, std::span<const Vec3> ve
 
 float RodSim::settle_rest(const RodSettings& s) {
     if (guides_ == 0 || per_ < 3) return 0.0f;
+    (void)set_pose({}); // the groomed shape is the one that is settled (ADR-1917)
     material_key_ = -1.0f;
     build_material(s);
     darboux_ = groomed_darboux_;

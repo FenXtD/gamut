@@ -292,3 +292,59 @@ TEST_CASE("hair animation: kinematic layers and snaps follow the animation; sett
     for (std::size_t i = 0; i < pose.size(); ++i) kin = std::max(kin, dist(sim.positions()[i], pose[i]));
     CHECK(kin < 1e-5f);
 }
+
+TEST_CASE("hair animation: Cosserat rods take the animated rest shape and the pins") {
+    const Layer layer = rig_layer();
+    auto rig = auto_rig(layer);
+    REQUIRE(rig.ok());
+    std::vector<Vec3> pose(rig->influences.size());
+    REQUIRE(pose_guides(*rig, layer, swing(*rig, 0.5f), pose));
+    const std::vector<Vec3> rest = rest_of(layer);
+    // Without gravity the rods' equilibrium is their rest shape: the animated pose with weight 0.
+    SimSettings s;
+    s.solver = Solver::Rods;
+    s.gravity = {};
+    s.rods.thickness_scale = 3.0f;
+    GuideSim sim;
+    sim.reset(layer, Attachment{});
+    for (int f = 0; f < 10; ++f) sim.step(1.0f / 60.0f, Attachment{}, s); // live rods at rest
+    float first = 0;
+    for (int f = 0; f < 240; ++f) {
+        REQUIRE(sim.set_animation(pose));
+        if (f == 1)
+            for (std::size_t i = 0; i < pose.size(); ++i) first = std::max(first, dist(sim.positions()[i], rest[i]));
+        sim.step(1.0f / 60.0f, Attachment{}, s);
+    }
+    float to_pose = 0, pose_to_rest = 0;
+    for (std::size_t i = 0; i < pose.size(); ++i) {
+        to_pose = std::max(to_pose, dist(sim.positions()[i], pose[i]));
+        pose_to_rest = std::max(pose_to_rest, dist(pose[i], rest[i]));
+    }
+    MESSAGE("rods settled " << to_pose << " m from the animation, which is " << pose_to_rest << " m from rest; first frame moved " << first << " m");
+    CHECK(first < 0.5f * pose_to_rest); // they move there, they do not snap
+    CHECK(to_pose < 0.05f * pose_to_rest);
+    // Ending the animation brings them back to the groomed shape.
+    REQUIRE(sim.set_animation({}));
+    for (int f = 0; f < 240; ++f) sim.step(1.0f / 60.0f, Attachment{}, s);
+    float back = 0;
+    for (std::size_t i = 0; i < rest.size(); ++i) back = std::max(back, dist(sim.positions()[i], rest[i]));
+    MESSAGE("back to " << back << " m from rest");
+    CHECK(back < 0.05f * pose_to_rest);
+
+    // Weight 1 under gravity and wind follows a swinging animation.
+    GuideSim pinned;
+    pinned.reset(layer, Attachment{});
+    SimSettings g;
+    g.solver = Solver::Rods;
+    g.wind = {3, 0, 0};
+    const float one = 1.0f;
+    float worst = 0;
+    for (int f = 0; f < 60; ++f) {
+        REQUIRE(pose_guides(*rig, layer, swing(*rig, 0.4f * std::sin(static_cast<float>(f) / 60.0f * 2 * kPi)), pose));
+        REQUIRE(pinned.set_animation(pose, std::span<const float>(&one, 1)));
+        pinned.step(1.0f / 60.0f, Attachment{}, g);
+        for (std::size_t i = 0; i < pose.size(); ++i) worst = std::max(worst, dist(pinned.positions()[i], pose[i]));
+    }
+    MESSAGE("pinned rods: worst gap " << worst << " m");
+    CHECK(worst < 1e-4f);
+}

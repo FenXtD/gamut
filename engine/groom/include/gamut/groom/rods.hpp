@@ -68,6 +68,12 @@ public:
     float settle_rest(const RodSettings& settings);
 
     // World-space guide points, guide-major (feed to deform_strands like GuideSim::positions).
+    // Art-directed animation (ADR-1917): makes `pose` (groom space, guide-major, the rest layout)
+    // the rods' rest shape, so their bend and twist stiffness pull toward it and held points sit on
+    // it; the offsets settle_rest found are kept. An empty pose restores the groomed rest shape.
+    // Returns false if the size does not match.
+    bool set_pose(std::span<const math::Vec3> pose);
+
     [[nodiscard]] std::span<const math::Vec3> positions() const noexcept { return pos_; }
     // World-space material frame of every segment, guide-major, points_per_guide() - 1 per guide.
     // The frame's z axis is the segment; x and y twist with the rod.
@@ -114,6 +120,12 @@ private:
     std::vector<float> alpha_bend_, alpha_twist_;    // per joint compliance
     void build_material(const RodSettings& s);
     std::vector<math::Quat> groomed_darboux_; // darboux_ as reset measured it (settle_rest starts from it)
+    std::vector<math::Vec3> normal_;          // per guide root normal (groom space)
+    // set_pose (ADR-1917): the groomed rest shape while a pose replaces it, and the settle offsets.
+    std::vector<math::Vec3> groomed_rest_;
+    std::vector<math::Quat> groomed_rest_q_, settled_darboux_;
+    bool posed_{false};
+    void frames_of(std::span<const math::Vec3> pts, std::vector<math::Quat>& q, std::vector<math::Quat>& d) const;
     const DistanceField* field_{nullptr};
     Attachment field_at_{};
     bool has_at_{false};

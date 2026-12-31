@@ -663,6 +663,16 @@ void GuideSim::step_rods(float dt, std::span<const Attachment> roots, const SimS
     ensure_rods(s);
     RodSim& r = *rods_.p;
     const RodSettings rs = rod_settings(s);
+    // Art-directed animation (ADR-1917): the animated pose is the rods' rest shape this frame.
+    const bool anim = anim_to_.size() == rest_.size() && anim_from_.size() == rest_.size();
+    if (anim) {
+        // The rods' own sag-free offsets ride in their Darboux vectors (RodSim::set_pose).
+        (void)r.set_pose(anim_to_);
+        rods_posed_ = true;
+    } else if (rods_posed_) {
+        (void)r.set_pose({});
+        rods_posed_ = false;
+    }
     if (!rods_live_) r.snap(at_), rods_live_ = true; // from the pose the guides were last put in, at rest
     // Hair-hair friction and volume (ADR-1913): the guide solver's grid pass on the rods' state,
     // once per 1/60 s of simulated time as there, handed back as positions and velocities. The
@@ -689,6 +699,31 @@ void GuideSim::step_rods(float dt, std::span<const Attachment> roots, const SimS
     pos_.assign(p.begin(), p.end());
     prev_.resize(pos_.size());
     for (std::size_t i = 0; i < pos_.size(); ++i) prev_[i] = pos_[i] - (i < v.size() ? v[i] : Vec3{}) * h;
+    // Pins (ADR-1917): once per frame, positions and velocities move toward the animation's by
+    // the weight compounded over the frame, and the rods take the result (frames turned with it).
+    if (anim && anim_pin_ && anim_w_.size() == pos_.size() && dt > 0) {
+        const float rate = dt * kReferenceSubstepRate;
+        for (std::uint32_t g = 0; g < guides_; ++g) {
+            const Attachment& to = to_of(g);
+            const Attachment& was = from_of(g);
+            for (std::uint32_t j = std::max(sim_tie_[g] + 1, 1u); j < per_; ++j) {
+                const std::size_t i = std::size_t(g) * per_ + j;
+                const float w = anim_w_[i];
+                if (!(w > 0)) continue;
+                const float c = w >= 1.0f ? 1.0f : 1.0f - std::pow(1.0f - w, rate);
+                const Vec3 a = place(to, anim_to_[i]), a0 = place(was, anim_from_[i]);
+                const Vec3 va = (a - a0) * (1.0f / dt);
+                const Vec3 vi = (pos_[i] - prev_[i]) * (1.0f / h);
+                pos_[i] = pos_[i] + (a - pos_[i]) * c;
+                const Vec3 vn = vi + (va - vi) * c;
+                prev_[i] = pos_[i] - vn * h;
+            }
+        }
+        thread_local std::vector<Vec3> vel;
+        vel.resize(pos_.size());
+        for (std::size_t i = 0; i < pos_.size(); ++i) vel[i] = (pos_[i] - prev_[i]) * (1.0f / h);
+        r.set_state(pos_, vel, true);
+    }
     // Self-collision (ADR-1915): the guide solver's wisp pass on the rods' mirrored state, once
     // per 1/60 s of simulated time after the substeps, so the published pose has no crossed
     // wisps. The corrected points and velocities go back to the rods, whose frames turn with

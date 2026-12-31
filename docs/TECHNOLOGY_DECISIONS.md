@@ -18442,6 +18442,22 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1917: Cosserat rods follow art-directed animation
+
+**Status:** Accepted
+
+**Context:** ADR-1916 blended the guide solver with hair-rig animation, but with `solver = rods` (ADR-1911) `GuideSim::set_animation` had no effect: the rods kept pulling toward the groomed rest shape and ignored the pins, so the physical solver could not be art-directed as Unreal 5.7's grooms can ([MetaHuman 5.7](https://dev.epicgames.com/documentation/metahuman/hair-art-directability?application_version=5.7)).
+
+**Decision:**
+- `RodSim::set_pose(points)` replaces the rods' rest shape with an animated one: rest material frames are rebuilt from the posed centrelines by the same parallel transport as `reset` (`frames_of`), and rest Darboux vectors from those frames, plus the offsets `settle_rest` stored against the groomed shape (imaginary-part difference), so sag-free styling survives the animation. An empty span restores the groomed rest shape; `settle_rest` settles against it.
+- `GuideSim::step_rods` hands the animated pose to the rods each frame and restores the groomed shape when the animation ends. After the rods' substeps, pinned points move toward the animation by the weight compounded over the frame (the 1/120 s rate of ADR-1916), positions and velocities together, and go back with `RodSim::set_state(..., turn_frames)` so frames turn with the pushed edges.
+
+**Alternatives considered:** Pins inside every rod substep would follow more tightly between frames but need the posed points in the rod solver's Newton system; once per frame already reproduces the pose within 1.9e-9 m at weight 1. Pulling rods toward the pose with an external spring force instead of a new rest shape leaves bending and twisting stiffness fighting the animation.
+
+**Evidence:** tests/groom/groom_rig_tests.cpp, "hair animation: Cosserat rods take the animated rest shape and the pins" (224-guide scalp, rods 3x thicker, no gravity): after 10 live frames at rest, an animated pose 0.074 m from rest is reached within 1.4e-7 m, the first frame moving 0.017 m (not a snap); clearing the animation returns within 1.3e-7 m of rest; with weight 1 under gravity the worst gap to a swinging animation is 1.9e-9 m. `gamut_bench_groom` (Release, 2-core sandbox): `groom/rod_step_1thread` 6.19-6.21 ms before and 6.20 ms after (no animation path change); new `groom/sim_step_rods_animated` 7.20 ms on one thread and 4.33 ms on jobs. All 132 `gamut_groom_tests` cases pass.
+
+**Consequences:** Both solvers can be art-directed with the same API. The rest frames are rebuilt on the CPU every animated frame; rigs still have no component, `.vgroom`, Studio or Luau access.
+
 ### ADR-1916: Art-directed hair animation: hair rigs and simulation blended with animation
 
 **Status:** Accepted

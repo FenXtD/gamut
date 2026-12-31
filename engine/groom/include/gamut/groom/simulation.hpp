@@ -343,6 +343,7 @@ private:
     // next rod step restarts from them at rest.
     RodHolder rods_;
     bool rods_live_{false};
+    bool rods_posed_{false}; // the rods' rest shape is the animation's (ADR-1917)
     float rod_clock_{0}; // simulated time since the rods' last hair-hair pass (ADR-1913)
     float rod_self_clock_{0}; // and since their last self-collision pass (ADR-1915)
     std::vector<math::Vec3> normal_; // per guide root normal, groom space

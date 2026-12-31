@@ -10,6 +10,8 @@
 // ADR-1911) at its defaults (2 substeps, one direct solve each); items are guide points.
 // "groom/sim_step_animated" adds art-directed animation (ADR-1916): a 12-chain auto rig swung by
 // forward kinematics, posed onto the guides and blended in with root-to-tip pin weights each frame;
+// "groom/sim_step_rods_animated" is the same with solver Rods (ADR-1917): the pose is the rods'
+// rest shape each frame and the pins blend them toward it.
 // "groom/rig_pose" is the forward kinematics and pose_guides part alone.
 // "_1thread" runs serially, "_jobs" on the job system.
 #include "bench_harness.hpp"
@@ -39,10 +41,10 @@ int main(int argc, char** argv) {
     for (const bool threaded : {false, true}) {
         const std::string suffix = threaded ? "_jobs" : "_1thread";
         jobs::JobSystem* js = threaded ? &workers : nullptr;
-        for (const int variant : {0, 1, 2, 3, 4}) {
+        for (const int variant : {0, 1, 2, 3, 4, 5}) {
             const bool use_field = variant == 1;
             const std::string name = std::string("groom/sim_step") +
-                                     (variant == 1 ? "_field" : variant == 2 ? "_half" : variant == 3 ? "_144hz" : variant == 4 ? "_animated" : "") + suffix;
+                                     (variant == 1 ? "_field" : variant == 2 ? "_half" : variant == 3 ? "_144hz" : variant == 4 ? "_animated" : variant == 5 ? "_rods_animated" : "") + suffix;
             if (!h.selected(name)) continue;
             groom::GuideSim sim;
             sim.reset(layer, groom::Attachment{});
@@ -51,7 +53,8 @@ int main(int argc, char** argv) {
             groom::HairRig rig;
             std::vector<math::Vec3> pose;
             std::vector<float> pins;
-            if (variant == 4) {
+            if (variant == 5) s.solver = groom::Solver::Rods;
+            if (variant >= 4) {
                 auto r = groom::auto_rig(layer);
                 if (!r) return 3;
                 rig = std::move(*r);
@@ -64,7 +67,7 @@ int main(int argc, char** argv) {
             const auto step = [&] {
                 t += dt;
                 const groom::Attachment at{{0.05f * std::sin(t * 3.0f), 0, 0}, math::Quat::axis_angle({0, 1, 0}, 0.3f * std::sin(t * 2.0f)), 1.0f};
-                if (variant == 4) {
+                if (variant >= 4) {
                     std::vector<math::Quat> local(rig.joints.size(), math::Quat::axis_angle({1, 0, 0}, 0.1f * std::sin(t * 4.0f)));
                     (void)groom::pose_guides(rig, layer, groom::forward_kinematics(rig, local), pose);
                     (void)sim.set_animation(pose, pins);
