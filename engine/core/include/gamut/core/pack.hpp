@@ -140,4 +140,44 @@ private:
     std::unordered_map<std::string, std::size_t> index_;
 };
 
+// --- Patches and DLC (ADR-2451) ------------------------------------------------------------------
+// A layer is an ordinary pack with a manifest entry: a patch replaces and removes entries of the
+// game pack it was made from, a DLC pack only adds entries. The player mounts layers over the game
+// pack (see fs::mount_layer); the manifest is hidden from fs::list_files ('.'-prefixed).
+inline constexpr std::string_view kLayerManifest = ".gamut-layer.json";
+
+enum class LayerKind : std::uint8_t { Patch, Dlc };
+
+struct LayerInfo {
+    LayerKind kind{LayerKind::Patch};
+    std::string name;                 // free text, e.g. "1.0.1" or "Desert Expansion"
+    std::string base;                 // patch: content_id() of the game pack it applies to
+    std::vector<std::string> removed; // patch: entries of the base that no longer exist
+};
+
+// Identity of a pack's contents: BLAKE2b-256 (hex) over every entry's path, size, codec and
+// digest, so re-signing or re-padding keeps it and any changed entry changes it. Cheap: reads only
+// the table of contents already in memory.
+[[nodiscard]] std::string content_id(const Pack& pack);
+// The pack's layer manifest; nothing for a plain pack, an error for a malformed manifest.
+[[nodiscard]] Result<std::optional<LayerInfo>> read_layer(const Pack& pack);
+
+struct LayerStats {
+    std::size_t added{0}, changed{0}, removed{0}, unchanged{0};
+    WriteStats write;
+};
+// Writes a layer that turns `base` into `target`: entries new in `target` (added), entries whose
+// bytes differ (changed, compared by content, so a different compression level is not a change)
+// and, for a patch, the base entries `target` no longer has (removed). A DLC layer fails when the
+// target changes or removes any base entry. The layer is signed when `options` has a key.
+// `extras.skip` entries are left out of the comparison (generated files the caller merges
+// itself), `extras.add` entries are written as given.
+struct LayerExtras {
+    std::vector<std::string> skip;
+    std::vector<std::pair<std::string, std::string>> add;
+};
+[[nodiscard]] Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind kind, std::string_view name,
+                                             const fs::Path& out, const WriteOptions& options = {},
+                                             const LayerExtras& extras = {});
+
 } // namespace gamut::pack

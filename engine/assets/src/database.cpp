@@ -268,22 +268,42 @@ Result<std::unique_ptr<AssetDatabase>> AssetDatabase::open_packaged(const fs::Pa
     if (!text) return make_error(ErrorCode::NotFound, std::format("not an exported game (no asset index): {}", text.error().message));
     auto doc = json::parse(*text);
     if (!doc) return std::move(doc).error();
-    if ((*doc)["gamut_asset_index"].as_int(0) != 1 || !(*doc)["assets"].is_array())
-        return make_error(ErrorCode::VersionMismatch, "unsupported asset index version");
-    for (const json::Value& a : (*doc)["assets"].as_array()) {
-        AssetRecord r;
-        auto path = fs::sanitize_relative(a["path"].as_string_or(""));
-        if (!path || !Uuid::parse(a["uuid"].as_string_or(""), r.uuid) || r.uuid.is_nil())
-            return make_error(ErrorCode::ParseError, "invalid asset index entry");
-        r.path = *path;
-        r.kind = kind_for_extension(fs::Path(r.path).extension().string());
-        r.importer = a["importer"].as_string_or("");
-        r.settings = a["settings"].is_object() ? a["settings"] : json::Value::object();
-        r.labels = read_labels(a["labels"]);
-        if (db->by_uuid_.contains(r.uuid)) return make_error(ErrorCode::ParseError, "duplicate UUID in asset index");
-        db->by_uuid_.emplace(r.uuid, db->records_.size());
-        db->by_path_.emplace(r.path, db->records_.size());
-        db->records_.push_back(std::move(r));
+    // `extra` documents come from DLC packs (ADR-2451): they may only add assets.
+    const auto add_index = [&](const json::Value& index, bool extra, const std::string& where) -> Status {
+        if (index["gamut_asset_index"].as_int(0) != 1 || !index["assets"].is_array())
+            return make_error(ErrorCode::VersionMismatch, std::format("unsupported asset index version{}", where));
+        for (const json::Value& a : index["assets"].as_array()) {
+            AssetRecord r;
+            auto path = fs::sanitize_relative(a["path"].as_string_or(""));
+            if (!path || !Uuid::parse(a["uuid"].as_string_or(""), r.uuid) || r.uuid.is_nil())
+                return make_error(ErrorCode::ParseError, std::format("invalid asset index entry{}", where));
+            r.path = *path;
+            r.kind = kind_for_extension(fs::Path(r.path).extension().string());
+            r.importer = a["importer"].as_string_or("");
+            r.settings = a["settings"].is_object() ? a["settings"] : json::Value::object();
+            r.labels = read_labels(a["labels"]);
+            if (const auto it = db->by_uuid_.find(r.uuid); it != db->by_uuid_.end()) {
+                // A DLC built after a patch may list an asset the patched game already has.
+                if (extra && db->records_[it->second].path == r.path) continue;
+                return make_error(ErrorCode::ParseError, std::format("duplicate UUID in asset index{}", where));
+            }
+            if (extra && db->by_path_.contains(r.path))
+                return make_error(ErrorCode::ParseError, std::format("asset '{}'{} is already in the game", r.path, where));
+            db->by_uuid_.emplace(r.uuid, db->records_.size());
+            db->by_path_.emplace(r.path, db->records_.size());
+            db->records_.push_back(std::move(r));
+        }
+        return {};
+    };
+    GAMUT_TRY_STATUS(add_index(*doc, false, ""));
+    const fs::Path extra_dir = db->root_ / ".gamut" / std::string(kExtraIndexFolder);
+    for (const std::string& f : fs::list_files(extra_dir)) {
+        if (!f.ends_with(".json") || f.find('/') != std::string::npos) continue;
+        auto extra = fs::read_text(extra_dir / f, 64u << 20);
+        if (!extra) return std::move(extra).error();
+        auto edoc = json::parse(*extra);
+        if (!edoc) return make_error(ErrorCode::ParseError, std::format("{}: {}", f, edoc.error().message));
+        GAMUT_TRY_STATUS(add_index(*edoc, true, std::format(" (DLC index {})", f)));
     }
     return db;
 }

@@ -1637,9 +1637,9 @@
    "id": "deploy",
    "area": "Build and deploy",
    "group": "Shipping",
-   "gamut": 1.5,
-   "gamut_evidence": ".vpak packs with zstd, digests and Ed25519 signatures, game CI recipe",
-   "gap": "No per-target cooking, patches/DLC, signing or notarisation",
+   "gamut": 2.0,
+   "gamut_evidence": ".vpak packs with zstd, digests and Ed25519 signatures, patch and DLC layer packs mounted over game.vpak (ADR-2451), game CI recipe",
+   "gap": "No per-target cooking, binary-delta patches, update delivery, OS code signing or notarisation",
    "godot": 3,
    "godot_features": [
     {

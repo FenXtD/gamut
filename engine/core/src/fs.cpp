@@ -45,7 +45,11 @@ namespace {
 struct Mount {
     Path root; // absolute, lexically normal
     std::shared_ptr<const pack::Pack> pack;
+    // Entries this layer deletes from the mounts after it at the same root (ADR-2451).
+    std::shared_ptr<const std::set<std::string>> removed;
 };
+
+
 
 std::mutex g_mount_mutex;
 std::vector<Mount> g_mounts;
@@ -71,6 +75,23 @@ std::string relative_under(const Path& p, const Path& root) {
     return s;
 }
 
+// The mount that serves `p`: the first (topmost) one at its root that has the entry, unless a
+// higher layer removed it. `rel_out` receives the entry path.
+const Mount* find_mount(const std::vector<Mount>& mounts, const Path& p, std::string* rel_out) {
+    std::vector<const Path*> removed_at; // roots where a higher layer deleted the entry
+    for (const Mount& m : mounts) {
+        if (std::any_of(removed_at.begin(), removed_at.end(), [&](const Path* r) { return *r == m.root; })) continue;
+        const std::string rel = relative_under(p, m.root);
+        if (rel.empty()) continue;
+        if (m.pack->contains(rel)) {
+            if (rel_out) *rel_out = rel;
+            return &m;
+        }
+        if (m.removed && m.removed->contains(rel)) removed_at.push_back(&m.root);
+    }
+    return nullptr;
+}
+
 std::vector<Mount> mounts_snapshot() {
     std::lock_guard lock(g_mount_mutex);
     return g_mounts;
@@ -82,7 +103,15 @@ void mount(const Path& root, std::shared_ptr<const pack::Pack> pack) {
     const Path r = normal_abs(root);
     std::lock_guard lock(g_mount_mutex);
     std::erase_if(g_mounts, [&](const Mount& m) { return m.root == r; });
-    if (pack) g_mounts.push_back({r, std::move(pack)});
+    if (pack) g_mounts.push_back({r, std::move(pack), nullptr});
+}
+
+void mount_layer(const Path& root, std::shared_ptr<const pack::Pack> pack, std::vector<std::string> removed) {
+    if (!pack) return;
+    const Path r = normal_abs(root);
+    auto gone = removed.empty() ? nullptr : std::make_shared<const std::set<std::string>>(removed.begin(), removed.end());
+    std::lock_guard lock(g_mount_mutex);
+    g_mounts.insert(g_mounts.begin(), Mount{r, std::move(pack), std::move(gone)});
 }
 
 void unmount(const Path& root) { mount(root, nullptr); }
@@ -101,22 +130,13 @@ bool is_mounted(const Path& root) {
 bool is_virtual(const Path& path) {
     const auto mounts = mounts_snapshot();
     if (mounts.empty()) return false;
-    const Path p = normal_abs(path);
-    for (const Mount& m : mounts) {
-        const std::string rel = relative_under(p, m.root);
-        if (!rel.empty() && m.pack->contains(rel)) return true;
-    }
-    return false;
+    return find_mount(mounts, normal_abs(path), nullptr) != nullptr;
 }
 
 bool exists(const Path& path) {
     const auto mounts = mounts_snapshot();
     if (!mounts.empty()) {
-        const Path p = normal_abs(path);
-        for (const Mount& m : mounts) {
-            const std::string rel = relative_under(p, m.root);
-            if (!rel.empty() && m.pack->contains(rel)) return true;
-        }
+        if (find_mount(mounts, normal_abs(path), nullptr)) return true;
     }
     std::error_code ec;
     return std::filesystem::is_regular_file(path, ec);
@@ -127,14 +147,22 @@ std::vector<std::string> list_files(const Path& dir) {
     const auto mounts = mounts_snapshot();
     if (!mounts.empty()) {
         const Path d = normal_abs(dir);
+        // Entries removed by a higher layer at the same root (ADR-2451); none for plain mounts.
+        std::vector<std::pair<const Path*, const std::set<std::string>*>> removed_by;
+        const auto is_removed = [&](const Mount& m, const std::string& entry) {
+            for (const auto& [root, set] : removed_by)
+                if (*root == m.root && set->contains(entry)) return true;
+            return false;
+        };
         for (const Mount& m : mounts) {
             if (d == m.root) {
-                for (auto& e : m.pack->list()) out.insert(std::move(e));
-                continue;
+                for (auto& e : m.pack->list())
+                    if (!is_removed(m, e)) out.insert(std::move(e));
+            } else if (const std::string rel = relative_under(d, m.root); !rel.empty()) {
+                for (const auto& e : m.pack->list(rel))
+                    if (!is_removed(m, e)) out.insert(e.substr(rel.size() + 1));
             }
-            const std::string rel = relative_under(d, m.root);
-            if (rel.empty()) continue;
-            for (const auto& e : m.pack->list(rel)) out.insert(e.substr(rel.size() + 1));
+            if (m.removed) removed_by.emplace_back(&m.root, m.removed.get());
         }
     }
     std::error_code ec;
@@ -155,11 +183,8 @@ std::vector<std::string> list_files(const Path& dir) {
 
 Result<std::vector<std::uint8_t>> read_binary(const Path& path, std::uint64_t max_bytes) {
     if (const auto mounts = mounts_snapshot(); !mounts.empty()) {
-        const Path p = normal_abs(path);
-        for (const Mount& m : mounts) {
-            const std::string rel = relative_under(p, m.root);
-            if (!rel.empty() && m.pack->contains(rel)) return m.pack->read(rel, max_bytes);
-        }
+        std::string rel;
+        if (const Mount* m = find_mount(mounts, normal_abs(path), &rel)) return m->pack->read(rel, max_bytes);
     }
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);

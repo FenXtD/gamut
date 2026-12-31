@@ -2428,6 +2428,7 @@ int cmd_run(const std::vector<std::string>& all) {
     std::printf("hdr: %s\n", r->hdr_format.c_str());
     if (!r->device_class.empty()) std::printf("device class: %s\n", r->device_class.c_str());
     if (!r->net_status.empty()) std::printf("net: %s\n", r->net_status.c_str());
+    for (const std::string& l : r->layers) std::printf("layer: %s\n", l.c_str());
     if (o.xr)
         std::printf("xr: %llu frames to %s, %u controllers\n", static_cast<unsigned long long>(r->xr_frames), r->xr_system.c_str(),
                     r->xr_controllers);
@@ -3625,10 +3626,15 @@ int cmd_export(const std::vector<std::string>& a) {
 // Pack tools (ADR-0154): signing keys, full verification and listing of .vpak archives.
 int cmd_pack(const std::vector<std::string>& a) {
     cli::Parser p("gamut pack", "keygen --out FILE: new Ed25519 signing key; verify PAK: check structure, signature and every "
-                                 "entry digest; list PAK: entries with sizes and codecs");
-    p.positional("action", "keygen, verify or list", true)
-        .positional("pack", "pack file (verify, list)")
-        .option("out", "keygen: key file to create (must not exist)", "")
+                                 "entry digest; list PAK: entries with sizes and codecs; patch NEW --base OLD --out FILE: a patch "
+                                 "that turns the shipped game.vpak OLD into NEW; dlc NEW --base OLD --out FILE: a DLC pack with "
+                                 "the entries NEW adds to OLD (ADR-2451)");
+    p.positional("action", "keygen, verify, list, patch or dlc", true)
+        .positional("pack", "pack file (verify, list; patch, dlc: the new game.vpak)")
+        .option("out", "keygen: key file to create (must not exist); patch, dlc: layer pack to write", "")
+        .option("base", "patch, dlc: the game.vpak players already have", "")
+        .option("name", "patch, dlc: name shown when the player mounts it (default: the output file name)", "")
+        .option("sign-key", "patch, dlc: sign the layer with this key file (a signed game needs signed layers)", "")
         .option("key", "verify: required signer public key (hex)", "")
         .flag("require-signature", "verify: fail on unsigned packs");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
@@ -3645,7 +3651,33 @@ int cmd_pack(const std::vector<std::string>& a) {
         std::printf("wrote %s (keep it secret)\npublic key: %s\n", out.string().c_str(), pack::to_hex(key->public_key()).c_str());
         return 0;
     }
-    if (action != "verify" && action != "list") return error("unknown pack action '" + action + "' (keygen, verify, list)");
+    if (action == "patch" || action == "dlc") {
+        if (p.get("pack").empty() || p.get("base").empty() || p.get("out").empty())
+            return error("pack " + action + " needs the new pack, --base OLD and --out FILE");
+        auto base = pack::Pack::open(p.get("base"));
+        if (!base) return error(base.error().message);
+        auto target = pack::Pack::open(p.get("pack"));
+        if (!target) return error(target.error().message);
+        if (auto layer = pack::read_layer(**base); !layer || *layer) return error("--base must be a game pack, not a patch or DLC");
+        pack::WriteOptions wo;
+        std::optional<pack::SigningKey> key;
+        if (!p.get("sign-key").empty()) {
+            auto k = pack::load_signing_key(p.get("sign-key"));
+            if (!k) return error(k.error().message);
+            key = *k;
+            wo.signing_key = &*key;
+        }
+        const fs::Path out = p.get("out");
+        const std::string name = p.get("name").empty() ? out.stem().string() : p.get("name");
+        auto st = player::write_game_layer(**base, **target, action == "dlc" ? pack::LayerKind::Dlc : pack::LayerKind::Patch, name, out, wo);
+        if (!st) return error(st.error().message);
+        std::printf("wrote %s %s: %zu added, %zu changed, %zu removed, %zu unchanged; %llu bytes stored%s\n", action.c_str(),
+                    out.string().c_str(), st->added, st->changed, st->removed, st->unchanged,
+                    static_cast<unsigned long long>(st->write.stored_bytes), key ? ", signed" : "");
+        std::printf("ship it as game/%s/%s\n", action == "dlc" ? "dlc" : "patches", out.filename().string().c_str());
+        return 0;
+    }
+    if (action != "verify" && action != "list") return error("unknown pack action '" + action + "' (keygen, verify, list, patch, dlc)");
     if (p.get("pack").empty()) return error("pack " + action + " needs a pack file");
     pack::OpenOptions po;
     po.require_signature = p.has("require-signature");

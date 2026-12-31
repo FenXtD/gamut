@@ -143,6 +143,10 @@ void inject_write_fault(WriteFault fault) noexcept;
 // read_binary/read_text/exists/list_files (mounted content wins over loose files). Used by the
 // player to run exported games from `game.vpak` without touching game code. Thread-safe.
 void mount(const Path& root, std::shared_ptr<const pack::Pack> pack);
+// Layers (ADR-2451): mounts `pack` at `root` above everything already mounted there, so its
+// entries win; `removed` names entries of the lower packs at that root that this layer deletes
+// (they stop existing unless a higher layer adds them back). unmount(root) drops every layer.
+void mount_layer(const Path& root, std::shared_ptr<const pack::Pack> pack, std::vector<std::string> removed = {});
 void unmount(const Path& root);
 void unmount_all();
 [[nodiscard]] bool is_mounted(const Path& root);

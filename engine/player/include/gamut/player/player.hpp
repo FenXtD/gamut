@@ -149,6 +149,7 @@ struct PlayerReport {
     std::string backend;
     std::uint64_t script_errors{0};
     bool packaged{false};        // ran from an exported game.vpak
+    std::vector<std::string> layers; // DLC and patches mounted over it, e.g. "patch 1.0.1" (ADR-2451)
     std::size_t plugins_loaded{0}; // native plugins initialized from <project>/plugins (ADR-0078)
     std::string quality;         // quality tier used
     std::uint64_t xr_frames{0};  // frames submitted to the headset with PlayerOptions::xr

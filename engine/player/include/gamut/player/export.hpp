@@ -123,6 +123,28 @@ inline constexpr std::string_view kPackFile = "game.vpak";
 // export.json or the executable (platform code signing covers those).
 [[nodiscard]] Result<pack::OpenOptions> pack_open_options(const fs::Path& game_dir, std::string_view explicit_key = {});
 
+// Patches and DLC (ADR-2451): layer packs in `<game_dir>/dlc/` and `<game_dir>/patches/`, mounted
+// over the game pack already mounted at `game_dir`. DLC goes first, then patches above it, each
+// folder in file-name order, so a later patch wins. Layers open with the game pack's `options`
+// (a signed game needs signed layers). A patch made for a different game pack (base id mismatch)
+// is skipped with a warning, so a full update does not run with a stale patch; a plain pack or a
+// malformed one in those folders is an error.
+inline constexpr std::string_view kPatchFolder = "patches";
+inline constexpr std::string_view kDlcFolder = "dlc";
+struct MountedLayer {
+    fs::Path file;
+    pack::LayerInfo info;
+    bool skipped{false}; // a patch for another game pack
+};
+// pack::write_layer for exported games: a DLC layer leaves the game's asset index alone and
+// carries its new asset records as `.gamut/assets.index.d/<name>.json` instead, which
+// AssetDatabase::open_packaged merges. `gamut pack patch|dlc` uses this.
+[[nodiscard]] Result<pack::LayerStats> write_game_layer(const pack::Pack& base, const pack::Pack& target, pack::LayerKind kind,
+                                                        std::string_view name, const fs::Path& out,
+                                                        const pack::WriteOptions& options = {});
+[[nodiscard]] Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, const pack::Pack& game,
+                                                                  const pack::OpenOptions& options);
+
 } // namespace gamut::player
 
 namespace gamut::player {

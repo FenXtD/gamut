@@ -393,3 +393,101 @@ TEST_CASE("fs: mounted packs overlay a folder") {
     CHECK_FALSE(fs::exists(game / "gamut.project"));
     CHECK(fs::read_text(game / "shadowed.txt").value() == "disk");
 }
+
+TEST_CASE("pack layers: a patch replaces, adds and removes entries of the game pack (ADR-2451)") {
+    TempDir dir("gamut_pack_layer");
+    const auto make = [&](const char* name, std::vector<std::pair<std::string, std::string>> files, int level = 12) {
+        pack::PackWriter w;
+        for (const auto& [p, t] : files) REQUIRE(w.add_text(p, t));
+        pack::WriteOptions o;
+        o.level = level;
+        REQUIRE(w.write(dir.path / name, o));
+        auto pk = pack::Pack::open(dir.path / name);
+        REQUIRE(pk.ok());
+        return std::move(pk).value();
+    };
+    const std::string big(4000, 'x'); // compressible, so a different level changes stored bytes
+    auto base = make("game.vpak", {{"gamut.project", "v1"}, {"scenes/a.vscene", "A"}, {"scenes/old.vscene", "OLD"}, {"big.bin", big}});
+    auto target = make("new.vpak", {{"gamut.project", "v2"}, {"scenes/a.vscene", "A"}, {"scenes/b.vscene", "B"}, {"big.bin", big}}, 3);
+
+    // content_id ignores the file and follows the contents.
+    const std::string id = pack::content_id(*base);
+    CHECK(id.size() == 64);
+    CHECK(pack::content_id(*make("same.vpak", {{"gamut.project", "v1"}, {"scenes/a.vscene", "A"}, {"scenes/old.vscene", "OLD"}, {"big.bin", big}})) == id);
+    CHECK(pack::content_id(*target) != id);
+    auto plain = pack::read_layer(*base);
+    REQUIRE(plain.ok());
+    CHECK_FALSE(plain->has_value());
+
+    auto st = pack::write_layer(*base, *target, pack::LayerKind::Patch, "1.0.1", dir.path / "patch.vpak");
+    REQUIRE(st.ok());
+    CHECK(st->added == 1);     // scenes/b
+    CHECK(st->changed == 1);   // gamut.project; big.bin differs only in compression
+    CHECK(st->removed == 1);   // scenes/old
+    CHECK(st->unchanged == 2);
+    auto patch = pack::Pack::open(dir.path / "patch.vpak");
+    REQUIRE(patch.ok());
+    CHECK((*patch)->entries().size() == 3); // two payloads and the manifest
+    auto info = pack::read_layer(**patch);
+    REQUIRE(info.ok());
+    REQUIRE(info->has_value());
+    CHECK((*info)->kind == pack::LayerKind::Patch);
+    CHECK((*info)->name == "1.0.1");
+    CHECK((*info)->base == id);
+    CHECK((*info)->removed == std::vector<std::string>{"scenes/old.vscene"});
+
+    // Mounted over the game pack, the patch gives the target's view of the files.
+    const fs::Path game = dir.path / "game";
+    fs::mount(game, base);
+    CHECK(fs::exists(game / "scenes/old.vscene"));
+    fs::mount_layer(game, *patch, (*info)->removed);
+    CHECK(as_text(*fs::read_binary(game / "gamut.project")) == "v2");
+    CHECK(as_text(*fs::read_binary(game / "scenes/a.vscene")) == "A");
+    CHECK(as_text(*fs::read_binary(game / "scenes/b.vscene")) == "B");
+    CHECK(fs::read_binary(game / "big.bin")->size() == big.size());
+    CHECK_FALSE(fs::exists(game / "scenes/old.vscene"));
+    CHECK_FALSE(fs::read_binary(game / "scenes/old.vscene").ok());
+    CHECK_FALSE(fs::is_virtual(game / "scenes/old.vscene"));
+    CHECK(fs::list_files(game / "scenes") == std::vector<std::string>{"a.vscene", "b.vscene"});
+    CHECK(fs::list_files(game) == std::vector<std::string>{"big.bin", "gamut.project", "scenes/a.vscene", "scenes/b.vscene"});
+
+    // A DLC layer adds; it may not touch the game's entries.
+    auto with_dlc = make("dlc_src.vpak", {{"gamut.project", "v1"}, {"scenes/a.vscene", "A"}, {"scenes/old.vscene", "OLD"}, {"big.bin", big}, {"dlc/desert.vscene", "D"}});
+    auto dst = pack::write_layer(*base, *with_dlc, pack::LayerKind::Dlc, "Desert", dir.path / "desert.vpak");
+    REQUIRE(dst.ok());
+    CHECK(dst->added == 1);
+    auto dlc = pack::Pack::open(dir.path / "desert.vpak");
+    REQUIRE(dlc.ok());
+    auto dinfo = pack::read_layer(**dlc);
+    REQUIRE(dinfo.ok());
+    CHECK((*dinfo)->kind == pack::LayerKind::Dlc);
+    CHECK((*dinfo)->base.empty());
+    fs::mount_layer(game, *dlc);
+    CHECK(as_text(*fs::read_binary(game / "dlc/desert.vscene")) == "D");
+    CHECK_FALSE(fs::exists(game / "scenes/old.vscene")); // the patch's removal still holds below it
+    CHECK(pack::write_layer(*base, *target, pack::LayerKind::Dlc, "bad", dir.path / "bad.vpak").error().message.find("make a patch") != std::string::npos);
+
+    fs::unmount(game); // every layer goes
+    CHECK_FALSE(fs::exists(game / "scenes/a.vscene"));
+    CHECK_FALSE(fs::is_mounted(game));
+}
+
+TEST_CASE("pack layers: malformed layer manifests are rejected") {
+    TempDir dir("gamut_pack_layer_bad");
+    const auto manifest = [&](const char* text) {
+        pack::PackWriter w;
+        REQUIRE(w.add_text(pack::kLayerManifest, text));
+        REQUIRE(w.write(dir.path / "l.vpak"));
+        auto pk = pack::Pack::open(dir.path / "l.vpak");
+        REQUIRE(pk.ok());
+        return pack::read_layer(**pk);
+    };
+    CHECK_FALSE(manifest("not json").ok());
+    CHECK_FALSE(manifest(R"({"kind":"mod"})").ok());
+    CHECK_FALSE(manifest(R"({"kind":"patch"})").ok()); // no base
+    CHECK_FALSE(manifest(R"({"kind":"patch","base":"0000000000000000000000000000000000000000000000000000000000000000","removed":["../escape"]})").ok());
+    CHECK_FALSE(manifest(R"({"kind":"dlc","removed":["a"]})").ok());
+    auto ok = manifest(R"({"kind":"dlc","name":"x"})");
+    REQUIRE(ok.ok());
+    CHECK((*ok)->kind == pack::LayerKind::Dlc);
+}

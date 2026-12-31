@@ -127,6 +127,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // Exported games ship game.vpak instead of loose files: mount it over the game folder so the
     // project, scenes, scripts, audio and cooked assets are read from the pack.
     MountGuard mount;
+    std::vector<std::string> mounted_layers;
     const fs::Path pack_path = o.project / std::string(kPackFile);
     std::error_code ec;
     const bool packaged = std::filesystem::is_regular_file(pack_path, ec);
@@ -135,8 +136,14 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         if (!po) return std::move(po).error();
         auto pk = pack::Pack::open(pack_path, *po);
         if (!pk) return std::move(pk).error();
-        fs::mount(o.project, std::move(pk).value());
+        const std::shared_ptr<pack::Pack> game_pack = std::move(pk).value();
+        fs::mount(o.project, game_pack);
         mount.root = o.project;
+        // DLC and patch packs beside it (ADR-2451).
+        auto layers = mount_game_layers(o.project, *game_pack, *po);
+        if (!layers) return std::move(layers).error();
+        for (const MountedLayer& l : *layers)
+            if (!l.skipped) mounted_layers.push_back(std::format("{} {}", l.info.kind == pack::LayerKind::Dlc ? "dlc" : "patch", l.info.name.empty() ? l.file.stem().string() : l.info.name));
     }
     // A baked shader cache next to the pack (ADR-1529) is read before compiling anything.
     struct BakedShaderLayer {
@@ -663,6 +670,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     }
     PlayerReport report;
     report.backend = dev->capabilities().driver_name;
+    report.layers = mounted_layers;
     if (xr_session) report.xr_system = xr_session->runtime_name() + ": " + xr_session->system_name();
     report.packaged = packaged;
     report.plugins_loaded = plugins.loaded_count();

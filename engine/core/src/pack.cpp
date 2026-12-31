@@ -2,6 +2,7 @@
 #include "gamut/core/pack.hpp"
 
 #include "gamut/core/hash.hpp"
+#include "gamut/core/json.hpp"
 #include "gamut/core/os_random.hpp"
 #include "gamut/core/profiler.hpp"
 
@@ -486,6 +487,116 @@ std::vector<std::string> Pack::list(std::string_view prefix) const {
         if (pre.empty() || e.path.starts_with(pre)) out.push_back(e.path);
     std::sort(out.begin(), out.end());
     return out;
+}
+
+std::string content_id(const Pack& pack) {
+    std::vector<const EntryInfo*> sorted;
+    sorted.reserve(pack.entries().size());
+    for (const auto& e : pack.entries())
+        if (e.path != kLayerManifest) sorted.push_back(&e);
+    std::sort(sorted.begin(), sorted.end(), [](const EntryInfo* a, const EntryInfo* b) { return a->path < b->path; });
+    std::vector<std::uint8_t> buf;
+    for (const EntryInfo* e : sorted) {
+        buf.insert(buf.end(), e->path.begin(), e->path.end());
+        buf.push_back(0);
+        put_u64(buf, e->size);
+        put_u32(buf, static_cast<std::uint32_t>(e->codec));
+        put_u64(buf, e->hash);
+        buf.insert(buf.end(), e->digest.begin(), e->digest.end());
+    }
+    const Digest d = blake2b256(buf);
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (const std::uint8_t b : d) {
+        out.push_back(kHex[b >> 4]);
+        out.push_back(kHex[b & 15]);
+    }
+    return out;
+}
+
+Result<std::optional<LayerInfo>> read_layer(const Pack& pack) {
+    if (!pack.contains(kLayerManifest)) return std::optional<LayerInfo>{};
+    auto bytes = pack.read(kLayerManifest, 16ull << 20);
+    if (!bytes) return std::move(bytes).error();
+    auto doc = json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+    const auto bad = [&](std::string_view why) {
+        return make_error(ErrorCode::ParseError, std::format("'{}': layer manifest {}", pack.file_path().string(), why));
+    };
+    if (!doc || !doc->is_object()) return bad("is not a JSON object");
+    LayerInfo info;
+    const std::string kind = (*doc)["kind"].as_string_or("");
+    if (kind == "patch") info.kind = LayerKind::Patch;
+    else if (kind == "dlc") info.kind = LayerKind::Dlc;
+    else return bad("has no kind \"patch\" or \"dlc\"");
+    info.name = (*doc)["name"].as_string_or("");
+    info.base = (*doc)["base"].as_string_or("");
+    if (info.kind == LayerKind::Patch && info.base.size() != 64) return bad("names no base pack");
+    if (const json::Value& r = (*doc)["removed"]; r.is_array()) {
+        for (const json::Value& v : r.as_array()) {
+            if (!v.is_string()) return bad("lists a removed entry that is not a string");
+            auto clean = fs::sanitize_relative(v.as_string_or(""));
+            if (!clean) return bad(std::format("lists an invalid removed entry: {}", clean.error().message));
+            info.removed.push_back(std::move(clean).value());
+        }
+    }
+    if (info.kind == LayerKind::Dlc && !info.removed.empty()) return bad("removes entries, which DLC cannot");
+    return std::optional<LayerInfo>(std::move(info));
+}
+
+Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind kind, std::string_view name,
+                               const fs::Path& out, const WriteOptions& options, const LayerExtras& extras) {
+    LayerStats st;
+    PackWriter w;
+    const auto skipped = [&](const std::string& p) {
+        return p == kLayerManifest || std::find(extras.skip.begin(), extras.skip.end(), p) != extras.skip.end();
+    };
+    for (const EntryInfo& e : target.entries()) {
+        if (skipped(e.path)) continue;
+        const EntryInfo* old = base.find(e.path);
+        auto bytes = target.read(e.path);
+        if (!bytes) return std::move(bytes).error();
+        if (old) {
+            bool same = old->size == e.size;
+            if (same && !(old->codec == e.codec && old->digest == e.digest && old->hash == e.hash)) {
+                auto before = base.read(e.path);
+                if (!before) return std::move(before).error();
+                same = *before == *bytes;
+            }
+            if (same) {
+                ++st.unchanged;
+                continue;
+            }
+            if (kind == LayerKind::Dlc)
+                return make_error(ErrorCode::InvalidArgument, std::format("DLC cannot change '{}', which the game pack already has; make a patch", e.path));
+            ++st.changed;
+        } else {
+            ++st.added;
+        }
+        if (auto a = w.add(e.path, *bytes); !a) return std::move(a).error();
+    }
+    json::Value removed = json::Value::array();
+    for (const EntryInfo& e : base.entries()) {
+        if (skipped(e.path) || target.contains(e.path)) continue;
+        if (kind == LayerKind::Dlc)
+            return make_error(ErrorCode::InvalidArgument, std::format("DLC cannot remove '{}' from the game pack; make a patch", e.path));
+        removed.as_array().push_back(e.path);
+        ++st.removed;
+    }
+    std::sort(removed.as_array().begin(), removed.as_array().end(),
+              [](const json::Value& a, const json::Value& b) { return a.as_string_or("") < b.as_string_or(""); });
+    json::Value manifest = json::Value::object();
+    manifest.set("kind", kind == LayerKind::Patch ? "patch" : "dlc");
+    manifest.set("name", std::string(name));
+    if (kind == LayerKind::Patch) {
+        manifest.set("base", content_id(base));
+        manifest.set("removed", std::move(removed));
+    }
+    for (const auto& [path, text] : extras.add)
+        if (auto a = w.add_text(path, text); !a) return std::move(a).error();
+    if (auto a = w.add_text(kLayerManifest, json::stringify(manifest)); !a) return std::move(a).error();
+    if (auto wr = w.write(out, options, &st.write); !wr) return std::move(wr).error();
+    return st;
 }
 
 } // namespace gamut::pack

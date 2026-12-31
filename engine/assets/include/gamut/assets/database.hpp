@@ -91,7 +91,10 @@ public:
     // Opens an exported game: records come from `.gamut/assets.index.json` (written by
     // index_json() at export time), nothing is scanned, imported or written, and cooked data is
     // read as-is. Works on loose folders and on packs mounted at `project_root` (fs::mount).
+    // Records of DLC packs (ADR-2451) come from `.gamut/assets.index.d/*.json` too, in file-name
+    // order; they may only add assets.
     [[nodiscard]] static Result<std::unique_ptr<AssetDatabase>> open_packaged(const fs::Path& project_root);
+    static constexpr std::string_view kExtraIndexFolder = "assets.index.d";
     [[nodiscard]] bool packaged() const noexcept { return packaged_; }
     // Serializes every record (uuid, path, kind, importer, settings) for open_packaged().
     [[nodiscard]] json::Value index_json() const;

@@ -868,4 +868,75 @@ Result<pack::OpenOptions> pack_open_options(const fs::Path& game_dir, std::strin
     return po;
 }
 
+Result<pack::LayerStats> write_game_layer(const pack::Pack& base, const pack::Pack& target, pack::LayerKind kind,
+                                          std::string_view name, const fs::Path& out, const pack::WriteOptions& options) {
+    pack::LayerExtras extras;
+    if (kind == pack::LayerKind::Dlc) {
+        constexpr std::string_view kIndex = ".gamut/assets.index.json";
+        const auto load = [&](const pack::Pack& p) -> Result<json::Value> {
+            auto bytes = p.read(kIndex, 64u << 20);
+            if (!bytes) return make_error(ErrorCode::NotFound, std::format("{} is not an exported game (no asset index)", p.file_path().string()));
+            return json::parse(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+        };
+        auto before = load(base);
+        if (!before) return std::move(before).error();
+        auto after = load(target);
+        if (!after) return std::move(after).error();
+        std::set<std::string> known;
+        for (const json::Value& a : (*before)["assets"].as_array()) known.insert(a["uuid"].as_string_or(""));
+        json::Value added = json::Value::array();
+        for (const json::Value& a : (*after)["assets"].as_array())
+            if (!known.contains(a["uuid"].as_string_or(""))) added.push(a);
+        std::set<std::string> still;
+        for (const json::Value& a : (*after)["assets"].as_array()) still.insert(a["uuid"].as_string_or(""));
+        for (const std::string& u : known)
+            if (!still.contains(u)) return make_error(ErrorCode::InvalidArgument, std::format("DLC cannot remove asset {} from the game; make a patch", u));
+        json::Value doc = json::Value::object();
+        doc.set("gamut_asset_index", 1);
+        doc.set("assets", std::move(added));
+        std::string file;
+        for (const char c : name.empty() ? std::string_view("dlc") : name)
+            file += std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ? c : '_';
+        extras.skip.emplace_back(kIndex);
+        extras.add.emplace_back(std::format(".gamut/{}/{}.json", assets::AssetDatabase::kExtraIndexFolder, file), json::stringify(doc, false));
+    }
+    return pack::write_layer(base, target, kind, name, out, options, extras);
+}
+
+Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, const pack::Pack& game,
+                                                    const pack::OpenOptions& options) {
+    std::vector<MountedLayer> out;
+    const std::string game_id = pack::content_id(game);
+    for (const std::string_view folder : {kDlcFolder, kPatchFolder}) {
+        const fs::Path dir = game_dir / std::string(folder);
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec)) continue;
+        std::vector<fs::Path> files;
+        for (const auto& e : std::filesystem::directory_iterator(dir, ec))
+            if (e.is_regular_file(ec) && e.path().extension() == ".vpak") files.push_back(e.path());
+        std::sort(files.begin(), files.end());
+        const pack::LayerKind want = folder == kDlcFolder ? pack::LayerKind::Dlc : pack::LayerKind::Patch;
+        for (const fs::Path& f : files) {
+            auto pk = pack::Pack::open(f, options);
+            if (!pk) return make_error(pk.error().code, std::format("{}: {}", f.string(), pk.error().message));
+            auto info = pack::read_layer(**pk);
+            if (!info) return std::move(info).error();
+            if (!*info)
+                return make_error(ErrorCode::InvalidArgument, std::format("{} is not a patch or DLC pack (make one with `gamut pack patch` or `gamut pack dlc`)", f.string()));
+            if ((*info)->kind != want)
+                return make_error(ErrorCode::InvalidArgument, std::format("{} is a {} pack in the {} folder", f.string(),
+                                                                          (*info)->kind == pack::LayerKind::Dlc ? "DLC" : "patch", folder));
+            MountedLayer m{f, std::move(**info), false};
+            if (m.info.kind == pack::LayerKind::Patch && m.info.base != game_id) {
+                GAMUT_LOG_WARN("player", "skipping patch {}: it was made for a different game.vpak", f.filename().string());
+                m.skipped = true;
+            } else {
+                fs::mount_layer(game_dir, std::move(pk).value(), m.info.removed);
+            }
+            out.push_back(std::move(m));
+        }
+    }
+    return out;
+}
+
 } // namespace gamut::player

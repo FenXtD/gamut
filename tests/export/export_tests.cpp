@@ -364,6 +364,91 @@ TEST_CASE("export: packs are compressed by default and can be signed (ADR-0154)"
     CHECK_FALSE(player::export_game(o).ok());
 }
 
+TEST_CASE("export: patches and DLC layer over a shipped game.vpak (ADR-2451)") {
+    TempDir tmp("gamut_export_layers");
+    const fs::Path src = make_project(tmp.path);
+    const fs::Path key_file = tmp.path / "game.key";
+    auto key = pack::generate_signing_key();
+    REQUIRE(key.ok());
+    REQUIRE(pack::save_signing_key(*key, key_file).ok());
+    player::ExportOptions o;
+    o.project = src;
+    o.include_player = false;
+    o.signing_key = key_file;
+    o.output = tmp.path / "v1";
+    REQUIRE(player::export_game(o).ok());
+    // Version 2 renames the game; the "DLC" build adds a texture and changes nothing else.
+    auto text = fs::read_text(src / "gamut.project");
+    REQUIRE(text.ok());
+    std::string v2 = *text;
+    const auto at = v2.find("Export Test!");
+    REQUIRE(at != std::string::npos);
+    v2.replace(at, 12, "Export Test 2");
+    REQUIRE(fs::write_text_atomic(src / "gamut.project", v2).ok());
+    o.output = tmp.path / "v2";
+    REQUIRE(player::export_game(o).ok());
+    REQUIRE(fs::write_text_atomic(src / "gamut.project", *text).ok());
+    auto png = render::encode_png(render::make_checker(16, 2, 0xff00ffffu, 0xff000000u));
+    REQUIRE(png.ok());
+    write_bytes(src / "assets" / "textures" / "dlc_banner.png", *png);
+    o.output = tmp.path / "dlc_build";
+    REQUIRE(player::export_game(o).ok());
+
+    const fs::Path game = tmp.path / "v1" / "game";
+    auto po = player::pack_open_options(game);
+    REQUIRE(po.ok());
+    auto base = pack::Pack::open(game / "game.vpak", *po);
+    REQUIRE(base.ok());
+    auto v2pack = pack::Pack::open(tmp.path / "v2" / "game" / "game.vpak", *po);
+    auto dlcpack = pack::Pack::open(tmp.path / "dlc_build" / "game" / "game.vpak", *po);
+    REQUIRE(v2pack.ok());
+    REQUIRE(dlcpack.ok());
+    pack::WriteOptions wo;
+    wo.signing_key = &*key;
+    std::filesystem::create_directories(game / "patches");
+    std::filesystem::create_directories(game / "dlc");
+    auto patch = player::write_game_layer(**base, **v2pack, pack::LayerKind::Patch, "1.0.1", game / "patches" / "001.vpak", wo);
+    REQUIRE_MESSAGE(patch.ok(), (patch.ok() ? "" : patch.error().message));
+    CHECK(patch->changed >= 1);
+    CHECK(patch->unchanged > patch->changed); // the patch is much smaller than the game
+    auto dlc = player::write_game_layer(**base, **dlcpack, pack::LayerKind::Dlc, "Banner", game / "dlc" / "banner.vpak", wo);
+    REQUIRE_MESSAGE(dlc.ok(), (dlc.ok() ? "" : dlc.error().message));
+    CHECK(dlc->added >= 1);
+    // A patch for another build of the game (v2 -> v1) is skipped, not applied.
+    REQUIRE(pack::write_layer(**v2pack, **base, pack::LayerKind::Patch, "stale", game / "patches" / "000_stale.vpak", wo).ok());
+
+    fs::mount(game, *base);
+    auto layers = player::mount_game_layers(game, **base, *po);
+    REQUIRE_MESSAGE(layers.ok(), (layers.ok() ? "" : layers.error().message));
+    REQUIRE(layers->size() == 3);
+    CHECK((*layers)[0].info.name == "Banner");
+    CHECK((*layers)[1].skipped);
+    CHECK_FALSE((*layers)[2].skipped);
+    auto proj = project::Project::open(game);
+    REQUIRE_MESSAGE(proj.ok(), (proj.ok() ? "" : proj.error().message));
+    CHECK(proj->settings().name == "Export Test 2");
+    // The DLC's asset records reach the packaged asset database next to the game's.
+    auto db = assets::AssetDatabase::open_packaged(game);
+    REQUIRE_MESSAGE(db.ok(), (db.ok() ? "" : db.error().message));
+    const auto* banner = (*db)->find_path("textures/dlc_banner.png");
+    REQUIRE(banner != nullptr);
+    CHECK(fs::exists((*db)->cooked_path(banner->uuid))); // its cooked texture comes from the DLC pack
+    CHECK((*db)->find_path("textures/logo.png") != nullptr);
+    fs::unmount(game);
+
+    // A signed game refuses unsigned layers; a plain pack in patches/ is an error.
+    REQUIRE(pack::write_layer(**base, **v2pack, pack::LayerKind::Patch, "unsigned", game / "patches" / "002.vpak").ok());
+    fs::mount(game, *base);
+    CHECK_FALSE(player::mount_game_layers(game, **base, *po).ok());
+    fs::unmount(game);
+    std::filesystem::remove(game / "patches" / "002.vpak");
+    std::filesystem::copy_file(game / "game.vpak", game / "patches" / "003.vpak");
+    fs::mount(game, *base);
+    auto plain = player::mount_game_layers(game, **base, *po);
+    REQUIRE_FALSE(plain.ok());
+    CHECK(plain.error().message.find("not a patch or DLC") != std::string::npos);
+}
+
 TEST_CASE("export: a project texture budget warns and names the largest assets (ADR-1648)") {
     TempDir tmp("gamut_export_texture_budget");
     const fs::Path src = make_project(tmp.path);
