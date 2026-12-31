@@ -424,7 +424,7 @@ TEST_CASE("parallel systems that touch undeclared components are reported once (
         for (int i = 0; i < 8; ++i) { const auto e = s.create("e" + std::to_string(i)); s.world().add<ParA>(e); s.world().add<ParB>(e); }
         Simulation sim; sim.jobs = js;
         sim.add_system("sneaky", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParA, ParB>([](ParA& a, const ParB& b) { a.v += b.v; }); }, par({}, {"ParA"}));
-        sim.add_system("honest", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParB>([](ParB& b) { b.v += 1; }); }, par({}, {"ParC"}));
+        sim.add_system("honest", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParB>([](const ParB& b) { (void)b.v; }); }, par({}, {"ParC"}));
         sim.add_system("clean", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParC>([](ParC& c) { c.v += 1; }); }, par({}, {"ParC"}));
         sim.add_system("serial", Phase::Update, [](Scene& sc, const FrameTime&) { sc.world().each<ParA, ParB>([](ParA&, ParB&) {}); });
         for (int f = 0; f < 5; ++f) sim.tick(s, 1.0f / 60.0f);
