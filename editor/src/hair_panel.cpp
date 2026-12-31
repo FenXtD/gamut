@@ -8,6 +8,7 @@
 #include "widgets.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/core/json.hpp"
+#include "gamut/groom/alembic.hpp"
 #include "gamut/groom/component.hpp"
 #include "gamut/groom/rig.hpp"
 #include "gamut/runtime/groom_access.hpp"
@@ -245,6 +246,73 @@ Result<std::string> Editor::save_hair_groom(Entity e, std::string path) {
     c.density_scale = 1.0f;
     c.width_scale = 1.0f;
     (void)set_hair(e, c, "Save Hair as Groom");
+    return path;
+}
+
+namespace {
+// A file name inside assets/ with ".vgroom" appended, or empty when it would leave the folder.
+std::string groom_asset_path(std::string path) {
+    std::replace(path.begin(), path.end(), '\\', '/');
+    while (path.starts_with("/")) path.erase(0, 1);
+    if (path.starts_with("assets/")) path.erase(0, 7);
+    if (path.empty() || path.find("..") != std::string::npos || path.find(':') != std::string::npos) return {};
+    if (!path.ends_with(".vgroom")) path += ".vgroom";
+    return path;
+}
+} // namespace
+
+Result<std::string> Editor::import_hair_alembic(Entity e, std::string abc, std::string path, float scale) {
+    Scene& s = active_scene();
+    auto* g = s.world().alive(e) ? s.world().get<groom::GroomComponent>(e) : nullptr;
+    if (!g) return make_error(ErrorCode::NotFound, "this object has no hair: add hair first");
+    if (!db_ || db_->packaged()) return make_error(ErrorCode::Unsupported, "open a project to import grooms");
+    if (play_state_ != PlayState::Editing) return make_error(ErrorCode::Unsupported, "stop playing to import a groom");
+    if (!(scale > 0.0f) || !std::isfinite(scale)) return make_error(ErrorCode::InvalidArgument, "the unit scale must be positive");
+    while (!abc.empty() && (abc.back() == ' ' || abc.back() == '"')) abc.pop_back();
+    while (!abc.empty() && (abc.front() == ' ' || abc.front() == '"')) abc.erase(0, 1);
+    if (abc.empty()) return make_error(ErrorCode::InvalidArgument, "give the Alembic (.abc) file to import");
+    fs::Path src(abc);
+    std::error_code ec;
+    if (!std::filesystem::exists(src, ec)) {
+        std::string rel = abc;
+        if (rel.starts_with("assets/")) rel.erase(0, 7);
+        src = db_->assets_dir() / fs::Path(rel);
+    }
+    if (!std::filesystem::is_regular_file(src, ec)) return make_error(ErrorCode::NotFound, "no Alembic file at " + abc);
+    if (path.empty()) path = "hair/" + lower(src.stem().string());
+    path = groom_asset_path(std::move(path));
+    if (path.empty()) return make_error(ErrorCode::InvalidArgument, "give a file name inside the project's assets folder");
+    auto bytes = fs::read_binary(src);
+    if (!bytes) return std::move(bytes).error();
+    groom::AlembicImport options;
+    options.scale = scale;
+    auto imported = groom::import_alembic_groom(*bytes, options, nullptr, src.stem().string());
+    if (!imported) return std::move(imported).error();
+    groom::GroomComponent c = *g;
+    if (c.surface == groom::GroomSurface::Head) {
+        // The file's roots sit on the character's head wherever the DCC scene put it; the
+        // procedural head is a sphere at the entity's origin. Move the roots' fitted sphere
+        // there and size the head to it, so the guides re-root on the scalp (ADR-1929).
+        std::vector<math::Vec3> roots;
+        for (const groom::Layer& l : imported->layers)
+            for (const groom::Guide& gd : l.guides) roots.push_back(gd.root);
+        const groom::Sphere fit = groom::fit_sphere(roots);
+        for (groom::Layer& l : imported->layers)
+            for (groom::Guide& gd : l.guides) {
+                gd.root = gd.root - fit.centre;
+                for (math::Vec3& p : gd.points) p = p - fit.centre;
+            }
+        if (fit.radius >= 0.05f && fit.radius <= 0.3f) c.head_radius = fit.radius;
+    }
+    const fs::Path file = db_->assets_dir() / fs::Path(path);
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (auto st = fs::write_text_atomic(file, json::stringify(groom::to_json(*imported))); !st) return st.error();
+    (void)db_->refresh();
+    c.asset = path;
+    c.density_scale = 1.0f;
+    c.width_scale = 1.0f;
+    (void)set_hair(e, c, "Import Alembic Groom");
+    hair_cache_.valid = false;
     return path;
 }
 
@@ -632,6 +700,22 @@ void Editor::draw_hair_panel() {
             hair_save_path_.clear();
         }
         if (c.surface == groom::GroomSurface::Mesh) kit::tooltip("Saves the hair the viewport grew on the mesh, in the mesh's space");
+        // ADR-1936: bring in a groom from Maya XGen, Houdini, Ornatrix or Yeti.
+        ImGui::TextDisabled("Or import an Alembic groom (.abc) exported from your groom tool.");
+        char abc[260]{};
+        hair_abc_path_.copy(abc, sizeof(abc) - 1);
+        ImGui::SetNextItemWidth(-90);
+        if (ImGui::InputTextWithHint("##hair_abc", "path to .abc", abc, sizeof(abc))) hair_abc_path_ = abc;
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Import")) {
+            if (auto done = import_hair_alembic(e, hair_abc_path_, {}, hair_abc_metres_ ? 1.0f : 0.01f))
+                notify("Imported the groom to " + *done);
+            else
+                notify("Could not import the groom: " + done.error().message, true);
+        }
+        kit::tooltip("Converts the file's curves to a groom file in assets/hair; its guides keep their shapes");
+        ImGui::Checkbox("File is in metres", &hair_abc_metres_);
+        kit::tooltip("Maya, Houdini and Unreal grooms are usually in centimetres");
     }
     ImGui::PopTextWrapPos();
     if (auto* now = w.get<groom::GroomComponent>(e)) c = *now;

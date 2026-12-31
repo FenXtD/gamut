@@ -2313,6 +2313,69 @@ TEST_CASE("editor: Hair panel saves hair grown on a character mesh, in mesh spac
     CHECK(s.world().get<groom::GroomComponent>(body)->density_scale == doctest::Approx(0.5f));
 }
 
+TEST_CASE("editor: Hair panel imports an Alembic groom onto the head (ADR-1936)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "HairAbc", "HairAbc", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity head = s.create("Head");
+    const std::string abc = std::string(GAMUT_SOURCE_DIR) + "/tests/data/groom/alembic_linear_guides.abc";
+    CHECK_FALSE(ed.import_hair_alembic(head, abc).ok()); // no hair yet
+    REQUIRE(ed.add_hair(head, editor::HairLook::Short) == head);
+    const std::uint32_t grown = ed.hair_report(head).total.strands;
+
+    auto done = ed.import_hair_alembic(head, "\"" + abc + "\"");
+    REQUIRE(done.ok());
+    CHECK(*done == "hair/alembic_linear_guides.vgroom");
+    const auto* g = s.world().get<groom::GroomComponent>(head);
+    CHECK(g->asset == *done);
+    const assets::AssetRecord* rec = ed.assets()->find_path(*done);
+    REQUIRE(rec != nullptr);
+    CHECK(rec->kind == assets::AssetKind::Groom);
+    auto file = groom::parse_groom(*fs::read_text(ed.assets()->source_path(*rec)));
+    REQUIRE(file.ok());
+    REQUIRE(file->layers.size() == 2);
+    // The file's head sat 1.5 m up; its roots now ring the procedural head's centre.
+    groom::Sphere roots_fit;
+    {
+        std::vector<math::Vec3> roots;
+        for (const auto& l : file->layers)
+            for (const auto& gd : l.guides) roots.push_back(gd.root);
+        roots_fit = groom::fit_sphere(roots);
+    }
+    MESSAGE("roots centre " << roots_fit.centre.x << " " << roots_fit.centre.y << " " << roots_fit.centre.z
+                            << ", radius " << roots_fit.radius << ", head radius " << g->head_radius);
+    CHECK(math::length(roots_fit.centre) < 1e-4f);
+    CHECK(g->head_radius == doctest::Approx(roots_fit.radius).epsilon(1e-4));
+    const auto& report = ed.hair_report(head);
+    MESSAGE("strands: grown " << grown << ", imported " << report.total.strands);
+    CHECK(report.total.strands == 220); // the file's 2 x 110 authored strands
+    CHECK(report.warnings.empty());
+
+    // A project-relative path; metres; errors; undo.
+    REQUIRE(std::filesystem::copy_file(abc, ed.assets()->assets_dir() / "curly.abc"));
+    ed.undo();
+    CHECK(s.world().get<groom::GroomComponent>(head)->asset.empty());
+    auto rel = ed.import_hair_alembic(head, "assets/curly.abc", "hair/curly_m", 1.0f);
+    CHECK(rel.ok());
+    if (rel) CHECK(*rel == "hair/curly_m.vgroom");
+    ed.undo();
+    CHECK_FALSE(ed.import_hair_alembic(head, "missing.abc").ok());
+    CHECK_FALSE(ed.import_hair_alembic(head, abc, "../outside").ok());
+    CHECK_FALSE(ed.import_hair_alembic(head, abc, {}, 0.0f).ok());
+    const fs::Path junk = ed.assets()->assets_dir() / "junk.abc";
+    REQUIRE(fs::write_text_atomic(junk, "not an alembic file").ok());
+    CHECK_FALSE(ed.import_hair_alembic(head, junk.string()).ok());
+    CHECK(s.world().get<groom::GroomComponent>(head)->asset.empty());
+
+    ed.show_panel(editor::Panel::Hair);
+    ed.select(head);
+    h.frames(2);
+}
+
 TEST_CASE("editor: Hair panel keys hair joints into the groom file with undo (ADR-1933)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

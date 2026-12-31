@@ -2342,6 +2342,13 @@ public:
     // mesh (surface Mesh, ADR-1934) saves the groom the viewport grew on the skinned surface, in
     // mesh space, so it fails until the viewport has drawn that hair.
     Result<std::string> save_hair_groom(scene::Entity e, std::string path);
+    // ADR-1936: converts the Alembic groom `abc` (a file path, or a path inside the project's
+    // assets folder) to the .vgroom `path` (relative to assets/, ".vgroom" added; empty uses
+    // "hair/<file stem>.vgroom") and points `e`'s Groom at it as one undo step. `scale` turns file
+    // units into metres (0.01 for centimetres). On surface Head the roots' fitted sphere is moved to
+    // the procedural head (and head_radius set to it); on surface Mesh the roots stay in the file's
+    // space, which must be the mesh's.
+    Result<std::string> import_hair_alembic(scene::Entity e, std::string abc, std::string path = {}, float scale = 0.01f);
     // ADR-1933: keyframing the hair rig stored in the groom file `e` draws. Each edit rewrites
     // the .vgroom (which reloads live) as one undo step; undo writes the file back as it was.
     // `layer` indexes the file's layers. hair_file_rig lists every layer's joints and clips.
@@ -4122,6 +4129,8 @@ private:
     };
     HairCache hair_cache_;
     std::string hair_save_path_; // Hair panel: where "Save groom" writes (ADR-1930)
+    std::string hair_abc_path_;  // Hair panel: the Alembic file "Import" converts (ADR-1936)
+    bool hair_abc_metres_{false}; // Hair panel: the Alembic file is in metres, not centimetres
     // Hair panel keyframing (ADR-1933): the layer, clip, time and joint being keyed.
     struct HairKeying {
         int layer{0};

@@ -18442,6 +18442,44 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1936: Studio imports Alembic grooms onto the head
+
+**Status:** Accepted
+
+**Context:** ADR-1935 made Alembic grooms readable, but only through `gamut groom-import`, and its output keeps the file's roots where the DCC scene put them. A character standing at the origin has its scalp about 1.5 m up, while a Groom on surface Head draws on a procedural sphere at its entity's origin. So the converted file landed far from the head and its guides re-rooted badly. Unreal imports a groom by dropping the `.abc` into the content browser, with import options such as scale and rotation for the file's space ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)). Studio had no import at all.
+
+**Decision:** `Editor::import_hair_alembic(entity, abc, path, scale)`:
+- Reads an `.abc` from any file path or from the project's assets folder, with quotes from a pasted path trimmed.
+- Converts it with `import_alembic_groom`.
+- Writes `assets/hair/<file stem>.vgroom`, or the given name.
+- Points the selected Groom at the file, with density and width scales reset to 1, as one undo step.
+
+On surface Head the roots' least-squares sphere (`fit_sphere`) is moved to the origin, and `head_radius` takes its radius when that is between 5 and 30 cm. The procedural head then matches the groom's scalp, and the guides re-root onto it without moving more than the fit's error. On surface Mesh the roots stay in the file's space, which is the character mesh's when both are exported from the same DCC scene.
+
+The Hair panel's Groom file section has an `.abc` path field with Import and a "File is in metres" box. The default is centimetres, as in Maya, Houdini and Unreal.
+
+**Alternatives considered:**
+- Recognising `.abc` as an asset kind that converts automatically: grooms and animation caches share the extension, and Gamut cannot tell a groom from a cache without reading every curve object. An explicit import on the Hair panel says what the file is for.
+- Translating by the roots' centroid: a scalp cap's centroid sits above the head's centre, so the hair would sink into the sphere by most of its radius. The sphere fit puts the cap back on the surface. (For a flat ring the fit is singular and falls back to the centroid, which is then exact.)
+- Leaving placement to the user: a groom 1.5 m off its head reroots to the wrong triangles before the user can move it.
+
+**Evidence:** The new test is "editor: Hair panel imports an Alembic groom onto the head (ADR-1936)". It imports `tests/data/groom/alembic_linear_guides.abc` (written by reference Alembic, its head 1.5 m up) onto a head that grew 32,707 strands from the Short look:
+- The file is `hair/alembic_linear_guides.vgroom`, with 2 layers.
+- The roots' sphere centre is at (7e-10, 0, -1e-9) m, radius 0.1 m, and `head_radius` is 0.1.
+- The Groom draws 220 strands with no warnings, exactly the file's 2 x 110 authored strands.
+
+The test also covers:
+- An assets-relative path imports in metres under a given name.
+- Errors leave the component unchanged: no hair, a missing file, a path outside the project, scale 0, and a text file named `.abc`.
+- Undo restores grown hair, and the panel draws.
+
+All 6 Studio hair cases pass (231 assertions).
+
+**Consequences:**
+- A DCC groom reaches a Studio character in one step.
+- On the procedural head, the import changes the head's size to the groom's. A groom for a mesh must match the mesh's space; no binding asset fits it to a different head yet.
+- Only the file's guides and strand count are kept, as in ADR-1935.
+
 ### ADR-1935: Alembic groom import without an Alembic dependency
 
 **Status:** Accepted
