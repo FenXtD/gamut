@@ -40,6 +40,11 @@ inline constexpr float kReferenceSubstepRate = 120.0f;
 struct RodSettings {
     math::Vec3 gravity{0, -9.81f, 0};
     math::Vec3 wind{0, 0, 0}; // m/s
+    // Gusts and eddies as SimSettings' (ADR-1913): per-guide gusting 0..1, and eddies of RMS
+    // `wind_eddy` x the wind speed up to `wind_eddy_scale` metres across (wind_at).
+    float wind_turbulence{0.0f};
+    float wind_eddy{0.0f};
+    float wind_eddy_scale{0.35f};
     // Material. Human hair keratin: Young's modulus 2-5 GPa (Robbins, Chemical and Physical
     // Behavior of Human Hair, 5th ed.), shear modulus about 1 GPa, density 1.3 g/cm^3.
     float young_modulus{3.5e9f};  // Pa: stretch and bend
@@ -321,6 +326,7 @@ private:
     // next rod step restarts from them at rest.
     RodHolder rods_;
     bool rods_live_{false};
+    float rod_clock_{0}; // simulated time since the rods' last hair-hair pass (ADR-1913)
     std::vector<math::Vec3> normal_; // per guide root normal, groom space
     float rod_width_{0}, rod_tip_{1};  // the layer's root width (m) and tip / root
     [[nodiscard]] RodSettings rod_settings(const SimSettings& s) const;

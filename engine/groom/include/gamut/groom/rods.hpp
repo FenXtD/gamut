@@ -74,6 +74,11 @@ public:
     [[nodiscard]] std::span<const math::Quat> frames() const noexcept { return q_; }
     // World-space point velocities after the last step (m/s), guide-major.
     [[nodiscard]] std::span<const math::Vec3> velocities() const noexcept { return vel_; }
+    // Replaces the free points' positions and velocities (world space, guide-major, as
+    // positions()) with ones changed outside the rod, such as GuideSim's hair-hair friction and
+    // volume (ADR-1913). Held points and the frames are kept; the next step's solve realigns the
+    // frames to the moved points. Spans of another size are ignored.
+    void set_state(std::span<const math::Vec3> positions, std::span<const math::Vec3> velocities) noexcept;
     [[nodiscard]] std::uint32_t guide_count() const noexcept { return guides_; }
     [[nodiscard]] std::uint32_t points_per_guide() const noexcept { return per_; }
     [[nodiscard]] const RodStats& stats() const noexcept { return stats_; }
@@ -82,7 +87,7 @@ public:
     [[nodiscard]] double kinetic_energy() const noexcept;
 
 private:
-    void substep(float h, const RodSettings& s, float a0, float a1, std::span<const Sphere> spheres, std::span<const Capsule> capsules,
+    void substep(float h, float now, const RodSettings& s, float a0, float a1, std::span<const Sphere> spheres, std::span<const Capsule> capsules,
                  std::size_t g0, std::size_t g1);
     [[nodiscard]] const Attachment& from_of(std::size_t g) const noexcept { return from_[from_.size() == 1 ? 0 : g]; }
     [[nodiscard]] const Attachment& to_of(std::size_t g) const noexcept { return at_[at_.size() == 1 ? 0 : g]; }
@@ -109,6 +114,8 @@ private:
     const DistanceField* field_{nullptr};
     Attachment field_at_{};
     bool has_at_{false};
+    float time_{0};                    // simulated seconds (the wind's gusts and eddies)
+    std::vector<float> phase_;         // per guide gust phase, as GuideSim's
     RodStats stats_{};
 };
 

@@ -190,6 +190,9 @@ void RodSim::reset(const Layer& layer, std::span<const Attachment> roots) {
     if (per_ < 2) guides_ = 0, per_ = 0;
     const std::size_t segs = per_ ? per_ - 1 : 0;
     rest_.clear(), rest_q_.clear(), darboux_.clear(), rest_len_.clear(), tie_.clear();
+    time_ = 0;
+    phase_.assign(guides_, 0.0f);
+    for (std::uint32_t g = 0; g < guides_; ++g) phase_[g] = static_cast<float>((g * 2654435761u) >> 8) * (6.2831853f / 16777216.0f);
     rest_.reserve(std::size_t(guides_) * per_);
     for (std::uint32_t g = 0; g < guides_; ++g) {
         const Guide& gd = layer.guides[g];
@@ -322,12 +325,14 @@ void RodSim::step(float dt, std::span<const Attachment> roots, const RodSettings
     const float h = dt / float(n);
     for (std::uint32_t k = 0; k < n; ++k) {
         const float a0 = float(k) / float(n), a1 = float(k + 1) / float(n);
-        auto run = [&](std::size_t g0, std::size_t g1) { substep(h, s, a0, a1, spheres, capsules, g0, g1); };
+        const float t = time_ + h * float(k + 1);
+        auto run = [&](std::size_t g0, std::size_t g1) { substep(h, t, s, a0, a1, spheres, capsules, g0, g1); };
         if (jobs && guides_ >= 64)
             jobs->parallel_for(0, guides_, 32, run);
         else
             run(0, guides_);
     }
+    time_ += dt;
     // Stats.
     const std::size_t segs = per_ - 1;
     stats_.substeps = n;
@@ -358,7 +363,7 @@ void RodSim::step(float dt, std::span<const Attachment> roots, const RodSettings
     stats_.max_bend_error = bend;
 }
 
-void RodSim::substep(float h, const RodSettings& s, float a0, float a1, std::span<const Sphere> spheres, std::span<const Capsule> capsules,
+void RodSim::substep(float h, float now, const RodSettings& s, float a0, float a1, std::span<const Sphere> spheres, std::span<const Capsule> capsules,
                      std::size_t g0, std::size_t g1) {
     (void)a0;
     const std::size_t segs = per_ - 1;
@@ -370,6 +375,13 @@ void RodSim::substep(float h, const RodSettings& s, float a0, float a1, std::spa
     const float fric = std::clamp(s.friction, 0.0f, 1.0f);
     const float ih2 = 1.0f / (h * h);
     const std::uint32_t iters = std::max(s.iterations, 1u);
+    // Wind: per-guide gusts and the eddy field, as GuideSim (ADR-1913).
+    const bool windy = math::dot(s.wind, s.wind) > 0;
+    const bool gusty = windy && s.wind_turbulence > 0 && phase_.size() == guides_;
+    const bool eddies = windy && s.wind_eddy > 0 && s.wind_eddy_scale > 0;
+    SimSettings air;
+    air.wind = s.wind, air.wind_eddy = s.wind_eddy, air.wind_eddy_scale = s.wind_eddy_scale;
+    const Vec3 side = windy ? math::cross(unit(s.wind), Vec3{0, 1, 0}) : Vec3{};
     for (std::size_t g = g0; g < g1; ++g) {
         const Attachment to = blend(from_of(g), to_of(g), a1);
         const std::size_t pb = g * per_, sb = g * segs;
@@ -387,13 +399,20 @@ void RodSim::substep(float h, const RodSettings& s, float a0, float a1, std::spa
         for (std::uint32_t j = 0; j <= tie; ++j) x[j] = xp[j] = place(to, rest_[pb + j]), v[j] = {};
         const std::size_t clamp_segs = std::max<std::size_t>(1, tie);
         for (std::size_t i = 0; i < clamp_segs && i < segs; ++i) q[i] = qp[i] = math::normalize(to.rotation * rest_q_[sb + i]), om[i] = {};
+        Vec3 gust = s.wind;
+        if (gusty) {
+            const float ph = phase_[g];
+            const float gm = 1.0f + s.wind_turbulence * (0.6f * std::sin(1.7f * now + ph) + 0.4f * std::sin(4.3f * now + 2.1f * ph));
+            gust = s.wind * gm + side * (len(s.wind) * s.wind_turbulence * 0.3f * std::sin(2.9f * now + 1.3f * ph));
+        }
         // Predict.
         for (std::uint32_t j = tie + 1; j < per_; ++j) {
             // Damping and drag act on the motion carried in, then gravity is added: damping the
             // gravity increment too would carry only part of the weight at rest (statics off by
             // the per-substep damping, 8% at the defaults).
             Vec3 vj = v[j] * keep;
-            vj = vj + (s.wind - vj) * drag;
+            const Vec3 wj = eddies ? gust + (wind_at(air, x[j], now) - s.wind) : gust;
+            vj = vj + (wj - vj) * drag;
             vj = vj + s.gravity * h;
             const float sp = len(vj);
             if (sp > vmax) vj = vj * (vmax / sp);
@@ -604,6 +623,15 @@ void RodSim::substep(float h, const RodSettings& s, float a0, float a1, std::spa
                 om[i - 1] = mean + (om[i - 1] - mean) * bend_keep;
             }
     }
+}
+
+void RodSim::set_state(std::span<const Vec3> positions, std::span<const Vec3> velocities) noexcept {
+    if (positions.size() != pos_.size() || velocities.size() != vel_.size()) return;
+    for (std::size_t g = 0; g < guides_; ++g)
+        for (std::size_t j = std::size_t(tie_[g]) + 1; j < per_; ++j) {
+            const std::size_t i = g * per_ + j;
+            pos_[i] = positions[i], vel_[i] = velocities[i];
+        }
 }
 
 float RodSim::settle_rest(const RodSettings& s) {

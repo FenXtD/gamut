@@ -18442,6 +18442,27 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1913: Hair-hair friction, volume, gusts and eddies for Cosserat rods
+
+**Status:** Accepted
+
+**Context:** With ADR-1912 the `Groom` component can run Cosserat rods, but only the guide solver had hair-hair interaction (grid friction and volume, ADR-1111 and ADR-1129) and turbulent wind (per-guide gusts and the eddy field of ADR-1126). With steady wind only, rods blown by the wind moved in lockstep, and nothing kept a blown scalp from packing.
+
+**Decision:**
+- `GuideSim` runs its grid pass (`interact`) on the rods' mirrored state once per 1/60 s of simulated time, as the guide solver does. The mirror holds prev = pos - v h, so pos - prev is the per-substep motion the pass expects. The changed positions and velocities go back through `RodSim::set_state`, which replaces free points only; the frames are realigned by the next solve.
+- `RodSettings::wind_turbulence`, `wind_eddy` and `wind_eddy_scale` give rods the guide solver's wind. Each guide gusts with the same hashed phase as in `GuideSim`, and each point adds `wind_at` at the substep's time. `RodSim` keeps its own simulated time. `GuideSim` passes its settings through; `RodSim` used directly defaults to steady wind as before.
+
+**Alternatives considered:** Friction applied as a position-level coupling (moving each point toward the local mean displacement) would make rods stick into bundles. It changes the rods' statics, so styled hair would no longer be the equilibrium of ADR-1912. A separate rod-to-rod contact solve, as in research rod solvers, is the eventual answer for self-collision but costs a broad phase per substep.
+
+**Evidence:** tests/groom/groom_rod_tests.cpp, on the default scalp with the procedural head's field:
+- Volume: in 6 m/s steady wind with gravity sag, the 1 cm packing rises to x1.138 of rest without volume and x1.107 with `volume = 1` (a 23% smaller excess), with stretch at most 2.0% and every point slower than 2.2 mm/s after 4 s.
+- Gusts: per-guide gusts and eddies (RMS 0.5) move points up to 10.0 and 8.0 mm from the steady-wind pose after 1 s, deterministically.
+- Friction: in a fully gusting 5 m/s wind, `hair_friction = 1` lowers the neighbouring tips' relative speed from 0.01398 to 0.01382 m/s (1.1%) and the tip speed from 0.01066 to 0.01056 m/s. At real hair stiffness the rods answer gusts quasi-statically, so smoothing their velocities changes little; it only takes motion out.
+
+All 122 `gamut_groom_tests` cases pass.
+
+**Consequences:** Rods now have every hair-hair and wind feature of the guide solver except opt-in wisp self-collision (ADR-1497). Grid friction is weak on stiff rods; bundles that stick need position-level contact. Volume pushes move points without moving frames, so rods stretch by up to about 2% where it acts.
+
 ### ADR-1912: Cosserat rods in the Groom component, sag-free rods and the procedural head's distance field
 
 **Status:** Accepted

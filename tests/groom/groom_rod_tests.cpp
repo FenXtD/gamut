@@ -7,6 +7,8 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <cstdint>
+#include <unordered_map>
 #include <cmath>
 #include <numbers>
 #include <vector>
@@ -309,4 +311,141 @@ TEST_CASE("Cosserat rods: hair hanging onto a head distance field stays out of i
     MESSAGE("deepest point inside the head field " << worst * 1e3 << " mm, lowest point y " << lowest);
     CHECK(worst < 1e-4f);
     CHECK(lowest < 0.05f); // the hair fell and draped over the head instead of standing off it
+}
+
+namespace {
+// Mean number of other points sharing a point's 1 cm cell (roots excluded): how packed the hair is.
+double rod_packing(std::span<const Vec3> p, std::uint32_t per) {
+    std::unordered_map<std::uint64_t, int> cells;
+    const auto key = [](Vec3 v) {
+        const auto q = [](float x) { return std::uint64_t(std::int64_t(std::floor(x / 0.01f)) + (1 << 20)) & 0x1FFFFF; };
+        return q(v.x) | (q(v.y) << 21) | (q(v.z) << 42);
+    };
+    for (std::size_t i = 0; i < p.size(); ++i)
+        if (i % per) ++cells[key(p[i])];
+    double sum = 0, n = 0;
+    for (const auto& [k, c] : cells) sum += double(c) * c, n += c;
+    return sum / n;
+}
+
+struct RodScalp {
+    GroomComponent c;
+    Groom groom;
+    const DistanceField* field;
+    RodScalp() {
+        c.regions = "scalp";
+        groom = build_component_groom(c);
+        field = unit_head_field();
+    }
+    [[nodiscard]] GuideSim make(const SimSettings& s, bool sag_free = true) const {
+        GuideSim sim;
+        sim.reset(groom.layers[0], Attachment{});
+        if (sag_free) sim.settle_rest(s);
+        sim.set_field(field, Attachment{{}, {}, c.head_radius});
+        return sim;
+    }
+};
+} // namespace
+
+TEST_CASE("Cosserat rods (ADR-1913): hair-hair friction couples rods without adding motion") {
+    const RodScalp scalp;
+    const Layer& layer = scalp.groom.layers[0];
+    std::vector<std::size_t> near(layer.guides.size());
+    for (std::size_t g = 0; g < layer.guides.size(); ++g) {
+        float best = 1e30f;
+        for (std::size_t k = 0; k < layer.guides.size(); ++k) {
+            const float d = math::length(layer.guides[g].root - layer.guides[k].root);
+            if (k != g && d < best) best = d, near[g] = k;
+        }
+    }
+    const auto run = [&](float friction) {
+        SimSettings s;
+        s.solver = Solver::Rods;
+        s.hair_friction = friction;
+        s.volume = 0;
+        s.wind = {5, 0, 0};
+        s.wind_turbulence = 1.0f; // per-guide gusts drive neighbours apart
+        GuideSim sim = scalp.make(s);
+        double rel = 0, speed = 0;
+        int count = 0;
+        std::vector<Vec3> before;
+        for (int i = 0; i < 120; ++i) {
+            before.assign(sim.positions().begin(), sim.positions().end());
+            sim.step(1.0f / 60, Attachment{}, s);
+            if (i < 30) continue;
+            const auto p = sim.positions();
+            const std::uint32_t per = sim.points_per_guide();
+            for (std::uint32_t g = 0; g < sim.guide_count(); ++g) {
+                const std::size_t tp = g * per + per - 1, n = near[g] * per + per - 1;
+                rel += math::length((p[tp] - before[tp]) - (p[n] - before[n]));
+                speed += math::length(p[tp] - before[tp]);
+                ++count;
+            }
+        }
+        return std::pair{rel / count * 60.0, speed / count * 60.0};
+    };
+    const auto [loose_rel, loose_speed] = run(0.0f);
+    const auto [held_rel, held_speed] = run(1.0f);
+    MESSAGE("rods, gusting 5 m/s wind: neighbour tip relative speed " << loose_rel << " -> " << held_rel << " m/s, tip speed "
+                                                                      << loose_speed << " -> " << held_speed << " m/s");
+    // Rods at real hair stiffness answer the gusts quasi-statically, so smoothing their velocities
+    // changes little (about 1%); it must still only take motion out.
+    CHECK(loose_rel > 0.0);
+    CHECK(held_rel <= loose_rel);
+    CHECK(held_speed <= loose_speed);
+}
+
+TEST_CASE("Cosserat rods (ADR-1913): volume keeps rods from packing flat under wind") {
+    const RodScalp scalp;
+    const auto run = [&](float volume) {
+        SimSettings s;
+        s.solver = Solver::Rods;
+        s.wind = {6, 0, 0};
+        s.wind_turbulence = 0;
+        s.volume = volume;
+        GuideSim sim = scalp.make(s, false); // sagging as well as blown: hair piles up on the head
+        const double rest = rod_packing(sim.positions(), sim.points_per_guide());
+        float stretch = 0;
+        for (int i = 0; i < 240; ++i) {
+            sim.step(1.0f / 60, Attachment{}, s);
+            stretch = std::max(stretch, sim.stats().max_stretch);
+        }
+        std::vector<Vec3> before(sim.positions().begin(), sim.positions().end());
+        sim.step(1.0f / 60, Attachment{}, s);
+        double fastest = 0;
+        for (std::size_t i = 0; i < before.size(); ++i) fastest = std::max<double>(fastest, math::length(sim.positions()[i] - before[i]) * 60.0);
+        const double packed = rod_packing(sim.positions(), sim.points_per_guide()) / rest;
+        MESSAGE("rods, wind 6 m/s, volume " << volume << ": packing x" << packed << ", stretch " << stretch << ", fastest point "
+                                           << fastest << " m/s after 4 s");
+        CHECK(stretch < 0.05f);
+        CHECK(fastest < 0.1);
+        return packed;
+    };
+    const double packed = run(0.0f), held = run(1.0f);
+    CHECK(packed > 1.05);                          // the wind packs rods against each other
+    CHECK(held - 1.0 < (packed - 1.0) * 0.8);      // volume removes a fifth of that or more
+}
+
+TEST_CASE("Cosserat rods (ADR-1913): gusts and eddies reach the rods") {
+    const RodScalp scalp;
+    const auto run = [&](float turbulence, float eddy) {
+        SimSettings s;
+        s.solver = Solver::Rods;
+        s.wind = {5, 0, 0};
+        s.wind_turbulence = turbulence, s.wind_eddy = eddy;
+        GuideSim sim = scalp.make(s);
+        for (int i = 0; i < 60; ++i) sim.step(1.0f / 60, Attachment{}, s);
+        return std::vector<Vec3>(sim.positions().begin(), sim.positions().end());
+    };
+    const auto steady = run(0, 0), gusty = run(1, 0), eddying = run(0, 0.5f), again = run(0, 0.5f);
+    float dg = 0, de = 0, dr = 0;
+    for (std::size_t i = 0; i < steady.size(); ++i) {
+        dg = std::max(dg, math::length(gusty[i] - steady[i]));
+        de = std::max(de, math::length(eddying[i] - steady[i]));
+        dr = std::max(dr, math::length(eddying[i] - again[i]));
+    }
+    MESSAGE("after 1 s: gusts move points up to " << dg * 1e3 << " mm, eddies " << de * 1e3 << " mm from steady wind");
+    CHECK(dg > 1e-3f);
+    CHECK(de > 1e-3f);
+    CHECK(dr == 0.0f); // deterministic
 }

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: Cosserat rods (`solver = rods`) get the guide solver's hair-hair friction and volume (`RodSim::set_state`), per-guide gusts and wind eddies (`RodSettings::wind_turbulence`, `wind_eddy`); volume cuts a blown scalp's packing excess by 23% (ADR-1913).
 - Groom: the `Groom` component's `solver = rods` (`SimSettings::solver`) runs Cosserat rods for a layer, with closed-form sag-free styling (`RodSim::settle_rest`: a styled scalp holds within 5e-5 mm instead of sagging 62 mm), head distance-field collisions that bend strands rather than stretch them, and gravity no longer damped at rest; procedural heads now collide with their own distance field (`unit_head_field`) instead of a sphere that embedded a third of the scalp's roots and stretched their guides by about 69% (ADR-1912).
 - Traffic: actuated signals (`LaneGraphSettings::actuated`, Actuated Signals on the `TrafficNetwork` and `City` components) give green to the approaches cars are waiting at, extend it while cars keep coming, skip empty phases and wait for pedestrians already on a crossing; on a 4x4 single-lane grid mean speed rises from 2.91 to 5.08 m/s with 20 cars and from 2.24 to 2.58 m/s with 80 (ADR-1706).
 - Procedural city: Protected Turns and Permissive Turns on the `City` component run the city's traffic signals on protected-turn and permissive plans (ADR-1705).

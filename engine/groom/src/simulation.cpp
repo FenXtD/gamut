@@ -369,6 +369,7 @@ void GuideSim::reset(const Layer& layer, std::span<const Attachment> roots) {
     rod_width_ = layer.style.root_width;
     rod_tip_ = layer.style.root_width > 0 ? std::clamp(layer.style.tip_width / layer.style.root_width, 0.05f, 1.0f) : 1.0f;
     rods_.p.reset();
+    rod_clock_ = 0;
     rods_live_ = false;
     leader_.assign(guides_, kNoLeader);
     followers_.clear();
@@ -608,6 +609,7 @@ RodSettings GuideSim::rod_settings(const SimSettings& s) const {
     RodSettings r = s.rods;
     r.gravity = s.gravity;
     r.wind = s.wind;
+    r.wind_turbulence = s.wind_turbulence, r.wind_eddy = s.wind_eddy, r.wind_eddy_scale = s.wind_eddy_scale;
     r.drag = s.drag;
     r.damping = s.damping;
     r.collision_margin = s.collision_margin;
@@ -646,6 +648,22 @@ void GuideSim::step_rods(float dt, std::span<const Attachment> roots, const SimS
     RodSim& r = *rods_.p;
     const RodSettings rs = rod_settings(s);
     if (!rods_live_) r.snap(at_), rods_live_ = true; // from the pose the guides were last put in, at rest
+    // Hair-hair friction and volume (ADR-1913): the guide solver's grid pass on the rods' state,
+    // once per 1/60 s of simulated time as there, handed back as positions and velocities. The
+    // mirror holds prev = pos - v h, so pos - prev is the per-substep motion the pass expects.
+    if (s.hair_friction > 0 || s.volume > 0) {
+        rod_clock_ += dt;
+        if (rod_clock_ >= 1.0f / 60.0f - 1e-5f) {
+            rod_clock_ = std::fmod(rod_clock_, 1.0f / 60.0f);
+            if (rod_clock_ > 1.0f / 60.0f - 1e-5f) rod_clock_ = 0;
+            const float hh = 1.0f / (60.0f * float(std::max(rs.substeps, 1u)));
+            interact(1.0f / 60.0f, s, jobs);
+            thread_local std::vector<Vec3> vel;
+            vel.resize(pos_.size());
+            for (std::size_t i = 0; i < pos_.size(); ++i) vel[i] = (pos_[i] - prev_[i]) * (1.0f / hh);
+            r.set_state(pos_, vel);
+        }
+    }
     from_ = at_;
     at_.assign(roots.begin(), roots.end());
     r.set_field(field_, field_to_);
