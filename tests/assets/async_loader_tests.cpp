@@ -270,3 +270,32 @@ TEST_CASE("async loader: a fetch that throws fails its load instead of hanging o
     CHECK(sync.request(bad, LoadType::Texture) == LoadState::Failed);
     REQUIRE(sync.error(bad, LoadType::Texture));
 }
+
+TEST_CASE("async loader: decoded payload high-water mark pauses dispatch without starving large assets") {
+    FakeSource src;
+    const Uuid first = Uuid::generate(), second = Uuid::generate(), oversized = Uuid::generate();
+    src.sizes[first] = 100;
+    src.sizes[second] = 40;
+    src.sizes[oversized] = 200;
+    AsyncLoader loader(nullptr, src.fetch(), {.max_in_flight = 4, .max_decoded_bytes = 100});
+
+    CHECK(loader.request(first, LoadType::Texture) == LoadState::Decoded);
+    CHECK(loader.request(second, LoadType::Texture) == LoadState::Queued);
+    CHECK(loader.stats().decoded_bytes == 100);
+
+    auto batch = loader.take(100);
+    REQUIRE(batch.size() == 1);
+    CHECK(batch[0].uuid == first);
+    // Taking the first payload frees the high-water mark; the next pump dispatches the queued load.
+    batch = loader.take(100);
+    REQUIRE(batch.size() == 1);
+    CHECK(batch[0].uuid == second);
+    CHECK(loader.state(second, LoadType::Texture) == LoadState::Taken);
+
+    // An asset larger than the cap is still dispatched when the decoded queue is empty.
+    CHECK(loader.request(oversized, LoadType::Texture) == LoadState::Decoded);
+    CHECK(loader.stats().decoded_bytes == 200);
+    batch = loader.take(1);
+    REQUIRE(batch.size() == 1);
+    CHECK(batch[0].uuid == oversized);
+}
