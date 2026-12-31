@@ -41,6 +41,21 @@ Physics is not scheduled by relevance on purpose: Jolt and Box2D put resting bod
 - **Pressure-aware streaming.** `world::residency_pressure` maps the cache's fill to 0 below 85 % of the budget, rising to 1 at the budget, and 1 when the cache reports it could not get under it. The player passes it to `WorldStreamer::set_pressure` every frame. At full pressure load radii shrink to `pressure_min_scale` (0.5) and prefetch stops; the source's own cell stays.
 - **Prefetch.** `StreamingSource` carries a velocity, which `gather_sources` estimates for streaming-source entities (and the player for the camera fallback). A source also wants the cells within its load radius of where it will be in `prefetch_seconds` (2 s); those load after every cell needed now and are kept while predicted.
 
+## Decoded-asset backpressure
+
+The asynchronous asset loader now has a separate decoded-payload high-water mark
+(`AsyncLoadingSettings::max_decoded_bytes`, default 256 MiB). The per-pump upload budget
+still controls how much data is handed to the GPU in one pump; the new limit controls how much
+decoded CPU-side payload may wait between worker completion and upload. When the queue reaches
+the limit, dispatch pauses until uploads release decoded payloads. A single asset larger than the
+limit is still allowed when the queue is empty, so large models cannot deadlock the loader.
+Because already-running worker jobs cannot be sized before decoding, the limit is soft and may
+be exceeded by the in-flight batch. Set it to 0 to disable the high-water mark.
+
+This bounds one previously unbounded queue, not total process or GPU memory. It does not include
+decoder scratch allocations, in-flight decode peaks, render targets, environment maps, audio,
+scripts or other CPU allocations. Those remain separate resource-accounting work.
+
 ## Budget behaviour on phones
 
 | System RAM | Asset budget (Medium/High) | Low tier |
