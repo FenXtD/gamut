@@ -19271,6 +19271,29 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences:** Out-of-range numbers behave the same on every compiler and sanitizer, and validators keep rejecting them. In-range values are unchanged bit for bit.
 
+### ADR-1942: Road networks bound lane widths and speed limits
+
+**Status:** Accepted
+
+**Context:** `traffic::validate` checked only lower bounds: a lane width above 0.5 m and a speed limit above zero. An infinite or `1e38` value from a `.vroads` file, a script or a TrafficNetwork component passed. It then became infinite lane offsets and curve radii, and NaN travel times and car positions, through `build_lane_graph`. A `.vroads` value of `1e300` became infinity through `as_float` (ADR-1941) and passed the same checks. The grid a TrafficNetwork builds without a `network` file was never validated, so an infinite `block` or `speed_limit` reached the lane graph directly.
+
+**Decision:**
+- `validate` requires lane widths in (0.5, 10] m (`kMaxLaneWidth`) and speed limits in (0, 100] m/s (`kMaxSpeedLimit`). NaN and infinities fail both checks. The errors name the bounds: "road N lane width must be above 0.5 m and at most 10 m" and "road N speed limit must be positive and at most 100 m/s".
+- 10 m matches the inspector's lane width range. The inspector stops speed limits at 60 m/s, but files may go up to 100 m/s (360 km/h) so fast motorways still load.
+- `authored_road_network` validates its grid like loaded networks, so an infinite grid is an error ("grid network: ...") instead of NaN cars.
+
+**Alternatives considered:**
+- Clamping silently: a typo in a file would give a working but wrong network with no message.
+- Using the inspector's 60 m/s: that would refuse plausible motorway data that loads today.
+
+**Evidence:** Test "traffic: validate rejects non-finite and out-of-range lane widths and speed limits" covers the following:
+- The bounds themselves pass.
+- ±infinity, NaN, `1e38`, 10.5 m and 0.5 m widths each give exactly the width error. ±infinity, NaN, `1e38`, 100.5 m/s, 0 and -5 m/s give the speed error.
+- `.vroads` text with `1e300` or `1e30` is refused naming road 0.
+- The default grid builds, and a grid with an infinite speed limit or block is refused.
+
+**Consequences:** Networks that used lane widths above 10 m or limits above 100 m/s no longer load and report the road. Procedural cities build their lane graph without `validate`, so their own settings checks still apply there.
+
 ### ADR-2301: Register the Windows lavapipe ICD in the registry and fail when no Vulkan device loads
 
 **Status:** Accepted (2026-12-31)

@@ -57,6 +57,11 @@ struct RoadNode {
     math::Vec3 position;
 };
 
+// validate() bounds (ADR-1942). The inspector offers lane widths up to 10 m and limits up to
+// 60 m/s; files may go up to 100 m/s (360 km/h) for fast motorways.
+inline constexpr float kMaxLaneWidth = 10.0f;   // m
+inline constexpr float kMaxSpeedLimit = 100.0f; // m/s
+
 // A road from node `a` to node `b`. `lanes` drive from a to b, `lanes_back` from b to a (0 makes
 // it one-way). Speeds are m/s (13.9 = 50 km/h).
 struct Road {
