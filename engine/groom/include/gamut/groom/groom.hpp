@@ -24,6 +24,7 @@
 #include "gamut/core/result.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -165,6 +166,26 @@ struct LayerRig {
     std::vector<RigClip> clips;
 };
 
+// Authored render strands (ADR-2304): the groomer's own curves, kept as drawn instead of being
+// regrown from the guides. Each strand keeps its rest shape and is bound to its three nearest
+// guides (Strand::guides and weights); every frame it moves with the rotation and translation of
+// those guides at the same arc length from the root, so curls, partings and flyaways sculpted in
+// the DCC tool survive simulation. This is the binding and guiding used by Capcom's RE ENGINE and
+// EA's Frostbite strand hair: artists groom every strand, a fraction are simulated and the motion
+// is broadcast to the rest. Clump, curl, frizz and sub-clumps do not apply (the shape is authored).
+inline constexpr std::size_t kMaxAuthoredPoints = std::size_t{1} << 26; // 64 Mi points per layer
+struct AuthoredStrands {
+    std::uint32_t points_per_strand{0}; // 0 = none: strands are cooked from the guides
+    std::vector<math::Vec3> points;     // rest shape, strand-major, in Layer::strands order
+    std::vector<float> widths;          // optional per-strand width multiplier (empty = from the seed)
+    std::vector<math::Vec3> colors;     // optional per-strand colour multiplier of root_color (empty = from the seed)
+    // Per guide: the guide whose root, seen from this guide's root, fixes the frame the guide's
+    // rotation is measured in (its nearest neighbour; itself when the layer has one guide).
+    std::vector<std::uint32_t> frame_ref;
+    [[nodiscard]] bool empty() const noexcept { return points_per_strand == 0; }
+    friend bool operator==(const AuthoredStrands&, const AuthoredStrands&) = default;
+};
+
 struct Layer {
     std::string name;
     Region region{Region::Scalp};
@@ -176,6 +197,7 @@ struct Layer {
     // only guides, so rebinding uses it to cook as many strands as were authored.
     std::uint32_t authored_strands{0};
     LayerRig rig; // ADR-1931: an authored hair rig and its keyed clips (empty: none)
+    AuthoredStrands authored; // ADR-2304: authored render strands (empty: cooked from the guides)
 };
 
 struct Groom {
@@ -200,6 +222,28 @@ struct DistanceField;
 void assign_sub_clumps(Layer& layer, std::span<const math::Vec3> roots);
 // Cooks render strands for a layer whose guides are set (grown, loaded or authored).
 [[nodiscard]] Result<void> build_strands(Layer& layer, const Surface& surface);
+
+// Authored strand curves to bind (ADR-2304): polylines in the layer's space, curve k spanning
+// points[first[k], first[k + 1]). `widths` (one per curve, a multiplier of the style's widths) and
+// `colors` (one per curve, a multiplier of root_color) are optional.
+struct StrandCurveInput {
+    std::span<const math::Vec3> points;
+    std::span<const std::uint32_t> first;
+    std::span<const float> widths;
+    std::span<const math::Vec3> colors;
+};
+// Replaces the layer's render strands with `curves`, each resampled by arc length to
+// strand_segments(style) + 1 points and bound to its three nearest guide roots (inverse squared
+// distance, as cooked strands). Strands are shuffled with the layer seed, so any prefix is an even
+// LOD. Curves with fewer than two points or no length are skipped; errors name the layer.
+[[nodiscard]] Result<void> bind_authored_strands(Layer& layer, const StrandCurveInput& curves);
+// Recomputes the binding (guides, weights, frame references) of a layer whose authored points are
+// set, e.g. after loading or after its guides were replaced. Keeps the strand order.
+[[nodiscard]] Result<void> rebind_authored_strands(Layer& layer);
+// Moves authored rest shapes from guides `from` to guides `to` (both guide_points() layouts of the
+// layer's guide count) with the same deformation deform_strands applies, then makes `to` the rest
+// guides and rebinds. Used when a groom is fitted to a different head.
+[[nodiscard]] Result<void> transfer_authored_strands(Layer& layer, std::span<const math::Vec3> from, std::span<const math::Vec3> to);
 
 // Validates sizes, finite values and ranges. Every error names the layer and field.
 [[nodiscard]] Result<void> validate(const Groom& groom);
@@ -256,7 +300,8 @@ struct GroomStats {
 };
 [[nodiscard]] GroomStats stats(const Groom& groom);
 
-// .vgroom: name, layers with region, seed, style and guides. Render strands are not stored.
+// .vgroom: name, layers with region, seed, style and guides. Cooked render strands are not stored;
+// authored strands (ADR-2304) are, as 16-bit positions quantised to the layer's bounds.
 [[nodiscard]] json::Value to_json(const Groom& groom);
 [[nodiscard]] Result<Groom> from_json(const json::Value& doc);
 

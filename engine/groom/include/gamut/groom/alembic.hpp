@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Alembic groom import (ADR-1935): reads the curves of an Alembic (Ogawa) file, the format DCC
 // groomers (Maya XGen, Houdini, Ornatrix, Yeti) export and Unreal imports grooms from, into a
-// Groom whose layers hold guides and the authored strand count, ready to save as .vgroom and
-// rebind to a head or mesh (ADR-1929). A self-contained reader: no Alembic, Imath or HDF5
+// Groom whose layers hold guides and the file's render strands bound to them (ADR-2304), ready
+// to save as .vgroom and rebind to a head or mesh (ADR-1929). A self-contained reader: no Alembic, Imath or HDF5
 // dependency, every offset and size bounds-checked, so a damaged file is an error, never a crash.
 //
 // Read: ICurves (`P`, `nVertices`, `curveBasisAndType`, `width`) under any Xform hierarchy (first
@@ -31,6 +31,11 @@ struct AlembicImport {
     // a guide, at most `max_guides` per layer; the rest are counted as render strands.
     std::uint32_t strands_per_guide{64};
     std::uint32_t max_guides{8000};
+    // ADR-2304: keep the file's render strands as authored strands, each bound to its nearest
+    // guides, rather than only their count (strands then regrow from the guides on bind).
+    bool keep_strands{true};
+    // Authored strand segments; 0 takes the median strand's control point count - 1, clamped to 4..128.
+    std::uint32_t strand_segments{0};
 };
 
 struct AlembicReport {

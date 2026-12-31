@@ -83,6 +83,8 @@ TEST_CASE("alembic groom: linear curves under a transform with Unreal groom attr
             for (Vec3& p : gd.points) p.y -= 1.5f;
             gd.root = gd.points[0];
         }
+    for (Layer& l : placed.layers)
+        for (Vec3& p : l.authored.points) p.y -= 1.5f; // ADR-2304: the authored strands move with them
     GroomComponent c;
     auto bound = bind_authored_groom(c, placed);
     REQUIRE(bound.ok());

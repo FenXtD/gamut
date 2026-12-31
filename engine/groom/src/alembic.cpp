@@ -724,6 +724,44 @@ Result<Layer> build_layer(LayerBuild& lb, const AlembicImport& opt) {
     l.authored_strands = static_cast<std::uint32_t>(std::min<std::size_t>(strands, 4000000));
     s.max_strands = std::max(s.max_strands, l.authored_strands);
     l.style = s;
+    if (opt.keep_strands) {
+        // ADR-2304: the file's render strands, kept as drawn and bound to the guides. Without guide
+        // curves every curve is a strand (the picked guides are strands too).
+        const bool marked = std::any_of(lb.curves.begin(), lb.curves.end(), [](const Curve& c) { return c.guide; });
+        std::vector<const Curve*> render;
+        for (const Curve& c : lb.curves)
+            if (!marked || !c.guide) render.push_back(&c);
+        if (render.empty())
+            for (const Curve& c : lb.curves) render.push_back(&c);
+        std::vector<float> cvs;
+        for (const Curve* c : render) cvs.push_back(static_cast<float>(c->cvs));
+        auto segs = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::max(median(cvs), 2.0f)) - 1, 4, 128);
+        if (opt.strand_segments) segs = std::clamp<std::uint32_t>(opt.strand_segments, 1, kMaxRenderSegments);
+        // Fit the layer's point budget by coarsening rather than dropping strands.
+        const std::size_t budget = kMaxAuthoredPoints / std::max<std::size_t>(render.size(), 1);
+        if (budget < std::size_t{segs} + 1) segs = static_cast<std::uint32_t>(std::max<std::size_t>(budget, 1) - 1);
+        if (segs >= 1) {
+            std::vector<Vec3> pts;
+            std::vector<std::uint32_t> first{0};
+            std::vector<float> widths;
+            std::vector<Vec3> colors;
+            const bool has_w = std::any_of(render.begin(), render.end(), [](const Curve* c) { return c->root_width >= 0; });
+            const bool has_c = std::any_of(render.begin(), render.end(), [](const Curve* c) { return c->root_color.x >= 0; });
+            const auto ratio = [](float v, float base) { return base > 0 ? v / base : 1.0f; };
+            for (const Curve* c : render) {
+                pts.insert(pts.end(), c->points.begin(), c->points.end());
+                first.push_back(static_cast<std::uint32_t>(pts.size()));
+                if (has_w) widths.push_back(c->root_width > 0 ? std::max(ratio(c->root_width, s.root_width), 1e-3f) : 1.0f);
+                if (has_c)
+                    colors.push_back(c->root_color.x >= 0 ? Vec3{ratio(c->root_color.x, s.root_color.x), ratio(c->root_color.y, s.root_color.y),
+                                                                 ratio(c->root_color.z, s.root_color.z)}
+                                                          : Vec3{1, 1, 1});
+            }
+            l.style.render_segments = segs == l.style.segments ? 0 : segs;
+            if (auto r = bind_authored_strands(l, {pts, first, widths, colors}); !r) return r.error();
+            l.style.max_strands = std::max(l.style.max_strands, static_cast<std::uint32_t>(l.strands.size()));
+        }
+    }
     return l;
 }
 

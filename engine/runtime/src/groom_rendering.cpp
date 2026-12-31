@@ -188,6 +188,7 @@ bool GroomCache::build_gpu(render::GpuContext& ctx, LayerState& ls, const groom:
     const auto strands = static_cast<std::uint32_t>(layer.strands.size());
     const std::uint32_t points = std::clamp(groom::strand_segments(st) + 1, render::kMinStrandPoints, render::kMaxStrandPoints);
     if (strands == 0 || groom::strand_segments(st) + 1 > render::kMaxStrandPoints) return false;
+    if (!layer.authored.empty()) return false; // ADR-2304: authored strands deform on the CPU
     auto g = std::make_unique<GpuStrands>();
     rhi::Device& dev = ctx.device();
     g->device = &dev;

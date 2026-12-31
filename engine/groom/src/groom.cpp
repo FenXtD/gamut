@@ -3,6 +3,7 @@
 #include "gamut/groom/groom.hpp"
 #include "gamut/groom/field.hpp"
 
+#include "gamut/core/hash.hpp"
 #include "gamut/core/jobs.hpp"
 
 #include <algorithm>
@@ -565,6 +566,156 @@ float lod_width_cap(const Style& st, const Lod& lod) noexcept {
     const float w = std::max(st.root_width, st.tip_width);
     return lod.max_width > 0.0f && std::isfinite(lod.max_width) && w > 0.0f ? lod.max_width / w : 0.0f;
 }
+// ADR-2304: rotation frames along a guide, for authored strands. A frame is the rotation taking
+// the axes (x, y, z) to a guide's (tangent, reference, binormal) at a knot; the root
+// frame's reference is the direction to the frame_ref guide's root, and each next knot's frame is
+// the previous one parallel-transported (the shortest rotation between consecutive tangents), so
+// a guide's frames twist only as much as the guide itself turns.
+Quat quat_from_basis(Vec3 x, Vec3 y, Vec3 z) noexcept {
+    // Columns x, y, z of a rotation matrix (right-handed: x cross y = z).
+    const float m00 = x.x, m10 = x.y, m20 = x.z, m01 = y.x, m11 = y.y, m21 = y.z, m02 = z.x, m12 = z.y, m22 = z.z;
+    const float tr = m00 + m11 + m22;
+    Quat q;
+    if (tr > 0.0f) {
+        const float r = std::sqrt(tr + 1.0f) * 2.0f;
+        q = {(m21 - m12) / r, (m02 - m20) / r, (m10 - m01) / r, 0.25f * r};
+    } else if (m00 > m11 && m00 > m22) {
+        const float r = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        q = {0.25f * r, (m01 + m10) / r, (m02 + m20) / r, (m21 - m12) / r};
+    } else if (m11 > m22) {
+        const float r = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        q = {(m01 + m10) / r, 0.25f * r, (m12 + m21) / r, (m02 - m20) / r};
+    } else {
+        const float r = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        q = {(m02 + m20) / r, (m12 + m21) / r, 0.25f * r, (m10 - m01) / r};
+    }
+    return normalize(q);
+}
+// The shortest rotation taking unit vector u to unit vector v.
+Quat rotation_between(Vec3 u, Vec3 v) noexcept {
+    const float d = dot(u, v);
+    if (d < -0.99999f) {
+        const Vec3 axis = perpendicular(u);
+        return {axis.x, axis.y, axis.z, 0.0f};
+    }
+    const Vec3 c = cross(u, v);
+    return normalize(Quat{c.x, c.y, c.z, 1.0f + d});
+}
+// Frames of one guide's knots into `out` (per_guide entries).
+void guide_frames(const Vec3* p, std::size_t per_guide, Vec3 ref, Quat* out) noexcept {
+    const auto tangent = [&](std::size_t m) {
+        const std::size_t hi = std::min(m + 1, per_guide - 1), lo = m > 0 ? m - 1 : 0;
+        return p[hi] - p[lo];
+    };
+    Vec3 t_prev = safe_normalize(tangent(0), {0, 1, 0});
+    const Frame f = make_frame(t_prev, ref);
+    out[0] = quat_from_basis(f.t, f.a, f.b); // t x a = b: right-handed
+    for (std::size_t m = 1; m < per_guide; ++m) {
+        const Vec3 t = safe_normalize(tangent(m), t_prev);
+        out[m] = normalize(rotation_between(t_prev, t) * out[m - 1]);
+        t_prev = t;
+    }
+}
+Quat nlerp(Quat a, Quat b, float t) noexcept {
+    if (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0f) b = {-b.x, -b.y, -b.z, -b.w};
+    return normalize(Quat{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t});
+}
+
+// ADR-2304: authored strands. Each strand point at rest arc length s from the root is carried by
+// each of its guides as a rigid offset from that guide's rest point at the same arc length:
+//   p = sum_k w_k * (g_k(s) + R_k(s) * (p_rest - g_rest_k(s))),   R_k = frame_cur * frame_rest^-1
+// so at rest every strand is exactly its authored curve, and a rigid motion of the guides moves
+// every strand rigidly. Past a guide's tip the tip frame carries the rest of the strand.
+void deform_authored(const Layer& layer, std::span<const Vec3> guides, const Lod& lod, StrandBuffer& out, jobs::JobSystem* jobs) {
+    const Style& st = layer.style;
+    const AuthoredStrands& au = layer.authored;
+    const std::size_t per_guide = st.segments + 1;
+    const std::size_t gn = layer.guides.size();
+    const std::uint32_t full_pts = au.points_per_strand;
+    if (full_pts < 2 || au.points.size() != layer.strands.size() * full_pts || au.frame_ref.size() != gn) return;
+    const float keep = lod.strands > 0.0f ? std::min(lod.strands, 1.0f) : 0.0f;
+    const auto n = static_cast<std::size_t>(std::ceil(static_cast<float>(layer.strands.size()) * keep));
+    if (n == 0) return;
+    const std::uint32_t full = full_pts - 1;
+    const std::uint32_t segs = lod.max_segments ? std::min(lod.max_segments, full) : full;
+    const std::uint32_t pts = std::max<std::uint32_t>(segs, 1) + 1;
+    const LodFade fade = lod_fade(layer.strands.size(), keep, lod_width_cap(st, lod));
+    // Per guide knot: the rest-to-current rotation, the rest point and the rest arc length.
+    std::vector<Quat> rot(gn * per_guide), fr(per_guide), fc(per_guide);
+    std::vector<Vec3> rest(gn * per_guide);
+    std::vector<float> arc(gn * per_guide);
+    for (std::size_t g = 0; g < gn; ++g) {
+        const Vec3* rp = layer.guides[g].points.data();
+        const Vec3* cp = guides.data() + g * per_guide;
+        const std::uint32_t r = au.frame_ref[g];
+        const Vec3 rr = layer.guides[r].points[0] - rp[0];
+        const Vec3 rc = guides[std::size_t{r} * per_guide] - cp[0];
+        const bool own = r == g || length(rr) <= 1e-7f || length(rc) <= 1e-7f;
+        guide_frames(rp, per_guide, own ? perpendicular(safe_normalize(rp[std::min<std::size_t>(1, per_guide - 1)] - rp[0], {0, 1, 0})) : rr, fr.data());
+        guide_frames(cp, per_guide, own ? perpendicular(safe_normalize(cp[std::min<std::size_t>(1, per_guide - 1)] - cp[0], {0, 1, 0})) : rc, fc.data());
+        float a = 0.0f;
+        for (std::size_t m = 0; m < per_guide; ++m) {
+            if (m > 0) a += length(rp[m] - rp[m - 1]);
+            rot[g * per_guide + m] = normalize(fc[m] * fr[m].conjugate());
+            rest[g * per_guide + m] = rp[m];
+            arc[g * per_guide + m] = a;
+        }
+    }
+    out.points_per_strand = pts;
+    out.strands = static_cast<std::uint32_t>(n);
+    out.points.resize(n * pts);
+    out.colors.resize(n);
+    std::vector<float> taper(pts);
+    for (std::uint32_t j = 0; j < pts; ++j) {
+        const float u = static_cast<float>(j) / static_cast<float>(pts - 1);
+        taper[j] = st.root_width + (st.tip_width - st.root_width) * u;
+    }
+    const auto run = [&](std::size_t first, std::size_t last) {
+        std::vector<float> sarc(full_pts);
+        for (std::size_t si = first; si < last; ++si) {
+            const Strand& s = layer.strands[si];
+            const Vec3* sp = au.points.data() + si * full_pts;
+            sarc[0] = 0.0f;
+            for (std::uint32_t q = 1; q < full_pts; ++q) sarc[q] = sarc[q - 1] + length(sp[q] - sp[q - 1]);
+            std::size_t cursor[3]{0, 0, 0};
+            const float wid = s.width * fade.width_scale * fade_at(fade, si);
+            for (std::uint32_t j = 0; j < pts; ++j) {
+                // The rest point at this output parameter (the authored curve is uniform by arc length).
+                const float x = static_cast<float>(j) * static_cast<float>(full) / static_cast<float>(pts - 1);
+                const std::uint32_t xi = std::min(static_cast<std::uint32_t>(x), full - 1);
+                const float xt = x - static_cast<float>(xi);
+                const Vec3 pr = lerp3(sp[xi], sp[xi + 1], xt);
+                const float a = sarc[xi] + (sarc[xi + 1] - sarc[xi]) * xt;
+                Vec3 p{};
+                for (std::size_t k = 0; k < 3; ++k) {
+                    const float w = s.weights[k];
+                    if (w == 0.0f) continue;
+                    const std::size_t base = std::size_t{s.guides[k]} * per_guide;
+                    const float* ga = arc.data() + base;
+                    std::size_t& m = cursor[k];
+                    while (m + 2 < per_guide && ga[m + 1] < a) ++m;
+                    std::size_t m1 = std::min(m + 1, per_guide - 1);
+                    const float span = ga[m1] - ga[m];
+                    const float t = span > 1e-9f ? std::clamp((a - ga[m]) / span, 0.0f, 1.0f) : 0.0f;
+                    const Vec3 gr = lerp3(rest[base + m], rest[base + m1], t);
+                    const Vec3 gc = lerp3(guides[base + m], guides[base + m1], t);
+                    // Past the tip: the tip point and frame carry the strand on as a rigid extension.
+                    const Vec3 gr_at = a > ga[m1] ? rest[base + m1] : gr;
+                    const Vec3 gc_at = a > ga[m1] ? guides[base + m1] : gc;
+                    const Quat q = nlerp(rot[base + m], rot[base + m1], a > ga[m1] ? 1.0f : t);
+                    p = p + (gc_at + q.rotate(pr - gr_at)) * w;
+                }
+                out.points[si * pts + j] = {p.x, p.y, p.z, taper[j] * wid};
+            }
+            out.colors[si] = {st.root_color.x * s.color.x, st.root_color.y * s.color.y, st.root_color.z * s.color.z};
+        }
+    };
+    constexpr std::size_t kGrain = 256;
+    if (jobs && n >= 2 * kGrain)
+        jobs->parallel_for(0, n, kGrain, run);
+    else
+        run(0, n);
+}
 } // namespace
 
 void deform_strands(const Layer& layer, std::span<const Vec3> guides, const Lod& lod, StrandBuffer& out, jobs::JobSystem* jobs) {
@@ -574,6 +725,7 @@ void deform_strands(const Layer& layer, std::span<const Vec3> guides, const Lod&
     out.points.clear();
     out.colors.clear();
     if (layer.strands.empty() || guides.size() < layer.guides.size() * per_guide) return;
+    if (!layer.authored.empty()) return deform_authored(layer, guides, lod, out, jobs);
     const float keep = lod.strands > 0.0f ? std::min(lod.strands, 1.0f) : 0.0f; // NaN keeps none (ADR-1412)
     const auto n = static_cast<std::size_t>(std::ceil(static_cast<float>(layer.strands.size()) * keep));
     if (n == 0) return;
@@ -953,6 +1105,26 @@ Result<void> validate(const Groom& groom) {
                 if (gi >= l.guides.size() || st.clump >= l.guides.size()) return err(l.name, "a strand names a missing guide");
         for (const Strand& st : l.strands)
             if (st.sub_seed != kNoSubSeed && st.sub_seed >= l.strands.size()) return err(l.name, "a strand sub-clumps toward a missing strand");
+        // ADR-2304: authored strands.
+        if (const AuthoredStrands& au = l.authored; !au.empty()) {
+            if (au.points_per_strand < 2 || au.points_per_strand > kMaxRenderSegments + 1)
+                return err(l.name, "authored points_per_strand must be 2..256");
+            if (au.points.size() != l.strands.size() * au.points_per_strand)
+                return err(l.name, std::format("authored strands hold {} points for {} strands of {}", au.points.size(), l.strands.size(),
+                                               au.points_per_strand));
+            if (au.points.size() > kMaxAuthoredPoints) return err(l.name, "too many authored points");
+            if (au.frame_ref.size() != l.guides.size()) return err(l.name, "authored strands need a frame reference per guide");
+            for (const std::uint32_t r : au.frame_ref)
+                if (r >= l.guides.size()) return err(l.name, "an authored frame reference names a missing guide");
+            if (!au.widths.empty() && au.widths.size() != l.strands.size()) return err(l.name, "authored widths must be one per strand");
+            if (!au.colors.empty() && au.colors.size() != l.strands.size()) return err(l.name, "authored colours must be one per strand");
+            for (const Vec3 p : au.points)
+                if (!finite(p)) return err(l.name, "an authored strand has a non-finite point");
+            for (const float w : au.widths)
+                if (!(w > 0) || !std::isfinite(w)) return err(l.name, "authored widths must be positive");
+            for (const Vec3 c : au.colors)
+                if (!finite(c)) return err(l.name, "an authored strand has a non-finite colour");
+        }
         // ADR-1931: the authored rig.
         const LayerRig& rig = l.rig;
         if (rig.joints.size() > kMaxRigJoints) return err(l.name, std::format("the rig has {} joints, at most {}", rig.joints.size(), kMaxRigJoints));
@@ -995,6 +1167,69 @@ Quat quat_of(const json::Value& v) {
 Vec3 vec_of(const json::Value& v, Vec3 fallback) {
     if (!v.is_array() || v.size() != 3) return fallback;
     return {v[0].as_float(fallback.x), v[1].as_float(fallback.y), v[2].as_float(fallback.z)};
+}
+
+// ADR-2304: authored strand points as base64 little-endian uint16 triples, quantised to the
+// points' bounds (a 0.5 m groom: 7.6 um steps); widths and colours as base64 float32.
+void put_u16(std::vector<std::uint8_t>& b, std::uint16_t v) { b.push_back(static_cast<std::uint8_t>(v)), b.push_back(static_cast<std::uint8_t>(v >> 8)); }
+void put_f32(std::vector<std::uint8_t>& b, float f) {
+    const auto u = std::bit_cast<std::uint32_t>(f);
+    for (int k = 0; k < 4; ++k) b.push_back(static_cast<std::uint8_t>(u >> (8 * k)));
+}
+float get_f32(const std::uint8_t* p) {
+    return std::bit_cast<float>(static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8) |
+                                (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24));
+}
+json::Value authored_json(const AuthoredStrands& au) {
+    json::Value o = json::Value::object();
+    Vec3 lo = au.points.empty() ? Vec3{} : au.points[0], hi = lo;
+    for (const Vec3 p : au.points) lo = min(lo, p), hi = max(hi, p);
+    o.set("points_per_strand", au.points_per_strand);
+    o.set("min", vec(lo));
+    o.set("max", vec(hi));
+    const Vec3 e = hi - lo;
+    const auto q = [](float v, float l, float ext) {
+        return static_cast<std::uint16_t>(ext > 0 ? std::lround(std::clamp((v - l) / ext, 0.0f, 1.0f) * 65535.0f) : 0);
+    };
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(au.points.size() * 6);
+    for (const Vec3 p : au.points) put_u16(bytes, q(p.x, lo.x, e.x)), put_u16(bytes, q(p.y, lo.y, e.y)), put_u16(bytes, q(p.z, lo.z, e.z));
+    o.set("points", base64_encode(bytes));
+    if (!au.widths.empty()) {
+        bytes.clear();
+        for (const float w : au.widths) put_f32(bytes, w);
+        o.set("widths", base64_encode(bytes));
+    }
+    if (!au.colors.empty()) {
+        bytes.clear();
+        for (const Vec3 c : au.colors) put_f32(bytes, c.x), put_f32(bytes, c.y), put_f32(bytes, c.z);
+        o.set("colors", base64_encode(bytes));
+    }
+    return o;
+}
+Result<void> authored_of(const json::Value& o, Layer& l) {
+    AuthoredStrands& au = l.authored;
+    const auto bad = [&](std::string_view what) { return make_error(ErrorCode::ParseError, std::format("groom layer '{}': authored {}", l.name, what)); };
+    au.points_per_strand = static_cast<std::uint32_t>(std::clamp<std::int64_t>(o["points_per_strand"].as_int(0), 0, 1 << 16));
+    const Vec3 lo = vec_of(o["min"], {NAN, NAN, NAN}), hi = vec_of(o["max"], {NAN, NAN, NAN});
+    std::vector<std::uint8_t> bytes;
+    if (!base64_decode(o["points"].as_string_or(""), bytes) || bytes.size() % 6 != 0) return bad("points are not base64 uint16 triples");
+    if (bytes.size() / 6 > kMaxAuthoredPoints) return bad("points exceed the per-layer limit");
+    const Vec3 e = (hi - lo) * (1.0f / 65535.0f);
+    au.points.resize(bytes.size() / 6);
+    const auto u16 = [&](std::size_t at) { return static_cast<float>(bytes[at] | (bytes[at + 1] << 8)); };
+    for (std::size_t i = 0; i < au.points.size(); ++i)
+        au.points[i] = {lo.x + u16(i * 6) * e.x, lo.y + u16(i * 6 + 2) * e.y, lo.z + u16(i * 6 + 4) * e.z};
+    if (o["widths"].is_string()) {
+        if (!base64_decode(o["widths"].as_string_or(""), bytes) || bytes.size() % 4 != 0) return bad("widths are not base64 float32");
+        for (std::size_t i = 0; i + 3 < bytes.size(); i += 4) au.widths.push_back(get_f32(&bytes[i]));
+    }
+    if (o["colors"].is_string()) {
+        if (!base64_decode(o["colors"].as_string_or(""), bytes) || bytes.size() % 12 != 0) return bad("colours are not base64 float32 triples");
+        for (std::size_t i = 0; i + 11 < bytes.size(); i += 12) au.colors.push_back({get_f32(&bytes[i]), get_f32(&bytes[i + 4]), get_f32(&bytes[i + 8])});
+    }
+    if (au.points_per_strand < 2) return bad("points_per_strand must be at least 2");
+    return rebind_authored_strands(l);
 }
 
 } // namespace
@@ -1057,6 +1292,7 @@ json::Value to_json(const Groom& groom) {
             guides.push(std::move(go));
         }
         o.set("guides", std::move(guides));
+        if (!l.authored.empty()) o.set("authored", authored_json(l.authored)); // ADR-2304
         if (!l.rig.joints.empty()) { // ADR-1931
             json::Value ro = json::Value::object();
             json::Value joints = json::Value::array();
@@ -1189,6 +1425,8 @@ Result<Groom> from_json(const json::Value& doc) {
                     l.rig.clips.push_back(std::move(c));
                 }
         }
+        if (const json::Value& ao = lo["authored"]; ao.is_object()) // ADR-2304
+            if (auto r = authored_of(ao, l); !r) return r.error();
         g.layers.push_back(std::move(l));
     }
     if (auto v = validate(g); !v) return v.error();

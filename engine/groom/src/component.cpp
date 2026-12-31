@@ -203,7 +203,11 @@ Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored
         // the style's density over it).
         const float density = st.density;
         const std::uint32_t cap = st.max_strands;
-        if (src.authored_strands) {
+        const bool has_authored = !src.authored.empty();
+        if (has_authored) {
+            st.max_strands = 1; // ADR-2304: the strands are the authored ones, carried below
+            st.density = 1e9f;
+        } else if (src.authored_strands) {
             const double want = static_cast<double>(src.authored_strands) * finite_pos(c.density_scale, 1.0f);
             st.max_strands = static_cast<std::uint32_t>(std::clamp(std::round(want), 1.0, 4000000.0));
             st.density = 1e9f;
@@ -216,6 +220,33 @@ Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored
             continue;
         }
         layer->region = src.region;
+        if (has_authored) {
+            // ADR-2304: carry the authored strands from the file's guides to the fitted ones.
+            const auto from = guide_points(src);
+            const auto to = guide_points(*layer);
+            Result<void> moved = make_error(ErrorCode::InvalidArgument, "the fitted guides differ from the authored ones");
+            if (layer->guides.size() == src.guides.size() && to.size() == from.size()) {
+                Layer carried = *layer;
+                carried.guides = src.guides;
+                carried.authored = src.authored;
+                carried.strands = src.strands;
+                carried.style.render_segments = src.style.render_segments;
+                moved = transfer_authored_strands(carried, from, to);
+                if (moved) {
+                    carried.guides = layer->guides;
+                    if (moved = rebind_authored_strands(carried); moved) *layer = std::move(carried);
+                }
+            }
+            if (!moved) {
+                GAMUT_LOG_WARN("groom", "authored groom layer '{}': strands regrow from the guides ({})", src.name, moved.error().message);
+                Style regrow = layer->style;
+                regrow.max_strands = static_cast<std::uint32_t>(std::max<std::size_t>(src.strands.size(), 1));
+                regrow.density = 1e9f;
+                std::swap(layer->style, regrow);
+                if (auto r = build_strands(*layer, masked); !r) GAMUT_LOG_WARN("groom", "authored groom layer '{}': {}", src.name, r.error().message);
+                std::swap(layer->style, regrow);
+            }
+        }
         // ADR-1931: the authored rig moves with the roots. Each chain root joint takes the shift of
         // the guide root nearest to it; its descendants move with it, so a bigger head carries the
         // chains out with the scalp and the bind stays as authored.
