@@ -29,6 +29,7 @@ New here? Read [Getting started](GETTING_STARTED.md), then follow [the journey](
 | [Characters](CHARACTERS.md) | The starter mannequins and rigs |
 | [Digital humans](DIGITAL_HUMANS.md) | MIMIC humans, eyes, expressions and lip sync |
 | [MIMIC Human](MIMIC.md) | The scan-derived human base model |
+| [MIMIC and MetaHuman](MIMIC_VS_METAHUMAN.md) | MIMIC compared with Epic's MetaHuman, and the work that remains |
 | [Groom](GROOM.md) | Strand hair |
 | [Vegetation](VEGETATION.md) | Procedural trees and foliage |
 | [Photo to mesh](PHOTO_MESH.md) | A 3D model from one photo |

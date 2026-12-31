@@ -11,10 +11,9 @@
 
 ## 2D and 3D cross-platform game engine
 
-**Gamut is a feature-packed, cross-platform game engine to create 2D and 3D games from one
-unified editor, Gamut Studio.** It comes with the tools a game needs out of the box, so you can
-focus on making the game instead of reinventing the wheel. Games export to the major desktop
-platforms (Linux, macOS, Windows) and to the Web.
+**Gamut is a cross-platform engine for 2D and 3D games, edited in one application, Gamut
+Studio.** Rendering, physics, audio, animation, scripting, networking and export ship with the
+engine. Games export to Linux, macOS, Windows and the Web.
 
 Start with ready-made Behaviours and build a whole level without writing code. When you want
 more, move up to visual scripts, then Luau, then C++. All of them run in the same project, so
@@ -22,15 +21,14 @@ growing never means starting over.
 
 ## Free, open source and independent
 
-Gamut is completely free and open source under the permissive [Apache License 2.0](LICENSE).
-No strings attached, no royalties, nothing. Your games are yours, down to the last line of engine
-code. The third-party libraries and assets Gamut uses, with their copyright holders and licence
+Gamut is free and open source under the [Apache License 2.0](LICENSE). There are no royalties
+or fees, and games made with it belong to their authors. The third-party libraries and assets Gamut uses, with their copyright holders and licence
 texts, are listed in [`COPYRIGHT.txt`](COPYRIGHT.txt).
 
 Gamut was started by [Fahim](https://github.com/FenXtD) in November 2026 with one goal: a single
 engine where a first-timer and a graphics programmer can open the same project and both get
 something done. It is young and pre-release, and [Known limitations](docs/KNOWN_LIMITATIONS.md)
-says honestly, subsystem by subsystem, what is solid and what is not.
+records, subsystem by subsystem, what is solid and what is not.
 
 [![Screenshot of Gamut Studio playing the Monument demo: a steel sculpture of the Gamut mark stands on a stone plinth at the end of a jetty, over a still lake with rocks and a hazy afternoon sky, with the Hierarchy, Assets and Inspector panels around the viewport](docs/images/showcase.jpg)](https://github.com/FenXtD/gamut-demo-projects/tree/main/monument)
 
@@ -70,8 +68,8 @@ Gamut is built in the open. Questions, bug reports and ideas are welcome in
 [Issues](https://github.com/FenXtD/gamut/issues) and
 [Discussions](https://github.com/FenXtD/gamut/discussions).
 
-To get started contributing to the project, see the [contributing guide](CONTRIBUTING.md).
-This document also includes guidelines for reporting bugs. Security problems go to the [security policy](.github/SECURITY.md)
+The [contributing guide](CONTRIBUTING.md) covers building, testing, submitting changes and
+reporting bugs. Security problems go to the [security policy](.github/SECURITY.md)
 instead of a public issue, and everyone taking part follows the [code of conduct](.github/CODE_OF_CONDUCT.md).
 The people behind Gamut are listed in [AUTHORS.md](AUTHORS.md).
 
