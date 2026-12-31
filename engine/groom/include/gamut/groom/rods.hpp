@@ -76,9 +76,12 @@ public:
     [[nodiscard]] std::span<const math::Vec3> velocities() const noexcept { return vel_; }
     // Replaces the free points' positions and velocities (world space, guide-major, as
     // positions()) with ones changed outside the rod, such as GuideSim's hair-hair friction and
-    // volume (ADR-1913). Held points and the frames are kept; the next step's solve realigns the
-    // frames to the moved points. Spans of another size are ignored.
-    void set_state(std::span<const math::Vec3> positions, std::span<const math::Vec3> velocities) noexcept;
+    // volume (ADR-1913) and self-collision. Held points are kept. The frames are kept too and
+    // realigned by the next solve, or with `turn_frames` each free segment's frame turns by the
+    // shortest arc onto its moved edge, so the stiff stretch-shear constraint does not pull the
+    // points back (ADR-1915). Spans of another size are ignored.
+    void set_state(std::span<const math::Vec3> positions, std::span<const math::Vec3> velocities,
+                   bool turn_frames = false) noexcept;
     [[nodiscard]] std::uint32_t guide_count() const noexcept { return guides_; }
     [[nodiscard]] std::uint32_t points_per_guide() const noexcept { return per_; }
     [[nodiscard]] const RodStats& stats() const noexcept { return stats_; }

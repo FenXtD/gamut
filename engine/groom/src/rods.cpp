@@ -657,13 +657,28 @@ void RodSim::substep(float h, float now, const RodSettings& s, float a0, float a
     }
 }
 
-void RodSim::set_state(std::span<const Vec3> positions, std::span<const Vec3> velocities) noexcept {
+void RodSim::set_state(std::span<const Vec3> positions, std::span<const Vec3> velocities, bool turn_frames) noexcept {
     if (positions.size() != pos_.size() || velocities.size() != vel_.size()) return;
-    for (std::size_t g = 0; g < guides_; ++g)
-        for (std::size_t j = std::size_t(tie_[g]) + 1; j < per_; ++j) {
+    const std::size_t segs = per_ > 0 ? per_ - 1 : 0;
+    for (std::size_t g = 0; g < guides_; ++g) {
+        const std::size_t tie = tie_[g];
+        for (std::size_t j = tie + 1; j < per_; ++j) {
             const std::size_t i = g * per_ + j;
             pos_[i] = positions[i], vel_[i] = velocities[i];
         }
+        // A free segment whose edge moved turns its frame with it (ADR-1915): with d3 left on the
+        // old edge, the stiff stretch-shear constraint would pull the points straight back.
+        for (std::size_t k = std::max<std::size_t>(1, tie); turn_frames && k < segs; ++k) {
+            const std::size_t i = g * per_ + k;
+            const Vec3 e = pos_[i + 1] - pos_[i];
+            const float el = len(e);
+            if (!(el > 0)) continue;
+            Quat& qk = q_[g * segs + k];
+            const Vec3 d3 = qk.rotate({0, 0, 1}), t = e * (1.0f / el);
+            if (math::dot(d3, t) > 1.0f - 1e-7f) continue;
+            qk = math::normalize(from_to(d3, t) * qk);
+        }
+    }
 }
 
 float RodSim::settle_rest(const RodSettings& s) {

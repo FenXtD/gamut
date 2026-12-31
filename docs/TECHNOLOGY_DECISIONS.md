@@ -18442,6 +18442,24 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1915: Self-collision for Cosserat rods
+
+**Status:** Accepted
+
+**Context:** Rods (ADR-1911 to ADR-1914) ignored `self_collision`: wisps of a groom run with `solver = rods` passed through each other, the last hair-hair feature the guide solver had (ADR-1497, ADR-1499) that rods lacked.
+
+**Decision:** `GuideSim::step_rods` runs the guide solver's wisp pass (`collide_guides`, with its side memory and Verlet list) on the rods' mirrored state once per 1/60 s of simulated time, after the rods' step, so the published pose has no crossed wisps, and hands the result back with `RodSim::set_state(positions, velocities, true)`. With `turn_frames`, every free segment whose edge moved turns its frame by the shortest arc onto the new edge; with the frames left behind, the stiff stretch-shear constraint pulled the pushed points straight back (stretch up to 24% in 8 m/s wind). The friction and volume pass (ADR-1913) keeps the old behaviour, which stretches less there (2.0% against 4.9% with turned frames). `stats().self_contacts` and `self_overlap` report the rods' pass; `max_stretch` includes the pushed segments.
+
+**Alternatives considered:** Rod-rod contacts inside the Newton solve (as constraints in each strand's system) would couple strands' block-tridiagonal systems and lose the per-strand direct solve. Running the pass every substep costs about twice as much for little gain at 1/60 s, where the side memory already stops tunnelling.
+
+**Evidence:** tests/groom/groom_rod_tests.cpp:
+- A rod blown in 3 and 8 m/s wind against a tied post 1 cm away passes within 0.03 and 0.09 mm of its axis without self-collision. With `self_radius = 3 mm` it comes no closer than 5.98 and 5.78 mm, with stretch at most 2.8% and 5.2%. Pressed on the round post it slides around it, as a strand on a cylinder does (the balance is unstable, about 1.6x a frame in a perfectly symmetric start).
+- The default scalp with the procedural head's field in 6 m/s wind keeps 538 contacts with the deepest overlap 0.40 mm after 2 s, stretch at most 2.7% and no penetration, deterministically. A step costs 7.7-7.8 ms against 7.1 ms without (test timings, 2-core sandbox).
+
+All 124 `gamut_groom_tests` cases pass.
+
+**Consequences:** Rods now have every hair-hair feature of the guide solver. Contacts are between wisps, not render strands, once per 1/60 s; a wisp can pass through one thinner than its segment between passes, and pushed rods stretch by up to about 5% (8 m/s wind on a post) until the next solve relaxes them.
+
 ### ADR-1914: Closed-form block assembly for Cosserat rods
 
 **Status:** Accepted

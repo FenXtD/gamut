@@ -327,6 +327,7 @@ private:
     RodHolder rods_;
     bool rods_live_{false};
     float rod_clock_{0}; // simulated time since the rods' last hair-hair pass (ADR-1913)
+    float rod_self_clock_{0}; // and since their last self-collision pass (ADR-1915)
     std::vector<math::Vec3> normal_; // per guide root normal, groom space
     float rod_width_{0}, rod_tip_{1};  // the layer's root width (m) and tip / root
     [[nodiscard]] RodSettings rod_settings(const SimSettings& s) const;

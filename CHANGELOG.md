@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: Cosserat rods honour `self_collision`: the wisp pass runs on the rods once per 1/60 s and `RodSim::set_state(..., turn_frames)` turns pushed segments' frames, so a blown rod stays two radii from a post instead of passing through (ADR-1915).
 - Groom: Cosserat rods assemble their solve in closed form in each segment's frame, 10% faster per step with identical results (ADR-1914).
 - Groom: Cosserat rods (`solver = rods`) get the guide solver's hair-hair friction and volume (`RodSim::set_state`), per-guide gusts and wind eddies (`RodSettings::wind_turbulence`, `wind_eddy`); volume cuts a blown scalp's packing excess by 23% (ADR-1913).
 - Groom: the `Groom` component's `solver = rods` (`SimSettings::solver`) runs Cosserat rods for a layer, with closed-form sag-free styling (`RodSim::settle_rest`: a styled scalp holds within 5e-5 mm instead of sagging 62 mm), head distance-field collisions that bend strands rather than stretch them, and gravity no longer damped at rest; procedural heads now collide with their own distance field (`unit_head_field`) instead of a sphere that embedded a third of the scalp's roots and stretched their guides by about 69% (ADR-1912).

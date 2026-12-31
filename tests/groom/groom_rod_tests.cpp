@@ -449,3 +449,97 @@ TEST_CASE("Cosserat rods (ADR-1913): gusts and eddies reach the rods") {
     CHECK(de > 1e-3f);
     CHECK(dr == 0.0f); // deterministic
 }
+
+namespace {
+// Two hanging guides 1 cm apart along x, as in the guide solver's test (ADR-1497): A is tied
+// along its whole length (a rigid post), B is free and the wind blows it in -x through A.
+Layer rod_strand_and_post() {
+    Layer l;
+    Guide b;
+    b.root = {0.01f, 0, 0}, b.normal = {0, -1, 0};
+    for (int j = 0; j < 16; ++j) b.points.push_back(b.root + Vec3{0, -0.01f * float(j), 0});
+    l.guides.push_back(b);
+    Guide a;
+    a.root = {0, 0.05f, 0}, a.normal = {0, -1, 0};
+    for (int j = 0; j < 16; ++j) a.points.push_back(a.root + Vec3{0, -0.015f * float(j), 0});
+    a.tie = 15;
+    l.guides.push_back(a);
+    return l;
+}
+} // namespace
+
+TEST_CASE("Cosserat rods (ADR-1915): a rod blown against another goes around it instead of through it") {
+    const Layer layer = rod_strand_and_post();
+    const Attachment at{{0, 1.6f, 0}, {}, 1.0f};
+    for (const float wind : {3.0f, 8.0f}) {
+        const auto run = [&](float self) {
+            GuideSim sim;
+            sim.reset(layer, at);
+            SimSettings s;
+            s.solver = Solver::Rods;
+            s.gravity = {};
+            s.wind = {-wind, 0, 0};
+            s.wind_turbulence = 0;
+            s.hair_friction = 0;
+            s.volume = 0;
+            s.self_collision = self;
+            s.self_radius = 0.003f;
+            // Closest approach of B's points to A's axis (A is straight along y at x = z = 0 and
+            // spans B's height), and the frame B first rests against A.
+            float closest = 1, stretch = 0;
+            int rest = -1;
+            for (int i = 0; i < 240; ++i) {
+                sim.step(1.0f / 60.0f, at, s);
+                stretch = std::max(stretch, sim.stats().max_stretch);
+                for (std::uint32_t j = 1; j < 16; ++j) {
+                    const Vec3 p = sim.positions()[j];
+                    closest = std::min(closest, std::sqrt(p.x * p.x + p.z * p.z));
+                }
+                if (rest < 0 && sim.stats().self_contacts > 0) rest = i;
+            }
+            float tip_x = sim.positions()[15].x, tip_z = sim.positions()[15].z;
+            MESSAGE("rods, wind " << wind << " self " << self << ": closest to A's axis " << closest * 1e3
+                                  << " mm, first contact frame " << rest << ", tip at x " << tip_x * 1e3 << " z "
+                                  << tip_z * 1e3 << " mm, stretch " << stretch);
+            CHECK(stretch < 0.06f);
+            return closest;
+        };
+        CHECK(run(0) < 0.001f);   // without self-collision B passes through A's axis
+        CHECK(run(1) > 0.0055f);  // with it B stays two wisp radii (6 mm) from it, sliding around
+    }
+}
+
+TEST_CASE("Cosserat rods (ADR-1915): a blown scalp keeps its wisps apart and stays deterministic") {
+    const RodScalp scalp;
+    const auto run = [&](float self, std::vector<Vec3>* out) {
+        SimSettings s;
+        s.solver = Solver::Rods;
+        s.wind = {6, 0, 0};
+        s.wind_turbulence = 0;
+        s.self_collision = self;
+        s.self_radius = 0.003f;
+        GuideSim sim = scalp.make(s);
+        float stretch = 0, overlap = 0;
+        double ms = 0;
+        for (int i = 0; i < 240; ++i) {
+            const auto t0 = std::chrono::steady_clock::now();
+            sim.step(1.0f / 60, Attachment{}, s);
+            ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            stretch = std::max(stretch, sim.stats().max_stretch);
+            if (i >= 120) overlap = std::max(overlap, sim.stats().self_overlap);
+        }
+        MESSAGE("rods scalp, self " << self << ": " << sim.stats().self_contacts << " contacts, deepest overlap "
+                                    << overlap * 1e3 << " mm, stretch " << stretch << ", penetration "
+                                    << sim.stats().max_penetration << ", " << ms / 240 << " ms per step");
+        CHECK(stretch < 0.05f);
+        CHECK(sim.stats().max_penetration < 1e-3f);
+        if (out) out->assign(sim.positions().begin(), sim.positions().end());
+        return overlap;
+    };
+    std::vector<Vec3> a, b;
+    run(0, nullptr);
+    const float ov = run(1, &a);
+    run(1, &b);
+    CHECK(a == b);
+    CHECK(ov < 0.003f);
+}

@@ -370,6 +370,7 @@ void GuideSim::reset(const Layer& layer, std::span<const Attachment> roots) {
     rod_tip_ = layer.style.root_width > 0 ? std::clamp(layer.style.tip_width / layer.style.root_width, 0.05f, 1.0f) : 1.0f;
     rods_.p.reset();
     rod_clock_ = 0;
+    rod_self_clock_ = 0;
     rods_live_ = false;
     leader_.assign(guides_, kNoLeader);
     followers_.clear();
@@ -673,6 +674,27 @@ void GuideSim::step_rods(float dt, std::span<const Attachment> roots, const SimS
     pos_.assign(p.begin(), p.end());
     prev_.resize(pos_.size());
     for (std::size_t i = 0; i < pos_.size(); ++i) prev_[i] = pos_[i] - (i < v.size() ? v[i] : Vec3{}) * h;
+    // Self-collision (ADR-1915): the guide solver's wisp pass on the rods' mirrored state, once
+    // per 1/60 s of simulated time after the substeps, so the published pose has no crossed
+    // wisps. The corrected points and velocities go back to the rods, whose frames turn with
+    // their pushed segments.
+    bool collided = false;
+    if (s.self_collision > 0 && s.self_radius > 0) {
+        rod_self_clock_ += dt;
+        if (rod_self_clock_ >= 1.0f / 60.0f - 1e-5f) {
+            rod_self_clock_ = std::fmod(rod_self_clock_, 1.0f / 60.0f);
+            if (rod_self_clock_ > 1.0f / 60.0f - 1e-5f) rod_self_clock_ = 0;
+            collide_guides(s, jobs);
+            thread_local std::vector<Vec3> vel;
+            vel.resize(pos_.size());
+            for (std::size_t i = 0; i < pos_.size(); ++i) vel[i] = (pos_[i] - prev_[i]) * (1.0f / h);
+            r.set_state(pos_, vel, true);
+            collided = true;
+        }
+    } else {
+        self_contacts_ = 0, self_overlap_ = 0;
+        self_last_.clear();
+    }
     out_ = pos_;
     if (!followers_.empty()) ride(pos_), ride(prev_), ride(out_);
     field_from_ = field_to_, field_has_from_ = field_ != nullptr;
@@ -683,6 +705,15 @@ void GuideSim::step_rods(float dt, std::span<const Attachment> roots, const SimS
     stats_.guides = guides_;
     stats_.points = static_cast<std::uint32_t>(pos_.size());
     stats_.max_stretch = r.stats().max_stretch;
+    stats_.self_contacts = self_contacts_;
+    stats_.self_overlap = self_overlap_;
+    if (collided) // the pass may stretch a segment the rods have not yet relaxed
+        for (std::uint32_t g = 0; g < guides_; ++g)
+            for (std::uint32_t j = 1; j < per_; ++j) {
+                const std::size_t i = std::size_t(g) * per_ + j;
+                const float l0 = rest_len_[i] * to_of(g).scale;
+                if (l0 > 0) stats_.max_stretch = std::max(stats_.max_stretch, std::abs(len(pos_[i] - pos_[i - 1]) - l0) / l0);
+            }
     const FieldRef field_end = place_field(field_, field_to_, 0.0f);
     for (std::size_t i = 0; i < pos_.size(); ++i) {
         if (i % per_ == 0 || !near_collider(pos_[i], spheres, capsules, field_end)) continue;
