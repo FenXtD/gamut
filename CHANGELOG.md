@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the Hair panel's "Brush in viewport" sculpts the guides of a Groom's groom file by dragging over the hair, with the groom brushes, one undo step per stroke (ADR-2313).
 - Groom: animated Alembic grooms import their later `P` samples as a looping guide cache saved in `.vgroom`, which the Groom component plays through the guide simulation (`play_cache`, `cache_speed`, `cache_pin`) (ADR-2312).
 - Groom: the procedural head's scalp hairline is higher at the front, so scalp hair no longer grows down to the eyebrows; a new test grows all seven regions on one head and checks where each lands (ADR-2311).
 - Rendering: rectangle (area) lights now light volumetric fog from their whole face with the same form factor and nearest-point falloff as surfaces, and every point, spot and area light has a `volumetric` factor (0 to 4) that scales its share of the fog (ADR-2419, issue #33).

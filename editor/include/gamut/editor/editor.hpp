@@ -12,6 +12,7 @@
 #include "gamut/editor/shortcuts.hpp"
 #include "gamut/core/memory_snapshot.hpp"
 #include "gamut/groom/component.hpp"
+#include "gamut/groom/edit.hpp"
 #include "gamut/animation/ik.hpp"
 #include "gamut/animation/animation.hpp"
 #include "gamut/animation/controller.hpp"
@@ -2378,6 +2379,30 @@ public:
     // Live LOD readout (ADR-1627): what strand level of detail chose for `e`'s hair the last time
     // the viewport drew it (nullopt before that, or when `e` has no Groom).
     [[nodiscard]] std::optional<runtime::GroomLodReport> hair_lod(scene::Entity e);
+    // ADR-2313: the viewport hair brush. With the tool on, dragging over the hair of the selected
+    // Groom (one that draws a groom file, `asset`) sculpts the file's guides with groom::apply_stroke
+    // along the drag, one undo step per stroke, and the hair reloads live. Shift inverts Length
+    // (grows instead of shortening). Radius and value are in metres, in the entity's space.
+    struct HairBrushSettings {
+        groom::BrushOp op{groom::BrushOp::Comb};
+        float radius{0.025f};
+        float strength{0.5f};
+        float value{0.05f}; // Cut: kept length; Curl: radius
+        bool mirror_x{false};
+        bool affect_tips{false};
+    };
+    [[nodiscard]] HairBrushSettings& hair_brush() noexcept { return hair_brush_; }
+    void set_hair_brush_tool(bool on) noexcept { hair_brush_tool_ = on; }
+    [[nodiscard]] bool hair_brush_tool() const noexcept { return hair_brush_tool_; }
+    // The Groom the brush works on: the selection's (or its hair target's) when it draws a file.
+    [[nodiscard]] scene::Entity hair_brush_target();
+    // The first point of `e`'s groom file guides within the brush radius of the world-space ray
+    // (nullopt when it misses), in world space.
+    [[nodiscard]] std::optional<math::Vec3> hair_brush_hit(scene::Entity e, math::Vec3 ray_origin, math::Vec3 ray_direction);
+    // One stroke along `world_path` on every layer of `e`'s groom file, as one undo step. Authored
+    // strands move with their guides; guide caches are offsets and keep playing. Fails when the
+    // brush touches no guide.
+    Status brush_hair(scene::Entity e, std::span<const math::Vec3> world_path, bool invert = false, groom::EditStats* stats = nullptr);
     // Face panel (ADR-0569): emotions, reactions, eyes and lip sync of a character's face
     // (animation::ExpressionComponent, EyesComponent, LipSyncComponent). face_root is the
     // character the selection belongs to: the nearest of `e` and its ancestors with one of those
@@ -4826,6 +4851,21 @@ private:
     int brush_hover_view_{-1};
     int brush_stroke_view_{-1};
     void draw_terrain_overlay(render::SceneRenderer& r);
+    // ADR-2313: the hair brush in the viewport.
+    bool hair_brush_tool_{false};
+    HairBrushSettings hair_brush_;
+    std::vector<math::Vec3> hair_stroke_; // world points of the drag in progress
+    int hair_stroke_view_{-1};
+    bool hair_stroke_invert_{false};
+    std::optional<math::Vec3> hair_hover_;
+    math::Vec3 hair_hover_eye_{}; // the camera the hover ring faces
+    struct HairBrushFile {
+        std::string asset;
+        std::filesystem::file_time_type stamp{};
+        std::vector<math::Vec3> points; // every guide point, groom space
+    } hair_brush_file_;
+    void hair_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovered, int view = -1);
+    void draw_hair_brush_overlay(render::SceneRenderer& r);
     [[nodiscard]] scene::Entity terrain_target();
     // Shared data of a terrain entity, promoted so asset reloads cannot drop unsaved edits.
     [[nodiscard]] std::shared_ptr<terrain::Heightfield> editable_terrain(scene::Entity terrain, Uuid* id = nullptr);

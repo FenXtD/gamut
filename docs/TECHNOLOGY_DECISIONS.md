@@ -19468,6 +19468,23 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** In the new fixture (24 frames at 24 fps, written by the reference Alembic library), cached offsets match the swing to 0.01 µm, survive a save and load, and pinned guides follow the cache with no measurable gap. Not covered yet: animated transforms (the first Xform sample is used), strand caches, varying topology, and timeline scrubbing in Studio.
 
+### ADR-2313: Studio brushes groom files in the viewport
+
+**Status:** Accepted (2026-12-31). Extends ADR-1108 (editing brushes), ADR-1930 (groom files) and ADR-1933 (file edits with undo).
+
+**Context.** The groom library has twelve editing brushes (comb, cut, length, lift, smooth, puff, clump, curl, straighten, frizz, relax and density), but Studio could only reach them through scripts. Unreal's groom editor, Houdini's guide groom tools and XGen all sculpt guides in the viewport, and the Hair panel's "viewport brush tool" was still planned.
+
+**Decision.**
+- The Hair panel's Groom file section gets "Brush in viewport" with the brush, radius, strength, the cut length or curl radius, mirror and reach-tips settings.
+- With it on and a Groom drawing a file selected, a left drag over the hair in the main 3D viewport records the stroke. The pointer has to be within half the brush radius of a guide point of the file, and the stroke continues over gaps on the plane facing the camera.
+- On release, `Editor::brush_hair` runs `groom::apply_stroke` on every layer of the file in the entity's space, colliding with the head sphere on the procedural head. It writes the file through `edit_hair_file` as one undo step, and the hair hot-reloads.
+- Authored strands (ADR-2304) are carried to the new guides with `transfer_authored_strands`. Guide caches (ADR-2312) are offsets, so they keep playing.
+- Shift turns Length into growth, `[` and `]` resize the brush, and a ring facing the camera shows it. The density brush is refused, because a file carries guides, not the grown surface's mask.
+
+**Alternatives considered.** Brushing the grown hair and saving it back (the bound groom differs from the file for fitted heads, and would bake the binding in). Rewriting the file on every frame of the drag (heavy for large grooms, and every frame would be an undo step).
+
+**Consequences.** In the editor test, a Length stroke on the crown of a saved Long groom lengthens the guides rooted under it, leaves guides 8 cm away unchanged, and undoes and redoes to the exact file texts. Not covered yet: brushing in the extra viewports, live feedback during the drag (the hair updates on release), and the density brush on files. A file fitted to another head (`source_head`) is brushed in its own space, so strokes land where the file's guides are, not where the fit moved them.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).

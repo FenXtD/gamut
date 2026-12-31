@@ -684,6 +684,36 @@ void Editor::draw_hair_panel() {
             c.asset.clear();
             (void)set_hair(e, c, "Hair: Grow From Regions");
         }
+        // ADR-2313: sculpt the file's guides in the viewport.
+        ImGui::Checkbox("Brush in viewport", &hair_brush_tool_);
+        if (hair_brush_tool_) {
+            static constexpr groom::BrushOp kOps[] = {groom::BrushOp::Comb,   groom::BrushOp::Cut,   groom::BrushOp::Length,
+                                                      groom::BrushOp::Lift,   groom::BrushOp::Smooth, groom::BrushOp::Puff,
+                                                      groom::BrushOp::Clump,  groom::BrushOp::Curl,  groom::BrushOp::Straighten,
+                                                      groom::BrushOp::Frizz,  groom::BrushOp::Relax};
+            const std::string current(groom::brush_name(hair_brush_.op));
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::BeginCombo("##hair_brush_op", current.c_str())) {
+                for (const groom::BrushOp op : kOps) {
+                    const std::string name(groom::brush_name(op));
+                    if (ImGui::Selectable(name.c_str(), op == hair_brush_.op)) hair_brush_.op = op;
+                }
+                ImGui::EndCombo();
+            }
+            float radius_cm = hair_brush_.radius * 100.0f;
+            if (ImGui::SliderFloat("Radius (cm)", &radius_cm, 0.2f, 50.0f, "%.1f", ImGuiSliderFlags_Logarithmic)) hair_brush_.radius = radius_cm / 100.0f;
+            ImGui::SliderFloat("Strength", &hair_brush_.strength, 0.0f, 1.0f, "%.2f");
+            if (hair_brush_.op == groom::BrushOp::Cut || hair_brush_.op == groom::BrushOp::Curl) {
+                float value_cm = hair_brush_.value * 100.0f;
+                if (ImGui::SliderFloat(hair_brush_.op == groom::BrushOp::Cut ? "Keep (cm)" : "Curl radius (cm)", &value_cm, 0.1f, 60.0f, "%.1f",
+                                       ImGuiSliderFlags_Logarithmic))
+                    hair_brush_.value = value_cm / 100.0f;
+            }
+            ImGui::Checkbox("Mirror left-right", &hair_brush_.mirror_x);
+            ImGui::SameLine();
+            ImGui::Checkbox("Reach tips", &hair_brush_.affect_tips);
+            ImGui::TextDisabled("Drag over the hair; [ and ] resize, Shift grows with Length. Each stroke is one undo step.");
+        }
     } else {
         ImGui::TextDisabled("Save the grown hair as a groom file to reuse it on other characters and edit it outside Studio.");
         if (hair_save_path_.empty()) hair_save_path_ = "hair/" + lower(entity_name(s, e)) + ".vgroom";

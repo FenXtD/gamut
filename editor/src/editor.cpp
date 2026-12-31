@@ -2791,6 +2791,7 @@ void Editor::draw_overlays_3d(render::SceneRenderer& r) {
         for (const auto& [a, b] : bounds_scratch_) r.line(a, b, {0.35f, 0.85f, 1.0f, 0.9f});
     }
     draw_terrain_overlay(r);
+    draw_hair_brush_overlay(r); // ADR-2313
     // ADR-0901: with the overlay off, the selected entities' colliders are still drawn.
     collect_collider_lines(s);
     for (const auto& l : collider_scratch_) r.line(l.a, l.b, l.color);

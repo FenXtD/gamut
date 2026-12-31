@@ -2479,6 +2479,91 @@ TEST_CASE("editor: Hair panel keys hair joints into the groom file with undo (AD
     h.frames(1);
 }
 
+TEST_CASE("editor: the viewport hair brush sculpts the groom file's guides with undo (ADR-2313)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "HairBrush", "HairBrush", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity head = s.create("Head");
+    REQUIRE(ed.add_hair(head, editor::HairLook::Long) == head);
+    h.frames(1);
+    // Without a groom file there is nothing to brush.
+    ed.select(head);
+    CHECK(ed.hair_brush_target().is_null());
+    REQUIRE(ed.save_hair_groom(head, "hair/brushed").ok());
+    h.frames(1);
+    CHECK(ed.hair_brush_target() == head);
+    const assets::AssetRecord* rec = ed.assets()->find_path("hair/brushed.vgroom");
+    REQUIRE(rec != nullptr);
+    const fs::Path file = ed.assets()->source_path(*rec);
+    const auto before_text = fs::read_text(file);
+    REQUIRE(before_text.ok());
+    auto before = groom::parse_groom(*before_text);
+    REQUIRE(before.ok());
+
+    // A ray straight down onto the crown finds the hair above the head.
+    const float top = s.world().get<groom::GroomComponent>(head)->head_radius;
+    const auto hit = ed.hair_brush_hit(head, {0, 2, 0}, {0, -1, 0});
+    REQUIRE(hit.has_value());
+    CHECK(hit->y > top * 0.8f);
+    CHECK_FALSE(ed.hair_brush_hit(head, {5, 2, 0}, {0, -1, 0}).has_value());
+
+    // Length, 5 cm radius around the crown: guides there grow, those far away keep their length.
+    auto& brush = ed.hair_brush();
+    brush.op = groom::BrushOp::Length;
+    brush.radius = 0.05f;
+    brush.strength = 0.5f;
+    const std::vector<math::Vec3> path{*hit, *hit + math::Vec3{0.01f, 0, 0}};
+    groom::EditStats st;
+    REQUIRE(ed.brush_hair(head, path, false, &st).ok());
+    CHECK(st.guides > 0);
+    CHECK(st.max_move > 0.001f);
+    const auto after_text = fs::read_text(file);
+    REQUIRE(after_text.ok());
+    CHECK(*after_text != *before_text);
+    auto after = groom::parse_groom(*after_text);
+    REQUIRE(after.ok());
+    const auto guide_length = [](const groom::Guide& g) {
+        float l = 0;
+        for (std::size_t k = 1; k < g.points.size(); ++k) l += length(g.points[k] - g.points[k - 1]);
+        return l;
+    };
+    std::size_t grown = 0, far_changed = 0;
+    for (std::size_t li = 0; li < before->layers.size(); ++li)
+        for (std::size_t gi = 0; gi < before->layers[li].guides.size(); ++gi) {
+            const groom::Guide& a = before->layers[li].guides[gi];
+            const groom::Guide& b = after->layers[li].guides[gi];
+            const float d = length(a.root - *hit);
+            if (d < 0.03f && guide_length(b) > guide_length(a) * 1.01f) ++grown;
+            if (d > 0.08f && std::abs(guide_length(b) - guide_length(a)) > 1e-4f) ++far_changed;
+        }
+    MESSAGE(grown << " guides near the crown grew, " << far_changed << " far ones changed");
+    CHECK(grown > 0);
+    CHECK(far_changed == 0);
+
+    // One undo step restores the file; redo writes the stroke again.
+    ed.undo();
+    auto undone = fs::read_text(file);
+    REQUIRE(undone.ok());
+    CHECK(*undone == *before_text);
+    ed.redo();
+    auto redone = fs::read_text(file);
+    REQUIRE(redone.ok());
+    CHECK(*redone == *after_text);
+
+    // A stroke that misses every guide, and the density brush, are errors that write nothing.
+    const std::vector<math::Vec3> away{{5, 0, 0}};
+    CHECK_FALSE(ed.brush_hair(head, away).ok());
+    brush.op = groom::BrushOp::Density;
+    CHECK_FALSE(ed.brush_hair(head, path).ok());
+    auto still = fs::read_text(file);
+    REQUIRE(still.ok());
+    CHECK(*still == *after_text);
+}
+
 TEST_CASE("editor: Hair panel shows the live strand LOD the viewport chose (ADR-1627)") {
     runtime::GroomLodReport r;
     r.head_pixels = 140.4f;

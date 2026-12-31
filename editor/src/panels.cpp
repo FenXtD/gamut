@@ -1782,7 +1782,8 @@ void Editor::draw_viewport() {
         // The tile tool owns plain left clicks while a tilemap is selected in a 2D scene.
         // The terrain tool does the same while a terrain is selected in a 3D scene.
         const bool painting = ((tile_tool_ && two_d && !tile_target().is_null()) ||
-                               (terrain_tool_ && !two_d && !terrain_target().is_null())) &&
+                               (terrain_tool_ && !two_d && !terrain_target().is_null()) ||
+                               (hair_brush_tool_ && !two_d && !hair_brush_target().is_null())) &&
                               !ImGui::GetIO().KeyAlt;
         // The transform gizmo takes clicks on its handles before camera navigation and picking.
         // A joint handle (ADR-1519) or spline point (ADR-1520) under the pointer wins over the
@@ -1813,6 +1814,7 @@ void Editor::draw_viewport() {
             if (!gizmo_consumed_click_) viewport_input({avail.x, avail.y}, hovered);
             if (!gizmo_consumed_click_) tile_viewport_input({origin.x, origin.y}, {avail.x, avail.y}, hovered);
             if (!gizmo_consumed_click_) terrain_viewport_input({origin.x, origin.y}, {avail.x, avail.y}, hovered);
+            if (!gizmo_consumed_click_) hair_viewport_input({origin.x, origin.y}, {avail.x, avail.y}, hovered); // ADR-2313
         }
         // Click-to-select (after input so a drag does not select).
         if (hovered && !painting && !gizmo_consumed_click_ && play_state_ == PlayState::Editing &&
