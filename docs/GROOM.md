@@ -270,7 +270,7 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Deep opacity map for strand sun shadows | done |
 | Full-strength deep opacity shadows at sparse strands and hair edges (ADR-1932) | done |
 | Anti-aliased strands: exact pixel coverage, order-independent blending | done |
-| Strand visibility buffer / software raster for far, dense hair | next |
+| Strand visibility buffer / software raster for far, dense hair | reference raster done (ADR-2315); GPU compute pass next |
 
 ## Shading
 

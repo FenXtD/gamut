@@ -19554,6 +19554,23 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** In the editor test, a Long groom shows strands in the preview, which then stops rendering on idle frames, and a colour change or a turn renders again. Not covered yet: hair on the actual character mesh, and animation playback in the preview.
 
+### ADR-2315: A software raster for far, dense hair, stage 1: the reference
+
+**Status:** Accepted (2026-12-31). Builds on ADR-0988 (order-independent hair) and ADR-1926 (area-matched LOD).
+
+**Context.** Far away, every strand is much thinner than a pixel. Drawn as ribbons, the hardware drops it or widens and dithers it (ADR-0986), and the LOD has to trade strand count for width (ADR-1926). Frostbite renders Veilguard's hair on a compute software rasterizer ([Frostbite](https://www.frostbite.com/technology/news/strand-hair-dragon-age-the-veilguard)). Unreal draws far strands with a compute rasterizer and a visibility buffer. Lipp et al. measure deferred software rasterization at 4x the speed of mesh shaders at 483k strands ([Lipp et al. 2026](https://arxiv.org/html/2607.04230)). The GPU pass needs a reference to be tested against, the way the GPU strand build is tested against the CPU one (ADR-0982).
+
+**Decision.**
+- `gamut/groom/raster.hpp` draws a `StrandBuffer` as anti-aliased lines: Wu stepping along the major axis, with per-column coverage equal to the strand's true pixel width times the length of line in the column, split between the two nearest pixels. A sub-pixel segment covers the part of the column it spans.
+- Coverage accumulates as optical density (the sum of -ln(1 - a)), and colour as the coverage-weighted sum of the shaded fragments. Both are order-independent sums, so the GPU pass can accumulate them in fixed point with integer atomics. The resolve is opacity 1 - exp(-density) and the weighted mean colour. Nearest depth is kept for the composite.
+- Far hair is shaded with Kajiya-Kay diffuse and one highlight. The full fibre model (ADR-0974) does not pay for itself on a few pixels.
+- Fragments behind an optional opaque depth buffer are dropped. Segments behind the near plane or off screen are culled. `strand_pixels` gives a strand's on-screen width, which decides when a layer switches to the raster.
+- Tests check that a strand adds its true width per column, that 200 strands each 3% of a pixel wide reach the opacity of 1 - (1 - a)^200, that coverage holds for any direction on screen, and that the depth test and draw order behave.
+
+**Alternatives considered.** Widening strands to a pixel and dithering, which is the current path: it needs TAA to converge and loses about a fifth of the opacity near the clump switch (ADR-1926). A per-pixel sorted list: exact, but it costs memory per fragment, and far hair does not need the order.
+
+**Consequences.** Stage 2 is the compute pass in the renderer: one thread per segment, `atomicAdd` of fixed-point density, weight and colour into storage buffers, `atomicMin` of depth, and a full-screen composite, behind a setting and tested against this reference. Until then nothing in the renderer uses the raster.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).

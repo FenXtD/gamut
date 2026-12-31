@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: a reference software raster for far, dense hair that adds sub-pixel strands up by their true width (ADR-2315).
 - Studio: the Hair panel shows a turnable preview of the hair on a neutral head, rendered only when the hair or camera changes (ADR-2314).
 - Studio: the Hair panel's "Brush in viewport" sculpts the guides of a Groom's groom file by dragging over the hair, with the groom brushes, one undo step per stroke (ADR-2313).
 - Groom: animated Alembic grooms import their later `P` samples as a looping guide cache saved in `.vgroom`, which the Groom component plays through the guide simulation (`play_cache`, `cache_speed`, `cache_pin`) (ADR-2312).
