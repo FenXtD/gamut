@@ -45,6 +45,7 @@ HOST_PROXIES = {
     "tools/anatomy/review/mimic_look.cpp": ["engine/anatomy/src/mimic.cpp", "engine/groom/src/groom.cpp"],  # + groom (fibre_render.hpp)
     "tools/anatomy/review/mimic_rest_export.cpp": ["engine/anatomy/src/mimic.cpp"],
     "tools/anatomy/review/mimic_tissue.cpp": ["engine/anatomy/src/mimic.cpp"],
+    "tools/anatomy/review/mimic_wardrobe.cpp": ["engine/anatomy/src/mimic.cpp"],
     # Sanitizer fuzzers built by hand (tools/fuzz/run.sh, ADR-1317), same includes as the decoders they drive.
     "tools/fuzz/heightmap_fuzz.cpp": ["engine/terrain/src/heightmap_io.cpp"],
     "tools/fuzz/ies_fuzz.cpp": ["engine/assets/src/ies.cpp"],

@@ -1238,13 +1238,12 @@ Result<SurfaceShaderObjects> GpuAssetCache::builtin_program(BuiltinShader which,
     std::shared_ptr<PendingBuiltin> p = std::move(builtin_compiles_[which]);
     builtin_compiles_[which].reset();
     if (p && !p->done.load(std::memory_order_acquire) && jobs_) jobs_->wait(*shader_jobs_);
-    Result<SurfaceShaderProgram> program = make_error(ErrorCode::Pending, "compiling");
-    if (p && p->done.load(std::memory_order_acquire) && p->code == code) {
-        ++builtin_prewarmed_;
-        program = std::move(p->program);
-    } else {
-        program = compile_surface_program(code, name, ctx_->device().capabilities().backend);
-    }
+    // Initialised once rather than default-then-assigned: GCC 15's -O2 inlining of the variant
+    // move-assignment reports the replaced Pending error as maybe-uninitialized.
+    const bool prewarmed = p && p->done.load(std::memory_order_acquire) && p->code == code;
+    if (prewarmed) ++builtin_prewarmed_;
+    Result<SurfaceShaderProgram> program =
+        prewarmed ? std::move(p->program) : compile_surface_program(code, name, ctx_->device().capabilities().backend);
     if (!program) return std::move(program).error();
     return create_surface_program(ctx_->device(), *program, name);
 }

@@ -3912,8 +3912,8 @@ std::vector<std::array<std::uint32_t, 2>> intersecting_pairs(const Asset& A, con
                         const int acx = cx[i], acy = cy[i], acz = cz[i];
                         std::uint32_t m = 0;
                         for (std::uint32_t j = i + 1; j < end; ++j) {
-                            const bool overlap = (hx[j] >= alx) & (ahy >= ly[j]) & (hy[j] >= aly) & (ahz >= lz[j]) & (hz[j] >= alz);
-                            const bool here = (std::max(acx, cx[j]) == x) & (std::max(acy, cy[j]) == y) & (std::max(acz, cz[j]) == z);
+                            const unsigned overlap = unsigned(hx[j] >= alx) & unsigned(ahy >= ly[j]) & unsigned(hy[j] >= aly) & unsigned(ahz >= lz[j]) & unsigned(hz[j] >= alz);
+                            const unsigned here = unsigned(std::max(acx, cx[j]) == x) & unsigned(std::max(acy, cy[j]) == y) & unsigned(std::max(acz, cz[j]) == z);
                             hit[m] = j;
                             m += std::uint32_t(overlap & here);
                         }

@@ -817,7 +817,14 @@ TEST_CASE("groom sim (ADR-1497): a full scalp under wind keeps its wisps apart, 
         CHECK(stretch < 0.05f);
         CHECK(std::isfinite(speed));
         CHECK(speed < 0.1);
-        CHECK(ms < 25.0 * kTimeScale);
+        // MSVC Debug builds ran this at 31.9 ms/frame on the Windows runner (run 52757278327),
+        // so unoptimised builds get twice the budget, as in groom_mimic_tests.cpp.
+#if !defined(NDEBUG)
+        constexpr double kDebugScale = 2.0;
+#else
+        constexpr double kDebugScale = 1.0;
+#endif
+        CHECK(ms < 25.0 * kTimeScale * kDebugScale);
         if (out) out->assign(sim.positions().begin(), sim.positions().end());
         return sim.stats();
     };
