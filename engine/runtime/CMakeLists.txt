@@ -43,6 +43,7 @@ gamut_add_module(runtime
         src/hot_reload.cpp
         src/surface_shader.cpp
         src/world_streaming.cpp
+        src/world_hlod.cpp
         src/physics_ground_probe.cpp
         ${_fonts_cpp}
     DEPS GAMUT::Assets GAMUT::Scene GAMUT::Gameplay GAMUT::Animation GAMUT::Physics GAMUT::Particles GAMUT::Gameui GAMUT::Ui GAMUT::Shadercompiler GAMUT::Tilemap GAMUT::Terrain GAMUT::Graph GAMUT::World GAMUT::Text GAMUT::Groom)

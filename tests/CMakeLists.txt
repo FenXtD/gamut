@@ -445,13 +445,14 @@ gamut_add_test(gamut_export_tests
         export/mobile_tests.cpp
         export/dev_console_tests.cpp
         export/validate_tests.cpp
+        export/world_hlod_tests.cpp
     DEPS GAMUT::Player
     NO_TEST)
 # Four shards (ADR-1484): in one process the suite ran 15 minutes under ASan, the sanitizer
 # lane's longest test by twice the next one.
 gamut_add_sharded_test(gamut_export_tests gamut_export_tests "*" 4 export/bake_lighting_tests.cpp
     export/diagnostics_tests.cpp export/export_tests.cpp export/migrate_tests.cpp export/mobile_tests.cpp
-    export/dev_console_tests.cpp export/validate_tests.cpp)
+    export/dev_console_tests.cpp export/validate_tests.cpp export/world_hlod_tests.cpp)
 set_tests_properties(${gamut_export_tests_SHARDS} PROPERTIES LABELS export)
 
 # The CLI, player and editor targets exist only when tools are built.

@@ -619,7 +619,8 @@ Result<ExportReport> export_game(const ExportOptions& o) {
             }
             if (auto st = pw.add_file(c.world, *wpath); !st) errors.push_back(std::format("{}: {}", c.world, st.error().message));
             for (const world::CellDesc& cell : desc->cells)
-                if (std::find(scenes.begin(), scenes.end(), cell.scene) == scenes.end()) scenes.push_back(cell.scene);
+                for (const std::string* sc : {&cell.scene, &cell.hlod}) // HLOD proxies ship too (ADR-2452)
+                    if (!sc->empty() && std::find(scenes.begin(), scenes.end(), *sc) == scenes.end()) scenes.push_back(*sc);
         });
         if (!rel.starts_with("assets/")) GAMUT_TRY_STATUS(pw.add_file(rel, *path));
     }

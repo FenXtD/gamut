@@ -53,6 +53,8 @@ Result<WorldDesc> parse_world(const Value& source) {
     w.unload_margin = doc["unload_margin"].as_float(w.unload_margin);
     if (!(w.load_radius > 0.0f) || !std::isfinite(w.load_radius)) return bad("load_radius must be positive");
     if (!(w.unload_margin >= 0.0f) || !std::isfinite(w.unload_margin)) return bad("unload_margin must be zero or positive");
+    w.hlod_radius = doc["hlod_radius"].as_float(0.0f);
+    if (!(w.hlod_radius >= 0.0f) || !std::isfinite(w.hlod_radius)) return bad("hlod_radius must be zero or positive");
     const Value& cells = doc["cells"];
     if (!cells.is_array()) return bad("cells must be an array");
     std::unordered_set<Uuid, UuidHash> ids;
@@ -72,6 +74,10 @@ Result<WorldDesc> parse_world(const Value& source) {
             return bad(where + ": invalid bounds");
         d.load_radius = c["load_radius"].as_float(0.0f);
         if (!(d.load_radius >= 0.0f) || !std::isfinite(d.load_radius)) return bad(where + ": load_radius must be zero or positive");
+        d.hlod = c["hlod"].as_string_or("");
+        if (!d.hlod.empty() && !fs::sanitize_relative(d.hlod)) return bad(where + ": hlod path must be relative to the project");
+        d.hlod_radius = c["hlod_radius"].as_float(0.0f);
+        if (!(d.hlod_radius >= 0.0f) || !std::isfinite(d.hlod_radius)) return bad(where + ": hlod_radius must be zero or positive");
         if (const Value& ls = c["layers"]; !ls.is_null()) {
             if (!ls.is_array()) return bad(where + ": layers must be an array of names");
             for (std::size_t j = 0; j < ls.size(); ++j) {
@@ -110,6 +116,7 @@ Value world_to_json(const WorldDesc& w) {
     v.set("name", w.name);
     v.set("load_radius", w.load_radius);
     v.set("unload_margin", w.unload_margin);
+    if (w.hlod_radius > 0.0f) v.set("hlod_radius", w.hlod_radius);
     Value cells = Value::array();
     for (const CellDesc& c : w.cells) {
         Value cv = Value::object();
@@ -118,6 +125,8 @@ Value world_to_json(const WorldDesc& w) {
         cv.set("scene", c.scene);
         cv.set("bounds", aabb_to_json(c.bounds));
         if (c.load_radius > 0.0f) cv.set("load_radius", c.load_radius);
+        if (!c.hlod.empty()) cv.set("hlod", c.hlod);
+        if (c.hlod_radius > 0.0f) cv.set("hlod_radius", c.hlod_radius);
         if (!c.layers.empty()) {
             Value ls = Value::array();
             for (const std::string& l : c.layers) ls.push(l);
@@ -152,6 +161,12 @@ Status save_world_file(const WorldDesc& world, const fs::Path& path) {
 }
 
 // --- Components -------------------------------------------------------------------------------
+
+float hlod_radius(const WorldDesc& world, const CellDesc& cell) noexcept {
+    if (cell.hlod_radius > 0.0f) return cell.hlod_radius;
+    if (world.hlod_radius > 0.0f) return world.hlod_radius;
+    return 4.0f * (cell.load_radius > 0.0f ? cell.load_radius : world.load_radius);
+}
 
 void register_components() {
     static std::once_flag once;
@@ -655,6 +670,87 @@ void WorldStreamer::update(scene::Scene& scene, std::span<const StreamingSource>
         activate(scene, *w.cell);
         ++activated;
     }
+    update_hlod(scene, sources);
+}
+
+// HLOD proxies (ADR-2452) follow the cells' final states of this update: a cell that activated
+// loses its proxy in the same update, one that unloaded gets it back if a source is in range.
+void WorldStreamer::update_hlod(scene::Scene& scene, std::span<const StreamingSource> sources) {
+    for (Cell* each : order_) {
+        Cell& cell = *each;
+        if (cell.desc->hlod.empty()) continue;
+        bool want = settings_.hlod && !cell.hlod_failed && cell.state != CellState::Active && layers_allow(*cell.desc);
+        if (want) {
+            const float r = hlod_radius(world_, *cell.desc);
+            want = false;
+            for (const StreamingSource& s : sources)
+                if (distance_to(cell.desc->bounds, s.position) <= r * s.radius_scale) want = true;
+        }
+        if (!want) {
+            if (cell.hlod_visible) hide_hlod(scene, cell);
+            // Out of range (not merely covered by the active cell): forget the parsed proxy.
+            if (cell.state != CellState::Active) {
+                cell.hlod_doc.reset();
+                cell.hlod_deps.clear();
+            }
+            continue;
+        }
+        if (!cell.hlod_visible) show_hlod(scene, cell);
+    }
+}
+
+void WorldStreamer::show_hlod(scene::Scene& scene, Cell& cell) {
+    GAMUT_PROFILE_SCOPE("WorldStreamer::show_hlod");
+    if (!cell.hlod_doc) { // proxies are small: read on the main thread when first wanted
+        auto path = fs::resolve_under(root_, cell.desc->hlod);
+        auto doc = path ? read_cell(*path) : Result<Value>(std::move(path).error());
+        if (!doc) {
+            cell.hlod_failed = true;
+            GAMUT_LOG_ERROR("world", "cell {}: HLOD proxy {}: {}", cell.desc->name, cell.desc->hlod, doc.error().message);
+            return;
+        }
+        cell.hlod_doc = std::move(doc).value();
+        cell.hlod_deps = referenced_uuids(*cell.hlod_doc);
+        cell.hlod_waited = 0;
+        if (deps_.request)
+            for (const Uuid& d : cell.hlod_deps) deps_.request(d);
+    }
+    if (deps_.ready && cell.hlod_waited <= settings_.max_wait_updates) {
+        for (const Uuid& d : cell.hlod_deps)
+            if (!deps_.ready(d)) {
+                ++cell.hlod_waited;
+                return; // shown once its meshes are resident, like a cell
+            }
+    }
+    std::vector<scene::Entity> created;
+    if (auto st = scene.load_additive(*cell.hlod_doc, &created); !st.ok()) {
+        cell.hlod_failed = true;
+        GAMUT_LOG_ERROR("world", "cell {}: HLOD proxy {}: {}", cell.desc->name, cell.desc->hlod, st.error().message);
+        return;
+    }
+    cell.hlod_roots.clear();
+    for (const scene::Entity e : created) {
+        scene.world().add<HlodProxy>(e, HlodProxy{cell.desc->id});
+        const scene::Entity p = scene.parent(e);
+        if (p.is_null() || !scene.world().get<HlodProxy>(p)) cell.hlod_roots.push_back(scene.uuid(e));
+    }
+    cell.hlod_entities = static_cast<std::uint32_t>(created.size());
+    cell.hlod_visible = true;
+    ++totals_.hlod_shows;
+}
+
+void WorldStreamer::hide_hlod(scene::Scene& scene, Cell& cell) {
+    for (const Uuid& id : cell.hlod_roots)
+        if (const scene::Entity e = scene.find(id); !e.is_null()) scene.destroy(e);
+    cell.hlod_roots.clear();
+    cell.hlod_entities = 0;
+    cell.hlod_visible = false;
+    ++totals_.hlod_hides;
+}
+
+bool WorldStreamer::hlod_shown(const Uuid& cell) const {
+    const auto it = cells_.find(cell);
+    return it != cells_.end() && it->second.hlod_visible;
 }
 
 void WorldStreamer::unload_all(scene::Scene& scene) {
@@ -673,6 +769,7 @@ void WorldStreamer::unload_all(scene::Scene& scene) {
             break;
         default: break;
         }
+        if (cell.hlod_visible) hide_hlod(scene, cell);
     }
 }
 
@@ -699,6 +796,11 @@ StreamerStats WorldStreamer::stats() const {
         case CellState::Failed: ++s.failed; break;
         default: break;
         }
+        if (c.hlod_visible) {
+            ++s.hlod_proxies;
+            s.hlod_entities += c.hlod_entities;
+        }
+        if (c.hlod_failed) ++s.hlod_failed;
     }
     return s;
 }

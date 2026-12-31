@@ -791,3 +791,309 @@ TEST_CASE("networked worlds: skipped components, existing entities and foreign c
     st2.update(s2, at(5000));
     CHECK(s2.world().alive(pre));
 }
+
+// --- HLOD proxies (ADR-2452) and the streaming soak test (issue #5) ---------------------------
+
+namespace {
+
+// Gives every cell of `w` a one-entity proxy scene ("hlod/cell_i.vscene"); returns the proxy uuids.
+std::vector<Uuid> add_proxies(LineWorld& w) {
+    std::vector<Uuid> ids;
+    std::filesystem::create_directories(w.dir.path / "hlod");
+    for (CellDesc& c : w.desc.cells) {
+        Scene p;
+        const Entity e = add_prop(p, "proxy_" + c.name, c.bounds.center());
+        ids.push_back(p.uuid(e));
+        c.hlod = "hlod/" + c.name + ".vscene";
+        REQUIRE(p.save_file(w.dir.path / c.hlod).ok());
+    }
+    return ids;
+}
+
+// After every update: a proxy is in the scene exactly when the streamer says it is shown, never
+// together with its cell, and only within the HLOD radius of the source.
+void check_proxies(const WorldStreamer& st, const Scene& s, const LineWorld& w, const std::vector<Uuid>& proxies, float x) {
+    for (std::size_t c = 0; c < w.desc.cells.size(); ++c) {
+        const CellDesc& d = w.desc.cells[c];
+        const bool shown = st.hlod_shown(d.id);
+        REQUIRE(shown == !s.find(proxies[c]).is_null());
+        if (shown) {
+            REQUIRE(st.state(d.id) != CellState::Active);
+            const float dx = std::max({d.bounds.min.x - x, 0.0f, x - d.bounds.max.x});
+            REQUIRE(dx <= hlod_radius(st.world(), d) + 1e-3f);
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("world descriptor keeps HLOD proxies and radii") {
+    register_components();
+    WorldDesc w;
+    w.hlod_radius = 500;
+    CellDesc c;
+    c.id = Uuid::generate();
+    c.name = "a";
+    c.scene = "worlds/a.vscene";
+    c.bounds.min = {0, 0, 0};
+    c.bounds.max = {64, 8, 64};
+    c.hlod = "worlds/a_hlod.vscene";
+    c.hlod_radius = 300;
+    w.cells.push_back(c);
+    auto back = parse_world(world_to_json(w));
+    REQUIRE(back.ok());
+    CHECK(back->hlod_radius == doctest::Approx(500));
+    CHECK(back->cells[0].hlod == "worlds/a_hlod.vscene");
+    CHECK(hlod_radius(*back, back->cells[0]) == doctest::Approx(300));
+    back->cells[0].hlod_radius = 0;
+    CHECK(hlod_radius(*back, back->cells[0]) == doctest::Approx(500));
+    back->hlod_radius = 0;
+    CHECK(hlod_radius(*back, back->cells[0]) == doctest::Approx(4 * back->load_radius));
+    // Descriptors without proxies do not mention them.
+    WorldDesc plain = w;
+    plain.hlod_radius = 0;
+    plain.cells[0].hlod.clear();
+    plain.cells[0].hlod_radius = 0;
+    const json::Value pj = world_to_json(plain);
+    CHECK(pj.find("hlod_radius") == nullptr);
+    CHECK(pj["cells"][0].find("hlod") == nullptr);
+
+    WorldDesc outside = w;
+    outside.cells[0].hlod = "../outside.vscene";
+    json::Value escape = world_to_json(outside);
+    CHECK_FALSE(parse_world(escape).ok());
+    json::Value negative = world_to_json(w);
+    negative.set("hlod_radius", -1.0);
+    CHECK_FALSE(parse_world(negative).ok());
+}
+
+TEST_CASE("HLOD proxies stand in for cells that are not loaded") {
+    register_components();
+    LineWorld w("gamut_world_hlod", 5);
+    const std::vector<Uuid> proxies = add_proxies(w);
+    w.desc.hlod_radius = 250;
+    Scene s;
+    WorldStreamer st(w.desc, w.dir.path);
+    auto settle = [&](float x) {
+        for (int i = 0; i < 8; ++i) {
+            st.update(s, at(x));
+            check_proxies(st, s, w, proxies, x);
+        }
+    };
+    settle(50);
+    // Cells 0 and 1 are within the load radius (60); 2 and 3 are within 250 and show proxies;
+    // cell 4 starts 350 away and shows nothing.
+    CHECK(st.state(w.desc.cells[0].id) == CellState::Active);
+    CHECK(st.state(w.desc.cells[1].id) == CellState::Active);
+    CHECK_FALSE(st.hlod_shown(w.desc.cells[0].id));
+    CHECK(st.hlod_shown(w.desc.cells[2].id));
+    CHECK(st.hlod_shown(w.desc.cells[3].id));
+    CHECK_FALSE(st.hlod_shown(w.desc.cells[4].id));
+    CHECK(st.stats().hlod_proxies == 2);
+    CHECK(st.stats().hlod_entities == 2);
+    // Proxy entities are not cell members and carry the proxy marker.
+    const Entity p2 = s.find(proxies[2]);
+    CHECK(s.world().get<CellMember>(p2) == nullptr);
+    REQUIRE(s.world().get<HlodProxy>(p2) != nullptr);
+    CHECK(s.world().get<HlodProxy>(p2)->cell == w.desc.cells[2].id);
+
+    // Walking on swaps proxies for cells in the update the cell activates, and back on unload.
+    for (float x = 50; x <= 450; x += 10) settle(x);
+    CHECK(st.state(w.desc.cells[4].id) == CellState::Active);
+    CHECK_FALSE(st.hlod_shown(w.desc.cells[4].id));
+    CHECK(st.hlod_shown(w.desc.cells[1].id));
+    CHECK_FALSE(st.hlod_shown(w.desc.cells[0].id)); // 450 - 100 = 350 > 250
+    CHECK(st.stats().hlod_shows >= 4);
+
+    // A disabled data layer hides its cell's proxy too.
+    WorldDesc layered = w.desc;
+    layered.layers.push_back(DataLayerDesc{"night", false});
+    layered.cells[2].layers = {"night"};
+    Scene s2;
+    WorldStreamer st2(layered, w.dir.path);
+    st2.update(s2, at(50));
+    CHECK_FALSE(st2.hlod_shown(layered.cells[2].id));
+    CHECK(st2.hlod_shown(layered.cells[3].id));
+    st2.set_layer("night", true);
+    st2.update(s2, at(50));
+    CHECK(st2.hlod_shown(layered.cells[2].id));
+
+    // Turning proxies off (dedicated servers) shows none; unload_all removes them.
+    StreamerSettings off;
+    off.hlod = false;
+    Scene s3;
+    WorldStreamer st3(w.desc, w.dir.path, nullptr, {}, off);
+    st3.update(s3, at(50));
+    CHECK(st3.stats().hlod_proxies == 0);
+    st.unload_all(s);
+    CHECK(st.stats().hlod_proxies == 0);
+    CHECK(s.size() == 0);
+}
+
+TEST_CASE("HLOD proxies wait for their assets and a broken proxy leaves its cell streaming") {
+    register_components();
+    LineWorld w("gamut_world_hlod_deps", 3);
+    add_proxies(w);
+    // Proxy 2 references a model asset that is not ready yet; proxy 1's file is missing.
+    const Uuid model = Uuid::generate();
+    {
+        Scene p;
+        const Entity e = p.create("proxy");
+        scene::MeshRendererComponent mr;
+        mr.mesh_asset = model;
+        p.world().add<scene::MeshRendererComponent>(e, mr);
+        REQUIRE(p.save_file(w.dir.path / w.desc.cells[2].hlod).ok());
+    }
+    w.desc.cells[1].hlod = "hlod/missing.vscene";
+    w.desc.hlod_radius = 1000;
+    bool ready = false;
+    std::set<Uuid> requested;
+    Dependencies deps;
+    deps.request = [&](const Uuid& id) { requested.insert(id); };
+    deps.ready = [&](const Uuid& id) { return id != model || ready; };
+    Scene s;
+    WorldStreamer st(w.desc, w.dir.path, nullptr, deps);
+    st.update(s, at(-200)); // only proxies in range (default radius 240)
+    CHECK(requested.count(model) == 1);
+    CHECK_FALSE(st.hlod_shown(w.desc.cells[2].id));
+    CHECK(st.hlod_shown(w.desc.cells[0].id));
+    CHECK(st.stats().hlod_failed == 1);
+    ready = true;
+    st.update(s, at(-200));
+    CHECK(st.hlod_shown(w.desc.cells[2].id));
+    // The cell with the broken proxy still streams normally.
+    for (int i = 0; i < 4; ++i) st.update(s, at(150));
+    CHECK(st.state(w.desc.cells[1].id) == CellState::Active);
+}
+
+TEST_CASE("streaming soak keeps memory bounded over a long run") {
+    // Issue #5 soak: a 12 x 12 grid with proxies, read on jobs, a source that wanders, sprints and
+    // teleports for thousands of updates under flapping memory pressure. After every update the
+    // resident set is bounded by distance (cells, proxies and entities), the counters agree, and
+    // a second tour over the same ground holds no more saved state than the first.
+    register_components();
+    constexpr int kSide = 12;
+    constexpr float kCell = 50.0f;
+    TempDir dir("gamut_world_soak");
+    WorldDesc desc;
+    desc.load_radius = 60.0f;
+    desc.unload_margin = 20.0f;
+    desc.hlod_radius = 150.0f;
+    std::filesystem::create_directories(dir.path / "cells");
+    std::vector<Uuid> roots;
+    for (int z = 0; z < kSide; ++z)
+        for (int x = 0; x < kSide; ++x) {
+            CellDesc c;
+            c.id = Uuid::generate();
+            c.name = "cell_" + std::to_string(x) + "_" + std::to_string(z);
+            c.scene = "cells/" + c.name + ".vscene";
+            c.hlod = "cells/" + c.name + ".hlod.vscene";
+            c.bounds.min = {kCell * static_cast<float>(x), -10, kCell * static_cast<float>(z)};
+            c.bounds.max = {kCell * static_cast<float>(x + 1), 10, kCell * static_cast<float>(z + 1)};
+            Scene s;
+            const Entity p = add_prop(s, "house", c.bounds.center());
+            add_prop(s, "roof", {0, 2, 0}, p);
+            add_prop(s, "door", {0, 0, 1}, p);
+            roots.push_back(s.uuid(p));
+            REQUIRE(s.save_file(dir.path / c.scene).ok());
+            Scene h;
+            add_prop(h, "proxy", c.bounds.center());
+            REQUIRE(h.save_file(dir.path / c.hlod).ok());
+            desc.cells.push_back(std::move(c));
+        }
+    jobs::JobSystem js(2);
+    Scene s;
+    WorldStreamer st(desc, dir.path, &js);
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> where(-100.0f, kSide * kCell + 100.0f);
+    std::uniform_real_distribution<float> turn(-0.6f, 0.6f);
+    std::uniform_int_distribution<int> pick(0, 99);
+    // A cell can be active only while some source is within its load radius plus the margin, or
+    // its prefetch look-ahead (capped at twice the load radius) is.
+    const float active_reach = 3.0f * desc.load_radius + desc.unload_margin;
+    std::size_t peak_active = 0, peak_entities = 0, peak_proxies = 0;
+    std::size_t first_tour_state = 0;
+    auto tour = [&](int updates, std::uint32_t seed) {
+        rng.seed(seed);
+        math::Vec3 pos{300, 0, 300};
+        float heading = 0.0f;
+        for (int i = 0; i < updates; ++i) {
+            const int r = pick(rng);
+            if (r == 0) pos = {where(rng), 0, where(rng)}; // area transition
+            heading += turn(rng);
+            const float speed = r < 10 ? 120.0f : 8.0f; // sprints (vehicles) and walking
+            const math::Vec3 vel{std::cos(heading) * speed, 0, std::sin(heading) * speed};
+            pos = pos + vel * (1.0f / 30.0f);
+            pos.x = std::clamp(pos.x, -100.0f, kSide * kCell + 100.0f);
+            pos.z = std::clamp(pos.z, -100.0f, kSide * kCell + 100.0f);
+            st.set_pressure(r >= 95 ? 1.0f : (r >= 90 ? 0.5f : 0.0f));
+            const std::vector<StreamingSource> src{StreamingSource{pos, 1.0f, vel}};
+            st.update(s, src);
+            const StreamerStats stats = st.stats();
+            std::size_t active = 0, proxies = 0;
+            for (std::size_t c = 0; c < desc.cells.size(); ++c) {
+                const CellDesc& d = desc.cells[c];
+                const float dx = std::max({d.bounds.min.x - pos.x, 0.0f, pos.x - d.bounds.max.x});
+                const float dz = std::max({d.bounds.min.z - pos.z, 0.0f, pos.z - d.bounds.max.z});
+                const float dist = std::sqrt(dx * dx + dz * dz);
+                const bool is_active = st.state(d.id) == CellState::Active;
+                REQUIRE(is_active == !s.find(roots[c]).is_null());
+                if (is_active) {
+                    ++active;
+                    REQUIRE(dist <= active_reach + 1e-3f);
+                }
+                if (st.hlod_shown(d.id)) {
+                    ++proxies;
+                    REQUIRE_FALSE(is_active);
+                    REQUIRE(dist <= desc.hlod_radius + 1e-3f);
+                }
+            }
+            REQUIRE(stats.active == active);
+            REQUIRE(stats.hlod_proxies == proxies);
+            REQUIRE(stats.loads - stats.unloads == active);
+            REQUIRE(stats.active_entities == 3 * active);
+            REQUIRE(s.size() == 3 * active + proxies); // nothing leaks into the scene
+            REQUIRE(st.events().size() <= kMaxCellEvents);
+            peak_active = std::max(peak_active, active);
+            peak_entities = std::max<std::size_t>(peak_entities, s.size());
+            peak_proxies = std::max(peak_proxies, proxies);
+        }
+    };
+    // Visit every cell once so each has saved state; afterwards the state may change but not grow.
+    for (int z = 0; z < kSide; ++z)
+        for (int x = 0; x < kSide; ++x) {
+            const math::Vec3 c = desc.cells[static_cast<std::size_t>(z * kSide + x)].bounds.center();
+            const std::vector<StreamingSource> here{StreamingSource{c, 1.0f}};
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (st.state(desc.cells[static_cast<std::size_t>(z * kSide + x)].id) != CellState::Active &&
+                   std::chrono::steady_clock::now() < deadline)
+                st.update(s, here);
+        }
+    st.update(s, at(-5000));
+    st.wait_idle();
+    st.update(s, at(-5000));
+    const std::size_t visited_state = json::stringify(st.save_state(s)).size();
+    tour(3000, 11);
+    st.set_pressure(0.0f);
+    st.update(s, at(-5000));
+    st.wait_idle();
+    st.update(s, at(-5000));
+    first_tour_state = json::stringify(st.save_state(s)).size();
+    CHECK(first_tour_state == visited_state);
+    tour(3000, 12); // a different path: the saved state still does not grow
+    st.update(s, at(-5000));
+    st.wait_idle();
+    st.update(s, at(-5000));
+    CHECK(json::stringify(st.save_state(s)).size() == first_tour_state);
+    CHECK(s.size() == 0);
+    CHECK(st.stats().active == 0);
+    CHECK(st.stats().hlod_proxies == 0);
+    CHECK(st.stats().failed == 0);
+    // The bounds the run actually reached are far below the world's size.
+    const float reach_cells = (active_reach / kCell) * 2.0f + 2.0f;
+    CHECK(peak_active <= static_cast<std::size_t>(reach_cells * reach_cells));
+    CHECK(peak_active < desc.cells.size() / 2);
+    CHECK(peak_proxies < desc.cells.size() / 2);
+    MESSAGE("soak peaks: " << peak_active << " cells, " << peak_proxies << " proxies, " << peak_entities << " entities; "
+                           << st.stats().loads << " loads, " << st.stats().hlod_shows << " proxy shows");
+}

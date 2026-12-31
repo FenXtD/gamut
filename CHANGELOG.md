@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- World: generated HLOD proxies. `gamut hlod <project> <world.vworld>` merges and simplifies each cell's static meshes per colour, and the streamer shows a cell's proxy while the cell is unloaded and within its HLOD radius. In the 3D template's forest cell, 31,536 triangles become 936. A streaming soak test over a 144-cell world checks memory bounds on every update (ADR-2452).
 - Render: the path tracer importance-samples HDR skies by luminance and combines them with bounce rays through MIS, so small bright suns in HDRIs stop being noisy. At 16 spp the RMSE drops about 50 times in the sun test (ADR-2444).
 - Studio: the Path Traced view is denoised by default (View Mode > Denoise Path Traced View). The variance-guided filter runs at 4, 8 ... 64 samples and every 64 after, and the raw image shows while the camera moves (ADR-2443).
 - Render: `gamut pathtrace` and Studio's Path Traced view trace alpha-blended materials as glass, letting through 1 - alpha (ADR-2442).

@@ -166,6 +166,7 @@ struct PlayerReport {
     std::string final_scene;        // the scene running when the player stopped
     std::uint32_t world_cells_peak{0}; // world streaming: most cells active at once (ADR-0090)
     std::uint64_t world_cell_loads{0}; // world streaming: cells activated
+    std::uint32_t world_hlod_peak{0};  // world streaming: most HLOD proxies shown at once (ADR-2452)
     std::uint32_t device_recoveries{0}; // GPU device losses recovered from (ADR-0157)
     profiler::FrameReport profile;  // with PlayerOptions::profile or trace
 };

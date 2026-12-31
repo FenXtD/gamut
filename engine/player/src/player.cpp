@@ -453,7 +453,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // counts, captures) read cells synchronously so every run streams the same cells each frame.
     const bool deterministic = o.max_frames != 0 || !o.replay.empty() || !o.record.empty();
     std::unique_ptr<world::WorldStreamer> streamer;
-    std::uint32_t peak_cells = 0;
+    std::uint32_t peak_cells = 0, peak_proxies = 0;
     auto start_world = [&]() -> Status {
         world::bind(scene, nullptr);
         streamer.reset();
@@ -505,6 +505,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         streamer->set_pressure(world::residency_pressure(rs.resident_bytes, cache.residency_settings().budget_bytes, rs.over_budget));
         streamer->update(scene, sources);
         peak_cells = std::max(peak_cells, streamer->stats().active);
+        peak_proxies = std::max(peak_proxies, streamer->stats().hlod_proxies);
     };
     physics::PhysicsSettings ps;
     ps.jobs = &workers;
@@ -1746,6 +1747,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     report.final_scene = (*scripts)->current_scene();
     if (streamer) {
         report.world_cells_peak = peak_cells;
+        report.world_hlod_peak = peak_proxies;
         report.world_cell_loads = streamer->stats().loads;
     }
     if (!result.ok()) return std::move(result).error();

@@ -15,6 +15,13 @@
 //                 "layers": ["night"]}, ...],
 //      "layers": [{"name": "night", "enabled": false}, ...]}
 //
+// HLOD proxies (ADR-2452, optional): a cell may name a proxy scene ("hlod", usually written by
+// `gamut hlod`: the cell's static meshes merged per colour and simplified) that is shown while the
+// cell is not active and a source is within the HLOD radius ("hlod_radius" on the cell, else on
+// the world, else 4 x the load radius), so distant cells stay visible as cheap stand-ins. A
+// proxy stays up until its cell is active (no hole while the cell loads) and is removed in the
+// same update the cell activates.
+//
 // Data layers (ADR-0713, optional): a cell listing layers streams only while every one of them
 // is enabled (as in Unreal, an actor in several layers needs all of them); a disabled layer
 // unloads its cells at the next update and keeps their state. "enabled" is the initial state.
@@ -54,6 +61,8 @@ struct CellDesc {
     math::Aabb bounds; // world-space extent of the cell's content
     float load_radius{0.0f}; // 0 = the world's load_radius
     std::vector<std::string> layers; // data layers (ADR-0713); all must be enabled to stream
+    std::string hlod;          // project-relative proxy gamut.scene (ADR-2452); empty = none
+    float hlod_radius{0.0f};   // 0 = the world's hlod_radius
 };
 
 struct DataLayerDesc {
@@ -65,6 +74,7 @@ struct WorldDesc {
     std::string name{"World"};
     float load_radius{96.0f};   // cells within this distance of a source load
     float unload_margin{16.0f}; // and unload beyond load_radius + unload_margin (hysteresis)
+    float hlod_radius{0.0f};    // proxies show within this distance (ADR-2452); 0 = 4 x load_radius
     std::vector<CellDesc> cells;
     std::vector<DataLayerDesc> layers;
 };
@@ -97,6 +107,13 @@ struct WorldStreamingComponent {
 struct CellMember {
     Uuid cell;
 };
+// Added (not serialized) to every entity of a cell's HLOD proxy (ADR-2452). Proxy entities are
+// not cell members: scripts see no cell for them and they are never part of a cell's state.
+struct HlodProxy {
+    Uuid cell;
+};
+// The HLOD radius that applies to `cell` in `world` (cell, else world, else 4 x load radius).
+[[nodiscard]] float hlod_radius(const WorldDesc& world, const CellDesc& cell) noexcept;
 
 void register_components();
 
@@ -143,6 +160,8 @@ struct StreamerSettings {
     // Leave out cell entities whose uuid is already in the scene (with their descendants)
     // instead of failing the cell, e.g. an entity the network built before the cell loaded.
     bool skip_existing{false};
+    // Show cells' HLOD proxies (ADR-2452). Headless servers turn this off.
+    bool hlod{true};
 };
 
 struct StreamerStats {
@@ -155,6 +174,9 @@ struct StreamerStats {
     std::uint64_t skipped_entities{0}; // left out by skip_components / skip_existing (ADR-0714)
     std::uint64_t detached_entities{0}; // foreign children kept in the scene when a cell unloaded
     std::uint64_t updates{0};
+    // HLOD proxies (ADR-2452): shown now, their entities, and how often proxies appeared and went.
+    std::uint32_t hlod_proxies{0}, hlod_entities{0}, hlod_failed{0};
+    std::uint64_t hlod_shows{0}, hlod_hides{0};
 };
 
 // A cell became active (its entities are in the scene) or stopped being active (unloaded,
@@ -203,6 +225,8 @@ public:
     [[nodiscard]] const CellDesc* cell_at(const math::Vec3& p) const;
     // Entities the cell has in the scene right now (0 unless Active).
     [[nodiscard]] std::uint32_t cell_entities(const Uuid& cell) const;
+    // Whether the cell's HLOD proxy is in the scene right now (ADR-2452).
+    [[nodiscard]] bool hlod_shown(const Uuid& cell) const;
 
     // Data layers (ADR-0713). set_layer returns false for an undeclared layer; the change takes
     // effect at the next update(). layer_enabled is nullopt for an undeclared layer.
@@ -237,7 +261,19 @@ private:
         std::optional<json::Value> saved; // state captured at the last unload
         bool pinned{false};
         Error error;
+        // HLOD proxy (ADR-2452): its parsed scene (read on first need, dropped when out of range),
+        // the assets it references, its root entities while shown, and its failure.
+        std::optional<json::Value> hlod_doc;
+        std::vector<Uuid> hlod_deps;
+        std::vector<Uuid> hlod_roots;
+        std::uint32_t hlod_entities{0};
+        std::uint32_t hlod_waited{0};
+        bool hlod_visible{false};
+        bool hlod_failed{false};
     };
+    void update_hlod(scene::Scene& scene, std::span<const StreamingSource> sources);
+    void show_hlod(scene::Scene& scene, Cell& cell);
+    void hide_hlod(scene::Scene& scene, Cell& cell);
     void start_load(Cell& cell);
     void collect(Cell& cell);
     void activate(scene::Scene& scene, Cell& cell);

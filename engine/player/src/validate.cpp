@@ -663,7 +663,8 @@ Result<ValidationReport> validate_project(const project::Project& proj) {
                 return;
             }
             for (const world::CellDesc& cell : desc->cells)
-                if (std::find(scenes.begin(), scenes.end(), cell.scene) == scenes.end()) scenes.push_back(cell.scene);
+                for (const std::string* sc : {&cell.scene, &cell.hlod}) // HLOD proxies ship too (ADR-2452)
+                    if (!sc->empty() && std::find(scenes.begin(), scenes.end(), *sc) == scenes.end()) scenes.push_back(*sc);
         });
     }
     // Localization (ADR-0301): string tables must parse, every key a scene or script uses must be in

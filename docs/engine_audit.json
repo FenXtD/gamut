@@ -585,9 +585,9 @@
    "id": "openworld",
    "area": "Open-world streaming",
    "group": "World",
-   "gamut": 1.5,
-   "gamut_evidence": ".vworld cells (Experimental), Visibility and residency work open (issue #5)",
-   "gap": "No World Partition-class editing, no auto HLOD, no streaming soak test",
+   "gamut": 2.0,
+   "gamut_evidence": ".vworld cells (Experimental), generated HLOD proxies (gamut hlod) and a streaming soak test checking memory bounds (ADR-2452)",
+   "gap": "No World Partition-class editing of cells in Studio, one untextured HLOD level, no impostors",
    "godot": 3,
    "godot_features": [
     {

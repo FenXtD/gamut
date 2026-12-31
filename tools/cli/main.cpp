@@ -82,6 +82,9 @@
 #include "gamut/runtime/scene_lightmap.hpp"
 #include "gamut/runtime/physics_ground_probe.hpp"
 #include "gamut/runtime/surface_shader.hpp"
+#include "gamut/runtime/world_streaming.hpp"
+#include "gamut/procgen/city.hpp"
+#include "gamut/procgen/tree.hpp"
 #include "gamut/platform/platform.hpp"
 #include "gamut/scene/scene.hpp"
 #include "gamut/script/dap.hpp"
@@ -161,6 +164,7 @@ constexpr const char* kUsage =
     "         [--no-shader-cache]                                 ...skip precompiling shaders\n"
     "  pack keygen --out FILE | verify PAK [--key HEX] | list PAK  pack signing keys, verification, contents\n"
     "  world <project> --scene S --out DIR [--cell-size N]       split a scene into streamed world cells (.vworld)\n"
+    "  hlod <project> <world.vworld> [--max-triangles N]          build HLOD proxies for a streamed world's cells\n"
     "  bake-lighting <project> [--scene S] [--samples N] [--density T] [--mark-static]  bake lightmaps for Static Lighting meshes\n"
     "  pathtrace <project> [--scene S] --out F.png|F.hdr [--samples N] [--width W --height H]  reference path-traced render\n"
     "  library providers|search|install|import-zip|list|remove|credits ...  Asset Store: CC0/CC BY content into a project\n"
@@ -2453,8 +2457,8 @@ int cmd_run(const std::vector<std::string>& all) {
     if (r->assets_reloaded) std::printf("hot reload: %zu assets reloaded\n", r->assets_reloaded);
     if (r->device_recoveries) std::printf("gpu: recovered from %u device loss(es)\n", r->device_recoveries);
     if (r->world_cell_loads)
-        std::printf("world: %llu cells streamed in, up to %u active\n", static_cast<unsigned long long>(r->world_cell_loads),
-                    r->world_cells_peak);
+        std::printf("world: %llu cells streamed in, up to %u active, up to %u HLOD proxies\n",
+                    static_cast<unsigned long long>(r->world_cell_loads), r->world_cells_peak, r->world_hlod_peak);
     if (r->scene_loads)
         std::printf("scenes: %llu transitions, ended in %s\n", static_cast<unsigned long long>(r->scene_loads), r->final_scene.c_str());
     if (!o.record.empty()) std::printf("recorded capture: %s\n", o.record.string().c_str());
@@ -3025,6 +3029,7 @@ int cmd_serve(const std::vector<std::string>& a) {
     // Server-side world streaming (ADR-0714): the server simulates the cells its players are in,
     // so their colliders and networked entities exist where the clients see them.
     hs->stream_settings.skip_existing = true;
+    hs->stream_settings.hlod = false; // a dedicated server draws nothing: no HLOD proxies (ADR-2452)
     hs->camera_source = false;
     if (auto st = hs->start_world(); !st) return error("world streaming: " + st.error().message);
     std::signal(SIGINT, on_signal);
@@ -4230,6 +4235,65 @@ int cmd_world(const std::vector<std::string>& a) {
     return 0;
 }
 
+// gamut hlod (ADR-2452): every cell's static meshes merged per colour and simplified into a proxy
+// the streamer shows while the cell is not loaded.
+int cmd_hlod(const std::vector<std::string>& a) {
+    cli::Parser p("gamut hlod", "Build HLOD proxies for a streamed world: each cell's static meshes merged and simplified");
+    p.positional("project", "project folder", true)
+        .positional("world", "project-relative .vworld descriptor", true)
+        .option("max-error", "simplification error, relative to a cell's extent", "0.02")
+        .option("min-size", "leave out objects smaller than this (bounds diagonal, metres)", "0.5")
+        .option("max-triangles", "simplify further while a cell's proxy has more triangles", "20000")
+        .option("radius", "set the world's HLOD radius (0 = keep; default 4 x load radius)", "0")
+        .flag("shadows", "let proxies cast shadows");
+    if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
+    if (auto st = p.parse(a); !st) return error(st.error().message);
+    auto proj = project::Project::open(p.get("project"));
+    if (!proj) return error(proj.error().message);
+    runtime::HlodSettings hs;
+    float radius = 0.0f;
+    try {
+        hs.max_error = std::stof(p.get("max-error"));
+        hs.min_size = std::stof(p.get("min-size"));
+        hs.max_triangles = static_cast<std::uint32_t>(std::stoul(p.get("max-triangles")));
+        radius = std::stof(p.get("radius"));
+    } catch (const std::exception&) {
+        return error("--max-error, --min-size, --max-triangles and --radius must be numbers");
+    }
+    if (!(radius >= 0.0f) || !std::isfinite(radius)) return error("--radius must be zero or positive");
+    hs.cast_shadows = p.has("shadows");
+    hs.prepare = [](scene::Scene& cell) { // procedural content exists only once built
+        if (cell.world().count<procgen::CityComponent>() > 0) (void)procgen::build_city(cell);
+        (void)procgen::build_trees(cell);
+    };
+    auto db = assets::AssetDatabase::open(proj->root());
+    if (!db) return error(db.error().message);
+    const std::string world_rel = p.get("world");
+    auto rep = runtime::build_world_hlod(**db, world_rel, hs);
+    if (!rep) return error(rep.error().message);
+    std::uint64_t in = 0, out = 0;
+    for (const runtime::CellHlodReport& c : rep->cells) {
+        in += c.triangles_in;
+        out += c.triangles_out;
+        if (c.scene.empty()) std::printf("  %-16s no static geometry, no proxy\n", c.cell.c_str());
+        else
+            std::printf("  %-16s %u objects (%u left out) -> %u meshes, %u -> %u triangles\n", c.cell.c_str(), c.objects, c.skipped,
+                        c.meshes, c.triangles_in, c.triangles_out);
+        for (const std::string& w : c.warnings) std::printf("    %s\n", w.c_str());
+    }
+    if (radius > 0.0f) {
+        auto wpath = proj->resolve(world_rel);
+        if (!wpath) return error(wpath.error().message);
+        auto desc = world::load_world_file(*wpath);
+        if (!desc) return error(desc.error().message);
+        desc->hlod_radius = radius;
+        if (auto st = world::save_world_file(*desc, *wpath); !st) return error(st.error().message);
+    }
+    std::printf("%u of %zu cells have proxies, %llu -> %llu triangles; updated %s\n", rep->proxies, rep->cells.size(),
+                static_cast<unsigned long long>(in), static_cast<unsigned long long>(out), world_rel.c_str());
+    return 0;
+}
+
 // Hidden: crashes on purpose so tests can check the crash handlers end to end.
 int cmd_crash_test(const std::vector<std::string>& a) {
     if (a.empty() || !crash::trigger(a[0])) return error("crash-test needs segv, abort, terminate or assert");
@@ -4828,6 +4892,7 @@ int main(int argc, char** argv) {
     if (cmd == "pack") return cmd_pack(args);
     if (cmd == "diagnose") return cmd_diagnose(args);
     if (cmd == "world") return cmd_world(args);
+    if (cmd == "hlod") return cmd_hlod(args);
     if (cmd == "bake-lighting") return cmd_bake_lighting(args);
     if (cmd == "pathtrace") return cmd_pathtrace(args);
     if (cmd == "library") return cmd_library(args);
