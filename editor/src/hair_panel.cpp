@@ -417,6 +417,50 @@ void Editor::draw_hair_panel() {
     ImGui::EndDisabled();
     kit::end_props();
 
+    // Art-directed animation (ADR-1918): a hair rig poses the hair and the simulation plays on top.
+    kit::section_label("Animation");
+    kit::begin_props();
+    ImGui::BeginDisabled(!c.simulate);
+    int rig = static_cast<int>(c.rig);
+    if (ImGui::Combo(kit::prop("Hair rig"), &rig, "None\0Automatic chains\0Character skeleton\0")) {
+        c.rig = static_cast<groom::HairRigSource>(std::clamp(rig, 0, 2));
+        (void)set_hair(e, c, "Hair Rig");
+    }
+    kit::tooltip("Automatic chains: joint chains through the hair, swayed and bent here or from scripts. Character skeleton: "
+                 "the mesh's hair joints, keyed in your animation tool, drive the scalp");
+    if (c.rig == groom::HairRigSource::Skeleton) {
+        if (c.surface != groom::GroomSurface::Mesh) ImGui::TextColored(tk::kWarning, "Needs the hair to grow on the character mesh");
+        char bones[64]{};
+        c.rig_bones.copy(bones, sizeof(bones) - 1);
+        if (ImGui::InputText(kit::prop("Hair joints"), bones, sizeof(bones), ImGuiInputTextFlags_EnterReturnsTrue)) {
+            c.rig_bones = bones;
+            (void)set_hair(e, c, "Hair Rig Joints");
+        }
+        kit::tooltip("Skin joints whose names start with this drive the hair");
+    } else if (c.rig == groom::HairRigSource::Auto) {
+        if (experience_ != Experience::Guided) {
+            int chains = static_cast<int>(c.rig_chains), joints = static_cast<int>(c.rig_joints);
+            bool ch2 = ImGui::SliderInt(kit::prop("Chains"), &chains, 1, 64);
+            if (ch2) c.rig_chains = static_cast<std::uint32_t>(chains);
+            track(ch2, "Hair Rig Chains");
+            ch2 = ImGui::SliderInt(kit::prop("Joints per chain"), &joints, 2, 16);
+            if (ch2) c.rig_joints = static_cast<std::uint32_t>(joints);
+            track(ch2, "Hair Rig Joints");
+        }
+        track(ImGui::SliderFloat(kit::prop("Sway"), &c.rig_sway, 0.0f, 1.5f, "%.2f rad"), "Hair Sway");
+        kit::tooltip("How far the tips swing; neighbouring chains swing out of step");
+        track(ImGui::SliderFloat(kit::prop("Sway rate"), &c.rig_sway_rate, 0.0f, 4.0f, "%.2f /s"), "Hair Sway Rate");
+        track(ImGui::DragFloat3(kit::prop("Bend"), &c.rig_bend.x, 0.01f, -3.0f, 3.0f, "%.2f"), "Hair Bend");
+        kit::tooltip("Bend every chain about this axis; its length is the angle at the tips, in radians");
+    }
+    if (c.rig != groom::HairRigSource::None) {
+        track(ImGui::SliderFloat(kit::prop("Roots follow"), &c.animation_root, 0.0f, 1.0f, "%.2f"), "Hair Animation Roots");
+        track(ImGui::SliderFloat(kit::prop("Tips follow"), &c.animation_tip, 0.0f, 1.0f, "%.2f"), "Hair Animation Tips");
+        kit::tooltip("1 plays the animation exactly; lower lets the simulation swing the hair around it");
+    }
+    ImGui::EndDisabled();
+    kit::end_props();
+
     if (experience_ != Experience::Guided) {
         kit::section_label("Shading");
         kit::begin_props();

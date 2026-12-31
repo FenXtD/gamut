@@ -6,6 +6,7 @@
 #include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
+#include <format>
 #include <cmath>
 #include <mutex>
 
@@ -52,6 +53,20 @@ void register_components() {
                    {.min = 0.1f, .max = 4, .speed = 0.01f, .tooltip = "LOD bias: higher keeps full detail further away"})
             .field(&G::sim_pixels, "sim_pixels",
                    {.min = 0, .max = 400, .speed = 0.5f, .tooltip = "Hair stops simulating below this head height on screen (px); 0 = always"})
+            .enumeration(&G::rig, "rig", {"none", "auto", "skeleton"},
+                         {.tooltip = "Art-directed animation: none; auto: joint chains through the guides, posed by sway and bend; "
+                                     "skeleton: the skin joints named rig_bones... drive the scalp"})
+            .field(&G::rig_chains, "rig_chains", {.min = 1, .max = 64, .tooltip = "Auto rig: joint chains"})
+            .field(&G::rig_joints, "rig_joints", {.min = 2, .max = 16, .tooltip = "Auto rig: joints per chain"})
+            .field(&G::rig_bones, "rig_bones", {.tooltip = "Skeleton rig: skin joints whose names start with this drive the hair"})
+            .field(&G::animation_root, "animation_root",
+                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How exactly the roots follow the animation (1 = exactly)"})
+            .field(&G::animation_tip, "animation_tip",
+                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How exactly the tips follow the animation (0 = they swing freely)"})
+            .field(&G::rig_sway, "rig_sway", {.min = -3, .max = 3, .speed = 0.01f, .tooltip = "Auto rig: swing at the tips, radians"})
+            .field(&G::rig_sway_rate, "rig_sway_rate", {.min = 0, .max = 10, .speed = 0.01f, .tooltip = "Auto rig: swings per second"})
+            .field(&G::rig_bend, "rig_bend",
+                   {.speed = 0.01f, .tooltip = "Auto rig: bend every chain about this axis (groom space) by its length in radians"})
             .field(&G::roughness, "roughness", {.min = 0.05f, .max = 1, .speed = 0.01f})
             .field(&G::shift, "shift", {.min = -0.3f, .max = 0.3f, .speed = 0.005f, .tooltip = "Highlight tilt"})
             .field(&G::scatter, "scatter", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Light let through"})
@@ -190,6 +205,129 @@ SimSettings sim_lod_settings(SimSettings s, SimLod lod) {
         s.substeps = (s.substeps + 1) / 2;
     }
     return s;
+}
+
+
+bool same_build(const GroomComponent& a, const GroomComponent& b) noexcept {
+    // Copy the live fields of `b` onto `a` and compare the rest.
+    GroomComponent x = a;
+    x.wind = b.wind;
+    x.scene_wind = b.scene_wind;
+    x.wind_eddy = b.wind_eddy;
+    x.volume = b.volume;
+    x.quality = b.quality;
+    x.sim_pixels = b.sim_pixels;
+    x.roughness = b.roughness;
+    x.shift = b.shift;
+    x.scatter = b.scatter;
+    x.animation_root = b.animation_root;
+    x.animation_tip = b.animation_tip;
+    x.rig_sway = b.rig_sway;
+    x.rig_sway_rate = b.rig_sway_rate;
+    x.rig_bend = b.rig_bend;
+    return x == b;
+}
+
+namespace {
+
+bool kinematic(Region r) noexcept { return r == Region::Eyelashes || r == Region::Eyebrows; }
+
+float finite_or(float v, float fallback) noexcept { return std::isfinite(v) ? v : fallback; }
+
+} // namespace
+
+bool rigs_layer(const GroomComponent& c, const Layer& layer) noexcept {
+    if (c.rig == HairRigSource::None || !c.simulate || kinematic(layer.region) || layer.guides.empty()) return false;
+    return c.rig != HairRigSource::Skeleton || layer.region == Region::Scalp;
+}
+
+Result<ComponentRig> build_component_rig(const GroomComponent& c, const Layer& layer, std::span<const HairJoint> bones) {
+    ComponentRig out;
+    if (c.rig == HairRigSource::Skeleton) {
+        if (bones.empty()) return Error{ErrorCode::NotFound, std::format("no skin joints named '{}...' to drive the hair", c.rig_bones)};
+        out.rig.joints.assign(bones.begin(), bones.end());
+        if (auto r = bind_rig(out.rig, layer); !r) return r.error();
+        out.skeleton = true;
+    } else {
+        RigSpec spec;
+        spec.chains = std::clamp<std::uint32_t>(c.rig_chains, 1, 64);
+        spec.joints_per_chain = std::clamp<std::uint32_t>(c.rig_joints, 2, 16);
+        auto r = auto_rig(layer, spec);
+        if (!r) return r.error();
+        out.rig = std::move(*r);
+    }
+    const std::size_t nj = out.rig.joints.size();
+    out.axis.assign(nj, Vec3{1, 0, 0});
+    out.phase.assign(nj, 0.0f);
+    out.share.assign(nj, 0.0f);
+    // Each chain (root-to-leaf path) sways about the horizontal axis across it: hair growing
+    // up or out swings around the head, hanging hair (along -y) side to side. Chains are out of
+    // phase by the golden angle, so neighbours never swing in step. Shares spread the bend over
+    // the joints after the root (the root joint holds), adding up to 1 at the leaf.
+    std::vector<char> done(nj, 0);
+    for (std::size_t k = 0; k < out.rig.chains.size(); ++k) {
+        const auto& path = out.rig.chains[k];
+        if (path.empty()) continue;
+        const Vec3 dir = out.rig.joints[path.back()].position - out.rig.joints[path.front()].position;
+        Vec3 ax = cross(dir, Vec3{0, 1, 0});
+        if (length(ax) < 0.3f * length(dir)) ax = cross(dir, Vec3{0, 0, 1});
+        ax = length(ax) > 1e-9f ? ax * (1.0f / length(ax)) : Vec3{1, 0, 0};
+        const float steps = static_cast<float>(std::max<std::size_t>(path.size() - 1, 1));
+        for (std::size_t i = 0; i < path.size(); ++i) {
+            const std::uint32_t j = path[i];
+            if (done[j]) continue;
+            done[j] = 1;
+            out.axis[j] = ax;
+            out.phase[j] = static_cast<float>(k) * 2.39996f;
+            out.share[j] = i == 0 ? 0.0f : 1.0f / steps;
+        }
+    }
+    out.pose.resize(out.rig.influences.size());
+    return out;
+}
+
+bool animate_component_rig(ComponentRig& r, const GroomComponent& c, const Layer& layer, float time, GuideSim& sim,
+                           std::span<const JointPose> bones) {
+    const float root = std::clamp(finite_or(c.animation_root, 1.0f), 0.0f, 1.0f);
+    const float tip = std::clamp(finite_or(c.animation_tip, 0.0f), 0.0f, 1.0f);
+    if (r.weights_root != root || r.weights_tip != tip || r.weights.size() != r.pose.size()) {
+        r.weights = ramp_weights(layer, root, tip);
+        r.weights_root = root, r.weights_tip = tip;
+    }
+    bool posed = false;
+    if (r.skeleton) {
+        posed = bones.size() >= r.rig.joints.size() && pose_guides(r.rig, layer, bones, r.pose);
+    } else {
+        const float sway = finite_or(c.rig_sway, 0.0f);
+        const float rate = finite_or(c.rig_sway_rate, 0.0f);
+        const Vec3 bend{finite_or(c.rig_bend.x, 0.0f), finite_or(c.rig_bend.y, 0.0f), finite_or(c.rig_bend.z, 0.0f)};
+        const float bend_angle = length(bend);
+        if (sway != 0.0f || bend_angle > 1e-6f) {
+            const std::size_t nj = r.rig.joints.size();
+            r.local.resize(nj);
+            const Vec3 bend_axis = bend_angle > 1e-6f ? bend * (1.0f / bend_angle) : Vec3{1, 0, 0};
+            for (std::size_t j = 0; j < nj; ++j) {
+                const float sh = r.share[j];
+                if (!(sh > 0)) {
+                    r.local[j] = Quat{};
+                    continue;
+                }
+                const float a = sway * std::sin(6.2831853f * rate * time + r.phase[j]) * sh;
+                // A groom-space turn by this joint's share of the bend and the sway, expressed in
+                // the joint's bind frame (forward_kinematics composes it in the parent's pose).
+                const Quat g = Quat::axis_angle(bend_axis, bend_angle * sh) *
+                               Quat::axis_angle(r.axis[j], a);
+                const Quat b = r.rig.joints[j].rotation;
+                r.local[j] = normalize(b.conjugate() * g * b);
+            }
+            posed = pose_guides(r.rig, layer, forward_kinematics(r.rig, r.local), r.pose);
+        }
+    }
+    if (!posed) {
+        if (sim.animated()) sim.clear_animation();
+        return false;
+    }
+    return sim.set_animation(r.pose, r.weights);
 }
 
 } // namespace gamut::groom

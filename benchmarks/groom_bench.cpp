@@ -12,6 +12,8 @@
 // forward kinematics, posed onto the guides and blended in with root-to-tip pin weights each frame;
 // "groom/sim_step_rods_animated" is the same with solver Rods (ADR-1917): the pose is the rods'
 // rest shape each frame and the pins blend them toward it.
+// "groom/component_rig_sway" is the Groom component's auto rig (ADR-1918) swayed, bent and handed
+// to GuideSim::set_animation, without the step.
 // "groom/rig_pose" is the forward kinematics and pose_guides part alone.
 // "_1thread" runs serially, "_jobs" on the job system.
 #include "bench_harness.hpp"
@@ -102,6 +104,20 @@ int main(int argc, char** argv) {
             groom::deform_strands(layer, guides, lod, out, js);
             h.run("groom/" + name + suffix, out.points.size(), [&] { groom::deform_strands(layer, guides, lod, out, js); });
         }
+    }
+    if (h.selected("groom/component_rig_sway")) { // ADR-1918: sway and bend posed and handed to the sim, items are guide points
+        groom::GroomComponent cc = c;
+        cc.rig = groom::HairRigSource::Auto;
+        cc.rig_sway = 0.4f, cc.rig_bend = {0.2f, 0, 0};
+        auto r = groom::build_component_rig(cc, layer);
+        if (!r) return 3;
+        groom::GuideSim sim;
+        sim.reset(layer, groom::Attachment{});
+        float t = 0;
+        h.run("groom/component_rig_sway", r->pose.size(), [&] {
+            t += 1.0f / 60;
+            (void)groom::animate_component_rig(*r, cc, layer, t, sim);
+        });
     }
     if (h.selected("groom/rig_pose")) { // forward kinematics and pose_guides alone, items are guide points
         auto r = groom::auto_rig(layer);

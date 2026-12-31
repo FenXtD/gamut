@@ -34,7 +34,7 @@ The references, area by area:
 |--|--|--|--|
 | Strand count and raster | Frostbite Strand Hair in Dragon Age: The Veilguard: up to 50 000 strands per character on a compute software rasterizer, 3 ms at 60 fps for eight assets on console ([Frostbite](https://www.frostbite.com/technology/news/strand-hair-dragon-age-the-veilguard)); deferred software rasterization 4x faster than mesh shaders at 483k strands, 4K ([Lipp et al. 2026](https://arxiv.org/html/2607.04230)) | Hardware-rasterized blended strands with OIT (ADR-0988); shipped characters render cards | Behind: no software rasterizer or visibility buffer; no shipped strand characters |
 | Simulation physics | Unreal: Niagara XPBD with Cosserat rods or angular springs in physical units (stiffness in GPa, density in g/cm³) ([Epic](https://dev.epicgames.com/documentation/unreal-engine/hair-physics-in-unreal-engine---overview?lang=en-US)); Stable Cosserat Rods, 1.46 M hair vertices in 7 ms on a GPU ([Hsu et al. 2025](https://dl.acm.org/doi/full/10.1145/3721238.3730618)) | CPU DFTL plus shape matching, grid friction, volume, opt-in wisp self-collision, sag-free rest, distance-field head; stiffness is unitless. Cosserat rods in physical units with twist and a direct block-tridiagonal solve, matching beam theory (ADR-1911), selectable per groom with closed-form sag-free rest (ADR-1912) | Partial: rods match theory, hold the groomed shape exactly and are selectable in the component with distance-field collisions (ADR-1912), with grid friction, volume and turbulent wind (ADR-1913) and wisp self-collision (ADR-1915), and run on the CPU at about 6.5x GuideSim's cost (ADR-1914) |
-| Art direction | Unreal 5.7: joint-based groom deformation and blending simulation with animation ([MetaHuman 5.7](https://dev.epicgames.com/documentation/metahuman/hair-art-directability?application_version=5.7)) | Brushes, styles, ties and leader guides; hair rigs built from the groom or authored, skinned onto guides without stretch, blended with the simulation per point (ADR-1916) | At par in the C++ API with both solvers (ADR-1917); no component, Studio or Luau access yet |
+| Art direction | Unreal 5.7: joint-based groom deformation and blending simulation with animation ([MetaHuman 5.7](https://dev.epicgames.com/documentation/metahuman/hair-art-directability?application_version=5.7)) | Brushes, styles, ties and leader guides; hair rigs built from the groom or authored, skinned onto guides without stretch, blended with the simulation per point (ADR-1916) | At par: both solvers (ADR-1917); the Groom component, Studio and Luau drive auto rigs or the character skeleton's hair joints (ADR-1918); no in-editor keyframing of hair joints |
 | Shading | Marschner-family BSDF with dual scattering (Unreal); path-traced hair on RTX 50 linear swept spheres ([NVIDIA](https://developer.nvidia.com/blog/render-path-traced-hair-in-real-time-with-nvidia-geforce-rtx-50-series-gpus/)) | Chiang 2016 fitted BSDF, dual scattering, melanin pigment | At par with raster engines; behind path tracing |
 | Shadows | Unreal: voxelized transmittance for every light | One deep opacity map for the sun; local lights use depth maps | Behind on local lights |
 | LOD | Unreal: auto curve decimation by screen coverage, strands to cards to meshes per LOD ([Epic](https://dev.epicgames.com/documentation/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine?application_version=5.7)) | Prefix strand LOD, simulation LOD, cards as a separate fallback | Partial: no runtime strand-to-card switch |
@@ -104,6 +104,18 @@ ADR-1916. Hair can be keyed or driven procedurally and still react physically, a
 
 Kinematic layers (brows, lashes, the rest-pose LOD) and snaps follow the animation, and `settle_rest` keeps it. On the default scalp, posing the rig costs 0.15 ms and a fully animated step 1.55 ms on one thread against 0.95 ms (`groom/rig_pose`, `groom/sim_step_animated`, 2-core sandbox). 
 With `solver = rods` (ADR-1917) the animated pose becomes the rods' rest shape each frame: `RodSim::set_pose` rebuilds rest frames and Darboux vectors from it, keeping the sag-free offsets of `settle_rest`, so bending and twisting stiffness pull toward the animation, and the pins blend positions and velocities once per frame, turning frames with them. Rods settle within 1.4e-7 m of a pose 0.074 m from rest, move there over several frames rather than snapping, and pinned points follow within 1.9e-9 m; an animated rod step costs 7.2 ms on one thread and 4.3 ms on jobs (`groom/sim_step_rods_animated`).
+
+### From the Groom component
+
+ADR-1918. Set the component's `rig`:
+
+| `rig` | What poses the hair | Fields |
+|---|---|---|
+| `none` | nothing (default) | |
+| `auto` | joint chains built through every simulated layer's guides | `rig_chains`, `rig_joints`; `rig_sway` (radians at the tips) and `rig_sway_rate` (per second) swing each chain out of step with its neighbours; `rig_bend` (groom-space axis, length = angle at the tips) bends them all |
+| `skeleton` | the skin joints whose names start with `rig_bones` (default `hair`), surface `mesh` only, on the scalp | keyed in a DCC tool and played by the character's Animator like any other joint |
+
+`animation_root` and `animation_tip` ramp the pins from root to tip (1 plays the animation exactly, 0 only pulls through the stiffness). Wind, eddies, volume, LOD, shading and these animation fields are live: changing them no longer regrows the hair (`same_build`), so scripts can tween them, for example `entity:set("Groom", {rig_bend = {0.6, 0, 0}, animation_tip = 0.3})` for a hair toss. Studio's Hair panel has an Animation section with the same controls. Posing the auto rig and handing it to the simulation costs 0.17 ms per frame on the default scalp (`groom/component_rig_sway`). Skeleton bones are posed relative to the head joint, since the roots already carry the head.
 
 ## Structures
 
@@ -227,7 +239,8 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Studio: in-panel preview, viewport brush tool, live LOD readout | planned |
 | Art-directed animation: hair rigs (auto chains, authored chains), length-keeping guide skinning, simulation blended with animation per point | done |
 | Rods follow the animation (rest shape and pins) | done |
-| Hair rigs in the component, `.vgroom`, Studio and Luau | next |
+| Hair rigs in the component, Studio and Luau (auto rigs, skeleton hair joints, live fields) | done |
+| Authored rigs stored in `.vgroom`; keyframing hair joints in Studio | next |
 | Head follow, grid hair friction, sag-free styling, body capsules | done |
 | Roots follow morph targets and expressions | done |
 | Volume preservation (grid pressure solve) | tried, not adopted; per-point rest-density targets adopted in ADR-1129 |

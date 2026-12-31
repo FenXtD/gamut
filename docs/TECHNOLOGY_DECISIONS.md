@@ -18442,6 +18442,25 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1918: Hair rigs in the Groom component, Studio and Luau
+
+**Status:** Accepted
+
+**Context:** Hair rigs and animation blending (ADR-1916, ADR-1917) were reachable from C++ only. In Unreal 5.7 the groom follows hair joints of the character's skeleton, keyed with the rest of the animation, and is blended with the simulation per groom ([MetaHuman 5.7](https://dev.epicgames.com/documentation/metahuman/hair-art-directability?application_version=5.7)); Gamut scenes, Studio and scripts had no way to do either. Separately, any change to a Groom field rebuilt the groom (regrowth, distance field, settle), so a script animating the wind or any per-frame value regrew the hair every frame.
+
+**Decision:**
+- `GroomComponent` gains `rig` (`none`, `auto`, `skeleton`), `rig_chains`, `rig_joints`, `rig_bones`, `animation_root`, `animation_tip`, `rig_sway`, `rig_sway_rate` and `rig_bend`, all in the reflected schema, so the Studio inspector and Luau's `entity:set("Groom", {...})` reach them.
+- `build_component_rig` builds one rig per simulated layer (`rigs_layer`: not brows or lashes; skeleton: scalp only). Auto runs `auto_rig`; each root-to-leaf chain gets a sway axis across it (horizontal, or sideways for hair hanging straight down), a phase (chains a golden angle apart) and per-joint shares of its bend, the root joint holding. Skeleton binds the matched skin joints (names starting with `rig_bones`, case-insensitive; parents are the nearest matched ancestors, node order parents first) in their bind pose, read from the inverse bind matrices.
+- `animate_component_rig` poses the rig each step and calls `GuideSim::set_animation`, with root-to-tip pins (`ramp_weights`) rebuilt only when the pin fields change. Auto turns each joint by its share of the bend and of `rig_sway * sin(2 pi rate t + phase)` in groom space, conjugated into the joint's bind frame for `forward_kinematics`; with both zero the animation is cleared. The runtime keeps the time per groom (simulated seconds). Skeleton poses are `inverse(head) x skin x bind` per bone, the bone's move in bind space relative to the head joint, because the roots' attachments already carry the head.
+- `same_build` names the fields the runtime reads every frame (wind, scene wind, eddies, volume, quality, sim_pixels, shading, the animation pins, sway and bend); `GroomCache` regrows only when anything else changes.
+- Studio's Hair panel adds an Animation section: rig source, hair joint prefix, chains and joints, sway, rate, bend and the two pins.
+
+**Alternatives considered:** A Luau function taking per-joint rotations would need a script-to-runtime channel for per-frame arrays that no other component has; tweening reflected fields covers hair tosses and ambient sway, and keyed motion comes from the skeleton. Simulating hair joints as part of the character skeleton (Unreal's rigid-body hair chains) would lose per-strand simulation.
+
+**Evidence:** tests/groom/groom_rig_tests.cpp, "hair rig component" cases: live fields keep `same_build` and seed, rig, chain count, bone prefix, stiffness, gravity and solver break it; the schema has every new field; only simulated layers (and for skeleton only the scalp) are rigged; on the default component scalp an auto rig of 8 chains bent by 0.8 rad moves tips 0.053 m and fully pinned hair matches the pose after 30 frames; changing `animation_tip` to 0 rebuilds the pins (tip weight below 0.05, root above 0.95); a 0.5 rad sway at 1 Hz swings tips 0.067 m between half periods and repeats exactly at equal times; skeleton bones posed by forward kinematics reproduce `pose_guides` exactly. `gamut_bench_groom` (Release, 2-core sandbox, with a build running): `groom/component_rig_sway` 0.174 ms per frame for 4 836 guide points, against 0.149 ms for `groom/rig_pose` alone; the simulation step is unchanged (no solver code changed). All `gamut_groom_tests` cases pass.
+
+**Consequences:** Scenes can animate hair without C++: ambient sway and art-directed bends from the panel or scripts, keyed hair joints from the character's clips. Not yet: authored rigs in `.vgroom`, keying hair joints inside Studio, and colour, stiffness or gravity edits still regrow (they change the grown style or the sag-free settle).
+
 ### ADR-1917: Cosserat rods follow art-directed animation
 
 **Status:** Accepted

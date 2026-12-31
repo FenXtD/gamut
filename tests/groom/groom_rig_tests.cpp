@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Gamut MIMIC Groom hair rigs and simulation/animation blending (ADR-1916).
+// Gamut MIMIC Groom hair rigs and simulation/animation blending (ADR-1916, ADR-1917), and the
+// Groom component's rigs (ADR-1918).
+#include "gamut/groom/component.hpp"
 #include "gamut/groom/rig.hpp"
 #include "gamut/groom/simulation.hpp"
+#include "gamut/scene/reflect.hpp"
 
 #include <doctest.h>
 
@@ -347,4 +350,139 @@ TEST_CASE("hair animation: Cosserat rods take the animated rest shape and the pi
     }
     MESSAGE("pinned rods: worst gap " << worst << " m");
     CHECK(worst < 1e-4f);
+}
+
+// ADR-1918: the Groom component's rigs.
+TEST_CASE("hair rig component: live fields do not regrow the groom") {
+    GroomComponent a;
+    GroomComponent b = a;
+    b.wind = {3, 0, 0}, b.wind_eddy = 0.1f, b.volume = 0.2f, b.quality = 2, b.sim_pixels = 3, b.roughness = 0.5f;
+    b.shift = 0.1f, b.scatter = 0.2f, b.animation_root = 0.5f, b.animation_tip = 0.5f, b.rig_sway = 0.4f;
+    b.rig_sway_rate = 2, b.rig_bend = {0.3f, 0, 0};
+    CHECK(same_build(a, b));
+    CHECK_FALSE(a == b);
+    // Studio's inspector and Luau's entity:set("Groom", {...}) reach the fields by name.
+    register_components();
+    const auto* schema = scene::find_schema("Groom");
+    REQUIRE(schema);
+    for (const char* f : {"rig", "rig_chains", "rig_joints", "rig_bones", "animation_root", "animation_tip", "rig_sway",
+                          "rig_sway_rate", "rig_bend"})
+        CHECK(schema->field(f));
+    for (const auto edit : {+[](GroomComponent& c) { c.seed = 9; }, +[](GroomComponent& c) { c.rig = HairRigSource::Auto; },
+                            +[](GroomComponent& c) { c.rig_chains = 3; }, +[](GroomComponent& c) { c.rig_bones = "pony"; },
+                            +[](GroomComponent& c) { c.stiffness = 2; }, +[](GroomComponent& c) { c.gravity = 0.5f; },
+                            +[](GroomComponent& c) { c.solver = Solver::Rods; }}) {
+        GroomComponent d = a;
+        edit(d);
+        CHECK_FALSE(same_build(a, d));
+    }
+}
+
+TEST_CASE("hair rig component: which layers get a rig") {
+    GroomComponent c;
+    c.regions = "scalp, eyebrows, beard";
+    const Groom g = build_component_groom(c);
+    REQUIRE(g.layers.size() == 3);
+    for (const Layer& l : g.layers) CHECK_FALSE(rigs_layer(c, l));
+    c.rig = HairRigSource::Auto;
+    for (const Layer& l : g.layers) CHECK(rigs_layer(c, l) == (l.region != Region::Eyebrows));
+    c.rig = HairRigSource::Skeleton;
+    for (const Layer& l : g.layers) CHECK(rigs_layer(c, l) == (l.region == Region::Scalp));
+    c.simulate = false;
+    for (const Layer& l : g.layers) CHECK_FALSE(rigs_layer(c, l));
+}
+
+TEST_CASE("hair rig component: auto rig bends and sways the simulated hair") {
+    GroomComponent c;
+    c.regions = "scalp";
+    c.rig = HairRigSource::Auto;
+    c.rig_chains = 8, c.rig_joints = 5;
+    const Groom g = build_component_groom(c);
+    REQUIRE(!g.layers.empty());
+    const Layer& layer = g.layers[0];
+    auto built = build_component_rig(c, layer);
+    REQUIRE(built);
+    ComponentRig r = std::move(*built);
+    CHECK(r.rig.chains.size() == 8);
+    GuideSim sim;
+    sim.reset(layer, Attachment{});
+    // Nothing to pose: no animation.
+    CHECK_FALSE(animate_component_rig(r, c, layer, 0.0f, sim));
+    CHECK_FALSE(sim.animated());
+    // A bend, pinned all the way: the hair takes the bent pose.
+    c.rig_bend = {0.8f, 0, 0};
+    c.animation_tip = 1.0f;
+    SimSettings s;
+    for (int f = 0; f < 30; ++f) {
+        REQUIRE(animate_component_rig(r, c, layer, static_cast<float>(f) / 60, sim));
+        sim.step(1.0f / 60, Attachment{}, s);
+    }
+    const auto rest = guide_points(layer);
+    float gap = 0, moved = 0;
+    for (std::size_t i = 0; i < rest.size(); ++i) {
+        gap = std::max(gap, math::length(sim.positions()[i] - r.pose[i]));
+        moved = std::max(moved, math::length(r.pose[i] - rest[i]));
+    }
+    MESSAGE("bend 0.8 rad: tips moved " << moved << " m, simulation " << gap << " m from it");
+    CHECK(gap < 1e-4f);
+    CHECK(moved > 0.03f);
+    // Pins follow the fields live: tips free now.
+    c.animation_tip = 0.0f;
+    REQUIRE(animate_component_rig(r, c, layer, 0.5f, sim));
+    CHECK(r.weights_tip == 0.0f);
+    CHECK(r.weights.back() < 0.05f);
+    CHECK(r.weights.front() > 0.95f);
+    // Sway: half a period apart the pose swings the other way; chains are out of phase.
+    c.rig_bend = {};
+    c.rig_sway = 0.5f, c.rig_sway_rate = 1.0f;
+    REQUIRE(animate_component_rig(r, c, layer, 0.25f, sim));
+    const auto a = r.pose;
+    REQUIRE(animate_component_rig(r, c, layer, 0.75f, sim));
+    const auto b = r.pose;
+    REQUIRE(animate_component_rig(r, c, layer, 0.25f, sim));
+    float swing = 0, repeat = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        swing = std::max(swing, math::length(a[i] - b[i]));
+        repeat = std::max(repeat, math::length(a[i] - r.pose[i]));
+    }
+    MESSAGE("sway 0.5 rad: tips swing " << swing << " m between half periods");
+    CHECK(swing > 0.03f);
+    CHECK(repeat == 0.0f); // deterministic in time
+    // Stopping both clears the animation.
+    c.rig_sway = 0;
+    CHECK_FALSE(animate_component_rig(r, c, layer, 1.0f, sim));
+    CHECK_FALSE(sim.animated());
+}
+
+TEST_CASE("hair rig component: skeleton bones drive the scalp") {
+    GroomComponent c;
+    c.regions = "scalp";
+    c.rig = HairRigSource::Skeleton;
+    const Groom g = build_component_groom(c);
+    const Layer& layer = g.layers[0];
+    CHECK_FALSE(build_component_rig(c, layer)); // no bones
+    // Bones as a DCC tool would author them: here, the chains of an auto rig.
+    auto ref = auto_rig(layer, RigSpec{.chains = 6, .joints_per_chain = 4});
+    REQUIRE(ref);
+    auto built = build_component_rig(c, layer, ref->joints);
+    REQUIRE(built);
+    ComponentRig r = std::move(*built);
+    CHECK(r.skeleton);
+    std::vector<Quat> local(ref->joints.size(), Quat::axis_angle({0, 0, 1}, 0.2f));
+    const auto pose = forward_kinematics(r.rig, local);
+    std::vector<Vec3> expect(r.pose.size());
+    REQUIRE(pose_guides(r.rig, layer, pose, expect));
+    GuideSim sim;
+    sim.reset(layer, Attachment{});
+    CHECK_FALSE(animate_component_rig(r, c, layer, 0.0f, sim)); // bones not posed this frame
+    REQUIRE(animate_component_rig(r, c, layer, 0.0f, sim, pose));
+    CHECK(sim.animated());
+    float d = 0, moved = 0;
+    const auto rest = guide_points(layer);
+    for (std::size_t i = 0; i < expect.size(); ++i) {
+        d = std::max(d, math::length(r.pose[i] - expect[i]));
+        moved = std::max(moved, math::length(expect[i] - rest[i]));
+    }
+    CHECK(d == 0.0f);
+    CHECK(moved > 0.01f);
 }

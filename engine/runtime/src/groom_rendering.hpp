@@ -110,6 +110,7 @@ private:
         std::vector<math::Aabb> chunk_bounds; // CPU path: per packed chunk, padded
         groom::Binding binding;               // surface Mesh: roots bound to the head surface
         std::vector<groom::Attachment> roots; // surface Mesh: this frame's per-guide attachments
+        std::unique_ptr<groom::ComponentRig> rig; // ADR-1918: the component's hair rig on this layer
     };
     // Surface Mesh (ADR-0974): the part of the mesh the groom grew on, in mesh space.
     struct MeshSurface {
@@ -138,6 +139,12 @@ private:
         std::vector<float> weights;           // scratch: this frame's weights with correctives added
         std::vector<math::Vec3> morphed;      // per selection vertex, mesh space, after morphs (needed ones only)
         bool skinned{false};
+        // ADR-1918, rig skeleton: the skin joints named rig_bones..., their bind pose (mesh space)
+        // as hair joints, and this frame's poses relative to the head joint.
+        std::vector<std::uint32_t> bones;
+        std::vector<groom::HairJoint> bone_joints;
+        std::vector<math::Mat4> bone_bind;
+        std::vector<groom::JointPose> bone_pose;
     };
     struct Instance {
         groom::GroomComponent key;
@@ -146,6 +153,7 @@ private:
         std::unique_ptr<MeshSurface> mesh;
         std::chrono::steady_clock::time_point last_step{};
         bool stepped{false};
+        float anim_time{0.0f}; // ADR-1918: simulated seconds, the auto rig's sway clock
         groom::SimLod sim_lod{groom::SimLod::Full}; // ADR-0995, from the projected head height
         bool failed{false}; // the mesh surface could not be built for `key` (warned once)
         Uuid tried_model;   // surface Mesh: the model and mesh the surface was last built from

@@ -370,8 +370,10 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 gm = *model;
             }
             const bool mesh_changed = on_mesh && (inst.tried_model != mr->mesh_asset || inst.tried_index != mr->mesh_index);
-            if (!(inst.key == c) || mesh_changed || (!on_mesh && inst.mesh)) {
+            // ADR-1918: live fields (wind, LOD, shading, animation) do not regrow the hair.
+            if (!groom::same_build(inst.key, c) || mesh_changed || (!on_mesh && inst.mesh)) {
                 inst.key = c;
+                inst.anim_time = 0.0f;
                 inst.failed = false;
                 inst.layers.clear();
                 inst.groom = {};
@@ -431,6 +433,30 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     // ADR-1506: brows and lashes are placed from the eye joints when the skin has two.
                     std::optional<groom::Eyes> eyes;
                     if (ms->skinned) eyes = find_eyes(*geo, geo->skins[sk->skin]);
+                    // ADR-1918: skin joints named rig_bones... drive the scalp. Node order puts
+                    // parents first; a bone's parent is its nearest ancestor that is also a bone.
+                    if (ms->skinned && c.rig == groom::HairRigSource::Skeleton && !c.rig_bones.empty()) {
+                        const assets::ModelSkin& skin = geo->skins[sk->skin];
+                        const std::string want = lower(c.rig_bones);
+                        std::vector<std::pair<std::uint32_t, std::uint32_t>> found; // node, skin joint
+                        for (std::uint32_t j = 0; j < skin.joints.size() && j < skin.inverse_bind.size(); ++j)
+                            if (skin.joints[j] < geo->nodes.size() && lower(geo->nodes[skin.joints[j]].name).starts_with(want))
+                                found.emplace_back(skin.joints[j], j);
+                        std::sort(found.begin(), found.end());
+                        for (const auto& [nd, j] : found) {
+                            groom::HairJoint hj;
+                            const Mat4 bind = inverse(skin.inverse_bind[j]);
+                            Vec3 sc;
+                            decompose(bind, hj.position, hj.rotation, sc);
+                            for (std::int32_t up = geo->nodes[nd].parent; up >= 0 && hj.parent == groom::kNoJoint;
+                                 up = geo->nodes[static_cast<std::size_t>(up)].parent)
+                                for (std::size_t k = 0; k < ms->bones.size(); ++k)
+                                    if (found[k].first == static_cast<std::uint32_t>(up)) hj.parent = static_cast<std::uint32_t>(k);
+                            ms->bones.push_back(j);
+                            ms->bone_joints.push_back(hj);
+                            ms->bone_bind.push_back(bind);
+                        }
+                    }
                     inst.groom = groom::build_surface_groom(c, ms->selection.surface, c.face_forward, &ms->rest_head,
                                                             eyes ? &*eyes : nullptr);
                     // The head's shape for collisions: brow, ears and a flat back of the skull,
@@ -499,6 +525,24 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
             const auto settle = [&] {
                 for (LayerState& ls : inst.layers)
                     if (!ls.settings.kinematic) ls.sim.settle_rest(layer_settings(ls), 4, jobs);
+                // ADR-1918: the component's hair rig per simulated layer, built with the sim.
+                for (std::size_t i = 0; i < inst.layers.size(); ++i) {
+                    LayerState& ls = inst.layers[i];
+                    ls.rig.reset();
+                    if (!groom::rigs_layer(c, inst.groom.layers[i])) continue;
+                    const std::span<const groom::HairJoint> bones =
+                        inst.mesh ? std::span<const groom::HairJoint>(inst.mesh->bone_joints) : std::span<const groom::HairJoint>{};
+                    if (c.rig == groom::HairRigSource::Skeleton && !inst.mesh) {
+                        GAMUT_LOG_WARN("groom", "groom on '{}': rig 'skeleton' needs surface 'mesh'", id.to_string());
+                        continue;
+                    }
+                    auto r = groom::build_component_rig(c, inst.groom.layers[i], bones);
+                    if (!r) {
+                        GAMUT_LOG_WARN("groom", "groom on '{}': no hair rig: {}", id.to_string(), r.error().message);
+                        continue;
+                    }
+                    ls.rig = std::make_unique<groom::ComponentRig>(std::move(*r));
+                }
             };
             // Surface Mesh: deform the bound vertices (linear blend skinning on the CPU, only the
             // few hundred the roots read) and derive the head collider from the head joint.
@@ -565,6 +609,19 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     ms->field_build.reset();
                 }
                 head_centre = head_m.transform_point(ms->rest_head.centre);
+                // ADR-1918: hair bones relative to the head (the roots' frames carry the head),
+                // as poses in the mesh's bind space: inverse(head) x skin x bind.
+                ms->bone_pose.clear();
+                if (skinned && !ms->bones.empty()) {
+                    const Mat4 to_rest = inverse(head_m);
+                    ms->bone_pose.resize(ms->bones.size());
+                    for (std::size_t k = 0; k < ms->bones.size(); ++k) {
+                        const std::uint32_t j = ms->bones[k];
+                        const Mat4 m = j < ms->joints.size() ? to_rest * ms->joints[j] * ms->bone_bind[k] : ms->bone_bind[k];
+                        Vec3 sc;
+                        decompose(m, ms->bone_pose[k].position, ms->bone_pose[k].rotation, sc);
+                    }
+                }
                 head_radius = ms->rest_head.radius * s;
                 for (LayerState& ls : inst.layers) groom::bound_roots(ls.binding, ms->deformed, s, ls.roots);
                 if (!inst.stepped) {
@@ -601,6 +658,8 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
             if (env && std::isfinite(c.scene_wind) && c.scene_wind > 0)
                 air = air + render::wind_at(*env, head_centre, clock) * std::min(c.scene_wind, 4.0f);
             if (!(std::isfinite(air.x) && std::isfinite(air.y) && std::isfinite(air.z))) air = {};
+            const float anim_t = inst.anim_time + (step ? dt : 0.0f); // ADR-1918
+            if (step) inst.anim_time = std::fmod(anim_t, 3600.0f);
             for (std::size_t li = 0; li < inst.layers.size(); ++li) {
                 const groom::Layer& layer = inst.groom.layers[li];
                 LayerState& ls = inst.layers[li];
@@ -616,6 +675,11 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     const bool field = (inst.mesh && !inst.mesh->field.empty()) || proc;
                     if (inst.mesh && field) ls.sim.set_field(&inst.mesh->field, inst.mesh->field_at);
                     if (proc) ls.sim.set_field(proc, groom::Attachment{at.position, at.rotation, at.scale * c.head_radius});
+                    if (ls.rig) {
+                        const std::span<const groom::JointPose> bones =
+                            inst.mesh ? std::span<const groom::JointPose>(inst.mesh->bone_pose) : std::span<const groom::JointPose>{};
+                        (void)groom::animate_component_rig(*ls.rig, c, layer, anim_t, ls.sim, bones);
+                    }
                     if (dt <= 0.0f)
                         ls.sim.snap(roots);
                     else

@@ -7,15 +7,23 @@
 #pragma once
 #include "gamut/core/math.hpp"
 #include "gamut/groom/groom.hpp"
+#include "gamut/groom/rig.hpp"
 #include "gamut/groom/simulation.hpp"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace gamut::groom {
 
 enum class GroomSurface : std::uint8_t { Head, Mesh };
+
+// Where a groom's hair rig comes from (ADR-1918). None: no art-directed animation. Auto: joint
+// chains built through the simulated layers' guides (auto_rig), posed by `rig_sway` and
+// `rig_bend`. Skeleton (surface Mesh): the skin joints named `rig_bones...` drive the scalp, so
+// hair keyed in a DCC tool plays with the character's animation clips.
+enum class HairRigSource : std::uint8_t { None, Auto, Skeleton };
 
 struct GroomComponent {
     bool enabled{true};
@@ -43,11 +51,56 @@ struct GroomComponent {
     float gravity{1.0f};         // scales -9.81 m/s^2
     float quality{1.0f};         // LOD bias: 2 keeps full detail twice as far, 0.5 half as far
     float sim_pixels{24.0f};     // below this projected head height (px) hair follows its rest pose; 0 = always simulate
+    // Art-directed animation (ADR-1918, hair rigs ADR-1916). The pose is the simulation's shape
+    // target; `animation_root` and `animation_tip` pin points to it, from 1 at the root to the tip
+    // value (1 follows exactly, 0 only pulls through the stiffness).
+    HairRigSource rig{HairRigSource::None};
+    std::uint32_t rig_chains{12};  // Auto: joint chains (clusters of guides)
+    std::uint32_t rig_joints{6};   // Auto: joints per chain
+    std::string rig_bones{"hair"}; // Skeleton: skin joints whose names start with this (case-insensitive)
+    float animation_root{1.0f};
+    float animation_tip{0.0f};
+    float rig_sway{0.0f};          // Auto: swing amplitude at the tips, radians (live)
+    float rig_sway_rate{0.5f};     // Auto: swings per second (live)
+    math::Vec3 rig_bend{0, 0, 0};  // Auto: every chain bent about this groom-space axis by its length in radians (live)
     float roughness{0.35f};
     float shift{0.05f};          // cuticle tilt (radians-ish) of the hair highlights
     float scatter{0.6f};         // light let through the strands
     friend bool operator==(const GroomComponent&, const GroomComponent&) = default;
 };
+
+// True when `a` and `b` grow and settle the same groom: they differ at most in fields the runtime
+// reads every frame (wind, eddies, volume, LOD, shading, animation pins, sway and bend), so
+// scripts and sliders can drive those without regrowing the hair (ADR-1918).
+[[nodiscard]] bool same_build(const GroomComponent& a, const GroomComponent& b) noexcept;
+
+// A groom component's hair rig on one layer (ADR-1918), with its pose and pin buffers.
+struct ComponentRig {
+    HairRig rig;
+    std::vector<float> weights;           // per point, from animation_root / animation_tip
+    float weights_root{-1}, weights_tip{-1};
+    std::vector<math::Vec3> pose;         // posed guides, groom space
+    std::vector<math::Vec3> axis;         // Auto, per joint: the sway axis of its chain (groom space)
+    std::vector<float> phase;             // Auto, per joint: its chain's sway phase
+    std::vector<float> share;             // Auto, per joint: its part of the chain's bend (0 at the root joint)
+    std::vector<math::Quat> local;        // scratch
+    bool skeleton{false};
+};
+
+// Whether the component rigs `layer`: rig not None and the layer simulated (Skeleton: scalp only).
+[[nodiscard]] bool rigs_layer(const GroomComponent& c, const Layer& layer) noexcept;
+
+// Builds the rig for `layer`: Auto runs auto_rig with rig_chains x rig_joints; Skeleton binds
+// `bones` (the matched skin joints in their bind pose, groom space, parents first) to the guides.
+[[nodiscard]] Result<ComponentRig> build_component_rig(const GroomComponent& c, const Layer& layer,
+                                                       std::span<const HairJoint> bones = {});
+
+// Poses `r` at `time` seconds and hands it to `sim` (set_animation). Auto: each chain swings by
+// rig_sway at rig_sway_rate (chains out of phase) and bends by rig_bend, both spread along the
+// chain; when both are zero the animation is cleared. Skeleton: `bones` are the joints' poses this
+// frame in groom space. Returns whether an animation is set.
+bool animate_component_rig(ComponentRig& r, const GroomComponent& c, const Layer& layer, float time, GuideSim& sim,
+                           std::span<const JointPose> bones = {});
 
 // Registers the "Groom" component schema (idempotent).
 void register_components();
