@@ -19218,3 +19218,33 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 **Consequences.** PRs and branch cleanup add process overhead, but they provide an auditable integration boundary and allow independent agents to work concurrently without sharing mutable state. CI and commit-attribution workflows already run for pull requests; maintainers must configure an active GitHub ruleset for main to require PRs and status checks, block force pushes/deletion and restrict bypass permissions. Written instructions alone do not enforce GitHub repository settings.
 
 **Supersession.** This decision supersedes the delivery rule in ADR-0002. The historical entry remains as a record of the former policy.
+
+### ADR-1940: Lua to JSON conversion has a total size budget
+
+**Status:** Accepted
+
+**Context:** Script data becomes JSON through one converter (`to_json` in `engine/script/src/script_lua.cpp`), used by `json.encode`, `net.send` and `entity:set_net`, `save.write`, `save.checkpoint` and `save.migrate`, `scene.load` parameters, bridge and plugin calls, `entity:set` and `ScriptHost::eval`. It limited nesting to 32 levels but not the total size. Lua tables are references, so a table reachable twice converted twice: `local t = {} for _ = 1, 30 do t = {t, t} end json.encode(t)` takes a few kilobytes of Lua heap and asks for 2^31 Values. The C++ side is outside the script memory limit (`HostOptions::memory_limit_bytes`), and the call budget only fires between Lua instructions, so one call could hang the game or exhaust memory. A single string shared by many table slots had the same problem in bytes. `ScriptHost::eval`, `ScriptHost::describe` and the `save.migrate` callback also called the raising converter outside any `pcall`, where even the existing depth error escaped as a C++ exception.
+
+**Decision:**
+- One conversion may build at most 4,194,304 values (`kMaxConvertValues`) and copy at most 64 MiB of string bytes (`kMaxConvertStringBytes`). Each table, string or number counts every time it is reached.
+- Past a limit the conversion stops building at once, restores the Lua stack and raises a Lua error that names the limit, for example "value has more than 4194304 elements (a table used in several places counts each time)". The depth error now names its limit too.
+- `try_to_json` returns the same error as a `Result`. `ScriptHost::eval` returns it, `describe` shows such a field as null, and a migration that returns an oversized value fails with "the migration function returned ...".
+- The limits sit below `json::ParseLimits` defaults, so whatever a script can encode can also be decoded. A converted value costs up to about 100 bytes (the Value, its shared array or object and the parent's slot), so the worst case stays near 400 MiB.
+
+**Alternatives considered:**
+- Converting a shared table once and reusing the result: JSON has no references, so the output would still be exponential, and the receiving side would expand it.
+- Rejecting any table reached twice: legitimate data reuses small tables (a shared default colour or settings table), and those encode unchanged now.
+- Tying the limits to `memory_limit_bytes`: Lua's own heap cost per entry differs from the converted cost (a vector is one 16-byte slot but four Values), so no factor bounds both.
+- The `ParseLimits` defaults of 16M values: about 1.6 GB at peak, too much for web players and the 2-core sandbox.
+
+**Evidence:** Test "script: Lua to JSON conversion has a total size budget for shared tables" covers the following:
+- 30 levels of `{t, t}` fail with the element limit through `json.encode`, `net.send` and `save.write`.
+- A 1 MiB string in 65 slots fails with the string limit, and the same string in 64 slots still encodes in full.
+- A table shared three times still encodes in full.
+- `ScriptHost::eval` returns the element error, and the depth error for 40 levels, as an error result. 20 levels still convert.
+- The whole case must finish within 60 s, where the unbounded conversion took hours.
+
+**Consequences:**
+- Scripts that encode more than 4M values or 64 MiB of strings in one call now get an error. Such data would already have been close to `json::parse`'s default limits.
+- The conversion itself is still not under the call budget. A budget-sized conversion takes a fraction of a second in Release, after which the budget can trip at the next Lua instruction.
+

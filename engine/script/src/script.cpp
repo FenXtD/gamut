@@ -1072,7 +1072,8 @@ Result<std::vector<PropertyInfo>> ScriptHost::describe(std::string_view script_p
     while (lua_next(L, -2) != 0) {
         if (lua_type(L, -2) == LUA_TSTRING && editable(L, -1)) {
             const char* k = lua_tostring(L, -2);
-            if (k[0] != '_') out.push_back({k, to_json(L, -1)});
+            // Unprotected (no pcall here): a field over the conversion budget shows as null.
+            if (k[0] != '_') out.push_back({k, try_to_json(L, -1).value_or(Value())});
         }
         lua_pop(L, 1);
     }
@@ -1103,7 +1104,7 @@ Result<json::Value> ScriptHost::eval(std::string_view source, scene::Scene* scen
                           h.counters.errors > errors_before && !h.recent_errors.empty() ? h.recent_errors.back()
                                                                                          : "script error");
     }
-    Value v = to_json(L, -1);
+    auto v = try_to_json(L, -1); // outside pcall: a Lua error here would escape as a C++ exception
     lua_settop(L, top);
     return v;
 }

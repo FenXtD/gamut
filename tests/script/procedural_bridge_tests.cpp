@@ -8,6 +8,7 @@
 
 #include "doctest.h"
 
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 
@@ -182,6 +183,54 @@ return s
 )lua");
     REQUIRE(r);
     CHECK(r->as_string().find("\"seed\":7") != std::string::npos); // integers stay integers on the wire
+}
+
+// ADR-1940: a table reachable twice converts twice, so 30 levels of `t = {t, t}` would build
+// 2^31 Values from a few kilobytes of Lua heap. Every conversion path stops at the budget with
+// a Lua error naming it, quickly, and ordinary shared tables still encode in full.
+TEST_CASE("script: Lua to JSON conversion has a total size budget for shared tables") {
+    TempDir d("gamut_script_json_budget");
+    script::HostOptions o;
+    o.save_directory = d.path / "saves";
+    o.call_budget_seconds = 600.0; // Debug and sanitizer builds take a while per budget-sized conversion
+    auto host = make_host(d, std::move(o));
+    Scene s;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = host->eval(R"lua(
+local t = {}
+for _ = 1, 30 do t = {t, t} end
+local function fails(limit, f, ...)
+    local ok, err = pcall(f, ...)
+    assert(not ok, "conversion should fail")
+    assert(string.find(tostring(err), limit, 1, true), tostring(err))
+end
+local elements = "more than 4194304 elements"
+fails(elements, json.encode, t)
+fails(elements, net.send, "msg", t)
+fails(elements, save.write, "slot", t)
+local big = string.rep("x", 1048576) -- one 1 MiB string in 65 places is 65 MiB of JSON
+local many = {}
+for i = 1, 65 do many[i] = big end
+fails("more than 67108864 bytes of strings", json.encode, many)
+many[65] = nil
+assert(#json.encode(many) == 64 * (1048576 + 3) + 1, "64 MiB of strings still fits")
+local shared = {1, "x"}
+assert(json.encode({shared, shared, {a = shared}}) == '[[1,"x"],[1,"x"],{"a":[1,"x"]}]', "shared tables")
+return true
+)lua", &s);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    REQUIRE_MESSAGE(r, (r ? "" : r.error().message));
+    CHECK(seconds < 60.0); // three budget-sized conversions; unbounded, one takes hours
+
+    // ScriptHost::eval converts its result outside any pcall: an error result, not an exception.
+    auto e = host->eval("local t = {} for _ = 1, 30 do t = {t, t} end return t", &s);
+    REQUIRE_FALSE(e);
+    CHECK(e.error().message.find("more than 4194304 elements") != std::string::npos);
+    auto deep = host->eval("local t = {} for _ = 1, 40 do t = {t} end return t", &s);
+    REQUIRE_FALSE(deep);
+    CHECK(deep.error().message.find("nested too deeply") != std::string::npos);
+    auto fine = host->eval("local t = {} for _ = 1, 20 do t = {t} end return t", &s);
+    CHECK(fine.ok());
 }
 
 TEST_CASE("script: bridges are unavailable without a launcher") {
