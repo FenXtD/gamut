@@ -256,7 +256,13 @@ TEST_CASE("virtual geometry: frustum and backface culling reject clusters withou
     v.frustum = &away;
     select_clusters(*vg, v, sel, &st);
     CHECK(sel.empty());
+    // The hierarchy (ADR-1650) rejects whole branches before their clusters are counted; the
+    // linear reference path tests each cluster, so it counts every one the cut would have drawn.
+    v.linear = true;
+    select_clusters(*vg, v, sel, &st);
+    CHECK(sel.empty());
     CHECK(st.frustum_culled == base.selected);
+    v.linear = false;
     sel.clear();
     v.frustum = &toward;
     v.backface_culling = true;
@@ -349,6 +355,23 @@ TEST_CASE("virtual geometry: build and selection budget on a 1.3M-triangle mesh 
         select_clusters(*vg, view_from({0, 0.5f, 3.0f}), sel, &st);
     }
     const auto t3 = std::chrono::steady_clock::now();
+    // The linear reference scan the hierarchy replaced (ADR-1650), for the record.
+    ClusterView linear = view_from({0, 0.5f, 3.0f});
+    linear.linear = true;
+    std::vector<std::uint32_t> reference;
+    ClusterSelectionStats lst;
+    const auto t4 = std::chrono::steady_clock::now();
+    for (int i = 0; i < kRuns; ++i) {
+        reference.clear();
+        select_clusters(*vg, linear, reference, &lst);
+    }
+    const auto t5 = std::chrono::steady_clock::now();
+    CHECK(reference == sel);
+    CHECK(st.tested < lst.tested);
+    std::printf("virtual geometry budget: linear scan %.3f ms testing %zu clusters, hierarchy tested %zu clusters "
+                "and %zu nodes\n",
+                std::chrono::duration<double, std::milli>(t5 - t4).count() / kRuns, lst.tested, st.tested,
+                st.nodes_visited);
     const double build_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
     const double select_ms = std::chrono::duration<double, std::milli>(t3 - t2).count() / kRuns;
     std::printf("virtual geometry budget: build %.0f ms for %zu triangles (%zu clusters); select %.3f ms, %zu of %zu "
@@ -362,4 +385,122 @@ TEST_CASE("virtual geometry: build and selection budget on a 1.3M-triangle mesh 
 #else
     CHECK(select_ms < 20.0);
 #endif
+}
+
+namespace {
+
+// Deterministic generator for the equivalence sweep.
+struct Lcg {
+    std::uint32_t s;
+    float next() {
+        s = s * 1664525u + 1013904223u;
+        return static_cast<float>(s >> 8) / 16777216.0f;
+    }
+    float range(float a, float b) { return a + (b - a) * next(); }
+};
+
+} // namespace
+
+TEST_CASE("virtual geometry: the culling hierarchy gives exactly the linear cut for any view (ADR-1650)") {
+    MeshData mesh = make_icosphere(6);
+    // An uneven surface so groups differ in error and size, not only in place.
+    for (Vertex3D& v : mesh.vertices)
+        v.position = v.position * (1.0f + 0.15f * std::sin(7.0f * v.position.x) * std::cos(5.0f * v.position.z));
+    auto vg = build_virtual_geometry(mesh);
+    REQUIRE(vg);
+    REQUIRE_FALSE(vg->nodes.empty());
+    CHECK(vg->node_clusters.size() == vg->clusters.size());
+    CHECK(vg->node_roots.size() == vg->level_count);
+    {
+        // Every cluster sits in exactly one leaf, and every node's spheres contain its clusters'.
+        std::vector<int> seen(vg->clusters.size(), 0);
+        for (std::uint32_t id : vg->node_clusters) ++seen[id];
+        CHECK(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+        const auto inside = [](math::Vec4 outer, math::Vec4 inner) {
+            return length(inner.xyz() - outer.xyz()) + inner.w <= outer.w + 1e-6f;
+        };
+        for (const VirtualClusterNode& n : vg->nodes) {
+            if (!n.leaf()) continue;
+            for (std::uint32_t k = 0; k < n.count; ++k) {
+                const VirtualCluster& c = vg->clusters[vg->node_clusters[n.first + k]];
+                CHECK(inside(n.bounds, c.bounds));
+                CHECK(inside(n.lod_bounds, c.lod_bounds));
+                if (!c.root()) CHECK(inside(n.parent_bounds, c.parent_bounds));
+                CHECK(n.min_error <= c.error);
+                CHECK(n.max_parent_error >= c.parent_error);
+            }
+        }
+    }
+    const math::Mat4 proj = math::Mat4::perspective(math::radians(60.0f), 16.0f / 9.0f, 0.1f, 1e5f);
+    Lcg rng{12345u};
+    std::size_t tested = 0, linear_tested = 0, mismatches = 0;
+    for (int i = 0; i < 400; ++i) {
+        const float distance = std::exp(rng.range(std::log(1.2f), std::log(5e4f)));
+        Vec3 dir{rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)};
+        if (length(dir) < 1e-3f) dir = {0, 0, 1};
+        ClusterView v = view_from(normalize(dir) * distance, rng.range(0.25f, 4.0f));
+        const float scale = rng.range(0.2f, 3.0f);
+        const bool stretched = i % 5 == 0;
+        v.model = math::Mat4::translation({rng.range(-2, 2), rng.range(-2, 2), rng.range(-2, 2)}) *
+                  math::Mat4::rotation(math::Quat::axis_angle({0, 1, 0}, rng.range(0.0f, 6.28f))) *
+                  math::Mat4::scale(stretched ? Vec3{scale, scale * 0.5f, scale * 1.7f} : Vec3{scale});
+        v.eye = v.eye * scale;
+        math::Frustum frustum;
+        if (i % 3 != 0) {
+            const Vec3 target{rng.range(-1, 1) * scale, rng.range(-1, 1) * scale, rng.range(-1, 1) * scale};
+            frustum = math::Frustum::from_matrix(proj * math::Mat4::look_at(v.eye, target + Vec3{0, 0, 1e-3f}, {0, 1, 0}));
+            v.frustum = &frustum;
+        }
+        v.backface_culling = i % 2 == 0;
+        v.orthographic = i % 17 == 0;
+        if (v.orthographic) v.pixels_per_unit = rng.range(10.0f, 4000.0f);
+        std::vector<std::uint32_t> a, b{7u}; // b starts non-empty: select appends
+        ClusterSelectionStats sa, sb;
+        select_clusters(*vg, v, a, &sa);
+        ClusterView lin = v;
+        lin.linear = true;
+        select_clusters(*vg, lin, b, &sb);
+        b.erase(b.begin());
+        if (a != b) ++mismatches;
+        CHECK(sa.selected == sb.selected);
+        CHECK(sa.triangles == sb.triangles);
+        tested += sa.tested + sa.nodes_visited;
+        linear_tested += sb.tested;
+    }
+    CHECK(mismatches == 0);
+    CHECK(tested * 2 < linear_tested); // the hierarchy does less than half the work over the sweep
+    std::printf("virtual geometry hierarchy: %zu nodes over %zu clusters; sweep tested %zu nodes+clusters vs %zu linear\n",
+                vg->nodes.size(), vg->clusters.size(), tested, linear_tested);
+}
+
+TEST_CASE("virtual geometry: the hierarchy survives the binary form and hand edits fall back to the scan (ADR-1650)") {
+    auto vg = build_virtual_geometry(make_icosphere(4));
+    REQUIRE(vg);
+    auto back = deserialize_virtual_geometry(serialize_virtual_geometry(*vg));
+    REQUIRE(back);
+    CHECK(back->nodes.size() == vg->nodes.size());
+    CHECK(back->node_clusters == vg->node_clusters);
+    std::vector<std::uint32_t> a, b;
+    select_clusters(*vg, view_from({0, 0.4f, 2.5f}), a);
+    select_clusters(*back, view_from({0, 0.4f, 2.5f}), b);
+    CHECK(a == b);
+    // A hierarchy left stale by editing clusters is not trusted: selection scans every cluster.
+    VirtualGeometry edited = *vg;
+    edited.clusters.pop_back();
+    ClusterSelectionStats st;
+    std::vector<std::uint32_t> c;
+    select_clusters(edited, view_from({0, 0.4f, 2.5f}), c, &st);
+    CHECK(st.nodes_visited == 0);
+    CHECK(st.tested == edited.clusters.size());
+    build_cluster_hierarchy(edited);
+    c.clear();
+    select_clusters(edited, view_from({0, 0.4f, 2.5f}), c, &st);
+    CHECK(st.nodes_visited > 0);
+    // An empty hierarchy is harmless.
+    VirtualGeometry none;
+    build_cluster_hierarchy(none);
+    CHECK(none.nodes.empty());
+    c.clear();
+    select_clusters(none, view_from({0, 0, 3}), c);
+    CHECK(c.empty());
 }

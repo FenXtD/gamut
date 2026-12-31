@@ -48,9 +48,29 @@ struct VirtualCluster {
     [[nodiscard]] bool root() const noexcept { return parent_error == kVirtualRootError; }
 };
 
+// Node of the cluster culling hierarchy (ADR-1650): a bounding-volume tree per detail level over
+// the clusters of that level, so a cut skips whole branches whose clusters are all too coarse, all
+// replaced by their parent or all outside the frustum instead of testing every cluster. Derived
+// from the clusters at build and load time; not serialized.
+struct VirtualClusterNode {
+    math::Vec4 bounds;        // contains every cluster's `bounds` below (frustum culling)
+    math::Vec4 lod_bounds;    // contains every cluster's `lod_bounds` below
+    math::Vec4 parent_bounds; // contains every non-root cluster's `parent_bounds` below
+    float min_error{0.0f};    // smallest `error` below
+    float max_parent_error{0.0f}; // largest `parent_error` below (kVirtualRootError if any root)
+    std::uint32_t first{0};   // leaf: first entry in VirtualGeometry::node_clusters; inner: first child node
+    std::uint32_t count{0};   // leaf: cluster count; inner: 0
+    std::uint32_t second{0};  // inner: second child node
+    [[nodiscard]] bool leaf() const noexcept { return count != 0; }
+};
+
 struct VirtualGeometry {
     std::vector<std::uint32_t> indices; // every cluster's triangles, cluster after cluster
     std::vector<VirtualCluster> clusters;
+    // Culling hierarchy (ADR-1650), rebuilt by build_cluster_hierarchy; empty = linear scan.
+    std::vector<VirtualClusterNode> nodes;
+    std::vector<std::uint32_t> node_clusters; // cluster ids in leaf order
+    std::vector<std::uint32_t> node_roots;    // one tree root per level that has clusters
     std::uint32_t vertex_count{0};      // vertices of the source mesh the indices refer to
     std::uint32_t level_count{0};
     std::uint32_t group_count{0};
@@ -60,7 +80,8 @@ struct VirtualGeometry {
     [[nodiscard]] std::size_t triangle_count(std::uint32_t level) const noexcept;
     [[nodiscard]] std::size_t root_triangle_count() const noexcept;
     [[nodiscard]] std::size_t memory_bytes() const noexcept {
-        return indices.size() * sizeof(std::uint32_t) + clusters.size() * sizeof(VirtualCluster);
+        return indices.size() * sizeof(std::uint32_t) + clusters.size() * sizeof(VirtualCluster) +
+               nodes.size() * sizeof(VirtualClusterNode) + (node_clusters.size() + node_roots.size()) * sizeof(std::uint32_t);
     }
 };
 
@@ -85,6 +106,10 @@ struct VirtualGeometrySettings {
 // the builder refuses keeps rendering through its LODs. Call after optimize_mesh (which drops it).
 bool attach_virtual_geometry(MeshData& mesh, std::size_t min_triangles = 0, const VirtualGeometrySettings& settings = {});
 
+// (Re)builds the culling hierarchy from `vg.clusters` (ADR-1650). build_virtual_geometry and
+// deserialize_virtual_geometry call it; call it again after editing clusters by hand. Deterministic.
+void build_cluster_hierarchy(VirtualGeometry& vg);
+
 // Internal consistency of a built or loaded hierarchy (ranges, monotonic errors and spheres,
 // matching parents inside each group). Empty string when valid.
 [[nodiscard]] std::string validate_virtual_geometry(const VirtualGeometry& vg);
@@ -97,6 +122,7 @@ struct ClusterView {
     bool orthographic{false};         // pixels_per_unit is then pixels per world unit, no distance term
     const math::Frustum* frustum{nullptr}; // world-space planes; null = no frustum culling
     bool backface_culling{false};     // reject clusters whose triangles all face away (perspective)
+    bool linear{false};               // test every cluster instead of walking the hierarchy (reference path)
 };
 
 struct ClusterSelectionStats {
@@ -105,9 +131,12 @@ struct ClusterSelectionStats {
     std::size_t triangles{0};
     std::size_t frustum_culled{0};
     std::size_t backface_culled{0};
+    std::size_t nodes_visited{0};     // hierarchy nodes tested (ADR-1650); 0 on the linear path
 };
 
-// Appends the ids of the clusters to draw for `view` to `out` (in cluster order).
+// Appends the ids of the clusters to draw for `view` to `out` (in cluster order). Walks the culling
+// hierarchy when it is current and gives exactly the clusters the linear scan gives; `tested` then
+// counts only the clusters in leaves that were reached.
 void select_clusters(const VirtualGeometry& vg, const ClusterView& view, std::vector<std::uint32_t>& out,
                      ClusterSelectionStats* stats = nullptr);
 

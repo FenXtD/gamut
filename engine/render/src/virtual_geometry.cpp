@@ -290,7 +290,105 @@ Result<VirtualGeometry> build_virtual_geometry(const MeshData& mesh, const Virtu
     std::uint32_t max_level = 0;
     for (const VirtualCluster& c : vg.clusters) max_level = std::max<std::uint32_t>(max_level, c.level);
     vg.level_count = max_level + 1;
+    build_cluster_hierarchy(vg);
     return vg;
+}
+
+namespace {
+
+// Smallest sphere found by growing `a` to contain `b` (exact for two spheres).
+Vec4 merge_spheres(Vec4 a, Vec4 b) {
+    if (a.w < 0.0f) return b;
+    if (b.w < 0.0f) return a;
+    const Vec3 d = b.xyz() - a.xyz();
+    const float dist = length(d);
+    if (dist + b.w <= a.w) return a;
+    if (dist + a.w <= b.w) return b;
+    const float r = 0.5f * (dist + a.w + b.w);
+    const Vec3 c = a.xyz() + d * ((r - a.w) / dist);
+    return {c.x, c.y, c.z, r};
+}
+
+// Grows a merged sphere a little so float rounding in the merges can never leave a child outside.
+Vec4 pad(Vec4 s) {
+    if (s.w < 0.0f) return s;
+    const float m = std::max({std::fabs(s.x), std::fabs(s.y), std::fabs(s.z), s.w});
+    return {s.x, s.y, s.z, s.w + m * 1e-5f + 1e-7f};
+}
+
+constexpr std::uint32_t kLeafClusters = 8;
+constexpr Vec4 kNoSphere{0.0f, 0.0f, 0.0f, -1.0f};
+
+std::uint32_t build_node(VirtualGeometry& vg, std::vector<std::uint32_t>& ids, std::size_t begin, std::size_t end) {
+    VirtualClusterNode node;
+    node.bounds = node.lod_bounds = node.parent_bounds = kNoSphere;
+    node.min_error = std::numeric_limits<float>::max();
+    node.max_parent_error = 0.0f;
+    const auto at = static_cast<std::uint32_t>(vg.nodes.size());
+    vg.nodes.push_back(node);
+    if (end - begin <= kLeafClusters) {
+        node.first = static_cast<std::uint32_t>(vg.node_clusters.size());
+        node.count = static_cast<std::uint32_t>(end - begin);
+        for (std::size_t i = begin; i < end; ++i) {
+            const VirtualCluster& c = vg.clusters[ids[i]];
+            vg.node_clusters.push_back(ids[i]);
+            node.bounds = merge_spheres(node.bounds, c.bounds);
+            node.lod_bounds = merge_spheres(node.lod_bounds, c.lod_bounds);
+            node.min_error = std::min(node.min_error, c.error);
+            node.max_parent_error = std::max(node.max_parent_error, c.parent_error);
+            if (!c.root()) node.parent_bounds = merge_spheres(node.parent_bounds, c.parent_bounds);
+        }
+    } else {
+        // Median split along the longest axis of the cluster centres.
+        Vec3 lo{std::numeric_limits<float>::max()}, hi{-std::numeric_limits<float>::max()};
+        for (std::size_t i = begin; i < end; ++i) {
+            const Vec3 p = vg.clusters[ids[i]].bounds.xyz();
+            lo = min(lo, p);
+            hi = max(hi, p);
+        }
+        const Vec3 ext = hi - lo;
+        const int axis = ext.x >= ext.y && ext.x >= ext.z ? 0 : (ext.y >= ext.z ? 1 : 2);
+        const std::size_t mid = begin + (end - begin) / 2;
+        std::nth_element(ids.begin() + static_cast<std::ptrdiff_t>(begin), ids.begin() + static_cast<std::ptrdiff_t>(mid),
+                         ids.begin() + static_cast<std::ptrdiff_t>(end), [&](std::uint32_t a, std::uint32_t b) {
+                             const float pa = vg.clusters[a].bounds[axis], pb = vg.clusters[b].bounds[axis];
+                             return pa < pb || (pa == pb && a < b);
+                         });
+        const std::uint32_t left = build_node(vg, ids, begin, mid);
+        const std::uint32_t right = build_node(vg, ids, mid, end);
+        const VirtualClusterNode& l = vg.nodes[left];
+        const VirtualClusterNode& r = vg.nodes[right];
+        node.first = left;
+        node.second = right;
+        node.count = 0;
+        node.bounds = merge_spheres(l.bounds, r.bounds);
+        node.lod_bounds = merge_spheres(l.lod_bounds, r.lod_bounds);
+        node.parent_bounds = merge_spheres(l.parent_bounds, r.parent_bounds);
+        node.min_error = std::min(l.min_error, r.min_error);
+        node.max_parent_error = std::max(l.max_parent_error, r.max_parent_error);
+    }
+    node.bounds = pad(node.bounds);
+    node.lod_bounds = pad(node.lod_bounds);
+    node.parent_bounds = pad(node.parent_bounds);
+    vg.nodes[at] = node;
+    return at;
+}
+
+} // namespace
+
+void build_cluster_hierarchy(VirtualGeometry& vg) {
+    vg.nodes.clear();
+    vg.node_clusters.clear();
+    vg.node_roots.clear();
+    if (vg.clusters.empty()) return;
+    std::uint32_t levels = 0;
+    for (const VirtualCluster& c : vg.clusters) levels = std::max<std::uint32_t>(levels, std::uint32_t{c.level} + 1);
+    std::vector<std::vector<std::uint32_t>> by_level(levels);
+    for (std::size_t i = 0; i < vg.clusters.size(); ++i) by_level[vg.clusters[i].level].push_back(static_cast<std::uint32_t>(i));
+    vg.nodes.reserve(vg.clusters.size() / kLeafClusters * 2 + levels * 2);
+    vg.node_clusters.reserve(vg.clusters.size());
+    for (auto& ids : by_level)
+        if (!ids.empty()) vg.node_roots.push_back(build_node(vg, ids, 0, ids.size()));
 }
 
 std::string validate_virtual_geometry(const VirtualGeometry& vg) {
@@ -337,6 +435,90 @@ float projected_error(const ClusterView& v, Vec4 sphere, float error, float scal
 
 } // namespace
 
+namespace {
+
+struct CutContext {
+    const VirtualGeometry& vg;
+    const ClusterView& view;
+    float scale;
+    bool cones;
+    std::vector<std::uint32_t>& out;
+    ClusterSelectionStats& st;
+};
+
+bool sphere_outside(const ClusterView& view, Vec4 sphere, float scale) {
+    if (!view.frustum) return false;
+    const Vec3 wc = view.model.transform_point(sphere.xyz());
+    const float wr = sphere.w * scale;
+    for (const Vec4& p : view.frustum->planes)
+        if (dot(p.xyz(), wc) + p.w < -wr * length(p.xyz())) return true;
+    return false;
+}
+
+void test_cluster(CutContext& cx, std::uint32_t i) {
+    const ClusterView& view = cx.view;
+    const VirtualCluster& c = cx.vg.clusters[i];
+    ++cx.st.tested;
+    if (projected_error(view, c.lod_bounds, c.error, cx.scale) > view.error_pixels) return;
+    if (!c.root() && projected_error(view, c.parent_bounds, c.parent_error, cx.scale) <= view.error_pixels) return;
+    if (sphere_outside(view, c.bounds, cx.scale)) {
+        ++cx.st.frustum_culled;
+        return;
+    }
+    if (cx.cones && c.cone_cutoff < 1.0f) {
+        const Vec3 apex = view.model.transform_point(c.cone_apex);
+        const Vec3 axis = normalize((view.model * Vec4(c.cone_axis, 0.0f)).xyz());
+        const Vec3 to = apex - view.eye;
+        const float len = length(to);
+        if (len > 0.0f && dot(to, axis) >= c.cone_cutoff * len) {
+            ++cx.st.backface_culled;
+            return;
+        }
+    }
+    cx.out.push_back(i);
+    ++cx.st.selected;
+    cx.st.triangles += c.triangle_count();
+}
+
+// Smallest projected error any cluster below can have (its sphere is at most this far away).
+float lowest_projection(const ClusterView& v, Vec4 sphere, float error, float scale) {
+    if (error == 0.0f) return 0.0f;
+    if (v.orthographic) return error * scale * v.pixels_per_unit;
+    const Vec3 c = v.model.transform_point(sphere.xyz());
+    const float d = length(c - v.eye) + sphere.w * scale;
+    if (!(d > 1e-6f)) return std::numeric_limits<float>::infinity();
+    return error * scale * v.pixels_per_unit / d;
+}
+
+void walk(CutContext& cx, std::uint32_t at) {
+    const VirtualClusterNode& n = cx.vg.nodes[at];
+    ++cx.st.nodes_visited;
+    const float budget = cx.view.error_pixels;
+    // Slack keeps every skip strictly on the safe side of the per-cluster tests despite rounding.
+    constexpr float kSlack = 1e-4f;
+    // Every cluster below is too coarse: even its nearest possible sphere projects above budget.
+    if (n.min_error > 0.0f && lowest_projection(cx.view, n.lod_bounds, n.min_error, cx.scale) > budget * (1.0f + kSlack))
+        return;
+    // Every cluster below is replaced by its parent: the largest parent error at the nearest point
+    // of a sphere containing all parent spheres still projects within budget.
+    if (n.max_parent_error != kVirtualRootError && n.parent_bounds.w >= 0.0f &&
+        projected_error(cx.view, n.parent_bounds, n.max_parent_error, cx.scale) <= budget * (1.0f - kSlack))
+        return;
+    if (sphere_outside(cx.view, n.bounds, cx.scale)) return;
+    if (n.leaf()) {
+        for (std::uint32_t k = 0; k < n.count; ++k) test_cluster(cx, cx.vg.node_clusters[n.first + k]);
+        return;
+    }
+    walk(cx, n.first);
+    walk(cx, n.second);
+}
+
+bool hierarchy_current(const VirtualGeometry& vg) {
+    return !vg.node_roots.empty() && vg.node_clusters.size() == vg.clusters.size();
+}
+
+} // namespace
+
 void select_clusters(const VirtualGeometry& vg, const ClusterView& view, std::vector<std::uint32_t>& out,
                      ClusterSelectionStats* stats) {
     ClusterSelectionStats st;
@@ -347,38 +529,13 @@ void select_clusters(const VirtualGeometry& vg, const ClusterView& view, std::ve
     // Cones are only meaningful when the transform keeps angles (uniform scale, no mirroring issues
     // for the orientation test since both apex and axis are transformed alike).
     const bool cones = view.backface_culling && !view.orthographic && min_scale > 0.0f && scale - min_scale <= 1e-3f * scale;
-    for (std::size_t i = 0; i < vg.clusters.size(); ++i) {
-        const VirtualCluster& c = vg.clusters[i];
-        ++st.tested;
-        if (projected_error(view, c.lod_bounds, c.error, scale) > view.error_pixels) continue;
-        if (!c.root() && projected_error(view, c.parent_bounds, c.parent_error, scale) <= view.error_pixels) continue;
-        if (view.frustum) {
-            const Vec3 wc = view.model.transform_point(c.bounds.xyz());
-            const float wr = c.bounds.w * scale;
-            bool outside = false;
-            for (const Vec4& p : view.frustum->planes)
-                if (dot(p.xyz(), wc) + p.w < -wr * length(p.xyz())) {
-                    outside = true;
-                    break;
-                }
-            if (outside) {
-                ++st.frustum_culled;
-                continue;
-            }
-        }
-        if (cones && c.cone_cutoff < 1.0f) {
-            const Vec3 apex = view.model.transform_point(c.cone_apex);
-            const Vec3 axis = normalize((view.model * Vec4(c.cone_axis, 0.0f)).xyz());
-            const Vec3 to = apex - view.eye;
-            const float len = length(to);
-            if (len > 0.0f && dot(to, axis) >= c.cone_cutoff * len) {
-                ++st.backface_culled;
-                continue;
-            }
-        }
-        out.push_back(static_cast<std::uint32_t>(i));
-        ++st.selected;
-        st.triangles += c.triangle_count();
+    CutContext cx{vg, view, scale, cones, out, st};
+    const std::size_t first = out.size();
+    if (view.linear || !hierarchy_current(vg) || !std::isfinite(view.error_pixels)) {
+        for (std::size_t i = 0; i < vg.clusters.size(); ++i) test_cluster(cx, static_cast<std::uint32_t>(i));
+    } else {
+        for (std::uint32_t root : vg.node_roots) walk(cx, root);
+        std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end());
     }
     if (stats) *stats = st;
 }
@@ -515,6 +672,7 @@ Result<VirtualGeometry> deserialize_virtual_geometry(std::span<const std::uint8_
     (void)r.get(vg.indices.data(), vg.indices.size() * 4);
     if (std::string problem = validate_virtual_geometry(vg); !problem.empty())
         return make_error(ErrorCode::ParseError, "virtual geometry: " + problem);
+    build_cluster_hierarchy(vg);
     return vg;
 }
 
