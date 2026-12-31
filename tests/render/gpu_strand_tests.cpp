@@ -414,6 +414,7 @@ TEST_CASE("gpu strands: spot, point and rect lights cast graded deep opacity hai
     GAMUT_REQUIRE_GPU_OR_SKIP();
     auto& ctx = *gpu().ctx;
     auto& dev = ctx.device();
+    const bool gles = dev.capabilities().backend == rhi::Backend::GLES; // no deep opacity map there
     auto sr = SceneRenderer::create(ctx);
     REQUIRE(sr.ok());
     SceneRenderer& r = *sr.value();
@@ -540,13 +541,21 @@ TEST_CASE("gpu strands: spot, point and rect lights cast graded deep opacity hai
         MESSAGE(std::string(kind) << " light on the floor: open " << open << ", under sparse hair " << sparse << ", under dense hair " << dense
                      << ", under a card " << opaque << " (hair casters " << sparse_casters << ")");
         CHECK(open > 0);
+        CHECK(opaque < open / 4);
+        if (gles) {
+            // No deep opacity map on OpenGL ES: strands write the solid local shadow, which kept
+            // 82% (sparse) and 6% (dense) on llvmpipe; only the ordering is a contract there.
+            CHECK(sparse_casters == 0);
+            CHECK(sparse < open);
+            CHECK(dense < sparse * 3 / 4);
+            continue;
+        }
         CHECK(sparse_casters > 0);
         // Solid strand depth shadows kept 82% (sparse) and 10% (dense) here.
         CHECK(sparse > open * 9 / 10);
         CHECK(dense > open / 4);
         CHECK(dense < sparse * 3 / 4);
         CHECK(dense > opaque);
-        CHECK(opaque < open / 4);
     }
     ctx.destroy(chunk);
     ctx.destroy(card);
@@ -563,6 +572,7 @@ TEST_CASE("gpu strands: hair shadows from a spot light match the fibre count in 
     GAMUT_REQUIRE_GPU_OR_SKIP();
     auto& ctx = *gpu().ctx;
     auto& dev = ctx.device();
+    const bool gles = dev.capabilities().backend == rhi::Backend::GLES; // no deep opacity map there
     auto sr = SceneRenderer::create(ctx);
     REQUIRE(sr.ok());
     SceneRenderer& r = *sr.value();
@@ -663,6 +673,12 @@ TEST_CASE("gpu strands: hair shadows from a spot light match the fibre count in 
         const double expected = static_cast<double>(strands) * 0.003 / 0.6;
         const double fibres = -std::log(std::max(kept, 1e-6)) / 0.7;
         MESSAGE(strands << " strands: the floor keeps " << kept * 100.0 << "% (fibres " << fibres << ", geometry " << expected << ")");
+        if (gles) {
+            // Solid strand shadows on OpenGL ES (no deep opacity map): hair darkens the floor,
+            // more with more strands, but the fibre count is not a contract there.
+            CHECK(kept < 1.0);
+            continue;
+        }
         // The patch's inside sits under the wider upper half of the sheet: about 10% over.
         CHECK(fibres > expected * 0.97);
         CHECK(fibres < expected * 1.3);
