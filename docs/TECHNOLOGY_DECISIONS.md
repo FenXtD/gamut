@@ -18442,6 +18442,27 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1916: Art-directed hair animation: hair rigs and simulation blended with animation
+
+**Status:** Accepted
+
+**Context:** The industry baseline in docs/GROOM.md listed art direction as behind: Unreal 5.7 deforms grooms with joint chains and blends the simulation with the art-directed animation ([MetaHuman 5.7](https://dev.epicgames.com/documentation/metahuman/hair-art-directability?application_version=5.7)), while Gamut's groom could only be styled (brushes, structures) and then simulated around its rest pose. An animator had no way to key a ponytail flick, a hair toss or a wind-swept hero pose and still have the hair react physically.
+
+**Decision:**
+- `rig.hpp` adds hair rigs: `HairJoint` chains in groom space, `auto_rig(layer, RigSpec)` (guides clustered by shape with farthest-point seeds and k-means on the arc-length-matched polyline distance; each chain runs along its cluster's mean guide, frames transported so chains do not twist), and `bind_rig` for authored chains or trees. Each guide takes its one or two nearest root-to-leaf paths (inverse-distance weights with `falloff`), and each point is shared by the two joints either side of its arc-length fraction along each path, at most four influences. `forward_kinematics` poses joints from rotations relative to the bind pose; `pose_guides` skins the guides (linear blend skinning from the bind pose, joints as 3x4 matrices), moves each guide back onto its root (roots follow the skin, not the rig) and, by default, walks the guide from the root so every segment keeps its rest length. `ramp_weights` makes root-to-tip pin weights.
+- `GuideSim::set_animation(pose, weights)` takes the animated guides each frame. The pose replaces the rest pose as the shape target (with the sag-free offsets of `settle_rest` added), so global and local stiffness pull toward the animation and the simulation adds secondary motion on top of it; kinematic steps, the rest-pose LOD ease and snaps follow it too. Weights (one, per guide or per point) pin points to the animation: a rate per 1/120 s compounded for the substep, like the other pulls (ADR-1000), applied to position and velocity together, so 1 reproduces the animation exactly and lowering a weight hands the motion back to the simulation without a pop. Substeps interpolate between consecutive poses.
+
+**Alternatives considered:** Blending only the published output (simulation and animation mixed after the step) pops whenever the weight changes, because the simulated state never saw the animation. Driving the hair through the attachment alone (a joint per guide) cannot bend a guide. Dual quaternion skinning avoids linear blend skinning's collapse at sharp bends, but the length walk already restores segment lengths, and two joints per chain at a time keep the blend narrow.
+
+**Evidence:** tests/groom/groom_rig_tests.cpp, on the 224-guide test scalp:
+- An auto rig (10 chains x 5 joints) is deterministic and reproduces the bind pose within 1e-5 m; bending every joint by 12 degrees moves tips 0.129 m with segment stretch at most 8.3e-7, against 0.82 for plain skinning without the length walk; an authored two-chain rig turns one guide rigidly by 90 degrees within 1e-5 m and leaves the other within 1e-6 m.
+- With weight 1 under gravity and 3 m/s wind, a swinging animation is followed within 1.9e-9 m for 1.5 s. With weight 0 and no gravity the hair settles 9.4e-8 m from an animated pose 0.074 m from rest (it stays on rest without the animation). A pinned swing released mid-motion moves 2.8 mm in its first free frame against 1.5 mm per animated frame. With the pin as the only pull, one and four substeps per 1/60 s end 13% of the travel apart after 0.25 s; the length constraints act between the pins. `settle_rest` keeps the animation, and kinematic steps and snaps land on it within 1e-5 m.
+- `gamut_bench_groom` (Release, 2-core sandbox): `groom/sim_step` 0.946 ms before and 0.949-0.953 ms after with no animation; `groom/sim_step_animated` (rig, pose and blend every frame) 1.55 ms on one thread and 1.05 ms on jobs; `groom/rig_pose` 0.149 ms for 4 836 guide points.
+
+All 131 `gamut_groom_tests` cases pass.
+
+**Consequences:** Grooms can be animated by joint chains, keyed or procedural, with physics on top, as in Unreal 5.7. Not yet: the `Groom` component, Studio and Luau have no rig or animation fields (C++ API only), rigs are not stored in `.vgroom`, the Cosserat rod solver (`solver = rods`) ignores the animation, and `pose_guides` runs on the CPU only.
+
 ### ADR-1915: Self-collision for Cosserat rods
 
 **Status:** Accepted

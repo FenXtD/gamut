@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: art-directed hair animation: hair rigs (`auto_rig` builds joint chains through clusters of guides, `bind_rig` binds authored chains, `forward_kinematics` and `pose_guides` skin the guides without stretching them) and `GuideSim::set_animation`, which makes the animated pose the simulation's shape target and pins points to it with per-point weights that hand over without a pop, so keyed hair still reacts physically (ADR-1916).
 - Groom: Cosserat rods honour `self_collision`: the wisp pass runs on the rods once per 1/60 s and `RodSim::set_state(..., turn_frames)` turns pushed segments' frames, so a blown rod stays two radii from a post instead of passing through (ADR-1915).
 - Groom: Cosserat rods assemble their solve in closed form in each segment's frame, 10% faster per step with identical results (ADR-1914).
 - Groom: Cosserat rods (`solver = rods`) get the guide solver's hair-hair friction and volume (`RodSim::set_state`), per-guide gusts and wind eddies (`RodSettings::wind_turbulence`, `wind_eddy`); volume cuts a blown scalp's packing excess by 23% (ADR-1913).

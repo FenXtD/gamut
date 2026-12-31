@@ -426,6 +426,7 @@ void GuideSim::reset(const Layer& layer, std::span<const Attachment> roots) {
     }
     fix_.assign(rest_.size(), Vec3{});
     shape_ = rest_;
+    clear_animation(); // the layout may have changed (ADR-1916)
     time_ = 0;
     substeps_run_ = 0;
     snap(roots);
@@ -439,7 +440,7 @@ void GuideSim::snap(std::span<const Attachment> roots) {
     from_ = at_;
     pos_.resize(rest_.size());
     for (std::size_t g = 0; g < guides_; ++g)
-        for (std::uint32_t j = 0; j < per_; ++j) pos_[g * per_ + j] = place(to_of(g), rest_[g * per_ + j]);
+        for (std::uint32_t j = 0; j < per_; ++j) pos_[g * per_ + j] = place(to_of(g), target_of(g * per_ + j));
     prev_ = pos_;
     has_at_ = true;
     rods_live_ = false;
@@ -502,8 +503,10 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
             for (std::uint32_t j = 0; j < per_; ++j) {
                 const std::size_t i = g * per_ + j;
                 // The offset rides in the root's frame, so a turning head carries it along.
-                const Vec3 off = was.rotation.conjugate().rotate(pos_[i] - place(was, rest_[i]));
-                pos_[i] = place(to, rest_[i]) + to.rotation.rotate(off) * (j == 0 ? 0.0f : keep);
+                // With an animation (ADR-1916) the pose eased into is the animated one.
+                const Vec3& from_pose = anim_from_.empty() ? rest_[i] : anim_from_[i];
+                const Vec3 off = was.rotation.conjugate().rotate(pos_[i] - place(was, from_pose));
+                pos_[i] = place(to, target_of(i)) + to.rotation.rotate(off) * (j == 0 ? 0.0f : keep);
             }
         }
         at_.assign(roots.begin(), roots.end());
@@ -548,6 +551,18 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
     const std::uint32_t tick = std::max(s.substeps, 1u); // substeps per 1/60 s
     from_ = at_;
     at_.assign(roots.begin(), roots.end());
+    // Pin weights are rates per 1/120 s: compounded once for this substep length (ADR-1916).
+    if (anim_pin_ && anim_w_.size() == rest_.size()) {
+        if (anim_c_.size() != anim_w_.size() || anim_c_h_ != h || anim_c_dirty_) {
+            anim_c_.resize(anim_w_.size());
+            const float rate = h * kReferenceSubstepRate;
+            for (std::size_t i = 0; i < anim_w_.size(); ++i) {
+                const float w = anim_w_[i];
+                anim_c_[i] = !(w > 0) ? 0.0f : w >= 1.0f ? 1.0f : 1.0f - std::pow(1.0f - w, rate);
+            }
+            anim_c_h_ = h, anim_c_dirty_ = false;
+        }
+    }
     if (!field_has_from_) field_from_ = field_to_;
     if (fcache_.size() != pos_.size() || fcache_field_ != field_) fcache_.assign(pos_.size(), FieldCache{}), fcache_field_ = field_;
     // Substep k ends (k + 1) h - behind after the last frame: that fraction of the frame places
@@ -778,6 +793,12 @@ void GuideSim::substep(float h, float alpha0, float alpha, float t, const SimSet
     float* seg = arr(18);                               // rest length, scaled
     float *ewx = arr(19), *ewy = arr(20), *ewz = arr(21); // per-point wind with eddies (ADR-1126), x h
     const bool eddies = windy && s.wind_eddy > 0 && s.wind_eddy_scale > 0;
+    // Art-directed animation (ADR-1916): the shape targets are the animated pose at this substep
+    // (plus the sag-free offsets settle_rest found), and pinned points close part of their gap.
+    const bool anim = anim_to_.size() == rest_.size() && anim_from_.size() == rest_.size();
+    const bool pin = anim && anim_pin_;
+    thread_local std::vector<Vec3> anim_tgt;
+    if (anim) anim_tgt.resize(per * kL);
     for (std::size_t b0 = g0; b0 < g1; b0 += kL) {
         const std::size_t lanes = std::min(kL, g1 - b0);
         float wx[kL]{}, wy[kL]{}, wz[kL]{};
@@ -787,6 +808,7 @@ void GuideSim::substep(float h, float alpha0, float alpha, float t, const SimSet
         // Tied points (ADR-1116): rows j <= tie[l] are held on the attached rest pose.
         std::uint32_t tie[kL]{};
         std::uint32_t block_tie = 0;
+        Attachment lane_to[kL], lane_was[kL];
         for (std::size_t l = 0; l < kL; ++l) {
             // Padding lanes copy the block's first guide: finite data, results dropped.
             const std::size_t g = b0 + (l < lanes ? l : 0);
@@ -796,7 +818,17 @@ void GuideSim::substep(float h, float alpha0, float alpha, float t, const SimSet
             const Attachment was = shared ? shared_was : blend(from_of(g), to_of(g), alpha0);
             Vec3* p = pos_.data() + g * per_;
             Vec3* q = prev_.data() + g * per_;
+            lane_to[l] = to, lane_was[l] = was;
             const Vec3* r = shape_.data() + g * per_;
+            if (anim) {
+                Vec3* tg = anim_tgt.data() + l * per;
+                const std::size_t gb = g * per_;
+                for (std::size_t j = 0; j < per; ++j) {
+                    const Vec3 a = anim_from_[gb + j] + (anim_to_[gb + j] - anim_from_[gb + j]) * alpha;
+                    tg[j] = a + (shape_[gb + j] - rest_[gb + j]);
+                }
+                r = tg;
+            }
             const float* rl = rest_len_.data() + g * per_;
             // Velocity shock propagation parameters (applied below, vectorised): the root's rigid
             // motion over this substep as a rotation matrix about the old root, a scale and the
@@ -1001,6 +1033,23 @@ void GuideSim::substep(float h, float alpha0, float alpha, float t, const SimSet
             for (std::size_t j = 1; j + 1 < per; ++j) {
                 const std::size_t o = j * kL, on = o + kL;
                 for (std::size_t l = 0; l < kL; ++l) qx[o + l] += fx[on + l] * ld, qy[o + l] += fy[on + l] * ld, qz[o + l] += fz[on + l] * ld;
+            }
+        // Pins (ADR-1916): position and velocity both move toward the animation's, so a weight of 1
+        // reproduces it exactly and a falling weight hands the motion back to the simulation.
+        if (pin)
+            for (std::size_t l = 0; l < lanes; ++l) {
+                const std::size_t gb = (b0 + l) * per_;
+                for (std::size_t j = std::max<std::size_t>(tie[l] + 1, 1); j < per; ++j) {
+                    const float c = anim_c_[gb + j];
+                    if (!(c > 0)) continue;
+                    const Vec3 ra = anim_from_[gb + j] + (anim_to_[gb + j] - anim_from_[gb + j]) * alpha;
+                    const Vec3 ra0 = anim_from_[gb + j] + (anim_to_[gb + j] - anim_from_[gb + j]) * alpha0;
+                    const Vec3 a = place(lane_to[l], ra), a0 = place(lane_was[l], ra0);
+                    const std::size_t k = j * kL + l;
+                    px[k] += (a.x - px[k]) * c, py[k] += (a.y - py[k]) * c, pz[k] += (a.z - pz[k]) * c;
+                    qx[k] += (a0.x - qx[k]) * c, qy[k] += (a0.y - qy[k]) * c, qz[k] += (a0.z - qz[k]) * c;
+                    fx[k] *= 1.0f - c, fy[k] *= 1.0f - c, fz[k] *= 1.0f - c;
+                }
             }
         // Scatter the real lanes back.
         for (std::size_t l = 0; l < lanes; ++l) {
@@ -1686,6 +1735,12 @@ float GuideSim::settle_rest(const SimSettings& settings, std::uint32_t rounds, j
         return 0;
     }
     const std::vector<Attachment> keep = at_;
+    // The equilibrium is the authored rest pose's: any animation waits until it is solved.
+    std::vector<Vec3> keep_from, keep_to;
+    std::vector<float> keep_w;
+    const bool keep_pin = anim_pin_;
+    keep_from.swap(anim_from_), keep_to.swap(anim_to_), keep_w.swap(anim_w_);
+    anim_pin_ = false;
     const Attachment id{};
     SimSettings s = settings;
     s.kinematic = false;
@@ -1705,8 +1760,55 @@ float GuideSim::settle_rest(const SimSettings& settings, std::uint32_t rounds, j
             if (round < rounds) shape_[i] = shape_[i] + e;
         }
     }
+    anim_from_.swap(keep_from), anim_to_.swap(keep_to), anim_w_.swap(keep_w);
+    anim_pin_ = keep_pin, anim_c_dirty_ = true;
     snap(keep);
     return worst;
+}
+
+bool GuideSim::set_animation(std::span<const Vec3> pose, std::span<const float> weights) {
+    if (pose.empty()) {
+        clear_animation();
+        return true;
+    }
+    const std::size_t n = rest_.size();
+    if (pose.size() != n || per_ == 0) return false;
+    if (!weights.empty() && weights.size() != 1 && weights.size() != guides_ && weights.size() != n) return false;
+    // The previous pose becomes the start of the next step's interpolation (buffers reused).
+    if (anim_to_.size() == n)
+        anim_from_.swap(anim_to_);
+    else
+        anim_from_.clear();
+    std::vector<Vec3>& to = anim_to_;
+    to.assign(pose.begin(), pose.end());
+    // Roots belong to the skin: each animated guide is moved so its root is the rest root.
+    for (std::size_t g = 0; g < guides_; ++g) {
+        const std::size_t b = g * per_;
+        const Vec3 d = rest_[b] - to[b];
+        for (std::uint32_t j = 0; j < per_; ++j) {
+            Vec3& p = to[b + j];
+            p = p + d;
+            if (!(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z))) p = rest_[b + j];
+        }
+    }
+    if (anim_from_.size() != n) anim_from_ = anim_to_;
+    if (anim_w_.size() != n) anim_w_.assign(n, 0.0f);
+    anim_pin_ = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        float w = 0;
+        if (weights.size() == 1)
+            w = weights[0];
+        else if (weights.size() == guides_ && weights.size() != n)
+            w = weights[i / per_];
+        else if (weights.size() == n)
+            w = weights[i];
+        w = std::isfinite(w) ? std::clamp(w, 0.0f, 1.0f) : 0.0f;
+        if (i % per_ == 0) w = 0; // the root is pinned to the skin already
+        if (anim_w_[i] != w) anim_c_dirty_ = true;
+        anim_w_[i] = w;
+        anim_pin_ = anim_pin_ || w > 0;
+    }
+    return true;
 }
 
 } // namespace gamut::groom

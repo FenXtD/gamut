@@ -201,6 +201,23 @@ public:
         field_ = field, field_to_ = to_world;
     }
 
+    // Art-directed animation (ADR-1916, after Unreal 5.7's simulation/animation blend). `pose` is
+    // the guides' animated shape this frame in groom space, guide-major with points_per_guide()
+    // points per guide (pose_guides of a HairRig, keyframes or a baked cache). It replaces the rest
+    // pose as the target the shape stiffness pulls toward, so the simulation adds secondary motion
+    // on top of the animation, and the kinematic step and snap follow it. Each animated root is
+    // moved onto its rest root (roots belong to the skin) and segments keep their rest lengths.
+    // `weights` pins points to the animation: 0 simulates freely around it, 1 follows it exactly,
+    // and values between are the fraction of the gap closed per 1/120 s (compounded for the
+    // substep, so the result does not depend on the frame rate); velocities blend with positions,
+    // so lowering a weight hands the motion over without a pop. Give one weight for all points,
+    // one per guide or one per point; empty means 0. Substeps interpolate between this pose and
+    // the previous call's. Call before each step; an empty pose turns the animation off.
+    // Returns false (and changes nothing) when the sizes do not match the layer.
+    bool set_animation(std::span<const math::Vec3> pose, std::span<const float> weights = {});
+    void clear_animation() noexcept { anim_to_.clear(), anim_from_.clear(), anim_w_.clear(), anim_c_.clear(), anim_pin_ = false, anim_c_dirty_ = true; }
+    [[nodiscard]] bool animated() const noexcept { return !anim_to_.empty(); }
+
     // World-space guide points at the time of the last step, guide-major (feed to deform_strands).
     [[nodiscard]] std::span<const math::Vec3> positions() const noexcept { return out_; }
     [[nodiscard]] std::uint32_t guide_count() const noexcept { return guides_; }
@@ -335,6 +352,15 @@ private:
     void step_rods(float dt, std::span<const Attachment> roots, const SimSettings& s, std::span<const Sphere> spheres,
                    std::span<const Capsule> capsules, jobs::JobSystem* jobs);
     SimStats stats_{};
+    // Art-directed animation (ADR-1916): groom-space poses at the previous and this call, and the
+    // per-point pin weights.
+    std::vector<math::Vec3> anim_from_, anim_to_;
+    std::vector<float> anim_w_;
+    std::vector<float> anim_c_; // anim_w_ compounded for substeps of anim_c_h_ seconds
+    float anim_c_h_{0};
+    bool anim_c_dirty_{true};
+    bool anim_pin_{false};
+    [[nodiscard]] const math::Vec3& target_of(std::size_t i) const noexcept { return anim_to_.empty() ? rest_[i] : anim_to_[i]; }
 };
 
 } // namespace gamut::groom
