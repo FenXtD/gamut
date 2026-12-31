@@ -11,6 +11,8 @@
 4. Every relative Markdown link in the top-level and docs/ Markdown files points at a file that exists.
 5. docs/SCRIPT_REFERENCE.md documents every symbol of the newest Luau API snapshot
    (engine/script/api/gamut_script_api_*.json) and names no symbol the snapshot lacks.
+6. docs/SCORECARD.md agrees with the KNOWN_LIMITATIONS labels and its own ranking formula
+   (tools/lint/check_scorecard.py).
 
 Usage: check_docs.py [repo_root]. Exits 1 and lists every problem when a check fails.
 """
@@ -21,6 +23,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 import json
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_scorecard  # noqa: E402
 
 FIRST_TRACKED_ADR = 149
 INTERNAL_ADRS = {
@@ -135,12 +140,12 @@ def check_script_reference(root: Path) -> list[str]:
 
 def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
-    problems = check(root)
+    problems = check(root) + [f"docs/SCORECARD.md: {p}" for p in check_scorecard.check(root)]
     for p in problems:
         print(f"check_docs: {p}")
     if problems:
         return 1
-    print("check_docs: module map, ADR numbering, CHANGELOG citations, links and the Luau reference are consistent")
+    print("check_docs: module map, ADR numbering, CHANGELOG citations, links, the Luau reference and the scorecard are consistent")
     return 0
 
 
