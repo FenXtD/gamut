@@ -18442,6 +18442,25 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1932: Hair shadow lookups read the first hair from all four blended texels
+
+**Status:** Accepted
+
+**Context:** ADR-1928 recorded that dense hair let through 41.5% of a spot light where exp(-0.7 x coverage) predicts about 25%, and called it a fibre-count underestimate shared with the sun map (ADR-0986). Measuring again in linear radiance showed that most of the gap was in the measurement. The test read tonemapped sRGB 8-bit pixels (ACES and the sRGB curve lift a 25% ratio far above 25%), and its patch counted floor pixels that the card hides from the camera. On the inside of the card's floor shadow, in linear light, the dense sheet keeps 21.2%. That is 2.21 fibres against 2.0 from geometry, and the inside of the patch sits under the wider upper half of the tapered strands. Sparse hair is a different matter. When the gaps between strands are wider than a hair texel, the lookup read the first-hair depth from the nearest texel but blended the fibre layers bilinearly, so wherever that nearest texel was empty and its neighbour was not, the receiver got no hair shadow. Deep opacity maps (Yuksel and Keyser 2008, as in Frostbite's strand hair, https://www.frostbite.com/technology/news/strand-hair-dragon-age-the-veilguard) define the fibre count as a function interpolated across texels, so the start of the hair has to be defined wherever that interpolation is non-zero.
+
+**Decision:** `hair_fibres` (sun) and `hair_local_fibres` (spot, point and rect tiles) in pbr.frag take the first hair from `hair_front(uv)`. That function gathers the four texels the bilinear layer read blends and keeps the nearest, because empty texels hold 1. A receiver whose layers are non-zero always has a first hair to measure its depth behind. The fibre layers stay bilinear, so the shadow fades across the edge texel instead of being cut at the nearest texel's edge.
+
+**Alternatives considered:** Bilinear first-hair depth blends hair depth with the empty value 1, so receivers near an edge would see a first hair far behind them and lose the shadow anyway. A PCF kernel over the layers (several taps) softens more but costs 4 to 9 times the fetches on every lit pixel under hair, and the opaque local shadow already supplies the light's softness for solid casters. Leaving it alone keeps sparse fringes, flyaways and single strands about 17% too light.
+
+**Evidence:** tests/render/gpu_strand_tests.cpp (lavapipe), new "gpu strands: hair shadows from a spot light match the fibre count in linear light". The ADR-1928 scene renders in capture mode into an RGBA16F target, and the light is measured on 542 px inside the card's floor shadow (3 px in from its edge). Straight sheets of 4 mm tapering to 2 mm strands:
+- 10 strands: the floor keeps 96.1%, which is 0.056 fibres against 0.050 from geometry (before: 97.2%, 0.041 fibres, 0.82x).
+- 20 strands: 92.6%, 0.110 fibres against 0.100 (before: 94.4%, 0.083 fibres, 0.83x).
+- 400 strands: 21.3%, 2.21 fibres against 2.0 (before: 21.2%, unchanged).
+
+A probe sweep before the change put the inside of the patch at 21.2% for 400 strands and 4.5% for 800. Map resolution (512 or 2048) and the sheet's wiggle moved the full-patch figure by under 2 points, so the fibre count is not resolution-bound. The test requires 0.97x to 1.3x the geometric count, which the old lookup fails for both sparse sheets. The cost is one `textureGather` instead of one `textureLod` of the first-hair depth per hair lookup.
+
+**Consequences:** Sparse hair, fringes and the silhouette of a groom cast their full shadow from the sun and from local lights. The ADR-1928 "underestimate" note is withdrawn: dense hair transmits close to exp(-0.7 n). A receiver within a texel of a hair edge now measures its depth from the nearest neighbouring hair, so the edge of a hair volume can self-shadow up to a texel deeper than before. The ADR-1928 test still measures tonemapped pixels and so keeps its loose bounds.
+
 ### ADR-1931: Authored hair rigs and keyed clips stored in .vgroom
 
 **Status:** Accepted
@@ -18510,7 +18529,7 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Evidence:** tests/render/gpu_strand_tests.cpp (lavapipe), new "gpu strands: spot, point and rect lights cast graded deep opacity hair shadows": a floor behind a hanging sheet, light added over the patch an opaque card shadows (about 1 060 px). Spot light: under sparse hair (100 strands, 1 mm) the floor keeps 95.8% of its light (82.1% before, with solid strand depth), under dense hair (400 strands, 4 mm) 41.5% (9.7% before), under the card 0.7% (unchanged). Point: 95.8% / 41.5% (81.7% / 9.8% before). Rect: 96.1% / 43.1% (no rect run before). The ADR-1004 test (hair behind 5 mm of hair under a spot) still passes: 1 616 118 against 1 589 800 alone, card 0. The test checks sparse > 90% and dense > 25%, which the old path fails. Cost: per shadowed local view that sees hair, strands draw twice into its hair tile (first depth, then fibre layers) instead of once into the depth tile, and one more depth + RGBA16F map of `hair_opacity_resolution`² exists (12 MiB at 1024). GPU time was not measured (the sandbox GPU is lavapipe, a software rasterizer).
 
-**Consequences:** Skin, clothes and the set under hair get soft, density-correct shadows from flashlights, lamps and softboxes, and hair behind hair transmits by its real fibre count rather than a fixed density. The fibre count is lower than an ideal opaque-fibre estimate for dense sheets (41.5% kept where exp(-0.7 x coverage) predicts about 25%), as for the sun map. Each local tile shares the hair map's resolution split by tiles per row, so many shadowed lights give each coarser hair tiles.
+**Consequences:** Skin, clothes and the set under hair get soft, density-correct shadows from flashlights, lamps and softboxes, and hair behind hair transmits by its real fibre count rather than a fixed density. The fibre count looked lower than an ideal opaque-fibre estimate for dense sheets (41.5% kept where exp(-0.7 x coverage) predicts about 25%); ADR-1932 traced that to the test measuring tonemapped pixels and found the real loss at sparse strands. Each local tile shares the hair map's resolution split by tiles per row, so many shadowed lights give each coarser hair tiles.
 
 ### ADR-1926: Strand LOD and clump strands keep the full groom's opacity
 

@@ -918,6 +918,16 @@ float sample_cascade(int c, vec3 N, vec3 L) {
 // `baked`: the static sun visibility from the lightmap shadowmask (ADR-0131), 1 without one. It
 // takes over where the realtime cascades end (Unity's distance shadowmask), so static geometry
 // keeps its sun shadows at any distance; inside the cascades the realtime map covers every caster.
+#ifdef VX_HAIR_OPACITY
+// ADR-1932: the first hair in front of `uv` for the bilinear layer lookup: the nearest of the 4
+// texels the layers blend (empty texels hold 1). A nearest-texel read lost the shadow wherever
+// that texel was empty but the blended layers were not, a band up to a texel wide around every
+// hair silhouette and gap (a 3200-strand sheet let 21% of a spot light through).
+float hair_front(vec2 uv) {
+    vec4 g = textureGather(u_hair_depth, uv, 0);
+    return min(min(g.x, g.y), min(g.z, g.w));
+}
+#endif
 // ADR-0986: expected number of hair fibres between `world` and the sun, from the groom deep opacity
 // map: the layers wholly in front of the receiver plus the share of the one it is in.
 float hair_fibres(vec3 world) {
@@ -928,7 +938,7 @@ float hair_fibres(vec3 world) {
     vec2 uv = p.xy * vec2(0.5, -0.5) + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || p.z > 1.0) return 0.0;
     uv.x *= lighting.hair_local.y > 0.0 ? lighting.hair_local.y : 1.0; // ADR-1928: the sun map's part of the atlas
-    float front = textureLod(u_hair_depth, uv, 0.0).r;
+    float front = hair_front(uv);
     float d = (p.z - front) * lighting.hair_opacity.y - lighting.hair_layers.y;
     if (d <= 0.0) return 0.0;
     vec3 n = textureLod(u_hair_opacity, uv, 0.0).rgb;
@@ -960,7 +970,7 @@ float hair_local_fibres(int tile, vec3 world, float texel) {
     float t = lighting.hair_layers.w; // a hair texel in local atlas uv: tiles are hair_res / n wide
     vec2 q = clamp(p.xy, origin + vec2(t * 1.5), origin + vec2(scale - t * 1.5));
     vec2 uv = vec2(1.0 - lighting.hair_local.y + lighting.hair_local.y * q.x, q.y);
-    float front = textureLod(u_hair_depth, uv, 0.0).r;
+    float front = hair_front(uv);
     if (front >= 1.0) return 0.0;
     vec4 r2 = vec4(M[0][2], M[1][2], M[2][2], M[3][2]), r3 = vec4(M[0][3], M[1][3], M[2][3], M[3][3]);
     float p22 = -dot(r2.xyz, r3.xyz) / max(dot(r3.xyz, r3.xyz), 1e-12);

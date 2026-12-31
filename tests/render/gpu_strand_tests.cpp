@@ -66,7 +66,7 @@ namespace {
 constexpr std::uint32_t W = 160, H = 120;
 
 // A sheet of vertical strands hanging in front of the camera, x in [-0.3, 0.3], y in [-0.3, 0.3].
-void hanging_sheet(std::uint32_t strands, float width, std::vector<math::Mat4>& out, std::uint32_t& chunks) {
+void hanging_sheet(std::uint32_t strands, float width, std::vector<math::Mat4>& out, std::uint32_t& chunks, float wiggle = 0.01f) {
     constexpr std::uint32_t points = 9;
     std::vector<math::Vec4> pts;
     std::vector<math::Vec3> cols;
@@ -74,7 +74,7 @@ void hanging_sheet(std::uint32_t strands, float width, std::vector<math::Mat4>& 
         const float x = -0.3f + 0.6f * (static_cast<float>(s) + 0.5f) / static_cast<float>(strands);
         for (std::uint32_t p = 0; p < points; ++p) {
             const float t = static_cast<float>(p) / (points - 1);
-            pts.push_back({x + 0.01f * std::sin(t * 6.0f + x * 40.0f), 0.3f - 0.6f * t, 0.02f * t, width * (1.0f - 0.5f * t)});
+            pts.push_back({x + wiggle * std::sin(t * 6.0f + x * 40.0f), 0.3f - 0.6f * t, 0.02f * t, width * (1.0f - 0.5f * t)});
         }
         cols.push_back({0.35f, 0.2f, 0.1f});
     }
@@ -86,6 +86,22 @@ struct Shot {
 };
 
 int lum(const std::vector<std::uint8_t>& px, std::size_t i) { return px[i] + px[i + 1] + px[i + 2]; }
+
+float half_bits_to_float(std::uint16_t h) {
+    const std::uint32_t e = (h >> 10) & 31u, m = h & 1023u;
+    const float v = e == 0 ? std::ldexp(static_cast<float>(m), -24) : std::ldexp(static_cast<float>(m | 1024u), static_cast<int>(e) - 25);
+    return (h & 0x8000u) ? -v : v;
+}
+// Linear radiance (r + g + b) of pixel `p` in an RGBA16_FLOAT readback.
+float radiance(const std::vector<std::uint8_t>& px, std::size_t p) {
+    float sum = 0.0f;
+    for (std::size_t k = 0; k < 3; ++k) {
+        std::uint16_t h = 0;
+        std::memcpy(&h, px.data() + (p * 4 + k) * 2, 2);
+        sum += half_bits_to_float(h);
+    }
+    return sum;
+}
 } // namespace
 
 TEST_CASE("gpu strands: hair draws, keeps coverage when thin, shades and casts shadows (ADR-0369)") {
@@ -531,6 +547,125 @@ TEST_CASE("gpu strands: spot, point and rect lights cast graded deep opacity hai
         CHECK(dense < sparse * 3 / 4);
         CHECK(dense > opaque);
         CHECK(opaque < open / 4);
+    }
+    ctx.destroy(chunk);
+    ctx.destroy(card);
+    ctx.destroy(floor);
+}
+
+TEST_CASE("gpu strands: hair shadows from a spot light match the fibre count in linear light (ADR-1932)") {
+    // The ADR-1928 scene measured in linear radiance (probe capture mode into a float target,
+    // no tone curve or sRGB) on the inside of the card's floor shadow. Straight sheets of 4 mm
+    // tapering to 2 mm strands across 0.6 m cross n = strands * 3 mm / 0.6 m fibres on average,
+    // so the floor should keep about exp(-0.7 n) of the light. Sparse sheets have gaps wider than
+    // a hair texel: their shadows were 17% too light when the first hair was read from the
+    // nearest texel only.
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    const SurfaceVertexStage* stage = r.strand_vertex_stage();
+    REQUIRE(stage != nullptr);
+    auto chunk = ctx.create_mesh(make_strand_chunk_mesh(9), "strand_chunk").value();
+    auto card = ctx.create_mesh(make_cube({0.3f, 0.3f, 0.005f}), "card").value();
+    auto floor = ctx.create_mesh(make_cube({1.5f, 0.01f, 1.5f}), "floor").value();
+    const Camera3D cam = [] {
+        Camera3D c = Camera3D::look_at({0, 0.8f, -2.4f}, {0, -0.5f, -0.8f}, {0, 1, 0});
+        c.fov_y = math::radians(45.0f);
+        return c;
+    }();
+    r.set_capture_mode(true);
+    auto shot = [&](std::uint32_t strands, bool with_card, bool light) {
+        RenderSettings s = RenderSettings::preset(QualityTier::High);
+        s.taa = s.fxaa = s.bloom = s.ssao = s.auto_exposure = false;
+        s.render_scale = 1.0f;
+        s.occlusion_culling = false;
+        s.local_shadows = true;
+        r.set_settings(s);
+        DirectionalLight sun;
+        sun.intensity = 0.0f;
+        sun.shadows = false;
+        Environment env{};
+        env.sky_zenith = env.sky_horizon = env.ground = {0.02f, 0.02f, 0.02f, 1};
+        env.ambient_intensity = 0.05f;
+        r.begin(cam, sun, env);
+        if (light) {
+            SpotLight l;
+            l.position = {0, 1.5f, 1.0f};
+            l.direction = math::normalize(math::Vec3{0, -0.5f, -0.8f} - l.position);
+            l.intensity = 8.0f;
+            l.range = 6.0f;
+            l.inner_angle = 0.6f;
+            l.outer_angle = 0.75f;
+            l.cast_shadows = true;
+            r.add_spot_light(l);
+        }
+        Material g;
+        g.base_color = {0.8f, 0.8f, 0.8f, 1};
+        g.roughness = 0.9f;
+        r.submit(floor, g, math::Mat4::translation({0, -0.51f, -0.8f}));
+        std::vector<math::Mat4> pal;
+        std::uint32_t chunks = 0;
+        if (strands > 0) hanging_sheet(strands, 0.004f, pal, chunks, 0.0f);
+        Material m;
+        m.base_color = {1, 1, 1, 1};
+        m.roughness = 0.3f;
+        m.hair = true;
+        m.vertex_stage = stage;
+        m.shader_params[0] = {1.0f, 2.0f * std::tan(cam.fov_y * 0.5f) / static_cast<float>(H), 0.002f, 0.0f};
+        const math::Aabb bounds{{-0.35f, -0.35f, -0.05f}, {0.35f, 0.35f, 0.1f}};
+        const std::uint32_t per = strand_chunk_matrices(9);
+        for (std::uint32_t c = 0; c < chunks; ++c)
+            r.submit_skinned(chunk, m, math::Mat4::identity(), std::span(pal).subspan(c * per, per), bounds, 1000 + c);
+        if (with_card) r.submit(card, g, math::Mat4::identity());
+        auto target = test::make_target(W, H, rhi::Format::RGBA16_FLOAT);
+        auto cmd = dev.begin_commands();
+        REQUIRE(r.render(cmd, target, W, H, rhi::Format::RGBA16_FLOAT).ok());
+        cmd.submit_and_wait();
+        auto px = dev.read_texture(target).value();
+        dev.destroy(target);
+        return px;
+    };
+    const auto open_on = shot(0, false, true), open_off = shot(0, false, false);
+    const auto card_on = shot(0, true, true), card_off = shot(0, true, false);
+    // The card's floor shadow, 3 pixels in from its edge (that also drops the pixels where the
+    // card hides the floor from the camera, which the strands do not).
+    std::vector<std::uint8_t> mask(static_cast<std::size_t>(W) * H, 0);
+    for (std::size_t p = 0; p < mask.size(); ++p) {
+        const float o = radiance(open_on, p) - radiance(open_off, p), c = radiance(card_on, p) - radiance(card_off, p);
+        mask[p] = o > 0.02f && c * 4 < o;
+    }
+    for (int it = 0; it < 3; ++it) {
+        std::vector<std::uint8_t> next(mask.size(), 0);
+        for (std::uint32_t y = 1; y + 1 < H; ++y)
+            for (std::uint32_t x = 1; x + 1 < W; ++x) {
+                const std::size_t q = static_cast<std::size_t>(y) * W + x;
+                next[q] = mask[q] && mask[q - 1] && mask[q + 1] && mask[q - W] && mask[q + W];
+            }
+        mask = std::move(next);
+    }
+    std::size_t patch = 0;
+    for (const std::uint8_t v : mask) patch += v;
+    MESSAGE("inner shadow patch: " << patch << " pixels");
+    REQUIRE(patch > 200);
+    auto lit = [&](const std::vector<std::uint8_t>& on, const std::vector<std::uint8_t>& off) {
+        double sum = 0.0;
+        for (std::size_t p = 0; p < mask.size(); ++p)
+            if (mask[p]) sum += std::max(0.0f, radiance(on, p) - radiance(off, p));
+        return sum;
+    };
+    const double open = lit(open_on, open_off);
+    REQUIRE(open > 0.0);
+    for (const std::uint32_t strands : {10u, 20u, 400u}) {
+        const double kept = lit(shot(strands, false, true), shot(strands, false, false)) / open;
+        const double expected = static_cast<double>(strands) * 0.003 / 0.6;
+        const double fibres = -std::log(std::max(kept, 1e-6)) / 0.7;
+        MESSAGE(strands << " strands: the floor keeps " << kept * 100.0 << "% (fibres " << fibres << ", geometry " << expected << ")");
+        // The patch's inside sits under the wider upper half of the sheet: about 10% over.
+        CHECK(fibres > expected * 0.97);
+        CHECK(fibres < expected * 1.3);
     }
     ctx.destroy(chunk);
     ctx.destroy(card);

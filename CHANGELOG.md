@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: hair shadows from the sun and from spot, point and rect lights read the first hair from all four texels they blend, so sparse strands and hair edges keep their full shadow. Before, they were about 17% too light (ADR-1932).
 - Groom: `.vgroom` layers store an authored hair rig and keyed clips (optional `rig`). A Groom component with rig `file` plays the clip named `rig_clip`, and the rig rebinds with the guides on other heads (ADR-1931).
 - Groom: changed `.vgroom` files reload live into the Groom components drawing them (`HotReloadReport::grooms`). Studio's Hair panel saves grown hair as a `.vgroom` and switches the component to it (`Editor::save_hair_groom`); the ADR-1929 text no longer claims `regions` filters a file's layers (ADR-1930).
 - Groom: a Groom component draws an authored `.vgroom` (`asset` field, new `groom` asset kind). Guide roots rebind to the component's head or mesh, and the layers cook the authored strand count, now stored per layer as an optional `strands` (ADR-1929).
