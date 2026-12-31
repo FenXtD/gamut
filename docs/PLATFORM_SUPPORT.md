@@ -3,7 +3,7 @@
 A table of what has been built and what has actually run, per platform. Those are different columns
 on purpose.
 
-What has actually been executed on each platform, as of 2026-11-22 (rows checked against `.github/workflows/ci.yml` at `d160c0c`). "CI" means the GitHub-hosted runners in `.github/workflows/ci.yml`; none of them has a physical GPU. "Local" means the maintainer's Ubuntu 26.04 machine (GCC 15.2, Mesa lavapipe software Vulkan). No physical Apple device has been used. The intended target order and requirements are in PLATFORM_STRATEGY.md. To add a physical-GPU row, run `tools/hardware/run_validation.sh` on the machine and attach its results ([HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md)).
+What has actually been executed on each platform. The rows were first checked against `.github/workflows/ci.yml` on 2026-11-22 and have been updated row by row since. "CI" means the GitHub-hosted runners in `.github/workflows/ci.yml`; none of them has a physical GPU. "Local" means the maintainer's Ubuntu 26.04 machine (GCC 15.2, Mesa lavapipe software Vulkan). No physical Apple device has been used. The platform backlog is in [SCORECARD.md](SCORECARD.md). To add a physical-GPU row, run `tools/hardware/run_validation.sh` on the machine and attach its results ([HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md)).
 
 | | Linux x64 | Windows x64 | macOS arm64 | Web / iOS / consoles |
 |---|---|---|---|---|
@@ -17,8 +17,8 @@ What has actually been executed on each platform, as of 2026-11-22 (rows checked
 | `gamut export` | Verified (smoke test runs the export) | Builds; export path exercised by tests | Builds; export path exercised by tests | - |
 | Audio output | miniaudio; tests mix with no device (`GAMUT_NO_AUDIO=1`) | Same | Same | - |
 | Gamepad / touch | SDL3 gamepad tested via injected events | Same code path | Same code path | - |
-| Headless core (`-DGAMUT_WITH_GRAPHICS=OFF`: no SDL, no GPU) | CI `headless` job builds with warnings as errors and runs its tests (since 0ab20c4) | - | - | - |
-| Physical hardware validation | Desktop only, software rasteriser | None | None | - |
+| Headless core (`-DGAMUT_WITH_GRAPHICS=OFF`: no SDL, no GPU) | CI `headless` job builds with warnings as errors and runs its tests (since 6b7b9cc1) | - | - | - |
+| Physical hardware validation | Headless only: one datacenter NVIDIA Tesla T4 on Vulkan through Kaggle (2026-12-23 to 2026-12-25), GPU, editor and reference-scene suites pass; no swapchain or presentation ([HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md)). The maintainer's desktop uses a software rasteriser | None | None | - |
 
 Status labels used in docs: **verified** (executed and checked on that platform), **builds** (compiles and links, possibly runs non-GPU tests), **untested** (code exists, never executed), **not supported**.
 
