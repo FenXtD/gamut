@@ -2099,6 +2099,9 @@ private:
     std::uint32_t strand_guide_capacity_{0}; // vec4s
     rhi::ComputePipelineHandle strand_deform_{};
     bool strand_deform_failed_{false};
+    rhi::ComputePipelineHandle strand_authored_{}; // ADR-2307
+    bool strand_authored_failed_{false};
+    [[nodiscard]] bool strand_authored_supported();
     // Groom deep opacity map (ADR-0986): the additive layer pipeline (strand.vert#shadow +
     // hair_opacity.frag), created on first use.
     [[nodiscard]] rhi::PipelineHandle hair_opacity_pipeline();

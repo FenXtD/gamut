@@ -1301,6 +1301,105 @@ TEST_CASE("gpu strands: the compute deform matches deform_strands (ADR-0982)") {
     dev.destroy(*ob);
 }
 
+TEST_CASE("gpu strands: authored strands deform on the GPU as on the CPU (ADR-2307)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    if (!dev.capabilities().compute) return;
+    REQUIRE(r.strand_deform_supported());
+    // The component's scalp, its guides kept as authored strands, then bent as if simulated.
+    groom::Groom gr = groom::build_component_groom(groom::GroomComponent{});
+    REQUIRE(!gr.layers.empty());
+    groom::Layer& layer = gr.layers[0];
+    {
+        std::vector<math::Vec3> pts;
+        std::vector<std::uint32_t> first{0};
+        for (const groom::Guide& gd : layer.guides) {
+            pts.insert(pts.end(), gd.points.begin(), gd.points.end());
+            first.push_back(static_cast<std::uint32_t>(pts.size()));
+        }
+        REQUIRE(groom::bind_authored_strands(layer, {pts, first, {}, {}}).ok());
+    }
+    std::vector<math::Vec3> guides = groom::guide_points(layer);
+    const std::size_t per = layer.style.segments + 1;
+    for (std::size_t gi = 0; gi < layer.guides.size(); ++gi)
+        for (std::size_t m = 1; m < per; ++m) {
+            const math::Vec3 root = guides[gi * per];
+            const math::Quat q = math::Quat::axis_angle({1, 0, 0.3f}, 0.4f * float(m) / float(per - 1));
+            guides[gi * per + m] = root + q.rotate(guides[gi * per + m] - root) + math::Vec3{0.3f, 1.6f, 0};
+        }
+    for (std::size_t gi = 0; gi < layer.guides.size(); ++gi) guides[gi * per] = guides[gi * per] + math::Vec3{0.3f, 1.6f, 0};
+    std::vector<math::Vec4> records, knots;
+    groom::pack_gpu_authored(layer, records);
+    groom::authored_gpu_knots(layer, guides, knots);
+    REQUIRE(!records.empty());
+    const auto rec_bytes = static_cast<std::uint32_t>(records.size() * sizeof(math::Vec4));
+    auto rb = dev.create_buffer({"test_authored_records", rec_bytes, rhi::BufferUsageComputeRead});
+    REQUIRE(rb.ok());
+    {
+        auto up = dev.begin_commands();
+        up.upload_buffer(*rb, 0, {reinterpret_cast<const std::uint8_t*>(records.data()), rec_bytes});
+        up.submit_and_wait();
+    }
+    const std::uint32_t full_points = layer.authored.points_per_strand;
+    const std::uint32_t region = strand_chunks(static_cast<std::uint32_t>(layer.strands.size())) * strand_chunk_matrices(full_points);
+    auto ob = dev.create_buffer({"test_authored_palette", region * 64u, rhi::BufferUsageStorageWrite | rhi::BufferUsageStorageRead});
+    REQUIRE(ob.ok());
+    for (const groom::Lod lod : {groom::Lod{1.0f, 0}, groom::Lod{0.4f, 5}}) {
+        groom::StrandBuffer cpu;
+        groom::deform_strands(layer, guides, lod, cpu);
+        std::vector<math::Mat4> ref;
+        pack_strand_chunks(cpu.points, cpu.colors, cpu.points_per_strand, ref);
+        const groom::GpuDeformParams dp = groom::gpu_deform_params(layer, lod);
+        REQUIRE(dp.authored_points == full_points);
+        r.begin(Camera3D::look_at({0, 1.6f, 1.0f}, {0, 1.6f, 0}, {0, 1, 0}), DirectionalLight{}, Environment{});
+        StrandDeform job;
+        job.records = *rb;
+        job.output = *ob;
+        job.knots = knots;
+        job.authored_points = dp.authored_points;
+        job.strands = dp.strands;
+        job.points = dp.points;
+        job.per_guide = dp.per_guide;
+        job.segments = dp.segments;
+        job.style1 = dp.style1;
+        job.style2 = dp.style2;
+        StrandDeform bad = job;
+        bad.knots = std::span<const math::Vec4>(knots).first(knots.size() - 1); // not whole knots
+        CHECK_FALSE(r.submit_strand_deform(bad));
+        REQUIRE(r.submit_strand_deform(job));
+        auto target = test::make_target(32, 32);
+        auto cmd = dev.begin_commands();
+        REQUIRE(r.render(cmd, target, 32, 32, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        dev.destroy(target);
+        CHECK(r.stats().strand_deform_dispatches == 1);
+        auto bytes = dev.read_buffer(*ob);
+        REQUIRE(bytes.ok());
+        const auto* got = reinterpret_cast<const math::Vec4*>(bytes->data());
+        float worst = 0, worst_w = 0, worst_c = 0;
+        for (std::size_t i = 0; i < ref.size() * 4; ++i) {
+            const math::Vec4 e = ref[i / 4].c[i % 4], g = got[i];
+            if (i % strand_stride(dp.points) == dp.points) {
+                worst_c = std::max({worst_c, std::abs(e.x - g.x), std::abs(e.y - g.y), std::abs(e.z - g.z), std::abs(e.w - g.w)});
+            } else {
+                worst = std::max({worst, std::abs(e.x - g.x), std::abs(e.y - g.y), std::abs(e.z - g.z)});
+                worst_w = std::max(worst_w, std::abs(e.w - g.w));
+            }
+        }
+        MESSAGE("authored lod " << lod.strands << ": " << dp.strands << " strands x " << dp.points << " points, max position error "
+                                << worst << " m, width " << worst_w << ", colour " << worst_c);
+        CHECK(worst < 2e-5f);
+        CHECK(worst_w < 1e-7f);
+        CHECK(worst_c < 1e-6f);
+    }
+    dev.destroy(*rb);
+    dev.destroy(*ob);
+}
+
 // GPU cost of a full groom at 1080p (scalp, brows, lashes and beard filling the frame), per
 // render-graph pass from timestamp queries (ADR-0500). Needs a device with timestamps (the SDL
 // preview build); elsewhere it only reports that it was skipped. The numbers go to the log for

@@ -19375,6 +19375,23 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** A MetaHuman or MIMIC head groom moves onto every head of that topology with its volume following the new shape. In the new test, on a head stretched 18 %, shrunk 6 % and lengthened 6 %, the mean error of the guide tips' height off the scalp falls from 9.6 mm with roots alone to 2.7 mm, every root lies on the target and the authored strands are kept. Not covered yet: landmarks for heads of other topology in the component and Studio, and reloading when the source model changes on disk.
 
+### ADR-2307: Authored groom strands deform on the GPU
+
+**Status:** Accepted (2026-12-31). Extends ADR-0982 (GPU strand interpolation) and ADR-2304 (authored strands).
+
+**Context.** Authored strands (ADR-2304) were always deformed on the CPU: `build_gpu` refused any layer with them, because `strand_deform.comp` builds strands from guide blends, offsets, clumps and curl, while an authored strand is its stored curve carried by its guides' rotations. A 50 000-strand Alembic groom then cost the CPU every frame and uploaded every point. Frostbite and RE ENGINE keep their authored strands on the GPU and only simulate the guides (<https://www.ea.com/news/strand-hair-dragon-age-the-veilguard>, <https://www.docswell.com/s/CAPCOM_RandD/K38NV1-RE2023>).
+
+**Decision.**
+- A second compute shader, `strand_authored.comp`, is the twin of `deform_authored`. It runs one thread per strand and writes the same strand chunk palette that `strand.vert` draws, so drawing, motion vectors, culling and the double-buffered regions are unchanged.
+- `groom::pack_gpu_authored` uploads, once, three vec4s per strand (guide indices and the first rest point, weights and width, colour) followed by every rest point with its arc length.
+- Each frame `groom::authored_gpu_knots` uploads three vec4s per guide knot: the current point with the rest arc length, the rest-to-current rotation and the rest point. They come from the same function the CPU deform uses (`authored_tables`), so both paths share the parallel-transport frames.
+- `GpuDeformParams::authored_points` marks the job. `StrandDeform` gains `knots` and `authored_points`, and `SceneRenderer` creates the pipeline the first time an authored job comes in. If it fails, the layer falls back to the CPU as before.
+- Draw bounds use `groom::authored_gpu_reach`: per strand, the farthest rest point from its guides' rest points at the same arc length. Padded by 10 % and 2 mm, it is added to the box of the guides' current points.
+
+**Alternatives considered.** Converting authored strands into guide offsets for the existing shader (it cannot hold an arbitrary curve: offsets live in one root frame). Uploading the CPU result (keeps the CPU cost and adds the full point upload every frame). Computing the frames on the GPU (one guide per thread, an extra dispatch and barrier; the knots are a few thousand quaternions, cheap to build on the CPU).
+
+**Consequences.** The CPU now only simulates guides and builds the knots, as for interpolated layers. In `gamut_groom_tests`, a replica of the shader's arithmetic on the packed buffers matches `deform_strands` exactly at full LOD and at 40 % of the strands with 5 segments, and every point stays inside the draw bounds. `gpu_strand_tests` compares the real shader with the CPU on lavapipe in CI. Not covered yet: strand LOD in the shader beyond the prefix and the segment count, and a GPU guide simulation.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).

@@ -6,6 +6,8 @@
 
 #include <doctest.h>
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <vector>
 
@@ -233,4 +235,113 @@ TEST_CASE("groom component: a groom fitted from its source head keeps its lift o
     auto other = bind_authored_groom(GroomComponent{}, g, target, make_head_surface(0.11f, 20));
     REQUIRE(other.ok());
     CHECK(other->layers[0].guides.size() == want.size());
+}
+
+namespace {
+// The arithmetic of render/shaders/strand_authored.comp, on the packed records and knots.
+std::vector<math::Vec4> run_authored_shader(const std::vector<math::Vec4>& rec, const std::vector<math::Vec4>& knots,
+                                            const GpuDeformParams& dp) {
+    const auto ubits = [](float f) { return std::bit_cast<std::uint32_t>(f); };
+    const auto nl = [](math::Vec4 a, math::Vec4 b, float t) {
+        if (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0) b = {-b.x, -b.y, -b.z, -b.w};
+        const math::Vec4 q{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t};
+        const float l = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+        return Quat{q.x / l, q.y / l, q.z / l, q.w / l};
+    };
+    const auto v3 = [](math::Vec4 v) { return Vec3{v.x, v.y, v.z}; };
+    const std::uint32_t pts = dp.points, per = dp.per_guide, full = dp.authored_points - 1;
+    std::vector<math::Vec4> out;
+    for (std::uint32_t s = 0; s < dp.strands; ++s) {
+        const math::Vec4 h0 = rec[s * 3], h1 = rec[s * 3 + 1];
+        const std::uint32_t g[3]{ubits(h0.x), ubits(h0.y), ubits(h0.z)}, rp = ubits(h0.w);
+        const float w[3]{h1.x, h1.y, h1.z};
+        const float fade = dp.style2.y > 0 ? std::clamp((dp.style2.x - float(s)) / dp.style2.y, 0.0f, 1.0f) : 1.0f;
+        std::uint32_t cursor[3]{0, 0, 0};
+        for (std::uint32_t j = 0; j < pts; ++j) {
+            const float uu = float(j) / float(pts - 1), x = float(j) * float(full) / float(pts - 1);
+            const std::uint32_t xi = std::min(static_cast<std::uint32_t>(x), full - 1);
+            const float xt = x - float(xi);
+            const math::Vec4 r0 = rec[rp + xi], r1 = rec[rp + xi + 1];
+            const Vec3 pr = v3(r0) + (v3(r1) - v3(r0)) * xt;
+            const float a = r0.w + (r1.w - r0.w) * xt;
+            Vec3 p{};
+            for (int k = 0; k < 3; ++k) {
+                if (w[k] == 0) continue;
+                const std::size_t b = std::size_t{g[k]} * per * 3;
+                std::uint32_t& m = cursor[k];
+                while (m + 2 < per && knots[b + (m + 1) * 3].w < a) ++m;
+                const std::uint32_t m1 = std::min(m + 1, per - 1);
+                const math::Vec4 k0 = knots[b + m * 3], k1 = knots[b + m1 * 3];
+                const float span = k1.w - k0.w, t = span > 1e-9f ? std::clamp((a - k0.w) / span, 0.0f, 1.0f) : 0.0f;
+                const bool past = a > k1.w;
+                const Vec3 rest0 = v3(knots[b + m * 3 + 2]), rest1 = v3(knots[b + m1 * 3 + 2]);
+                const Vec3 gr = past ? rest1 : rest0 + (rest1 - rest0) * t;
+                const Vec3 gc = past ? v3(k1) : v3(k0) + (v3(k1) - v3(k0)) * t;
+                p = p + (gc + nl(knots[b + m * 3 + 1], knots[b + m1 * 3 + 1], past ? 1.0f : t).rotate(pr - gr)) * w[k];
+            }
+            out.push_back({p.x, p.y, p.z, (dp.style1.y + (dp.style1.z - dp.style1.y) * uu) * h1.w * fade});
+        }
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("groom authored strands: the GPU records and knots reproduce the CPU deform (ADR-2307)") {
+    const Groom g = scalp_groom();
+    const Layer& l = g.layers[0];
+    std::vector<Vec3> guides = guide_points(l);
+    // Bend every guide about its root, as a simulation would.
+    const std::size_t per = l.style.segments + 1;
+    for (std::size_t gi = 0; gi < l.guides.size(); ++gi)
+        for (std::size_t m = 1; m < per; ++m) {
+            const Vec3 root = guides[gi * per];
+            const Quat q = Quat::axis_angle({1, 0, 0.3f}, 0.4f * float(m) / float(per - 1));
+            guides[gi * per + m] = root + q.rotate(guides[gi * per + m] - root) + Vec3{0.01f, 0, 0};
+        }
+    std::vector<math::Vec4> rec, knots;
+    pack_gpu_authored(l, rec);
+    authored_gpu_knots(l, guides, knots);
+    REQUIRE(rec.size() == l.strands.size() * (kGpuAuthoredHeaderVec4s + l.authored.points_per_strand));
+    REQUIRE(knots.size() == l.guides.size() * per * kGpuAuthoredKnotVec4s);
+    std::vector<float> reach;
+    authored_gpu_reach(l, reach);
+    REQUIRE(reach.size() == l.strands.size());
+    for (const Lod lod : {Lod{1.0f, 0}, Lod{0.4f, 5}}) {
+        StrandBuffer cpu;
+        deform_strands(l, guides, lod, cpu);
+        const GpuDeformParams dp = gpu_deform_params(l, lod);
+        REQUIRE(dp.authored_points == l.authored.points_per_strand);
+        REQUIRE(dp.strands == cpu.strands);
+        REQUIRE(dp.points == cpu.points_per_strand);
+        const std::vector<math::Vec4> got = run_authored_shader(rec, knots, dp);
+        REQUIRE(got.size() == cpu.points.size());
+        float worst = 0, worst_w = 0, out_of_reach = 0;
+        for (std::size_t i = 0; i < got.size(); ++i) {
+            const math::Vec4 e = cpu.points[i];
+            worst = std::max({worst, std::abs(e.x - got[i].x), std::abs(e.y - got[i].y), std::abs(e.z - got[i].z)});
+            worst_w = std::max(worst_w, std::abs(e.w - got[i].w));
+            // Bounds: each point within its reach of the box of its guides' current points.
+            const std::size_t s = i / dp.points;
+            const Strand& sd = l.strands[s];
+            Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+            for (int k = 0; k < 3; ++k)
+                for (std::size_t m = 0; m < per; ++m) {
+                    const Vec3 p = guides[sd.guides[k] * per + m];
+                    lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+                    hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+                }
+            const float pad = reach[s] * 1.1f + 0.002f;
+            const Vec3 q{got[i].x, got[i].y, got[i].z};
+            const float over = std::max({lo.x - pad - q.x, q.x - hi.x - pad, lo.y - pad - q.y, q.y - hi.y - pad, lo.z - pad - q.z,
+                                         q.z - hi.z - pad, 0.0f});
+            out_of_reach = std::max(out_of_reach, over);
+        }
+        MESSAGE("lod " << lod.strands << ": " << dp.strands << " strands, max error " << worst << " m, width " << worst_w);
+        CHECK(worst < 1e-5f);
+        CHECK(worst_w < 1e-7f);
+        CHECK(out_of_reach == 0.0f);
+        for (std::uint32_t s = 0; s < dp.strands; ++s) {
+            CHECK(rec[s * 3 + 2].x == doctest::Approx(cpu.colors[s].x));
+        }
+    }
 }

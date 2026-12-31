@@ -223,16 +223,22 @@ GroomCache::GpuStrands::~GpuStrands() {
 bool GroomCache::build_gpu(render::GpuContext& ctx, LayerState& ls, const groom::Layer& layer) {
     const groom::Style& st = layer.style;
     const auto strands = static_cast<std::uint32_t>(layer.strands.size());
-    const std::uint32_t points = std::clamp(groom::strand_segments(st) + 1, render::kMinStrandPoints, render::kMaxStrandPoints);
-    if (strands == 0 || groom::strand_segments(st) + 1 > render::kMaxStrandPoints) return false;
-    if (!layer.authored.empty()) return false; // ADR-2304: authored strands deform on the CPU
+    // ADR-2307: authored strands (ADR-2304) have their own point count and compute shader.
+    const bool authored = !layer.authored.empty();
+    const std::uint32_t full_points = authored ? layer.authored.points_per_strand : groom::strand_segments(st) + 1;
+    const std::uint32_t points = std::clamp(full_points, render::kMinStrandPoints, render::kMaxStrandPoints);
+    if (strands == 0 || full_points > render::kMaxStrandPoints) return false;
+    if (authored && groom::gpu_deform_params(layer, {}).authored_points == 0) return false;
     auto g = std::make_unique<GpuStrands>();
     rhi::Device& dev = ctx.device();
     g->device = &dev;
     const std::uint32_t chunks = render::strand_chunks(strands);
     g->region = chunks * render::strand_chunk_matrices(points);
     std::vector<Vec4> records;
-    groom::pack_gpu_strands(layer, records);
+    if (authored)
+        groom::pack_gpu_authored(layer, records);
+    else
+        groom::pack_gpu_strands(layer, records);
     const std::size_t record_bytes = records.size() * sizeof(Vec4);
     const std::size_t out_bytes = std::size_t{g->region} * 2 * sizeof(Mat4);
     if (record_bytes > std::numeric_limits<std::uint32_t>::max() || out_bytes > std::numeric_limits<std::uint32_t>::max()) return false;
@@ -248,7 +254,11 @@ bool GroomCache::build_gpu(render::GpuContext& ctx, LayerState& ls, const groom:
     cmd.submit();
     // Draw bounds: a strand point is a blend of its guides at one parameter, moved by its
     // root-frame offset (any direction), the curl radius and the frizz (three axes).
-    const float spread = std::max(st.curl_radius, 0.0f) + std::max(st.frizz, 0.0f) * st.length * 1.7321f;
+    const float spread = authored ? 0.0f : std::max(st.curl_radius, 0.0f) + std::max(st.frizz, 0.0f) * st.length * 1.7321f;
+    // Authored strands: a point lies within its strand's reach of its guides (a little more
+    // between knots, where the rotations blend).
+    std::vector<float> reach;
+    if (authored) groom::authored_gpu_reach(layer, reach);
     g->chunk_guides.resize(chunks);
     g->chunk_pad.assign(chunks, 0.0f);
     for (std::uint32_t k = 0; k < chunks; ++k) {
@@ -258,7 +268,8 @@ bool GroomCache::build_gpu(render::GpuContext& ctx, LayerState& ls, const groom:
             const groom::Strand& sd = layer.strands[i];
             used.insert(used.end(), {sd.guides[0], sd.guides[1], sd.guides[2], sd.clump});
             // Clump-tier strands (ADR-1924) are card wide: their own width scale counts too.
-            g->chunk_pad[k] = std::max(g->chunk_pad[k], length(sd.offset) + spread + sd.width * std::max(st.root_width, st.tip_width));
+            const float off = authored && i < reach.size() ? reach[i] * 1.1f + 0.002f : length(sd.offset);
+            g->chunk_pad[k] = std::max(g->chunk_pad[k], off + spread + sd.width * std::max(st.root_width, st.tip_width));
         }
         std::sort(used.begin(), used.end());
         used.erase(std::unique(used.begin(), used.end()), used.end());
@@ -873,6 +884,11 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                         job.style1 = dp.style1;
                         job.style2 = dp.style2;
                         job.style3 = dp.style3;
+                        if (dp.authored_points > 0) {
+                            groom::authored_gpu_knots(dl, guides, d.knots);
+                            job.knots = d.knots;
+                            job.authored_points = dp.authored_points;
+                        }
                         // New guide positions go to the other region, keeping the previous one
                         // for motion vectors. Back from culling, the previous region is stale:
                         // write both, so the hair reappears without a motion streak.

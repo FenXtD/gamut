@@ -284,6 +284,7 @@ inline constexpr std::uint32_t kGpuStrandRecordVec4s = 5; // + sub-clump seed (A
 void pack_gpu_strands(const Layer& layer, std::vector<math::Vec4>& out);
 struct GpuDeformParams {
     std::uint32_t strands{0}, points{0}, per_guide{0}, segments{0}; // strands kept by the LOD, points per strand
+    std::uint32_t authored_points{0}; // ADR-2307: authored layers, points per stored strand (0: interpolated strands)
     math::Vec4 style0; // clump, clump shape, curl radius, curl radians per unit of guide length
     math::Vec4 style1; // frizz amplitude (m), root width, tip width (LOD-scaled), curl on (1) / off (0)
     // LOD fade (ADR-0998): x where the kept prefix ends (strand count x keep, fractional), y the
@@ -294,6 +295,22 @@ struct GpuDeformParams {
 };
 // Strand and point counts and style constants for `lod`, exactly as deform_strands uses them.
 [[nodiscard]] GpuDeformParams gpu_deform_params(const Layer& layer, const Lod& lod);
+
+// ADR-2307: GPU twin of the authored-strand deform (ADR-2304, render/shaders/strand_authored.comp).
+// pack_gpu_authored writes, once, three vec4s per strand (guide indices and the first rest point
+// as uint bits; the three weights and the width; the colour), then every strand's rest points
+// (xyz, arc length from the root). Each frame authored_gpu_knots writes three vec4s per guide knot
+// (current point and rest arc length; rest-to-current rotation; rest point), the same tables the
+// CPU deform uses. Both are empty when the layer has no usable authored strands; with them
+// gpu_deform_params sets `authored_points`, the widths and the LOD fade.
+inline constexpr std::uint32_t kGpuAuthoredHeaderVec4s = 3;
+inline constexpr std::uint32_t kGpuAuthoredKnotVec4s = 3;
+void pack_gpu_authored(const Layer& layer, std::vector<math::Vec4>& out);
+void authored_gpu_knots(const Layer& layer, std::span<const math::Vec3> guides, std::vector<math::Vec4>& out);
+// Per authored strand, the farthest any of its rest points lies from a guide's rest point at the
+// same arc length (m): a deformed strand stays within this of its guides' current points, which
+// bounds the GPU draw. Empty without usable authored strands.
+void authored_gpu_reach(const Layer& layer, std::vector<float>& out);
 
 struct GroomStats {
     std::uint32_t layers{0}, guides{0}, strands{0}, points{0};

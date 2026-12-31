@@ -252,6 +252,7 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Alembic groom import, `gamut groom-import` (ADR-1935) | done |
 | Studio Alembic import in the Hair panel, fitted to the head (ADR-1936) | done |
 | Authored render strands: the file's strands kept as drawn, guided by the guides' rotation along their length, stored in `.vgroom` (ADR-2304) | done |
+| Authored render strands deformed on the GPU by their own compute shader, matching the CPU deform (ADR-2307) | done |
 | Fitting one groom to several heads: radial basis deformation between head meshes, roots on the target scalp, lengths kept (ADR-2305) | done |
 | Groom component and Studio field naming the source head of a fitted groom (ADR-2306) | done |
 | Landmark pairs in the component and Studio for source heads of other topology | next |

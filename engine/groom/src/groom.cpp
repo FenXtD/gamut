@@ -621,29 +621,17 @@ Quat nlerp(Quat a, Quat b, float t) noexcept {
     return normalize(Quat{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t});
 }
 
-// ADR-2304: authored strands. Each strand point at rest arc length s from the root is carried by
-// each of its guides as a rigid offset from that guide's rest point at the same arc length:
-//   p = sum_k w_k * (g_k(s) + R_k(s) * (p_rest - g_rest_k(s))),   R_k = frame_cur * frame_rest^-1
-// so at rest every strand is exactly its authored curve, and a rigid motion of the guides moves
-// every strand rigidly. Past a guide's tip the tip frame carries the rest of the strand.
-void deform_authored(const Layer& layer, std::span<const Vec3> guides, const Lod& lod, StrandBuffer& out, jobs::JobSystem* jobs) {
-    const Style& st = layer.style;
+// ADR-2304: per guide knot, the rotation from the rest frame to the current one, the rest point
+// and the rest arc length from the root (shared by the CPU deform and the GPU knots, ADR-2307).
+void authored_tables(const Layer& layer, std::span<const Vec3> guides, std::vector<Quat>& rot, std::vector<Vec3>& rest,
+                     std::vector<float>& arc) {
     const AuthoredStrands& au = layer.authored;
-    const std::size_t per_guide = st.segments + 1;
+    const std::size_t per_guide = layer.style.segments + 1;
     const std::size_t gn = layer.guides.size();
-    const std::uint32_t full_pts = au.points_per_strand;
-    if (full_pts < 2 || au.points.size() != layer.strands.size() * full_pts || au.frame_ref.size() != gn) return;
-    const float keep = lod.strands > 0.0f ? std::min(lod.strands, 1.0f) : 0.0f;
-    const auto n = static_cast<std::size_t>(std::ceil(static_cast<float>(layer.strands.size()) * keep));
-    if (n == 0) return;
-    const std::uint32_t full = full_pts - 1;
-    const std::uint32_t segs = lod.max_segments ? std::min(lod.max_segments, full) : full;
-    const std::uint32_t pts = std::max<std::uint32_t>(segs, 1) + 1;
-    const LodFade fade = lod_fade(layer.strands.size(), keep, lod_width_cap(st, lod));
-    // Per guide knot: the rest-to-current rotation, the rest point and the rest arc length.
-    std::vector<Quat> rot(gn * per_guide), fr(per_guide), fc(per_guide);
-    std::vector<Vec3> rest(gn * per_guide);
-    std::vector<float> arc(gn * per_guide);
+    rot.resize(gn * per_guide);
+    rest.resize(gn * per_guide);
+    arc.resize(gn * per_guide);
+    std::vector<Quat> fr(per_guide), fc(per_guide);
     for (std::size_t g = 0; g < gn; ++g) {
         const Vec3* rp = layer.guides[g].points.data();
         const Vec3* cp = guides.data() + g * per_guide;
@@ -661,6 +649,38 @@ void deform_authored(const Layer& layer, std::span<const Vec3> guides, const Lod
             arc[g * per_guide + m] = a;
         }
     }
+}
+
+// Whether the layer's authored strands are complete enough to deform.
+bool authored_usable(const Layer& layer) noexcept {
+    const AuthoredStrands& au = layer.authored;
+    return au.points_per_strand >= 2 && au.points.size() == layer.strands.size() * au.points_per_strand &&
+           au.frame_ref.size() == layer.guides.size();
+}
+
+// ADR-2304: authored strands. Each strand point at rest arc length s from the root is carried by
+// each of its guides as a rigid offset from that guide's rest point at the same arc length:
+//   p = sum_k w_k * (g_k(s) + R_k(s) * (p_rest - g_rest_k(s))),   R_k = frame_cur * frame_rest^-1
+// so at rest every strand is exactly its authored curve, and a rigid motion of the guides moves
+// every strand rigidly. Past a guide's tip the tip frame carries the rest of the strand.
+void deform_authored(const Layer& layer, std::span<const Vec3> guides, const Lod& lod, StrandBuffer& out, jobs::JobSystem* jobs) {
+    const Style& st = layer.style;
+    const AuthoredStrands& au = layer.authored;
+    const std::size_t per_guide = st.segments + 1;
+    const std::uint32_t full_pts = au.points_per_strand;
+    if (!authored_usable(layer)) return;
+    const float keep = lod.strands > 0.0f ? std::min(lod.strands, 1.0f) : 0.0f;
+    const auto n = static_cast<std::size_t>(std::ceil(static_cast<float>(layer.strands.size()) * keep));
+    if (n == 0) return;
+    const std::uint32_t full = full_pts - 1;
+    const std::uint32_t segs = lod.max_segments ? std::min(lod.max_segments, full) : full;
+    const std::uint32_t pts = std::max<std::uint32_t>(segs, 1) + 1;
+    const LodFade fade = lod_fade(layer.strands.size(), keep, lod_width_cap(st, lod));
+    // Per guide knot: the rest-to-current rotation, the rest point and the rest arc length.
+    std::vector<Quat> rot;
+    std::vector<Vec3> rest;
+    std::vector<float> arc;
+    authored_tables(layer, guides, rot, rest, arc);
     out.points_per_strand = pts;
     out.strands = static_cast<std::uint32_t>(n);
     out.points.resize(n * pts);
@@ -938,6 +958,21 @@ GpuDeformParams gpu_deform_params(const Layer& layer, const Lod& lod) {
     const float keep = lod.strands > 0.0f ? std::min(lod.strands, 1.0f) : 0.0f; // NaN keeps none (ADR-1412)
     const auto n = static_cast<std::uint32_t>(std::ceil(static_cast<float>(layer.strands.size()) * keep));
     if (layer.strands.empty() || n == 0) return p;
+    if (!layer.authored.empty()) {
+        // ADR-2307: authored strands (strand_authored.comp).
+        if (!authored_usable(layer)) return p;
+        const std::uint32_t full = layer.authored.points_per_strand - 1;
+        const std::uint32_t segs = lod.max_segments ? std::min(lod.max_segments, full) : full;
+        const LodFade fade = lod_fade(layer.strands.size(), keep, lod_width_cap(st, lod));
+        p.strands = n;
+        p.points = std::max<std::uint32_t>(segs, 1) + 1;
+        p.per_guide = st.segments + 1;
+        p.segments = st.segments;
+        p.authored_points = layer.authored.points_per_strand;
+        p.style1 = {0.0f, st.root_width * fade.width_scale, st.tip_width * fade.width_scale, 0.0f};
+        p.style2 = {fade.end, fade.band, 0.0f, 0.0f};
+        return p;
+    }
     const std::uint32_t full = strand_segments(st);
     const std::uint32_t segs = lod.max_segments ? std::min(lod.max_segments, full) : full;
     const LodFade fade = lod_fade(layer.strands.size(), keep, lod_width_cap(st, lod));
@@ -952,6 +987,83 @@ GpuDeformParams gpu_deform_params(const Layer& layer, const Lod& lod) {
     p.style3 = {std::clamp(st.sub_clump, 0.0f, 1.0f), std::max(st.sub_clump_shape, 0.1f), 0.0f, 0.0f};
     p.style2 = {fade.end, fade.band, std::clamp(std::isfinite(st.curl_flatness) ? st.curl_flatness : 0.0f, 0.0f, 1.0f), 0.0f};
     return p;
+}
+
+void pack_gpu_authored(const Layer& layer, std::vector<Vec4>& out) {
+    out.clear();
+    if (!authored_usable(layer)) return;
+    const AuthoredStrands& au = layer.authored;
+    const Style& st = layer.style;
+    const std::size_t n = layer.strands.size();
+    const std::uint32_t pts = au.points_per_strand;
+    out.reserve(n * (kGpuAuthoredHeaderVec4s + pts));
+    const auto bits = [](std::uint32_t v) { return std::bit_cast<float>(v); };
+    const auto rest_first = static_cast<std::uint32_t>(n * kGpuAuthoredHeaderVec4s);
+    for (std::size_t si = 0; si < n; ++si) {
+        const Strand& s = layer.strands[si];
+        out.push_back({bits(s.guides[0]), bits(s.guides[1]), bits(s.guides[2]), bits(rest_first + static_cast<std::uint32_t>(si) * pts)});
+        out.push_back({s.weights[0], s.weights[1], s.weights[2], s.width});
+        out.push_back({st.root_color.x * s.color.x, st.root_color.y * s.color.y, st.root_color.z * s.color.z, 0.0f});
+    }
+    for (std::size_t si = 0; si < n; ++si) {
+        const Vec3* sp = au.points.data() + si * pts;
+        float a = 0.0f;
+        for (std::uint32_t q = 0; q < pts; ++q) {
+            if (q > 0) a += length(sp[q] - sp[q - 1]);
+            out.push_back({sp[q].x, sp[q].y, sp[q].z, a});
+        }
+    }
+}
+
+void authored_gpu_reach(const Layer& layer, std::vector<float>& out) {
+    out.clear();
+    if (!authored_usable(layer)) return;
+    const AuthoredStrands& au = layer.authored;
+    const std::size_t per_guide = layer.style.segments + 1;
+    const std::vector<Vec3> rest_guides = guide_points(layer);
+    std::vector<Quat> rot;
+    std::vector<Vec3> rest;
+    std::vector<float> arc;
+    authored_tables(layer, rest_guides, rot, rest, arc);
+    const std::uint32_t pts = au.points_per_strand;
+    out.assign(layer.strands.size(), 0.0f);
+    for (std::size_t si = 0; si < layer.strands.size(); ++si) {
+        const Strand& s = layer.strands[si];
+        const Vec3* sp = au.points.data() + si * pts;
+        float a = 0.0f, far = 0.0f;
+        for (std::uint32_t q = 0; q < pts; ++q) {
+            if (q > 0) a += length(sp[q] - sp[q - 1]);
+            for (std::size_t k = 0; k < 3; ++k) {
+                if (s.weights[k] == 0.0f) continue;
+                const std::size_t base = std::size_t{s.guides[k]} * per_guide;
+                const float* ga = arc.data() + base;
+                std::size_t m = 0;
+                while (m + 2 < per_guide && ga[m + 1] < a) ++m;
+                const std::size_t m1 = std::min(m + 1, per_guide - 1);
+                const float span = ga[m1] - ga[m];
+                const float t = span > 1e-9f ? std::clamp((a - ga[m]) / span, 0.0f, 1.0f) : 0.0f;
+                const Vec3 gr = a > ga[m1] ? rest[base + m1] : lerp3(rest[base + m], rest[base + m1], t);
+                far = std::max(far, length(sp[q] - gr));
+            }
+        }
+        out[si] = far;
+    }
+}
+
+void authored_gpu_knots(const Layer& layer, std::span<const Vec3> guides, std::vector<Vec4>& out) {
+    out.clear();
+    const std::size_t per_guide = layer.style.segments + 1;
+    if (!authored_usable(layer) || guides.size() < layer.guides.size() * per_guide) return;
+    std::vector<Quat> rot;
+    std::vector<Vec3> rest;
+    std::vector<float> arc;
+    authored_tables(layer, guides, rot, rest, arc);
+    out.resize(rot.size() * kGpuAuthoredKnotVec4s);
+    for (std::size_t k = 0; k < rot.size(); ++k) {
+        out[k * 3 + 0] = {guides[k].x, guides[k].y, guides[k].z, arc[k]};
+        out[k * 3 + 1] = {rot[k].x, rot[k].y, rot[k].z, rot[k].w};
+        out[k * 3 + 2] = {rest[k].x, rest[k].y, rest[k].z, 0.0f};
+    }
 }
 
 namespace {

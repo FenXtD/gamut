@@ -58,6 +58,11 @@ struct StrandDeform {
     math::Vec4 style0, style1;
     math::Vec4 style2; // LOD fade end and band in strands (groom::GpuDeformParams, ADR-0998), curl flatness (ADR-1124)
     math::Vec4 style3; // sub-clump amount and shape (ADR-1125)
+    // ADR-2307: authored strands (strand_authored.comp). With authored_points > 0 the job reads
+    // `knots` (groom::authored_gpu_knots, three vec4s per guide knot) instead of `guides`, and
+    // `records` holds groom::pack_gpu_authored; authored_points is the stored points per strand.
+    std::span<const math::Vec4> knots;
+    std::uint32_t authored_points{0};
 };
 // Chunks of kStrandChunkStrands that hold `strands` strands.
 [[nodiscard]] constexpr std::uint32_t strand_chunks(std::uint32_t strands) noexcept {

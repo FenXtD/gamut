@@ -102,6 +102,7 @@ private:
         groom::StrandBuffer strands;
         std::vector<math::Mat4> palette;
         std::vector<math::Aabb> guide_bounds; // GPU path: this frame's per-guide boxes
+        std::vector<math::Vec4> knots;        // GPU path, authored strands (ADR-2307): this frame's guide knots
         // View culling (ADR-0996): how far strand points (and their width) reach from the guide
         // points, < 0 until computed; whether the guides moved since the strands were last built,
         // and whether the last view skipped the layer (its previous palette region is stale).

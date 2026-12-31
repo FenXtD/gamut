@@ -1,0 +1,103 @@
+#version 450
+// SPDX-License-Identifier: Apache-2.0
+// Authored groom strands (ADR-2304) moved by their simulated guides on the GPU (ADR-2307): the
+// compute twin of deform_authored in engine/groom/src/groom.cpp, written into the strand chunk
+// palette layout that strand.vert draws (render/strands.hpp). One thread per render strand; the
+// dispatch covers whole chunks of 64 strands, and threads past the strand count write zero-width
+// padding strands.
+//
+// Each strand point at rest arc length a from the root is carried by each of its three guides as
+// a rigid offset from that guide's rest point at the same arc length:
+//   p = sum_k w_k * (g_k(a) + R_k(a) * (p_rest - g_rest_k(a)))
+//
+// Inputs (SceneRenderer::submit_strand_deform with authored_points > 0):
+//   knots    three vec4s per guide knot, guide-major (groom::authored_gpu_knots):
+//            current point xyz and rest arc length; rest-to-current rotation (quaternion xyzw);
+//            rest point xyz
+//   records  three vec4s per strand (groom::pack_gpu_authored): uint guides 0..2 and the first
+//            rest point (vec4 index in records); weights 0..2 and width; linear colour rgb.
+//            Then the rest points: xyz and arc length from the root
+//   output   the palette: strand s starts at vec4 base + s * (points + 1)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#ifdef GAMUT_MSL
+layout(std430, set = 0, binding = 1) readonly buffer Knots { vec4 knots[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Records { vec4 records[]; };
+layout(std430, set = 1, binding = 3) buffer Out { vec4 points[]; };
+#else
+layout(std430, set = 0, binding = 0) readonly buffer Knots { vec4 knots[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Records { vec4 records[]; };
+layout(std430, set = 1, binding = 0) buffer Out { vec4 points[]; };
+#endif
+layout(std140, set = 2, binding = 0) uniform Params {
+    uvec4 meta;  // x strands, y points per output strand, z points per guide, w points per stored strand
+    uvec4 base;  // x output vec4, y first knot vec4, z unused, w padded strands
+    vec4 style0; // unused
+    vec4 style1; // y root width, z tip width (m, LOD-scaled)
+    vec4 style2; // ADR-0998 LOD fade: x end of the kept prefix (strands, fractional), y band (0 = none)
+    vec4 style3; // unused
+} u;
+
+vec4 nlerp(vec4 a, vec4 b, float t) {
+    if (dot(a, b) < 0.0) b = -b;
+    vec4 q = mix(a, b, t);
+    float l = length(q);
+    return l > 0.0 ? q / l : vec4(0.0, 0.0, 0.0, 1.0);
+}
+
+vec3 rotate(vec4 q, vec3 v) {
+    vec3 t = cross(q.xyz, v) * 2.0;
+    return v + t * q.w + cross(q.xyz, t);
+}
+
+void main() {
+    uint s = gl_GlobalInvocationID.x;
+    if (s >= u.base.w) return;
+    uint pts = u.meta.y;
+    uint o = u.base.x + s * (pts + 1u);
+    if (s >= u.meta.x) { // padding of the last chunk: zero-width strands
+        for (uint j = 0u; j <= pts; ++j) points[o + j] = vec4(0.0);
+        return;
+    }
+    uint per_guide = u.meta.z, full_pts = u.meta.w, full = full_pts - 1u;
+    uvec4 h0 = floatBitsToUint(records[s * 3u]);
+    vec4 h1 = records[s * 3u + 1u];
+    vec3 color = records[s * 3u + 2u].xyz;
+    uint rp = h0.w;
+    float fade = u.style2.y > 0.0 ? clamp((u.style2.x - float(s)) / u.style2.y, 0.0, 1.0) : 1.0;
+    float wid = h1.w * fade;
+    uint cursor[3] = uint[3](0u, 0u, 0u);
+    uint gidx[3] = uint[3](h0.x, h0.y, h0.z);
+    float wts[3] = float[3](h1.x, h1.y, h1.z);
+    for (uint j = 0u; j < pts; ++j) {
+        float uu = float(j) / float(pts - 1u);
+        float x = float(j) * float(full) / float(pts - 1u);
+        uint xi = min(uint(x), full - 1u);
+        float xt = x - float(xi);
+        vec4 r0 = records[rp + xi], r1 = records[rp + xi + 1u];
+        vec3 pr = mix(r0.xyz, r1.xyz, xt);
+        float a = r0.w + (r1.w - r0.w) * xt;
+        vec3 p = vec3(0.0);
+        for (uint k = 0u; k < 3u; ++k) {
+            float w = wts[k];
+            if (w == 0.0) continue;
+            uint b = u.base.y + gidx[k] * per_guide * 3u;
+            uint m = cursor[k];
+            while (m + 2u < per_guide && knots[b + (m + 1u) * 3u].w < a) ++m;
+            cursor[k] = m;
+            uint m1 = min(m + 1u, per_guide - 1u);
+            vec4 k0 = knots[b + m * 3u], k1 = knots[b + m1 * 3u];
+            float span = k1.w - k0.w;
+            float t = span > 1e-9 ? clamp((a - k0.w) / span, 0.0, 1.0) : 0.0;
+            bool past = a > k1.w; // past the tip: the tip point and frame carry the strand on
+            vec3 rest0 = knots[b + m * 3u + 2u].xyz, rest1 = knots[b + m1 * 3u + 2u].xyz;
+            vec3 gr = past ? rest1 : mix(rest0, rest1, t);
+            vec3 gc = past ? k1.xyz : mix(k0.xyz, k1.xyz, t);
+            vec4 q = nlerp(knots[b + m * 3u + 1u], knots[b + m1 * 3u + 1u], past ? 1.0 : t);
+            p += (gc + rotate(q, pr - gr)) * w;
+        }
+        float taper = u.style1.y + (u.style1.z - u.style1.y) * uu;
+        points[o + j] = vec4(p, taper * wid);
+    }
+    points[o + pts] = vec4(color, 1.0);
+}

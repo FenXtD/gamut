@@ -1668,7 +1668,34 @@ bool SceneRenderer::strand_deform_supported() {
     return true;
 }
 
+bool SceneRenderer::strand_authored_supported() {
+    if (strand_authored_) return true;
+    if (strand_authored_failed_ || !strand_deform_supported()) return false;
+    auto pl = create_builtin_compute_pipeline(ctx_.device(), "strand_authored.comp");
+    if (!pl) {
+        GAMUT_LOG_WARN("render", "GPU authored strands unavailable, they deform on the CPU: {}", pl.error().message);
+        strand_authored_failed_ = true;
+        return false;
+    }
+    strand_authored_ = *pl;
+    return true;
+}
+
 bool SceneRenderer::submit_strand_deform(const StrandDeform& job) {
+    if (job.authored_points > 0) {
+        // ADR-2307: authored strands, carried by their guides' knots.
+        if (!job.records || !job.output || job.strands == 0 || job.points < 2 || job.points > kMaxStrandPoints ||
+            job.authored_points < 2 || job.per_guide == 0 || job.output_offset % 4 != 0 || job.knots.empty() ||
+            job.knots.size() % (std::size_t{job.per_guide} * 3) != 0)
+            return false;
+        if (!strand_authored_supported()) return false;
+        StrandDeformJob j{job, static_cast<std::uint32_t>(strand_guides_.size())};
+        j.job.knots = {};
+        j.job.guides = {};
+        strand_guides_.insert(strand_guides_.end(), job.knots.begin(), job.knots.end());
+        strand_jobs_.push_back(j);
+        return true;
+    }
     if (!job.records || !job.output || job.strands == 0 || job.points < 2 || job.points > kMaxStrandPoints || job.per_guide == 0 ||
         job.segments == 0 || job.output_offset % 4 != 0 || job.guides.empty() || job.guides.size() % job.per_guide != 0)
         return false;
@@ -2115,6 +2142,7 @@ SceneRenderer::~SceneRenderer() {
     gpu_particle_states_.clear();
     if (particle_sim_) d.destroy(particle_sim_);
     if (strand_deform_) d.destroy(strand_deform_);
+    if (strand_authored_) d.destroy(strand_authored_);
     if (hair_opacity_pipeline_) d.destroy(hair_opacity_pipeline_);
     for (auto pl : {hair_front_pipeline_, hair_coverage_pipeline_, hair_accum_pipeline_})
         if (pl) d.destroy(pl);
@@ -4631,7 +4659,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             const StrandDeform& j = sj.job;
             const std::uint32_t chunks = strand_chunks(j.strands);
             StrandDeformUniforms u{};
-            u.meta = {j.strands, j.points, j.per_guide, j.segments};
+            u.meta = {j.strands, j.points, j.per_guide, j.authored_points > 0 ? j.authored_points : j.segments};
             u.base = {j.output_offset, sj.guide_first, 0u, chunks * kStrandChunkStrands};
             u.style0 = j.style0;
             u.style1 = j.style1;
@@ -4640,7 +4668,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             const rhi::BufferHandle strand_rw[] = {j.output};
             rhi::ComputePass cp = cmd.begin_compute_pass(strand_rw);
             if (!cp.active()) continue;
-            cp.bind_pipeline(strand_deform_);
+            cp.bind_pipeline(j.authored_points > 0 ? strand_authored_ : strand_deform_);
             cp.bind_storage_buffer(0, strand_guide_buffer_);
             cp.bind_storage_buffer(1, j.records);
             cmd.push_uniforms(rhi::ShaderStage::Compute, 0, u);
