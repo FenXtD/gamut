@@ -503,6 +503,15 @@ add_test(NAME gamut_cli_groom_import
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/groom_import_smoke.cmake)
 set_tests_properties(gamut_cli_groom_import PROPERTIES LABELS "cli")
 
+# `gamut groom-fit` (ADR-2309): a groom fitted between two checked-in head meshes. No GPU needed.
+add_test(NAME gamut_cli_groom_fit
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/data/groom
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_groom_fit
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/groom_fit_smoke.cmake)
+set_tests_properties(gamut_cli_groom_fit PROPERTIES LABELS "cli")
+
 # `gamut sprites pack|import` (ADR-0496) on checked-in fixtures. No GPU needed.
 add_test(NAME gamut_cli_sprites
     COMMAND ${CMAKE_COMMAND}

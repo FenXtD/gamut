@@ -23,6 +23,8 @@
 #include "gamut/core/log.hpp"
 #include "gamut/core/json.hpp"
 #include "gamut/groom/alembic.hpp"
+#include "gamut/groom/component.hpp"
+#include "gamut/groom/fit.hpp"
 #include "gamut/groom/mimic.hpp"
 #include "gamut/core/pack.hpp"
 #include "gamut/core/text_search.hpp"
@@ -163,6 +165,7 @@ constexpr const char* kUsage =
     "  diagnose [project] --out FILE.zip [--no-logs] [--keep-paths] ...  bundle crash reports, logs and checks\n"
     "  prefab <project> <model> --out P.vprefab [--name N] [--clip C] [--character]  a prefab of an imported model\n"
     "  groom-import <file.abc> --out G.vgroom [--scale S] [--segments N] [--strands-per-guide N] [--name NAME]  an Alembic groom as .vgroom\n"
+    "  groom-fit <G.vgroom> --source A.obj --target B.obj --out F.vgroom [--landmarks L.json] [--scale S]  a groom fitted to another head\n"
     "  terrain <project> --out T.vterrain [--resolution N] [--size x,y,z] [--heightmap F | --flat H | noise options] [--ops OPS.json] [--no-paint]  a terrain\n"
     "  character-check <model|mannequin_m> [--json] [--any-joints] check a model can stand in for a starter character\n"
     "  body [params.txt] --out BODY.glb [--preset P] [--set id=v,...] [--sex S] [--height CM] [--pose P] [--expression E] [--list]  Gamut Anatomy body (ADR-0600)\n"
@@ -1596,6 +1599,108 @@ int cmd_groom_import(const std::vector<std::string>& a) {
     } else {
         std::printf("%s: %zu layers, %zu guides, %zu strands from %u curves (%u marked as guides, %u skipped)\n", out.string().c_str(),
                     g->layers.size(), guides, strands, rep.curves, rep.file_guides, rep.skipped);
+    }
+    return 0;
+}
+
+// `gamut groom-fit` (ADR-2309): a .vgroom authored on one head carried onto another head with
+// groom::fit_groom (ADR-2305). Heads of the same topology pair vertex with vertex; others need
+// landmark pairs in a JSON file {"source": [[x,y,z]...], "target": [[x,y,z]...]}.
+int cmd_groom_fit(const std::vector<std::string>& a) {
+    cli::Parser p("gamut groom-fit", "Fit a .vgroom authored on one head mesh onto another");
+    p.positional("groom", "the .vgroom to fit", true)
+        .option("source", "OBJ of the head the groom was authored on")
+        .option("target", "OBJ of the head to fit it to")
+        .option("out", "the .vgroom to write")
+        .option("landmarks", "JSON landmark pairs, for heads of different topology")
+        .option("scale", "OBJ units to metres (both meshes)", "1")
+        .option("samples", "RBF centres, at most (4..2048)", "256")
+        .option("smoothing", "regularisation; 0 interpolates the centres exactly", "0")
+        .flag("json", "print a JSON summary");
+    if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
+    if (auto st = p.parse(a); !st) return error(st.error().message + "\n" + p.help());
+    for (const char* need : {"source", "target", "out"})
+        if (!p.has(need)) return error(std::format("--{} is required\n{}", need, p.help()));
+    const fs::Path out(p.get("out"));
+    if (out.extension() != ".vgroom") return error("--out must end in .vgroom");
+    const auto number = [&](const char* name, float& v) {
+        const std::string t = p.get(name);
+        char* e = nullptr;
+        const float f = std::strtof(t.c_str(), &e);
+        if (t.empty() || e != t.c_str() + t.size() || !std::isfinite(f)) return false;
+        v = f;
+        return true;
+    };
+    float scale = 1, samples = 256, smoothing = 0;
+    if (!number("scale", scale) || !(scale > 0)) return error("--scale must be a positive number");
+    if (!number("samples", samples) || samples < 4 || samples > 2048) return error("--samples must be 4..2048");
+    if (!number("smoothing", smoothing) || smoothing < 0) return error("--smoothing must be 0 or more");
+    const auto load_head = [&](const char* opt, groom::Surface& out_s) -> std::string {
+        const std::string file = p.get(opt);
+        auto text = fs::read_text(fs::Path(file));
+        if (!text) return std::format("--{} {}: {}", opt, file, text.error().message);
+        anatomy::mimic::ConformMesh mesh;
+        std::string why;
+        if (!anatomy::mimic::read_obj(*text, mesh, why)) return std::format("--{} {}: {}", opt, file, why);
+        if (mesh.indices.empty()) return std::format("--{} {}: no triangles", opt, file);
+        out_s.positions.reserve(mesh.positions.size());
+        for (const math::Vec3& v : mesh.positions) out_s.positions.push_back(v * scale);
+        out_s.indices = std::move(mesh.indices);
+        return {};
+    };
+    groom::Surface source, target;
+    if (auto why = load_head("source", source); !why.empty()) return error(why);
+    if (auto why = load_head("target", target); !why.empty()) return error(why);
+    std::vector<math::Vec3> from_marks, to_marks;
+    if (p.has("landmarks")) {
+        auto text = fs::read_text(fs::Path(p.get("landmarks")));
+        if (!text) return error(std::format("--landmarks: {}", text.error().message));
+        auto doc = json::parse(*text);
+        if (!doc) return error(std::format("--landmarks: {}", doc.error().message));
+        const auto points = [&](const char* key, std::vector<math::Vec3>& v) {
+            const json::Value* list = doc->find(key);
+            if (!list || !list->is_array()) return false;
+            for (const json::Value& e : list->as_array()) {
+                if (!e.is_array() || e.size() != 3) return false;
+                const math::Vec3 q{e[0].as_float(NAN), e[1].as_float(NAN), e[2].as_float(NAN)};
+                if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return false;
+                v.push_back(q * scale);
+            }
+            return true;
+        };
+        if (!points("source", from_marks) || !points("target", to_marks))
+            return error("--landmarks needs \"source\" and \"target\" arrays of [x, y, z] points");
+        if (from_marks.size() != to_marks.size()) return error("--landmarks: \"source\" and \"target\" differ in length");
+    }
+    const fs::Path in(p.get("groom"));
+    auto text = fs::read_text(in);
+    if (!text) return error(std::format("{}: {}", in.string(), text.error().message));
+    auto g = groom::parse_groom(*text);
+    if (!g) return error(std::format("{}: {}", in.string(), g.error().message));
+    groom::FitOptions opt;
+    opt.samples = static_cast<std::uint32_t>(samples);
+    opt.smoothing = smoothing;
+    opt.source_landmarks = from_marks;
+    opt.target_landmarks = to_marks;
+    groom::FitReport rep;
+    auto fitted = groom::fit_groom(*g, source, target, opt, &rep);
+    if (!fitted) return error(std::format("{}: {}", in.string(), fitted.error().message));
+    if (out.has_parent_path()) std::filesystem::create_directories(out.parent_path());
+    if (auto st = fs::write_text_atomic(out, json::stringify(groom::to_json(*fitted))); !st) return error(st.error().message);
+    if (p.has("json")) {
+        json::Value o = json::Value::object();
+        o.set("out", out.string());
+        o.set("same_topology", rep.same_topology);
+        o.set("centres", static_cast<std::int64_t>(rep.centres));
+        o.set("max_centre_error", static_cast<double>(rep.max_centre_error));
+        o.set("max_root_offset", static_cast<double>(rep.max_root_offset));
+        o.set("guides", static_cast<std::int64_t>(rep.guides));
+        o.set("strands", static_cast<std::int64_t>(rep.authored_strands));
+        std::printf("%s\n", json::stringify(o).c_str());
+    } else {
+        std::printf("%s: %u guides and %u strands fitted (%s, %u centres, max centre error %.2f mm, max root offset %.2f mm)\n",
+                    out.string().c_str(), rep.guides, rep.authored_strands, rep.same_topology ? "same topology" : "landmarks",
+                    rep.centres, rep.max_centre_error * 1000.0, rep.max_root_offset * 1000.0);
     }
     return 0;
 }
@@ -4567,6 +4672,7 @@ int main(int argc, char** argv) {
     if (cmd == "script-api") return cmd_script_api(args);
     if (cmd == "prefab") return cmd_prefab(args);
     if (cmd == "groom-import") return cmd_groom_import(args);
+    if (cmd == "groom-fit") return cmd_groom_fit(args);
     if (cmd == "terrain") return cmd_terrain(args);
     if (cmd == "character-check") return cmd_character_check(args);
     if (cmd == "body") return cmd_body(args);

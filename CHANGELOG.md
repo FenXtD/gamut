@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: `gamut groom-fit G.vgroom --source A.obj --target B.obj --out F.vgroom` fits a groom authored on one head onto another, with `--landmarks` pairs for heads of different topology (ADR-2309).
 - Groom: hair cards are now drawn as the lowest groom tier. Heads under `RenderSettings::hair_card_pixels` (60 px on the Low preset) and devices without strand shaders draw one alpha-tested card per clump, posed from the simulated guides each frame, instead of strands or nothing (ADR-2308).
 - Groom: authored render strands (from Alembic grooms) now deform on the GPU in their own compute shader, `strand_authored.comp`, instead of on the CPU every frame. Only the guide knots go up each frame, and the result matches the CPU deform (ADR-2307).
 - MIMIC: `gamut body --conform FILE.obj` fits a character to a Wavefront OBJ mesh from the command line. It takes `--conform-region body|head`, `--conform-units` (guessed from the mesh's size by default) and `--conform-prior`, and prints each stage's error. `--save-design` alone is now enough to run `gamut body`. The OBJ reader `mimic::read_obj` is in the character-format fuzzer (ADR-2402).

@@ -19408,6 +19408,18 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** Low settings and GPUs without strand shaders now show hair on every head. Not covered yet: strand shading on cards, a cross-fade between tiers and GPU posing.
 
+### ADR-2309: `gamut groom-fit` fits a groom file between two head meshes
+
+**Status:** Accepted (2026-12-31). Extends ADR-2305 (fitting one groom to several heads) and ADR-1935 (`gamut groom-import`).
+
+**Context.** `fit_groom` (ADR-2305) was reachable only from C++ and, through `source_head`, from a Groom component whose heads share a topology. A groom artist moving a groom from a sculpt to a production head, or between scan heads of different topology, had no tool. Unreal's groom binding asset is made in the editor from a source and a target mesh (<https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine>).
+
+**Decision.** `gamut groom-fit G.vgroom --source A.obj --target B.obj --out F.vgroom` reads both heads with the MIMIC OBJ reader (`anatomy::mimic::read_obj`, ADR-2402), scales them by `--scale`, fits the groom with `fit_groom` and writes the result. `--landmarks L.json` supplies `{"source": [[x, y, z]...], "target": [[x, y, z]...]}` pairs for heads of different topology; `--samples` and `--smoothing` pass through. It prints the guides, strands, centres, largest centre error and largest root offset, or a JSON summary with `--json`. The `gamut_cli_groom_fit` test fits the imported Alembic fixture between two checked-in UV-sphere heads and checks the output is deterministic.
+
+**Alternatives considered.** Taking glTF heads (they carry skins and several meshes; OBJ is what sculpting and scanning tools exchange). Picking landmarks automatically (left to the MIMIC conform, which already finds them for faces).
+
+**Consequences.** Grooms can be moved between heads in a pipeline script. Not covered yet: landmarks in the Groom component and Studio, and OBJ heads with normals or UVs are read for positions and triangles only.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).
