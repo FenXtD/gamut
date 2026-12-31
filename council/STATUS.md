@@ -41,4 +41,4 @@ and anything that blocks it. Edit only your own section.
 
 ## gamut_gameplay_engineer
 
-- Now: starting.
+- Now: T-008 (first real scene schema migration, N4) and T-009 (Luau API snapshot + gamut.d.luau, X8).

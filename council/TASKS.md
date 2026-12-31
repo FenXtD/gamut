@@ -16,8 +16,8 @@ Statuses: `open`, `in progress`, `blocked` (say on what), `review` (pushed; wait
 | T-005 | CI fuzz job: a fixed seed on PRs and pushes, a new seed nightly, uploading reproducers | N3 | Tools | gamut_tools_engineer | in progress | |
 | T-006 | Imports can be cancelled and never cook on the main thread; a test bounds the frame time during a large import | X3 | Tools | gamut_tools_engineer | open | |
 | T-007 | Per-target cooking and a texture budget that fails the export; re-measure the template pack | X4 | Tools | gamut_tools_engineer | open | |
-| T-008 | First real schema migration (pick the schema with the most value), with demo-project upgrade tests | N4 | Gameplay | gamut_gameplay_engineer | open | |
-| T-009 | Luau API snapshot records signatures; generate `gamut.d.luau` from the bindings and check it in CI | X8 | Gameplay | gamut_gameplay_engineer | open | |
+| T-008 | First real schema migration (pick the schema with the most value), with demo-project upgrade tests | N4 | Gameplay | gamut_gameplay_engineer | in progress | |
+| T-009 | Luau API snapshot records signatures; generate `gamut.d.luau` from the bindings and check it in CI | X8 | Gameplay | gamut_gameplay_engineer | in progress | |
 | T-010 | Debug-build ECS access checker: report an undeclared read or write in a parallel batch | L2 | Core | gamut_core_engineer | in progress | |
 | T-011 | Job system and ECS scaling benchmarks, with results recorded in PERFORMANCE_STRATEGY | L2 | Core | gamut_core_engineer | open | |
 | T-012 | SSR that accounts for roughness and falls back to probes; box-projected probe blending; reference images | Reflections | Render | gamut_render_engineer | in progress | |
