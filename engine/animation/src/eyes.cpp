@@ -249,6 +249,14 @@ void scan(Scene& scene, AnimationSystem& sys, Entity root, const EyesComponent& 
         if (!scene.world().has<MorphWeightsComponent>(e) && !parent.is_null() && scene.world().has<MorphWeightsComponent>(parent) &&
             !scene.world().has<scene::MeshRendererComponent>(parent))
             m.holder = parent;
+        // Issue #38 (ADR-2416): sibling primitives of one glTF mesh share their parent's weights;
+        // drive a shared holder once (see expression.cpp's scan).
+        if (const auto same = std::find_if(st.lids.begin(), st.lids.end(), [&](const LidMesh& o) { return o.holder == m.holder; });
+            same != st.lids.end()) {
+            for (const auto& t : m.targets)
+                if (std::find(same->targets.begin(), same->targets.end(), t) == same->targets.end()) same->targets.push_back(t);
+            continue;
+        }
         st.lids.push_back(std::move(m));
     }
     st.model = set ? scene.world().get<AnimatorComponent>(root)->model : Uuid{};

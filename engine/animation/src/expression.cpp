@@ -380,6 +380,18 @@ void scan(Scene& scene, AnimationSystem& sys, Entity root, ExpressionState& st) 
         if (!scene.world().has<MorphWeightsComponent>(e) && !parent.is_null() && scene.world().has<MorphWeightsComponent>(parent) &&
             !scene.world().has<scene::MeshRendererComponent>(parent))
             m.holder = parent;
+        // Issue #38 (ADR-2416): the primitives of one glTF mesh are sibling entities that share
+        // their parent's morph weights (the importer gives each primitive a child, and the
+        // Animator's weight channels land on the parent). Driving each of them would add every
+        // channel once per primitive (15 times on a MIMIC body, saturating the face), so a holder
+        // already driven only gains the targets it does not have yet.
+        if (const auto same = std::find_if(st.meshes.begin(), st.meshes.end(), [&](const ExprMesh& o) { return o.holder == m.holder; });
+            same != st.meshes.end()) {
+            for (const FaceTarget& t : m.targets)
+                if (std::none_of(same->targets.begin(), same->targets.end(), [&](const FaceTarget& o) { return o.index == t.index && o.ch == t.ch; }))
+                    same->targets.push_back(t);
+            continue;
+        }
         st.meshes.push_back(std::move(m));
     }
     const auto* a = scene.world().get<AnimatorComponent>(root);

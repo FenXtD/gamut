@@ -579,6 +579,9 @@ void scan(Scene& scene, AnimationSystem& sys, Entity root, const LipSyncComponen
         if (!scene.world().has<MorphWeightsComponent>(e) && parent != Entity{} && scene.world().has<MorphWeightsComponent>(parent) &&
             !scene.world().has<scene::MeshRendererComponent>(parent))
             fm.holder = parent;
+        // Issue #38 (ADR-2416): sibling primitives of one glTF mesh share their parent's weights;
+        // drive a shared holder once (see expression.cpp's scan).
+        if (std::any_of(st.faces.begin(), st.faces.end(), [&](const FaceMesh& o) { return o.holder == fm.holder; })) continue;
         st.faces.push_back(std::move(fm));
     }
     const Entity jaw = find_named(scene, root, c.jaw_bone);

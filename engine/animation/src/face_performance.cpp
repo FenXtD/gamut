@@ -88,6 +88,15 @@ void scan(Scene& scene, AnimationSystem& sys, Entity root, FacePerformanceState&
         if (!scene.world().has<MorphWeightsComponent>(e) && !parent.is_null() && scene.world().has<MorphWeightsComponent>(parent) &&
             !scene.world().has<scene::MeshRendererComponent>(parent))
             m.holder = parent;
+        // Issue #38 (ADR-2416): sibling primitives of one glTF mesh share their parent's weights;
+        // drive a shared holder once (see expression.cpp's scan).
+        if (const auto same = std::find_if(st.meshes.begin(), st.meshes.end(), [&](const PerfMesh& o) { return o.holder == m.holder; });
+            same != st.meshes.end()) {
+            for (const PerfTarget& t : m.targets)
+                if (std::none_of(same->targets.begin(), same->targets.end(), [&](const PerfTarget& o) { return o.index == t.index; }))
+                    same->targets.push_back(t);
+            continue;
+        }
         st.meshes.push_back(std::move(m));
     }
     const auto* a = scene.world().get<AnimatorComponent>(root);

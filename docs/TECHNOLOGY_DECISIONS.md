@@ -19564,3 +19564,18 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Consequences.** A scan or sculpt becomes a MIMIC character from the command line, and the result is a `.gbody` that the Creator opens. Not covered yet: GLB and FBX input, a Creator button, and the limits of ADR-2401 (A or T pose, shape only, no residual layer).
 
 **Evidence (local, Release, GCC, 2-core sandbox).** `tests/anatomy/mimic_conform_tests.cpp` gains two cases. In the first, an OBJ with a quad, slash references, negative indices, comments, CRLF and a continued line reads as three triangles, and eight malformed files fail with a message and an empty mesh. In the second, units are guessed right for bodies in metres, inches, centimetres and millimetres and for heads in centimetres and metres. The body case now reads its scan as OBJ text (slash and negative references) with guessed units, conforms it, and reads the written `.gbody` back: the round-tripped character lies 1.5 mm from the scan, the same as the direct result. `tools/cli/main.cpp` was compiled with the build's GCC flags (`-Wall -Wextra -Wpedantic -Wshadow=local -Werror`, syntax only); the full `gamut` binary was not built locally (2-core sandbox), so the command itself first runs in CI.
+
+### ADR-2416: Face drivers write each shared morph weight holder once
+
+**Status:** Accepted (2026-12-31). Issue #38.
+
+**Context.** `instantiate_model` makes one child entity per primitive of a multi-primitive glTF mesh, and the Animator puts the MorphWeightsComponent on their parent. MIMIC's GLB is one mesh with about fifteen primitives (skin, mouth bag, teeth, tongue, eyes, lashes and so on), so Expression, eye-lid, lip sync and face performance each found fifteen meshes that resolved to the same weight holder. Expression adds its channels onto the holder (`weight = clamp01(weight + v)`), so every channel was added about fifteen times a frame: any emotion saturated its shapes and pulled the lips and cheeks through the mouth interior, which is the torn face in #38. The ADR-1366 face rig tests built a single-mesh rig, so they never saw it.
+
+**Decision.**
+- `scan` in Expression, eyes, lip sync and face performance merges meshes that share a weight holder: targets are joined by morph index (and channel), so a holder is written once per frame whatever the primitive count. Lip sync skips a face mesh whose holder it already drives.
+- `tests/anatomy/mimic_expression_clean_tests.cpp` drives every emotion at 0.25, 0.5, 0.75 and 1 on the mean, average female and average male MIMIC bodies and measures the mouth: a cavity vertex is exposed when a ray along +Z from it misses the skin and it lies outside the lip opening, and a mouth triangle is folded when its normal turns over. Rest must be 0 and 0; an emotion may expose at most 1 % of the cavity vertices and fold at most 0.8 % of the mouth triangles (the base shapes fold a few lip-corner slivers on their own: `mouthSmile` at 0.36 folds 5 to 7 of about 5000). The saturated happy face of #38 must exceed the limits, so the measure is shown to see the defect.
+- A second case checks that a fifteen-primitive rig and a single-mesh rig produce the same weights.
+
+**Consequences.** Faces on multi-primitive models are driven at their authored strength; projects that raised intensities to compensate for nothing will see no change, because the stacking only ever made weights larger. Measured worst case after the fix: 4 of 419 cavity vertices exposed and 37 of 5166 mouth triangles folded (average female, happy and amused at 1).
+
+**Evidence.** `gamut_mimic_face_rig_tests`: "every emotion keeps the mouth interior inside the skin on MIMIC faces" and "primitives sharing one weight holder are driven once".

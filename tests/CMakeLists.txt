@@ -834,7 +834,7 @@ if(_anatomy_stub)
 endif()
 # MIMIC face rig contract (M4, ADR-0730): the engine's face layers drive a generated body.
 gamut_add_test(gamut_mimic_face_rig_tests
-    SOURCES anatomy/mimic_face_rig_tests.cpp
+    SOURCES anatomy/mimic_face_rig_tests.cpp anatomy/mimic_expression_clean_tests.cpp
     DEPS GAMUT::Anatomy GAMUT::Animation
     LABELS anatomy)
 # MIMIC export round trip (M8) through the engine's own glTF importer.
