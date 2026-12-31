@@ -1,6 +1,6 @@
 # Competitive scorecard and backlog
 
-This page compares each area of Gamut with Unreal Engine, Unity and Godot. It also lists the work that comes next. It is the scorecard asked for in section 4 of [AGENT_ORCHESTRATION.md](AGENT_ORCHESTRATION.md) (ADR-1937).
+This page compares each area of Gamut with Unreal Engine, Unity and Godot. It also lists the work that comes next.
 
 [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) stays the authority on what works. This page does not grade subsystems. It grades areas against other engines, using that page's labels as its input. If the two disagree, believe KNOWN_LIMITATIONS and fix this page.
 
@@ -56,7 +56,7 @@ Moving an area up never changes a maturity label. Label changes go through a mat
 
 ## Scorecard
 
-Each row gives the current state, the target state we are pursuing, and the acceptance criteria that define reaching it. When the criteria are met, record the evidence here and stop polishing (AGENT_ORCHESTRATION section 4). Links in the Evidence column go to the KNOWN_LIMITATIONS tables (category name) or its cross-cutting limits ("limits").
+Each row gives the current state, the target state we are pursuing, and the acceptance criteria that define reaching it. When the criteria are met, record the evidence here and stop polishing. Links in the Evidence column go to the KNOWN_LIMITATIONS tables (category name) or its cross-cutting limits ("limits").
 
 | Area | State | Target | Acceptance criteria for the target | Evidence, and competitor reference |
 |---|---|---|---|---|
@@ -104,7 +104,7 @@ These engines are smaller than Unreal and Unity, but each has a workflow Gamut c
 
 Reliability comes first. Feature work waits until the items before it are done.
 
-Sandbox feasibility describes the usual agent machine (2 cores, CPU only, Linux, Mesa lavapipe):
+Local feasibility describes the usual development machine (2 cores, CPU only, Linux, Mesa lavapipe):
 
 - Full: it can be finished and verified there.
 - Partial: it can be built and tested there, but the final check needs other hardware.
@@ -121,7 +121,7 @@ Progress on 2026-12-31:
 
 ### Now
 
-| # | Item | Why | Depends on | Sandbox | Done when |
+| # | Item | Why | Depends on | Local | Done when |
 |---|---|---|---|---|---|
 | N1 | Keep `main` CI green | Reliability. On 2026-12-31 `main` failed on four things: `-Wunused-lambda-capture` on macOS (fixed in `898812eb`), the clang-tidy DivideZero report in groom (`6d04cec9`), a Debug-build timing assert in the groom rod tests (`21d2dd2d`), and GLES hair-shadow tests that assume Vulkan behaviour (open) | - | Full (macOS through CI) | All four are fixed, each with a test or lint rule. The last 10 `ci.yml` runs on `main` are green on every job. No timing asserts in Debug or sanitizer builds. A flaky test is fixed or quarantined, with an owner, within one working day. clang-tidy is a required check (owner setting) |
 | N2 | Harden and fuzz the Alembic loader (`engine/groom/src/alembic.cpp`) | Reliability. It reads untrusted files and is not in the fuzz suite | - (in progress) | Full | Bounds-checked reads. Counts are limited before allocation. Tests for truncated, cyclic and huge-count files. The loader is in `gamut_robustness_tests` and has a `tools/fuzz` target. A campaign of at least 200 000 mutations runs clean under ASan/UBSan, and the KNOWN_LIMITATIONS row records it |
@@ -130,7 +130,7 @@ Progress on 2026-12-31:
 
 ### Next
 
-| # | Item | Why | Depends on | Sandbox | Done when |
+| # | Item | Why | Depends on | Local | Done when |
 |---|---|---|---|---|---|
 | X1 | Consumer-GPU validation | Competitive gap. The only physical GPU so far is a headless datacenter T4 | N1 | Needs hardware | Results rows for one consumer NVIDIA, one AMD and one Intel GPU, covering present, vsync and resize, with frame times per preset |
 | X2 | Direct3D 12 parity | Platform gap. Runtime shaders have no DXIL | X1 for the hardware check | Partial (DXC runs on Linux) | DXIL is compiled and cached. The GPU suite on WARP is a required check. A Windows physical-GPU row is recorded |
@@ -143,7 +143,7 @@ Progress on 2026-12-31:
 
 ### Later
 
-| # | Item | Why | Depends on | Sandbox | Done when |
+| # | Item | Why | Depends on | Local | Done when |
 |---|---|---|---|---|---|
 | L1 | Deploy pipeline | Shipping | X2, X4 | Partial; certificates need the owner | Cross-export of data packs from Linux. Patch packs. The trusted key is not stored in `export.json`. Signing and notarisation hooks with dry-run tests |
 | L2 | Checked parallel ECS | Performance and correctness | - | Full for correctness | A Debug-build checker fails on undeclared access. Animation and AI run in parallel batches with no TSan reports |

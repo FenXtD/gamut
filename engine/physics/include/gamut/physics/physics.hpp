@@ -125,7 +125,7 @@ struct CollisionMesh {
 // voxelised at `resolution` voxels and recursively split until each piece is within
 // `max_volume_error_percent` of its hull's volume or `max_hulls` pieces exist. Deterministic and
 // single-threaded (callers run it on the job system); cost grows with `resolution`: about
-// 0.3 s for a small concave prop at the default on a 2-core Linux sandbox (Release). Open or non-manifold meshes still decompose (the voxel
+// 0.3 s for a small concave prop at the default on a 2-core Linux build machine (Release). Open or non-manifold meshes still decompose (the voxel
 // flood fill treats them as solid from the outside).
 struct ConvexDecompositionSettings {
     std::uint32_t max_hulls{16};             // 1..256

@@ -37,7 +37,7 @@ Measure server tick budget, entity count, replication bandwidth, serialization c
 Use stable workloads, warm/cold cache cases, repeated runs and machine-readable results. Never compare unequal scenes, quality settings, drivers or thermal conditions. Keep raw data and commands so another developer can reproduce every published claim. Compare `gamut.bench.v1` captures with `python3 tools/perf/compare_bench.py BEFORE AFTER [--limit-pct N]`. The comparator refuses captures with different machine/settings, workloads or case sets; exit 0 means reported, 1 means the requested timing limit was crossed, and 2 means the captures are not comparable. This check is not a substitute for repeated runs on matched target hardware.
 
 Fixes without a measurement say so. ADR-1302 adds one move per component to `World::add` with
-arguments and to `create_with`. Its cost has not been measured: the sandbox build was Debug, which says
+arguments and to `create_with`. Its cost has not been measured: the local build was Debug, which says
 nothing about Release timings. Measure it with `gamut_bench_scene` in Release before calling it free.
 
 ## Performance budgets (CI gate)

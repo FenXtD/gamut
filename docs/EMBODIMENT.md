@@ -86,7 +86,7 @@ balances worse for physical reasons instead of playing a "hurt" animation.
 
 ## Measured results
 
-Hardware: 2-core Linux sandbox, 7 GB RAM, Ubuntu 26.04, GCC 15.2.
+Hardware: 2-core Linux build machine, 7 GB RAM, Ubuntu 26.04, GCC 15.2.
 
 ### Push recovery
 

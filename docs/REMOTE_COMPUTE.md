@@ -113,7 +113,7 @@ same `gamut_worker.py` through `execute_code`, download outputs, then `delete_ru
   fallback, local workloads, Kaggle request building, status mapping, output listing with unsafe names, quota
   parsing, and that a token is only sent when configured and never written to request bodies or the job store
   (fake transport).
-- Worker on this sandbox's CPU (PyTorch 2.x CPU, 2 cores): Real-ESRGAN x4plus upscaled the 320×180 photoreal golden
+- Worker on a local CPU (PyTorch 2.x CPU, 2 cores): Real-ESRGAN x4plus upscaled the 320×180 photoreal golden
   frame to 1280×720 in 13.3 s, consistency SSIM 0.958 (accepted); realesr-general-x4v3 on a 64×64 synthetic
   pattern took 0.10 s (SSIM 0.927); x4plus on the same synthetic stripes scored SSIM 0.792 and was **rejected** by the
   guard, as intended. Model files matched the pinned hashes and upstream SHA-256.

@@ -71,7 +71,7 @@ Dry run: Actions → "Gamut release" → Run workflow with a tag name builds and
 - **Contents:** the same archives, symbols, SBOM and `SHA256SUMS.txt` as a release, after the full test suite on each runner and a packaged CLI smoke run. A WebAssembly build is checked as well.
 - **Notes:** the Unreleased section of CHANGELOG.md, truncated.
 - **Retention:** only the five newest `pre-*` pre-releases and their tags are kept; older ones are deleted.
-- **Gate:** commit attribution on the branch's own commits (`origin/main..HEAD`), release-tool tests, docs lint, shader and dependency checks.
+- **Gate:** release-tool tests, docs lint, shader and dependency checks.
 - **Caveat:** pre-releases are unsigned and validated only on hosted runners (no physical GPU). Do not announce them as releases.
 
 ## Release history

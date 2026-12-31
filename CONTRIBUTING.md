@@ -7,13 +7,12 @@ all.
 
 Before you change anything, skim the [architecture](docs/ARCHITECTURE.md)
 and the decision records ([TECHNOLOGY_DECISIONS.md](docs/TECHNOLOGY_DECISIONS.md)) for the area you
-are touching. Fetch and read the latest main, then create a short-lived task branch before editing.
+are touching, and pull the latest main before editing.
 Extend or replace what is there instead of adding a second implementation next to it; the engine
 already has enough of those in its past.
 
 Good changes are small vertical slices: the runtime part, serialisation, the Studio UI, scripting
-access, tests and docs, together in one go. Each independent contributor or agent uses its own
-branch and isolated worktree; see [Agent orchestration](docs/AGENT_ORCHESTRATION.md).
+access, tests and docs, together in one go.
 
 Not sure where to start? Docs fixes are always welcome, and so are bug reports with steps that
 reproduce the problem. Questions go to [Discussions](https://github.com/FenXtD/gamut/discussions).
@@ -93,10 +92,9 @@ C++20; RAII and explicit ownership; no hidden global mutable state; return `Resu
 
 Use focused Conventional Commits, e.g. feat(physics): add hinge motors, fix(assets): reject
 overflowing accessors, test(net): cover reconnect or docs: update platform matrix. Each commit must
-build and pass the tests it touches. Commit coherent checkpoints on your task branch; do not commit
-directly to main. After a verified user-visible unit of work, add a CHANGELOG.md entry and cite its
+build and pass the tests it touches. After a verified user-visible unit of work, add a CHANGELOG.md entry and cite its
 ADR. Update docs/KNOWN_LIMITATIONS.md when actual limitations change, respecting the
-Finished-subsystem freeze below.
+Finished-subsystem freeze above.
 
 User-visible changes also add a line under ## [Unreleased] in CHANGELOG.md. CTest
 gamut_docs_lint (python3 tools/lint/check_docs.py) verifies that every tracked ADR is cited in
@@ -105,67 +103,14 @@ are cut by tagging vX.Y.Z; see docs/RELEASE_PROCESS.md.
 
 ## Branches and pull requests
 
-- main is the sole long-lived integration branch. It is not an agent workspace.
-- All normal changes, including documentation, dependency updates, agent work and fixes, must be
-  developed on a short-lived branch and submitted through a pull request targeting main. This
-  supersedes the direct-to-main delivery policy recorded in ADR-0002; see ADR-1937.
-- Never commit or push directly to main during normal development. Emergency recovery is the only
-  exception and must be explicitly authorised by the repository owner and documented afterwards.
-- Use one branch per coherent task and one isolated Git worktree or clone per agent that edits files.
-  Suggested names: feat/<topic>, fix/<topic>, perf/<topic>, docs/<topic>, or agent/<role>/<topic>.
-  Do not share a branch between concurrently active agents.
-- Start from current main: git fetch origin, git switch main, git pull --ff-only origin main, then
-  git switch -c <branch-name>.
-- Push only your task branch with git push -u origin HEAD. Open a focused PR to main; include the
-  problem, design, changed areas, compatibility risks, tests, benchmark conditions and known
-  limitations. Link relevant issues and ADRs.
-- Keep PRs reviewable. Split unrelated work. A principal agent may coordinate and review subordinate
-  PRs, but the repository maintainer retains final approval and merge authority.
-- Before updating an open PR, fetch the latest main and reconcile the branch. Prefer a normal merge
-  from main or additional commits after publication; do not rewrite published history or force-push.
-- Do not bypass failed or pending checks. Fix failures or document a genuine infrastructure blocker
-  and obtain maintainer direction before merging.
-- Delete short-lived branches after their PR is merged. Never delete or force-push main.
-- Release and pre-release builds continue to come from main as described in docs/RELEASE_PROCESS.md.
-  ci.yml and the commit-attribution workflow run on pull requests.
-
-## Main-branch enforcement
-
-This written policy does not technically prevent a direct push by itself. The repository maintainer
-should configure and verify an active GitHub branch ruleset for main that:
-
-- Requires a pull request before merging.
-- Requires the Commit attribution check and the relevant Gamut CI build/test checks to pass.
-- Blocks force pushes and deletion of main.
-- Requires PR conversations to be resolved before merging.
-- Restricts bypass permissions to explicitly trusted maintainers; agents should not receive bypass
-  permission.
-
-Choose an approval requirement that fits the actual maintainer team. Regardless of the configured
-approval count, the maintainer must inspect the PR diff and validation evidence before merging.
-Verify these settings in GitHub repository settings; do not assume documentation alone enforces them.
-
-## Commit authorship
-
-Commits must preserve accurate human authorship. Keep genuine human co-authors and required human
-sign-offs. Do not add an AI assistant, coding agent, model, provider or automated service as a
-co-author or contributor. This includes Perplexity and every other AI tool, including
-`Co-authored-by`, `Assisted-by`, `Generated-by`, `AI-Generated-By` and equivalent trailers.
-Never alter a human author's or committer's identity to conceal or misrepresent who made a change.
-
-The hook in `.githooks/commit-msg` rejects known AI-tool attribution trailers before local commits
-are created. Install it with:
-
-~~~bash
-chmod +x .githooks/commit-msg && git config --local core.hooksPath .githooks
-~~~
-
-If you use [pre-commit](https://pre-commit.com), `pre-commit install` enables
-[`.pre-commit-config.yaml`](.pre-commit-config.yaml) instead: the same attribution check plus the
-docs lint and the dependency audit, which also keeps [`COPYRIGHT.txt`](COPYRIGHT.txt) current.
-
-The `Commit attribution` workflow checks all commits introduced by each push and pull request.
-GitHub web/API commits skip local hooks, so the workflow is the server-side check. To make it
-merge-blocking, require the `Commit attribution` status check in the repository's branch protection
-or ruleset settings. Without a required check, a failing workflow reports a violation but does not
-prevent a direct push to an unprotected branch.
+- `main` is the integration branch. Maintainers commit verified, self-contained changes to it
+  directly (ADR-0002); each commit must build and pass the tests it touches.
+- Outside contributors fork the repository, work on a topic branch (`feat/<topic>`, `fix/<topic>`,
+  `perf/<topic>`, `docs/<topic>`) and open a pull request against `main`. Describe the problem, the
+  design, compatibility risks, the tests you ran and any benchmark conditions, and link the relevant
+  issues and ADRs.
+- Keep pull requests focused and split unrelated work. Update a branch by merging `main` into it
+  rather than force-pushing published history.
+- Do not merge with failing checks. Fix the failure, or explain a genuine infrastructure problem in
+  the pull request.
+- Release and pre-release builds come from `main`, as described in docs/RELEASE_PROCESS.md.

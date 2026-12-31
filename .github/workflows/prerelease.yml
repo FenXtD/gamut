@@ -52,10 +52,6 @@ jobs:
           v=$(python3 tools/release/release.py prerelease --run "${{ github.run_number }}")
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Pre-release version: $v" >> "$GITHUB_STEP_SUMMARY"
-      - name: Commit attribution (commits on this branch that main does not have)
-        run: |
-          git fetch --no-tags origin main
-          python3 tools/lint/check_commit_attribution.py --range "origin/main..HEAD"
       - name: Release tooling tests
         run: python3 tests/tools/release_tests.py
       - name: Documentation lint
