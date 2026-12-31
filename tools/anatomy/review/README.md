@@ -28,6 +28,9 @@ Developer tools for reviewing MIMIC bodies by eye. CMake does not build them, an
 - `mimic_wardrobe.cpp` (ADR-1700) dresses presets in outfit presets and counts garment vertices inside the skin per pose:
   `mimic_wardrobe OUT_DIR presets=mean outfits=casual,winter poses=a_pose,squat drape=1 dump=1` (`dump=1` writes
   `NAME.bin`/`NAME.parts` of the posed body for `render.py`). Build it like `mimic_dump`.
+  The long-garment review set (ADR-2430): `mimic_wardrobe OUT_DIR presets=average_female,average_male,slim_female,heavy_male
+  outfits=skirt,dress,dress+robe+belt poses=rest,stride,seated,t_pose correct=1 dump=1` (an outfit that is not a preset is a
+  `+`-joined list of garment names; `seated` turns both thighs 86 degrees forward).
 - `mimic_tissue.cpp` (ADR-0744) runs the soft-tissue review scenes (rest, walk, reversal, jump, face)
   under off, conservative and lively profiles: `mimic_tissue OUT_DIR [seed=N] [preset=ID] [cell=300]` writes
   `metrics.csv`, `metrics.md`, a side-view offset heat sheet `heat.ppm` and peak curves `curves.ppm`.

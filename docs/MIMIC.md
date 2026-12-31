@@ -1009,6 +1009,26 @@ diffused over its own mesh, so the cloth bridging the crease deforms as one piec
 
 ![T pose, winter and casual tops: before ADR-1702 (first and third) and after (second and fourth)](images/mimic/armpit_spikes_before_after.jpg)
 
+### Skirts, dresses and robes
+
+`wear skirt`, `wear dress` and `wear robe` (ADR-2430) hang below the hips. Their lower part is not cut
+from the skin: it is a tube of rings round the convex hull of the hips, legs and whatever is worn under
+it, so it closes the gap between the legs. `hem` places the hem as a fraction of the way from the hip
+joint to the ankle (about 0.5 at the knee, 1 at the ankle) and `flare` widens it per metre of drop.
+A dress adds a sleeveless bodice, a robe a long-sleeved one with a crossover V; `open` opens a robe's
+front, and a `belt` worn with it goes over the robe and ties it closed.
+
+```text
+wear skirt hem 0.55 flare 0.2 color 0.1 0.1 0.15
+wear dress length 1.3
+wear robe open 0.06
+wear belt width 0.05
+```
+
+The tube's front follows the thighs, so it lies over the lap when seated, its back stays mostly with
+the pelvis, and the weights in between are smoothed over the tube so a stride opens the hem without
+tearing it. The cloth stretches rather than folds: it is skinned, not simulated (see the limitations).
+
 ## Baked soft tissue
 
 `--soft-tissue` gives the character jiggle joints and bakes its breast and buttock motion into

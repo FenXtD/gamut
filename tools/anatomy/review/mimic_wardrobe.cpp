@@ -3,11 +3,15 @@
 //                [correct=0|1|2]  pose correctives: 0 none, 1 skin and garments (ADR-1701), 2 skin only
 // Dresses each preset body in each outfit, then for each pose skins the dressed body and counts the
 // garment vertices inside the skin (mimic::cloth_penetration). Prints one row per case and, with
-// dump=1, writes NAME.bin / NAME.parts for render.py (posed positions).
+// dump=1, writes NAME.bin / NAME.parts for render.py (posed positions). An outfit that is not a
+// preset is a '+'-joined list of garment names: outfits=skirt,dress,dress+robe+belt (ADR-2430).
+// Poses include "seated" (both thighs turned 86 degrees forward, the issue #36 check).
 #include "gamut/anatomy/mimic.hpp"
 
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -80,6 +84,17 @@ int main(int argc, char** argv) {
         const Body base = mm::generate(d.resolve());
         for (const std::string& of : outfits) {
             mm::Outfit o = mm::outfit_preset(of);
+            // Not a preset: garments joined by '+', each a wear line's garment name ("dress+robe+belt"), ADR-2430.
+            if (o.items.empty())
+                for (std::size_t at = 0; at <= of.size();) {
+                    const std::size_t c = std::min(of.find('+', at), of.size());
+                    const std::string_view g(of.data() + at, c - at);
+                    if (!mm::parse_outfit_line(o, "wear", std::vector<std::string_view>{g}).empty()) {
+                        o.items.clear();
+                        break;
+                    }
+                    at = c + 1;
+                }
             if (o.items.empty()) return std::fprintf(stderr, "unknown outfit %s\n", of.c_str()), 2;
             o.texture_size = 0;
             if (drape >= 0)
@@ -90,7 +105,9 @@ int main(int argc, char** argv) {
             for (const std::string& po : poses) {
                 std::vector<math::Vec3> X = b.positions, N;
                 if (po != "rest") {
-                    const auto pose = anatomy::pose(b, po);
+                    anatomy::PoseEdit seated;
+                    for (const char* j : {"UpperLeg.L", "UpperLeg.R"}) seated.turns.push_back({j, {1, 0, 0}, -86.0f});
+                    const auto pose = po == "seated" ? anatomy::pose(b, seated) : anatomy::pose(b, po);
                     if (!pose) return std::fprintf(stderr, "unknown pose %s\n", po.c_str()), 2;
                     if (correct == 0) anatomy::skin(b, *pose, X, N);
                     else {

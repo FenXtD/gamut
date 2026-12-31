@@ -541,15 +541,19 @@ bool hair_scalp(const Body& body, const HairOptions& options, HairScalp& out, fl
 // cylindrical UVs whose seams sit where real garments have them (side seam, underarm, inseam).
 // Skin that a garment covers well inside its hems is moved to a hidden "skin_hidden" part (not
 // drawn or exported), as MetaHuman's body hidden-face map does, so it cannot poke through.
-// Garments are rest-pose fitted shells: no drape simulation yet (skirts and dresses need it).
+// Skirts, dresses and robes (ADR-2430) hang as a flared tube from the waist (or, for dresses and
+// robes, overlapping a fitted bodice) to a hem anywhere down to the ankle, bridging the gap
+// between the legs; the front follows the thighs and the back the pelvis, so it opens over
+// the legs when walking and lies over the lap when seated, without a cloth simulation.
 enum class Garment : std::uint8_t {
     Briefs, Socks, AnkleSocks, Leggings,
     Tank, TShirt, LongSleeve, Sweatshirt,
     Shorts, Trousers, Jeans,
     Sneakers, Boots,
     Jacket, CropTop, Belt, Strap, Gloves, // ADR-0771
+    Skirt, Dress, Robe,                   // ADR-2430
 };
-inline constexpr std::size_t kGarmentCount = 18;
+inline constexpr std::size_t kGarmentCount = 21;
 enum class Fabric : std::uint8_t { Jersey, Cotton, Denim, Fleece, Rib, Leather, Rubber, Canvas };
 inline constexpr std::size_t kFabricCount = 8;
 struct GarmentInfo {
@@ -576,7 +580,8 @@ struct GarmentOptions {
     float length{1.0f};                     // sleeve / leg / hem length scale, 0.5 .. 1.5
     // Cut overrides (ADR-0771), unset = the garment's own cut. Heights are in torso units U
     // (Neck.y - Hips.y, about 0.59 m), measured from the hip joint; widths in metres.
-    std::optional<float> hem;    // tops: hem below the hips (negative = cropped above them)
+    std::optional<float> hem;    // tops: hem below the hips (negative = cropped above them); skirts, dresses, robes:
+                                 // hem as a fraction of the way from the hip joint to the ankle (0.1 .. 1, ADR-2430)
     std::optional<float> sleeve; // tops: sleeve end, fraction of the arm (0 = sleeveless)
     std::optional<float> neck;   // tops: front neckline drop; bottoms: waist rise (negative = low rise)
     std::optional<float> plunge; // tops: extra V-neck depth at the centre front
@@ -589,6 +594,7 @@ struct GarmentOptions {
     std::optional<float> halter; // tops: halter strap width (m); the upper edge runs level round the body at the
                                  // neckline drop (bare shoulders and back) and two straps rise to the neck (ADR-0774)
     std::optional<float> buckle; // belts: metal buckle height (m) on the centre front; straps: a slider on each (ADR-0776)
+    std::optional<float> flare;  // skirts, dresses, robes: hem widening per metre of drop (ADR-2430), 0 = straight
     std::optional<float> drape;  // tops and bottoms: drape amount (ADR-1700), 0 = the fitted shell, 1 = default slack, 2 = twice
     [[nodiscard]] bool operator==(const GarmentOptions&) const noexcept = default;
 };
@@ -617,6 +623,7 @@ struct DressStats {
     float ground_mm{0};            // how far shoe soles reach below the floor (Y = 0)
     std::uint32_t draped{0};       // garments given a drape settle (ADR-1700)
     float drape_max_mm{0};         // furthest a draped vertex moved from the fitted shell
+    std::uint32_t long_hems{0};    // skirts, dresses and robes given a hanging tube (ADR-2430)
     double ms{0};
 };
 // Adds one "cloth_<name>" part per garment (shoes add "cloth_<name>_sole"), their fabric maps and

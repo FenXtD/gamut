@@ -365,3 +365,151 @@ TEST_CASE("MIMIC wardrobe: tops raise their arms without armpit spikes (ADR-1702
         CHECK(mimic::cloth_penetration(b, X).inside < 40); // before ADR-1702: 89 (casual), 99 (winter)
     }
 }
+
+TEST_CASE("MIMIC wardrobe: skirts, dresses and robes hang as one closed tube that follows walking, sitting and a T-pose (ADR-2430)") {
+    // The poses the issue names: walking, seated on a chair (thighs forward), arms out.
+    anatomy::PoseEdit seated;
+    for (const char* j : {"UpperLeg.L", "UpperLeg.R"}) seated.turns.push_back({j, {1, 0, 0}, -86.0f});
+    const auto check_garment = [&](std::string_view preset, mimic::Garment g, std::string_view part_name) {
+        const mimic::Preset* p = mimic::find_preset(preset);
+        REQUIRE(p != nullptr);
+        Body b = mimic::generate(p->design, mimic::Look{}, false);
+        const std::size_t template_vertices = b.positions.size();
+        mimic::Outfit o;
+        o.texture_size = 0;
+        o.items.push_back({});
+        o.items.back().type = g;
+        mimic::DressStats st;
+        REQUIRE(mimic::dress(b, o, &st));
+        CHECK(st.long_hems == 1);
+        const BodyPart* cl = part(b, part_name);
+        REQUIRE(cl != nullptr);
+        float hips = 0, ankle = 0;
+        for (const Joint& j : b.joints) {
+            if (j.name == "Hips") hips = j.world_position.y;
+            if (j.name == "Foot.L") ankle = j.world_position.y;
+        }
+        // No gap between the legs: on the centre line, front and back, the tube reaches below the knee.
+        float front_lo = 1e9f, back_lo = 1e9f;
+        for (std::uint32_t i = 0; i < cl->index_count; ++i) {
+            const math::Vec3 v = b.positions[b.indices[cl->first_index + i]];
+            if (std::abs(v.x) > 0.02f) continue;
+            if (v.z > 0) front_lo = std::min(front_lo, v.y);
+            else back_lo = std::min(back_lo, v.y);
+        }
+        const float knee = hips - 0.5f * (hips - ankle);
+        CHECK(front_lo < knee);
+        CHECK(back_lo < knee);
+        // Penetration: none at rest. Posed, measured on the 2-core build machine: in a stride the forward
+        // thigh touches the front of a skirt (0.4 % of its vertices on the heavy presets, 4 % on the slim
+        // ones); seated, the waistband front passes into the raised thigh at the hip crease, as skin-cut
+        // trousers do, so there only the part hanging below the crease is counted. Bodices count too
+        // (a sleeveless armhole touches the arm in a stride, as a tank top does).
+        const mimic::ClothPenetration rest = mimic::cloth_penetration(b);
+        REQUIRE(rest.checked > 1000);
+        CHECK(double(rest.inside) < 0.002 * double(rest.checked));
+        const auto pen = [&](const anatomy::Pose& pose) {
+            std::vector<math::Vec3> X, N;
+            mimic::skin_corrected(b, pose, X, N);
+            return std::pair{mimic::cloth_penetration(b, X), X};
+        };
+        for (const char* name : {"stride", "t_pose"}) {
+            CAPTURE(name);
+            const auto pose = anatomy::pose(b, name);
+            REQUIRE(pose);
+            const auto [pc, X] = pen(*pose);
+            MESSAGE(preset << " " << part_name << " " << name << ": " << pc.inside << " of " << pc.checked);
+            CHECK(double(pc.inside) < (g == mimic::Garment::Skirt ? 0.05 : 0.03) * double(pc.checked));
+            if (std::string_view(name) == "stride") {
+                // The hem opens over the striding legs without tearing. The tube stretches rather than folds:
+                // about 1.4x at the front hem between the legs on average and heavy bodies, up to 1.85x
+                // over the back of the thigh on the slim ones. Only the part below the hips is measured.
+                float worst = 1;
+                for (std::uint32_t i = 0; i + 2 < cl->index_count; i += 3)
+                    for (int e = 0; e < 3; ++e) {
+                        const std::uint32_t a = b.indices[cl->first_index + i + std::uint32_t(e)];
+                        const std::uint32_t c = b.indices[cl->first_index + i + std::uint32_t((e + 1) % 3)];
+                        if (a < template_vertices || c < template_vertices) continue;
+                        if (b.positions[a].y > hips - 0.15f || b.positions[c].y > hips - 0.15f) continue;
+                        const float r0 = math::length(b.positions[a] - b.positions[c]);
+                        if (r0 > 1e-4f) worst = std::max(worst, math::length(X[a] - X[c]) / r0);
+                    }
+                MESSAGE(preset << " " << part_name << " stride stretch " << worst);
+                CHECK(worst < 1.9f);
+            }
+        }
+        const auto sit = anatomy::pose(b, seated);
+        REQUIRE(sit);
+        const mimic::ClothPenetration ps = pen(*sit).first;
+        MESSAGE(preset << " " << part_name << " seated: " << ps.inside << " of " << ps.checked);
+        int hanging = 0; // `where` lists at most 256
+        for (const std::uint32_t v : ps.where)
+            if (b.positions[v].y < hips - 0.06f) ++hanging;
+        CHECK(double(hanging) < 0.03 * double(ps.checked));
+        CHECK(double(ps.inside) < 0.11 * double(ps.checked));
+        CHECK(anatomy::validate(b).empty());
+    };
+    for (const char* preset : {"average_female", "average_male", "slim_female", "slim_male", "heavy_female", "heavy_male"}) {
+        CAPTURE(preset);
+        check_garment(preset, mimic::Garment::Skirt, "cloth_skirt");
+    }
+    check_garment("average_female", mimic::Garment::Dress, "cloth_dress");
+    check_garment("average_male", mimic::Garment::Robe, "cloth_robe");
+}
+
+TEST_CASE("MIMIC wardrobe: an open robe shows what is under it and a belt ties it closed (ADR-2430)") {
+    const auto centre_front_lo = [](const Body& b, std::string_view n, float y_min) {
+        int count = 0;
+        const BodyPart* p = part(b, n);
+        REQUIRE(p != nullptr);
+        for (std::uint32_t i = 0; i < p->index_count; ++i) {
+            const math::Vec3 v = b.positions[b.indices[p->first_index + i]];
+            if (std::abs(v.x) < 0.015f && v.z > 0.03f && v.y < y_min) ++count;
+        }
+        return count;
+    };
+    const auto robe = [](bool belt) {
+        Body b = mimic::generate();
+        mimic::Outfit o;
+        o.texture_size = 0;
+        o.items.push_back({});
+        o.items.back().type = mimic::Garment::Dress;
+        o.items.push_back({});
+        o.items.back().type = mimic::Garment::Robe;
+        o.items.back().open = 0.06f;
+        if (belt) {
+            o.items.push_back({});
+            o.items.back().type = mimic::Garment::Belt;
+            o.items.back().width = 0.05f;
+        }
+        REQUIRE(mimic::dress(b, o));
+        return b;
+    };
+    const Body open = robe(false), tied = robe(true);
+    float hips = 0;
+    for (const Joint& j : open.joints)
+        if (j.name == "Hips") hips = j.world_position.y;
+    // Open: no robe on the centre front below the hips; the dress under it is there.
+    CHECK(centre_front_lo(open, "cloth_robe", hips) == 0);
+    CHECK(centre_front_lo(open, "cloth_dress", hips) > 0);
+    // Tied: the robe closes round the belt (worn over it), and opens again below.
+    const BodyPart* rp = part(tied, "cloth_robe");
+    REQUIRE(rp != nullptr);
+    int at_belt = 0;
+    for (std::uint32_t i = 0; i < rp->index_count; ++i) {
+        const math::Vec3 v = tied.positions[tied.indices[rp->first_index + i]];
+        if (std::abs(v.x) < 0.015f && v.z > 0.03f && std::abs(v.y - hips) < 0.02f) ++at_belt;
+    }
+    CHECK(at_belt > 0);
+    CHECK(part(tied, "cloth_belt") != nullptr);
+    // Wear lines round-trip, including the new hem fraction and flare.
+    mimic::Outfit w;
+    CHECK(mimic::parse_outfit_line(w, "wear", std::vector<std::string_view>{"skirt", "hem", "0.9", "flare", "0.3"}).empty());
+    CHECK(mimic::parse_outfit_line(w, "wear", std::vector<std::string_view>{"robe", "open", "0.05"}).empty());
+    const std::string text = mimic::write_outfit(w);
+    CHECK(text.find("wear skirt") != std::string::npos);
+    CHECK(text.find(" flare 0.3") != std::string::npos);
+    mimic::Look l;
+    l.outfit = w;
+    CHECK(mimic::parse_look(mimic::write_look(l)).look.outfit == w);
+}
