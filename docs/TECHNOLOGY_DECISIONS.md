@@ -19248,6 +19248,29 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 - Scripts that encode more than 4M values or 64 MiB of strings in one call now get an error. Such data would already have been close to `json::parse`'s default limits.
 - The conversion itself is still not under the call budget. A budget-sized conversion takes a fraction of a second in Release, after which the budget can trip at the next Lua instruction.
 
+### ADR-1941: json::Value::as_float saturates to infinity
+
+**Status:** Accepted
+
+**Context:** `json::Value::as_float` was `static_cast<float>(number)`. For a finite double beyond the float range, such as `1e300` in a hand-edited or hostile document, that cast is undefined behaviour. x86 and ARM happen to give infinity, and the scene, sprite, behaviour tree and importer validators rely on that: they reject `!std::isfinite(v.as_float())` (ADR-1318). GCC's `-fsanitize=undefined` does not include `float-cast-overflow`, so CI never reported it. `as_int` already saturates (ADR-1405).
+
+**Decision:** `as_float` returns +infinity above `FLT_MAX` and -infinity below `-FLT_MAX`. Other numbers round to the nearest float as before, NaN stays NaN, and non-numbers give the fallback. Infinity rather than `FLT_MAX` was chosen deliberately: clamping to `FLT_MAX` would turn `1e300` into a finite number, and every `isfinite(as_float())` check would silently start accepting it.
+
+**Alternatives considered:**
+- Saturating to `FLT_MAX`: rejected for that reason.
+- Returning the fallback for out-of-range numbers: callers with a default (such as a 3.5 m lane width) would silently accept a broken file.
+
+**Evidence:** Test "json: as_float saturates out-of-range numbers to infinity" covers these cases:
+- ±1e300 and 1e39 give ±infinity.
+- ±`FLT_MAX` and infinity are kept.
+- 1e-300 rounds to 0.
+- NaN stays NaN, and a string gives the fallback.
+- Parsed `[1e300, -1e300, 3.5]` gives non-finite, non-finite and 3.5.
+
+A review of the 211 `as_float` callers found none that relied on a value other than infinity. The three `static_cast<float>(x.as_number())` sites outside `as_float` are unchanged.
+
+**Consequences:** Out-of-range numbers behave the same on every compiler and sanitizer, and validators keep rejecting them. In-range values are unchanged bit for bit.
+
 ### ADR-2301: Register the Windows lavapipe ICD in the registry and fail when no Vulkan device loads
 
 **Status:** Accepted (2026-12-31)

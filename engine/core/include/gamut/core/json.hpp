@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -55,8 +56,16 @@ public:
 
     [[nodiscard]] bool as_bool(bool fallback = false) const noexcept { return is_bool() ? number_ != 0.0 : fallback; }
     [[nodiscard]] double as_number(double fallback = 0.0) const noexcept { return is_number() ? number_ : fallback; }
+    // Rounds to the nearest float; finite numbers beyond the float range (1e300 in a document)
+    // become +/-infinity rather than undefined behaviour, so `std::isfinite(v.as_float())`
+    // validators (ADR-1318) still reject them (ADR-1941). NaN stays NaN; non-numbers give
+    // `fallback`.
     [[nodiscard]] float as_float(float fallback = 0.0f) const noexcept {
-        return is_number() ? static_cast<float>(number_) : fallback;
+        if (!is_number()) return fallback;
+        constexpr double kMax = static_cast<double>(std::numeric_limits<float>::max());
+        if (number_ > kMax) return std::numeric_limits<float>::infinity();
+        if (number_ < -kMax) return -std::numeric_limits<float>::infinity();
+        return static_cast<float>(number_);
     }
     // Truncates toward zero and saturates to the int64 range (documents can hold 1e300); NaN
     // and non-numbers give `fallback`.
