@@ -333,4 +333,55 @@ std::vector<float> ramp_weights(const Layer& layer, float root, float tip, float
     return w;
 }
 
+bool sample_rig_clip(const RigClip& clip, float time, std::size_t joints, std::vector<Quat>& local) {
+    if (clip.keys.empty()) return false;
+    for (const RigKey& k : clip.keys)
+        if (k.local.size() != joints) return false;
+    float t = std::isfinite(time) ? time : 0.0f;
+    const float d = clip.duration > 0 && std::isfinite(clip.duration) ? clip.duration : 0.0f;
+    // A looping clip wraps from its last key back to its first over the time left to `duration`.
+    if (clip.loop && d > 0) {
+        t = std::fmod(t, d);
+        if (t < 0) t += d;
+    }
+    local.resize(joints);
+    const auto& keys = clip.keys;
+    const auto copy = [&](const RigKey& k) { std::copy(k.local.begin(), k.local.end(), local.begin()); };
+    if (keys.size() == 1 || t <= keys.front().time) {
+        if (clip.loop && keys.size() > 1 && t < keys.front().time && d > keys.back().time) {
+            // Between the last key (wrapped) and the first.
+            const float span = d - keys.back().time + keys.front().time;
+            const float f = span > 0 ? (t + d - keys.back().time) / span : 0.0f;
+            for (std::size_t j = 0; j < joints; ++j) local[j] = slerp(keys.back().local[j], keys.front().local[j], f);
+            return true;
+        }
+        copy(keys.front());
+        return true;
+    }
+    if (t >= keys.back().time) {
+        if (clip.loop && d > keys.back().time) {
+            const float span = d - keys.back().time + keys.front().time;
+            const float f = span > 0 ? (t - keys.back().time) / span : 0.0f;
+            for (std::size_t j = 0; j < joints; ++j) local[j] = slerp(keys.back().local[j], keys.front().local[j], f);
+            return true;
+        }
+        copy(keys.back());
+        return true;
+    }
+    const auto hi = std::upper_bound(keys.begin(), keys.end(), t, [](float v, const RigKey& k) { return v < k.time; });
+    const RigKey& b = *hi;
+    const RigKey& a = *(hi - 1);
+    const float f = b.time > a.time ? (t - a.time) / (b.time - a.time) : 0.0f;
+    for (std::size_t j = 0; j < joints; ++j) local[j] = slerp(a.local[j], b.local[j], f);
+    return true;
+}
+
+const RigClip* find_rig_clip(const LayerRig& rig, std::string_view name) noexcept {
+    if (rig.clips.empty()) return nullptr;
+    if (name.empty()) return &rig.clips.front();
+    for (const RigClip& c : rig.clips)
+        if (c.name == name) return &c;
+    return nullptr;
+}
+
 } // namespace gamut::groom

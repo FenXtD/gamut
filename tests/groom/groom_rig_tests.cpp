@@ -5,9 +5,11 @@
 #include "gamut/groom/rig.hpp"
 #include "gamut/groom/simulation.hpp"
 #include "gamut/scene/reflect.hpp"
+#include "gamut/core/json.hpp"
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -485,4 +487,217 @@ TEST_CASE("hair rig component: skeleton bones drive the scalp") {
     }
     CHECK(d == 0.0f);
     CHECK(moved > 0.01f);
+}
+
+namespace {
+
+// A scalp groom carrying an authored rig (auto_rig's joints) and two keyed clips: "nod" turns
+// every chain's first joint by 0.6 rad about +X at 0.5 s and back (looping), "hold" bends once.
+Groom rigged_groom(const GroomComponent& c) {
+    Groom g = build_component_groom(c);
+    REQUIRE(g.layers.size() == 1);
+    Layer& l = g.layers[0];
+    RigSpec spec;
+    spec.chains = 6;
+    spec.joints_per_chain = 4;
+    auto rig = auto_rig(l, spec);
+    REQUIRE(rig);
+    l.rig.joints = rig->joints;
+    const std::size_t nj = rig->joints.size();
+    std::vector<Quat> bent(nj);
+    for (std::size_t j = 0; j < nj; ++j)
+        if (rig->joints[j].parent == kNoJoint)
+            bent[j] = normalize(rig->joints[j].rotation.conjugate() * Quat::axis_angle({1, 0, 0}, 0.6f) * rig->joints[j].rotation);
+    RigClip nod;
+    nod.name = "nod";
+    nod.duration = 1.0f;
+    nod.keys = {{0.0f, std::vector<Quat>(nj)}, {0.5f, bent}, {1.0f, std::vector<Quat>(nj)}};
+    RigClip hold;
+    hold.name = "hold";
+    hold.duration = 1.0f;
+    hold.loop = false;
+    hold.keys = {{0.0f, std::vector<Quat>(nj)}, {1.0f, bent}};
+    l.rig.clips = {nod, hold};
+    return g;
+}
+
+float max_gap(const std::vector<Vec3>& a, const std::vector<Vec3>& b) {
+    float m = 0;
+    for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) m = std::max(m, dist(a[i], b[i]));
+    return a.size() == b.size() ? m : 1e9f;
+}
+
+} // namespace
+
+TEST_CASE("hair rig file: authored rigs and keyed clips round-trip through .vgroom and play (ADR-1931)") {
+    GroomComponent c;
+    c.regions = "scalp";
+    const Groom authored = rigged_groom(c);
+    const LayerRig& src = authored.layers[0].rig;
+    const std::size_t nj = src.joints.size();
+    REQUIRE(nj == 24);
+
+    // Round trip.
+    auto parsed = parse_groom(json::stringify(to_json(authored)));
+    REQUIRE(parsed);
+    const LayerRig& got = parsed->layers[0].rig;
+    REQUIRE(got.joints.size() == nj);
+    float joint_gap = 0;
+    for (std::size_t j = 0; j < nj; ++j) {
+        joint_gap = std::max(joint_gap, dist(got.joints[j].position, src.joints[j].position));
+        CHECK(got.joints[j].parent == src.joints[j].parent);
+    }
+    CHECK(joint_gap < 1e-6f);
+    REQUIRE(got.clips.size() == 2);
+    CHECK(got.clips[0].name == "nod");
+    CHECK(got.clips[1].loop == false);
+    REQUIRE(got.clips[0].keys.size() == 3);
+    CHECK(got.clips[0].keys[1].time == doctest::Approx(0.5f));
+
+    // Sampling: keys exactly, slerp between, wrap when looping, hold the end otherwise.
+    std::vector<Quat> q, ref;
+    const RigClip& nod = got.clips[0];
+    const auto qgap = [](const std::vector<Quat>& a, const std::vector<Quat>& b) {
+        float m = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            m = std::max(m, 1.0f - std::abs(a[i].x * b[i].x + a[i].y * b[i].y + a[i].z * b[i].z + a[i].w * b[i].w));
+        return m;
+    };
+    REQUIRE(sample_rig_clip(nod, 0.5f, nj, q));
+    CHECK(qgap(q, nod.keys[1].local) < 1e-6f);
+    REQUIRE(sample_rig_clip(nod, 0.25f, nj, q));
+    ref.resize(nj);
+    for (std::size_t j = 0; j < nj; ++j) ref[j] = slerp(nod.keys[0].local[j], nod.keys[1].local[j], 0.5f);
+    CHECK(qgap(q, ref) < 1e-6f);
+    REQUIRE(sample_rig_clip(nod, 1.25f, nj, ref));
+    CHECK(qgap(q, ref) < 1e-6f);
+    REQUIRE(sample_rig_clip(got.clips[1], 7.0f, nj, q));
+    CHECK(qgap(q, got.clips[1].keys[1].local) < 1e-6f);
+    CHECK_FALSE(sample_rig_clip(nod, 0.5f, nj + 1, q));
+    CHECK(find_rig_clip(got, "") == &got.clips[0]);
+    CHECK(find_rig_clip(got, "hold") == &got.clips[1]);
+    CHECK(find_rig_clip(got, "missing") == nullptr);
+
+    // The component plays the file's rig: bind pose at 0, the nod at 0.5 s, the loop repeats.
+    GroomComponent a = c;
+    a.asset = "hair/rigged.vgroom";
+    a.rig = HairRigSource::File;
+    a.animation_tip = 1.0f;
+    auto bound = bind_authored_groom(a, *parsed);
+    REQUIRE(bound);
+    const Layer& layer = bound->layers[0];
+    CHECK(rigs_layer(a, layer));
+    auto built = build_component_rig(a, layer);
+    REQUIRE(built);
+    ComponentRig r = std::move(*built);
+    CHECK(r.file);
+    GuideSim sim;
+    sim.reset(layer, Attachment{});
+    const auto rest = guide_points(layer);
+    REQUIRE(animate_component_rig(r, a, layer, 0.0f, sim));
+    const float at_rest = max_gap(r.pose, rest);
+    REQUIRE(animate_component_rig(r, a, layer, 0.5f, sim));
+    const std::vector<Vec3> nodded = r.pose;
+    const float moved = max_gap(nodded, rest);
+    REQUIRE(animate_component_rig(r, a, layer, 1.5f, sim));
+    const float repeat = max_gap(r.pose, nodded);
+    MESSAGE("file rig: " << nj << " joints, bind pose off rest " << at_rest * 1e3f << " mm, the nod moves tips " << moved * 1e3f
+                         << " mm, a loop later " << repeat * 1e3f << " mm apart");
+    CHECK(at_rest < 1e-4f);
+    CHECK(moved > 0.03f);
+    CHECK(repeat < 1e-5f);
+    // Pinned all the way, the simulation takes the keyed pose.
+    SimSettings s;
+    for (int f = 0; f < 30; ++f) {
+        REQUIRE(animate_component_rig(r, a, layer, 0.5f, sim));
+        sim.step(1.0f / 60, Attachment{}, s);
+    }
+    float sim_gap = 0;
+    for (std::size_t i = 0; i < nodded.size(); ++i) sim_gap = std::max(sim_gap, dist(sim.positions()[i], nodded[i]));
+    CHECK(sim_gap < 1e-4f);
+    // Another clip by name; an unknown name clears the animation.
+    a.rig_clip = "hold";
+    {
+        GroomComponent other = a;
+        other.rig_clip = "nod";
+        CHECK(same_build(other, a)); // rig_clip is live: switching clips does not regrow
+    }
+    REQUIRE(animate_component_rig(r, a, layer, 9.0f, sim));
+    CHECK(max_gap(r.pose, nodded) < 1e-5f);
+    a.rig_clip = "missing";
+    CHECK_FALSE(animate_component_rig(r, a, layer, 0.5f, sim));
+    CHECK_FALSE(sim.animated());
+    // Grown hair (no file) has no rig to play.
+    GroomComponent grown = c;
+    grown.rig = HairRigSource::File;
+    CHECK_FALSE(rigs_layer(grown, build_component_groom(grown).layers[0]));
+
+    // A bigger head carries the chains out with the scalp: each chain root keeps its distance to
+    // the nearest guide root.
+    GroomComponent big = a;
+    big.head_radius = 0.12f;
+    auto moved_groom = bind_authored_groom(big, *parsed);
+    REQUIRE(moved_groom);
+    const Layer& ml = moved_groom->layers[0];
+    REQUIRE(ml.rig.joints.size() == nj);
+    float worst = 0, shift = 0;
+    for (std::size_t j = 0; j < nj; ++j) {
+        if (got.joints[j].parent != kNoJoint) continue;
+        const auto nearest = [&](const Layer& l, Vec3 p) {
+            float best = 1e9f;
+            for (const Guide& gd : l.guides) best = std::min(best, dist(gd.root, p));
+            return best;
+        };
+        worst = std::max(worst, std::abs(nearest(ml, ml.rig.joints[j].position) - nearest(parsed->layers[0], got.joints[j].position)));
+        shift = std::max(shift, dist(ml.rig.joints[j].position, got.joints[j].position));
+    }
+    MESSAGE("bigger head: chain roots moved " << shift * 1e3f << " mm, gap to the scalp changed " << worst * 1e3f << " mm");
+    CHECK(shift > 0.002f);
+    CHECK(worst < 1e-3f);
+    CHECK(build_component_rig(big, ml).ok());
+}
+
+TEST_CASE("hair rig file: malformed rigs and clips are rejected (ADR-1931)") {
+    GroomComponent c;
+    c.regions = "scalp";
+    const Groom good = rigged_groom(c);
+    const auto fails = [](Groom g) { return !parse_groom(json::stringify(to_json(g))).ok() && !validate(g).ok(); };
+    {
+        Groom g = good;
+        g.layers[0].rig.clips[0].keys[1].local.pop_back();
+        CHECK(fails(g));
+    }
+    {
+        Groom g = good;
+        g.layers[0].rig.joints[0].parent = 3;
+        CHECK(fails(g));
+    }
+    {
+        Groom g = good;
+        std::swap(g.layers[0].rig.clips[0].keys[0], g.layers[0].rig.clips[0].keys[1]);
+        CHECK(fails(g));
+    }
+    {
+        Groom g = good;
+        g.layers[0].rig.clips[0].duration = 0.0f;
+        CHECK(fails(g));
+    }
+    {
+        Groom g = good;
+        g.layers[0].rig.joints.clear();
+        CHECK_FALSE(validate(g).ok()); // clips without joints
+    }
+    {
+        Groom g = good;
+        g.layers[0].rig.chains_per_guide = 3;
+        CHECK(fails(g));
+    }
+    // No rig: nothing written, nothing read back.
+    Groom plain = good;
+    plain.layers[0].rig = {};
+    const std::string text = json::stringify(to_json(plain));
+    CHECK(text.find("\"rig\"") == std::string::npos);
+    auto back = parse_groom(text);
+    REQUIRE(back);
+    CHECK(back->layers[0].rig.joints.empty());
 }

@@ -510,12 +510,13 @@ void Editor::draw_hair_panel() {
     kit::begin_props();
     ImGui::BeginDisabled(!c.simulate);
     int rig = static_cast<int>(c.rig);
-    if (ImGui::Combo(kit::prop("Hair rig"), &rig, "None\0Automatic chains\0Character skeleton\0")) {
-        c.rig = static_cast<groom::HairRigSource>(std::clamp(rig, 0, 2));
+    if (ImGui::Combo(kit::prop("Hair rig"), &rig, "None\0Automatic chains\0Character skeleton\0From the groom file\0")) {
+        c.rig = static_cast<groom::HairRigSource>(std::clamp(rig, 0, 3));
         (void)set_hair(e, c, "Hair Rig");
     }
     kit::tooltip("Automatic chains: joint chains through the hair, swayed and bent here or from scripts. Character skeleton: "
-                 "the mesh's hair joints, keyed in your animation tool, drive the scalp");
+                 "the mesh's hair joints, keyed in your animation tool, drive the scalp. From the groom file: the joints and keyed clips "
+                 "saved in the groom file play");
     if (c.rig == groom::HairRigSource::Skeleton) {
         if (c.surface != groom::GroomSurface::Mesh) ImGui::TextColored(tk::kWarning, "Needs the hair to grow on the character mesh");
         char bones[64]{};
@@ -525,6 +526,15 @@ void Editor::draw_hair_panel() {
             (void)set_hair(e, c, "Hair Rig Joints");
         }
         kit::tooltip("Skin joints whose names start with this drive the hair");
+    } else if (c.rig == groom::HairRigSource::File) { // ADR-1931
+        if (c.asset.empty()) ImGui::TextColored(tk::kWarning, "Needs a groom file (Groom file, above) with a rig");
+        char clip[64]{};
+        c.rig_clip.copy(clip, sizeof(clip) - 1);
+        if (ImGui::InputText(kit::prop("Clip"), clip, sizeof(clip), ImGuiInputTextFlags_EnterReturnsTrue)) {
+            c.rig_clip = clip;
+            (void)set_hair(e, c, "Hair Rig Clip");
+        }
+        kit::tooltip("The keyed clip to play from the groom file; empty plays the first");
     } else if (c.rig == groom::HairRigSource::Auto) {
         if (experience_ != Experience::Guided) {
             int chains = static_cast<int>(c.rig_chains), joints = static_cast<int>(c.rig_joints);

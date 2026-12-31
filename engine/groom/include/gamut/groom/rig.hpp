@@ -13,14 +13,7 @@
 
 namespace gamut::groom {
 
-inline constexpr std::uint32_t kNoJoint = 0xFFFFFFFFu;
-
-// A rig joint in its bind pose, groom space. Parents come before their children.
-struct HairJoint {
-    math::Vec3 position;
-    math::Quat rotation;
-    std::uint32_t parent{kNoJoint};
-};
+// kNoJoint, HairJoint, RigClip and LayerRig live in groom.hpp (a .vgroom layer stores its rig).
 
 // A joint's posed transform, groom space.
 struct JointPose {
@@ -68,6 +61,14 @@ struct RigSpec {
 // joints keep their bind rotation. `root` places the roots of the hierarchy (identity: as bound).
 [[nodiscard]] std::vector<JointPose> forward_kinematics(const HairRig& rig, std::span<const math::Quat> local,
                                                         const JointPose& root = {});
+
+// Samples `clip` at `time` seconds into `local` (one rotation per joint, relative to the bind
+// pose, as forward_kinematics takes them): looping clips wrap, others hold their ends; between
+// keys each joint is slerped. False when the clip has no keys or a key's size is not `joints`.
+bool sample_rig_clip(const RigClip& clip, float time, std::size_t joints, std::vector<math::Quat>& local);
+
+// The clip named `name` in `rig` (empty: the first), or null.
+[[nodiscard]] const RigClip* find_rig_clip(const LayerRig& rig, std::string_view name) noexcept;
 
 // Writes the guides deformed by the posed joints into `out` (groom space, guide-major, the
 // layer's points per guide): linear blend skinning from the bind pose, each guide then moved so its

@@ -953,6 +953,33 @@ Result<void> validate(const Groom& groom) {
                 if (gi >= l.guides.size() || st.clump >= l.guides.size()) return err(l.name, "a strand names a missing guide");
         for (const Strand& st : l.strands)
             if (st.sub_seed != kNoSubSeed && st.sub_seed >= l.strands.size()) return err(l.name, "a strand sub-clumps toward a missing strand");
+        // ADR-1931: the authored rig.
+        const LayerRig& rig = l.rig;
+        if (rig.joints.size() > kMaxRigJoints) return err(l.name, std::format("the rig has {} joints, at most {}", rig.joints.size(), kMaxRigJoints));
+        for (std::size_t j = 0; j < rig.joints.size(); ++j) {
+            const HairJoint& hj = rig.joints[j];
+            if (hj.parent != kNoJoint && hj.parent >= j) return err(l.name, std::format("rig joint {} comes before its parent", j));
+            const Quat q = hj.rotation;
+            if (!finite(hj.position) || !std::isfinite(q.x + q.y + q.z + q.w) || std::abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0f) > 1e-3f)
+                return err(l.name, std::format("rig joint {} has a non-finite position or a rotation that is not unit length", j));
+        }
+        if (!rig.joints.empty() && (rig.chains_per_guide < 1 || rig.chains_per_guide > 2)) return err(l.name, "rig chains_per_guide must be 1 or 2");
+        if (!rig.joints.empty() && !(rig.falloff > 0 && std::isfinite(rig.falloff))) return err(l.name, "rig falloff must be positive");
+        if (!rig.clips.empty() && rig.joints.empty()) return err(l.name, "rig clips need rig joints");
+        for (const RigClip& clip : rig.clips) {
+            if (!(clip.duration > 0) || !std::isfinite(clip.duration)) return err(l.name, std::format("clip '{}' needs a positive duration", clip.name));
+            float last = -1.0f;
+            for (const RigKey& k : clip.keys) {
+                if (!(k.time > last) || !(k.time <= clip.duration * (1.0f + 1e-5f)))
+                    return err(l.name, std::format("clip '{}': keys must rise from 0 to its duration", clip.name));
+                last = k.time;
+                if (k.local.size() != rig.joints.size())
+                    return err(l.name, std::format("clip '{}': a key has {} rotations for {} joints", clip.name, k.local.size(), rig.joints.size()));
+                for (const Quat q : k.local)
+                    if (!std::isfinite(q.x + q.y + q.z + q.w) || !(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w > 1e-6f))
+                        return err(l.name, std::format("clip '{}' has a non-finite rotation", clip.name));
+            }
+        }
     }
     return {};
 }
@@ -960,6 +987,11 @@ Result<void> validate(const Groom& groom) {
 namespace {
 
 json::Value vec(Vec3 v) { return json::Array{v.x, v.y, v.z}; }
+json::Value quat(Quat q) { return json::Array{q.x, q.y, q.z, q.w}; }
+Quat quat_of(const json::Value& v) {
+    if (!v.is_array() || v.size() != 4) return Quat{NAN, NAN, NAN, NAN};
+    return normalize(Quat{v[0].as_float(NAN), v[1].as_float(NAN), v[2].as_float(NAN), v[3].as_float(NAN)});
+}
 Vec3 vec_of(const json::Value& v, Vec3 fallback) {
     if (!v.is_array() || v.size() != 3) return fallback;
     return {v[0].as_float(fallback.x), v[1].as_float(fallback.y), v[2].as_float(fallback.z)};
@@ -1025,6 +1057,40 @@ json::Value to_json(const Groom& groom) {
             guides.push(std::move(go));
         }
         o.set("guides", std::move(guides));
+        if (!l.rig.joints.empty()) { // ADR-1931
+            json::Value ro = json::Value::object();
+            json::Value joints = json::Value::array();
+            for (const HairJoint& j : l.rig.joints) {
+                json::Value jo = json::Value::object();
+                jo.set("position", vec(j.position));
+                jo.set("rotation", quat(j.rotation));
+                if (j.parent != kNoJoint) jo.set("parent", j.parent);
+                joints.push(std::move(jo));
+            }
+            ro.set("joints", std::move(joints));
+            ro.set("chains_per_guide", l.rig.chains_per_guide);
+            ro.set("falloff", l.rig.falloff);
+            json::Value clips = json::Value::array();
+            for (const RigClip& c : l.rig.clips) {
+                json::Value co = json::Value::object();
+                co.set("name", c.name);
+                co.set("duration", c.duration);
+                co.set("loop", c.loop);
+                json::Value keys = json::Value::array();
+                for (const RigKey& k : c.keys) {
+                    json::Value ko = json::Value::object();
+                    ko.set("time", k.time);
+                    json::Value rs = json::Value::array();
+                    for (const Quat q : k.local) rs.push(q.x), rs.push(q.y), rs.push(q.z), rs.push(q.w);
+                    ko.set("rotations", std::move(rs));
+                    keys.push(std::move(ko));
+                }
+                co.set("keys", std::move(keys));
+                clips.push(std::move(co));
+            }
+            ro.set("clips", std::move(clips));
+            o.set("rig", std::move(ro));
+        }
         layers.push(std::move(o));
     }
     doc.set("layers", std::move(layers));
@@ -1091,6 +1157,38 @@ Result<Groom> from_json(const json::Value& doc) {
                     gd.leader = static_cast<std::uint32_t>(std::clamp<std::int64_t>(go["leader"].as_int(-1), -1, 1 << 24));
                 l.guides.push_back(std::move(gd));
             }
+        if (const json::Value& ro = lo["rig"]; ro.is_object()) { // ADR-1931
+            if (ro["joints"].is_array())
+                for (const json::Value& jo : ro["joints"].as_array()) {
+                    HairJoint j;
+                    j.position = vec_of(jo["position"], {NAN, NAN, NAN});
+                    j.rotation = quat_of(jo["rotation"]);
+                    if (jo["parent"].is_number())
+                        j.parent = static_cast<std::uint32_t>(std::clamp<std::int64_t>(jo["parent"].as_int(-1), -1, 1 << 24));
+                    l.rig.joints.push_back(j);
+                }
+            l.rig.chains_per_guide = static_cast<std::uint32_t>(std::clamp<std::int64_t>(ro["chains_per_guide"].as_int(2), 0, 8));
+            l.rig.falloff = ro["falloff"].as_float(1.0f);
+            if (ro["clips"].is_array())
+                for (const json::Value& co : ro["clips"].as_array()) {
+                    RigClip c;
+                    c.name = co["name"].as_string_or("");
+                    c.duration = co["duration"].as_float(NAN);
+                    c.loop = co["loop"].as_bool(true);
+                    if (co["keys"].is_array())
+                        for (const json::Value& ko : co["keys"].as_array()) {
+                            RigKey k;
+                            k.time = ko["time"].as_float(NAN);
+                            const json::Value& rs = ko["rotations"];
+                            if (rs.is_array())
+                                for (std::size_t i = 0; i + 3 < rs.size(); i += 4)
+                                    k.local.push_back(normalize(Quat{rs[i].as_float(NAN), rs[i + 1].as_float(NAN), rs[i + 2].as_float(NAN),
+                                                                     rs[i + 3].as_float(NAN)}));
+                            c.keys.push_back(std::move(k));
+                        }
+                    l.rig.clips.push_back(std::move(c));
+                }
+        }
         g.layers.push_back(std::move(l));
     }
     if (auto v = validate(g); !v) return v.error();

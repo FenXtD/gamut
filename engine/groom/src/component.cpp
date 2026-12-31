@@ -60,9 +60,11 @@ void register_components() {
                    {.min = 0.1f, .max = 4, .speed = 0.01f, .tooltip = "LOD bias: higher keeps full detail further away"})
             .field(&G::sim_pixels, "sim_pixels",
                    {.min = 0, .max = 400, .speed = 0.5f, .tooltip = "Hair stops simulating below this head height on screen (px); 0 = always"})
-            .enumeration(&G::rig, "rig", {"none", "auto", "skeleton"},
+            .enumeration(&G::rig, "rig", {"none", "auto", "skeleton", "file"},
                          {.tooltip = "Art-directed animation: none; auto: joint chains through the guides, posed by sway and bend; "
-                                     "skeleton: the skin joints named rig_bones... drive the scalp"})
+                                     "skeleton: the skin joints named rig_bones... drive the scalp; file: the rig and keyed clips "
+                                     "stored in the groom asset"})
+            .field(&G::rig_clip, "rig_clip", {.tooltip = "File rig: the clip to play (empty: the first)"})
             .field(&G::rig_chains, "rig_chains", {.min = 1, .max = 64, .tooltip = "Auto rig: joint chains"})
             .field(&G::rig_joints, "rig_joints", {.min = 2, .max = 16, .tooltip = "Auto rig: joints per chain"})
             .field(&G::rig_bones, "rig_bones", {.tooltip = "Skeleton rig: skin joints whose names start with this drive the hair"})
@@ -214,6 +216,26 @@ Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored
             continue;
         }
         layer->region = src.region;
+        // ADR-1931: the authored rig moves with the roots. Each chain root joint takes the shift of
+        // the guide root nearest to it; its descendants move with it, so a bigger head carries the
+        // chains out with the scalp and the bind stays as authored.
+        layer->rig = src.rig;
+        if (!src.rig.joints.empty() && layer->guides.size() == src.guides.size()) {
+            std::vector<Vec3> shift(src.rig.joints.size());
+            for (std::size_t j = 0; j < src.rig.joints.size(); ++j) {
+                const HairJoint& hj = src.rig.joints[j];
+                if (hj.parent != kNoJoint) {
+                    shift[j] = shift[hj.parent];
+                } else {
+                    float best = std::numeric_limits<float>::max();
+                    for (std::size_t k = 0; k < src.guides.size(); ++k) {
+                        const Vec3 d = src.guides[k].root - hj.position;
+                        if (const float d2 = math::dot(d, d); d2 < best) best = d2, shift[j] = layer->guides[k].root - src.guides[k].root;
+                    }
+                }
+                layer->rig.joints[j].position = hj.position + shift[j];
+            }
+        }
         g.layers.push_back(std::move(*layer));
     }
     if (g.layers.empty())
@@ -319,6 +341,7 @@ bool same_build(const GroomComponent& a, const GroomComponent& b) noexcept {
     x.rig_sway = b.rig_sway;
     x.rig_sway_rate = b.rig_sway_rate;
     x.rig_bend = b.rig_bend;
+    x.rig_clip = b.rig_clip;
     return x == b;
 }
 
@@ -332,6 +355,7 @@ float finite_or(float v, float fallback) noexcept { return std::isfinite(v) ? v 
 
 bool rigs_layer(const GroomComponent& c, const Layer& layer) noexcept {
     if (c.rig == HairRigSource::None || !c.simulate || kinematic(layer.region) || layer.guides.empty()) return false;
+    if (c.rig == HairRigSource::File) return !layer.rig.joints.empty(); // ADR-1931
     return c.rig != HairRigSource::Skeleton || layer.region == Region::Scalp;
 }
 
@@ -342,6 +366,14 @@ Result<ComponentRig> build_component_rig(const GroomComponent& c, const Layer& l
         out.rig.joints.assign(bones.begin(), bones.end());
         if (auto r = bind_rig(out.rig, layer); !r) return r.error();
         out.skeleton = true;
+    } else if (c.rig == HairRigSource::File) { // ADR-1931: the rig stored in the .vgroom
+        if (layer.rig.joints.empty()) return Error{ErrorCode::NotFound, std::format("layer '{}' has no rig in its groom file", layer.name)};
+        out.rig.joints = layer.rig.joints;
+        RigSpec spec;
+        spec.chains_per_guide = std::clamp<std::uint32_t>(layer.rig.chains_per_guide, 1, 2);
+        spec.falloff = layer.rig.falloff;
+        if (auto r = bind_rig(out.rig, layer, spec); !r) return r.error();
+        out.file = true;
     } else {
         RigSpec spec;
         spec.chains = std::clamp<std::uint32_t>(c.rig_chains, 1, 64);
@@ -391,6 +423,10 @@ bool animate_component_rig(ComponentRig& r, const GroomComponent& c, const Layer
     bool posed = false;
     if (r.skeleton) {
         posed = bones.size() >= r.rig.joints.size() && pose_guides(r.rig, layer, bones, r.pose);
+    } else if (r.file) { // ADR-1931: the keyed clip at `time`
+        const RigClip* clip = find_rig_clip(layer.rig, c.rig_clip);
+        posed = clip && sample_rig_clip(*clip, time, r.rig.joints.size(), r.local) &&
+                pose_guides(r.rig, layer, forward_kinematics(r.rig, r.local), r.pose);
     } else {
         const float sway = finite_or(c.rig_sway, 0.0f);
         const float rate = finite_or(c.rig_sway_rate, 0.0f);

@@ -23,7 +23,9 @@ enum class GroomSurface : std::uint8_t { Head, Mesh };
 // chains built through the simulated layers' guides (auto_rig), posed by `rig_sway` and
 // `rig_bend`. Skeleton (surface Mesh): the skin joints named `rig_bones...` drive the scalp, so
 // hair keyed in a DCC tool plays with the character's animation clips.
-enum class HairRigSource : std::uint8_t { None, Auto, Skeleton };
+// File (ADR-1931): the joints and keyed clips stored with the layer in the `asset` .vgroom; the
+// clip named `rig_clip` plays (empty: the first) on the groom's animation clock.
+enum class HairRigSource : std::uint8_t { None, Auto, Skeleton, File };
 
 struct GroomComponent {
     bool enabled{true};
@@ -68,6 +70,7 @@ struct GroomComponent {
     float rig_sway{0.0f};          // Auto: swing amplitude at the tips, radians (live)
     float rig_sway_rate{0.5f};     // Auto: swings per second (live)
     math::Vec3 rig_bend{0, 0, 0};  // Auto: every chain bent about this groom-space axis by its length in radians (live)
+    std::string rig_clip;          // File: the clip to play, empty = the first (live; ADR-1931)
     float roughness{0.35f};
     float shift{0.05f};          // cuticle tilt (radians-ish) of the hair highlights
     float scatter{0.6f};         // light let through the strands
@@ -90,6 +93,7 @@ struct ComponentRig {
     std::vector<float> share;             // Auto, per joint: its part of the chain's bend (0 at the root joint)
     std::vector<math::Quat> local;        // scratch
     bool skeleton{false};
+    bool file{false}; // ADR-1931: the layer's stored rig, posed by its clips
 };
 
 // Whether the component rigs `layer`: rig not None and the layer simulated (Skeleton: scalp only).

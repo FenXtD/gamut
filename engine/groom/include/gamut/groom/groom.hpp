@@ -133,6 +133,38 @@ struct Strand {
     math::Vec3 color;
 };
 
+// Hair rig joints (ADR-1916): a joint in its bind pose, groom space. Parents come before their
+// children.
+inline constexpr std::uint32_t kNoJoint = 0xFFFFFFFFu;
+inline constexpr std::size_t kMaxRigJoints = 4096;
+struct HairJoint {
+    math::Vec3 position;
+    math::Quat rotation;
+    std::uint32_t parent{kNoJoint};
+};
+
+// A keyed hair animation (ADR-1931): per key, one rotation per joint relative to its bind pose
+// (forward_kinematics semantics). Keys are in ascending time from 0 to `duration`.
+struct RigKey {
+    float time{0.0f};
+    std::vector<math::Quat> local;
+};
+struct RigClip {
+    std::string name;
+    float duration{1.0f}; // seconds
+    bool loop{true};
+    std::vector<RigKey> keys;
+};
+
+// A layer's authored rig (ADR-1931), stored in .vgroom: joints bound to the guides with
+// `chains_per_guide` nearest chains blended by `falloff` (RigSpec), and its clips. No joints = none.
+struct LayerRig {
+    std::vector<HairJoint> joints;
+    std::uint32_t chains_per_guide{2};
+    float falloff{1.0f};
+    std::vector<RigClip> clips;
+};
+
 struct Layer {
     std::string name;
     Region region{Region::Scalp};
@@ -143,6 +175,7 @@ struct Layer {
     // Render strands a loaded .vgroom says the layer had (ADR-1929; 0 = not known). Files store
     // only guides, so rebinding uses it to cook as many strands as were authored.
     std::uint32_t authored_strands{0};
+    LayerRig rig; // ADR-1931: an authored hair rig and its keyed clips (empty: none)
 };
 
 struct Groom {
