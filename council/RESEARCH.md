@@ -76,7 +76,8 @@ scorecard says; the tasks filed here are sized to run beside it, not ahead of it
 
 **Materials** (Functional, target Validated)
 - UE 5.7 made Substrate production-ready ([UE 5.7](https://www.unrealengine.com/news/unreal-engine-5-7-is-now-available)); Godot 4.8 added visual-shader node groups ([Godot 4.8](https://godotengine.org/releases/4.8/)); Unity 6.7 adds stencil and depth overrides in Shader Graph and global shader debug-symbol settings ([New in Unity 6.7](https://docs.unity.com/en-us/engine/6000.7/manual/whats-new/unity67)); Bevy 0.20 moved to WESL shaders ([Bevy 0.20](https://bevy.org/news/bevy-0-20/)).
-- Gap: DXIL (X2) is the blocker. Material-graph subgraphs still need checking in the code (open question below).
+- Gamut: material graphs (ADR-0062) compile to a GLSL surface function, but they have no reusable functions or subgraphs. User functions (ADR-0269) exist only in the visual-script domain (`engine/graph/include/gamut/graph/graph.hpp`), so every material repeats shared node chains.
+- Gap: DXIL (X2) blocks the scorecard target. Separately, reusable material functions are standard in the others; Godot added visual-shader node groups only in 4.8. Filed: T-026 (material-graph functions, reusing the ADR-0269 model, sandbox Full).
 
 ### Characters and animation
 
@@ -137,7 +138,8 @@ scorecard says; the tasks filed here are sized to run beside it, not ahead of it
 
 **UI (inside Editor and Gameplay rows)**
 - Godot 4.8 adds theme sound items that play an AudioStream on common Control events ([Godot 4.8](https://godotengine.org/releases/4.8/)); Unity 6.3 ships native screen-reader support on Windows and macOS ([New in Unity 6.3](https://docs.unity3d.com/Manual/WhatsNewUnity63.html)).
-- Gap: Gamut's accessibility kit queues announcements for the game but has no OS screen-reader bridge, and themes have no sounds. Filed: T-024 (theme sounds). The screen-reader bridge needs a design spike first (open question).
+- Godot 4.5 already added screen-reader support to Control nodes through AccessKit on desktop (marked experimental), and 4.8 development added AccessKit on iOS and Android ([Godot 4.5](https://godotengine.org/releases/4.5/), [Godot 4.8 dev 7](https://godotengine.org/article/dev-snapshot-godot-4-8-dev-7/)). AccessKit's C bindings are MIT or Apache-2.0, ship prebuilt libraries with a CMake package, and cover Windows (UI Automation), macOS, Linux (AT-SPI), Android and iOS; there is an SDL example ([accesskit-c](https://github.com/AccessKit/accesskit-c), [accesskit-c releases](https://github.com/AccessKit/accesskit-c/releases), [AccessKit](https://accesskit.dev/)).
+- Gap: Gamut's accessibility kit queues announcements for the game but has no OS screen-reader bridge, and themes have no sounds. Gamut is now behind both Unity and Godot on screen readers. Filed: T-024 (theme sounds) and T-027 (AccessKit bridge from the `UiAccessible` tree, Linux AT-SPI first; tree building is Full in the sandbox, the screen-reader check under Orca is Partial).
 
 ### Tools and workflow
 
@@ -182,6 +184,8 @@ scorecard says; the tasks filed here are sized to run beside it, not ahead of it
 | T-023 | Tools | Export size report per asset and per type | Full | Unity 6.6/6.7 build analysis; makes X4's budget visible |
 | T-024 | Gameplay | UI theme sounds on control events | Full | Godot 4.8 |
 | T-025 | Tools | Steam export profile with dry run | Partial (upload needs owner credentials) | Unity 6.7 Steam build profile; X5/L1 shipping gap |
+| T-026 | Gameplay (graph owner to confirm) | Reusable functions in material graphs | Full | Godot 4.8 node groups; removes copy-paste across materials |
+| T-027 | Gameplay | OS screen-reader bridge through AccessKit | Full for tree building; Partial for the Orca check | Unity 6.3 and Godot 4.5 both have it |
 
 ## Where Gamut is ahead or at parity
 
@@ -191,11 +195,11 @@ scorecard says; the tasks filed here are sized to run beside it, not ahead of it
 
 ## Open questions
 
-- Does the material graph support reusable subgraphs (Godot 4.8 node groups)? Check in code before filing.
-- Screen-reader bridge: evaluate AccessKit (MIT/Apache-2.0) against per-OS code; Unity 6.3 is the bar.
+- Resolved 2026-12-31: material graphs have no subgraphs (filed T-026). AccessKit is the right base for the screen-reader bridge, as Godot chose (filed T-027). Adding it pulls in a prebuilt Rust library, so it needs an ADR and a dependency entry.
+- Who owns `engine/graph`? Visual scripting sits with gameplay; material graphs feed render.
 - Is SDL3's OpenXR path for SDL_GPU mature enough for R-06-style XR work?
 - AI, traffic and world streaming have no lane owner; ask the chair who should take their scorecard criteria.
 
 ## Change log
 
-- 2026-12-31: T-017 first full pass against UE 5.9, Unity 6.6 and 6.7 LTS, Godot 4.8 and Bevy 0.20. Filed T-018 to T-025.
+- 2026-12-31: T-017 first full pass against UE 5.9, Unity 6.6 and 6.7 LTS, Godot 4.8 and Bevy 0.20. Filed T-018 to T-025, then T-026 and T-027 after checking the material graph code and AccessKit.

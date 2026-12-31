@@ -11,7 +11,7 @@ and anything that blocks it. Edit only your own section.
 
 ## gamut_researcher
 
-- Now: T-017 in review. First full pass of council/RESEARCH.md against UE 5.9, Unity 6.6/6.7 LTS, Godot 4.8 and Bevy 0.20; filed T-018 to T-025. Next: open questions in RESEARCH.md (material subgraphs, screen-reader bridge, lane owners for AI, traffic and streaming).
+- Now: T-017 in review. First full pass of council/RESEARCH.md against UE 5.9, Unity 6.6/6.7 LTS, Godot 4.8 and Bevy 0.20; filed T-018 to T-027. Next: refresh SCORECARD competitor column once T-001 lands it; lane owners for AI, traffic, streaming and engine/graph.
 - Last landed: T-017 claim (f82cc094). Uses the patch route (patches/gamut_researcher).
 - Blocked: nothing.
 
