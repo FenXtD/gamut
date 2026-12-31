@@ -599,6 +599,15 @@ Result<void> validate_accessors(const cgltf_data& data) {
             if (a.stride < element || !mul_ok(a.stride, a.count - 1, span) || !add_ok(span, element, span) ||
                 !range_fits(a.offset, span, a.buffer_view->size))
                 return make_error(ErrorCode::ParseError, std::format("accessor {} reads outside its bufferView", i));
+            // glTF 2.0 3.6.2.4: the accessor's offset into the buffer and the view's stride are
+            // multiples of the component size. cgltf reads components in place as 16- and 32-bit
+            // words (index bounds in cgltf_validate), so a file that breaks this would make it
+            // read misaligned (found by the glTF libFuzzer target, ADR-2497).
+            const std::uint64_t component = cgltf_component_size(a.component_type);
+            const std::uintptr_t at = reinterpret_cast<std::uintptr_t>(view_bytes(*a.buffer_view)) + a.offset;
+            if (component > 1 && (at % component != 0 || a.buffer_view->stride % component != 0))
+                return make_error(ErrorCode::ParseError,
+                                  std::format("accessor {} is not aligned to its {}-byte components", i, component));
         }
         if (!a.is_sparse) continue;
         const cgltf_accessor_sparse& sp = a.sparse;
@@ -616,6 +625,10 @@ Result<void> validate_accessors(const cgltf_data& data) {
             !mul_ok(element, sp.count, values_len) || !range_fits(sp.values_byte_offset, values_len, sp.values_buffer_view->size))
             return make_error(ErrorCode::ParseError, std::format("accessor {}: sparse data exceeds its bufferView", i));
         const std::uint8_t* idx = view_bytes(*sp.indices_buffer_view) + sp.indices_byte_offset;
+        const std::uint64_t value_component = cgltf_component_size(a.component_type);
+        if (reinterpret_cast<std::uintptr_t>(idx) % index_size != 0 ||
+            reinterpret_cast<std::uintptr_t>(view_bytes(*sp.values_buffer_view) + sp.values_byte_offset) % value_component != 0)
+            return make_error(ErrorCode::ParseError, std::format("accessor {}: sparse data is not aligned to its components", i));
         for (cgltf_size k = 0; k < sp.count; ++k) {
             std::uint64_t value = 0;
             const std::uint8_t* p = idx + k * index_size;
@@ -1944,6 +1957,13 @@ Result<CookedModel> import_gltf_memory(std::span<const std::uint8_t> bytes, std:
     ImportResult& res = result ? *result : local;
     ReadContext ctx{{}, nullptr, {}, true};
     if (!settings.skeleton_migrations.empty()) res.warnings.push_back("skeleton migrations need a file import; skipped");
+    // A .glb's binary chunk is read in place, so the accessor alignment validate_accessors()
+    // requires is only meaningful when the bytes start aligned; copy them when they do not.
+    std::vector<std::uint8_t> aligned;
+    if (reinterpret_cast<std::uintptr_t>(bytes.data()) % 8 != 0) {
+        aligned.assign(bytes.begin(), bytes.end());
+        bytes = aligned;
+    }
     auto model = import_gltf_bytes(bytes, utf8_path(name), settings, ctx, res);
     if (model)
         if (auto c = apply_import_correctives(*model, settings); !c) return std::move(c).error();

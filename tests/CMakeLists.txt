@@ -140,6 +140,7 @@ gamut_add_test(gamut_asset_tests
         assets/sprite_atlas_tests.cpp
         assets/webp_tests.cpp
         assets/ktx2_tests.cpp
+        assets/gltf_alignment_tests.cpp
     DEPS GAMUT::Assets GAMUT::Project gamut_meshoptimizer gamut_draco_encoder gamut_webp_encoder
     LABELS assets)
 include(FetchContent)

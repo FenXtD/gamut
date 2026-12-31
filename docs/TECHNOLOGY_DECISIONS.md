@@ -20088,3 +20088,23 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 **Alternatives considered.** Turning mips off for the atlas: it covers the head (1,046 px) but shimmers when a card is a few pixels wide. Alpha-to-coverage: it needs MSAA, which the forward path does not use for cards. Dropping `capturing_probes` from the preview: then the editor scene's reflection probes and irradiance volumes would light the preview head.
 
 **Consequences.** The Low-tier head shows 1,357 hair pixels on lavapipe (1,046 without mips, 113 before). `gamut_groom_tests` checks that every level of at least 16 px keeps the level-0 covered share within 15 % and that covered texels keep the strand grey. The scale is per level over the whole atlas, not per tile; tiles are baked alike, so this has not mattered.
+
+### ADR-2497: Coverage-guided fuzzing of glTF, KTX2 and `.vpak` with libFuzzer
+
+**Status:** Accepted (2027-01-01). Extends ADR-1317 and ADR-2300.
+
+**Context.** The `tools/fuzz` mutation fuzzers (ADR-1317, run in CI by ADR-2300) flip bytes in fixed seeds without feedback. They cannot learn which inputs reach new code, and they keep no corpus. The three formats a shipped game or the Asset Store hands the engine most often, glTF/GLB models, KTX2 textures and `.vpak` packs, were only covered by the deterministic mutation cases in `gamut_robustness_tests` (scorecard item N5).
+
+**Decision.**
+- `tools/fuzz/libfuzzer/{gltf,ktx2,vpak}_libfuzzer.cpp` define `LLVMFuzzerTestOneInput` for `assets::import_gltf_memory`, for `render::ktx2_info` / `decode_image` / `transcode_ktx2_levels`, and for `pack::Pack::open` plus every entry read, `content_id` and `read_layer` (through a memfd, since packs open by path).
+- `tools/fuzz/libfuzzer.sh` recompiles the parsers with clang, `-fsanitize=fuzzer-no-link,address,undefined`, using the exact flags of the plain build taken from `compile_commands.json` (`libfuzzer/flags.py`). Those parsers are `importers.cpp` and cgltf, `ktx2_image.cpp`, `image.cpp` and the Basis Universal transcoder, and `pack.cpp`. Everything else links from the plain build, as `run.sh` does. Only the parsers carry coverage, which keeps the build to a minute.
+- The stored corpus is `tools/fuzz/corpus/<target>`. It holds `tests/fixtures/robot.gltf`, a GLB of it, and a textured triangle as `.gltf` and `.glb` (`make_gltf_seeds.py`). It also holds the three `tests/data/ktx2` files, plus stored, zstd, signed and patch-layer packs (`make_vpak_seeds.cpp`). `--seeds` rewrites them deterministically. A glTF dictionary steers the JSON mutations. `GAMUT_LIBFUZZER_MERGE=1` merges new coverage back into the stored corpus.
+- The fuzz workflow has a `libfuzzer` job: 60 s per target on pull requests and pushes, 600 s nightly and on manual runs. Any report fails the job and uploads the input with a `--replay` command.
+
+**Found and fixed while adding it.** Both bugs were undefined behaviour from misaligned reads (UBSan), not out-of-bounds accesses:
+- A KTX2 file whose levels are stored without supercompression at offsets that are not 4-byte aligned made the transcoder read UASTC blocks in place, misaligned. The KTX2 specification requires lcm(block size, 4). `render::detail::open` now rejects such files, and the KTX2 entry points copy a buffer that starts unaligned, such as an image in a `.glb` buffer view.
+- A glTF accessor whose offset or byte stride is not a multiple of its component size, which glTF 2.0 3.6.2.4 forbids, made cgltf read 16-bit indices misaligned in `cgltf_validate`. `validate_accessors` now rejects it, along with sparse data that is misaligned in the same way. `import_gltf_memory` copies a `.glb` that starts at an unaligned address. All 44 glTF and GLB files in the repository pass the check.
+
+**Alternatives considered.** Making the mutation fuzzers coverage-aware with a hand-written feedback loop. libFuzzer already does that with a corpus, minimisation, a dictionary and reproducers. Instrumenting the whole engine: slower to build and run, and the parsers are where untrusted bytes are read. OSS-Fuzz: possible later. It needs the project to apply and keeps the corpus outside the repository.
+
+**Consequences.** Local runs before the fixes, each 20 to 60 s per target, found the two bugs. After the fixes, runs of 60 s (KTX2, about 30 000 inputs), 60 s (`.vpak`, about 1.9 million) and 180 s (glTF, about 545 000) report nothing. `gamut_asset_tests` has regression cases for both bugs. The textures inside a GLB pass through stb_image and libwebp uninstrumented, so coverage there is not guided. Only these three formats are coverage-guided; the others keep their mutation fuzzers.

@@ -56,6 +56,10 @@ Run these before you push. CI will run them anyway, but it takes about an hour t
 
 `tests/robustness/parser_fuzz_tests.cpp` starts from valid documents written by the engine (template scenes, sample prefabs/materials/tilesets, the sample glTF robot, cooked caches, packs, saves, captures, images, terrain, WAV clips and truncated copies of miniaudio's Ogg Vorbis and FLAC test files) and applies byte-level and JSON-structure mutations. Every input must either load or fail with a non-empty error; crashes and sanitizer reports fail the suite. `GAMUT_FUZZ_SEED` changes the mutation stream, and `GAMUT_FUZZ_TRACE=1` writes each input to `<temp>/gamut_fuzz_failures/last-<target>.bin` before running it so a crashing input can be recovered. Corrupted network packets are covered by the `session fuzz:` cases in `gamut_net_tests`. When you add a loader for untrusted data, add a target with a valid seed.
 
+### Coverage-guided fuzzing
+
+`tools/fuzz/libfuzzer.sh [seconds]` builds and runs the libFuzzer targets for glTF, KTX2 and `.vpak` (ADR-2497). It needs clang with compiler-rt, and a dev build of `gamut_core`, `gamut_render` and `gamut_assets`. Each target starts from `tools/fuzz/corpus/<target>`. A failing input is written to `build/fuzz/artifacts` with a `.txt` giving its `--replay` command. `GAMUT_LIBFUZZER_TARGETS=gltf` limits the run to one target. `GAMUT_LIBFUZZER_MERGE=1` merges new coverage into the stored corpus; commit that only when it adds coverage, and keep the corpus small.
+
 ### GPU failure injection
 
 `GAMUT_GPU_FAIL=<commandbuffer|swapchain|submit>[@frame]` makes every GPU operation of that kind fail from the given frame, as a driver error would; `rhi::Device::inject_failure` does the same in tests. After 30 consecutive failures the device reports lost (`Device::lost()`, `lost_reason()`), and the player and editor exit with code 3. `gamut_device_loss` (tests/cli/device_loss.cmake) runs both apps with each kind; set `GAMUT_NO_DIALOGS=1` to suppress the error dialog when running by hand.

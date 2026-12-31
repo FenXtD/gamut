@@ -166,6 +166,31 @@ TEST_CASE("ktx2: corrupt, truncated and non-Basis files fail with a message, nev
     CHECK(bad.error().message.find("Basis") != std::string::npos);
 }
 
+TEST_CASE("ktx2: unaligned levels are rejected and unaligned buffers decode (ADR-2497)") {
+    const auto good = bytes(kDir / "uastc_zstd_mips.ktx2");
+    const auto ref = render::decode_image(good);
+    REQUIRE(ref.ok());
+    // Found by the KTX2 libFuzzer target: clearing the Zstandard scheme makes the transcoder read
+    // the compressed bytes in place as UASTC blocks, at odd offsets (UBSan: misaligned access).
+    std::vector<std::uint8_t> raw = good;
+    raw[44] = 0;
+    auto bad = render::decode_image(raw);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("aligned") != std::string::npos);
+    CHECK_FALSE(render::ktx2_info(raw).ok());
+    CHECK_FALSE(render::transcode_ktx2_levels(raw, 0, 1, render::Ktx2Target::BC7).ok());
+    // A valid file at an odd address (an image in a .glb buffer view) decodes as when aligned.
+    std::vector<std::uint8_t> shifted(good.size() + 1);
+    std::copy(good.begin(), good.end(), shifted.begin() + 1);
+    const std::span<const std::uint8_t> odd(shifted.data() + 1, good.size());
+    const auto moved = render::decode_image(odd);
+    REQUIRE(moved.ok());
+    CHECK(moved->pixels == ref->pixels);
+    const auto levels = render::transcode_ktx2_levels(odd, 0, 2, render::Ktx2Target::BC7);
+    REQUIRE(levels.ok());
+    CHECK(levels->size() == 2);
+}
+
 TEST_CASE("ktx2: .ktx2 files are texture assets and import with mips (LDR) or as HDR") {
     CHECK(assets::kind_for_extension(".ktx2") == assets::AssetKind::Texture);
     auto ldr = assets::import_texture(kDir / "uastc_zstd_mips.ktx2", {});

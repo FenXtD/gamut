@@ -105,3 +105,56 @@ jobs:
           path: fuzz-out/artifacts
           if-no-files-found: ignore
           retention-days: 30
+  # Coverage-guided fuzzing with libFuzzer (ADR-2497): the glTF importer, the KTX2 reader and the
+  # .vpak reader, recompiled with clang and instrumentation, each starting from its stored corpus
+  # in tools/fuzz/corpus. Pull requests and pushes run 60 s per target, the nightly run 600 s.
+  libfuzzer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux dependencies and clang
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS clang
+          v=$(clang -dumpversion | cut -d. -f1)
+          sudo apt-get install -y --no-install-recommends "libclang-rt-$v-dev" || true
+      - name: Compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-libfuzzer-${{ github.sha }}
+          restore-keys: ccache-libfuzzer-
+      # The targets recompile the parsers they test with clang; everything else is linked from
+      # these plain Release libraries, whose compile commands give the parsers their flags.
+      - name: Build the libraries the targets link
+        run: |
+          tools/ci/retry.sh cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGAMUT_DEBUG_INFO=none \
+            -DGAMUT_BUILD_TESTS=OFF -DGAMUT_BUILD_BENCHMARKS=OFF -DGAMUT_BUILD_SAMPLES=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ccache -z
+          cmake --build build --parallel --target gamut_core gamut_render gamut_assets
+          ccache -s
+      - name: Save compiler cache
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-libfuzzer-${{ github.sha }}
+      - name: Fuzz
+        env:
+          EVENT: ${{ github.event_name }}
+          GAMUT_FUZZ_LIBS: ${{ github.workspace }}/build
+          GAMUT_FUZZ_DIR: ${{ github.workspace }}/libfuzzer-out
+          GAMUT_FUZZ_ARTIFACTS: ${{ github.workspace }}/libfuzzer-out/artifacts
+        run: |
+          seconds=60
+          [[ $EVENT == schedule || $EVENT == workflow_dispatch ]] && seconds=600
+          tools/fuzz/libfuzzer.sh "$seconds"
+      - name: Upload reproducers
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: libfuzzer-reproducers
+          path: libfuzzer-out/artifacts
+          if-no-files-found: ignore
+          retention-days: 30

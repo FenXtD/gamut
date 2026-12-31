@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <format>
 #include <mutex>
@@ -42,8 +43,24 @@ Result<void> open(basist::ktx2_transcoder& t, std::span<const std::uint8_t> enco
                           std::format("KTX2 decode failed: unsupported size {}x{}", t.get_width(), t.get_height()));
     if (t.get_faces() != 1) return make_error(ErrorCode::ParseError, "KTX2 decode failed: cube maps are not supported as textures");
     if (t.get_layers() > 1) return make_error(ErrorCode::ParseError, "KTX2 decode failed: texture arrays and videos are not supported");
+    // Levels stored without supercompression are read in place as 16-byte UASTC blocks, which
+    // the transcoder accesses as 4-byte words. The KTX2 specification aligns such levels to
+    // lcm(block size, 4); a file that does not is corrupt (found by the KTX2 libFuzzer target,
+    // ADR-2497). The buffer itself is aligned by the callers (aligned_source).
+    if (t.get_header().m_supercompression_scheme == basist::KTX2_SS_NONE) {
+        const auto base = reinterpret_cast<std::uintptr_t>(encoded.data());
+        for (const auto& level : t.get_level_index())
+            if ((base + level.m_byte_offset.get_uint64()) % 4 != 0)
+                return make_error(ErrorCode::ParseError, "KTX2 decode failed: a mip level is not 4-byte aligned in the file");
+    }
     if (!t.start_transcoding()) return make_error(ErrorCode::ParseError, "KTX2 decode failed: corrupt Basis Universal data");
     return {};
+}
+
+std::span<const std::uint8_t> aligned_source(std::span<const std::uint8_t> encoded, std::vector<std::uint8_t>& storage) {
+    if (reinterpret_cast<std::uintptr_t>(encoded.data()) % 16 == 0) return encoded;
+    storage.assign(encoded.begin(), encoded.end()); // e.g. an image in a .glb buffer view at an odd offset
+    return storage;
 }
 
 bool is_ktx2(std::span<const std::uint8_t> encoded) noexcept {
@@ -58,6 +75,8 @@ bool ktx2_is_hdr(std::span<const std::uint8_t> encoded) noexcept {
 }
 
 Result<Image> decode_ktx2(std::span<const std::uint8_t> encoded) {
+    std::vector<std::uint8_t> storage;
+    encoded = aligned_source(encoded, storage);
     basist::ktx2_transcoder t;
     if (auto opened = open(t, encoded); !opened) return std::move(opened).error();
     if (t.is_hdr())
@@ -73,6 +92,8 @@ Result<Image> decode_ktx2(std::span<const std::uint8_t> encoded) {
 }
 
 Result<ImageF> decode_ktx2_hdr(std::span<const std::uint8_t> encoded) {
+    std::vector<std::uint8_t> storage;
+    encoded = aligned_source(encoded, storage);
     basist::ktx2_transcoder t;
     if (auto opened = open(t, encoded); !opened) return std::move(opened).error();
     const std::uint32_t w = t.get_width(), h = t.get_height();
@@ -108,6 +129,8 @@ namespace gamut::render {
 
 Result<Ktx2Info> ktx2_info(std::span<const std::uint8_t> encoded) {
     if (!detail::is_ktx2(encoded)) return make_error(ErrorCode::ParseError, "not a KTX2 file");
+    std::vector<std::uint8_t> storage;
+    encoded = detail::aligned_source(encoded, storage);
     basist::ktx2_transcoder t;
     if (auto opened = detail::open(t, encoded); !opened) return std::move(opened).error();
     Ktx2Info info;
@@ -124,6 +147,8 @@ Result<Ktx2Info> ktx2_info(std::span<const std::uint8_t> encoded) {
 
 Result<std::vector<std::vector<std::uint8_t>>> transcode_ktx2_levels(std::span<const std::uint8_t> encoded, std::uint32_t first,
                                                                     std::uint32_t count, Ktx2Target target) {
+    std::vector<std::uint8_t> storage;
+    encoded = detail::aligned_source(encoded, storage);
     basist::ktx2_transcoder t;
     if (auto opened = detail::open(t, encoded); !opened) return std::move(opened).error();
     if (t.is_hdr()) return make_error(ErrorCode::Unsupported, "KTX2 transcode: HDR files have no LDR block targets");
