@@ -3,6 +3,11 @@
 
 #include <cstring>
 
+#if defined(__GNUC__) || defined(__clang__)
+#include <cxxabi.h>
+#include <cstdlib>
+#endif
+
 namespace gamut::ecs {
 
 // ---- registry ------------------------------------------------------------------------------
@@ -186,6 +191,44 @@ Commands& World::commands() noexcept {
     return tl_scope_world == this && tl_scope_buffer ? *tl_scope_buffer : commands_;
 }
 
+// ---- declared-access checks (ADR-2303) -------------------------------------------------------
+std::string component_short_name(std::string_view type_name) {
+    std::string full(type_name);
+#if defined(__GNUC__) || defined(__clang__)
+    int status = 0;
+    if (char* d = abi::__cxa_demangle(full.c_str(), nullptr, nullptr, &status)) { if (status == 0) full = d; std::free(d); }
+#endif
+    for (const std::string_view prefix : {"struct ", "class ", "enum "}) if (full.starts_with(prefix)) full.erase(0, prefix.size());
+    std::string plain; int depth = 0;
+    for (const char c : full) { if (c == '<') ++depth; else if (c == '>') depth = depth > 0 ? depth - 1 : 0; else if (depth == 0) plain += c; }
+    const std::size_t at = plain.rfind("::");
+    return at == std::string::npos ? plain : plain.substr(at + 2);
+}
+AccessCheck::AccessCheck(std::vector<std::string> keys) : keys_(std::move(keys)) { all_ = std::find(keys_.begin(), keys_.end(), "*") != keys_.end(); }
+void AccessCheck::touch(ComponentId id) noexcept {
+    if (all_ || id >= kMaxComponents || verdict_[id] != 0) return;
+    try {
+        const ComponentInfo& info = ComponentRegistry::instance().info(id);
+        const std::string type = info.type_name.empty() ? std::string{} : component_short_name(info.type_name);
+        std::string name = component_short_name(info.name);
+        const auto named = [&](const std::string& n) { return !n.empty() && std::find(keys_.begin(), keys_.end(), n) != keys_.end(); };
+        const bool declared = named(name) || named(info.name) || named(type) || named(info.type_name);
+        verdict_[id] = declared ? 1 : -1;
+        if (!declared) undeclared_.push_back(std::move(name));
+    } catch (...) { verdict_[id] = -1; }
+}
+void AccessCheck::clear() noexcept { verdict_.fill(0); undeclared_.clear(); }
+namespace {
+thread_local const World* tl_access_world = nullptr;
+thread_local AccessCheck* tl_access_check = nullptr;
+inline void touch_access(const World* world, ComponentId id) noexcept { if constexpr (kAccessChecks) if (tl_access_world == world && tl_access_check) tl_access_check->touch(id); }
+} // namespace
+World::AccessScope::AccessScope(const World& world, AccessCheck& check) noexcept : prev_world_(tl_access_world), prev_check_(tl_access_check) {
+    if constexpr (kAccessChecks) { tl_access_world = &world; tl_access_check = &check; }
+}
+World::AccessScope::~AccessScope() { tl_access_world = prev_world_; tl_access_check = prev_check_; }
+
+
 // ---- world -----------------------------------------------------------------------------------
 
 World::World() { empty_ = archetype_for(Signature{}); }
@@ -357,6 +400,7 @@ void World::remove_raw(Entity e, ComponentId id) {
 }
 
 void* World::get_raw(Entity e, ComponentId id) noexcept {
+    touch_access(this, id);
     const Record* rec = record(e);
     if (!rec) return nullptr;
     const int c = rec->archetype->column_index(id);
@@ -364,6 +408,7 @@ void* World::get_raw(Entity e, ComponentId id) noexcept {
 }
 
 const void* World::get_raw(Entity e, ComponentId id) const noexcept {
+    touch_access(this, id);
     const Record* rec = record(e);
     if (!rec) return nullptr;
     const int c = rec->archetype->column_index(id);
@@ -397,6 +442,9 @@ Entity World::clone(Entity src) {
 }
 
 const std::vector<Archetype*>& World::match(const QueryDesc& desc) {
+    if constexpr (kAccessChecks)
+        if (tl_access_world == this && tl_access_check)
+            for (ComponentId id = 0; id < kMaxComponents; ++id) if (desc.include.test(id)) tl_access_check->touch(id);
     std::lock_guard lock(query_mutex_);
     QueryCache& cache = queries_[desc];
     for (; cache.scanned < archetypes_.size(); ++cache.scanned) {

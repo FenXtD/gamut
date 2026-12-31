@@ -1531,7 +1531,7 @@ gameplay::SystemOptions particle_update_options() {
     gameplay::SystemOptions o;
     o.parallel = true;
     o.after = {"particles.sync"};
-    o.reads = {"Transform", "Hierarchy", "ParticleEmitterComponent", "ParticleForceFieldComponent", "CameraComponent", "physics"};
+    o.reads = {"Transform", "Hierarchy", "Id", "ParticleEmitterComponent", "ParticleForceFieldComponent", "CameraComponent", "physics"};
     o.writes = {"EmitterState", "particles"};
     return o;
 }

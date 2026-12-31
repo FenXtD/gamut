@@ -68,6 +68,8 @@ struct ComponentInfo {
     // destroy calls. Set automatically for such C++ types; runtime-defined components with
     // explicit lifetime operations leave it false.
     bool trivial{false};
+    // C++ typeid name, retained if set_name replaces the registered name.
+    std::string type_name;
 };
 
 // Process-wide component registry. Thread-safe registration; lookups are lock-free after
@@ -101,6 +103,7 @@ ComponentInfo make_info() {
     static_assert(std::is_default_constructible_v<T>, "components must be default constructible");
     ComponentInfo info;
     info.name = typeid(T).name();
+    info.type_name = info.name;
     info.size = sizeof(T);
     info.align = alignof(T);
     info.construct = [](void* dst) { new (dst) T(); };
@@ -233,6 +236,30 @@ private:
 };
 
 class World;
+
+// Debug-time checking for component accesses made by parallel systems (ADR-2303).
+#ifndef GAMUT_ECS_ACCESS_CHECKS
+#ifdef NDEBUG
+#define GAMUT_ECS_ACCESS_CHECKS 0
+#else
+#define GAMUT_ECS_ACCESS_CHECKS 1
+#endif
+#endif
+inline constexpr bool kAccessChecks = GAMUT_ECS_ACCESS_CHECKS != 0;
+[[nodiscard]] std::string component_short_name(std::string_view type_name);
+class AccessCheck {
+public:
+    AccessCheck() = default;
+    explicit AccessCheck(std::vector<std::string> keys);
+    void touch(ComponentId id) noexcept;
+    [[nodiscard]] const std::vector<std::string>& undeclared() const noexcept { return undeclared_; }
+    void clear() noexcept;
+private:
+    std::vector<std::string> keys_;
+    bool all_{false};
+    std::array<std::int8_t, kMaxComponents> verdict_{};
+    std::vector<std::string> undeclared_;
+};
 
 // Records structural changes for deferred application (e.g. from inside a query). Recording is
 // thread-safe (ADR-1265): parallel systems may queue onto the same buffer, although the scheduler
@@ -403,6 +430,17 @@ public:
         Commands* prev_buffer_;
     };
     [[nodiscard]] bool iterating() const noexcept { return iterating_.load(std::memory_order_relaxed) > 0; }
+    class AccessScope {
+    public:
+        AccessScope(const World& world, AccessCheck& check) noexcept;
+        ~AccessScope();
+        AccessScope(const AccessScope&) = delete;
+        AccessScope& operator=(const AccessScope&) = delete;
+    private:
+        const World* prev_world_;
+        AccessCheck* prev_check_;
+    };
+
 
     // World-global singletons ("resources"), owned by the world.
     template <typename T, typename... Args>

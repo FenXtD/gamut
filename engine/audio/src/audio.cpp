@@ -2126,7 +2126,7 @@ void add_audio_systems(gameplay::Simulation& sim, AudioEngine& engine) {
 gameplay::SystemOptions audio_update_options() {
     gameplay::SystemOptions o;
     o.parallel = true;
-    o.reads = {"Transform", "Hierarchy", "AudioSourceComponent", "AudioListenerComponent", "ReverbZoneComponent", "AcousticMaterialComponent", "CameraComponent", "physics"};
+    o.reads = {"Transform", "Hierarchy", "AudioSourceComponent", "AudioListenerComponent", "ReverbZoneComponent", "AcousticMaterialComponent", "WaterComponent", "CameraComponent", "physics"};
     o.writes = {"audio"};
     return o;
 }

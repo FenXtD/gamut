@@ -117,6 +117,7 @@ Progress on 2026-12-31:
 - N2 implementation is in main: the Alembic reader has a sanitizer fuzzer wired into the existing CI workflow (ADR-2302). The first main-branch CI campaign is still pending.
 - N3's CI job runs with a fixed seed on pull requests and pushes, a new seed nightly, and failing-input reproducers (ADR-2300). Coverage-guided targets for glTF, KTX2 and `.vpak` remain.
 - N4 has its signature half: the Luau API snapshot records signatures and `gamut.d.luau` is typed (ADR-2400). The real schema migration remains.
+- L2 has its checker: Debug builds report a component a parallel system touches without declaring it, and the built-in parallel systems are clean (ADR-2303). It found two missing declarations, in `particles.update` and `audio.update`. Animation and AI in parallel batches under TSan remain.
 
 ### Now
 

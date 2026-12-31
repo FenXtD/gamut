@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 - CI: the Alembic groom reader joins the sanitizer fuzz suite. tools/fuzz/alembic_fuzz mutates reference-library fixtures, including their 64-bit offsets and counts, and imports each result; the fuzz workflow now builds the groom module (ADR-2302).
 
+- ECS: Debug and sanitizer builds check parallel systems against their declared component accesses. Undeclared components are reported once in `schedule_diagnostics()` and the log; the built-in audio and particle declarations were corrected (ADR-2303).
+
 ## [Unreleased]
 
 - CI: the `tools/fuzz` mutation fuzzers run under ASan and UBSan on every pull request and push to main with a fixed seed, and nightly with a new seed. A sanitizer report fails the job and uploads the failing input with its replay command; every fuzzer takes `--replay <target> <file>` and a `GAMUT_FUZZ_SECONDS` time budget (ADR-2300).
