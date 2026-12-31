@@ -55,7 +55,12 @@ run_fails("must be numbers" "${GAMUT_CLI}" pathtrace "${dir}" --samples lots --o
 run_fails("." "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --scene scenes/missing.vscene --out "${WORK}/x.png")
 
 # --gpu (ADR-2425): the compute tracer when a device exists; skipped without one unless
-# GAMUT_REQUIRE_GPU=1.
+# GAMUT_REQUIRE_GPU=1, and with GAMUT_NO_GPU=1 (sanitizer lanes: the Mesa driver is not
+# instrumented and LeakSanitizer reports its allocations).
+if("$ENV{GAMUT_NO_GPU}" STREQUAL "1")
+    message(STATUS "pathtrace --gpu skipped: GAMUT_NO_GPU=1")
+    return()
+endif()
 execute_process(COMMAND "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --gpu --out "${WORK}/gpu.hdr"
                 RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(rc EQUAL 0)

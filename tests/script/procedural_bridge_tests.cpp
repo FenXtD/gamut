@@ -220,7 +220,9 @@ return true
 )lua", &s);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     REQUIRE_MESSAGE(r, (r ? "" : r.error().message));
-    CHECK(seconds < 60.0); // three budget-sized conversions; unbounded, one takes hours
+    // Three budget-sized conversions; unbounded, one takes hours. ThreadSanitizer Debug runs
+    // them in about 65 s, so the bound is 300 s: far below unbounded, above every CI lane.
+    CHECK(seconds < 300.0);
 
     // ScriptHost::eval converts its result outside any pcall: an error result, not an exception.
     auto e = host->eval("local t = {} for _ = 1, 30 do t = {t, t} end return t", &s);
