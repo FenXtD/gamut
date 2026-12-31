@@ -49,7 +49,9 @@ void migrate_document(const fs::Path& path, const migration::Format& format, boo
         out.error = st.error().message;
         return;
     }
-    if (auto st = fs::write_safely(path, json::stringify(*doc, true) + "\n", {.validate = json::document_validator(format.name())}); !st) {
+    std::string body = json::stringify(*doc, true);
+    if (body.empty() || body.back() != '\n') body += '\n'; // pretty output already ends with one
+    if (auto st = fs::write_safely(path, body, {.validate = json::document_validator(format.name())}); !st) {
         out.error = st.error().message;
         return;
     }
