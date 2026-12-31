@@ -485,6 +485,7 @@ public:
                 res.params.height_cm = h;
                 // The residual is in mm of the finished body: follow the height change.
                 const float f = h / (body_.height_m * 100.0f);
+                if (std::isfinite(f) && f > 0) res.height_scale = f;
                 if (std::isfinite(f) && f > 0)
                     for (auto& d : res.params.residual)
                         for (float& c : d) c = std::clamp(c * f, -kResidualLimitMm, kResidualLimitMm);
