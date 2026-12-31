@@ -8,6 +8,7 @@
 #include "gamut/animation/retarget.hpp"
 #include "gamut/animation/sprite.hpp"
 #include "gamut/assets/database.hpp"
+#include "gamut/core/cvar.hpp"
 #include "gamut/gameplay/curve.hpp"
 #include "gamut/gameplay/data_table.hpp"
 #include "gamut/gameplay/dialogue.hpp"
@@ -334,9 +335,12 @@ Result<ValidationReport> validate_project(const project::Project& proj) {
 
     const animation::SetProvider anim_sets = assets::animation_provider(**db);
     const animation::ControllerLoader anim_loader = animation::directory_loader(assets);
+    // Loading a script runs its top level; the variables it declares stay here (ADR-1707).
+    cvar::Registry script_cvars;
     script::HostOptions so;
     so.assets_root = assets;
     so.input_map = proj.settings().input;
+    so.cvars = &script_cvars;
     auto host = script::ScriptHost::create(so);
     if (!host) return std::move(host).error();
 

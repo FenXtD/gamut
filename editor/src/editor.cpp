@@ -296,6 +296,7 @@ Status Editor::open_project(const fs::Path& path) {
         script::HostOptions so;
         so.assets_root = db_->assets_dir();
         so.script_api = project_->settings().script_api;
+        so.cvars = &edit_cvars_; // a script's cvar.add stays out of the process (ADR-1707)
         if (auto host = script::ScriptHost::create(so)) edit_scripts_ = std::move(host).value();
         else notify("scripting unavailable: " + host.error().message, true);
     }

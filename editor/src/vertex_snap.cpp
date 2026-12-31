@@ -115,6 +115,30 @@ Editor::SnapPoints snap_points(const render::MeshData& m) {
     return out;
 }
 
+// Whether the segment from `eye` to `p` (both in the mesh's local space) enters `box` before it
+// reaches `p` (ADR-1707): a point behind the object's own bounds, such as a cube's back corner.
+// Points on the near side of the box, and every point with the eye inside it, are visible.
+bool hidden_by_box(const math::Aabb& box, math::Vec3 eye, math::Vec3 p) {
+    const math::Vec3 d = p - eye;
+    float enter = 0.0f, leave = 1.0f;
+    const float e[3] = {eye.x, eye.y, eye.z}, dd[3] = {d.x, d.y, d.z};
+    const float lo[3] = {box.min.x, box.min.y, box.min.z}, hi[3] = {box.max.x, box.max.y, box.max.z};
+    for (int a = 0; a < 3; ++a) {
+        if (std::abs(dd[a]) < 1e-12f) {
+            if (e[a] < lo[a] || e[a] > hi[a]) return false;
+            continue;
+        }
+        float t0 = (lo[a] - e[a]) / dd[a], t1 = (hi[a] - e[a]) / dd[a];
+        if (t0 > t1) std::swap(t0, t1);
+        enter = std::max(enter, t0);
+        leave = std::min(leave, t1);
+        if (enter > leave) return false;
+    }
+    if (enter <= 0.0f) return false; // the eye is inside the box
+    const float extent = std::max({box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z, 1e-6f});
+    return (1.0f - enter) * math::length(d) > 1e-3f * extent;
+}
+
 } // namespace
 
 const Editor::SnapPoints& Editor::snap_vertices(Entity e) {
@@ -151,13 +175,15 @@ std::optional<math::Vec3> Editor::vertex_snap_target(math::Vec2 pixel, math::Vec
         return false;
     };
 
-    // Corners first; edge midpoints and face centres (ADR-1542, ADR-1578) only when no corner is
-    // in reach, and points along edges (ADR-1579) only when neither is, so V still lands on the
-    // corner a user aims at.
-    std::optional<math::Vec3> best;
+    // Points the object's own bounds do not hide come first (ADR-1707). Among them, corners
+    // before edge midpoints and face centres (ADR-1542, ADR-1578) unless a middle is clearly
+    // nearer the pointer (on a small or distant object every corner is in reach, and the middle
+    // under the pointer must still win), and points along edges (ADR-1579) only when neither
+    // is in reach, so V still lands on the corner a user aims at.
     const render::Camera3D cam = camera_.camera3d();
     // Tier 0: corners; 1: edge midpoints and face centres; 2: any point along an edge (ADR-1579).
-    for (const int tier : {0, 1, 2}) {
+    const auto search = [&](int tier, bool visible, float& found_d2) {
+        std::optional<math::Vec3> best;
         float best_d2 = radius * radius, best_depth = std::numeric_limits<float>::max();
         s.world().each<MeshRendererComponent, WorldTransform>([&](Entity e, const MeshRendererComponent& mr, const WorldTransform& wt) {
             if (!mr.visible || moves(e) || is_editor_unpickable(e) || is_editor_hidden(e)) return;
@@ -180,9 +206,12 @@ std::optional<math::Vec3> Editor::vertex_snap_target(math::Vec2 pixel, math::Vec
             if (!any_front) return;
             if (!any_behind && (pixel.x < lo.x - radius || pixel.x > hi.x + radius || pixel.y < lo.y - radius || pixel.y > hi.y + radius)) return;
             const SnapPoints& points = snap_vertices(e);
+            const math::Mat4 to_local = math::inverse(wt.matrix);
+            const math::Vec3 eye = to_local.transform_point(cam.position);
             auto consider = [&](math::Vec3 w) {
                 const auto p = view.project(w);
                 if (!p) return;
+                if (hidden_by_box(local, eye, to_local.transform_point(w)) == visible) return;
                 const float dx = p->x - pixel.x, dy = p->y - pixel.y, d2 = dx * dx + dy * dy;
                 if (d2 > best_d2 + 1.0f) return;
                 const float depth = math::length(w - cam.position);
@@ -201,9 +230,20 @@ std::optional<math::Vec3> Editor::vertex_snap_target(math::Vec2 pixel, math::Vec
                         consider(*w);
             }
         });
-        if (best) break;
+        found_d2 = best_d2;
+        return best;
+    };
+    // A corner wins unless a middle is more than kTierSlack pixels nearer the pointer.
+    constexpr float kTierSlack = 6.0f;
+    for (const bool visible : {true, false}) {
+        float corner_d2 = 0, middle_d2 = 0, edge_d2 = 0;
+        const std::optional<math::Vec3> corner = search(0, visible, corner_d2);
+        const std::optional<math::Vec3> middle = search(1, visible, middle_d2);
+        if (corner && (!middle || std::sqrt(corner_d2) <= std::sqrt(middle_d2) + kTierSlack)) return corner;
+        if (middle) return middle;
+        if (auto along = search(2, visible, edge_d2)) return along;
     }
-    return best;
+    return std::nullopt;
 }
 
 } // namespace gamut::editor

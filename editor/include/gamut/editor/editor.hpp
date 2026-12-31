@@ -3978,6 +3978,9 @@ private:
     std::unique_ptr<audio::AudioEngine> audio_;           // opened on first use, kept across sessions
     bool audio_failed_{false};
     audio::Mix pre_play_mix_{}; // the mixer as it was when Play started (ADR-0458)
+    // Variables the scripts declare while the inspector runs them (ADR-1707): kept apart from
+    // the process-wide registry and from Studio's, and declared before the host that points at it.
+    cvar::Registry edit_cvars_;
     std::unique_ptr<script::ScriptHost> edit_scripts_; // inspector property discovery
     std::unique_ptr<player::PlatformInput> input_;     // game input, enabled while the viewport has focus
     float script_poll_{0};

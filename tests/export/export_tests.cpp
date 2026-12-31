@@ -1297,8 +1297,14 @@ TEST_CASE("export: shaders are precompiled into game/shader_cache and the player
     sc::set_read_only_cache_directories({cache});
     sc::reset_cache_stats();
     const std::string lava = fs::read_text(src / "assets" / "shaders" / "lava.vshader").value();
-    CHECK(runtime::compile_surface_program(lava, "shaders/lava.vshader", rhi::Backend::Vulkan).ok());
-    CHECK(runtime::compile_surface_program(terrain::terrain_surface_code(true), "terrain", rhi::Backend::Vulkan).ok());
+    // The export bakes the backends this platform's player uses: Metal on Apple, Vulkan and GLES elsewhere.
+#if defined(__APPLE__)
+    const rhi::Backend native = rhi::Backend::Metal;
+#else
+    const rhi::Backend native = rhi::Backend::Vulkan;
+#endif
+    CHECK(runtime::compile_surface_program(lava, "shaders/lava.vshader", native).ok());
+    CHECK(runtime::compile_surface_program(terrain::terrain_surface_code(true), "terrain", native).ok());
 #if !defined(__APPLE__)
     CHECK(runtime::compile_surface_program(lava, "shaders/lava.vshader", rhi::Backend::GLES).ok());
 #endif

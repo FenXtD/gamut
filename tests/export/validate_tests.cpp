@@ -3,6 +3,7 @@
 // editor's Problems panel: structured diagnostics with severity, category, path, entity and fix.
 #include "gamut/gameplay/gameplay.hpp"
 #include "doctest.h"
+#include "gamut/core/cvar.hpp"
 #include "gamut/core/json.hpp"
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/gameui/localization.hpp"
@@ -623,4 +624,28 @@ TEST_CASE("validate: scripts that name deprecated API symbols are warnings with 
     CHECK(d->severity == player::Severity::Warning);
     CHECK(d->path == "scripts/old.luau");
     CHECK(d->line().starts_with("warning: scripts/old.luau:2:"));
+}
+
+TEST_CASE("validate: variables a script declares stay out of the process-wide registry (ADR-1707)") {
+    TempDir tmp("gamut_validate_cvars");
+    const fs::Path dir = tmp.path / "game";
+    auto created = project::Project::create(dir, "Cvars", "3d");
+    REQUIRE(created.ok());
+    REQUIRE(fs::write_text_atomic(dir / "assets" / "scripts" / "tune.luau",
+                                  "cvar.add(\"g.validate_leak\", 3, \"tunable\")\nreturn {}\n")
+                .ok());
+    {
+        scene::Scene s;
+        auto path = created->startup_scene_path();
+        REQUIRE(path.ok());
+        REQUIRE(s.load_file(*path).ok());
+        const scene::Entity e = s.create("Tuner");
+        s.world().add<script::ScriptComponent>(e).script = "scripts/tune.luau";
+        REQUIRE(s.save_file(*path).ok());
+    }
+    auto r = player::validate_project(*created);
+    REQUIRE(r.ok());
+    for (const auto& d : r->diagnostics) MESSAGE(d.line());
+    CHECK_FALSE(find(*r, "tune.luau"));
+    CHECK(cvar::global().find("g.validate_leak") == nullptr);
 }
