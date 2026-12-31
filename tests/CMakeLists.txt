@@ -494,6 +494,15 @@ add_test(NAME gamut_cli_terrain
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/terrain_smoke.cmake)
 set_tests_properties(gamut_cli_terrain PROPERTIES LABELS "cli")
 
+# `gamut groom-import` (ADR-1935) on the Alembic fixtures. No GPU needed.
+add_test(NAME gamut_cli_groom_import
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/data/groom
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_groom_import
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/groom_import_smoke.cmake)
+set_tests_properties(gamut_cli_groom_import PROPERTIES LABELS "cli")
+
 # `gamut sprites pack|import` (ADR-0496) on checked-in fixtures. No GPU needed.
 add_test(NAME gamut_cli_sprites
     COMMAND ${CMAKE_COMMAND}
@@ -836,9 +845,10 @@ gamut_add_test(gamut_human_tests
 target_compile_definitions(gamut_human_tests PRIVATE GAMUT_MAKEHUMAN_DIR="${PROJECT_SOURCE_DIR}/third_party/makehuman")
 
 gamut_add_test(gamut_groom_tests
-    SOURCES groom/groom_tests.cpp groom/groom_sim_tests.cpp groom/groom_binding_tests.cpp groom/groom_component_tests.cpp groom/groom_field_tests.cpp groom/groom_fibre_bsdf_tests.cpp groom/groom_edit_tests.cpp groom/groom_behaviour_tests.cpp groom/groom_curves_tests.cpp groom/groom_flyaway_tests.cpp groom/groom_structure_tests.cpp groom/groom_mimic_structure_tests.cpp groom/groom_mimic_tests.cpp groom/groom_mimic_body_tests.cpp groom/groom_rod_tests.cpp groom/groom_card_tests.cpp groom/groom_rig_tests.cpp
+    SOURCES groom/groom_tests.cpp groom/groom_sim_tests.cpp groom/groom_binding_tests.cpp groom/groom_component_tests.cpp groom/groom_field_tests.cpp groom/groom_fibre_bsdf_tests.cpp groom/groom_edit_tests.cpp groom/groom_behaviour_tests.cpp groom/groom_curves_tests.cpp groom/groom_flyaway_tests.cpp groom/groom_structure_tests.cpp groom/groom_mimic_structure_tests.cpp groom/groom_mimic_tests.cpp groom/groom_mimic_body_tests.cpp groom/groom_rod_tests.cpp groom/groom_card_tests.cpp groom/groom_rig_tests.cpp groom/groom_alembic_tests.cpp
     DEPS GAMUT::Groom GAMUT::Anatomy GAMUT::Scene GAMUT::Core
     NO_TEST)
+target_compile_definitions(gamut_groom_tests PRIVATE GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}") # Alembic fixtures (ADR-1935)
 add_test(NAME gamut_groom_tests COMMAND gamut_groom_tests ${_groom_args})
 set_tests_properties(gamut_groom_tests PROPERTIES LABELS groom)
 get_target_property(_groom_stub gamut_groom_tests EXCLUDE_FROM_ALL)

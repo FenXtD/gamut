@@ -21,6 +21,7 @@
 #include "gamut/core/crash.hpp"
 #include "gamut/core/log.hpp"
 #include "gamut/core/json.hpp"
+#include "gamut/groom/alembic.hpp"
 #include "gamut/groom/mimic.hpp"
 #include "gamut/core/pack.hpp"
 #include "gamut/core/text_search.hpp"
@@ -160,6 +161,7 @@ constexpr const char* kUsage =
     "  library providers|search|install|import-zip|list|remove|credits ...  Asset Store: CC0/CC BY content into a project\n"
     "  diagnose [project] --out FILE.zip [--no-logs] [--keep-paths] ...  bundle crash reports, logs and checks\n"
     "  prefab <project> <model> --out P.vprefab [--name N] [--clip C] [--character]  a prefab of an imported model\n"
+    "  groom-import <file.abc> --out G.vgroom [--scale S] [--segments N] [--strands-per-guide N] [--name NAME]  an Alembic groom as .vgroom\n"
     "  terrain <project> --out T.vterrain [--resolution N] [--size x,y,z] [--heightmap F | --flat H | noise options] [--ops OPS.json] [--no-paint]  a terrain\n"
     "  character-check <model|mannequin_m> [--json] [--any-joints] check a model can stand in for a starter character\n"
     "  body [params.txt] --out BODY.glb [--preset P] [--set id=v,...] [--sex S] [--height CM] [--pose P] [--expression E] [--list]  Gamut Anatomy body (ADR-0600)\n"
@@ -1434,6 +1436,63 @@ int cmd_prefab(const std::vector<std::string>& a) {
 // gamut terrain (ADR-1353): a .vterrain from fractal noise, a heightmap file or a flat field,
 // shaped by an optional list of brush operations (the Studio terrain tools' maths) and painted by
 // height and slope.
+// `gamut groom-import` (ADR-1935): an Alembic groom (Maya XGen, Houdini, Ornatrix, Yeti, the
+// Unreal groom attributes) as a .vgroom a Groom component draws.
+int cmd_groom_import(const std::vector<std::string>& a) {
+    cli::Parser p("gamut groom-import", "Convert an Alembic (Ogawa) groom into a .vgroom");
+    p.positional("file", "Alembic file (.abc)", true)
+        .option("out", "the .vgroom to write")
+        .option("scale", "file units to metres (DCC grooms are centimetres)", "0.01")
+        .option("segments", "guide segments; 0 = from the curves", "0")
+        .option("strands-per-guide", "without groom_guide curves, one strand in this many becomes a guide", "64")
+        .option("name", "groom name (default: the file name)")
+        .flag("json", "print a JSON summary");
+    if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
+    if (auto st = p.parse(a); !st) return error(st.error().message + "\n" + p.help());
+    if (!p.has("out")) return error("--out is required\n" + p.help());
+    const fs::Path in(p.get("file")), out(p.get("out"));
+    if (out.extension() != ".vgroom") return error("--out must end in .vgroom");
+    groom::AlembicImport opt;
+    char* end = nullptr;
+    const std::string sc = p.get("scale");
+    opt.scale = std::strtof(sc.c_str(), &end);
+    if (sc.empty() || end != sc.c_str() + sc.size() || !(opt.scale > 0) || !std::isfinite(opt.scale)) return error("--scale must be a positive number");
+    const auto count = [&](const char* name, std::uint32_t lo, std::uint32_t hi, std::uint32_t& v) {
+        const std::string t = p.get(name);
+        char* e = nullptr;
+        const unsigned long n = std::strtoul(t.c_str(), &e, 10);
+        if (t.empty() || e != t.c_str() + t.size() || n < lo || n > hi) return false;
+        v = static_cast<std::uint32_t>(n);
+        return true;
+    };
+    if (!count("segments", 0, groom::kMaxGuideSegments, opt.segments)) return error("--segments must be 0..128");
+    if (!count("strands-per-guide", 1, 100000, opt.strands_per_guide)) return error("--strands-per-guide must be 1..100000");
+    auto bytes = fs::read_binary(in);
+    if (!bytes) return error(std::format("{}: {}", in.string(), bytes.error().message));
+    groom::AlembicReport rep;
+    auto g = groom::import_alembic_groom(*bytes, opt, &rep, p.has("name") ? p.get("name") : in.stem().string());
+    if (!g) return error(std::format("{}: {}", in.string(), g.error().message));
+    if (out.has_parent_path()) std::filesystem::create_directories(out.parent_path());
+    if (auto st = fs::write_text_atomic(out, json::stringify(groom::to_json(*g))); !st) return error(st.error().message);
+    std::size_t guides = 0, strands = 0;
+    for (const groom::Layer& l : g->layers) guides += l.guides.size(), strands += l.authored_strands;
+    if (p.has("json")) {
+        json::Value o = json::Value::object();
+        o.set("out", out.string());
+        o.set("layers", static_cast<std::int64_t>(g->layers.size()));
+        o.set("guides", static_cast<std::int64_t>(guides));
+        o.set("strands", static_cast<std::int64_t>(strands));
+        o.set("curves", static_cast<std::int64_t>(rep.curves));
+        o.set("file_guides", static_cast<std::int64_t>(rep.file_guides));
+        o.set("skipped", static_cast<std::int64_t>(rep.skipped));
+        std::printf("%s\n", json::stringify(o).c_str());
+    } else {
+        std::printf("%s: %zu layers, %zu guides, %zu strands from %u curves (%u marked as guides, %u skipped)\n", out.string().c_str(),
+                    g->layers.size(), guides, strands, rep.curves, rep.file_guides, rep.skipped);
+    }
+    return 0;
+}
+
 int cmd_terrain(const std::vector<std::string>& a) {
     cli::Parser p("gamut terrain", "Make a terrain (.vterrain) for a project");
     p.positional("project", "project folder", true)
@@ -4398,6 +4457,7 @@ int main(int argc, char** argv) {
     if (cmd == "size") return cmd_size(args);
     if (cmd == "script-api") return cmd_script_api(args);
     if (cmd == "prefab") return cmd_prefab(args);
+    if (cmd == "groom-import") return cmd_groom_import(args);
     if (cmd == "terrain") return cmd_terrain(args);
     if (cmd == "character-check") return cmd_character_check(args);
     if (cmd == "body") return cmd_body(args);

@@ -18,6 +18,7 @@
 *.ktx2 binary
 *.webp binary
 *.glb  binary
+*.abc  binary
 *.fbx  binary
 *.blend binary
 *.wav  binary

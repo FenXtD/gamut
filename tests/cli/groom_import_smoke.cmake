@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# `gamut groom-import` (ADR-1935): the Alembic fixtures become .vgroom files the same way every
+# time, and bad inputs are refused. No GPU needed.
+#   cmake -DGAMUT_CLI=<gamut> -DDATA=<tests/data/groom> -DWORK=<dir> -P groom_import_smoke.cmake
+file(REMOVE_RECURSE "${WORK}")
+file(MAKE_DIRECTORY "${WORK}")
+
+function(run_ok)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT rc EQUAL 0)
+        message(FATAL_ERROR "command failed (${rc}): ${ARGN}\n${out}\n${err}")
+    endif()
+    set(LAST_OUTPUT "${out}" PARENT_SCOPE)
+endfunction()
+
+function(run_fails expect)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(rc EQUAL 0)
+        message(FATAL_ERROR "command should have failed: ${ARGN}\n${out}")
+    endif()
+    if(NOT "${out}${err}" MATCHES "${expect}")
+        message(FATAL_ERROR "expected '${expect}' from ${ARGN}, got:\n${out}${err}")
+    endif()
+endfunction()
+
+run_ok("${GAMUT_CLI}" groom-import "${DATA}/alembic_linear_guides.abc" --out "${WORK}/hair/scalp.vgroom")
+if(NOT LAST_OUTPUT MATCHES "scalp.vgroom: 2 layers, 20 guides, 220 strands from 240 curves \\(20 marked as guides, 0 skipped\\)")
+    message(FATAL_ERROR "unexpected groom-import output:\n${LAST_OUTPUT}")
+endif()
+file(READ "${WORK}/hair/scalp.vgroom" text)
+if(NOT text MATCHES "\"format\": *\"gamut.groom\"" OR NOT text MATCHES "\"name\": *\"alembic_linear_guides\"")
+    message(FATAL_ERROR "the .vgroom is not a named gamut.groom")
+endif()
+run_ok("${GAMUT_CLI}" groom-import "${DATA}/alembic_linear_guides.abc" --out "${WORK}/again.vgroom")
+file(SHA256 "${WORK}/hair/scalp.vgroom" a)
+file(SHA256 "${WORK}/again.vgroom" b)
+if(NOT a STREQUAL b)
+    message(FATAL_ERROR "the same file imported to different grooms")
+endif()
+run_ok("${GAMUT_CLI}" groom-import "${DATA}/alembic_bspline.abc" --out "${WORK}/fringe.vgroom" --strands-per-guide 32 --json)
+if(NOT LAST_OUTPUT MATCHES "\"guides\": *10" OR NOT LAST_OUTPUT MATCHES "\"strands\": *320")
+    message(FATAL_ERROR "unexpected groom-import JSON:\n${LAST_OUTPUT}")
+endif()
+
+run_fails("--out is required" "${GAMUT_CLI}" groom-import "${DATA}/alembic_bspline.abc")
+run_fails("must end in .vgroom" "${GAMUT_CLI}" groom-import "${DATA}/alembic_bspline.abc" --out "${WORK}/x.json")
+run_fails("--scale must be" "${GAMUT_CLI}" groom-import "${DATA}/alembic_bspline.abc" --out "${WORK}/x.vgroom" --scale -1)
+run_fails("not an Alembic" "${GAMUT_CLI}" groom-import "${DATA}/README.md" --out "${WORK}/x.vgroom")

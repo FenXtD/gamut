@@ -18442,6 +18442,52 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1935: Alembic groom import without an Alembic dependency
+
+**Status:** Accepted
+
+**Context:** Production grooms are authored in Maya XGen, Houdini, Ornatrix or Yeti and handed to engines as Alembic curves. Unreal reads them through the standard `ICurves` schema plus an informal set of `groom_*` attributes (`groom_guide`, `groom_group_id`, `groom_width`, `groom_color`, ...) ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)). Gamut could only draw hair it grew, brushed or generated, so the GROOM.md industry table listed asset binding as "Behind: no Alembic import". The reference Alembic library needs Imath, and its HDF5 back end needs HDF5. Taking it on means three pinned dependencies and a large C++ surface on an untrusted-file path, all to read one schema.
+
+**Decision:** `groom::import_alembic_groom` (`groom/alembic.hpp`) is a self-contained reader of the Ogawa container. Ogawa has been Alembic's default since 1.5; HDF5 files are rejected with a message to re-export. The container layout was taken from the reference reader (Ogawa groups and data, the AbcCoreOgawa object and property headers, indexed metadata, and array samples as key plus values and dimensions). What it reads:
+- Every `ICurves` under any Xform hierarchy, using the first sample of each transform: scale, translate, rotate, rotate X/Y/Z and matrix ops, and `.inherits`.
+- `P`, `nVertices`, `curveBasisAndType`, and `width` or `groom_width`, as plain or indexed GeomParams, at constant, uniform or vertex scope.
+- The groom attributes `groom_guide`, `groom_group_id` and `groom_color`.
+- Linear curves as polylines; cubic B-spline (clamped, so roots stay on the scalp), Catmull-Rom and Bezier curves evaluated.
+
+Each object and group id becomes a Custom-region layer. The file's guide curves become guides; if a file marks none, one strand in 64 becomes a guide, spread evenly over the roots in Morton order. Guides are resampled to the median guide's control-point count, and the remaining curves become the layer's authored strand count (ADR-1929). The style takes the strands' median length, root and tip widths (diameters) and mean root and tip colours, plus a guide spacing from the roots' nearest neighbours, with no curl or frizz. Units default to centimetres (`scale` 0.01). `gamut groom-import file.abc --out G.vgroom` writes the result.
+
+Every offset, count and size is checked against the file, nesting is capped at 64 levels and points at 64 Mi per object, so a damaged file returns an error.
+
+**Alternatives considered:**
+- Depending on Alembic and Imath: complete, but heavy for one schema, with HDF5 on top for old files and a large attack surface for untrusted files.
+- Keeping every imported strand in `.vgroom`: tens of times larger, and it breaks the guides-plus-count format that rebinds to any surface (ADR-1929). The file's strands are re-cooked from its guides instead (see Consequences).
+- Taking B-spline control points as the polyline: roots would float off the scalp for clamped exports.
+
+**Evidence:** The fixtures in `tests/data/groom` were written by the reference Alembic 1.8.
+
+`alembic_linear_guides.abc` has 240 linear curves under Xform `head` (translate (0, 150, 0) cm, rotate 90 degrees about +Y), with uniform `groom_guide` and `groom_group_id` and vertex `width` and `groom_color`:
+- It imports as two layers of 10 guides and 110 strands.
+- Curve 0's root is (0, 1.5, -0.1) m. Alembic's own reader gives (0, 150, -10) cm.
+- Segments 7, length 0.2 m, widths 100 and 40 µm, and colours as written.
+- Guide spacing 0.03129 m, the 18-degree chord.
+- It round-trips through `.vgroom`, and once moved onto the procedural head it binds to exactly 110 + 110 strands.
+
+`alembic_bspline.abc` has 320 cubic B-spline curves and no guides. It imports as 5 guides that start and end on the end control points, with 5 segments and 80 µm widths.
+
+Damaged files:
+- Every 97th-byte truncation fails cleanly.
+- Of 1500 copies with 4 random bytes changed, 1329 still import and all of those validate. The rest fail cleanly.
+- An HDF5 signature returns Unsupported.
+
+`gamut_cli_groom_import` checks that the CLI output, the bytes on repeated runs and the bad arguments are all as expected. A 50,000-strand, 16-CV B-spline file written by Alembic (9.8 MB) converts in 0.15 to 0.18 s on the 2-core sandbox, to 782 guides of 15 segments (1.37 MB of `.vgroom`). All 145 groom cases pass.
+
+**Consequences:**
+- DCC grooms reach a Groom component through `.vgroom`. Unreal's attribute names are honoured, so files exported for Unreal import unchanged.
+- The import keeps the guides and the strand count, not each strand's own shape, so very stylised strand-level detail is approximated by Gamut's interpolation.
+- Only the rest pose (first sample) is read. Groom caches are not supported.
+- The roots must be in the space of the surface the Groom draws on. There is no binding asset to fit one groom to several heads.
+- Studio has no import button yet.
+
 ### ADR-1934: Studio saves hair grown on a character mesh
 
 **Status:** Accepted
