@@ -135,24 +135,34 @@ TEST_CASE("MIMIC texture transfer: keep_detail keeps MIMIC's detail under the sc
     const Body original = baked(p, 256);
     mimic::TexturedMesh scan = textured_scan(original, {}, 1.0f, {}, original, [](math::Vec3) { return true; });
     for (std::size_t i = 0; i < scan.image.rgba.size(); i += 4) scan.image.rgba[i] = 150, scan.image.rgba[i + 1] = 110, scan.image.rgba[i + 2] = 90;
+    // MIMIC's detail is what changes from one skin vertex to the next; its broad tone (lips, cheeks,
+    // regional colour) is the scan's to replace. So the measure is the spread of the change of
+    // log(result / MIMIC) along skin edges: 0 = MIMIC's fine detail kept exactly under the scan.
     const auto ratio_spread = [&](const Body& b, float& mean_r) {
-        // Spread of log(result / MIMIC) over skin vertices: 0 = MIMIC's detail kept exactly.
-        std::vector<float> lr;
+        const BodyPart& part = b.parts[0];
+        std::vector<float> lr(b.positions.size(), 0.0f);
+        std::vector<std::uint8_t> ok(b.positions.size(), 0);
         double sum = 0;
         int n = 0;
-        for (std::size_t v = 0; v < b.positions.size(); v += 7) {
+        for (std::uint32_t k = part.first_index; k < part.first_index + part.index_count; ++k) {
+            const std::uint32_t v = b.indices[k];
+            if (ok[v]) continue;
             const auto a = texel_at(skin_map(original), original.uvs[v]);
             const auto g = texel_at(skin_map(b), b.uvs[v]);
             if (a[0] < 20 || g[0] < 1) continue;
-            lr.push_back(std::log(g[0] / a[0]));
+            lr[v] = std::log(g[0] / a[0]), ok[v] = 1;
             sum += g[0], ++n;
         }
         mean_r = float(sum / std::max(n, 1));
-        double m = 0, s = 0;
-        for (const float x : lr) m += x;
-        m /= double(lr.size());
-        for (const float x : lr) s += (x - m) * (x - m);
-        return float(std::sqrt(s / double(lr.size())));
+        double s = 0;
+        int edges = 0;
+        for (std::uint32_t k = part.first_index; k + 2 < part.first_index + part.index_count; k += 3)
+            for (int e = 0; e < 3; ++e) {
+                const std::uint32_t u = b.indices[k + std::uint32_t(e)], w = b.indices[k + std::uint32_t((e + 1) % 3)];
+                if (!ok[u] || !ok[w]) continue;
+                s += double(lr[u] - lr[w]) * double(lr[u] - lr[w]), ++edges;
+            }
+        return float(std::sqrt(s / double(std::max(edges, 1))));
     };
     Body flat = original, detailed = original;
     mimic::TextureTransferOptions o;
@@ -161,7 +171,7 @@ TEST_CASE("MIMIC texture transfer: keep_detail keeps MIMIC's detail under the sc
     REQUIRE(mimic::transfer_texture(detailed, scan, o).ok);
     float mean_flat = 0, mean_detailed = 0;
     const float spread_flat = ratio_spread(flat, mean_flat), spread_detailed = ratio_spread(detailed, mean_detailed);
-    MESSAGE("log-ratio spread: flat " << spread_flat << ", detail kept " << spread_detailed << "; mean red " << mean_flat << " / "
+    MESSAGE("edge log-ratio change: flat " << spread_flat << ", detail kept " << spread_detailed << "; mean red " << mean_flat << " / "
                                       << mean_detailed);
     CHECK(spread_detailed < 0.5f * spread_flat);
     CHECK(mean_flat == doctest::Approx(150.0f).epsilon(0.03));
