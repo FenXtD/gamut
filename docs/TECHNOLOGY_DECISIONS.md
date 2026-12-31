@@ -18442,6 +18442,29 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1911: Cosserat rods in physical units with a direct solve per strand
+
+**Status:** Accepted
+
+**Context:** The industry baseline (GROOM.md, 2026-12-31) puts Gamut's hair physics behind. Unreal simulates hair as XPBD Cosserat rods with stiffness in GPa and density in g/cm³, and research solvers (Stable Cosserat Rods, SIGGRAPH 2025) do the same. GuideSim's DFTL and shape matching has no twist, no material frame and unitless stiffness, so a thick wisp and a fine hair of the same style move alike, and nothing can be checked against beam theory.
+
+**Decision:** `RodSim` (engine/groom/include/gamut/groom/rods.hpp, src/rods.cpp) models each guide as a discrete Cosserat rod after Kugelstadt and Schömer (2016). Points carry ρAl mass and segments carry a quaternion frame with the inertia of a solid cylinder. Stretch-shear (R^T(x1 - x0)/l - e3) and bend-twist (the Darboux vector (2/l) Im(q̄_k q_k+1) minus rest) are XPBD constraints with compliances 1/(EAl), 1/(GAl), 1/(EIl) and 1/(GJl) from `RodSettings` (E 3.5 GPa, G 1.3 GPa, ρ 1300 kg/m³, root diameter and taper). The first segment and the points up to the tie are held by the follicle. Each substep is one Newton step of the whole strand's XPBD system. With one 6-row block per segment (its stretch-shear and the next joint's bend-twist), J W J^T + α̃ is block tridiagonal, so block-Thomas with 6x6 Cholesky blocks solves it exactly in linear time, in double precision. This follows the direct solve of Deul, Kugelstadt and Bender (2018) for stiff rods. Sphere and capsule collisions with friction, a teleport reset and job-parallel guides follow the solve. The defaults are 2 substeps per 1/60 s and 1 iteration.
+
+**Alternatives considered:** Gauss-Seidel XPBD as in Kugelstadt and Schömer was built first and measured. A 5 cm, 0.5 mm wisp sagged 94 mm against 0.18 mm in theory, with 181% stretch, at 8 substeps and 2 iterations. Even at 100 000x the rotational inertia and 20 iterations it was still 2.9x too soft, because the frames of thin fibres have almost no inertia and absorb each correction. Softening E until Gauss-Seidel converges gives up the physical units. Discrete elastic rods (Bergou et al.) need an implicit Newton solve with a twist reference frame, more state for the same model. Stable Cosserat Rods (Hsu et al. 2025) is the GPU successor and remains the target for a GPU port.
+
+**Evidence:** tests/groom/groom_rod_tests.cpp (7 cases):
+- A clamped 5 cm wisp sags within 7.3% of w L⁴ / (8 E I) at 40 segments, and the error falls with refinement (21%, 12%, 7.3% at 10, 20, 40 segments; the rigid follicle segment makes it first order).
+- Twice the diameter sags 3.9996x less (theory 4).
+- A 1 cm, 80 µm hair stands (tip 7 µm below level) and a 30 cm one hangs (tip 0.28 m below the root).
+- The first bending mode rings at 48.2 Hz against 45.9 Hz for the continuous beam; the discrete rod is about 12% stiffer by its sag.
+- A curled helix swung and released returns within 0.02 µm.
+- A twisted root turns the tip frame with it (dot 1.0).
+- 256 guides of 32 points over a head sphere stay out of it (1.5e-8 m) with 4.5e-6 stretch, and a 2 m jump resets.
+
+`groom/rod_step` on the default scalp (4 836 guide points, swaying head, sphere) runs at 6.66 ms on one thread and 3.43 ms on jobs, against `groom/sim_step` at 0.956 / 0.586 ms (Release, 2-core sandbox). All 116 `gamut_groom_tests` cases pass.
+
+**Consequences:** XPBD is implicit Euler, so fast modes of stiff fine hair are damped numerically: a 46 Hz mode loses e^-1 of its amplitude in about 0.06 s at 9.6 kHz. The solver is CPU only and costs about 7x GuideSim. It has no distance-field head, grid friction, volume or self-collision, and ignores leader guides. It is not yet selectable in the `Groom` component; GuideSim stays the runtime solver.
+
 ### ADR-1701: Garments follow the skin's pose correctives
 
 **Status:** Accepted

@@ -6,12 +6,15 @@
 // "groom/sim_step_field" is the same step colliding with the head's distance field instead of the
 // sphere, "groom/sim_step_half" with the mid-distance simulation LOD (ADR-0995), "groom/sim_step_144hz"
 // one frame of a 144 Hz game (fixed substeps, ADR-1000: 5 substeps in every 6 frames). "groom/field_build" builds the head distance field, items are grid nodes.
+// "groom/rod_step" is the same swaying step with the physical Cosserat rod solver (RodSim,
+// ADR-1911) at its defaults (2 substeps, one direct solve each); items are guide points.
 // "_1thread" runs serially, "_jobs" on the job system.
 #include "bench_harness.hpp"
 
 #include "gamut/core/jobs.hpp"
 #include "gamut/groom/component.hpp"
 #include "gamut/groom/field.hpp"
+#include "gamut/groom/rods.hpp"
 #include "gamut/groom/simulation.hpp"
 
 #include <cmath>
@@ -56,6 +59,19 @@ int main(int argc, char** argv) {
             };
             for (int i = 0; i < 60; ++i) step();
             h.run(name, sim.positions().size(), step);
+        }
+        if (h.selected("groom/rod_step" + suffix)) {
+            groom::RodSim rods;
+            rods.reset(layer, groom::Attachment{});
+            const groom::RodSettings rs;
+            float t = 0;
+            const auto step = [&] {
+                t += 1.0f / 60;
+                const groom::Attachment at{{0.05f * std::sin(t * 3.0f), 0, 0}, math::Quat::axis_angle({0, 1, 0}, 0.3f * std::sin(t * 2.0f)), 1.0f};
+                rods.step(1.0f / 60, at, rs, std::span(&head, 1), {}, js);
+            };
+            for (int i = 0; i < 60; ++i) step();
+            h.run("groom/rod_step" + suffix, rods.positions().size(), step);
         }
         const std::vector<math::Vec3> guides = groom::guide_points(layer);
         groom::StrandBuffer out;

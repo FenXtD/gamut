@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: Apache-2.0
+// ADR-1911: XPBD Cosserat rods in physical units, checked against beam theory.
+#include "gamut/groom/rods.hpp"
+
+#include <doctest.h>
+
+#include <chrono>
+#include <cmath>
+#include <numbers>
+#include <vector>
+
+using namespace gamut;
+using namespace gamut::groom;
+using math::Vec3;
+
+namespace {
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+constexpr double kTimeScale = 10.0;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+constexpr double kTimeScale = 10.0;
+#else
+constexpr double kTimeScale = 1.0;
+#endif
+#else
+constexpr double kTimeScale = 1.0;
+#endif
+
+// One straight guide of `n` points from the origin along `dir`.
+Layer straight(float length, std::uint32_t n, Vec3 dir = {1, 0, 0}, Vec3 normal = {0, 1, 0}) {
+    Layer l;
+    Guide g;
+    g.normal = normal;
+    for (std::uint32_t j = 0; j < n; ++j) g.points.push_back(dir * (length * float(j) / float(n - 1)));
+    g.root = g.points[0];
+    l.guides.push_back(g);
+    return l;
+}
+
+RodSettings stiff_rod() {
+    RodSettings s;
+    s.thickness = 0.5e-3f; // a 0.5 mm wisp
+    s.tip_thickness = 1.0f;
+    s.damping = 6.0f;
+    s.drag = 0.0f;
+    s.bend_damping = 0.0f;
+    return s;
+}
+} // namespace
+
+TEST_CASE("Cosserat rods: a clamped wisp sags as Euler-Bernoulli predicts") {
+    const float L = 0.05f;
+    RodSettings s = stiff_rod();
+    const double expect = rod_cantilever_sag(s, L);
+    // The follicle segment is rigid, so the discrete rod converges to the beam at first order in
+    // the segment length: the error must shrink as the rod is refined and be under 10% at 40.
+    double prev_err = 1e9;
+    for (const std::uint32_t n : {11u, 21u, 41u}) {
+        RodSim sim;
+        sim.reset(straight(L, n), Attachment{});
+        for (int i = 0; i < 240; ++i) sim.step(1.0f / 60, Attachment{}, s);
+        const double sag = -double(sim.positions().back().y);
+        const double err = std::abs(sag / expect - 1.0);
+        MESSAGE(n << " points: tip sag " << sag * 1e3 << " mm, beam theory " << expect * 1e3 << " mm, stretch " << sim.stats().max_stretch);
+        CHECK(err < prev_err);
+        prev_err = err;
+        CHECK(sim.stats().max_stretch < 1e-4f);
+        CHECK(sim.kinetic_energy() < 1e-12);
+        if (n == 41) CHECK(err < 0.10);
+    }
+}
+
+TEST_CASE("Cosserat rods: stiffness follows the fourth power of thickness") {
+    const float L = 0.05f;
+    RodSettings thin = stiff_rod(), thick = stiff_rod();
+    thin.thickness = 0.4e-3f, thick.thickness = 0.8e-3f;
+    RodSim a, b;
+    a.reset(straight(L, 21), Attachment{});
+    b.reset(straight(L, 21), Attachment{});
+    for (int i = 0; i < 240; ++i) a.step(1.0f / 60, Attachment{}, thin), b.step(1.0f / 60, Attachment{}, thick);
+    // Weight grows with r^2 and stiffness with r^4: twice as thick sags a quarter as much.
+    const double ratio = double(a.positions().back().y) / double(b.positions().back().y);
+    MESSAGE("thin / thick sag " << ratio);
+    CHECK(ratio > 3.6);
+    CHECK(ratio < 4.4);
+}
+
+TEST_CASE("Cosserat rods: a short hair stands and a long one hangs") {
+    RodSettings s; // one 80 um terminal hair
+    s.damping = 4.0f;
+    RodSim brow, lock;
+    brow.reset(straight(0.01f, 9), Attachment{});
+    lock.reset(straight(0.3f, 33), Attachment{});
+    for (int i = 0; i < 300; ++i) brow.step(1.0f / 60, Attachment{}, s), lock.step(1.0f / 60, Attachment{}, s);
+    const Vec3 bt = brow.positions().back(), lt = lock.positions().back();
+    MESSAGE("1 cm tip y " << bt.y * 1e3 << " mm, 30 cm tip x " << lt.x << " y " << lt.y);
+    CHECK(std::abs(bt.y) < 0.002f);   // stands within 2 mm
+    CHECK(lt.y < -0.2f);              // hangs: most of its length below the root
+    CHECK(brow.stats().max_stretch < 2e-3f);
+    CHECK(lock.stats().max_stretch < 2e-3f);
+}
+
+TEST_CASE("Cosserat rods: the first bending mode rings near its analytic frequency") {
+    const float L = 0.05f;
+    RodSettings s = stiff_rod();
+    s.substeps = 32;
+    RodSim sim;
+    sim.reset(straight(L, 21), Attachment{});
+    for (int i = 0; i < 240; ++i) sim.step(1.0f / 60, Attachment{}, s); // settle bent under gravity
+    s.gravity = {0, 0, 0};
+    s.damping = 0.0f;
+    // XPBD is implicit Euler and damps a 46 Hz mode by e^-1 in about 0.06 s at this step, so the
+    // period is read from the first 0.1 s (ADR-1911 records the numerical damping).
+    const float dt = 1.0f / 9600.0f;
+    float prev = sim.positions().back().y;
+    std::vector<float> ups;
+    float t = 0;
+    for (int i = 0; i < 960; ++i) {
+        sim.step(dt, Attachment{}, s);
+        t += dt;
+        const float y = sim.positions().back().y;
+        if (prev < 0 && y >= 0) ups.push_back(t);
+        prev = y;
+    }
+    REQUIRE(ups.size() >= 4);
+    const double f = double(ups.size() - 1) / double(ups.back() - ups.front());
+    const double r = 0.5 * double(s.thickness);
+    const double rhoA = double(s.density) * std::numbers::pi * r * r;
+    const double f1 = 1.8751 * 1.8751 / (2 * std::numbers::pi) * std::sqrt(rod_bending_stiffness(s) / (rhoA * std::pow(double(L), 4)));
+    MESSAGE("ringing " << f << " Hz, analytic " << f1 << " Hz");
+    CHECK(f > 0.85 * f1);
+    CHECK(f < 1.15 * f1);
+}
+
+TEST_CASE("Cosserat rods: curls are rest shape and survive zero gravity") {
+    Layer l;
+    Guide g;
+    g.normal = {0, 1, 0};
+    const int n = 41;
+    for (int j = 0; j < n; ++j) {
+        const float a = float(j) * 0.35f; // a 5 mm radius helix
+        g.points.push_back({0.005f * std::sin(a), 0.004f * float(j) * -0.25f, 0.005f * (1 - std::cos(a))});
+    }
+    l.guides.push_back(g);
+    RodSettings s;
+    s.gravity = {0, 0, 0};
+    s.damping = 2.0f;
+    RodSim sim;
+    sim.reset(l, Attachment{});
+    // Swing the root and stop: the helix must come back to its rest shape.
+    for (int i = 0; i < 60; ++i) sim.step(1.0f / 60, Attachment{{0.02f * std::sin(float(i) * 0.3f), 0, 0}, {}, 1}, s);
+    const Attachment rest_at{{0.02f * std::sin(59 * 0.3f), 0, 0}, {}, 1};
+    for (int i = 0; i < 400; ++i) sim.step(1.0f / 60, rest_at, s);
+    float worst = 0;
+    for (int j = 0; j < n; ++j) worst = std::max(worst, math::length(sim.positions()[j] - (rest_at.position + g.points[j])));
+    MESSAGE("helix return error " << worst * 1e3 << " mm, bend error " << sim.stats().max_bend_error);
+    CHECK(worst < 0.001f);
+}
+
+TEST_CASE("Cosserat rods: twisting the root twists the rod's frames") {
+    RodSettings s = stiff_rod();
+    s.gravity = {0, 0, 0};
+    RodSim sim;
+    const Layer l = straight(0.05f, 11, {0, -1, 0}, {1, 0, 0});
+    sim.reset(l, Attachment{});
+    const Attachment twisted{{}, math::Quat::axis_angle({0, 1, 0}, 1.0f), 1};
+    for (int i = 0; i < 240; ++i) sim.step(1.0f / 60, twisted, s);
+    // A free end carries no torque, so the whole rod turns with the root about its own axis.
+    const Vec3 x_tip = sim.frames().back().rotate({1, 0, 0});
+    const Vec3 x_root = sim.frames().front().rotate({1, 0, 0});
+    MESSAGE("tip frame . root frame " << math::dot(x_tip, x_root));
+    CHECK(math::dot(x_tip, x_root) > 0.999f);
+    CHECK(math::length(sim.positions().back() - Vec3{0, -0.05f, 0}) < 1e-4f);
+}
+
+TEST_CASE("Cosserat rods: collisions, teleports and timing") {
+    // 256 guides of 32 points hanging over a head sphere.
+    Layer l;
+    for (int g = 0; g < 256; ++g) {
+        const float a = float(g) * 2.39996f, z = 1.0f - 2.0f * (float(g) + 0.5f) / 512.0f;
+        const float rr = std::sqrt(1 - z * z);
+        const Vec3 nrm{rr * std::cos(a), z, rr * std::sin(a)};
+        Guide gd;
+        gd.normal = nrm;
+        for (int j = 0; j < 32; ++j) gd.points.push_back(nrm * 0.1f + nrm * (0.2f * float(j) / 31.0f));
+        l.guides.push_back(gd);
+    }
+    RodSettings s;
+    s.thickness = 1.5e-3f; // one guide stands for a wisp of about 300 hairs
+    RodSim sim;
+    sim.reset(l, Attachment{});
+    const Sphere head{{0, 0, 0}, 0.1f};
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 60; ++i) sim.step(1.0f / 60, Attachment{}, s, std::span(&head, 1));
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 60.0;
+    MESSAGE("256 x 32 rod step " << ms << " ms (" << sim.stats().substeps << " substeps), penetration " << sim.stats().max_penetration << ", stretch "
+                                 << sim.stats().max_stretch);
+    CHECK(sim.stats().max_penetration < 1e-4f);
+    CHECK(sim.stats().max_stretch < 5e-3f);
+    CHECK(ms < 25.0 * kTimeScale);
+    sim.step(1.0f / 60, Attachment{{2, 0, 0}, {}, 1}, s, std::span(&head, 1));
+    CHECK(sim.stats().reset);
+    CHECK(math::length(sim.positions()[0] - (Vec3{2, 0, 0} + l.guides[0].points[0])) < 1e-6f);
+}
