@@ -543,7 +543,7 @@ namespace {
 struct LodFade {
     float end{0}, band{0}, width_scale{1};
 };
-LodFade lod_fade(std::size_t strands, float keep) noexcept {
+LodFade lod_fade(std::size_t strands, float keep, float max_scale) noexcept {
     LodFade f;
     const auto n = static_cast<float>(strands);
     f.end = n * keep;
@@ -551,11 +551,19 @@ LodFade lod_fade(std::size_t strands, float keep) noexcept {
     // Coverage compensation (wider strands when fewer are kept) for the strands actually drawn:
     // the band counts half.
     const float kept = n > 0 ? (f.end - 0.5f * f.band) / n : keep;
-    f.width_scale = 1.0f / std::sqrt(std::max(kept, 1e-3f));
+    const float k = std::max(kept, 1e-3f);
+    f.width_scale = 1.0f / std::sqrt(k);
+    // ADR-1926: up to the cap, keep the drawn area (width x count) of the full groom.
+    if (std::isfinite(max_scale) && max_scale > f.width_scale) f.width_scale = std::min(1.0f / k, max_scale);
     return f;
 }
 float fade_at(const LodFade& f, std::size_t strand) noexcept {
     return f.band > 0 ? std::clamp((f.end - static_cast<float>(strand)) / f.band, 0.0f, 1.0f) : 1.0f;
+}
+// The largest width scale `lod.max_width` allows for the layer's widest point (0: no cap set).
+float lod_width_cap(const Style& st, const Lod& lod) noexcept {
+    const float w = std::max(st.root_width, st.tip_width);
+    return lod.max_width > 0.0f && std::isfinite(lod.max_width) && w > 0.0f ? lod.max_width / w : 0.0f;
 }
 } // namespace
 
@@ -572,7 +580,7 @@ void deform_strands(const Layer& layer, std::span<const Vec3> guides, const Lod&
     const std::uint32_t full = strand_segments(st);
     const std::uint32_t segs = lod.max_segments ? std::min(lod.max_segments, full) : full;
     const std::uint32_t pts = std::max<std::uint32_t>(segs, 1) + 1;
-    const LodFade fade = lod_fade(layer.strands.size(), keep);
+    const LodFade fade = lod_fade(layer.strands.size(), keep, lod_width_cap(st, lod));
     const float width_scale = fade.width_scale;
     out.points_per_strand = pts;
     out.strands = static_cast<std::uint32_t>(n);
@@ -780,7 +788,7 @@ GpuDeformParams gpu_deform_params(const Layer& layer, const Lod& lod) {
     if (layer.strands.empty() || n == 0) return p;
     const std::uint32_t full = strand_segments(st);
     const std::uint32_t segs = lod.max_segments ? std::min(lod.max_segments, full) : full;
-    const LodFade fade = lod_fade(layer.strands.size(), keep);
+    const LodFade fade = lod_fade(layer.strands.size(), keep, lod_width_cap(st, lod));
     const float width_scale = fade.width_scale;
     p.strands = n;
     p.points = std::max<std::uint32_t>(segs, 1) + 1;

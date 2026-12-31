@@ -183,6 +183,10 @@ struct StrandBuffer {
 struct Lod {
     float strands{1.0f};          // fraction of render strands kept (0..1); widths grow to keep coverage
     std::uint32_t max_segments{0}; // 0 = the layer's segments
+    // ADR-1926: metres. When > 0, kept strands widen by 1 / kept (the drawn hair area, and so the
+    // opacity of sub-pixel strands, holds) until the widest reaches this width, about a pixel at
+    // the head; never less than 1 / sqrt(kept). 0 widens by 1 / sqrt(kept) only.
+    float max_width{0.0f};
 };
 
 // Rebuilds render strands from the current guide points (`guides`, as guide_points()). Cost is

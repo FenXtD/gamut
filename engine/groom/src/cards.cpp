@@ -343,7 +343,18 @@ Result<Layer> make_clump_tier(const Layer& layer) {
     const CardMesh& m = cards->mesh;
     if (m.cards() < 8 || static_cast<double>(m.strands_covered) < 0.8 * static_cast<double>(layer.strands.size()))
         return Error{ErrorCode::InvalidArgument, "clumps too small for a clump tier"};
-    return clump_strand_layer(layer, m);
+    Layer tier = clump_strand_layer(layer, m);
+    // ADR-1926: card-wide strands overlap into a near-opaque shell (0.96 front-on opacity on the
+    // default scalp against 0.69 for its strands). Narrow them to the strands' drawn area
+    // (width x length summed), which is what sets the opacity of hair seen from afar.
+    const auto rest = guide_points(layer);
+    StrandBuffer a, b;
+    deform_strands(layer, rest, Lod{}, a);
+    deform_strands(tier, rest, Lod{}, b);
+    const double want = strand_coverage(a), have = strand_coverage(b);
+    if (want > 0 && have > want)
+        for (Strand& sd : tier.strands) sd.width *= static_cast<float>(want / have);
+    return tier;
 }
 
 GroomTier select_tier(const Layer& layer, std::size_t clump_strands, const Lod& lod, GroomTier previous) noexcept {

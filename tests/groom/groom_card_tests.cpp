@@ -260,13 +260,21 @@ double front_opacity(const StrandBuffer& sb, float px, std::vector<char>& mask) 
             const math::Vec4 a = sb.points[std::size_t(si) * per + j], b = sb.points[std::size_t(si) * per + j + 1];
             const float len = std::hypot(b.x - a.x, b.y - a.y);
             const int steps = std::max(1, static_cast<int>(std::ceil(len / (0.5f * pixel))));
+            // Across the ribbon (camera facing, so across the projected segment): one sample per
+            // pixel of width, so card-wide strands cover their whole width.
+            const float nx = len > 0 ? -(b.y - a.y) / len : 1.0f, ny = len > 0 ? (b.x - a.x) / len : 0.0f;
             for (int k = 0; k < steps; ++k) {
                 const float f = (static_cast<float>(k) + 0.5f) / static_cast<float>(steps);
                 const float x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f, w = a.w + (b.w - a.w) * f;
-                const int ix = static_cast<int>((x - x0) / pixel), iy = static_cast<int>((y - y0) / pixel);
-                if (ix < 0 || iy < 0 || ix >= n || iy >= m) continue;
-                const float cov = std::min(1.0f, w * (len / static_cast<float>(steps)) / (pixel * pixel));
-                t[std::size_t(iy) * n + ix] *= 1.0f - cov;
+                const int across = std::max(1, static_cast<int>(std::ceil(w / pixel)));
+                const float cov = std::min(1.0f, (w / static_cast<float>(across)) * (len / static_cast<float>(steps)) / (pixel * pixel));
+                for (int q = 0; q < across; ++q) {
+                    const float o = w * ((static_cast<float>(q) + 0.5f) / static_cast<float>(across) - 0.5f);
+                    const int ix = static_cast<int>(std::floor((x + nx * o - x0) / pixel));
+                    const int iy = static_cast<int>(std::floor((y + ny * o - y0) / pixel));
+                    if (ix < 0 || iy < 0 || ix >= n || iy >= m) continue;
+                    t[std::size_t(iy) * n + ix] *= 1.0f - cov;
+                }
             }
         }
     const bool fill = mask.empty();
@@ -297,6 +305,12 @@ TEST_CASE("hair cards: the clump tier keeps a distant head's coverage at a fract
     StrandBuffer full, thin, clumps;
     deform_strands(scalp, guides, Lod{}, full);
     MESSAGE(scalp.strands.size() << " strands, " << tier->strands.size() << " clump strands");
+    {
+        StrandBuffer cfull;
+        deform_strands(*tier, guides, Lod{}, cfull);
+        MESSAGE("drawn area full " << strand_coverage(full) << " clumps " << strand_coverage(cfull));
+        CHECK(strand_coverage(cfull) == doctest::Approx(strand_coverage(full)).epsilon(0.01));
+    }
     GroomTier t = GroomTier::Strands;
     float switched = -1;
     for (const float px : {400.0f, 200.0f, 150.0f, 100.0f, 70.0f, 40.0f}) {
@@ -313,7 +327,7 @@ TEST_CASE("hair cards: the clump tier keeps a distant head's coverage at a fract
                    << " points, clumps " << o_clumps << " in " << clumps.points.size() << " points; tier "
                    << (t == GroomTier::Clumps ? std::string("clumps") : std::string("strands")));
         if (t == GroomTier::Clumps) {
-            CHECK(std::abs(o_clumps - o_full) < std::abs(o_thin - o_full)); // closer to the full groom's look
+            CHECK(std::abs(o_clumps - o_full) < 0.05); // the full groom's look (ADR-1926: area-matched widths)
             CHECK(clumps.points.size() <= thin.points.size());
         }
     }
@@ -326,4 +340,40 @@ TEST_CASE("hair cards: the clump tier keeps a distant head's coverage at a fract
     // Sparse layers: few strands per clump even at full count, still strands up close.
     CHECK(select_tier(scalp, scalp.strands.size() / 4, Lod{}, GroomTier::Strands) == GroomTier::Strands);
     CHECK(select_tier(scalp, scalp.strands.size() / 4, Lod{0.9f, 0}, GroomTier::Strands) == GroomTier::Clumps);
+}
+
+TEST_CASE("groom LOD: thinned strands keep the full groom's opacity up to a pixel wide (ADR-1926)") {
+    GroomComponent c;
+    c.regions = "scalp";
+    const Groom g = build_component_groom(c);
+    REQUIRE(!g.layers.empty());
+    const Layer& scalp = g.layers[0];
+    const auto guides = guide_points(scalp);
+    StrandBuffer full, area, root;
+    deform_strands(scalp, guides, Lod{}, full);
+    const float widest = std::max(scalp.style.root_width, scalp.style.tip_width);
+    float factor = 0; // per-strand width factors
+    for (const Strand& sd : scalp.strands) factor = std::max(factor, sd.width);
+    for (const float px : {400.0f, 200.0f, 150.0f, 100.0f, 70.0f, 40.0f}) {
+        const Lod lod = select_lod(px, 1.0f, scalp.style);
+        REQUIRE(lod.max_width > 0.0f);
+        Lod old = lod;
+        old.max_width = 0.0f; // 1 / sqrt(kept), as before
+        deform_strands(scalp, guides, lod, area);
+        deform_strands(scalp, guides, old, root);
+        std::vector<char> mask;
+        const double o_full = front_opacity(full, px, mask);
+        const double o_area = front_opacity(area, px, mask), o_root = front_opacity(root, px, mask);
+        float w = 0;
+        for (const math::Vec4& p : area.points) w = std::max(w, p.w);
+        MESSAGE(px << " px: opacity full " << o_full << ", area-kept " << o_area << ", 1/sqrt " << o_root << "; widest "
+                   << w * 1e3f << " mm (pixel " << lod.max_width * 1e3f << " mm)");
+        CHECK(area.points.size() == root.points.size()); // same strands, only wider
+        CHECK(w <= std::max(lod.max_width, widest / std::sqrt(lod.strands)) * factor * 1.001f);
+        CHECK(std::abs(o_area - o_full) <= std::abs(o_root - o_full) + 1e-6);
+    }
+    // Full count: no widening at all.
+    const Lod near = select_lod(800.0f, 1.0f, scalp.style);
+    CHECK(near.strands == 1.0f);
+    CHECK(near.max_width == 0.0f);
 }

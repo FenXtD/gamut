@@ -55,9 +55,9 @@ The references, area by area:
 
 ## LOD
 
-Strands are stored shuffled so any prefix is spread evenly over the surface. `Lod{strands, max_segments}` draws the first fraction and widens strands by 1/sqrt(fraction) so coverage holds. Segment count can drop per LOD.
+Strands are stored shuffled so any prefix is spread evenly over the surface. `Lod{strands, max_segments}` draws the first fraction and widens the kept strands so the hair's drawn area (width times length, which sets the opacity of sub-pixel strands) holds: by 1/fraction until the widest reaches `Lod::max_width`, about one pixel at the head (`select_lod` assumes a 0.23 m head, the runtime sets it from the camera), and never less than 1/sqrt(fraction) (ADR-1926). On the default scalp the front-on opacity stays 0.66 at a 200 px head against 0.69 at full detail (0.38 with 1/sqrt alone). Segment count can drop per LOD.
 
-Far heads draw a clump tier instead (ADR-1924): `make_clump_tier` measures cards from the strands and returns one card-wide strand per clump on the same guides, and `select_tier` switches to it when the LOD keeps fewer than 10 strands per clump strand (back above 12.5; never at full count). Layers whose clumps cannot stand for the strands (brows, lashes, sparse hair) keep strands. The runtime builds the tier the first time a layer is drawn that small. On the default scalp, front-on opacity at a 100 px head is 0.64 with 1 488 clump points against 0.22 with 3 516 thinned-strand points (0.69 at full detail), and deforming the far head costs 0.039 ms against 0.099 ms (`groom/deform_far_*`).
+Far heads draw a clump tier instead (ADR-1924): `make_clump_tier` measures cards from the strands and returns one card-wide strand per clump on the same guides, and `select_tier` switches to it when the LOD keeps fewer than 10 strands per clump strand (back above 12.5; never at full count). Layers whose clumps cannot stand for the strands (brows, lashes, sparse hair) keep strands. The runtime builds the tier the first time a layer is drawn that small. The clump strands are narrowed to the strands' drawn area (ADR-1926), so the far head keeps the full groom's opacity: 0.70 at a 100 px head with 1 488 clump points (0.69 at full detail, 0.54 for the 3 516 thinned-strand points capped at a pixel wide). Deforming the far head costs 0.037 ms against 0.097 ms (`groom/deform_far_*`).
 
 ## Simulation
 
@@ -216,7 +216,8 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Card fallback: cards and a strand-baked atlas from the groom, posed by the guides (`make_cards`) | done |
 | Clump-strand tier: one card-wide strand per clump on the same guides (`clump_strand_layer`) | done |
 | Low tiers at runtime: clump strands chosen by screen size (ADR-1924) | done |
-| Card meshes (alpha-tested, atlas) drawn as the lowest runtime tier; opacity-preserving strand thinning | next |
+| Opacity-preserving strand thinning and area-matched clump strands (ADR-1926) | done |
+| Card meshes (alpha-tested, atlas) drawn as the lowest runtime tier | next |
 | All-region proof on a head: scalp, brows, lashes, moustache, beard, sideburns, body | planned |
 | Skin binding: grow on the character mesh, roots follow skinned triangles | done |
 | Studio Hair panel: looks, regions, colours, shape, sim and shading controls, per-region cost and warnings | done |

@@ -18442,6 +18442,22 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1926: Strand LOD and clump strands keep the full groom's opacity
+
+**Status:** Accepted
+
+**Context:** Thinned strands widened by 1/sqrt(kept) (ADR-0998), which keeps only sqrt(kept) of the drawn hair area; sub-pixel strands are drawn about a pixel wide with alpha proportional to their width, so their opacity follows that area and a mid-distance head turned see-through (front-on 0.38 at a 200 px head, 0.22 at 100 px, against 0.69 at full detail on the default scalp). The rasterizer used to measure ADR-1924 drew every sample into one pixel, which undercounted card-wide strands: drawn across their width, the clump tier is 0.96 opaque at every size, a shell rather than hair, because its strands hold 3.4 times the strands' drawn area (0.396 against 0.118 m² summed width x length). The ADR-1924 opacity figures for the clump tier were wrong for that reason. Unreal's groom LOD likewise scales strand width as curves are decimated ([Epic, LOD for grooms](https://dev.epicgames.com/documentation/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine?application_version=5.7)).
+
+**Decision:**
+- `Lod::max_width` (metres). When set, kept strands widen by 1/kept, holding the drawn area, until the layer's widest point reaches it; never less than 1/sqrt(kept). `select_lod` sets it to a pixel at a 0.23 m head for thinned LODs (0 at full count); the runtime sets it from the camera (distance x pixel angle) and rebuilds when it changes. CPU and GPU deforms share `lod_fade`, so they match.
+- `make_clump_tier` narrows the clump strands' width factors so their drawn area at rest equals the strands' (both measured with `strand_coverage`).
+
+**Alternatives considered:** Widening without a cap turns the few strands left at the floor (2%) into visible ribbons several pixels wide; past a pixel the clump tier takes over anyway. Scaling clump widths per frame by an opacity fit would tie the tier to one renderer's coverage rule; matching the drawn area is the quantity both tiers share.
+
+**Evidence:** tests/groom/groom_card_tests.cpp (rasterizer now covers each sample across the ribbon's width): "groom LOD: thinned strands keep the full groom's opacity up to a pixel wide": front-on opacity, area-kept vs 1/sqrt, at 400 px 0.680 vs 0.568, 200 px 0.663 vs 0.377, 150 px 0.652 vs 0.307, 100 px 0.541 vs 0.222, 70 px 0.552 vs 0.196, 40 px 0.657 vs 0.197 (full 0.69), same points, widest within the pixel cap times the largest strand width factor, no widening at full count. "hair cards: the clump tier keeps a distant head's coverage": the clump tier's drawn area matches the strands' within 1%, opacity 0.697 / 0.698 / 0.703 / 0.710 / 0.726 at 200 / 150 / 100 / 70 / 40 px (0.964 before). tests/render/gpu_strand_tests.cpp (lavapipe) passes: far heads draw clumps and still show hair. Benchmarks (2-core sandbox): per-frame deforms only change a width constant (`groom/deform_far_strands` 0.097 ms, `groom/deform_far_clumps` 0.037 ms, `groom/deform_lod50_1thread` 2.91 ms, `_jobs` 1.85 ms); building the clump tier, once per layer, rises from 61.7 to 72.7 ms (`groom/clump_tier_build`) for the two rest deforms that measure the areas.
+
+**Consequences:** Mid-distance and far heads keep the density of the close-up groom instead of thinning out or turning solid. Between the pixel cap and the clump switch (about 70-100 px on the default scalp) thinned strands still lose about a fifth of their opacity; shadows and deep opacity maps follow the same widths.
+
 ### ADR-1924: Clump-strand tier for distant heads at runtime
 
 **Status:** Accepted

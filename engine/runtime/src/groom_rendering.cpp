@@ -696,7 +696,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     const float spread = std::max(st.curl_radius, 0.0f) + std::max(st.frizz, 0.0f) * st.length * 1.7321f;
                     float off = 0;
                     for (const groom::Strand& sd : layer.strands) off = std::max(off, length(sd.offset));
-                    // Widths grow up to 1 / sqrt(0.02) at the farthest strand LOD.
+                    // Widths grow up to 1 / sqrt(0.02) at the farthest strand LOD (more only up to a pixel, ADR-1926).
                     ls.reach = off + spread + std::max(st.root_width, st.tip_width) * 8.0f + 0.002f;
                 }
                 {
@@ -712,7 +712,9 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                         continue;
                     }
                 }
-                const groom::Lod lod = groom::select_lod(px * detail, c.quality, layer.style);
+                groom::Lod lod = groom::select_lod(px * detail, c.quality, layer.style);
+                // ADR-1926: thinned strands widen to keep their drawn area up to one pixel here.
+                if (lod.strands < 1.0f) lod.max_width = dist * pixel;
                 if (li < inst.last_lod.size()) inst.last_lod[li] = lod;
                 // ADR-1924: a small head draws the clump tier, one card-wide strand per clump on
                 // the same simulated guides, instead of strands thinned until the hair turns
@@ -760,7 +762,8 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     const groom::GpuDeformParams dp = groom::gpu_deform_params(dl, dlod);
                     if (dp.strands == 0) continue;
                     const std::span<const Vec3> guides = ls.sim.positions();
-                    const bool same_lod = g->lod.strands == dlod.strands && g->lod.max_segments == dlod.max_segments;
+                    const bool same_lod = g->lod.strands == dlod.strands && g->lod.max_segments == dlod.max_segments &&
+                                          g->lod.max_width == dlod.max_width;
                     // ADR-1500: guides that did not move since both regions were written need
                     // no deform; the previous region equals the current one (no motion).
                     const bool same_guides = same_points(d.built, guides);
@@ -840,7 +843,8 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 // chunk bounds as the last build (another view this frame, or hair at rest).
                 const std::span<const Vec3> guides = ls.sim.positions();
                 const bool same_lod =
-                    d.built_lod.strands == dlod.strands && d.built_lod.max_segments == dlod.max_segments;
+                    d.built_lod.strands == dlod.strands && d.built_lod.max_segments == dlod.max_segments &&
+                    d.built_lod.max_width == dlod.max_width;
                 if (same_lod && same_points(d.built, guides)) {
                     ++stats.groom_reused;
                 } else {

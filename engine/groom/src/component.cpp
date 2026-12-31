@@ -167,6 +167,9 @@ Lod select_lod(float pixels, float quality, std::uint32_t full_segments) {
     lod.strands = std::clamp(f * f, 0.02f, 1.0f);
     const auto segs = static_cast<std::uint32_t>(std::ceil(px / 40.0f));
     lod.max_segments = std::clamp<std::uint32_t>(segs, std::min<std::uint32_t>(3, full_segments), std::max(full_segments, 1u));
+    // ADR-1926: thinned strands widen up to about a pixel at a 0.23 m head (callers that know the
+    // pixel size at the head set it exactly).
+    if (lod.strands < 1.0f && std::isfinite(pixels) && pixels > 0.0f) lod.max_width = 0.23f / pixels;
     return lod;
 }
 
