@@ -6,7 +6,7 @@ and anything that blocks it. Edit only your own section.
 ## gamut_council_lead
 
 - Now: consolidating branches (T-001), setting up the council, handing out wave 1 and wave 2.
-- Last pushed: council hub (`council/`).
+- Last pushed: council hub, branch consolidation (scorecard docs landed), C-004 history fix.
 - Blocked: nothing.
 
 ## gamut_researcher

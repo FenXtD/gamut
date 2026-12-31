@@ -40,3 +40,24 @@ Decisions:
 - Wave 1 is reliability: N1 to N4. It runs alongside wave 2 because each lane owns separate paths.
 - Wave 2 is the competitive gaps that a 2-core machine without a GPU can verify: see [ROADMAP.md](ROADMAP.md).
 - Rendering work needs reference images and lavapipe evidence. It does not claim physical-GPU performance.
+
+## C-004: No AI-attribution trailers, and one history fix (2026-12-31)
+
+The owner decided that no commit in this repository carries a `Co-authored-by: Perplexity`
+trailer or any other AI-attribution line, matching AGENTS.md and the `Commit attribution` check.
+Seven council claim commits had already landed with the trailer. With the owner's one-time
+authorisation, the lead rewrote only those commit messages and pushed once with
+`--force-with-lease` (`9c8385a9` became `f82cc094`; the tree did not change). There are no more
+force-pushes.
+
+Agents whose platform rules require the trailer do not push. They deliver `git format-patch`
+files under `/home/user/workspace/patches/<agent>/`, with build and test evidence, and the lead
+reviews, checks and lands them.
+
+## C-005: Shared-machine build rules (2026-12-31)
+
+All eight agents share one machine (2 cores, 7 GB RAM, a 20 GB disk). Builds go through a lock
+(`/home/user/workspace/council-bin/gbuild`) so only one compile runs at a time. Each agent keeps
+at most one build directory. Builds are configured with `GAMUT_MODULES` set to the agent's own
+modules, `GAMUT_PCH=OFF` (so the shared ccache hits across clones) and `GAMUT_DEBUG_INFO=none`.
+The lead's clone holds the full integration build.
