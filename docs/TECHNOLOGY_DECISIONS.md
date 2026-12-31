@@ -19514,3 +19514,20 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Deferred.** Clip blocks in `.gbody` (`clip <name> <seconds>` with their own pose lines and breathing or sway keys) are not added: they are a new file feature for the Creator as well as the CLI, and the custom pose clip covers the shown pose.
 
 **Evidence.** `gamut_cli_body_mimic_file_look` (a T-shirt, cropped hair and a seated pose from `tests/cli/data/look_pose.gbody`, with `--pose custom`), `gamut_cli_body_mimic_no_look` and `gamut_cli_body_mimic_pose_custom_needs_lines`.
+
+### ADR-2402: `gamut body --conform` reads OBJ meshes
+
+**Status:** Accepted (2026-12-31). Extends ADR-2401 (MIMIC mesh conform).
+
+**Context.** ADR-2401 left mesh conform reachable from C++ only. MetaHuman's Mesh to MetaHuman starts from a mesh the user drops in, and the most common exchange format for scans and sculpts (ZBrush, Blender, Polycam, Reality Capture) is Wavefront OBJ.
+
+**Decision.**
+- `mimic::read_obj(text, mesh, error)` reads `v` and `f` records (`v`, `v/vt`, `v//vn`, `v/vt/vn`, negative indices, polygons fan-triangulated, `\` continuations, `#` comments, CRLF) and ignores the rest. Malformed numbers, non-finite positions, faces with fewer than three corners, references to vertex 0 or to vertices not defined yet, and files without faces fail with the line number. It lives in the anatomy library rather than the CLI so it is tested and fuzzable without the tools build. The asset importer (ufbx) also reads OBJ, but it cooks render meshes per material and needs the full assets module; conform only needs positions and triangles.
+- `mimic::guess_units_per_metre(mesh, region)` picks metres, inches, centimetres or millimetres from the mesh's largest extent against a 1.75 m adult or a 0.25 m head (closest in log scale).
+- `gamut body --conform FILE.obj` (implies `--model mimic`) with `--conform-region body|head`, `--conform-units` (0 = guess) and `--conform-prior` (0.01 .. 10). The design from the other options (preset, seed, design file, sliders, flags) is the start, and the fit replaces its shape: sliders are folded into the raw values, so `--save-design` writes the conformed character. It prints the start and final RMS, each stage and the height. `--save-design` alone is now enough to run `gamut body` (no `--out` needed).
+
+**Alternatives considered.** Reading OBJ through `assets::import_fbx` (pulls the whole assets module and its sandbox rules into a shape fit, and splits meshes per material). Also reading GLB and FBX now (left for a follow-up through the importer; OBJ covers the scan and sculpt tools first).
+
+**Consequences.** A scan or sculpt becomes a MIMIC character from the command line, and the result is a `.gbody` that the Creator opens. Not covered yet: GLB and FBX input, a Creator button, and the limits of ADR-2401 (A or T pose, shape only, no residual layer).
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `tests/anatomy/mimic_conform_tests.cpp` gains two cases. In the first, an OBJ with a quad, slash references, negative indices, comments, CRLF and a continued line reads as three triangles, and eight malformed files fail with a message and an empty mesh. In the second, units are guessed right for bodies in metres, inches, centimetres and millimetres and for heads in centimetres and metres. The body case now reads its scan as OBJ text (slash and negative references) with guessed units, conforms it, and reads the written `.gbody` back: the round-tripped character lies 1.5 mm from the scan, the same as the direct result. `tools/cli/main.cpp` was compiled with the build's GCC flags (`-Wall -Wextra -Wpedantic -Wshadow=local -Werror`, syntax only); the full `gamut` binary was not built locally (2-core sandbox), so the command itself first runs in CI.

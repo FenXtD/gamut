@@ -18,12 +18,15 @@
 #include "measure_internal.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace gamut::anatomy::mimic {
@@ -872,6 +875,114 @@ float conform_distance_mm(const ConformMesh& target, const Body& body, ConformRe
     KdTree tree;
     tree.build(tgt.p);
     return pairs_rms_mm(find_pairs(mp, mn, tgt.p, tgt.n, tree, {0.9f, std::size_t(16), nullptr}), mp);
+}
+
+namespace {
+
+bool obj_space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\v'; }
+
+// The next whitespace-separated token of `line` from `at`.
+std::string_view obj_token(std::string_view line, std::size_t& at) {
+    while (at < line.size() && obj_space(line[at])) ++at;
+    const std::size_t b = at;
+    while (at < line.size() && !obj_space(line[at])) ++at;
+    return line.substr(b, at - b);
+}
+
+bool obj_float(std::string_view t, float& v) {
+    if (t.empty() || t.size() > 64) return false;
+    char buf[65];
+    t.copy(buf, t.size());
+    buf[t.size()] = 0;
+    char* end = nullptr;
+    v = std::strtof(buf, &end);
+    return end == buf + t.size() && std::isfinite(v);
+}
+
+} // namespace
+
+bool read_obj(std::string_view text, ConformMesh& out, std::string& error) {
+    out = {};
+    error.clear();
+    std::size_t line_no = 0;
+    std::string joined;
+    std::vector<std::uint32_t> poly;
+    const auto fail = [&](std::string_view what) {
+        error = "line " + std::to_string(line_no) + ": " + std::string(what);
+        out = {};
+        return false;
+    };
+    for (std::size_t at = 0; at < text.size();) {
+        // One logical line: a trailing backslash continues it on the next physical line.
+        joined.clear();
+        for (;;) {
+            const std::size_t e = std::min(text.find('\n', at), text.size());
+            std::string_view part = text.substr(at, e - at);
+            at = e < text.size() ? e + 1 : e;
+            ++line_no;
+            while (!part.empty() && (part.back() == '\r' || obj_space(part.back()))) part.remove_suffix(1);
+            if (!part.empty() && part.back() == '\\' && at < text.size()) {
+                part.remove_suffix(1);
+                joined.append(part).push_back(' ');
+                continue;
+            }
+            joined.append(part);
+            break;
+        }
+        std::string_view line = joined;
+        if (const std::size_t hash = line.find('#'); hash != std::string_view::npos) line = line.substr(0, hash);
+        std::size_t k = 0;
+        const std::string_view tag = obj_token(line, k);
+        if (tag == "v") {
+            math::Vec3 p;
+            if (!obj_float(obj_token(line, k), p.x) || !obj_float(obj_token(line, k), p.y) || !obj_float(obj_token(line, k), p.z))
+                return fail("a vertex needs three finite numbers");
+            if (out.positions.size() >= std::size_t(std::numeric_limits<std::int32_t>::max()))
+                return fail("too many vertices");
+            out.positions.push_back(p);
+        } else if (tag == "f") {
+            poly.clear();
+            for (std::string_view ref = obj_token(line, k); !ref.empty(); ref = obj_token(line, k)) {
+                const std::string_view first = ref.substr(0, ref.find('/'));
+                long long idx = 0;
+                const auto [ptr, ec] = std::from_chars(first.data(), first.data() + first.size(), idx);
+                if (ec != std::errc{} || ptr != first.data() + first.size() || idx == 0)
+                    return fail("a face refers to a vertex that is not a whole number other than 0");
+                const long long n = static_cast<long long>(out.positions.size());
+                const long long v = idx > 0 ? idx - 1 : n + idx; // negative: relative to the end
+                if (v < 0 || v >= n) return fail("a face refers to a vertex that is not defined before it");
+                poly.push_back(static_cast<std::uint32_t>(v));
+            }
+            if (poly.size() < 3) return fail("a face needs at least three vertices");
+            for (std::size_t i = 1; i + 1 < poly.size(); ++i)
+                out.indices.insert(out.indices.end(), {poly[0], poly[i], poly[i + 1]});
+        }
+    }
+    if (out.indices.empty()) {
+        error = "the file has no faces";
+        out = {};
+        return false;
+    }
+    return true;
+}
+
+float guess_units_per_metre(const ConformMesh& mesh, ConformRegion region) {
+    if (mesh.positions.empty()) return 0.0f;
+    math::Vec3 lo = mesh.positions.front(), hi = lo;
+    for (const math::Vec3& p : mesh.positions) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return 0.0f;
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+    }
+    const float extent = std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z});
+    if (!(extent > 0)) return 0.0f;
+    const float expected = region == ConformRegion::Head ? 0.25f : 1.75f;
+    float best = 1.0f, best_err = std::numeric_limits<float>::max();
+    for (const float u : {1.0f, 39.3701f, 100.0f, 1000.0f}) {
+        const float err = std::fabs(std::log(extent / (u * expected)));
+        if (err < best_err) best_err = err, best = u;
+    }
+    return best;
 }
 
 } // namespace gamut::anatomy::mimic

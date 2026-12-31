@@ -136,4 +136,14 @@ struct ConformResult {
 [[nodiscard]] float conform_distance_mm(const ConformMesh& target, const Body& body,
                                         ConformRegion region = ConformRegion::Body, int samples = 4000);
 
+// Reads the triangles of a Wavefront OBJ file: `v` positions and `f` faces (v, v/vt, v//vn and
+// v/vt/vn references, negative indices, polygons fan-triangulated, `\` line continuations).
+// Everything else (normals, texture coordinates, groups, materials, lines) is ignored. Returns
+// false with a message for malformed numbers, references to missing vertices or no faces.
+[[nodiscard]] bool read_obj(std::string_view text, ConformMesh& out, std::string& error);
+// Mesh units per metre for ConformOptions::units_per_metre, guessed from the mesh's largest extent
+// against a typical adult (1.75 m tall) or head (0.25 m): 1 (metres), 39.37 (inches), 100 (cm) or
+// 1000 (mm). 0 for an empty or non-finite mesh.
+[[nodiscard]] float guess_units_per_metre(const ConformMesh& mesh, ConformRegion region = ConformRegion::Body);
+
 } // namespace gamut::anatomy::mimic

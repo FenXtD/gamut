@@ -1206,7 +1206,17 @@ if (r.ok) save(mimic::write_text(mimic::Design{r.params, {}}));   // r.rms_mm: s
 - `prior` sets how strongly the fit stays near the population mean. The default keeps faces plausible. Lower values fit closer: Google's GNM head conforms to 3.6 mm at 1 and 2.6 mm at 0.02.
 - A re-meshed, rotated body in centimetres comes back to 1.6 mm RMS in about 8 s on two cores (`tests/anatomy/mimic_conform_tests.cpp`).
 
-The conform fits shape only and needs a neutral standing pose. Clothes and hair on the mesh are fitted as skin, apart from what the trimming rejects. There is no CLI or Creator entry yet.
+From the command line (ADR-2402), with a Wavefront OBJ file:
+
+```sh
+gamut body --conform scan.obj --save-design scan.gbody            # units guessed from the size
+gamut body --conform head.obj --conform-region head --preset average_female --out head.glb
+gamut body --conform sculpt.obj --conform-units 100 --conform-prior 0.2 --textures 2048 --out sculpt.glb
+```
+
+The design from the other options (preset, seed, design file, sliders) is the starting point, and the fit replaces its shape. The command prints the error before and after each stage and the fitted height. `--save-design` writes the result as `.gbody` for the Creator. `--conform-units 0` (the default) picks metres, inches, centimetres or millimetres from the mesh's size.
+
+The conform fits shape only and needs a neutral standing pose. Clothes and hair on the mesh are fitted as skin, apart from what the trimming rejects. It reads OBJ only (no GLB or FBX yet), and there is no Creator entry.
 
 ## Makeup and groom side-sweep
 

@@ -92,7 +92,7 @@ MetaHuman's documentation does not describe. "Behind" lists the gap.
 |---|---|---|---|
 | Where it runs | Creator inside the Unreal Editor on Windows, Linux and macOS since 5.7 | Inside Gamut Studio (Character Creator), the `gamut body` CLI and a C++ API; Linux tested, no cloud service | At par; MIMIC also runs headless from the CLI |
 | Licence of the result | Epic's MetaHuman licence; assets tied to Unreal use rules | Built from Meta MHR (Apache-2.0) and Google GNM (Apache-2.0) data plus Gamut code; export to GLB for any engine | Ahead on freedom of use |
-| Head shape | Presets, blend between presets, conform to a scan or mesh, transform and sculpt handles (including teeth and eyelashes) | 45 MHR identity components, 126 GNM head components, 34 Head Sculpt handles with a surface falloff (ADR-1641), heritage blends, conform to any head mesh (`mimic::conform`, ADR-2401) | Close on conform (C++ API only, no residual layer for shapes outside the parameter spaces); behind on teeth and lash sculpt |
+| Head shape | Presets, blend between presets, conform to a scan or mesh, transform and sculpt handles (including teeth and eyelashes) | 45 MHR identity components, 126 GNM head components, 34 Head Sculpt handles with a surface falloff (ADR-1641), heritage blends, conform to any head mesh (`mimic::conform`, `gamut body --conform` with OBJ, ADR-2401, ADR-2402) | Close on conform (no Creator button, no residual layer for shapes outside the parameter spaces); behind on teeth and lash sculpt |
 | Body shape | Parametric body (5.6), pose-agnostic conform (5.7), full-body Mesh to MetaHuman (5.8), hand and foot circumference | MHR body components, proportions, local girths, pinned measurements solved with `mimic::solve`, breast and buttock soft tissue (ADR-1751) | At par on sliders and measurements; full-body conform to any mesh (ADR-2401) in A or T pose, not pose-agnostic, and without texture transfer |
 | Skin | Scan-based texture library, skin tone, texture variation, freckles, custom textures | Procedural skin (`mimic::bake_materials`): ancestry tone, pores, creases, veins, moles, age, wrinkle maps, lip colour that follows the lip shape (ADR-1900) | Behind on photographic detail, ahead on resolution independence and no texture library to ship |
 | Makeup | Foundation, eyeshadow, eyeliner, blush, lipstick | Makeup layers in the skin bake, lipstick following the painted lip border | Close; fewer presets |
@@ -117,7 +117,8 @@ The order follows what a viewer notices first in a portrait.
    - lashes with thickness and taper instead of flat ribbons, and an upper-lid crease that follows the blink;
    - a tiling micro-detail normal map for pores at close range.
 2. Conform: fit MIMIC's head and body to a scan or any mesh. The fit itself landed in ADR-2401
-   (`mimic::conform`, whole body or head). Still open: a CLI and Creator entry, a per-vertex
+   (`mimic::conform`, whole body or head), and `gamut body --conform` reads OBJ (ADR-2402). Still
+   open: GLB and FBX input and a Creator button, a per-vertex
    residual layer for stylised shapes the parameter spaces cannot reach, posed meshes, and
    transferring the scan's texture, as MetaHuman 5.8's full-body Mesh to MetaHuman does.
 3. Shipping strand hair: move the review fibres and the engine strand groom onto exported

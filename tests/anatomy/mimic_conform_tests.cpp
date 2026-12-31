@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -57,10 +59,21 @@ TEST_CASE("MIMIC conform: a body of another topology, in centimetres, Z-up and t
     const Body want = mimic::generate(truth);
     const math::Quat turn =
         math::normalize(math::Quat::axis_angle({0, 0, 1}, 1.5707963f) * math::Quat::axis_angle({1, 0, 0}, 1.5707963f));
-    const mimic::ConformMesh scan = scan_of(want, turn, 100.0f, {12.0f, -40.0f, 3.0f});
+    const mimic::ConformMesh soup = scan_of(want, turn, 100.0f, {12.0f, -40.0f, 3.0f});
+    // Through OBJ text, as `gamut body --conform` reads it, with slash and negative references.
+    std::string obj;
+    for (const math::Vec3& v : soup.positions) obj += std::format("v {:.4f} {:.4f} {:.4f}\n", v.x, v.y, v.z);
+    for (std::size_t i = 0; i + 2 < soup.indices.size(); i += 3)
+        obj += std::format("f {} {}/1 {}//1\n", soup.indices[i] + 1, soup.indices[i + 1] + 1,
+                           int(soup.indices[i + 2]) - int(soup.positions.size()));
+    mimic::ConformMesh scan;
+    std::string why;
+    REQUIRE(mimic::read_obj(obj, scan, why));
+    REQUIRE(scan.indices == soup.indices);
 
     mimic::ConformOptions o;
-    o.units_per_metre = 100.0f;
+    o.units_per_metre = mimic::guess_units_per_metre(scan);
+    CHECK(o.units_per_metre == 100.0f);
     const mimic::ConformResult r = mimic::conform(scan, {}, o);
     INFO(r.error);
     REQUIRE(r.ok);
@@ -77,6 +90,14 @@ TEST_CASE("MIMIC conform: a body of another topology, in centimetres, Z-up and t
                                                }()));
     MESSAGE("full-pipeline distance " << d << " mm");
     CHECK(d < 3.0f);
+    // What `gamut body --conform --save-design` writes reads back as the same character.
+    const auto back = mimic::parse_text(mimic::write_text(mimic::Design{r.params, {}}));
+    CHECK(back.warnings.empty());
+    mimic::Params q = back.design.resolve();
+    q.height_cm = 0;
+    const float d2 = mimic::conform_distance_mm(moved_back(scan, r), mimic::generate(q));
+    MESSAGE(".gbody round trip distance " << d2 << " mm");
+    CHECK(d2 < 3.0f);
 }
 
 TEST_CASE("MIMIC conform: Google's GNM head, a different mesh and model, conforms as a head") {
@@ -118,4 +139,49 @@ TEST_CASE("MIMIC conform: bad meshes fail with an error instead of crashing") {
     out_of_range.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
     out_of_range.indices = {0, 1, 7};
     CHECK_FALSE(mimic::conform(out_of_range).ok);
+}
+
+TEST_CASE("MIMIC conform: OBJ files are read as triangles") {
+    mimic::ConformMesh m;
+    std::string e;
+    // Polygons, v/vt/vn references, negative indices, comments, CRLF and a continued line.
+    const char* obj = "# a quad and a triangle\r\n"
+                      "v 0 0 0\r\nv 1 0 0\nv 1 1 0\nv 0 1 0 # corner\n"
+                      "vt 0 0\nvn 0 0 1\n"
+                      "o thing\ng part\nusemtl skin\ns 1\n"
+                      "f 1/1/1 2/1/1 3/1/1 \\\n 4/1/1\n"
+                      "f -4//1 -3//1 -1//1\n"
+                      "l 1 2\n";
+    REQUIRE(mimic::read_obj(obj, m, e));
+    CHECK(e.empty());
+    CHECK(m.positions.size() == 4);
+    REQUIRE(m.indices.size() == 9);
+    CHECK(m.indices == std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3, 0, 1, 3});
+    CHECK(m.positions[2].x == 1.0f);
+    CHECK(m.positions[2].y == 1.0f);
+
+    for (const char* bad : {"v 0 0 0\nv 1 0 0\nf 1 2 3\n", "v 0 0\nf 1 1 1\n", "v 0 0 nan\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+                            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2\n", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 0 1 2\n",
+                            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 x\n", "v 0 0 0\n", ""}) {
+        INFO(bad);
+        CHECK_FALSE(mimic::read_obj(bad, m, e));
+        CHECK_FALSE(e.empty());
+        CHECK(m.indices.empty());
+    }
+}
+
+TEST_CASE("MIMIC conform: mesh units are guessed from the mesh's size") {
+    const auto box = [](float size) {
+        mimic::ConformMesh m;
+        m.positions = {{0, 0, 0}, {0.3f * size, 0, 0}, {0, size, 0.2f * size}};
+        m.indices = {0, 1, 2};
+        return m;
+    };
+    CHECK(mimic::guess_units_per_metre(box(1.8f)) == 1.0f);
+    CHECK(mimic::guess_units_per_metre(box(70.0f)) == doctest::Approx(39.37f));
+    CHECK(mimic::guess_units_per_metre(box(175.0f)) == 100.0f);
+    CHECK(mimic::guess_units_per_metre(box(1600.0f)) == 1000.0f);
+    CHECK(mimic::guess_units_per_metre(box(28.0f), mimic::ConformRegion::Head) == 100.0f);
+    CHECK(mimic::guess_units_per_metre(box(0.24f), mimic::ConformRegion::Head) == 1.0f);
+    CHECK(mimic::guess_units_per_metre({}) == 0.0f);
 }

@@ -83,7 +83,7 @@ fi
 if [[ -f "$dev/engine/anatomy/libgamut_anatomy.a" && -f "$dev/engine/human/libgamut_human.a" && -f "$dev/engine/traffic/libgamut_traffic.a" ]]; then
     compile character_formats_fuzz "${flags[@]}" "${includes[@]}" -I"$dev/engine/core/include" -I"$root/engine/anatomy/src" -DGAMUT_ROOT="\"$root\"" \
         "$root/tools/fuzz/character_formats_fuzz.cpp" \
-        "$root"/engine/anatomy/src/{capture,mimic_creator,mimic_appearance,mimic_heritage,anatomy,tissue}.cpp \
+        "$root"/engine/anatomy/src/{capture,mimic_creator,mimic_appearance,mimic_heritage,mimic_conform,anatomy,tissue}.cpp \
         "$root"/engine/human/src/{human,proxy}.cpp "$root/engine/traffic/src/traffic.cpp" \
         "$root/engine/gameplay/src/framework.cpp" "$root"/engine/animation/src/{expression,retarget}.cpp \
         -Wl,--start-group "$dev"/engine/*/lib*.a "$dev"/lib*.a -Wl,--end-group -ldl -lpthread &&

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mutation fuzzing of the character and world text formats under AddressSanitizer and UBSan
-// (ADR-1424): BVH motion, ARKit / rgbmocap face CSV, MIMIC designs and looks, body parameters,
+// (ADR-1424): BVH motion, MIMIC conform OBJ meshes (ADR-2402), ARKit / rgbmocap face CSV, MIMIC designs and looks, body parameters,
 // tissue profiles and masks, MakeHuman .obj / .mhm / .target / .mhclo, road networks, gameplay
 // attribute definitions, emotion specs and retarget bone maps. Every mutated input goes to every
 // parser; parsed results are exercised (BVH evaluated and retargeted, OBJ written back, proxies
@@ -10,6 +10,7 @@
 #include "gamut/anatomy/anatomy.hpp"
 #include "gamut/anatomy/capture.hpp"
 #include "gamut/anatomy/mimic.hpp"
+#include "gamut/anatomy/mimic_fit.hpp"
 #include "gamut/anatomy/tissue.hpp"
 #include "gamut/animation/expression.hpp"
 #include "gamut/animation/retarget.hpp"
@@ -98,6 +99,16 @@ std::size_t run(const Body& body, const std::string& s) {
     (void)parse_params(s);
     if (tissue::parse_profile(s).profile) ++n;
     if (tissue::parse_mask(s).mask) ++n;
+    {
+        // Mesh conform input (ADR-2402): read, guess units, and measure against the body.
+        mimic::ConformMesh m;
+        std::string why;
+        if (mimic::read_obj(s, m, why)) {
+            ++n;
+            (void)mimic::guess_units_per_metre(m, rng() % 2 ? mimic::ConformRegion::Body : mimic::ConformRegion::Head);
+            if (m.indices.size() < 3000) (void)mimic::conform_distance_mm(m, body, mimic::ConformRegion::Body, 64);
+        }
+    }
     if (auto o = human::parse_obj(s)) {
         ++n;
         (void)human::write_obj(*o, o->positions, rng() % 2 ? "" : "body");

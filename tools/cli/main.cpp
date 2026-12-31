@@ -5,6 +5,7 @@
 #include "gamut/anatomy/capture.hpp"
 #include "gamut/anatomy/live_face.hpp"
 #include "gamut/anatomy/mimic.hpp"
+#include "gamut/anatomy/mimic_fit.hpp"
 #include "gamut/anatomy/tissue.hpp"
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/gameui/localization.hpp"
@@ -516,6 +517,13 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("exaggerate", "MIMIC Human: caricature (> 1) or soften (0 .. 1) --features about the population mean, 0 .. 3")
         .option("reroll", "MIMIC Human: re-roll --features from random(SEED), optionally partly: SEED or SEED,AMOUNT (ADR-0794)")
         .option("save-design", "MIMIC Human: also write the design as .gbody text to this file")
+        .option("conform", "MIMIC Human: fit the character to a triangle mesh in a Wavefront .obj file (a scan, a sculpt or "
+                           "another tool's character; any topology, units and orientation; ADR-2401). The design from the "
+                           "other options is the starting point")
+        .option("conform-region", "--conform: body (a whole body standing in A or T pose) or head (with or without neck)", "body")
+        .option("conform-units", "--conform: mesh units per metre (1 metres, 100 centimetres, 1000 millimetres); 0 = guess "
+                                 "from the mesh's size", "0")
+        .option("conform-prior", "--conform: pull toward typical shapes, 0.01 .. 10 (lower fits closer, less plausibly)", "1")
         .option("face-shape",
                 "MIMIC Human face shapes, -1 .. 1, e.g. nose_width=0.5,chin_projection=-0.3 (see --list --model mimic)")
         .option("face-side", "MIMIC Human per-side face shapes, left minus right, -0.5 .. 0.5, e.g. eye_height=0.1 (the "
@@ -598,7 +606,7 @@ int cmd_body(const std::vector<std::string>& a) {
     }
     // A MIMIC design file selects the MIMIC model by itself.
     const bool mimic_text = !text.empty() && anatomy::mimic::is_mimic_text(text);
-    const bool mimic_model = base_model == "mimic" || mimic_text;
+    const bool mimic_model = base_model == "mimic" || mimic_text || p.has("conform");
     // --sex is a mannequin parameter, and for MIMIC the sex of a --parents child or a --heritage person.
     if (mimic_model && (p.has("set") || (p.has("sex") && !p.has("parents") && !p.has("heritage"))))
         return error("--set and --sex are mannequin options; MIMIC Human takes --slider, --identity, --proportion and --height "
@@ -682,7 +690,8 @@ int cmd_body(const std::vector<std::string>& a) {
     if (p.has("mocap-root") && !p.has("mocap")) return error("--mocap-root needs --mocap");
     if (p.has("mocap-root") && p.has("in-place"))
         return error("--mocap-root and --in-place exclude each other: --in-place removes the travel --mocap-root extracts");
-    if (!p.has("out") && !p.has("measure") && !p.has("groom")) return error("--out, --measure or --groom is required\n" + p.help());
+    if (!p.has("out") && !p.has("measure") && !p.has("groom") && !p.has("save-design"))
+        return error("--out, --measure, --groom or --save-design is required\n" + p.help());
     anatomy::BodyParams params;
     if (p.has("preset") && !mimic_model) {
         const auto* pr = anatomy::find_preset(p.get("preset"));
@@ -1042,9 +1051,43 @@ int cmd_body(const std::vector<std::string>& a) {
                 design = anatomy::mimic::randomize(design, std::uint64_t(seed), features, amount);
             }
         }
+        if (p.has("conform")) {
+            // Mesh conform (ADR-2401): the design so far is the start; the fit replaces its shape.
+            const std::string file = p.get("conform");
+            auto obj = fs::read_text(fs::Path(file));
+            if (!obj) return error(std::format("--conform: {}", obj.error().message));
+            anatomy::mimic::ConformMesh mesh;
+            std::string why;
+            if (!anatomy::mimic::read_obj(obj.value(), mesh, why)) return error(std::format("--conform {}: {}", file, why));
+            anatomy::mimic::ConformOptions co;
+            const std::string region = p.get("conform-region");
+            if (region == "body") co.region = anatomy::mimic::ConformRegion::Body;
+            else if (region == "head") co.region = anatomy::mimic::ConformRegion::Head;
+            else return error(std::format("--conform-region is body or head, not '{}'", region));
+            char* stop = nullptr;
+            const std::string units = p.get("conform-units"), prior = p.get("conform-prior");
+            const float upm = std::strtof(units.c_str(), &stop);
+            if (units.empty() || *stop != 0 || !(upm >= 0.0f && upm <= 1e6f)) return error("--conform-units must be 0 (guess) or a positive number");
+            co.units_per_metre = upm > 0 ? upm : anatomy::mimic::guess_units_per_metre(mesh, co.region);
+            co.prior = std::strtof(prior.c_str(), &stop);
+            if (prior.empty() || *stop != 0 || !(co.prior >= 0.01f && co.prior <= 10.0f)) return error("--conform-prior must be 0.01 .. 10");
+            const anatomy::mimic::ConformResult r = anatomy::mimic::conform(mesh, design.resolve(), co);
+            if (!r.ok) return error(std::format("--conform {}: {}", file, r.error));
+            std::printf("conformed %s: %zu triangles, %g units per metre%s, %.2f mm -> %.2f mm RMS in %.1f s\n", file.c_str(),
+                        mesh.indices.size() / 3, double(co.units_per_metre), upm > 0 ? "" : " (guessed)", double(r.rms_start_mm),
+                        double(r.rms_mm), r.milliseconds / 1000.0);
+            for (const auto& st : r.stages)
+                std::printf("  %-8s %4d variables  %.2f mm\n", std::string(st.name).c_str(), st.variables, double(st.rms_mm));
+            if (co.region == anatomy::mimic::ConformRegion::Body) std::printf("  height %.1f cm\n", double(r.params.height_cm));
+            design = anatomy::mimic::Design{r.params, {}};
+        }
         if (p.has("save-design")) {
             if (auto st = fs::write_text_atomic(fs::Path(p.get("save-design")), anatomy::mimic::write_text(design)); !st)
                 return error(st.error().message);
+            if (!p.has("out") && !p.has("measure") && !p.has("groom")) {
+                std::printf("wrote %s\n", p.get("save-design").c_str());
+                return 0;
+            }
         }
         mimic_params = design.resolve();
         final_design = design;
