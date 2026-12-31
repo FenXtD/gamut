@@ -763,6 +763,17 @@ public:
     void set_reference_view(bool on);
     [[nodiscard]] std::uint32_t reference_view_samples() const noexcept;
     [[nodiscard]] const std::string& reference_view_status() const noexcept; // "" while tracing
+    // Denoise the Path Traced view (ADR-2443, on by default): the variance-guided filter of
+    // ADR-2433 over first-hit AOVs, refreshed at 4, 8 ... 64 samples and every 64 after;
+    // below 4 samples (while the camera moves) the raw image is shown, so orbiting costs no CPU.
+    [[nodiscard]] bool reference_view_denoise() const noexcept { return reference_denoise_; }
+    void set_reference_view_denoise(bool on);
+    // Samples of the image currently shown, and whether it was denoised.
+    [[nodiscard]] std::uint32_t reference_view_shown_samples() const noexcept;
+    [[nodiscard]] bool reference_view_shown_denoised() const noexcept;
+    [[nodiscard]] static constexpr bool reference_denoise_due(std::uint32_t samples) noexcept {
+        return samples >= 4 && (samples % 64 == 0 || (samples < 64 && (samples & (samples - 1)) == 0));
+    }
     // Texels per metre the Texel Density view shows green (ADR-1061; 1..16384, a Studio preference).
     void set_texel_density_target(float texels_per_metre);
     [[nodiscard]] float texel_density_target() const noexcept { return texel_density_target_; }
@@ -3926,6 +3937,7 @@ private:
     };
     std::unique_ptr<ReferenceView, ReferenceViewDeleter> reference_;
     bool reference_view_{false};
+    bool reference_denoise_{true};
     [[nodiscard]] bool reference_view_active() const;
     [[nodiscard]] Status render_reference_view(rhi::CommandBuffer& cmd, scene::Scene& s, std::uint32_t w, std::uint32_t h);
     Uuid hair_preview_entity_{};

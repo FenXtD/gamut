@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the Path Traced view is denoised by default (View Mode > Denoise Path Traced View). The variance-guided filter runs at 4, 8 ... 64 samples and every 64 after, and the raw image shows while the camera moves (ADR-2443).
 - Render: `gamut pathtrace` and Studio's Path Traced view trace alpha-blended materials as glass, letting through 1 - alpha (ADR-2442).
 - Render: smooth glass in the reference path tracer. `LightmapInstance::transmission` and `ior` make a surface a Fresnel dielectric that reflects or refracts (with total internal reflection) on both the CPU and GPU tracers, tinted by its albedo (ADR-2441).
 - Render: a variance-guided denoiser for the path tracer. `path_trace_aovs` traces first-hit albedo, normal and depth, both tracers report per-pixel variance, and `path_trace_denoise` runs an SVGF-style a-trous filter; `gamut pathtrace --denoise` uses it. A 4 spp render's error against 512 spp drops 2.7 times (ADR-2433).

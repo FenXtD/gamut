@@ -19974,3 +19974,17 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Consequences.** Windows, bottles and imported `BLEND` glass now refract in reference renders. A blended material that is not glass (smoke cards, fading decals, holograms) is traced as glass too. Partial alpha becomes a stochastic mix of glass and the opaque surface rather than a thin transparent sheet. Every blended material uses an index of 1.5.
 
 **Evidence (local, Release, GCC, 2-core sandbox).** `gamut_export_tests -tc="*path trace*"`: both cases pass, including the new one, in which a 0.2-alpha `.vmat` on a 0.5-alpha renderer gathers `transmission` 0.9 while additive and opaque renderers stay at 0.
+
+### ADR-2443: Denoise Studio's Path Traced view
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** Studio's Path Traced view (ADR-2431) adds one sample per frame, so on a software or modest GPU the view stays noisy for seconds. The variance-guided denoiser (ADR-2433) was only reachable through `gamut pathtrace --denoise`.
+
+**Decision.** View > View Mode > Denoise Path Traced View is on by default. Once the estimate has at least 4 samples, Studio reads the GPU tracer's colour and per-pixel variance and filters them on the CPU (`path_trace_denoise` on the editor's workers) using first-hit albedo, normal and depth AOVs. The AOVs are traced on the CPU once per upload or view and kept until the scene or camera changes. The filtered image is refreshed at 4, 8, 16, 32 and 64 samples and every 64 after that, plus when sampling stops at 1024; between refreshes the last denoised frame stays on screen. Below 4 samples, which covers an orbiting camera, the raw estimate is shown, so moving the view costs no CPU AOV trace or filter. `Editor::reference_view_denoise`, `set_reference_view_denoise`, `reference_view_shown_samples`, `reference_view_shown_denoised` and `reference_denoise_due` expose it for tests and tools.
+
+**Alternatives considered.** Filtering every frame would cost a full CPU filter per frame at viewport resolution. A GPU denoiser would be the right long-term answer, but it needs compute AOVs and a filter shader, so it is left for later. Denoising only when sampling stops would leave the view noisy until 1024 samples.
+
+**Consequences.** The view looks clean within a few frames but is biased, with contact shadows, glossy reflections and refracted detail blurring. Between refreshes the shown image lags the true sample count, by up to 63 samples late in the run. The first denoised frame pays a CPU BVH build and a 2 x 2 AOV trace per pixel. Turning the option off shows the raw estimate straight away.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `gamut_editor_tests -tc="*Path Traced*"` on llvmpipe: both cases pass. In the new one the view shows the raw image at 3 samples and the denoised one at 4, keeps it through 6 samples, and switches straight to raw at 7 when the option is turned off. The sum of horizontal neighbour differences is 492,374 raw at 7 samples against 131,467 denoised at 4.

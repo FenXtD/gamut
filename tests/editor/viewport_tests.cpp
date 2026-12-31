@@ -605,3 +605,44 @@ TEST_CASE("editor: the Path Traced view refines the scene through the GPU path t
     h.frames(1);
     CHECK(ed.reference_view_samples() == 0);
 }
+
+TEST_CASE("editor: the Path Traced view is denoised at doubling sample counts (ADR-2443)") {
+    static_assert(!editor::Editor::reference_denoise_due(1) && !editor::Editor::reference_denoise_due(3));
+    static_assert(editor::Editor::reference_denoise_due(4) && editor::Editor::reference_denoise_due(32));
+    static_assert(!editor::Editor::reference_denoise_due(65) && editor::Editor::reference_denoise_due(128));
+    static_assert(!editor::Editor::reference_denoise_due(96) && editor::Editor::reference_denoise_due(192));
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Denoised", "Denoised", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    CHECK(ed.reference_view_denoise()); // on by default
+    ed.set_reference_view(true);
+    h.frames(3);
+    REQUIRE(ed.reference_view_status().empty());
+    CHECK_FALSE(ed.reference_view_shown_denoised()); // raw below 4 samples
+    CHECK(ed.reference_view_shown_samples() == 3);
+    h.frames(1);
+    INFO(ed.reference_view_status());
+    CHECK(ed.reference_view_shown_denoised());
+    CHECK(ed.reference_view_shown_samples() == 4);
+    const auto filtered = h.read(ed.viewport_texture());
+    h.frames(2); // 6 samples: not due, the 4-sample denoised frame stays
+    CHECK(ed.reference_view_samples() == 6);
+    CHECK(ed.reference_view_shown_samples() == 4);
+    // Turning it off shows the raw estimate at once; the filter smooths neighbouring pixels.
+    ed.set_reference_view_denoise(false);
+    h.frames(1);
+    CHECK_FALSE(ed.reference_view_shown_denoised());
+    CHECK(ed.reference_view_shown_samples() == 7);
+    const auto raw = h.read(ed.viewport_texture());
+    REQUIRE(raw.size() == filtered.size());
+    auto roughness = [](const std::vector<std::uint8_t>& px) {
+        double sum = 0;
+        for (std::size_t i = 4; i < px.size(); i += 4) sum += std::abs(int(px[i]) - int(px[i - 4]));
+        return sum;
+    };
+    MESSAGE("neighbour differences: raw " << roughness(raw) << ", denoised " << roughness(filtered));
+    CHECK(roughness(filtered) < roughness(raw));
+}

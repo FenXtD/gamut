@@ -3,7 +3,9 @@
 // edited scene through the compute GpuPathTracer (ADR-2420, ADR-2424) from the editor camera.
 // The scene is gathered and uploaded again when the undo revision, the scene or the size
 // changes, the image restarts when the camera moves, and each frame adds samples until
-// kReferenceMaxSamples, after which an idle view costs nothing.
+// kReferenceMaxSamples, after which an idle view costs nothing. With denoising on (ADR-2443) the
+// shown image is filtered on the CPU over first-hit AOVs traced once per upload or view, and only
+// at the samples counts reference_denoise_due picks, so the filter's cost does not grow with them.
 #include "gamut/editor/editor.hpp"
 
 #include "gamut/gameplay/gameplay.hpp"
@@ -29,6 +31,10 @@ struct Editor::ReferenceView {
     float exposure{1.0f};
     rhi::TextureHandle shown_texture{};
     std::uint32_t shown_samples{0};
+    bool shown_denoised{false};
+    bool shown_mode{false}; // whether the shown image was meant to be denoised
+    std::optional<render::PathTraceAovs> aovs; // for the current upload and view
+    render::PathTraceSettings settings;
     std::string status;
 };
 
@@ -41,6 +47,16 @@ std::uint32_t Editor::reference_view_samples() const noexcept {
 const std::string& Editor::reference_view_status() const noexcept {
     static const std::string none;
     return reference_ ? reference_->status : none;
+}
+
+std::uint32_t Editor::reference_view_shown_samples() const noexcept { return reference_ ? reference_->shown_samples : 0; }
+
+bool Editor::reference_view_shown_denoised() const noexcept { return reference_ && reference_->shown_denoised; }
+
+void Editor::set_reference_view_denoise(bool on) {
+    if (reference_denoise_ == on) return;
+    reference_denoise_ = on;
+    if (reference_) reference_->shown_samples = 0; // show the other image next frame
 }
 
 void Editor::set_reference_view(bool on) {
@@ -108,24 +124,55 @@ Status Editor::render_reference_view(rhi::CommandBuffer& cmd, Scene& s, std::uin
         rv.height = h;
         rv.camera = settings.camera;
         rv.shown_samples = 0;
+        rv.aovs.reset();
         rv.status.clear();
     } else if (!same_camera(rv.camera, settings.camera)) {
         if (auto st = rv.tracer->set_view(settings); !st) return st;
         rv.camera = settings.camera;
         rv.shown_samples = 0;
+        rv.aovs.reset();
     }
+    rv.settings = settings;
     if (rv.tracer->samples() < kReferenceMaxSamples)
         if (auto st = rv.tracer->accumulate(kReferenceSamplesPerFrame); !st) {
             rv.status = "trace: " + st.error().message;
             return {};
         }
-    if (rv.shown_samples == rv.tracer->samples() && rv.shown_texture == viewport_tex_) return {};
-    auto img = rv.tracer->image();
+    const std::uint32_t samples = rv.tracer->samples();
+    // Denoised frames refresh only at the due counts (and when sampling stops) to bound the cost;
+    // before the first one the raw estimate is shown every frame.
+    const bool denoise = reference_denoise_ && samples >= 4;
+    const bool fresh = rv.shown_samples == 0 || rv.shown_texture != viewport_tex_ || rv.shown_mode != denoise;
+    if (!fresh && rv.shown_samples == samples) return {};
+    if (denoise && !fresh && !reference_denoise_due(samples) && samples < kReferenceMaxSamples) return {};
+    render::ImageF variance;
+    auto img = rv.tracer->image(denoise ? &variance : nullptr);
     if (!img) return std::move(img).error();
-    const render::Image display = render::path_trace_display(*img, std::log2(rv.exposure), true);
+    render::ImageF shown = std::move(img).value();
+    bool denoised = false;
+    if (denoise) {
+        if (!rv.aovs) {
+            const render::LightmapScene ls = runtime::prepared_lightmap_scene(*rv.prepared);
+            auto aovs = render::path_trace_aovs(ls, rv.settings, &workers());
+            if (aovs) rv.aovs = std::move(aovs).value();
+            else rv.status = "denoise: " + aovs.error().message;
+        }
+        if (rv.aovs) {
+            auto filtered = render::path_trace_denoise(shown, *rv.aovs, &variance, {}, &workers());
+            if (filtered) {
+                shown = std::move(filtered).value();
+                denoised = true;
+            } else {
+                rv.status = "denoise: " + filtered.error().message;
+            }
+        }
+    }
+    const render::Image display = render::path_trace_display(shown, std::log2(rv.exposure), true);
     cmd.upload_texture(viewport_tex_, display.pixels);
     rv.shown_texture = viewport_tex_;
-    rv.shown_samples = rv.tracer->samples();
+    rv.shown_samples = samples;
+    rv.shown_denoised = denoised;
+    rv.shown_mode = denoise;
     return {};
 }
 

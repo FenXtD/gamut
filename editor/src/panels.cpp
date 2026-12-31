@@ -1249,6 +1249,9 @@ void Editor::draw_menu_bar() {
             if (ImGui::MenuItem("Path Traced (Reference)", nullptr, reference_view_)) set_reference_view(!reference_view_);
             kit::tooltip("Ground truth (ADR-2431): the scene through the GPU path tracer from the editor camera, refining while "
                          "the view is still. Perspective, Edit mode only; slow on software GPUs");
+            if (ImGui::MenuItem("Denoise Path Traced View", nullptr, reference_denoise_)) set_reference_view_denoise(!reference_denoise_);
+            kit::tooltip("ADR-2443: filter the path-traced view with the variance-guided denoiser (CPU), refreshed at 4, 8 ... 64 "
+                         "samples and every 64 after. Smooth but biased: contact shadows and reflections blur");
             if (ImGui::BeginMenu("Texel Density Target")) { // ADR-1061
                 for (const float t : {128.0f, 256.0f, 512.0f, 1024.0f, 2048.0f})
                     if (ImGui::MenuItem(std::format("{:.0f} texels per metre", static_cast<double>(t)).c_str(), nullptr,
