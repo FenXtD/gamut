@@ -50,6 +50,8 @@ HOST_PROXIES = {
     "tools/fuzz/heightmap_fuzz.cpp": ["engine/terrain/src/heightmap_io.cpp"],
     "tools/fuzz/ies_fuzz.cpp": ["engine/assets/src/ies.cpp"],
     "tools/fuzz/json_zip_fuzz.cpp": ["engine/core/src/zip.cpp"],
+    # Reproducer self-test of fuzz_harness.hpp (tools/fuzz/selftest.sh, ADR-2300); standard library only.
+    "tools/fuzz/harness_selftest.cpp": ["engine/core/src/zip.cpp"],
     # text_formats_fuzz drives the gameplay and gameui text parsers (ADR-1336).
     "tools/fuzz/text_formats_fuzz.cpp": ["engine/gameplay/src/curve.cpp", "engine/gameui/src/gameui.cpp"],
     # character_formats_fuzz drives the anatomy, human, traffic, gameplay and animation parsers (ADR-1424).

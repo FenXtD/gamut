@@ -5,7 +5,8 @@
 // attribute definitions, emotion specs and retarget bone maps. Every mutated input goes to every
 // parser; parsed results are exercised (BVH evaluated and retargeted, OBJ written back, proxies
 // fitted, road networks turned into lane graphs). Built and run by tools/fuzz/run.sh; usage:
-// character_formats_fuzz <iterations> <seed>. GAMUT_ROOT is the repository (for the .gbody seeds).
+// character_formats_fuzz <iterations> <seed>, or character_formats_fuzz --replay all <file>
+// (tools/fuzz/fuzz_harness.hpp). GAMUT_ROOT is the repository (for the .gbody seeds).
 #include "gamut/anatomy/anatomy.hpp"
 #include "gamut/anatomy/capture.hpp"
 #include "gamut/anatomy/mimic.hpp"
@@ -16,11 +17,13 @@
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/human/human.hpp"
 #include "gamut/traffic/traffic.hpp"
+#include "fuzz_harness.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -72,11 +75,61 @@ void mutate(std::string& s, std::mt19937_64& rng) {
     }
 }
 
+// Runs one input through every parser. The choices made on parsed data come from a hash of the
+// input, so a saved input replays exactly.
+std::size_t run(const Body& body, const std::string& s) {
+    std::mt19937_64 rng(std::hash<std::string>{}(s));
+    std::size_t n = 0;
+    if (const auto b = capture::parse_bvh(s); b.bvh) {
+        ++n;
+        std::vector<math::Quat> r;
+        std::vector<math::Vec3> t;
+        capture::evaluate_bvh(*b.bvh, std::uint32_t(rng() % (b.bvh->frames + 2)), r, t);
+        if (b.bvh->frames < 2000) {
+            capture::RetargetOptions o;
+            o.fps = (rng() % 3) ? 0.0f : float(rng() % 240);
+            const auto clip = capture::retarget(body, *b.bvh, o);
+            if (clip.frames()) (void)capture::pose_at(body, clip, rng() % clip.frames());
+        }
+    }
+    if (capture::parse_face(s).track) ++n;
+    (void)mimic::parse_text(s);
+    if (mimic::parse_look(s).any) ++n;
+    (void)parse_params(s);
+    if (tissue::parse_profile(s).profile) ++n;
+    if (tissue::parse_mask(s).mask) ++n;
+    if (auto o = human::parse_obj(s)) {
+        ++n;
+        (void)human::write_obj(*o, o->positions, rng() % 2 ? "" : "body");
+        (void)human::face_vertices(*o, o->faces_in(""));
+    }
+    if (auto m = human::parse_mhm(s)) {
+        ++n;
+        (void)human::macro_targets(m->phenotype);
+        (void)human::write_mhm(*m);
+    }
+    if (human::parse_target(s)) ++n;
+    if (auto p = human::parse_mhclo(s)) {
+        ++n;
+        const std::vector<math::Vec3> base(8, math::Vec3{1, 2, 3});
+        (void)human::fit_proxy(*p, base);
+    }
+    if (auto r = traffic::parse_road_network(std::string_view(s))) {
+        ++n;
+        if (r->nodes.size() < 200 && r->roads.size() < 200) (void)traffic::build_lane_graph(*r);
+    }
+    if (gameplay::parse_attributes(s)) ++n;
+    (void)animation::parse_emotion(s);
+    (void)animation::parse_bone_map(s);
+    return n;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    const long iters = argc > 1 ? std::atol(argv[1]) : 20000;
-    std::mt19937_64 rng(argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1);
+    fuzz::Harness h("character_formats_fuzz", argc, argv);
+    const long iters = h.iterations();
+    std::mt19937_64 rng(h.seed());
     std::vector<std::string> seeds;
     seeds.push_back(slurp(GAMUT_ROOT "/tools/anatomy/fit/nova.gbody"));
     seeds.push_back(slurp(GAMUT_ROOT "/tools/anatomy/fit/replica_face.gbody"));
@@ -107,52 +160,17 @@ int main(int argc, char** argv) {
             return 1;
         }
     const Body body = generate(find_preset("average_female")->params);
+    if (h.replaying()) {
+        std::printf("character_formats_fuzz: replay, %zu parses\n", run(body, h.replay_data()));
+        return 0;
+    }
     std::size_t parsed = 0;
-    for (long it = 0; it < iters; ++it) {
+    for (long it = 0; it < iters && !h.time_up(); ++it) {
         std::string s = seeds[rng() % seeds.size()];
         mutate(s, rng);
-        if (const auto b = capture::parse_bvh(s); b.bvh) {
-            ++parsed;
-            std::vector<math::Quat> r;
-            std::vector<math::Vec3> t;
-            capture::evaluate_bvh(*b.bvh, std::uint32_t(rng() % (b.bvh->frames + 2)), r, t);
-            if (b.bvh->frames < 2000) {
-                capture::RetargetOptions o;
-                o.fps = (rng() % 3) ? 0.0f : float(rng() % 240);
-                const auto clip = capture::retarget(body, *b.bvh, o);
-                if (clip.frames()) (void)capture::pose_at(body, clip, rng() % clip.frames());
-            }
-        }
-        if (capture::parse_face(s).track) ++parsed;
-        (void)mimic::parse_text(s);
-        if (mimic::parse_look(s).any) ++parsed;
-        (void)parse_params(s);
-        if (tissue::parse_profile(s).profile) ++parsed;
-        if (tissue::parse_mask(s).mask) ++parsed;
-        if (auto o = human::parse_obj(s)) {
-            ++parsed;
-            (void)human::write_obj(*o, o->positions, rng() % 2 ? "" : "body");
-            (void)human::face_vertices(*o, o->faces_in(""));
-        }
-        if (auto m = human::parse_mhm(s)) {
-            ++parsed;
-            (void)human::macro_targets(m->phenotype);
-            (void)human::write_mhm(*m);
-        }
-        if (human::parse_target(s)) ++parsed;
-        if (auto p = human::parse_mhclo(s)) {
-            ++parsed;
-            const std::vector<math::Vec3> base(8, math::Vec3{1, 2, 3});
-            (void)human::fit_proxy(*p, base);
-        }
-        if (auto r = traffic::parse_road_network(std::string_view(s))) {
-            ++parsed;
-            if (r->nodes.size() < 200 && r->roads.size() < 200) (void)traffic::build_lane_graph(*r);
-        }
-        if (gameplay::parse_attributes(s)) ++parsed;
-        (void)animation::parse_emotion(s);
-        (void)animation::parse_bone_map(s);
+        h.input("all", s);
+        parsed += run(body, s);
     }
-    std::printf("character_formats_fuzz: %ld inputs, %zu parses, no sanitizer reports\n", iters, parsed);
+    std::printf("character_formats_fuzz: %llu inputs, %zu parses, no sanitizer reports\n", h.inputs_run(), parsed);
     return 0;
 }

@@ -1,0 +1,107 @@
+name: Fuzz
+# The mutation fuzzers in tools/fuzz under AddressSanitizer and UBSan (ADR-2300). Pull requests
+# and pushes to main run a short campaign with a fixed seed, so a result depends only on the code;
+# the nightly run picks a new seed (the date) and runs ten times longer. A failing input is saved
+# with its replay command and uploaded as the fuzz-reproducers artifact.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 1 * * *' # nightly, new seed
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed (empty for the date)
+        required: false
+      iterations:
+        description: Iterations per seed input
+        required: false
+        default: '200000'
+      seconds:
+        description: Time budget per fuzzer, in seconds
+        required: false
+        default: '600'
+permissions:
+  contents: read
+concurrency:
+  group: fuzz-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 300M
+  CCACHE_COMPRESS: 'true'
+  LINUX_DEPS: >-
+    ninja-build libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+    libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev
+    libdecor-0-dev libasound2-dev libpulse-dev libdrm-dev libgbm-dev libudev-dev ccache
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - name: Compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-fuzz-${{ github.sha }}
+          restore-keys: ccache-fuzz-
+      # The fuzzers recompile the parsers they test with the sanitizers and link everything else
+      # from these plain Release libraries (tools/fuzz/run.sh).
+      - name: Build the libraries the fuzzers link
+        run: |
+          tools/ci/retry.sh cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGAMUT_DEBUG_INFO=none \
+            -DGAMUT_MODULES=gameui,gameplay,anatomy,human,traffic,animation -DGAMUT_BUILD_TESTS=OFF \
+            -DGAMUT_BUILD_BENCHMARKS=OFF -DGAMUT_BUILD_SAMPLES=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ccache -z
+          cmake --build build --parallel --target gamut_core gamut_gameui gamut_gameplay gamut_anatomy gamut_human gamut_traffic gamut_animation
+          ccache -s
+      - name: Save compiler cache
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-fuzz-${{ github.sha }}
+      - name: Choose the campaign
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_SEED: ${{ inputs.seed }}
+          IN_ITERATIONS: ${{ inputs.iterations }}
+          IN_SECONDS: ${{ inputs.seconds }}
+        run: |
+          case "$EVENT" in
+            schedule) seed=$(date -u +%Y%m%d); iterations=200000; seconds=600 ;;
+            workflow_dispatch) seed=${IN_SEED:-$(date -u +%Y%m%d)}; iterations=${IN_ITERATIONS:-200000}; seconds=${IN_SECONDS:-600} ;;
+            *) seed=1; iterations=20000; seconds=240 ;;
+          esac
+          for v in "$seed" "$iterations" "$seconds"; do
+            [[ "$v" =~ ^[0-9]+$ ]] || { echo "not a number: $v" >&2; exit 1; }
+          done
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+          echo "iterations=$iterations" >> "$GITHUB_OUTPUT"
+          echo "seconds=$seconds" >> "$GITHUB_OUTPUT"
+          echo "Fuzz campaign: seed $seed, $iterations iterations, $seconds s per fuzzer" >> "$GITHUB_STEP_SUMMARY"
+      - name: Reproducer self-test
+        run: tools/fuzz/selftest.sh
+      - name: Fuzz
+        env:
+          GAMUT_FUZZ_LIBS: ${{ github.workspace }}/build
+          GAMUT_FUZZ_DIR: ${{ github.workspace }}/fuzz-out
+          GAMUT_FUZZ_ARTIFACTS: ${{ github.workspace }}/fuzz-out/artifacts
+          GAMUT_FUZZ_SECONDS: ${{ steps.plan.outputs.seconds }}
+          GAMUT_FUZZ_REQUIRE_ALL: '1'
+        run: tools/fuzz/run.sh "${{ steps.plan.outputs.iterations }}" "${{ steps.plan.outputs.seed }}"
+      - name: Upload reproducers
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-reproducers-seed-${{ steps.plan.outputs.seed }}
+          path: fuzz-out/artifacts
+          if-no-files-found: ignore
+          retention-days: 30

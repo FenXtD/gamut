@@ -19305,3 +19305,19 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Alternatives considered.** `VK_ADD_DRIVER_FILES`: the loader ignores it in elevated processes as well.
 
 **Consequences.** The registry value is per runner and disappears with the runner. If a future runner image ships its own Vulkan driver, the loader enumerates both, and the tests pick the first device SDL_GPU accepts.
+
+### ADR-2300: The tools/fuzz fuzzers run in CI and leave reproducers
+
+**Status:** Accepted (2026-12-31)
+
+**Context.** The sanitizer mutation fuzzers in `tools/fuzz` (ADR-1317, ADR-1336, ADR-1424) ran by hand only. A report left a stack trace and no input, so reproducing it meant rerunning the whole campaign with the same seed and iteration count.
+
+**Decision.** `tools/fuzz/fuzz_harness.hpp` is shared by every fuzzer. The fuzzer passes each input to `Harness::input` before running it, and the harness registers a sanitizer death callback that writes that input to `$GAMUT_FUZZ_ARTIFACTS/<fuzzer>-<target>-seed<seed>.bin`, with a `.txt` naming the seed, the input number and the replay command. Every fuzzer takes `--replay <target> <file>`. Choices a fuzzer makes on parsed data (IES sample points, ZIP directory skipping, BVH frames and retarget rates) now come from a hash of the input instead of the mutation generator, so a saved input replays exactly. `GAMUT_FUZZ_SECONDS` is a time budget per fuzzer. `run.sh` runs every fuzzer even after one fails, links libraries from `GAMUT_FUZZ_LIBS`, and with `GAMUT_FUZZ_REQUIRE_ALL=1` fails instead of skipping a fuzzer whose libraries are missing. ASan also handles aborts (`handle_abort=1`), so failed `_GLIBCXX_ASSERTIONS` checks leave a reproducer too.
+
+`.github/workflows/fuzz.yml` builds the libraries the fuzzers link (Release, no debug information, modules gameui, gameplay, anatomy, human, traffic and animation), runs `tools/fuzz/selftest.sh` (a fuzzer with a planted heap overflow must leave the right input and a failing replay), then the campaign. Pull requests and pushes to main use seed 1, 20 000 iterations per seed input and 240 s per fuzzer, so a result depends only on the code. The nightly run uses the UTC date as the seed, 200 000 iterations and 600 s per fuzzer. On failure the `fuzz-reproducers-seed-<seed>` artifact holds the inputs for 30 days. A manual run takes a seed, an iteration count and a budget.
+
+**Alternatives considered.** libFuzzer targets: coverage-guided and better at finding bugs, but they need Clang, a stored corpus and a rewrite of every fuzzer; they remain the next step for glTF, KTX2 and `.vpak` (SCORECARD N3). Writing every input to disk before running it: thousands of files per second on every run, for a file that is only needed when a run fails.
+
+**Evidence.** Local run on the 2-core sandbox: `GAMUT_FUZZ_LIBS=build/rel GAMUT_FUZZ_REQUIRE_ALL=1 tools/fuzz/run.sh 2000 1` builds and runs all five fuzzers with no reports (character formats: 2 000 inputs, 4 150 parses). `selftest.sh` passes. `GAMUT_FUZZ_SECONDS=1 ies_fuzz 100000000 3` stops after 60 160 inputs with exit status 0.
+
+**Consequences.** The fuzzers are still not coverage-guided and have no corpus, so the nightly runs repeat much of the same ground with different mutations. A failure with a nightly seed is reproduced by the uploaded input, or by rerunning the workflow by hand with that seed.

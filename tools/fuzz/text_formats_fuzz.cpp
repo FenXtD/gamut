@@ -4,7 +4,8 @@
 // string-table exchange sheets (CSV, gettext PO, XLIFF), input bindings and UiText rich-text
 // markup, and Find in Files regular expressions (ADR-1455). Dialogues that parse are also played through DialogueRunner from every section, with
 // choices, waits and variables driven by a hash of the input (ADR-1351). Built and run by
-// tools/fuzz/run.sh; usage: text_formats_fuzz <iterations per seed> <seed>.
+// tools/fuzz/run.sh; usage: text_formats_fuzz <iterations per seed> <seed>, or
+// text_formats_fuzz --replay <target> <file> (tools/fuzz/fuzz_harness.hpp).
 #include "gamut/core/text_search.hpp"
 #include "gamut/gameplay/curve.hpp"
 #include "gamut/gameplay/data_table.hpp"
@@ -12,6 +13,7 @@
 #include "gamut/gameplay/input_map.hpp"
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/gameui/localization_exchange.hpp"
+#include "fuzz_harness.hpp"
 
 #include <cmath>
 #include <memory>
@@ -188,10 +190,7 @@ bool run_regex(std::string_view s) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 3) {
-        std::fputs("usage: text_formats_fuzz <iterations> <seed>\n", stderr);
-        return 64;
-    }
+    fuzz::Harness h("text_formats_fuzz", argc, argv);
     const std::vector<Target> targets = {
         {"dialogue",
          {"// gate\n# start\nGuard (angry): Halt! Who goes there?\nGuard: State your business, {player_name}.\n"
@@ -246,12 +245,22 @@ int main(int argc, char** argv) {
                           "(", ")", "!", "-", "1e39", "nan", "-1", "999999999999", "\\", "\xC3", "\xFF", ":", "*", "msgstr[",
                           "<![CDATA[", "&#x110000;", "<<if", "<<endif>>", "\t", "0"};
     constexpr std::size_t kToks = sizeof(toks) / sizeof(toks[0]);
-    std::mt19937 rng(static_cast<unsigned>(std::strtol(argv[2], nullptr, 10)));
-    const long n = std::strtol(argv[1], nullptr, 10);
+    if (h.replaying()) {
+        for (const auto& t : targets)
+            if (h.replay_target() == t.name) {
+                std::printf("text_formats_fuzz: replay %s, %s\n", t.name, t.run(h.replay_data()) ? "parsed" : "rejected");
+                return 0;
+            }
+        std::fprintf(stderr, "text_formats_fuzz: no target %.*s\n", static_cast<int>(h.replay_target().size()), h.replay_target().data());
+        return 2;
+    }
+    std::mt19937 rng(static_cast<unsigned>(h.seed()));
+    const long n = h.iterations();
     for (const auto& t : targets) {
         for (const auto& seed : t.seeds) {
+            h.input(t.name, seed);
             if (!t.run(seed)) std::fprintf(stderr, "text_formats_fuzz: a %s seed does not parse\n", t.name);
-            for (long k = 0; k < n; ++k) {
+            for (long k = 0; k < n && !h.time_up(); ++k) {
                 std::string s = seed;
                 for (int f = 0, m = 1 + static_cast<int>(rng() % 8); f < m; ++f) {
                     const std::size_t at = rng() % s.size();
@@ -264,6 +273,7 @@ int main(int argc, char** argv) {
                     }
                     if (s.empty()) s = "#";
                 }
+                h.input(t.name, s);
                 t.run(s);
             }
         }

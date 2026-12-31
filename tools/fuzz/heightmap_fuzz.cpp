@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mutation fuzzing of the hand-written heightmap decoders (EXR, TIFF, PFM; engine/terrain) under
 // AddressSanitizer and UBSan. Seeds are the files in tests/data/heightmaps. Built and run by
-// tools/fuzz/run.sh; usage: heightmap_fuzz <iterations per file> <seed> <files...>.
+// tools/fuzz/run.sh; usage: heightmap_fuzz <iterations per file> <seed> <files...>, or
+// heightmap_fuzz --replay heightmap <file> (tools/fuzz/fuzz_harness.hpp).
 // inflate_zlib is the same stb_image call heightmap_io.cpp makes, so only the decoders are linked.
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #include "stb_image.h"
 #include "heightmap_formats.hpp"
+#include "fuzz_harness.hpp"
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -39,12 +41,19 @@ static void run(std::span<const std::uint8_t> b) {
     else if (looks_like_pfm(b)) (void)decode_pfm(b);
 }
 int main(int argc, char** argv) {
-    const long iters = std::strtol(argv[1], nullptr, 10);
-    std::mt19937 rng(static_cast<unsigned>(std::strtol(argv[2], nullptr, 10)));
+    gamut::fuzz::Harness h("heightmap_fuzz", argc, argv);
+    if (h.replaying()) {
+        const auto& d = h.replay_data();
+        run(std::span(reinterpret_cast<const std::uint8_t*>(d.data()), d.size()));
+        std::puts("ok");
+        return 0;
+    }
+    const long iters = h.iterations();
+    std::mt19937 rng(static_cast<unsigned>(h.seed()));
     for (int a = 3; a < argc; ++a) {
         std::ifstream f(argv[a], std::ios::binary);
         std::vector<std::uint8_t> seed((std::istreambuf_iterator<char>(f)), {});
-        for (long k = 0; k < iters; ++k) {
+        for (long k = 0; k < iters && !h.time_up(); ++k) {
             auto bad = seed;
             const int mode = rng() % 4;
             const int flips = 1 + rng() % 8;
@@ -56,6 +65,7 @@ int main(int argc, char** argv) {
                 else bad[at] = rng();
             }
             if (rng() % 8 == 0) bad.resize(rng() % bad.size() + 1);
+            h.input("heightmap", bad.data(), bad.size());
             run(bad);
         }
         std::printf("%s ok\n", argv[a]);

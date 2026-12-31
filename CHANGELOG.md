@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- CI: the `tools/fuzz` mutation fuzzers run under ASan and UBSan on every pull request and push to main with a fixed seed, and nightly with a new seed. A sanitizer report fails the job and uploads the failing input with its replay command; every fuzzer takes `--replay <target> <file>` and a `GAMUT_FUZZ_SECONDS` time budget (ADR-2300).
 - CI: the Windows Vulkan GPU tests load Mesa lavapipe. The ICD is registered in the registry, because the loader ignores `VK_DRIVER_FILES` in the runner's elevated processes, and the job fails when no Vulkan device loads (ADR-2301).
 - Engineering workflow: contributors and autonomous agents now work on isolated short-lived branches and integrate through reviewed pull requests; one Principal Engineering Director may coordinate up to seven subordinate agents (eight agents total), with evidence-based engine-wide assessment and completion gates (ADR-1937).
 
