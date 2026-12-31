@@ -52,6 +52,15 @@ Mat4 Mat4::perspective(float fov_y, float aspect, float z_near, float z_far) {
     return m;
 }
 
+Mat4 Mat4::perspective_off_axis(float l, float r, float d, float u, float z_near, float z_far) {
+    Mat4 m;
+    m.c[0] = {2 / (r - l), 0, 0, 0};
+    m.c[1] = {0, 2 / (u - d), 0, 0};
+    m.c[2] = {(r + l) / (r - l), (u + d) / (u - d), z_far / (z_near - z_far), -1};
+    m.c[3] = {0, 0, (z_near * z_far) / (z_near - z_far), 0};
+    return m;
+}
+
 Mat4 Mat4::orthographic(float l, float r, float b, float t, float n, float f) {
     Mat4 m;
     m.c[0] = {2 / (r - l), 0, 0, 0};

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- XR: new `engine/xr` module with OpenXR sessions on the RHI (`rhi::DeviceDesc::xr`, `xr::Session`): session lifecycle, view/local/stage spaces, the stereo frame loop with one swapchain per eye, and off-axis eye cameras (`Camera3D::off_axis`, `Mat4::perspective_off_axis`) that SceneRenderer draws into; tested on Monado's simulated headset; needs `GAMUT_SDL_PREVIEW=ON` (ADR-2421).
 - Groom: a reference software raster for far, dense hair that adds sub-pixel strands up by their true width (ADR-2315).
 - Studio: the Hair panel shows a turnable preview of the hair on a neutral head, rendered only when the hair or camera changes (ADR-2314).
 - Studio: the Hair panel's "Brush in viewport" sculpts the guides of a Groom's groom file by dragging over the hair, with the groom brushes, one undo step per stroke (ADR-2313).

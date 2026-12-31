@@ -363,7 +363,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+        # monado-service and the OpenXR loader: gamut_xr_tests' simulated headset (ADR-2421).
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS monado-service libopenxr-loader1 libopenxr1-monado
       - name: Install Ninja and ccache
         if: runner.os == 'macOS'
         run: brew install ninja ccache
@@ -380,8 +381,11 @@ jobs:
       - name: Build
         run: |
           ccache -z
-          cmake --build build --parallel --target gamut_gpu_tests gamut
+          cmake --build build --parallel --target gamut_gpu_tests gamut gamut_xr_tests
           ccache -s
+      - name: OpenXR session on Monado's simulated headset (ADR-2421)
+        if: runner.os == 'Linux'
+        run: GAMUT_REQUIRE_XR=1 SDL_VIDEO_DRIVER=offscreen ./build/bin/gamut_xr_tests
       - name: GPU tests (SDL 3.6 preview)
         run: |
           export GAMUT_SYSTEM_FONTS=0

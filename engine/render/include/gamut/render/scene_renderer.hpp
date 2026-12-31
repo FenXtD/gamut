@@ -44,7 +44,15 @@ struct Camera3D {
     // > 0: orthographic, spanning this many world units vertically (fov_y is then unused).
     // Editor Top/Front/Side views and orthographic game cameras (ADR-0954).
     float ortho_height{0.0f};
+    // Non-zero: an off-axis perspective with these half-angle tangents (left, right, down, up;
+    // left and down negative), an OpenXR eye (ADR-2421). projection() then ignores the aspect
+    // ratio, and fov_y should hold the larger vertical extent so size-based heuristics (shadow
+    // cascades, LOD) stay conservative.
+    math::Vec4 off_axis{};
     [[nodiscard]] bool orthographic() const noexcept { return ortho_height > 0.0f; }
+    [[nodiscard]] bool is_off_axis() const noexcept {
+        return !orthographic() && off_axis.x < off_axis.y && off_axis.z < off_axis.w;
+    }
     // Half extents of the view volume at view depth `z` (constant when orthographic).
     [[nodiscard]] math::Vec2 half_extent(float z, float aspect) const noexcept;
     [[nodiscard]] static Camera3D look_at(math::Vec3 eye, math::Vec3 target, math::Vec3 up = {0, 1, 0});

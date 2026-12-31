@@ -1073,10 +1073,14 @@ Mat4 Camera3D::projection(float aspect) const noexcept {
         const float h = ortho_height * 0.5f, w = h * aspect;
         return Mat4::orthographic(-w, w, -h, h, z_near, z_far);
     }
+    if (is_off_axis()) return Mat4::perspective_off_axis(off_axis.x, off_axis.y, off_axis.z, off_axis.w, z_near, z_far);
     return Mat4::perspective(fov_y, aspect, z_near, z_far);
 }
 
 math::Vec2 Camera3D::half_extent(float z, float aspect) const noexcept {
+    // Off-axis: the symmetric extent that contains the asymmetric frustum (ADR-2421).
+    if (is_off_axis())
+        return {std::max(std::fabs(off_axis.x), std::fabs(off_axis.y)) * z, std::max(std::fabs(off_axis.z), std::fabs(off_axis.w)) * z};
     const float hy = orthographic() ? ortho_height * 0.5f : std::tan(fov_y * 0.5f) * z;
     return {hy * aspect, hy};
 }

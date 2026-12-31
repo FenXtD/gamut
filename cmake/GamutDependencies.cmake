@@ -49,6 +49,14 @@ function(gamut_fetch_sdl3)
     if(NOT TARGET SDL3::SDL3 AND TARGET SDL3-static)
         add_library(SDL3::SDL3 ALIAS SDL3-static)
     endif()
+    # OpenXR (ADR-2421): the preview tarball bundles the Khronos OpenXR headers (Apache-2.0 OR
+    # MIT) it builds its GPU XR support against; the RHI and gamut_xr compile against that same
+    # copy, without prototypes (functions come from SDL's dynamically loaded loader).
+    if(GAMUT_SDL_PREVIEW AND EXISTS "${sdl3_SOURCE_DIR}/src/video/khronos/openxr/openxr.h" AND NOT TARGET gamut_openxr_headers)
+        add_library(gamut_openxr_headers INTERFACE)
+        target_include_directories(gamut_openxr_headers SYSTEM INTERFACE "${sdl3_SOURCE_DIR}/src/video/khronos")
+        target_compile_definitions(gamut_openxr_headers INTERFACE XR_NO_PROTOTYPES GAMUT_HAS_OPENXR=1)
+    endif()
 endfunction()
 
 # Luau 0.747 (MIT). https://github.com/luau-lang/luau/releases/tag/0.747

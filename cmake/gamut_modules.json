@@ -70,6 +70,7 @@
     "shadercompiler",
     "assets",
     "ui",
+    "xr",
     "runtime",
     "project",
     "player",
@@ -747,6 +748,24 @@
       ],
       "tests": [
         "tests/library"
+      ]
+    },
+    "xr": {
+      "summary": "OpenXR sessions, stereo frame loop and eye cameras",
+      "deps": [
+        "core",
+        "render",
+        "rhi"
+      ],
+      "graphics": true,
+      "fetch": [
+        "sdl3"
+      ],
+      "paths": [
+        "engine/xr"
+      ],
+      "tests": [
+        "tests/xr"
       ]
     }
   },

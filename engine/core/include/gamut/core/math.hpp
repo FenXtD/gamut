@@ -181,6 +181,10 @@ struct Mat4 {
     }
     // Right-handed perspective, depth 0 (near) .. 1 (far).
     static Mat4 perspective(float fov_y, float aspect, float z_near, float z_far);
+    // Right-handed off-axis perspective, depth 0 (near) .. 1 (far), from the tangents of the four
+    // half angles (left and down negative): an OpenXR eye's XrFovf (ADR-2421). Equal to
+    // perspective() when left = -right and down = -up.
+    static Mat4 perspective_off_axis(float tan_left, float tan_right, float tan_down, float tan_up, float z_near, float z_far);
     // Right-handed orthographic, depth 0..1.
     static Mat4 orthographic(float left, float right, float bottom, float top, float z_near, float z_far);
     static Mat4 look_at(Vec3 eye, Vec3 target, Vec3 up);

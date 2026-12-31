@@ -141,7 +141,7 @@ set(GAMUT_MODULE_LAYERS
     platform=1 ecs=1 shadercompiler=1 graph=1 text=1 human=1 anatomy=1 compute=1
     rhi=2 scene=2
     render=3 gameplay=3 world=3
-    ui=4 physics=4 plugin=4 animation=4 particles=4 audio=4 gameui=4 groom=4
+    ui=4 xr=4 physics=4 plugin=4 animation=4 particles=4 audio=4 gameui=4 groom=4
     navigation=5 embody=5 traffic=5 tilemap=5 terrain=5 sequencer=5 net=5
     ai=6 assets=6 procgen=6
     script=7 library=7

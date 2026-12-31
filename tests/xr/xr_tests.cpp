@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: Apache-2.0
+// gamut_xr (ADR-2421): eye-camera math always; a live OpenXR session against Monado's simulated
+// headset (monado-service, null compositor) when the build has OpenXR and the service exists.
+#include "gamut/platform/platform.hpp"
+#include "gamut/render/gpu_context.hpp"
+#include "gamut/xr/xr.hpp"
+
+#include <doctest.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#if defined(__linux__)
+#include <csignal>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
+#endif
+
+using namespace gamut;
+using math::Mat4;
+using math::Vec3;
+using math::Vec4;
+
+namespace {
+
+bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps; }
+
+Vec4 clip(const Mat4& m, Vec3 p) { return m * Vec4(p, 1.0f); }
+
+} // namespace
+
+TEST_CASE("off-axis perspective matches the symmetric one and maps the frustum edges") {
+    const float t = std::tan(0.5f);
+    const Mat4 sym = Mat4::perspective(1.0f, 1.0f, 0.1f, 100.0f);
+    const Mat4 off = Mat4::perspective_off_axis(-t, t, -t, t, 0.1f, 100.0f);
+    for (int c = 0; c < 4; ++c) {
+        CHECK(near(sym[c].x, off[c].x));
+        CHECK(near(sym[c].y, off[c].y));
+        CHECK(near(sym[c].z, off[c].z));
+        CHECK(near(sym[c].w, off[c].w));
+    }
+    // Asymmetric: a point on the left edge (x/-z = left tangent) lands on NDC x = -1, the right
+    // edge on +1, likewise down/up; near maps to depth 0 and far to 1.
+    const float l = -0.9f, r = 0.6f, d = -0.8f, u = 0.7f;
+    const Mat4 m = Mat4::perspective_off_axis(l, r, d, u, 0.1f, 100.0f);
+    const float z = -5.0f;
+    Vec4 p = clip(m, {l * 5.0f, 0, z});
+    CHECK(near(p.x / p.w, -1.0f));
+    p = clip(m, {r * 5.0f, 0, z});
+    CHECK(near(p.x / p.w, 1.0f));
+    p = clip(m, {0, d * 5.0f, z});
+    CHECK(near(p.y / p.w, -1.0f));
+    p = clip(m, {0, u * 5.0f, z});
+    CHECK(near(p.y / p.w, 1.0f));
+    p = clip(m, {0, 0, -0.1f});
+    CHECK(near(p.z / p.w, 0.0f));
+    p = clip(m, {0, 0, -100.0f});
+    CHECK(near(p.z / p.w, 1.0f, 1e-3f));
+}
+
+TEST_CASE("eye cameras follow the OpenXR pose and field of view") {
+    xr::Pose eye;
+    eye.position = {0.03f, 1.6f, 0.0f};
+    eye.orientation = math::Quat::axis_angle({0, 1, 0}, 1.5707963f); // looking down -X
+    const xr::Fov fov{-0.8f, 0.7f, 0.75f, -0.85f};
+    const render::Camera3D cam = xr::eye_camera(eye, fov, 0.05f, 200.0f);
+    CHECK(cam.is_off_axis());
+    CHECK(near(cam.position.x, 0.03f));
+    CHECK(near(cam.position.y, 1.6f));
+    CHECK(near(cam.fov_y, 1.7f)); // twice the larger vertical half angle
+    CHECK(near(cam.off_axis.x, std::tan(-0.8f)));
+    CHECK(near(cam.off_axis.w, std::tan(0.75f)));
+    const Vec3 f = cam.forward();
+    CHECK(near(f.x, -1.0f, 1e-3f));
+    CHECK(near(f.z, 0.0f, 1e-3f));
+    // A point straight ahead projects off-centre by the asymmetry of the frustum.
+    const Mat4 vp = cam.projection(1.0f) * cam.view;
+    const Vec4 c = clip(vp, eye.position + f * 3.0f);
+    const float expect_x = (std::tan(0.7f) + std::tan(-0.8f)) / (std::tan(0.7f) - std::tan(-0.8f));
+    CHECK(near(c.x / c.w, -expect_x, 1e-3f));
+    // The containing symmetric half extent covers both sides.
+    const math::Vec2 e = cam.half_extent(2.0f, 1.0f);
+    CHECK(near(e.x, std::tan(0.8f) * 2.0f));
+    CHECK(near(e.y, std::tan(0.85f) * 2.0f));
+    // Tracking space placed in the world by the rig origin.
+    const render::Camera3D moved = xr::eye_camera(eye, fov, 0.05f, 200.0f, Mat4::translation({10, 0, -4}));
+    CHECK(near(moved.position.x, 10.03f));
+    CHECK(near(moved.position.z, -4.0f));
+}
+
+TEST_CASE("session lifecycle actions follow the OpenXR state machine") {
+    using xr::SessionAction;
+    using xr::SessionState;
+    CHECK(xr::session_action(SessionState::Idle) == SessionAction::None);
+    CHECK(xr::session_action(SessionState::Ready) == SessionAction::Begin);
+    CHECK(xr::session_action(SessionState::Focused) == SessionAction::None);
+    CHECK(xr::session_action(SessionState::Stopping) == SessionAction::End);
+    CHECK(xr::session_action(SessionState::Exiting) == SessionAction::Destroy);
+    CHECK(xr::session_action(SessionState::LossPending) == SessionAction::Destroy);
+    CHECK(xr::session_submits_frames(SessionState::Visible));
+    CHECK_FALSE(xr::session_submits_frames(SessionState::Idle));
+    CHECK_FALSE(xr::session_submits_frames(SessionState::Stopping));
+    CHECK(xr::session_state_name(SessionState::Focused) == "focused");
+    CHECK(xr::reference_space_name(xr::ReferenceSpace::Stage) == "stage");
+}
+
+TEST_CASE("an XR device is refused without OpenXR support") {
+    if (rhi::Device::xr_supported()) return;
+    rhi::DeviceDesc dd;
+    dd.headless = true;
+    dd.xr.enable = true;
+    auto d = rhi::Device::create(dd);
+    REQUIRE_FALSE(d);
+    CHECK(d.error().code == ErrorCode::Unsupported);
+}
+
+#if defined(__linux__)
+namespace {
+
+// GAMUT_REQUIRE_XR=1 (the SDL-preview CI lane): a missing runtime or device fails the test
+// instead of skipping it.
+bool xr_required() {
+    const char* v = std::getenv("GAMUT_REQUIRE_XR");
+    return v && v[0] == '1';
+}
+
+#define GAMUT_XR_SKIP(...)                                                                                             \
+    do {                                                                                                               \
+        std::printf("[gamut] XR session test skipped: " __VA_ARGS__);                                                  \
+        std::printf("\n");                                                                                             \
+        REQUIRE_FALSE_MESSAGE(xr_required(), "GAMUT_REQUIRE_XR=1 but the XR session test could not run");             \
+        return;                                                                                                        \
+    } while (0)
+
+// Starts monado-service with Monado's null compositor and a simulated HMD for the test's lifetime.
+// The service exits when its stdin closes, so it is fed from a pipe kept open until shutdown.
+struct Monado {
+    pid_t pid{-1};
+    int stdin_write{-1};
+    std::string skip;
+    Monado() {
+        const char* forced = std::getenv("GAMUT_XR_RUNTIME_EXTERNAL"); // a runtime is already running
+        if (forced && forced[0] == '1') return;
+        std::string path;
+        for (const char* dir : {"/usr/bin", "/usr/local/bin"})
+            if (const std::string p = std::string(dir) + "/monado-service"; access(p.c_str(), X_OK) == 0) path = p;
+        if (path.empty()) {
+            skip = "monado-service not installed";
+            return;
+        }
+        int fds[2];
+        if (pipe(fds) != 0) {
+            skip = "pipe failed";
+            return;
+        }
+        posix_spawn_file_actions_t fa;
+        posix_spawn_file_actions_init(&fa);
+        posix_spawn_file_actions_adddup2(&fa, fds[0], 0);
+        posix_spawn_file_actions_addclose(&fa, fds[1]);
+        posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+        posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+        setenv("XRT_COMPOSITOR_NULL", "1", 1);
+        char* argv[] = {path.data(), nullptr};
+        const int rc = posix_spawn(&pid, path.c_str(), &fa, nullptr, argv, environ);
+        posix_spawn_file_actions_destroy(&fa);
+        close(fds[0]);
+        stdin_write = fds[1];
+        if (rc != 0) {
+            pid = -1;
+            skip = "could not start monado-service";
+            return;
+        }
+        usleep(1500 * 1000); // the IPC socket comes up within a second on CI runners
+    }
+    ~Monado() {
+        if (stdin_write >= 0) close(stdin_write);
+        if (pid > 0) {
+            kill(pid, SIGTERM);
+            int status = 0;
+            waitpid(pid, &status, 0);
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("an OpenXR session renders stereo frames on Monado's simulated headset") {
+    if (!rhi::Device::xr_supported()) GAMUT_XR_SKIP("build without OpenXR (GAMUT_SDL_PREVIEW=OFF)");
+    if (const char* v = std::getenv("GAMUT_NO_GPU"); v && v[0] == '1') GAMUT_XR_SKIP("GAMUT_NO_GPU=1");
+    Monado monado;
+    if (!monado.skip.empty()) GAMUT_XR_SKIP("%s", monado.skip.c_str());
+    if (!std::getenv("SDL_VIDEO_DRIVER") && !std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY")) setenv("SDL_VIDEO_DRIVER", "offscreen", 1);
+    platform::PlatformDesc pd;
+    pd.gamepad = false;
+    auto p = platform::Platform::create(pd);
+    REQUIRE(p);
+    rhi::DeviceDesc dd;
+    dd.headless = true;
+    dd.xr.enable = true;
+    dd.xr.application_name = "gamut_xr_tests";
+    auto created = rhi::Device::create(dd);
+    // No Vulkan device that the runtime accepts (for example no lavapipe): not a code failure.
+    if (!created) GAMUT_XR_SKIP("%s", created.error().message.c_str());
+    auto device = std::move(created).value();
+    REQUIRE(device->xr().valid());
+
+    xr::SessionDesc sd;
+    sd.space = xr::ReferenceSpace::Stage; // Monado's simulated HMD has one; Local otherwise
+    sd.readable = true;
+    auto s = xr::Session::create(*device, sd);
+    REQUIRE_MESSAGE(s, (s ? "" : s.error().message));
+    auto& session = *s.value();
+    INFO(session.system_name());
+    CHECK(session.eye_width() > 0);
+    CHECK(session.eye_height() > 0);
+    CHECK((session.format() == rhi::Format::RGBA8_SRGB || session.format() == rhi::Format::BGRA8_SRGB));
+
+    auto ctx = render::GpuContext::create(*device);
+    REQUIRE(ctx);
+    auto made = render::SceneRenderer::create(*ctx.value());
+    REQUIRE(made);
+    render::SceneRenderer& renderer = *made.value();
+    const render::DirectionalLight sun{};
+    const render::Environment env{};
+
+    int rendered = 0;
+    bool focused = false;
+    std::vector<std::uint8_t> left_pixels;
+    for (int i = 0; i < 4000 && rendered < 12; ++i) {
+        REQUIRE(session.poll_events());
+        focused = focused || session.state() == xr::SessionState::Focused;
+        if (!session.running()) {
+            usleep(2000);
+            continue;
+        }
+        auto f = session.begin_frame();
+        REQUIRE_MESSAGE(f, (f ? "" : f.error().message));
+        xr::Frame& frame = f.value();
+        if (frame.should_render) {
+            REQUIRE(frame.eyes.size() == 2);
+            // The two eyes sit apart horizontally (interpupillary distance).
+            CHECK(std::fabs(frame.eyes[0].pose.position.x - frame.eyes[1].pose.position.x) > 0.01f);
+            for (std::size_t e = 0; e < frame.eyes.size(); ++e) {
+                const xr::Eye& eye = frame.eyes[e];
+                auto cmd = device->begin_commands();
+                renderer.begin(eye.camera, sun, env);
+                // A bright box ahead of the head so the eye images are not just the sky.
+                renderer.box(math::Aabb{{-0.5f, 0.5f, -3.5f}, {0.5f, 1.5f, -2.5f}}, math::Color{1, 0.2f, 0.1f, 1});
+                REQUIRE(renderer.render(cmd, eye.target, eye.width, eye.height, eye.format));
+                if (e == 0 && rendered == 11) {
+                    cmd.submit_and_wait();
+                    auto px = device->read_texture(eye.target);
+                    REQUIRE_MESSAGE(px, (px ? "" : px.error().message));
+                    left_pixels = std::move(px).value();
+                } else {
+                    cmd.submit();
+                }
+            }
+            ++rendered;
+        }
+        REQUIRE(session.end_frame(frame));
+    }
+    CHECK(rendered == 12);
+    CHECK(focused);
+    CHECK(session.stats().frames_submitted >= 12);
+    REQUIRE(left_pixels.size() == std::size_t{session.eye_width()} * session.eye_height() * 4);
+    // Rendered content (not the cleared swapchain): some variation across the image.
+    std::uint8_t lo = 255, hi = 0;
+    for (std::size_t i = 0; i < left_pixels.size(); i += 4) {
+        lo = std::min(lo, left_pixels[i]);
+        hi = std::max(hi, left_pixels[i]);
+    }
+    CHECK(hi > lo);
+
+    session.request_exit();
+    for (int i = 0; i < 2000 && session.poll_events(); ++i) {
+        if (session.running()) {
+            auto f = session.begin_frame();
+            if (f) (void)session.end_frame(f.value());
+        } else {
+            usleep(2000);
+        }
+    }
+    CHECK_FALSE(session.running());
+}
+#endif

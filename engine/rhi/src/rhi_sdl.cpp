@@ -10,6 +10,13 @@
 #include "gamut/platform/platform.hpp"
 
 #include <SDL3/SDL.h>
+#if defined(GAMUT_HAS_OPENXR) && defined(SDL_PROP_GPU_DEVICE_CREATE_XR_ENABLE_BOOLEAN)
+#include <openxr/openxr.h> // before SDL_openxr.h, which then uses the real OpenXR types
+#include <SDL3/SDL_openxr.h>
+#define GAMUT_RHI_OPENXR 1
+#else
+#define GAMUT_RHI_OPENXR 0
+#endif
 
 // GPU pass timestamps arrived with SDL 3.6 (preview 3.5.2, ADR-0500).
 #if SDL_VERSION_ATLEAST(3, 5, 2)
@@ -26,6 +33,7 @@
 #include <deque>
 #include <format>
 #include <future>
+#include <type_traits>
 #include <map>
 #include <unordered_map>
 
@@ -484,6 +492,8 @@ bool wants_gles(const DeviceDesc& desc) {
 } // namespace
 
 Result<std::unique_ptr<Device>> Device::create(const DeviceDesc& desc) {
+    // OpenXR swapchains come from SDL_GPU: an XR device is never OpenGL ES (ADR-2421).
+    if (desc.xr.enable && wants_gles(desc)) return make_error(ErrorCode::Unsupported, "OpenXR is not available on the OpenGL ES backend");
     if (wants_gles(desc)) {
         auto device = std::unique_ptr<Device>(new Device());
         device->impl_ = std::make_unique<Impl>();
@@ -493,7 +503,7 @@ Result<std::unique_ptr<Device>> Device::create(const DeviceDesc& desc) {
         device->device_ = device->impl_->gl->context();
         return device;
     }
-    if (desc.gles_fallback) {
+    if (desc.gles_fallback && !desc.xr.enable) {
         // ADR-0144 phase 3: try the SDL_GPU backends first, then OpenGL ES 3.0.
         DeviceDesc native = desc;
         native.gles_fallback = false;
@@ -534,6 +544,17 @@ Result<std::unique_ptr<Device>> Device::create(const DeviceDesc& desc) {
         void* next{nullptr};
         std::uint32_t features[47]{};
     };
+    // OpenXR (ADR-2421): SDL creates the XrInstance and the graphics device together and hands the
+    // instance back through these.
+#if GAMUT_RHI_OPENXR
+    XrInstance xr_instance = XR_NULL_HANDLE;
+    XrSystemId xr_system = XR_NULL_SYSTEM_ID;
+    std::vector<const char*> xr_extensions;
+    for (const auto& e : desc.xr.extensions) xr_extensions.push_back(e.c_str());
+#else
+    if (desc.xr.enable)
+        return make_error(ErrorCode::Unsupported, "OpenXR needs SDL 3.6: configure with -DGAMUT_SDL_PREVIEW=ON");
+#endif
     const auto try_create = [&](bool anisotropy, bool fp16) {
         SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, desc.debug);
@@ -551,6 +572,19 @@ Result<std::unique_ptr<Device>> Device::create(const DeviceDesc& desc) {
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_VERTEX_STAGE_STORAGE_WRITE_BOOLEAN, false);
 #endif
         if (!driver_name.empty()) SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, driver_name.c_str());
+#if GAMUT_RHI_OPENXR
+        if (desc.xr.enable) {
+            SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_XR_ENABLE_BOOLEAN, true);
+            SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_XR_INSTANCE_POINTER, &xr_instance);
+            SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_XR_SYSTEM_ID_POINTER, &xr_system);
+            SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_XR_APPLICATION_NAME_STRING, desc.xr.application_name.c_str());
+            SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_XR_ENGINE_NAME_STRING, "Gamut");
+            if (!xr_extensions.empty()) {
+                SDL_SetNumberProperty(props, SDL_PROP_GPU_DEVICE_CREATE_XR_EXTENSION_COUNT_NUMBER, static_cast<Sint64>(xr_extensions.size()));
+                SDL_SetPointerProperty(props, SDL_PROP_GPU_DEVICE_CREATE_XR_EXTENSION_NAMES_POINTER, xr_extensions.data());
+            }
+        }
+#endif
 #ifdef SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER
         Vulkan12Features vk12;
         SDL_GPUVulkanOptions vk{};
@@ -606,6 +640,14 @@ Result<std::unique_ptr<Device>> Device::create(const DeviceDesc& desc) {
     auto device = std::unique_ptr<Device>(new Device());
     device->device_ = dev;
     device->impl_ = std::make_unique<Impl>();
+#if GAMUT_RHI_OPENXR
+    if (desc.xr.enable) {
+        device->xr_.instance = reinterpret_cast<std::uint64_t>(xr_instance);
+        device->xr_.system = static_cast<std::uint64_t>(xr_system);
+        device->xr_.get_instance_proc_addr = reinterpret_cast<void*>(SDL_OpenXR_GetXrGetInstanceProcAddr());
+        GAMUT_LOG_INFO("rhi", "OpenXR instance created (system {})", device->xr_.system);
+    }
+#endif
     device->impl_->formats = SDL_GetGPUShaderFormats(dev) & formats;
     const std::string driver = SDL_GetGPUDeviceDriver(dev);
     auto& caps = device->caps_;
@@ -782,6 +824,102 @@ TextureHandle Device::wrap_transient_texture(void* native, std::uint32_t w, std:
     auto handle = impl_->textures.insert<TextureHandle>(TextureEntry{static_cast<SDL_GPUTexture*>(native), d, true, 0});
     impl_->transient.push_back(handle);
     return handle;
+}
+
+bool Device::xr_supported() noexcept { return GAMUT_RHI_OPENXR != 0; }
+
+#if GAMUT_RHI_OPENXR
+namespace {
+// XR handles are pointers on 64-bit targets and integers on 32-bit ones (XR_DEFINE_HANDLE).
+template <class Handle> Handle xr_handle(std::uint64_t v) noexcept {
+    if constexpr (std::is_pointer_v<Handle>) return reinterpret_cast<Handle>(static_cast<std::uintptr_t>(v));
+    else return static_cast<Handle>(v);
+}
+template <class Handle> std::uint64_t xr_value(Handle h) noexcept {
+    if constexpr (std::is_pointer_v<Handle>) return reinterpret_cast<std::uintptr_t>(h);
+    else return static_cast<std::uint64_t>(h);
+}
+} // namespace
+#endif
+
+Result<std::uint64_t> Device::create_xr_session(const void* create_info) {
+#if GAMUT_RHI_OPENXR
+    if (!xr_.valid()) return make_error(ErrorCode::InvalidArgument, "device was not created with DeviceDesc::xr.enable");
+    XrSession session = XR_NULL_HANDLE;
+    const XrResult r = SDL_CreateGPUXRSession(static_cast<SDL_GPUDevice*>(device_), static_cast<const XrSessionCreateInfo*>(create_info), &session);
+    if (r != XR_SUCCESS) return make_error(ErrorCode::DeviceError, std::format("xrCreateSession failed ({}): {}", static_cast<int>(r), SDL_GetError()));
+    return xr_value(session);
+#else
+    (void)create_info;
+    return make_error(ErrorCode::Unsupported, "OpenXR needs SDL 3.6: configure with -DGAMUT_SDL_PREVIEW=ON");
+#endif
+}
+
+std::vector<Format> Device::xr_swapchain_formats(std::uint64_t session) {
+    std::vector<Format> out;
+#if GAMUT_RHI_OPENXR
+    if (!xr_.valid()) return out;
+    int count = 0;
+    SDL_GPUTextureFormat* formats = SDL_GetGPUXRSwapchainFormats(static_cast<SDL_GPUDevice*>(device_), xr_handle<XrSession>(session), &count);
+    for (int i = 0; formats && i < count; ++i)
+        if (const Format f = from_sdl(formats[i]); f != Format::Invalid) out.push_back(f);
+    SDL_free(formats);
+#else
+    (void)session;
+#endif
+    return out;
+}
+
+Result<XrSwapchainImages> Device::create_xr_swapchain(std::uint64_t session, const void* create_info, Format format) {
+#if GAMUT_RHI_OPENXR
+    if (!xr_.valid()) return make_error(ErrorCode::InvalidArgument, "device was not created with DeviceDesc::xr.enable");
+    const auto* ci = static_cast<const XrSwapchainCreateInfo*>(create_info);
+    XrSwapchain swapchain = XR_NULL_HANDLE;
+    SDL_GPUTexture** textures = nullptr;
+    auto* dev = static_cast<SDL_GPUDevice*>(device_);
+    const XrResult r = SDL_CreateGPUXRSwapchain(dev, xr_handle<XrSession>(session), ci, to_sdl(format), &swapchain, &textures);
+    if (r != XR_SUCCESS) return make_error(ErrorCode::DeviceError, std::format("xrCreateSwapchain failed ({}): {}", static_cast<int>(r), SDL_GetError()));
+    // SDL sizes the image array by xrEnumerateSwapchainImages; ask the runtime for that count.
+    auto gpa = reinterpret_cast<PFN_xrGetInstanceProcAddr>(xr_.get_instance_proc_addr);
+    PFN_xrEnumerateSwapchainImages enumerate = nullptr;
+    std::uint32_t count = 0;
+    if (gpa(xr_handle<XrInstance>(xr_.instance), "xrEnumerateSwapchainImages", reinterpret_cast<PFN_xrVoidFunction*>(&enumerate)) != XR_SUCCESS ||
+        !enumerate || enumerate(swapchain, 0, &count, nullptr) != XR_SUCCESS) {
+        SDL_DestroyGPUXRSwapchain(dev, swapchain, textures);
+        return make_error(ErrorCode::DeviceError, "xrEnumerateSwapchainImages failed");
+    }
+    XrSwapchainImages out;
+    out.swapchain = xr_value(swapchain);
+    out.format = format;
+    out.width = ci->width;
+    out.height = ci->height;
+    out.native = textures;
+    TextureDesc d;
+    d.name = "xr swapchain";
+    d.width = ci->width;
+    d.height = ci->height;
+    d.format = format;
+    d.usage = TextureUsageColorTarget;
+    for (std::uint32_t i = 0; i < count; ++i)
+        out.images.push_back(impl_->textures.insert<TextureHandle>(TextureEntry{textures[i], d, true, 0}));
+    return out;
+#else
+    (void)session;
+    (void)create_info;
+    (void)format;
+    return make_error(ErrorCode::Unsupported, "OpenXR needs SDL 3.6: configure with -DGAMUT_SDL_PREVIEW=ON");
+#endif
+}
+
+void Device::destroy_xr_swapchain(XrSwapchainImages& swapchain) {
+#if GAMUT_RHI_OPENXR
+    if (swapchain.swapchain == 0) return;
+    auto* dev = static_cast<SDL_GPUDevice*>(device_);
+    SDL_WaitForGPUIdle(dev);
+    for (auto h : swapchain.images) destroy(h); // external entries: only the slot is freed
+    SDL_DestroyGPUXRSwapchain(dev, xr_handle<XrSwapchain>(swapchain.swapchain), static_cast<SDL_GPUTexture**>(swapchain.native));
+#endif
+    swapchain = {};
 }
 
 const TextureDesc* Device::describe(TextureHandle h) const {

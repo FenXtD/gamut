@@ -468,6 +468,34 @@ struct DeviceDesc {
     // Read GAMUT_GPU_FAIL (fault injection) at creation. Off for devices recreated after a loss,
     // so an injected loss behaves like a one-time driver reset.
     bool env_fault_injection{true};
+    // OpenXR (ADR-2421): create the device through an OpenXR runtime so its swapchains can be
+    // rendered to. Needs an SDL with OpenXR (SDL 3.6, GAMUT_SDL_PREVIEW=ON; Device::xr_supported())
+    // and a running runtime; creation fails instead of falling back to a non-XR device.
+    struct Xr {
+        bool enable{false};
+        std::string application_name{"Gamut"};
+        std::vector<std::string> extensions; // extra instance extensions; SDL adds the graphics binding
+    } xr;
+};
+
+// The OpenXR objects behind an XR device (ADR-2421): XrInstance and XrSystemId as integers and
+// the loader's xrGetInstanceProcAddr, so the gamut_xr module can load the rest of the API without
+// the RHI exposing OpenXR types.
+struct XrDeviceInfo {
+    std::uint64_t instance{0};
+    std::uint64_t system{0};
+    void* get_instance_proc_addr{nullptr};
+    [[nodiscard]] bool valid() const noexcept { return instance != 0 && get_instance_proc_addr != nullptr; }
+};
+
+// An OpenXR swapchain created through the device: its images are colour-target textures owned by
+// the runtime (destroy_xr_swapchain() releases them; Device::destroy() on one is a no-op).
+struct XrSwapchainImages {
+    std::uint64_t swapchain{0};
+    Format format{Format::Invalid};
+    std::uint32_t width{0}, height{0};
+    std::vector<TextureHandle> images; // indexed by xrAcquireSwapchainImage
+    void* native{nullptr};             // SDL's image array, handed back on destruction
 };
 
 class Device {
@@ -551,6 +579,19 @@ public:
     // Registers an externally owned texture (swapchain image) for the current frame.
     [[nodiscard]] TextureHandle wrap_transient_texture(void* native, std::uint32_t w, std::uint32_t h, Format f);
 
+    // OpenXR (ADR-2421). xr_supported(): this build's SDL can create XR devices. xr(): the
+    // instance of a device created with DeviceDesc::xr.enable (invalid otherwise).
+    [[nodiscard]] static bool xr_supported() noexcept;
+    [[nodiscard]] const XrDeviceInfo& xr() const noexcept { return xr_; }
+    // `create_info` is an XrSessionCreateInfo (its graphics binding is filled in by SDL).
+    [[nodiscard]] Result<std::uint64_t> create_xr_session(const void* create_info);
+    // Colour formats the session's swapchains support, in the runtime's preference order; formats
+    // the RHI has no Format for are left out.
+    [[nodiscard]] std::vector<Format> xr_swapchain_formats(std::uint64_t session);
+    // `create_info` is an XrSwapchainCreateInfo; its format field is replaced by `format`.
+    [[nodiscard]] Result<XrSwapchainImages> create_xr_swapchain(std::uint64_t session, const void* create_info, Format format);
+    void destroy_xr_swapchain(XrSwapchainImages& swapchain);
+
     struct Impl;
 
 private:
@@ -569,6 +610,7 @@ private:
     DeviceCapabilities caps_;
     DeviceStats stats_;
     DeviceHealth health_;
+    XrDeviceInfo xr_;
     GpuFailure inject_kind_{GpuFailure::None};
     std::uint64_t inject_after_{0};
 };

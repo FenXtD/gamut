@@ -885,6 +885,13 @@ gamut_add_test(gamut_gameui_tests
     DEPS GAMUT::Gameui GAMUT::Core
     LABELS gameui)
 
+# OpenXR (ADR-2421): eye-camera math always; with GAMUT_SDL_PREVIEW=ON and monado-service
+# installed, a live session on Monado's simulated headset (the test starts and stops the service).
+gamut_add_test(gamut_xr_tests
+    SOURCES xr/xr_tests.cpp
+    DEPS GAMUT::Xr GAMUT::Platform GAMUT::Core
+    LABELS xr)
+
 gamut_add_test(gamut_text_tests
     SOURCES text/text_tests.cpp
     DEPS GAMUT::Text GAMUT::Core
