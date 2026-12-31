@@ -1,6 +1,6 @@
 {
   "format": "gamut.project",
-  "version": 1,
+  "version": 2,
   "name": "Reference Scenes",
   "startup_scene": "scenes/exterior.vscene",
   "engine_version": "0.2.0",

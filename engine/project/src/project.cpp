@@ -7,6 +7,7 @@
 #include "gamut/gameplay/gameplay.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <format>
@@ -18,13 +19,66 @@ namespace gamut::project {
 using json::Value;
 namespace sfs = std::filesystem;
 
+namespace {
+Status bad(std::string message) { return make_error(ErrorCode::ParseError, std::move(message)); }
+
+// How a layer is named in physics.ignore: its name, or its number when it has none.
+std::string ignore_label(const std::string& name, int layer) { return name.empty() ? std::to_string(layer) : name; }
+
+// Version 2 (ADR-2498): physics.collision_matrix, 16 strings of 16 '0'/'1', became physics.ignore,
+// the list of layer pairs that do not collide, named as in physics.layers. The step runs on raw
+// JSON (so `gamut migrate` keeps fields this build does not know) and keeps the old symmetric-AND
+// rule: a pair switched off in either direction is ignored.
+Status collision_matrix_to_ignore(Value& doc) {
+    const Value* ph = doc.find("physics");
+    if (!ph || !ph->is_object()) return {};
+    const Value* rows = ph->find("collision_matrix");
+    if (!rows) return {};
+    if (!rows->is_array() || rows->size() != static_cast<std::size_t>(kPhysicsLayers))
+        return bad("physics.collision_matrix must list 16 rows");
+    std::array<std::uint32_t, kPhysicsLayers> masks{};
+    for (int i = 0; i < kPhysicsLayers; ++i) {
+        const Value& row = (*rows)[static_cast<std::size_t>(i)];
+        const std::string bits = row.as_string_or("");
+        if (!row.is_string() || bits.size() != static_cast<std::size_t>(kPhysicsLayers) || bits.find_first_not_of("01") != std::string::npos)
+            return bad(std::format("physics.collision_matrix[{}] must be 16 characters of 0 and 1", i));
+        for (int j = 0; j < kPhysicsLayers; ++j)
+            if (bits[static_cast<std::size_t>(j)] == '1') masks[static_cast<std::size_t>(i)] |= 1u << j;
+    }
+    std::array<std::string, kPhysicsLayers> names{};
+    if (const Value* layers = ph->find("layers"); layers && layers->is_array())
+        for (std::size_t i = 0; i < layers->size() && i < names.size(); ++i) names[i] = (*layers)[i].as_string_or("");
+    Value pairs = Value::array();
+    for (int i = 0; i < kPhysicsLayers; ++i)
+        for (int j = i; j < kPhysicsLayers; ++j) {
+            const bool collide = ((masks[static_cast<std::size_t>(i)] >> j) & 1u) && ((masks[static_cast<std::size_t>(j)] >> i) & 1u);
+            if (collide) continue;
+            Value pair = Value::array();
+            pair.push(Value(ignore_label(names[static_cast<std::size_t>(i)], i)));
+            pair.push(Value(ignore_label(names[static_cast<std::size_t>(j)], j)));
+            pairs.push(std::move(pair));
+        }
+    Value out = Value::object();
+    for (const auto& [key, value] : ph->as_object()) {
+        if (key == "collision_matrix") {
+            if (pairs.size() > 0) out.set("ignore", pairs);
+        } else {
+            out.set(key, value);
+        }
+    }
+    doc.set("physics", std::move(out));
+    return {};
+}
+} // namespace
+
 const migration::Format& project_format() {
-    static const migration::Format format("gamut.project", kProjectFormatVersion);
+    static const migration::Format format(
+        "gamut.project", kProjectFormatVersion,
+        {migration::Step{1, "version 2: physics.collision_matrix becomes physics.ignore, a list of named layer pairs", collision_matrix_to_ignore}});
     return format;
 }
 
 namespace {
-Status bad(std::string message) { return make_error(ErrorCode::ParseError, std::move(message)); }
 
 Value settings_to_json(const ProjectSettings& s) {
     Value v = s.extra.is_object() ? s.extra : Value::object();
@@ -75,15 +129,17 @@ Value settings_to_json(const ProjectSettings& s) {
             physics.set("layers", std::move(names));
         }
         if (matrix) {
-            // One string per layer, bit j as character j ('1' collides): readable in reviews.
-            Value rows = Value::array();
-            for (int i = 0; i < kPhysicsLayers; ++i) {
-                std::string row(kPhysicsLayers, '0');
-                for (int j = 0; j < kPhysicsLayers; ++j)
-                    if ((s.physics_layer_matrix[i] >> j) & 1u) row[j] = '1';
-                rows.push(Value(row));
-            }
-            physics.set("collision_matrix", std::move(rows));
+            // The pairs that do not collide, by layer name (ADR-2498): short and readable in reviews.
+            Value pairs = Value::array();
+            for (int i = 0; i < kPhysicsLayers; ++i)
+                for (int j = i; j < kPhysicsLayers; ++j) {
+                    if (physics_layers_collide(s, i, j)) continue;
+                    Value pair = Value::array();
+                    pair.push(Value(ignore_label(s.physics_layer_names[static_cast<std::size_t>(i)], i)));
+                    pair.push(Value(ignore_label(s.physics_layer_names[static_cast<std::size_t>(j)], j)));
+                    pairs.push(std::move(pair));
+                }
+            physics.set("ignore", std::move(pairs));
         }
         v.set("physics", std::move(physics));
     }
@@ -253,24 +309,27 @@ Status settings_from_json(const Value& source, ProjectSettings& s) {
                 s.physics_layer_names[i] = n.as_string();
             }
         }
-        if (const Value* rows = ph->find("collision_matrix")) {
-            if (!rows->is_array() || rows->size() != static_cast<std::size_t>(kPhysicsLayers))
-                return bad("physics.collision_matrix must list 16 rows");
-            for (int i = 0; i < kPhysicsLayers; ++i) {
-                const Value& row = (*rows)[static_cast<std::size_t>(i)];
-                const std::string bits = row.as_string_or("");
-                if (!row.is_string() || bits.size() != static_cast<std::size_t>(kPhysicsLayers) ||
-                    bits.find_first_not_of("01") != std::string::npos)
-                    return bad(std::format("physics.collision_matrix[{}] must be 16 characters of 0 and 1", i));
-                std::uint32_t m = 0;
-                for (int j = 0; j < kPhysicsLayers; ++j)
-                    if (bits[static_cast<std::size_t>(j)] == '1') m |= 1u << j;
-                s.physics_layer_matrix[static_cast<std::size_t>(i)] = m;
+        if (ph->find("collision_matrix"))
+            return bad("physics.collision_matrix was replaced by physics.ignore in project version 2; run gamut migrate");
+        if (const Value* ignore = ph->find("ignore")) {
+            if (!ignore->is_array() || ignore->size() > static_cast<std::size_t>(kPhysicsLayers * (kPhysicsLayers + 1) / 2))
+                return bad("physics.ignore must be a list of [layer, layer] pairs");
+            for (std::size_t k = 0; k < ignore->size(); ++k) {
+                const Value& pair = (*ignore)[k];
+                if (!pair.is_array() || pair.size() != 2) return bad(std::format("physics.ignore[{}] must be a pair of layers such as [\"Player\", \"Debris\"]", k));
+                int layer[2] = {-1, -1};
+                for (std::size_t e = 0; e < 2; ++e) {
+                    const Value& item = pair[e];
+                    if (item.is_string()) {
+                        layer[e] = physics_layer_index(s, item.as_string());
+                    } else if (item.is_number() && static_cast<double>(item.as_int(-1)) == item.as_number()) {
+                        const auto n = item.as_int(-1);
+                        layer[e] = n >= 0 && n < kPhysicsLayers ? static_cast<int>(n) : -1;
+                    }
+                    if (layer[e] < 0) return bad(std::format("physics.ignore[{}][{}] is not a layer name or a number from 0 to 15", k, e));
+                }
+                set_physics_layers_collide(s, layer[0], layer[1], false);
             }
-            // Hand edits that disagree between [i][j] and [j][i] mean "do not collide".
-            for (int i = 0; i < kPhysicsLayers; ++i)
-                for (int j = 0; j < kPhysicsLayers; ++j)
-                    if (!physics_layers_collide(s, i, j) || !physics_layers_collide(s, j, i)) set_physics_layers_collide(s, i, j, false);
         }
     }
     s.network = {};

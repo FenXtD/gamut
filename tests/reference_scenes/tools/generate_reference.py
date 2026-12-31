@@ -258,7 +258,7 @@ def main():
     write_json(out / "scenes/exterior.vscene", exterior(mats))
     write_json(out / "scenes/interior.vscene", interior(mats))
     write_json(out / "scenes/effects.vscene", effects(mats))
-    write_json(out / "gamut.project", {"format": "gamut.project", "version": 1, "name": "Reference Scenes",
+    write_json(out / "gamut.project", {"format": "gamut.project", "version": 2, "name": "Reference Scenes",
                                          "startup_scene": "scenes/exterior.vscene", "engine_version": "0.2.0",
                                          "window": {"width": 1280, "height": 720, "vsync": True},
                                          "rendering": {"quality": "ultra"}, "input": {"actions": []}})

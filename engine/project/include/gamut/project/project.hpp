@@ -20,7 +20,7 @@
 namespace gamut::project {
 
 inline constexpr std::string_view kProjectFileName = "gamut.project";
-inline constexpr int kProjectFormatVersion = 1;
+inline constexpr int kProjectFormatVersion = 2;
 // The versioned gamut.project format and its migration chain (ADR-0100).
 [[nodiscard]] const migration::Format& project_format();
 inline constexpr std::string_view kSceneExtension = ".vscene";

@@ -173,11 +173,13 @@ TEST_CASE("project: collision layer names and matrix round-trip and validate (AD
     CHECK(project::physics_layers_collide(q->settings(), 3, 4));
     CHECK_FALSE(q->settings().extra.find("physics"));
 
-    // Hand-edited files: a one-sided matrix entry means "do not collide"; bad values are refused.
+    // Version 1 files (collision_matrix) migrate on load: a one-sided matrix entry means "do not
+    // collide"; bad values are refused.
     auto text = fs::read_text(dir / "gamut.project");
     REQUIRE(text.ok());
     auto doc = json::parse(*text);
     REQUIRE(doc.ok());
+    doc->set("version", 1);
     json::Value physics = json::Value::object();
     json::Value rows = json::Value::array();
     for (int i = 0; i < 16; ++i) rows.push(json::Value(std::string(i == 1 ? "1101111111111111" : "1111111111111111")));
@@ -195,6 +197,7 @@ TEST_CASE("project: collision layer names and matrix round-trip and validate (AD
     doc->set("physics", physics);
     REQUIRE(fs::write_text_atomic(dir / "gamut.project", json::stringify(*doc)).ok());
     CHECK_FALSE(project::Project::open(dir).ok());
+    doc->set("version", 2);
     json::Value dup = json::Value::array();
     dup.push(json::Value("Default"));
     dup.push(json::Value("Default"));
@@ -203,6 +206,99 @@ TEST_CASE("project: collision layer names and matrix round-trip and validate (AD
     doc->set("physics", std::move(ph2));
     REQUIRE(fs::write_text_atomic(dir / "gamut.project", json::stringify(*doc)).ok());
     CHECK_FALSE(project::Project::open(dir).ok());
+    sfs::remove_all(dir);
+}
+
+TEST_CASE("project: version 2 stores ignored layer pairs and migrates version 1 matrices (ADR-2498)") {
+    const auto dir = temp_dir("ignore_pairs");
+    auto p = project::Project::create(dir, "Pairs", "3d");
+    REQUIRE(p.ok());
+    auto& s = p->settings();
+    s.physics_layer_names[1] = "Player";
+    s.physics_layer_names[2] = "Debris";
+    project::set_physics_layers_collide(s, 1, 2, false);
+    project::set_physics_layers_collide(s, 2, 2, false);
+    project::set_physics_layers_collide(s, 0, 7, false); // an unnamed layer is written by number
+    REQUIRE(p->save().ok());
+    auto text = fs::read_text(dir / "gamut.project");
+    REQUIRE(text.ok());
+    auto doc = json::parse(*text);
+    REQUIRE(doc.ok());
+    CHECK((*doc)["version"].as_int() == 2);
+    const json::Value& ignore = (*doc)["physics"]["ignore"];
+    REQUIRE(ignore.is_array());
+    REQUIRE(ignore.size() == 3);
+    CHECK(ignore[0][0].as_string() == "Default");
+    CHECK(ignore[0][1].as_string() == "7");
+    CHECK(ignore[1][0].as_string() == "Player");
+    CHECK(ignore[1][1].as_string() == "Debris");
+    CHECK(ignore[2][0].as_string() == "Debris");
+    CHECK(ignore[2][1].as_string() == "Debris");
+    CHECK_FALSE((*doc)["physics"].find("collision_matrix"));
+    auto q = project::Project::open(dir);
+    REQUIRE(q.ok());
+    for (int i = 0; i < 16; ++i)
+        for (int j = 0; j < 16; ++j) {
+            const bool off = (i == 1 && j == 2) || (i == 2 && j == 1) || (i == 2 && j == 2) || (i == 0 && j == 7) || (i == 7 && j == 0);
+            CHECK(project::physics_layers_collide(q->settings(), i, j) == !off);
+        }
+
+    // A version 1 file with the same matrix becomes the same pairs, through `upgrade` on raw JSON.
+    json::Value v1 = *doc;
+    v1.set("version", 1);
+    json::Value physics = json::Value::object();
+    physics.set("layers", (*doc)["physics"]["layers"]);
+    json::Value rows = json::Value::array();
+    for (int i = 0; i < 16; ++i) {
+        std::string row(16, '1');
+        for (int j = 0; j < 16; ++j)
+            if (!project::physics_layers_collide(q->settings(), i, j)) row[static_cast<std::size_t>(j)] = '0';
+        if (i == 1) row[2] = '1'; // one-sided: still ignored
+        rows.push(json::Value(row));
+    }
+    physics.set("collision_matrix", std::move(rows));
+    physics.set("future_field", 42); // unknown fields survive the step
+    v1.set("physics", std::move(physics));
+    json::Value upgraded = v1;
+    auto report = project::project_format().upgrade(upgraded);
+    REQUIRE(report.ok());
+    CHECK(report->applied.size() == 1);
+    CHECK(upgraded["version"].as_int() == 2);
+    CHECK(json::stringify(upgraded["physics"]["ignore"]) == json::stringify(ignore));
+    CHECK(upgraded["physics"]["future_field"].as_int() == 42);
+    CHECK_FALSE(upgraded["physics"].find("collision_matrix"));
+
+    // Hand edits: numbers work, unknown names and a leftover matrix in version 2 are refused.
+    json::Value edited = *doc;
+    json::Value ph = edited["physics"];
+    json::Value pairs = json::Value::array();
+    json::Value numeric = json::Value::array();
+    numeric.push(json::Value(3));
+    numeric.push(json::Value("Player"));
+    pairs.push(std::move(numeric));
+    ph.set("ignore", pairs);
+    edited.set("physics", ph);
+    REQUIRE(fs::write_text_atomic(dir / "gamut.project", json::stringify(edited)).ok());
+    auto r = project::Project::open(dir);
+    REQUIRE(r.ok());
+    CHECK_FALSE(project::physics_layers_collide(r->settings(), 1, 3));
+    CHECK(project::physics_layers_collide(r->settings(), 1, 2));
+    json::Value unknown = json::Value::array();
+    unknown.push(json::Value("Player"));
+    unknown.push(json::Value("Ghosts"));
+    json::Value bad_pairs = json::Value::array();
+    bad_pairs.push(std::move(unknown));
+    ph.set("ignore", std::move(bad_pairs));
+    edited.set("physics", ph);
+    REQUIRE(fs::write_text_atomic(dir / "gamut.project", json::stringify(edited)).ok());
+    CHECK_FALSE(project::Project::open(dir).ok());
+    ph.set("ignore", json::Value::array());
+    ph.set("collision_matrix", json::Value::array());
+    edited.set("physics", ph);
+    REQUIRE(fs::write_text_atomic(dir / "gamut.project", json::stringify(edited)).ok());
+    auto leftover = project::Project::open(dir);
+    REQUIRE_FALSE(leftover.ok());
+    CHECK(leftover.error().message.find("gamut migrate") != std::string::npos);
     sfs::remove_all(dir);
 }
 
