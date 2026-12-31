@@ -720,7 +720,7 @@ int cmd_body(const std::vector<std::string>& a) {
         for (const auto& w : r.warnings) std::fprintf(stderr, "warning: %s\n", w.c_str());
         params = r.params;
     }
-    if (p.has("pose")) {
+    if (p.has("pose") && p.get("pose") != "custom") { // custom: the design file's pose lines, checked below (ADR-2415)
         bool known = false;
         for (const auto& po : anatomy::poses()) known |= po.id == p.get("pose");
         if (!known) return error(std::format("unknown pose '{}' (see gamut body --list)", p.get("pose")));

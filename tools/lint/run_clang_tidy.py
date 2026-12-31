@@ -49,6 +49,7 @@ HOST_PROXIES = {
     # Sanitizer fuzzers built by hand (tools/fuzz/run.sh, ADR-1317), same includes as the decoders they drive.
     "tools/fuzz/heightmap_fuzz.cpp": ["engine/terrain/src/heightmap_io.cpp"],
     "tools/fuzz/ies_fuzz.cpp": ["engine/assets/src/ies.cpp"],
+    "tools/fuzz/alembic_fuzz.cpp": ["engine/groom/src/alembic.cpp"],  # Alembic groom reader (ADR-2312)
     "tools/fuzz/json_zip_fuzz.cpp": ["engine/core/src/zip.cpp"],
     # Reproducer self-test of fuzz_harness.hpp (tools/fuzz/selftest.sh, ADR-2300); standard library only.
     "tools/fuzz/harness_selftest.cpp": ["engine/core/src/zip.cpp"],

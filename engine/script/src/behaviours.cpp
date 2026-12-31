@@ -3399,6 +3399,7 @@ void rules_tick(ScriptHost::Impl& h, Scene& s, float dt) {
             h.behaviours.title_shown = true;
             g->showing_title = true;
             gameplay::set_game_paused(s, true);
+            h.behaviours.owns_pause = true;
             g = s.world().get<GameRulesComponent>(r);
             set_text(s, g->banner_text, g->title, true);
             auto& b = h.behaviours;
@@ -3565,6 +3566,7 @@ void behaviours_fixed_update(ScriptHost::Impl& h, Scene& s, float dt) {
 
 void behaviours_pause(ScriptHost::Impl& h, Scene& s) {
     const bool paused = gameplay::game_paused(s);
+    if (!paused) h.behaviours.owns_pause = false; // resumed, by the rules or by a script
     if (paused) gameplay::set_mouse_capture_by_behaviours(s, false); // the cursor is free in the pause screen
     if (!paused && !any_behaviour(s)) return;
     const Entity r = rules_entity(s);
@@ -3573,6 +3575,7 @@ void behaviours_pause(ScriptHost::Impl& h, Scene& s) {
         // The game starts the frame after the start press, so that press does not also jump or shoot.
         h.behaviours.start_pending = false;
         gameplay::set_game_paused(s, false);
+        h.behaviours.owns_pause = false;
         gameplay::emit_event(s, "game_started", Value::object(), r);
         return;
     }
@@ -3587,11 +3590,16 @@ void behaviours_pause(ScriptHost::Impl& h, Scene& s) {
         return;
     }
     if (!g || !g->initialised || !g->allow_pause || g->state != GameState::Playing) {
-        if (paused) gameplay::set_game_paused(s, false);
+        // Undo only a pause the behaviours made; a script's game.set_paused(true) stays (ADR-2412).
+        if (paused && h.behaviours.owns_pause) {
+            gameplay::set_game_paused(s, false);
+            h.behaviours.owns_pause = false;
+        }
         return;
     }
     if (!action_pressed(h, h.default_input, "pause")) return;
     gameplay::set_game_paused(s, !paused);
+    h.behaviours.owns_pause = !paused;
     g = s.world().get<GameRulesComponent>(r);
     // rules_tick does not run while paused, so the banner is set here; it hides itself again on
     // the first frame after resuming.

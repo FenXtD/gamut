@@ -11,6 +11,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 - Rendering: a reference path tracer over a BVH, on the CPU and as a progressive SDL_GPU compute pass that matches it, with sun, point, spot and rectangle lights, emission and the analytic sky (ADR-2420).
 - XR: new `engine/xr` module with OpenXR sessions on the RHI (`rhi::DeviceDesc::xr`, `xr::Session`): session lifecycle, view/local/stage spaces, the stereo frame loop with one swapchain per eye, and off-axis eye cameras (`Camera3D::off_axis`, `Mat4::perspective_off_axis`) that SceneRenderer draws into; tested on Monado's simulated headset; needs `GAMUT_SDL_PREVIEW=ON` (ADR-2421).
+- Fix: a script's `game.set_paused(true)` now holds in scenes without a GameRules entity; behaviours only undo a pause they made themselves (ADR-2412). `gamut body --pose custom` is accepted again (ADR-2415), the glTF BLEND export test expects blended materials (ADR-2413), and the groom fit tests and clang-tidy host list build on every CI runner (ADR-2312).
 - Groom: a reference software raster for far, dense hair that adds sub-pixel strands up by their true width (ADR-2315).
 - Studio: the Hair panel shows a turnable preview of the hair on a neutral head, rendered only when the hair or camera changes (ADR-2314).
 - Studio: the Hair panel's "Brush in viewport" sculpts the guides of a Groom's groom file by dragging over the hair, with the groom brushes, one undo step per stroke (ADR-2313).

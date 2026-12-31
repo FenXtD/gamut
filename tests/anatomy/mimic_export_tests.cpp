@@ -54,10 +54,10 @@ TEST_CASE("MIMIC export: the dressed character re-imports with every part, map, 
     assets::ImportResult result;
     auto model = assets::import_gltf_memory(glb, "mimic_export.glb", settings, &result);
     REQUIRE(model.ok());
-    // Blended eye layers import alpha-tested until the transparency pass lands; nothing else warns.
+    // Blended eye layers import as blended materials (ADR-2413); nothing warns.
     for (const auto& w : result.warnings) {
         CAPTURE(w);
-        CHECK(w.find("alpha blending is rendered as alpha-tested") != std::string::npos);
+        CHECK(w.find("alpha blending is rendered as alpha-tested") == std::string::npos);
     }
     CHECK(assets::validate_model(*model).ok());
 
@@ -67,9 +67,10 @@ TEST_CASE("MIMIC export: the dressed character re-imports with every part, map, 
         const assets::ModelMaterial* mat = material(*model, material_name("mimic_export", p.name));
         REQUIRE(mat != nullptr);
         CHECK(mat->double_sided == p.double_sided);
-        // Blended layers come back alpha-tested at 0.5 until the transparency pass lands.
-        const float cutoff = p.base_color[3] < 1.0f && p.alpha_cutoff <= 0.0f ? 0.5f : p.alpha_cutoff;
-        CHECK(std::abs(mat->alpha_cutoff - cutoff) < 1e-4f);
+        // Blended layers come back blended, without a cutoff (ADR-2413).
+        const bool blended = p.base_color[3] < 1.0f && p.alpha_cutoff <= 0.0f;
+        CHECK(std::abs(mat->alpha_cutoff - (blended ? 0.0f : p.alpha_cutoff)) < 1e-4f);
+        CHECK((mat->blend == assets::MaterialBlendMode::Alpha) == blended);
         CHECK(std::abs(mat->base_color.a - p.base_color[3]) < 1e-3f);
         CHECK((mat->base_color_texture >= 0) == (p.base_color_texture >= 0));
         CHECK((mat->normal_texture >= 0) == (p.normal_texture >= 0));

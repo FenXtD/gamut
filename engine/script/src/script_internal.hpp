@@ -293,6 +293,10 @@ struct ScriptHost::Impl {
         // Interactable (ADR-1339): the Interactable each player would use now.
         std::unordered_map<Entity, Entity, ecs::EntityHash> interact_focus;
     bool start_pending{false};
+    // The behaviours paused the game themselves (title screen, GameRules pause action). Only
+    // that pause is undone when the rules stop allowing it; a script's game.set_paused is left
+    // alone (ADR-2412).
+    bool owns_pause{false};
     std::optional<float> best_score; // read from the save folder once
     bool title_shown{false};
     } behaviours;

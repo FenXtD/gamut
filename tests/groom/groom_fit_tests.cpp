@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <format>
+#include <string>
 #include <vector>
 
 using namespace gamut;
