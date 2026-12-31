@@ -558,6 +558,8 @@ int cmd_body(const std::vector<std::string>& a) {
         .flag("face-detail", "MIMIC with --face-joints: also the 27 detail face joints, 79 in all (ADR-1135)")
         .option("groom", "MIMIC: also write the hair as a strand groom (.vgroom): scalp, brows, lashes and beard (ADR-1130)")
         .option("groom-density", "strands per cm^2 of scalp for --groom", "150")
+        .option("body-hair", "MIMIC with --groom: also body hair, 0 none .. 1 very hairy (default from the body's sex; ADR-1910)")
+        .flag("peach-fuzz", "MIMIC with --groom: also the face's vellus (peach fuzz) as strands (ADR-1910)")
         .flag("lods", "MIMIC: bake four LODs into the GLB as MSFT_lod (ADR-0620; about 2 s)")
         .flag("soft-tissue", "bake breast and buttock soft tissue onto jiggle joints in every clip (ADR-1752)")
         .option("physique", "soft-tissue response for --soft-tissue: amount=1,breast_firmness=0,glute_firmness=0,body_firmness=0,support=0 (ADR-1751)")
@@ -1120,6 +1122,21 @@ int cmd_body(const std::vector<std::string>& a) {
         }
         if (auto face = groom::mimic_face_groom(body))
             for (groom::Layer& l : face.value().groom.layers) out.layers.push_back(std::move(l));
+        if (p.has("body-hair") || p.has("peach-fuzz")) {
+            groom::MimicBodyHairOptions bo = groom::MimicBodyHairOptions::for_body(body);
+            if (p.has("body-hair")) {
+                char* end = nullptr;
+                const std::string v = p.get("body-hair");
+                bo.amount = std::strtof(v.c_str(), &end);
+                if (v.empty() || *end != '\0' || !(bo.amount >= 0 && bo.amount <= 1)) return error("--body-hair must be 0 .. 1");
+            } else {
+                bo.amount = 0;
+            }
+            if (!p.has("peach-fuzz")) bo.peach_fuzz = 0;
+            auto bh = groom::mimic_body_groom(body, bo);
+            if (!bh) return error(bh.error().message);
+            for (groom::Layer& l : bh.value().groom.layers) out.layers.push_back(std::move(l));
+        }
         if (out.layers.empty()) return error("--groom: this body has no hair, brows, lashes or beard");
         const groom::GroomStats gs = groom::stats(out);
         if (auto st = fs::write_safely(fs::Path(p.get("groom")), json::stringify(groom::to_json(out), false)); !st) return error(st.error().message);

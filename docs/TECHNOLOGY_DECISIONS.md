@@ -18428,6 +18428,20 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** Bare lips are slightly less saturated at their edges. Lipstick and the makeup controls are unchanged.
 
+### ADR-1910: MIMIC body hair and peach fuzz as strand layers with per-vertex flow
+
+**Status:** Accepted
+
+**Context:** The groom grew scalp hair, brows, lashes and beards, but no hair anywhere else on the body. MetaHuman ships peach fuzz and its grooms cover the face; a bare forearm, shin or chest reads as plastic at character range, and the face's vellus is what catches rim light on real skin. The groom's guides took one `comb` direction per layer, which cannot describe body hair: the hair streams change direction across every limb (Wood Jones; the classic hair-tract charts).
+
+**Decision:** `Surface` gains `flow`, a per-vertex grow direction interpolated at each guide root; when present it replaces the style's comb and the sweep (engine/groom/src/groom.cpp). `mimic_body_groom` (engine/groom/src/mimic_body.cpp) splits the MIMIC skin by skin-weight joint groups into tracts, builds per-vertex density masks from the skeleton (limb axes, the back of the hand from the finger joints, the nipples, a navel found as the deepest pit on the front midline, the axillary apex found as the highest down-facing skin under each shoulder, the mouth and eye joints) and flows after the hair-stream charts, and grows one layer per tract and side with physical widths (terminal 50-70 µm, vellus 22 µm) and lengths (5-28 mm, vellus 2.6 mm). Chest, abdomen and underarm hair curl. `for_body` follows `Body::params.sex`. The CLI's `--groom` gains `--body-hair` and `--peach-fuzz`.
+
+**Alternatives considered:** Painted body hair in the skin maps (cheap, but no parallax, no rim light and no motion; the review's vellus sheen already covers the far field); one comb per tract with no per-vertex flow (forearm hair cannot both point to the wrist and wrap to the ulnar border, and the trail cannot converge on the navel); hand-painted density masks (no artist tooling yet, and the masks would not follow identity).
+
+**Evidence:** tests/groom/groom_mimic_body_tests.cpp on the mean male body: the groom validates, forearm, shin, chest and peach fuzz layers exist and carry strands; more than 80 % of forearm guides point toward the wrist and of shin guides downward; at most 10 % of hand roots face the palm; no peach-fuzz root lies within 12 mm of an eye joint; the female profile has no chest layer; all off is an error; two runs are identical. The male default builds 18 layers and 122 867 strands in 0.58 s (Release, 2-core sandbox). Plots of the strand roots and directions from front, back, face and axilla were checked by eye. All 109 `gamut_groom_tests` cases pass.
+
+**Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
+
 ### ADR-1701: Garments follow the skin's pose correctives
 
 **Status:** Accepted

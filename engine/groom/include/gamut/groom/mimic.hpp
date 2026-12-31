@@ -10,6 +10,7 @@
 #include "gamut/groom/binding.hpp"
 #include "gamut/groom/groom.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -74,5 +75,46 @@ struct CardCurves {
 
 // Errors when the body has none of the requested parts.
 [[nodiscard]] Result<MimicFaceGroom> mimic_face_groom(const anatomy::Body& body, const MimicFaceGroomOptions& options = {});
+
+// Body hair and peach fuzz (ADR-1910): terminal hair on the arms, hands, legs, feet, chest,
+// abdomen, back and under the arms, and vellus on the face, as strand layers on the body's own
+// skin. Each tract is one layer grown on the skin skinned to its joints, with a density mask from
+// the skeleton and a per-vertex flow (Surface::flow) after the hair-stream charts, so forearm hair
+// points to the wrist and the little finger, shin hair down and out, chest hair toward the
+// sternum, the trail under the navel up to it, and underarm hair radiates from the hollow.
+enum class BodyHairTract : std::uint8_t { UpperArm, Forearm, Hand, Thigh, Shin, Foot, Chest, Abdomen, Back, Underarm, PeachFuzz };
+[[nodiscard]] std::string_view body_hair_tract_name(BodyHairTract t) noexcept;
+
+struct MimicBodyHairOptions {
+    float amount{0.55f};   // 0 none .. 1 very hairy: density, length and coarseness of terminal hair
+    // Per-tract multipliers (0 .. 2; 0 = shaved or none).
+    float arms{1.0f}, hands{1.0f}, legs{1.0f}, feet{1.0f};
+    float chest{1.0f}, abdomen{1.0f}, back{0.25f}, underarms{1.0f};
+    float length{1.0f};    // length multiplier (0.1 .. 4)
+    float density{1.0f};   // render strand multiplier (LOD budget, not the look)
+    float peach_fuzz{1.0f};          // 0 .. 1 face vellus
+    float peach_fuzz_density{60.0f}; // vellus render strands per cm^2 (real faces carry several hundred)
+    std::array<float, 3> color{-1, -1, -1}; // linear RGB; negative = the body's brow colour
+    std::uint32_t max_strands_per_layer{40000};
+    std::uint32_t seed{11};
+    // Defaults for a body's sex profile: terminal hair on a male trunk and limbs, light limb hair
+    // and no trunk or underarm hair on the female profile.
+    [[nodiscard]] static MimicBodyHairOptions for_body(const anatomy::Body& body);
+};
+
+struct MimicBodyHairLayer {
+    BodyHairTract tract{BodyHairTract::Forearm};
+    int side{2};              // 0 the body's left (+x), 1 its right, 2 both / centre
+    float area_cm2{0};        // mask-weighted skin area
+    SurfaceSelection surface; // the skin it grew on (bind_layer it to follow the skin)
+};
+
+struct MimicBodyHair {
+    Groom groom;                           // one layer per tract and side, named "forearm.L", "chest", ...
+    std::vector<MimicBodyHairLayer> layers; // parallel to groom.layers
+};
+
+// Errors when `body` is not a skinned MIMIC body or the options grow nothing.
+[[nodiscard]] Result<MimicBodyHair> mimic_body_groom(const anatomy::Body& body, const MimicBodyHairOptions& options = {});
 
 } // namespace gamut::groom

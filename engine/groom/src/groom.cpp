@@ -164,14 +164,14 @@ struct Grid {
 // Rest shape of a guide from the style: comb direction in the tangent plane, lift, droop and the
 // head sphere.
 std::vector<Vec3> grow_shape(Vec3 root, Vec3 normal, const Style& st, const Sphere& head, float length_scale,
-                             const DistanceField* field = nullptr) {
+                             const DistanceField* field = nullptr, const Vec3* flow = nullptr) {
     const std::uint32_t segs = std::max<std::uint32_t>(1, st.segments);
-    Vec3 comb = st.comb;
+    Vec3 comb = flow && length(*flow) > 1e-6f ? *flow : st.comb;
     if (length(comb) < 1e-6f) comb = {root.x >= 0 ? 1.0f : -1.0f, 0.15f, 0.0f}; // lateral (brows)
     // ADR-1504: the face looks against comb's horizontal part; roots in front of the head's
     // centre turn toward back and over the head.
     const Vec3 back{comb.x, 0.0f, comb.z};
-    if (st.sweep > 0 && head.radius > 0 && length(back) > 1e-6f) {
+    if (!flow && st.sweep > 0 && head.radius > 0 && length(back) > 1e-6f) {
         const Vec3 b = normalize(back);
         const float front = -dot(safe_normalize(root - head.centre, normal), b);
         const float w = std::clamp(st.sweep, 0.0f, 1.0f) * smooth01(-0.25f, 0.35f, front);
@@ -400,7 +400,16 @@ Result<Layer> grow_layer(const Surface& surface, Region region, const Style& sty
         g.normal = smp->normal;
         g.triangle = smp->triangle;
         g.bary = smp->bary;
-        g.points = grow_shape(g.root, g.normal, style, p.head, 1.0f, field && !field->empty() ? field : nullptr);
+        // ADR-1910: a per-vertex flow replaces the comb at this root.
+        Vec3 flow_at{};
+        const bool has_flow = surface.flow.size() == surface.positions.size();
+        if (has_flow) {
+            const std::uint32_t* t = &surface.indices[std::size_t(smp->triangle) * 3];
+            flow_at = surface.flow[t[0]] * smp->bary.x + surface.flow[t[1]] * smp->bary.y + surface.flow[t[2]] * smp->bary.z;
+            if (!std::isfinite(flow_at.x) || !std::isfinite(flow_at.y) || !std::isfinite(flow_at.z)) flow_at = {};
+        }
+        g.points = grow_shape(g.root, g.normal, style, p.head, 1.0f, field && !field->empty() ? field : nullptr,
+                              has_flow && length(flow_at) > 1e-6f ? &flow_at : nullptr);
         grid.add(g.root, static_cast<std::uint32_t>(layer.guides.size()));
         layer.guides.push_back(std::move(g));
     }

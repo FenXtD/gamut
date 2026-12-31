@@ -97,6 +97,11 @@ struct Surface {
     std::vector<math::Vec3> normals;   // per vertex; computed from triangles when empty
     std::vector<std::uint32_t> indices; // triangle list
     std::vector<float> mask;
+    // Optional per-vertex hair flow (ADR-1910): where present it replaces Style::comb at each root
+    // (interpolated, then projected onto the surface), so one layer can follow a direction field
+    // the way body hair follows its hair streams (forearm toward the wrist and the little finger,
+    // shin down and out, chest toward the sternum). Empty = comb everywhere.
+    std::vector<math::Vec3> flow;
 };
 
 struct Guide {
