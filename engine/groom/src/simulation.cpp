@@ -1808,6 +1808,9 @@ bool GuideSim::set_animation(std::span<const Vec3> pose, std::span<const float> 
     }
     const std::size_t n = rest_.size();
     if (pose.size() != n || per_ == 0) return false;
+    // A local copy: the writes through Vec3 references below could alias the member as far as
+    // static analysis knows, which loses the non-zero check (clang-analyzer-core.DivideZero).
+    const std::size_t per = per_;
     if (!weights.empty() && weights.size() != 1 && weights.size() != guides_ && weights.size() != n) return false;
     // The previous pose becomes the start of the next step's interpolation (buffers reused).
     if (anim_to_.size() == n)
@@ -1818,9 +1821,9 @@ bool GuideSim::set_animation(std::span<const Vec3> pose, std::span<const float> 
     to.assign(pose.begin(), pose.end());
     // Roots belong to the skin: each animated guide is moved so its root is the rest root.
     for (std::size_t g = 0; g < guides_; ++g) {
-        const std::size_t b = g * per_;
+        const std::size_t b = g * per;
         const Vec3 d = rest_[b] - to[b];
-        for (std::uint32_t j = 0; j < per_; ++j) {
+        for (std::size_t j = 0; j < per; ++j) {
             Vec3& p = to[b + j];
             p = p + d;
             if (!(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z))) p = rest_[b + j];
@@ -1834,11 +1837,11 @@ bool GuideSim::set_animation(std::span<const Vec3> pose, std::span<const float> 
         if (weights.size() == 1)
             w = weights[0];
         else if (weights.size() == guides_ && weights.size() != n)
-            w = weights[i / per_];
+            w = weights[i / per];
         else if (weights.size() == n)
             w = weights[i];
         w = std::isfinite(w) ? std::clamp(w, 0.0f, 1.0f) : 0.0f;
-        if (i % per_ == 0) w = 0; // the root is pinned to the skin already
+        if (i % per == 0) w = 0; // the root is pinned to the skin already
         if (anim_w_[i] != w) anim_c_dirty_ = true;
         anim_w_[i] = w;
         anim_pin_ = anim_pin_ || w > 0;
