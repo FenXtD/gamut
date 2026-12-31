@@ -533,9 +533,13 @@ def workload_engine_test(ctx):
     ctx.write_output("vulkaninfo.txt", sh("vulkaninfo --summary 2>&1 | head -80", timeout=60, env=env).encode())
     ctx.write_output("nvidia-smi.txt", sh("nvidia-smi 2>&1 | head -40").encode())
     junit = os.path.join(ctx.outputs, "ctest.xml")
+    # params.verbose=1 keeps the output of passing tests too (ctest -V), so measurements a test
+    # only prints (doctest MESSAGE, such as the per-tier groom frame cost) reach engine_test.log.
+    verbose = str(ctx.params.get("verbose", "")).lower() in ("1", "true", "on", "yes")
     rc, m["test_seconds"] = _run_logged(
-        ctx, "ctest --test-dir %s -R '%s' --timeout %d --output-on-failure --output-junit %s"
-             % (build, tests, test_timeout, junit), log, test_timeout * 4, env=env)
+        ctx, "ctest --test-dir %s -R '%s' --timeout %d %s --output-junit %s"
+             % (build, tests, test_timeout, "-V" if verbose else "--output-on-failure", junit), log, test_timeout * 4,
+        env=env)
     if os.path.exists(junit):
         ctx.add_output("ctest.xml")
     m["ctest_rc"] = rc
