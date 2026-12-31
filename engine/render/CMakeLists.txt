@@ -29,6 +29,7 @@ gamut_add_module(render
         src/irradiance_volume.cpp
         src/irradiance_bake.cpp
         src/lightmap.cpp
+        src/path_tracer.cpp
         src/device_class.cpp
         src/white_balance.cpp
         src/gpu_context.cpp

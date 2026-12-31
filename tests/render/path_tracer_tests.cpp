@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: Apache-2.0
+// Reference path tracer on the CPU (ADR-2420): closed-form scenes it must reproduce exactly,
+// lights against their formulas, shadows, thread independence and convergence.
+#include "gamut/core/jobs.hpp"
+#include "gamut/render/mesh.hpp"
+#include "gamut/render/path_tracer.hpp"
+
+#include "doctest.h"
+
+#include <cmath>
+#include <limits>
+
+using namespace gamut;
+using namespace gamut::render;
+using math::Vec3;
+
+namespace {
+
+constexpr float kPi = 3.14159265358979f;
+
+LightmapSky uniform_sky(float v) {
+    LightmapSky s;
+    s.sky = s.horizon = s.ground = Vec3{v};
+    s.intensity = 1.0f;
+    return s;
+}
+
+PathTraceSettings looking_down(std::uint32_t size = 16, std::uint32_t samples = 4) {
+    PathTraceSettings s;
+    s.width = s.height = size;
+    s.samples = samples;
+    s.camera.position = {0, 3, 0};
+    s.camera.target = {0, 0, 0};
+    s.camera.up = {0, 0, -1};
+    s.camera.fov_y = 0.5f;
+    return s;
+}
+
+double mean_red(const ImageF& img) {
+    double sum = 0;
+    for (std::size_t i = 0; i < img.pixels.size(); i += 4) sum += img.pixels[i];
+    return sum / static_cast<double>(img.width * img.height);
+}
+
+} // namespace
+
+TEST_CASE("path trace: an open plane under a uniform sky reflects albedo times the sky exactly") {
+    const MeshData plane = make_plane({400, 400}, 1);
+    LightmapScene scene;
+    LightmapInstance floor{&plane};
+    floor.albedo = Vec3{0.5f};
+    scene.instances.push_back(floor);
+    scene.sky = uniform_sky(0.5f);
+    auto img = path_trace_cpu(scene, looking_down());
+    REQUIRE(img.ok());
+    // Every bounce ray from an up-facing plane leaves to the sky, so each sample is exactly
+    // 0.5 x 0.5 (no variance at all).
+    for (std::size_t i = 0; i < img.value().pixels.size(); i += 4) {
+        CHECK(img.value().pixels[i] == doctest::Approx(0.25f).epsilon(1e-5));
+        CHECK(img.value().pixels[i + 3] == 1.0f);
+    }
+}
+
+TEST_CASE("path trace: a closed emissive box sums the geometric series of its bounces") {
+    // Inside a closed box every ray hits a wall, so with emission E and albedo a the radiance
+    // after B bounces is E (1 - a^(B+1)) / (1 - a) for every sample.
+    const MeshData cube = make_cube({2, 2, 2});
+    LightmapScene scene;
+    LightmapInstance box{&cube};
+    box.albedo = Vec3{0.5f};
+    box.emissive = Vec3{0.2f};
+    scene.instances.push_back(box);
+    scene.sky = uniform_sky(10.0f); // must never be seen
+    for (std::uint32_t bounces : {0u, 1u, 4u}) {
+        PathTraceSettings s;
+        s.width = s.height = 8;
+        s.samples = 2;
+        s.bounces = bounces;
+        s.camera.position = {0.3f, 0.1f, -0.2f};
+        s.camera.target = {1, 0.4f, 0.5f};
+        auto img = path_trace_cpu(scene, s);
+        REQUIRE(img.ok());
+        const float expect = 0.2f * (1.0f - std::pow(0.5f, static_cast<float>(bounces + 1))) / 0.5f;
+        for (std::size_t i = 0; i < img.value().pixels.size(); i += 4)
+            CHECK(img.value().pixels[i] == doctest::Approx(expect).epsilon(1e-4));
+    }
+}
+
+TEST_CASE("path trace: lights match their formulas and cast shadows") {
+    const MeshData plane = make_plane({400, 400}, 1);
+    LightmapScene scene;
+    LightmapInstance floor{&plane};
+    floor.albedo = Vec3{0.6f};
+    scene.instances.push_back(floor);
+    scene.sky = uniform_sky(0.0f);
+    PathTraceSettings s = looking_down(9, 1);
+    s.bounces = 0;
+    s.camera.fov_y = 0.01f; // every pixel sees the origin
+
+    SUBCASE("sun straight down") {
+        LightmapLight sun;
+        sun.type = LightmapLight::Type::Directional;
+        sun.direction = {0, -1, 0};
+        sun.radiance = Vec3{2.0f};
+        scene.lights.push_back(sun);
+        auto img = path_trace_cpu(scene, s);
+        REQUIRE(img.ok());
+        CHECK(img.value().at(4, 4).x == doctest::Approx(0.6f * 2.0f / kPi).epsilon(1e-4));
+    }
+    SUBCASE("point light above, with the shader's falloff") {
+        LightmapLight point;
+        point.type = LightmapLight::Type::Point;
+        point.position = {0, 2, 0};
+        point.radiance = Vec3{5.0f};
+        point.range = 10.0f;
+        scene.lights.push_back(point);
+        auto img = path_trace_cpu(scene, s);
+        REQUIRE(img.ok());
+        const float r = 2.0f / 10.0f, f = 1.0f - r * r * r * r;
+        const float expect = 0.6f / kPi * 5.0f * f * f / (4.0f + 1.0f);
+        CHECK(img.value().at(4, 4).x == doctest::Approx(expect).epsilon(1e-3));
+    }
+    SUBCASE("a box between the sun and the floor shadows it") {
+        LightmapLight sun;
+        sun.type = LightmapLight::Type::Directional;
+        sun.direction = {0, -1, 0};
+        sun.radiance = Vec3{2.0f};
+        scene.lights.push_back(sun);
+        const MeshData cube = make_cube({0.5f, 0.05f, 0.5f});
+        LightmapInstance blocker{&cube, math::Mat4::translation({0, 2.5f, 0})};
+        scene.instances.push_back(blocker);
+        s.camera.position = {0, 2, 0}; // below the blocker, looking at the floor
+        auto img = path_trace_cpu(scene, s);
+        REQUIRE(img.ok());
+        CHECK(img.value().at(4, 4).x == doctest::Approx(0.0f));
+        scene.lights[0].cast_shadows = false;
+        auto lit = path_trace_cpu(scene, s);
+        REQUIRE(lit.ok());
+        CHECK(lit.value().at(4, 4).x == doctest::Approx(0.6f * 2.0f / kPi).epsilon(1e-4));
+    }
+}
+
+namespace {
+
+// A Cornell-style room: white floor, ceiling and back, red and green side walls, a box, an area
+// light under the ceiling and a dim sky through the open front.
+struct Room {
+    MeshData wall = make_plane({4, 4}, 1);
+    MeshData block = make_cube({0.5f, 0.8f, 0.5f});
+    LightmapScene scene;
+    Room() {
+        using math::Mat4;
+        auto add = [&](const MeshData* m, Mat4 model, Vec3 albedo) {
+            LightmapInstance i{m, model};
+            i.albedo = albedo;
+            scene.instances.push_back(i);
+        };
+        const math::Quat rx = math::Quat::axis_angle({1, 0, 0}, kPi * 0.5f);
+        const math::Quat rz = math::Quat::axis_angle({0, 0, 1}, kPi * 0.5f);
+        add(&wall, Mat4::identity(), Vec3{0.75f});
+        add(&wall, Mat4::translation({0, 4, 0}), Vec3{0.75f});
+        add(&wall, Mat4::translation({0, 2, -2}) * Mat4::rotation(rx), Vec3{0.75f});
+        add(&wall, Mat4::translation({-2, 2, 0}) * Mat4::rotation(rz), {0.7f, 0.1f, 0.1f});
+        add(&wall, Mat4::translation({2, 2, 0}) * Mat4::rotation(rz), {0.1f, 0.7f, 0.1f});
+        add(&block, Mat4::translation({0.6f, 0.8f, -0.5f}), Vec3{0.7f});
+        LightmapLight area;
+        area.type = LightmapLight::Type::Area;
+        area.position = {0, 3.95f, 0};
+        area.direction = {0, -1, 0};
+        area.right = {1, 0, 0};
+        area.width = area.height = 1.0f;
+        area.radiance = Vec3{12.0f};
+        area.range = 12.0f;
+        scene.lights.push_back(area);
+        scene.sky = uniform_sky(0.05f);
+    }
+    static PathTraceSettings view(std::uint32_t size, std::uint32_t samples) {
+        PathTraceSettings s;
+        s.width = s.height = size;
+        s.samples = samples;
+        s.camera.position = {0, 2, 6};
+        s.camera.target = {0, 2, 0};
+        s.camera.fov_y = 0.75f;
+        return s;
+    }
+};
+
+double rmse(const ImageF& a, const ImageF& b) {
+    double sum = 0;
+    for (std::size_t i = 0; i < a.pixels.size(); ++i)
+        if (i % 4 != 3) sum += (a.pixels[i] - b.pixels[i]) * (a.pixels[i] - b.pixels[i]);
+    return std::sqrt(sum / static_cast<double>(a.width * a.height * 3));
+}
+
+} // namespace
+
+TEST_CASE("path trace: a room render does not depend on the thread count and converges") {
+    Room room;
+    jobs::JobSystem js(2);
+    PathTraceStats stats;
+    auto single = path_trace_cpu(room.scene, Room::view(24, 8));
+    auto threaded = path_trace_cpu(room.scene, Room::view(24, 8), &js, &stats);
+    REQUIRE(single.ok());
+    REQUIRE(threaded.ok());
+    CHECK(single.value().pixels == threaded.value().pixels);
+    CHECK(stats.samples == 8);
+    CHECK(stats.triangles == 5 * 2 + 12);
+    CHECK(stats.nodes >= 1);
+
+    // Colour bleeding: the red wall's side of the floor is redder than the green wall's.
+    auto ref = path_trace_cpu(room.scene, Room::view(24, 256), &js);
+    REQUIRE(ref.ok());
+    const math::Vec4 left = ref.value().at(4, 21), right = ref.value().at(19, 21);
+    CHECK(left.x / std::max(left.y, 1e-4f) > right.x / std::max(right.y, 1e-4f));
+    CHECK(mean_red(ref.value()) > 0.01);
+
+    // Error against the 256-sample reference falls roughly as 1 / sqrt(samples).
+    auto few = path_trace_cpu(room.scene, Room::view(24, 4), &js);
+    auto more = path_trace_cpu(room.scene, Room::view(24, 64), &js);
+    REQUIRE(few.ok());
+    REQUIRE(more.ok());
+    const double e4 = rmse(few.value(), ref.value()), e64 = rmse(more.value(), ref.value());
+    MESSAGE("RMSE 4 spp " << e4 << ", 64 spp " << e64);
+    CHECK(e64 < e4 * 0.45);
+}
+
+TEST_CASE("path trace: bad input fails or is skipped instead of crashing") {
+    LightmapScene empty;
+    empty.sky = uniform_sky(0.3f);
+    PathTraceSettings s = looking_down(4, 1);
+    auto sky_only = path_trace_cpu(empty, s);
+    REQUIRE(sky_only.ok());
+    CHECK(sky_only.value().at(1, 1).x == doctest::Approx(0.3f));
+    s.width = 0;
+    CHECK_FALSE(path_trace_cpu(empty, s).ok());
+
+    MeshData broken = make_cube();
+    broken.indices.push_back(999); // a triangle with an out-of-range index
+    broken.indices.push_back(0);
+    broken.indices.push_back(1);
+    broken.vertices[0].position.x = std::numeric_limits<float>::quiet_NaN(); // and a NaN vertex
+    LightmapScene scene;
+    scene.instances.push_back({&broken});
+    scene.instances.push_back({nullptr});
+    const PathTraceGeometry geo = build_path_trace_geometry(scene);
+    CHECK(geo.triangles.size() < 12);
+    for (const auto& t : geo.triangles) CHECK(std::isfinite(t.v0.x));
+    auto img = path_trace_cpu(scene, looking_down(4, 1));
+    REQUIRE(img.ok());
+    for (float v : img.value().pixels) CHECK(std::isfinite(v));
+}
+
+TEST_CASE("path trace: the random stream is the PCG hash") {
+    // Reference values of Jarzynski & Olano's pcg_hash, which path_trace.comp also uses.
+    CHECK(path_trace_hash(0u) == 129708002u);
+    CHECK(path_trace_hash(1u) != path_trace_hash(2u));
+}

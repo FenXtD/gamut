@@ -19785,6 +19785,23 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** On lavapipe, a 4 x 1 m panel keeps 90 % of its centre glow 1.2 m to each side (the centre model lost about two thirds there), the fog 6 m off centre is 14 % of the centre, a factor of 0 leaves the image bit-identical to having no light, and a point light's glow drops at 0.5 and grows at 4 (154 and 255 against 211 in 8-bit red). Rectangle shadows in the fog still come from the centre (ADR-1367's six-tile shadow), the factor is not exposed to scripts yet, and the directional light keeps the environment's `volumetric_sun`.
 
+### ADR-2420: A reference path tracer over a BVH, on the CPU and in SDL_GPU compute
+
+**Status:** Accepted (2026-12-31). First slice of item 1 of the engine audit's order of work (ADR-2418).
+
+**Context.** The engine audit scores ray and path tracing at 0: SDL_GPU exposes no ray-tracing pipeline, and there was no reference renderer to check GI, reflections and lightmaps against. Unreal ships a progressive Path Tracer and Unity HDRP one on DXR; both need hardware ray tracing. The lightmapper (ADR-0122) already had a CPU BVH and a scene description of meshes, materials, lights and sky.
+
+**Decision.**
+- The lightmapper's binned-SAH BVH moves to `engine/render/src/bvh.hpp` (`render::bvh`), unchanged, so both tracers share it.
+- `render/path_tracer.hpp`: `PathTraceSettings` (size, samples, bounces, seed, pinhole camera) over the lightmapper's `LightmapScene`. `build_path_trace_geometry` flattens the BVH into 32-byte nodes and 96-byte triangles, skipping NaN, out-of-range and degenerate triangles. `path_trace_cpu` traces with or without a `JobSystem`; `GpuPathTracer` uploads the same arrays as storage buffers and accumulates samples progressively in an RGBA32F buffer with `path_trace.comp`, a compute shader (8 x 8 groups, at most four samples per dispatch, one submission per dispatch for watchdog-bound drivers).
+- One light-transport model for both: two-sided Lambert with albedo clamped to [0, 0.98], emission added on every hit, next-event estimation of one point on every light per bounce with shadow rays (the lightmapper's falloff and cone formulas), cosine-weighted bounces for a fixed bounce count, and the analytic sky on escape. Both draw the same random numbers (PCG hash of the pixel, sample and seed), so the GPU image equals the CPU one up to float rounding.
+
+**Alternatives considered.** Hardware ray queries (not in SDL_GPU; would split backends). A wavefront tracer (faster on real GPUs, but several kernels and queues for a reference renderer). Tracing on the CPU only (no path to an interactive reference mode).
+
+**Consequences.** Gamut has a ground-truth renderer that runs on every backend with compute, lavapipe included. It is diffuse-only and not yet reachable from Studio or the CLI; GGX materials, textures, HDRI and a reference viewport mode are the next slices (KNOWN_LIMITATIONS lists the rest).
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `tests/render/path_tracer_tests.cpp`: a plane under a uniform sky is exactly albedo x sky at every pixel; a closed emissive box gives E (1 - a^(B+1)) / (1 - a) for 0, 1 and 4 bounces; a sun and a point light match their formulas and a box shadows the floor; a Cornell-style room is bit-identical with and without two worker threads, bleeds red on the red side, and its RMSE against 256 samples falls from 0.034 at 4 samples to 0.0077 at 64; bad triangles and an empty scene do not crash. `tests/render/gpu_path_tracer_tests.cpp` on lavapipe (llvmpipe, Vulkan): the closed box is exact, a scene with a sun, a point and a rectangle light differs from the CPU image by a mean of 2e-8 (image mean 0.46), 8 + 8 samples equal 16, and a size change is refused. The lightmap tests still pass after the BVH moved.
+
 ### ADR-2421: OpenXR through SDL_GPU's XR support; `engine/xr` owns the session and frame loop
 
 **Context.** XR was the largest gap in `docs/ENGINE_AUDIT.md` that code alone can close (score 0, "No OpenXR"); Godot, Unity and Unreal all ship OpenXR. Gamut renders only through SDL_GPU, and an OpenXR app must create its graphics device from the runtime's requirements (`XR_KHR_vulkan_enable2`) and render into runtime-owned swapchain images. The SDL 3.6 preview Gamut already pins for GPU timestamps (`GAMUT_SDL_PREVIEW=ON`) adds exactly that: `SDL_PROP_GPU_DEVICE_CREATE_XR_*` creates the XrInstance with the device, and `SDL_CreateGPUXRSession` / `SDL_CreateGPUXRSwapchain` return sessions and swapchain images as ordinary `SDL_GPUTexture`s. SDL loads the OpenXR loader at run time, and its tarball bundles the Khronos OpenXR headers.

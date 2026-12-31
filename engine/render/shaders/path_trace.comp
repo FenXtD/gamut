@@ -1,0 +1,286 @@
+#version 450
+// Reference path tracer (ADR-2420): adds `u.dims.w` samples per pixel of a LightmapScene to an
+// accumulation buffer. Mirrors path_trace_cpu in engine/render/src/path_tracer.cpp step for step
+// (same BVH layout, random numbers and light model), so the two agree sample for sample.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct Node { vec4 lo; vec4 hi; };               // lo.w = first (bits), hi.w = count (bits)
+struct Tri { vec4 v0; vec4 e1; vec4 e2; vec4 n0; vec4 n1; vec4 n2; }; // v0.w = instance (bits)
+struct Material { vec4 albedo; vec4 emissive; };
+struct Light { vec4 pos; vec4 dir; vec4 radiance; vec4 right; vec4 size; };
+// pos.w = type (0 directional, 1 point, 2 spot, 3 area), dir.w = range, radiance.w = cos inner,
+// right.w = cos outer, size = width, height, casts shadows
+
+#ifdef GAMUT_MSL
+layout(std430, set = 0, binding = 1) readonly buffer Nodes { Node nodes[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Tris { Tri tris[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Materials { Material materials[]; };
+layout(std430, set = 0, binding = 4) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 1, binding = 5) buffer Accum { vec4 accum[]; };
+#else
+layout(std430, set = 0, binding = 0) readonly buffer Nodes { Node nodes[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Tris { Tri tris[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Materials { Material materials[]; };
+layout(std430, set = 0, binding = 3) readonly buffer Lights { Light lights[]; };
+layout(std430, set = 1, binding = 0) buffer Accum { vec4 accum[]; };
+#endif
+layout(std140, set = 2, binding = 0) uniform Params {
+    uvec4 dims;   // width, height, first sample index, samples this dispatch
+    uvec4 counts; // nodes, triangles, lights, bounces
+    uvec4 seed;   // x = seed
+    vec4 eye;     // w = ray epsilon
+    vec4 right;   // camera right * tan(fov/2) * aspect
+    vec4 up;      // camera up * tan(fov/2)
+    vec4 fwd;
+    vec4 sky;     // w = intensity
+    vec4 horizon;
+    vec4 ground;
+} u;
+
+const float kPi = 3.14159265358979;
+
+uint hash(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+uint rng;
+float rnd() {
+    rng = hash(rng);
+    return float(rng >> 8u) * (1.0 / 16777216.0);
+}
+
+bool slab(vec3 o, vec3 inv, vec3 bmin, vec3 bmax, float tmax, out float tnear) {
+    vec3 t0 = (bmin - o) * inv, t1 = (bmax - o) * inv;
+    vec3 tn = min(t0, t1), tf = max(t0, t1);
+    float a = max(max(tn.x, tn.y), max(tn.z, 0.0));
+    float b = min(min(tf.x, tf.y), min(tf.z, tmax));
+    tnear = a;
+    return a <= b;
+}
+
+bool intersect(vec3 o, vec3 d, uint ti, float tmax, out float t, out float bu, out float bv) {
+    Tri tr = tris[ti];
+    vec3 p = cross(d, tr.e2.xyz);
+    float det = dot(tr.e1.xyz, p);
+    t = 0.0; bu = 0.0; bv = 0.0;
+    if (abs(det) < 1e-12) return false;
+    float inv = 1.0 / det;
+    vec3 s = o - tr.v0.xyz;
+    float uu = dot(s, p) * inv;
+    if (uu < 0.0 || uu > 1.0) return false;
+    vec3 q = cross(s, tr.e1.xyz);
+    float vv = dot(d, q) * inv;
+    if (vv < 0.0 || uu + vv > 1.0) return false;
+    float tt = dot(tr.e2.xyz, q) * inv;
+    if (tt <= 0.0 || tt >= tmax) return false;
+    t = tt; bu = uu; bv = vv;
+    return true;
+}
+
+float safe_inv(float x) { return abs(x) > 1e-12 ? 1.0 / x : (x >= 0.0 ? 1e12 : -1e12); }
+
+// Closest hit: near child first, nodes skipped once a closer hit is known.
+bool closest(vec3 o, vec3 d, out float th, out uint hit_tri, out float hu, out float hv) {
+    th = 1e30; hit_tri = 0u; hu = 0.0; hv = 0.0;
+    if (u.counts.x == 0u) return false;
+    vec3 inv = vec3(safe_inv(d.x), safe_inv(d.y), safe_inv(d.z));
+    uint stack_node[64];
+    float stack_t[64];
+    int sp = 0;
+    float tr0;
+    if (!slab(o, inv, nodes[0].lo.xyz, nodes[0].hi.xyz, th, tr0)) return false;
+    stack_node[0] = 0u; stack_t[0] = tr0; sp = 1;
+    bool found = false;
+    while (sp > 0) {
+        --sp;
+        uint ni = stack_node[sp];
+        if (stack_t[sp] > th) continue;
+        Node n = nodes[ni];
+        uint count = floatBitsToUint(n.hi.w), first = floatBitsToUint(n.lo.w);
+        if (count > 0u) {
+            for (uint i = first; i < first + count; ++i) {
+                float t, bu, bv;
+                if (intersect(o, d, i, th, t, bu, bv)) { th = t; hu = bu; hv = bv; hit_tri = i; found = true; }
+            }
+            continue;
+        }
+        uint l = ni + 1u, r = first;
+        float tl, tr;
+        bool hl = slab(o, inv, nodes[l].lo.xyz, nodes[l].hi.xyz, th, tl);
+        bool hr = slab(o, inv, nodes[r].lo.xyz, nodes[r].hi.xyz, th, tr);
+        if (sp > 61) { if (hl) { stack_node[sp] = l; stack_t[sp] = tl; ++sp; } continue; }
+        if (hl && hr) {
+            if (tl < tr) {
+                stack_node[sp] = r; stack_t[sp] = tr; ++sp;
+                stack_node[sp] = l; stack_t[sp] = tl; ++sp;
+            } else {
+                stack_node[sp] = l; stack_t[sp] = tl; ++sp;
+                stack_node[sp] = r; stack_t[sp] = tr; ++sp;
+            }
+        } else if (hl) { stack_node[sp] = l; stack_t[sp] = tl; ++sp; }
+        else if (hr) { stack_node[sp] = r; stack_t[sp] = tr; ++sp; }
+    }
+    return found;
+}
+
+bool occluded(vec3 o, vec3 d, float tmax) {
+    if (u.counts.x == 0u) return false;
+    vec3 inv = vec3(safe_inv(d.x), safe_inv(d.y), safe_inv(d.z));
+    uint stack_node[64];
+    int sp = 0;
+    stack_node[sp++] = 0u;
+    while (sp > 0) {
+        uint ni = stack_node[--sp];
+        Node n = nodes[ni];
+        float tn;
+        if (!slab(o, inv, n.lo.xyz, n.hi.xyz, tmax, tn)) continue;
+        uint count = floatBitsToUint(n.hi.w), first = floatBitsToUint(n.lo.w);
+        if (count > 0u) {
+            for (uint i = first; i < first + count; ++i) {
+                float t, bu, bv;
+                if (intersect(o, d, i, tmax, t, bu, bv)) return true;
+            }
+            continue;
+        }
+        if (sp > 61) continue;
+        stack_node[sp++] = ni + 1u;
+        stack_node[sp++] = first;
+    }
+    return false;
+}
+
+vec3 sky(vec3 d) {
+    float h = clamp(d.y, -1.0, 1.0);
+    vec3 c = h > 0.0 ? mix(u.horizon.xyz, u.sky.xyz, sqrt(h)) : mix(u.horizon.xyz, u.ground.xyz, pow(-h, 0.4));
+    return c * u.sky.w;
+}
+
+void basis(vec3 n, out vec3 t, out vec3 b) {
+    float s = n.z >= 0.0 ? 1.0 : -1.0;
+    float a = -1.0 / (s + n.z);
+    float bb = n.x * n.y * a;
+    t = vec3(1.0 + s * n.x * n.x * a, s * bb, -s * n.x);
+    b = vec3(bb, s + n.y * n.y * a, -n.y);
+}
+
+vec3 cosine_sample(vec3 n, float u1, float u2) {
+    float r = sqrt(u1);
+    float phi = 6.28318530717959 * u2;
+    vec3 t, b;
+    basis(n, t, b);
+    float z = sqrt(max(0.0, 1.0 - u1));
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * z);
+}
+
+// Direct light at p (normal n, geometric normal g): every light, shadowed, one random point per
+// area light. Two random numbers are drawn per area light whether or not it is in front.
+vec3 direct(vec3 p, vec3 n, vec3 g) {
+    vec3 e = vec3(0.0);
+    vec3 origin = p + g * u.eye.w;
+    for (uint li = 0u; li < u.counts.z; ++li) {
+        Light l = lights[li];
+        int type = int(l.pos.w + 0.5);
+        vec3 ldir;
+        float dist, atten;
+        vec3 radiance = l.radiance.xyz;
+        if (type == 0) {
+            ldir = -l.dir.xyz;
+            dist = 1e30;
+            atten = 1.0;
+        } else if (type == 3) {
+            float a = rnd(), b = rnd();
+            vec3 nl = l.dir.xyz, ex = l.right.xyz, ey = cross(nl, ex);
+            float w = l.size.x, h = l.size.y;
+            vec3 dp = p - l.pos.xyz;
+            if (dot(dp, nl) <= 0.0) continue;
+            float qx = clamp(dot(dp, ex), -w * 0.5, w * 0.5), qy = clamp(dot(dp, ey), -h * 0.5, h * 0.5);
+            float nearest = length(l.pos.xyz + ex * qx + ey * qy - p);
+            if (nearest >= l.dir.w) continue;
+            float rr = nearest / max(l.dir.w, 1e-4);
+            float falloff = clamp(1.0 - rr * rr * rr * rr, 0.0, 1.0);
+            vec3 sp = l.pos.xyz + ex * ((a - 0.5) * w) + ey * ((b - 0.5) * h);
+            vec3 to = sp - p;
+            dist = length(to);
+            if (!(dist > 1e-5)) continue;
+            ldir = to / dist;
+            float emit = dot(-ldir, nl);
+            if (emit <= 0.0) continue;
+            atten = falloff * falloff * emit / max(dist * dist, w * h / 64.0);
+        } else {
+            vec3 to = l.pos.xyz - p;
+            dist = length(to);
+            if (!(dist > 1e-5) || dist >= l.dir.w) continue;
+            ldir = to / dist;
+            float r = dist / max(l.dir.w, 1e-4);
+            float falloff = clamp(1.0 - r * r * r * r, 0.0, 1.0);
+            atten = falloff * falloff / (dist * dist + 1.0);
+            if (type == 2) {
+                float cd = dot(-ldir, l.dir.xyz);
+                float t = clamp((cd - l.right.w) / max(l.radiance.w - l.right.w, 1e-4), 0.0, 1.0);
+                atten *= t * t;
+            }
+        }
+        float ndl = dot(n, ldir);
+        if (ndl <= 0.0 || atten <= 0.0) continue;
+        if (l.size.z > 0.5) {
+            float tmax = type == 0 ? 1e30 : max(dist - 2.0 * u.eye.w, 0.0);
+            if (occluded(origin, ldir, tmax)) continue;
+        }
+        e += radiance * (ndl * atten);
+    }
+    return e;
+}
+
+vec3 trace(vec3 o, vec3 d) {
+    vec3 throughput = vec3(1.0), radiance = vec3(0.0);
+    for (uint bounce = 0u;; ++bounce) {
+        float t, bu, bv;
+        uint ti;
+        if (!closest(o, d, t, ti, bu, bv)) {
+            radiance += throughput * sky(d);
+            break;
+        }
+        Tri tr = tris[ti];
+        vec3 p = o + d * t;
+        vec3 g = normalize(cross(tr.e1.xyz, tr.e2.xyz));
+        if (dot(d, g) > 0.0) g = -g; // two-sided: shade the face the ray arrived at
+        float w = 1.0 - bu - bv;
+        vec3 n = tr.n0.xyz * w + tr.n1.xyz * bu + tr.n2.xyz * bv;
+        float nl = length(n);
+        n = nl > 1e-6 ? n / nl : g;
+        if (dot(n, g) < 0.0) n = -n;
+        Material m = materials[floatBitsToUint(tr.v0.w)];
+        radiance += throughput * m.emissive.xyz;
+        radiance += throughput * m.albedo.xyz * direct(p, n, g) * (1.0 / kPi);
+        if (bounce >= u.counts.w) break;
+        throughput *= m.albedo.xyz;
+        if (max(throughput.x, max(throughput.y, throughput.z)) < 1e-3) break;
+        float u1 = rnd(), u2 = rnd();
+        d = cosine_sample(n, u1, u2);
+        if (dot(d, g) <= 0.0) d = normalize(d - g * (2.0 * dot(d, g)));
+        o = p + g * u.eye.w;
+    }
+    return radiance;
+}
+
+void main() {
+    uvec2 px = gl_GlobalInvocationID.xy;
+    if (px.x >= u.dims.x || px.y >= u.dims.y) return;
+    uint index = px.y * u.dims.x + px.x;
+    vec3 sum = vec3(0.0);
+    for (uint s = 0u; s < u.dims.w; ++s) {
+        uint sample_index = u.dims.z + s;
+        rng = hash(index ^ hash(sample_index + u.seed.x));
+        float jx = rnd(), jy = rnd();
+        float sx = (float(px.x) + jx) / float(u.dims.x) * 2.0 - 1.0;
+        float sy = 1.0 - (float(px.y) + jy) / float(u.dims.y) * 2.0;
+        vec3 d = normalize(u.fwd.xyz + u.right.xyz * sx + u.up.xyz * sy);
+        vec3 c = trace(u.eye.xyz, d);
+        if (!(c.x == c.x && c.y == c.y && c.z == c.z) || any(isinf(c))) c = vec3(0.0); // drop NaN / inf samples
+        sum += c;
+    }
+    vec4 a = accum[index];
+    accum[index] = vec4(a.xyz + sum, a.w + float(u.dims.w));
+}

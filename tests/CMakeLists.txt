@@ -169,6 +169,7 @@ gamut_add_test(gamut_render_tests
     SOURCES
         render/render_graph_tests.cpp
         render/image_mesh_tests.cpp
+        render/path_tracer_tests.cpp
         render/quality_settings_tests.cpp
         render/artifact_metrics_tests.cpp
         render/shader_compiler_tests.cpp
@@ -241,6 +242,7 @@ endfunction()
 set(GAMUT_GPU_TEST_SOURCES
         render/gpu_fixture.cpp
         render/gpu_render_tests.cpp
+        render/gpu_path_tracer_tests.cpp
         render/gpu_gles_tests.cpp
         render/gpu_device_loss_tests.cpp
         render/gpu_timing_tests.cpp

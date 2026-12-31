@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+// Compute path tracer (ADR-2420): the GPU must reproduce the closed-form scenes and agree with
+// the CPU reference tracer, which draws the same random numbers.
+#include "gpu_fixture.hpp"
+
+#include "gamut/render/mesh.hpp"
+#include "gamut/render/path_tracer.hpp"
+
+#include <cmath>
+
+using namespace gamut;
+using namespace gamut::render;
+using gamut::test::gpu;
+using math::Vec3;
+
+namespace {
+
+LightmapSky uniform_sky(float v) {
+    LightmapSky s;
+    s.sky = s.horizon = s.ground = Vec3{v};
+    s.intensity = 1.0f;
+    return s;
+}
+
+PathTraceSettings view(std::uint32_t size) {
+    PathTraceSettings s;
+    s.width = s.height = size;
+    s.camera.position = {0.5f, 2.5f, 4.0f};
+    s.camera.target = {0, 0.5f, 0};
+    s.camera.fov_y = 0.9f;
+    return s;
+}
+
+double mean_abs_diff(const ImageF& a, const ImageF& b) {
+    double sum = 0;
+    for (std::size_t i = 0; i < a.pixels.size(); ++i) sum += std::fabs(a.pixels[i] - b.pixels[i]);
+    return sum / static_cast<double>(a.pixels.size());
+}
+
+double mean(const ImageF& a) {
+    double sum = 0;
+    for (std::size_t i = 0; i < a.pixels.size(); i += 4) sum += a.pixels[i] + a.pixels[i + 1] + a.pixels[i + 2];
+    return sum / static_cast<double>(a.width * a.height * 3);
+}
+
+} // namespace
+
+TEST_CASE("gpu path trace: closed-form scenes come out exactly") {
+    GAMUT_REQUIRE_COMPUTE_OR_SKIP();
+    auto pt = GpuPathTracer::create(*gpu().device);
+    REQUIRE(pt.ok());
+
+    const MeshData cube = make_cube({2, 2, 2});
+    LightmapScene scene;
+    LightmapInstance box{&cube};
+    box.albedo = Vec3{0.5f};
+    box.emissive = Vec3{0.2f};
+    scene.instances.push_back(box);
+    scene.sky = uniform_sky(10.0f);
+    PathTraceSettings s;
+    s.width = s.height = 8;
+    s.bounces = 4;
+    s.camera.position = {0.3f, 0.1f, -0.2f};
+    s.camera.target = {1, 0.4f, 0.5f};
+    REQUIRE(pt.value()->upload(scene, s).ok());
+    REQUIRE(pt.value()->accumulate(3).ok());
+    auto img = pt.value()->image();
+    REQUIRE(img.ok());
+    const float expect = 0.2f * (1.0f - std::pow(0.5f, 5.0f)) / 0.5f;
+    for (std::size_t i = 0; i < img.value().pixels.size(); i += 4)
+        CHECK(img.value().pixels[i] == doctest::Approx(expect).epsilon(1e-4));
+
+    LightmapScene empty;
+    empty.sky = uniform_sky(0.3f);
+    REQUIRE(pt.value()->upload(empty, s).ok());
+    REQUIRE(pt.value()->accumulate(1).ok());
+    auto sky = pt.value()->image();
+    REQUIRE(sky.ok());
+    CHECK(sky.value().at(3, 3).x == doctest::Approx(0.3f));
+}
+
+TEST_CASE("gpu path trace: matches the CPU tracer and accumulates progressively") {
+    GAMUT_REQUIRE_COMPUTE_OR_SKIP();
+    auto created = GpuPathTracer::create(*gpu().device);
+    REQUIRE(created.ok());
+    GpuPathTracer& pt = *created.value();
+
+    const MeshData floor_mesh = make_plane({6, 6}, 2);
+    const MeshData cube = make_cube({0.5f, 0.5f, 0.5f});
+    const MeshData sphere = make_uv_sphere(0.4f, 16, 12);
+    LightmapScene scene;
+    LightmapInstance floor{&floor_mesh};
+    floor.albedo = {0.7f, 0.7f, 0.7f};
+    scene.instances.push_back(floor);
+    LightmapInstance block{&cube, math::Mat4::translation({-0.6f, 0.5f, 0})};
+    block.albedo = {0.8f, 0.2f, 0.2f};
+    scene.instances.push_back(block);
+    LightmapInstance ball{&sphere, math::Mat4::translation({0.8f, 0.4f, 0.3f})};
+    ball.albedo = {0.2f, 0.3f, 0.8f};
+    ball.emissive = {0.1f, 0.1f, 0.0f};
+    scene.instances.push_back(ball);
+    LightmapLight sun;
+    sun.type = LightmapLight::Type::Directional;
+    sun.direction = math::normalize(Vec3{-0.4f, -1.0f, -0.3f});
+    sun.radiance = Vec3{1.5f};
+    scene.lights.push_back(sun);
+    LightmapLight point;
+    point.type = LightmapLight::Type::Point;
+    point.position = {0.5f, 1.8f, 1.0f};
+    point.radiance = {3, 2, 1};
+    point.range = 6.0f;
+    scene.lights.push_back(point);
+    LightmapLight area;
+    area.type = LightmapLight::Type::Area;
+    area.position = {0, 3, 0};
+    area.direction = {0, -1, 0};
+    area.right = {1, 0, 0};
+    area.width = area.height = 1.0f;
+    area.radiance = Vec3{4.0f};
+    area.range = 8.0f;
+    scene.lights.push_back(area);
+    scene.sky.intensity = 0.5f;
+
+    PathTraceSettings s = view(32);
+    s.samples = 16;
+    REQUIRE(pt.upload(scene, s).ok());
+    CHECK(pt.stats().triangles > 0);
+    REQUIRE(pt.accumulate(16).ok());
+    CHECK(pt.samples() == 16);
+    auto gpu16 = pt.image();
+    REQUIRE(gpu16.ok());
+    auto cpu16 = path_trace_cpu(scene, s);
+    REQUIRE(cpu16.ok());
+    // Same random numbers, same maths: only float rounding differs, which can flip the odd
+    // grazing path, so compare the image as a whole.
+    const double diff = mean_abs_diff(gpu16.value(), cpu16.value());
+    MESSAGE("GPU vs CPU mean |diff| " << diff << " (image mean " << mean(cpu16.value()) << ")");
+    CHECK(diff < 0.01 * std::max(mean(cpu16.value()), 0.05));
+    CHECK(mean(gpu16.value()) > 0.02);
+
+    // Two passes of 8 are the same estimate as one pass of 16.
+    pt.reset();
+    CHECK(pt.samples() == 0);
+    REQUIRE(pt.accumulate(8).ok());
+    REQUIRE(pt.accumulate(8).ok());
+    auto split = pt.image();
+    REQUIRE(split.ok());
+    CHECK(mean_abs_diff(split.value(), gpu16.value()) < 1e-5);
+
+    // Moving the camera clears the image; the size cannot change without a new upload.
+    PathTraceSettings moved = s;
+    moved.camera.position = {-2, 2, 3};
+    REQUIRE(pt.set_view(moved).ok());
+    CHECK(pt.samples() == 0);
+    PathTraceSettings bigger = s;
+    bigger.width = 64;
+    CHECK_FALSE(pt.set_view(bigger).ok());
+    CHECK_FALSE(pt.accumulate(0).ok());
+}

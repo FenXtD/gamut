@@ -165,9 +165,9 @@
    "id": "raytracing",
    "area": "Ray and path tracing",
    "group": "Rendering",
-   "gamut": 0.0,
-   "gamut_evidence": "None: SDL_GPU exposes no ray-tracing pipeline",
-   "gap": "No hardware RT, no reference path tracer",
+   "gamut": 1.0,
+   "gamut_evidence": "Reference path tracer over a BVH on the CPU and in SDL_GPU compute (diffuse, NEE, sky); no hardware RT",
+   "gap": "No hardware RT, no GGX/glass in the path tracer, no Studio reference mode or denoiser",
    "godot": 2,
    "godot_features": [
     {
