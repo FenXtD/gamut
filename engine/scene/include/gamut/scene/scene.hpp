@@ -100,6 +100,10 @@ struct LightComponent {
     // metres (0 = off). They catch the small occlusion shadow maps miss (feet, cracks, props on
     // shelves); the nearest two lights that ask get them each frame.
     float contact_shadow_length{0.0f};
+    // Point, spot and area (ADR-2419): how much of the light scatters in volumetric fog, 0..4
+    // (1 = physical, 0 = none; surface lighting is unchanged). Unreal's Volumetric Scattering
+    // Intensity, HDRP's Volumetric Multiplier.
+    float volumetric{1.0f};
     // Off: the light gives no light, real-time or baked, and keeps every other setting (Trigger
     // Show/Hide, scripts). Like Light2D's `enabled`.
     bool enabled{true};

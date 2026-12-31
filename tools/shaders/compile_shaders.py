@@ -415,7 +415,31 @@ def generate(recompile_all=False):
         print(f"  no DXIL: {line}")
 
 
+# Functions a shader carries a copy of (stages compile from one file each, without includes):
+# {copy: (original, [function names])}. --check fails when a copy's body differs from the original.
+SHARED_FUNCTIONS = {
+    "fog_inject.comp": ("pbr.frag", ["area_right", "form_factor_edge"]),  # ADR-2419
+}
+
+
+def function_body(path, name):
+    m = re.search(rf"(?ms)^\w+ {name}\([^)]*\) \{{\n.*?^\}}$", (SRC / path).read_text())
+    return m.group(0) if m else None
+
+
+def check_shared():
+    bad = []
+    for copy, (original, names) in SHARED_FUNCTIONS.items():
+        for n in names:
+            a, b = function_body(original, n), function_body(copy, n)
+            if a is None or a != b:
+                bad.append(f"{copy}: {n} differs from {original}")
+    if bad:
+        sys.exit("shared shader functions out of step:\n  " + "\n  ".join(bad))
+
+
 def check():
+    check_shared()
     if not OUT_CPP.exists():
         sys.exit("generated shader library missing; run tools/shaders/compile_shaders.py")
     text = OUT_CPP.read_text()

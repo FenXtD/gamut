@@ -568,3 +568,73 @@ TEST_CASE("gpu volumetric fog: spot light cookies shape the light shafts (ADR-01
     CHECK(left > 0.8 * open_left);
     CHECK(right < 0.25 * open_right);
 }
+
+// Issue #33 (ADR-2419): a rectangle light scatters in the fog as a sheet of light from its whole
+// face (its form factor), not as a point at its centre, and `volumetric` scales or removes a
+// light's share of the fog without touching anything else.
+TEST_CASE("gpu volumetric fog: rectangle lights scatter from their whole face and volumetric scales the fog (ADR-2419)") {
+    GAMUT_REQUIRE_COMPUTE_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    Scene3 sc(ctx, 0.0f);
+    Environment env = fog_env(0.0f, 0.1f);
+    AreaLight a;
+    a.position = {0, 0, 2};
+    a.direction = {0, 0, 1}; // towards the camera
+    a.right = {1, 0, 0};
+    a.width = 4.0f;
+    a.height = 1.0f;
+    a.intensity = 40.0f;
+    a.range = 6.0f;
+    const auto shot = [&](const AreaLight* light, const PointLight* point, const char* save) {
+        return shoot(
+            r, env,
+            [&](SceneRenderer& rr) {
+                sc.submit_wall(rr);
+                if (light) rr.add_area_light(*light);
+                if (point) rr.add_point_light(*point);
+            },
+            save, fog_settings(), no_sun());
+    };
+    const Shot dark = shot(nullptr, nullptr, nullptr);
+    const Shot lit = shot(&a, nullptr, "fog_rect_light");
+    // Columns through the rectangle's centre and 1.2 m to each side (about 10 px per metre at the
+    // light's depth), over its height.
+    const double centre = lit.mean_red(78, 44, 82, 52), left = lit.mean_red(65, 44, 69, 52), right = lit.mean_red(91, 44, 95, 52);
+    MESSAGE("rect fog: centre " << centre << ", left " << left << ", right " << right << ", dark " << dark.mean_red(78, 44, 82, 52));
+    CHECK(centre > dark.mean_red(78, 44, 82, 52) + 20);
+    // A sheet, not a blob: 1.2 m off centre the glow keeps most of its brightness (the old
+    // point-at-the-centre model lost about two thirds of it in linear terms there).
+    CHECK(left > 0.8 * centre);
+    CHECK(right > 0.8 * centre);
+    CHECK(std::abs(left - right) < 0.1 * centre);
+    // The sheet has ends: 6 m off centre (4 m past the rectangle's end) only the fog in front of
+    // the face still sees it at a grazing angle (lavapipe: 23.8 against 166 at the centre).
+    const double far = lit.mean_red(140, 44, 150, 52);
+    MESSAGE("rect fog 6 m off centre " << far);
+    CHECK(far < 0.3 * centre);
+
+    // volumetric = 0: the light leaves the fog exactly as without it.
+    AreaLight off = a;
+    off.volumetric = 0.0f;
+    const Shot none = shot(&off, nullptr, nullptr);
+    CHECK(none.px == dark.px);
+    PointLight p;
+    p.position = {-3, 0, 4};
+    p.intensity = 40.0f;
+    p.range = 8.0f;
+    p.volumetric = 0.0f;
+    CHECK(shot(nullptr, &p, nullptr).px == dark.px);
+    // Half the share, a dimmer glow; four times, a brighter one.
+    p.volumetric = 1.0f;
+    const double full = shot(nullptr, &p, nullptr).mean_red(20, 38, 60, 58);
+    p.volumetric = 0.5f;
+    const double half = shot(nullptr, &p, nullptr).mean_red(20, 38, 60, 58);
+    p.volumetric = 4.0f;
+    const double quad = shot(nullptr, &p, nullptr).mean_red(20, 38, 60, 58);
+    MESSAGE("point fog: x1 " << full << ", x0.5 " << half << ", x4 " << quad);
+    CHECK(half < full - 5);
+    CHECK(quad > full + 5);
+}

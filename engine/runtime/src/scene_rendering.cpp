@@ -2746,6 +2746,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             sl.range = l.range;
             sl.cast_shadows = l.shadows;
             sl.contact_shadow_length = l.contact_shadow_length; // ADR-1501
+            sl.volumetric = l.volumetric;                       // ADR-2419
             const float outer = std::isfinite(l.outer_angle_degrees) ? std::clamp(l.outer_angle_degrees, 0.1f, 89.5f) : 30.0f;
             sl.outer_angle = math::radians(outer);
             sl.inner_angle = math::radians(std::isfinite(l.inner_angle_degrees) ? std::clamp(l.inner_angle_degrees, 0.0f, outer) : outer);
@@ -2768,6 +2769,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             al.width = l.width * math::length(x);
             al.height = l.height * math::length(y);
             al.cast_shadows = l.shadows; // ADR-1367
+            al.volumetric = l.volumetric; // ADR-2419
             (baked ? baked_areas : areas).push_back(al);
         } else {
             render::PointLight p;
@@ -2777,6 +2779,7 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             p.range = l.range;
             p.cast_shadows = l.shadows;
             p.contact_shadow_length = l.contact_shadow_length; // ADR-1501
+            p.volumetric = l.volumetric;                       // ADR-2419
             p.radius = std::isfinite(l.radius) ? std::max(l.radius, 0.0f) : 0.0f;
             if (!l.cookie.is_nil()) {
                 const math::Vec3 x = wt.matrix.transform_vector({1, 0, 0}), f = wt.matrix.transform_vector({0, 0, -1});

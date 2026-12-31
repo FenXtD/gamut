@@ -2494,6 +2494,10 @@ bool Editor::inspect_components(Entity e) {
             }
         }
         if (l->type != LightComponent::Type::Directional) {
+            changed |= ImGui::DragFloat(kit::prop("Volumetric"), &l->volumetric, 0.01f, 0.0f, 4.0f, "%.2f");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("How much of this light scatters in volumetric fog (1 = physical, 0 = none).\n"
+                                  "Surface lighting is unchanged.");
             changed |= ImGui::Checkbox(kit::prop("Baked"), &l->baked);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Bake Lighting stores this light (with soft shadows) in the lightmap and light probes;\n"

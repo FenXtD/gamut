@@ -19670,3 +19670,14 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Evidence (local, Release, GCC, 2-core sandbox).** `tests/anatomy/mimic_conform_tests.cpp`: Google's GNM head with a 25 mm Gaussian horn on the crown conforms as a head to 2.96 mm RMS without the residual and 0.90 mm with it (the fit with the residual takes about 7.6 s). The horn's tip is 17.3 mm from MIMIC's surface without and 6.0 mm with it; the smoothing rounds the very tip. The residual reads back from `.gbody` within 0.006 mm. A second case checks that a residual of the wrong size changes nothing, that one 10 mm offset moves the body by 10 mm, and that bad `.gbody` lines warn. `tools/cli/main.cpp` was compiled syntax-only with the build's flags; the `gamut` binary was not built locally.
 
+
+
+### ADR-2419: Rectangle lights in volumetric fog use their form factor; per-light volumetric factor
+
+**Context.** Issue #33. Volumetric fog lit rectangle lights as a one-sided Lambert point at the rectangle's centre (ADR-0194), so a long panel made a round blob in the fog instead of a sheet, and the falloff was measured from the centre rather than the nearest point of the rectangle, unlike the surface path (ADR-1367). Unreal (Volumetric Scattering Intensity) and Unity HDRP (Volumetric Multiplier) also let each light scale its own share of the fog; Gamut only had the environment-wide `volumetric_local_lights`.
+
+**Decision.**
+- `fog_inject.comp` lights each froxel from a rectangle the way `pbr.frag` lights a surface: range falloff from the nearest point of the rectangle and irradiance from its vector form factor (Lambert's edge sum with the same rational edge fit), per unit radiance intensity / area. The mean arrival direction F / |F| feeds the Henyey-Greenstein phase. Froxels behind the emitting face get nothing. `area_right` and `form_factor_edge` are copies of the `pbr.frag` functions, and `compile_shaders.py --check` fails when the bodies drift apart.
+- `LightComponent::volumetric` (point, spot and area; 0..4, default 1, saved only when it is not 1; "Volumetric" in the inspector) reaches `PointLight`, `SpotLight` and `AreaLight::volumetric`. The 64-byte `GpuLight` keeps its layout: the factor rides in the fraction of `spot.y` (type + 0.1 x factor, at most +0.4), below the 0.5 and 1.5 thresholds the shaders' type tests split on. 0 skips the light in the fog only; surface lighting is unchanged.
+
+**Consequences.** On lavapipe, a 4 x 1 m panel keeps 90 % of its centre glow 1.2 m to each side (the centre model lost about two thirds there), the fog 6 m off centre is 14 % of the centre, a factor of 0 leaves the image bit-identical to having no light, and a point light's glow drops at 0.5 and grows at 4 (154 and 255 against 211 in 8-bit red). Rectangle shadows in the fog still come from the centre (ADR-1367's six-tile shadow), the factor is not exposed to scripts yet, and the directional light keeps the environment's `volumetric_sun`.

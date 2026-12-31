@@ -106,6 +106,29 @@ vec3 spot_cookie(LocalLight l, vec3 p) {
     return mix(s / 12.92, pow((s + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), s)); // sRGB -> linear
 }
 
+// Rectangle lights (ADR-2419, issue #33). The same branchless basis and form-factor edge term as
+// pbr.frag's area_right / form_factor_edge: copies, kept identical (compile_shaders.py --check compares
+// the bodies), because the shader library compiles each stage from one file.
+vec3 area_right(vec3 n, float angle) {
+    float sgn = n.z >= 0.0 ? 1.0 : -1.0;
+    float a = -1.0 / (sgn + n.z);
+    float b = n.x * n.y * a;
+    vec3 t = vec3(1.0 + sgn * n.x * n.x * a, sgn * b, -sgn * n.x);
+    vec3 bt = vec3(b, sgn + n.y * n.y * a, -n.y);
+    return t * cos(angle) + bt * sin(angle);
+}
+vec3 form_factor_edge(vec3 a, vec3 b) {
+    float x = dot(a, b);
+    float y = abs(x);
+    float u = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+    float v = 3.4175940 + (4.1616724 + y) * y;
+    float t = u / v;
+    float theta_sin = x > 0.0 ? t : 0.5 * inversesqrt(max(1.0 - x * x, 1e-7)) - t;
+    return cross(a, b) * theta_sin;
+}
+// Per-light fog factor (LightComponent::volumetric): spot.y = type + 0.1 x volumetric (0..4).
+float light_volumetric(LocalLight l) { return (l.spot.y - floor(l.spot.y)) * 10.0; }
+
 float local_shadow(LocalLight l, vec3 Ld, vec3 p) {
     float slot = mod(l.spot.z + 0.5, 4096.0) - 0.5;
     if (u.local_shadow.w < 0.5 || slot < 0.5) return 1.0;
@@ -242,20 +265,50 @@ void main() {
             vec3 local = vec3(0.0);
             for (uint i = 0u; i < count; ++i) {
                 LocalLight l = local_lights[cluster_data[first + i]];
+                float vol = light_volumetric(l);
+                if (vol <= 0.0) continue;
                 vec3 to_light = l.position_range.xyz - p;
                 float dist = length(to_light);
-                float falloff = clamp(1.0 - pow(dist / l.position_range.w, 4.0), 0.0, 1.0);
-                float atten = falloff * falloff / (dist * dist + 1.0);
                 vec3 Ld = to_light / max(dist, 1e-4);
-                if (l.spot.y > 1.5) { // rectangle (ADR-0194): a one-sided Lambert emitter at its centre
-                    atten *= max(dot(-Ld, l.direction_cos_outer.xyz), 0.0);
-                } else if (l.spot.y > 0.5) {
-                    float cd = dot(-Ld, l.direction_cos_outer.xyz);
-                    float s = clamp((cd - l.direction_cos_outer.w) / max(l.spot.x - l.direction_cos_outer.w, 1e-4), 0.0, 1.0);
-                    atten *= s * s;
+                vec3 Lshadow = Ld;
+                float atten;
+                if (l.spot.y > 1.5) {
+                    // Rectangle (ADR-2419): as pbr.frag's rect_light, falloff from the nearest point of
+                    // the rectangle and irradiance from its vector form factor, per unit radiance
+                    // intensity / area. F / |F| is the mean direction the light arrives from.
+                    vec3 c = l.position_range.xyz;
+                    vec3 nl = normalize(l.direction_cos_outer.xyz);
+                    vec3 d = p - c;
+                    if (dot(d, nl) <= 1e-4) continue; // behind the emitting face
+                    vec3 ex = area_right(nl, l.direction_cos_outer.w);
+                    vec3 ey = cross(nl, ex);
+                    float hw = l.spot.x, hh = l.spot.w;
+                    vec2 q = clamp(vec2(dot(d, ex), dot(d, ey)), -vec2(hw, hh), vec2(hw, hh));
+                    float near_d = length(c + ex * q.x + ey * q.y - p);
+                    float falloff = clamp(1.0 - pow(near_d / l.position_range.w, 4.0), 0.0, 1.0);
+                    if (falloff <= 0.0) continue;
+                    vec3 v0 = normalize(c - ex * hw - ey * hh - p);
+                    vec3 v1 = normalize(c + ex * hw - ey * hh - p);
+                    vec3 v2 = normalize(c + ex * hw + ey * hh - p);
+                    vec3 v3 = normalize(c - ex * hw + ey * hh - p);
+                    vec3 F = 3.14159265 * (form_factor_edge(v0, v1) + form_factor_edge(v1, v2) + form_factor_edge(v2, v3) + form_factor_edge(v3, v0));
+                    if (dot(F, c - p) < 0.0) F = -F;
+                    float len = length(F);
+                    if (len <= 1e-7) continue;
+                    Ld = F / len;
+                    atten = falloff * falloff * len / (4.0 * hw * hh);
+                } else {
+                    float falloff = clamp(1.0 - pow(dist / l.position_range.w, 4.0), 0.0, 1.0);
+                    atten = falloff * falloff / (dist * dist + 1.0);
+                    if (l.spot.y > 0.5) {
+                        float cd = dot(-Ld, l.direction_cos_outer.xyz);
+                        float s = clamp((cd - l.direction_cos_outer.w) / max(l.spot.x - l.direction_cos_outer.w, 1e-4), 0.0, 1.0);
+                        atten *= s * s;
+                    }
                 }
+                atten *= vol;
                 if (atten <= 0.0) continue;
-                atten *= local_shadow(l, Ld, p);
+                atten *= local_shadow(l, Lshadow, p);
                 if (atten <= 0.0) continue;
                 vec3 tint = (l.spot.y > 0.5 && l.spot.y < 1.5) ? spot_cookie(l, p) : vec3(1.0);
                 local += l.color_intensity.rgb * tint * (l.color_intensity.w * atten * hg_phase(dot(Ld, dir), g_aniso));

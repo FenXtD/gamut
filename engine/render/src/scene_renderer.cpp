@@ -4828,12 +4828,16 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     };
     {
         const auto finite_or = [](float v, float d) { return std::isfinite(v) ? v : d; };
+        // ADR-2419: spot.y holds the light type (0 point, 1 spot, 2 rectangle) plus 0.1 x its fog
+        // factor (0..4), below the 0.5 the shaders' type tests split on; fog_inject.comp reads it back.
+        const auto fog_share = [&](float v) { return 0.1f * std::clamp(finite_or(v, 1.0f), 0.0f, 4.0f); };
         for (std::size_t i = 0; i < points_.size(); ++i) {
             const PointLight& pl = points_[i];
             GpuLight g{};
             g.position_range = Vec4(pl.position, std::max(finite_or(pl.range, 0.01f), 0.01f));
             g.color_intensity = rgb(pl.color, 1.0f, std::max(finite_or(pl.intensity, 0.0f), 0.0f));
             g.spot.x = std::clamp(finite_or(pl.radius, 0.0f), 0.0f, g.position_range.w);
+            g.spot.y = fog_share(pl.volumetric);
             if (point_shadow[i].first >= 0) {
                 g.spot.z = static_cast<float>(point_shadow[i].first + 1);
                 g.spot.w = point_shadow[i].second;
@@ -4858,7 +4862,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             g.position_range = Vec4(sl.position, std::max(finite_or(sl.range, 0.01f), 0.01f));
             g.color_intensity = rgb(sl.color, 1.0f, std::max(finite_or(sl.intensity, 0.0f), 0.0f));
             g.direction_cos_outer = Vec4(dir, std::cos(outer));
-            g.spot = {std::cos(inner), 1.0f, 0.0f, 0.0f};
+            g.spot = {std::cos(inner), 1.0f + fog_share(sl.volumetric), 0.0f, 0.0f};
             if (spot_shadow[i].first >= 0) {
                 g.spot.z = static_cast<float>(spot_shadow[i].first + 1);
                 g.spot.w = spot_shadow[i].second;
@@ -4881,7 +4885,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             g.direction_cos_outer = Vec4(dir, area_light_basis_angle(dir, al.right));
             const float hw = std::clamp(finite_or(al.width, 1.0f), 0.01f, 1000.0f) * 0.5f;
             const float hh = std::clamp(finite_or(al.height, 1.0f), 0.01f, 1000.0f) * 0.5f;
-            g.spot = {hw, 2.0f, 0.0f, hh};
+            g.spot = {hw, 2.0f + fog_share(al.volumetric), 0.0f, hh};
             // ADR-1367: z = first shadow cube tile + 1; the shader derives the texel angle from the atlas.
             if (const std::size_t ai = static_cast<std::size_t>(&al - areas_.data()); area_shadow[ai].first >= 0)
                 g.spot.z = static_cast<float>(area_shadow[ai].first + 1);

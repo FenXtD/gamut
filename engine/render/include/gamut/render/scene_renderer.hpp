@@ -283,6 +283,8 @@ struct PointLight {
     // Screen-space contact shadows towards the bulb (ADR-1501): ray length in metres, 0 = off. Up
     // to two point or spot lights per view get them (the nearest that ask, see RenderStats).
     float contact_shadow_length{0.0f};
+    // Share of the light that scatters in volumetric fog, 0..4 (ADR-2419); surfaces ignore it.
+    float volumetric{1.0f};
     // Light cookie (ADR-0201): key of an image registered with SceneRenderer::set_cookie, 0 = none.
     // The image wraps around the light as a latitude-longitude panorama: its centre column faces
     // `forward`, its left-to-right turns towards `right`, its top row points along
@@ -304,6 +306,7 @@ struct SpotLight {
     float outer_angle{0.5f};
     bool cast_shadows{false}; // one atlas tile; cones wider than 85 degrees stay unshadowed
     float contact_shadow_length{0.0f}; // ADR-1501, as PointLight::contact_shadow_length
+    float volumetric{1.0f};            // ADR-2419, as PointLight::volumetric
     // Light cookie (ADR-0195): key of an image registered with SceneRenderer::set_cookie, 0 = none.
     // The image is projected through the cone, its top along `up` = cross(right, direction), its
     // left-to-right along `right`; its colour multiplies the light (black blocks it).
@@ -328,6 +331,9 @@ struct AreaLight {
     // ADR-1367: real-time shadows from a cube of six local-shadow tiles at the rectangle's centre
     // (hard-edged like a point light's, softened by the PCF kernel; not the rectangle's penumbra).
     bool cast_shadows{false};
+    // ADR-2419, as PointLight::volumetric. Fog scatters the whole rectangle (its form factor), as
+    // surfaces are lit by it.
+    float volumetric{1.0f};
 };
 // Packs an area light's frame into GpuLight form: an angle around `direction` relative to the
 // branchless orthonormal basis of Duff et al. 2017 (the shader rebuilds `right` from it).

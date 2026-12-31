@@ -252,6 +252,7 @@ SerializerRegistry::SerializerRegistry() {
             if (l.type == LightComponent::Type::Directional && l.cookie_size != 10.0f) v.set("cookie_size", l.cookie_size);
             if (l.contact_shadow_length != 0.0f && (l.type == LightComponent::Type::Point || l.type == LightComponent::Type::Spot))
                 v.set("contact_shadow_length", l.contact_shadow_length);
+            if (l.volumetric != 1.0f && l.type != LightComponent::Type::Directional) v.set("volumetric", l.volumetric);
             if (!l.enabled) v.set("enabled", false);
             return v;
         },
@@ -273,6 +274,8 @@ SerializerRegistry::SerializerRegistry() {
             if (!(l.cookie_size > 0.0f)) return bad("Light.cookie_size");
             l.contact_shadow_length = v["contact_shadow_length"].as_float(l.contact_shadow_length);
             if (!(l.contact_shadow_length >= 0.0f && l.contact_shadow_length <= 1.0e4f)) return bad("Light.contact_shadow_length");
+            l.volumetric = v["volumetric"].as_float(1.0f);
+            if (!(l.volumetric >= 0.0f && l.volumetric <= 1.0e4f)) return bad("Light.volumetric");
             if (!(l.radius >= 0.0f) || !(l.width > 0.0f) || !(l.height > 0.0f)) return bad("Light radius/width/height");
             return {};
         });
