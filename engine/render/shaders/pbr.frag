@@ -171,6 +171,7 @@ layout(set = 3, binding = 0) uniform Lighting {
     vec4 hair_opacity;   // x on, y depth range (m), z end of layer 0 (m), w end of layer 1 (m)
     vec4 hair_layers;    // x depth over which the last layer fills (m), y receiver bias (m), z fibre opacity, w 1 / map size
     vec4 local_contact;  // ADR-1501: x, y light index + 1 whose contact shadow is u_ao's b, a (0 none)
+    vec4 hair_local;     // ADR-1928: x local hair tiles on, y sun map's share of the atlas width, w hair tile texel / local shadow texel
 } lighting;
 
 // Stochastic rounding to R11G11B10_FLOAT (compact HDR, ADR-0129). The result is exactly
@@ -926,6 +927,7 @@ float hair_fibres(vec3 world) {
     vec3 p = p4.xyz / p4.w;
     vec2 uv = p.xy * vec2(0.5, -0.5) + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || p.z > 1.0) return 0.0;
+    uv.x *= lighting.hair_local.y > 0.0 ? lighting.hair_local.y : 1.0; // ADR-1928: the sun map's part of the atlas
     float front = textureLod(u_hair_depth, uv, 0.0).r;
     float d = (p.z - front) * lighting.hair_opacity.y - lighting.hair_layers.y;
     if (d <= 0.0) return 0.0;
@@ -938,6 +940,41 @@ float hair_fibres(vec3 world) {
 #endif
 }
 float hair_transmittance(vec3 world) { return exp(-lighting.hair_layers.z * hair_fibres(world)); }
+
+// ADR-1928: the fibres between `world` and a local light, from its tile (`tile`, the cube face
+// chosen) in the right half of the deep opacity atlas, laid out as the local shadow atlas. The
+// tiles are perspective: distances come from the tile matrix (row 3 is the distance along the
+// light's axis; depth d = -p22 + p23 / distance). `texel` is a hair tile texel at the receiver (m).
+float hair_local_fibres(int tile, vec3 world, float texel) {
+#ifdef VX_HAIR_OPACITY
+    if (lighting.hair_local.x < 0.5) return 0.0;
+    LocalLight m = LOCAL_LIGHT(uint(lighting.local_shadow.z) + uint(tile));
+    mat4 M = mat4(m.position_range, m.color_intensity, m.direction_cos_outer, m.spot);
+    vec4 p4 = M * vec4(world, 1.0);
+    if (p4.w <= 1e-5) return 0.0;
+    vec3 p = p4.xyz / p4.w;
+    if (p.z >= 1.0 || p.z <= 0.0) return 0.0;
+    float n = lighting.local_shadow.y;
+    float scale = 1.0 / n;
+    vec2 origin = vec2(mod(float(tile), n), floor(float(tile) / n)) * scale;
+    float t = lighting.hair_layers.w; // a hair texel in local atlas uv: tiles are hair_res / n wide
+    vec2 q = clamp(p.xy, origin + vec2(t * 1.5), origin + vec2(scale - t * 1.5));
+    vec2 uv = vec2(1.0 - lighting.hair_local.y + lighting.hair_local.y * q.x, q.y);
+    float front = textureLod(u_hair_depth, uv, 0.0).r;
+    if (front >= 1.0) return 0.0;
+    vec4 r2 = vec4(M[0][2], M[1][2], M[2][2], M[3][2]), r3 = vec4(M[0][3], M[1][3], M[2][3], M[3][3]);
+    float p22 = -dot(r2.xyz, r3.xyz) / max(dot(r3.xyz, r3.xyz), 1e-12);
+    float p23 = r2.w + p22 * r3.w;
+    float d = p4.w - p23 / (front + p22) - max(0.002, 2.0 * texel);
+    if (d <= 0.0) return 0.0;
+    vec3 f = textureLod(u_hair_opacity, uv, 0.0).rgb;
+    float b0 = lighting.hair_opacity.z, b1 = lighting.hair_opacity.w;
+    return f.r * clamp(d / b0, 0.0, 1.0) + f.g * clamp((d - b0) / (b1 - b0), 0.0, 1.0) +
+           f.b * clamp((d - b1) / lighting.hair_layers.x, 0.0, 1.0);
+#else
+    return 0.0;
+#endif
+}
 
 float shadow_factor_cascades(vec3 N, vec3 L, float baked);
 float shadow_factor(vec3 N, vec3 L, float baked) {
@@ -1086,7 +1123,32 @@ vec3 sun_cookie(vec3 P) {
     return cookie_bilinear(uint(lighting.sun_cookie.x - 0.5), fract(uv), true, true);
 }
 
+// The light's shadow tile for direction Ld (the cube face chosen for points and rectangles), or -1.
+int local_shadow_tile(LocalLight l, vec3 Ld) {
+    float slot = mod(l.spot.z + 0.5, 4096.0) - 0.5;
+    if (lighting.local_shadow.w < 0.5 || slot < 0.5) return -1;
+    int tile = int(slot + 0.5) - 1;
+    if (l.spot.y < 0.5 || l.spot.y > 1.5) {
+        vec3 d = -Ld;
+        vec3 a = abs(d);
+        tile += (a.x >= a.y && a.x >= a.z) ? (d.x >= 0.0 ? 0 : 1) : (a.y >= a.z ? (d.y >= 0.0 ? 2 : 3) : (d.z >= 0.0 ? 4 : 5));
+    }
+    return tile;
+}
+
+float local_shadow_opaque(LocalLight l, vec3 Ld, float dist, vec3 N);
+// Local light visibility: the depth tile's opaque casters, then (ADR-1928) the hair in front, by
+// its fibre count from the light's deep opacity tile, as the sun does.
 float local_shadow(LocalLight l, vec3 Ld, float dist, vec3 N) {
+    float v = local_shadow_opaque(l, Ld, dist, N);
+    if (v <= 0.0 || lighting.hair_local.x < 0.5) return v;
+    int tile = local_shadow_tile(l, Ld);
+    if (tile < 0) return v;
+    float texel_angle = l.spot.y > 1.5 ? 2.0 * lighting.local_shadow.y * lighting.local_shadow.x : l.spot.w;
+    return v * exp(-lighting.hair_layers.z * hair_local_fibres(tile, v_world_pos + N * 0.002, dist * texel_angle * lighting.hair_local.w));
+}
+
+float local_shadow_opaque(LocalLight l, vec3 Ld, float dist, vec3 N) {
     float slot = mod(l.spot.z + 0.5, 4096.0) - 0.5;
     if (lighting.local_shadow.w < 0.5 || slot < 0.5) return 1.0;
     int tile = int(slot + 0.5) - 1;
@@ -1145,16 +1207,19 @@ float local_shadow_tap(int tile, vec3 pos) {
 // transmits by Beer-Lambert over its depth band, from opaque casters farther along. Three taps
 // instead of the 3x3 kernel of local_shadow.
 float hair_local_shadow(LocalLight l, vec3 Ld, float dist, float density) {
-    float slot = mod(l.spot.z + 0.5, 4096.0) - 0.5;
-    if (lighting.local_shadow.w < 0.5 || slot < 0.5) return 1.0;
-    int tile = int(slot + 0.5) - 1;
-    if (l.spot.y < 0.5) {
-        vec3 d = -Ld;
-        vec3 a = abs(d);
-        tile += (a.x >= a.y && a.x >= a.z) ? (d.x >= 0.0 ? 0 : 1) : (a.y >= a.z ? (d.y >= 0.0 ? 2 : 3) : (d.z >= 0.0 ? 4 : 5));
+    int tile = local_shadow_tile(l, Ld);
+    if (tile < 0) return 1.0;
+    // Metres per shadow texel here (a rectangle's cube faces span 2 / tile pixels, ADR-1367).
+    float texel = dist * (l.spot.y > 1.5 ? 2.0 * lighting.local_shadow.y * lighting.local_shadow.x : l.spot.w);
+    float reach = dist * 0.5; // never sample past the light
+    // ADR-1928: strands are not in the depth tiles but in the light's deep opacity tile: opaque
+    // casters from one tap just towards the light, the hair in front by its fibre count. Rectangle
+    // lights only shadow hair this way (with strands in the depth tiles they stay unshadowed).
+    if (l.spot.y > 1.5 && lighting.hair_local.x < 0.5) return 1.0;
+    if (lighting.hair_local.x > 0.5) {
+        float v = local_shadow_tap(tile, v_world_pos + Ld * min(max(0.002, 1.5 * texel), reach));
+        return v > 0.0 ? v * exp(-lighting.hair_layers.z * hair_local_fibres(tile, v_world_pos, texel * lighting.hair_local.w)) : v;
     }
-    float texel = dist * l.spot.w; // metres per shadow texel here
-    float reach = dist * 0.5;      // never sample past the light
     float d0 = min(max(0.002, 1.5 * texel), reach);
     float d1 = min(max(0.01, 3.0 * texel), reach), d2 = min(max(0.03, 6.0 * texel), reach);
     float v0 = local_shadow_tap(tile, v_world_pos + Ld * d0);
@@ -1455,7 +1520,7 @@ vec3 hair_lighting(vec3 albedo, float roughness, float occlusion, vec3 V) {
                 atten *= t * t;
             }
             if (atten <= 0.0) continue;
-            if (l.spot.y < 1.5) atten *= hair_local_shadow(l, Ld, dist, density);
+            atten *= hair_local_shadow(l, Ld, dist, density);
             if (atten <= 0.0) continue;
             vec3 radiance = l.color_intensity.rgb * l.color_intensity.w * atten;
             if (l.spot.y < 1.5) radiance *= local_cookie(l, v_world_pos);

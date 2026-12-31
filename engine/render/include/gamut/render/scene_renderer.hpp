@@ -1230,6 +1230,7 @@ struct SceneStats {
     std::uint32_t joints_uploaded{0};  // joint matrices in the per-frame palette
     std::uint32_t strand_deform_dispatches{0}, strand_deform_strands{0}; // groom strands from guides (ADR-0982)
     std::uint32_t hair_opacity_casters{0}; // strand draws in the hair deep opacity map (ADR-0986)
+    std::uint32_t hair_opacity_local_casters{0}; // strand draws in local lights' hair tiles, over all tiles (ADR-1928)
     std::uint32_t hair_blend_batches{0};   // strand batches drawn through the blended composite (ADR-0988)
     std::uint32_t particle_batches{0}; // visible particle batches (one draw each)
     std::uint32_t particles{0};        // particles drawn

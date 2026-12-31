@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: spot, point and rect lights shadow through hair by its fibre count (a deep opacity tile per local shadow tile), so skin and sets under hair get graded shadows instead of solid strand shadows (floor under dense hair keeps 41.5% of a spot's light instead of 9.7%), and hair under rect lights is shadowed (ADR-1928).
 - Groom: thinned strands widen to keep the hair's drawn area up to a pixel, and clump strands are narrowed to the strands' area, so mid-distance and far heads keep the close-up opacity (0.66 instead of 0.38 at a 200 px head; clumps 0.70 instead of 0.96 at 100 px) (ADR-1926).
 - MIMIC: fantasy skin colour (`look.fantasy`, `look.fantasy_color`) for orcs, aliens and other non-human characters, keeping all skin detail (ADR-1927).
 - Render: custom surface shaders first seen mid-game build their pipeline on a worker thread and draw with built-in PBR until ready, so the frame no longer stalls (lavapipe first frame 397 ms to 45 ms); on in interactive player runs (ADR-1653).

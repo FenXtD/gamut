@@ -18442,6 +18442,23 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1928: Deep opacity hair shadows for spot, point and rect lights
+
+**Status:** Accepted
+
+**Context:** Since ADR-1004 strands wrote solid depth into the local shadow atlas, and hair under a spot or point light took three taps toward the light to let near hair through. Every other receiver (skin, clothes, the floor) saw strands as opaque, so a sparse fringe cast a hard black shadow under a flashlight, and rectangle lights did not shadow hair at all. Gamut's sun already used a deep opacity map (fibre counts in three layers). Unreal shadows grooms from every light through a voxel density volume by default and lets important lights opt in to a per-light deep opacity shadow map in a shadow atlas ([Epic, groom scalability and performance](https://dev.epicgames.com/documentation/unreal-engine/groom-scalability-and-performance-with-unreal-engine?lang=en-US)); Lipp et al. shadow point lights on strand hair with deep opacity maps ([Deferred software rasterization for hair, 2026](https://arxiv.org/html/2607.04230)).
+
+**Decision:**
+- When any shadowed local light sees strands, the hair deep opacity atlas doubles in width. The left half keeps the sun map; the right half holds one tile per local shadow tile, laid out like the local shadow atlas (tile = `hair_opacity_resolution` / tiles per row), drawn with the light's own perspective matrix. `hair_opacity.frag` takes the perspective depth difference (from the projection's z terms) so its three layers stay in metres.
+- Strands leave the local depth tiles (`RenderStats::hair_opacity_local_casters` counts them). Every receiver's local shadow (`local_shadow`) multiplies the opaque lookup by exp(-0.7 n), n the fibres in front from the light's hair tile; hair under a local light takes one depth tap toward the light (for opaque casters) times the same transmittance, replacing ADR-1004's three-tap estimate. Rectangle lights (ADR-1367 cubes) use the same tiles, so hair under them is now shadowed.
+- No local hair, or `hair_opacity_map` off, or GLES: the atlas stays sun-sized and the ADR-1004 path runs unchanged.
+
+**Alternatives considered:** A voxel density volume around each groom (Unreal's default) handles every light with one structure but costs a 3D texture per groom and a ray march per lookup; tiles reuse the sun's code and the local atlas layout. Per-light separate maps would need a binding per light. Keeping strands in the depth tiles and only softening receivers loses the fibre count.
+
+**Evidence:** tests/render/gpu_strand_tests.cpp (lavapipe), new "gpu strands: spot, point and rect lights cast graded deep opacity hair shadows": a floor behind a hanging sheet, light added over the patch an opaque card shadows (about 1 060 px). Spot light: under sparse hair (100 strands, 1 mm) the floor keeps 95.8% of its light (82.1% before, with solid strand depth), under dense hair (400 strands, 4 mm) 41.5% (9.7% before), under the card 0.7% (unchanged). Point: 95.8% / 41.5% (81.7% / 9.8% before). Rect: 96.1% / 43.1% (no rect run before). The ADR-1004 test (hair behind 5 mm of hair under a spot) still passes: 1 616 118 against 1 589 800 alone, card 0. The test checks sparse > 90% and dense > 25%, which the old path fails. Cost: per shadowed local view that sees hair, strands draw twice into its hair tile (first depth, then fibre layers) instead of once into the depth tile, and one more depth + RGBA16F map of `hair_opacity_resolution`² exists (12 MiB at 1024). GPU time was not measured (the sandbox GPU is lavapipe, a software rasterizer).
+
+**Consequences:** Skin, clothes and the set under hair get soft, density-correct shadows from flashlights, lamps and softboxes, and hair behind hair transmits by its real fibre count rather than a fixed density. The fibre count is lower than an ideal opaque-fibre estimate for dense sheets (41.5% kept where exp(-0.7 x coverage) predicts about 25%), as for the sun map. Each local tile shares the hair map's resolution split by tiles per row, so many shadowed lights give each coarser hair tiles.
+
 ### ADR-1926: Strand LOD and clump strands keep the full groom's opacity
 
 **Status:** Accepted

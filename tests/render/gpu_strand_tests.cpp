@@ -15,6 +15,7 @@
 #include <cstring>
 #include <chrono>
 #include <map>
+#include <algorithm>
 #include <string>
 #include <thread>
 
@@ -383,6 +384,153 @@ TEST_CASE("gpu strands: hair under a shadowed spot light transmits through hair 
     CHECK(behind_card < alone / 4);
     ctx.destroy(chunk);
     ctx.destroy(card);
+}
+
+TEST_CASE("gpu strands: spot, point and rect lights cast graded deep opacity hair shadows (ADR-1928)") {
+    // A spot light high in front of a hanging sheet throws its shadow onto a floor behind it. The
+    // camera looks down at that floor from behind. Strands no longer write a solid local shadow:
+    // the floor under a sparse sheet keeps most of its light, under a dense sheet it keeps a
+    // fraction (fibres attenuate), and under an opaque card it is dark.
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    const SurfaceVertexStage* stage = r.strand_vertex_stage();
+    REQUIRE(stage != nullptr);
+    auto chunk = ctx.create_mesh(make_strand_chunk_mesh(9), "strand_chunk").value();
+    auto card = ctx.create_mesh(make_cube({0.3f, 0.3f, 0.005f}), "card").value();
+    auto floor = ctx.create_mesh(make_cube({1.5f, 0.01f, 1.5f}), "floor").value();
+    std::vector<math::Mat4> sparse_pal, dense_pal;
+    std::uint32_t sparse_chunks = 0, dense_chunks = 0;
+    hanging_sheet(100, 0.001f, sparse_pal, sparse_chunks);
+    hanging_sheet(400, 0.004f, dense_pal, dense_chunks);
+    enum class Caster { None, Sparse, Dense, Card };
+    const Camera3D cam = [] {
+        Camera3D c = Camera3D::look_at({0, 0.8f, -2.4f}, {0, -0.5f, -0.8f}, {0, 1, 0});
+        c.fov_y = math::radians(45.0f);
+        return c;
+    }();
+    std::uint32_t hair_casters = 0;
+    auto shot = [&](Caster caster, int type, bool light, const char* save) {
+        RenderSettings s = RenderSettings::preset(QualityTier::High);
+        s.taa = s.fxaa = s.bloom = s.ssao = s.auto_exposure = false;
+        s.render_scale = 1.0f;
+        s.occlusion_culling = false;
+        s.local_shadows = true;
+        r.set_settings(s);
+        DirectionalLight sun;
+        sun.intensity = 0.0f;
+        sun.shadows = false;
+        Environment env{};
+        env.sky_zenith = env.sky_horizon = env.ground = {0.02f, 0.02f, 0.02f, 1};
+        env.ambient_intensity = 0.05f;
+        r.begin(cam, sun, env);
+        const math::Vec3 lamp{0, 1.5f, 1.0f};
+        if (light && type == 2) {
+            AreaLight l;
+            l.position = lamp;
+            l.direction = math::normalize(math::Vec3{0, -0.5f, -0.8f} - lamp);
+            l.width = l.height = 0.1f;
+            l.intensity = 8.0f;
+            l.range = 6.0f;
+            l.cast_shadows = true;
+            r.add_area_light(l);
+        } else if (light && type == 1) {
+            PointLight l;
+            l.position = lamp;
+            l.intensity = 8.0f;
+            l.range = 6.0f;
+            l.cast_shadows = true;
+            r.add_point_light(l);
+        } else if (light) {
+            SpotLight l;
+            l.position = lamp;
+            l.direction = math::normalize(math::Vec3{0, -0.5f, -0.8f} - lamp);
+            l.intensity = 8.0f;
+            l.range = 6.0f;
+            l.inner_angle = 0.6f;
+            l.outer_angle = 0.75f;
+            l.cast_shadows = true;
+            r.add_spot_light(l);
+        }
+        Material g;
+        g.base_color = {0.8f, 0.8f, 0.8f, 1};
+        g.roughness = 0.9f;
+        r.submit(floor, g, math::Mat4::translation({0, -0.51f, -0.8f}));
+        Material m;
+        m.base_color = {1, 1, 1, 1};
+        m.roughness = 0.3f;
+        m.hair = true;
+        m.vertex_stage = stage;
+        const float pixel = 2.0f * std::tan(cam.fov_y * 0.5f) / static_cast<float>(H);
+        m.shader_params[0] = {1.0f, pixel, 0.002f, 0.0f};
+        const math::Aabb bounds{{-0.35f, -0.35f, -0.05f}, {0.35f, 0.35f, 0.1f}};
+        const std::uint32_t per = strand_chunk_matrices(9);
+        if (caster == Caster::Sparse || caster == Caster::Dense) {
+            const auto& pal = caster == Caster::Sparse ? sparse_pal : dense_pal;
+            const std::uint32_t chunks = caster == Caster::Sparse ? sparse_chunks : dense_chunks;
+            for (std::uint32_t c = 0; c < chunks; ++c)
+                r.submit_skinned(chunk, m, math::Mat4::identity(), std::span(pal).subspan(c * per, per), bounds, 1000 + c);
+        }
+        if (caster == Caster::Card) r.submit(card, g, math::Mat4::identity());
+        auto target = test::make_target(W, H);
+        auto cmd = dev.begin_commands();
+        REQUIRE(r.render(cmd, target, W, H, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        if (light) hair_casters = r.stats().hair_opacity_local_casters;
+        auto px = dev.read_texture(target).value();
+        test::save_output(save, W, H, px);
+        dev.destroy(target);
+        return px;
+    };
+    // The floor patch the card shadows (card-lit below a quarter of open-lit, floor rows only).
+    std::vector<std::uint8_t> mask(static_cast<std::size_t>(W) * H, 0);
+    auto lit = [&](const std::vector<std::uint8_t>& on, const std::vector<std::uint8_t>& off) {
+        long sum = 0;
+        for (std::size_t p = 0; p < mask.size(); ++p)
+            if (mask[p]) sum += std::max(0, lum(on, p * 4) - lum(off, p * 4));
+        return sum;
+    };
+    for (const int type : {0, 1, 2}) {
+        const char* kind = type == 0 ? "spot" : type == 1 ? "point" : "rect";
+        auto measure = [&](Caster c, const char* name) {
+            const std::string on = std::string("strands_local_dom_") + kind + "_" + name;
+            return lit(shot(c, type, true, on.c_str()), shot(c, type, false, (on + "_dark").c_str()));
+        };
+        const std::string base = std::string("strands_local_dom_") + kind;
+        const auto open_on = shot(Caster::None, type, true, (base + "_open").c_str());
+        const auto open_off = shot(Caster::None, type, false, (base + "_open_dark").c_str());
+        const auto card_on = shot(Caster::Card, type, true, (base + "_card").c_str());
+        const auto card_off = shot(Caster::Card, type, false, (base + "_card_dark").c_str());
+        std::size_t patch = 0;
+        for (std::size_t p = 0; p < mask.size(); ++p) {
+            const int o = lum(open_on, p * 4) - lum(open_off, p * 4), c = lum(card_on, p * 4) - lum(card_off, p * 4);
+            mask[p] = o > 30 && c * 4 < o && lum(card_off, p * 4) == lum(open_off, p * 4);
+            patch += mask[p];
+        }
+        MESSAGE(std::string(kind) << " shadow patch: " << patch << " pixels");
+        REQUIRE(patch > 100);
+        const long open = lit(open_on, open_off);
+        const long sparse = measure(Caster::Sparse, "sparse");
+        const std::uint32_t sparse_casters = hair_casters;
+        const long dense = measure(Caster::Dense, "dense");
+        const long opaque = lit(card_on, card_off);
+        MESSAGE(std::string(kind) << " light on the floor: open " << open << ", under sparse hair " << sparse << ", under dense hair " << dense
+                     << ", under a card " << opaque << " (hair casters " << sparse_casters << ")");
+        CHECK(open > 0);
+        CHECK(sparse_casters > 0);
+        // Solid strand depth shadows kept 82% (sparse) and 10% (dense) here.
+        CHECK(sparse > open * 9 / 10);
+        CHECK(dense > open / 4);
+        CHECK(dense < sparse * 3 / 4);
+        CHECK(dense > opaque);
+        CHECK(opaque < open / 4);
+    }
+    ctx.destroy(chunk);
+    ctx.destroy(card);
+    ctx.destroy(floor);
 }
 
 TEST_CASE("gpu strands: TAA and motion vectors draw moving strands (ADR-0369)") {

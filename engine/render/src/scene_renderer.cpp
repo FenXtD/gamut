@@ -262,6 +262,10 @@ struct LightingUniforms {
     Vec4 hair_opacity;     // x on, y depth range (m), z end of layer 0 (m), w end of layer 1 (m)
     Vec4 hair_layers;      // x last layer fill depth (m), y receiver bias (m), z fibre opacity, w 1 / map size
     Vec4 local_contact;    // ADR-1501: x, y kept light index + 1 shadowed by the occlusion target's b, a (0 none)
+    // ADR-1928: x 1 when local lights have hair tiles in the deep opacity atlas, y the sun map's
+    // share of the atlas width (0.5 with local tiles, else 1), z unused, w hair tile texel over
+    // local shadow tile texel
+    Vec4 hair_local;
 };
 struct MaterialUniforms {
     Vec4 base_color;
@@ -567,7 +571,7 @@ struct TaaUpscaleUniforms {
     Vec4 lock;       // as TaaUniforms::lock
     Vec4 ring;       // as TaaUniforms::ring
 };
-static_assert(sizeof(LightingUniforms) == 47 * 16 + 64 * 7);
+static_assert(sizeof(LightingUniforms) == 48 * 16 + 64 * 7);
 
 constexpr std::uint32_t kLuminanceSize = 64;
 // Fraction at the far end of each cascade's slice where pbr.frag dithers into the next cascade.
@@ -688,6 +692,8 @@ struct SceneRenderer::FrameScratch {
     std::vector<Batch> rain_batches;
     std::vector<const Draw*> hair_casters; // ADR-0986: strands in the hair deep opacity map
     std::vector<Batch> hair_batches;
+    std::vector<std::vector<const Draw*>> local_hair_casters; // ADR-1928: strands per local shadow view
+    std::vector<std::vector<Batch>> local_hair_batches;
     std::vector<DrawVisibility> visibility; // per draws_ entry, this frame
     std::vector<std::vector<Batch>> local_batches;
     std::vector<Vec4> occl_bounds;
@@ -716,6 +722,10 @@ struct SceneRenderer::FrameScratch {
         rain_batches.clear();
         hair_casters.clear();
         hair_batches.clear();
+        if (local_hair_casters.size() < local_views) local_hair_casters.resize(local_views);
+        for (auto& c : local_hair_casters) c.clear();
+        if (local_hair_batches.size() < local_views) local_hair_batches.resize(local_views);
+        for (auto& b : local_hair_batches) b.clear();
         if (local_batches.size() < local_views) local_batches.resize(local_views);
         for (auto& b : local_batches) b.clear();
         occl_bounds.clear();
@@ -3830,6 +3840,9 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         Mat4 view_proj; // rendering (tile viewport)
         Mat4 sample;    // world -> atlas uv and depth
         Frustum frustum;
+        Vec3 eye;              // ADR-1928: the light's position
+        float span{1.0f};      // 2 tan(fov / 2): the tile's width per metre of distance
+        float p22{0}, p23{0};  // projection terms: distance = p23 / (depth + p22)
     };
     std::vector<LocalShadowView> local_views;
     std::vector<std::pair<int, float>> point_shadow(points_.size(), {-1, 0.0f}), spot_shadow(spots_.size(), {-1, 0.0f}), area_shadow(areas_.size(), {-1, 0.0f});
@@ -3863,7 +3876,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         const float tile_scale = 1.0f / static_cast<float>(std::max(local_tiles_per_row, 1u));
         const auto add_view = [&](Vec3 eye, Vec3 dir, Vec3 up, float fov, float range) {
             const auto tile = static_cast<std::uint32_t>(local_views.size());
-            const Mat4 vp = Mat4::perspective(fov, 1.0f, std::max(0.05f, range * 0.005f), range) * Mat4::look_at(eye, eye + dir, up);
+            const Mat4 lproj = Mat4::perspective(fov, 1.0f, std::max(0.05f, range * 0.005f), range);
+            const Mat4 vp = lproj * Mat4::look_at(eye, eye + dir, up);
             // NDC -> atlas uv of this tile (y down), depth unchanged.
             const float ox = static_cast<float>(tile % local_tiles_per_row) * tile_scale;
             const float oy = static_cast<float>(tile / local_tiles_per_row) * tile_scale;
@@ -3871,7 +3885,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             bias.c[0].x = 0.5f * tile_scale;
             bias.c[1].y = -0.5f * tile_scale;
             bias.c[3] = {ox + 0.5f * tile_scale, oy + 0.5f * tile_scale, 0.0f, 1.0f};
-            local_views.push_back({vp, bias * vp, Frustum::from_matrix(vp)});
+            local_views.push_back({vp, bias * vp, Frustum::from_matrix(vp), eye, 2.0f * std::tan(0.5f * fov), lproj.c[2].z, lproj.c[3].z});
         };
         for (const Candidate& c : candidates) {
             const std::uint32_t need = c.kind == Kind::Spot ? 1u : 6u;
@@ -4504,6 +4518,25 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     }
     stats_.hair_opacity_casters = static_cast<std::uint32_t>(F.hair_casters.size());
     if (hair_dom) build_batches(F.hair_casters, false, F.hair_batches);
+    // ADR-1928: under spot, point and rectangle lights too, strands leave the depth tiles for
+    // tiles of their own in the deep opacity atlas (right half, laid out as the local shadow
+    // atlas), so hair behind hair transmits by its fibre count instead of going black.
+    bool hair_local = false;
+    if (!local_views.empty() && S.hair_opacity_map && strand_stage_ && dev.capabilities().backend != rhi::Backend::GLES &&
+        hair_opacity_pipeline()) {
+        const SurfaceVertexStage* strands = &*strand_stage_;
+        for (std::size_t v = 0; v < local_views.size(); ++v) {
+            std::erase_if(local_casters[v], [&](const Draw* d) {
+                if (!d->material->hair || d->material->vertex_stage != strands || !d->skinned) return false;
+                F.local_hair_casters[v].push_back(d);
+                return true;
+            });
+            if (F.local_hair_casters[v].empty()) continue;
+            build_batches(F.local_hair_casters[v], false, F.local_hair_batches[v]);
+            stats_.hair_opacity_local_casters += static_cast<std::uint32_t>(F.local_hair_casters[v].size());
+            hair_local = true;
+        }
+    }
     auto& shadow_batches = F.shadow_batches;
     for (std::uint32_t c = 0; c < cascade_count_; ++c) {
         sort_draws(casters[c], sort_scratch_, [c](const Draw& d, SortState& k) {
@@ -5558,6 +5591,10 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     lighting.hair_vp = hair_vp;
     lighting.hair_opacity = {hair_dom ? 1.0f : 0.0f, hair_range, 0.01f, 0.04f};
     lighting.hair_layers = {0.08f, std::max(0.002f, 2.0f * hair_texel), 0.7f, 1.0f / static_cast<float>(hair_res)};
+    // ADR-1928: local hair tiles are the local shadow tiles' grid in a hair_res square.
+    const std::uint32_t hair_tile = local_tiles_per_row ? std::max(hair_res / local_tiles_per_row, 1u) : hair_res;
+    lighting.hair_local = {hair_local ? 1.0f : 0.0f, hair_local ? 0.5f : 1.0f, 0.0f,
+                           static_cast<float>(S.local_shadow_tile) / static_cast<float>(hair_tile)};
     const bool volume_allowed = volume_baked_ ? S.baked_probes : S.irradiance_volumes;
     const IrradianceVolume* gi = volume_allowed && volume_ && volume_->texture() && volume_->valid_count() > 0 ? volume_ : nullptr;
     stats_.irradiance_probes = gi ? gi->valid_count() : 0;
@@ -6001,24 +6038,33 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     // coverage added to its layer. Strands are at least a texel wide here so the map has no holes;
     // coverage carries their true width.
     RGTexture hair_depth, hair_layers;
-    if (hair_dom) {
+    if (hair_dom || hair_local) {
+        // ADR-1928: with local hair tiles the atlas is twice as wide, the sun map on the left.
+        const std::uint32_t hair_width = hair_local ? 2u * hair_res : hair_res;
         rhi::TextureDesc hd;
         hd.format = depth_format_;
-        hd.width = hd.height = hair_res;
+        hd.width = hair_width;
+        hd.height = hair_res;
         hd.usage = rhi::TextureUsageDepthTarget | rhi::TextureUsageSampled;
         hair_depth = graph.create_texture("hair_opacity_depth", hd);
-        hair_layers = graph.create_texture("hair_opacity_layers", color_desc(rhi::Format::RGBA16_FLOAT, hair_res, hair_res));
-        const auto draw_hair = [&, hair_vp, hair_texel, hair_res](PassContext& ctx, rhi::PipelineHandle pipeline) {
-            const auto res = static_cast<float>(hair_res);
-            ctx.pass->set_viewport({0, 0, res, res, 0, 1});
-            ShadowUniforms su{hair_vp};
+        hair_layers = graph.create_texture("hair_opacity_layers", color_desc(rhi::Format::RGBA16_FLOAT, hair_width, hair_res));
+        struct HairOpacityUniforms {
+            Vec4 layers; // x depth range (m, orthographic), y end of layer 0 (m), z end of layer 1 (m)
+            Vec4 persp;  // ADR-1928: x 1 for a perspective tile, y p22, z p23 (distance = p23 / (depth + p22))
+        };
+        // One region: the strands of `batches` seen through `vp` into `viewport`, each strand at
+        // least `texel(draw)` metres wide so the map has no holes (coverage carries the true width).
+        const auto draw_region = [this](PassContext& ctx, rhi::PipelineHandle pipeline, const Mat4& vp, const rhi::Viewport& viewport,
+                                        const std::vector<Batch>& batches, const auto& texel) {
+            ctx.pass->set_viewport(viewport);
+            ShadowUniforms su{vp};
             ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 0, su);
             ctx.pass->bind_pipeline(pipeline);
-            for (const Batch& b : scratch_->hair_batches) {
+            for (const Batch& b : batches) {
                 const Draw* d = b.first;
                 VertexMaterialUniforms vu = vertex_material_uniforms(env_, shader_time_, motion_prev_time_, d->material->shader_params, true);
-                vu.params[0].z = hair_texel; // drawn width floor (m)
-                vu.params[0].w = 0.0f;       // no coverage floor: coverage is the fibre count
+                vu.params[0].z = texel(*d); // drawn width floor (m)
+                vu.params[0].w = 0.0f;      // no coverage floor: coverage is the fibre count
                 ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 1, vu);
                 ctx.pass->bind_storage_buffer(rhi::ShaderStage::Vertex, 0, palette_of(*d));
                 ctx.pass->bind_vertex_buffer(2, d->mesh->skin);
@@ -6028,20 +6074,51 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 draw_mesh_lod(*ctx.pass, *d->mesh, b.lod, b.instance_count, vg_full_runs_of(*d));
             }
         };
+        const auto draw_hair = [&, draw_region, hair_vp, hair_texel, hair_res, hair_tile, hair_dom, hair_range](
+                                   PassContext& ctx, rhi::PipelineHandle pipeline, bool layers) {
+            const auto res = static_cast<float>(hair_res);
+            if (hair_dom) {
+                if (layers) {
+                    const HairOpacityUniforms hu{{hair_range, 0.01f, 0.04f, 0.0f}, {}};
+                    ctx.cmd.push_uniforms(rhi::ShaderStage::Fragment, 0, hu);
+                }
+                draw_region(ctx, pipeline, hair_vp, {0, 0, res, res, 0, 1}, scratch_->hair_batches,
+                            [hair_texel](const Draw&) { return hair_texel; });
+            }
+            const auto tile = static_cast<float>(hair_tile);
+            for (std::size_t v = 0; v < local_views.size() && v < scratch_->local_hair_batches.size(); ++v) {
+                if (scratch_->local_hair_batches[v].empty()) continue;
+                const LocalShadowView& lv = local_views[v];
+                const auto t = static_cast<std::uint32_t>(v);
+                if (layers) {
+                    const HairOpacityUniforms hu{{1.0f, 0.01f, 0.04f, 0.0f}, {1.0f, lv.p22, lv.p23, 0.0f}};
+                    ctx.cmd.push_uniforms(rhi::ShaderStage::Fragment, 0, hu);
+                }
+                // A texel at the strands' nearest distance from the light.
+                const float texel_per_m = lv.span / tile;
+                draw_region(ctx, pipeline, lv.view_proj,
+                            {res + static_cast<float>(t % local_tiles_per_row) * tile,
+                             static_cast<float>(t / local_tiles_per_row) * tile, tile, tile, 0, 1},
+                            scratch_->local_hair_batches[v], [&lv, texel_per_m](const Draw& d) {
+                                const Aabb b = d.culling_bounds();
+                                const Vec3 c = (b.min + b.max) * 0.5f;
+                                const float r = length(b.max - b.min) * 0.5f;
+                                return std::max(length(c - lv.eye) - r, 0.05f) * texel_per_m;
+                            });
+            }
+        };
         graph.add_pass(
             "hair_opacity_depth", [&](PassBuilder& b) { b.write_depth(hair_depth, rhi::LoadOp::Clear, 1.0f); },
-            [&, draw_hair](PassContext& ctx) { draw_hair(ctx, surface_shadow_pipeline(*strand_stage_, true, false)); });
+            [&, draw_hair](PassContext& ctx) { draw_hair(ctx, surface_shadow_pipeline(*strand_stage_, true, false), false); });
         graph.add_pass(
             "hair_opacity",
             [&](PassBuilder& b) {
                 b.read(hair_depth);
                 b.write_color(hair_layers, rhi::LoadOp::Clear, {0, 0, 0, 0});
             },
-            [&, draw_hair, hair_range](PassContext& ctx) {
-                const Vec4 layers{hair_range, 0.01f, 0.04f, 0.0f};
-                ctx.cmd.push_uniforms(rhi::ShaderStage::Fragment, 0, layers);
+            [&, draw_hair](PassContext& ctx) {
                 ctx.pass->bind_texture(rhi::ShaderStage::Fragment, 0, ctx.texture(hair_depth), ctx_.nearest_clamp());
-                draw_hair(ctx, hair_opacity_pipeline_);
+                draw_hair(ctx, hair_opacity_pipeline_, true);
             });
     }
 

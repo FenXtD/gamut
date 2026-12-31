@@ -11,11 +11,15 @@ layout(location = 1) in float v_coverage;
 layout(set = 2, binding = 0) uniform sampler2D u_front; // first hair depth (0..1, linear: orthographic)
 layout(set = 3, binding = 0) uniform HairOpacity {
     vec4 layers; // x depth range of the map (m), y end of layer 0 (m), z end of layer 1 (m)
+    // ADR-1928: local lights' tiles are perspective: x 1, and the depth d of a point at distance
+    // w along the light's axis is -y + z / w, so w = z / (d + y).
+    vec4 persp;
 } u;
 layout(location = 0) out vec4 o_layers;
 void main() {
     float front = texelFetch(u_front, ivec2(gl_FragCoord.xy), 0).r;
-    float d = max(gl_FragCoord.z - front, 0.0) * u.layers.x;
+    float d = u.persp.x > 0.5 ? max(u.persp.z / (gl_FragCoord.z + u.persp.y) - u.persp.z / (front + u.persp.y), 0.0)
+                              : max(gl_FragCoord.z - front, 0.0) * u.layers.x;
     float c = clamp(v_coverage, 0.0, 1.0);
     // Additive blending multiplies rgb by alpha: alpha 1 adds the layers as they are.
     o_layers = vec4(d < u.layers.y ? c : 0.0, d >= u.layers.y && d < u.layers.z ? c : 0.0, d >= u.layers.z ? c : 0.0, 1.0);
