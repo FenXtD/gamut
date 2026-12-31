@@ -19343,6 +19343,22 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** Imported grooms draw as authored and move with the simulated guides, as in RE ENGINE and Frostbite. The cost is one rotation per guide knot per frame plus about four times a cooked strand's per-point cost, on the CPU. Not covered yet: the GPU deform shader for authored strands, a binding asset that fits one groom to several heads by mesh correspondence rather than the nearest scalp point, and Alembic time samples beyond the first.
 
+### ADR-2305: Grooms fit to other heads through a radial basis deformation fitted to the two meshes
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** A `.vgroom` binds to one head: a Groom component moves each guide root to the nearest point of its head or mesh (ADR-1929), so a groom made for one character sits wrongly on a wider, narrower or longer skull, and its volume does not follow the new shape. Unreal's groom binding asset transfers a groom from a source skeletal mesh to a target one, using radial basis function interpolation when they differ ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)). MetaHuman grooms fit every MetaHuman head this way, because the heads share one topology.
+
+**Decision.**
+- `SpaceFit` is a biharmonic radial basis function interpolation (kernel |r|) with an affine part, solved densely in double precision through up to `samples` (default 256, at most 2048) correspondences picked by farthest-point sampling. With no smoothing it passes through its centres exactly and reproduces any affine map, so a moved or uniformly scaled head moves the groom exactly. The polar decomposition of its analytic Jacobian (Higham's iteration) gives the local rotation.
+- `fit_groom(groom, source, target)` pairs vertex with vertex when the two surfaces share topology (equal vertex counts and identical triangle lists). Otherwise it needs at least four landmark pairs that are not all on one plane, and errors without them.
+- Each guide and authored strand (ADR-2304) is mapped point by point. Its root goes to the target. With shared topology it takes the same triangle and barycentric point, keeping any lift off the source surface (turned by the local rotation). Otherwise it goes to the closest point of the target surface, found exactly through a uniform triangle grid. Every segment then gets its rest length back along its mapped direction (`keep_length`, on by default), so hair keeps its length on a bigger head while its volume follows the head's shape.
+- Guide normals turn with the local rotation; guide triangles and barycentrics name the target triangle. Cooked strands ride on their guides unchanged, authored strands are rebound, and rig joints move with the map and turn with its rotation.
+
+**Alternatives considered.** Nearest-point re-rooting alone (the ADR-1929 bind: the shape does not follow a different skull). Per-root rigid transforms from the triangle frames (exact at the roots, but strands from neighbouring triangles diverge, and the hair volume does not widen with the head). Gaussian kernels (need a radius per head; the biharmonic kernel has no parameter and minimises bending energy). Mapping without restoring lengths (a 15 % wider head would give 15 % longer hair).
+
+**Consequences.** One groom can be carried onto any head of the same topology, or onto another mesh through landmarks. In the tests a rigid move is reproduced to 2.2 um, root lift is kept to 0.01 um on a reshaped head, roots land within 0.02 um of a remeshed target, and lengths are kept to 0.00004 %. Not covered yet: a Groom component or Studio field naming the source mesh, so fitting is a library call (`gamut/groom/fit.hpp`), and automatic landmarks for heads of different topology.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).
