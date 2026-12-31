@@ -187,6 +187,218 @@ scorecard says; the tasks filed here are sized to run beside it, not ahead of it
 | T-026 | Gameplay (graph owner to confirm) | Reusable functions in material graphs | Full | Godot 4.8 node groups; removes copy-paste across materials |
 | T-027 | Gameplay | OS screen-reader bridge through AccessKit | Full for tree building; Partial for the Orca check | Unity 6.3 and Godot 4.5 both have it |
 
+## Implementation briefs for open tasks (2026-12-31)
+
+Each brief gives acceptance criteria the owner can test in the sandbox and the reference designs to
+build from. The owner decides the design and records it in an ADR; these are inputs, not decisions.
+
+### T-016 Network fundamentals (Lead)
+
+Gamut today (`engine/net/src/session.cpp`): clients send sequence-numbered input frames (four
+repeated per packet), the server acknowledges the last applied sequence, and `reconcile()` compares
+the server's position with the predicted position for that input. The error is either snapped or
+blended away (`correction_rate`, `snap_distance`). Only the position is corrected and the pending
+inputs are not re-simulated, so a mispredicted velocity, state or animation stays wrong until the
+next snapshot. Remote entities are interpolated 100 ms behind, and hit tests rewind up to 250 ms.
+
+How the others do it:
+- Unity Netcode for Entities: inputs are `ICommandData` stamped with the tick they must run on,
+  sent as a continuous command stream, one packet per server tick, carrying the snapshot ack
+  ([command stream](https://docs.unity3d.com/Packages/com.unity.netcode@6.7/manual/command-stream.html),
+  [ICommandData](https://docs.unity3d.com/Packages/com.unity.netcode@6.7/api/Unity.NetCode.ICommandData.html)).
+  When a snapshot arrives the client applies it to every predicted entity, then re-runs
+  `PredictedSimulationSystemGroup` from the oldest applied tick to the target tick. That is about
+  22 ticks of re-simulation at 300 ms, so systems must skip entities that do not need it
+  (`Simulate` tag). The server runs the group exactly once per tick
+  ([prediction](https://docs.unity3d.com/Packages/com.unity.netcode@1.0/manual/prediction.html)).
+  Remote ghosts interpolate between two known snapshots behind an interpolation delay
+  ([interpolation](https://docs.unity3d.com/Packages/com.unity.netcode@1.3/manual/interpolation.html)).
+- Unreal Mover and Network Prediction (Experimental): the server and clients share a simulation
+  timeline, and clients run slightly ahead. Clients send only inputs for a specific simulation
+  frame, the server buffers them until that frame and broadcasts the resulting state, and each
+  client decides whether to roll back and re-simulate. State cannot be modified from outside the
+  simulation; changes go through modes and effects on the next tick. Input from several render
+  frames is merged into one tick's command
+  ([Mover vs CMC](https://dev.epicgames.com/documentation/unreal-engine/comparing-mover-and-character-movement-component-in-unreal-engine?lang=en-US)).
+  The plugin offers Fixed and Independent ticking policies
+  ([ENetworkPredictionTickingPolicy](https://dev.epicgames.com/documentation/unreal-engine/API/Plugins/NetworkPrediction/ENetworkPredictionTickingPolicy?lang=en-US)).
+  Iris is the replication layer under it, not a prediction system. Game code marks state dirty
+  (push model), and each send quantizes dirty state, updates filtering and priority, and schedules
+  objects by priority and dependencies
+  ([Introduction to Iris](https://dev.epicgames.com/documentation/unreal-engine/introduction-to-iris-in-unreal-engine?lang=en-US)).
+  The UE 5.8 release notes list Iris as production-ready, but the 5.9 manual page still carries an
+  Experimental banner.
+- Godot: the high-level multiplayer API replicates through the SceneTree and RPCs, and its manual
+  recommends server authority ([High-level multiplayer](https://docs.godotengine.org/en/latest/tutorials/networking/high_level_multiplayer.html)).
+  There is no built-in rollback. The community addon netfox adds tick-based rollback, but it cannot
+  step Godot physics manually, so rigid bodies do not work with rollback
+  ([netfox caveats](https://foxssake.github.io/netfox/latest/netfox/tutorials/rollback-caveats/)).
+- Classic references: Valve's input prediction re-simulates all commands after a mismatch, and its
+  lag compensation and interpolation are the ones Gamut already follows
+  ([Source Multiplayer Networking](https://developer.valvesoftware.com/wiki/Source_Multiplayer_Networking),
+  [Prediction](https://developer.valvesoftware.com/wiki/Prediction/en)). Overwatch runs ECS
+  rollback with tick-stamped commands and an adaptive client lead
+  ([GDC 2017](https://www.gdcvault.com/play/1024001/-Overwatch-Gameplay-Architecture-and)). Glenn
+  Fiedler's series compares lockstep, snapshot interpolation and state synchronization
+  ([Gaffer on Games](https://gafferongames.com/categories/networked-physics/)).
+
+Recommended design:
+1. One fixed simulation tick shared by server and client (keep 60 Hz), numbered from session start.
+   Input frames carry the tick they target instead of a free sequence number. Several render
+   frames sampled into one tick are merged the way Mover does it: buttons OR-ed, axes taken from
+   the last sample.
+2. The client runs ahead of the server by about RTT/2 plus a jitter margin of one or two ticks. It
+   adjusts the lead by slightly speeding up or slowing its tick, based on the server's report of
+   how early or late each input arrived. Gamut already counts `input_holds` and `input_merges`,
+   which can drive this.
+3. Rollback and replay: keep a ring of predicted state per tick for the predicted entities, sized
+   for the maximum rewind. When a snapshot for tick T arrives, compare full predicted state at T,
+   not only position. On a mismatch, restore the server state at T, re-run the prediction systems
+   for T+1 to now with the stored inputs, then blend the visual error away (keep
+   `correction_rate` for rendering only). Mark entities that need re-simulation, as Unity's
+   `Simulate` tag does.
+4. Make the predicted state explicit: a component flag or registry of predicted components, so
+   scripts cannot change predicted state outside the tick (the Mover rule).
+5. Physics: Jolt can step on demand, so predicted characters can be re-simulated, which is the
+   step Godot cannot take. Limit replay to character controllers at first and document that
+   rigid-body prediction is out of scope.
+
+Acceptance criteria (all can run in the sandbox):
+- A deterministic test drives a client with a known input script through a loss, delay and
+  reorder proxy (100 ms ± 30 ms, 5 % loss). After each snapshot the client's predicted full state
+  at the acked tick equals the server's within tolerance.
+- A forced mismatch test (server-side impulse the client cannot predict): the client rolls back,
+  replays the stored inputs, and converges within one RTT. A counter records replayed ticks.
+- Replay cost is bounded: at 300 ms RTT, re-simulation stays at 18 to 22 ticks per snapshot, and
+  its time is reported in the diagnostics.
+- The 30-minute real-socket soak from X6 passes with no unbounded growth in the input or history
+  buffers.
+- Dual-stack: the server binds IPv6 with IPv4 mapped where available (as UE 5.9 now does), with a
+  loopback test for both families.
+
+### T-013 GPU-driven rendering (Render)
+
+Gamut today: `occlusion_culling` builds a Hi-Z pyramid from the depth pre-pass and tests every
+opaque main-pass instance in compute, and survivors are drawn with indirect draws. Shadow passes are
+still culled on the CPU, and instance data is uploaded each frame.
+
+Constraint: SDL_GPU's `SDL_DrawGPUIndexedPrimitivesIndirect` takes a CPU-side `draw_count`, and it
+has no GPU count buffer ([SDL wiki](https://wiki.libsdl.org/SDL3/SDL_DrawGPUIndexedPrimitivesIndirect)).
+Culled draws must therefore keep their slot with `instance_count = 0`, or be compacted into a buffer
+whose count the CPU fixes in advance as an upper bound. Zeroed slots are the simpler choice and
+match what WebGPU-class APIs force on Bevy.
+
+References:
+- Haar and Aaltonen, "GPU-Driven Rendering Pipelines", SIGGRAPH 2015: a persistent instance and
+  cluster buffer, per-view culling in compute, and occlusion depth from the best occluders
+  ([slides](https://advances.realtimerendering.com/s2015/aaltonenhaar_siggraph2015_combined_final_footer_220dpi.pdf)).
+- Wihlidal, "Optimizing the Graphics Pipeline with Compute", GDC 2016: compute culling and
+  compaction feeding indirect draws ([project page](https://www.wihlidal.com/projects/fb-gdc16/)).
+- Bevy 0.16 made indirect GPU culling the default and added two-phase occlusion culling
+  ([Bevy 0.16](https://bevy.org/news/bevy-0-16/), [0.15 to 0.16 migration](https://bevy.org/learn/migration-guides/0-15-to-0-16/)).
+  Bevy 0.19 reports `many_cubes` falling from 49.47 ms to 18.77 ms ([Bevy 0.19](https://bevy.org/news/bevy-0-19/)).
+
+Acceptance criteria:
+- A persistent GPU scene buffer: instance transforms, bounds and material indices are uploaded
+  only when they change (a dirty-range upload). A counter test shows that a static scene uploads
+  zero instance bytes after the first frame.
+- Shadow cascades and local-light shadow views are culled in compute against each view's frustum,
+  with one indirect buffer per view. An image comparison shows shadows identical to CPU culling
+  (FLIP 0 or within the existing threshold) on lavapipe.
+- A CI counter budget for the 3D template records CPU draw calls submitted and instances drawn
+  per pass, with culling on and off, and fails if CPU submissions per shadow view rise.
+- A `many_cubes`-style stress scene (matching the size of Bevy's example) records
+  CPU frame time on lavapipe in Release, so the result is comparable with Bevy's published
+  numbers on the same axis (CPU submission).
+
+### T-021 Upscaler interface and FSR 2.2 (Render)
+
+Gamut today: TAAU with jitter, reversed-Z where available (ADR-1652), motion vectors and a
+thin-feature lock (ADR-0148), plus the Catmull-Rom and RCAS spatial path (ADR-0066).
+
+References:
+- Unity 6.7's Upscaling Framework: one `IUpscaler` interface in SRP Core and an ordered Upscaler
+  Priority list. At run time the first upscaler the device supports is used, and the list should
+  end with one that runs everywhere
+  ([Unity post](https://discussions.unity.com/t/upscaling-improvements-a-new-framework-and-more-upscalers-than-ever/1743195),
+  [New in Unity 6.7](https://docs.unity.com/en-us/engine/6000.7/manual/whats-new/unity67)).
+  Upscalers have string IDs such as `unity.stp` and `amd.fsr2`
+  ([runtime switching](https://docs.unity.com/en-us/engine/6000.7/manual/cameras/urp/change-resolution-scale-urp/upscaling-change-at-runtime)).
+- FSR 2.2.1, MIT ([FidelityFX-FSR2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2)):
+  - Inputs: colour, depth, motion vectors and an optional R8 reactive mask at render resolution,
+    plus a 1×1 exposure texture (or auto exposure).
+  - Motion vectors must not be jittered, and they point from the current pixel to its previous
+    position in `[-size, size]`.
+  - Use an inverted, infinite depth buffer where possible, and set flags for others.
+  - Jitter uses Halton(2,3) with a phase count from `ffxFsr2GetJitterPhaseCount`.
+  - Mip bias is `log2(render/display) - 1`: -1.58 at Quality 1.5×, -2.0 at Performance 2×.
+  - Set `reset` on camera cuts and pass the frame time in milliseconds.
+  - FSR 2 replaces TAA.
+  - It needs typed UAV loads and `R16G16B16A16_UNORM` storage.
+  - Passes: luminance pyramid, reconstruct and dilate, depth clip, locks, reproject and
+    accumulate, RCAS.
+- Godot ported FSR 2.2 onto its own RenderingDevice abstraction rather than a vendor backend
+  ([Godot rendering architecture](https://docs.godotengine.org/en/4.8/engine_details/architecture/internal_rendering_architecture.html)).
+  This is the closest model for an SDL_GPU port.
+
+Acceptance criteria:
+- Step 1 (interface): an `Upscaler` interface with an ID, a capability query, a jitter sequence,
+  a mip-bias rule, and a dispatch call that takes the inputs above. TAAU, spatial and none are
+  wrapped behind it. A project setting holds an ordered list. A test forces a capability to fail
+  and checks that the next entry is chosen, and that the last entry always works, including on
+  GLES.
+- Step 2 (FSR 2.2): FSR 2.2's GLSL compute passes run behind the interface on Vulkan via lavapipe,
+  with the MIT notice and a THIRD_PARTY entry. On a device without the needed storage formats, it
+  falls back to the next entry and logs why.
+- Quality: FLIP-scored scenes for ghosting (a thin object moving over a high-contrast background),
+  disocclusion (a camera orbit revealing hidden geometry) and a camera cut with `reset`. FSR 2.2
+  at 1.5× must score no worse than TAAU at the same scale. The results are recorded in the ADR.
+- Mip bias and jitter follow the FSR rules above, with unit tests for the phase count and bias at
+  1.5×, 1.7×, 2× and 3×.
+
+### Short criteria for the other filed tasks
+
+- T-018 HDR output: choose `HDR10_ST2084` or `HDR_EXTENDED_LINEAR` only when
+  `SDL_WindowSupportsGPUSwapchainComposition` says so
+  ([SDL wiki](https://wiki.libsdl.org/SDL3/SDL_GPUSwapchainComposition)), otherwise SDR. Settings
+  are paper-white nits and peak nits. Readback tests on an offscreen target check the PQ encode
+  against reference values, and scRGB uses linear values where 1.0 means 80 nits, per
+  [Microsoft's Advanced Color guide](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range).
+  UI is composited at paper white. A physical HDR monitor check goes to HARDWARE_VALIDATION.
+- T-019 `gamut mcp`: the stdio transport (JSON-RPC, one message per line on stdin and stdout,
+  logs on stderr) per the [MCP stdio spec](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio).
+  Tools map one to one onto existing CLI verbs, with JSON schemas. Tests drive `initialize`,
+  `tools/list` and one call per tool against a temp project. Write operations need a flag
+  (read-only by default).
+- T-020 schedule shuffle: a seed from an environment variable or test flag permutes systems that
+  have no declared order within each stage; the seed is printed on failure. A test with two
+  systems that hide an order dependency fails under some seed and passes once the order is
+  declared ([Bevy 0.20](https://bevy.org/news/bevy-0-20/)). Core will take it after T-010 and T-011.
+- T-022 multi-bounce AO: apply the GTAO multi-bounce fit from Jimenez et al.
+  ([Activision tech memo](https://www.activision.com/cdn/research/PracticalRealtimeStrategiesTRfinal.pdf))
+  to SSAO and AO maps, using the surface albedo. It is a project setting, with a reference image
+  and a test that it is a no-op at albedo 0 and brightens occlusion as albedo rises.
+- T-023 export size report: JSON plus a readable table next to the manifest, giving bytes per
+  asset, per type and per texture variant, the largest N items, and a diff against the previous
+  export. Modelled on Unity's build history and Build Analysis
+  ([Unity 6.6 build history](https://docs.unity.com/en-us/engine/6000.6/manual/building-and-publishing/build-analyze-builds/build-history-file-reference)).
+  A test checks that the totals match the files on disk.
+- T-024 theme sounds: theme entries per control event (hover, press, focus, toggle, tab change),
+  overrides per widget, and a mute option in accessibility settings. Tests use a fake audio sink
+  to check which events fire.
+- T-025 Steam profile: generate `app_build` and `depot_build` VDF scripts from `export.json`, as
+  described in [Uploading to Steam](https://partner.steamgames.com/doc/sdk/uploading). The dry
+  run checks paths, depot mappings and exclusions without credentials. The upload command is
+  printed, never run, unless the user asks.
+- T-026 material functions: reuse the ADR-0269 function model in the material domain. Each
+  function is emitted once as a GLSL helper. Recursion is refused, because GLSL has none. Tests
+  cover compile, reuse in two materials and a reference image.
+- T-027 screen-reader bridge: build an AccessKit tree from `UiAccessible` (role, name, value,
+  focus, actions) and push incremental updates on focus change. Tests use AccessKit's tree data
+  without a screen reader. A manual or CI check with Orca under AT-SPI is recorded as Partial
+  ([accesskit-c](https://github.com/AccessKit/accesskit-c)). An ADR covers the prebuilt Rust
+  library dependency.
+
 ## Where Gamut is ahead or at parity
 
 - Motion matching, full-body IK work, strand hair and traffic are built in; Unity and Godot ship none of these as core features.
@@ -195,6 +407,8 @@ scorecard says; the tasks filed here are sized to run beside it, not ahead of it
 
 ## Open questions
 
+- Lanes (council/README.md, 01668c5f): AI and traffic belong to Physics/Anim, world streaming, procgen and terrain to Core, and engine/graph to Gameplay. Research notes on those rows go to the new owners.
+
 - Resolved 2026-12-31: material graphs have no subgraphs (filed T-026). AccessKit is the right base for the screen-reader bridge, as Godot chose (filed T-027). Adding it pulls in a prebuilt Rust library, so it needs an ADR and a dependency entry.
 - Who owns `engine/graph`? Visual scripting sits with gameplay; material graphs feed render.
 - Is SDL3's OpenXR path for SDL_GPU mature enough for R-06-style XR work?
@@ -202,4 +416,5 @@ scorecard says; the tasks filed here are sized to run beside it, not ahead of it
 
 ## Change log
 
+- 2026-12-31: implementation briefs with acceptance criteria and references for T-013, T-016, T-021 and T-018 to T-027.
 - 2026-12-31: T-017 first full pass against UE 5.9, Unity 6.6 and 6.7 LTS, Godot 4.8 and Bevy 0.20. Filed T-018 to T-025, then T-026 and T-027 after checking the material graph code and AccessKit.
