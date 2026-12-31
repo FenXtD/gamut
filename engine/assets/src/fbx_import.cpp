@@ -336,9 +336,9 @@ private:
         const float opacity = std::clamp(real(pbr.opacity, 1.0f), 0.0f, 1.0f);
         const ufbx_texture* opacity_tex = map_texture(pbr.opacity);
         if (opacity < 1.0f || opacity_tex) {
-            out.alpha_cutoff = 0.5f;
             out.base_color.a = opacity;
-            warn(out.name + ": transparency is rendered as alpha-tested (cutoff 0.5)");
+            if (settings_.blend_as == "alpha_test") out.alpha_cutoff = 0.5f;
+            else out.blend = MaterialBlendMode::Alpha; // ADR-2413
         }
         out.metallic = std::clamp(real(pbr.metalness, 0.0f), 0.0f, 1.0f);
         float roughness = real(pbr.roughness, 0.5f);

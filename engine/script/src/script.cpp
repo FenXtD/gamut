@@ -102,6 +102,8 @@ void open_gamut_libs(lua_State* L) {
                                 {"hurt", entity_hurt},
                                 {"talk", entity_talk},
                                 {"interact", entity_interact},
+                                {"set_look", entity_set_look},
+                                {"look", entity_look},
                                 {"interact_focus", entity_interact_focus},
                                 {"interactable_state", entity_interactable_state},
                                 {"is_talking", entity_is_talking},
@@ -274,7 +276,7 @@ void open_gamut_libs(lua_State* L) {
                                   {"gamepad_axis", input_gamepad_axis},
                                   {nullptr, nullptr}};
     register_lib(L, "input", input_fns);
-    const luaL_Reg game_fns[] = {{"add_score", game_add_score}, {"score", game_score}, {"win", game_win}, {"lose", game_lose}, {"quit", game_quit}, {nullptr, nullptr}};
+    const luaL_Reg game_fns[] = {{"add_score", game_add_score}, {"score", game_score}, {"win", game_win}, {"lose", game_lose}, {"quit", game_quit}, {"set_paused", game_set_paused}, {"paused", game_paused}, {nullptr, nullptr}};
     register_lib(L, "game", game_fns);
     const luaL_Reg graphics_fns[] = {{"quality", graphics_quality},         {"set_quality", graphics_set_quality},
                                      {"render_scale", graphics_render_scale}, {"set_render_scale", graphics_set_render_scale},
@@ -288,6 +290,10 @@ void open_gamut_libs(lua_State* L) {
                                  {"now", time_now},
                                  {"frame", time_frame},
                                  {"fixed_delta", time_fixed_delta},
+                                 {"scale", time_scale},
+                                 {"set_scale", time_set_scale},
+                                 {"real_delta", time_real_delta},
+                                 {"real_now", time_real_now},
                                  {nullptr, nullptr}};
     register_lib(L, "time", time_fns);
     const luaL_Reg events_fns[] = {{"emit", events_emit}, {nullptr, nullptr}};
@@ -614,6 +620,32 @@ void ScriptHost::pre_update(scene::Scene& scene, const gameplay::InputSource* in
     h.input = input;
     h.default_input = input;
     behaviours_pause(h, scene);
+}
+
+void ScriptHost::paused_update(scene::Scene& scene, const gameplay::FrameTime& time, const gameplay::InputSource* input) {
+    if (!gameplay::game_paused(scene)) return;
+    GAMUT_PROFILE_SCOPE("script.paused_update");
+    Impl& h = *impl_;
+    bind_host(scene, h);
+    h.scene = &scene;
+    h.time = time;
+    h.time.dt = 0; // game time stands still; the callback gets the real delta
+    h.input = input;
+    h.default_input = input;
+    std::vector<Entity> order;
+    scene.world().each<ScriptComponent>([&](Entity e, ScriptComponent& c) {
+        if (c.enabled && !c.script.empty()) order.push_back(e);
+    });
+    const float real_dt = time.real_dt;
+    for (const Entity e : order) {
+        if (!scene.world().alive(e)) continue;
+        auto it = h.instances.find(e.bits());
+        if (it == h.instances.end() || it->second.faulted || !it->second.started) continue;
+        h.route(e);
+        (void)h.call(it->second, "on_paused_update", &real_dt);
+    }
+    dispatch_ui_events(scene); // pause-menu buttons
+    h.input = h.default_input;
 }
 
 void ScriptHost::update(scene::Scene& scene, const gameplay::FrameTime& time, const gameplay::InputSource* input) {
@@ -1186,7 +1218,10 @@ void add_script_systems(gameplay::Simulation& sim, ScriptHost& host) {
     gameplay::register_state_probe("script", script_probe);
     gameplay::Simulation* simp = &sim;
     sim.add_system("script.pause", gameplay::Phase::PreUpdate,
-                   [&host, simp](scene::Scene& s, const gameplay::FrameTime&) { host.pre_update(s, simp->input); });
+                   [&host, simp](scene::Scene& s, const gameplay::FrameTime& t) {
+                       host.pre_update(s, simp->input);
+                       host.paused_update(s, t, simp->input);
+                   });
     sim.add_system("script.fixed_update", gameplay::Phase::FixedUpdate,
                    [&host, simp](scene::Scene& s, const gameplay::FrameTime& t) { host.fixed_update(s, t, simp->input); });
     sim.add_system("script.update", gameplay::Phase::Update,

@@ -146,10 +146,13 @@ std::string pose_clip_name(std::string_view id) {
 std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name, std::span<const std::uint8_t> clips_from,
                                     math::Vec3 base_color, bool pose_clips, std::string_view display_pose,
                                     bool face_shapes, std::span<const float> face_weights,
-                                    std::span<const MotionClip> motion, bool pose_network) {
+                                    std::span<const MotionClip> motion, bool pose_network, const Pose* display) {
     Writer w;
     std::optional<Pose> shown;
-    if (!display_pose.empty()) shown = pose(body, display_pose);
+    if (display && display->rotation.size() == body.joints.size() && display->translation.size() == body.joints.size())
+        shown = *display;
+    else if (!display_pose.empty())
+        shown = pose(body, display_pose);
     const std::size_t nv = body.positions.size();
     const std::string base(name.empty() ? std::string_view("Human") : name);
 

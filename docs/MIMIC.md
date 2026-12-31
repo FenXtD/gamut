@@ -465,8 +465,11 @@ gamut body --model mimic --identity body00=1,head02=-1 --proportion uparms=0.3,r
 gamut body --model mimic --slider frame=0.4,waist=-3,calf=2,index_length=0.3 --out a.glb
 gamut body --model mimic --preset athletic_female --seed 7 --spread 0.5 --save-design me.gbody --out b.glb
 gamut body --params me.gbody --out c.glb   # "model mimic" in the file selects MIMIC
+gamut body nova.gbody --pose custom --out nova.glb   # with the file's clothes, hair and pose (ADR-2415)
 gamut body --model mimic --list      # identity names, proportions, girths, sliders, presets, poses, expressions
 ```
+
+A design file's look lines are part of the character: `gamut body` grows its hair and beard, dresses its `wear` lines, adds its accessories and makeup, and bakes the skin at its `look.textures` size, as the Character Creator shows it. `--textures`, `--look`, `--hair`, `--hair-color` and `--beard` override the file's values; `--random-look` and `--heritage` replace its skin and hair but keep its clothes and pose. When the file has `pose` / `pose.turn` / `pose.reach` lines, the GLB gains a constant clip with that pose (`Pose_Custom`, renamed with `--pose-clip NAME`; none with `--no-poses`), and `--pose custom` also writes it into the joint nodes as the shown pose. `--no-look` ignores every look line and gives the bare body, as before ADR-2415.
 
 `body.model` is `Model::Mimic` and `body.model_scale` records the height scale that was applied.
 `mimic::facs(body)` returns the raw 72 FACS shapes and `mimic::arkit_recipe("jawOpen")` gives the

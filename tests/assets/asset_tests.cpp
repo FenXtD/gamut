@@ -228,6 +228,52 @@ TEST_CASE("assets: alpha-tested textures get coverage-preserving mips") {
     }
 }
 
+// Issue #32 (ADR-2413): glTF alphaMode BLEND cooks as a blended material; blend_as opts back.
+TEST_CASE("assets: glTF BLEND materials import as blended unless blend_as is alpha_test") {
+    TempDir dir("gamut_gltf_blend");
+    const auto import_mode = [&](const char* mode, const ModelImportSettings& settings) {
+        test::GltfFixture fx;
+        json::Value mat = fx.doc["materials"][0];
+        if (mode) mat.set("alphaMode", mode);
+        fx.doc.set("materials", json::Value(json::Array{mat}));
+        fx.set_buffer_uri("quad.bin");
+        write_bytes(dir.path / "quad.bin", fx.bin);
+        write_text(dir.path / "glass.gltf", json::stringify(fx.doc));
+        auto m = import_gltf(dir.path / "glass.gltf", settings, dir.path);
+        REQUIRE_MESSAGE(m.ok(), (m.ok() ? "" : m.error().message));
+        return *m;
+    };
+    const ModelImportSettings defaults;
+    CHECK(defaults.blend_as == "blend");
+    const CookedModel blended = import_mode("BLEND", defaults);
+    CHECK(blended.materials[0].blend == MaterialBlendMode::Alpha);
+    CHECK(blended.materials[0].alpha_cutoff == 0.0f);
+    CHECK(import_mode("MASK", defaults).materials[0].blend == MaterialBlendMode::Opaque);
+    CHECK(import_mode(nullptr, defaults).materials[0].blend == MaterialBlendMode::Opaque);
+    ModelImportSettings cutout;
+    cutout.blend_as = "alpha_test";
+    const CookedModel old = import_mode("BLEND", cutout);
+    CHECK(old.materials[0].blend == MaterialBlendMode::Opaque);
+    CHECK(old.materials[0].alpha_cutoff == doctest::Approx(0.5f));
+    // The setting round-trips through .meta JSON, is omitted at its default and rejects junk.
+    CHECK(defaults.to_json().find("blend_as") == nullptr);
+    CHECK(ModelImportSettings::from_json(cutout.to_json()).blend_as == "alpha_test");
+    json::Value junk = cutout.to_json();
+    junk.set("blend_as", "sometimes");
+    CHECK(ModelImportSettings::from_json(junk).blend_as == "blend");
+    // The cooked model keeps the mode; a corrupt mode byte is refused.
+    CookedHeader h;
+    const auto bytes = serialize(h, blended);
+    auto back = deserialize_model(bytes);
+    REQUIRE(back.ok());
+    CHECK(back->materials[0].blend == MaterialBlendMode::Alpha);
+    CookedModel additive = blended;
+    additive.materials[0].blend = MaterialBlendMode::Additive;
+    auto add_back = deserialize_model(serialize(h, additive));
+    REQUIRE(add_back.ok());
+    CHECK(add_back->materials[0].blend == MaterialBlendMode::Additive);
+}
+
 TEST_CASE("assets: glTF importer rejects escapes, missing files and garbage") {
     TempDir dir("gamut_gltf_bad");
     test::GltfFixture fx;

@@ -43,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <optional>
 #include <unordered_map>
 
@@ -713,7 +714,7 @@ inline constexpr const char* kScriptCallbacks[] = {
     "on_click",       "on_event",        "on_sequence_event",  "on_net_message",
     "save_state",     "load_state",      "on_task_abort",      "on_value_changed",
     "on_submit",      "on_cell_loaded",  "on_cell_unloaded",   "on_interact",
-    "on_link_clicked",
+    "on_link_clicked", "on_paused_update",
 };
 
 // Entity members that are not methods ("valid" first); writable ones accept assignment.
@@ -751,6 +752,8 @@ int input_mouse_position(lua_State* L);
 int input_mouse_delta(lua_State* L);
 int input_capture_mouse(lua_State* L);
 int game_quit(lua_State* L);
+int game_set_paused(lua_State* L);
+int game_paused(lua_State* L);
 int graphics_quality(lua_State* L);
 int graphics_set_quality(lua_State* L);
 int graphics_render_scale(lua_State* L);
@@ -780,6 +783,10 @@ int time_delta(lua_State* L);
 int time_now(lua_State* L);
 int time_frame(lua_State* L);
 int time_fixed_delta(lua_State* L);
+int time_scale(lua_State* L);
+int time_set_scale(lua_State* L);
+int time_real_delta(lua_State* L);
+int time_real_now(lua_State* L);
 int log_info(lua_State* L);
 int profiler_set(lua_State* L);
 int profiler_add(lua_State* L);
@@ -878,11 +885,15 @@ int entity_text(lua_State* L);
 int entity_ui_value(lua_State* L);
 int entity_set_ui_value(lua_State* L);
 int entity_set_visible(lua_State* L);
+int entity_set_look(lua_State* L);
+int entity_look(lua_State* L);
 int entity_visible(lua_State* L);
 bool is_primitive(std::string_view name);
 Uuid resolve_asset(lua_State* L, std::string_view path, const char* fn);
 void push_asset(lua_State* L, const Uuid& id);
 scene::MeshRendererComponent& check_mesh_renderer(lua_State* L, scene::Scene& s, Entity e);
+// An optional `{ recursive = true }` options table at idx (issue #34); errors on other values.
+bool opt_recursive(lua_State* L, int idx, const char* fn);
 int entity_set_material(lua_State* L);
 int entity_material(lua_State* L);
 int entity_set_tile(lua_State* L);
@@ -1135,6 +1146,16 @@ std::optional<float> behaviours_score(scene::Scene& s);
 bool behaviours_end_game(scene::Scene& s, bool won);
 bool behaviours_hurt(ScriptHost::Impl& h, scene::Scene& s, Entity target, float amount, Entity source);
 bool behaviours_heal(scene::Scene& s, Entity target, float amount, Entity source);
+// Trigger Show / Hide on a whole tree (ADR-0394, ADR-1608), for entity:set_visible(v, {recursive
+// = true}) (issue #34). Visits at most kTreeVisitLimit entities, like the trigger.
+inline constexpr std::size_t kTreeVisitLimit = 4096;
+void behaviours_set_visible_tree(scene::Scene& s, Entity root, bool visible);
+// Calls fn on root and its descendants (breadth first, at most kTreeVisitLimit); returns the count.
+std::size_t behaviours_visit_tree(scene::Scene& s, Entity root, const std::function<void(Entity)>& fn);
+// entity:set_look / entity:look (issue #28): FirstPersonMovement yaw and pitch in degrees. false /
+// nullopt when the entity has no FirstPersonMovement.
+bool behaviours_set_look(scene::Scene& s, Entity e, float yaw_deg, std::optional<float> pitch_deg);
+std::optional<std::pair<float, float>> behaviours_look(scene::Scene& s, Entity e);
 // Conversations (ADR-0351): entity:talk asks the Conversation to start on the next update;
 // dialogue.stop ends the one on screen.
 bool behaviours_talk(scene::Scene& s, Entity e, std::string_view section);

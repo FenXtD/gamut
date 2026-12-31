@@ -219,6 +219,7 @@ std::size_t Editor::copy_changed_model_settings(const assets::ModelImportSetting
     copy(&S::keyframe_reduction);
     copy(&S::keyframe_rotation_error);
     copy(&S::keyframe_error);
+    copy(&S::blend_as);
     return n;
 }
 
@@ -516,6 +517,12 @@ void Editor::draw_model_import_settings() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Block-compressed copies of the model's textures; each device loads the first it supports");
     }
     ImGui::EndDisabled();
+    {
+        bool cutout = e.blend_as == "alpha_test";
+        if (ImGui::Checkbox("Blended materials as cutout", &cutout)) e.blend_as = cutout ? "alpha_test" : "blend";
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("glTF BLEND / FBX transparency: off draws them blended (glass); on alpha-tests them at 0.5 (foliage)");
+    }
     ImGui::SeparatorText("Scene");
     ImGui::Checkbox("Import lights", &e.import_lights);
     ImGui::SameLine();

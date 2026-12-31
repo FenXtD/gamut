@@ -608,6 +608,20 @@ add_test(NAME gamut_cli_body_mimic_bad_mirror COMMAND gamut_cli body --model mim
 set_tests_properties(gamut_cli_body_mimic_bad_mirror PROPERTIES LABELS "cli" WILL_FAIL TRUE)
 add_test(NAME gamut_cli_body_mimic_bad_slider COMMAND gamut_cli body --model mimic --slider waist=40 --out x.glb)
 set_tests_properties(gamut_cli_body_mimic_bad_slider PROPERTIES LABELS "cli" WILL_FAIL TRUE)
+# A design file's look lines and pose (ADR-2415): clothing and hair are grown, the pose becomes a
+# clip and, with --pose custom, the shown pose; --no-look keeps the bare body.
+set(GAMUT_LOOK_GBODY ${CMAKE_CURRENT_SOURCE_DIR}/cli/data/look_pose.gbody)
+add_test(NAME gamut_cli_body_mimic_file_look COMMAND gamut_cli body ${GAMUT_LOOK_GBODY} --no-clips --pose custom
+    --out ${CMAKE_BINARY_DIR}/test_output/look_pose.glb)
+set_tests_properties(gamut_cli_body_mimic_file_look PROPERTIES LABELS "cli" FAIL_REGULAR_EXPRESSION "warning:"
+    PASS_REGULAR_EXPRESSION "look with 1 garments, hair crop.*pose as clip 'Pose_Custom', also the shown pose.*look_pose\\.glb: [0-9]+ joints")
+add_test(NAME gamut_cli_body_mimic_no_look COMMAND gamut_cli body ${GAMUT_LOOK_GBODY} --no-look --no-clips
+    --out ${CMAKE_BINARY_DIR}/test_output/look_plain.glb)
+set_tests_properties(gamut_cli_body_mimic_no_look PROPERTIES LABELS "cli" FAIL_REGULAR_EXPRESSION "look with|pose as clip"
+    PASS_REGULAR_EXPRESSION "look_plain\\.glb: [0-9]+ joints")
+add_test(NAME gamut_cli_body_mimic_pose_custom_needs_lines COMMAND gamut_cli body --model mimic --pose custom
+    --out ${CMAKE_BINARY_DIR}/test_output/bad_custom.glb)
+set_tests_properties(gamut_cli_body_mimic_pose_custom_needs_lines PROPERTIES LABELS "cli" WILL_FAIL TRUE)
 # `--expression` sets the mesh's default blend-shape weights; an unknown shape or a weight
 # outside 0..1 is an error, not a silently neutral face.
 add_test(NAME gamut_cli_body_expression COMMAND gamut_cli body --preset average_female --expression jawOpen=0.4,mouthSmileLeft=1 --no-clips --out ${CMAKE_BINARY_DIR}/test_output/smile.glb)

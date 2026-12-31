@@ -29,6 +29,7 @@ A script is a `.luau` file in `assets/` that returns a table. Each entity with a
 - `M:on_value_changed(widget, action, value)`: a slider (number), toggle (boolean) or text field (string) on this entity or a descendant changed.
 - `M:on_submit(widget, action, text)`: Enter was pressed in a `UiTextInput`.
 - `M:on_link_clicked(text, link)`: a `<link=id>` span of a rich `UiText` on this entity or a descendant was clicked; `link` is the id (API 1.10).
+- `M:on_paused_update(real_dt)`: called every frame while the game is paused (`game.set_paused(true)` or a Game Rules pause), with the real, unscaled delta; `update` is not called then. UI events (`on_click`, `on_value_changed`, ...) are still delivered, so a pause-menu script can apply options and call `game.set_paused(false)` (API 1.17).
 - `M:on_net_message(name, value, sender)`: a `net.send` message arrived; `sender` is the client id (0 for the server).
 - `M:on_sequence_event(name, payload, player)`: an event key of a playing sequence; `payload` is a string and `player` the SequencePlayer entity.
 - `M:on_task_abort(action)`: a behaviour tree interrupted the Luau action leaf `action`. Action leaves themselves call `self:<action>(dt, first)`, which returns `"running"`, `"success"` or `"failure"`.
@@ -116,6 +117,8 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:give_item(other, item, count) -> number`: moves items to another entity's Inventory and returns how many moved.
 - `entity:talk(section?) -> boolean`: starts the entity's Conversation on the next update; false without one or when already talking.
 - `entity:is_talking() -> boolean`
+- `entity:set_look(yaw_deg, pitch_deg?)`: turns a FirstPersonMovement player's view: the body faces `yaw_deg` about +Y and the camera pitches to `pitch_deg` (clamped to `min_pitch`..`max_pitch`; kept when omitted) in the same frame. Mouse and gamepad look continue from there, and velocity and crouching are unchanged. Setting `entity.rotation` on such a player is undone on the next frame; use this instead. Errors without the component.
+- `entity:look() -> yaw_deg, pitch_deg`: the FirstPersonMovement view angles.
 - `entity:interact(by?) -> boolean`: uses the entity's Interactable now, in reach or not: counts the use, starts its cooldown, plays its sound and sends `interacted` (and `interacted_with` to `by`); false without one, or when disabled, used up (`once`) or cooling down.
 - `entity:interact_focus() -> Entity?`: on a player, the Interactable it would use now.
 - `entity:interactable_state() -> {enabled, focused, uses, hold, cooldown}?`: `hold` is 0..1 of `hold_time`, `cooldown` the seconds left; nil without an Interactable. Switch one on and off with `entity:set("Interactable", { enabled = false })`.
@@ -210,8 +213,8 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 
 ### Rendering and particles
 
-- `entity:set_visible(visible)`: the UiCanvas, UiRect, MeshRenderer, Sprite, Light, Light2D, TextRender, ParticleEmitter (hiding stops emission), Decal, FogVolume, LineRenderer or TrailRenderer of the entity, the first it has in that order.
-- `entity:visible() -> boolean`
+- `entity:set_visible(visible)`: the UiCanvas, UiRect, MeshRenderer, Sprite, Light, Light2D, TextRender, ParticleEmitter (hiding stops emission), Decal, FogVolume, LineRenderer or TrailRenderer of the entity, the first it has in that order. `entity:set_visible(visible, { recursive = true })` shows or hides the entity and everything under it the way a Trigger's Show / Hide does (meshes, sprites, lights, 2D lights, 3D text, particles, decals, fog volumes, line and trail renderers; audio sources pause and resume; at most 4096 entities) and never errors on parts without such a component, so it works on an imported model or character whose root has no renderer.
+- `entity:visible(options?) -> boolean`: this entity only; with `{ recursive = true }`, true when any part of the tree shows something.
 - `entity:set_material(path?)`: the MeshRenderer's `.vmat` (nil uses the mesh's own).
 - `entity:material() -> string?`
 - `entity:set_mesh(primitive | model_path, mesh_index?)`: `"cube"`, `"sphere"`, `"plane"`, `"cylinder"` or a model.
@@ -227,7 +230,7 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:set_cast_shadows(on)`
 - `entity:set_render_layer(layer)`: `"all"`, `"reflection_only"`, `"main_only"` or `"shadow_only"`.
 - `entity:render_layer() -> string`
-- `entity:set_peripheral(inner_deg, outer_deg)`: hidden when looked at directly; `(0, 0)` turns it off.
+- `entity:set_peripheral(inner_deg, outer_deg, options?)`: hidden when looked at directly; `(0, 0)` turns it off. With `{ recursive = true }` it sets every MeshRenderer under the entity (at most 4096 entities) and skips parts without one.
 - `entity:peripheral() -> inner_deg, outer_deg`
 - `entity:emit_particles(count) -> boolean`: a burst on the ParticleEmitter.
 - `entity:set_emitting(on) -> boolean`
@@ -337,6 +340,10 @@ Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input
 - `time.fixed_delta() -> number`: the fixed simulation step.
 - `time.now() -> number`: seconds since the scene started.
 - `time.frame() -> number`: frame counter.
+- `time.scale() -> number`: the game's time scale (1 normal, 0.5 slow motion, 0 frozen; clamped to 100). It scales `time.delta`, `time.now`, physics, animation, particles and timers; UI and `on_paused_update` keep real time. The player's `game.time_scale` console variable sets the same value.
+- `time.set_scale(scale)`: sets that scale.
+- `time.real_delta() -> number`: unscaled seconds for this frame; it keeps advancing while the game is paused.
+- `time.real_now() -> number`: unscaled seconds since play started; it keeps advancing while the game is paused.
 
 ## log
 
@@ -357,6 +364,8 @@ Talks to the scene's Game Rules Behaviour; without one these do nothing.
 - `game.win() -> boolean`: ends a game in progress as won and shows its message.
 - `game.lose() -> boolean`
 - `game.quit()`: asks the host to close the game after this frame (ignored headless).
+- `game.set_paused(on)`: pauses or resumes the game the way Game Rules' pause does, in every host (player, Studio Play, `gamut test`): physics, animation, particles, behaviours, timers and `update` stand still while input and UI keep working. A change sends the `paused` / `resumed` gameplay event. Scripts that must run while paused implement `on_paused_update(real_dt)`.
+- `game.paused() -> boolean`: true while the game is paused, by `game.set_paused`, Game Rules or the `game.paused` console variable.
 
 ## physics
 
@@ -645,6 +654,7 @@ Project tests (how to run them is in the [User Guide](USER_GUIDE.md#testing-your
 - `T.scene = "scenes/level1.vscene"`: the scene every case of the file starts in (default: the startup scene).
 - `T.timeout = 600`: frames a case may run before it fails with "timed out after N frames" (default 600, `gamut test --timeout`).
 - `T.fps = 30`: simulated frames per game second for the file's cases, 1-1000 (default 60, `gamut test --fps`), to test frame-rate dependent code.
+- `T.allow_script_errors = true`: errors raised by game scripts during the file's cases do not fail them (see below).
 - `T:setup(t)` / `T:teardown(t)`: run before and after each case (teardown also after a failure). `self` is a fresh table per case that reads through to `T`.
 
 The context `t`:
@@ -653,6 +663,7 @@ The context `t`:
 - `t:equal(actual, expected, message?)`: deep equality for tables (keys and values), exact for numbers, vectors and strings. The failure reads `message: expected <expected>, got <actual>`.
 - `t:near(actual, expected, tolerance = 1e-4, message?)`: numbers or vectors (per component) within the tolerance.
 - `t:fail(message?)`, `t:skip(reason?)`: end the case as failed or skipped.
+- `t:expect_error(text, fn?)`: the case expects a script error containing `text` (plain text, not a Lua pattern). Without `fn`, a game script must raise a matching error before the case ends, and the matching errors do not fail it; if none is raised, the case fails. With `fn`, `t:expect_error` calls it: an error `fn` raises that contains `text` passes at once, a different error fails the case, and if `fn` raises nothing the text is expected from a game script as above.
 - `t:wait(frames = 1)`, `t:wait_seconds(seconds)`: let the game run (fixed frames of 1/`T.fps` s, 1/60 s by default).
 - `t:wait_until(fn, frames = T.timeout, message?)`: calls `fn` every frame until it returns a truthy value; fails after `frames` frames.
 - `t:press(control, frames = 1)`: holds a control for that many frames, then releases it. `t:hold(control)` and `t:release(control)` keep it down until released. Controls are binding names: `Space`, `A`, `Left`, `Mouse.Left`, `Pad.South`, `Pad.LeftX+` / `Pad.LeftX-`. Input changes take effect on the next frame.
@@ -663,5 +674,5 @@ The context `t`:
 - `t:log(...)`: adds a line to the case's output (shown with failures, in the Test Runner and in JUnit `system-out`).
 - `t.frame`, `t.time`: frames and game seconds since the case started.
 
-Failures and Luau errors report the file and line where they happened (`tests/player.test.luau:12`), including errors raised inside your game scripts during the case.
+Failures and Luau errors report the file and line where they happened (`tests/player.test.luau:12`), including errors raised inside your game scripts during the case. A runtime error raised by any game script while a case runs (in `start`, `update`, `fixed_update` or an event handler) fails the case with "N script error(s) during the case" and the script's file and line, even when the case itself would pass; use `t:expect_error` or `T.allow_script_errors` for errors you provoke on purpose.
 

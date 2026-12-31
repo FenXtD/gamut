@@ -15,7 +15,7 @@ local H = {}
 H.module = ""
 H.case = ""
 H.timeout = 600
-H.state = { done = false, status = "", message = "", input = {}, frames = 0, logs = {} }
+H.state = { done = false, status = "", message = "", input = {}, frames = 0, logs = {}, expected_errors = {}, allow_errors = false }
 H.run = nil
 
 local SKIP = {}
@@ -115,6 +115,31 @@ function Context:near(actual: any, expected: any, eps: number?, msg: string?)
     if not same(actual, expected, e) then
         error(prefix(msg) .. "expected " .. show(expected) .. " within " .. tostring(e) .. ", got " .. show(actual), 2)
     end
+end
+
+-- Errors that game scripts are meant to raise during this case (issue #30). Without `fn` the
+-- pattern (plain text, not a Lua pattern) must match a script error raised later in the case;
+-- `gamut test` consumes the matching errors instead of failing the case on them. With `fn`, an
+-- error `fn` raises itself that contains the text passes at once; otherwise the pattern is
+-- registered as above, so `fn` may provoke the error through a game script.
+function Context:expect_error(pattern: string, fn: (() -> ())?)
+    if type(pattern) ~= "string" or pattern == "" then
+        error("expect_error() needs the text of the expected error", 2)
+    end
+    if fn ~= nil then
+        if type(fn) ~= "function" then
+            error("expect_error() takes a function as its second argument", 2)
+        end
+        local ok, e = pcall(fn)
+        if not ok then
+            local text = if type(e) == "string" then e else show(e)
+            if string.find(text, pattern, 1, true) then
+                return
+            end
+            error("expected an error containing " .. string.format("%q", pattern) .. ", got: " .. text, 2)
+        end
+    end
+    table.insert(H.state.expected_errors, pattern)
 end
 
 function Context:fail(msg: string?)
@@ -316,6 +341,7 @@ function H:start()
         return
     end
     H.timeout = tonumber(T.timeout) or self.timeout
+    H.state.allow_errors = T.allow_script_errors == true
     local object = setmetatable({}, { __index = T })
     local ctx = setmetatable({ frame = 0, time = 0 }, Context)
     local co = coroutine.create(function()

@@ -363,6 +363,33 @@ bool is_2d(Scene& s, Entity e) {
            w.has<physics::CharacterController2DComponent>(e) || w.has<physics::RigidBody2DComponent>(e);
 }
 
+// The entity's world rotation and scale (the upper 3x3 of its world matrix), from the same
+// source world_pos reads: the Transform for roots, the propagated WorldTransform for children.
+math::Mat4 world_linear(Scene& s, Entity e) {
+    math::Mat4 m;
+    if (s.parent(e).is_null()) {
+        if (const auto* t = s.world().get<Transform>(e)) m = t->matrix();
+    } else if (const auto* wt = s.world().get<scene::WorldTransform>(e)) {
+        m = wt->matrix;
+    } else {
+        m = s.world_matrix(e);
+    }
+    m[3] = {0, 0, 0, 1};
+    return m;
+}
+
+// Half extents of the world AABB around a local box with half extents `h` under `m` (issue #31).
+Vec3 rotated_half(const math::Mat4& m, Vec3 h) {
+    const auto row = [&](int i) {
+        return std::fabs(m[0][i]) * h.x + std::fabs(m[1][i]) * h.y + std::fabs(m[2][i]) * h.z;
+    };
+    return {row(0), row(1), row(2)};
+}
+
+Vec3 column_length(const math::Mat4& m) {
+    return {math::length(m[0].xyz()), math::length(m[1].xyz()), math::length(m[2].xyz())};
+}
+
 Box bounds_of(Scene& s, Entity e) {
     auto& w = s.world();
     Box b;
@@ -387,12 +414,17 @@ Box bounds_of(Scene& s, Entity e) {
             half = (hi - lo) * 0.5f;
             center = center + (lo + hi) * 0.5f;
         }
-        b.c = p + Vec3{center.x * sc.x, center.y * sc.y, 0};
-        b.h = {half.x * sc.x, half.y * sc.y, 0.5f};
+        const math::Mat4 m = world_linear(s, e); // z rotation and world scale
+        const Vec3 off = m.transform_vector({center.x, center.y, 0});
+        const Vec3 hh = rotated_half(m, {half.x, half.y, 0});
+        b.c = p + Vec3{off.x, off.y, 0};
+        b.h = {hh.x, hh.y, 0.5f};
         b.flat = true;
     } else if (const auto* cc = w.get<physics::CharacterControllerComponent>(e)) {
-        b.c = p + Vec3{0, cc->height * 0.5f * sc.y, 0};
-        b.h = {cc->radius * sc.x, cc->height * 0.5f * sc.y, cc->radius * sc.z};
+        // The controller stays upright: world scale, no rotation.
+        const Vec3 ws = column_length(world_linear(s, e));
+        b.c = p + Vec3{0, cc->height * 0.5f * ws.y, 0};
+        b.h = {cc->radius * ws.x, cc->height * 0.5f * ws.y, cc->radius * ws.z};
     } else if (const auto* col = w.get<physics::ColliderComponent>(e)) {
         using S = physics::ColliderComponent::Shape;
         Vec3 half = col->size * 0.5f;
@@ -400,8 +432,11 @@ Box bounds_of(Scene& s, Entity e) {
         else if (col->shape == S::Capsule || col->shape == S::Cylinder)
             half = {col->radius, std::max(col->height * 0.5f, col->radius), col->radius};
         else if (col->shape == S::Convex || col->shape == S::Mesh) half = Vec3{0.5f};
-        b.c = p + col->offset * sc;
-        b.h = half * sc;
+        // The collider turns and scales with the entity like the physics shape does (issue #31):
+        // the offset is local, and the box is the world AABB around the rotated box.
+        const math::Mat4 m = world_linear(s, e);
+        b.c = p + m.transform_vector(col->offset);
+        b.h = rotated_half(m, half);
     } else if (const auto* sp = w.get<scene::SpriteComponent>(e)) {
         const Vec2 size{sp->size.x * sc.x, sp->size.y * sc.y};
         b.c = p + Vec3{(0.5f - sp->pivot.x) * size.x, (0.5f - sp->pivot.y) * size.y, 0};
@@ -1308,7 +1343,7 @@ void light_flickers(ScriptHost::Impl& h, Scene& s, float dt, bool active) {
 void set_visible_tree(Scene& s, Entity root, bool visible) {
     std::vector<Entity> todo{root};
     audio::AudioEngine* const sound = audio::engine_of(s);
-    for (std::size_t i = 0; i < todo.size() && i < 4096; ++i) {
+    for (std::size_t i = 0; i < todo.size() && i < kTreeVisitLimit; ++i) {
         const Entity e = todo[i];
         if (auto* m = s.world().get<scene::MeshRendererComponent>(e)) m->visible = visible;
         if (auto* sp = s.world().get<scene::SpriteComponent>(e)) sp->visible = visible;
@@ -3677,6 +3712,39 @@ bool behaviours_heal(Scene& s, Entity target, float amount, Entity source) {
     p.set("health", hp->current);
     gameplay::emit_event(s, "healed", std::move(p), source, target);
     return true;
+}
+
+void behaviours_set_visible_tree(Scene& s, Entity root, bool visible) { set_visible_tree(s, root, visible); }
+
+std::size_t behaviours_visit_tree(Scene& s, Entity root, const std::function<void(Entity)>& fn) {
+    std::vector<Entity> todo{root};
+    std::size_t i = 0;
+    for (; i < todo.size() && i < kTreeVisitLimit; ++i) {
+        fn(todo[i]);
+        for (const Entity c : s.children(todo[i])) todo.push_back(c);
+    }
+    return i;
+}
+
+// entity:set_look (issue #28): writes the FirstPersonMovement's runtime yaw and pitch and poses
+// the body and camera at once, so a scripted facing holds instead of being overwritten from the
+// old yaw on the next frame. Velocity, crouch and the step state are left alone.
+bool behaviours_set_look(Scene& s, Entity e, float yaw_deg, std::optional<float> pitch_deg) {
+    auto* m = s.world().get<FirstPersonMovementComponent>(e);
+    if (!m) return false;
+    first_person_init(s, e, *m);
+    m->yaw = std::fmod(yaw_deg, 360.0f);
+    if (pitch_deg)
+        m->pitch = math::clamp(*pitch_deg, std::min(m->min_pitch, m->max_pitch), std::max(m->min_pitch, m->max_pitch));
+    first_person_pose(s, e, *m);
+    return true;
+}
+
+std::optional<std::pair<float, float>> behaviours_look(Scene& s, Entity e) {
+    auto* m = s.world().get<FirstPersonMovementComponent>(e);
+    if (!m) return std::nullopt;
+    first_person_init(s, e, *m);
+    return std::pair{m->yaw, m->pitch};
 }
 
 } // namespace detail

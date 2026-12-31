@@ -308,6 +308,18 @@ void set_game_paused(scene::Scene& scene, bool paused) {
     else if (paused) scene.world().set_resource<GamePause>().paused = true;
 }
 
+float game_time_scale(scene::Scene& scene) noexcept {
+    const auto* p = scene.world().resource<GamePause>();
+    return p ? p->time_scale : 1.0f;
+}
+
+void set_game_time_scale(scene::Scene& scene, float scale) {
+    if (!std::isfinite(scale)) return;
+    scale = std::clamp(scale, 0.0f, kMaxGameTimeScale);
+    if (auto* p = scene.world().resource<GamePause>()) p->time_scale = scale;
+    else if (scale != 1.0f) scene.world().set_resource<GamePause>().time_scale = scale;
+}
+
 bool mouse_capture_wanted(scene::Scene& scene) noexcept {
     const auto* m = scene.world().resource<MouseCapture>();
     return m && (m->behaviours || m->script);
@@ -392,9 +404,14 @@ void Simulation::tick(scene::Scene& scene, float dt) {
     dt = std::clamp(dt, 0.0f, max_frame_dt);
     if (!shown_.empty()) restore_interpolated(scene);
     if (!interpolate) moving_.clear();
+    const float real_dt = dt;
     FrameTime t = time_;
     t.dt = dt;
-    run_phase(scene, Phase::PreUpdate, t);
+    t.real_dt = real_dt;
+    t.real_time = time_.real_time + real_dt;
+    time_.real_time = t.real_time;
+    time_.real_dt = real_dt;
+    run_phase(scene, Phase::PreUpdate, t); // input, UI and pause menus run on real time
     if (game_paused(scene)) {
         FrameTime still = t;
         still.dt = 0;
@@ -403,6 +420,8 @@ void Simulation::tick(scene::Scene& scene, float dt) {
         ++time_.frame;
         return;
     }
+    dt *= game_time_scale(scene); // read after PreUpdate, so a pause menu's change applies now
+    t.dt = dt;
     accumulator_ += dt;
     std::uint32_t steps = 0;
     // The pose of every entity before the last fixed step of this tick (only that step is

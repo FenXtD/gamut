@@ -109,6 +109,7 @@ json::Value ModelImportSettings::to_json() const {
     if (virtual_geometry_min_triangles != ModelImportSettings{}.virtual_geometry_min_triangles)
         v.set("virtual_geometry_min_triangles", static_cast<std::int64_t>(virtual_geometry_min_triangles));
     if (!import_lights) v.set("import_lights", false);
+    if (blend_as != "blend") v.set("blend_as", blend_as);
     if (!import_cameras) v.set("import_cameras", false);
     if (light_intensity_scale != ModelImportSettings{}.light_intensity_scale) v.set("light_intensity_scale", light_intensity_scale);
     if (!keyframe_reduction) v.set("keyframe_reduction", false);
@@ -152,6 +153,8 @@ ModelImportSettings ModelImportSettings::from_json(const json::Value& v) {
     s.virtual_geometry_min_triangles = static_cast<std::uint32_t>(std::clamp<std::int64_t>(
         v["virtual_geometry_min_triangles"].as_int(s.virtual_geometry_min_triangles), 0, std::int64_t{1} << 30));
     s.import_lights = v["import_lights"].as_bool(s.import_lights);
+    s.blend_as = v["blend_as"].as_string_or(s.blend_as);
+    if (s.blend_as != "blend" && s.blend_as != "alpha_test") s.blend_as = "blend";
     s.import_cameras = v["import_cameras"].as_bool(s.import_cameras);
     s.light_intensity_scale = v["light_intensity_scale"].as_float(s.light_intensity_scale);
     if (!(s.light_intensity_scale >= 0.0f) || !std::isfinite(s.light_intensity_scale)) s.light_intensity_scale = 1.0f / 683.0f;
@@ -1322,8 +1325,12 @@ private:
         switch (m->alpha_mode) {
         case cgltf_alpha_mode_mask: out.alpha_cutoff = m->alpha_cutoff; break;
         case cgltf_alpha_mode_blend:
-            out.alpha_cutoff = 0.5f;
-            warn(out.name + ": alpha blending is rendered as alpha-tested (cutoff 0.5) until the transparency pass lands");
+            if (settings_.blend_as == "alpha_test") {
+                out.alpha_cutoff = 0.5f; // the cutout the importer used before ADR-2413
+            } else {
+                out.blend = MaterialBlendMode::Alpha; // sorted per object, not per pixel
+                out.alpha_cutoff = 0.0f;
+            }
             break;
         default: out.alpha_cutoff = 0.0f; break;
         }

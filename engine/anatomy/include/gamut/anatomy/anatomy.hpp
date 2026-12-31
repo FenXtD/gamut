@@ -439,12 +439,15 @@ struct MotionClip {
 // `pose_network` (MIMIC only, ADR-1378) stores the whole pose-corrective network (about 5 MB,
 // mimic::pose_network_blob) as the body mesh's GAMUT_pose_correctives extension for run-time
 // evaluation in Gamut, in place of the per-preset "corrective_<pose>" morph targets.
+// `display` (ADR-2415), when set, is written into the joint nodes in place of `display_pose`, so a
+// recipe's own pose (a PoseEdit resolved with pose()) can be the shown pose.
 [[nodiscard]] std::vector<std::uint8_t> write_glb(const Body& body, std::string_view name,
                                                   std::span<const std::uint8_t> clips_from = {},
                                                   math::Vec3 base_color = {0.62f, 0.60f, 0.58f},
                                                   bool pose_clips = true, std::string_view display_pose = {},
                                                   bool face_shapes = true, std::span<const float> face_weights = {},
-                                                  std::span<const MotionClip> motion = {}, bool pose_network = false);
+                                                  std::span<const MotionClip> motion = {}, bool pose_network = false,
+                                                  const Pose* display = nullptr);
 
 // Clips read back from a glTF binary (ADR-1750), such as a starter character
 // (project::starter_character_glb) or a saved character: each animation (only those in `names`,

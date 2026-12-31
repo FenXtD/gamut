@@ -139,7 +139,7 @@ constexpr const char* kUsage =
     "  simulate <project> [--frames N] [--hold KEYS] [--save F]   run gameplay and scripts headless (no GPU)\n"
     "           [--record F.vcapture] [--replay F.vcapture]         ...record a session, or replay one and verify it\n"
     "           [--connect HOST[:PORT]]                           ...as a headless multiplayer client\n"
-    "  test <project> [--filter TEXT] [--file F,...] [--fps N] [--junit F.xml] [--json] [--list] [--stop-on-failure]  run tests/*.test.luau and *.vcapture\n"
+    "  test <project> [--filter TEXT] [--file F,...] [--fps N] [--junit F.xml] [--json] [--list] [--stop-on-failure] [--allow-script-errors]  run tests/*.test.luau and *.vcapture\n"
     "  profile-watch HOST[:PORT] [--seconds N] [--out F.json] [--password W]  print the live frame report of `run --profile-port`\n"
     "  face-listen [--port P] [--seconds N] [--out TAKE.csv] [--smooth]  record Live Link Face (iPhone) over UDP (ADR-1162)\n"
     "  serve <project> [--port P] [--max-clients N] [--frames N]  host a multiplayer session (dedicated server)\n"
@@ -542,7 +542,8 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("height", "height in centimetres")
         .option("color", "skin base colour as r,g,b in 0..1", "0.80,0.66,0.56")
         .option("measure", "also write tape measurements (cm) as CSV to this file ('-' = stdout)")
-        .option("pose", "show this pose in the file's joint nodes (see --list; the bind pose stays the rest pose)")
+        .option("pose", "show this pose in the file's joint nodes (see --list; 'custom' = the design file's pose lines; "
+                        "the bind pose stays the rest pose)")
         .option("expression", "default face expression: a preset (see --list) or shape=weight,... (ARKit names)")
         .flag("no-face", "do not add the expression blend shapes")
         .option("textures", "MIMIC: bake skin/eye textures at this size (power of two, 256..8192; ADR-0613)")
@@ -580,6 +581,8 @@ int cmd_body(const std::vector<std::string>& a) {
         .flag("list", "print the presets, poses, expressions and sliders, then exit")
         .flag("no-clips", "do not copy the starter clip library")
         .flag("no-poses", "do not add the Pose_* clips")
+        .flag("no-look", "MIMIC: ignore the design file's look lines (wear, hair, beard, accessories, makeup, pose, textures)")
+        .option("pose-clip", "name of the single-key clip holding the design file's own pose (ADR-2415)", "Pose_Custom")
         .flag("wrinkles", "MIMIC with --textures: also bake the expression wrinkle maps Gamut blends at run time (ADR-1383)")
         .flag("runtime-correctives", "MIMIC: store the pose-corrective network for run-time evaluation in Gamut (ADR-1378)");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
@@ -741,6 +744,7 @@ int cmd_body(const std::vector<std::string>& a) {
     anatomy::mimic::Params mimic_params;
     std::optional<anatomy::mimic::Look> heritage_look; // --heritage: the person's appearance (ADR-0792)
     if (p.has("heritage") && !mimic_model) return error("--heritage needs --model mimic");
+    anatomy::mimic::Design final_design; // the finished MIMIC design, for the file's look (ADR-2415)
     if (mimic_model) {
         // Design order: preset or --seed, then the design file, then the flags.
         anatomy::mimic::Design design;
@@ -1043,10 +1047,21 @@ int cmd_body(const std::vector<std::string>& a) {
                 return error(st.error().message);
         }
         mimic_params = design.resolve();
+        final_design = design;
     }
-    anatomy::Body body = mimic_model ? anatomy::mimic::generate(mimic_params) : anatomy::generate(params);
+    // The design file's look lines (ADR-2415): clothing, hair, beard, accessories, makeup, pose and
+    // texture size, as the Character Creator shows them. --no-look keeps the body alone.
+    std::optional<anatomy::mimic::Look> file_look;
+    if (mimic_text && !p.has("no-look")) {
+        anatomy::mimic::LookResult lr = anatomy::mimic::parse_look(text);
+        for (const std::string& w : lr.warnings) std::fprintf(stderr, "warning: %s: %s\n", p.get("params").c_str(), w.c_str());
+        if (lr.any) file_look = std::move(lr.look);
+    }
     if ((p.has("textures") || p.has("look")) && !mimic_model) return error("--textures and --look need --model mimic");
-    if (p.has("look") && !p.has("textures")) return error("--look needs --textures");
+    std::uint32_t texture_size = file_look ? file_look->texture_size : 0;
+    if (p.has("textures")) texture_size = std::uint32_t(std::strtoul(p.get("textures").c_str(), nullptr, 10));
+    if (p.has("textures") && texture_size == 0) return error("--textures needs a power of two in 256..8192");
+    if (p.has("look") && texture_size == 0) return error("--look needs --textures");
     std::optional<std::array<float, 3>> hair_color;
     if (p.has("hair-color")) {
         std::array<float, 3> c{};
@@ -1067,6 +1082,24 @@ int cmd_body(const std::vector<std::string>& a) {
     if (!random_look && heritage_look) {
         random_look = heritage_look;
         if (!hair_color) hair_color = random_look->skin.hair_color;
+    }
+    anatomy::Body body;
+    if (file_look) {
+        // --random-look / --heritage replace the file's skin and hair; --hair, --hair-color and
+        // --beard override their parts. Clothing, accessories and the pose stay the file's.
+        anatomy::mimic::Look shown = *file_look;
+        if (hair_color) shown.skin.hair_color = *hair_color;
+        else hair_color = file_look->skin.hair_color;
+        if (random_look || p.has("hair")) shown.hair_style = anatomy::mimic::HairStyle::None;
+        if (p.has("beard")) shown.beard_style = anatomy::mimic::BeardStyle::None;
+        shown.texture_size = 0; // the skin is baked below, with --look applied on top
+        body = anatomy::mimic::generate(final_design, shown, true);
+        if (shown.hair_style != anatomy::mimic::HairStyle::None) groom_hair = anatomy::mimic::look_hair_options(body, shown);
+        std::printf("%s: look with %zu garments, hair %s, beard %s\n", p.get("params").c_str(), file_look->outfit.items.size(),
+                    std::string(anatomy::mimic::hair_style_names()[std::size_t(file_look->hair_style)]).c_str(),
+                    file_look->beard_style == anatomy::mimic::BeardStyle::None ? "none" : "yes");
+    } else {
+        body = mimic_model ? anatomy::mimic::generate(mimic_params) : anatomy::generate(params);
     }
     if (random_look && !p.has("hair") && random_look->hair_style != anatomy::mimic::HairStyle::None) {
         anatomy::mimic::HairOptions hair;
@@ -1145,12 +1178,12 @@ int cmd_body(const std::vector<std::string>& a) {
         std::printf("%s: %u layers, %u guides, %u strands\n", p.get("groom").c_str(), gs.layers, gs.guides, gs.strands);
         if (!p.has("out") && !p.has("measure")) return 0;
     }
-    if (p.has("textures")) {
-        anatomy::mimic::SkinLook look = random_look ? random_look->skin : anatomy::mimic::SkinLook{};
+    if (texture_size != 0) {
+        anatomy::mimic::SkinLook look = random_look ? random_look->skin : file_look ? file_look->skin : anatomy::mimic::SkinLook{};
         if (hair_color) look.hair_color = *hair_color;
         anatomy::mimic::BakeOptions bake;
-        bake.skin_size = std::uint32_t(std::strtoul(p.get("textures").c_str(), nullptr, 10));
-        bake.wrinkles = p.has("wrinkles");
+        bake.skin_size = texture_size;
+        bake.wrinkles = p.has("wrinkles") || (file_look && file_look->wrinkles);
         const std::string spec = p.has("look") ? p.get("look") : std::string{};
         std::size_t at = 0;
         while (at < spec.size()) {
@@ -1225,7 +1258,20 @@ int cmd_body(const std::vector<std::string>& a) {
     if (!p.has("no-clips"))
         clips = project::starter_character_glb(
             *project::find_starter_character("mannequin_m"));
-    const std::string shown_pose = p.has("pose") ? p.get("pose") : std::string{};
+    std::string shown_pose = p.has("pose") ? p.get("pose") : std::string{};
+    // The design file's own pose (ADR-2415) as a single-key clip, and with --pose custom the shown pose.
+    std::optional<anatomy::Pose> custom_pose;
+    if (file_look && !file_look->pose.empty()) {
+        float miss_m = 0;
+        custom_pose = anatomy::pose(body, file_look->pose, &miss_m);
+        if (!custom_pose) return error(std::format("{}: unknown pose preset '{}'", p.get("params"), file_look->pose.base));
+        if (miss_m > 0.01f)
+            std::fprintf(stderr, "warning: %s: a pose.reach target is %.0f mm out of reach\n", p.get("params").c_str(), double(miss_m) * 1000.0);
+    }
+    if (shown_pose == "custom") {
+        if (!custom_pose) return error("--pose custom needs a design file with pose lines");
+        shown_pose.clear();
+    }
     // Captured motion (ADR-0623): BVH body motion and / or ARKit face curves as one extra clip.
     std::vector<anatomy::MotionClip> motion;
     if (p.has("mocap") || p.has("face")) {
@@ -1291,6 +1337,23 @@ int cmd_body(const std::vector<std::string>& a) {
         if (clip.frames() == 0) return error("the capture has no frames");
         motion.push_back(std::move(clip));
     }
+    if (custom_pose && !p.has("no-poses")) {
+        anatomy::MotionClip pc;
+        pc.name = p.get("pose-clip");
+        if (pc.name.empty()) return error("--pose-clip needs a name");
+        // Two constant keys one second apart, like the Pose_* preset clips (ADR-0603).
+        pc.times = {0.0f, 1.0f};
+        pc.rotations = custom_pose->rotation;
+        pc.rotations.insert(pc.rotations.end(), custom_pose->rotation.begin(), custom_pose->rotation.end());
+        for (std::size_t j = 0; j < body.joints.size(); ++j)
+            if (body.joints[j].parent < 0) {
+                pc.root_translation = {custom_pose->translation[j], custom_pose->translation[j]};
+                break;
+            }
+        std::printf("%s: the design's pose as clip '%s'%s\n", p.get("params").c_str(), pc.name.c_str(),
+                    p.get("pose") == "custom" ? ", also the shown pose" : "");
+        motion.push_back(std::move(pc));
+    }
     if (!jiggle.joints.empty()) {
         // The starter clips come across as sampled clips so their jiggle joints can be baked.
         std::vector<anatomy::MotionClip> baked = clips.empty() ? std::vector<anatomy::MotionClip>{} : anatomy::read_clips(body, clips);
@@ -1304,7 +1367,8 @@ int cmd_body(const std::vector<std::string>& a) {
         clips = {};
     }
     const std::vector<std::uint8_t> glb = anatomy::write_glb(body, p.get("name"), clips, color, !p.has("no-poses"), shown_pose,
-                                                                 !p.has("no-face"), face_weights, motion, p.has("runtime-correctives"));
+                                                                 !p.has("no-face"), face_weights, motion, p.has("runtime-correctives"),
+                                                                 p.has("pose") && p.get("pose") == "custom" ? &*custom_pose : nullptr);
     const std::string_view bytes(reinterpret_cast<const char*>(glb.data()), glb.size());
     if (auto st = fs::write_safely(fs::Path(p.get("out")), bytes); !st) return error(st.error().message);
     // Round-trip through the importer and the starter-character checks.
@@ -2429,7 +2493,8 @@ int cmd_test(const std::vector<std::string>& a) {
         .option("seed", "script random seed for every case (default: fixed, so runs repeat)", "0")
         .flag("json", "print one JSON object per result instead of text (the Studio Test Runner reads this)")
         .flag("list", "list the test cases without running them")
-        .flag("stop-on-failure", "stop at the first failing case");
+        .flag("stop-on-failure", "stop at the first failing case")
+        .flag("allow-script-errors", "do not fail a case on errors raised by game scripts during it");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
     if (auto st = p.parse(a); !st) return error(st.error().message);
     project::register_components();
@@ -2459,6 +2524,7 @@ int cmd_test(const std::vector<std::string>& a) {
     o.default_timeout_frames = std::max(1, static_cast<int>(p.get_number("timeout", 600)));
     o.frame_seconds = 1.0f / static_cast<float>(std::clamp(p.get_number("fps", 60), 1.0, 1000.0));
     o.stop_on_failure = p.has("stop-on-failure");
+    o.allow_script_errors = p.has("allow-script-errors");
     if (p.has("list")) {
         std::size_t n = 0;
         for (const auto& f : project::discover_tests(root)) {

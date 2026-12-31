@@ -270,6 +270,9 @@ public:
     void fixed_update(scene::Scene& scene, const gameplay::FrameTime& time, const gameplay::InputSource* input);
     // Phase::PreUpdate: Game Rules' pause control, which must work while the game is paused.
     void pre_update(scene::Scene& scene, const gameplay::InputSource* input);
+    // Phase::PreUpdate while the game is paused: calls `on_paused_update(real_dt)` on started
+    // instances and delivers UI events, so a pause menu's script can run and unpause (ADR-2412).
+    void paused_update(scene::Scene& scene, const gameplay::FrameTime& time, const gameplay::InputSource* input);
 
     // Re-reads changed script files now (also done periodically when watch_files is set).
     // Returns the number of modules that were reloaded successfully.

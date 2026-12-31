@@ -1066,6 +1066,10 @@ Result<PlayerReport> run(const PlayerOptions& o) {
 #endif
     const int background_fps = proj->settings().background_fps;
     bool was_paced = false;
+    // game.time_scale / game.paused write the scene's GamePause when they change (ADR-2412), so
+    // scripts (time.set_scale, game.set_paused) and the console share one state.
+    float cvar_scale_seen = 1.0f;
+    bool cvar_paused_seen = false;
     for (;;) {
 #if defined(__EMSCRIPTEN__)
         // ADR-0902: hand control back to the browser once per frame so it can present the
@@ -1186,9 +1190,15 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             recording.add_frame(state, dt);
             captured_input.set(state);
         }
-        // game.time_scale scales game time after recording (a capture stores real frame times).
-        if (time_scale && !replay) dt *= time_scale->get_float();
-        if (game_paused && game_paused->get_bool() && !replay) dt = 0.0f;
+        // The cvars apply inside the simulation, after recording (a capture stores real frame times).
+        if (time_scale && !replay && time_scale->get_float() != cvar_scale_seen) {
+            cvar_scale_seen = time_scale->get_float();
+            gameplay::set_game_time_scale(scene, cvar_scale_seen);
+        }
+        if (game_paused && !replay && game_paused->get_bool() != cvar_paused_seen) {
+            cvar_paused_seen = game_paused->get_bool();
+            gameplay::set_game_paused(scene, cvar_paused_seen);
+        }
         if (cvar_quit) break;
         if (console_scene_load) {
             auto [next, params] = std::move(*console_scene_load);

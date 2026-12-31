@@ -200,7 +200,9 @@ Result<std::string> export_gltf_json(const CookedModel& model) {
         mat.set("pbrMetallicRoughness", std::move(pbr));
         mat.set("emissiveFactor", floats({m.emissive.r, m.emissive.g, m.emissive.b}));
         if (m.double_sided) mat.set("doubleSided", true);
-        if (m.alpha_cutoff > 0.0f) {
+        if (m.blend != MaterialBlendMode::Opaque) {
+            mat.set("alphaMode", "BLEND"); // additive has no glTF form; it exports as alpha (ADR-2413)
+        } else if (m.alpha_cutoff > 0.0f) {
             mat.set("alphaMode", "MASK");
             mat.set("alphaCutoff", m.alpha_cutoff);
         }

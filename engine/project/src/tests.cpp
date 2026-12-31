@@ -59,7 +59,8 @@ local q = s.input
 s.input = {}
 local logs = s.logs
 s.logs = {}
-return { done = s.done, status = s.status, message = s.message, frames = s.frames, input = q, logs = logs }
+return { done = s.done, status = s.status, message = s.message, frames = s.frames, input = q, logs = logs,
+         expected_errors = s.expected_errors, allow_errors = s.allow_errors }
 )luau";
 
 struct HeldControl {
@@ -135,6 +136,47 @@ void attach_harness(scene::Scene& scene, const std::string& file, const std::str
     sc.properties.set("timeout", timeout);
 }
 
+// Fails a finished case on the game-script errors raised while it ran (issue #30). Errors that
+// contain the text of a `t:expect_error` pattern are consumed; a pattern no error matched fails
+// the case. A failed expectation keeps its own message.
+void check_script_errors(TestCaseResult& r, const script::ScriptHost& host, std::uint64_t errors_before,
+                         const std::vector<std::string>& expected, bool allow_errors) {
+    const std::uint64_t raised = host.stats().errors - errors_before;
+    const auto& recent = host.recent_errors();
+    const std::size_t known = static_cast<std::size_t>(std::min<std::uint64_t>(raised, recent.size()));
+    std::vector<bool> matched(expected.size(), false);
+    std::uint64_t unexpected = raised - known; // older than the recent-error buffer: cannot be matched
+    std::string last;
+    for (std::size_t i = recent.size() - known; i < recent.size(); ++i) {
+        bool hit = false;
+        for (std::size_t k = 0; k < expected.size(); ++k)
+            if (!expected[k].empty() && recent[i].find(expected[k]) != std::string::npos) {
+                matched[k] = true;
+                hit = true;
+            }
+        if (!hit) {
+            ++unexpected;
+            last = recent[i];
+        }
+    }
+    if (r.status != TestStatus::Passed) return;
+    for (std::size_t k = 0; k < expected.size(); ++k)
+        if (!matched[k]) {
+            r.status = TestStatus::Failed;
+            r.message = std::format("expect_error: no script error containing \"{}\" was raised", expected[k]);
+            return;
+        }
+    if (unexpected == 0 || allow_errors) return;
+    r.status = TestStatus::Failed;
+    std::string text = last;
+    if (auto loc = parse_error_location(last)) { // the script's line, not the test's
+        r.location = loc->file;
+        r.line = loc->line;
+        text = std::format("{} (at {}:{})", loc->message, loc->file, loc->line);
+    }
+    r.message = std::format("{} script error(s) during the case: {}", unexpected, text);
+}
+
 TestCaseResult run_script_case(const fs::Path&, const std::string& file, const std::string& source, const std::string& name,
                                const TestCaseList& list, const TestRunOptions& options, const TestSessionFactory& factory) {
     TestCaseResult r;
@@ -156,6 +198,11 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
     // A file's T.fps overrides the run's frame step (ADR-1056).
     const float step = list.fps > 0 ? 1.0f / static_cast<float>(list.fps) : options.frame_seconds;
     attach_harness(s.scene(), file, name, timeout);
+    // Script errors raised by the game while the case runs fail it (issue #30). Errors before
+    // this point (none: the session is fresh) and those the harness catches itself do not count.
+    const std::uint64_t errors_before = s.host().stats().errors;
+    std::vector<std::string> expected_errors;
+    bool allow_errors = options.allow_script_errors;
     std::vector<HeldControl> held;
     std::vector<HeldTouch> touches;
     int pad = 0; // gamepad that Pad.* controls go to (t:pad, ADR-1649)
@@ -197,6 +244,11 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
         }
         const json::Value& v = *st;
         r.frames = static_cast<std::uint64_t>(v["frames"].as_int(0));
+        if (const auto* ex = v.find("expected_errors"); ex && ex->is_array()) {
+            expected_errors.clear();
+            for (const auto& e : ex->as_array()) expected_errors.push_back(e.as_string_or(""));
+        }
+        if (v["allow_errors"].as_bool(false)) allow_errors = true;
         if (const auto* logs = v.find("logs"); logs && logs->is_array())
             for (const auto& l : logs->as_array()) r.logs.push_back(l.as_string_or(""));
         if (const auto* in = v.find("input"); in && in->is_array()) {
@@ -283,6 +335,8 @@ TestCaseResult run_script_case(const fs::Path&, const std::string& file, const s
         r.message = errs.empty() ? std::format("the test harness did not finish within {} frames", hard_limit)
                                  : "the test harness did not run: " + errs.back();
     }
+    if (done && (r.status == TestStatus::Passed || r.status == TestStatus::Failed))
+        check_script_errors(r, s.host(), errors_before, expected_errors, allow_errors);
     locate(r);
     r.seconds = now_seconds() - t0;
     return r;

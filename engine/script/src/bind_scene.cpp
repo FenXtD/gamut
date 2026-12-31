@@ -2,6 +2,7 @@
 // Script bindings: scene.*, input.*, time.*, log.* and graph trace bindings.
 #include "script_internal.hpp"
 
+#include "gamut/gameplay/framework.hpp"
 #include "gamut/particles/effects.hpp"
 #include "gamut/script/behaviours.hpp"
 
@@ -421,6 +422,30 @@ int time_fixed_delta(lua_State* L) {
     return 1;
 }
 
+// ---- pause and time scale (ADR-2412, issue #29) ----------------------------------------------
+
+int time_scale(lua_State* L) {
+    lua_pushnumber(L, gameplay::game_time_scale(scene_of(L)));
+    return 1;
+}
+
+int time_set_scale(lua_State* L) {
+    const double s = luaL_checknumber(L, 1);
+    if (!std::isfinite(s) || s < 0) luaL_error(L, "time.set_scale: expected a finite number >= 0, got %f", s);
+    gameplay::set_game_time_scale(scene_of(L), static_cast<float>(s));
+    return 0;
+}
+
+int time_real_delta(lua_State* L) {
+    lua_pushnumber(L, host_of(L).time.real_dt);
+    return 1;
+}
+
+int time_real_now(lua_State* L) {
+    lua_pushnumber(L, host_of(L).time.real_time);
+    return 1;
+}
+
 
 std::string concat_args(lua_State* L) {
     std::string out;
@@ -561,6 +586,21 @@ int game_quit(lua_State* L) {
     return 0;
 }
 
+int game_set_paused(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TBOOLEAN);
+    const bool on = lua_toboolean(L, 1) != 0;
+    scene::Scene& s = scene_of(L);
+    if (gameplay::game_paused(s) == on) return 0;
+    gameplay::set_game_paused(s, on);
+    gameplay::emit_event(s, on ? "paused" : "resumed", json::Value::object());
+    return 0;
+}
+
+int game_paused(lua_State* L) {
+    lua_pushboolean(L, gameplay::game_paused(scene_of(L)));
+    return 1;
+}
+
 // ---- graphics settings (ADR-0404) -------------------------------------------------------------
 
 namespace {
@@ -660,6 +700,32 @@ int entity_is_talking(lua_State* L) {
 // entity:interact([by]) -> true when the entity's Interactable was used now (in reach or not):
 // counts the use, starts its cooldown, plays its sound and sends `interacted` (and
 // `interacted_with` to `by`). False: no Interactable, or disabled, used up (once) or cooling down.
+// entity:set_look(yaw_deg, pitch_deg?) (issue #28): turns a FirstPersonMovement player's view.
+// The yaw wraps to (-360, 360) and the pitch is clamped to min_pitch..max_pitch; the body and the
+// camera are posed at once, and mouse look continues from the new angles. Without pitch the
+// current pitch is kept.
+int entity_set_look(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const auto yaw = static_cast<float>(luaL_checknumber(L, 2));
+    std::optional<float> pitch;
+    if (!lua_isnoneornil(L, 3)) pitch = static_cast<float>(luaL_checknumber(L, 3));
+    if (!std::isfinite(yaw) || (pitch && !std::isfinite(*pitch))) luaL_error(L, "set_look: angles must be finite numbers (degrees)");
+    if (!behaviours_set_look(s, e, yaw, pitch)) luaL_error(L, "set_look: the entity has no FirstPersonMovement component");
+    return 0;
+}
+
+// entity:look() -> yaw_deg, pitch_deg of a FirstPersonMovement player.
+int entity_look(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const auto l = behaviours_look(s, e);
+    if (!l) luaL_error(L, "look: the entity has no FirstPersonMovement component");
+    lua_pushnumber(L, l->first);
+    lua_pushnumber(L, l->second);
+    return 2;
+}
+
 int entity_interact(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);

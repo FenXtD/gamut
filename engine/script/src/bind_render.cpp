@@ -232,14 +232,54 @@ int entity_text(lua_State* L) {
     return 1;
 }
 
+bool opt_recursive(lua_State* L, int idx, const char* fn) {
+    if (lua_isnoneornil(L, idx)) return false;
+    if (!lua_istable(L, idx)) luaL_error(L, "%s: options must be a table such as { recursive = true }", fn);
+    lua_getfield(L, idx, "recursive");
+    const bool r = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return r;
+}
+
+namespace {
+
+// Whether one entity shows something, for entity:visible({ recursive = true }): the components
+// Trigger Show / Hide switch (ADR-0394, ADR-1368). nullopt when it has none of them.
+std::optional<bool> part_visible(scene::Scene& s, Entity e) {
+    auto& w = s.world();
+    std::optional<bool> any;
+    const auto see = [&](bool v) { any = any.value_or(false) || v; };
+    if (const auto* m = w.get<scene::MeshRendererComponent>(e)) see(m->visible);
+    if (const auto* sp = w.get<scene::SpriteComponent>(e)) see(sp->visible);
+    if (const auto* l = w.get<scene::LightComponent>(e)) see(l->enabled);
+    if (const auto* l2 = w.get<gameplay::Light2DComponent>(e)) see(l2->enabled);
+    if (const auto* tr = w.get<gameplay::TextRenderComponent>(e)) see(tr->visible);
+    if (const auto* pe = w.get<particles::ParticleEmitterComponent>(e)) see(pe->emitting);
+    if (const auto* d = w.get<gameplay::DecalComponent>(e)) see(d->visible);
+    if (const auto* fv = w.get<gameplay::FogVolumeComponent>(e)) see(fv->visible);
+    if (const auto* lr = w.get<gameplay::LineRendererComponent>(e)) see(lr->enabled);
+    if (const auto* trl = w.get<gameplay::TrailRendererComponent>(e)) see(trl->enabled);
+    return any;
+}
+
+} // namespace
+
 // entity:set_visible(bool): the UiCanvas when the entity is a canvas root, else its UiRect, else
 // its MeshRenderer, else its Sprite, else its Light or Light2D (`enabled`, ADR-0394), else its
 // TextRender, else its ParticleEmitter (hiding stops emission and clears live particles, ADR-1055),
 // else its Decal, FogVolume, LineRenderer or TrailRenderer (ADR-1368).
+// With { recursive = true } (issue #34) it shows or hides the entity and everything under it the
+// way Trigger Show / Hide does (meshes, sprites, lights, text, particles, decals, fog volumes, line
+// and trail renderers; audio pauses and resumes; at most 4096 entities) and never errors on parts
+// without such a component, so a model root without a renderer works.
 int entity_set_visible(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
     const bool v = lua_toboolean(L, 2) != 0;
+    if (opt_recursive(L, 3, "set_visible")) {
+        behaviours_set_visible_tree(s, e, v);
+        return 0;
+    }
     if (auto* c = s.world().get<gameui::UiCanvasComponent>(e)) c->visible = v;
     else if (auto* r = s.world().get<gameui::UiRectComponent>(e)) r->visible = v;
     else if (auto* m = s.world().get<scene::MeshRendererComponent>(e)) m->visible = v;
@@ -258,9 +298,17 @@ int entity_set_visible(lua_State* L) {
     return 0;
 }
 
+// entity:visible() reads this entity only; entity:visible({ recursive = true }) is true when any
+// part of the tree shows something (issue #34).
 int entity_visible(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
+    if (opt_recursive(L, 2, "visible")) {
+        bool any = false;
+        (void)behaviours_visit_tree(s, e, [&](Entity part) { any = any || part_visible(s, part).value_or(false); });
+        lua_pushboolean(L, any);
+        return 1;
+    }
     if (const auto* c = s.world().get<gameui::UiCanvasComponent>(e)) lua_pushboolean(L, c->visible);
     else if (const auto* r = s.world().get<gameui::UiRectComponent>(e)) lua_pushboolean(L, r->visible);
     else if (const auto* m = s.world().get<scene::MeshRendererComponent>(e)) lua_pushboolean(L, m->visible);

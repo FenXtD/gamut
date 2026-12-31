@@ -1830,6 +1830,7 @@ Result<const GpuModel*> GpuAssetCache::add_model(const Uuid& uuid, assets::Cooke
         m.roughness = src.roughness;
         m.normal_scale = src.normal_scale;
         m.alpha_cutoff = src.alpha_cutoff;
+        m.blend = static_cast<render::MaterialBlend>(src.blend); // ADR-2413
         m.clearcoat = src.clearcoat;
         m.clearcoat_roughness = src.clearcoat_roughness;
         m.sheen_color = {src.sheen_color[0], src.sheen_color[1], src.sheen_color[2]};

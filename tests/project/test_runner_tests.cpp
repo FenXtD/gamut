@@ -544,3 +544,117 @@ return P
     CHECK(run->results[0].message.find("replay diverged at") != std::string::npos);
     CHECK(run->results[0].message.find("Player") != std::string::npos);
 }
+
+// Issue #30: a runtime error raised by a game script while a case runs fails the case, unless the
+// case expects it (t:expect_error) or the file allows script errors.
+TEST_CASE("tests: game-script errors during a case fail it unless expected") {
+    TempProject p;
+    script::register_components();
+    p.write("assets/scripts/boom.luau", R"lua(local B = {}
+function B:update(dt)
+    if time.now() > 0.2 then
+        error("kaboom from the game")
+    end
+end
+return B
+)lua");
+    {
+        scene::Scene s;
+        s.world().add<script::ScriptComponent>(s.create("Boom")).script = "scripts/boom.luau";
+        REQUIRE(s.save_file(p.root / "scenes/main.vscene").ok());
+        scene::Scene quiet;
+        quiet.create("Calm");
+        REQUIRE(quiet.save_file(p.root / "scenes/quiet.vscene").ok());
+    }
+    p.write("tests/boom.test.luau", R"lua(local T = {}
+function T:test_wait(t)
+    t:wait(60)
+    t:expect(true)
+end
+function T:test_expected(t)
+    t:expect_error("kaboom")
+    t:wait(60)
+end
+function T:test_expected_in_fn(t)
+    t:expect_error("own error", function() error("my own error") end)
+    t:expect_error("kaboom")
+    t:wait(60)
+end
+function T:test_wrong_error_in_fn(t)
+    t:expect_error("kaboom")
+    t:expect_error("other", function() error("something else") end)
+end
+function T:test_expectation_keeps_its_message(t)
+    t:wait(60)
+    t:equal(1, 2, "own check")
+end
+return T
+)lua");
+    p.write("tests/quiet.test.luau", R"lua(local T = {}
+T.scene = "scenes/quiet.vscene"
+function T:test_never_raised(t)
+    t:expect_error("kaboom")
+    t:wait(30)
+end
+function T:test_clean(t)
+    t:wait(30)
+end
+return T
+)lua");
+    p.write("tests/allowed.test.luau", R"lua(local T = {}
+T.allow_script_errors = true
+function T:test_allowed(t)
+    t:wait(60)
+end
+return T
+)lua");
+    p.write("tests/setup.test.luau", R"lua(local T = {}
+T.scene = "scenes/quiet.vscene"
+function T:setup(t)
+    error("setup broke")
+end
+function T:test_after_setup(t)
+end
+return T
+)lua");
+    auto run = run_tests(p.root, {}, mini_factory(p.root), {});
+    REQUIRE(run);
+    const auto status = [&](std::string_view n) {
+        const auto* r = find(*run, n);
+        REQUIRE_MESSAGE(r, n);
+        return r->status;
+    };
+    const auto* wait = find(*run, "test_wait");
+    REQUIRE(wait);
+    CHECK(wait->status == TestStatus::Failed);
+    CHECK_MESSAGE(wait->message.find("script error(s) during the case") != std::string::npos, wait->message);
+    CHECK_MESSAGE(wait->message.find("kaboom from the game") != std::string::npos, wait->message);
+    CHECK_MESSAGE(wait->location.find("boom.luau") != std::string::npos, wait->location);
+    CHECK(wait->line == 4);
+    CHECK(status("test_expected") == TestStatus::Passed);
+    CHECK(status("test_expected_in_fn") == TestStatus::Passed);
+    const auto* wrong = find(*run, "test_wrong_error_in_fn");
+    REQUIRE(wrong);
+    CHECK(wrong->status == TestStatus::Failed);
+    CHECK(wrong->message.find("something else") != std::string::npos);
+    const auto* own = find(*run, "test_expectation_keeps_its_message");
+    REQUIRE(own);
+    CHECK(own->status == TestStatus::Failed);
+    CHECK_MESSAGE(own->message.find("own check") != std::string::npos, own->message);
+    const auto* never = find(*run, "test_never_raised");
+    REQUIRE(never);
+    CHECK(never->status == TestStatus::Failed);
+    CHECK(never->message.find("no script error containing") != std::string::npos);
+    CHECK(status("test_clean") == TestStatus::Passed); // errors of earlier cases do not leak in
+    CHECK(status("test_allowed") == TestStatus::Passed);
+    CHECK(status("test_after_setup") == TestStatus::Failed);
+
+    TestRunOptions lenient;
+    lenient.allow_script_errors = true;
+    lenient.files = {"tests/boom.test.luau"};
+    auto again = run_tests(p.root, lenient, mini_factory(p.root), {});
+    REQUIRE(again);
+    const auto* w2 = find(*again, "test_wait");
+    REQUIRE(w2);
+    CHECK(w2->status == TestStatus::Passed);
+}

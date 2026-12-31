@@ -19430,3 +19430,87 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Alternatives considered.** Keeping Now/Next/Later as hand-sorted tables: that is how the page went stale. Generating the page from KNOWN_LIMITATIONS: the competitor criteria and references are prose that has to be written by hand, so the check compares instead of generating.
 
 **Evidence.** `python3 tools/lint/check_scorecard.py .` passes on the new page and fails on edited copies that raise Traffic to Functional, set a target equal to the state, or drop a `held:` reason.
+
+### ADR-2410: Game-script errors during a project test case fail the case
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** `run_script_case` took a Luau case's result only from the harness state. Runtime errors raised by the game's own scripts while a case waited (`t:wait`, `t:wait_until`) were logged and counted by the script host but ignored, so `gamut test` passed while the game was broken (issue #30: a chapter that aborted on a `set_visible` error passed its project test). `.vcapture` replays already failed on any script error.
+
+**Decision.**
+- The runner reads `ScriptHost::stats().errors` after attaching the harness and again when the case finishes. A passed case with new errors becomes failed: "N script error(s) during the case: <last error> (at file:line)", with the case's location set to the script's file and line. A case that already failed keeps its own message.
+- Errors raised inside the harness's own coroutine (failed expectations, errors in `setup` and test functions) are caught by the harness with `pcall`/`coroutine.resume` and never reach the host counter, so they stay ordinary failures.
+- `t:expect_error(text, fn?)` registers plain text (not a Lua pattern, so the C++ runner can match it). New host errors containing any registered text are consumed; a registered text that no error matched fails the case. With `fn`, an error raised by `fn` itself that contains the text passes at once.
+- `T.allow_script_errors = true` (per file) and `gamut test --allow-script-errors` (`TestRunOptions::allow_script_errors`) turn the check off.
+- Only the last 32 errors are kept by the host (`kMaxRecentErrors`); older errors of a long case cannot be matched and count as unexpected.
+
+**Alternatives considered.** A project setting `tests.fail_on_script_error` (a CLI flag is enough for a migration period and needs no settings schema change). Matching Lua patterns (would need the Luau VM in the runner's matching step).
+
+**Consequences.** Projects that passed with silent script errors now fail; the CHANGELOG says so. `run_capture` is unchanged.
+
+### ADR-2411: Script API 1.17: first-person look and recursive visibility
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** FirstPersonMovement keeps its yaw and pitch as runtime state, reads the yaw from the Transform once and overwrites the body's rotation from it every frame, so a script could not turn a first-person player (issue #28). `set_visible` and `set_peripheral` act on one entity and error when it has no renderer, while imported models and characters are trees whose root has none; the engine's own tree walk (Trigger Show / Hide, ADR-0394, ADR-1608) was not reachable from scripts (issue #34).
+
+**Decision.**
+- `entity:set_look(yaw_deg, pitch_deg?)` initialises the component if needed, writes the wrapped yaw and the clamped pitch and poses body and camera at once. `entity:look()` returns both. Yaw and pitch stay runtime state, not schema fields, so scenes and prefabs do not change.
+- `set_visible`, `visible` and `set_peripheral` take an optional options table; `{ recursive = true }` uses the Trigger Show / Hide walk (same components, audio pause and resume, 4096-entity cap) or visits every MeshRenderer of the tree. Without the option nothing changes.
+- Options tables are typed `{[string]: any}?` in the signatures, following ADR-2400, so later options are additive.
+- Script API 1.17 (`gamut_script_api_1.17.json`).
+
+**Alternatives considered.** Making `yaw`/`pitch` reflected fields (would persist runtime state into saved scenes). A separate `set_visible_tree` method (one option on the existing call keeps the API smaller and mirrors `set_peripheral`). Easing `set_look` over time (left for later; a sequence or a script can ease the angles).
+
+**Consequences.** MARY-style workarounds (removing and re-adding FirstPersonMovement; Luau tree walks) can be deleted.
+
+### ADR-2412: Script pause and time scale
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** `gameplay::GamePause` freezes the world correctly, but only the Game Rules pause action could set it; the player's `game.paused` / `game.time_scale` cvars scaled the host's frame time (freezing the UI too) and did not exist in Studio Play or `gamut test`; and Luau `update` runs in Update, which a pause skips, so a pause menu could not unpause (issue #29).
+
+**Decision.**
+- `GamePause` gains `time_scale` (0..100). `Simulation::tick` runs PreUpdate with the real delta and scales the delta for FixedUpdate, Update and PostUpdate by the scale read after PreUpdate. `FrameTime` gains `real_dt` and `real_time`, which also advance while paused.
+- Luau: `game.set_paused`, `game.paused`, `time.scale`, `time.set_scale`, `time.real_delta`, `time.real_now`, and the callback `on_paused_update(real_dt)`, called from the `script.pause` system (PreUpdate) only while paused; UI events are dispatched there too. A callback instead of a schema field keeps scenes unchanged. `set_paused` emits `paused` / `resumed` when the state changes, like Game Rules.
+- Both pause sources share the one flag ("any pause"): the last writer wins, as with two Game Rules toggles.
+- The player's cvars write the scene state when they change instead of scaling `dt`, so there is one source of truth and recordings keep real frame times.
+- Script API 1.17.
+
+**Alternatives considered.** A reference-counted pause (callers would have to balance calls across scene loads). A per-Script `update_while_paused` field (a schema change for every scene). Scaling the host's dt (freezes UI and differs per host).
+
+**Consequences.** Pause menus no longer need `if S.paused then return end` in every script or shifted deadlines. Audio buses are not paused automatically; games duck them from `on_paused_update` or the `paused` event.
+
+### ADR-2413: Blended model materials from glTF and FBX
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** The renderer has a sorted transparent pass for `.vmat` `blend` materials, but the glTF importer turned `alphaMode: BLEND` into an alpha test at 0.5 with a warning that predates the pass, FBX transparency did the same, and `ModelMaterial` could not carry a blend mode, so imported glass was cut away or opaque (issue #32).
+
+**Decision.**
+- `ModelMaterial::blend` (`MaterialBlendMode`) is cooked after `unlit` (cooked format 21; out-of-range values are refused as corrupt). Model renderers copy it into `render::Material::blend`, so blended primitives join the existing back-to-front transparent list with its depth, shadow and temporal handling.
+- glTF `BLEND` imports as `blend = Alpha`, `alpha_cutoff = 0`; FBX opacity below 1 or an opacity map likewise. The stale warning is removed.
+- `ModelImportSettings::blend_as` (`"blend"` default, `"alpha_test"`) keeps the old cutout per model for foliage authored as BLEND; unknown values read as the default and the default is not written to `.meta`. Model importer 21.
+- glTF export writes `BLEND` for blended materials (additive exports as BLEND; glTF has no additive mode).
+
+**Alternatives considered.** Guessing cutout versus blend from texture alpha (fragile and surprising; the setting is explicit). Order-independent transparency (out of scope; sorting stays per object).
+
+**Consequences.** Existing BLEND assets change look on re-import toward their authored intent; projects that relied on the cutout set `blend_as`. MARY's frame glass can stay in the model.
+
+
+### ADR-2415: gamut body builds a design file's look and exports its pose
+
+**Status:** Accepted (2026-12-31). Issue #35.
+
+**Context.** `gamut body` read a MIMIC `.gbody` as a design only and called `mimic::generate(params)`. The file's look lines (`wear`, `hair.*`, `beard.*`, `accessory.*`, `makeup.*`, `look.*` and the `pose` lines of ADR-0772) were dropped, so the CLI's GLB had no clothes, no hair and the rest pose, while the Character Creator showed the dressed, posed character from the same file. Projects kept their own C++ tool around `generate(design, look)` and `anatomy::pose(body, edit)` to get what the Creator shows.
+
+**Decision.**
+- When the parameter file is MIMIC text, `gamut body` runs `parse_look` on it, prints its warnings, and builds the body with `generate(design, look)`: hair, beard, mascara, clothing and accessories, in that function's order. The skin is baked once afterwards at `--textures` or, without it, the file's `look.textures` size, with the file's skin look under `--look`.
+- Command-line flags override the file: `--hair`, `--hair-color` and `--beard` replace their parts; `--random-look` and `--heritage` replace the skin and hair and keep the clothing, accessories and pose. `--no-look` restores the old bare-body output.
+- A non-empty pose edit becomes a constant two-key clip (`Pose_Custom`, `--pose-clip NAME`) next to the preset `Pose_*` clips, skipped with `--no-poses`. `--pose custom` also writes it into the joint nodes; `write_glb` gains an optional `const Pose* display` for that, used instead of `display_pose`. A `pose.reach` that misses its target by more than 1 cm is a warning.
+
+**Consequences.** `.gbody` files that already contain look lines produce more complete GLBs from the CLI than before (CHANGELOG); `--no-look` keeps the old output. The CLI prints one line for the look (garment count, hair, beard) and one for the pose clip, which the CLI tests check.
+
+**Deferred.** Clip blocks in `.gbody` (`clip <name> <seconds>` with their own pose lines and breathing or sway keys) are not added: they are a new file feature for the Creator as well as the CLI, and the custom pose clip covers the shown pose.
+
+**Evidence.** `gamut_cli_body_mimic_file_look` (a T-shirt, cropped hair and a seated pose from `tests/cli/data/look_pose.gbody`, with `--pose custom`), `gamut_cli_body_mimic_no_look` and `gamut_cli_body_mimic_pose_custom_needs_lines`.

@@ -41,7 +41,7 @@ struct ApiVersion {
 };
 
 // The script API this build of the engine provides.
-inline constexpr ApiVersion kScriptApiVersion{1, 16};
+inline constexpr ApiVersion kScriptApiVersion{1, 17};
 
 // "1" or "1.2" (a missing minor is 0).
 [[nodiscard]] Result<ApiVersion> parse_api_version(std::string_view text);

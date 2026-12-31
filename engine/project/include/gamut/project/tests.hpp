@@ -104,6 +104,9 @@ struct TestRunOptions {
     int default_timeout_frames{600};
     float frame_seconds{1.0f / 60.0f}; // `gamut test --fps`; a file's T.fps overrides it (ADR-1056)
     bool stop_on_failure{false};
+    // Game-script errors raised during a Luau case fail it (issue #30); `gamut test
+    // --allow-script-errors` restores the old behaviour while a project migrates.
+    bool allow_script_errors{false};
 };
 
 struct TestRunSummary {

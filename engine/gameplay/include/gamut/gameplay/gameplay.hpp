@@ -24,6 +24,8 @@ struct FrameTime {
     double time{0};          // seconds since play started
     float dt{0};             // seconds for this update
     std::uint64_t frame{0};  // update counter
+    float real_dt{0};        // unscaled seconds for this tick, also while paused (ADR-2412)
+    double real_time{0};     // unscaled seconds since play started, also while paused
 };
 
 enum class Phase : std::uint8_t { PreUpdate, FixedUpdate, Update, PostUpdate };
@@ -201,11 +203,18 @@ struct InputRouting {
 // Pauses the game: while a scene's world has this resource with `paused` set, Simulation::tick
 // runs only PreUpdate (input, UI, networking) and PostUpdate with a zero delta, so physics,
 // scripts, behaviours, animation and particles stand still and game time does not advance.
+// `time_scale` multiplies the game's delta (slow motion; 0 freezes like a pause but keeps
+// Update running with a zero delta); PreUpdate keeps the real delta (ADR-2412).
 struct GamePause {
     bool paused{false};
+    float time_scale{1.0f};
 };
 [[nodiscard]] bool game_paused(scene::Scene& scene) noexcept;
 void set_game_paused(scene::Scene& scene, bool paused);
+inline constexpr float kMaxGameTimeScale = 100.0f;
+[[nodiscard]] float game_time_scale(scene::Scene& scene) noexcept;
+// Clamped to 0..kMaxGameTimeScale; non-finite values are ignored.
+void set_game_time_scale(scene::Scene& scene, float scale);
 
 // Mouse capture for mouse-look games (ADR-0343). Gameplay asks for it (First-Person Movement
 // sets `behaviours` every frame it is active, `input.capture_mouse(true)` sets `script`); the

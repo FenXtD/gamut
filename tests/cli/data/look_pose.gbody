@@ -1,0 +1,6 @@
+# gamut body look and pose lines (ADR-2415): a seated character in a T-shirt with cropped hair.
+model mimic
+hair.style crop
+wear t_shirt
+pose.turn UpperLeg.L x -86
+pose.turn UpperLeg.R x -86

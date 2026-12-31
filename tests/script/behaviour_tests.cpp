@@ -2736,3 +2736,218 @@ TEST_CASE("behaviours: two players' Interactable prompts show side by side, each
     g.run(3);
     CHECK(shown_message(g.scene) == "open door");
 }
+
+// Issue #28: entity:set_look turns a first-person player from script, and the facing holds.
+TEST_CASE("behaviours: entity:set_look turns a first-person view and mouse look continues from it") {
+    Game g;
+    const Entity ground = g.scene.create("Ground");
+    g.scene.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    physics::ColliderComponent gc;
+    gc.size = {80, 1, 80};
+    g.scene.world().add<physics::ColliderComponent>(ground, gc);
+    const Entity hero = g.scene.create("Player");
+    auto& fp = g.scene.world().add<FirstPersonMovementComponent>(hero);
+    fp.head_bob = 0;
+    fp.sway = 0;
+    const Entity cam = g.scene.create("Eyes", hero);
+    g.scene.world().add<scene::CameraComponent>(cam);
+    g.run(10);
+    g.input.set_key("C", true); // crouched state must survive set_look
+    g.run(2);
+    REQUIRE(g.host->eval("scene.find('Player'):set_look(90, -20)", &g.scene).ok());
+    const auto yaw_of = [&] { return math::to_euler(g.scene.world().get<Transform>(hero)->rotation).y / (3.14159265f / 180.0f); };
+    const auto pitch_of = [&] { return math::to_euler(g.scene.world().get<Transform>(cam)->rotation).x / (3.14159265f / 180.0f); };
+    CHECK(yaw_of() == doctest::Approx(90.0f).epsilon(1e-3)); // the same frame
+    CHECK(pitch_of() == doctest::Approx(-20.0f).epsilon(1e-3));
+    const auto* m = g.scene.world().get<FirstPersonMovementComponent>(hero);
+    CHECK(m->crouched);
+    g.run(10); // no input: the facing holds
+    CHECK(yaw_of() == doctest::Approx(90.0f).epsilon(1e-3));
+    CHECK(pitch_of() == doctest::Approx(-20.0f).epsilon(1e-3));
+    auto look = g.host->eval("local y, p = scene.find('Player'):look() return { y = y, p = p }", &g.scene);
+    REQUIRE(look.ok());
+    CHECK((*look)["y"].as_number() == doctest::Approx(90.0));
+    CHECK((*look)["p"].as_number() == doctest::Approx(-20.0));
+    // Pitch is clamped, yaw wraps, and pitch is kept when omitted.
+    REQUIRE(g.host->eval("scene.find('Player'):set_look(450, -400)", &g.scene).ok());
+    CHECK(m->pitch == doctest::Approx(m->min_pitch));
+    CHECK(m->yaw == doctest::Approx(90.0f));
+    REQUIRE(g.host->eval("scene.find('Player'):set_look(10)", &g.scene).ok());
+    CHECK(m->pitch == doctest::Approx(m->min_pitch));
+    // Mouse look continues from the scripted yaw (0.12 degrees per pixel by default).
+    REQUIRE(g.host->eval("scene.find('Player'):set_look(0, 0)", &g.scene).ok());
+    g.run(1);
+    g.input.set_mouse_position(g.input.mouse_position() + Vec2{-100, 0});
+    g.run(1);
+    CHECK(m->yaw == doctest::Approx(100 * m->look_sensitivity).epsilon(1e-3));
+    // An entity without FirstPersonMovement raises a clear error.
+    auto bad = g.host->eval("scene.find('Ground'):set_look(0)", &g.scene);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("FirstPersonMovement") != std::string::npos);
+}
+
+// Issue #34: set_visible / visible / set_peripheral with { recursive = true } act on model trees.
+TEST_CASE("behaviours: set_visible and set_peripheral with recursive act on a whole model tree") {
+    Game g(false);
+    auto& w = g.scene.world();
+    const Entity root = g.scene.create("Model"); // no renderer, like an imported glTF root
+    const Entity body = g.scene.create("Body", root);
+    w.add<scene::MeshRendererComponent>(body);
+    const Entity arm = g.scene.create("Arm", body);
+    w.add<scene::MeshRendererComponent>(arm);
+    const Entity lamp = g.scene.create("Lamp", arm);
+    w.add<scene::LightComponent>(lamp);
+    const Entity sticker = g.scene.create("Sticker", body);
+    w.add<gameplay::DecalComponent>(sticker);
+    // Without the option, a renderer-less root still errors as before.
+    CHECK_FALSE(g.host->eval("scene.find('Model'):set_visible(false)", &g.scene).ok());
+    REQUIRE(g.host->eval("scene.find('Model'):set_visible(false, { recursive = true })", &g.scene).ok());
+    CHECK_FALSE(w.get<scene::MeshRendererComponent>(body)->visible);
+    CHECK_FALSE(w.get<scene::MeshRendererComponent>(arm)->visible);
+    CHECK_FALSE(w.get<scene::LightComponent>(lamp)->enabled);
+    CHECK_FALSE(w.get<gameplay::DecalComponent>(sticker)->visible);
+    auto v = g.host->eval("return scene.find('Model'):visible({ recursive = true })", &g.scene);
+    REQUIRE(v.ok());
+    CHECK_FALSE(v->as_bool(true));
+    REQUIRE(g.host->eval("scene.find('Model'):set_visible(true, { recursive = true })", &g.scene).ok());
+    CHECK(w.get<scene::MeshRendererComponent>(body)->visible);
+    CHECK(w.get<scene::MeshRendererComponent>(arm)->visible);
+    CHECK(w.get<scene::LightComponent>(lamp)->enabled);
+    CHECK(w.get<gameplay::DecalComponent>(sticker)->visible);
+    v = g.host->eval("return scene.find('Model'):visible({ recursive = true })", &g.scene);
+    REQUIRE(v.ok());
+    CHECK(v->as_bool(false));
+    // Peripheral: every MeshRenderer below the root, and (0, 0) clears them all.
+    CHECK_FALSE(g.host->eval("scene.find('Model'):set_peripheral(10, 30)", &g.scene).ok());
+    REQUIRE(g.host->eval("scene.find('Model'):set_peripheral(10, 30, { recursive = true })", &g.scene).ok());
+    for (const Entity e : {body, arm}) {
+        CHECK(w.get<scene::MeshRendererComponent>(e)->peripheral_inner == doctest::Approx(10.0f));
+        CHECK(w.get<scene::MeshRendererComponent>(e)->peripheral_outer == doctest::Approx(30.0f));
+    }
+    REQUIRE(g.host->eval("scene.find('Model'):set_peripheral(0, 0, { recursive = true })", &g.scene).ok());
+    for (const Entity e : {body, arm}) CHECK(w.get<scene::MeshRendererComponent>(e)->peripheral_outer == doctest::Approx(0.0f));
+    CHECK_FALSE(g.host->eval("scene.find('Model'):set_visible(false, 3)", &g.scene).ok()); // options must be a table
+}
+
+// Issue #31: Interactable focus uses the collider box turned and scaled like the physics shape.
+TEST_CASE("behaviours: an Interactable's offset collider turns with the entity for focus") {
+    constexpr float kDeg = 3.14159265f / 180.0f;
+    const auto focused_from = [](float cabinet_yaw, Vec3 offset_from_cabinet, float player_yaw, Vec3 parent_scale) {
+        Game g;
+        const Entity ground = g.scene.create("Ground");
+        g.scene.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+        physics::ColliderComponent gc;
+        gc.size = {80, 1, 80};
+        g.scene.world().add<physics::ColliderComponent>(ground, gc);
+        const Entity holder = g.scene.create("Holder");
+        g.scene.world().get<Transform>(holder)->scale = parent_scale;
+        const Entity cab = g.scene.create("Cabinet", holder);
+        auto* ct = g.scene.world().get<Transform>(cab);
+        ct->position = {0, 1.5f / parent_scale.y, 0};
+        ct->rotation = math::Quat::euler(0, cabinet_yaw * kDeg, 0);
+        physics::ColliderComponent cc;
+        cc.size = {0.4f, 0.1f, 0.4f};
+        cc.offset = {0, 0, 1.0f};
+        cc.is_trigger = true;
+        g.scene.world().add<physics::ColliderComponent>(cab, cc);
+        g.scene.world().add<InteractableComponent>(cab).range = 1.0f;
+        const Entity hero = g.scene.create("Player");
+        auto* ht = g.scene.world().get<Transform>(hero);
+        ht->position = {offset_from_cabinet.x, 0, offset_from_cabinet.z};
+        ht->rotation = math::Quat::euler(0, player_yaw * kDeg, 0);
+        auto& fp = g.scene.world().add<FirstPersonMovementComponent>(hero);
+        fp.head_bob = 0;
+        fp.sway = 0;
+        g.run(20);
+        return g.scene.world().get<InteractableComponent>(cab)->focused;
+    };
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        CAPTURE(yaw);
+        const Vec3 front{std::sin(yaw * kDeg), 0, std::cos(yaw * kDeg)};
+        // 0.5 m in front of the rotated front face, looking at it.
+        CHECK(focused_from(yaw, front * 1.7f, yaw, {1, 1, 1}));
+        // Where the unrotated offset lands (in front of +Z), looking at -Z: only at yaw 0.
+        if (yaw != 0.0f) CHECK_FALSE(focused_from(yaw, {0, 0, 1.7f}, 0, {1, 1, 1}));
+    }
+    // A scaled parent: the offset and extents use the world scale (offset 1 * 3 = 3, half 0.6).
+    CHECK(focused_from(0, {0, 0, 4.1f}, 0, {3, 1, 3}));
+    CHECK_FALSE(focused_from(0, {0, 0, 4.1f}, 0, {1, 1, 1}));
+}
+
+// Issue #29: scripts pause the game, a pause menu runs in on_paused_update, and time scales.
+TEST_CASE("behaviours: game.set_paused freezes the world while on_paused_update runs; time.set_scale slows game time") {
+    Game g;
+    const Entity ground = g.scene.create("Ground");
+    g.scene.world().get<Transform>(ground)->position = {0, -0.5f, 0};
+    physics::ColliderComponent gc;
+    gc.size = {80, 1, 80};
+    g.scene.world().add<physics::ColliderComponent>(ground, gc);
+    const Entity ball = g.scene.create("Ball");
+    g.scene.world().get<Transform>(ball)->position = {0, 50, 0};
+    physics::ColliderComponent bc;
+    bc.shape = physics::ColliderComponent::Shape::Sphere;
+    bc.radius = 0.5f;
+    g.scene.world().add<physics::ColliderComponent>(ball, bc);
+    g.scene.world().add<physics::RigidBodyComponent>(ball).type = physics::BodyType::Dynamic;
+    std::filesystem::create_directories(g.project.root / "assets" / "scripts");
+    REQUIRE(fs::write_text_atomic(g.project.root / "assets" / "scripts" / "counter.luau", R"lua(
+local C = {}
+function C:start() self.n = 0 end
+function C:update(dt) self.n = self.n + 1; self.entity.name = "C:" .. self.n end
+return C
+)lua").ok());
+    REQUIRE(fs::write_text_atomic(g.project.root / "assets" / "scripts" / "menu.luau", R"lua(
+local M = {}
+function M:start() self.ticks = 0 end
+function M:update(dt) if input.pressed("P") then game.set_paused(true) end end
+function M:on_paused_update(real_dt)
+    self.ticks = self.ticks + 1
+    self.entity.name = "M:" .. self.ticks .. ":" .. string.format("%.3f", real_dt) .. ":" .. tostring(game.paused())
+    if input.pressed("O") then game.set_paused(false) end
+end
+return M
+)lua").ok());
+    const Entity counter = g.scene.create("C");
+    g.scene.world().add<ScriptComponent>(counter).script = "scripts/counter.luau";
+    const Entity menu = g.scene.create("M");
+    g.scene.world().add<ScriptComponent>(menu).script = "scripts/menu.luau";
+    std::vector<std::string> events;
+    gameplay::listen(g.scene, "", [&](Scene&, const gameplay::GameplayEvent& ev) {
+        if (ev.name == "paused" || ev.name == "resumed") events.push_back(ev.name);
+    });
+    g.run(5);
+    CHECK(g.scene.world().get<scene::Name>(counter)->value == "C:5");
+    g.tap("P");
+    REQUIRE(gameplay::game_paused(g.scene));
+    const std::string frozen_counter = g.scene.world().get<scene::Name>(counter)->value;
+    const float frozen_y = g.pos(ball).y;
+    const double frozen_time = g.sim.time().time;
+    const double real_before = g.sim.time().real_time;
+    g.run(60);
+    CHECK(g.scene.world().get<scene::Name>(counter)->value == frozen_counter); // update is not called
+    CHECK(g.pos(ball).y == doctest::Approx(frozen_y)); // physics stands still
+    CHECK(g.sim.time().time == doctest::Approx(frozen_time));
+    CHECK(g.sim.time().real_time - real_before == doctest::Approx(1.0).epsilon(1e-3));
+    CHECK(g.scene.world().get<scene::Name>(menu)->value == "M:60:0.017:true");
+    g.tap("O"); // the paused menu script resumes the game
+    CHECK_FALSE(gameplay::game_paused(g.scene));
+    g.run(3);
+    CHECK(g.scene.world().get<scene::Name>(counter)->value != frozen_counter);
+    CHECK(g.pos(ball).y < frozen_y);
+    CHECK(events == std::vector<std::string>{"paused", "resumed"});
+    // Slow motion: game time advances at half speed, real time does not.
+    REQUIRE(g.host->eval("time.set_scale(0.5)", &g.scene).ok());
+    auto scale = g.host->eval("return time.scale()", &g.scene);
+    REQUIRE(scale.ok());
+    CHECK(scale->as_number() == doctest::Approx(0.5));
+    const double t0 = g.sim.time().time, r0 = g.sim.time().real_time;
+    g.run(60);
+    CHECK(g.sim.time().time - t0 == doctest::Approx(0.5).epsilon(1e-3));
+    CHECK(g.sim.time().real_time - r0 == doctest::Approx(1.0).epsilon(1e-3));
+    auto real = g.host->eval("return time.real_now() - time.now()", &g.scene);
+    REQUIRE(real.ok());
+    CHECK(real->as_number() > 0.4);
+    CHECK_FALSE(g.host->eval("time.set_scale(-1)", &g.scene).ok());
+    REQUIRE(g.host->eval("time.set_scale(1000)", &g.scene).ok());
+    CHECK(gameplay::game_time_scale(g.scene) == doctest::Approx(gameplay::kMaxGameTimeScale));
+}

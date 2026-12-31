@@ -23,7 +23,7 @@
 //
 // `t` (the case context): `expect(cond, msg?)`, `equal(actual, expected, msg?)` (deep for tables,
 // exact for vectors), `near(actual, expected, eps?, msg?)` (numbers and vectors, eps 1e-4),
-// `fail(msg)`, `skip(reason)`, `wait(frames?)`, `wait_seconds(s)`, `wait_until(fn, frames?, msg?)`,
+// `fail(msg)`, `skip(reason)`, `expect_error(text, fn?)` (issue #30), `wait(frames?)`, `wait_seconds(s)`, `wait_until(fn, frames?, msg?)`,
 // `press(control, frames?)`, `hold(control)`, `release(control)`, `axis(control, value)`,
 // `mouse_to(x, y)`, `mouse_by(dx, dy)`, `scroll(notches)`, `type(text)` (ADR-1056), `pad(n)`, `touch(id, x, y, pressure?)`, `lift(id)`, `tap(x, y, frames?)` (ADR-1649), `log(...)` and the fields
 // `frame` and `time`. A failed expectation ends the case and reports the line that made it.
@@ -32,7 +32,9 @@
 // Every case runs in a freshly loaded scene. The runner (project::run_tests) attaches the harness
 // to an entity named kTestHarnessEntity and reads `require(kTestHarnessModule).state` after each
 // frame: `done`, `status` ("passed" | "failed" | "skipped" | "error"), `message` and the queued
-// `input` requests.
+// `input` requests, plus `expected_errors` (t:expect_error texts) and `allow_errors`
+// (T.allow_script_errors). Game-script errors counted by the host during the case fail it unless
+// one of those consumes them (ADR-2410).
 #pragma once
 #include <string_view>
 
