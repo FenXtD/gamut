@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Render: smooth glass in the reference path tracer. `LightmapInstance::transmission` and `ior` make a surface a Fresnel dielectric that reflects or refracts (with total internal reflection) on both the CPU and GPU tracers, tinted by its albedo (ADR-2441).
 - Render: a variance-guided denoiser for the path tracer. `path_trace_aovs` traces first-hit albedo, normal and depth, both tracers report per-pixel variance, and `path_trace_denoise` runs an SVGF-style a-trous filter; `gamut pathtrace --denoise` uses it. A 4 spp render's error against 512 spp drops 2.7 times (ADR-2433).
 - Studio: View Mode > Path Traced (Reference) shows the edited scene through the GPU path tracer from the editor camera, refining each frame up to 1024 samples and restarting when the camera moves or the scene is edited; the viewport summary shows the sample count (ADR-2431).
 - CLI: `gamut pathtrace --gpu` traces on the GPU with the compute path tracer (headless, 16 samples per submission) and prints which tracer ran (ADR-2425).

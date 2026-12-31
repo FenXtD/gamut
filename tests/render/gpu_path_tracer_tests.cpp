@@ -229,3 +229,43 @@ TEST_CASE("gpu path trace: HDR skies and albedo textures match the CPU tracer (A
         red_bias = std::max(red_bias, static_cast<double>(g.value().pixels[i] - g.value().pixels[i + 1]));
     CHECK(red_bias > 0.05);
 }
+
+TEST_CASE("gpu path trace: glass matches the CPU tracer (ADR-2441)") {
+    GAMUT_REQUIRE_COMPUTE_OR_SKIP();
+    auto created = GpuPathTracer::create(*gpu().device);
+    REQUIRE(created.ok());
+    const MeshData floor_mesh = make_plane({6, 6}, 2);
+    const MeshData sphere = make_uv_sphere(0.5f, 24, 16);
+    const MeshData cube = make_cube({0.3f, 0.3f, 0.3f});
+    LightmapScene scene;
+    LightmapInstance floor{&floor_mesh};
+    floor.albedo = {0.7f, 0.7f, 0.7f};
+    scene.instances.push_back(floor);
+    LightmapInstance ball{&sphere, math::Mat4::translation({0, 0.5f, 0})};
+    ball.albedo = {0.9f, 1.0f, 0.95f};
+    ball.transmission = 1.0f;
+    ball.ior = 1.5f;
+    scene.instances.push_back(ball);
+    LightmapInstance frosted{&cube, math::Mat4::translation({-0.9f, 0.3f, 0.2f})};
+    frosted.albedo = {0.8f, 0.3f, 0.2f};
+    frosted.transmission = 0.5f; // half glass, half painted
+    scene.instances.push_back(frosted);
+    LightmapLight sun;
+    sun.type = LightmapLight::Type::Directional;
+    sun.direction = math::normalize(Vec3{-0.3f, -1.0f, -0.4f});
+    sun.radiance = Vec3{2.0f};
+    scene.lights.push_back(sun);
+    scene.sky.intensity = 0.6f;
+    PathTraceSettings s = view(32);
+    s.samples = 8;
+    s.bounces = 8;
+    REQUIRE(created.value()->upload(scene, s).ok());
+    REQUIRE(created.value()->accumulate(8).ok());
+    auto g = created.value()->image();
+    REQUIRE(g.ok());
+    auto c = path_trace_cpu(scene, s);
+    REQUIRE(c.ok());
+    const double diff = mean_abs_diff(g.value(), c.value());
+    MESSAGE("GPU vs CPU mean |diff| " << diff << " (image mean " << mean(c.value()) << ")");
+    CHECK(diff < 0.01 * std::max(mean(c.value()), 0.05));
+}

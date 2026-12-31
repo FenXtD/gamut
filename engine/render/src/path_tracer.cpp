@@ -176,7 +176,26 @@ std::vector<TraceLight> trace_lights(const LightmapScene& scene) {
 struct Material {
     Vec3 albedo, emissive, specular;
     float roughness{1.0f};
+    float transmission{0.0f};
+    float ior{1.5f};
 };
+
+float clamp_transmission(float t) { return std::isfinite(t) ? std::clamp(t, 0.0f, 1.0f) : 0.0f; }
+float clamp_ior(float ior) { return std::isfinite(ior) ? std::clamp(ior, 1.0f, 4.0f) : 1.5f; }
+
+// Smooth dielectric interface (ADR-2441): `d` arrives at a surface with normal `n` facing it;
+// `eta` = n_outside / n_inside along the ray. Returns the unpolarised Fresnel reflectance and,
+// unless it is total internal reflection, the refracted direction.
+float dielectric(Vec3 d, Vec3 n, float eta, Vec3& refracted) {
+    const float cosi = std::clamp(-math::dot(d, n), 0.0f, 1.0f);
+    const float sin2t = eta * eta * (1.0f - cosi * cosi);
+    if (sin2t >= 1.0f) return 1.0f;
+    const float cost = std::sqrt(1.0f - sin2t);
+    refracted = math::normalize(d * eta + n * (eta * cosi - cost));
+    const float rs = (eta * cosi - cost) / (eta * cosi + cost);
+    const float rp = (cosi - eta * cost) / (cosi + eta * cost);
+    return 0.5f * (rs * rs + rp * rp);
+}
 
 Vec3 clamp_specular(Vec3 f0) {
     if (!finite3(f0)) return {0, 0, 0};
@@ -240,7 +259,8 @@ public:
         : scene_(scene), geo_(geo), settings_(settings), lights_(trace_lights(scene)), sky_(sky_table(scene.sky)) {
         materials_.reserve(scene.instances.size());
         for (const LightmapInstance& inst : scene.instances)
-            materials_.push_back({inst.albedo, inst.emissive, clamp_specular(inst.specular), clamp_roughness(inst.roughness)});
+            materials_.push_back({inst.albedo, inst.emissive, clamp_specular(inst.specular), clamp_roughness(inst.roughness),
+                                  clamp_transmission(inst.transmission), clamp_ior(inst.ior)});
         const PathTraceCamera& c = settings.camera;
         fwd_ = math::normalize(c.target - c.position);
         if (!finite3(fwd_) || math::length(fwd_) < 0.5f) fwd_ = {0, 0, -1};
@@ -524,6 +544,7 @@ private:
             const PathTraceGeometry::Triangle& tr = geo_.triangles[ti];
             const Vec3 p = o + d * t;
             Vec3 g = math::normalize(math::cross(tr.e1, tr.e2));
+            const bool entering = math::dot(d, g) < 0.0f; // the triangle's front faces outwards
             if (math::dot(d, g) > 0.0f) g = -g;
             const float w = 1.0f - bu - bv;
             Vec3 n = tr.n0 * w + tr.n1 * bu + tr.n2 * bv;
@@ -535,6 +556,26 @@ private:
             const LightmapInstance& inst = scene_.instances[tr.instance];
             if (inst.albedo_texture && !inst.albedo_texture->empty())
                 albedo = albedo * texel_linear(*inst.albedo_texture, tr.uv0 * w + tr.uv1 * bu + tr.uv2 * bv);
+            if (m.transmission > 0.0f && rng.next() < m.transmission) {
+                // Glass: no light sampling (a delta BSDF); reflect with the Fresnel chance, else
+                // refract, tinted by the albedo on the way in.
+                radiance += throughput * m.emissive;
+                if (bounce >= settings_.bounces) break;
+                const float eta = entering ? 1.0f / m.ior : m.ior;
+                Vec3 refr{0, 0, 0};
+                const float f = dielectric(d, n, eta, refr);
+                if (rng.next() < f) {
+                    d = math::normalize(d - n * (2.0f * math::dot(d, n)));
+                    if (math::dot(d, g) <= 0.0f) d = math::normalize(d - g * (2.0f * math::dot(d, g)));
+                    o = p + g * geo_.epsilon;
+                } else {
+                    if (entering) throughput = throughput * math::min(math::max(albedo, Vec3{0.0f}), Vec3{1.0f});
+                    if (max3(throughput) < 1e-3f) break;
+                    d = math::dot(refr, g) < 0.0f ? refr : math::normalize(refr - g * (2.0f * math::dot(refr, g)));
+                    o = p - g * geo_.epsilon;
+                }
+                continue;
+            }
             albedo = clamp_albedo(albedo);
             const Shade sh(n, -d, albedo, m.specular, m.roughness);
             radiance += throughput * m.emissive;
@@ -1017,8 +1058,9 @@ Status GpuPathTracer::upload(const LightmapScene& scene, const PathTraceSettings
             }
         }
         // Textured materials keep the factor unclamped; the shader clamps after multiplying.
-        put(mats[i].albedo, mats[i].tex[3] ? math::max(albedo, Vec3{0.0f}) : clamp_albedo(albedo), 1);
-        put(mats[i].emissive, inst.emissive, 0);
+        // The shader clamps the diffuse albedo itself; glass tints with the unclamped colour.
+        put(mats[i].albedo, math::max(finite3(albedo) ? albedo : Vec3{0.8f}, Vec3{0.0f}), clamp_transmission(inst.transmission));
+        put(mats[i].emissive, inst.emissive, clamp_ior(inst.ior));
         put(mats[i].specular, clamp_specular(inst.specular), clamp_roughness(inst.roughness));
     }
     if (texels.empty()) texels.push_back(0);

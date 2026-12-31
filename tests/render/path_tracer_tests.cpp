@@ -566,3 +566,76 @@ TEST_CASE("path trace denoise: a 4 spp render comes much closer to the converged
     CHECK(after < 0.5 * before);
     CHECK(after_spatial < 0.6 * before);
 }
+
+TEST_CASE("path trace glass: clear glass in a uniform sky loses no energy (ADR-2441)") {
+    // A furnace: every path through colourless, lossless glass ends at the sky, so each pixel
+    // sees exactly the sky's radiance whatever the refraction and reflection did on the way.
+    const MeshData sphere = make_uv_sphere(0.8f, 24, 16);
+    const MeshData cube = make_cube({0.4f, 0.4f, 0.4f});
+    LightmapScene scene;
+    LightmapInstance ball{&sphere};
+    ball.albedo = Vec3{1.0f};
+    ball.transmission = 1.0f;
+    ball.ior = 1.5f;
+    scene.instances.push_back(ball);
+    LightmapInstance block{&cube, math::Mat4::translation({1.2f, 0, 0})};
+    block.albedo = Vec3{1.0f};
+    block.transmission = 1.0f;
+    block.ior = 1.33f;
+    scene.instances.push_back(block);
+    scene.sky.sky = scene.sky.horizon = scene.sky.ground = Vec3{0.7f};
+    scene.sky.intensity = 1.0f;
+    PathTraceSettings s;
+    s.width = s.height = 16;
+    s.samples = 4;
+    s.bounces = 48;
+    s.camera.position = {0.4f, 0.3f, 3.0f};
+    s.camera.target = {0.4f, 0, 0};
+    auto img = path_trace_cpu(scene, s);
+    REQUIRE(img.ok());
+    for (std::size_t i = 0; i < img.value().pixels.size(); i += 4)
+        CHECK(img.value().pixels[i] == doctest::Approx(0.7f).epsilon(1e-4));
+
+    // A tint darkens the light that enters; transmission 0 is the opaque surface it was.
+    scene.instances[0].albedo = {1.0f, 0.5f, 0.25f};
+    auto tinted = path_trace_cpu(scene, s);
+    REQUIRE(tinted.ok());
+    const math::Vec4 c = tinted.value().at(4, 8); // through the sphere
+    CHECK(c.x == doctest::Approx(0.7f).epsilon(0.01));
+    CHECK(c.y < 0.6f);
+    CHECK(c.z < c.y);
+}
+
+TEST_CASE("path trace glass: light passes through glass that an opaque wall blocks (ADR-2441)") {
+    // A glowing panel behind a pane: through glass most of its light arrives (minus the two
+    // ~4 % reflections at normal incidence); an opaque pane is black from the camera side.
+    const MeshData panel = make_plane({4, 4}, 1);
+    const MeshData pane = make_cube({1.5f, 1.5f, 0.05f});
+    LightmapScene scene;
+    LightmapInstance glow{&panel, math::Mat4::translation({0, 0, -2}) * math::Mat4::rotation(math::Quat::axis_angle({1, 0, 0}, math::radians(90.0f)))};
+    glow.albedo = Vec3{0.0f};
+    glow.emissive = Vec3{2.0f};
+    scene.instances.push_back(glow);
+    LightmapInstance wall{&pane};
+    wall.albedo = Vec3{1.0f};
+    wall.transmission = 1.0f;
+    wall.ior = 1.5f;
+    scene.instances.push_back(wall);
+    scene.sky.intensity = 0.0f;
+    PathTraceSettings s;
+    s.width = s.height = 8;
+    s.samples = 1024;
+    s.bounces = 8;
+    s.camera.position = {0, 0, 3};
+    s.camera.target = {0, 0, 0};
+    s.camera.fov_y = 0.3f;
+    auto glass = path_trace_cpu(scene, s);
+    REQUIRE(glass.ok());
+    // Normal incidence: R = ((1.5 - 1) / 2.5)^2 = 4 % per face, and the incoherent
+    // slab sum (1 - R) / (1 + R) lets ~92.3 % through.
+    CHECK(glass.value().at(4, 4).x == doctest::Approx(2.0f * 0.96f / 1.04f).epsilon(0.03));
+    scene.instances[1].transmission = 0.0f;
+    auto opaque = path_trace_cpu(scene, s);
+    REQUIRE(opaque.ok());
+    CHECK(opaque.value().at(4, 4).x < 0.05f);
+}

@@ -19946,3 +19946,17 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 - Tests: the mapping and the profile list are unit tests; a live case starts Monado's Qwerty headset (`QWERTY_ENABLE=1`), which has two simulated controllers, and checks both hands are active and tracked, held left and right in front of the head, and bound to a suggested profile. CI also plays a new project with `--xr` on the Qwerty headset and requires `2 controllers`.
 
 **Consequences.** Headset play has input. Still missing: controller poses in scripts (hands are not entities; a script cannot place a sword in a hand), hand tracking (`XR_EXT_hand_tracking`), rebinding, haptics from scripts, controller models, and a run on real controllers (the binding paths follow the OpenXR specification but only Monado's simulated devices have exercised them).
+
+### ADR-2441: Smooth dielectric glass in the reference path tracer
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** The reference path tracer (ADR-2420) only had opaque Lambert and GGX surfaces, so it could not give ground truth for glass, water-like solids or lenses, which were listed as a known limitation.
+
+**Decision.** `LightmapInstance` gains `transmission` (0..1) and `ior` (clamped to 1..4). At each hit, with probability `transmission`, the CPU tracer and the compute shader treat the surface as a smooth dielectric: the side is found from the raw geometric normal (the mesh is taken to wind outward), the exact unpolarised Fresnel term picks reflection or refraction (total internal reflection reflects), refraction into the body is tinted by the albedo clamped to 0..1, and the ray continues from a point offset to the correct side. Next-event estimation is skipped at glass hits because a delta surface cannot be lit through a shadow ray. The GPU material keeps the unclamped albedo with transmission in `albedo.w` and ior in `emissive.w`; the shader clamps the diffuse albedo to 0.98 itself, so the two tracers still draw the same random numbers.
+
+**Alternatives considered.** A thin-walled sheet model (no refraction offset) was simpler but wrong for solids. Rough dielectrics (GGX transmission, Walter et al.) need a microfacet BTDF and its sampling; they are left for later. Spectral dispersion was out of scope.
+
+**Consequences.** Clear glass in a uniform sky conserves energy (a white-furnace test), a pane passes the incoherent-slab fraction \((1-R)/(1+R)\), and the GPU matches the CPU. Lights are not seen through glass by shadow rays, so the region under glass is lit only by paths that happen to hit an emitter (caustics are found by bounce rays only and are noisy); point, spot and sun lights, which are not geometry, never light through glass. Glass is smooth only. Project materials do not map to transmission yet, so `gamut pathtrace` and Studio's Path Traced view show glass only when a `LightmapScene` is built in C++. The denoiser (ADR-2433) treats refracted detail as texture and blurs it.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `gamut_render_tests -tc="path trac*,*glass*"`: all pass, including the furnace test (clear sphere in a 0.7 sky, 48 bounces, within 1 %) and the pane test (2.0 emitter seen at 2·0.96/1.04 within 3 % through glass, below 0.05 opaque, 1024 spp). `gamut_gpu_tests -tc="*path trac*"` on lavapipe: the new glass parity case passes with a mean absolute GPU-CPU difference of 3.1e-5 (image mean 0.53).

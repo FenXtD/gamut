@@ -85,6 +85,11 @@ struct LightmapInstance {
     // tracer reads them (ADR-2422); the lightmapper bakes diffuse light. F0 = 0 is a matte surface.
     math::Vec3 specular{0, 0, 0};
     float roughness{0.5f};
+    // Smooth dielectric glass (ADR-2441), reference path tracer only: the chance (0..1) that a hit
+    // refracts or reflects as glass with this index of refraction, the albedo (x texture) tinting
+    // the light that enters. 0 = opaque. Meshes should be closed with outward-facing triangles.
+    float transmission{0.0f};
+    float ior{1.5f};
     bool receives{true};
 };
 
