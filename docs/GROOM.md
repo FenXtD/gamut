@@ -11,6 +11,34 @@ Strand hair for every region from one system. Part of [Gamut MIMIC](DIGITAL_HUMA
 - Reusable pieces: camera-facing ribbon expansion in a vertex shader (`render/shaders/ribbon.vert`, `SceneRenderer::submit_ribbons`), the job system for parallel deform, skinned bone transforms for root attachment, and the TAA resolve for sub-pixel strands.
 - Status: foundation only. Hair cards remain the shipped look until strands are rendered, simulated and validated together.
 
+## Industry baseline (2026-12-31)
+
+This is the fixed point that later hair work is measured against. Numbers are from `gamut_bench_groom` (Release, 2-core Xeon at 2.9 GHz, the default 224-guide procedural scalp) and the body-hair case in `gamut_groom_tests`. They were taken on the commit that added body hair (ADR-1910).
+
+| Measure | Value |
+|--|--|
+| Guide sim step, 60 Hz, head sphere (1 thread / jobs) | 0.956 / 0.586 ms |
+| Same with the head distance field | 1.472 / 0.900 ms |
+| Mid-distance sim LOD | 0.630 / 0.421 ms |
+| One 144 Hz frame | 0.439 / 0.236 ms |
+| Rebuild every render strand, full LOD (CPU fallback) | 9.97 / 5.16 ms (41-80 M points/s) |
+| Half the strands, 6 segments | 2.91 / 1.54 ms |
+| Head distance field build | 53 ms |
+| Cook the scalp groom | 43 ms |
+| MIMIC body hair and peach fuzz, male default | 18 layers, 122 867 strands, 0.58 s |
+
+The references, area by area:
+
+| Area | Best in industry | Gamut | Gap |
+|--|--|--|--|
+| Strand count and raster | Frostbite Strand Hair in Dragon Age: The Veilguard: up to 50 000 strands per character on a compute software rasterizer, 3 ms at 60 fps for eight assets on console ([Frostbite](https://www.frostbite.com/technology/news/strand-hair-dragon-age-the-veilguard)); deferred software rasterization 4x faster than mesh shaders at 483k strands, 4K ([Lipp et al. 2026](https://arxiv.org/html/2607.04230)) | Hardware-rasterized blended strands with OIT (ADR-0988); shipped characters render cards | Behind: no software rasterizer or visibility buffer; no shipped strand characters |
+| Simulation physics | Unreal: Niagara XPBD with Cosserat rods or angular springs in physical units (stiffness in GPa, density in g/cm³) ([Epic](https://dev.epicgames.com/documentation/unreal-engine/hair-physics-in-unreal-engine---overview?lang=en-US)); Stable Cosserat Rods, 1.46 M hair vertices in 7 ms on a GPU ([Hsu et al. 2025](https://dl.acm.org/doi/full/10.1145/3721238.3730618)) | CPU DFTL plus shape matching, grid friction, volume, opt-in wisp self-collision, sag-free rest, distance-field head; stiffness is unitless | Behind: no rods, no twist, no physical units, no GPU solver |
+| Art direction | Unreal 5.7: joint-based groom deformation and blending simulation with animation ([MetaHuman 5.7](https://dev.epicgames.com/documentation/metahuman/hair-art-directability?application_version=5.7)) | Brushes, styles, ties and leader guides | Behind: no animated-guide blend |
+| Shading | Marschner-family BSDF with dual scattering (Unreal); path-traced hair on RTX 50 linear swept spheres ([NVIDIA](https://developer.nvidia.com/blog/render-path-traced-hair-in-real-time-with-nvidia-geforce-rtx-50-series-gpus/)) | Chiang 2016 fitted BSDF, dual scattering, melanin pigment | At par with raster engines; behind path tracing |
+| Shadows | Unreal: voxelized transmittance for every light | One deep opacity map for the sun; local lights use depth maps | Behind on local lights |
+| LOD | Unreal: auto curve decimation by screen coverage, strands to cards to meshes per LOD ([Epic](https://dev.epicgames.com/documentation/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine?application_version=5.7)) | Prefix strand LOD, simulation LOD, cards as a separate fallback | Partial: no runtime strand-to-card switch |
+| Hair coverage | MetaHuman: scalp, brows, lashes, beards, peach fuzz | Strand scalp, brows, lashes, beards, body hair and peach fuzz (ADR-1910) | At par or ahead on body hair |
+
 ## Model
 
 | Concept | Meaning |
