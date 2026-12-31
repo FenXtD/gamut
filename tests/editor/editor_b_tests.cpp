@@ -2479,6 +2479,60 @@ TEST_CASE("editor: Hair panel keys hair joints into the groom file with undo (AD
     h.frames(1);
 }
 
+TEST_CASE("editor: Hair panel previews the hair on a neutral head and renders only on change (ADR-2314)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "HairPreview", "HairPreview", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity head = s.create("Head");
+    REQUIRE(ed.add_hair(head, editor::HairLook::Long) == head);
+    // Closed panel: nothing renders.
+    ed.set_panel_open(editor::Panel::Hair, false);
+    ed.set_hair_preview_entity(head);
+    h.frames(2);
+    CHECK(ed.hair_preview_renders() == 0);
+    ed.set_panel_open(editor::Panel::Hair, true);
+    ed.select(head);
+    // It renders until the strands show, then settles and stops.
+    for (int i = 0; i < 120 && ed.hair_preview_strands() == 0; ++i) {
+        ed.set_hair_preview_entity(head);
+        h.frames(1);
+    }
+    REQUIRE(ed.hair_preview_strands() > 0);
+    REQUIRE(ed.hair_preview_texture());
+    for (int i = 0; i < 20; ++i) {
+        ed.set_hair_preview_entity(head);
+        h.frames(1);
+    }
+    const auto settled = ed.hair_preview_renders();
+    for (int i = 0; i < 3; ++i) {
+        ed.set_hair_preview_entity(head);
+        h.frames(1);
+    }
+    CHECK(ed.hair_preview_renders() == settled);
+    // The hair is in view: the middle differs from the corner backdrop.
+    auto px = gpu().ctx->device().read_texture(ed.hair_preview_texture());
+    REQUIRE(px.ok());
+    constexpr std::uint32_t n = 256;
+    CHECK(diff(pixel(*px, n, n / 2, n / 2), pixel(*px, n, 2, 2)) > 20);
+    // A colour change and a turn each render again.
+    auto c = *s.world().get<groom::GroomComponent>(head);
+    c.root_color = {0.6f, 0.1f, 0.05f, 1};
+    c.tip_color = {0.8f, 0.2f, 0.1f, 1};
+    REQUIRE(ed.set_hair(head, c, "Hair: Colour"));
+    ed.set_hair_preview_entity(head);
+    h.frames(1);
+    CHECK(ed.hair_preview_renders() > settled);
+    const auto recoloured = ed.hair_preview_renders();
+    ed.orbit_hair_preview(90.0f, 0.0f);
+    ed.set_hair_preview_entity(head);
+    h.frames(1);
+    CHECK(ed.hair_preview_renders() > recoloured);
+}
+
 TEST_CASE("editor: the viewport hair brush sculpts the groom file's guides with undo (ADR-2313)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

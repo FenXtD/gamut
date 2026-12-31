@@ -646,6 +646,11 @@ void Editor::draw_hair_panel() {
         ImGui::SameLine();
         if (ImGui::SmallButton("Select")) select(e);
     }
+    // ADR-2314: the hair on its own, turnable, without leaving the panel.
+    if (ImGui::CollapsingHeader("Preview", ImGuiTreeNodeFlags_DefaultOpen))
+        draw_hair_preview(e);
+    else
+        hair_preview_entity_ = {};
     groom::GroomComponent c = *g;
     // Sliders write live and record one undo step per drag.
     const auto track = [&](bool changed, const char* label) {

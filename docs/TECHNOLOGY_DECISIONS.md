@@ -19485,6 +19485,22 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** In the editor test, a Length stroke on the crown of a saved Long groom lengthens the guides rooted under it, leaves guides 8 cm away unchanged, and undoes and redoes to the exact file texts. Not covered yet: brushing in the extra viewports, live feedback during the drag (the hair updates on release), and the density brush on files. A file fitted to another head (`source_head`) is brushed in its own space, so strokes land where the file's guides are, not where the fit moved them.
 
+### ADR-2314: The Hair panel previews the hair on its own
+
+**Status:** Accepted (2026-12-31). Extends ADR-0568 (Hair panel) and follows ADR-1060 (Material Editor preview).
+
+**Context.** Studio showed hair only in the viewport, on the character, where the camera, the scene's lighting and other objects get in the way. Unreal's Groom Asset Editor and XGen's preview window show the groom by itself and can be turned. The "in-panel preview" was the last planned Studio item for grooms.
+
+**Decision.**
+- A "Preview" header in the Hair panel (open by default) shows a 256 px render of the panel's Groom on a neutral procedural head (a sphere of `head_radius`) in a private scene and view under a studio light with shadows. Dragging turns it.
+- The preview copies the component but always grows on the procedural head, at rest: no simulation, rig, guide cache or wind, full LOD, and strands rather than cards. Hair grown on a mesh is shown from the same regions.
+- The scene is kept between renders, so the grown hair stays in the shared asset cache until the component changes.
+- It renders when the component, its groom file's time stamp or the camera changes. After a change it keeps rendering while the strands have not appeared yet (at most 240 renders), then for 12 more renders, and then stops. A closed panel or header renders nothing.
+
+**Alternatives considered.** A second camera on the edited scene (shows the rest of the scene and the scene's lighting). Re-rendering every frame (costs a strand pass per frame for an image that does not change).
+
+**Consequences.** In the editor test, a Long groom shows strands in the preview, which then stops rendering on idle frames, and a colour change or a turn renders again. Not covered yet: hair on the actual character mesh, and animation playback in the preview.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).

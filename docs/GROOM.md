@@ -244,7 +244,7 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Guide brushes: comb, cut, length, lift, smooth, puff, clump, curl, straighten, frizz, relax, density paint | done |
 | Studio: live LOD readout (ADR-1627) | done |
 | Studio: viewport brush on groom files, one undo step per stroke (ADR-2313) | done |
-| Studio: in-panel preview | planned |
+| Studio: in-panel preview on a neutral head, rendered on change (ADR-2314) | done |
 | Art-directed animation: hair rigs (auto chains, authored chains), length-keeping guide skinning, simulation blended with animation per point | done |
 | Rods follow the animation (rest shape and pins) | done |
 | Hair rigs in the component, Studio and Luau (auto rigs, skeleton hair joints, live fields) | done |

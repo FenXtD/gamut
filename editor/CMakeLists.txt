@@ -46,6 +46,7 @@ add_library(gamut_editor_core STATIC
     src/studio_character.cpp
     src/hair_panel.cpp
     src/hair_brush.cpp
+    src/hair_preview.cpp
     src/face_panel.cpp
     src/navigation_panel.cpp
     src/prefab_stage.cpp

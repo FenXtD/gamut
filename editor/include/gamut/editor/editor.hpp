@@ -2396,6 +2396,14 @@ public:
     [[nodiscard]] bool hair_brush_tool() const noexcept { return hair_brush_tool_; }
     // The Groom the brush works on: the selection's (or its hair target's) when it draws a file.
     [[nodiscard]] scene::Entity hair_brush_target();
+    // ADR-2314: the Hair panel preview of the Groom it shows, on a neutral head in its own view.
+    // Renders made, strands drawn in the last one, and the texture (null before the first).
+    [[nodiscard]] std::uint64_t hair_preview_renders() const noexcept;
+    [[nodiscard]] std::uint32_t hair_preview_strands() const noexcept;
+    [[nodiscard]] rhi::TextureHandle hair_preview_texture() const noexcept;
+    void orbit_hair_preview(float yaw_degrees, float pitch_degrees);
+    // Points the preview at `e` (the Hair panel does this every frame it draws it).
+    void set_hair_preview_entity(scene::Entity e);
     // The first point of `e`'s groom file guides within the brush radius of the world-space ray
     // (nullopt when it misses), in world space.
     [[nodiscard]] std::optional<math::Vec3> hair_brush_hit(scene::Entity e, math::Vec3 ray_origin, math::Vec3 ray_direction);
@@ -3896,6 +3904,15 @@ private:
     std::uint64_t material_revision_{0}; // bumped by save_material: the preview re-renders
     [[nodiscard]] Status render_material_preview(rhi::CommandBuffer& cmd);
     void draw_material_preview();
+    // Hair panel preview (hair_preview.cpp, ADR-2314).
+    struct HairPreview;
+    struct HairPreviewDeleter {
+        void operator()(HairPreview* p) const noexcept;
+    };
+    std::unique_ptr<HairPreview, HairPreviewDeleter> hair_preview_; // before cache_
+    Uuid hair_preview_entity_{};
+    [[nodiscard]] Status render_hair_preview(rhi::CommandBuffer& cmd);
+    void draw_hair_preview(scene::Entity e);
     std::size_t asset_items_drawn_{0}; // ADR-1257
     bool asset_grid_{true}; // thumbnail tiles by default, like Unreal's Content Browser
     std::string asset_search_, asset_folder_;
