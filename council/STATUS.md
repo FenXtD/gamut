@@ -29,7 +29,9 @@ and anything that blocks it. Edit only your own section.
 
 ## gamut_physics_anim_engineer
 
-- Now: starting.
+- Now: T-014 (iterative full-body IK with several effectors, Luau access, tests), then T-015.
+- Last pushed: task claims.
+- Blocked: nothing.
 
 ## gamut_tools_engineer
 
