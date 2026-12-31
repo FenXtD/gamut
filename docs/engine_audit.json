@@ -1,0 +1,1983 @@
+{
+ "reviewed": "2026-12-31",
+ "scale": "0 none, 1 minimal, 2 basic, 3 solid indie production, 4 strong AA, 5 industry-leading AAA",
+ "rows": [
+  {
+   "id": "gi",
+   "area": "Global illumination",
+   "group": "Rendering",
+   "gamut": 2.5,
+   "gamut_evidence": "SSGI (High/Ultra, TAA only), irradiance volumes and probes, CPU lightmapper with analytic sky only",
+   "gap": "No dynamic GI that works off screen (Lumen, SDFGI, VoxelGI class); lightmapper ignores .vmat textures and HDRI",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "VoxelGI real-time indirect lighting and reflections for small/medium scenes",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/3d/global_illumination/using_voxel_gi.html"
+    },
+    {
+     "feature": "Forward+-only SSIL for indirect lighting on small details and dynamic geometry",
+     "url": "https://docs.godotengine.org/en/4.4/tutorials/3d/environment_and_post_processing.html"
+    },
+    {
+     "feature": "Baked lightmaps for indirect lighting",
+     "url": "https://docs.godotengine.org/en/4.3/about/list_of_features.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Baked Global Illumination",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/choose-a-lighting-setup.html"
+    },
+    {
+     "feature": "Enlighten Realtime Global Illumination with runtime lightmap updates",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/realtime-gi-using-enlighten.html"
+    },
+    {
+     "feature": "Combined baked and Enlighten realtime GI",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/choose-a-lighting-setup.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Lumen fully dynamic global illumination",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/lumen-global-illumination-and-reflections-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "Lumen diffuse interreflection with infinite bounces",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/lumen-global-illumination-and-reflections-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "Lumen indirect specular reflections",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/lumen-global-illumination-and-reflections-in-unreal-engine?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "shadows",
+   "area": "Shadows",
+   "group": "Rendering",
+   "gamut": 2.5,
+   "gamut_evidence": "Cascaded sun shadows, local-light shadow atlas, contact shadows",
+   "gap": "No PCSS / contact-hardening, no virtual shadow maps",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Per-light shadow mapping with opacity and bias controls",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/lights_and_shadows.html"
+    },
+    {
+     "feature": "Shadow blur for softer shadows",
+     "url": "https://docs.godotengine.org/es/4.3/tutorials/3d/lights_and_shadows.html"
+    },
+    {
+     "feature": "PCF-filtered shadow maps in Forward+ and Mobile",
+     "url": "https://docs.godotengine.org/en/latest/engine_details/architecture/internal_rendering_architecture.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Real-time shadows with hard and soft shadow options",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/ShadowPerformance.html"
+    },
+    {
+     "feature": "Cascaded shadow maps for distributing directional-shadow resolution",
+     "url": "https://docs.unity3d.com/6000.1/Documentation/Manual/shadow-cascades-implementation-details.html"
+    },
+    {
+     "feature": "URP main-light shadow maps with configurable resolution",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/urp/universalrp-asset.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Virtual Shadow Maps with high virtual resolution",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/virtual-shadow-maps-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Virtual Shadow Maps designed for Nanite geometry and dynamically lit open worlds",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/virtual-shadow-maps-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Project-level selection between Virtual Shadow Maps and conventional Shadow Maps",
+     "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine/?application_version=5.4"
+    }
+   ]
+  },
+  {
+   "id": "reflections",
+   "area": "Reflections",
+   "group": "Rendering",
+   "gamut": 2.5,
+   "gamut_evidence": "Opaque SSR, box-projected probes (one per draw), one planar reflection per frame",
+   "gap": "Probes do not blend; SSR not roughness-blurred",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Reflection probes provide reflected and ambient light",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/3d/global_illumination/reflection_probes.html"
+    },
+    {
+     "feature": "Reflection probes blend with SSR for off-screen reflections and detail",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/3d/global_illumination/reflection_probes.html"
+    },
+    {
+     "feature": "Voxel-based and SDF-based reflections",
+     "url": "https://docs.godotengine.org/en/4.8/about/list_of_features.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Real-time SSR in URP",
+     "url": "https://docs.unity3d.com/6000.7/Documentation/Manual/urp/ssr-landing.html"
+    },
+    {
+     "feature": "SSR configured with a Renderer Feature and Volume Override in URP",
+     "url": "https://docs.unity3d.com/6000.7/Documentation/Manual/urp/ssr-landing.html"
+    },
+    {
+     "feature": "Reflection probes capture surroundings into cubemaps for reflective materials",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/reflections-landing.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Dynamic Lumen reflections",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/reflections-environment-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "Dynamic ray tracing reflections",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/reflections-environment-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "Dynamic screen-space reflections",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/reflections-environment-in-unreal-engine?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "raytracing",
+   "area": "Ray and path tracing",
+   "group": "Rendering",
+   "gamut": 0.0,
+   "gamut_evidence": "None: SDL_GPU exposes no ray-tracing pipeline",
+   "gap": "No hardware RT, no reference path tracer",
+   "godot": 2,
+   "godot_features": [
+    {
+     "feature": "Low-level ray-tracing pipeline and shader binding table APIs",
+     "url": "https://docs.godotengine.org/it/4.x/classes/class_renderingdevice.html"
+    },
+    {
+     "feature": "BLAS acceleration-structure creation and build APIs",
+     "url": "https://docs.godotengine.org/cs/4.x/classes/class_renderingdevice.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "HDRP hardware ray tracing with DirectX 12",
+     "url": "https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@17.6/manual/Ray-Tracing-Getting-Started.html"
+    },
+    {
+     "feature": "Ray tracing shader dispatch and indirect dispatch",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/WhatsNewUnity6.html"
+    },
+    {
+     "feature": "Asynchronous ray-tracing acceleration-structure builds",
+     "url": "https://docs.unity3d.com/6000.0/Documentation/Manual/WhatsNewUnity6.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Hybrid real-time hardware ray tracing",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/ray-tracing-and-path-tracing-features-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Progressive hardware-accelerated Path Tracer",
+     "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/path-tracer-in-unreal-engine"
+    },
+    {
+     "feature": "Path Tracer support for physically based global illumination, reflections, and refraction",
+     "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/path-tracer-in-unreal-engine"
+    }
+   ]
+  },
+  {
+   "id": "upscaling",
+   "area": "Upscaling and AA",
+   "group": "Rendering",
+   "gamut": 2.0,
+   "gamut_evidence": "TAA, TAAU, MSAA, FXAA",
+   "gap": "No FSR 2/3, DLSS, XeSS or STP-class upscaler",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Bilinear 3D resolution scaling",
+     "url": "https://docs.godotengine.org/en/4.7/tutorials/3d/resolution_scaling.html"
+    },
+    {
+     "feature": "AMD FSR 1.0 upscaling",
+     "url": "https://docs.godotengine.org/en/4.7/tutorials/3d/resolution_scaling.html"
+    },
+    {
+     "feature": "AMD FSR 2.2 upscaling",
+     "url": "https://docs.godotengine.org/en/4.7/tutorials/3d/resolution_scaling.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Dynamic resolution on supported URP and Built-In platforms",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/resolution-scale-introduction.html"
+    },
+    {
+     "feature": "Built-In Render Pipeline GPU-filter upscaling",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/resolution-scale-introduction.html"
+    },
+    {
+     "feature": "URP bilinear or nearest-neighbor spatial upscaling",
+     "url": "https://docs.unity3d.com/6000.7/Documentation/Manual/urp/upscaling/upscaling-introduction.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Temporal Super Resolution (TSR)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/temporal-super-resolution-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Temporal Anti-Aliasing Upsampling (TAAU)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/anti-aliasing-and-upscaling-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "DLSS, FSR 2+, and XeSS temporal upscaler plugin integration",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/temporal-upscalers-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "geometry",
+   "area": "Virtual geometry and GPU-driven",
+   "group": "Rendering",
+   "gamut": 2.0,
+   "gamut_evidence": "Cluster hierarchy with a CPU-selected cut, Hi-Z occlusion, meshoptimizer LODs, GPU culling for the main pass",
+   "gap": "Cut chosen on the CPU, shadows CPU-culled, instance data re-uploaded each frame",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Automatic mesh LOD generation for imported 3D scenes",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/mesh_lod.html"
+    },
+    {
+     "feature": "Automatic runtime selection of generated mesh LODs",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/mesh_lod.html"
+    },
+    {
+     "feature": "Mesh LOD support for MeshInstance3D, MultiMeshInstance3D, and particle nodes",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/mesh_lod.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Automatic mesh LOD generation on model import",
+     "url": "https://docs.unity3d.com/6000.2/Documentation/Manual/lod/mesh-lod-introduction.html"
+    },
+    {
+     "feature": "Runtime mesh LOD selection based on screen size and settings",
+     "url": "https://docs.unity3d.com/6000.2/Documentation/Manual/lod/mesh-lod-introduction.html"
+    },
+    {
+     "feature": "LOD levels with decreasing mesh geometry",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/LevelOfDetail.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Nanite virtualized geometry for pixel-scale detail and high object counts",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/nanite-virtualized-geometry-in-unreal-engine?application_version=5.4"
+    },
+    {
+     "feature": "Automatic Nanite LOD handling",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/nanite-virtualized-geometry-in-unreal-engine?application_version=5.4"
+    },
+    {
+     "feature": "Hierarchical triangle-cluster mesh representation",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/nanite-virtualized-geometry-in-unreal-engine?application_version=5.3"
+    }
+   ]
+  },
+  {
+   "id": "post",
+   "area": "Post-processing",
+   "group": "Rendering",
+   "gamut": 3.0,
+   "gamut_evidence": "Bloom, exposure, grading, depth of field, motion blur, vignette, chromatic aberration, film grain, post volumes",
+   "gap": "No HDR display output (HDR10/scRGB), no lens flares",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Tonemapping (Linear, Reinhard, Filmic, ACES, AgX)",
+     "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
+    },
+    {
+     "feature": "Automatic and manual exposure adjustment",
+     "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
+    },
+    {
+     "feature": "Near/far depth of field with box, hexagon, or circle bokeh",
+     "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Ambient occlusion in URP and HDRP",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/post-processing-effect-availability-reference.html"
+    },
+    {
+     "feature": "Color adjustments in URP and HDRP",
+     "url": "https://docs.unity3d.com/6000.5/Documentation//Manual/post-processing-effect-availability-reference.html"
+    },
+    {
+     "feature": "Depth of field in URP and HDRP",
+     "url": "https://docs.unity3d.com/6000.5/Documentation//Manual/post-processing-effect-availability-reference.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Level-wide post-processing via Post Process Volumes",
+     "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/post-process-effects-in-unreal-engine/?application_version=5.0"
+    },
+    {
+     "feature": "Post-process controls for color, tonemapping, and lighting",
+     "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/post-process-effects-in-unreal-engine/?application_version=5.0"
+    },
+    {
+     "feature": "Depth of field",
+     "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/post-process-effects-in-unreal-engine/?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "volumetrics",
+   "area": "Volumetrics, sky, water",
+   "group": "Rendering",
+   "gamut": 3.0,
+   "gamut_evidence": "Froxel fog with local lights, volumetric clouds, weather, physical sky, water volumes with planar reflections",
+   "gap": "Water is boxes only; no ocean/FFT waves",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Global volumetric fog",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/volumetric_fog.html"
+    },
+    {
+     "feature": "Local FogVolume density controls",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/volumetric_fog.html"
+    },
+    {
+     "feature": "Volumetric fog that interacts with lighting",
+     "url": "https://docs.godotengine.org/fr/4.x/tutorials/3d/volumetric_fog.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "HDRP path-traced volumetric fog with separate denoising",
+     "url": "https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@17.0/manual/whats-new-17.html"
+    },
+    {
+     "feature": "HDRP volumetric-cloud planet parameters",
+     "url": "https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@17.3/manual/whats-new-17.html"
+    },
+    {
+     "feature": "Beer shadow maps for volumetric clouds",
+     "url": "https://docs.unity3d.com/6000.4/Documentation/Manual/WhatsNewUnity6.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "Exponential Height Fog global volumetric controls",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/volumetric-fog-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Local volumetric fog controlled by particle systems",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/volumetric-fog-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Participating-media density and lighting across the camera frustum",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/volumetric-fog-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "vfx",
+   "area": "Particles and VFX",
+   "group": "Rendering",
+   "gamut": 2.5,
+   "gamut_evidence": "CPU and GPU (compute) particles, effects assets, used by demos",
+   "gap": "No node-based VFX graph (Niagara / VFX Graph class)",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "GPU-accelerated 3D particle systems",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/3d/particles/index.html"
+    },
+    {
+     "feature": "3D particle processing with ParticleProcessMaterial or custom shaders",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_gpuparticles3d.html"
+    },
+    {
+     "feature": "Mesh draw passes for 3D particles",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_gpuparticles3d.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Built-in particle system with C# read/write access",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/ChoosingYourParticleSystem.html"
+    },
+    {
+     "feature": "Custom built-in particle behaviors through the Particle System API",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/ChoosingYourParticleSystem.html"
+    },
+    {
+     "feature": "GPU Visual Effect Graph for large-scale particle simulation",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/VFXGraph.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Niagara systems composed of emitters, modules, and parameters",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/overview-of-niagara-effects-for-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Emitter stacks for particle spawning, aging, and behavior",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/overview-of-niagara-effects-for-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "GPU sprite effects for millions of particles",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/how-to-create-a-gpu-sprite-effect-in-niagara-for-unreal-engine?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "2d",
+   "area": "2D",
+   "group": "Rendering",
+   "gamut": 3.0,
+   "gamut_evidence": "Sprite batching, tilemaps with autotiling, 2D lights and shadows, Box2D, sprite animation",
+   "gap": "Smaller 2D editor toolset than Godot",
+   "godot": 4,
+   "godot_features": [
+    {
+     "feature": "Dedicated 2D renderer and physics system",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/2d/introduction_to_2d.html"
+    },
+    {
+     "feature": "TileMap level design",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/2d/introduction_to_2d.html"
+    },
+    {
+     "feature": "2D sprite and cutout animation",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/2d/introduction_to_2d.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Sprite import and rendering",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/2d-game-creation-wokflow.html"
+    },
+    {
+     "feature": "Tilemap level creation",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/Unity2D.html"
+    },
+    {
+     "feature": "2D physics",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/Unity2D.html"
+    }
+   ],
+   "unreal": 2,
+   "unreal_features": [
+    {
+     "feature": "Paper 2D sprite-based gameplay",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/2d-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "2D/3D hybrid gameplay and animation",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/2d-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Sprite assets",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/paper-2d-overview-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "terrain",
+   "area": "Terrain and foliage",
+   "group": "World",
+   "gamut": 2.5,
+   "gamut_evidence": "Heightfield LOD chunks, sculpt and paint, foliage with impostors, CLI terrain generation",
+   "gap": "No layered landscape materials at UE scale, no runtime virtual texturing",
+   "godot": 2,
+   "godot_features": [
+    {
+     "feature": "MultiMesh instancing over a target surface",
+     "url": "https://docs.godotengine.org/en/4.6/tutorials/3d/using_multi_mesh_instance.html"
+    },
+    {
+     "feature": "Heightmap-based terrain vertex displacement with spatial shaders",
+     "url": "https://docs.godotengine.org/en/4.4/tutorials/shaders/your_first_shader/your_first_3d_shader.html"
+    },
+    {
+     "feature": "TileMap terrain sets for automatic tile connections",
+     "url": "https://docs.godotengine.org/en/4.0/tutorials/2d/using_tilemaps.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Terrain creation and sculpting",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/terrain-UsingTerrains.html"
+    },
+    {
+     "feature": "Adjacent Terrain tiles",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/terrain-UsingTerrains.html"
+    },
+    {
+     "feature": "Terrain texture painting",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/terrain-UsingTerrains.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Landscape creation, sculpting, and material painting",
+     "url": "https://dev.epicgames.com/community/learning/courses/25X/unreal-engine-landscape-quickstart/o9mP/unreal-engine-applying-the-foliage-to-the-landscape"
+    },
+    {
+     "feature": "Procedural foliage placement for forest-scale populations",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/procedural-foliage-tool-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Painting and erasing static-mesh or actor foliage on terrain",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/foliage-mode-in-unreal-engine?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "openworld",
+   "area": "Open-world streaming",
+   "group": "World",
+   "gamut": 1.5,
+   "gamut_evidence": ".vworld cells (Experimental), Visibility and residency work open (issue #5)",
+   "gap": "No World Partition-class editing, no auto HLOD, no streaming soak test",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Automatic view-frustum culling",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/performance/optimizing_3d_performance.html"
+    },
+    {
+     "feature": "Occlusion culling",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/performance/optimizing_3d_performance.html"
+    },
+    {
+     "feature": "Large-world coordinates with double-precision physics and rendering",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/physics/large_world_coordinates.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Adaptive Probe Volume lighting-data streaming for large worlds",
+     "url": "https://docs.unity3d.com/Manual//urp/probevolumes-streaming.html"
+    },
+    {
+     "feature": "APV lighting-data loading from AssetBundles or Addressables",
+     "url": "https://docs.unity3d.com/Manual//urp/probevolumes-streaming.html"
+    },
+    {
+     "feature": "APV streaming loads cells within the camera view frustum",
+     "url": "https://docs.unity3d.com/Manual//urp/probevolumes-streaming.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "World Partition stores a world in grid cells within a persistent level",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/world-partition-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Automatic distance-based loading and unloading of grid cells",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/world-partition-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Open World project and level templates",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/world-partition-in-unreal-engine?application_version=5.5"
+    }
+   ]
+  },
+  {
+   "id": "pcg",
+   "area": "Procedural content",
+   "group": "World",
+   "gamut": 1.5,
+   "gamut_evidence": "Seeded procedural city (Experimental), terrain generation",
+   "gap": "No general PCG graph",
+   "godot": 2,
+   "godot_features": [
+    {
+     "feature": "CPU-side procedural geometry generation",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/procedural_geometry/"
+    },
+    {
+     "feature": "ArrayMesh surface construction",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/procedural_geometry/"
+    },
+    {
+     "feature": "MeshDataTool, SurfaceTool, and ImmediateMesh geometry workflows",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/3d/procedural_geometry/"
+    }
+   ],
+   "unity": 3,
+   "unity_features": [
+    {
+     "feature": "Runtime procedural prefab instantiation",
+     "url": "https://docs.unity3d.com/6000.1/Documentation/Manual/instantiating-prefabs-structure.html"
+    },
+    {
+     "feature": "Custom geometry generation sample",
+     "url": "https://docs.unity3d.com/6000.0/Documentation/Manual/WhatsNewUnity6.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "Procedural Content Generation Framework plugin",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/procedural-content-generation-overview-for-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Node-graph procedural content workflows",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/procedural-content-generation-overview-for-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Procedural asset and building generation",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/procedural-content-generation-overview-for-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "animation",
+   "area": "Animation",
+   "group": "Characters",
+   "gamut": 3.0,
+   "gamut_evidence": "Clips, GPU skinning, .vanim state machines, 1D/2D blend spaces, motion matching, sequencer property tracks",
+   "gap": "No retargeting editor, clip keys not editable in Studio",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "AnimationPlayer property and transform tracks",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/animation/animation_tree.html"
+    },
+    {
+     "feature": "AnimationTree playback and advanced transitions",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/animation/animation_tree.html"
+    },
+    {
+     "feature": "Animation blend trees",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/animation/animation_tree.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Animation clips",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AnimationOverview.html"
+    },
+    {
+     "feature": "Animator Controllers with state machines",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AnimationOverview.html"
+    },
+    {
+     "feature": "Animation state transitions and parameters",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AnimationStateMachines.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Animation Blueprints and state machines",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/animating-characters-and-objects-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "Blend Spaces",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/animating-characters-and-objects-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "IK Rig and IK Retargeter",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5.0-release-notes?application_version=5.0&ciYWxj=hq54y5&lang=pl"
+    }
+   ]
+  },
+  {
+   "id": "rigging",
+   "area": "IK and rigging",
+   "group": "Characters",
+   "gamut": 2.0,
+   "gamut_evidence": "One-step humanoid IK rig with poles and look-at",
+   "gap": "No full-body iterative solver, no Control Rig-class rig graph",
+   "godot": 2,
+   "godot_features": [
+    {
+     "feature": "2D cutout rigs with animated and blended sprite properties",
+     "url": "https://docs.godotengine.org/en/4.7/learning/features/animation/cutout_animation.html"
+    },
+    {
+     "feature": "Node-based forward-kinematics rigging",
+     "url": "https://docs.godotengine.org/en/4.7/learning/features/animation/cutout_animation.html"
+    },
+    {
+     "feature": "Skeleton-based rigging for cutout characters",
+     "url": "https://docs.godotengine.org/en/4.7/learning/features/animation/cutout_animation.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Constraint-based procedural animation rigs",
+     "url": "https://docs.unity3d.com/Packages/com.unity.animation.rigging@6.6/manual/index.html"
+    },
+    {
+     "feature": "Deformation rigs for armor, props, and accessories",
+     "url": "https://docs.unity3d.com/Packages/com.unity.animation.rigging@6.6/manual/index.html"
+    },
+    {
+     "feature": "World-interaction IK and Aim constraints",
+     "url": "https://docs.unity3d.com/Packages/com.unity.animation.rigging@6.6/manual/index.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "In-editor Control Rig creation and character animation",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/control-rig-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Custom character controls through Control Rig assets",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/rigging-with-control-rig-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "IK Rig solvers for procedural skeletal-mesh pose editing",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-ik-rig?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "characters",
+   "area": "Digital humans and hair",
+   "group": "Characters",
+   "gamut": 2.5,
+   "gamut_evidence": "MIMIC human, GNM head, expressions, eyes, lip sync, strand groom (all Experimental)",
+   "gap": "Groom and MIMIC unvalidated on GPUs; no demo with play-through",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "2D cutout character rigs with animated body parts",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/animation/cutout_animation.html"
+    },
+    {
+     "feature": "AnimationPlayer authoring and runtime playback",
+     "url": "https://docs.godotengine.org/en/4.6/getting_started/first_3d_game/09.adding_animations.html"
+    },
+    {
+     "feature": "Animation of node transforms, sprites, visibility, and material properties",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/animation/introduction.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Humanoid Avatar setup and animation retargeting between humanoid characters",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AvatarCreationandSetup.html"
+    },
+    {
+     "feature": "Humanoid inverse kinematics and root-motion workflows",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AvatarCreationandSetup.html"
+    },
+    {
+     "feature": "Rigged and skinned Humanoid or Generic character models",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/UsingHumanoidChars.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "MetaHuman Creator for high-fidelity, rigged digital humans",
+     "url": "https://dev.epicgames.com/documentation/metahuman/metahuman-creator?lang=en-US"
+    },
+    {
+     "feature": "MetaHuman Animator for real-time animation from Live Link sources",
+     "url": "https://dev.epicgames.com/documentation/metahuman/metahuman-5-7-release-notes?application_version=5.7"
+    },
+    {
+     "feature": "Groom Plugin support for hair rendering and simulation",
+     "url": "https://dev.epicgames.com/documentation/metahuman/requirements-and-configuration-settings-for-metahumans-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "physics",
+   "area": "Physics",
+   "group": "Simulation",
+   "gamut": 3.0,
+   "gamut_evidence": "Jolt 3D, Box2D, joints, character controllers, ragdolls, convex decomposition",
+   "gap": "Budgets only measured on 2 cores",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Low-level 3D physics spaces, bodies, shapes, areas, and joints",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_physicsserver3d.html"
+    },
+    {
+     "feature": "3D rigid-body simulation with forces, collision response, and rotation",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_rigidbody3d.html"
+    },
+    {
+     "feature": "2D rigid-body, static-body, area, and character-body collision types",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/physics/physics_introduction.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Built-in 3D physics powered by Nvidia PhysX",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/PhysicsOverview.html"
+    },
+    {
+     "feature": "Rigidbody simulation with gravity, forces, collisions, and joints",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/RigidbodiesOverview.html"
+    },
+    {
+     "feature": "Character controllers, colliders, configurable joints, and articulations",
+     "url": "https://docs.unity3d.com/6/Documentation/ScriptReference/UnityEngine.PhysicsModule.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Chaos rigid-body dynamics, collision responses, constraints, damping, and friction",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/physics-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Networked and asynchronous physics simulation",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/physics-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Destruction and physics fields",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/physics-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "cloth",
+   "area": "Cloth, destruction, vehicles",
+   "group": "Simulation",
+   "gamut": 2.5,
+   "gamut_evidence": "Cloth, fracture, vehicles, powered ragdolls (Embodiment, Experimental)",
+   "gap": "Cloth only on simple meshes; no fluids",
+   "godot": 2,
+   "godot_features": [
+    {
+     "feature": "SoftBody3D deformable-mesh simulation for cloth and other flexible objects",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_softbody3d.html"
+    },
+    {
+     "feature": "SoftBody3D responds to Area3D wind forces",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_softbody3d.html"
+    },
+    {
+     "feature": "PlaneMesh-based cloak simulation setup",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/physics/soft_body.html"
+    }
+   ],
+   "unity": 3,
+   "unity_features": [
+    {
+     "feature": "Cloth simulation for Skinned Mesh Renderer character clothing",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/class-Cloth.html"
+    },
+    {
+     "feature": "Cloth bending stiffness, damping, and solver-frequency controls",
+     "url": "https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Cloth.html"
+    },
+    {
+     "feature": "External and random acceleration on cloth",
+     "url": "https://docs.unity3d.com/6000.1/Documentation/ScriptReference/Cloth.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "Chaos cloth physics",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/physics-in-unreal-engine?application_version=5.3"
+    },
+    {
+     "feature": "Machine-learning cloth simulation",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/physics-in-unreal-engine?application_version=5.3"
+    }
+   ]
+  },
+  {
+   "id": "audio",
+   "area": "Audio",
+   "group": "Simulation",
+   "gamut": 2.5,
+   "gamut_evidence": "miniaudio buses, 3D spatialisation, streaming, reverb with convolution, occlusion",
+   "gap": "No audio graph (MetaSounds class), no HRTF",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Non-positional audio playback with polyphony",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_audiostreamplayer.html"
+    },
+    {
+     "feature": "2D positional audio with left-right panning",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/audio/audio_streams.html"
+    },
+    {
+     "feature": "3D positional audio with distance attenuation, directionality, and Doppler",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_audiostreamplayer3d.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Import of common audio file formats",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AudioOverview.html"
+    },
+    {
+     "feature": "3D audio with source-listener positioning and Doppler",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AudioOverview.html"
+    },
+    {
+     "feature": "Reverb zones",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AudioOverview.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Multi-platform audio rendering and mixing",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/audio-mixer-overview-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Audio DSP and procedural synthesis",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/audio-engine-overview-in-unreal-engine?application_version=5.3"
+    },
+    {
+     "feature": "Customizable submix graph",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/audio-engine-overview-in-unreal-engine?application_version=5.3"
+    }
+   ]
+  },
+  {
+   "id": "ui",
+   "area": "In-game UI",
+   "group": "Gameplay",
+   "gamut": 2.5,
+   "gamut_evidence": "Canvases, anchors, rich text, widgets, layout, navigation, accessibility kit",
+   "gap": "No style sheets / UI builder; Studio UI is Dear ImGui",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Control-node UI system",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/ui/index.html"
+    },
+    {
+     "feature": "Buttons, labels, and text-entry controls",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/ui/index.html"
+    },
+    {
+     "feature": "Box, margin, scroll, and tab containers",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/ui/index.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "UI Toolkit for runtime and editor UI",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/UIToolkits.html"
+    },
+    {
+     "feature": "uGUI GameObject-based runtime UI",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/UIToolkits.html"
+    },
+    {
+     "feature": "IMGUI for custom inspectors and debugging displays",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/UIToolkits.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "UMG widget-based UI system and visual designer",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/user-interface-for-parrot-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Common UI widgets for reusable game UI functionality",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/common-ui-plugin-for-advanced-user-interfaces-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "Reusable style data assets",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/common-ui-plugin-for-advanced-user-interfaces-in-unreal-engine?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "scripting",
+   "area": "Scripting",
+   "group": "Gameplay",
+   "gamut": 3.0,
+   "gamut_evidence": "Sandboxed Luau, budgets, hot reload, DAP debugger, typed API definitions",
+   "gap": "Luau only; no C#/C++ gameplay layer for users besides native plugins",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "GDScript and C# scripting",
+     "url": "https://docs.godotengine.org/en/latest/getting_started/introduction/godot_design_philosophy.html"
+    },
+    {
+     "feature": "GDExtension support for compiled languages including C++ and Rust",
+     "url": "https://docs.godotengine.org/en/latest/getting_started/introduction/godot_design_philosophy.html"
+    },
+    {
+     "feature": "Built-in script editor and external editor support",
+     "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "C# scripting on the .NET runtime",
+     "url": "https://docs.unity3d.com/6000.0/Documentation/Manual/intro-to-scripting.html"
+    },
+    {
+     "feature": "Mono JIT and IL2CPP AOT scripting backends",
+     "url": "https://docs.unity3d.com/ja/6000.0/Manual/scripting-backends-intro.html"
+    },
+    {
+     "feature": "C# debugging with breakpoints, stepping, and variable inspection",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/managed-code-debugging.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "C++ gameplay programming",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unity-to-unreal-engine-frequently-asked-questions-faq?application_version=5.4"
+    },
+    {
+     "feature": "Blueprint visual scripting",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unity-to-unreal-engine-frequently-asked-questions-faq?application_version=5.4"
+    },
+    {
+     "feature": "Python scripting for Control Rig workflows",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5.0-release-notes?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "visualscripting",
+   "area": "Visual scripting",
+   "group": "Gameplay",
+   "gamut": 3.0,
+   "gamut_evidence": "Graph compiled to Luau, functions, events, breakpoints, trace debugger",
+   "gap": "Smaller node library than Blueprints",
+   "godot": 1,
+   "godot_features": [
+    {
+     "feature": "Godot 3.x node-based VisualScript language",
+     "url": "https://docs.godotengine.org/en/3.6/tutorials/scripting/visual_script/"
+    },
+    {
+     "feature": "Drag-and-drop graph creation in the editor",
+     "url": "https://docs.godotengine.org/en/3.6/tutorials/scripting/visual_script/"
+    },
+    {
+     "feature": "Custom VisualScript nodes",
+     "url": "https://docs.godotengine.org/en/3.6/tutorials/scripting/visual_script/"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Node-based graphs for designing behavior without C#",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/com.unity.visualscripting.html"
+    },
+    {
+     "feature": "Visual scripting for final gameplay logic and prototyping",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/com.unity.visualscripting.html"
+    },
+    {
+     "feature": "Graph-based gameplay iteration",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/com.unity.visualscripting.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Node-based Blueprint gameplay scripting",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/overview-of-blueprints-visual-scripting-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Typed data including numbers, booleans, arrays, and structs",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/overview-of-blueprints-visual-scripting-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Execution-flow graphs with explicit execution wires",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/overview-of-blueprints-visual-scripting-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "gameplay",
+   "area": "Gameplay framework",
+   "group": "Gameplay",
+   "gamut": 3.0,
+   "gamut_evidence": "22 behaviours, attributes and effects, inventory, interaction, input bindings, saves",
+   "gap": "Abilities are script-only (no GAS-class authoring)",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Remappable input actions and input mapping",
+     "url": "https://docs.godotengine.org/ru/4.x/_sources/about/list_of_features.rst.txt"
+    },
+    {
+     "feature": "Shared input actions for keyboard and gamepad",
+     "url": "https://docs.godotengine.org/en/4.7/tutorials/inputs/controllers_gamepads_joysticks.html"
+    },
+    {
+     "feature": "Keyboard, mouse, gamepad, and input-action handling",
+     "url": "https://docs.godotengine.org/en/latest/classes/class_input.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Input System package with action-based workflows",
+     "url": "https://docs.unity3d.com/Packages/com.unity.inputsystem@1.20/manual/index.html"
+    },
+    {
+     "feature": "Device, touch, and gesture input",
+     "url": "https://docs.unity3d.com/Packages/com.unity.inputsystem@6.7/manual/index.html"
+    },
+    {
+     "feature": "PlayerInput workflow for callbacks and multiplayer",
+     "url": "https://docs.unity3d.com/Packages/com.unity.inputsystem@6.7/manual/index.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Gameplay Framework for actors, controllers, game rules, and player input",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/gameplay-systems-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Gameplay timers and user interfaces",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/gameplay-systems-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Gameplay Ability System for abilities, attributes, and status effects",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/understanding-the-unreal-engine-gameplay-ability-system?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "ai",
+   "area": "AI and navigation",
+   "group": "Gameplay",
+   "gamut": 3.0,
+   "gamut_evidence": "Behaviour trees, utility AI, perception, Recast/Detour, nav links and areas",
+   "gap": "One agent size per scene; no TileCache carving",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "3D navigation meshes for traversable-area pathfinding",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_navigationmesh.html"
+    },
+    {
+     "feature": "NavigationServer3D maps, regions, path queries, and agent avoidance",
+     "url": "https://docs.godotengine.org/en/stable/classes/class_navigationserver3d.html"
+    },
+    {
+     "feature": "AStar3D point-graph pathfinding",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/navigation/navigation_introduction_3d.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "NavMesh baking and pathfinding queries",
+     "url": "https://docs.unity3d.com/6/Documentation/ScriptReference/AI.NavMesh.html"
+    },
+    {
+     "feature": "Runtime and edit-time NavMesh building",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/com.unity.ai.navigation.html"
+    },
+    {
+     "feature": "Dynamic navigation obstacles",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/com.unity.ai.navigation.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Behavior Trees with Blackboard-driven decision logic",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/behavior-tree-in-unreal-engine---quick-start-guide?lang=en-US"
+    },
+    {
+     "feature": "Navigation System for AI movement",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/artificial-intelligence-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "AI Perception for sensing and stimuli",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/artificial-intelligence-in-unreal-engine?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "networking",
+   "area": "Networking",
+   "group": "Gameplay",
+   "gamut": 3.0,
+   "gamut_evidence": "ENet, authoritative server, prediction, interpolation, delta snapshots, lag compensation, Noise encryption",
+   "gap": "Tested on loopback only; no shared fixed tick",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "High-level multiplayer API with RPCs",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/networking/high_level_multiplayer.html"
+    },
+    {
+     "feature": "SceneTree replication with MultiplayerSpawner and MultiplayerSynchronizer",
+     "url": "https://docs.godotengine.org/en/latest/classes/class_scenemultiplayer.html"
+    },
+    {
+     "feature": "Low-level UDP, TCP, HTTP, and SSL networking",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/networking/high_level_multiplayer.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Multiplayer sessions with create, join, quick join, and join codes",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/building-blocks-multiplayer-sessions.html"
+    },
+    {
+     "feature": "Netcode for Entities connection management through Unity Transport",
+     "url": "https://docs.unity3d.com/Packages/com.unity.netcode@6.6/manual/creating-multiplayer-gameplay.html"
+    },
+    {
+     "feature": "Netcode for Entities ghost-state and input synchronization",
+     "url": "https://docs.unity3d.com/Packages/com.unity.netcode@6.6/manual/creating-multiplayer-gameplay.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Client-server multiplayer architecture",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/networking-overview-for-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Actor replication for networked game state",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/networking-overview-for-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "Replicated properties and procedure calls (RPCs)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/networking-and-multiplayer-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "editor",
+   "area": "Editor",
+   "group": "Tools",
+   "gamut": 2.5,
+   "gamut_evidence": "Studio: docking, gizmos, undo, prefabs, material/graph/sequencer/terrain tools, PIE",
+   "gap": "Only used on Linux; no light theme, no edit-in-context prefabs",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Scene tree editor and built-in script editor",
+     "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
+    },
+    {
+     "feature": "GDScript debugger",
+     "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
+    },
+    {
+     "feature": "Script editing with syntax highlighting, breakpoints, code folding, and autocomplete",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/editor/script_editor.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Project, Scene, Game, Hierarchy, and Inspector editor windows",
+     "url": "https://docs.unity3d.com/6000.1/Documentation/Manual/unity-editor.html"
+    },
+    {
+     "feature": "Custom global and component Editor tools",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/UsingCustomEditorTools.html"
+    },
+    {
+     "feature": "Customizable workspace layouts and editor extensions",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/editor-customize.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Level Editor for creating and modifying levels by placing and editing Actors",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/level-editor-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Level Editor viewports, Content Browser/Drawer, Outliner, and Details panel",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/level-editor-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Landscape, Foliage, Mesh Paint, Modeling, and Fracture editing modes",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/level-editor-modes-in-unreal-engine?application_version=5.0"
+    }
+   ]
+  },
+  {
+   "id": "import",
+   "area": "Asset import",
+   "group": "Tools",
+   "gamut": 2.5,
+   "gamut_evidence": "glTF, FBX, OBJ via ufbx, .blend via Blender, Alembic grooms, KTX2, BC/ASTC",
+   "gap": "No USD, no Interchange-style pipeline; cooked sizes too large (X4)",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "glTF 2.0 text and binary scene import",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/assets_pipeline/importing_3d_scenes/available_formats.html"
+    },
+    {
+     "feature": "Blender .blend import through Blender-to-glTF conversion",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/assets_pipeline/importing_3d_scenes/available_formats.html"
+    },
+    {
+     "feature": "DAE/COLLADA scene import",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/assets_pipeline/importing_3d_scenes/available_formats.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "FBX, DAE/COLLADA, DXF, and OBJ model import",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/3D-formats.html"
+    },
+    {
+     "feature": "Native model-file import through installed modeling-software FBX export plug-ins",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/ImportingModelFiles.html"
+    },
+    {
+     "feature": "Automatic asset import when files are added to the Assets folder",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/ImportingAssets.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "Import workflows for externally authored static meshes, skeletal meshes, animation, textures, and sounds",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/working-with-content-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "FBX content pipeline documentation",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/working-with-content-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Alembic file importer documentation",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/working-with-content-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "cinematics",
+   "area": "Cinematics",
+   "group": "Tools",
+   "gamut": 2.5,
+   "gamut_evidence": "Sequencer tracks, curve editor, camera cuts, video render through ffmpeg",
+   "gap": "No take recorder, no movie render queue features (AA accumulation, passes)",
+   "godot": 2,
+   "godot_features": [
+    {
+     "feature": "Offline rendering of 2D/3D video and audio with synchronized, perfect frame pacing",
+     "url": "https://docs.godotengine.org/en/stable//tutorials/animation/creating_movies.html"
+    },
+    {
+     "feature": "AnimationPlayer, tweens, particles, and shaders for cinematic animation",
+     "url": "https://docs.godotengine.org/en/stable//tutorials/animation/creating_movies.html"
+    },
+    {
+     "feature": "Movie Maker mode for recording project output",
+     "url": "https://docs.godotengine.org/en/4.4/about/list_of_features.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Timeline tracks and clips for cutscenes, cinematics, and gameplay sequences",
+     "url": "https://docs.unity3d.com/Packages/com.unity.timeline@6.6/manual/tl-window.html"
+    },
+    {
+     "feature": "Timeline authoring and recording for cinematic content",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/CinematicStudioFeature.html"
+    },
+    {
+     "feature": "Sequences editorial structures, shot organization, and asset variants",
+     "url": "https://docs.unity3d.com/Packages/com.unity.sequences@2.1/manual/"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Sequencer multi-track editing and real-time cinematic preview",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/cinematics-and-movie-making-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Camera piloting and animation of lights, objects, and characters",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/cinematics-and-movie-making-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Nonlinear editing with sequences, shots, and takes",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/cinematics-and-movie-making-in-unreal-engine?application_version=5.3"
+    }
+   ]
+  },
+  {
+   "id": "profiling",
+   "area": "Profiling and debugging",
+   "group": "Tools",
+   "gamut": 2.5,
+   "gamut_evidence": "CPU profiler, Chrome traces, frame debugger, RenderDoc capture (Experimental), capture/replay",
+   "gap": "No live remote GPU profiler, no memory insights",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Script and runtime profiler",
+     "url": "https://docs.godotengine.org/en/4.7/tutorials/debug/debugger_panel.html"
+    },
+    {
+     "feature": "Visual profiler with CPU and GPU rendering timings",
+     "url": "https://docs.godotengine.org/en/4.7/tutorials/debug/debugger_panel.html"
+    },
+    {
+     "feature": "Custom performance monitors",
+     "url": "https://docs.godotengine.org/en/4.7/about/list_of_features.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Profiler for Editor, Play mode, and development builds",
+     "url": "https://docs.unity3d.com/6000.6/Documentation//Manual/performance-profiling-tools.html"
+    },
+    {
+     "feature": "Memory Profiler for in-depth memory analysis",
+     "url": "https://docs.unity3d.com/6000.6/Documentation//Manual/performance-profiling-tools.html"
+    },
+    {
+     "feature": "Profile Analyzer for comparing profiling datasets",
+     "url": "https://docs.unity3d.com/6000.6/Documentation//Manual/performance-profiling-tools.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Built-in CPU and GPU profiling tools for frame-cost analysis",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/optimizing-and-debugging-projects-for-realtime-rendering-in-unreal-engine?application_version=5.7"
+    },
+    {
+     "feature": "Unreal Insights CPU captures",
+     "url": "https://dev.epicgames.com/community/learning/tutorials/qEzo/unreal-engine-profiling-with-purpose-performance-lessons-from-a-real-unreal-project"
+    },
+    {
+     "feature": "GPU Profiler 2.0 in Unreal Insights",
+     "url": "https://dev.epicgames.com/community/learning/tutorials/qEzo/unreal-engine-profiling-with-purpose-performance-lessons-from-a-real-unreal-project"
+    }
+   ]
+  },
+  {
+   "id": "platforms",
+   "area": "Platforms",
+   "group": "Shipping",
+   "gamut": 1.0,
+   "gamut_evidence": "Linux verified; Windows and macOS build; web Experimental",
+   "gap": "No Android, iOS or consoles; Windows rendering never run on a GPU",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Windows game export",
+     "url": "https://docs.godotengine.org/en/stable/about/faq.html"
+    },
+    {
+     "feature": "macOS game export",
+     "url": "https://docs.godotengine.org/en/stable/about/faq.html"
+    },
+    {
+     "feature": "Linux and BSD game export",
+     "url": "https://docs.godotengine.org/en/stable/about/faq.html"
+    }
+   ],
+   "unity": 5,
+   "unity_features": [
+    {
+     "feature": "Windows and macOS editor support",
+     "url": "https://docs.unity3d.com/6000.0/Documentation/Manual/system-requirements.html"
+    },
+    {
+     "feature": "Desktop game targets",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/PlatformSpecific.html"
+    },
+    {
+     "feature": "Android game development",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/PlatformSpecific.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Windows, macOS, and Linux packaging",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project?lang=en-US"
+    },
+    {
+     "feature": "iOS, iPadOS, tvOS, and Android packaging",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project?lang=en-US"
+    },
+    {
+     "feature": "Major console packaging",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "xr",
+   "area": "XR",
+   "group": "Shipping",
+   "gamut": 0.0,
+   "gamut_evidence": "None",
+   "gap": "No OpenXR",
+   "godot": 2,
+   "godot_features": [
+    {
+     "feature": "XRServer/XRInterface abstraction for AR and VR platforms",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/xr/setting_up_xr.html"
+    },
+    {
+     "feature": "XR interface discovery and activation through XRServer",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/xr/setting_up_xr.html"
+    },
+    {
+     "feature": "GDScript access to detect, enable, and configure XR interfaces",
+     "url": "https://docs.godotengine.org/en/latest/classes/class_xrinterface.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "XR provider plug-in framework for adding device and platform support",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/xr-support-packages.html"
+    },
+    {
+     "feature": "OpenXR provider for a range of VR and MR runtimes",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/com.unity.xr.openxr.html"
+    },
+    {
+     "feature": "AR Foundation package for AR application development",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AROverview.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "OpenXR support for head-mounted AR and VR experiences",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/developing-for-xr-experiences-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "OpenXR headset support on Windows and Android",
+     "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/developing-for-head-mounted-experiences-with-openxr-in-unreal-engine"
+    },
+    {
+     "feature": "Handheld AR support for Android through ARCore and iOS through ARKit",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/supported-xr-devices-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "deploy",
+   "area": "Build and deploy",
+   "group": "Shipping",
+   "gamut": 1.5,
+   "gamut_evidence": ".vpak packs with zstd, digests and Ed25519 signatures, game CI recipe",
+   "gap": "No per-target cooking, patches/DLC, signing or notarisation",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "PCK/ZIP resource-pack export for DLC, patches, and mods",
+     "url": "https://docs.godotengine.org/en/4.x/tutorials/export/exporting_pcks.html"
+    },
+    {
+     "feature": "Command-line PCK/ZIP export",
+     "url": "https://docs.godotengine.org/cs/4.x/_sources/tutorials/export/exporting_pcks.rst.txt"
+    },
+    {
+     "feature": "Single-file executable distribution with embedded game data",
+     "url": "https://docs.godotengine.org/en/4.7/about/list_of_features.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Runtime AssetBundle loading for downloadable content and reduced initial installs",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AssetBundlesIntro.html"
+    },
+    {
+     "feature": "AssetBundle delivery for patches and DLC",
+     "url": "https://docs.unity3d.com/6000.6/Documentation//Manual/assetbundles-section.html"
+    },
+    {
+     "feature": "Platform-specific AssetBundle builds",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/AssetBundlesIntro.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Standalone project packaging for desktop and mobile targets",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project?lang=en-US"
+    },
+    {
+     "feature": "Cook, package, deploy, and run pipeline via BuildCookRun",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/build-operations-cooking-packaging-deploying-and-running-projects-in-unreal-engine?application_version=5.0"
+    },
+    {
+     "feature": "Separate .pak content delivery for DLC and patches",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/patching-content-delivery-and-dlc-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "plugins",
+   "area": "Plugins and store",
+   "group": "Ecosystem",
+   "gamut": 2.0,
+   "gamut_evidence": "Versioned C plugin ABI, Asset Store front-end over eight free providers",
+   "gap": "No marketplace, few third-party plugins",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Editor plugins add nodes, docks, and workflow features",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/plugins/editor/installing_plugins.html"
+    },
+    {
+     "feature": "GDScript editor-plugin creation",
+     "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
+    },
+    {
+     "feature": "Custom import plugins",
+     "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Managed .NET plug-in import and configuration",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/plug-in-inspector.html"
+    },
+    {
+     "feature": "Native plug-in import and configuration",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/plug-in-inspector.html"
+    },
+    {
+     "feature": "Plug-in platform and configuration targeting",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/plug-in-inspector.html"
+    }
+   ],
+   "unreal": 5,
+   "unreal_features": [
+    {
+     "feature": "Project-level and engine-level plugins",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/plugins-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Plugins for runtime gameplay functionality",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/plugins-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Plugins that modify or add engine features",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/plugins-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "localization",
+   "area": "Localization and accessibility",
+   "group": "Gameplay",
+   "gamut": 3.0,
+   "gamut_evidence": "String tables, CLDR plurals, pseudo-loc, accessibility kit with colour-vision modes",
+   "gap": "Studio itself English only",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "CSV translation import",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/i18n/localization_using_gettext.html"
+    },
+    {
+     "feature": "GNU gettext PO and compiled MO translation files",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/i18n/localization_using_gettext.html"
+    },
+    {
+     "feature": "Automatic POT template generation from scenes and scripts",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/i18n/localization_using_gettext.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Locale-specific strings",
+     "url": "https://docs.unity3d.com/6000.2/Documentation/Manual/com.unity.localization.html"
+    },
+    {
+     "feature": "Smart Strings with placeholders and plural logic",
+     "url": "https://docs.unity3d.com/6000.2/Documentation/Manual/com.unity.localization.html"
+    },
+    {
+     "feature": "Locale-specific asset selection",
+     "url": "https://docs.unity3d.com/6000.2/Documentation/Manual/com.unity.localization.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "Localization Dashboard for managing localization targets",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/localization-tools-in-unreal-engine"
+    },
+    {
+     "feature": "Text gathering configured across source code and assets",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/localization-tools-in-unreal-engine"
+    },
+    {
+     "feature": "Localization targets configured for native and target cultures",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/localization-tools-in-unreal-engine"
+    }
+   ]
+  },
+  {
+   "id": "testing",
+   "area": "Automated testing",
+   "group": "Tools",
+   "gamut": 3.5,
+   "gamut_evidence": "Luau project tests, input replays, perceptual image compare, headless runs",
+   "gap": "Cross-compiler determinism unverified",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "C++ unit tests using integrated doctest",
+     "url": "https://docs.godotengine.org/en/stable/engine_details/architecture/unit_testing.html"
+    },
+    {
+     "feature": "Engine tests enabled with the `tests` build option",
+     "url": "https://docs.godotengine.org/en/stable/engine_details/architecture/unit_testing.html"
+    },
+    {
+     "feature": "Command-line test execution with `--test`",
+     "url": "https://docs.godotengine.org/en/stable/engine_details/architecture/unit_testing.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Edit mode and Play mode tests",
+     "url": "https://docs.unity3d.com/6000.4/Documentation/Manual/test-framework/getting-started.html"
+    },
+    {
+     "feature": "Test execution in the Editor, from command line, or from code",
+     "url": "https://docs.unity3d.com/6000.2/Documentation/Manual/test-framework/test-framework-introduction.html"
+    },
+    {
+     "feature": "NUnit-based C# testing with Unity-specific extensions",
+     "url": "https://docs.unity3d.com/6000.4/Documentation/Manual/test-framework/test-framework-introduction.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "Automation tests for unit, feature, and content stress testing",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/automation-test-framework-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Functional gameplay-level tests",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/automation-test-framework-in-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Unit, feature, and smoke test types",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/automation-test-framework-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "collab",
+   "area": "Collaboration and VCS",
+   "group": "Tools",
+   "gamut": 2.0,
+   "gamut_evidence": "Version Control panel, scene merge driver, Git LFS locks",
+   "gap": "No multi-user editing",
+   "godot": 2,
+   "godot_features": [
+    {
+     "feature": "VCS-friendly, mostly readable and mergeable project files",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/best_practices/version_control_systems.html"
+    },
+    {
+     "feature": "Editor version-control support through plugins",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/best_practices/version_control_systems.html"
+    },
+    {
+     "feature": "Official Git editor plugin",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/best_practices/version_control_systems.html"
+    }
+   ],
+   "unity": 3,
+   "unity_features": [
+    {
+     "feature": "Editor integrations for Perforce and Unity Version Control",
+     "url": "https://docs.unity3d.com/6000.6/Documentation/Manual/Versioncontrolintegration.html"
+    },
+    {
+     "feature": "Visible metadata files for use with unsupported version-control systems",
+     "url": "https://docs.unity3d.com/6000.6/Documentation/Manual/Versioncontrolintegration.html"
+    },
+    {
+     "feature": "Semantic merging of scenes and prefabs with UnityYAMLMerge",
+     "url": "https://docs.unity3d.com/6000.6/Documentation//Manual/SmartMerge.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "Shared Multi-User Editing sessions with a client-server model",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/multi-user-editing-overview-for-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Automatic transaction updates across connected editor clients",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/multi-user-editing-overview-for-unreal-engine?lang=en-US"
+    },
+    {
+     "feature": "Multi-user session setup and persistence of session changes to local projects",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/getting-started-with-multiuser-editing-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "performance",
+   "area": "Jobs and ECS",
+   "group": "Foundation",
+   "gamut": 3.0,
+   "gamut_evidence": "Archetype ECS, job system, checked parallel access",
+   "gap": "Scaling only measured on 2 cores",
+   "godot": 3,
+   "godot_features": [
+    {
+     "feature": "Thread creation, execution, and joining",
+     "url": "https://docs.godotengine.org/en/stable/tutorials/performance/using_multiple_threads.html"
+    },
+    {
+     "feature": "Thread-safe global-scope singletons and server access",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/performance/thread_safe_apis.html"
+    },
+    {
+     "feature": "Threaded rendering and physics server access when enabled in project settings",
+     "url": "https://docs.godotengine.org/en/latest/tutorials/performance/thread_safe_apis.html"
+    }
+   ],
+   "unity": 4,
+   "unity_features": [
+    {
+     "feature": "Multithreaded job system using worker threads",
+     "url": "https://docs.unity3d.com/6/Documentation/Manual/job-system-overview.html"
+    },
+    {
+     "feature": "ECS package for data-oriented high-performance code",
+     "url": "https://docs.unity3d.com/Packages/com.unity.entities@6.6/manual/ecs-packages.html"
+    },
+    {
+     "feature": "Burst-compatible jobs scheduled in parallel",
+     "url": "https://docs.unity3d.com/Packages/com.unity.entities@6.6/manual/ecs-workflow-intro.html"
+    }
+   ],
+   "unreal": 4,
+   "unreal_features": [
+    {
+     "feature": "MassEntity data-oriented simulation for tens of thousands of agents",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5.0-release-notes?application_version=5.0&ciYWxj=hq54y5&lang=pl"
+    },
+    {
+     "feature": "Mass entities composed from data fragments",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5.0-release-notes?application_version=5.0&ciYWxj=hq54y5&lang=pl"
+    },
+    {
+     "feature": "Asynchronous gameplay tasks scheduled as dependency graphs",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/tasks-systems-in-unreal-engine?lang=en-US"
+    }
+   ]
+  },
+  {
+   "id": "hardware",
+   "area": "Hardware validation",
+   "group": "Foundation",
+   "gamut": 0.5,
+   "gamut_evidence": "Software Vulkan plus a headless Tesla T4; no consumer GPU, no presentation on hardware",
+   "gap": "Every competitor ships on validated consumer GPUs and consoles",
+   "godot": 4,
+   "unity": 5,
+   "unreal": 5,
+   "godot_features": [],
+   "unity_features": [],
+   "unreal_features": []
+  },
+  {
+   "id": "ecosystem",
+   "area": "Community and learning",
+   "group": "Ecosystem",
+   "gamut": 0.5,
+   "gamut_evidence": "Docs, demo projects, no public user base",
+   "gap": "Competitors have large communities, courses and asset stores",
+   "godot": 4,
+   "unity": 5,
+   "unreal": 5,
+   "godot_features": [],
+   "unity_features": [],
+   "unreal_features": []
+  }
+ ]
+}

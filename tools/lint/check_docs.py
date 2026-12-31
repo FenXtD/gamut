@@ -26,6 +26,8 @@ import json
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_scorecard  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "audit"))
+import engine_audit  # noqa: E402
 
 FIRST_TRACKED_ADR = 149
 INTERNAL_ADRS = {
@@ -141,11 +143,12 @@ def check_script_reference(root: Path) -> list[str]:
 def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
     problems = check(root) + [f"docs/SCORECARD.md: {p}" for p in check_scorecard.check(root)]
+    problems += [f"docs/ENGINE_AUDIT.md: {p}" for p in engine_audit.check(root)]
     for p in problems:
         print(f"check_docs: {p}")
     if problems:
         return 1
-    print("check_docs: module map, ADR numbering, CHANGELOG citations, links, the Luau reference and the scorecard are consistent")
+    print("check_docs: module map, ADR numbering, CHANGELOG citations, links, the Luau reference, the scorecard and the engine audit are consistent")
     return 0
 
 

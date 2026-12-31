@@ -12,6 +12,7 @@ New here? Read [Getting started](GETTING_STARTED.md), then follow [the journey](
 | [Known limitations](KNOWN_LIMITATIONS.md) | How mature each subsystem is |
 | [Platform support](PLATFORM_SUPPORT.md) | What has been built and run where |
 | [Scorecard](SCORECARD.md) | Each area against Unreal, Unity and Godot, and the backlog |
+| [Engine audit](ENGINE_AUDIT.md) | 39 areas scored 0 to 5 against Godot, Unity and Unreal, largest gap first, and the order of work |
 | [Building](BUILDING.md) | Presets, build times and keeping rebuilds fast |
 | [Modules](MODULES.md) | Download and build only the engine modules you need |
 

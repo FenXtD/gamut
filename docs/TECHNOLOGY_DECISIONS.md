@@ -19607,3 +19607,16 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Consequences.** Faces on multi-primitive models are driven at their authored strength; projects that raised intensities to compensate for nothing will see no change, because the stacking only ever made weights larger. Measured worst case after the fix: 4 of 419 cavity vertices exposed and 37 of 5166 mouth triangles folded (average female, happy and amused at 1).
 
 **Evidence.** `gamut_mimic_face_rig_tests`: "every emotion keeps the mouth interior inside the skin on MIMIC faces" and "primitives sharing one weight holder are driven once".
+
+### ADR-2417: An engine audit against Godot, Unity and Unreal orders the work
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** SCORECARD.md grades each area by Gamut's own evidence rules (ADR-2414): a state can never be better than the KNOWN_LIMITATIONS labels allow. That keeps claims honest, but it does not say how far an area is from what the other engines ship, so it cannot tell which gap matters most to someone choosing an engine.
+
+**Decision.**
+- `docs/ENGINE_AUDIT.md` scores 39 areas from 0 (none) to 5 (industry-leading) for Gamut, Godot 4, Unity 6 and Unreal Engine 5. Competitor scores come from their documentation, cited per row. Gamut scores come from the code and KNOWN_LIMITATIONS, and are lower where a feature has only run on software Vulkan. Hardware validation and community are separate rows, because code cannot close them.
+- Rows are ranked by the gap to the best engine, then by Gamut's score, so the lowest tier is first. The page lists the order of work from the top: path tracing, XR, Android, deploy, open-world streaming and PCG, upscaling, full-body IK, then the GI, shadow and reflection fundamentals.
+- The data is `docs/engine_audit.json`. `tools/audit/engine_audit.py` renders the table and `docs/images/engine_audit.png` from it. Its `check()` runs in `check_docs.py`, so a table that does not match the data fails `gamut_docs_lint`.
+
+**Consequences.** The first audit gives Gamut a mean of 2.27 over the 39 areas, against Godot 2.82, Unity 4.00 and Unreal 4.67. The four areas at or near zero (ray and path tracing, XR, platforms beyond desktop, deploy) come before polishing areas where Gamut is level with Godot. A score moves only when the work's evidence (tests, KNOWN_LIMITATIONS row) is on `main`. SCORECARD.md and its backlog stay the maturity record.
