@@ -1446,7 +1446,7 @@ TEST_CASE("gpu strands: groom frame cost per pass at 1080p (ADR-0988)") {
     SceneRenderer& r = *sr.value();
     constexpr std::uint32_t kW = 1920, kH = 1080;
     auto target = test::make_target(kW, kH);
-    const Camera3D cam = Camera3D::look_at({0, 1.6f, 0.42f}, {0, 1.58f, 0});
+    Camera3D cam = Camera3D::look_at({0, 1.6f, 0.42f}, {0, 1.58f, 0});
     runtime::SceneViewSettings sv;
     struct Cost {
         double total{0};
@@ -1499,6 +1499,21 @@ TEST_CASE("gpu strands: groom frame cost per pass at 1080p (ADR-0988)") {
     const Cost cs = measure(cascades);
     report("High, strands in the shadow cascades", cs);
     MESSAGE("blending costs " << full.total - d.total << " ms, the deep opacity map " << full.total - cs.total << " ms");
+    // Per-tier cost (ADR-2496): each preset at full resolution, the head filling the frame and
+    // at 6 m (about 50 px tall, where Low draws cards and the others clump strands).
+    const char* const tier_names[] = {"Low", "Medium", "High", "Ultra"};
+    for (const bool far : {false, true}) {
+        cam = far ? Camera3D::look_at({0, 1.6f, 6.0f}, {0, 1.58f, 0}) : Camera3D::look_at({0, 1.6f, 0.42f}, {0, 1.58f, 0});
+        for (int t = 0; t < 4; ++t) {
+            RenderSettings tier = RenderSettings::preset(static_cast<QualityTier>(t));
+            tier.render_scale = 1.0f;
+            const Cost c = measure(tier);
+            const std::string what = std::string("tier ") + tier_names[t] + (far ? " at 6 m" : " close up");
+            report(what.c_str(), c);
+            CHECK(c.total > 0.0);
+        }
+    }
+    cam = Camera3D::look_at({0, 1.6f, 0.42f}, {0, 1.58f, 0});
     CHECK(full.strands > 1000);
     CHECK(full.passes.count("hair_resolve") == 1);
     CHECK(full.passes.count("hair_resolve") + d.passes.count("hair_resolve") == 1);
