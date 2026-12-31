@@ -120,16 +120,22 @@ TEST_CASE("json: as_int saturates out-of-range numbers instead of overflowing") 
 // infinity so finiteness validators (ADR-1318) keep rejecting 1e300.
 TEST_CASE("json: as_float saturates out-of-range numbers to infinity") {
     using gamut::json::Value;
+    // Route literals through a volatile so MSVC cannot constant-fold the saturating narrowing
+    // and raise C4756 (overflow in constant arithmetic), which /WX turns into an error.
+    const auto num = [](double d) {
+        volatile double v = d;
+        return Value(static_cast<double>(v));
+    };
     constexpr float inf = std::numeric_limits<float>::infinity();
     constexpr float fmax = std::numeric_limits<float>::max();
-    CHECK(Value(1e300).as_float() == inf);
-    CHECK(Value(-1e300).as_float() == -inf);
-    CHECK(Value(1e39).as_float() == inf);
-    CHECK(Value(static_cast<double>(fmax)).as_float() == fmax);
-    CHECK(Value(-static_cast<double>(fmax)).as_float() == -fmax);
-    CHECK(Value(std::numeric_limits<double>::infinity()).as_float() == inf);
-    CHECK(Value(1e-300).as_float() == 0.0f); // underflow is defined and rounds to zero
-    CHECK(Value(0.5).as_float() == 0.5f);
+    CHECK(num(1e300).as_float() == inf);
+    CHECK(num(-1e300).as_float() == -inf);
+    CHECK(num(1e39).as_float() == inf);
+    CHECK(num(static_cast<double>(fmax)).as_float() == fmax);
+    CHECK(num(-static_cast<double>(fmax)).as_float() == -fmax);
+    CHECK(num(std::numeric_limits<double>::infinity()).as_float() == inf);
+    CHECK(num(1e-300).as_float() == 0.0f); // underflow is defined and rounds to zero
+    CHECK(num(0.5).as_float() == 0.5f);
     CHECK(std::isnan(Value(std::numeric_limits<double>::quiet_NaN()).as_float(7.0f)));
     CHECK(Value("1.5").as_float(7.0f) == 7.0f);
     auto parsed = gamut::json::parse("[1e300, -1e300, 3.5]");
