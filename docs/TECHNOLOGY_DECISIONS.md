@@ -18442,6 +18442,20 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1914: Closed-form block assembly for Cosserat rods
+
+**Status:** Accepted
+
+**Context:** The rods' direct solve (ADR-1911) built every 6x6 block of the strand's system from general 3x3 products of the constraint Jacobians and the world inverse inertia, about 20 matrix products per segment and substep. Rods cost about 7x the guide solver (6.86 ms against 0.94 ms per step on the default scalp).
+
+**Decision:** The blocks are assembled in the segment's material frame. With the frame R, u = R^T t, R^T [t]x = [u]x R^T, the inverse inertia W = R diag(g) R^T and the relative rotation Q_k = R_k+1^T R_k, every block reduces to diagonal scalings of [u]x and Q: the stretch-shear block is (w0 + w1)/l^2 I + [u]x diag(g) [u]x^T, its coupling with the bend is -[u]x diag(g)/lb, the bend block is (diag(g_k) + Q^T diag(g_k+1) Q)/lb^2, and the off-diagonal blocks are -w/(l l1) Q, [u_k+1]x diag(g_k+1) Q / lb and -diag(g_k+1) Q / (lb lb1). The update maps back with R. R is built in double from the normalized quaternion: built in float it is orthonormal only to about 1e-7, which against inverse inertias near 1e15 broke the identities and let styled rods drift 0.94 mm instead of 4e-5 mm.
+
+**Alternatives considered:** Keeping the general products in float to save the double rotation; that is the failure above. SIMD across guides (several strands' blocks in one register) is the larger win and is still open; it applies on top of this assembly.
+
+**Evidence:** tests/groom/groom_rod_tests.cpp gives the same results as before: cantilever sag 0.14758 / 0.16444 / 0.17321 mm at 10/20/40 segments against beam theory's 0.18219 mm, sag-free drift 4.2e-5 mm, scalp rods' drift 7.4e-5 mm with 1.3e-6 stretch, wind packing x1.138 / x1.107. `groom/rod_step` falls from 6.86 to 6.18 ms on one thread and from 3.47 to 3.19 ms with jobs (2-core sandbox); `groom/sim_step` is 0.945 / 0.584 ms. All 122 `gamut_groom_tests` cases pass.
+
+**Consequences:** Rods cost about 6.5x the guide solver on one thread (5.5x with jobs). The remaining time is the 6x6 block-Thomas factorisation, which is scalar double code.
+
 ### ADR-1913: Hair-hair friction, volume, gusts and eddies for Cosserat rods
 
 **Status:** Accepted

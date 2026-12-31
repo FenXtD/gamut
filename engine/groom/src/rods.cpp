@@ -81,12 +81,17 @@ bool push_out(Vec3& p, Vec3 c, float r, Vec3& n) noexcept {
 struct M3 {
     double m[3][3]{};
 };
-M3 rot_of(Quat q) noexcept { // columns are the frame axes d1, d2, d3
-    const Vec3 a = q.rotate({1, 0, 0}), b = q.rotate({0, 1, 0}), c = q.rotate({0, 0, 1});
+// The frame from the quaternion in double, orthonormal to double precision: the closed-form blocks
+// rely on R^T R = I, and float frames break it by 1e-7, which fine hair's 1e15 inverse inertias
+// turn into a different (and drifting) equilibrium (ADR-1914).
+M3 rot_of_d(Quat qf) noexcept {
+    double w = qf.w, x = qf.x, y = qf.y, z = qf.z;
+    const double n = 1.0 / std::sqrt(w * w + x * x + y * y + z * z);
+    w *= n, x *= n, y *= n, z *= n;
     M3 r;
-    r.m[0][0] = a.x, r.m[1][0] = a.y, r.m[2][0] = a.z;
-    r.m[0][1] = b.x, r.m[1][1] = b.y, r.m[2][1] = b.z;
-    r.m[0][2] = c.x, r.m[1][2] = c.y, r.m[2][2] = c.z;
+    r.m[0][0] = 1 - 2 * (y * y + z * z), r.m[0][1] = 2 * (x * y - w * z), r.m[0][2] = 2 * (x * z + w * y);
+    r.m[1][0] = 2 * (x * y + w * z), r.m[1][1] = 1 - 2 * (x * x + z * z), r.m[1][2] = 2 * (y * z - w * x);
+    r.m[2][0] = 2 * (x * z - w * y), r.m[2][1] = 2 * (y * z + w * x), r.m[2][2] = 1 - 2 * (x * x + y * y);
     return r;
 }
 M3 mul(const M3& a, const M3& b) noexcept {
@@ -101,29 +106,12 @@ M3 tr(const M3& a) noexcept {
         for (int j = 0; j < 3; ++j) r.m[i][j] = a.m[j][i];
     return r;
 }
-M3 scaled(const M3& a, double s) noexcept {
-    M3 r = a;
-    for (auto& row : r.m)
-        for (double& e : row) e *= s;
-    return r;
-}
-M3 cross_mat(Vec3 v) noexcept { // [v]x
+M3 cross_mat_d(const std::array<double, 3>& v) noexcept { // [v]x
     M3 r;
-    r.m[0][1] = -v.z, r.m[0][2] = v.y, r.m[1][0] = v.z, r.m[1][2] = -v.x, r.m[2][0] = -v.y, r.m[2][1] = v.x;
-    return r;
-}
-// R diag(p, p, a) R^T: a segment's world inverse inertia.
-M3 inertia_world(const M3& R, double p, double a) noexcept {
-    M3 r;
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j) r.m[i][j] = p * (R.m[i][0] * R.m[j][0] + R.m[i][1] * R.m[j][1]) + a * R.m[i][2] * R.m[j][2];
+    r.m[0][1] = -v[2], r.m[0][2] = v[1], r.m[1][0] = v[2], r.m[1][2] = -v[0], r.m[2][0] = -v[1], r.m[2][1] = v[0];
     return r;
 }
 using M6 = std::array<std::array<double, 6>, 6>;
-void put(M6& d, int r0, int c0, const M3& a) noexcept {
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j) d[r0 + i][c0 + j] += a.m[i][j];
-}
 // Cholesky factor of a symmetric positive definite 6x6 in place (lower triangle holds L).
 void chol6(M6& a) noexcept {
     for (int j = 0; j < 6; ++j) {
@@ -160,13 +148,6 @@ V6 mtv(const M6& a, const V6& v) noexcept {
     for (int i = 0; i < 6; ++i)
         for (int j = 0; j < 6; ++j) r[j] += a[i][j] * v[i];
     return r;
-}
-Vec3 mv3(const M3& a, const double* v) noexcept {
-    return {float(a.m[0][0] * v[0] + a.m[0][1] * v[1] + a.m[0][2] * v[2]), float(a.m[1][0] * v[0] + a.m[1][1] * v[1] + a.m[1][2] * v[2]),
-            float(a.m[2][0] * v[0] + a.m[2][1] * v[1] + a.m[2][2] * v[2])};
-}
-void acc3t(double* out3, const M3& a, const double* y) noexcept { // out += a^T y
-    for (int j = 0; j < 3; ++j) out3[j] += a.m[0][j] * y[0] + a.m[1][j] * y[1] + a.m[2][j] * y[2];
 }
 } // namespace
 
@@ -433,30 +414,35 @@ void RodSim::substep(float h, float now, const RodSettings& s, float a0, float a
         // block tridiagonal and block-Thomas solves it exactly in O(segments) (Deul, Kugelstadt and
         // Bender 2018 solve the same chain directly for stiff rods). Gauss-Seidel XPBD needs
         // thousands of sweeps to converge GPa hair; this converges in one or two.
-        thread_local std::vector<M3> R, RT, Wr, Jxa, Jxb, Jw, Jba, Jbb;
+        // The blocks are assembled in closed form. With u = R^T (x1 - x0) / l (the tangent in the
+        // segment's frame), W = R diag(g) R^T (g = the frame's inverse inertia) and the identity
+        // R^T [t]x = [u]x R^T, every product of Jacobians reduces to diag(g), [u]x and one relative
+        // rotation Q_k = R_k+1^T R_k per joint (ADR-1914): no general 3x3 products but Q.
+        thread_local std::vector<M3> R, Q;
+        thread_local std::vector<std::array<double, 3>> U, G;
         thread_local std::vector<M6> D, B;
         thread_local std::vector<V6> rr;
-        R.resize(segs), RT.resize(segs), Wr.resize(segs), Jxa.resize(segs), Jxb.resize(segs), Jw.resize(segs), Jba.resize(segs), Jbb.resize(segs);
+        R.resize(segs), Q.resize(segs), U.resize(segs), G.resize(segs);
         D.resize(segs), B.resize(segs), rr.resize(segs);
         const float* wqa = wqa_.data() + sb;
         auto wpt = [&](std::size_t j) { return j <= tie ? 0.0 : double(w[j]); };
+        auto lb_of = [&](std::size_t k) { return 0.5 * (double(rest_len_[sb + k]) + double(rest_len_[sb + k + 1])); };
         for (std::uint32_t it = 0; it < iters; ++it) {
             for (std::size_t k = 0; k < segs; ++k) {
                 const double l = rest_len_[sb + k];
-                R[k] = rot_of(q[k]), RT[k] = tr(R[k]);
-                Wr[k] = k < clamp_segs ? M3{} : inertia_world(R[k], wq[k], wqa[k]);
+                R[k] = rot_of_d(q[k]);
+                G[k] = k < clamp_segs ? std::array<double, 3>{0, 0, 0} : std::array<double, 3>{double(wq[k]), double(wq[k]), double(wqa[k])};
                 const Vec3 tv = (x[k + 1] - x[k]) * float(1.0 / l);
-                Jxa[k] = scaled(RT[k], -1.0 / l), Jxb[k] = scaled(RT[k], 1.0 / l), Jw[k] = mul(RT[k], cross_mat(tv));
+                const M3& Rk = R[k];
+                std::array<double, 3>& u = U[k];
+                for (int i = 0; i < 3; ++i) u[i] = Rk.m[0][i] * tv.x + Rk.m[1][i] * tv.y + Rk.m[2][i] * tv.z;
                 const float* lam = ls + k * 3;
                 const double as = alpha_shear_[sb + k] * double(ih2), ast = alpha_stretch_[sb + k] * double(ih2);
                 // Stretch-shear residual in the material frame: R^T (x1 - x0) / l - e3.
-                const Vec3 c = math::Vec3{math::dot(q[k].rotate({1, 0, 0}), tv), math::dot(q[k].rotate({0, 1, 0}), tv),
-                                          math::dot(q[k].rotate({0, 0, 1}), tv) - 1.0f};
                 V6& r = rr[k];
-                r[0] = -(c.x + as * lam[0]), r[1] = -(c.y + as * lam[1]), r[2] = -(c.z + ast * lam[2]);
+                r[0] = -(u[0] + as * lam[0]), r[1] = -(u[1] + as * lam[1]), r[2] = -((u[2] - 1.0) + ast * lam[2]);
                 if (k + 1 < segs) {
-                    const double lb = 0.5 * (l + rest_len_[sb + k + 1]);
-                    Jba[k] = scaled(RT[k], -1.0 / lb), Jbb[k] = scaled(RT[k], 1.0 / lb);
+                    const double lb = lb_of(k);
                     // Bend-twist residual: the Darboux vector (2 / lb) Im(conj(q_k) q_k+1) minus rest,
                     // taking the quaternion sign nearest the rest value.
                     const Quat omg = q[k].conjugate() * q[k + 1];
@@ -468,33 +454,54 @@ void RodSim::substep(float h, float now, const RodSettings& s, float a0, float a
                     const double ab = alpha_bend_[sb + k + 1] * double(ih2), atw = alpha_twist_[sb + k + 1] * double(ih2);
                     r[3] = -(cb[0] + ab * lj[0]), r[4] = -(cb[1] + ab * lj[1]), r[5] = -(cb[2] + atw * lj[2]);
                 } else {
-                    Jba[k] = Jbb[k] = M3{};
                     r[3] = r[4] = r[5] = 0.0;
                 }
             }
+            for (std::size_t k = 0; k + 1 < segs; ++k) Q[k] = mul(tr(R[k + 1]), R[k]);
             for (std::size_t k = 0; k < segs; ++k) {
                 const double l = rest_len_[sb + k];
+                const std::array<double, 3>& gk = G[k];
+                const M3 ux = cross_mat_d(U[k]);
                 M6& d = D[k];
                 d = M6{};
                 const double wp = (wpt(k) + wpt(k + 1)) / (l * l);
-                for (int i = 0; i < 3; ++i) d[i][i] += wp;
-                const M3 jwW = mul(Jw[k], Wr[k]);
-                put(d, 0, 0, mul(jwW, tr(Jw[k])));
                 const double as = alpha_shear_[sb + k] * double(ih2), ast = alpha_stretch_[sb + k] * double(ih2);
-                d[0][0] += as, d[1][1] += as, d[2][2] += ast;
+                // Stretch-shear: (w0 + w1) / l^2 I + [u]x diag(g) [u]x^T + alpha.
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        d[i][j] = ux.m[i][0] * gk[0] * ux.m[j][0] + ux.m[i][1] * gk[1] * ux.m[j][1] + ux.m[i][2] * gk[2] * ux.m[j][2];
+                d[0][0] += wp + as, d[1][1] += wp + as, d[2][2] += wp + ast;
                 if (k + 1 < segs) {
-                    const M3 sb_ = mul(jwW, tr(Jba[k]));
-                    put(d, 0, 3, sb_), put(d, 3, 0, tr(sb_));
-                    put(d, 3, 3, mul(mul(Jba[k], Wr[k]), tr(Jba[k])));
-                    put(d, 3, 3, mul(mul(Jbb[k], Wr[k + 1]), tr(Jbb[k])));
+                    const double lb = lb_of(k), ilb = 1.0 / lb;
+                    // Stretch-shear with the next bend: -[u]x diag(g) / lb.
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j) d[i][3 + j] = d[3 + j][i] = -ux.m[i][j] * gk[j] * ilb;
+                    // Bend-twist: (diag(g_k) + Q^T diag(g_k+1) Q) / lb^2 + alpha.
+                    const M3& Qk = Q[k];
+                    const std::array<double, 3>& gn = G[k + 1];
+                    const double il2 = ilb * ilb;
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j)
+                            d[3 + i][3 + j] = (Qk.m[0][i] * gn[0] * Qk.m[0][j] + Qk.m[1][i] * gn[1] * Qk.m[1][j] + Qk.m[2][i] * gn[2] * Qk.m[2][j]) * il2;
                     const double ab = alpha_bend_[sb + k + 1] * double(ih2), atw = alpha_twist_[sb + k + 1] * double(ih2);
-                    d[3][3] += ab, d[4][4] += ab, d[5][5] += atw;
+                    d[3][3] += gk[0] * il2 + ab, d[4][4] += gk[1] * il2 + ab, d[5][5] += gk[2] * il2 + atw;
                     // Coupling of block k + 1 (rows) with block k (columns).
                     M6& o = B[k];
                     o = M6{};
-                    put(o, 0, 0, scaled(mul(Jxa[k + 1], tr(Jxb[k])), wpt(k + 1)));
-                    put(o, 0, 3, mul(mul(Jw[k + 1], Wr[k + 1]), tr(Jbb[k])));
-                    if (k + 2 < segs) put(o, 3, 3, mul(mul(Jba[k + 1], Wr[k + 1]), tr(Jbb[k])));
+                    const double l1 = rest_len_[sb + k + 1];
+                    const double cx = -wpt(k + 1) / (l1 * l);
+                    const M3 ux1 = cross_mat_d(U[k + 1]);
+                    for (int i = 0; i < 3; ++i)
+                        for (int j = 0; j < 3; ++j) {
+                            o[i][j] = cx * Qk.m[i][j]; // Jxa_k+1 W Jxb_k^T = -w / (l_k+1 l_k) Q
+                            // Jw_k+1 W_k+1 Jbb_k^T = [u_k+1]x diag(g_k+1) Q / lb
+                            o[i][3 + j] = (ux1.m[i][0] * gn[0] * Qk.m[0][j] + ux1.m[i][1] * gn[1] * Qk.m[1][j] + ux1.m[i][2] * gn[2] * Qk.m[2][j]) * ilb;
+                        }
+                    if (k + 2 < segs) { // Jba_k+1 W_k+1 Jbb_k^T = -diag(g_k+1) Q / (lb_k+1 lb_k)
+                        const double cb = -ilb / lb_of(k + 1);
+                        for (int i = 0; i < 3; ++i)
+                            for (int j = 0; j < 3; ++j) o[3 + i][3 + j] = cb * gn[i] * Qk.m[i][j];
+                    }
                 } else {
                     d[3][3] = d[4][4] = d[5][5] = 1.0;
                 }
@@ -535,9 +542,26 @@ void RodSim::substep(float h, float now, const RodSettings& s, float a0, float a
             dx.assign(per_, {0, 0, 0}), dw.assign(segs, {0, 0, 0});
             for (std::size_t k = 0; k < segs; ++k) {
                 const double* y = rr[k].data();
-                acc3t(dx[k].data(), Jxa[k], y), acc3t(dx[k + 1].data(), Jxb[k], y);
-                acc3t(dw[k].data(), Jw[k], y);
-                if (k + 1 < segs) acc3t(dw[k].data(), Jba[k], y + 3), acc3t(dw[k + 1].data(), Jbb[k], y + 3);
+                const M3& Rk = R[k];
+                const std::array<double, 3>& u = U[k];
+                const double l = rest_len_[sb + k];
+                // dx = W J^T y: Jxa^T y = -R y / l, Jxb^T y = R y / l; Jw^T y = R (y x u);
+                // Jba^T y' = -R y' / lb, Jbb^T y' = R y' / lb (both in segment k's frame).
+                const double il = 1.0 / l;
+                const double ry[3] = {y[0] * il, y[1] * il, y[2] * il};
+                double rw[3] = {y[1] * u[2] - y[2] * u[1], y[2] * u[0] - y[0] * u[2], y[0] * u[1] - y[1] * u[0]};
+                double rb[3] = {0, 0, 0};
+                if (k + 1 < segs) {
+                    const double ilb = 1.0 / lb_of(k);
+                    rb[0] = y[3] * ilb, rb[1] = y[4] * ilb, rb[2] = y[5] * ilb;
+                    rw[0] -= rb[0], rw[1] -= rb[1], rw[2] -= rb[2];
+                }
+                for (int i = 0; i < 3; ++i) {
+                    const double px = Rk.m[i][0] * ry[0] + Rk.m[i][1] * ry[1] + Rk.m[i][2] * ry[2];
+                    dx[k][i] -= px, dx[k + 1][i] += px;
+                    dw[k][i] += Rk.m[i][0] * rw[0] + Rk.m[i][1] * rw[1] + Rk.m[i][2] * rw[2];
+                    if (k + 1 < segs) dw[k + 1][i] += Rk.m[i][0] * rb[0] + Rk.m[i][1] * rb[1] + Rk.m[i][2] * rb[2];
+                }
                 float* lam = ls + k * 3;
                 lam[0] += float(y[0]), lam[1] += float(y[1]), lam[2] += float(y[2]);
                 if (k + 1 < segs) {
@@ -550,7 +574,15 @@ void RodSim::substep(float h, float now, const RodSettings& s, float a0, float a
                 x[j] = x[j] + Vec3{float(wj * dx[j][0]), float(wj * dx[j][1]), float(wj * dx[j][2])};
             }
             for (std::size_t k = clamp_segs; k < segs; ++k) {
-                const Vec3 dom = mv3(Wr[k], dw[k].data());
+                // W dw = R diag(g) R^T dw.
+                const M3& Rk = R[k];
+                const std::array<double, 3>& gk = G[k];
+                const double* dk = dw[k].data();
+                double m3[3];
+                for (int i = 0; i < 3; ++i) m3[i] = gk[i] * (Rk.m[0][i] * dk[0] + Rk.m[1][i] * dk[1] + Rk.m[2][i] * dk[2]);
+                const Vec3 dom{float(Rk.m[0][0] * m3[0] + Rk.m[0][1] * m3[1] + Rk.m[0][2] * m3[2]),
+                               float(Rk.m[1][0] * m3[0] + Rk.m[1][1] * m3[1] + Rk.m[1][2] * m3[2]),
+                               float(Rk.m[2][0] * m3[0] + Rk.m[2][1] * m3[1] + Rk.m[2][2] * m3[2])};
                 q[k] = math::normalize(add(q[k], pure(dom) * q[k], 0.5f));
             }
         }
