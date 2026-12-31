@@ -168,6 +168,8 @@ struct CityComponent {
     // (ADR-1703, avenues of two or more lanes) and permissive_turns (ADR-1704, every street).
     bool protected_turns{false};
     bool permissive_turns{false};
+    // traffic::LaneGraphSettings::actuated (ADR-1706): signals serve the approaches cars wait at.
+    bool actuated_signals{false};
     std::uint32_t pedestrians{300};
     Uuid pedestrian_model;        // skinned model drawn by each pedestrian; nil = none spawned
     std::string pedestrian_clip{"Walk"};
@@ -221,8 +223,11 @@ struct CrossingSignal {
 [[nodiscard]] std::vector<CrossingSignal> crossing_signals(const City& city, const traffic::LaneGraph& graph);
 // Seconds a pedestrian may still start crossing under `cs` at traffic time `t`: while every
 // phase of the approach is red, the time until the next of them turns green; 0 while one is
-// green or amber; +inf without a signal.
-[[nodiscard]] float walk_time_left(const traffic::LaneGraph& graph, const CrossingSignal& cs, double t);
+// green or amber; +inf without a signal. At an actuated signal (ADR-1706, read from `state`):
+// 0 while one is green or amber, +inf while no car calls any of them (a pedestrian on the
+// crossing then holds them red), otherwise the least time until one of them could turn green.
+[[nodiscard]] float walk_time_left(const traffic::LaneGraph& graph, const CrossingSignal& cs, double t,
+                                   const std::vector<traffic::SignalState>* state = nullptr);
 
 // Scene resource: the generated city of the scene (for scripts, debugging, spawning).
 struct CityWorld {

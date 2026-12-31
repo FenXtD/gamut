@@ -3854,6 +3854,29 @@ return true
     CHECK(q->as_bool());
 }
 
+TEST_CASE("script: traffic.signals reports actuated signals (ADR-1706)") {
+    TempDir d("gamut_script_traffic_actuated");
+    traffic::register_components();
+    auto host = make_host(d);
+    for (const bool actuated : {false, true}) {
+        Scene s;
+        traffic::LaneGraphSettings ls;
+        ls.actuated = actuated;
+        traffic::set_traffic_graph(s, std::make_shared<traffic::LaneGraph>(traffic::build_lane_graph(traffic::grid_network(3, 3, 60.0f), ls)));
+        auto q = host->eval(R"lua(
+local n, on = 0, 0
+for _, sg in traffic.signals() do
+  n = n + 1
+  if sg.actuated then on = on + 1 end
+end
+return n > 0 and (on == 0 and 0 or (on == n and 1 or -1))
+)lua", &s);
+        if (!q.ok()) MESSAGE(q.error().message);
+        REQUIRE(q.ok());
+        CHECK(q->as_number() == (actuated ? 1.0 : 0.0));
+    }
+}
+
 TEST_CASE("script: accessibility settings, subtitles, announcements and names (ADR-0609)") {
     gameui::register_components();
     TempDir d("gamut_script_access");

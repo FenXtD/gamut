@@ -436,11 +436,15 @@ float LaneGraph::stretch_at(std::uint32_t lane, float s) const {
     return std::clamp(math::length(l.points[i] - l.points[i - 1]) / dd, 0.25f, 4.0f);
 }
 
-Light LaneGraph::light(std::uint32_t lane, double t) const {
+Light LaneGraph::light(std::uint32_t lane, double t, const std::vector<SignalState>* state) const {
     if (lane >= lanes.size()) return Light::Green;
     const Lane& l = lanes[lane];
     if (!l.connector || l.signal >= signals.size()) return Light::Green;
     const Signal& sig = signals[l.signal];
+    if (sig.actuated && state && l.signal < state->size()) {
+        const SignalState& st = (*state)[l.signal];
+        return st.phase == l.phase ? st.stage : Light::Red;
+    }
     const double cycle = sig.cycle();
     if (!(cycle > 0)) return Light::Green;
     double local = std::fmod(t + static_cast<double>(sig.offset), cycle);
@@ -459,6 +463,65 @@ Light LaneGraph::light(std::uint32_t lane, double t) const {
     if (within < green) return Light::Green;
     if (within < green + static_cast<double>(sig.amber)) return Light::Amber;
     return Light::Red;
+}
+
+void step_signals(const LaneGraph& graph, std::vector<SignalState>& state, const std::vector<std::uint32_t>& calls, float dt,
+                  const std::vector<std::uint32_t>* holds) {
+    state.resize(graph.signals.size());
+    if (!std::isfinite(dt) || dt < 0) dt = 0;
+    for (std::size_t i = 0; i < graph.signals.size(); ++i) {
+        const Signal& sig = graph.signals[i];
+        if (!sig.actuated || sig.phases == 0) continue;
+        SignalState& st = state[i];
+        if (st.phase >= sig.phases) st = {};
+        const std::uint32_t mask = sig.phases >= 32 ? ~0u : (1u << sig.phases) - 1u;
+        st.calls = (i < calls.size() ? calls[i] : 0u) & mask;
+        const std::uint32_t held = holds && i < holds->size() ? (*holds)[i] & mask : 0u;
+        const std::uint32_t mine = st.phase < 32 ? 1u << st.phase : 0u;
+        const std::uint32_t wanted = st.calls & ~held; // called phases that may start
+        st.elapsed += dt;
+        switch (st.stage) {
+        case Light::Green: {
+            const bool others = (wanted & ~mine) != 0;
+            st.gap = (st.calls & mine) ? 0.0f : st.gap + dt;
+            st.called = others ? st.called + dt : 0.0f;
+            const float most = sig.phase_green(st.phase);
+            const float least = std::min(sig.min_green, most);
+            if (others && st.elapsed >= least && (st.gap >= sig.passage || st.called >= most)) {
+                st.stage = Light::Amber;
+                st.elapsed = 0;
+            }
+            break;
+        }
+        case Light::Amber:
+            if (st.elapsed >= sig.amber) {
+                st.stage = Light::Red;
+                st.elapsed -= sig.amber;
+            }
+            break;
+        case Light::Red: {
+            if (st.elapsed < sig.all_red) break;
+            // The next called phase in order that may start. Calls only on held phases: wait in
+            // all-red for the pedestrians. No calls at all (they went away): the next free phase.
+            const std::uint32_t pool = wanted != 0 ? wanted : (st.calls != 0 ? 0u : mask & ~held);
+            if (pool == 0) break;
+            std::uint32_t next = st.phase;
+            for (std::uint32_t k = 1; k <= sig.phases; ++k) {
+                const std::uint32_t p = (st.phase + k) % sig.phases;
+                if (p < 32 && (pool & (1u << p))) {
+                    next = p;
+                    break;
+                }
+            }
+            st.phase = next;
+            st.stage = Light::Green;
+            st.elapsed = 0;
+            st.gap = 0;
+            st.called = 0;
+            break;
+        }
+        }
+    }
 }
 
 float LaneGraph::total_length() const {
@@ -679,6 +742,9 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
         s.amber = std::max(settings.amber, 0.0f);
         s.all_red = std::max(settings.all_red, 0.0f);
         s.turn_green = std::max(settings.turn_green, 0.1f);
+        s.actuated = settings.actuated;
+        s.min_green = std::max(settings.min_green, 0.1f);
+        s.passage = std::max(settings.passage, 0.0f);
         signal_of[n] = static_cast<std::uint32_t>(g.signals.size());
         g.signals.push_back(s);
     }
@@ -944,7 +1010,8 @@ std::vector<Vec3> lane_graph_lines(const LaneGraph& graph) {
     return out;
 }
 
-std::vector<OverlayLine> lane_overlay_lines(const LaneGraph& graph, const math::Mat4& to_world, double time) {
+std::vector<OverlayLine> lane_overlay_lines(const LaneGraph& graph, const math::Mat4& to_world, double time,
+                                            const std::vector<SignalState>* state) {
     std::vector<OverlayLine> out;
     const Vec3 lift{0, 0.1f, 0};
     const auto at = [&](Vec3 p) { return to_world.transform_point(p) + lift; };
@@ -955,7 +1022,7 @@ std::vector<OverlayLine> lane_overlay_lines(const LaneGraph& graph, const math::
         if (l.points.size() < 2) continue;
         math::Color c = l.connector ? connector_colour : lane_colour;
         if (l.connector && l.signal != kNone && time >= 0) {
-            switch (graph.light(li, time)) {
+            switch (graph.light(li, time, state)) {
             case Light::Green: c = green; break;
             case Light::Amber: c = amber; break;
             case Light::Red: c = red; break;
@@ -1042,6 +1109,7 @@ void register_components() {
             .field(&N::protected_turns, "protected_turns", {.label = "Protected Turns", .tooltip = "Opposite approaches share their green for straight and kerbward turns, after a protected phase for turns across traffic"})
             .field(&N::turn_green, "turn_green", {.min = 1, .max = 120, .speed = 0.1f, .label = "Turn Green Seconds", .tooltip = "Green time of protected turn phases"})
             .field(&N::permissive_turns, "permissive_turns", {.label = "Permissive Turns", .tooltip = "Opposite approaches share one green; cars turning across traffic yield to oncoming cars"})
+            .field(&N::actuated, "actuated", {.label = "Actuated Signals", .tooltip = "Signals give green to the approaches cars are waiting at, extend it while cars keep coming and skip empty phases"})
             .field(&N::brake_for_bodies, "brake_for_bodies", {.label = "Brake For Bodies", .tooltip = "Cars also brake for moving physics bodies in their lane (crates, players, ragdolls), sized from their colliders"})
             .commit();
     });
@@ -1139,6 +1207,8 @@ void set_traffic_graph(scene::Scene& scene, std::shared_ptr<const LaneGraph> gra
     tw.last_exit.clear();
     tw.congestion_at = -1e9;
     tw.time = 0;
+    tw.signal_state.clear();
+    tw.signal_holds.clear();
     tw.stats = {};
     // Agents placed on the previous graph re-attach to the nearest lane on the next update.
     scene.world().each<TrafficAgentComponent>([](TrafficAgentComponent& c) {
@@ -1499,6 +1569,21 @@ void update_traffic(scene::Scene& scene, float dt) {
     });
     stats.agents = static_cast<std::uint32_t>(agents.size());
 
+    // Actuated signals (ADR-1706): cars near a stop line call the phase of the connector they
+    // chose; the signals advance before anyone reads a light this step.
+    if (std::any_of(g.signals.begin(), g.signals.end(), [](const Signal& sg) { return sg.actuated; })) {
+        std::vector<std::uint32_t> calls(g.signals.size(), 0u);
+        for (const Agent& a : agents) {
+            const TrafficAgentComponent& c = *a.c;
+            if (c.next >= g.lanes.size() || (c.route && c.arrived)) continue;
+            const Lane& at = g.lanes[c.lane];
+            const Lane& into = g.lanes[c.next];
+            if (at.connector || !into.connector || into.signal >= g.signals.size() || into.phase >= 32) continue;
+            if (at.length - c.distance <= kSignalDetect) calls[into.signal] |= 1u << into.phase;
+        }
+        step_signals(g, tw.signal_state, calls, dt, &tw.signal_holds);
+    }
+
     // Obstacles (ADR-0290), in graph space.
     std::vector<Obstacle> obstacles;
     if (w.count<TrafficObstacleComponent>() > 0) {
@@ -1632,7 +1717,7 @@ void update_traffic(scene::Scene& scene, float dt) {
         // Light at the end of a driving lane, for the connector we chose.
         const Lane& nl = g.lanes[me.next];
         if (!lane.connector && nl.connector) {
-            const Light light = g.light(me.next, tw.time);
+            const Light light = g.light(me.next, tw.time, &tw.signal_state);
             if (light == Light::Red) consider(rem, 0, true);
             else if (light == Light::Amber) {
                 const float b = agents[self].c->deceleration;
@@ -1739,7 +1824,7 @@ void update_traffic(scene::Scene& scene, float dt) {
                 // Yield to the traffic green in this phase: cars on that connector or about to
                 // take it (only turns yield; ties between yielding turns go to the nearer car).
                 if (!cl.yield) continue;
-                if (!std::isfinite(nearest) && !other.prev.empty() && g.light(cf.lane, tw.time) != Light::Red) {
+                if (!std::isfinite(nearest) && !other.prev.empty() && g.light(cf.lane, tw.time, &tw.signal_state) != Light::Red) {
                     const std::uint32_t feeder = other.prev[0];
                     if (const auto it = on_lane.find(feeder); it != on_lane.end()) {
                         const auto& queue = it->second;
@@ -2098,6 +2183,7 @@ LaneGraphSettings authored_lane_settings(const TrafficNetworkComponent& c) {
     settings.protected_turns = c.protected_turns;
     settings.turn_green = std::max(c.turn_green, 1.0f);
     settings.permissive_turns = c.permissive_turns;
+    settings.actuated = c.actuated;
     return settings;
 }
 

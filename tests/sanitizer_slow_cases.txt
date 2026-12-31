@@ -50,3 +50,4 @@ Tissue: firmness*
 MIMIC wardrobe: garments follow the skin's pose correctives*
 MIMIC wardrobe: tops raise their arms without armpit spikes*
 traffic: cars at permissive junctions never share a crossing*
+traffic: actuated signals let cars through grids faster than fixed time*

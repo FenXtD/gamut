@@ -260,6 +260,57 @@ TEST_CASE("procgen city: builds into a scene with transient content, traffic and
     CHECK(city_stats(s2)->triangles == st->triangles);
 }
 
+TEST_CASE("procgen city: actuated signals, and pedestrians hold their phase red while crossing (ADR-1706)") {
+    register_components();
+    scene::Scene s;
+    const scene::Entity owner = s.create("City");
+    CityComponent cc;
+    cc.columns = 4;
+    cc.rows = 4;
+    cc.vehicles = 40;
+    cc.pedestrians = 80;
+    cc.pedestrian_model = Uuid{1, 2};
+    cc.colliders = false;
+    cc.actuated_signals = true;
+    s.world().add<CityComponent>(owner, cc);
+    gameplay::Simulation sim;
+    add_procgen_systems(sim);
+    traffic::add_traffic_systems(sim);
+    for (int i = 0; i < 30 * 30; ++i) sim.tick(s, 1.0f / 30.0f);
+    const traffic::LaneGraph* g = traffic::traffic_graph(s);
+    REQUIRE(g != nullptr);
+    REQUIRE_FALSE(g->signals.empty());
+    for (const traffic::Signal& sg : g->signals) CHECK(sg.actuated);
+    const auto* tw = s.world().resource<traffic::TrafficWorld>();
+    REQUIRE(tw != nullptr);
+    CHECK(tw->signal_state.size() == g->signals.size());
+    CHECK(tw->signal_holds.size() == g->signals.size());
+    CHECK(traffic::traffic_stats(s)->mean_speed > 0.5f);
+    CHECK(city_stats(s)->crossed > 0);
+
+    // walk_time_left at an actuated signal follows its state.
+    const std::vector<CrossingSignal> sigs = crossing_signals(*scene_city(s), *g);
+    const auto at = std::find_if(sigs.begin(), sigs.end(), [](const CrossingSignal& c) { return c.signal != traffic::kNone; });
+    REQUIRE(at != sigs.end());
+    CrossingSignal cs = *at;
+    cs.phase_mask = 1u << cs.phase;
+    const traffic::Signal& sig = g->signals[cs.signal];
+    std::vector<traffic::SignalState> state(g->signals.size());
+    traffic::SignalState& st = state[cs.signal];
+    st.phase = cs.phase;
+    st.stage = traffic::Light::Green;
+    CHECK(walk_time_left(*g, cs, 0.0, &state) == 0.0f); // cars are going
+    st.phase = (cs.phase + 1) % sig.phases;
+    st.calls = 0;
+    CHECK(std::isinf(walk_time_left(*g, cs, 0.0, &state))); // nobody calls: safe to cross
+    st.calls = 1u << cs.phase;
+    st.elapsed = 1.0f;
+    CHECK(walk_time_left(*g, cs, 0.0, &state) == doctest::Approx(sig.min_green - 1.0f + sig.amber + sig.all_red));
+    st.stage = traffic::Light::Red;
+    st.elapsed = 0.25f;
+    CHECK(walk_time_left(*g, cs, 0.0, &state) == doctest::Approx(sig.all_red - 0.25f));
+}
+
 TEST_CASE("procgen city: traffic signals can run protected and permissive plans (ADR-1705)") {
     register_components();
     const auto build = [](bool protect, bool permissive, std::map<std::string, int>& plans) {

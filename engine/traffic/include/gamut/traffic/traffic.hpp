@@ -148,6 +148,15 @@ struct LaneGraphSettings {
     float green{12.0f};
     float amber{3.0f};
     float all_red{1.0f};
+    // Actuated signals (ADR-1706): instead of a fixed cycle, each signal serves the phases cars
+    // are waiting for. A car within 40 m of a stop line calls its phase. A green lasts at least
+    // `min_green`, is extended while cars keep arriving (it ends once no car has been in the
+    // detection zone for `passage` seconds) and, while another phase is called, ends at the latest
+    // `green` (or `turn_green`) seconds after that call. Uncalled phases are skipped, and with no
+    // calls elsewhere the green rests where it is. Off = fixed-time cycles, as before ADR-1706.
+    bool actuated{false};
+    float min_green{5.0f};
+    float passage{2.5f};
     bool stagger_signals{true};     // offset each intersection's cycle (deterministic) so they are not in lockstep
 };
 
@@ -205,6 +214,11 @@ struct Signal {
     std::vector<std::uint8_t> turn_phase;
     float turn_green{6};
     bool permissive{false}; // some turns yield to oncoming traffic in a shared phase (ADR-1704)
+    // Actuated (ADR-1706): the light follows a SignalState stepped from car calls; `green` and
+    // `turn_green` become the most a phase keeps its green while another phase is called.
+    bool actuated{false};
+    float min_green{5.0f};
+    float passage{2.5f};
     [[nodiscard]] bool protected_turns() const noexcept { return !turn_phase.empty(); }
     // Green seconds of phase `p`.
     [[nodiscard]] float phase_green(std::uint32_t p) const noexcept {
@@ -221,6 +235,22 @@ struct Signal {
 
 enum class Light : std::uint8_t { Green, Amber, Red };
 
+// Run-time state of an actuated signal (ADR-1706), kept by the scene's TrafficWorld (one per
+// LaneGraph::signals entry). `stage` is the light of `phase`; every other phase is red (Red here
+// is the all-red clearance after amber).
+struct SignalState {
+    std::uint32_t phase{0};
+    Light stage{Light::Green};
+    float elapsed{0}; // s in the current stage
+    float gap{0};     // s since a car was last in the green phase's detection zone
+    float called{0};  // s since another phase was first called during this green
+    std::uint32_t calls{0}; // bit per phase (first 32): a car is waiting or arriving
+};
+
+// Metres before a stop line in which a car calls its phase at an actuated signal (ADR-1706).
+inline constexpr float kSignalDetect = 40.0f;
+
+
 struct LaneGraph {
     std::vector<Lane> lanes;
     std::vector<Signal> signals;
@@ -234,14 +264,22 @@ struct LaneGraph {
     // their speed over the ground on every lane.
     [[nodiscard]] float stretch_at(std::uint32_t lane, float s) const;
     // State of the light for connector `lane` at simulation time `t`; connectors without a
-    // signal and driving lanes are always Green.
-    [[nodiscard]] Light light(std::uint32_t lane, double t) const;
+    // signal and driving lanes are always Green. Actuated signals (ADR-1706) read `state` (the
+    // scene's TrafficWorld::signal_state); without it they run their fixed-time cycle.
+    [[nodiscard]] Light light(std::uint32_t lane, double t, const std::vector<SignalState>* state = nullptr) const;
     [[nodiscard]] float total_length() const;
     // Lanes ending within `radius` of `p`, nearest first (for spawning and debugging).
     [[nodiscard]] std::uint32_t nearest_lane(math::Vec3 p, float* s_out = nullptr) const;
 };
 
 [[nodiscard]] LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& settings = {});
+
+// Advances actuated signals by `dt` seconds given the phases cars call (`calls[i]` for signal i,
+// bit per phase). A phase set in `holds[i]` (pedestrians are on its crossing) is not started: a
+// green does not end for it, and the all-red waits while only held phases are called.
+// Fixed-time signals are untouched. `state` is resized to the signal count.
+void step_signals(const LaneGraph& graph, std::vector<SignalState>& state, const std::vector<std::uint32_t>& calls, float dt,
+                  const std::vector<std::uint32_t>* holds = nullptr);
 
 // Line segments for overlays: every lane (connectors included) as a polyline, as pairs of points.
 [[nodiscard]] std::vector<math::Vec3> lane_graph_lines(const LaneGraph& graph);
@@ -255,8 +293,9 @@ struct OverlayLine {
 // road: driving lanes in blue with an arrowhead at their end (the driving direction), connectors
 // through intersections in grey or, when `time` >= 0, in the colour of their light at that
 // traffic time (green, amber, red), and a small post at every signalled intersection.
+// Actuated signals read `state` (ADR-1706), as LaneGraph::light does.
 [[nodiscard]] std::vector<OverlayLine> lane_overlay_lines(const LaneGraph& graph, const math::Mat4& to_world,
-                                                          double time = -1.0);
+                                                          double time = -1.0, const std::vector<SignalState>* state = nullptr);
 // The traffic clock of `scene` (seconds of simulated traffic), or -1 without traffic.
 [[nodiscard]] double traffic_time(scene::Scene& scene);
 
@@ -364,6 +403,10 @@ struct TrafficWorld {
     // crowd routing at once spreads over equal ways instead of all taking the same one.
     std::vector<std::uint32_t> committed;
     double time{0};
+    std::vector<SignalState> signal_state; // actuated signals (ADR-1706), one per graph signal
+    // Per signal, phases that may not start their green (bit per phase): pedestrians are out on
+    // a crossing those cars drive over. The procedural city writes it every step (ADR-1706).
+    std::vector<std::uint32_t> signal_holds;
     TrafficStats stats;
     // ADR-1614: moving physics bodies (Dynamic or Kinematic RigidBody, not triggers, not part of a
     // traffic car) are obstacles too, as if they had a TrafficObstacle sized from their collider.
@@ -439,6 +482,7 @@ struct TrafficNetworkComponent {
     bool protected_turns{false};  // LaneGraphSettings::protected_turns (ADR-1703)
     float turn_green{6.0f};       // seconds of protected turn green (ADR-1703)
     bool permissive_turns{false}; // LaneGraphSettings::permissive_turns (ADR-1704)
+    bool actuated{false};         // LaneGraphSettings::actuated (ADR-1706)
     bool brake_for_bodies{false}; // TrafficWorld::brake_for_bodies (ADR-1614)
     bool built{false};            // runtime: set once the network is active
 };

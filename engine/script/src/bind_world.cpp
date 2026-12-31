@@ -1086,7 +1086,7 @@ int traffic_nearest_road(lua_State* L) {
     lua_setfield(L, -2, "direction");
     lua_pushnumber(L, g->lanes[lane].speed_limit);
     lua_setfield(L, -2, "speed_limit");
-    lua_pushstring(L, light_name(g->light(lane, tw ? tw->time : 0.0)));
+    lua_pushstring(L, light_name(g->light(lane, tw ? tw->time : 0.0, tw ? &tw->signal_state : nullptr)));
     lua_setfield(L, -2, "light");
     lua_pushnumber(L, traffic::lane_travel_time(s, lane));
     lua_setfield(L, -2, "travel_time");
@@ -1132,7 +1132,7 @@ int traffic_signals(lua_State* L) {
                 at = l.points.back();
                 break;
             }
-        lua_createtable(L, 0, 9);
+        lua_createtable(L, 0, 10);
         lua_pushinteger(L, static_cast<int>(sg.node));
         lua_setfield(L, -2, "node");
         push_vec3(L, transform_point(to_world, at));
@@ -1153,6 +1153,8 @@ int traffic_signals(lua_State* L) {
         lua_setfield(L, -2, "plan");
         lua_pushnumber(L, sg.turn_green);
         lua_setfield(L, -2, "turn_green");
+        lua_pushboolean(L, sg.actuated); // ADR-1706
+        lua_setfield(L, -2, "actuated");
         lua_rawseti(L, -2, ++i);
     }
     return 1;

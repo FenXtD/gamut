@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace gamut;
@@ -1682,4 +1683,130 @@ TEST_CASE("traffic: cars at permissive junctions never share a crossing and flow
         CHECK(split_gap > 0.0f);
         CHECK(speed > split_speed * 1.1f);
     }
+}
+
+TEST_CASE("traffic: actuated signals serve called phases, extend green while cars come and wait for pedestrians (ADR-1706)") {
+    LaneGraphSettings ls;
+    ls.actuated = true;
+    ls.green = 12.0f;
+    ls.min_green = 5.0f;
+    ls.passage = 2.5f;
+    const LaneGraph g = build_lane_graph(grid_network(3, 3, 70.0f, 1), ls);
+    std::uint32_t si = kNone;
+    for (std::uint32_t i = 0; i < g.signals.size(); ++i)
+        if (g.signals[i].phases == 4) si = i;
+    REQUIRE(si != kNone);
+    const Signal& sig = g.signals[si];
+    CHECK(sig.actuated);
+    CHECK(sig.min_green == 5.0f);
+    std::uint32_t lane_of[4] = {kNone, kNone, kNone, kNone};
+    for (std::uint32_t l = 0; l < g.lanes.size(); ++l)
+        if (g.lanes[l].connector && g.lanes[l].signal == si && g.lanes[l].phase < 4) lane_of[g.lanes[l].phase] = l;
+    for (const std::uint32_t l : lane_of) REQUIRE(l != kNone);
+
+    const float dt = 0.1f;
+    std::vector<SignalState> st;
+    std::vector<std::uint32_t> calls(g.signals.size(), 0u), holds(g.signals.size(), 0u);
+    const auto run = [&](float seconds) {
+        for (int i = 0; i < static_cast<int>(std::lround(seconds / dt)); ++i) step_signals(g, st, calls, dt, &holds);
+    };
+    // No calls: the green rests on phase 0.
+    run(60.0f);
+    REQUIRE(st.size() == g.signals.size());
+    CHECK(st[si].phase == 0);
+    CHECK(st[si].stage == Light::Green);
+    CHECK(g.light(lane_of[0], 60.0, &st) == Light::Green);
+    CHECK(g.light(lane_of[2], 60.0, &st) == Light::Red);
+    // Phase 2 called, nobody at phase 0: it gaps out at once (the rest already passed min green),
+    // skips phase 1 and turns 2 green after amber and all-red.
+    calls[si] = 1u << 2;
+    run(0.2f);
+    CHECK(st[si].stage == Light::Amber);
+    CHECK(g.light(lane_of[0], 0.0, &st) == Light::Amber);
+    run(sig.amber + sig.all_red + 0.2f);
+    CHECK(st[si].phase == 2);
+    CHECK(st[si].stage == Light::Green);
+    CHECK(g.light(lane_of[2], 0.0, &st) == Light::Green);
+    CHECK(g.light(lane_of[1], 0.0, &st) == Light::Red);
+    // Cars keep coming on 2 and phase 3 is called: green holds until `green` after the call.
+    calls[si] = (1u << 2) | (1u << 3);
+    run(sig.green - 0.5f);
+    CHECK(st[si].phase == 2);
+    CHECK(st[si].stage == Light::Green);
+    run(1.0f);
+    CHECK(st[si].stage == Light::Amber);
+    // Pedestrians on phase 3's crossing while cars still come on 2: 2 gets its green back.
+    holds[si] = 1u << 3;
+    run(sig.amber + sig.all_red + 0.2f);
+    CHECK(st[si].phase == 2);
+    CHECK(st[si].stage == Light::Green);
+    // A held call does not end a green; once 2 is empty and only 3 is called, it ends, and the
+    // all-red waits for the pedestrians.
+    run(sig.green + 1.0f);
+    CHECK(st[si].stage == Light::Green);
+    calls[si] = 1u << 3;
+    holds[si] = 0;
+    run(sig.passage + 0.2f);
+    CHECK(st[si].stage == Light::Amber);
+    holds[si] = 1u << 3;
+    run(sig.amber + sig.all_red + 3.0f);
+    CHECK(st[si].phase == 2);
+    CHECK(st[si].stage == Light::Red);
+    holds[si] = 0;
+    run(0.2f);
+    CHECK(st[si].phase == 3);
+    CHECK(st[si].stage == Light::Green);
+    // Cars on 3 stop coming and 0 is called: min green, then gap out after `passage`.
+    calls[si] = 1u << 0;
+    run(sig.min_green - 0.3f);
+    CHECK(st[si].stage == Light::Green);
+    run(0.5f);
+    CHECK(st[si].stage == Light::Amber);
+    // Without the state an actuated graph still answers with its fixed-time cycle.
+    CHECK(g.light(lane_of[0], 1.0 - static_cast<double>(sig.offset), nullptr) == Light::Green);
+}
+
+TEST_CASE("traffic: actuated signals let cars through grids faster than fixed time (ADR-1706)") {
+    const auto run = [](std::uint32_t count, bool actuated, bool permissive, float& mean_speed, float& gap, std::uint32_t& through_red) {
+        scene::Scene s;
+        LaneGraphSettings ls;
+        ls.actuated = actuated;
+        ls.permissive_turns = permissive;
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(4, 4, 70.0f, 1), ls)));
+        REQUIRE(spawn_traffic(s, count, 3).size() == count);
+        double speed = 0;
+        gap = std::numeric_limits<float>::infinity();
+        through_red = 0;
+        std::unordered_map<std::uint32_t, std::uint32_t> lane_before;
+        const int warmup = 30 * 60, frames = 30 * 240;
+        for (int f = 0; f < frames; ++f) {
+            update_traffic(s, kDt);
+            if (f >= warmup) speed += traffic_stats(s)->mean_speed;
+            if (f % 15 == 0) gap = std::min(gap, min_same_lane_gap(s));
+            // Nobody enters a junction on red.
+            const auto* tw = s.world().resource<TrafficWorld>();
+            const LaneGraph& g = *tw->graph;
+            s.world().each<TrafficAgentComponent>([&](Entity e, TrafficAgentComponent& c) {
+                const auto it = lane_before.find(e.index);
+                if (it != lane_before.end() && it->second != c.lane && c.lane < g.lanes.size() && g.lanes[c.lane].connector &&
+                    it->second < g.lanes.size() && !g.lanes[it->second].connector && g.light(c.lane, tw->time, &tw->signal_state) == Light::Red &&
+                    c.distance < 1.0f)
+                    ++through_red;
+                lane_before[e.index] = c.lane;
+            });
+        }
+        mean_speed = static_cast<float>(speed / (frames - warmup));
+    };
+    for (const bool permissive : {false, true})
+        for (const std::uint32_t count : {20u, 80u}) {
+            float fixed_speed = 0, speed = 0, fixed_gap = 0, gap = 0;
+            std::uint32_t fixed_red = 0, red = 0;
+            run(count, false, permissive, fixed_speed, fixed_gap, fixed_red);
+            run(count, true, permissive, speed, gap, red);
+            MESSAGE(count << (permissive ? std::string(" cars, permissive") : std::string(" cars, split")) << ": mean speed fixed " << fixed_speed
+                          << " m/s, actuated " << speed << " m/s; red entries " << fixed_red << " / " << red);
+            CHECK(gap > 0.0f);
+            CHECK(red == 0);
+            CHECK(speed > fixed_speed);
+        }
 }

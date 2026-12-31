@@ -2625,14 +2625,15 @@ void Editor::match_snap_to_grid() {
 const std::vector<navigation::DebugLine>& Editor::traffic_overlay_lines() {
     traffic_scratch_.clear();
     Scene& s = active_scene();
-    const auto append = [&](const traffic::LaneGraph& g, const math::Mat4& to_world, double time) {
-        for (const traffic::OverlayLine& l : traffic::lane_overlay_lines(g, to_world, time))
+    const auto append = [&](const traffic::LaneGraph& g, const math::Mat4& to_world, double time,
+                            const std::vector<traffic::SignalState>* state = nullptr) {
+        for (const traffic::OverlayLine& l : traffic::lane_overlay_lines(g, to_world, time, state))
             traffic_scratch_.push_back({l.a, l.b, l.color});
     };
     // Play: the running network, lights in their current colours.
     if (const auto* tw = s.world().resource<traffic::TrafficWorld>(); tw && tw->graph) {
         const math::Mat4 m = !tw->frame.is_null() && s.world().alive(tw->frame) ? s.world_matrix(tw->frame) : math::Mat4::identity();
-        append(*tw->graph, m, tw->time);
+        append(*tw->graph, m, tw->time, &tw->signal_state);
         return traffic_scratch_;
     }
     // Editing: what Play would build from each TrafficNetwork (ADR-1437).

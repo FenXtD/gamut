@@ -87,6 +87,7 @@ void register_components() {
             .field(&C::vehicles, "vehicles", {.min = 0, .max = 20000, .tooltip = "Traffic agents; the first child is the vehicle template"})
             .field(&C::protected_turns, "protected_turns", {.label = "Protected Turns", .tooltip = "Signals give avenues a protected phase for turns across traffic, then opposite approaches go together"})
             .field(&C::permissive_turns, "permissive_turns", {.label = "Permissive Turns", .tooltip = "Opposite approaches share one green; cars turning across traffic yield to oncoming cars"})
+            .field(&C::actuated_signals, "actuated_signals", {.label = "Actuated Signals", .tooltip = "Signals give green to the approaches cars are waiting at, extend it while cars keep coming and skip empty phases"})
             .field(&C::pedestrians, "pedestrians", {.min = 0, .max = 100000, .tooltip = "Crowd agents walking the sidewalks"})
             .field(&C::pedestrian_model, "pedestrian_model", {.tooltip = "Skinned model drawn by each pedestrian", .hint = "model"})
             .field(&C::pedestrian_clip, "pedestrian_clip", {.tooltip = "Walk clip of the pedestrian model"})
@@ -226,6 +227,7 @@ bool build_city(scene::Scene& scene) {
         ls.intersection_radius = widest * 0.5f + 4.0f;
         ls.protected_turns = conf.protected_turns; // ADR-1705
         ls.permissive_turns = conf.permissive_turns;
+        ls.actuated = conf.actuated_signals; // ADR-1706
         traffic::set_traffic_graph(scene, std::make_shared<traffic::LaneGraph>(traffic::build_lane_graph(city->roads, ls)), owner);
         const std::vector<Entity> cars = traffic::spawn_traffic(scene, conf.vehicles, conf.seed, owner);
         for (const Entity car : cars) {
@@ -363,9 +365,21 @@ std::vector<CrossingSignal> crossing_signals(const City& city, const traffic::La
     return out;
 }
 
-float walk_time_left(const traffic::LaneGraph& graph, const CrossingSignal& cs, double t) {
+float walk_time_left(const traffic::LaneGraph& graph, const CrossingSignal& cs, double t,
+                     const std::vector<traffic::SignalState>* state) {
     if (cs.signal >= graph.signals.size()) return std::numeric_limits<float>::infinity();
     const traffic::Signal& sig = graph.signals[cs.signal];
+    if (sig.actuated && state && cs.signal < state->size()) {
+        const traffic::SignalState& st = (*state)[cs.signal];
+        const std::uint32_t mask = cs.phase_mask != 0 ? cs.phase_mask : (cs.phase < 32 ? 1u << cs.phase : 0u);
+        if (st.phase < 32 && (mask & (1u << st.phase)) && st.stage != traffic::Light::Red) return 0.0f; // cars are going
+        if ((st.calls & mask) == 0) return std::numeric_limits<float>::infinity(); // held red once we step out
+        switch (st.stage) {
+        case traffic::Light::Green: return std::max(sig.min_green - st.elapsed, 0.0f) + sig.amber + sig.all_red;
+        case traffic::Light::Amber: return std::max(sig.amber - st.elapsed, 0.0f) + sig.all_red;
+        case traffic::Light::Red: return std::max(sig.all_red - st.elapsed, 0.0f);
+        }
+    }
     const double cycle = sig.cycle();
     if (!(cycle > 0)) return std::numeric_limits<float>::infinity();
     double local = std::fmod(t + static_cast<double>(sig.offset), cycle);
@@ -410,8 +424,11 @@ void update_pedestrians(scene::Scene& scene, float dt) {
         cw.stats.signal_crossings = static_cast<std::uint32_t>(
             std::count_if(cw.signals.begin(), cw.signals.end(), [](const CrossingSignal& c) { return c.signal != traffic::kNone; }));
     }
-    const auto* tw = w.resource<traffic::TrafficWorld>();
+    auto* tw = w.resource<traffic::TrafficWorld>();
     const double traffic_time = tw ? tw->time : 0.0;
+    const std::vector<traffic::SignalState>* signal_state = tw ? &tw->signal_state : nullptr;
+    // Actuated signals (ADR-1706) do not start a phase whose crossing has pedestrians on it.
+    std::vector<std::uint32_t> holds(graph ? graph->signals.size() : 0, 0u);
     w.each<PedestrianComponent, scene::Transform>([&](Entity e, PedestrianComponent& p, scene::Transform& t) {
         if (!p.enabled || p.loop >= city->walks.size()) return;
         auto* obstacle = w.get<traffic::TrafficObstacleComponent>(e);
@@ -429,7 +446,7 @@ void update_pedestrians(scene::Scene& scene, float dt) {
                 const std::size_t xi = static_cast<std::size_t>(p.crossing);
                 const bool signalled = graph && xi < cw.signals.size() && cw.signals[xi].signal != traffic::kNone;
                 const float road = math::length(x.path[2] - x.path[1]);
-                const bool light_ok = !signalled || walk_time_left(*graph, cw.signals[xi], traffic_time) >= road / std::max(speed, 0.1f) + 1.0f;
+                const bool light_ok = !signalled || walk_time_left(*graph, cw.signals[xi], traffic_time, signal_state) >= road / std::max(speed, 0.1f) + 1.0f;
                 const float give_up = signalled ? std::max(kGiveUp, graph->signals[cw.signals[xi].signal].cycle() + 5.0f) : kGiveUp;
                 if (!light_ok || !road_clear(x, cars)) {
                     p.waited += dt;
@@ -460,7 +477,14 @@ void update_pedestrians(scene::Scene& scene, float dt) {
             const float road_end = x.length - math::length(x.path[3] - x.path[2]);
             const bool on_road = p.cross_distance > kerb - 0.3f && p.cross_distance < road_end + 0.3f && p.waited < 0.0f;
             if (obstacle) obstacle->enabled = on_road;
-            if (on_road) ++crossing_now;
+            if (on_road) {
+                ++crossing_now;
+                const std::size_t ci = static_cast<std::size_t>(p.crossing);
+                if (ci < cw.signals.size() && cw.signals[ci].signal < holds.size()) {
+                    const CrossingSignal& cs = cw.signals[ci];
+                    holds[cs.signal] |= cs.phase_mask != 0 ? cs.phase_mask : (cs.phase < 32 ? 1u << cs.phase : 0u);
+                }
+            }
             if (p.cross_distance >= x.length) { // across: join the other block's loop
                 const std::uint8_t to = p.from_end == 0 ? 1 : 0;
                 p.loop = x.loop[to];
@@ -503,6 +527,7 @@ void update_pedestrians(scene::Scene& scene, float dt) {
         t.position = at + side * p.offset;
         t.rotation = math::Quat::axis_angle({0, 1, 0}, std::atan2(fwd.x, fwd.z));
     });
+    if (tw) tw->signal_holds = std::move(holds);
     cw.stats.crossing_now = crossing_now;
     cw.stats.waiting_now = waiting_now;
     cw.stats.waiting_for_light = waiting_for_light;
