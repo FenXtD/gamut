@@ -19392,6 +19392,22 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** The CPU now only simulates guides and builds the knots, as for interpolated layers. In `gamut_groom_tests`, a replica of the shader's arithmetic on the packed buffers matches `deform_strands` exactly at full LOD and at 40 % of the strands with 5 segments, and every point stays inside the draw bounds. `gpu_strand_tests` compares the real shader with the CPU on lavapipe in CI. Not covered yet: strand LOD in the shader beyond the prefix and the segment count, and a GPU guide simulation.
 
+### ADR-2308: Hair cards are the lowest runtime groom tier
+
+**Status:** Accepted (2026-12-31). Extends ADR-1133 (card meshes) and ADR-1924 (clump tier).
+
+**Context.** `groom::make_cards` built alpha-tested card meshes and an atlas from a layer's strands, but nothing drew them: small heads went down to clump strands and stopped there, and devices without strand shaders drew no hair at all. Unreal's groom LOD goes strands, cards, meshes (<https://dev.epicgames.com/documentation/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine?application_version=5.7>), and shipped RE ENGINE and Frostbite titles keep cards for distant and low-end hair (<https://www.ea.com/news/strand-hair-dragon-age-the-veilguard>).
+
+**Decision.**
+- `GroomTier` gains `Cards`. `groom::wants_cards(pixels, card_pixels, strand_shaders, previous)` picks it: always without strand shaders, otherwise below `RenderSettings::hair_card_pixels` (hair detail applied), handing back to strands above 1.25 x the threshold. The Low preset sets 60 px; the others leave it at 0 (off).
+- The runtime builds the cards once per layer on first use. `groom::card_albedo` turns the atlas into an sRGB colour texture whose alpha is the coverage and whose grey brightens toward the tips and varies per strand; the strands' mean colour rides in the vertex colour.
+- Each frame `groom::deform_cards` poses the cards from the simulated guides and the head rotation, and the mesh is rewritten with `update_mesh`. It is drawn as an ordinary double-sided, alpha-cut (0.5), anisotropic material, so it shadows and gets motion vectors like any mesh.
+- `ExtractStats::groom_card_layers` and `GroomLodReport::card_layers` count the layers drawn as cards.
+
+**Alternatives considered.** Deforming the cards on the GPU (they are a few thousand vertices per head, cheaper to pose on the CPU than to add a pass). Baking colour into the atlas (the strands' colour changes with the component; the vertex tint keeps one atlas). A separate card-mesh asset authored by hand (no artist pipeline yet; generated cards follow every groom).
+
+**Consequences.** Low settings and GPUs without strand shaders now show hair on every head. Not covered yet: strand shading on cards, a cross-fade between tiers and GPU posing.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).

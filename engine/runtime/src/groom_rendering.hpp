@@ -94,6 +94,19 @@ private:
         GpuStrands& operator=(const GpuStrands&) = delete;
         ~GpuStrands();
     };
+    // ADR-2308: a layer's hair cards on the GPU: the card mesh, rewritten each frame from the
+    // guides, and the colour texture made from the card atlas.
+    struct GpuCards {
+        render::GpuContext* ctx{nullptr};
+        render::GpuMesh mesh;
+        rhi::TextureHandle texture;
+        render::MeshData data;
+        std::vector<math::Vec3> positions, normals;
+        GpuCards() = default;
+        GpuCards(const GpuCards&) = delete;
+        GpuCards& operator=(const GpuCards&) = delete;
+        ~GpuCards();
+    };
     struct LayerState {
         std::unique_ptr<GpuStrands> gpu;
         bool gpu_failed{false}; // buffers could not be made: deform on the CPU
@@ -126,6 +139,11 @@ private:
         std::unique_ptr<LayerState> clump_draw;
         bool clump_tried{false};
         groom::GroomTier tier{groom::GroomTier::Strands};
+        // ADR-2308: the card tier, built the first time the layer is drawn as cards.
+        std::unique_ptr<groom::HairCards> cards;
+        std::unique_ptr<GpuCards> gpu_cards;
+        bool cards_tried{false};
+        bool on_cards{false};
     };
     // Surface Mesh (ADR-0974): the part of the mesh the groom grew on, in mesh space.
     struct MeshSurface {
@@ -183,6 +201,10 @@ private:
     const render::GpuMesh* chunk_mesh(render::GpuContext& ctx, std::uint32_t points);
     // Creates `ls.gpu` for `layer` (records uploaded); false when buffers cannot be made.
     static bool build_gpu(render::GpuContext& ctx, LayerState& ls, const groom::Layer& layer);
+    // ADR-2308: poses and submits `layer`'s cards from `guides`; false when the layer has none
+    // (built on first use) or they cannot be uploaded.
+    static bool draw_cards(render::GpuContext& ctx, render::SceneRenderer& renderer, LayerState& ls, const groom::Layer& layer,
+                           std::span<const math::Vec3> guides, math::Quat head, const groom::GroomComponent& c, std::uint64_t motion);
 
     std::unordered_map<Uuid, Instance, UuidHash> instances_;
     std::unordered_map<std::uint32_t, render::GpuMesh> chunk_meshes_;

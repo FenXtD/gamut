@@ -1007,6 +1007,10 @@ struct RenderSettings {
     // Strand hair (ADR-0371): scales the projected size groom LOD is chosen from, so strand and
     // segment counts fall with it (0.1..4). Low: 0.35, Medium: 0.6.
     float hair_detail{1.0f};
+    // ADR-2308: heads smaller than this (projected height in pixels, hair_detail applied) draw
+    // their hair as alpha-tested cards made from the strands (groom::make_cards) instead of
+    // strands; 0 = never (devices without strand shaders always draw cards). Low: 60.
+    float hair_card_pixels{0.0f};
     // Groom deep opacity map (ADR-0986): strand hair casts sun shadows into its own map fitted to
     // the hair, which counts the fibres a light ray crosses in three layers behind the first hair,
     // so light fades through the volume and skin under hair gets soft, translucent shadows. Off

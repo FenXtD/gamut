@@ -377,3 +377,31 @@ TEST_CASE("groom LOD: thinned strands keep the full groom's opacity up to a pixe
     CHECK(near.strands == 1.0f);
     CHECK(near.max_width == 0.0f);
 }
+
+TEST_CASE("groom cards: the atlas colour texture and the card tier switch (ADR-2308)") {
+    const Layer layer = scalp_layer();
+    auto made = make_cards(layer);
+    REQUIRE(made);
+    const CardAtlas& a = made->atlas;
+    const std::vector<std::uint8_t> rgba = card_albedo(a);
+    REQUIRE(rgba.size() == a.rgba.size());
+    std::size_t covered = 0;
+    for (std::size_t i = 0; i < rgba.size(); i += 4) {
+        // Alpha is the coverage; the colour is a grey lit toward the tip and varied per strand.
+        CHECK(rgba[i + 3] == a.rgba[i]);
+        CHECK(rgba[i] == rgba[i + 1]);
+        CHECK(rgba[i + 1] == rgba[i + 2]);
+        if (a.rgba[i] > 127) {
+            ++covered;
+            CHECK(rgba[i] >= 110);
+        }
+    }
+    CHECK(covered > 0);
+    // Without strand shaders always cards; otherwise below the threshold, with hysteresis.
+    CHECK(wants_cards(500.0f, 0.0f, false, false));
+    CHECK_FALSE(wants_cards(10.0f, 0.0f, true, false));
+    CHECK(wants_cards(50.0f, 60.0f, true, false));
+    CHECK_FALSE(wants_cards(70.0f, 60.0f, true, false));
+    CHECK(wants_cards(70.0f, 60.0f, true, true));
+    CHECK_FALSE(wants_cards(80.0f, 60.0f, true, true));
+}

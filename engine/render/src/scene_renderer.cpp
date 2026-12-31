@@ -896,6 +896,7 @@ RenderSettings RenderSettings::preset(QualityTier tier) noexcept {
         s.shadow_lod_bias = 1;
         s.foliage_lod_bias = 1;
         s.hair_detail = 0.35f;
+        s.hair_card_pixels = 60.0f;
         s.hair_opacity_resolution = 512;
         s.msaa_samples = 4;
         s.foliage_distance_scale = 0.7f;

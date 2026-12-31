@@ -410,4 +410,25 @@ void deform_cards(const Layer& layer, const CardMesh& mesh, std::span<const Vec3
     }
 }
 
+std::vector<std::uint8_t> card_albedo(const CardAtlas& atlas) {
+    std::vector<std::uint8_t> out(atlas.rgba.size(), 0);
+    for (std::size_t i = 0; i + 3 < atlas.rgba.size(); i += 4) {
+        const float cover = atlas.rgba[i] / 255.0f;
+        const float along = atlas.rgba[i + 2] / 255.0f;
+        const float id = atlas.rgba[i + 3] / 255.0f;
+        // Roots 55 % as bright as the tips, and +-8 % per strand.
+        const float shade = std::clamp((0.55f + 0.45f * along) * (0.92f + 0.16f * id), 0.0f, 1.0f);
+        const auto v = static_cast<std::uint8_t>(std::lround(shade * 255.0f));
+        out[i] = out[i + 1] = out[i + 2] = cover > 0.0f ? v : 0;
+        out[i + 3] = atlas.rgba[i];
+    }
+    return out;
+}
+
+bool wants_cards(float pixels, float card_pixels, bool strand_shaders, bool previous) noexcept {
+    if (!strand_shaders) return true;
+    if (!(card_pixels > 0.0f) || !std::isfinite(pixels)) return false;
+    return pixels < (previous ? card_pixels * 1.25f : card_pixels);
+}
+
 } // namespace gamut::groom

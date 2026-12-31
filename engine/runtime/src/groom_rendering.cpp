@@ -220,6 +220,72 @@ GroomCache::GpuStrands::~GpuStrands() {
     if (output) device->destroy(output);
 }
 
+GroomCache::GpuCards::~GpuCards() {
+    if (!ctx) return;
+    ctx->destroy(mesh);
+    if (texture) ctx->device().destroy(texture);
+}
+
+bool GroomCache::draw_cards(render::GpuContext& ctx, render::SceneRenderer& renderer, LayerState& ls, const groom::Layer& layer,
+                            std::span<const Vec3> guides, Quat head, const groom::GroomComponent& c, std::uint64_t motion) {
+    if (!ls.cards_tried) {
+        ls.cards_tried = true;
+        auto made = groom::make_cards(layer);
+        if (!made || made->mesh.cards() == 0) {
+            if (!made) GAMUT_LOG_WARN("groom", "hair cards for layer '{}': {}", layer.name, made.error().message);
+            return false;
+        }
+        auto gc = std::make_unique<GpuCards>();
+        gc->ctx = &ctx;
+        render::Image img;
+        img.width = img.height = made->atlas.size;
+        img.pixels = groom::card_albedo(made->atlas);
+        auto tex = ctx.create_texture(img, {.srgb = true, .mipmaps = true, .name = "groom_card_atlas"});
+        if (!tex) {
+            GAMUT_LOG_WARN("groom", "hair card atlas: {}", tex.error().message);
+            return false;
+        }
+        gc->texture = *tex;
+        const groom::CardMesh& cm = made->mesh;
+        gc->data.vertices.resize(cm.positions.size());
+        for (std::size_t v = 0; v < cm.positions.size(); ++v) {
+            render::Vertex3D& vx = gc->data.vertices[v];
+            vx.uv = {cm.uvs[v][0], cm.uvs[v][1]};
+            vx.tangent = cm.tangents[v];
+            const Vec3 col = v < cm.colors.size() ? cm.colors[v] : Vec3{1, 1, 1};
+            vx.color = render::pack_vertex_color({col.x, col.y, col.z, 1.0f});
+        }
+        gc->data.indices = cm.indices;
+        ls.cards = std::make_unique<groom::HairCards>(std::move(*made));
+        ls.gpu_cards = std::move(gc);
+    }
+    if (!ls.cards || !ls.gpu_cards) return false;
+    GpuCards& gc = *ls.gpu_cards;
+    const groom::CardMesh& cm = ls.cards->mesh;
+    groom::deform_cards(layer, cm, guides, head, gc.positions, gc.normals);
+    for (std::size_t v = 0; v < gc.data.vertices.size() && v < gc.positions.size(); ++v) {
+        render::Vertex3D& vx = gc.data.vertices[v];
+        vx.position = gc.positions[v];
+        vx.normal = gc.normals[v];
+    }
+    const bool had = static_cast<bool>(gc.mesh.vertices);
+    if (Status st = had ? ctx.update_mesh(gc.mesh, gc.data, "groom_cards") : Status{}; !st) return false;
+    if (!had) {
+        auto m = ctx.create_mesh(gc.data, "groom_cards");
+        if (!m) return false;
+        gc.mesh = std::move(*m);
+    }
+    render::Material m;
+    m.base_color = {1, 1, 1, 1};
+    m.base_color_texture = gc.texture;
+    m.alpha_cutoff = 0.5f;
+    m.double_sided = true;
+    m.roughness = std::clamp(c.roughness, 0.05f, 1.0f);
+    m.anisotropy = 0.8f; // highlights stretched along the strands
+    renderer.submit(gc.mesh, m, Mat4::identity(), motion);
+    return true;
+}
+
 bool GroomCache::build_gpu(render::GpuContext& ctx, LayerState& ls, const groom::Layer& layer) {
     const groom::Style& st = layer.style;
     const auto strands = static_cast<std::uint32_t>(layer.strands.size());
@@ -394,7 +460,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 stage = renderer.strand_vertex_stage();
                 stage_checked = true;
             }
-            if (!stage) return; // no strand shaders on this device
+            // ADR-2308: without strand shaders the hair draws as cards.
             const Uuid id = scene.uuid(e);
             Instance& inst = instances_[id];
             inst.seen = calls_;
@@ -845,6 +911,20 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 } else if (ls.clump_draw) {
                     ls.clump_draw->skipped = true;
                 }
+                // ADR-2308: small heads on low settings, and devices without strand shaders,
+                // draw the layer as hair cards posed from the guides.
+                ls.on_cards = groom::wants_cards(px * detail, renderer.settings().hair_card_pixels, stage != nullptr, ls.on_cards);
+                if (ls.on_cards) {
+                    const Quat hq = inst.mesh && !ls.roots.empty() ? ls.roots[0].rotation : at.rotation;
+                    if (draw_cards(ctx, renderer, ls, layer, ls.sim.positions(), hq, c,
+                                   mix(mix(0x67726f6f6dull ^ 0xca4du, id.hi ^ (id.lo * 31u)), li))) {
+                        if (li < inst.last_tier.size()) inst.last_tier[li] = groom::GroomTier::Cards;
+                        ++stats.groom_card_layers;
+                        continue;
+                    }
+                    ls.on_cards = false;
+                }
+                if (!stage) continue; // no strand shaders and no cards
                 render::Material m;
                 m.base_color = {1, 1, 1, 1};
                 m.roughness = std::clamp(c.roughness, 0.05f, 1.0f);
@@ -1057,6 +1137,7 @@ bool GroomCache::lod_report(const Uuid& entity, GroomLodReport& out) const {
         ++out.layers_drawn;
         strands += l.strands;
         if (i < inst.last_tier.size() && inst.last_tier[i] == groom::GroomTier::Clumps) ++out.clump_layers;
+        if (i < inst.last_tier.size() && inst.last_tier[i] == groom::GroomTier::Cards) ++out.card_layers;
         out.full_segments = std::max(out.full_segments, full);
         out.segments = std::max(out.segments, l.max_segments ? std::min(l.max_segments, full) : full);
     }

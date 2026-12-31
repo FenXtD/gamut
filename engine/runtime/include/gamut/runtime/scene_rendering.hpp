@@ -136,6 +136,7 @@ struct GroomLodReport {
     std::uint32_t segments{0};        // largest segment count the drawn layers render with
     std::uint32_t full_segments{0};   // the same at full detail
     std::uint32_t clump_layers{0};    // drawn layers on the clump tier (ADR-1924): one card-wide strand per clump
+    std::uint32_t card_layers{0};     // drawn layers as hair cards (ADR-2308)
     std::uint64_t frame{0};           // extract call that produced it (grows every rendered view)
 };
 
@@ -682,6 +683,8 @@ struct ExtractStats {
     // Groom layers drawn from strands built in an earlier call because their guides did not
     // move (ADR-1500), and layers whose strands were built (CPU) or deformed (GPU) this call.
     std::uint32_t groom_reused{0}, groom_rebuilt{0};
+    // ADR-2308: groom layers drawn as hair cards (low settings, small heads, no strand shaders).
+    std::uint32_t groom_card_layers{0};
     bool camera_found{false};
 };
 

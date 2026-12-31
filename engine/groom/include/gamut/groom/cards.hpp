@@ -80,7 +80,9 @@ struct HairCards {
 // with widths grown by 1/sqrt(f), so their coverage falls as sqrt(f) and a distant head turns
 // see-through; the clump tier draws one card-wide strand per clump on the same simulated guides
 // instead, keeping the silhouette at a fraction of the points.
-enum class GroomTier : std::uint8_t { Strands, Clumps };
+// Cards (ADR-2308): the card mesh itself, alpha-tested with its atlas, for low quality settings,
+// very small heads and devices without strand shaders.
+enum class GroomTier : std::uint8_t { Strands, Clumps, Cards };
 // The clump tier takes over once the strand LOD keeps fewer than this many strands per clump
 // strand, and hands back above 1.25 times as many (hysteresis, so a groom does not flicker).
 inline constexpr float kClumpTierStrands = 10.0f;
@@ -94,6 +96,15 @@ inline constexpr float kClumpTierStrands = 10.0f;
 // Coverage of drawn strands: the sum over segments of length x mean width (m^2), the area the
 // hair hides seen side on. For comparing LOD tiers.
 [[nodiscard]] double strand_coverage(const StrandBuffer& strands) noexcept;
+
+// ADR-2308: the colour texture cards draw with, from the atlas (RGBA8, same size): alpha is the
+// coverage; RGB is a grey that darkens toward the roots (light reaches the tips more) and varies
+// a little per strand, multiplied in the shader by the card's vertex colours.
+[[nodiscard]] std::vector<std::uint8_t> card_albedo(const CardAtlas& atlas);
+// ADR-2308: whether a layer drawn at `pixels` (projected head height, hair detail applied) shows
+// as cards: always without strand shaders, else when `card_pixels` > 0 and the head is smaller.
+// Hysteresis: cards hand back to strands above 1.25 x card_pixels.
+[[nodiscard]] bool wants_cards(float pixels, float card_pixels, bool strand_shaders, bool previous) noexcept;
 
 // Re-poses the cards from guide points (as guide_points(), e.g. the simulation's). `head` turns
 // every root frame (the head joint's rotation since rest), so a rigid head motion moves the cards
