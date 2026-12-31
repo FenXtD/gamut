@@ -486,6 +486,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
             const auto layer_settings = [&](const LayerState& ls) {
                 groom::SimSettings ss = ls.settings;
                 ss.gravity = {0, -9.81f * grav, 0};
+                ss.solver = c.solver; // ADR-1911
                 ss.wind = air;
                 ss.wind_eddy = std::isfinite(c.wind_eddy) ? std::clamp(c.wind_eddy, 0.0f, 1.0f) : 0.0f;
                 ss.volume = ls.settings.kinematic || !std::isfinite(c.volume) ? 0.0f : std::clamp(c.volume, 0.0f, 1.0f);
@@ -609,8 +610,12 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     const groom::SimSettings ss = groom::sim_lod_settings(layer_settings(ls), inst.sim_lod);
                     // A mesh head collides with its distance field; the fitted sphere would
                     // hold hair off its flat parts. The procedural head is that sphere.
-                    const bool field = inst.mesh && !inst.mesh->field.empty();
-                    if (field) ls.sim.set_field(&inst.mesh->field, inst.mesh->field_at);
+                    // The procedural head's own field once built (ADR-1912): the sphere embeds
+                    // the narrower sides of its ellipsoid and pulls the scalp's guides apart.
+                    const groom::DistanceField* proc = inst.mesh ? nullptr : groom::unit_head_field(jobs);
+                    const bool field = (inst.mesh && !inst.mesh->field.empty()) || proc;
+                    if (inst.mesh && field) ls.sim.set_field(&inst.mesh->field, inst.mesh->field_at);
+                    if (proc) ls.sim.set_field(proc, groom::Attachment{at.position, at.rotation, at.scale * c.head_radius});
                     if (dt <= 0.0f)
                         ls.sim.snap(roots);
                     else

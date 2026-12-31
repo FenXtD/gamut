@@ -36,6 +36,9 @@ void register_components() {
             .field(&G::tip_color, "tip_color", {.tooltip = "Linear colour; alpha 0 keeps the region presets"})
             .field(&G::curl, "curl", {.min = 0, .max = 50, .speed = 0.1f, .tooltip = "Curl radius, millimetres"})
             .field(&G::simulate, "simulate")
+            .enumeration(&G::solver, "solver", {"guides", "rods"},
+                         {.tooltip = "guides: fast follow-the-leader solver; rods: Cosserat rods in physical units (hair keratin, real "
+                                     "thickness), slower, for close-ups"})
             .field(&G::stiffness, "stiffness", {.min = 0, .max = 4, .speed = 0.01f})
             .field(&G::wind, "wind", {.speed = 0.01f, .tooltip = "World-space wind, m/s"})
             .field(&G::scene_wind, "scene_wind",

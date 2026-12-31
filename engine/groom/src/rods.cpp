@@ -3,6 +3,7 @@
 #include "gamut/groom/rods.hpp"
 
 #include "gamut/core/jobs.hpp"
+#include "gamut/groom/field.hpp"
 
 #include <algorithm>
 #include <array>
@@ -219,6 +220,7 @@ void RodSim::reset(const Layer& layer, std::span<const Attachment> roots) {
             prev_t = t;
         }
     }
+    groomed_darboux_ = darboux_;
     material_key_ = -1.0f;
     snap(roots);
 }
@@ -387,9 +389,12 @@ void RodSim::substep(float h, const RodSettings& s, float a0, float a1, std::spa
         for (std::size_t i = 0; i < clamp_segs && i < segs; ++i) q[i] = qp[i] = math::normalize(to.rotation * rest_q_[sb + i]), om[i] = {};
         // Predict.
         for (std::uint32_t j = tie + 1; j < per_; ++j) {
-            Vec3 vj = v[j] + s.gravity * h;
+            // Damping and drag act on the motion carried in, then gravity is added: damping the
+            // gravity increment too would carry only part of the weight at rest (statics off by
+            // the per-substep damping, 8% at the defaults).
+            Vec3 vj = v[j] * keep;
             vj = vj + (s.wind - vj) * drag;
-            vj = vj * keep;
+            vj = vj + s.gravity * h;
             const float sp = len(vj);
             if (sp > vmax) vj = vj * (vmax / sp);
             xp[j] = x[j];
@@ -531,18 +536,52 @@ void RodSim::substep(float h, const RodSettings& s, float a0, float a1, std::spa
             }
         }
         // Collisions, then velocities from the positions (friction removes tangential motion).
+        // A contact alternates with the segment length (as the guide solver does), and once one
+        // point has been pushed every point after it keeps its segment length to its parent, so a
+        // strand that starts in a collider bends around it instead of stretching to escape it.
+        bool fix_len = false;
         for (std::uint32_t j = tie + 1; j < per_; ++j) {
             Vec3 nrm{};
             bool hit = false;
-            for (const Sphere& c : spheres) {
-                Vec3 nn;
-                if (push_out(x[j], c.centre, c.radius + margin, nn)) hit = true, nrm = nn;
-            }
-            for (const Capsule& c : capsules) {
-                const Vec3 ab = c.b - c.a;
-                const float t = std::clamp(math::dot(x[j] - c.a, ab) / std::max(math::dot(ab, ab), 1e-12f), 0.0f, 1.0f);
-                Vec3 nn;
-                if (push_out(x[j], c.a + ab * t, c.radius + margin, nn)) hit = true, nrm = nn;
+            const float lj = rest_len_[sb + j - 1];
+            if (fix_len) x[j] = x[j - 1] + unit(x[j] - x[j - 1]) * lj;
+            // Contact last: a draped strand may stretch a fraction of a millimetre rather than sink.
+            for (int pass = 0; pass < 4; ++pass) {
+                bool push = false;
+                for (const Sphere& c : spheres) {
+                    Vec3 nn;
+                    if (push_out(x[j], c.centre, c.radius + margin, nn)) push = true, nrm = nn;
+                }
+                for (const Capsule& c : capsules) {
+                    const Vec3 ab = c.b - c.a;
+                    const float t = std::clamp(math::dot(x[j] - c.a, ab) / std::max(math::dot(ab, ab), 1e-12f), 0.0f, 1.0f);
+                    Vec3 nn;
+                    if (push_out(x[j], c.a + ab * t, c.radius + margin, nn)) push = true, nrm = nn;
+                }
+                if (field_) {
+                    const Attachment& fa = field_at_;
+                    const float sc = fa.scale > 1e-6f ? fa.scale : 1.0f;
+                    const Vec3 l = fa.rotation.conjugate().rotate(x[j] - fa.position) * (1.0f / sc);
+                    const Vec3 lo = field_->lo(), hi = field_->hi();
+                    const float grow = margin / sc;
+                    if (l.x >= lo.x - grow && l.y >= lo.y - grow && l.z >= lo.z - grow && l.x <= hi.x + grow && l.y <= hi.y + grow &&
+                        l.z <= hi.z + grow) {
+                        Vec3 gr;
+                        const float d = field_->sample(l, &gr) * sc;
+                        const float gl = len(gr);
+                        if (d < margin && gl > 1e-12f) {
+                            const Vec3 nn = fa.rotation.rotate(gr * (1.0f / gl));
+                            x[j] = x[j] + nn * (margin - d);
+                            push = true, nrm = nn;
+                        }
+                    }
+                }
+                if (!push) break;
+                hit = true, fix_len = true;
+                if (pass == 3) break;
+                const Vec3 before = x[j];
+                x[j] = x[j - 1] + unit(x[j] - x[j - 1]) * lj;
+                if (math::dot(x[j] - before, x[j] - before) <= 1e-14f) break;
             }
             Vec3 vj = (x[j] - xp[j]) * (1.0f / h);
             if (hit) {
@@ -565,6 +604,49 @@ void RodSim::substep(float h, const RodSettings& s, float a0, float a1, std::spa
                 om[i - 1] = mean + (om[i - 1] - mean) * bend_keep;
             }
     }
+}
+
+float RodSim::settle_rest(const RodSettings& s) {
+    if (guides_ == 0 || per_ < 3) return 0.0f;
+    material_key_ = -1.0f;
+    build_material(s);
+    darboux_ = groomed_darboux_;
+    const std::size_t segs = per_ - 1;
+    float worst = 0;
+    for (std::size_t g = 0; g < guides_; ++g) {
+        const Vec3* x = rest_.data() + g * per_;
+        const std::size_t sb = g * segs;
+        const std::uint32_t tie = tie_[g];
+        const std::size_t clamp_segs = std::max<std::size_t>(1, tie);
+        // Gravity torque of everything beyond point k about it, from the tip in: tau_k =
+        // tau_k+1 + (x_k+1 - x_k) x F_k+1, with F the weight beyond and at k + 1.
+        Vec3 force{}, tau{};
+        for (std::size_t k = segs; k >= 1; --k) {
+            if (k < segs) {
+                force = force + s.gravity * (w_[g * per_ + k + 1] > 0 ? 1.0f / w_[g * per_ + k + 1] : 0.0f);
+                tau = tau + math::cross(x[k + 1] - x[k], force);
+            }
+            if (k < clamp_segs || k >= segs) continue;
+            // Joint k sits at x_k between segments k-1 and k; its moment in the frame of k-1.
+            const Quat qa = rest_q_[sb + k - 1];
+            const Vec3 ml = qa.conjugate().rotate(tau);
+            const double lb = 0.5 * (double(rest_len_[sb + k - 1]) + double(rest_len_[sb + k]));
+            const double ab = alpha_bend_[sb + k], at = alpha_twist_[sb + k];
+            // C = (2 / lb)(Im(om) - Im(r)) with moment K C, K = 1 / (alpha lb): the rest value moves
+            // so that the elastic moment at the groomed pose carries the weight beyond the joint.
+            const double kb = 0.5 * lb * lb;
+            const Quat r = darboux_[sb + k];
+            Vec3 im_r{r.x, r.y, r.z};
+            const Vec3 d{float(kb * ab * ml.x), float(kb * ab * ml.y), float(kb * at * ml.z)};
+            im_r = im_r - d; // the elastic moment opposes the load
+            const float n2 = math::dot(im_r, im_r);
+            if (n2 >= 0.99f) im_r = im_r * std::sqrt(0.99f / n2);
+            const float wv = std::sqrt(std::max(0.0f, 1.0f - math::dot(im_r, im_r))) * (r.w < 0 ? -1.0f : 1.0f);
+            darboux_[sb + k] = Quat{im_r.x, im_r.y, im_r.z, wv};
+            worst = std::max(worst, float(2.0 / lb) * len(d));
+        }
+    }
+    return worst;
 }
 
 double RodSim::kinetic_energy() const noexcept {

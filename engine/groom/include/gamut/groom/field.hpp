@@ -8,6 +8,10 @@
 #include <cstdint>
 #include <vector>
 
+namespace gamut::jobs {
+class JobSystem;
+} // namespace gamut::jobs
+
 namespace gamut::groom {
 
 // A signed distance field on a regular grid (negative inside the surface), sampled trilinearly.
@@ -41,5 +45,12 @@ struct FieldSettings {
 // boundary (a head cut at the neck). Faces are oriented by the surface's vertex normals when it
 // has them, by counter-clockwise winding otherwise. Returns an empty field for an empty surface.
 [[nodiscard]] DistanceField build_distance_field(const Surface& surface, const FieldSettings& settings = {});
+
+// The field of make_head_surface(1) (ADR-1912), shared by every procedural head: placed with an
+// attachment whose scale is the head radius it is that head's field (the head is an ellipsoid,
+// 0.9 x 1 x 1.08 radii, which no sphere fits: a sphere of the radius embeds the sides of the
+// scalp). Built once per process, on a background job when `jobs` is given (about 50 ms);
+// returns nullptr until it is ready.
+[[nodiscard]] const DistanceField* unit_head_field(jobs::JobSystem* jobs = nullptr);
 
 } // namespace gamut::groom

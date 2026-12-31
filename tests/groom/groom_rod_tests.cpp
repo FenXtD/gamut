@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // ADR-1911: XPBD Cosserat rods in physical units, checked against beam theory.
 #include "gamut/groom/rods.hpp"
+#include "gamut/groom/component.hpp"
+#include "gamut/groom/field.hpp"
 
 #include <doctest.h>
 
@@ -201,4 +203,110 @@ TEST_CASE("Cosserat rods: collisions, teleports and timing") {
     sim.step(1.0f / 60, Attachment{{2, 0, 0}, {}, 1}, s, std::span(&head, 1));
     CHECK(sim.stats().reset);
     CHECK(math::length(sim.positions()[0] - (Vec3{2, 0, 0} + l.guides[0].points[0])) < 1e-6f);
+}
+
+TEST_CASE("Cosserat rods: sag-free styling makes the groomed pose the exact equilibrium") {
+    // A 10 cm, 80 um hair groomed as an arc out and up: far too fine to hold it unaided.
+    Layer l;
+    Guide g;
+    g.normal = {0, 1, 0};
+    for (int j = 0; j < 21; ++j) {
+        const float a = 1.2f * float(j) / 20.0f;
+        g.points.push_back({0.08f * std::sin(a), 0.08f * (1 - std::cos(a)), 0});
+    }
+    l.guides.push_back(g);
+    RodSettings s;
+    s.damping = 8.0f;
+    const auto drift = [&](const RodSim& sim) {
+        float worst = 0;
+        for (std::size_t j = 0; j < g.points.size(); ++j) worst = std::max(worst, math::length(sim.positions()[j] - g.points[j]));
+        return worst;
+    };
+    RodSim raw, styled;
+    raw.reset(l, Attachment{});
+    styled.reset(l, Attachment{});
+    CHECK(styled.settle_rest(s) > 0.0f);
+    styled.snap(Attachment{});
+    for (int i = 0; i < 600; ++i) raw.step(1.0f / 60, Attachment{}, s), styled.step(1.0f / 60, Attachment{}, s);
+    MESSAGE("drift without " << drift(raw) * 1e3 << " mm, with sag-free rest " << drift(styled) * 1e3 << " mm");
+    CHECK(drift(raw) > 0.02f);
+    CHECK(drift(styled) < 1e-5f);
+    // Still a rod: swinging the root moves it, and it comes back.
+    for (int i = 0; i < 30; ++i) styled.step(1.0f / 60, Attachment{{0.01f * std::sin(float(i) * 0.5f), 0, 0}, {}, 1}, s);
+    CHECK(drift(styled) > 1e-3f);
+}
+
+TEST_CASE("Cosserat rods: GuideSim runs them as solver Rods on a groom") {
+    GroomComponent c;
+    c.regions = "scalp";
+    const Groom groom = build_component_groom(c);
+    REQUIRE(!groom.layers.empty());
+    const Layer& layer = groom.layers[0];
+    SimSettings s;
+    s.solver = Solver::Rods;
+    GuideSim sim;
+    sim.reset(layer, Attachment{});
+    sim.settle_rest(s);
+    // The procedural head's own field (ADR-1912); a sphere of the head radius embeds 217 of the
+    // 372 roots by up to 11 mm and pulls their segments apart with either solver.
+    const DistanceField* field = unit_head_field();
+    REQUIRE(field != nullptr);
+    sim.set_field(field, Attachment{{}, {}, c.head_radius});
+    const std::span<const Sphere> head{};
+    for (int i = 0; i < 120; ++i) sim.step(1.0f / 60, Attachment{}, s, head);
+    // Sag-free: the styled scalp holds its shape under gravity with real hair stiffness.
+    float worst = 0;
+    const std::vector<Vec3> rest = guide_points(layer);
+    for (std::size_t i = 0; i < rest.size(); ++i) worst = std::max(worst, math::length(sim.positions()[i] - rest[i]));
+    MESSAGE("scalp rods: drift from the style " << worst * 1e3 << " mm, stretch " << sim.stats().max_stretch << ", penetration "
+                                                << sim.stats().max_penetration);
+    CHECK(worst < 0.005f);
+    CHECK(sim.stats().max_stretch < 1e-3f);
+    CHECK(sim.stats().max_penetration < 1e-3f);
+    // A copy steps identically; a head turn moves the hair; a teleport resets.
+    GuideSim twin = sim;
+    const Attachment turned{{0.05f, 0, 0}, math::Quat::axis_angle({0, 1, 0}, 0.4f), 1};
+    const Attachment turned_head{turned.position, turned.rotation, c.head_radius};
+    sim.set_field(field, turned_head), twin.set_field(field, turned_head);
+    for (int i = 0; i < 10; ++i) sim.step(1.0f / 60, turned, s, head), twin.step(1.0f / 60, turned, s, head);
+    float diff = 0, moved = 0;
+    for (std::size_t i = 0; i < rest.size(); ++i) {
+        diff = std::max(diff, math::length(sim.positions()[i] - twin.positions()[i]));
+        moved = std::max(moved, math::length(sim.positions()[i] - rest[i]));
+    }
+    CHECK(diff == 0.0f);
+    CHECK(moved > 0.01f);
+    sim.step(1.0f / 60, Attachment{{3, 0, 0}, {}, 1}, s, head);
+    CHECK(sim.stats().reset);
+}
+
+TEST_CASE("Cosserat rods: hair hanging onto a head distance field stays out of it") {
+    const Surface head = make_head_surface(0.1f);
+    const DistanceField field = build_distance_field(head);
+    // Guides rooted on top of the head, combed sideways so they fall onto it.
+    Layer l;
+    for (int g = 0; g < 16; ++g) {
+        const float a = float(g) * 0.39f;
+        const Vec3 root{0.02f * std::cos(a), 0.1f, 0.02f * std::sin(a)};
+        Guide gd;
+        gd.normal = {0, 1, 0};
+        for (int j = 0; j < 16; ++j) gd.points.push_back(root + Vec3{std::cos(a), 0.4f, std::sin(a)} * (0.15f * float(j) / 15.0f));
+        l.guides.push_back(gd);
+    }
+    RodSettings s; // 80 um hair: a 15 cm strand cannot hold itself up (beam sag is metres)
+    RodSim sim;
+    sim.reset(l, Attachment{});
+    const Attachment at{{0.2f, 0, 0}, math::Quat::axis_angle({0, 1, 0}, 0.3f), 1};
+    sim.snap(at);
+    sim.set_field(&field, at);
+    for (int i = 0; i < 180; ++i) sim.step(1.0f / 60, at, s);
+    float worst = 0, lowest = 1;
+    for (const Vec3 p : sim.positions()) {
+        const Vec3 local = at.rotation.conjugate().rotate(p - at.position);
+        worst = std::max(worst, -field.sample(local));
+        lowest = std::min(lowest, local.y);
+    }
+    MESSAGE("deepest point inside the head field " << worst * 1e3 << " mm, lowest point y " << lowest);
+    CHECK(worst < 1e-4f);
+    CHECK(lowest < 0.05f); // the hair fell and draped over the head instead of standing off it
 }

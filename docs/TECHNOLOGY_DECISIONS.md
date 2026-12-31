@@ -18442,6 +18442,32 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1912: Cosserat rods in the Groom component, sag-free rods and the procedural head's distance field
+
+**Status:** Accepted
+
+**Context:** ADR-1911 added `RodSim` as a reference solver that nothing used. Three gaps kept it out of the `Groom` component: it had no rest-pose compensation, so a styled scalp sagged 62 mm under gravity at real hair stiffness; it had no distance-field collider; and it could not be selected. Wiring it up exposed two more faults. The rod predictor damped the gravity increment, so hair at rest carried only about 92% of its weight. The procedural head is an ellipsoid of 0.9 x 1 x 1.08 radii, but the runtime collided it as a sphere of 0.97 radii, which embeds 137 of the default scalp's 372 roots by up to 7.9 mm. Both solvers then stretch those guides by about 69% (measured with the guide solver and the rods alike).
+
+**Decision:**
+- `SimSettings::solver` (`Solver::Guides`, `Solver::Rods`) and `SimSettings::rods` (`RodSettings`, moved to simulation.hpp) choose the solver per layer. `GroomComponent::solver` (`guides`, `rods`) sets it from the scene. With `Rods`, `GuideSim` keeps its teleport, kinematic, rest-pose LOD and follower handling and delegates the step to a `RodSim` it owns (deep-copied with the sim). It mirrors positions and velocities back, so `positions()`, stats and the GPU deform are unchanged. A `RodSettings::thickness` of 0 takes the layer's root and tip widths.
+- `RodSim::settle_rest` makes the groomed pose the exact static equilibrium in closed form. From the tip, it accumulates each joint's moment τ_k = τ_k+1 + (x_k+1 - x_k) x F_>k of the weight beyond it, and lowers the rest Darboux vector by (lb²/2) α R^T τ, using the bend compliance on the two bending axes and the twist compliance on the third. `GuideSim::settle_rest` calls it for `Rods`.
+- `RodSim::set_field` collides with a head distance field, as `GuideSim` does. Contacts alternate with the segment length (as in the guide solver), and after the first contact every point keeps its length to its parent, so a strand that starts inside a collider bends around it instead of stretching.
+- The predictor damps the velocity, then applies drag, then adds g h, so gravity is never damped.
+- `unit_head_field(jobs)` builds the distance field of `make_head_surface(1)` once per process on a background job (about 50 ms), and the runtime places it at the head radius for every procedural-head groom. Until it is ready the sphere is used, as for mesh heads (ADR-0994).
+
+**Alternatives considered:** Iterative sag-free settling, as `GuideSim` does it, converges slowly for GPa rods and leaves drift. The closed form is exact because the rod solver's statics are linear in the rest curvature at equilibrium. A smaller inscribed sphere (0.9 radii) would hold no roots inside, but would let hair sink 10 mm into the crown and 8% of the radius into the front and back. An analytic ellipsoid collider would be exact for the procedural head but is a new collider type that every solver would need; the field already exists for mesh heads.
+
+**Evidence:** tests/groom/groom_rod_tests.cpp (10 cases):
+- One 80 µm hair groomed as a 9.6 cm arc out and up (20 segments) drifts 62 mm from its style after 10 s under gravity without `settle_rest` and 4.2e-5 mm with it; swinging the root still moves it more than 1 mm.
+- `GuideSim` with `Solver::Rods` on the default scalp, after `settle_rest` and 2 s colliding with `unit_head_field()` at the head radius, drifts 5.3e-5 mm from the style, with 2.2e-6 stretch and no penetration. A copy steps bit-identically, a head turn moves the hair more than 1 cm, and a 3 m jump resets.
+- 16 guides of 80 µm hair combed off the top of a head field placed with a rotation and offset drape over it to 1.7 cm below the field's origin with no point inside the field.
+- With the gravity fix the cantilever sags within 5.0% of beam theory at 40 segments (19%, 9.7%, 5.0% at 10, 20, 40), the thickness ratio is 4.0008, and the first mode is unchanged at 48.2 Hz.
+- On a sphere of the full head radius, 217 roots start inside it by up to 11 mm, and both solvers stretch those guides by about 126%.
+
+All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one thread and 3.47 ms on jobs (it was 6.66 / 3.43 ms; the sandbox's run-to-run noise is a few per cent). engine/runtime/src/groom_rendering.cpp was compiled on its own (syntax only); the full runtime and its GPU tests were not built in this change.
+
+**Consequences:** With `rods`, hair keeps its groomed shape at real stiffness and responds to motion with physical bend and twist. It still has no grid friction, volume, self-collision or wind eddies (`wind_at`); these apply only to `guides`. It costs about 7x the guide solver on the CPU. The procedural head's field changes the default `guides` collisions as well: the sides of the scalp are no longer pushed out to the sphere, and grooms on procedural heads collide with the sphere for the first frames, until the job finishes.
+
 ### ADR-1911: Cosserat rods in physical units with a direct solve per strand
 
 **Status:** Accepted

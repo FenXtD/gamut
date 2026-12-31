@@ -24,33 +24,7 @@
 
 namespace gamut::groom {
 
-struct RodSettings {
-    math::Vec3 gravity{0, -9.81f, 0};
-    math::Vec3 wind{0, 0, 0}; // m/s
-    // Material. Human hair keratin: Young's modulus 2-5 GPa (Robbins, Chemical and Physical
-    // Behavior of Human Hair, 5th ed.), shear modulus about 1 GPa, density 1.3 g/cm^3.
-    float young_modulus{3.5e9f};  // Pa: stretch and bend
-    float shear_modulus{1.3e9f};  // Pa: shear and twist
-    float density{1300.0f};       // kg/m^3
-    // Rod diameter. A guide stands for a wisp: its stiffness is the wisp's (Unreal's "strands
-    // thickness" and thickness scale). 80 um is one terminal hair; a 224-guide scalp of 100 000
-    // hairs is closer to 1.5-3 mm per guide (thickness_scale).
-    float thickness{0.08e-3f};    // m at the root
-    float tip_thickness{0.6f};    // tip diameter as a fraction of the root's
-    float thickness_scale{1.0f};  // multiplies both (stiffness grows with its fourth power)
-    // Air: velocity relaxes toward the wind with this rate (1/s), and loses this much (1/s) to
-    // internal friction. Bend damping removes this fraction of the relative angular velocity per
-    // 1/60 s (0..1).
-    float drag{1.5f};
-    float damping{0.5f};
-    float bend_damping{0.05f};
-    float collision_margin{0.002f}; // metres kept between rods and colliders
-    float friction{0.3f};           // tangential velocity lost on contact (0..1)
-    float max_speed{10.0f};         // m/s clamp so a hitch cannot explode the groom
-    float teleport_distance{0.5f};  // a root jump larger than this resets to rest
-    std::uint32_t substeps{2};      // per 1/60 s
-    std::uint32_t iterations{1};    // direct (block-tridiagonal) Newton solves per substep
-};
+// RodSettings is declared in simulation.hpp (SimSettings::rods selects and configures this solver).
 
 struct RodStats {
     std::uint32_t guides{0}, points{0};
@@ -81,11 +55,25 @@ public:
     void step(float dt, std::span<const Attachment> roots, const RodSettings& settings, std::span<const Sphere> spheres = {},
               std::span<const Capsule> capsules = {}, jobs::JobSystem* jobs = nullptr);
 
+    // Head distance field collider (ADR-0992 semantics): `field` (its own space, kept alive by the
+    // caller) is placed in the world by `to_world` for the next steps. nullptr removes it.
+    void set_field(const DistanceField* field, const Attachment& to_world = {}) noexcept { field_ = field, field_at_ = to_world; }
+
+    // Sag-free styling for rods: sets every joint's rest curvature and twist so that the groomed
+    // pose (reset's layer, attachment at the identity) is the static equilibrium under `settings`'
+    // gravity (groom space). Closed form: each joint's bending moment is the gravity torque of the
+    // rod beyond it, and the rest Darboux vector moves by that moment over the joint's stiffness,
+    // so a styled quiff or a side part holds its shape and still swings. Returns the largest change
+    // in curvature (1/m). Call after reset; the material follows `settings`.
+    float settle_rest(const RodSettings& settings);
+
     // World-space guide points, guide-major (feed to deform_strands like GuideSim::positions).
     [[nodiscard]] std::span<const math::Vec3> positions() const noexcept { return pos_; }
     // World-space material frame of every segment, guide-major, points_per_guide() - 1 per guide.
     // The frame's z axis is the segment; x and y twist with the rod.
     [[nodiscard]] std::span<const math::Quat> frames() const noexcept { return q_; }
+    // World-space point velocities after the last step (m/s), guide-major.
+    [[nodiscard]] std::span<const math::Vec3> velocities() const noexcept { return vel_; }
     [[nodiscard]] std::uint32_t guide_count() const noexcept { return guides_; }
     [[nodiscard]] std::uint32_t points_per_guide() const noexcept { return per_; }
     [[nodiscard]] const RodStats& stats() const noexcept { return stats_; }
@@ -117,6 +105,9 @@ private:
     std::vector<float> alpha_stretch_, alpha_shear_; // per segment compliance
     std::vector<float> alpha_bend_, alpha_twist_;    // per joint compliance
     void build_material(const RodSettings& s);
+    std::vector<math::Quat> groomed_darboux_; // darboux_ as reset measured it (settle_rest starts from it)
+    const DistanceField* field_{nullptr};
+    Attachment field_at_{};
     bool has_at_{false};
     RodStats stats_{};
 };

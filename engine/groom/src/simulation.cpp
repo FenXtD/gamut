@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/groom/simulation.hpp"
 #include "gamut/groom/field.hpp"
+#include "gamut/groom/rods.hpp"
 
 #include "gamut/core/jobs.hpp"
 
@@ -328,6 +329,16 @@ void GuideSim::ride(std::vector<Vec3>& pts) {
     }
 }
 
+RodHolder::RodHolder() = default;
+RodHolder::~RodHolder() = default;
+RodHolder::RodHolder(RodHolder&&) noexcept = default;
+RodHolder& RodHolder::operator=(RodHolder&&) noexcept = default;
+RodHolder::RodHolder(const RodHolder& o) : p(o.p ? std::make_unique<RodSim>(*o.p) : nullptr) {}
+RodHolder& RodHolder::operator=(const RodHolder& o) {
+    if (this != &o) p = o.p ? std::make_unique<RodSim>(*o.p) : nullptr;
+    return *this;
+}
+
 void GuideSim::reset(const Layer& layer, const Attachment& at) { reset(layer, std::span<const Attachment>(&at, 1)); }
 
 void GuideSim::reset(const Layer& layer, std::span<const Attachment> roots) {
@@ -353,6 +364,12 @@ void GuideSim::reset(const Layer& layer, std::span<const Attachment> roots) {
             rest_len_[g * per_ + j] = len(rest_[g * per_ + j] - rest_[g * per_ + j - 1]);
     }
     sim_tie_ = tie_;
+    normal_.assign(guides_, Vec3{0, 1, 0});
+    for (std::uint32_t g = 0; g < guides_; ++g) normal_[g] = layer.guides[g].normal;
+    rod_width_ = layer.style.root_width;
+    rod_tip_ = layer.style.root_width > 0 ? std::clamp(layer.style.tip_width / layer.style.root_width, 0.05f, 1.0f) : 1.0f;
+    rods_.p.reset();
+    rods_live_ = false;
     leader_.assign(guides_, kNoLeader);
     followers_.clear();
     ride_.clear();
@@ -423,6 +440,7 @@ void GuideSim::snap(std::span<const Attachment> roots) {
         for (std::uint32_t j = 0; j < per_; ++j) pos_[g * per_ + j] = place(to_of(g), rest_[g * per_ + j]);
     prev_ = pos_;
     has_at_ = true;
+    rods_live_ = false;
     field_has_from_ = false;
     fcache_.assign(pos_.size(), FieldCache{});
     stats_ = {};
@@ -488,6 +506,7 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
         }
         at_.assign(roots.begin(), roots.end());
         from_ = at_;
+        rods_live_ = false;
         field_has_from_ = false;
         std::fill(fcache_.begin(), fcache_.end(), FieldCache{});
         stats_.reset = false;
@@ -504,6 +523,10 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
         return;
     }
     dt = std::min(dt, 1.0f / 15.0f); // a hitch is simulated as a slower frame, not a huge step
+    if (s.solver == Solver::Rods && per_ >= 2) {
+        step_rods(dt, roots, s, spheres, capsules, jobs);
+        return;
+    }
     // Fixed substeps (ADR-1000): position-based dynamics with follow-the-leader lengths moves
     // differently for every substep length, so the guides advance in whole substeps of
     // 1 / (60 x substeps) s whatever the frame rate, and the time left over carries into the next
@@ -579,6 +602,75 @@ void GuideSim::step(float dt, std::span<const Attachment> roots, const SimSettin
             const Vec3 push = collide(p, 0.0f, spheres, capsules, field_end);
             stats_.max_penetration = std::max(stats_.max_penetration, len(push));
         }
+}
+
+RodSettings GuideSim::rod_settings(const SimSettings& s) const {
+    RodSettings r = s.rods;
+    r.gravity = s.gravity;
+    r.wind = s.wind;
+    r.drag = s.drag;
+    r.damping = s.damping;
+    r.collision_margin = s.collision_margin;
+    r.friction = s.friction;
+    r.max_speed = s.max_speed;
+    r.teleport_distance = 1e30f; // GuideSim::step has already tested the jump
+    if (!(r.thickness > 0)) r.thickness = rod_width_ > 0 ? rod_width_ : 0.08e-3f, r.tip_thickness = rod_tip_;
+    return r;
+}
+
+void GuideSim::ensure_rods(const SimSettings& s) {
+    (void)s;
+    if (rods_.p) return;
+    // The rods start from this sim's rest pose (groom space), ties included; followers are held
+    // whole (sim_tie_) and placed by ride() after each step, as in the guide solver.
+    Layer l;
+    l.guides.resize(guides_);
+    for (std::uint32_t g = 0; g < guides_; ++g) {
+        Guide& gd = l.guides[g];
+        gd.points.assign(rest_.begin() + std::ptrdiff_t(g) * per_, rest_.begin() + std::ptrdiff_t(g + 1) * per_);
+        gd.root = gd.points.front();
+        gd.normal = normal_[g];
+        gd.tie = sim_tie_[g];
+    }
+    rods_.p = std::make_unique<RodSim>();
+    if (at_.empty())
+        rods_.p->reset(l, Attachment{});
+    else
+        rods_.p->reset(l, at_);
+    rods_live_ = false;
+}
+
+void GuideSim::step_rods(float dt, std::span<const Attachment> roots, const SimSettings& s, std::span<const Sphere> spheres,
+                         std::span<const Capsule> capsules, jobs::JobSystem* jobs) {
+    ensure_rods(s);
+    RodSim& r = *rods_.p;
+    const RodSettings rs = rod_settings(s);
+    if (!rods_live_) r.snap(at_), rods_live_ = true; // from the pose the guides were last put in, at rest
+    from_ = at_;
+    at_.assign(roots.begin(), roots.end());
+    r.set_field(field_, field_to_);
+    r.step(dt, roots, rs, spheres, capsules, jobs);
+    const std::span<const Vec3> p = r.positions(), v = r.velocities();
+    const float h = 1.0f / (60.0f * float(std::max(rs.substeps, 1u)));
+    pos_.assign(p.begin(), p.end());
+    prev_.resize(pos_.size());
+    for (std::size_t i = 0; i < pos_.size(); ++i) prev_[i] = pos_[i] - (i < v.size() ? v[i] : Vec3{}) * h;
+    out_ = pos_;
+    if (!followers_.empty()) ride(pos_), ride(prev_), ride(out_);
+    field_from_ = field_to_, field_has_from_ = field_ != nullptr;
+    behind_ = 0;
+    time_ += dt;
+    substeps_run_ += r.stats().substeps;
+    stats_ = {};
+    stats_.guides = guides_;
+    stats_.points = static_cast<std::uint32_t>(pos_.size());
+    stats_.max_stretch = r.stats().max_stretch;
+    const FieldRef field_end = place_field(field_, field_to_, 0.0f);
+    for (std::size_t i = 0; i < pos_.size(); ++i) {
+        if (i % per_ == 0 || !near_collider(pos_[i], spheres, capsules, field_end)) continue;
+        Vec3 q = pos_[i];
+        stats_.max_penetration = std::max(stats_.max_penetration, len(collide(q, 0.0f, spheres, capsules, field_end)));
+    }
 }
 
 Vec3 wind_at(const SimSettings& s, Vec3 x, float t) noexcept {
@@ -1537,6 +1629,13 @@ void GuideSim::interact(float dt, const SimSettings& s, jobs::JobSystem* jobs) {
 
 float GuideSim::settle_rest(const SimSettings& settings, std::uint32_t rounds, jobs::JobSystem* jobs) {
     if (guides_ == 0 || per_ < 2) return 0;
+    if (settings.solver == Solver::Rods) {
+        // Rods settle in closed form (ADR-1911): the groomed pose becomes the exact equilibrium.
+        ensure_rods(settings);
+        if (per_ >= 3) rods_.p->settle_rest(rod_settings(settings));
+        rods_live_ = false;
+        return 0;
+    }
     const std::vector<Attachment> keep = at_;
     const Attachment id{};
     SimSettings s = settings;

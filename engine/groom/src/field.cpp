@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/groom/field.hpp"
 
+#include "gamut/core/jobs.hpp"
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <mutex>
 #include <unordered_map>
 
 namespace gamut::groom {
@@ -272,6 +276,36 @@ DistanceField build_distance_field(const Surface& surface, const FieldSettings& 
                 f.d[k] = inside ? -dd : dd;
             }
     return f;
+}
+
+namespace {
+struct UnitHead {
+    std::once_flag once;
+    std::atomic<bool> ready{false};
+    DistanceField field;
+};
+UnitHead& unit_head() {
+    static UnitHead u;
+    return u;
+}
+} // namespace
+
+const DistanceField* unit_head_field(jobs::JobSystem* jobs) {
+    UnitHead& u = unit_head();
+    if (u.ready.load(std::memory_order_acquire)) return &u.field;
+    std::call_once(u.once, [jobs, &u] {
+        auto build = [&u] {
+            // The component's head is make_head_surface(radius) with the default rings; padding
+            // as a 0.11 m head's 3 cm.
+            u.field = build_distance_field(make_head_surface(1.0f), FieldSettings{48, 0.03f / 0.11f});
+            u.ready.store(true, std::memory_order_release);
+        };
+        if (jobs)
+            jobs->submit(build, nullptr, jobs::Priority::Background);
+        else
+            build();
+    });
+    return u.ready.load(std::memory_order_acquire) ? &u.field : nullptr;
 }
 
 } // namespace gamut::groom

@@ -7,6 +7,7 @@
 #include "gamut/groom/groom.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -17,6 +18,7 @@ class JobSystem;
 namespace gamut::groom {
 
 struct DistanceField;
+class RodSim;
 
 struct Capsule {
     math::Vec3 a, b;
@@ -33,6 +35,40 @@ struct Attachment {
 // Substeps per second the per-substep amounts below are authored at (60 fps x 2 substeps). Other
 // step lengths compound them so the motion does not depend on the frame rate (ADR-1000).
 inline constexpr float kReferenceSubstepRate = 120.0f;
+
+// Material and solver settings of the Cosserat rod solver (ADR-1911, rods.hpp).
+struct RodSettings {
+    math::Vec3 gravity{0, -9.81f, 0};
+    math::Vec3 wind{0, 0, 0}; // m/s
+    // Material. Human hair keratin: Young's modulus 2-5 GPa (Robbins, Chemical and Physical
+    // Behavior of Human Hair, 5th ed.), shear modulus about 1 GPa, density 1.3 g/cm^3.
+    float young_modulus{3.5e9f};  // Pa: stretch and bend
+    float shear_modulus{1.3e9f};  // Pa: shear and twist
+    float density{1300.0f};       // kg/m^3
+    // Rod diameter. A guide stands for a wisp: its stiffness is the wisp's (Unreal's "strands
+    // thickness" and thickness scale). 80 um is one terminal hair; a 224-guide scalp of 100 000
+    // hairs is closer to 1.5-3 mm per guide (thickness_scale).
+    float thickness{0.08e-3f};    // m at the root (GuideSim with solver Rods: 0 takes the layer's root width)
+    float tip_thickness{0.6f};    // tip diameter as a fraction of the root's
+    float thickness_scale{1.0f};  // multiplies both (stiffness grows with its fourth power)
+    // Air: velocity relaxes toward the wind with this rate (1/s), and loses this much (1/s) to
+    // internal friction. Bend damping removes this fraction of the relative angular velocity per
+    // 1/60 s (0..1).
+    float drag{1.5f};
+    float damping{0.5f};
+    float bend_damping{0.05f};
+    float collision_margin{0.002f}; // metres kept between rods and colliders
+    float friction{0.3f};           // tangential velocity lost on contact (0..1)
+    float max_speed{10.0f};         // m/s clamp so a hitch cannot explode the groom
+    float teleport_distance{0.5f};  // a root jump larger than this resets to rest
+    std::uint32_t substeps{2};      // per 1/60 s
+    std::uint32_t iterations{1};    // direct (block-tridiagonal) Newton solves per substep
+};
+
+// Which solver GuideSim steps with (ADR-1911). Guides: DFTL and shape matching (default, fast).
+// Rods: Cosserat rods in physical units (RodSim), with SimSettings::rods as the material; gravity,
+// wind, drag, damping, collisions, friction and the speed limit come from SimSettings.
+enum class Solver : std::uint8_t { Guides, Rods };
 
 struct SimSettings {
     math::Vec3 gravity{0, -9.81f, 0};
@@ -85,6 +121,8 @@ struct SimSettings {
     // Keep the self-collision candidate pairs between passes while the hair is calm (ADR-1499).
     // The contacts are the same either way (bit for bit); off searches the grid every pass.
     bool self_list{true};
+    Solver solver{Solver::Guides};
+    RodSettings rods{.thickness = 0.0f}; // thickness 0: each layer's root width
     std::uint32_t substeps{2};       // per 1/60 s, fixed length whatever the frame rate (ADR-1000)
     std::uint32_t iterations{2};
     bool kinematic{false};           // follow the rest pose exactly (cheap: lashes, brows, far LOD)
@@ -112,8 +150,20 @@ struct SimStats {
 // The eddies are a sum of divergence-free Fourier modes with Kolmogorov amplitudes.
 [[nodiscard]] math::Vec3 wind_at(const SimSettings& settings, math::Vec3 x, float t) noexcept;
 
+// Owns GuideSim's optional rod solver state; copies deep-copy it.
+struct RodHolder {
+    std::unique_ptr<RodSim> p;
+    RodHolder();
+    ~RodHolder();
+    RodHolder(const RodHolder&);
+    RodHolder& operator=(const RodHolder&);
+    RodHolder(RodHolder&&) noexcept;
+    RodHolder& operator=(RodHolder&&) noexcept;
+};
+
 class GuideSim {
 public:
+
     // Captures the rest pose of `layer` (in groom space) and places it at `at`.
     void reset(const Layer& layer, const Attachment& at);
     // Places every guide at its rest pose under `at`, with zero velocity.
@@ -266,6 +316,17 @@ private:
     bool field_has_from_{false};
     float time_{0};
     bool has_at_{false};
+    // Solver Rods (ADR-1911): the rod state, built on first use from the rest pose; `rods_live_` is
+    // false after anything other than a rod step moved the guides (snap, kinematic ease), so the
+    // next rod step restarts from them at rest.
+    RodHolder rods_;
+    bool rods_live_{false};
+    std::vector<math::Vec3> normal_; // per guide root normal, groom space
+    float rod_width_{0}, rod_tip_{1};  // the layer's root width (m) and tip / root
+    [[nodiscard]] RodSettings rod_settings(const SimSettings& s) const;
+    void ensure_rods(const SimSettings& s);
+    void step_rods(float dt, std::span<const Attachment> roots, const SimSettings& s, std::span<const Sphere> spheres,
+                   std::span<const Capsule> capsules, jobs::JobSystem* jobs);
     SimStats stats_{};
 };
 

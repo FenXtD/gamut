@@ -34,6 +34,7 @@ struct GroomComponent {
     math::Color tip_color{0.075f, 0.055f, 0.04f, 0.0f};
     float curl{0.0f};            // curl radius, millimetres
     bool simulate{true};
+    Solver solver{Solver::Guides}; // ADR-1911: guides (fast DFTL) or rods (Cosserat rods in physical units)
     float stiffness{1.0f};       // scales the global and local stiffness
     math::Vec3 wind{0, 0, 0};    // m/s, world space
     float scene_wind{1.0f};      // ADR-0999: how much the scene wind and wind zones move this hair (0 = only `wind`)
