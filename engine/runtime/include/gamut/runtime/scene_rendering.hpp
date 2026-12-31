@@ -43,6 +43,9 @@ struct AsyncLoadingSettings {
     // pump even when it alone exceeds the budget.
     std::size_t upload_budget_bytes{8u << 20};
     std::uint32_t max_in_flight{4}; // decodes running on workers at once
+    // Soft high-water mark for decoded payloads waiting for GPU upload; 0 = unlimited.
+    // In-flight decodes may overshoot it, and one oversized asset is always allowed.
+    std::size_t max_decoded_bytes{256u << 20};
 };
 
 struct AsyncLoadingStats {
