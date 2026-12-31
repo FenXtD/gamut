@@ -11,6 +11,7 @@ New here? Read [Getting started](GETTING_STARTED.md), then follow [the journey](
 | [User guide](USER_GUIDE.md) | Every Studio feature and Behaviour, in plain words |
 | [Known limitations](KNOWN_LIMITATIONS.md) | How mature each subsystem is |
 | [Platform support](PLATFORM_SUPPORT.md) | What has been built and run where |
+| [Scorecard](SCORECARD.md) | Each area against Unreal, Unity and Godot, and the backlog |
 | [Building](BUILDING.md) | Presets, build times and keeping rebuilds fast |
 | [Modules](MODULES.md) | Download and build only the engine modules you need |
 
