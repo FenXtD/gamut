@@ -77,6 +77,7 @@ Maintain an engine-wide competitive scorecard and prioritised backlog. Start fro
 docs/KNOWN_LIMITATIONS.md and the existing project issues; create a focused scorecard document or
 issue index only if the existing records do not provide a clear view. Do not create a second
 conflicting maturity system.
+The scorecard and backlog are in [SCORECARD.md](SCORECARD.md).
 
 Use explicit states in the scorecard, for example:
 - **Missing:** no working implementation.
