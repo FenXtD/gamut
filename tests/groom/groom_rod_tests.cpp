@@ -201,7 +201,14 @@ TEST_CASE("Cosserat rods: collisions, teleports and timing") {
                                  << sim.stats().max_stretch);
     CHECK(sim.stats().max_penetration < 1e-4f);
     CHECK(sim.stats().max_stretch < 5e-3f);
-    CHECK(ms < 25.0 * kTimeScale);
+    // Unoptimised builds are about 4x slower (Linux and Windows Debug CI measured 104 ms); the
+    // budget there guards against regressions in kind, as in the anatomy budget (ADR-1496).
+#ifdef NDEBUG
+    constexpr double kDebugScale = 1.0;
+#else
+    constexpr double kDebugScale = 8.0;
+#endif
+    CHECK(ms < 25.0 * kTimeScale * kDebugScale);
     sim.step(1.0f / 60, Attachment{{2, 0, 0}, {}, 1}, s, std::span(&head, 1));
     CHECK(sim.stats().reset);
     CHECK(math::length(sim.positions()[0] - (Vec3{2, 0, 0} + l.guides[0].points[0])) < 1e-6f);
