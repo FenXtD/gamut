@@ -21,6 +21,7 @@ gamut_add_module(script
         src/analysis.cpp
         src/navigation.cpp
         src/api.cpp
+        src/api_signatures.cpp
         src/script_lua.cpp
         src/debugger.cpp
         src/dap.cpp

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <set>
 #include <thread>
@@ -232,12 +233,15 @@ TEST_CASE("script api: Luau definitions declare every global, member and Entity 
     const std::string& d = *defs;
     CHECK(d.find("declare extern type Entity with\n") != std::string::npos);
     CHECK(d.find("declare extern type Bridge with\n") != std::string::npos);
-    CHECK(d.find("    function get(self, ...: any): any\n") != std::string::npos);
+    // Typed from the recorded signatures (ADR-2400).
+    CHECK(d.find("    function get(self, component: string): {[string]: any}?\n") != std::string::npos);
     CHECK(d.find("    valid: boolean -- read-only\n") != std::string::npos);
-    CHECK(d.find("    position: any\n") != std::string::npos);
+    CHECK(d.find("    id: string -- read-only\n") != std::string::npos);
+    CHECK(d.find("    position: vector\n") != std::string::npos);
     CHECK(d.find("declare scene: {\n") != std::string::npos);
-    CHECK(d.find("    find: (...any) -> any,\n") != std::string::npos);
-    CHECK(d.find("declare function require(...: any): any\n") != std::string::npos);
+    CHECK(d.find("    find: (name: string) -> Entity?,\n") != std::string::npos);
+    CHECK(d.find("declare function require(path: string): any\n") != std::string::npos);
+    CHECK(d.find("...: any") == std::string::npos); // every function has a signature
     // Every symbol of the snapshot is declared.
     auto symbols = script::api_symbols(*api);
     REQUIRE(symbols.ok());
@@ -308,4 +312,117 @@ TEST_CASE("script api: deprecated symbols warn in analysis and once per VM at ru
     CHECK(r->as_string() == "12");
     const auto records = sink->snapshot();
     CHECK(std::ranges::count_if(records, [](const log::Record& x) { return x.message.find("json.encode is deprecated") != std::string::npos; }) == 1);
+}
+
+// ---- Signatures (ADR-2400) ----
+
+namespace {
+std::set<std::string> function_and_property_symbols(const json::Value& api) {
+    std::set<std::string> out;
+    const auto symbols = script::api_symbols(api); // keep the Result alive across the loop
+    REQUIRE(symbols.ok());
+    for (const std::string& s : *symbols) {
+        if (s.starts_with("callback:") || s.ends_with("=")) continue;
+        const json::Value& globals = api["globals"];
+        if (s.find_first_of(".:") == std::string::npos && globals[s].is_object()) continue; // a library table
+        out.insert(s);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("script api: every function, method and Entity property has a Luau signature that parses") {
+    auto api = script::describe_api();
+    REQUIRE(api.ok());
+    const std::set<std::string> live = function_and_property_symbols(*api);
+    std::set<std::string> typed;
+    std::string_view previous;
+    for (const script::ApiSignature& sig : script::api_signatures()) {
+        CHECK_MESSAGE(sig.symbol > previous, "api_signatures() is not sorted or repeats ", sig.symbol);
+        previous = sig.symbol;
+        typed.insert(std::string(sig.symbol));
+        CHECK_MESSAGE(live.contains(std::string(sig.symbol)), "signature for a symbol that is not bound: ", sig.symbol);
+        const std::string as_alias = "type T = " + std::string(sig.type);
+        const auto parsed = script::check_luau_syntax(as_alias, false, sig.symbol);
+        CHECK_MESSAGE(parsed.ok(), (parsed.ok() ? std::string() : parsed.error().message));
+        const bool is_function = sig.type.starts_with("(") && sig.type.find(") -> ") != std::string_view::npos;
+        const bool is_property = sig.symbol.starts_with("Entity.") || sig.symbol.starts_with("Bridge.");
+        CHECK_MESSAGE(is_function != is_property, "functions need a function type and properties a value type: ", sig.symbol);
+    }
+    for (const std::string& s : live) CHECK_MESSAGE(typed.contains(s), "no signature in engine/script/src/api_signatures.cpp for ", s);
+    // The live description records exactly these.
+    const json::Value& recorded = (*api)["signatures"];
+    REQUIRE(recorded.is_object());
+    CHECK(recorded.as_object().size() == live.size());
+    CHECK((*api)["signatures"]["scene.find"].as_string_or("") == "(name: string) -> Entity?");
+}
+
+TEST_CASE("script api: gamut.d.luau parses as Luau and the checked-in copy is current") {
+    auto api = script::describe_api();
+    REQUIRE(api.ok());
+    auto defs = script::luau_definitions(*api);
+    REQUIRE(defs.ok());
+    const auto parsed = script::check_luau_syntax(*defs, true);
+    CHECK_MESSAGE(parsed.ok(), (parsed.ok() ? std::string() : parsed.error().message));
+    // Untyped definitions from an old snapshot still parse.
+    auto old_text = fs::read_text(std::filesystem::path(GAMUT_SCRIPT_API_DIR) / "gamut_script_api_1.15.json", 16u << 20);
+    REQUIRE(old_text.ok());
+    auto old_defs = script::luau_definitions(json::parse(*old_text).value());
+    REQUIRE(old_defs.ok());
+    CHECK(script::check_luau_syntax(*old_defs, true).ok());
+    CHECK(old_defs->find("function get(self, ...: any): any") != std::string::npos);
+    // Declarations are rejected outside definition files, and errors carry a line.
+    const auto as_script = script::check_luau_syntax(*defs, false);
+    REQUIRE_FALSE(as_script.ok());
+    CHECK(as_script.error().message.starts_with("gamut.d.luau:"));
+
+    const auto checked_in = std::filesystem::path(GAMUT_SCRIPT_API_DIR) / "gamut.d.luau";
+    if (std::getenv("GAMUT_UPDATE_LUAU_DEFS")) REQUIRE(fs::write_text_atomic(checked_in, *defs).ok());
+    auto text = fs::read_text(checked_in, 16u << 20);
+    REQUIRE_MESSAGE(text.ok(), "missing ", checked_in.string(), "; run `gamut script-api --luau-defs ", checked_in.string(), "`");
+    CHECK_MESSAGE(*text == *defs, checked_in.string(), " is out of date; run `gamut script-api --luau-defs ", checked_in.string(), "`");
+}
+
+TEST_CASE("script api: changing a recorded signature needs a minor version") {
+    auto with_sig = [](std::string_view version, const char* type) {
+        json::Value doc = snapshot(version, {"find"});
+        json::Value sigs = json::Value::object();
+        sigs.set("scene.find", type);
+        doc.set("signatures", std::move(sigs));
+        return doc;
+    };
+    const auto v1 = with_sig("1.1", "(name: string) -> Entity?");
+    CHECK(script::check_compatibility(v1, v1).ok());
+    auto d = script::diff_api(v1, with_sig("1.1", "(name: string, parent: Entity?) -> Entity?"));
+    REQUIRE(d.ok());
+    CHECK(d->changed == std::set<std::string>{"scene.find"});
+    CHECK_FALSE(d->empty());
+    const auto same_version = script::check_compatibility(v1, with_sig("1.1", "(name: string, parent: Entity?) -> Entity?"));
+    REQUIRE_FALSE(same_version.ok());
+    CHECK(same_version.error().message.find("signature of scene.find") != std::string::npos);
+    CHECK(script::check_compatibility(v1, with_sig("1.2", "(name: string, parent: Entity?) -> Entity?")).ok());
+    // The first snapshot that records signatures is a version of its own, though no symbol changed.
+    CHECK(script::check_compatibility(snapshot("1.0", {"find"}), with_sig("1.1", "(name: string) -> Entity?")).ok());
+    CHECK_FALSE(script::check_compatibility(with_sig("1.1", "(name: string) -> Entity?"), with_sig("1.2", "(name: string) -> Entity?")).ok());
+    // Snapshots without signatures compare by symbols only.
+    CHECK(script::diff_api(snapshot("1.0", {"find"}), v1)->changed.empty());
+}
+
+TEST_CASE("script api: a frozen snapshot with a different signature names the symbol and the version") {
+    const auto dir = std::filesystem::temp_directory_path() / "gamut_script_api_signature_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    auto api = script::describe_api();
+    REQUIRE(api.ok());
+    json::Value frozen = *api;
+    json::Value sigs = frozen["signatures"];
+    sigs.set("scene.find", "(name: string) -> any");
+    frozen.set("signatures", std::move(sigs));
+    REQUIRE(fs::write_text_atomic(dir / script::snapshot_file_name(script::kScriptApiVersion), json::stringify(frozen)).ok());
+    auto st = script::check_snapshot_folder(dir, *api);
+    REQUIRE_FALSE(st.ok());
+    CHECK(st.error().message.find("~scene.find (name: string) -> Entity?") != std::string::npos);
+    CHECK(st.error().message.find(script::to_string({script::kScriptApiVersion.major, script::kScriptApiVersion.minor + 1})) !=
+          std::string::npos);
+    std::filesystem::remove_all(dir);
 }

@@ -17,7 +17,10 @@ version. Decision record: ADR-0155 in [TECHNOLOGY_DECISIONS.md](TECHNOLOGY_DECIS
   `entity.id` read-only).
 - Callbacks the engine calls on script instances (`start`, `update`, `on_trigger_enter`, ...).
 
-Not included: argument lists and types, and the fields of returned tables.
+- Since 1.16, the Luau signature of each function, method and `Entity` member
+  (`scene.find: (name: string) -> Entity?`, `entity.position: vector`; ADR-2400).
+
+Not included: the fields of returned tables (typed `{[string]: any}`) and the arguments of callbacks.
 
 ## Compatibility rules
 
@@ -25,7 +28,8 @@ Not included: argument lists and types, and the fields of returned tables.
 |---|---|
 | Add a function, library, method, member or callback; make a read-only member writable | MINOR + 1 |
 | Remove or rename any of the above; make a writable member read-only | MAJOR + 1, MINOR = 0 |
-| Behaviour or bug fix with the same names | none |
+| Change a recorded signature (add an optional argument, change a type) | MINOR + 1 |
+| Behaviour or bug fix with the same names and signatures | none |
 
 A project written for `1.2` runs on engines providing `1.2`, `1.3`, ... but not `1.1` (missing
 symbols) or `2.x` (the scripts must be ported).
@@ -54,8 +58,10 @@ use the same file through `luau-lsp.types.definitionFiles`, and `luau-analyze
 --definitions=gamut.d.luau script.luau` checks scripts from the command line.
 
 After upgrading the engine, refresh the file with `gamut script-api --luau-defs <project>`
-(existing `.vscode` files are kept). The snapshot has no argument lists, so functions accept
-any arguments and return `any`: completion and unknown-name checks work, argument checks do not.
+(existing `.vscode` files are kept). Since API 1.16 the file is typed from the recorded signatures,
+so luau-lsp shows each function's arguments and flags wrong argument types; returned tables are
+`{[string]: any}`, so their fields are not checked. The file for the current API is also in the
+repository as `engine/script/api/gamut.d.luau`.
 
 ## Versions
 
@@ -77,6 +83,7 @@ any arguments and return `any`: completion and unknown-name checks work, argumen
 | 1.13 | `entity:mass_properties()` for a body's mass, centre of mass and inertia | `gamut_script_api_1.13.json` |
 | 1.14 | `entity:set_text_range`, `entity:set_text_choice`, `entity:set_text_params` for keyed text (ADR-1574) | `gamut_script_api_1.14.json` |
 | 1.15 | `data.peek` and `data.value` for reading data-table rows and cells without copying (ADR-1604) | `gamut_script_api_1.15.json` |
+| 1.16 | No new symbols; the snapshot records the Luau signature of every function, method and `Entity` member (ADR-2400) | `gamut_script_api_1.16.json` |
 The repository has no release tag yet, so 1.1 was extended in place by four commits after it was first frozen (2c44a8b, 4d0b22b, f3194ce and the ADR-0205 cloth commit). That is allowed while no engine with 1.1 has been released. After the first release, every addition needs a new minor version.
 
 ## For engine developers
