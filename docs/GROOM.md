@@ -242,7 +242,8 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Volume preservation on the friction grid | done |
 | Behaviour presets per hair type and length; wet hair for motion, shape and shading | done |
 | Guide brushes: comb, cut, length, lift, smooth, puff, clump, curl, straighten, frizz, relax, density paint | done |
-| Studio: in-panel preview, viewport brush tool, live LOD readout | planned |
+| Studio: live LOD readout (ADR-1627) | done |
+| Studio: in-panel preview, viewport brush tool | planned |
 | Art-directed animation: hair rigs (auto chains, authored chains), length-keeping guide skinning, simulation blended with animation per point | done |
 | Rods follow the animation (rest shape and pins) | done |
 | Hair rigs in the component, Studio and Luau (auto rigs, skeleton hair joints, live fields) | done |
@@ -251,6 +252,7 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Studio saves hair grown on a character mesh (ADR-1934) | done |
 | Alembic groom import, `gamut groom-import` (ADR-1935) | done |
 | Studio Alembic import in the Hair panel, fitted to the head (ADR-1936) | done |
+| Animated Alembic grooms as looping guide caches played through the simulation (ADR-2312) | done |
 | Authored render strands: the file's strands kept as drawn, guided by the guides' rotation along their length, stored in `.vgroom` (ADR-2304) | done |
 | Authored render strands deformed on the GPU by their own compute shader, matching the CPU deform (ADR-2307) | done |
 | Fitting one groom to several heads: radial basis deformation between head meshes, roots on the target scalp, lengths kept (ADR-2305) | done |

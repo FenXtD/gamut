@@ -280,6 +280,14 @@ Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored
                 layer->rig.joints[j].position = hj.position + shift[j];
             }
         }
+        // ADR-2312: the guide cache holds offsets from the rest guides, so it carries over to the
+        // bound guides unchanged when they keep their count and points.
+        if (!src.cache.empty()) {
+            if (layer->guides.size() == src.guides.size() && layer->style.segments == src.style.segments)
+                layer->cache = src.cache;
+            else
+                GAMUT_LOG_WARN("groom", "authored groom layer '{}': the guide cache does not fit the bound guides and is dropped", src.name);
+        }
         g.layers.push_back(std::move(*layer));
     }
     if (g.layers.empty())

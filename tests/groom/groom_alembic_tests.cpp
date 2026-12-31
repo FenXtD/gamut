@@ -261,6 +261,16 @@ TEST_CASE("alembic groom: P's time samples bake into a looping guide cache that 
     live.play_cache = true, live.cache_speed = 2.0f, live.cache_pin = 0.5f;
     CHECK(same_build(c, live));
 
+    // Bound to the procedural head (re-rooted guides), the cache comes along and still plays.
+    GroomComponent head;
+    auto bound = bind_authored_groom(head, *g);
+    REQUIRE(bound.ok());
+    REQUIRE(bound->layers.size() == 1);
+    CHECK(bound->layers[0].cache == l.cache);
+    REQUIRE(sample_guide_cache(bound->layers[0], 0.25f, pose));
+    const Layer& bl = bound->layers[0];
+    CHECK(pose[ppg - 1].x - bl.guides[0].points.back().x == doctest::Approx(0.02f).epsilon(1e-3));
+
     // The still fixtures carry no cache.
     AlembicReport still;
     auto lin = import_alembic_groom(fixture("alembic_linear_guides.abc"), {}, &still);
