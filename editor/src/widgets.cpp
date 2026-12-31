@@ -748,6 +748,8 @@ Icon icon_for(assets::AssetKind kind) noexcept {
         return Icon::Layout; // a grid of typed cells (ADR-1153)
     case K::Curve:
         return Icon::Graph;
+    case K::Groom:
+        return Icon::Model; // strand hair on a surface (ADR-1929)
     case K::Unknown:
         break;
     }

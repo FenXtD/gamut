@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: a Groom component draws an authored `.vgroom` (`asset` field, new `groom` asset kind). Guide roots rebind to the component's head or mesh, and the layers cook the authored strand count, now stored per layer as an optional `strands` (ADR-1929).
 - Groom: spot, point and rect lights shadow through hair by its fibre count (a deep opacity tile per local shadow tile), so skin and sets under hair get graded shadows instead of solid strand shadows (floor under dense hair keeps 41.5% of a spot's light instead of 9.7%), and hair under rect lights is shadowed (ADR-1928).
 - Render: scope and aim-down-sights zoom snaps keep the TAA history with a fast reconvergence ramp instead of cutting, so the zoomed view no longer starts aliased (zoomed shimmer p99 4.97 to 3.43 at High, 8.10 to 4.44 at Low@0.5) (ADR-1654).
 - Groom: thinned strands widen to keep the hair's drawn area up to a pixel, and clump strands are narrowed to the strands' area, so mid-distance and far heads keep the close-up opacity (0.66 instead of 0.38 at a 200 px head; clumps 0.70 instead of 0.96 at 100 px) (ADR-1926).

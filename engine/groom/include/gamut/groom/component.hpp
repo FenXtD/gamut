@@ -30,6 +30,11 @@ struct GroomComponent {
     GroomSurface surface{GroomSurface::Head};
     // Comma-separated regions: scalp, eyebrows, eyelashes, moustache, beard, sideburns, body.
     std::string regions{"scalp, eyebrows, eyelashes"};
+    // ADR-1929: an authored groom (.vgroom, path in assets/) drawn instead of grown regions. Its
+    // guides are bound to this component's surface (the procedural head or the skinned mesh) by
+    // their roots; regions, seed, length_scale and curl are then unused, while density_scale,
+    // width_scale and the colours still apply. Empty: grow `regions`.
+    std::string asset;
     std::uint32_t seed{1};
     float head_radius{0.11f};    // metres, of the procedural head the groom grows on (surface Head)
     std::string bind_joint{"Head"}; // surface Mesh: grow on triangles skinned to this joint (and its children)
@@ -119,6 +124,18 @@ void register_components();
 // With `eyes` (ADR-1506) the brows and lashes are placed from the eye centres (eye_region_mask).
 [[nodiscard]] Groom build_surface_groom(const GroomComponent& c, const Surface& surface, math::Vec3 forward,
                                         Sphere* head = nullptr, const Eyes* eyes = nullptr);
+
+// ADR-1929: the authored `groom` (a .vgroom) bound to `surface`: each layer's guides become
+// curves re-rooted on their nearest triangle (layer_from_curves), so a groom made on one head
+// mesh plays on another of similar shape; ties, leaders, regions and styles carry over, with the
+// component's density_scale, width_scale and colours applied. Layers that cannot bind (no guide
+// usable) are skipped with a warning; an error when none binds.
+[[nodiscard]] Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored, const Surface& surface);
+// The same on make_head_surface(head_radius), for surface Head.
+[[nodiscard]] Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored);
+// A .vgroom document's text parsed into a Groom (from_json), with the JSON limits raised for
+// large grooms.
+[[nodiscard]] Result<Groom> parse_groom(std::string_view text);
 
 // Level of detail for a groom whose head covers `pixels` of screen height (ADR-0370): the
 // strand fraction falls with the square of the size (constant coverage per pixel) and the

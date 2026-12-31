@@ -51,6 +51,7 @@ enum class Category : std::uint8_t {
     Dialogue,       // .vdlg screenplays (ADR-0351)
     DataTable,      // .vtable data tables (ADR-1153)
     Curve,          // .vcurve curve assets (ADR-1158)
+    Groom,          // .vgroom strand grooms (ADR-1929)
 };
 
 [[nodiscard]] std::string_view to_string(Severity s) noexcept;   // "error", "warning"

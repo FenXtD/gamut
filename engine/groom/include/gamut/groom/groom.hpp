@@ -140,6 +140,9 @@ struct Layer {
     std::uint32_t seed{1};
     std::vector<Guide> guides;
     std::vector<Strand> strands; // shuffled: any prefix is an even LOD
+    // Render strands a loaded .vgroom says the layer had (ADR-1929; 0 = not known). Files store
+    // only guides, so rebinding uses it to cook as many strands as were authored.
+    std::uint32_t authored_strands{0};
 };
 
 struct Groom {

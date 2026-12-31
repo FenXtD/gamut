@@ -18442,6 +18442,24 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1929: Groom components draw authored .vgroom assets
+
+**Status:** Accepted
+
+**Context:** `.vgroom` files came from `gamut mimic --groom`, `gamut body --groom` and the Studio guide brushes, but a Groom component could only grow hair from its own style fields, so an authored or brushed groom could not be placed in a scene. Unreal imports grooms as Alembic curves from Maya XGen, Houdini, Ornatrix or Yeti and binds them to a skeletal mesh through a groom binding asset, so one groom fits several heads ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)). The file kept only guides, so a rebind could not know how many render strands the author saw.
+
+**Decision:**
+- `GroomComponent::asset` (asset hint "groom") names a `.vgroom`. The new asset kind `AssetKind::Groom` maps the extension. The runtime reads the file through the asset database and draws it instead of growing hair; a missing or unreadable file logs a warning and draws nothing.
+- `bind_authored_groom(component, groom, surface)` keeps each layer whose region the component's `regions` list names. Each guide root moves to the nearest point of the component's head sphere or mesh surface, and the authored shape stays relative to the root, along with ties and leaders. Strands are cooked (`layer_from_curves`) only within about two guide spacings of the roots: the mask is 1 within one spacing and fades to 0 at two. `density_scale`, `width_scale` and the colour fields still apply.
+- `.vgroom` layers get an optional `strands` (the render strand count when written). Binding cooks exactly that count times `density_scale`, spread evenly over the mask. Files without it fall back to the style's density over the masked area. The version stays 1; old files load unchanged.
+- `parse_groom` raises the JSON limits (1 GiB, 64M values) for large grooms. `gamut validate` (category `groom`) and export reject a `.vgroom` that does not parse.
+
+**Alternatives considered:** We considered storing render strands in the file. That makes files tens of times larger and ties them to one surface; guides plus a count rebind to any head. Matching the count by tightening the mask alone changes with the guide layout: brows came out at 1.9x the grown count with the spacing mask. We also considered Alembic import. It needs a third-party library and maps a different curve model; it stays a later step.
+
+**Evidence:** tests/groom/groom_component_tests.cpp, new "groom component: authored .vgroom grooms bind to the component's surface". Grow a scalp and brows, add a tie and a leader, write and parse the file, then bind. Roots move at most 1.9e-5 mm. Strands match exactly: 31 630 vs 31 630 scalp and 790 vs 790 brows (before the stored count: 37 143 scalp and 1 500 brows, ratio 1.90). The tie and leader survive. Half `density_scale` gives half the strands. A legacy file without counts still binds within 0.5-2.5x. On a 0.12 m head the roots lie within 1.7e-5 mm of the new sphere and move 10.8 mm. tests/render/gpu_strand_tests.cpp (lavapipe), new "gpu strands: a Groom component draws an authored .vgroom asset": a component pointing at a `.vgroom` in a project draws 372 strands, as many as the same component growing its own, and a missing asset draws none. tests/assets/asset_tests.cpp: `.vgroom` maps to `AssetKind::Groom`.
+
+**Consequences:** Brushed, MIMIC and body grooms can be placed on any head or mesh in a scene, scaled by the component's density. The file is not watched, so editing it needs the component to regrow (change a field or reload the scene). Studio cannot save its live groom as `.vgroom` yet, and there is no Alembic import.
+
 ### ADR-1928: Deep opacity hair shadows for spot, point and rect lights
 
 **Status:** Accepted

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/groom/component.hpp"
+#include "gamut/groom/curves.hpp"
 #include "gamut/groom/field.hpp"
 
+#include "gamut/core/json.hpp"
 #include "gamut/core/log.hpp"
 #include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
 #include <format>
 #include <cmath>
+#include <limits>
 #include <mutex>
 
 namespace gamut::groom {
@@ -24,6 +27,10 @@ void register_components() {
                          {.tooltip = "head: a procedural head at this entity; mesh: this entity's skinned mesh, following its skin"})
             .field(&G::regions, "regions",
                    {.tooltip = "Comma-separated: scalp, eyebrows, eyelashes, moustache, beard, sideburns, body"})
+            .field(&G::asset, "asset",
+                   {.tooltip = "Authored groom (.vgroom) drawn instead of the regions, bound to this surface by its roots; "
+                               "empty grows the regions",
+                    .hint = "groom"})
             .field(&G::seed, "seed", {.tooltip = "Changes the random growth"})
             .field(&G::head_radius, "head_radius", {.min = 0.02f, .max = 1, .speed = 0.001f, .tooltip = "Metres"})
             .field(&G::bind_joint, "bind_joint", {.tooltip = "Surface mesh: grow on triangles skinned to this joint and its children"})
@@ -143,6 +150,90 @@ Groom build_component_groom(const GroomComponent& c) {
     Surface head = make_head_surface(radius);
     const Sphere sphere{{0, 0, 0}, radius};
     return grow_regions(c, head, sphere, {0, 0, 1}, radius / 0.11f);
+}
+
+Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored, const Surface& surface) {
+    const auto finite_pos = [](float v, float fallback) { return std::isfinite(v) && v > 0 ? v : fallback; };
+    Groom g;
+    g.name = authored.name.empty() ? std::string("groom") : authored.name;
+    std::string why;
+    for (const Layer& src : authored.layers) {
+        std::vector<Vec3> points, normals;
+        std::vector<std::uint32_t> first{0}, leaders;
+        std::vector<float> ties;
+        bool has_leaders = false;
+        for (const Guide& gd : src.guides) {
+            points.insert(points.end(), gd.points.begin(), gd.points.end());
+            first.push_back(static_cast<std::uint32_t>(points.size()));
+            normals.push_back(gd.normal);
+            const auto last = gd.points.size() > 1 ? static_cast<float>(gd.points.size() - 1) : 1.0f;
+            ties.push_back(std::clamp(static_cast<float>(gd.tie) / last, 0.0f, 1.0f));
+            leaders.push_back(gd.leader);
+            has_leaders = has_leaders || gd.leader != kNoLeader;
+        }
+        Style st = src.style;
+        st.density *= finite_pos(c.density_scale, 1.0f);
+        st.root_width *= finite_pos(c.width_scale, 1.0f);
+        st.tip_width *= finite_pos(c.width_scale, 1.0f);
+        if (c.root_color.a > 0) st.root_color = {c.root_color.r, c.root_color.g, c.root_color.b};
+        if (c.tip_color.a > 0) st.tip_color = {c.tip_color.r, c.tip_color.g, c.tip_color.b};
+        CurveSet curves;
+        curves.points = points;
+        curves.first = first;
+        curves.normals = normals;
+        curves.ties = ties;
+        if (has_leaders) curves.leaders = leaders;
+        // Hair grows only where the authored guides are: full within a guide spacing of a root,
+        // fading out by twice that, so a fringe does not spread over the whole head.
+        Surface masked = surface;
+        masked.mask.assign(masked.positions.size(), 0.0f);
+        const float spacing = std::max(std::isfinite(st.guide_spacing) ? st.guide_spacing : 0.0f, 1e-3f);
+        for (std::size_t v = 0; v < masked.positions.size(); ++v) {
+            float best = std::numeric_limits<float>::max();
+            for (const Guide& gd : src.guides)
+                if (!gd.points.empty()) {
+                    const Vec3 d = gd.points[0] - masked.positions[v];
+                    best = std::min(best, math::dot(d, d));
+                }
+            masked.mask[v] = std::clamp(2.0f - std::sqrt(best) / spacing, 0.0f, 1.0f);
+        }
+        // The authored strand count, spread evenly over the masked area (files before ADR-1929:
+        // the style's density over it).
+        const float density = st.density;
+        const std::uint32_t cap = st.max_strands;
+        if (src.authored_strands) {
+            const double want = static_cast<double>(src.authored_strands) * finite_pos(c.density_scale, 1.0f);
+            st.max_strands = static_cast<std::uint32_t>(std::clamp(std::round(want), 1.0, 4000000.0));
+            st.density = 1e9f;
+        }
+        auto layer = layer_from_curves(masked, curves, st, src.seed, src.name);
+        if (layer) layer->style.density = density, layer->style.max_strands = cap;
+        if (!layer) {
+            why = layer.error().message;
+            GAMUT_LOG_WARN("groom", "authored groom layer '{}': {}", src.name, why);
+            continue;
+        }
+        layer->region = src.region;
+        g.layers.push_back(std::move(*layer));
+    }
+    if (g.layers.empty())
+        return make_error(ErrorCode::InvalidArgument, authored.layers.empty() ? std::string("the groom has no layers")
+                                                                              : std::format("no layer binds: {}", why));
+    return g;
+}
+
+Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored) {
+    const float radius = std::clamp(std::isfinite(c.head_radius) ? c.head_radius : 0.11f, 0.02f, 1.0f);
+    return bind_authored_groom(c, authored, make_head_surface(radius));
+}
+
+Result<Groom> parse_groom(std::string_view text) {
+    json::ParseLimits limits;
+    limits.max_bytes = 1024u * 1024u * 1024u;
+    limits.max_values = 64u * 1024u * 1024u;
+    auto doc = json::parse(text, limits);
+    if (!doc) return doc.error();
+    return from_json(*doc);
 }
 
 Groom build_surface_groom(const GroomComponent& c, const Surface& surface, Vec3 forward, Sphere* head,

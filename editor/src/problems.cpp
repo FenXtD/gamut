@@ -65,6 +65,7 @@ kit::Icon category_icon(Category c) {
         return kit::Icon::Globe;
     case Category::DataTable:
     case Category::Curve:
+    case Category::Groom:
         return kit::Icon::File;
     }
     return kit::Icon::File;

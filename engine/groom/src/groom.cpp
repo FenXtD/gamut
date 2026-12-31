@@ -978,6 +978,8 @@ json::Value to_json(const Groom& groom) {
         o.set("name", l.name);
         o.set("region", std::string(region_name(l.region)));
         o.set("seed", l.seed);
+        if (!l.strands.empty() || l.authored_strands) // ADR-1929
+            o.set("strands", static_cast<std::int64_t>(l.strands.empty() ? l.authored_strands : l.strands.size()));
         const Style& s = l.style;
         json::Value st = json::Value::object();
         st.set("density", s.density);
@@ -1043,6 +1045,7 @@ Result<Groom> from_json(const json::Value& doc) {
         if (!region) return make_error(ErrorCode::ParseError, std::format("groom layer '{}': unknown region", l.name));
         l.region = *region;
         l.seed = static_cast<std::uint32_t>(lo["seed"].as_int(1));
+        l.authored_strands = static_cast<std::uint32_t>(std::clamp<std::int64_t>(lo["strands"].as_int(0), 0, 4000000));
         const json::Value& st = lo["style"];
         Style s = region_style(l.region);
         s.density = st["density"].as_float(s.density);

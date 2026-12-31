@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Project validation (`gamut check`, the editor's Problems panel). Moved from tools/cli so the
 // messages, order and counts stay exactly what `gamut check` has always printed.
+#include "gamut/groom/component.hpp"
 #include "gamut/player/validate.hpp"
 #include "gamut/plugin/plugin.hpp"
 #include "gamut/ai/ai.hpp"
@@ -58,6 +59,7 @@ std::string_view to_string(Category c) noexcept {
         case Category::Dialogue: return "dialogue";
         case Category::DataTable: return "data table";
         case Category::Curve: return "curve";
+        case Category::Groom: return "groom";
     }
     return "unknown";
 }
@@ -312,6 +314,14 @@ Result<ValidationReport> validate_project(const project::Project& proj) {
         auto text = fs::read_text((*db)->source_path(r));
         auto c = text ? gameplay::parse_curve(*text, r.path) : Result<gameplay::Curve>(std::move(text).error());
         if (!c) sink.error(Category::Curve, r.path, c.error().message, "Fix the key or channel the message names, or reopen the curve in the Curve Editor and save it.").asset = r.uuid;
+    }
+
+    // Strand grooms (ADR-1929): each must parse.
+    for (const assets::AssetRecord& r : (*db)->records()) {
+        if (r.kind != assets::AssetKind::Groom) continue;
+        auto text = fs::read_text((*db)->source_path(r));
+        auto g = text ? groom::parse_groom(*text) : Result<groom::Groom>(std::move(text).error());
+        if (!g) sink.error(Category::Groom, r.path, r.path + ": " + g.error().message, "Write the groom again (for example with gamut mimic --groom).").asset = r.uuid;
     }
 
     // Dialogue screenplays: each must compile; unreachable sections are warnings.

@@ -2,13 +2,16 @@
 // Gamut MIMIC Groom component (ADR-0370): head masks, procedural head, component grooms,
 // projected-size LOD and the parallel deform.
 #include "gamut/core/jobs.hpp"
+#include "gamut/core/json.hpp"
 #include "gamut/groom/behaviour.hpp"
 #include "gamut/groom/component.hpp"
 #include "gamut/scene/reflect.hpp"
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
 
 using namespace gamut;
 using namespace gamut::groom;
@@ -250,4 +253,104 @@ TEST_CASE("groom component: parallel deform matches the serial result") {
         same &= serial.points[i].x == parallel.points[i].x && serial.points[i].y == parallel.points[i].y &&
                 serial.points[i].z == parallel.points[i].z && serial.points[i].w == parallel.points[i].w;
     CHECK(same);
+}
+
+TEST_CASE("groom component: authored .vgroom grooms bind to the component's surface (ADR-1929)") {
+    GroomComponent c;
+    c.regions = "scalp, eyebrows";
+    const Groom grown = build_component_groom(c);
+    REQUIRE(grown.layers.size() == 2);
+    // Ties and a leader survive the trip (a band near the scalp roots, one guide riding another).
+    Groom authored = grown;
+    authored.name = "authored";
+    authored.layers[0].guides[5].tie = 2;
+    authored.layers[0].guides[7].leader = 6;
+    const std::string text = json::stringify(to_json(authored));
+    auto parsed = parse_groom(text);
+    REQUIRE(parsed);
+    GroomComponent a = c;
+    a.asset = "hair/authored.vgroom";
+    auto bound = bind_authored_groom(a, *parsed);
+    REQUIRE(bound);
+    CHECK(bound->name == "authored");
+    REQUIRE(bound->layers.size() == grown.layers.size());
+    for (std::size_t i = 0; i < grown.layers.size(); ++i) {
+        const Layer& g = grown.layers[i];
+        const Layer& b = bound->layers[i];
+        CHECK(b.region == g.region);
+        CHECK(b.name == g.name);
+        REQUIRE(b.guides.size() == g.guides.size());
+        float worst = 0;
+        for (std::size_t k = 0; k < g.guides.size(); ++k) worst = std::max(worst, math::length(b.guides[k].root - g.guides[k].root));
+        MESSAGE(g.name << ": " << g.guides.size() << " guides, roots moved at most " << worst * 1e3f << " mm, strands "
+                       << g.strands.size() << " grown vs " << b.strands.size() << " bound");
+        CHECK(worst < 0.001f);
+        CHECK(b.strands.size() == g.strands.size()); // the file records the authored count
+        CHECK(parsed->layers[i].authored_strands == g.strands.size());
+    }
+    // A file without strand counts (written before ADR-1929) still binds from the style's density.
+    {
+        Groom legacy = *parsed;
+        for (Layer& l : legacy.layers) l.authored_strands = 0;
+        auto old = bind_authored_groom(a, legacy);
+        REQUIRE(old);
+        for (std::size_t i = 0; i < grown.layers.size(); ++i) {
+            const double ratio = static_cast<double>(old->layers[i].strands.size()) / static_cast<double>(grown.layers[i].strands.size());
+            MESSAGE(grown.layers[i].name << ": without a stored count " << old->layers[i].strands.size() << " strands (ratio " << ratio << ")");
+            CHECK(ratio > 0.5);
+            CHECK(ratio < 2.5);
+        }
+    }
+    {
+        GroomComponent half = a;
+        half.density_scale = 0.5f;
+        auto thin = bind_authored_groom(half, *parsed);
+        REQUIRE(thin);
+        CHECK(thin->layers[0].strands.size() == (grown.layers[0].strands.size() + 1) / 2);
+    }
+    CHECK(bound->layers[0].guides[5].tie == 2);
+    CHECK(bound->layers[0].guides[7].leader == 6);
+    CHECK(validate(*bound).ok());
+
+    // A bigger head: the roots move onto its surface, the authored shape is kept.
+    GroomComponent big = a;
+    big.head_radius = 0.12f;
+    auto moved = bind_authored_groom(big, *parsed);
+    REQUIRE(moved);
+    const Surface big_head = make_head_surface(0.12f);
+    float off = 0, shift = 0;
+    for (std::size_t k = 0; k < moved->layers[0].guides.size(); ++k) {
+        const Guide& gd = moved->layers[0].guides[k];
+        const std::uint32_t* t = &big_head.indices[3 * gd.triangle];
+        const Vec3 on = big_head.positions[t[0]] * gd.bary.x + big_head.positions[t[1]] * gd.bary.y + big_head.positions[t[2]] * gd.bary.z;
+        off = std::max(off, math::length(gd.root - on));
+        shift = std::max(shift, math::length(gd.root - grown.layers[0].guides[k].root));
+    }
+    MESSAGE("bigger head: roots off its surface at most " << off * 1e3f << " mm, moved at most " << shift * 1e3f << " mm");
+    CHECK(off < 1e-4f);
+    CHECK(shift > 0.002f);
+    CHECK(shift < 0.03f);
+
+    // Width and colour still apply; regions, seed and length do not.
+    GroomComponent look = a;
+    look.width_scale = 2.0f;
+    look.root_color = {0.5f, 0.1f, 0.1f, 1.0f};
+    look.regions = "beard";
+    look.length_scale = 3.0f;
+    auto styled = bind_authored_groom(look, *parsed);
+    REQUIRE(styled);
+    CHECK(styled->layers.size() == 2);
+    CHECK(styled->layers[0].style.root_width == doctest::Approx(2.0f * grown.layers[0].style.root_width));
+    CHECK(styled->layers[0].style.root_color.x == doctest::Approx(0.5f));
+    CHECK(styled->layers[0].guides[3].points.back().y == doctest::Approx(bound->layers[0].guides[3].points.back().y));
+
+    // Errors: not a groom, no layers, nothing that binds.
+    CHECK_FALSE(parse_groom("{\"format\": \"gamut.scene\"}").ok());
+    CHECK_FALSE(parse_groom("not json").ok());
+    CHECK_FALSE(bind_authored_groom(a, Groom{}).ok());
+    Groom tiny = *parsed;
+    for (Layer& l : tiny.layers)
+        for (Guide& gd : l.guides)
+            for (Vec3& p : gd.points) p = gd.points[0];
+    CHECK_FALSE(bind_authored_groom(a, tiny).ok());
 }

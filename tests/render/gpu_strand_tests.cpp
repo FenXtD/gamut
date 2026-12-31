@@ -6,6 +6,9 @@
 #include "gpu_fixture.hpp"
 #include "gamut/render/scene_renderer.hpp"
 #include "gamut/render/strands.hpp"
+#include "gamut/assets/database.hpp"
+#include "gamut/core/fs.hpp"
+#include "gamut/core/json.hpp"
 #include "gamut/groom/component.hpp"
 #include "gamut/runtime/scene_rendering.hpp"
 #include "gamut/scene/scene.hpp"
@@ -873,6 +876,72 @@ TEST_CASE("gpu strands: a groom whose guides do not move reuses its strands (ADR
     const runtime::ExtractStats moved = frame();
     CHECK(moved.groom_rebuilt > 0);
     CHECK(moved.groom_strands == st[2].groom_strands);
+}
+
+TEST_CASE("gpu strands: a Groom component draws an authored .vgroom asset (ADR-1929)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    groom::register_components();
+    const fs::Path project = std::filesystem::temp_directory_path() / ("gamut_vgroom_" + Uuid::generate().to_string().substr(0, 8));
+    std::filesystem::create_directories(project / "assets" / "hair");
+    groom::GroomComponent grow;
+    grow.regions = "scalp";
+    groom::Groom authored = groom::build_component_groom(grow);
+    REQUIRE(authored.layers.size() == 1);
+    authored.name = "bob";
+    REQUIRE(fs::write_text_atomic(project / "assets" / "hair" / "bob.vgroom", json::stringify(groom::to_json(authored))).ok());
+    auto db = assets::AssetDatabase::open(project);
+    REQUIRE(db.ok());
+    const assets::AssetRecord* rec = (*db)->find_path("hair/bob.vgroom");
+    REQUIRE(rec != nullptr);
+    CHECK(rec->kind == assets::AssetKind::Groom);
+    scene::Scene s;
+    const scene::Entity head = s.create("Head");
+    s.world().get<scene::Transform>(head)->position = {0, 1.6f, 0};
+    auto& g = s.world().add<groom::GroomComponent>(head);
+    g.regions = "eyebrows"; // unused once an asset is set
+    g.asset = "hair/bob.vgroom";
+    g.simulate = false;
+    s.update_transforms();
+    runtime::GpuAssetCache assets(ctx, db->get());
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    RenderSettings rs = RenderSettings::preset(QualityTier::High);
+    rs.bloom = rs.fxaa = rs.auto_exposure = rs.ssao = rs.occlusion_culling = false;
+    r.set_settings(rs);
+    runtime::SceneViewSettings sv;
+    sv.environment.draw_sky = false;
+    const Camera3D cam = Camera3D::look_at({0, 1.6f, 0.5f}, {0, 1.58f, 0});
+    auto& dev = ctx.device();
+    constexpr std::uint32_t kSize = 64;
+    const auto frame = [&](const char* save) {
+        const runtime::ExtractStats st = runtime::extract_scene(s, assets, r, sv, &cam);
+        auto target = test::make_target(kSize, kSize);
+        auto cmd = dev.begin_commands();
+        REQUIRE(r.render(cmd, target, kSize, kSize, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        test::save_output(save, kSize, kSize, dev.read_texture(target).value());
+        dev.destroy(target);
+        return st;
+    };
+    (void)frame("groom_asset_first");
+    const runtime::ExtractStats from_asset = frame("groom_asset");
+    // The same head grown from regions draws the same layer.
+    g.asset.clear();
+    g.regions = "scalp";
+    (void)frame("groom_regions_first");
+    const runtime::ExtractStats grown = frame("groom_regions");
+    MESSAGE("strands drawn: from the asset " << from_asset.groom_strands << ", grown " << grown.groom_strands);
+    CHECK(from_asset.groom_strands > 0);
+    CHECK(static_cast<double>(from_asset.groom_strands) > 0.8 * static_cast<double>(grown.groom_strands));
+    CHECK(static_cast<double>(from_asset.groom_strands) < 1.25 * static_cast<double>(grown.groom_strands));
+    // A missing asset draws nothing (and warns once).
+    g.asset = "hair/missing.vgroom";
+    (void)frame("groom_asset_missing_first");
+    CHECK(frame("groom_asset_missing").groom_strands == 0);
+    std::error_code ec;
+    std::filesystem::remove_all(project, ec);
 }
 
 TEST_CASE("gpu strands: the compute deform matches deform_strands (ADR-0982)") {

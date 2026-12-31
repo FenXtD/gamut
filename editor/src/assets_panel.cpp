@@ -76,6 +76,8 @@ const char* Editor::asset_kind_label(assets::AssetKind kind) noexcept {
         return "Data Table";
     case assets::AssetKind::Curve:
         return "Curve";
+    case assets::AssetKind::Groom:
+        return "Groom";
     default:
         return "Other";
     }

@@ -241,7 +241,7 @@ bool Editor::apply_saved_asset_search(std::string_view name) {
         if (s.name != name) continue;
         asset_search_ = s.search;
         asset_folder_ = s.folder;
-        if (s.kind >= 0 && s.kind <= static_cast<int>(assets::AssetKind::Curve)) asset_kind_filter_ = static_cast<assets::AssetKind>(s.kind);
+        if (s.kind >= 0 && s.kind <= static_cast<int>(assets::AssetKind::Groom)) asset_kind_filter_ = static_cast<assets::AssetKind>(s.kind);
         else asset_kind_filter_.reset();
         return true;
     }

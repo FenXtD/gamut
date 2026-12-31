@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "gamut/groom/component.hpp"
 #include "gamut/player/export.hpp"
 #include "gamut/player/bundle.hpp"
 #include "gamut/render/image.hpp"
@@ -487,6 +488,14 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         auto text = fs::read_text((*db)->source_path(r));
         if (!text) errors.push_back(std::format("{}: {}", r.path, text.error().message));
         else if (auto c = gameplay::parse_curve(*text, r.path); !c) errors.push_back(c.error().message);
+    }
+
+    // Strand grooms: every one must parse (ADR-1929).
+    for (const assets::AssetRecord& r : (*db)->records()) {
+        if (r.kind != assets::AssetKind::Groom) continue;
+        auto text = fs::read_text((*db)->source_path(r));
+        if (!text) errors.push_back(std::format("{}: {}", r.path, text.error().message));
+        else if (auto g = groom::parse_groom(*text); !g) errors.push_back(std::format("{}: {}", r.path, g.error().message));
     }
 
     // Dialogue screenplays: every one must compile (ADR-0351).

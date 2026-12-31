@@ -3,6 +3,7 @@
 
 #include "gamut/animation/animation.hpp"
 #include "gamut/assets/database.hpp"
+#include "gamut/core/fs.hpp"
 #include "gamut/core/jobs.hpp"
 #include "gamut/core/log.hpp"
 #include "gamut/render/scene_renderer.hpp"
@@ -380,8 +381,38 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 inst.groom = {};
                 inst.mesh.reset();
                 inst.stepped = false;
+                // ADR-1929: an authored .vgroom instead of grown regions.
+                std::optional<groom::Groom> authored;
+                if (!c.asset.empty()) {
+                    auto read = [&]() -> Result<groom::Groom> {
+                        assets::AssetDatabase* db = assets.database();
+                        if (!db) return make_error(ErrorCode::NotFound, "no asset database to read it from");
+                        const assets::AssetRecord* rec = db->find_path(c.asset);
+                        if (!rec) return make_error(ErrorCode::NotFound, "no such asset");
+                        auto text = fs::read_text(db->source_path(*rec));
+                        if (!text) return text.error();
+                        return groom::parse_groom(*text);
+                    };
+                    auto g = read();
+                    if (!g) {
+                        GAMUT_LOG_WARN("groom", "groom on '{}': asset '{}': {}", id.to_string(), c.asset, g.error().message);
+                        inst.failed = true;
+                        return;
+                    }
+                    authored = std::move(*g);
+                }
                 if (!on_mesh) {
-                    inst.groom = groom::build_component_groom(c);
+                    if (authored) {
+                        auto g = groom::bind_authored_groom(c, *authored);
+                        if (!g) {
+                            GAMUT_LOG_WARN("groom", "groom on '{}': asset '{}': {}", id.to_string(), c.asset, g.error().message);
+                            inst.failed = true;
+                            return;
+                        }
+                        inst.groom = std::move(*g);
+                    } else {
+                        inst.groom = groom::build_component_groom(c);
+                    }
                 } else {
                     // Grow on the triangles skinned to bind_joint (ADR-0974). The GPU copy has no
                     // CPU vertices, so the geometry is read once from the asset database.
@@ -458,8 +489,15 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                             ms->bone_bind.push_back(bind);
                         }
                     }
-                    inst.groom = groom::build_surface_groom(c, ms->selection.surface, c.face_forward, &ms->rest_head,
-                                                            eyes ? &*eyes : nullptr);
+                    if (authored) {
+                        auto g = groom::bind_authored_groom(c, *authored, ms->selection.surface);
+                        if (!g) return fail(std::format("asset '{}': {}", c.asset, g.error().message));
+                        inst.groom = std::move(*g);
+                        ms->rest_head = groom::fit_sphere(ms->selection.surface.positions);
+                    } else {
+                        inst.groom = groom::build_surface_groom(c, ms->selection.surface, c.face_forward, &ms->rest_head,
+                                                                eyes ? &*eyes : nullptr);
+                    }
                     // The head's shape for collisions: brow, ears and a flat back of the skull,
                     // which the fitted sphere cannot follow (ADR-0992).
                     // Built off the frame (ADR-0994): about 40 ms per 4 000 triangles would
