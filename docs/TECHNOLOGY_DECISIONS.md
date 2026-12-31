@@ -19894,3 +19894,17 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Consequences.** Long garments read as skirts and gowns and follow walking and sitting without a cloth simulation, at the cost of cloth that stretches rather than folds when the legs move apart. The tube is about 3,600 vertices for a knee-length skirt.
 
 **Deferred.** Run-time cloth attributes (a per-vertex max-distance mask for a cloth solver) and baked secondary skirt joints (like the jiggle joints of ADR-1752), which would let the hem fold and swing; a crease fold at the waistband for deep hip flexion; a Character Creator wardrobe card (the Creator has no clothing card yet; garments are set by `wear` lines).
+
+### ADR-2431: a path-traced reference view in Studio
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** The path tracer (ADR-2420, ADR-2424) is the engine's lighting ground truth, but artists could only reach it through `gamut pathtrace`, one still image at a time from the scene camera. Unreal's Path Tracer view mode and Blender's Cycles viewport let them compare the realtime image against the reference while framing and editing.
+
+**Decision.** View > View Mode gains Path Traced (Reference), also in the command palette. While it is on, Edit mode is in a perspective view and the scene is 3D, `Editor::render` skips the rasterised scene view and calls `render_reference_view` (`editor/src/reference_view.cpp`). That function gathers the edited scene with `runtime::prepare_scene_path_trace` (the same gather as `gamut pathtrace`, so metallic-roughness materials, textures and HDR environments come through) and uploads it to a `GpuPathTracer` at the viewport size. It traces one sample per frame up to 1024 and writes the Environment-exposed, ACES-tonemapped image into the viewport texture with `path_trace_display`. The scene is gathered again when the undo revision, the open scene or the viewport size changes, and the image restarts when the editor camera moves; once the cap is reached, an unchanged view does no GPU work. The viewport summary shows the sample count, or why the tracer is unavailable. The other view modes turn it off, and turning it off frees the tracer's buffers. It is editor state, never saved.
+
+**Alternatives considered.** Tracing on the CPU job system: it would hold up the editor's frame and copy the image every frame. Rendering at a reduced resolution and upscaling: it would get to a recognisable image sooner, but it is not a reference, and it can come later as an option. Keeping gizmos and overlays over the traced image: they come from the raster renderer's line and mesh passes, which this view does not run, and compositing them is a separate change.
+
+**Consequences.** A ground-truth image is one menu item away, next to the lit view. Each sample is a full-resolution dispatch that waits for the GPU, so on a software rasteriser the editor becomes slow while the view is on. Every undoable edit re-gathers the whole scene (there is no BVH refit), and the selection, gizmos and icons are hidden while tracing.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `gamut_editor_tests -tc="*Path Traced*"` on llvmpipe (Vulkan): a new 3D project in a 320 x 180 viewport accumulates one sample per frame, shows a lit image that differs from the rasterised frame, restarts on a camera turn, re-gathers after adding a cube and frees the tracer when turned off. View-mode, command palette and Quad View tests still pass (6 cases, 201 assertions).

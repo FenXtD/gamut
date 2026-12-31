@@ -754,6 +754,15 @@ public:
     // Viewport debug view (View > Overdraw): editor-only, never saved to the project.
     [[nodiscard]] render::DebugView debug_view() const noexcept { return debug_view_; }
     void set_debug_view(render::DebugView view);
+    // Path-traced reference view (ADR-2431): the 3D viewport shows the edited scene through the
+    // GPU path tracer from the editor camera, refining over frames. Edit mode, perspective only;
+    // no gizmos or overlays. Editor only, never saved.
+    static constexpr std::uint32_t kReferenceMaxSamples = 1024;
+    static constexpr std::uint32_t kReferenceSamplesPerFrame = 1;
+    [[nodiscard]] bool reference_view() const noexcept { return reference_view_; }
+    void set_reference_view(bool on);
+    [[nodiscard]] std::uint32_t reference_view_samples() const noexcept;
+    [[nodiscard]] const std::string& reference_view_status() const noexcept; // "" while tracing
     // Texels per metre the Texel Density view shows green (ADR-1061; 1..16384, a Studio preference).
     void set_texel_density_target(float texels_per_metre);
     [[nodiscard]] float texel_density_target() const noexcept { return texel_density_target_; }
@@ -3910,6 +3919,15 @@ private:
         void operator()(HairPreview* p) const noexcept;
     };
     std::unique_ptr<HairPreview, HairPreviewDeleter> hair_preview_; // before cache_
+    // Path-traced reference view (reference_view.cpp, ADR-2431).
+    struct ReferenceView;
+    struct ReferenceViewDeleter {
+        void operator()(ReferenceView* p) const noexcept;
+    };
+    std::unique_ptr<ReferenceView, ReferenceViewDeleter> reference_;
+    bool reference_view_{false};
+    [[nodiscard]] bool reference_view_active() const;
+    [[nodiscard]] Status render_reference_view(rhi::CommandBuffer& cmd, scene::Scene& s, std::uint32_t w, std::uint32_t h);
     Uuid hair_preview_entity_{};
     [[nodiscard]] Status render_hair_preview(rhi::CommandBuffer& cmd);
     void draw_hair_preview(scene::Entity e);

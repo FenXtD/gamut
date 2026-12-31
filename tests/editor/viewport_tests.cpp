@@ -568,3 +568,40 @@ TEST_CASE("editor: the terrain brush paints in an extra viewport (ADR-1521)") {
     ed.undo();
     CHECK(data->heights[centre] == doctest::Approx(original));
 }
+
+TEST_CASE("editor: the Path Traced view refines the scene through the GPU path tracer (ADR-2431)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Traced", "Traced", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    CHECK_FALSE(ed.reference_view());
+    const auto lit = h.read(ed.viewport_texture());
+    ed.set_reference_view(true);
+    h.frames(3);
+    INFO(ed.reference_view_status());
+    REQUIRE(ed.reference_view_status().empty());
+    CHECK(ed.reference_view_samples() == 3 * editor::Editor::kReferenceSamplesPerFrame);
+    const auto traced = h.read(ed.viewport_texture());
+    REQUIRE(traced.size() == lit.size());
+    // Something lit is visible, and it is not the rasterised frame.
+    std::uint64_t sum = 0, changed = 0;
+    for (std::size_t i = 0; i < traced.size(); i += 4) {
+        sum += traced[i] + traced[i + 1] + traced[i + 2];
+        changed += traced[i] != lit[i] || traced[i + 1] != lit[i + 1];
+    }
+    CHECK(sum / (traced.size() / 4) > 30);
+    CHECK(changed > traced.size() / 40);
+    // Moving the camera restarts the estimate; an edit re-gathers the scene.
+    ed.camera().yaw += 0.3f;
+    h.frames(1);
+    CHECK(ed.reference_view_samples() == editor::Editor::kReferenceSamplesPerFrame);
+    ed.create_entity(editor::Primitive::Cube);
+    h.frames(2);
+    CHECK(ed.reference_view_samples() == 2 * editor::Editor::kReferenceSamplesPerFrame);
+    // Back to the rasterised view; the tracer's buffers are freed.
+    ed.set_reference_view(false);
+    h.frames(1);
+    CHECK(ed.reference_view_samples() == 0);
+}

@@ -86,6 +86,7 @@ add_library(gamut_editor_core STATIC
     src/export_dialog.cpp
     src/scene_versions.cpp
     src/lighting_bake.cpp
+    src/reference_view.cpp
     src/diagnostics_dialog.cpp
     src/console.cpp
     src/assets_panel.cpp

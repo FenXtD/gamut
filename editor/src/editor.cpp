@@ -2970,6 +2970,11 @@ void Editor::apply_quality() {
     ++render_settings_revision_; // extra viewports copy the new settings (ADR-1065)
 }
 
+bool Editor::reference_view_active() const {
+    if (!reference_view_ || play_state_ != PlayState::Editing || camera_.orthographic()) return false;
+    return runtime::scene_view_mode(const_cast<Editor*>(this)->active_scene()) == runtime::ViewMode::ThreeD;
+}
+
 void Editor::set_debug_view(render::DebugView view) {
     if (debug_view_ == view) return;
     debug_view_ = view;
@@ -3163,6 +3168,12 @@ Status Editor::render(rhi::CommandBuffer& cmd) {
             cap.stop_after = *frame_debug_draw_;
         }
         gpu_.device().begin_draw_capture(std::move(cap));
+    }
+    if (reference_view_active()) {
+        if (record_draws) (void)gpu_.device().end_draw_capture();
+        GAMUT_TRY_STATUS(render_reference_view(cmd, s, w, h));
+        GAMUT_TRY_STATUS(render_extra_viewports(cmd));
+        return {};
     }
     auto stats = view_->render(cmd, s, *cache_, viewport_tex_, w, h, opt);
     if (record_draws) {

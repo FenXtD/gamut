@@ -1242,7 +1242,13 @@ void Editor::draw_menu_bar() {
                 {"Overdraw", DV::Overdraw}, {"Wireframe", DV::Wireframe},       {"LOD Colouring", DV::Lod},
             {"Texel Density", DV::TexelDensity}};
             for (const auto& [label, v] : kViews)
-                if (ImGui::MenuItem(label, nullptr, debug_view_ == v)) set_debug_view(v);
+                if (ImGui::MenuItem(label, nullptr, debug_view_ == v && !reference_view_)) {
+                    set_reference_view(false);
+                    set_debug_view(v);
+                }
+            if (ImGui::MenuItem("Path Traced (Reference)", nullptr, reference_view_)) set_reference_view(!reference_view_);
+            kit::tooltip("Ground truth (ADR-2431): the scene through the GPU path tracer from the editor camera, refining while "
+                         "the view is still. Perspective, Edit mode only; slow on software GPUs");
             if (ImGui::BeginMenu("Texel Density Target")) { // ADR-1061
                 for (const float t : {128.0f, 256.0f, 512.0f, 1024.0f, 2048.0f})
                     if (ImGui::MenuItem(std::format("{:.0f} texels per metre", static_cast<double>(t)).c_str(), nullptr,
@@ -1739,7 +1745,11 @@ void Editor::draw_viewport() {
             std::string summary = std::format("{}  {}  ·  {} draws  ·  {:.1f}k tris", two_d ? "2D" : "3D", tier_label,
                                               rs.main_batches, static_cast<double>(rs.triangles) / 1000.0);
             if (two_d || last_view_stats_.sprites > 0) summary += std::format("  ·  {} sprites", last_view_stats_.sprites);
-            if (!two_d && debug_view_ != render::DebugView::None)
+            if (reference_view_active()) {
+                const std::string& why = reference_view_status();
+                summary += why.empty() ? std::format("  ·  path traced, {} / {} samples", reference_view_samples(), kReferenceMaxSamples)
+                                       : "  ·  path traced: " + why;
+            } else if (!two_d && debug_view_ != render::DebugView::None)
                 summary += std::format("  ·  {} view", render::debug_view_name(debug_view_));
             const float lh = ImGui::GetTextLineHeight();
             const float pad = tk::kSpace3;

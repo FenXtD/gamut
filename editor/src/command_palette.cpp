@@ -329,8 +329,12 @@ std::vector<EditorCommand> Editor::commands() {
                                       render::DebugView::TexelDensity}) {
         std::string name(render::debug_view_name(v));
         name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
-        add("View Mode: " + name, {}, true, [this, v] { set_debug_view(v); });
+        add("View Mode: " + name, {}, true, [this, v] {
+            set_reference_view(false);
+            set_debug_view(v);
+        });
     }
+    add("View Mode: Path Traced (Reference)", {}, true, [this] { set_reference_view(!reference_view_); });
     add("View: Toggle Overdraw View", {}, true, [this] {
         set_debug_view(debug_view_ == render::DebugView::Overdraw ? render::DebugView::None
                                                                   : render::DebugView::Overdraw);
