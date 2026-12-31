@@ -18442,6 +18442,45 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1933: Studio keys hair joints into the groom file
+
+**Status:** Accepted
+
+**Context:** ADR-1931 stored authored hair rigs and keyed clips in `.vgroom`, and the Groom component plays them with rig `file`. Only a script or a hand-edited file could make those keys, though: Studio could pick a clip by name but could not add a rig to a saved groom or set a key. Unreal 5.7's MetaHuman hair art direction keys groom joints in the editor's Sequencer (https://dev.epicgames.com/documentation/metahuman/hair-art-directability?application_version=5.7), so an artist can pose hair without leaving the engine.
+
+**Decision:**
+- groom (rig.hpp) gains `set_rig_key(rig, clip, time, joint, rotation)`. A missing clip is created as a looping clip of at least 1 s. A missing key is inserted with the pose the clip already has at that time, so keying one joint leaves the others where they were. Keys within 0.1 ms (`kRigKeyEpsilon`) are the same key, and a key past the end lengthens the clip. Bad joints, names, times and zero-length rotations are refused without changing anything.
+- `remove_rig_key` deletes a key. `make_layer_rig(layer, spec)` stores `auto_rig`'s chains as a layer rig with no clips.
+- The editor gains `hair_file_rig`, `add_hair_file_rig`, `key_hair_joint`, `delete_hair_key` and `hair_rig_pose`. Each edit reads the bound `.vgroom`, applies the change, checks that the result parses, rewrites the file and records one undo step. The step's `external` hook writes the file back as it was (undo) or as edited (redo). Keying also sets the component to rig `file` and to that clip.
+- The Hair panel's "From the groom file" rig shows these controls:
+  - "Add rig to the groom file", with chains and joints per chain;
+  - the layer, clip and time;
+  - buttons for the clip's keys that jump to their time;
+  - the joint and its rotation in degrees from the bind pose, read from the clip at that time;
+  - "Set key" and "Delete key".
+
+  The panel reads the file again only when its timestamp changes.
+
+**Alternatives considered:**
+- Keying hair joints in the Sequencer as scene tracks would put the animation in the scene rather than the groom, so it would not travel with the groom to other characters, and ADR-1931's rebinding to other heads would not apply.
+- A viewport rotation gizmo per joint needs joint picking on hair, which Studio does not have. Numeric rotations come first.
+- Keeping edits in memory until an explicit save would make undo simpler, but the viewport plays the file through hot reload (ADR-1930), so unsaved keys would not show.
+
+**Evidence:**
+- tests/groom/groom_rig_tests.cpp, new "hair rig keys: set and remove keys on a layer rig, stored and played from .vgroom":
+  - `make_layer_rig` gives 24 joints (6 chains of 4) and no clips.
+  - Keying the tip joint at 0.25 s between a rest key and a 0.6 rad bend leaves every other joint's sampled rotation unchanged (under 1e-6), and re-keying within 0.1 ms keeps 3 keys.
+  - A key at 2.5 s lengthens the clip to 2.5 s. Five bad keys change nothing.
+  - The keyed groom parses and plays: the pose at 0 s is 3.5e-5 mm off rest, and at 0.5 s the tips move 40.0 mm.
+- tests/editor/editor_b_tests.cpp, new "editor: Hair panel keys hair joints into the groom file with undo":
+  - Saved hair gets a 24-joint rig from Studio and two keys on its first chain root.
+  - The component switches to rig `file` and clip "flick", the pose at 0.25 s is the half-way slerp, and the file plays with the tips moving 40.6 mm at 0.5 s.
+  - Undo and redo of the second key write the file with one and then two keys. Bad keys and deleting a missing key fail, and the panel draws.
+  - Undoing every step leaves the file byte-for-byte as saved.
+- All groom tests and the editor hair tests pass.
+
+**Consequences:** Hair can be posed and keyed in Studio and ships in the groom, playing on every head it binds to. Rotations are typed or dragged as numbers: there is no joint gizmo or curve editor for hair keys yet, keys interpolate only by slerp, and key editing needs a groom file (grown hair is saved first). Each key rewrites the whole `.vgroom`, so keying a large groom costs one file write per edit.
+
 ### ADR-1932: Hair shadow lookups read the first hair from all four blended texels
 
 **Status:** Accepted
@@ -18477,7 +18516,7 @@ A probe sweep before the change put the inside of the patch at 21.2% for 400 str
 
 **Evidence:** tests/groom/groom_rig_tests.cpp, new "hair rig file: authored rigs and keyed clips round-trip through .vgroom and play". A 24-joint rig (6 chains x 4) with a looping "nod" (0.6 rad at 0.5 s) and a held "hold" round-trips with joints within 1e-6 m. Sampling hits keys exactly, matches slerp halfway, wraps a loop and holds a non-looping end. Played through the component, the bind pose is 3.5e-5 mm off rest and the nod moves tips 41.4 mm. One loop later the pose is identical (0 mm), and pinned simulation takes the keyed pose within 0.1 mm. Switching to "hold" does not regrow, and an unknown clip clears the animation. On a 0.12 m head the chain roots move 10.2 mm, and their gap to the nearest root changes by 1.9e-6 mm. "hair rig file: malformed rigs and clips are rejected" covers 6 malformed cases, and a groom without a rig writes no `rig` key.
 
-**Consequences:** Hair animated in a DCC tool or by script can ship inside the groom and plays on every head it binds to, blended with the simulation by the same pins as the other rigs. Studio cannot key hair joints yet, and no importer writes `rig` from Maya or Houdini.
+**Consequences:** Hair animated in a DCC tool or by script can ship inside the groom and plays on every head it binds to, blended with the simulation by the same pins as the other rigs. Studio could not key hair joints yet (it can since ADR-1933), and no importer writes `rig` from Maya or Houdini.
 
 ### ADR-1930: Groom files reload live and Studio saves hair as .vgroom
 

@@ -384,4 +384,59 @@ const RigClip* find_rig_clip(const LayerRig& rig, std::string_view name) noexcep
     return nullptr;
 }
 
+Result<void> set_rig_key(LayerRig& rig, std::string_view clip, float time, std::uint32_t joint, Quat local) {
+    if (clip.empty()) return make_error(ErrorCode::InvalidArgument, "name the clip to key");
+    if (joint >= rig.joints.size())
+        return make_error(ErrorCode::InvalidArgument, std::format("the rig has no joint {} (it has {})", joint, rig.joints.size()));
+    if (!std::isfinite(time) || time < 0.0f) return make_error(ErrorCode::InvalidArgument, "a key needs a time of 0 s or later");
+    const float len2 = local.x * local.x + local.y * local.y + local.z * local.z + local.w * local.w;
+    if (!std::isfinite(len2) || !(len2 > 1e-12f)) return make_error(ErrorCode::InvalidArgument, "the rotation has no length");
+    local = math::normalize(local);
+    const std::size_t n = rig.joints.size();
+    auto it = std::find_if(rig.clips.begin(), rig.clips.end(), [&](const RigClip& c) { return c.name == clip; });
+    if (it == rig.clips.end()) {
+        RigClip c;
+        c.name = std::string(clip);
+        c.duration = std::max(1.0f, time);
+        c.loop = true;
+        rig.clips.push_back(std::move(c));
+        it = rig.clips.end() - 1;
+    }
+    RigClip& c = *it;
+    for (RigKey& k : c.keys) // a key from an older rig with another joint count
+        k.local.resize(n, Quat{});
+    if (time > c.duration) c.duration = time;
+    auto at = std::find_if(c.keys.begin(), c.keys.end(), [&](const RigKey& k) { return std::abs(k.time - time) <= kRigKeyEpsilon; });
+    if (at == c.keys.end()) {
+        RigKey k;
+        k.time = time;
+        if (!sample_rig_clip(c, time, n, k.local)) k.local.assign(n, Quat{});
+        at = c.keys.insert(std::upper_bound(c.keys.begin(), c.keys.end(), time, [](float t, const RigKey& x) { return t < x.time; }),
+                           std::move(k));
+    }
+    at->local[joint] = local;
+    return {};
+}
+
+bool remove_rig_key(LayerRig& rig, std::string_view clip, float time) {
+    for (RigClip& c : rig.clips) {
+        if (c.name != clip) continue;
+        const auto at = std::find_if(c.keys.begin(), c.keys.end(), [&](const RigKey& k) { return std::abs(k.time - time) <= kRigKeyEpsilon; });
+        if (at == c.keys.end()) return false;
+        c.keys.erase(at);
+        return true;
+    }
+    return false;
+}
+
+Result<LayerRig> make_layer_rig(const Layer& layer, const RigSpec& spec) {
+    auto rig = auto_rig(layer, spec);
+    if (!rig) return std::move(rig).error();
+    LayerRig out;
+    out.joints = std::move(rig->joints);
+    out.chains_per_guide = spec.chains_per_guide;
+    out.falloff = spec.falloff;
+    return out;
+}
+
 } // namespace gamut::groom

@@ -2341,6 +2341,32 @@ public:
     // the file, and edits to the file reload live. Hair grown on the procedural head only (mesh
     // hair needs the skinned surface, which Studio does not hold). Returns the asset path.
     Result<std::string> save_hair_groom(scene::Entity e, std::string path);
+    // ADR-1933: keyframing the hair rig stored in the groom file `e` draws. Each edit rewrites
+    // the .vgroom (which reloads live) as one undo step; undo writes the file back as it was.
+    // `layer` indexes the file's layers. hair_file_rig lists every layer's joints and clips.
+    struct HairRigClipInfo {
+        std::string name;
+        float duration{0};
+        bool loop{true};
+        std::vector<float> keys; // key times, ascending
+    };
+    struct HairRigLayerInfo {
+        std::string layer;
+        std::uint32_t joints{0};
+        std::vector<std::uint32_t> roots; // joints without a parent (one per chain)
+        std::vector<HairRigClipInfo> clips;
+    };
+    [[nodiscard]] Result<std::vector<HairRigLayerInfo>> hair_file_rig(scene::Entity e);
+    // Builds auto chains through `layer`'s guides (groom::make_layer_rig) and stores them as the
+    // layer's rig, replacing any rig and clips it had; the component plays the file's rig.
+    Status add_hair_file_rig(scene::Entity e, std::size_t layer, std::uint32_t chains = 12, std::uint32_t joints_per_chain = 6);
+    // Sets `joint`'s rotation (relative to its bind pose) in `clip`'s key at `time` seconds
+    // (groom::set_rig_key: a missing clip or key is created from the pose the clip has there).
+    // The component then plays the file's rig and that clip.
+    Status key_hair_joint(scene::Entity e, std::size_t layer, std::string_view clip, float time, std::uint32_t joint, math::Quat rotation);
+    Status delete_hair_key(scene::Entity e, std::size_t layer, std::string_view clip, float time);
+    // The rotations `clip` gives every joint of `layer` at `time` (the bind pose without keys).
+    [[nodiscard]] Result<std::vector<math::Quat>> hair_rig_pose(scene::Entity e, std::size_t layer, std::string_view clip, float time);
     // Live LOD readout (ADR-1627): what strand level of detail chose for `e`'s hair the last time
     // the viewport drew it (nullopt before that, or when `e` has no Groom).
     [[nodiscard]] std::optional<runtime::GroomLodReport> hair_lod(scene::Entity e);
@@ -4086,6 +4112,7 @@ private:
     void draw_string_tables();
     bool show_hair_{false};
     void draw_hair_panel();
+    void draw_hair_keying(scene::Entity e, groom::GroomComponent& c); // ADR-1933
     struct HairCache {
         Uuid id;
         groom::GroomComponent key;
@@ -4094,6 +4121,22 @@ private:
     };
     HairCache hair_cache_;
     std::string hair_save_path_; // Hair panel: where "Save groom" writes (ADR-1930)
+    // Hair panel keyframing (ADR-1933): the layer, clip, time and joint being keyed.
+    struct HairKeying {
+        int layer{0};
+        std::string clip{"flick"};
+        float time{0.0f};
+        int joint{0};
+        math::Vec3 euler{}; // degrees, the joint's rotation at `time` as last read or set
+        bool synced{false}; // euler holds the clip's pose at `time`
+        std::string cached_asset; // the file the rig summary was read from, and when it changed
+        std::filesystem::file_time_type cached_stamp{};
+        std::optional<Result<std::vector<HairRigLayerInfo>>> cached;
+    } hair_key_;
+    // Reads, edits and rewrites the bound groom file as one undo step (ADR-1933).
+    Status edit_hair_file(scene::Entity e, std::string label, const std::function<Status(groom::Groom&)>& edit,
+                          const std::function<void(groom::GroomComponent&)>& component = {});
+    Result<groom::Groom> read_hair_file(scene::Entity e, std::string* path = nullptr);
     std::vector<EntityState> hair_drag_before_; // slider drag in progress: state before it
     bool show_face_{false};
     void draw_face_panel();

@@ -70,6 +70,24 @@ bool sample_rig_clip(const RigClip& clip, float time, std::size_t joints, std::v
 // The clip named `name` in `rig` (empty: the first), or null.
 [[nodiscard]] const RigClip* find_rig_clip(const LayerRig& rig, std::string_view name) noexcept;
 
+// ADR-1933: key editing for Studio and tools. Two keys closer than this are the same key.
+inline constexpr float kRigKeyEpsilon = 1e-4f;
+
+// Sets joint `joint` of the key at `time` (seconds, >= 0) in the clip `clip` to `local` (relative
+// to the bind pose, normalised). A missing clip is created (looping, at least 1 s long) and a
+// missing key is inserted with the pose the clip has at that time (the bind pose in an empty
+// clip), so keying one joint leaves the others where they were. A key past the clip's end
+// lengthens the clip. Fails for a missing joint, an empty clip name, a non-finite time or a
+// rotation of zero length.
+[[nodiscard]] Result<void> set_rig_key(LayerRig& rig, std::string_view clip, float time, std::uint32_t joint, math::Quat local);
+
+// Removes the key at `time` from `clip`; false when there is none. The clip stays (empty).
+bool remove_rig_key(LayerRig& rig, std::string_view clip, float time);
+
+// The joints of auto_rig (chains through clusters of guides), ready to store in a .vgroom
+// layer with no clips. Fails as auto_rig does.
+[[nodiscard]] Result<LayerRig> make_layer_rig(const Layer& layer, const RigSpec& spec = {});
+
 // Writes the guides deformed by the posed joints into `out` (groom space, guide-major, the
 // layer's points per guide): linear blend skinning from the bind pose, each guide then moved so its
 // root stays where it grows (roots follow the skin, not the rig). With `keep_lengths` the

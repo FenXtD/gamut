@@ -701,3 +701,112 @@ TEST_CASE("hair rig file: malformed rigs and clips are rejected (ADR-1931)") {
     REQUIRE(back);
     CHECK(back->layers[0].rig.joints.empty());
 }
+
+TEST_CASE("hair rig keys: set and remove keys on a layer rig, stored and played from .vgroom (ADR-1933)") {
+    GroomComponent c;
+    c.regions = "scalp";
+    Groom g = build_component_groom(c);
+    REQUIRE(g.layers.size() == 1);
+    Layer& l = g.layers[0];
+    RigSpec spec;
+    spec.chains = 6;
+    spec.joints_per_chain = 4;
+    auto made = make_layer_rig(l, spec);
+    REQUIRE(made);
+    LayerRig& rig = l.rig;
+    rig = std::move(*made);
+    const std::size_t nj = rig.joints.size();
+    REQUIRE(nj == 24);
+    CHECK(rig.clips.empty());
+    CHECK(rig.chains_per_guide == spec.chains_per_guide);
+    std::uint32_t root = kNoJoint, tip = kNoJoint;
+    for (std::uint32_t j = 0; j < nj; ++j) {
+        if (rig.joints[j].parent == kNoJoint && root == kNoJoint) root = j;
+        if (root != kNoJoint && j > root && rig.joints[j].parent == j - 1) tip = j; // the root's chain
+        if (root != kNoJoint && j > root && rig.joints[j].parent == kNoJoint) break;
+    }
+    REQUIRE(root != kNoJoint);
+    REQUIRE(tip != kNoJoint);
+    const Quat bend = Quat::axis_angle({1, 0, 0}, 0.6f), twist = Quat::axis_angle({0, 0, 1}, 0.4f);
+    const auto qgap = [](Quat a, Quat b) { return 1.0f - std::abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w); };
+
+    // The first key makes the clip: looping, 1 s, every other joint at the bind pose.
+    REQUIRE(set_rig_key(rig, "flick", 0.5f, root, bend));
+    REQUIRE(rig.clips.size() == 1);
+    CHECK(rig.clips[0].name == "flick");
+    CHECK(rig.clips[0].loop);
+    CHECK(rig.clips[0].duration == doctest::Approx(1.0f));
+    REQUIRE(rig.clips[0].keys.size() == 1);
+    CHECK(qgap(rig.clips[0].keys[0].local[root], bend) < 1e-6f);
+    CHECK(qgap(rig.clips[0].keys[0].local[tip], Quat{}) < 1e-6f);
+    // A bind-pose key at 0: the clip now swings from rest to the bend.
+    REQUIRE(set_rig_key(rig, "flick", 0.0f, root, Quat{}));
+    REQUIRE(rig.clips[0].keys.size() == 2);
+    CHECK(rig.clips[0].keys[0].time == 0.0f);
+    std::vector<Quat> before, after;
+    REQUIRE(sample_rig_clip(rig.clips[0], 0.25f, nj, before));
+    // Keying another joint between them keeps the pose the clip already had there.
+    REQUIRE(set_rig_key(rig, "flick", 0.25f, tip, twist));
+    REQUIRE(rig.clips[0].keys.size() == 3);
+    CHECK(rig.clips[0].keys[1].time == doctest::Approx(0.25f));
+    REQUIRE(sample_rig_clip(rig.clips[0], 0.25f, nj, after));
+    float kept = 0;
+    for (std::size_t j = 0; j < nj; ++j)
+        if (j != tip) kept = std::max(kept, qgap(after[j], before[j]));
+    CHECK(kept < 1e-6f);
+    CHECK(qgap(after[tip], twist) < 1e-6f);
+    // Re-keying a time replaces that joint only; a key within 0.1 ms is the same key.
+    REQUIRE(set_rig_key(rig, "flick", 0.25f + 0.5f * kRigKeyEpsilon, tip, bend));
+    CHECK(rig.clips[0].keys.size() == 3);
+    CHECK(qgap(rig.clips[0].keys[1].local[tip], bend) < 1e-6f);
+    CHECK(qgap(rig.clips[0].keys[1].local[root], before[root]) < 1e-6f);
+    // A key past the end lengthens the clip; rotations are normalised.
+    REQUIRE(set_rig_key(rig, "flick", 2.5f, root, Quat{0, 0, 0, 3.0f}));
+    CHECK(rig.clips[0].duration == doctest::Approx(2.5f));
+    CHECK(rig.clips[0].keys.back().local[root].w == doctest::Approx(1.0f));
+    // Removing.
+    CHECK(remove_rig_key(rig, "flick", 2.5f));
+    CHECK_FALSE(remove_rig_key(rig, "flick", 2.5f));
+    CHECK_FALSE(remove_rig_key(rig, "missing", 0.0f));
+    CHECK(rig.clips[0].keys.size() == 3);
+    // Bad keys change nothing.
+    const LayerRig snapshot = rig;
+    CHECK_FALSE(set_rig_key(rig, "flick", 0.5f, static_cast<std::uint32_t>(nj), bend));
+    CHECK_FALSE(set_rig_key(rig, "", 0.5f, root, bend));
+    CHECK_FALSE(set_rig_key(rig, "flick", -1.0f, root, bend));
+    CHECK_FALSE(set_rig_key(rig, "flick", NAN, root, bend));
+    CHECK_FALSE(set_rig_key(rig, "flick", 0.5f, root, Quat{0, 0, 0, 0}));
+    CHECK(rig.clips.size() == snapshot.clips.size());
+    CHECK(rig.clips[0].keys.size() == snapshot.clips[0].keys.size());
+    // No joints: nothing to key.
+    LayerRig empty;
+    CHECK_FALSE(set_rig_key(empty, "flick", 0.0f, 0, bend));
+
+    // The keyed rig is a valid .vgroom that the component plays: rest at 0, the bend at 0.5 s.
+    auto parsed = parse_groom(json::stringify(to_json(g)));
+    REQUIRE(parsed);
+    REQUIRE(parsed->layers[0].rig.clips.size() == 1);
+    CHECK(parsed->layers[0].rig.clips[0].keys.size() == 3);
+    GroomComponent a = c;
+    a.asset = "hair/keyed.vgroom";
+    a.rig = HairRigSource::File;
+    a.rig_clip = "flick";
+    a.animation_tip = 1.0f;
+    auto bound = bind_authored_groom(a, *parsed);
+    REQUIRE(bound);
+    const Layer& layer = bound->layers[0];
+    auto built = build_component_rig(a, layer);
+    REQUIRE(built);
+    ComponentRig r = std::move(*built);
+    GuideSim sim;
+    sim.reset(layer, Attachment{});
+    const auto rest = guide_points(layer);
+    REQUIRE(animate_component_rig(r, a, layer, 0.0f, sim));
+    const float at_rest = max_gap(r.pose, rest);
+    REQUIRE(animate_component_rig(r, a, layer, 0.5f, sim));
+    const float moved = max_gap(r.pose, rest);
+    MESSAGE("keyed in code: " << nj << " joints, 3 keys; the pose at 0 s is " << at_rest * 1e3f << " mm off rest, at 0.5 s the tips move "
+                              << moved * 1e3f << " mm");
+    CHECK(at_rest < 1e-4f);
+    CHECK(moved > 0.01f);
+}

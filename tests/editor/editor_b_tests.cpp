@@ -15,6 +15,7 @@
 #include "gamut/core/fs.hpp"
 #include "gamut/core/json.hpp"
 #include "gamut/groom/component.hpp"
+#include "gamut/groom/simulation.hpp"
 #include "gamut/scene/prefab.hpp"
 
 #include "gamut/render/image.hpp"
@@ -2231,6 +2232,109 @@ TEST_CASE("editor: Hair panel saves grown hair as a .vgroom the Groom then draws
     ed.select(head);
     h.frames(2);
     ed.undo();
+    h.frames(1);
+}
+
+TEST_CASE("editor: Hair panel keys hair joints into the groom file with undo (ADR-1933)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "HairKeys", "HairKeys", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity head = s.create("Head");
+    REQUIRE(ed.add_hair(head, editor::HairLook::Short) == head);
+    // Before a file there is nothing to key.
+    CHECK_FALSE(ed.hair_file_rig(head).ok());
+    CHECK_FALSE(ed.key_hair_joint(head, 0, "flick", 0.5f, 0, math::Quat{}).ok());
+    REQUIRE(ed.save_hair_groom(head, "hair/keys").ok());
+    const assets::AssetRecord* rec = ed.assets()->find_path("hair/keys.vgroom");
+    REQUIRE(rec != nullptr);
+    const fs::Path file = ed.assets()->source_path(*rec);
+    const auto saved_text = fs::read_text(file);
+    REQUIRE(saved_text.ok());
+    auto rigs = ed.hair_file_rig(head);
+    REQUIRE(rigs.ok());
+    REQUIRE(!rigs->empty());
+    CHECK((*rigs)[0].joints == 0);
+
+    // Add a rig to the scalp layer: 6 chains of 4 joints, stored in the file.
+    REQUIRE(ed.add_hair_file_rig(head, 0, 6, 4).ok());
+    CHECK(s.world().get<groom::GroomComponent>(head)->rig == groom::HairRigSource::File);
+    rigs = ed.hair_file_rig(head);
+    REQUIRE(rigs.ok());
+    REQUIRE((*rigs)[0].joints == 24);
+    REQUIRE((*rigs)[0].roots.size() == 6);
+    const std::uint32_t root = (*rigs)[0].roots[0];
+
+    // Key a swing: rest at 0, the first chain bent 35 degrees at 0.5 s.
+    const math::Quat bend = math::Quat::axis_angle({1, 0, 0}, 0.61f);
+    REQUIRE(ed.key_hair_joint(head, 0, "flick", 0.0f, root, math::Quat{}).ok());
+    REQUIRE(ed.key_hair_joint(head, 0, "flick", 0.5f, root, bend).ok());
+    const auto* g = s.world().get<groom::GroomComponent>(head);
+    CHECK(g->rig_clip == "flick");
+    rigs = ed.hair_file_rig(head);
+    REQUIRE(rigs.ok());
+    REQUIRE((*rigs)[0].clips.size() == 1);
+    CHECK((*rigs)[0].clips[0].keys == std::vector<float>{0.0f, 0.5f});
+    auto pose = ed.hair_rig_pose(head, 0, "flick", 0.25f);
+    REQUIRE(pose.ok());
+    REQUIRE(pose->size() == 24);
+    const math::Quat half = math::slerp(math::Quat{}, bend, 0.5f);
+    CHECK(std::abs(std::abs((*pose)[root].x * half.x + (*pose)[root].y * half.y + (*pose)[root].z * half.z + (*pose)[root].w * half.w) - 1.0f) < 1e-5f);
+    // The keyed file plays: the component's rig poses the strands away from rest.
+    {
+        auto text = fs::read_text(file);
+        REQUIRE(text.ok());
+        auto parsed = groom::parse_groom(*text);
+        REQUIRE(parsed.ok());
+        groom::GroomComponent a = *g;
+        a.animation_tip = 1.0f;
+        auto bound = groom::bind_authored_groom(a, *parsed);
+        REQUIRE(bound.ok());
+        auto built = groom::build_component_rig(a, bound->layers[0]);
+        REQUIRE(built.ok());
+        groom::ComponentRig r = std::move(*built);
+        groom::GuideSim sim;
+        sim.reset(bound->layers[0], groom::Attachment{});
+        REQUIRE(groom::animate_component_rig(r, a, bound->layers[0], 0.0f, sim));
+        const std::vector<math::Vec3> rest = r.pose;
+        REQUIRE(groom::animate_component_rig(r, a, bound->layers[0], 0.5f, sim));
+        float moved = 0;
+        for (std::size_t i = 0; i < rest.size(); ++i) moved = std::max(moved, math::length(r.pose[i] - rest[i]));
+        MESSAGE("Studio keys: 24 joints, 2 keys, tips move " << moved * 1e3f << " mm at 0.5 s");
+        CHECK(moved > 0.01f);
+    }
+
+    // Undo the key at 0.5 s: the file goes back to one key; redo brings it back.
+    ed.undo();
+    rigs = ed.hair_file_rig(head);
+    REQUIRE(rigs.ok());
+    CHECK((*rigs)[0].clips[0].keys == std::vector<float>{0.0f});
+    ed.redo();
+    rigs = ed.hair_file_rig(head);
+    REQUIRE(rigs.ok());
+    CHECK((*rigs)[0].clips[0].keys.size() == 2);
+    // Delete the key, then bad edits change nothing.
+    REQUIRE(ed.delete_hair_key(head, 0, "flick", 0.5f).ok());
+    CHECK_FALSE(ed.delete_hair_key(head, 0, "flick", 0.5f).ok());
+    CHECK_FALSE(ed.key_hair_joint(head, 0, "flick", 0.5f, 24, bend).ok());
+    CHECK_FALSE(ed.key_hair_joint(head, 7, "flick", 0.5f, 0, bend).ok());
+    CHECK_FALSE(ed.key_hair_joint(head, 0, "", 0.5f, 0, bend).ok());
+    rigs = ed.hair_file_rig(head);
+    REQUIRE(rigs.ok());
+    CHECK((*rigs)[0].clips[0].keys == std::vector<float>{0.0f});
+
+    // The panel draws the keying controls.
+    ed.show_panel(editor::Panel::Hair);
+    ed.select(head);
+    h.frames(2);
+    // Undo every step: the file is back as it was saved, and the hair grows from regions.
+    for (int i = 0; i < 5; ++i) ed.undo();
+    auto back = fs::read_text(file);
+    REQUIRE(back.ok());
+    CHECK(*back == *saved_text);
     h.frames(1);
 }
 

@@ -9,6 +9,7 @@
 #include "gamut/core/fs.hpp"
 #include "gamut/core/json.hpp"
 #include "gamut/groom/component.hpp"
+#include "gamut/groom/rig.hpp"
 
 #include <imgui.h>
 
@@ -235,6 +236,234 @@ Result<std::string> Editor::save_hair_groom(Entity e, std::string path) {
     c.width_scale = 1.0f;
     (void)set_hair(e, c, "Save Hair as Groom");
     return path;
+}
+
+Result<groom::Groom> Editor::read_hair_file(Entity e, std::string* path) {
+    Scene& s = active_scene();
+    const auto* g = s.world().alive(e) ? s.world().get<groom::GroomComponent>(e) : nullptr;
+    if (!g) return make_error(ErrorCode::NotFound, "this object has no hair");
+    if (g->asset.empty()) return make_error(ErrorCode::InvalidArgument, "save the hair as a groom file first (Groom file)");
+    if (!db_ || db_->packaged()) return make_error(ErrorCode::Unsupported, "open a project to edit groom files");
+    const assets::AssetRecord* rec = db_->find_path(g->asset);
+    if (!rec) return make_error(ErrorCode::NotFound, "the groom file " + g->asset + " is not in the project");
+    const fs::Path file = db_->source_path(*rec);
+    auto text = fs::read_text(file);
+    if (!text) return std::move(text).error();
+    if (path) *path = file.string();
+    return groom::parse_groom(*text);
+}
+
+Status Editor::edit_hair_file(Entity e, std::string label, const std::function<Status(groom::Groom&)>& edit,
+                              const std::function<void(groom::GroomComponent&)>& component) {
+    if (play_state_ != PlayState::Editing) return make_error(ErrorCode::Unsupported, "stop playing to edit the groom file");
+    std::string path;
+    auto parsed = read_hair_file(e, &path);
+    if (!parsed) return std::move(parsed).error();
+    auto old_text = fs::read_text(fs::Path(path));
+    if (!old_text) return std::move(old_text).error();
+    groom::Groom g = std::move(*parsed);
+    GAMUT_TRY_STATUS(edit(g));
+    std::string new_text = json::stringify(groom::to_json(g));
+    if (auto check = groom::parse_groom(new_text); !check) return std::move(check).error(); // never write a file that cannot load
+    GAMUT_TRY_STATUS(fs::write_text_atomic(fs::Path(path), new_text));
+    (void)db_->refresh();
+    Scene& s = active_scene();
+    const Uuid id = s.uuid(e);
+    auto before = capture(s, {id});
+    if (component)
+        if (auto* c = s.world().get<groom::GroomComponent>(e)) component(*c);
+    SceneCommand cmd;
+    cmd.label = std::move(label);
+    cmd.before = std::move(before);
+    cmd.after = capture(s, {id});
+    auto texts = std::make_shared<const std::pair<std::string, std::string>>(std::move(*old_text), std::move(new_text));
+    cmd.external = [this, path, texts](bool redo) -> Status {
+        GAMUT_TRY_STATUS(fs::write_text_atomic(fs::Path(path), redo ? texts->second : texts->first));
+        if (db_) (void)db_->refresh();
+        hair_cache_.valid = false;
+        hair_key_.synced = false;
+        hair_key_.cached.reset();
+        return {};
+    };
+    undo_.push(std::move(cmd));
+    update_title();
+    hair_cache_.valid = false;
+    hair_key_.synced = false;
+        hair_key_.cached.reset();
+    return {};
+}
+
+Result<std::vector<Editor::HairRigLayerInfo>> Editor::hair_file_rig(Entity e) {
+    auto g = read_hair_file(e);
+    if (!g) return std::move(g).error();
+    std::vector<HairRigLayerInfo> out;
+    for (const groom::Layer& l : g->layers) {
+        HairRigLayerInfo info;
+        info.layer = l.name.empty() ? std::string(groom::region_name(l.region)) : l.name;
+        info.joints = static_cast<std::uint32_t>(l.rig.joints.size());
+        for (std::uint32_t j = 0; j < info.joints; ++j)
+            if (l.rig.joints[j].parent == groom::kNoJoint) info.roots.push_back(j);
+        for (const groom::RigClip& c : l.rig.clips) {
+            HairRigClipInfo ci{c.name, c.duration, c.loop, {}};
+            for (const groom::RigKey& k : c.keys) ci.keys.push_back(k.time);
+            info.clips.push_back(std::move(ci));
+        }
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
+namespace {
+Status check_layer(const groom::Groom& g, std::size_t layer) {
+    if (layer >= g.layers.size())
+        return make_error(ErrorCode::InvalidArgument, std::format("the groom file has no layer {} (it has {})", layer, g.layers.size()));
+    return {};
+}
+} // namespace
+
+Status Editor::add_hair_file_rig(Entity e, std::size_t layer, std::uint32_t chains, std::uint32_t joints_per_chain) {
+    return edit_hair_file(
+        e, "Add Hair Rig",
+        [&](groom::Groom& g) -> Status {
+            GAMUT_TRY_STATUS(check_layer(g, layer));
+            groom::RigSpec spec;
+            spec.chains = std::max(chains, 1u);
+            spec.joints_per_chain = std::max(joints_per_chain, 2u);
+            auto rig = groom::make_layer_rig(g.layers[layer], spec);
+            if (!rig) return std::move(rig).error();
+            g.layers[layer].rig = std::move(*rig);
+            return {};
+        },
+        [](groom::GroomComponent& c) { c.rig = groom::HairRigSource::File; });
+}
+
+Status Editor::key_hair_joint(Entity e, std::size_t layer, std::string_view clip, float time, std::uint32_t joint, math::Quat rotation) {
+    const std::string name(clip);
+    return edit_hair_file(
+        e, std::format("Key Hair Joint {} at {:.2f} s", joint, time),
+        [&](groom::Groom& g) -> Status {
+            GAMUT_TRY_STATUS(check_layer(g, layer));
+            return groom::set_rig_key(g.layers[layer].rig, name, time, joint, rotation);
+        },
+        [name](groom::GroomComponent& c) {
+            c.rig = groom::HairRigSource::File;
+            c.rig_clip = name;
+        });
+}
+
+Status Editor::delete_hair_key(Entity e, std::size_t layer, std::string_view clip, float time) {
+    const std::string name(clip);
+    return edit_hair_file(e, std::format("Delete Hair Key at {:.2f} s", time), [&](groom::Groom& g) -> Status {
+        GAMUT_TRY_STATUS(check_layer(g, layer));
+        if (!groom::remove_rig_key(g.layers[layer].rig, name, time))
+            return make_error(ErrorCode::NotFound, std::format("clip '{}' has no key at {:.2f} s", name, time));
+        return {};
+    });
+}
+
+Result<std::vector<math::Quat>> Editor::hair_rig_pose(Entity e, std::size_t layer, std::string_view clip, float time) {
+    auto g = read_hair_file(e);
+    if (!g) return std::move(g).error();
+    GAMUT_TRY_STATUS(check_layer(*g, layer));
+    const groom::LayerRig& rig = g->layers[layer].rig;
+    std::vector<math::Quat> pose(rig.joints.size(), math::Quat{});
+    if (const groom::RigClip* c = groom::find_rig_clip(rig, clip)) (void)groom::sample_rig_clip(*c, time, rig.joints.size(), pose);
+    return pose;
+}
+
+// ADR-1933: key the file's hair joints. Pick a layer, clip, time and joint, set its rotation and
+// "Set key"; the keys of the clip are buttons that jump to their time.
+void Editor::draw_hair_keying(Entity e, groom::GroomComponent& c) {
+    if (c.asset.empty() || !db_) return;
+    HairKeying& k = hair_key_;
+    // The file is read again only when it changes (it can hold many megabytes of guides).
+    const assets::AssetRecord* rec = db_->find_path(c.asset);
+    std::error_code ec;
+    const auto stamp = rec ? std::filesystem::last_write_time(db_->source_path(*rec), ec) : std::filesystem::file_time_type{};
+    if (k.cached_asset != c.asset || k.cached_stamp != stamp || !k.cached) {
+        k.cached = hair_file_rig(e);
+        k.cached_asset = c.asset;
+        k.cached_stamp = stamp;
+    }
+    const auto& rigs = *k.cached;
+    if (!rigs) {
+        ImGui::TextColored(tk::kWarning, "%s", rigs.error().message.c_str());
+        return;
+    }
+    if (rigs->empty()) return;
+    k.layer = std::clamp(k.layer, 0, static_cast<int>(rigs->size()) - 1);
+    if (rigs->size() > 1) {
+        std::string items;
+        for (const HairRigLayerInfo& l : *rigs) items += l.layer + '\0';
+        if (ImGui::Combo(kit::prop("Layer"), &k.layer, items.c_str())) k.synced = false;
+    }
+    const HairRigLayerInfo& info = (*rigs)[static_cast<std::size_t>(k.layer)];
+    const auto layer = static_cast<std::size_t>(k.layer);
+    if (info.joints == 0) {
+        ImGui::TextDisabled("This layer of the groom file has no rig yet.");
+        static int chains = 12, joints = 6;
+        ImGui::SliderInt(kit::prop("Chains"), &chains, 1, 64);
+        ImGui::SliderInt(kit::prop("Joints per chain"), &joints, 2, 16);
+        if (ImGui::SmallButton("Add rig to the groom file")) {
+            if (auto st = add_hair_file_rig(e, layer, static_cast<std::uint32_t>(chains), static_cast<std::uint32_t>(joints)); !st)
+                notify("Could not add the rig: " + st.error().message, true);
+        }
+        kit::tooltip("Joint chains through clusters of guides, saved in the groom file so you can key them");
+        return;
+    }
+    ImGui::TextDisabled("%u joints in %zu chains", info.joints, info.roots.size());
+    char clip[64]{};
+    k.clip.copy(clip, sizeof(clip) - 1);
+    if (ImGui::InputText(kit::prop("Key clip"), clip, sizeof(clip))) {
+        k.clip = clip;
+        k.synced = false;
+    }
+    kit::tooltip("The clip to key; a new name makes a new looping clip");
+    const HairRigClipInfo* ci = nullptr;
+    for (const HairRigClipInfo& x : info.clips)
+        if (x.name == k.clip) ci = &x;
+    const float end = ci ? ci->duration : 1.0f;
+    if (ImGui::SliderFloat(kit::prop("Time"), &k.time, 0.0f, std::max(end, 0.1f), "%.2f s")) k.synced = false;
+    if (ci && !ci->keys.empty()) {
+        ImGui::TextDisabled("Keys:");
+        for (std::size_t i = 0; i < ci->keys.size(); ++i) {
+            ImGui::SameLine();
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::SmallButton(std::format("{:.2f}", ci->keys[i]).c_str())) {
+                k.time = ci->keys[i];
+                k.synced = false;
+            }
+            ImGui::PopID();
+        }
+    }
+    if (ImGui::SliderInt(kit::prop("Joint"), &k.joint, 0, static_cast<int>(info.joints) - 1)) k.synced = false;
+    k.joint = std::clamp(k.joint, 0, static_cast<int>(info.joints) - 1);
+    const bool is_root = std::find(info.roots.begin(), info.roots.end(), static_cast<std::uint32_t>(k.joint)) != info.roots.end();
+    kit::tooltip(is_root ? "A chain root: it swings the whole chain" : "Rotations are relative to the joint's bind pose and add down the chain");
+    if (!k.synced) {
+        if (auto pose = hair_rig_pose(e, layer, k.clip, k.time); pose && static_cast<std::size_t>(k.joint) < pose->size()) {
+            const math::Vec3 r = math::to_euler((*pose)[static_cast<std::size_t>(k.joint)]);
+            k.euler = r * (180.0f / 3.14159265f);
+        }
+        k.synced = true;
+    }
+    ImGui::DragFloat3(kit::prop("Rotation"), &k.euler.x, 0.5f, -180.0f, 180.0f, "%.1f deg");
+    kit::tooltip("Pitch, yaw and roll from the bind pose, in degrees");
+    if (ImGui::SmallButton("Set key")) {
+        const math::Vec3 r = k.euler * (3.14159265f / 180.0f);
+        if (auto st = key_hair_joint(e, layer, k.clip, k.time, static_cast<std::uint32_t>(k.joint), math::Quat::euler(r.x, r.y, r.z)); !st)
+            notify("Could not key the hair: " + st.error().message, true);
+        else if (auto* now = active_scene().world().get<groom::GroomComponent>(e))
+            c = *now;
+    }
+    bool keyed = false;
+    if (ci)
+        for (const float t : ci->keys) keyed |= std::abs(t - k.time) <= groom::kRigKeyEpsilon;
+    if (keyed) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Delete key"))
+            if (auto st = delete_hair_key(e, layer, k.clip, k.time); !st) notify("Could not delete the key: " + st.error().message, true);
+    }
 }
 
 const Editor::HairReport& Editor::hair_report(Entity e) {
@@ -535,6 +764,7 @@ void Editor::draw_hair_panel() {
             (void)set_hair(e, c, "Hair Rig Clip");
         }
         kit::tooltip("The keyed clip to play from the groom file; empty plays the first");
+        draw_hair_keying(e, c);
     } else if (c.rig == groom::HairRigSource::Auto) {
         if (experience_ != Experience::Guided) {
             int chains = static_cast<int>(c.rig_chains), joints = static_cast<int>(c.rig_joints);
