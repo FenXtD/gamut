@@ -49,6 +49,17 @@ renders show the exported bands (`mimic_look occ_mesh=1`), before on the left:
 
 ![Eye occlusion before and after](images/mimic/eye_occlusion_before_after.jpg)
 
+## Before and after: stubble and natural lip colour (ADR-1920, ADR-1921)
+
+Next to a MetaHuman portrait the leading man had two tells: half stubble left his jaw bare,
+because the follicle dots vanished once a texel was wider than their spacing, and his bare lips
+were a salmon slab twice as saturated as measured lips. Stubble now keeps its weight as a
+grey-blue shadow, denser on the chin and moustache, and the vermilion follows measured lip
+colour (rose, about 10 L* darker than the cheek). `preset=leading_male stubble=0.5 age=0.5`,
+before on the left:
+
+![Stubble and lip colour before and after](images/mimic/stubble_lips_before_after.jpg)
+
 ## Feature by feature
 
 "At par" means MIMIC covers what MetaHuman documents. "Ahead" means MIMIC does something

@@ -18789,3 +18789,31 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 **Evidence:** New case "traffic: a TrafficNetwork builds its roads from TrafficRoad splines (ADR-1710)" in tests/traffic/traffic_tests.cpp: a main street, a side street ending on its middle point, a two-lane avenue below a moved folder crossing the side street's point and a closed loop give 8 junctions and 8 roads with a T (3 roads), a crossing (4) and the loop's junction (3), the avenue keeps its two lanes, Play builds 3 signals and 10 cars driving 211 m on average in 60 s, a one-point road and a hairpin are reported by name, a disabled road is left out and a network with no roads falls back to its grid. New case "editor: Place > Traffic Road draws a road the lane preview follows, in one undo step (ADR-1710)" in tests/editor/editor_tests.cpp. The other traffic cases and the vertex snapping case with the lane overlay (ADR-1437) pass.
 
 **Consequences:** Road networks can be drawn in Studio and previewed before Play. Roads crossing without a shared point pass over each other with no junction (an overpass without height), and lane arrows (ADR-1605) are still only in `.vroads` files. Splines of the Linear type are rounded through their points like any road shape.
+
+### ADR-1920: The beard shadow keeps its weight at portrait texel density
+
+**Status:** Accepted
+
+**Context:** Side by side with MetaHuman portraits, MIMIC men looked freshly waxed at every stubble setting below about 0.6. The shaved-follicle dots (0.45 mm cells) were faded out once a texel grew wider than about a third of their spacing, and nothing replaced them, so on a 2048 or 1024 skin map, where the face gets 0.25-0.5 mm per texel, only a 4-5 % tint remained. The tint itself pulled toward the hair's warm brown, while stubble under skin reads grey-blue.
+
+**Decision:** In engine/anatomy/src/mimic_skin.cpp the follicle term is blended toward its mean cover (0.32) as the dots stop resolving, instead of toward zero. The slider responds with a square root, so 0.5 is a light five o'clock shadow. The cast deepens to (0.70, 0.76, 0.80) and is denser over the chin and moustache (a mask limited to 30 mm either side of the midline), lighter on the cheeks, and weaker on deeper skin tones. The dark target is half the hair colour and half a grey-blue of the skin's own luminance, since the stubs are seen through the dermis.
+
+**Alternatives considered:** Stubble as strand geometry, as MetaHuman's stubble grooms do (the right answer at close range, but it needs per-strand rendering on exported characters, which MIMIC does not ship yet); raising only the slider's gain (keeps the warm brown cast and the loss of dots past a texel).
+
+**Evidence:** New case in tests/anatomy/mimic_makeup_tests.cpp, "MIMIC skin: half stubble darkens and cools the chin at portrait texel density (ADR-1920)": on the mean body's 1024 map half stubble darkens the chin from luma 0.656 to 0.590 (10 %) and raises its blue/red from 0.585 to 0.615, and the cheekbone is unchanged. On the previous code the chin only fell to 0.624 (5 %) with blue/red 0.592, and both checks fail. Before and after portraits are in docs/MIMIC_VS_METAHUMAN.md.
+
+**Consequences:** Existing `.gbody` looks with stubble get a visibly stronger shadow. Women's presets have no stubble, so they are unchanged.
+
+### ADR-1921: Natural lip colour calibrated to measured vermilion
+
+**Status:** Accepted
+
+**Context:** The bare vermilion was about (0.63, 0.33, 0.38) of the skin colour in linear light, with an inner tone that took it further. In portraits it read as a salmon-orange slab, more like lipstick than lips, and on men it was the first thing a viewer saw. Lip and cheek colorimetry of bare lips puts the vermilion only about 10 L* darker than the cheek, 7 a* redder and 6 b* less yellow: (0.78, 0.58, 0.72) of the skin in linear RGB, with blue held above green so the lip turns rose, not orange.
+
+**Decision:** In engine/anatomy/src/mimic_skin.cpp the natural vermilion is the skin colour times (0.80, 0.60, 0.76), moving toward (0.74, 0.48, 0.64) as `SkinLook::flush` rises (more blood, deeper lips), still darker on deeper skin tones. The wet inner tone eases from (0.80, 0.66, 0.72) at 85 % to (0.84, 0.74, 0.80) at 75 %. Lipstick, the border fade and the white roll of ADR-1902 are unchanged.
+
+**Alternatives considered:** A fixed lip colour independent of the skin (does not follow ancestry tone); keeping the hue and only lightening (stays orange under the warm key).
+
+**Evidence:** In tests/anatomy/mimic_makeup_tests.cpp the ADR-1902 case now also checks that the inner vermilion's sRGB R/G is within 1.2x the skin's above the lip (measured lips are about 1.11x): it is 1.567 against 1.350 (1.16x) now and was 1.71 (1.27x) before. Its border check became relative to the lip's own contrast against the skin (border R/G 1.48 against 1.57 inside), since the absolute range shrank. Portraits before and after are in docs/MIMIC_VS_METAHUMAN.md.
+
+**Consequences:** Bare lips are less saturated on every character. Looks that relied on the old colour can add `makeup.lipstick` with a lip colour.

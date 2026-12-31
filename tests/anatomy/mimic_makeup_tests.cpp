@@ -195,7 +195,17 @@ TEST_CASE("MIMIC skin: the natural vermilion pales toward its border, edged by t
     for (int i = 1; i < n; ++i) sharpest = std::max(sharpest, w.redness[std::size_t(i - 1)] - w.redness[std::size_t(i)]);
     MESSAGE("sharpest R/G fall per texel " << sharpest);
     MESSAGE("vermilion R/G inner " << inner << ", at the border " << outer << "; skin luma at the roll " << roll << ", beyond " << beyond);
-    CHECK(outer < inner - 0.08f); // paler (less red) at the border than inside the lip
+    float skin_rg = 0;
+    for (int i = n - 10; i < n; ++i) skin_rg += w.redness[std::size_t(i)] / 10.0f;
+    MESSAGE("skin R/G above the lip " << skin_rg);
+    // Paler (less red) at the border than inside the lip, by a fifth of the lip's own contrast
+    // against the skin (ADR-1921 calibrated the vermilion to measured lip colour, so the absolute
+    // R/G range is smaller than ADR-1902's 0.08).
+    CHECK(inner > skin_rg + 0.1f);
+    // ADR-1921: no more saturated than measured lips. Lip and cheek colorimetry put the vermilion's
+    // sRGB R/G about 1.11x the cheek's; the old salmon mix was 1.27x (1.71 against 1.35).
+    CHECK(inner < skin_rg * 1.2f);
+    CHECK(outer < inner - 0.2f * (inner - skin_rg));
     CHECK(roll > beyond * 1.03f); // the roll is lighter than the skin above it
     // The border is a soft transition, not a painted outline: before ADR-1902 R/G fell by 0.20
     // between two neighbouring texels of a 1024 map at the border; now by under 0.08.
@@ -363,4 +373,49 @@ TEST_CASE("MIMIC skin: the baked eye occlusion fades continuously to nothing (AD
     CHECK(biggest_step < 0.12f);
     // Near the old bands' middles the fade keeps about their strength.
     CHECK(alpha(t.height / 2) == doctest::Approx(0.40f).epsilon(0.25));
+}
+
+// ADR-1920: the beard shadow keeps its weight once the follicle dots are finer than a texel. The
+// same chin and moustache texels are baked bare and at half stubble on a 1024 map (about 0.5 mm
+// per texel on the face, so the 0.45 mm follicle cells are not resolved): before ADR-1920 the
+// shadow there was a 4-5 % tint, invisible in a portrait.
+TEST_CASE("MIMIC skin: half stubble darkens and cools the chin at portrait texel density (ADR-1920)") {
+    Body bare = mimic::generate();
+    Body stub = bare;
+    mimic::BakeOptions o;
+    o.skin_size = 1024;
+    REQUIRE(mimic::bake_materials(bare, {}, o));
+    mimic::SkinLook l;
+    l.stubble = 0.5f;
+    REQUIRE(mimic::bake_materials(stub, l, o));
+    const BodyPart* bag = part(bare, "mouth_bag");
+    REQUIRE(bag);
+    std::vector<std::uint8_t> skin(bare.positions.size(), 0);
+    for (std::uint32_t v : part_vertices(bare, bare.parts[0])) skin[v] = 1;
+    float lip_y = -1e9f;
+    for (std::uint32_t v : part_vertices(bare, *bag))
+        if (skin[v] && std::abs(bare.positions[v].x) < 0.004f) lip_y = std::max(lip_y, bare.positions[v].y);
+    // Chin: midline skin vertices 22-32 mm below the lip line; cheek: 30-40 mm to the side, 35-45 mm
+    // above it (the cheekbone, above the beard line). Mean texel luma and blue/red over each set.
+    const auto measure = [&](const Body& b, float x0, float x1, float y0, float y1, float& luma, float& br) {
+        luma = br = 0;
+        int n = 0;
+        for (std::uint32_t v = 0; v < b.positions.size(); ++v) {
+            const math::Vec3 p = b.positions[v];
+            if (!skin[v] || std::abs(p.x) < x0 || std::abs(p.x) > x1 || p.y < y0 || p.y > y1 || p.z < 0.06f) continue;
+            const auto c = skin_at(b, v);
+            luma += (c[0] + c[1] + c[2]) / 3.0f, br += c[2] / std::max(c[0], 1e-3f), ++n;
+        }
+        if (n) luma /= float(n), br /= float(n);
+        return n;
+    };
+    float bl = 0, bb = 0, sl = 0, sb = 0, cl = 0, cb = 0, ccl = 0, ccb = 0;
+    REQUIRE(measure(bare, 0.0f, 0.006f, lip_y - 0.032f, lip_y - 0.022f, bl, bb) > 0);
+    REQUIRE(measure(stub, 0.0f, 0.006f, lip_y - 0.032f, lip_y - 0.022f, sl, sb) > 0);
+    REQUIRE(measure(bare, 0.030f, 0.040f, lip_y + 0.035f, lip_y + 0.045f, cl, cb) > 0);
+    REQUIRE(measure(stub, 0.030f, 0.040f, lip_y + 0.035f, lip_y + 0.045f, ccl, ccb) > 0);
+    MESSAGE("chin luma bare " << bl << ", half stubble " << sl << "; blue/red " << bb << " -> " << sb << "; cheek " << cl << " -> " << ccl);
+    CHECK(sl < bl * 0.90f);           // at least 10 % darker in sRGB (about 20 % in linear light)
+    CHECK(sb > bb + 0.01f);           // and cooler: the cast is grey-blue, not the hair's brown
+    CHECK(std::abs(ccl - cl) < 0.01f); // the cheek above the beard line is untouched
 }

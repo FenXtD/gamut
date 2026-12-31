@@ -805,11 +805,28 @@ public:
         // Beard shadow: shaved follicles read as a blue-grey cast plus dark dots ~0.8 mm apart.
         float follicle = 0;
         if (look_.stubble > 0 && f.beard > 0) {
-            const float sb = clamp01(look_.stubble) * f.beard;
-            follicle = smooth(0.45f, 0.70f, m_(pm * (1 / 0.45f) + Vec3{29, 3, 11})) *
-                       smooth(2.0f, 4.0f, 0.8f / (footprint / L_.mm));
-            c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.80f, 0.84f, 0.88f}, 0.7f * sb));
-            c = lerp(c, math::min(hair_, c * 0.5f), clamp01(0.6f * sb * follicle + 0.12f * sb));
+            // ADR-1920: a square-root response, so half stubble reads as a light five o'clock shadow
+            // rather than nothing (the old linear slider was invisible below about 0.6).
+            const float sb = std::sqrt(clamp01(look_.stubble)) * f.beard;
+            // ADR-1920: once a texel is wider than the follicle spacing the dots are not dropped but
+            // replaced by their mean cover (about a third of the skin), so the shadow keeps its weight
+            // at portrait distance; before, stubble 0.5 left a 2048 px face almost bare.
+            const float dots = smooth(0.45f, 0.70f, m_(pm * (1 / 0.45f) + Vec3{29, 3, 11}));
+            const float resolved = smooth(2.0f, 4.0f, 0.8f / (footprint / L_.mm));
+            follicle = lerp(0.32f, dots, resolved);
+            // ADR-1920: the cut hairs show through the translucent epidermis as a grey-blue-green
+            // cast (deeper than the old 0.80/0.84/0.88 at 70 %), strongest over the chin and
+            // moustache where the follicles are densest, fading onto the cheek.
+            const float moustache = smooth(30 * L_.mm, 18 * L_.mm, std::abs(p.x - L_.cx)) *
+                                    smooth(L_.mouth_mid.y - 2 * L_.mm, L_.mouth_mid.y + 4 * L_.mm, p.y);
+            const float dense = clamp01(0.55f + 0.45f * (f.chin + moustache));
+            const float tone_k = 1.0f - 0.55f * clamp01(look_.tone); // deeper skin hides the cast
+            c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.70f, 0.76f, 0.80f}, 0.85f * sb * dense * tone_k));
+            // The hair stubs seen through the skin are cooler than the hair colour itself (Rayleigh
+            // scatter in the dermis above them), so the dark target is half the hair, half a grey-blue.
+            const float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+            const Vec3 stub = lerp(math::min(hair_, c * 0.45f), Vec3{0.36f, 0.42f, 0.47f} * lum, 0.5f);
+            c = lerp(c, stub, clamp01((0.75f * follicle + 0.10f) * sb * dense));
         }
         // Under-eye: thin, slightly darker and cooler skin.
         c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.86f, 0.80f, 0.86f}, f.under_eye));
@@ -861,7 +878,13 @@ public:
             // ADR-1632: half toward a fixed muted rose. A pure multiply of the warm skin base stayed
             // salmon-orange once the subsurface red and the warm key were added; natural vermilion is
             // a desaturated rose, closer to the base in value than in hue.
-            const Vec3 lip = lerp(mul(base_, Vec3{0.76f, 0.40f, 0.46f}), mul(base_, Vec3{0.50f, 0.25f, 0.30f}) + Vec3{0.06f, 0.025f, 0.035f}, 0.5f) /* ADR-1610: was 0.80/0.50/0.60 */ * (1.0f - 0.15f * clamp01(look_.tone));
+            // ADR-1921: calibrated to measured vermilion colour. Natural lips are only about 10 L*
+            // darker than the cheek, +7 a* and -6 b* (cross-polarised lip and cheek colorimetry),
+            // which is (0.78, 0.58, 0.72) of the skin in linear RGB: blue held above green, so the
+            // lip turns rose rather than orange. The old mix (about 0.63, 0.33, 0.38) was twice as
+            // saturated, and with the inner tone below read as a painted salmon slab. Flush deepens it.
+            const float lip_blood = clamp01(look_.flush);
+            const Vec3 lip = mul(base_, lerp(Vec3{0.80f, 0.60f, 0.76f}, Vec3{0.74f, 0.48f, 0.64f}, lip_blood)) * (1.0f - 0.15f * clamp01(look_.tone));
             const float furrow = 0.06f * n_(pm.x * 1.6f, pm.y * 0.25f, 0.0f);
             // ADR-1618: the vermilion is not one colour. It is deepest and most saturated at the
             // wet inner line where the mucosa shows, darker toward the corners, a little darker on
@@ -870,7 +893,7 @@ public:
             const float inner = 1.0f - smooth(0.0f, 0.45f, f.lip_in);
             const float corner = smooth(0.55f, 0.95f, f.lip_side);
             const float groove = smooth(0.2f, 0.75f, 1.0f - std::abs(n_(pm.x * (1 / 1.3f), pm.y * (1 / 6.0f), 17.0f)) / 0.35f);
-            Vec3 tone = lerp(Vec3{1, 1, 1}, Vec3{0.80f, 0.66f, 0.72f}, 0.85f * inner);
+            Vec3 tone = lerp(Vec3{1, 1, 1}, Vec3{0.84f, 0.74f, 0.80f}, 0.75f * inner); // ADR-1921: was 0.80/0.66/0.72 at 85 %
             tone = mul(tone, lerp(Vec3{1, 1, 1}, Vec3{0.84f, 0.80f, 0.82f}, corner));
             tone = mul(tone, f.lip_upper ? Vec3{0.93f, 0.91f, 0.92f} : Vec3{1.03f, 1.02f, 1.02f});
             tone = tone * (1.0f - 0.10f * groove * (1.0f - inner));
