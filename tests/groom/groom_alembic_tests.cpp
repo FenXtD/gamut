@@ -8,6 +8,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -179,4 +180,96 @@ TEST_CASE("alembic groom: damaged, foreign and HDF5 files are errors, never cras
     }
     MESSAGE("truncations that still import: " << truncated_ok << "; damaged files that still import: " << flipped_ok << " of 1500");
     CHECK(truncated_ok == 0);
+}
+
+TEST_CASE("alembic groom: P's time samples bake into a looping guide cache that plays on the guides (ADR-2312)") {
+    const auto bytes = fixture("alembic_animated.abc");
+    AlembicReport rep;
+    auto g = import_alembic_groom(bytes, {}, &rep, "Swing");
+    REQUIRE(g.ok());
+    REQUIRE(g->layers.size() == 1);
+    const Layer& l = g->layers[0];
+    CHECK(rep.frames == 24);
+    CHECK(rep.fps == doctest::Approx(24.0f));
+    REQUIRE(l.guides.size() == 12);
+    const std::size_t ppg = l.style.segments + 1;
+    REQUIRE(l.cache.frames == 24);
+    CHECK(l.cache.fps == doctest::Approx(24.0f));
+    REQUIRE(l.cache.offsets.size() == 24 * 12 * ppg);
+    // Frame 0 is the rest shape; frame f swings each guide along +X by 2 sin(2 pi f / 24) cm at
+    // the tip, in proportion down the guide.
+    float worst = 0;
+    for (std::uint32_t f = 0; f < 24; ++f) {
+        const float swing = 0.02f * std::sin(6.2831853f * static_cast<float>(f) / 24.0f);
+        for (std::size_t gi = 0; gi < l.guides.size(); ++gi)
+            for (std::size_t k = 0; k < ppg; ++k) {
+                const Vec3 want{swing * static_cast<float>(k) / static_cast<float>(ppg - 1), 0, 0};
+                const Vec3 d = l.cache.offsets[(f * l.guides.size() + gi) * ppg + k] - want;
+                worst = std::max({worst, std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+            }
+    }
+    MESSAGE("worst cache offset error " << worst * 1000.0f << " mm");
+    CHECK(worst < 1e-5f);
+
+    // Sampling: frame 6 at 0.25 s, halfway between 6 and 7, and the clip loops.
+    std::vector<Vec3> pose;
+    REQUIRE(sample_guide_cache(l, 0.25f, pose));
+    REQUIRE(pose.size() == l.guides.size() * ppg);
+    const Vec3 tip0 = l.guides[0].points.back();
+    CHECK(pose[ppg - 1].x - tip0.x == doctest::Approx(0.02f).epsilon(1e-3));
+    REQUIRE(sample_guide_cache(l, 6.5f / 24.0f, pose));
+    const float mid = 0.01f * (std::sin(6.2831853f * 6.0f / 24.0f) + std::sin(6.2831853f * 7.0f / 24.0f));
+    CHECK(pose[ppg - 1].x - tip0.x == doctest::Approx(mid).epsilon(1e-3));
+    std::vector<Vec3> wrapped;
+    REQUIRE(sample_guide_cache(l, 0.25f + l.cache.duration(), wrapped));
+    REQUIRE(sample_guide_cache(l, 0.25f, pose));
+    CHECK(near(wrapped[ppg - 1], pose[ppg - 1], 1e-5f));
+
+    // Saved and loaded with the groom, quantised to 16 bits over its bounds.
+    auto back = from_json(to_json(*g));
+    REQUIRE(back.ok());
+    const GuideCache& bc = back->layers[0].cache;
+    REQUIRE(bc.frames == 24);
+    REQUIRE(bc.offsets.size() == l.cache.offsets.size());
+    float drift = 0;
+    for (std::size_t i = 0; i < bc.offsets.size(); ++i) drift = std::max(drift, length(bc.offsets[i] - l.cache.offsets[i]));
+    CHECK(drift < 1e-6f);
+    Layer broken = l;
+    broken.cache.offsets.pop_back();
+    Groom bad = *g;
+    bad.layers[0] = broken;
+    CHECK_FALSE(from_json(to_json(bad)).ok());
+
+    // Played through the component, pinned at 1 the simulated guides follow the cache.
+    GuideSim sim;
+    sim.reset(l, Attachment{});
+    GroomComponent c;
+    SimSettings s;
+    float gap = 0;
+    for (int f = 0; f < 48; ++f) {
+        const float t = static_cast<float>(f) / 60.0f;
+        REQUIRE(animate_guide_cache(c, l, t, pose, sim));
+        sim.step(1.0f / 60.0f, Attachment{}, s);
+        for (std::size_t i = 0; i < pose.size(); ++i) gap = std::max(gap, length(sim.positions()[i] - pose[i]));
+    }
+    MESSAGE("worst gap to the cache " << gap * 1000.0f << " mm");
+    CHECK(gap < 1e-4f);
+    c.play_cache = false;
+    CHECK_FALSE(animate_guide_cache(c, l, 0.5f, pose, sim));
+    CHECK_FALSE(sim.animated());
+    GroomComponent live = c;
+    live.play_cache = true, live.cache_speed = 2.0f, live.cache_pin = 0.5f;
+    CHECK(same_build(c, live));
+
+    // The still fixtures carry no cache.
+    AlembicReport still;
+    auto lin = import_alembic_groom(fixture("alembic_linear_guides.abc"), {}, &still);
+    REQUIRE(lin.ok());
+    CHECK(still.frames == 0);
+    CHECK(lin->layers[0].cache.empty());
+    AlembicImport off;
+    off.animation = false;
+    auto noanim = import_alembic_groom(bytes, off);
+    REQUIRE(noanim.ok());
+    CHECK(noanim->layers[0].cache.empty());
 }

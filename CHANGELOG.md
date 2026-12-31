@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: animated Alembic grooms import their later `P` samples as a looping guide cache saved in `.vgroom`, which the Groom component plays through the guide simulation (`play_cache`, `cache_speed`, `cache_pin`) (ADR-2312).
 - Groom: the procedural head's scalp hairline is higher at the front, so scalp hair no longer grows down to the eyebrows; a new test grows all seven regions on one head and checks where each lands (ADR-2311).
 - Groom: the Groom component's new `landmarks` field names a JSON file of landmark pairs, so a groom authored on a `source_head` of another topology is fitted to the character instead of only re-rooted. `groom::parse_landmarks` reads the file and `gamut groom-fit --landmarks` uses it too (ADR-2310).
 - Groom: `gamut groom-fit G.vgroom --source A.obj --target B.obj --out F.vgroom` fits a groom authored on one head onto another, with `--landmarks` pairs for heads of different topology (ADR-2309).

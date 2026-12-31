@@ -186,6 +186,20 @@ struct AuthoredStrands {
     friend bool operator==(const AuthoredStrands&, const AuthoredStrands&) = default;
 };
 
+// ADR-2312: an animated groom's guides, baked (an Alembic groom with time samples, like Unreal's
+// groom cache of guides). Frame f holds, per guide point, its offset from the layer's rest guide
+// point, frame-major then guide-major (frames x guides x (segments + 1)); offsets survive the
+// re-rooting and fitting that move the rest guides onto a head. Played at `fps`, looping.
+inline constexpr std::size_t kMaxCacheOffsets = std::size_t{1} << 24; // 16 Mi offsets per layer
+struct GuideCache {
+    float fps{24.0f};
+    std::uint32_t frames{0}; // 0 = none
+    std::vector<math::Vec3> offsets;
+    [[nodiscard]] bool empty() const noexcept { return frames == 0; }
+    [[nodiscard]] float duration() const noexcept { return frames > 1 && fps > 0 ? static_cast<float>(frames - 1) / fps : 0.0f; }
+    friend bool operator==(const GuideCache&, const GuideCache&) = default;
+};
+
 struct Layer {
     std::string name;
     Region region{Region::Scalp};
@@ -198,7 +212,13 @@ struct Layer {
     std::uint32_t authored_strands{0};
     LayerRig rig; // ADR-1931: an authored hair rig and its keyed clips (empty: none)
     AuthoredStrands authored; // ADR-2304: authored render strands (empty: cooked from the guides)
+    GuideCache cache;         // ADR-2312: baked guide animation (empty: none)
 };
+
+// ADR-2312: the guides of `layer` posed by its cache at `time` seconds (looping; linear between
+// frames), guide-major with segments + 1 points per guide in groom space, into `pose`. False
+// (pose untouched) when the layer has no cache or it does not match the guides.
+bool sample_guide_cache(const Layer& layer, float time, std::vector<math::Vec3>& pose);
 
 struct Groom {
     std::string name;

@@ -1239,6 +1239,16 @@ Result<void> validate(const Groom& groom) {
             for (const Vec3 c : au.colors)
                 if (!finite(c)) return err(l.name, "an authored strand has a non-finite colour");
         }
+        if (!l.cache.empty()) { // ADR-2312
+            const GuideCache& gc = l.cache;
+            if (!(gc.fps > 0) || !std::isfinite(gc.fps) || gc.fps > 1000.0f) return err(l.name, "cache fps must be 0..1000");
+            if (gc.offsets.size() > kMaxCacheOffsets) return err(l.name, "the guide cache is too large");
+            if (gc.offsets.size() != std::size_t{gc.frames} * l.guides.size() * (s.segments + 1))
+                return err(l.name, std::format("the guide cache holds {} offsets for {} frames of {} guides", gc.offsets.size(), gc.frames,
+                                               l.guides.size()));
+            for (const Vec3 p : gc.offsets)
+                if (!finite(p)) return err(l.name, "the guide cache has a non-finite offset");
+        }
         // ADR-1931: the authored rig.
         const LayerRig& rig = l.rig;
         if (rig.joints.size() > kMaxRigJoints) return err(l.name, std::format("the rig has {} joints, at most {}", rig.joints.size(), kMaxRigJoints));
@@ -1293,6 +1303,42 @@ void put_f32(std::vector<std::uint8_t>& b, float f) {
 float get_f32(const std::uint8_t* p) {
     return std::bit_cast<float>(static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8) |
                                 (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24));
+}
+// ADR-2312: guide cache offsets as base64 uint16 triples quantised to their bounds, like the
+// authored points.
+json::Value cache_json(const GuideCache& gc) {
+    json::Value o = json::Value::object();
+    Vec3 lo = gc.offsets.empty() ? Vec3{} : gc.offsets[0], hi = lo;
+    for (const Vec3 p : gc.offsets) lo = min(lo, p), hi = max(hi, p);
+    o.set("fps", gc.fps);
+    o.set("frames", gc.frames);
+    o.set("min", vec(lo));
+    o.set("max", vec(hi));
+    const Vec3 e = hi - lo;
+    const auto q = [](float v, float l, float ext) {
+        return static_cast<std::uint16_t>(ext > 0 ? std::lround(std::clamp((v - l) / ext, 0.0f, 1.0f) * 65535.0f) : 0);
+    };
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(gc.offsets.size() * 6);
+    for (const Vec3 p : gc.offsets) put_u16(bytes, q(p.x, lo.x, e.x)), put_u16(bytes, q(p.y, lo.y, e.y)), put_u16(bytes, q(p.z, lo.z, e.z));
+    o.set("offsets", base64_encode(bytes));
+    return o;
+}
+Result<void> cache_of(const json::Value& o, Layer& l) {
+    GuideCache& gc = l.cache;
+    const auto bad = [&](std::string_view what) { return make_error(ErrorCode::ParseError, std::format("groom layer '{}': cache {}", l.name, what)); };
+    gc.fps = o["fps"].as_float(NAN);
+    gc.frames = static_cast<std::uint32_t>(std::clamp<std::int64_t>(o["frames"].as_int(0), 0, 1 << 20));
+    const Vec3 lo = vec_of(o["min"], {NAN, NAN, NAN}), hi = vec_of(o["max"], {NAN, NAN, NAN});
+    std::vector<std::uint8_t> bytes;
+    if (!base64_decode(o["offsets"].as_string_or(""), bytes) || bytes.size() % 6 != 0) return bad("offsets are not base64 uint16 triples");
+    if (bytes.size() / 6 > kMaxCacheOffsets) return bad("offsets exceed the per-layer limit");
+    const Vec3 e = (hi - lo) * (1.0f / 65535.0f);
+    gc.offsets.resize(bytes.size() / 6);
+    const auto u16 = [&](std::size_t at) { return static_cast<float>(bytes[at] | (bytes[at + 1] << 8)); };
+    for (std::size_t i = 0; i < gc.offsets.size(); ++i)
+        gc.offsets[i] = {lo.x + u16(i * 6) * e.x, lo.y + u16(i * 6 + 2) * e.y, lo.z + u16(i * 6 + 4) * e.z};
+    return {};
 }
 json::Value authored_json(const AuthoredStrands& au) {
     json::Value o = json::Value::object();
@@ -1407,6 +1453,7 @@ json::Value to_json(const Groom& groom) {
         }
         o.set("guides", std::move(guides));
         if (!l.authored.empty()) o.set("authored", authored_json(l.authored)); // ADR-2304
+        if (!l.cache.empty()) o.set("cache", cache_json(l.cache));                // ADR-2312
         if (!l.rig.joints.empty()) { // ADR-1931
             json::Value ro = json::Value::object();
             json::Value joints = json::Value::array();
@@ -1541,10 +1588,35 @@ Result<Groom> from_json(const json::Value& doc) {
         }
         if (const json::Value& ao = lo["authored"]; ao.is_object()) // ADR-2304
             if (auto r = authored_of(ao, l); !r) return r.error();
+        if (const json::Value& co = lo["cache"]; co.is_object()) // ADR-2312
+            if (auto r = cache_of(co, l); !r) return r.error();
         g.layers.push_back(std::move(l));
     }
     if (auto v = validate(g); !v) return v.error();
     return g;
+}
+
+bool sample_guide_cache(const Layer& layer, float time, std::vector<Vec3>& pose) {
+    const GuideCache& gc = layer.cache;
+    const std::size_t per = layer.guides.size() * (layer.style.segments + 1);
+    if (gc.empty() || per == 0 || gc.offsets.size() != std::size_t{gc.frames} * per || !(gc.fps > 0)) return false;
+    float t = std::isfinite(time) ? time : 0.0f;
+    const float d = gc.duration();
+    if (d > 0) t = std::fmod(std::fmod(t, d) + d, d); // loops; negative times wrap too
+    const float f = d > 0 ? t * gc.fps : 0.0f;
+    const auto f0 = std::min<std::size_t>(static_cast<std::size_t>(f), gc.frames - 1);
+    const std::size_t f1 = std::min<std::size_t>(f0 + 1, gc.frames - 1);
+    const float w = std::clamp(f - static_cast<float>(f0), 0.0f, 1.0f);
+    pose.resize(per);
+    const Vec3* a = gc.offsets.data() + f0 * per;
+    const Vec3* b = gc.offsets.data() + f1 * per;
+    std::size_t k = 0;
+    for (const Guide& g : layer.guides)
+        for (const Vec3 p : g.points) {
+            pose[k] = p + a[k] + (b[k] - a[k]) * w;
+            ++k;
+        }
+    return true;
 }
 
 } // namespace gamut::groom

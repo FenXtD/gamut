@@ -19450,6 +19450,23 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** The default groom has a forehead. The rod volume test of ADR-1913 loses margin (volume now takes 15% off the wind packing instead of 23%, since fewer roots stand on the forehead), so its check is now "a tenth or more". Mesh heads are unchanged: they read the scalp from a cranium fit (ADR-1504).
 
+### ADR-2312: Animated Alembic grooms import as guide caches
+
+**Status:** Accepted (2026-12-31). Extends ADR-1935 (Alembic import), ADR-1916 (art-directed animation) and ADR-1929 (authored grooms).
+
+**Context.** The Alembic reader took only the first time sample, so a groom simulated or keyed in Houdini, Maya or Ornatrix arrived still. Unreal imports such files as a groom cache, either of guides (then simulated or interpolated) or of every strand ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)), and cinematic hair in RE Engine and Frostbite plays baked guide motion through the same interpolation as simulated guides. Gamut's guides already accept a per-frame pose through `GuideSim::set_animation`.
+
+**Decision.**
+- `Layer::cache` (`GuideCache`) holds fps, a frame count and, per frame and guide point, the offset from the rest guide point. Offsets rather than positions survive re-rooting on bind (ADR-1929) and `fit_groom` (ADR-2305).
+- `.vgroom` stores it under `"cache"` as base64 uint16 triples quantised to their bounds, like authored strands (ADR-2304). Validation checks the size against frames × guides × (segments + 1), with a 16 Mi offset limit per layer.
+- The reader keeps each property's first and last changed sample and its time sampling, and reads the time samplings (root child 4). Every later P sample is evaluated through the first transform sample, resampled like the rest guides and stored as offsets. The rate comes from P's time sampling; files whose samples never move import still; a P whose point count changes is an error. `AlembicImport::animation` turns it off, and the report gives frames and fps.
+- `sample_guide_cache` loops the clip and blends linearly between frames. The Groom component plays it on its animation clock (`play_cache`, `cache_speed`, `cache_pin`, all live) through `set_animation`, ahead of any rig. Pin 1 follows it exactly; lower values add simulation on top.
+- `gamut groom-import` prints the frame count when there is one.
+
+**Alternatives considered.** A strand cache of every render strand (Unreal's other mode; around 100 times the data, and the strands already follow the guides through ADR-2304 and ADR-2307). Positions instead of offsets (lost on every rebind). Streaming frames from the .abc at run time (the reader, the file and the asset pipeline would all have to ship).
+
+**Consequences.** In the new fixture (24 frames at 24 fps, written by the reference Alembic library), cached offsets match the swing to 0.01 µm, survive a save and load, and pinned guides follow the cache with no measurable gap. Not covered yet: animated transforms (the first Xform sample is used), strand caches, varying topology, and timeline scrubbing in Studio.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).

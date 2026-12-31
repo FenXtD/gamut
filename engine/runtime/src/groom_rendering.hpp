@@ -111,6 +111,7 @@ private:
         std::unique_ptr<GpuStrands> gpu;
         bool gpu_failed{false}; // buffers could not be made: deform on the CPU
         groom::GuideSim sim;
+        std::vector<math::Vec3> cache_pose; // ADR-2312: this frame's guide cache pose
         groom::SimSettings settings;
         groom::StrandBuffer strands;
         std::vector<math::Mat4> palette;

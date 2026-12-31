@@ -74,6 +74,10 @@ void register_components() {
                                      "skeleton: the skin joints named rig_bones... drive the scalp; file: the rig and keyed clips "
                                      "stored in the groom asset"})
             .field(&G::rig_clip, "rig_clip", {.tooltip = "File rig: the clip to play (empty: the first)"})
+            .field(&G::play_cache, "play_cache", {.tooltip = "Play the groom asset's baked guide animation (an animated Alembic groom)"})
+            .field(&G::cache_speed, "cache_speed", {.min = -4, .max = 4, .speed = 0.01f, .tooltip = "Guide cache playback rate (1 = as baked)"})
+            .field(&G::cache_pin, "cache_pin",
+                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How closely hair follows the guide cache (1 = exactly, lower adds simulation)"})
             .field(&G::rig_chains, "rig_chains", {.min = 1, .max = 64, .tooltip = "Auto rig: joint chains"})
             .field(&G::rig_joints, "rig_joints", {.min = 2, .max = 16, .tooltip = "Auto rig: joints per chain"})
             .field(&G::rig_bones, "rig_bones", {.tooltip = "Skeleton rig: skin joints whose names start with this drive the hair"})
@@ -403,6 +407,9 @@ bool same_build(const GroomComponent& a, const GroomComponent& b) noexcept {
     x.rig_sway_rate = b.rig_sway_rate;
     x.rig_bend = b.rig_bend;
     x.rig_clip = b.rig_clip;
+    x.play_cache = b.play_cache; // ADR-2312
+    x.cache_speed = b.cache_speed;
+    x.cache_pin = b.cache_pin;
     return x == b;
 }
 
@@ -519,6 +526,16 @@ bool animate_component_rig(ComponentRig& r, const GroomComponent& c, const Layer
         return false;
     }
     return sim.set_animation(r.pose, r.weights);
+}
+
+bool animate_guide_cache(const GroomComponent& c, const Layer& layer, float time, std::vector<Vec3>& pose, GuideSim& sim) {
+    const float speed = finite_or(c.cache_speed, 1.0f);
+    if (!c.play_cache || layer.cache.frames < 2 || !sample_guide_cache(layer, time * speed, pose)) {
+        if (sim.animated()) sim.clear_animation();
+        return false;
+    }
+    const float pin = std::clamp(finite_or(c.cache_pin, 1.0f), 0.0f, 1.0f);
+    return sim.set_animation(pose, std::span(&pin, 1));
 }
 
 } // namespace gamut::groom

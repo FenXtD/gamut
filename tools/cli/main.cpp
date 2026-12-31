@@ -1603,10 +1603,13 @@ int cmd_groom_import(const std::vector<std::string>& a) {
         o.set("curves", static_cast<std::int64_t>(rep.curves));
         o.set("file_guides", static_cast<std::int64_t>(rep.file_guides));
         o.set("skipped", static_cast<std::int64_t>(rep.skipped));
+        o.set("frames", static_cast<std::int64_t>(rep.frames)); // ADR-2312
+        o.set("fps", rep.fps);
         std::printf("%s\n", json::stringify(o).c_str());
     } else {
         std::printf("%s: %zu layers, %zu guides, %zu strands from %u curves (%u marked as guides, %u skipped)\n", out.string().c_str(),
                     g->layers.size(), guides, strands, rep.curves, rep.file_guides, rep.skipped);
+        if (rep.frames > 1) std::printf("guide cache: %u frames at %g fps\n", rep.frames, static_cast<double>(rep.fps)); // ADR-2312
     }
     return 0;
 }

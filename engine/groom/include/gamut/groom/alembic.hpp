@@ -9,8 +9,9 @@
 // sample of each transform: scale, translate, rotate, rotate X/Y/Z and matrix ops, `.inherits`),
 // and the Unreal groom attributes in `.arbGeomParams` (Epic's "Alembic for Grooms" schema):
 // `groom_guide`, `groom_group_id`, `groom_width` and `groom_color`. Linear curves are taken as
-// polylines; cubic B-spline, Catmull-Rom and Bezier curves are evaluated. Only the first time
-// sample is read: a groom is its rest shape. HDF5 Alembic files (the pre-2013 container) are
+// polylines; cubic B-spline, Catmull-Rom and Bezier curves are evaluated. The first time sample
+// is the rest shape; later samples of `P` (ADR-2312) become the layers' guide caches, at the
+// rate of P's time sampling (transforms keep their first sample). HDF5 Alembic files (the pre-2013 container) are
 // rejected with a message.
 #pragma once
 #include "gamut/core/result.hpp"
@@ -36,6 +37,10 @@ struct AlembicImport {
     bool keep_strands{true};
     // Authored strand segments; 0 takes the median strand's control point count - 1, clamped to 4..128.
     std::uint32_t strand_segments{0};
+    // ADR-2312: bake P's later time samples into each layer's GuideCache (guides only; the
+    // render strands follow the guides). At most `max_frames`, and the layer's cache limit.
+    bool animation{true};
+    std::uint32_t max_frames{10000};
 };
 
 struct AlembicReport {
@@ -44,6 +49,8 @@ struct AlembicReport {
     std::uint32_t file_guides{0};   // curves marked groom_guide = 1
     std::uint32_t skipped{0};       // curves with fewer than 2 points or shorter than 0.1 mm
     std::uint32_t transforms{0};    // Xform objects applied
+    std::uint32_t frames{0};        // ADR-2312: frames baked into guide caches (0: a still groom)
+    float fps{0.0f};                // their rate, from P's time sampling
 };
 
 // One layer per ICurves object and `groom_group_id` (named after the object, "_<id>" appended

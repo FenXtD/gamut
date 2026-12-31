@@ -853,7 +853,9 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     const bool field = (inst.mesh && !inst.mesh->field.empty()) || proc;
                     if (inst.mesh && field) ls.sim.set_field(&inst.mesh->field, inst.mesh->field_at);
                     if (proc) ls.sim.set_field(proc, groom::Attachment{at.position, at.rotation, at.scale * c.head_radius});
-                    if (ls.rig) {
+                    if (layer.cache.frames > 1 && c.play_cache) { // ADR-2312: the baked guides lead
+                        (void)groom::animate_guide_cache(c, layer, anim_t, ls.cache_pose, ls.sim);
+                    } else if (ls.rig) {
                         const std::span<const groom::JointPose> bones =
                             inst.mesh ? std::span<const groom::JointPose>(inst.mesh->bone_pose) : std::span<const groom::JointPose>{};
                         (void)groom::animate_component_rig(*ls.rig, c, layer, anim_t, ls.sim, bones);

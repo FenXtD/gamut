@@ -85,6 +85,12 @@ struct GroomComponent {
     float rig_sway_rate{0.5f};     // Auto: swings per second (live)
     math::Vec3 rig_bend{0, 0, 0};  // Auto: every chain bent about this groom-space axis by its length in radians (live)
     std::string rig_clip;          // File: the clip to play, empty = the first (live; ADR-1931)
+    // ADR-2312: an `asset` layer's baked guide cache (an animated Alembic groom) plays on the
+    // animation clock at `cache_speed`, pinned by `cache_pin` (1 follows it exactly, lower lets the
+    // simulation add motion on top). It takes the place of the rig on layers that have one. Live.
+    bool play_cache{true};
+    float cache_speed{1.0f};
+    float cache_pin{1.0f};
     float roughness{0.35f};
     float shift{0.05f};          // cuticle tilt (radians-ish) of the hair highlights
     float scatter{0.6f};         // light let through the strands
@@ -124,6 +130,11 @@ struct ComponentRig {
 // frame in groom space. Returns whether an animation is set.
 bool animate_component_rig(ComponentRig& r, const GroomComponent& c, const Layer& layer, float time, GuideSim& sim,
                            std::span<const JointPose> bones = {});
+
+// ADR-2312: poses the guides of `layer` by its cache at `time` x cache_speed into `pose` and hands
+// them to `sim` pinned by cache_pin. Returns whether an animation is set (false, and the
+// animation cleared, when the layer has no cache, play_cache is off or the sizes differ).
+bool animate_guide_cache(const GroomComponent& c, const Layer& layer, float time, std::vector<math::Vec3>& pose, GuideSim& sim);
 
 // Registers the "Groom" component schema (idempotent).
 void register_components();

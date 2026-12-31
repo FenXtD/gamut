@@ -157,12 +157,22 @@ struct PropHeader {
     Pod pod{Pod::U8};
     std::uint32_t extent{1};
     std::uint32_t samples{0};
+    // ADR-2312: samples first_changed..last_changed are stored; the ones before repeat sample 0
+    // and the ones after repeat the last stored one.
+    std::uint32_t first_changed{1}, last_changed{0};
+    std::uint32_t time_sampling{0};
     std::string meta;
+};
+
+struct TimeSampling {
+    double per_cycle{1.0};
+    std::vector<double> times{0.0};
 };
 
 struct Archive {
     Ogawa ogawa;
     std::vector<std::string> indexed_meta;
+    std::vector<TimeSampling> time_samplings; // ADR-2312
 };
 
 Result<std::vector<PropHeader>> read_prop_headers(const Archive& a, std::span<const std::uint8_t> buf) {
@@ -182,11 +192,15 @@ Result<std::vector<PropHeader>> read_prop_headers(const Archive& a, std::span<co
             h.extent = (info >> 12) & 0xffu;
             if (h.extent == 0) return bad("a property has extent 0");
             if (!c.hinted(hint, h.samples)) return bad("a property header is cut short");
-            std::uint32_t skip = 0;
-            if (info & 0x0200u)
-                if (!c.hinted(hint, skip) || !c.hinted(hint, skip)) return bad("a property header is cut short");
+            if (info & 0x0200u) {
+                if (!c.hinted(hint, h.first_changed) || !c.hinted(hint, h.last_changed)) return bad("a property header is cut short");
+            } else if (info & 0x0800u) {
+                h.first_changed = h.last_changed = 0; // every sample repeats the first
+            } else {
+                h.first_changed = 1, h.last_changed = h.samples ? h.samples - 1 : 0;
+            }
             if (info & 0x0100u)
-                if (!c.hinted(hint, skip)) return bad("a property header is cut short");
+                if (!c.hinted(hint, h.time_sampling)) return bad("a property header is cut short");
         }
         std::uint32_t name_size = 0;
         if (!c.hinted(hint, name_size) || name_size == 0 || !c.text(name_size, h.name)) return bad("a property name is cut short");
@@ -280,6 +294,23 @@ Result<Values> sample0(const Archive& a, const Compound& c, std::size_t index) {
     if (!kids) return kids.error();
     if (kids->empty() || !is_data((*kids)[0])) return bad(std::format("'{}' has no sample data", h.name));
     auto raw = a.ogawa.data((*kids)[0]);
+    if (!raw) return raw.error();
+    return decode(*raw, h.pod, h.extent);
+}
+
+// ADR-2312: sample `k` of property `index` (held samples resolved to the stored one).
+Result<Values> sample_at(const Archive& a, const Compound& c, std::size_t index, std::uint32_t k) {
+    const PropHeader& h = c.headers[index];
+    if (h.kind == PropKind::Compound) return bad(std::format("'{}' is a compound, expected values", h.name));
+    if (h.samples == 0) return Values{{}, h.extent};
+    std::uint32_t stored = 0;
+    if (k >= h.first_changed && !(h.first_changed == 0 && h.last_changed == 0))
+        stored = (k >= h.last_changed ? h.last_changed : k) - h.first_changed + 1;
+    auto kids = a.ogawa.group(c.children[index]);
+    if (!kids) return kids.error();
+    const std::size_t child = h.kind == PropKind::Array ? std::size_t{stored} * 2 : stored;
+    if (child >= kids->size() || !is_data((*kids)[child])) return bad(std::format("'{}' has no sample {}", h.name, k));
+    auto raw = a.ogawa.data((*kids)[child]);
     if (!raw) return raw.error();
     return decode(*raw, h.pod, h.extent);
 }
@@ -449,7 +480,18 @@ float arc_length(std::span<const Vec3> c) {
     return s;
 }
 
+// ADR-2312: where a curves object's P lives, to read its later samples.
+struct PointSource {
+    Compound geom;
+    std::size_t p{0};
+    M44 world;
+    std::uint8_t type{1}, basis{0};
+    std::size_t cvs{0};
+};
+
 struct Curve {
+    std::uint32_t source{0};        // ADR-2312: PointSource index
+    std::size_t first_cv{0};        // its control points in that P
     std::vector<Vec3> points; // metres
     std::uint32_t cvs{0};     // control points in the file
     float root_width{-1}, tip_width{-1};
@@ -460,6 +502,7 @@ struct Curve {
 struct LayerBuild {
     std::string name;
     std::vector<Curve> curves;
+    std::vector<std::size_t> guide_curves; // ADR-2312: the curves that became guides, in guide order
 };
 
 // A per-curve value from a constant (1), uniform (one per curve) or vertex (one per CV) param.
@@ -480,6 +523,7 @@ struct Walker {
     const AlembicImport& opt;
     AlembicReport& report;
     std::map<std::pair<std::uint32_t, std::int64_t>, LayerBuild> layers;
+    std::vector<PointSource> sources; // ADR-2312
     std::uint32_t object_index{0};
 
     Result<void> curves(const Compound& geom, const std::string& name, const M44& world) {
@@ -531,6 +575,10 @@ struct Walker {
 
         ++report.curve_objects;
         const std::uint32_t obj = object_index++;
+        std::size_t p_index = 0;
+        (void)geom.find("P", p_index);
+        const auto source = static_cast<std::uint32_t>(sources.size());
+        sources.push_back({geom, p_index, world, type, basis, cvs});
         std::size_t first = 0;
         std::vector<Vec3> cv;
         for (std::size_t c = 0; c < ncurves; ++c) {
@@ -543,6 +591,8 @@ struct Walker {
             }
             ++report.curves;
             Curve out;
+            out.source = source;
+            out.first_cv = first;
             out.points = evaluate(cv, type, basis);
             out.cvs = static_cast<std::uint32_t>(n);
             bool finite_pts = true;
@@ -667,6 +717,8 @@ Result<Layer> build_layer(LayerBuild& lb, const AlembicImport& opt) {
         const std::size_t want = std::clamp<std::size_t>((strands + per - 1) / per, 1, std::max<std::uint32_t>(1, opt.max_guides));
         for (std::size_t k = 0; k < want; ++k) guides.push_back(&lb.curves[order[(2 * k + 1) * order.size() / (2 * want)].second]);
     }
+    lb.guide_curves.clear();
+    for (const Curve* c : guides) lb.guide_curves.push_back(static_cast<std::size_t>(c - lb.curves.data()));
 
     Style s = region_style(Region::Custom);
     std::vector<float> counts;
@@ -765,6 +817,84 @@ Result<Layer> build_layer(LayerBuild& lb, const AlembicImport& opt) {
     return l;
 }
 
+// ADR-2312: P's later samples, as each guide's offsets from its rest (first-sample) shape.
+Result<void> bake_guide_caches(const Archive& a, const std::vector<PointSource>& sources, const std::vector<LayerBuild*>& built, Groom& g,
+                               const AlembicImport& opt, AlembicReport& rep) {
+    std::uint32_t frames = 0;
+    const PropHeader* timed = nullptr;
+    for (const PointSource& s : sources) {
+        const PropHeader& h = s.geom.headers[s.p];
+        if (h.samples > frames) frames = h.samples, timed = &h;
+    }
+    frames = std::min(frames, std::max<std::uint32_t>(opt.max_frames, 1));
+    if (frames < 2 || !timed) return {};
+    // The rate: uniform sampling holds one time per cycle; cyclic ones several; acyclic ones
+    // list every time (mean step).
+    double fps = 24.0;
+    if (timed->time_sampling < a.time_samplings.size()) {
+        const TimeSampling& t = a.time_samplings[timed->time_sampling];
+        const std::size_t n = t.times.size();
+        if (n == 1 && t.per_cycle > 0 && t.per_cycle < 1e6) fps = 1.0 / t.per_cycle;
+        else if (n > 1 && t.per_cycle > 0 && t.per_cycle < 1e6) fps = static_cast<double>(n) / t.per_cycle;
+        else if (n > 1 && t.times.back() > t.times.front()) fps = static_cast<double>(n - 1) / (t.times.back() - t.times.front());
+    }
+    if (!(fps > 0) || !std::isfinite(fps) || fps > 1000.0) fps = 24.0;
+    for (std::size_t li = 0; li < g.layers.size(); ++li) {
+        const std::size_t per = g.layers[li].guides.size() * (g.layers[li].style.segments + 1);
+        if (per) frames = std::min<std::uint32_t>(frames, static_cast<std::uint32_t>(std::max<std::size_t>(kMaxCacheOffsets / per, 1)));
+    }
+    if (frames < 2) return {};
+    for (Layer& l : g.layers) {
+        l.cache = {};
+        l.cache.fps = static_cast<float>(fps);
+        l.cache.frames = frames;
+        l.cache.offsets.assign(std::size_t{frames} * l.guides.size() * (l.style.segments + 1), Vec3{});
+    }
+    std::vector<std::optional<Values>> frame_p(sources.size());
+    std::vector<Vec3> cv;
+    bool moved = false;
+    for (std::uint32_t f = 1; f < frames; ++f) {
+        for (auto& v : frame_p) v.reset();
+        for (std::size_t li = 0; li < g.layers.size(); ++li) {
+            Layer& l = g.layers[li];
+            const LayerBuild& lb = *built[li];
+            const std::size_t ppg = l.style.segments + 1;
+            Vec3* out = l.cache.offsets.data() + std::size_t{f} * l.guides.size() * ppg;
+            for (std::size_t gi = 0; gi < lb.guide_curves.size() && gi < l.guides.size(); ++gi) {
+                const Curve& c = lb.curves[lb.guide_curves[gi]];
+                const PointSource& s = sources[c.source];
+                if (!frame_p[c.source]) {
+                    auto p = sample_at(a, s.geom, s.p, std::min(f, s.geom.headers[s.p].samples - 1));
+                    if (!p) return p.error();
+                    if (p->extent != 3 || p->count() != s.cvs)
+                        return bad(std::format("frame {}: P changes its point count ({} to {}); only fixed topology animates", f, s.cvs, p->count()));
+                    frame_p[c.source] = std::move(*p);
+                }
+                const Values& p = *frame_p[c.source];
+                cv.clear();
+                for (std::size_t k = c.first_cv; k < c.first_cv + c.cvs; ++k) {
+                    const Vec3 local{static_cast<float>(p.at(k, 0)), static_cast<float>(p.at(k, 1)), static_cast<float>(p.at(k, 2))};
+                    cv.push_back(apply(s.world, local) * opt.scale);
+                }
+                const std::vector<Vec3> pts = resample_curve(evaluate(cv, s.type, s.basis), static_cast<std::uint32_t>(ppg));
+                for (std::size_t k = 0; k < ppg && k < pts.size(); ++k) {
+                    const Vec3 d = pts[k] - l.guides[gi].points[k];
+                    if (!(std::isfinite(d.x) && std::isfinite(d.y) && std::isfinite(d.z))) return bad(std::format("frame {}: a non-finite point", f));
+                    out[gi * ppg + k] = d;
+                    moved = moved || dot(d, d) > 1e-12f;
+                }
+            }
+        }
+    }
+    if (!moved) { // samples that never move: a still groom
+        for (Layer& l : g.layers) l.cache = {};
+        return {};
+    }
+    rep.frames = frames;
+    rep.fps = static_cast<float>(fps);
+    return {};
+}
+
 } // namespace
 
 Result<Groom> import_alembic_groom(std::span<const std::uint8_t> bytes, const AlembicImport& options, AlembicReport* report,
@@ -794,19 +924,36 @@ Result<Groom> import_alembic_groom(std::span<const std::uint8_t> bytes, const Al
             a.indexed_meta.push_back(std::move(m));
         }
     }
+    // ADR-2312: time samplings (root child 4): per entry u32 max sample, f64 time per cycle,
+    // u32 sample count and that many f64 times.
+    if (auto ts = a.ogawa.data((*root)[4]); ts) {
+        Cursor c(*ts);
+        while (!c.done() && a.time_samplings.size() < 4096) {
+            std::uint32_t max_sample = 0, n = 0;
+            TimeSampling t;
+            if (!c.take(&max_sample, 4) || !c.take(&t.per_cycle, 8) || !c.take(&n, 4) || n > 1000000) break;
+            t.times.resize(n);
+            if (n && !c.take(t.times.data(), std::size_t{n} * 8)) break;
+            a.time_samplings.push_back(std::move(t));
+        }
+    }
     AlembicReport local;
     AlembicReport& rep = report ? *report : local;
     rep = {};
-    Walker w{a, options, rep, {}, 0};
+    Walker w{a, options, rep, {}, {}, 0};
     if (auto r = w.object((*root)[2], "ABC", {}, identity(), 0); !r) return r.error();
     Groom g;
     g.name = name.empty() ? "Alembic" : std::move(name);
+    std::vector<LayerBuild*> built;
     for (auto& [key, lb] : w.layers) {
         if (lb.curves.empty()) continue;
         auto l = build_layer(lb, options);
         if (!l) return l.error();
         g.layers.push_back(std::move(*l));
+        built.push_back(&lb);
     }
+    if (options.animation)
+        if (auto r = bake_guide_caches(a, w.sources, built, g, options, rep); !r) return r.error();
     if (g.layers.empty()) return make_error(ErrorCode::NotFound, "alembic: the file has no usable curves");
     if (auto v = validate(g); !v) return v.error();
     return g;

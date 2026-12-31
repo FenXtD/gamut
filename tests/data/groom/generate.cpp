@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Writes the Alembic groom fixtures for tests/groom/groom_alembic_tests.cpp (ADR-1935).
+// Writes the Alembic groom fixtures for tests/groom/groom_alembic_tests.cpp (ADR-1935, ADR-2312).
 #include <Alembic/AbcGeom/All.h>
 #include <Alembic/AbcCoreOgawa/All.h>
 #include <cmath>
@@ -63,9 +63,35 @@ static void bspline(const char* path) {
     curves.getSchema().set(s);
 }
 
+// ADR-2312: 24 frames at 24 fps of 12 linear curves swinging along +X, the tip by
+// 2 sin(2 pi f / 24) cm and each point in proportion to its distance down the curve.
+static void animated(const char* path) {
+    OArchive archive(Alembic::AbcCoreOgawa::WriteArchive(), path);
+    const uint32_t ts = archive.addTimeSampling(TimeSampling(1.0 / 24.0, 0.0));
+    OCurves curves(OObject(archive, kTop), "swing", ts);
+    const int n = 12, pts = 5, frames = 24;
+    std::vector<int32_t> nv(n, pts), guide(n, 1);
+    std::vector<float> width{0.008f};
+    OCurvesSchema& schema = curves.getSchema();
+    OInt32GeomParam g(schema.getArbGeomParams(), "groom_guide", false, kUniformScope, 1, ts);
+    for (int f = 0; f < frames; ++f) {
+        const float swing = 2.0f * std::sin(6.2831853f * f / frames);
+        std::vector<V3f> p;
+        for (int c = 0; c < n; ++c) {
+            const float a = 6.2831853f * c / n;
+            for (int k = 0; k < pts; ++k)
+                p.push_back(V3f(10.0f * std::cos(a) + swing * k / (pts - 1), 160.0f - 10.0f * k / (pts - 1), 10.0f * std::sin(a)));
+        }
+        schema.set(OCurvesSchema::Sample(P3fArraySample(p), Int32ArraySample(nv), kLinear, kNonPeriodic,
+                                         OFloatGeomParam::Sample(FloatArraySample(width), kConstantScope)));
+        g.set(OInt32GeomParam::Sample(Int32ArraySample(guide), kUniformScope));
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) return 1;
     linear(argv[1]);
     bspline(argv[2]);
+    if (argc > 3) animated(argv[3]);
     return 0;
 }
