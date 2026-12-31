@@ -234,6 +234,11 @@ int main(int argc, char** argv) {
             look.stubble = f;
         else if (k == "flush") look.flush = f;
         else if (k == "sheen") look.sheen = f;
+        else if (k == "fantasy") look.fantasy = f; // ADR-1927: fantasy skin amount
+        else if (k == "fcol") { // fcol=R,G,B linear fantasy skin colour
+            float c[3] = {0, 0, 0};
+            if (std::sscanf(v.c_str(), "%f,%f,%f", &c[0], &c[1], &c[2]) == 3) look.fantasy_color = {c[0], c[1], c[2]};
+        }
         else if (k == "sss") sss = f;
         else if (k == "envspec") envspec = f;
         else if (k == "refract") refract_ior = f;

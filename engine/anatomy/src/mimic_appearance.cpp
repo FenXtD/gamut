@@ -88,6 +88,8 @@ std::string write_look(const Look& l) {
     one("look.age", l.skin.age, d.skin.age);
     one("look.sheen", l.skin.sheen, d.skin.sheen);
     one("look.iris_size", l.skin.iris_size, d.skin.iris_size);
+    one("look.fantasy", l.skin.fantasy, d.skin.fantasy);
+    three("look.fantasy_color", l.skin.fantasy_color, d.skin.fantasy_color);
     if (l.skin.seed != d.skin.seed) out += std::format("look.seed {}\n", l.skin.seed);
     three("look.iris", l.skin.iris_color, d.skin.iris_color);
     three("look.hair_color", l.skin.hair_color, d.skin.hair_color);
@@ -335,6 +337,10 @@ LookResult parse_look(std::string_view text) {
             one(l.skin.sheen, 0, 1);
         else if (key == "look.iris_size")
             one(l.skin.iris_size, 0, 1);
+        else if (key == "look.fantasy")
+            one(l.skin.fantasy, 0, 1);
+        else if (key == "look.fantasy_color")
+            three(l.skin.fantasy_color);
         else if (key == "look.seed")
             whole(l.skin.seed, 1ull << 53);
         else if (key == "look.iris")

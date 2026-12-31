@@ -71,6 +71,16 @@ age=0.8`, before on the left:
 
 ![Cinematic light and stubble before and after](images/mimic/cinematic_stubble_before_after.jpg)
 
+## Beyond human: fantasy skin (ADR-1927)
+
+MetaHuman Creator only makes people. MIMIC's skin bake can now re-pigment any character toward a
+chosen colour (`look.fantasy 1`, `look.fantasy_color R G B`) while keeping every pore, crease, lip
+and stubble detail, so orcs, goblins, blue-skinned aliens or pale elves come from the same sliders.
+Human, orc (`fantasy_color 0.16 0.26 0.11`, heavy brow and jaw) and a cool-skinned elf
+(`0.30 0.36 0.52`, high cheekbones, V jaw, tilted eyes):
+
+![Human, orc and elf skin](images/mimic/fantasy_skin.jpg)
+
 ## Feature by feature
 
 "At par" means MIMIC covers what MetaHuman documents. "Ahead" means MIMIC does something

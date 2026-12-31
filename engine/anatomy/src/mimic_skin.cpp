@@ -1463,6 +1463,19 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
     detail::ScalpSampler scalp_exact;
     if (find_part(b, "hair_scalp")) scalp = scalp_mask(b), scalp_exact = detail::mimic_scalp_sampler(b);
     const Vec3 hair_tone = Vec3{look.hair_color[0], look.hair_color[1], look.hair_color[2]} * 0.55f;
+    // Fantasy skin (ADR-1927): each texel keeps its ratio to the human base tone, mostly as
+    // brightness (75 %) and partly per channel (25 %, so flush, lips and veins still shift hue a
+    // little), on fantasy_color instead of the human tone.
+    const float fantasy = std::isfinite(look.fantasy) ? std::clamp(look.fantasy, 0.0f, 1.0f) : 0.0f;
+    const Vec3 fbase = tone_color(look.tone, look.warmth);
+    const Vec3 fcol = math::max(Vec3{look.fantasy_color[0], look.fantasy_color[1], look.fantasy_color[2]}, Vec3{0.005f, 0.005f, 0.005f});
+    const auto flum = [](Vec3 c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
+    const auto refantasy = [&](Vec3 c) {
+        const Vec3 r{c.x / std::max(fbase.x, 1e-3f), c.y / std::max(fbase.y, 1e-3f), c.z / std::max(fbase.z, 1e-3f)};
+        const float l = flum(c) / std::max(flum(fbase), 1e-3f);
+        const Vec3 ratio = Vec3{l, l, l} * 0.75f + r * 0.25f;
+        return lerp(c, math::min(mul(fcol, ratio), Vec3{1, 1, 1}), fantasy);
+    };
     // Hairline hairs (ADR-1515): in the scalp mask's soft band the tone is no longer a smooth
     // stain but individual fine hairs painted into the albedo, rooted at a density that follows
     // the mask and growing up and back from the face, so the skin shows between them and the
@@ -1793,6 +1806,7 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                             }
                         }
                     }
+                    if (fantasy > 0.0f) s.albedo = refantasy(s.albedo);
                     const float k = 0.10f; // relief strength (height units per texel)
                     const Vec3 tn = math::normalize(Vec3{-k * hx, -k * hy, 1.0f});
                     const std::size_t i = std::size_t(y) * size + std::size_t(x);

@@ -1046,6 +1046,13 @@ struct SkinLook {
     // Painted iris size (ADR-0781): 0 = anatomical 11.8 mm limbus, 1 = 20 % wider iris painted
     // over the sclera next to the limbus (stylised large irises). Texture only; "look.iris_size".
     float iris_size{0.0f};
+    // Fantasy skin (ADR-1927): 0 (human, unchanged) .. 1 re-pigments the baked skin toward
+    // fantasy_color (linear RGB, the colour of an even patch of cheek), keeping all of the skin's
+    // light and dark detail (pores, creases, flush, lips, stubble) as ratios of the human tone:
+    // green orcs and goblins, blue, grey or violet aliens and elves. "look.fantasy",
+    // "look.fantasy_color". The eyes, teeth and hair are not changed.
+    float fantasy{0.0f};
+    std::array<float, 3> fantasy_color{0.22f, 0.36f, 0.16f};
     std::array<float, 3> hair_color{0.09f, 0.06f, 0.045f}; // linear RGB (brows)
     std::array<float, 3> iris_color{0.25f, 0.14f, 0.06f};  // linear RGB (stroma)
     std::uint64_t seed{1};

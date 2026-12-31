@@ -419,3 +419,56 @@ TEST_CASE("MIMIC skin: half stubble darkens and cools the chin at portrait texel
     CHECK(sb > bb + 0.01f);           // and cooler: the cast is grey-blue, not the hair's brown
     CHECK(std::abs(ccl - cl) < 0.01f); // the cheek above the beard line is untouched
 }
+
+// ADR-1927: fantasy skin re-pigments the bake toward fantasy_color and keeps the human detail. A
+// green re-pigment turns the face green (green above red and blue) while the lips stay darker
+// than the cheek, as on the human bake; fantasy 0 leaves the bake byte for byte unchanged.
+TEST_CASE("MIMIC skin: fantasy skin turns the face green and keeps the lip contrast (ADR-1927)") {
+    Body human = mimic::generate();
+    Body zero = human, orc = human;
+    mimic::BakeOptions o;
+    o.skin_size = 512;
+    REQUIRE(mimic::bake_materials(human, {}, o));
+    mimic::SkinLook z;
+    z.fantasy = 0.0f;
+    z.fantasy_color = {0.9f, 0.1f, 0.1f};
+    REQUIRE(mimic::bake_materials(zero, z, o));
+    mimic::SkinLook g;
+    g.fantasy = 1.0f;
+    g.fantasy_color = {0.20f, 0.32f, 0.13f};
+    REQUIRE(mimic::bake_materials(orc, g, o));
+    REQUIRE(human.textures.size() == zero.textures.size());
+    for (std::size_t t = 0; t < human.textures.size(); ++t) CHECK(human.textures[t].rgba == zero.textures[t].rgba);
+    const BodyPart* bag = part(human, "mouth_bag");
+    REQUIRE(bag);
+    std::vector<std::uint8_t> skin(human.positions.size(), 0);
+    for (std::uint32_t v : part_vertices(human, human.parts[0])) skin[v] = 1;
+    float lip_y = -1e9f;
+    for (std::uint32_t v : part_vertices(human, *bag))
+        if (skin[v] && std::abs(human.positions[v].x) < 0.004f) lip_y = std::max(lip_y, human.positions[v].y);
+    const auto mean = [&](const Body& b, float x0, float x1, float y0, float y1) {
+        std::array<float, 3> m{0, 0, 0};
+        int n = 0;
+        for (std::uint32_t v = 0; v < b.positions.size(); ++v) {
+            const math::Vec3 p = b.positions[v];
+            if (!skin[v] || std::abs(p.x) < x0 || std::abs(p.x) > x1 || p.y < y0 || p.y > y1 || p.z < 0.06f) continue;
+            const auto c = skin_at(b, v);
+            for (int k = 0; k < 3; ++k) m[std::size_t(k)] += c[std::size_t(k)];
+            ++n;
+        }
+        for (float& c : m) c /= float(std::max(n, 1));
+        return m;
+    };
+    const auto cheek_h = mean(human, 0.030f, 0.040f, lip_y + 0.035f, lip_y + 0.045f);
+    const auto cheek_o = mean(orc, 0.030f, 0.040f, lip_y + 0.035f, lip_y + 0.045f);
+    const auto lip_h = mean(human, 0.0f, 0.010f, lip_y - 0.012f, lip_y - 0.004f);
+    const auto lip_o = mean(orc, 0.0f, 0.010f, lip_y - 0.012f, lip_y - 0.004f);
+    const auto sum = [](const std::array<float, 3>& c) { return c[0] + c[1] + c[2]; };
+    MESSAGE("cheek human " << cheek_h[0] << "," << cheek_h[1] << "," << cheek_h[2] << " orc " << cheek_o[0] << "," << cheek_o[1] << ","
+                           << cheek_o[2] << "; lip/cheek human " << sum(lip_h) / sum(cheek_h) << " orc " << sum(lip_o) / sum(cheek_o));
+    CHECK(cheek_h[0] > cheek_h[1]);
+    CHECK(cheek_o[1] > cheek_o[0] + 0.05f);
+    CHECK(cheek_o[1] > cheek_o[2] + 0.05f);
+    CHECK(sum(lip_o) / sum(cheek_o) < 0.97f);
+    CHECK(sum(lip_o) / sum(cheek_o) == doctest::Approx(sum(lip_h) / sum(cheek_h)).epsilon(0.08));
+}

@@ -18926,3 +18926,17 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 
 **Consequences:** Review renders can now be compared against the MetaHuman showcase under matching light. Existing characters with stubble get darker jaws.
 
+### ADR-1927: MIMIC fantasy skin colour
+
+**Status:** Accepted
+
+**Context:** MIMIC could only bake human skin tones, so non-human characters (orcs, goblins, aliens, elves) needed hand-painted textures, which MetaHuman also cannot avoid.
+
+**Decision:** `SkinLook::fantasy` (0..1) and `SkinLook::fantasy_color` (linear RGB). At the end of the skin bake each texel's ratio to the human base tone (`tone_color(tone, warmth)`) is reapplied to fantasy_color: 75 % as a brightness ratio and 25 % per channel, so pores, creases, lips, flush and stubble keep their contrast and a trace of their hue shift. Look text keys `look.fantasy` and `look.fantasy_color`; `mimic_look fantasy=K fcol=R,G,B`. Eyes, teeth and hair are left alone.
+
+**Alternatives considered:** Multiplying the albedo by a tint (an orange base times green turns muddy brown); a hue rotation (keeps the human saturation, wrong for grey or pale skins).
+
+**Evidence:** Test "fantasy skin turns the face green and keeps the lip contrast": a green re-pigment's cheek is green-dominant, the lip/cheek brightness ratio stays within 8 % of the human one (0.872 vs 0.887), and fantasy 0 leaves the bake byte for byte unchanged. Renders in `docs/images/mimic/fantasy_skin.jpg`.
+
+**Consequences:** The review renderer's skin scattering still shifts the wrap toward red, so strongly coloured skins look a little warm at the terminator.
+

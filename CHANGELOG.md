@@ -10,6 +10,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 ## [Unreleased]
 
 - Groom: thinned strands widen to keep the hair's drawn area up to a pixel, and clump strands are narrowed to the strands' area, so mid-distance and far heads keep the close-up opacity (0.66 instead of 0.38 at a 200 px head; clumps 0.70 instead of 0.96 at 100 px) (ADR-1926).
+- MIMIC: fantasy skin colour (`look.fantasy`, `look.fantasy_color`) for orcs, aliens and other non-human characters, keeping all skin detail (ADR-1927).
 - Groom: distant heads switch to a clump-strand tier (one card-wide strand per clump on the same guides), keeping the hair opaque at about a third of the deform cost; Studio's LOD readout shows it (ADR-1924).
 - MIMIC: cinematic review light (`mimic_look light=cinematic`) and darker, firmer stubble (ADR-1925).
 - MIMIC: the nose gains an alar lobule and alar-facial groove, loses the red pore rash and the red-brown band round the nostril, and the review renderer applies baked occlusion to ambient light only, as the engine does (ADR-1923).
