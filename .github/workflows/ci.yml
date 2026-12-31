@@ -386,6 +386,16 @@ jobs:
       - name: OpenXR session on Monado's simulated headset (ADR-2421)
         if: runner.os == 'Linux'
         run: GAMUT_REQUIRE_XR=1 SDL_VIDEO_DRIVER=offscreen ./build/bin/gamut_xr_tests
+      - name: gamut run --xr on Monado's simulated headset (ADR-2432)
+        if: runner.os == 'Linux'
+        run: |
+          export XRT_COMPOSITOR_NULL=1 SDL_VIDEO_DRIVER=offscreen
+          ./build/bin/gamut new "$RUNNER_TEMP/xrgame"
+          sleep infinity | monado-service > "$RUNNER_TEMP/monado.log" 2>&1 &
+          sleep 3
+          ./build/bin/gamut run "$RUNNER_TEMP/xrgame" --xr --frames 10 | tee "$RUNNER_TEMP/xr.txt"
+          grep -E '^xr: [1-9][0-9]* frames to ' "$RUNNER_TEMP/xr.txt"
+          pkill monado-service || true
       - name: GPU tests (SDL 3.6 preview)
         run: |
           export GAMUT_SYSTEM_FONTS=0

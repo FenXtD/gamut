@@ -46,6 +46,12 @@ struct PlayerOptions {
     fs::Path video;
     std::uint32_t video_fps{60};
     bool fullscreen{false};
+    // OpenXR (ADR-2421, Experimental): also render the scene to a headset, one SceneView per eye,
+    // with tracking space placed at the primary camera (heading only). The window mirrors the left
+    // eye. "local" (seated) or "stage" (room-scale, origin on the floor; falls back to local).
+    // Needs a build with GAMUT_SDL_PREVIEW=ON and a running OpenXR runtime.
+    bool xr{false};
+    std::string xr_space{"local"};
     // Shipped-texture preview (ADR-0501): "off" or "desktop" loads textures as an
     // export for that target ships them; empty = the project's rendering.preview_textures.
     // Ignored by exported games (their textures are already shipped).
@@ -145,6 +151,8 @@ struct PlayerReport {
     bool packaged{false};        // ran from an exported game.vpak
     std::size_t plugins_loaded{0}; // native plugins initialized from <project>/plugins (ADR-0078)
     std::string quality;         // quality tier used
+    std::uint64_t xr_frames{0};  // frames submitted to the headset with PlayerOptions::xr
+    std::string xr_system;       // the headset, e.g. "Monado: Simulated HMD"
     std::string hdr_format;      // HDR scene colour format used: "R11G11B10F" or "RGBA16F"
     std::string device_class;    // with quality "auto": why that tier was picked (ADR-0127)
     std::string net_status;      // last multiplayer status when --connect was used

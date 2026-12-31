@@ -2315,6 +2315,8 @@ int cmd_run(const std::vector<std::string>& all) {
         .option("reactive", "TAA reactive mask for particles, water and rain: on or off", "on")
         .option("msaa", "MSAA of the opaque pass without TAA: off, 2, 4, 8 or auto (the tier's choice)", "auto")
         .flag("fullscreen", "run fullscreen")
+        .flag("xr", "also render to an OpenXR headset (Experimental; needs a GAMUT_SDL_PREVIEW build and a running runtime)")
+        .option("xr-space", "XR tracking space: local (seated) or stage (room-scale)", "local")
         .option("preview-textures", "load textures as an export ships them: off or desktop (default: project rendering.preview_textures)")
         .flag("sync-assets", "load textures and models on first use instead of in the background")
         .flag("no-hot-reload", "do not reload scripts, textures, models and audio when their files change")
@@ -2381,6 +2383,9 @@ int cmd_run(const std::vector<std::string>& all) {
     o.width = static_cast<int>(p.get_number("width", 0));
     o.height = static_cast<int>(p.get_number("height", 0));
     o.fullscreen = p.has("fullscreen");
+    o.xr = p.has("xr");
+    o.xr_space = p.get("xr-space");
+    if (o.xr_space != "local" && o.xr_space != "stage") return error("--xr-space must be local or stage");
     o.hot_reload = !p.has("no-hot-reload");
     if (p.has("no-console")) o.console = false;
     o.async_assets = !p.has("sync-assets");
@@ -2423,6 +2428,7 @@ int cmd_run(const std::vector<std::string>& all) {
     std::printf("hdr: %s\n", r->hdr_format.c_str());
     if (!r->device_class.empty()) std::printf("device class: %s\n", r->device_class.c_str());
     if (!r->net_status.empty()) std::printf("net: %s\n", r->net_status.c_str());
+    if (o.xr) std::printf("xr: %llu frames to %s\n", static_cast<unsigned long long>(r->xr_frames), r->xr_system.c_str());
     if (p.has("render-report")) {
         if (r->render_path.features.empty()) {
             std::printf("render path: the last frame was not a 3D view\n");

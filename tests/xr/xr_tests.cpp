@@ -93,6 +93,30 @@ TEST_CASE("eye cameras follow the OpenXR pose and field of view") {
     CHECK(near(moved.position.z, -4.0f));
 }
 
+TEST_CASE("the XR rig keeps the game camera's position and heading, not its pitch") {
+    // A camera at (2, 1.7, 5) looking down at 45 degrees towards +X.
+    const Vec3 fwd = math::normalize(Vec3{1, -1, 0});
+    const Mat4 o = xr::rig_origin({2, 1.7f, 5}, fwd);
+    const Vec3 p = o.transform_point({0, 0, 0});
+    CHECK(near(p.x, 2.0f));
+    CHECK(near(p.y, 1.7f));
+    CHECK(near(p.z, 5.0f));
+    const Vec3 ahead = o.transform_vector({0, 0, -1}); // tracking space's forward
+    CHECK(near(ahead.x, 1.0f, 1e-4f));
+    CHECK(near(ahead.y, 0.0f, 1e-4f));
+    const Vec3 up = o.transform_vector({0, 1, 0});
+    CHECK(near(up.y, 1.0f, 1e-4f));
+    // Looking straight down: no heading, tracking space faces -Z.
+    const Vec3 down_ahead = xr::rig_origin({}, {0, -1, 0}).transform_vector({0, 0, -1});
+    CHECK(near(down_ahead.z, -1.0f, 1e-4f));
+    // The mirror keeps the eye's view but a symmetric projection.
+    const render::Camera3D eye = xr::eye_camera({}, xr::Fov{-0.9f, 0.6f, 0.7f, -0.8f}, 0.1f, 100.0f, o);
+    const render::Camera3D m = xr::mirror_camera(eye, 1.0f);
+    CHECK_FALSE(m.is_off_axis());
+    CHECK(near(m.fov_y, 1.0f));
+    CHECK(near(m.view[3].x, eye.view[3].x));
+}
+
 TEST_CASE("session lifecycle actions follow the OpenXR state machine") {
     using xr::SessionAction;
     using xr::SessionState;

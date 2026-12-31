@@ -703,6 +703,15 @@ void apply_environment(const gameplay::EnvironmentComponent& component, render::
 // nearest `camera_position` become active. Requires up-to-date WorldTransforms.
 void apply_wind_sources(scene::Scene& scene, math::Vec3 camera_position, render::Environment& env);
 
+// The scene's first primary CameraComponent as a renderer camera, and its entity; nullopt when
+// there is none. Requires up-to-date WorldTransforms. XR places the headset's tracking space at
+// this camera (ADR-2421).
+struct PrimaryCamera {
+    ecs::Entity entity;
+    render::Camera3D camera;
+};
+[[nodiscard]] std::optional<PrimaryCamera> primary_camera(scene::Scene& scene);
+
 // Requires up-to-date WorldTransforms (call scene.update_transforms() first). Calls
 // renderer.begin() and submits everything; the caller then calls renderer.render().
 ExtractStats extract_scene(scene::Scene& scene, GpuAssetCache& assets, render::SceneRenderer& renderer,

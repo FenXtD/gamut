@@ -35,6 +35,14 @@ struct Fov {
 [[nodiscard]] render::Camera3D eye_camera(const Pose& eye, const Fov& fov, float z_near, float z_far,
                                           const math::Mat4& origin = math::Mat4{}) noexcept;
 
+// Where tracking space sits in the world for a game camera at `position` looking along
+// `forward`: that position, turned about +Y only (pitch and roll would tilt the player's horizon).
+// `gamut run --xr` puts the headset's local space at the scene's primary camera this way.
+[[nodiscard]] math::Mat4 rig_origin(math::Vec3 position, math::Vec3 forward) noexcept;
+// The desktop mirror of an eye: the eye's position and orientation with a symmetric `fov_y`, so
+// it fills a window of any aspect without stretching.
+[[nodiscard]] render::Camera3D mirror_camera(const render::Camera3D& eye, float fov_y) noexcept;
+
 // XrSessionState, in OpenXR order.
 enum class SessionState : std::uint8_t { Unknown, Idle, Ready, Synchronized, Visible, Focused, Stopping, LossPending, Exiting };
 [[nodiscard]] std::string_view session_state_name(SessionState s) noexcept;

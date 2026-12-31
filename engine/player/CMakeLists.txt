@@ -92,4 +92,4 @@ gamut_add_module(player
         src/mobile.cpp
         src/bake_lighting.cpp
         ${_notices_cpp}
-    DEPS GAMUT::Runtime GAMUT::Project GAMUT::Gameplay GAMUT::Script GAMUT::Platform GAMUT::Audio GAMUT::Net GAMUT::Plugin GAMUT::World)
+    DEPS GAMUT::Runtime GAMUT::Project GAMUT::Gameplay GAMUT::Script GAMUT::Platform GAMUT::Audio GAMUT::Net GAMUT::Plugin GAMUT::World GAMUT::Xr)

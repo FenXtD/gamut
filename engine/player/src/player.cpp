@@ -47,6 +47,7 @@
 #include "gamut/player/dev_console.hpp"
 #include "gamut/render/sprite_batch.hpp"
 #include "gamut/ui/ui.hpp"
+#include "gamut/xr/xr.hpp"
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
@@ -202,6 +203,12 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // OpenGL ES 3.0, whose window must then be created with SDL_WINDOW_OPENGL.
     rhi::DeviceDesc device_desc;
     device_desc.gles_fallback = true;
+    if (o.xr) { // ADR-2421: the device comes from the OpenXR runtime; never OpenGL ES
+        if (o.xr_space != "local" && o.xr_space != "stage") return make_error(ErrorCode::InvalidArgument, "xr space must be local or stage");
+        device_desc.gles_fallback = false;
+        device_desc.xr.enable = true;
+        device_desc.xr.application_name = proj->settings().name;
+    }
     auto created_device = rhi::Device::create(device_desc);
     if (!created_device) return std::move(created_device).error();
     // Owned through pointers: after a device loss they are replaced by new objects (ADR-0157).
@@ -265,6 +272,24 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     auto created_view = runtime::SceneView::create(*gpu, rhi::Format::RGBA8_UNORM, renderer_options);
     if (!created_view) return std::move(created_view).error();
     std::unique_ptr<runtime::SceneView> view = std::move(created_view).value();
+    // OpenXR (ADR-2421): a session and one SceneView per eye, built for the swapchain format, so
+    // each eye keeps its own temporal history (TAA, motion vectors).
+    std::unique_ptr<xr::Session> xr_session;
+    std::vector<std::unique_ptr<runtime::SceneView>> eye_views;
+    if (o.xr) {
+        xr::SessionDesc xd;
+        xd.space = o.xr_space == "stage" ? xr::ReferenceSpace::Stage : xr::ReferenceSpace::Local;
+        auto made = xr::Session::create(*dev, xd);
+        if (!made) return std::move(made).error();
+        xr_session = std::move(made).value();
+        for (int e = 0; e < 2; ++e) {
+            auto ev = runtime::SceneView::create(*gpu, xr_session->format(), renderer_options);
+            if (!ev) return std::move(ev).error();
+            eye_views.push_back(std::move(ev).value());
+        }
+    }
+    render::Camera3D xr_mirror;
+    bool xr_mirror_valid = false;
     const char* hdr_format = view->renderer().hdr_format() == rhi::Format::R11G11B10_FLOAT ? "R11G11B10F" : "RGBA16F";
     // The tier preset with the project's and the command line's overrides; also used when a
     // game's options screen switches tier at run time (graphics.set_quality, ADR-0404).
@@ -631,6 +656,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     }
     PlayerReport report;
     report.backend = dev->capabilities().driver_name;
+    if (xr_session) report.xr_system = xr_session->runtime_name() + ": " + xr_session->system_name();
     report.packaged = packaged;
     report.plugins_loaded = plugins.loaded_count();
     report.quality = std::string(render::quality_tier_name(*tier));
@@ -756,7 +782,8 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // the CPU and survive; only GPU objects are rebuilt. Recovery runs at the top of a frame, when
     // no command buffer of the lost device exists any more.
     const rhi::PresentMode present_mode = proj->settings().vsync ? rhi::PresentMode::VSync : rhi::PresentMode::Immediate;
-    std::uint32_t recoveries_left = o.device_recoveries;
+    // XR sessions hold swapchains of the device: a lost device ends the run instead (ADR-2421).
+    std::uint32_t recoveries_left = o.xr ? 0 : o.device_recoveries;
     bool device_lost = false;
     const auto recover_device = [&]() -> Status {
         const std::string reason = dev->lost_reason();
@@ -1317,6 +1344,60 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 break;
             }
         }
+        // OpenXR (ADR-2421): the headset's frame first. xrWaitFrame paces the loop to the display;
+        // each eye renders through its own SceneView into the runtime's swapchain image.
+        if (xr_session) {
+            if (!xr_session->poll_events()) {
+                GAMUT_LOG_INFO("player", "XR session ended");
+                break;
+            }
+            if (xr_session->running()) {
+                auto xf = xr_session->begin_frame();
+                if (!xf) {
+                    result = std::move(xf).error();
+                    break;
+                }
+                Status eyes_ok;
+                if (xf->should_render) {
+                    scene.update_transforms();
+                    const auto primary = runtime::primary_camera(scene);
+                    const render::Camera3D game_camera = primary ? primary->camera : render::Camera3D::look_at({6, 5, 8}, {0, 0.5f, 0});
+                    const math::Mat4 origin = xr::rig_origin(game_camera.position, game_camera.forward());
+                    runtime::SceneViewOptions eye_options;
+                    eye_options.draw_world = gameplay::graphics_settings(scene).draw_world;
+                    eye_options.draw_ui = false; // screen-space canvases have no place in a headset yet
+                    auto xcmd = dev->begin_commands();
+                    for (std::size_t e = 0; e < xf->eyes.size() && e < eye_views.size() && eyes_ok; ++e) {
+                        const xr::Eye& eye = xf->eyes[e];
+                        render::SceneRenderer& er = eye_views[e]->renderer();
+                        er.set_settings(view->renderer().settings());
+                        er.set_frame_time(dt);
+                        er.set_time(sim.time().time);
+                        const render::Camera3D cam = xr::eye_camera(eye.pose, eye.fov, game_camera.z_near, game_camera.z_far, origin);
+                        eye_options.camera_3d = &cam;
+                        if (auto r = eye_views[e]->render(xcmd, scene, cache, eye.target, eye.width, eye.height, eye_options); !r)
+                            eyes_ok = std::move(r).error();
+                        if (e == 0) {
+                            xr_mirror = xr::mirror_camera(cam, game_camera.fov_y);
+                            xr_mirror_valid = true;
+                        }
+                    }
+                    xcmd.submit(); // before end_frame releases the images to the compositor
+                }
+                if (!eyes_ok) {
+                    result = std::move(eyes_ok).error();
+                    break;
+                }
+                if (auto st = xr_session->end_frame(*xf); !st) {
+                    result = std::move(st).error();
+                    break;
+                }
+                report.xr_frames = xr_session->stats().frames_submitted;
+            } else {
+                // Not yet (or no longer) running: nothing paces the loop.
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
         // Nothing on screen to draw into (ADR-1525): the game keeps running at the paced rate.
         if (background_pacing && !activity.visible()) continue;
         auto cmd = dev->begin_commands();
@@ -1359,6 +1440,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                     (void)cvars.set(var->name(), std::format("{}", v), true);
         runtime::SceneViewOptions view_options;
         view_options.draw_world = gameplay::graphics_settings(scene).draw_world; // ADR-0404
+        if (xr_mirror_valid) view_options.camera_3d = &xr_mirror; // the window mirrors the left eye
         const bool draw_colliders = physics_debug && physics_debug->get_bool(), draw_navmesh = nav_debug && nav_debug->get_bool();
         const bool draw_ai = ai_debug && ai_debug->get_bool();
         if (draw_colliders || draw_navmesh || draw_ai) {

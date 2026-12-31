@@ -4,8 +4,10 @@
 #include "gamut/core/log.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
+#include <thread>
 #include <type_traits>
 
 #if defined(GAMUT_HAS_OPENXR)
@@ -30,6 +32,20 @@ render::Camera3D eye_camera(const Pose& eye, const Fov& fov, float z_near, float
     c.off_axis = Vec4(std::tan(fov.left), std::tan(fov.right), std::tan(fov.down), std::tan(fov.up));
     // The larger vertical half angle, so symmetric-frustum heuristics cover the whole eye.
     c.fov_y = 2.0f * std::max(std::fabs(fov.up), std::fabs(fov.down));
+    return c;
+}
+
+Mat4 rig_origin(Vec3 position, Vec3 forward) noexcept {
+    const float len = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+    // Straight up or down: no heading to keep, so tracking space faces the world's -Z.
+    const float yaw = len > 1e-5f ? std::atan2(-forward.x, -forward.z) : 0.0f;
+    return Mat4::trs(position, math::Quat::axis_angle({0, 1, 0}, yaw), {1, 1, 1});
+}
+
+render::Camera3D mirror_camera(const render::Camera3D& eye, float fov_y) noexcept {
+    render::Camera3D c = eye;
+    c.off_axis = {};
+    c.fov_y = fov_y;
     return c;
 }
 
@@ -158,7 +174,8 @@ struct Session::Impl {
     }
 
     void destroy() {
-        if (session != XR_NULL_HANDLE && running) (void)xr.xrEndSession(session);
+        // xrEndSession is only valid once the runtime says Stopping (Session::~Session waits for
+        // that); xrDestroySession is valid in any state.
         running = false;
         for (auto& sc : swapchains) device->destroy_xr_swapchain(sc);
         swapchains.clear();
@@ -171,7 +188,15 @@ struct Session::Impl {
 
 Session::Session(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 Session::~Session() {
-    if (impl_) impl_->destroy();
+    if (!impl_) return;
+    // A clean exit: ask the runtime to stop and let it walk the session through Stopping (where
+    // poll_events ends it), for up to half a second; then destroy, which is valid in any state.
+    if (impl_->running) {
+        request_exit();
+        for (int i = 0; i < 50 && impl_->running && poll_events(); ++i)
+            if (impl_->running) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    impl_->destroy();
 }
 
 Result<std::unique_ptr<Session>> Session::create(rhi::Device& device, const SessionDesc& desc) {

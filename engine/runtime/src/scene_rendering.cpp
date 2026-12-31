@@ -2667,6 +2667,24 @@ void apply_irradiance_volumes(Scene& scene, GpuAssetCache& assets, render::Scene
 } // namespace
 
 
+std::optional<PrimaryCamera> primary_camera(Scene& scene) {
+    std::optional<PrimaryCamera> out;
+    scene.world().each<CameraComponent, WorldTransform>([&](ecs::Entity e, const CameraComponent& c, const WorldTransform& wt) {
+        if (out || !c.primary) return;
+        math::Vec3 pos, scale;
+        math::Quat rot;
+        math::decompose(wt.matrix, pos, rot, scale);
+        render::Camera3D camera = render::Camera3D::from_transform(pos, rot);
+        camera.fov_y = math::radians(c.fov_y_degrees);
+        // ADR-1553: an orthographic camera reaching the 3D path draws with a parallel projection.
+        camera.ortho_height = c.projection == CameraComponent::Projection::Orthographic ? std::max(c.ortho_height, 0.01f) : 0.0f;
+        camera.z_near = c.z_near;
+        camera.z_far = c.z_far;
+        out = PrimaryCamera{e, camera};
+    });
+    return out;
+}
+
 ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRenderer& renderer,
                            const SceneViewSettings& settings, const render::Camera3D* camera_override) {
     ExtractStats stats;
@@ -2677,23 +2695,12 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
     if (camera_override) {
         camera = *camera_override;
         stats.camera_found = true;
-    } else {
-        w.each<CameraComponent, WorldTransform>([&](ecs::Entity e, const CameraComponent& c, const WorldTransform& wt) {
-            if (stats.camera_found || !c.primary) return;
-            // A different primary camera is a cut (sequencer camera tracks, scripted switches) even
-            // when the two cameras are close: the renderer drops its temporal history.
-            renderer.set_camera_source(e.bits() + 1);
-            math::Vec3 pos, scale;
-            math::Quat rot;
-            math::decompose(wt.matrix, pos, rot, scale);
-            camera = render::Camera3D::from_transform(pos, rot);
-            camera.fov_y = math::radians(c.fov_y_degrees);
-            // ADR-1553: an orthographic camera reaching the 3D path draws with a parallel projection.
-            camera.ortho_height = c.projection == CameraComponent::Projection::Orthographic ? std::max(c.ortho_height, 0.01f) : 0.0f;
-            camera.z_near = c.z_near;
-            camera.z_far = c.z_far;
-            stats.camera_found = true;
-        });
+    } else if (auto primary = primary_camera(scene)) {
+        // A different primary camera is a cut (sequencer camera tracks, scripted switches) even
+        // when the two cameras are close: the renderer drops its temporal history.
+        renderer.set_camera_source(primary->entity.bits() + 1);
+        camera = primary->camera;
+        stats.camera_found = true;
     }
 
     render::DirectionalLight sun;

@@ -19908,3 +19908,15 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Consequences.** A ground-truth image is one menu item away, next to the lit view. Each sample is a full-resolution dispatch that waits for the GPU, so on a software rasteriser the editor becomes slow while the view is on. Every undoable edit re-gathers the whole scene (there is no BVH refit), and the selection, gizmos and icons are hidden while tracing.
 
 **Evidence (local, Release, GCC, 2-core sandbox).** `gamut_editor_tests -tc="*Path Traced*"` on llvmpipe (Vulkan): a new 3D project in a 320 x 180 viewport accumulates one sample per frame, shows a lit image that differs from the rasterised frame, restarts on a camera turn, re-gathers after adding a cube and frees the tracer when turned off. View-mode, command palette and Quad View tests still pass (6 cases, 201 assertions).
+### ADR-2432: `gamut run --xr` plays a project in an OpenXR headset
+
+**Context.** ADR-2421 gave Gamut OpenXR sessions and stereo eye cameras, but only C++ code could use them: a game could not be played in a headset. The Player already owns the frame loop, simulation and SceneView, so the headset belongs there.
+
+**Decision.**
+- `PlayerOptions::xr` (`gamut run --xr`, `--xr-space local|stage`) creates the device with `DeviceDesc::xr` (no OpenGL ES fallback), an `xr::Session` and one `runtime::SceneView` per eye built for the swapchain format. Each eye has its own renderer, so TAA and motion vectors keep a history per eye; the eye renderers copy the main view's settings every frame (quality tier, dynamic resolution and script changes carry over).
+- Tracking space sits at the scene's primary camera, turned to its heading only (`xr::rig_origin`): pitch or roll of a game camera would tilt the player's horizon. `runtime::primary_camera` is the same lookup `extract_scene` uses, so the headset and the window agree on which camera is active.
+- Each loop iteration polls the session and, while it runs, calls `begin_frame` (xrWaitFrame paces the game to the display), renders both eyes on their own command buffer, submits it and calls `end_frame`; when the runtime says not to render an empty frame is still ended. The window mirrors the left eye with a symmetric projection (`xr::mirror_camera`) and keeps the screen-space UI; the eyes draw no UI.
+- A lost device ends an XR run instead of recovering (the session's swapchains belong to the device), and the session ends cleanly: `~Session` requests exit and waits up to half a second for Stopping before destroying.
+- `PlayerReport::xr_frames` / `xr_system` and the `xr:` line of `gamut run` report what reached the headset; CI's SDL preview lane runs `gamut run --xr --frames 10` on a new project against Monado's simulated headset and fails unless frames were submitted.
+
+**Consequences.** A project made with `gamut new` plays in a headset with no changes, verified on Monado's simulated HMD (local and stage spaces). Three scene extractions run per frame (window and both eyes). Still missing: controllers and hands (OpenXR actions), XR scripting, Studio play-in-headset, world-space UI, multiview, a real headset.
