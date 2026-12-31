@@ -87,6 +87,7 @@ or camera; Low = minor or edge case):
 | D5 | Behind moving objects the 3x3 farthest-depth disocclusion footprint finds background beside the object's trailing edge and keeps its history: a striped trail along the whole path on high-contrast backgrounds | High | tracked `ghost_mae` 29.1 / 46.8, `ghost_energy` 0.24 / 0.41 | Reduced; residual in "Remaining" |
 | D9 | Under slow camera motion every frame resamples the history at a fractional offset; the filter's loss at Nyquist compounds and fine texture settles towards grey inside the clip box | Medium | dolly `dolly_mae` 7.57 at High vs 4.57 without TAA (near band 22.5 vs 12) | Reduced |
 | D10 | Standard depth (1 at the far plane) in a 32-bit float buffer with a 0.1 m near plane: float precision is spent near the camera, so a layer 1 cm in front of a surface (road, decal, poster) is lost at a few hundred metres | Medium (open worlds, decals) | `depth_precision/coplanar_1cm` `fight_250m` 1.0 (every pixel shows the back layer) at Medium and High; 25 m and 100 m clean; 450 m correct only by draw-order tie | Fixed behind a setting (ADR-1652): `SceneRendererOptions::reversed_z` / `gamut run --depth reversed`; `coplanar_1cm_reversed_z` `fight_*` 0 at 25-450 m on lavapipe (High, Low); off by default until validated on hardware |
+| D11 | A scope or aim-down-sights zoom snap (field of view past 1.5x in one frame) counted as a camera cut, so the zoomed image restarted with no history: an aliased, shimmering first second of every scope-in | Medium (shooters) | `zoom/snap_cut` 60 to 20 degrees: `zoom_mae_f0` 8.52, `f7` 3.90, zoomed `flicker_p99` 4.97 (High); 20.33, 15.10, 8.10 (Low@0.5) | Fixed (ADR-1654): `snap` 7.65, 3.29, 3.43 (High); 16.93, 12.12, 4.44 (Low@0.5) |
 
 Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan stair-stepping, reflections of moving objects, glass and rain residue at low presets.
 
@@ -96,7 +97,8 @@ Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan sta
 
 - `RenderSettings::taa_cut_detection` (default on) resets history when the projection switches between
   perspective and orthographic, the camera moves more than `taa_cut_distance` (10 m) or turns more than
-  `taa_cut_angle` (60 degrees) in one frame, or the field of view / ortho height changes by more than 1.5x.
+  `taa_cut_angle` (60 degrees) in one frame, or the field of view / ortho height changes by more than 1.5x
+  while the camera also moves or turns (a zoom in place keeps its history since D11, ADR-1654).
 - `SceneRenderer::set_camera_source(id)`: a change of source id is a cut. The runtime passes the primary camera
   entity, so switching cameras in a game or sequence is a cut without game code. `SceneStats::camera_cut` reports it.
 - Result: `cut_camera_source` leaks 0.000 at every configuration (bit-identical to an explicit reset);
@@ -161,6 +163,16 @@ the same. Resampling at a half-texel offset passes nothing at Nyquist, and the l
 weight now rises towards `taa_resample_weight` (0.5) with the filter's Nyquist attenuation at the pixel's offset:
 `dolly_mae` 7.57 to 5.31, fence `pan_error_step_p99` 169 to 147. `ground_resample_legacy` is measured in the same
 run.
+
+### D11: zoom snaps
+
+A field-of-view change past 1.5x with the camera in place (within 2 cm and 2 degrees) no longer resets history
+(`RenderSettings::taa_zoom_history`, default on). The reprojection matrix already maps the history through both
+projections; the magnified history is anti-aliased where a fresh start aliases. The current-frame weight restarts at
+1/2 and decays as 1/(n+2), as after a render-resolution rise (ADR-1292), so the softer magnified history clears in a
+few frames. Keeping the history without the ramp (`snap_keep_history`) was better than the cut on the first frame but
+worse by frame 7 (High `zoom_mae_f7` 4.46). With a move or a turn as well, a zoom change is still a cut. At High,
+`converged_mae` (frame 23) reads 3.00 against the cut's 2.80, which is within the jitter-phase noise of one frame.
 
 ### Tried and rejected
 

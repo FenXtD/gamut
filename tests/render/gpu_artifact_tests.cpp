@@ -11,6 +11,8 @@
 #include "gpu_fixture.hpp"
 
 #include <array>
+#include <algorithm>
+#include <string>
 #include <cmath>
 #include <cstdlib>
 #include <map>
@@ -546,6 +548,77 @@ TEST_CASE("gpu artifacts: history after camera cuts") {
                 CHECK(m["leak_f1"] < 0.5);
             }
         }
+    }
+}
+
+// --- Zoom -----------------------------------------------------------------------------------------
+// A scope or aim-down-sights snap (60 to 20 degrees in one frame) and a smooth zoom over the same
+// range: how far from the supersampled reference the frames after the change are, and how much
+// the zoomed, still image then shimmers. The snap is past the cut detector's 1.5x field-of-view
+// threshold, so the default path starts history afresh; `snap_keep_history` turns detection off.
+TEST_CASE("gpu artifacts: zoom snaps and smooth zooms") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Assets a;
+    const SubmitFn scene = [&](SceneRenderer& sr, int) {
+        submit_backdrop(sr, a, a.fine_checker, -1.5f);
+        submit_fence(sr, a);
+    };
+    const auto at_fov = [](float degrees) {
+        View v = front_view();
+        v.camera.fov_y = math::radians(degrees);
+        return v;
+    };
+    for (const Config& c : configs()) {
+        // ADR-1654: the default keeps the history with the weight ramp; `snap_cut` is the cut it
+        // replaced and `snap_keep_history` keeps it without the ramp (cut detection off).
+        std::map<std::string, double> cut_f0;
+        bool taa = false;
+        for (const int mode : {0, 1, 2}) {
+            Rig rig(c, W, H, [&](RenderSettings& s) {
+                plain_settings(s);
+                s.taa_cut_detection = mode != 2;
+                s.taa_zoom_history = mode == 0;
+            });
+            (void)rig.run(24, [&](int) { return at_fov(60.0f); }, scene);
+            taa = rig.path_stats()["path.taa"] > 0.0;
+            std::vector<Frame> after;
+            for (int f = 0; f < 24; ++f) {
+                after.push_back(rig.step(at_fov(20.0f), scene, 24 + f));
+                if (f == 0 && taa) CHECK(rig.renderer().stats().camera_cut == (mode == 1));
+            }
+            const Frame ref = rig.reference(at_fov(20.0f), scene, 24);
+            const Mask all = full_mask(ref);
+            auto m = base_metrics(rig);
+            for (const int f : {0, 1, 3, 7}) m["zoom_mae_f" + std::to_string(f)] = mae(after[static_cast<std::size_t>(f)], ref, all);
+            m["converged_mae"] = mae(after.back(), ref, all);
+            const std::vector<Frame> settled(after.begin() + 8, after.end());
+            const Flicker fl = flicker(settled, all);
+            m["zoomed_flicker_mean"] = fl.mean;
+            m["zoomed_flicker_p99"] = fl.p99;
+            const char* name = mode == 0 ? "snap" : mode == 1 ? "snap_cut" : "snap_keep_history";
+            save_strip(c.name() + "_zoom_" + name, {&after[0], &after[1], &after[7], &ref});
+            cut_f0[name] = m["zoom_mae_f0"];
+            record({"zoom", name, c, m});
+        }
+        if (taa) CHECK(cut_f0["snap"] <= cut_f0["snap_cut"]);
+        // Smooth zoom: 60 to 20 degrees over 16 frames (geometric steps of 7%), then held.
+        Rig rig(c, W, H, plain_settings);
+        const auto view = [&](int f) {
+            const float t = std::clamp(static_cast<float>(f - 16) / 16.0f, 0.0f, 1.0f);
+            return at_fov(60.0f * std::pow(20.0f / 60.0f, t));
+        };
+        const Sequence s = run_with_reference(rig, 40, 16, view, scene);
+        auto m = base_metrics(rig);
+        const std::vector<Frame> zoom_out(s.out.begin(), s.out.begin() + 16), zoom_ref(s.ref.begin(), s.ref.begin() + 16);
+        std::vector<Mask> masks(zoom_ref.size(), full_mask(s.ref.front()));
+        const Flicker ef = error_flicker(zoom_out, zoom_ref, masks);
+        m["zoom_mae"] = ef.mean;
+        m["zoom_error_step"] = ef.mean_step;
+        m["held_mae_f0"] = mae(s.out[16], s.ref[16], masks[0]);
+        m["held_mae_f7"] = mae(s.out[23], s.ref[23], masks[0]);
+        save_strip(c.name() + "_zoom_smooth", {&s.out[8], &s.out[16], &s.ref[16]});
+        record({"zoom", "smooth", c, m});
+        CHECK(m["zoom_mae"] < 60.0);
     }
 }
 

@@ -3720,7 +3720,18 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 cut = true;
             const float a = camera_.orthographic() ? camera_.ortho_height : camera_.fov_y;
             const float b = p.orthographic() ? p.ortho_height : p.fov_y;
-            if (a > 0.0f && b > 0.0f && std::max(a, b) > 1.5f * std::min(a, b)) cut = true;
+            if (a > 0.0f && b > 0.0f && std::max(a, b) > 1.5f * std::min(a, b)) {
+                // ADR-1654: a zoom snap in place (a scope) keeps the history with the weight ramp;
+                // with a move or a turn as well it is a cut. 2 cm and 2 degrees allow for sway.
+                const bool in_place = !cut && length(camera_.position - p.position) < 0.02f &&
+                                      dot(normalize(camera_.forward()), normalize(p.forward())) > 0.99939f;
+                if (S.taa_zoom_history && in_place) {
+                    taa_zoom_recover_ = true;
+                    stats_.taa_zoom_kept = true;
+                } else {
+                    cut = true;
+                }
+            }
             if (cut) {
                 reset_history();
                 reactive_valid_[0] = reactive_valid_[1] = false;
@@ -7391,6 +7402,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         // from earlier jitter positions (ADR-0142: 2.0 measured best, also under camera motion).
         // ADR-1292: a rise in render resolution restarts the current-frame weight at 1/2 (1/(n+2)).
         if (have_prev && (rw > taa_prev_rw_ || rh > taa_prev_rh_) && taa_prev_rw_ > 0) taa_rescale_age_ = 0;
+        if (have_prev && taa_zoom_recover_) taa_rescale_age_ = 0; // ADR-1654: the history was magnified
+        taa_zoom_recover_ = false;
         taa_prev_rw_ = rw;
         taa_prev_rh_ = rh;
         float blend = S.taa_blend;

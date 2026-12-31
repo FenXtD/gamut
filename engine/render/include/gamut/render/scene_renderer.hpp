@@ -949,6 +949,12 @@ struct RenderSettings {
     // No gameplay camera turns 60 degrees in one frame; a cinematic cut or a teleport does, and its
     // first frames otherwise blend with the previous shot. 0 disables a criterion.
     bool taa_cut_detection{true};
+    // ADR-1654: a field-of-view (or ortho height) change past 1.5x with the camera otherwise still in
+    // place (a scope or aim-down-sights snap) keeps the history instead of cutting: reprojection
+    // already maps it through both projections, and the magnified history is anti-aliased where a
+    // fresh start aliases. The current-frame weight restarts at 1/2 as after a resolution rise
+    // (ADR-1292), so the softer history clears in a few frames. false: such a snap is a cut.
+    bool taa_zoom_history{true};
     // ADR-1291: background pixels beside a moving object that took its (dilated) motion vector are
     // dropped the next frame when that motion exceeds this many history pixels per frame: their
     // history came from another part of the background and otherwise lingers as a stripe trail
@@ -1181,6 +1187,7 @@ struct SceneStats {
     bool taa{false};                   // TAA resolved this frame
     bool taa_by_scale{false};          // ... because the render scale fell below taa_below_scale (ADR-0188)
     bool taa_rescale_recovery{false};  // ... with a raised current weight after the resolution rose (ADR-1292)
+    bool taa_zoom_kept{false};         // a zoom snap kept the TAA history this frame (ADR-1654)
     bool opaque_ssr{false};            // ADR-0199: opaque surfaces traced screen-space reflections
     bool ssgi{false};                  // ADR-0564: unlightmapped surfaces gathered screen-space diffuse GI
     bool ssr_history_capture{false};   // ADR-0250: without TAA, a pass kept last frame's colour and depth for SSR
@@ -1834,6 +1841,7 @@ private:
     // ADR-1292: render size of the last TAA frame and frames since the render resolution rose.
     std::uint32_t taa_prev_rw_{0}, taa_prev_rh_{0};
     std::uint32_t taa_rescale_age_{~0u};
+    bool taa_zoom_recover_{false}; // ADR-1654: a zoom snap kept the history; restart the weight ramp
     // Camera-cut detection (taa_cut_*): the previous frame's camera, valid after the first render.
     Camera3D cut_prev_camera_{};
     bool cut_prev_valid_{false};

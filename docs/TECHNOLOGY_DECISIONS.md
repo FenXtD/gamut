@@ -18720,6 +18720,21 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 **Consequences:** The cut costs microseconds instead of a third of a millisecond per draw, so the second, view-culled cut of ADR-0704 is nearly free and many virtual-geometry instances no longer add up to milliseconds. The tree adds about 2.4% to a hierarchy's memory (68-byte nodes, about one per three clusters, plus one index per cluster) and costs about 7 ms to build at load time for 25,122 clusters (a 1M-triangle UV sphere, same machine). `ClusterSelectionStats::tested` and `frustum_culled` now count only the clusters in the leaves reached. The cut still runs on the CPU, one draw at a time.
 
 
+### ADR-1654: Zoom snaps keep TAA history
+
+**Status:** Accepted
+
+**Context:** Camera-cut detection (docs/RENDERING_ARTIFACTS.md D1) treated a field-of-view or ortho-height change past 1.5x in one frame as a cut and discarded the TAA history. In a shooter that is every scope or aim-down-sights snap: the zoomed view, where the player looks closely at distant detail, starts with an aliased frame and shimmers while history rebuilds. Shimmer on distant detail after zooming is a frequent complaint about TAA-based engines. A new artifact case, `zoom`, measures a 60 to 20 degree snap of the fence-and-checker scene against the supersampled reference: with the cut, `zoom_mae_f0` 8.52, `f7` 3.90 and zoomed `flicker_p99` 4.97 at High, and 20.33, 15.10 and 8.10 at Low with half-resolution TAAU.
+
+**Decision:** `RenderSettings::taa_zoom_history` (default on): a field-of-view change past 1.5x with the camera within 2 cm and 2 degrees of the previous frame keeps the history, and the current-frame weight restarts at 1/2 and decays as 1/(n+2) to `taa_blend`, as after a render-resolution rise (ADR-1292). The TAA reprojection already maps history through the previous and current projections, so no other change is needed. A zoom together with a move or turn is still a cut. `SceneStats::taa_zoom_kept` reports the frame.
+
+**Alternatives considered:** Keeping the history without the weight ramp (cut detection off): first frame 8.12, but the blurred magnified history lingers (`f7` 4.46 at High). Removing the field-of-view criterion entirely: a cinematic cut can change only the lens, so a move or turn still cuts. Raising the weight in proportion to the magnification per pixel: the same result for a uniform zoom with a shader change.
+
+**Evidence:** tests/render/gpu_artifact_tests.cpp "zoom snaps and smooth zooms" (lavapipe, 2026-12-31). High: `snap` `zoom_mae_f0` 7.65, `f1` 5.58, `f3` 5.97, `f7` 3.29, zoomed `flicker_mean` 1.41 and `flicker_p99` 3.43, against `snap_cut` 8.52, 7.15, 7.11, 3.90, 1.66 and 4.97. Low@0.5: 16.93, 15.40, 13.29, 12.12, 1.75 and 4.44, against 20.33, 19.33, 17.59, 15.10, 2.41 and 8.10. `converged_mae` at frame 23 is 3.00 against 2.80 at High (one frame's jitter phase) and 10.75 against 11.14 at Low@0.5. The case checks that the snap reports no cut and that its first frame is no worse than the cut's. A smooth zoom over 16 frames (no cut either way) is recorded as `zoom/smooth` for later work: `zoom_mae` 7.40 at High, 10.10 at Low@0.5. The camera-cut case passes unchanged, as do all 137 `gamut_render_tests` cases.
+
+**Consequences:** Scope-ins look settled from the first frame instead of shimmering for about a third of a second. A game that changes only the field of view on a real cut, with the camera in the same place, should call `reset_history()` or change the camera source.
+
+
 ### ADR-1653: Asynchronous surface shader pipelines
 
 **Status:** Accepted
