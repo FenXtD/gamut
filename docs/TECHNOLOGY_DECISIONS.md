@@ -30,8 +30,8 @@ The full list of pinned dependencies is printed by `python3 tools/deps/gamut_dep
 ## ADR-0001: C++20 dependency-light foundation
 Accepted for bootstrap. Standard-library-only core gives CI a reliable baseline. Revisit C++23 only after compiler/platform validation.
 
-## ADR-0002: Main-branch delivery
-Accepted by owner. Commit coherent verified increments directly to main; keep commits small, preserve history and never force-push.
+## ADR-0002: Main-branch delivery (superseded by ADR-1937)
+Historical decision accepted by the owner during the single-contributor phase. It permitted coherent verified commits directly to main. Superseded on 2026-12-31 by ADR-1937: normal development now uses isolated short-lived task branches and pull-request-gated integration. This entry is retained for historical context; it no longer governs the repository workflow.
 
 ## ADR-0003: Graphics backend (accepted 2026-11-16)
 **Problem.** Gamut needs real 2D/3D rendering on Windows, Linux, macOS, Android and iOS now, without a multi-year investment in three native backends before any game can render, and without becoming a wrapper around another engine.
@@ -19201,3 +19201,20 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 
 **Consequences:** The review renderer's skin scattering still shifts the wrap toward red, so strongly coloured skins look a little warm at the terminator.
 
+
+
+## ADR-1937: Branch-isolated development and autonomous agent orchestration (accepted 2026-12-31)
+
+**Problem.** Direct-to-main development was workable during the repository's single-contributor phase, but it is unsafe as multiple human contributors and parallel autonomous agents work concurrently. Shared working trees and unreviewed pushes can cause lost work, incompatible interfaces, duplicated implementations, regressions and an unstable integration branch.
+
+**Decision.** Retire direct-to-main as the normal development path. Every normal change uses a short-lived task branch and a pull request targeting main. Each concurrently editing agent receives its own branch and isolated worktree or clone. The branch owner commits and pushes only that branch. Integration occurs through PR review and required CI checks. Do not force-push or rewrite published history. The repository maintainer retains final approval and merge authority.
+
+**Agent hierarchy.** A designated Principal Engineering Director is the highest coordinating agent among automated agents and is accountable for the whole-engine assessment, competitive research, work prioritisation, delegation, subordinate review and integration quality. The maximum team is eight active agents total: the Director plus at most seven subordinate agents. The limit is a ceiling, not a target. The Director cannot override the maintainer or modify the repository's Finished maturity labels.
+
+**Engineering mandate.** The Director continuously compares Gamut against Unreal Engine, Unity and Godot using current, cited technical evidence; assesses implementation, integration, validation and production readiness separately; maintains a prioritised gap backlog; and reallocates agents when a subsystem meets its documented acceptance criteria. A feature is not considered industry-standard merely because an agent says it is complete or a unit test passes. Completion requires relevant end-to-end workflows, tests, integration, performance evidence, independent review and documented limitations.
+
+**Alternatives considered.** (1) Continue direct commits to main: rejected because concurrent writers cannot safely coordinate through a single mutable checkout and unreviewed commits. (2) Use permanent feature branches: rejected because they drift and create long-lived integration debt. (3) Use one short-lived branch per coherent task with PR review: accepted because it isolates work, exposes diffs and evidence, allows CI to validate changes before integration and keeps main as the canonical integration branch.
+
+**Consequences.** PRs and branch cleanup add process overhead, but they provide an auditable integration boundary and allow independent agents to work concurrently without sharing mutable state. CI and commit-attribution workflows already run for pull requests; maintainers must configure an active GitHub ruleset for main to require PRs and status checks, block force pushes/deletion and restrict bypass permissions. Written instructions alone do not enforce GitHub repository settings.
+
+**Supersession.** This decision supersedes the delivery rule in ADR-0002. The historical entry remains as a record of the former policy.

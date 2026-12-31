@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Engineering workflow: contributors and autonomous agents now work on isolated short-lived branches and integrate through reviewed pull requests; one Principal Engineering Director may coordinate up to seven subordinate agents (eight agents total), with evidence-based engine-wide assessment and completion gates (ADR-1937).
+
 - Studio: the Hair panel imports an Alembic groom (`.abc`) onto the selected hair and fits the procedural head to its scalp, in one undo step (ADR-1936).
 - Groom: `gamut groom-import` converts Alembic (Ogawa) grooms from Maya XGen, Houdini, Ornatrix or Yeti into `.vgroom`. It reads curves under Xforms with Unreal's `groom_guide`, `groom_group_id`, `groom_width` and `groom_color`, and needs no Alembic dependency (ADR-1935).
 - Studio: "Save groom" in the Hair panel now saves hair grown on a character mesh. It writes the groom the viewport grew, in mesh space, so the file rebinds on that mesh and can be rigged and keyed (ADR-1934).

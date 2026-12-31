@@ -7,11 +7,13 @@ all.
 
 Before you change anything, skim the [architecture](docs/ARCHITECTURE.md)
 and the decision records ([TECHNOLOGY_DECISIONS.md](docs/TECHNOLOGY_DECISIONS.md)) for the area you
-are touching. Then read the code on `main`. Extend or replace what is there instead of adding a
-second implementation next to it; the engine already has enough of those in its past.
+are touching. Fetch and read the latest main, then create a short-lived task branch before editing.
+Extend or replace what is there instead of adding a second implementation next to it; the engine
+already has enough of those in its past.
 
 Good changes are small vertical slices: the runtime part, serialisation, the Studio UI, scripting
-access, tests and docs, together in one go.
+access, tests and docs, together in one go. Each independent contributor or agent uses its own
+branch and isolated worktree; see [Agent orchestration](docs/AGENT_ORCHESTRATION.md).
 
 Not sure where to start? Docs fixes are always welcome, and so are bug reports with steps that
 reproduce the problem. Questions go to [Discussions](https://github.com/FenXtD/gamut/discussions).
@@ -63,7 +65,7 @@ Suppress a clang-tidy finding only with `// NOLINT(check-name): reason` on the l
 
 ## Updating GitHub Actions
 
-Changes land directly on `main`, so automated update pull requests (Dependabot) are not used. Review the action versions in `.github/workflows/` by hand when GitHub announces a runtime deprecation, and verify the bump in a CI run.
+Workflow and dependency updates follow the same branch-and-PR process as engine changes. Review action versions in .github/workflows/ when GitHub announces a runtime deprecation, and verify every update in a CI run. Do not bypass review for generated or automated update changes.
 
 ## Adding a dependency
 
@@ -89,24 +91,59 @@ C++20; RAII and explicit ownership; no hidden global mutable state; return `Resu
 
 ## Commits
 
-Use focused Conventional Commits, e.g. `feat(physics): add hinge motors`, `fix(assets): reject overflowing accessors`, `test(net): cover reconnect`, `docs: update platform matrix`. Each commit must build and pass the tests it touches. After a verified unit of work, add a CHANGELOG.md entry, and update docs/KNOWN_LIMITATIONS.md if limits changed (remove a limitation once it is gone). Commits go directly to `main`.
+Use focused Conventional Commits, e.g. feat(physics): add hinge motors, fix(assets): reject
+overflowing accessors, test(net): cover reconnect or docs: update platform matrix. Each commit must
+build and pass the tests it touches. Commit coherent checkpoints on your task branch; do not commit
+directly to main. After a verified user-visible unit of work, add a CHANGELOG.md entry and cite its
+ADR. Update docs/KNOWN_LIMITATIONS.md when actual limitations change, respecting the
+Finished-subsystem freeze below.
 
-User-visible changes also add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md). Cite the ADR in that line; CTest `gamut_docs_lint` (`python3 tools/lint/check_docs.py`) fails when a new ADR is not cited in CHANGELOG.md or a new `engine/` module is missing from the ARCHITECTURE.md module map. Releases are cut by tagging `vX.Y.Z`; see [docs/RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md).
+User-visible changes also add a line under ## [Unreleased] in CHANGELOG.md. CTest
+gamut_docs_lint (python3 tools/lint/check_docs.py) verifies that every tracked ADR is cited in
+CHANGELOG.md and that every new engine/ module appears in the ARCHITECTURE.md module map. Releases
+are cut by tagging vX.Y.Z; see docs/RELEASE_PROCESS.md.
 
-## Branches
+## Branches and pull requests
 
-- `main` is the only long-lived branch. Normal development lands on `main` after `git pull --rebase`.
-- Please don't push feature, WIP, results or temporary branches to this repository. If you need to
-  hand work over for review, a patch, an Actions artifact, an issue or a comment works better.
-- Pull requests from forks are welcome. Pull requests from new branches in this repository need the
-  maintainer's go-ahead first.
-- Everyone works on `main`. The former side branches (`studio-next`, `feat/embodiment`,
-  `systems-excellence`) were merged into `main` on 2026-12-27 (their ADRs renumbered 1307-1311) and
-  get no new work.
-- Pre-release builds come from `main` too: Actions -> "Gamut pre-release" -> Run workflow
-  (docs/RELEASE_PROCESS.md, ADR-1303). A `prerelease/**` branch also triggers it, for the
-  maintainer only. `ci.yml` runs on `main` and on pull requests.
-- Release tags are fine. Never force-push or delete `main`, and don't rewrite published history.
+- main is the sole long-lived integration branch. It is not an agent workspace.
+- All normal changes, including documentation, dependency updates, agent work and fixes, must be
+  developed on a short-lived branch and submitted through a pull request targeting main. This
+  supersedes the direct-to-main delivery policy recorded in ADR-0002; see ADR-1937.
+- Never commit or push directly to main during normal development. Emergency recovery is the only
+  exception and must be explicitly authorised by the repository owner and documented afterwards.
+- Use one branch per coherent task and one isolated Git worktree or clone per agent that edits files.
+  Suggested names: feat/<topic>, fix/<topic>, perf/<topic>, docs/<topic>, or agent/<role>/<topic>.
+  Do not share a branch between concurrently active agents.
+- Start from current main: git fetch origin, git switch main, git pull --ff-only origin main, then
+  git switch -c <branch-name>.
+- Push only your task branch with git push -u origin HEAD. Open a focused PR to main; include the
+  problem, design, changed areas, compatibility risks, tests, benchmark conditions and known
+  limitations. Link relevant issues and ADRs.
+- Keep PRs reviewable. Split unrelated work. A principal agent may coordinate and review subordinate
+  PRs, but the repository maintainer retains final approval and merge authority.
+- Before updating an open PR, fetch the latest main and reconcile the branch. Prefer a normal merge
+  from main or additional commits after publication; do not rewrite published history or force-push.
+- Do not bypass failed or pending checks. Fix failures or document a genuine infrastructure blocker
+  and obtain maintainer direction before merging.
+- Delete short-lived branches after their PR is merged. Never delete or force-push main.
+- Release and pre-release builds continue to come from main as described in docs/RELEASE_PROCESS.md.
+  ci.yml and the commit-attribution workflow run on pull requests.
+
+## Main-branch enforcement
+
+This written policy does not technically prevent a direct push by itself. The repository maintainer
+should configure and verify an active GitHub branch ruleset for main that:
+
+- Requires a pull request before merging.
+- Requires the Commit attribution check and the relevant Gamut CI build/test checks to pass.
+- Blocks force pushes and deletion of main.
+- Requires PR conversations to be resolved before merging.
+- Restricts bypass permissions to explicitly trusted maintainers; agents should not receive bypass
+  permission.
+
+Choose an approval requirement that fits the actual maintainer team. Regardless of the configured
+approval count, the maintainer must inspect the PR diff and validation evidence before merging.
+Verify these settings in GitHub repository settings; do not assume documentation alone enforces them.
 
 ## Commit authorship
 

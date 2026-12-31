@@ -1,23 +1,46 @@
 ## What changed
 
-<!-- The user-facing or developer-facing change, in a sentence or two. Link the issue if there is one. -->
+<!-- State the outcome and the user/developer workflow affected. Link the issue and ADR, if applicable. -->
 
-## Why
+## Why and design
 
-<!-- The problem it solves. Link the issue or ADR. -->
+<!-- Explain the problem, the chosen approach, alternatives considered and important trade-offs. -->
 
-## How you checked it
+## Scope and ownership
 
-- [ ] `cmake --preset dev && cmake --build --preset dev && ctest --preset dev` passes with `-Werror`.
-- [ ] GPU changes: `gamut_gpu_tests` pass on Vulkan (lavapipe) and on GLES (`GAMUT_GPU_DRIVER=gles`).
-- [ ] Shader changes: `python3 tools/shaders/compile_shaders.py --check` is clean.
-- [ ] Dependency changes: `python3 tools/deps/gamut_deps.py check` is clean and docs/THIRD_PARTY_AND_LICENSES.md is updated.
-- [ ] New or updated tests, including the error and fallback paths.
-- [ ] docs/KNOWN_LIMITATIONS.md and CHANGELOG.md updated where behaviour changed; an ADR for architectural changes.
+- Subsystem(s):
+- Implementation owner:
+- Independent reviewer/tester (if applicable):
+- Related issue(s) / ADR(s):
 
-## Compatibility
+## Validation evidence
 
-- [ ] No change to file formats, the network protocol, the script API or the plugin ABI.
-- [ ] Or: the change is versioned, described below and covered by tests.
+- [ ] Relevant unit and integration tests pass.
+- [ ] Full or targeted build/test commands and results are recorded below.
+- [ ] Failure, boundary and fallback paths are covered where relevant.
+- [ ] GPU changes: relevant Vulkan/lavapipe and GLES tests run where supported.
+- [ ] Shader changes: python3 tools/shaders/compile_shaders.py --check is clean.
+- [ ] Dependency changes: python3 tools/deps/gamut_deps.py check is clean and licence records are updated.
+- [ ] Static analysis, sanitizers or fuzzing run where the change warrants them.
+- [ ] Performance claims include hardware, OS, driver, build configuration, workload and before/after results.
+- [ ] Documentation, samples and known limitations are updated where behaviour changed.
 
-Notes:
+**Commands and results:**
+
+<!-- Include exact commands, pass/fail counts, skipped tests and reasons. Do not claim unrun checks. -->
+
+## Compatibility and risk
+
+- [ ] No change to project/scene/asset/save formats, network protocol, script API or plugin ABI.
+- [ ] Or: compatibility impact, versioning, migration and rollback are described below.
+- [ ] No unrelated changes or duplicate implementation introduced.
+- [ ] No frozen Finished-subsystem paths changed.
+
+**Risks, limitations and rollback notes:**
+
+## Integration checklist
+
+- [ ] Branch is based on current main.
+- [ ] PR targets main and contains one coherent objective.
+- [ ] Commit attribution check passes; no AI co-author or attribution trailers.
+- [ ] Required CI checks pass and all review conversations are resolved.
