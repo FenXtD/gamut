@@ -300,3 +300,67 @@ TEST_CASE("MIMIC residual: a wrong size is ignored and bad .gbody lines warn (AD
     CHECK(r.warnings.size() == 3); // residual.x, residual.99999999, residual.5
     CHECK(r.design.resolve().residual == r.design.raw.residual);
 }
+
+TEST_CASE("MIMIC conform: a body in another pose comes back with its pose and rest shape (ADR-2405)") {
+    mimic::Params truth = mimic::random(11).resolve();
+    truth.asymmetry = 0;
+    truth.height_cm = 172.0f;
+    const Body rest = mimic::generate(truth);
+    // Arms down by the sides, one knee bent, the head turned and the chest twisted.
+    std::vector<math::Quat> turns(rest.joints.size());
+    const auto turn = [&](std::string_view joint, math::Vec3 axis, float deg) {
+        for (std::size_t j = 0; j < rest.joints.size(); ++j)
+            if (rest.joints[j].name == joint) turns[j] = math::Quat::axis_angle(math::normalize(axis), deg * 0.01745329f);
+    };
+    turn("UpperArm.L", {0, 0, 1}, -40.0f);
+    turn("UpperArm.R", {0, 0, 1}, 40.0f);
+    turn("LowerArm.L", {1, 0, 0}, -25.0f);
+    turn("UpperLeg.R", {1, 0, 0}, -25.0f);
+    turn("LowerLeg.R", {1, 0, 0}, 35.0f);
+    turn("Head", {0, 1, 0}, 20.0f);
+    turn("Chest", {0, 1, 0}, 12.0f);
+    Body posed = rest;
+    std::vector<math::Vec3> nrm;
+    skin(rest, pose_from_turns(rest.joints, turns), posed.positions, nrm);
+    const mimic::ConformMesh scan = scan_of(posed, math::Quat{}, 1.0f, {0.3f, 0.0f, -0.2f});
+
+    mimic::ConformOptions o;
+    const mimic::ConformResult plain = mimic::conform(scan, {}, o);
+    o.pose = true;
+    const mimic::ConformResult r = mimic::conform(scan, {}, o);
+    INFO(r.error);
+    REQUIRE(plain.ok);
+    REQUIRE(r.ok);
+    for (const auto& s : r.stages) MESSAGE(std::string(s.name) << " vars " << s.variables << " rms " << s.rms_mm << " mm");
+    MESSAGE("A-pose fit " << plain.rms_mm << " mm, posed fit " << r.rms_mm << " mm in " << r.milliseconds << " ms, height "
+                          << r.params.height_cm << " cm");
+    REQUIRE(r.pose_turns.size() == rest.joints.size());
+    CHECK(plain.pose_turns.empty());
+    CHECK(r.rms_mm < 0.5f * plain.rms_mm);
+    CHECK(r.rms_mm < 4.0f);
+    CHECK(r.params.height_cm == doctest::Approx(172.0f).epsilon(0.02));
+
+    // The rest shape: the conformed character in its rest pose against the true rest body.
+    // Both at the true height, so the comparison is about shape, not the fit's scale.
+    mimic::Params q = r.params;
+    q.height_cm = truth.height_cm;
+    const Body fitted = mimic::generate(q);
+    const mimic::ConformMesh truth_rest = scan_of(mimic::generate(truth), math::Quat{}, 1.0f, {});
+    const float d = mimic::conform_distance_mm(truth_rest, fitted);
+    MESSAGE("rest shape distance " << d << " mm");
+    CHECK(d < 6.0f);
+
+    // The residual is measured on the posed body and carried back to the rest pose.
+    o.residual = true;
+    const mimic::ConformResult rr = mimic::conform(scan, {}, o);
+    REQUIRE(rr.ok);
+    MESSAGE("posed fit with residual " << rr.rms_mm << " mm");
+    CHECK(rr.rms_mm < r.rms_mm);
+    mimic::Params qr = rr.params;
+    qr.height_cm = truth.height_cm;
+    const float dr = mimic::conform_distance_mm(truth_rest, mimic::generate(qr));
+    MESSAGE("rest shape distance with residual " << dr << " mm");
+    // Measured 3.5 mm without and 6.5 mm with: the residual absorbs part of the pose error that
+    // is left (a known limit, ADR-2405). It must stay far below the A-pose fit's error.
+    CHECK(dr < 8.0f);
+}

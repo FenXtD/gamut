@@ -1,3 +1,19 @@
+### ADR-2404: Conform reads GLB, glTF, FBX and .blend files
+
+**Status:** Accepted (2026-12-31). Extends ADR-2402.
+
+**Context.** `gamut body --conform` read OBJ only (ADR-2402). Characters from other tools, including MetaHuman exports, usually come as FBX or GLB, and Blender users keep `.blend` files.
+
+**Decision.**
+- `assets::model_triangles(model)` turns an imported `CookedModel` into one triangle list in the rest pose. Node transforms apply to unskinned meshes. Skinned meshes keep their bind-pose positions, as glTF defines them. Morph targets are ignored. Meshes no node uses are taken as stored. Degenerate, out-of-range and non-finite triangles are dropped.
+- `gamut body --conform` picks the reader from the extension: `.glb` and `.gltf` through `import_gltf`, `.fbx` through `import_fbx` (ufbx), `.blend` through `import_blend` (needs Blender, ADR-1157), anything else through `mimic::read_obj`. Textures and LODs are not imported. The importers already convert to metres with Y up, and the unit guess and the automatic alignment still run.
+
+**Alternatives considered.** Converting with an external tool first (one more step for the user). Reading only the first mesh (characters are split per material, so a body would lose its head or hands). Posing skinned meshes with their animation's first frame (the bind pose is the rest shape the fit needs).
+
+**Consequences.** A character from Blender, Maya, Character Creator or a MetaHuman FBX export conforms in one command. Clothes, hair cards and eyes in the file are fitted as skin apart from what the trimming rejects. Pick a file with the body only for the best fit. Posed meshes are still out of scope (ADR-2401).
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `tests/assets/model_triangles_tests.cpp`: a parent-child node chain with rotation, translation and scale lands where expected, a skinned mesh keeps its bind pose, a mesh with no node is taken as stored, degenerate, non-finite and out-of-range triangles are dropped, and a model written as glTF and read back gives the same triangles. `tools/cli/main.cpp` was compiled syntax-only with the build's flags; the `gamut` binary was not built locally.
+
 # Technology Decisions
 
 Every architectural choice in Gamut, with the context, the alternatives and the evidence. The code
@@ -398,6 +414,43 @@ Selected: Apache-2.0 for original Gamut code. Third-party components retain thei
 **Evidence.** Three-level inheritance, propagation of parent edits through hot reload, rejected cycles/missing parents, and the editor's inherited/override markers.
 
 **Risks / revisit triggers.** Resolution reads each file in the chain per cache miss (cheap for small chains). Revisit if parents need to lock fields, if run-time instances from scripts are needed, or if load times grow with deep chains (cache resolved parents).
+
+### ADR-2405: Conform fits posed meshes
+
+**Status:** Accepted (2026-12-31). Extends ADR-2401 and ADR-2403.
+
+**Context.** ADR-2401 fitted shape only, so the mesh had to stand in A or T pose. Scans are often taken with arms down or in a relaxed stance, and characters from other tools come in their own pose. MetaHuman's conform has been pose-agnostic since 5.7.
+
+**Decision.**
+- `ConformOptions::pose` (Body region, off by default) adds `pose` stages. Their variables are rotation vectors on 18 joints (spine, chest, neck, head, both shoulders, upper and lower arms, hands, upper and lower legs and feet), as turns in rest world axes, whitened by 0.6 rad and kept within ±2.6 rad. They have a weak prior toward the rest pose.
+- The posed surface is the rest body skinned by `skin(body, pose_from_turns(...))`. A turn's Jacobian only re-skins the cached rest body (about a millisecond), while a shape variable regenerates it.
+- Stage order: pose three times, body, pose, body again, pose, then local, head and sculpt. Each pass re-measures the Jacobian, because the linear model holds only for small turns.
+- The shape comes back in MIMIC's rest pose. `ConformResult::pose_turns` holds the pose for `pose_from_turns`.
+- With the residual (ADR-2403), offsets are measured on the posed body and taken back to the rest pose exactly. Skinning is linear in the rest position for each vertex, so its 3×3 map, found by skinning unit offsets, is inverted.
+- `gamut body --conform-pose`.
+
+**Alternatives considered.** Fitting the pose to detected landmarks first (needs a landmark detector for meshes). Fitting all 60 joints (fingers and twist joints add many weakly constrained unknowns). Fitting a pose space such as SMPL's (not MIMIC's skeleton).
+
+**Consequences.** A scan or character in a natural standing pose becomes a rest-pose MIMIC character. Not covered: fingers, twist joints and the jaw stay at rest. Large pose gaps, such as sitting or crossed limbs, may fall into a wrong local minimum, since the fit starts from the rest pose. Skinning artefacts of the mesh's own pose (collapsed elbows, contact) are fitted as shape. With the residual on, part of the remaining pose error goes into the residual.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `tests/anatomy/mimic_conform_tests.cpp`: a body posed with arms down, an elbow and a knee bent, the head turned 20° and the chest twisted 12°, re-meshed and moved. The A-pose fit leaves 11.75 mm RMS. The posed fit reaches 2.65 mm in about 19 s, with a height of 171.8 cm against 172. Its rest shape lies 3.5 mm from the true rest body. With the residual, the posed fit reaches 1.58 mm, but the rest shape drifts to 6.5 mm, because the residual takes up part of the remaining pose error. `tools/cli/main.cpp` was compiled syntax-only; the `gamut` binary was not built locally.
+
+### ADR-2406: Conform from the Character Creator
+
+**Status:** Accepted (2026-12-31). Extends ADR-2401 to ADR-2405.
+
+**Context.** Mesh conform only ran from `gamut body --conform` and the C++ API. MetaHuman Creator starts Mesh to MetaHuman from a button. Artists should not need a terminal to turn a scan or sculpt into a character.
+
+**Decision.**
+- `assets::load_model_triangles(path)` in `gamut/assets/model_file.hpp` is the one file loader. It reads .glb and .gltf through `import_gltf`, .fbx and .obj through `import_fbx`, and .blend through `import_blend`, without textures or LODs. It returns `model_triangles()` of the result. Missing files, other extensions and files without triangles fail with a message. `model_triangles_supported(ext)` tells which extensions it reads.
+- `gamut body --conform` uses it for every format except .obj, which keeps MIMIC's own `read_obj` (OBJ units stay as written).
+- The Character Creator has a Conform to mesh card under the MIMIC controls. It has a path field with Browse, Whole body or Head, Any pose (ADR-2405), Exact shape (the residual, ADR-2403), Typical (the prior) and Smoothing. Conform runs on a worker thread through `std::async`. The units are guessed. When the fit is done, the design becomes `Design{params, {}}`, the look is kept, and a notification gives the error and time.
+
+**Alternatives considered.** A modal progress dialog (blocks the rest of the Creator for up to half a minute). Running the fit in Background Tasks (ADR-1147) with cancel (the conform has no cancel point yet).
+
+**Consequences.** Conform is one click in the Studio. Not covered: the fit cannot be cancelled once started, so closing the Studio waits for it. There is no units field (the guess is used). The fitted pose is not shown in the preview.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `tests/assets/model_triangles_tests.cpp`: a .gltf file (upper-case extension) and an OBJ quad load as one and two triangles in place. A missing file reports NotFound, an .stl reports Unsupported, and an OBJ without faces fails. `editor/src/studio_character.cpp` and `tools/cli/main.cpp` were compiled syntax-only with -Werror. The Studio and `gamut` binaries were not built locally, and the card has no UI test.
 
 ### ADR-0037: Scene transitions are validated at the call and applied at the end of the update
 - Status: Accepted (2026-11-17, Slice 38).

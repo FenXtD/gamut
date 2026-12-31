@@ -108,6 +108,10 @@ struct ConformOptions {
     // ADR-2403: after the parameter stages, fill Params::residual with per-vertex offsets so the
     // surface reaches what the spaces cannot (stylised and non-human shapes, a scan's detail).
     // Off by default: the result is then no longer a pure point in the parameter spaces.
+    // ADR-2405: Body region: also fit joint rotations (spine, neck, head, shoulders, arms, hands,
+    // legs and feet), so the mesh may stand in any pose, not only A or T. The shape comes back in
+    // MIMIC's rest pose and ConformResult::pose_turns holds the pose.
+    bool pose{false};
     bool residual{false};
     float residual_smoothing{0.3f}; // neighbour weight against the data term (0.05 .. 20)
 };
@@ -127,6 +131,9 @@ struct ConformResult {
     float scale{1};
     math::Quat rotation;
     math::Vec3 offset;
+    // ConformOptions::pose: per joint (Body::joints order), the turn in rest world axes that
+    // anatomy::pose_from_turns(body.joints, pose_turns) takes to the mesh's pose. Empty otherwise.
+    std::vector<math::Quat> pose_turns;
     float rms_start_mm{0}; // after alignment, on the start body
     float rms_mm{0};       // on the conformed body
     std::vector<ConformStage> stages;

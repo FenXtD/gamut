@@ -225,6 +225,17 @@ struct CookedModel {
     [[nodiscard]] std::size_t triangle_count() const noexcept;
 };
 
+// Every mesh's triangles in one list, in the model's rest pose (ADR-2404): node transforms are
+// applied to unskinned meshes, skinned meshes keep their bind-pose positions as glTF defines
+// them, morph targets are ignored, and a mesh no node references is taken as it is. Triangles
+// whose corners repeat or are not finite are dropped. Used to hand an imported character or scan
+// to shape fits such as MIMIC's mesh conform.
+struct ModelTriangles {
+    std::vector<math::Vec3> positions;
+    std::vector<std::uint32_t> indices;
+};
+[[nodiscard]] ModelTriangles model_triangles(const CookedModel& model);
+
 // Validates cross references of skins, node skins, skin streams and clips (used by the
 // importer and by deserialize_model).
 [[nodiscard]] Status validate_model(const CookedModel& model);

@@ -123,6 +123,7 @@ gamut_add_test(gamut_asset_tests
         assets/ies_tests.cpp
         assets/mesh_lod_asset_tests.cpp
         assets/morph_asset_tests.cpp
+        assets/model_triangles_tests.cpp
         assets/model_scene_objects_tests.cpp
         assets/fbx_import_tests.cpp
         assets/blend_import_tests.cpp

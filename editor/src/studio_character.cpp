@@ -13,6 +13,8 @@
 
 #include "gamut/anatomy/anatomy.hpp"
 #include "gamut/anatomy/mimic.hpp"
+#include "gamut/anatomy/mimic_fit.hpp"
+#include "gamut/assets/model_file.hpp"
 #include "gamut/assets/database.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/gameplay/gameplay.hpp"
@@ -31,6 +33,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <future>
 #include <memory>
 #include <optional>
 #include <random>
@@ -107,6 +110,14 @@ struct CreatorState {
     double generate_ms{0};
     anatomy::Measurements measurements;
     std::size_t issues{0};
+    // Conform card (ADR-2406): fit the character to a mesh file in the background.
+    std::string conform_path;
+    int conform_region{0}; // 0 body, 1 head
+    bool conform_pose{false}, conform_residual{false};
+    float conform_prior{1.0f}, conform_smoothing{0.3f};
+    std::future<anatomy::mimic::ConformResult> conform_job;
+    std::string conform_status; // the last fit's summary or error
+    bool conform_failed{false};
 };
 
 CreatorState& state() {
@@ -257,6 +268,97 @@ bool skin_tone_picker(const char* id, mimic::SkinLook& skin) {
                             probe.tone = a, probe.warmth = b;
                             return mimic::skin_base_color(probe);
                         });
+}
+
+// Conform (ADR-2406): MetaHuman's Mesh to MetaHuman inside the Creator. Pick a scan, sculpt or
+// stylised model (.obj, .glb, .gltf, .fbx or .blend), choose body or head, and the fit runs on a
+// worker thread (seconds to about half a minute); the result replaces the design's shape and
+// keeps the look. The same loader and conform as `gamut body --conform`.
+anatomy::mimic::ConformResult run_conform(std::string path, anatomy::mimic::ConformOptions o, anatomy::mimic::Params start) {
+    anatomy::mimic::ConformResult bad;
+    anatomy::mimic::ConformMesh mesh;
+    std::string ext = std::filesystem::path(path).extension().string();
+    std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (ext == ".obj") {
+        auto text = fs::read_text(fs::Path(path));
+        if (!text) return bad.error = text.error().message, bad;
+        if (!anatomy::mimic::read_obj(text.value(), mesh, bad.error)) return bad;
+    } else {
+        auto tris = assets::load_model_triangles(fs::Path(path));
+        if (!tris) return bad.error = tris.error().message, bad;
+        mesh.positions = std::move(tris->positions);
+        mesh.indices = std::move(tris->indices);
+    }
+    o.units_per_metre = anatomy::mimic::guess_units_per_metre(mesh, o.region);
+    return anatomy::mimic::conform(mesh, start, o);
+}
+
+bool conform_card(CreatorState& s, Editor& editor) {
+    namespace tk = ui::tokens;
+    bool committed = false;
+    const bool running = s.conform_job.valid();
+    if (running && s.conform_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const mimic::ConformResult r = s.conform_job.get();
+        s.conform_failed = !r.ok;
+        if (r.ok) {
+            s.design = mimic::Design{r.params, {}};
+            committed = true;
+            s.conform_status = std::format("Fitted: {:.2f} mm -> {:.2f} mm RMS in {:.1f} s", r.rms_start_mm, r.rms_mm, r.milliseconds / 1000.0);
+            if (s.conform_region == 0) s.conform_status += std::format(", height {:.1f} cm", r.params.height_cm);
+            editor.notify("Conform: " + s.conform_status);
+        } else {
+            s.conform_status = r.error;
+            editor.notify("Conform failed: " + r.error, true);
+        }
+    }
+    const bool busy = s.conform_job.valid();
+    if (!kit::component_card("Conform to mesh", kit::Icon::Entity, tk::kAccent, nullptr, busy ? std::string("fitting") : std::string{}, false))
+        return committed;
+    ImGui::TextWrapped("Fit the character to a scan, sculpt or stylised model. The shape is replaced; the look stays.");
+    ImGui::SetNextItemWidth(-90.0f);
+    ImGui::InputTextWithHint("##conform_path", ".obj .glb .gltf .fbx .blend", &s.conform_path);
+    ImGui::SameLine();
+    if (ImGui::Button("Browse...##conform"))
+        editor.pick_files([](std::vector<std::string> files) {
+            if (!files.empty()) state().conform_path = files.front();
+        });
+    if (ImGui::RadioButton("Whole body", s.conform_region == 0)) s.conform_region = 0;
+    kit::tooltip("A standing body; Any pose also fits the joints");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Head", s.conform_region == 1)) s.conform_region = 1;
+    kit::tooltip("A head, with or without neck and shoulders");
+    if (s.conform_region == 0) {
+        ImGui::Checkbox("Any pose", &s.conform_pose);
+        kit::tooltip("The mesh may stand in any pose (slower): the fit turns the joints too and keeps the rest shape");
+        ImGui::SameLine();
+    }
+    ImGui::Checkbox("Exact shape", &s.conform_residual);
+    kit::tooltip("Per-vertex offsets for what the shape spaces cannot reach: stylised and non-human shapes");
+    kit::begin_props();
+    float_row("Typical", s.conform_prior, 0.01f, 10.0f, 1.0f, "%.2f", "Pull toward typical shapes (lower fits closer, less plausibly)");
+    if (s.conform_residual) float_row("Smoothing", s.conform_smoothing, 0.05f, 20.0f, 0.3f, "%.2f", "Exact shape: higher is smoother");
+    kit::end_props();
+    const std::string ext = std::filesystem::path(s.conform_path).extension().string();
+    const bool can = !busy && assets::model_triangles_supported(ext);
+    ImGui::BeginDisabled(!can);
+    if (ImGui::Button(busy ? "Fitting..." : "Conform")) {
+        mimic::ConformOptions o;
+        o.region = s.conform_region == 0 ? mimic::ConformRegion::Body : mimic::ConformRegion::Head;
+        o.pose = s.conform_region == 0 && s.conform_pose;
+        o.residual = s.conform_residual;
+        o.prior = std::clamp(s.conform_prior, 0.01f, 10.0f);
+        o.residual_smoothing = std::clamp(s.conform_smoothing, 0.05f, 20.0f);
+        s.conform_status = "Fitting...";
+        s.conform_failed = false;
+        s.conform_job = std::async(std::launch::async, run_conform, s.conform_path, o, s.design.resolve());
+    }
+    ImGui::EndDisabled();
+    if (!busy && !s.conform_path.empty() && !assets::model_triangles_supported(ext)) kit::tooltip("Pick a .obj, .glb, .gltf, .fbx or .blend file");
+    if (!s.conform_status.empty()) {
+        if (s.conform_failed) ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.35f, 1.0f), "%s", s.conform_status.c_str());
+        else ImGui::TextDisabled("%s", s.conform_status.c_str());
+    }
+    return committed;
 }
 
 // MIMIC Human controls: presets, measurement sliders, height, identity components, look, hair.
@@ -1115,6 +1217,7 @@ void Editor::draw_character_creator() {
     bool committed = false; // an edit finished this frame (drives auto-update)
 
     if (is_mimic) committed |= mimic_controls(s);
+    if (is_mimic) committed |= conform_card(s, *this);
     if (!is_mimic) {
         // Presets.
         kit::section_label("Start from");

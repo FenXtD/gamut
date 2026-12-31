@@ -226,6 +226,43 @@ std::size_t CookedModel::triangle_count() const noexcept {
     return n;
 }
 
+ModelTriangles model_triangles(const CookedModel& model) {
+    ModelTriangles out;
+    // World transforms (parents always precede children).
+    std::vector<math::Mat4> world(model.nodes.size(), math::Mat4::identity());
+    for (std::size_t i = 0; i < model.nodes.size(); ++i) {
+        const ModelNode& n = model.nodes[i];
+        const math::Mat4 local = math::Mat4::trs(n.translation, n.rotation, n.scale);
+        world[i] = n.parent >= 0 && std::size_t(n.parent) < i ? world[std::size_t(n.parent)] * local : local;
+    }
+    const auto add = [&](const ModelMesh& m, const math::Mat4* xf) {
+        const auto base = std::uint32_t(out.positions.size());
+        for (const render::Vertex3D& v : m.data.vertices) out.positions.push_back(xf ? xf->transform_point(v.position) : v.position);
+        const std::size_t nv = m.data.vertices.size();
+        const auto finite = [&](std::uint32_t k) {
+            const math::Vec3 p = out.positions[base + k];
+            return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+        };
+        for (std::size_t t = 0; t + 2 < m.data.indices.size(); t += 3) {
+            const std::uint32_t a = m.data.indices[t], b = m.data.indices[t + 1], c = m.data.indices[t + 2];
+            if (a >= nv || b >= nv || c >= nv || a == b || b == c || a == c) continue;
+            if (!finite(a) || !finite(b) || !finite(c)) continue;
+            out.indices.insert(out.indices.end(), {base + a, base + b, base + c});
+        }
+    };
+    std::vector<std::uint8_t> used(model.meshes.size(), 0);
+    for (std::size_t i = 0; i < model.nodes.size(); ++i)
+        for (const std::uint32_t mi : model.nodes[i].meshes) {
+            if (mi >= model.meshes.size()) continue;
+            used[mi] = 1;
+            const bool skinned = model.nodes[i].skin >= 0 || !model.meshes[mi].data.skin.empty();
+            add(model.meshes[mi], skinned ? nullptr : &world[i]);
+        }
+    for (std::size_t mi = 0; mi < model.meshes.size(); ++mi)
+        if (!used[mi]) add(model.meshes[mi], nullptr);
+    return out;
+}
+
 std::vector<std::uint8_t> serialize(const CookedHeader& header, const CookedTexture& texture) {
     BinaryWriter w;
     CookedHeader h = header;

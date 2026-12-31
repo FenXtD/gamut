@@ -70,6 +70,7 @@
 #include "gamut/assets/correctives.hpp"
 #include "gamut/assets/blend_import.hpp"
 #include "gamut/assets/importers.hpp"
+#include "gamut/assets/model_file.hpp"
 #include "gamut/assets/human_model.hpp"
 #include "gamut/assets/photo_mesh.hpp"
 #include "gamut/assets/reference_rigs.hpp"
@@ -520,13 +521,15 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("exaggerate", "MIMIC Human: caricature (> 1) or soften (0 .. 1) --features about the population mean, 0 .. 3")
         .option("reroll", "MIMIC Human: re-roll --features from random(SEED), optionally partly: SEED or SEED,AMOUNT (ADR-0794)")
         .option("save-design", "MIMIC Human: also write the design as .gbody text to this file")
-        .option("conform", "MIMIC Human: fit the character to a triangle mesh in a Wavefront .obj file (a scan, a sculpt or "
+        .option("conform", "MIMIC Human: fit the character to a triangle mesh in a .obj, .glb, .gltf, .fbx or .blend file (a scan, a sculpt or "
                            "another tool's character; any topology, units and orientation; ADR-2401). The design from the "
                            "other options is the starting point")
         .option("conform-region", "--conform: body (a whole body standing in A or T pose) or head (with or without neck)", "body")
         .option("conform-units", "--conform: mesh units per metre (1 metres, 100 centimetres, 1000 millimetres); 0 = guess "
                                  "from the mesh's size", "0")
         .option("conform-prior", "--conform: pull toward typical shapes, 0.01 .. 10 (lower fits closer, less plausibly)", "1")
+        .flag("conform-pose", "--conform: the mesh may stand in any pose (fits joint rotations too, body region; the "
+                              "character comes back in its rest pose; ADR-2405)")
         .flag("conform-residual", "--conform: then add per-vertex offsets for what the shape spaces cannot reach (stylised "
                                   "or non-human shapes, a scan's detail; saved in .gbody; ADR-2403)")
         .option("conform-smoothing", "--conform-residual: neighbour weight, 0.05 .. 20 (higher is smoother)", "0.3")
@@ -1060,11 +1063,21 @@ int cmd_body(const std::vector<std::string>& a) {
         if (p.has("conform")) {
             // Mesh conform (ADR-2401): the design so far is the start; the fit replaces its shape.
             const std::string file = p.get("conform");
-            auto obj = fs::read_text(fs::Path(file));
-            if (!obj) return error(std::format("--conform: {}", obj.error().message));
             anatomy::mimic::ConformMesh mesh;
-            std::string why;
-            if (!anatomy::mimic::read_obj(obj.value(), mesh, why)) return error(std::format("--conform {}: {}", file, why));
+            std::string ext = fs::Path(file).extension().string();
+            std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ext != ".obj" && assets::model_triangles_supported(ext)) {
+                // ADR-2404, ADR-2406: other formats through the asset importers, all meshes in the rest pose.
+                Result<assets::ModelTriangles> tris = assets::load_model_triangles(fs::Path(file));
+                if (!tris) return error(std::format("--conform: {}", tris.error().message));
+                mesh.positions = std::move(tris->positions);
+                mesh.indices = std::move(tris->indices);
+            } else {
+                auto obj = fs::read_text(fs::Path(file));
+                if (!obj) return error(std::format("--conform: {}", obj.error().message));
+                std::string why;
+                if (!anatomy::mimic::read_obj(obj.value(), mesh, why)) return error(std::format("--conform {}: {}", file, why));
+            }
             anatomy::mimic::ConformOptions co;
             const std::string region = p.get("conform-region");
             if (region == "body") co.region = anatomy::mimic::ConformRegion::Body;
@@ -1078,6 +1091,7 @@ int cmd_body(const std::vector<std::string>& a) {
             co.prior = std::strtof(prior.c_str(), &stop);
             if (prior.empty() || *stop != 0 || !(co.prior >= 0.01f && co.prior <= 10.0f)) return error("--conform-prior must be 0.01 .. 10");
             co.residual = p.has("conform-residual");
+            co.pose = p.has("conform-pose");
             const std::string smooth = p.get("conform-smoothing");
             co.residual_smoothing = std::strtof(smooth.c_str(), &stop);
             if (smooth.empty() || *stop != 0 || !(co.residual_smoothing >= 0.05f && co.residual_smoothing <= 20.0f))

@@ -17,6 +17,7 @@ gamut_add_module(assets
         src/async_loader.cpp
         src/material_maps.cpp
         src/cooked.cpp
+        src/model_file.cpp
         src/skeleton.cpp
         src/clip_import.cpp
         src/correctives.cpp

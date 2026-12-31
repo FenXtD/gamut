@@ -1206,15 +1206,20 @@ if (r.ok) save(mimic::write_text(mimic::Design{r.params, {}}));   // r.rms_mm: s
 - `prior` sets how strongly the fit stays near the population mean. The default keeps faces plausible. Lower values fit closer: Google's GNM head conforms to 3.6 mm at 1 and 2.6 mm at 0.02.
 - A re-meshed, rotated body in centimetres comes back to 1.6 mm RMS in about 8 s on two cores (`tests/anatomy/mimic_conform_tests.cpp`).
 
-From the command line (ADR-2402), with a Wavefront OBJ file:
+From the command line (ADR-2402), with a Wavefront OBJ file, or a `.glb`, `.gltf`, `.fbx` or `.blend` file (ADR-2404; every mesh in the file is used, in its rest pose):
 
 ```sh
 gamut body --conform scan.obj --save-design scan.gbody            # units guessed from the size
 gamut body --conform head.obj --conform-region head --preset average_female --out head.glb
 gamut body --conform sculpt.obj --conform-units 100 --conform-prior 0.2 --textures 2048 --out sculpt.glb
+gamut body --conform character.fbx --conform-residual --save-design character.gbody    # FBX, GLB, glTF or .blend
 ```
 
 The design from the other options (preset, seed, design file, sliders) is the starting point, and the fit replaces its shape. The command prints the error before and after each stage and the fitted height. `--save-design` writes the result as `.gbody` for the Creator. `--conform-units 0` (the default) picks metres, inches, centimetres or millimetres from the mesh's size.
+
+In the Studio, the Character Creator's Conform to mesh card does the same (ADR-2406). Pick the file, choose Whole body or Head, and tick Any pose or Exact shape as needed. The fit runs in the background; when it is done, the shape is replaced and the look stays. The units are guessed.
+
+With `pose = true` (`--conform-pose`, body region), the mesh may stand in any pose (ADR-2405). The fit turns 18 joints (spine, neck, head, shoulders, arms, hands, legs and feet) along with the shape. The character comes back in its rest pose, and `ConformResult::pose_turns` holds the mesh's pose for `pose_from_turns`. A body with arms down and a bent knee fits to 2.65 mm instead of 11.75 mm. Fingers, twist joints and the jaw stay at rest, and sitting or crossed limbs may not converge.
 
 With `residual = true` (`--conform-residual`), a last stage adds a per-vertex offset (ADR-2403). It reaches what the parameter spaces cannot: stylised and non-human shapes, or a scan's own detail. Google's GNM head with a 25 mm horn conforms to 0.90 mm instead of 2.96 mm. `residual_smoothing` (`--conform-smoothing`, default 0.3) trades detail for smoothness. The offsets are `Params::residual`, in mm per template position, and `.gbody` stores them as `residual.<position> x y z` lines. Sliders still work on top. The residual stays in absolute mm, so big later changes carry it along rather than refit it.
 
@@ -1222,7 +1227,7 @@ With `residual = true` (`--conform-residual`), a last stage adds a per-vertex of
 gamut body --conform troll.obj --conform-region head --conform-residual --save-design troll.gbody
 ```
 
-The conform fits shape only and needs a neutral standing pose. Clothes and hair on the mesh are fitted as skin, apart from what the trimming rejects. It reads OBJ only (no GLB or FBX yet), and there is no Creator entry.
+The conform fits shape only. Without `--conform-pose` it needs an A or T pose. Clothes and hair on the mesh are fitted as skin, apart from what the trimming rejects. There is no Creator entry yet. For GLB, FBX and `.blend` files, a file with the body alone fits best, since clothes, hair and eyes in it count as skin.
 
 ## Makeup and groom side-sweep
 

@@ -362,7 +362,7 @@ float pairs_rms_mm(std::span<const Pair> pairs, std::span<const Vec3> mp) {
 
 // ---- Variables ---------------------------------------------------------------------------
 
-enum class Kind : std::uint8_t { Identity, Proportion, Girth, Belly, HeadSize, Gnm, Face, Sculpt };
+enum class Kind : std::uint8_t { Identity, Proportion, Girth, Belly, HeadSize, Gnm, Face, Sculpt, Turn };
 
 struct Var {
     Kind kind;
@@ -382,6 +382,7 @@ float& slot(Params& p, const Var& v) {
     case Kind::Gnm: return p.gnm[std::size_t(v.index)];
     case Kind::Face: return p.face[std::size_t(v.index)];
     case Kind::Sculpt: return p.sculpt[std::size_t(v.index)][std::size_t(v.axis)];
+    case Kind::Turn: break; // held by the fitter (ADR-2405)
     }
     return p.belly;
 }
@@ -444,7 +445,7 @@ public:
             res.error = "the mesh has no usable triangles";
             return res;
         }
-        body_ = detail::mimic_generate_skin(params_);
+        regenerate();
         skin_ = skin_set(body_);
         find_boundary();
         samples_ = pick_samples(skin_, o_.region == ConformRegion::Head, o_.samples, 0xc0f0a11ull);
@@ -462,6 +463,7 @@ public:
         res.stages.push_back({"align", 0, res.rms_start_mm});
 
         for (Stage& st : stages()) {
+            if (st.name == "pose") st.vars = turn_vars();
             if (st.vars.empty()) continue;
             fit_stage(st);
             res.stages.push_back({st.name, int(st.vars.size()), current_rms()});
@@ -473,6 +475,7 @@ public:
 
         res.params = params_;
         res.params.genitals = start.genitals;
+        if (pose_on()) res.pose_turns = turn_quats(turns_);
         res.scale = sim_.s, res.rotation = sim_.r, res.offset = sim_.t;
         res.rms_mm = current_rms();
         if (o_.region == ConformRegion::Body && o_.units_per_metre > 0 && sim_.s > 0) {
@@ -640,6 +643,28 @@ private:
         for (const std::uint32_t v : skin_.verts)
             if (map[v] < np && rep[map[v]] == ~0u) rep[map[v]] = v, takes[map[v]] = !head_only || skin_.head[v];
 
+        // A posed fit measures offsets on the posed body; the residual lives in the rest pose.
+        // Skinning is linear in the rest position for each vertex (posed = M_v rest + b_v), so
+        // M_v, found by skinning unit offsets, takes an offset back exactly.
+        std::array<std::vector<Vec3>, 3> cols;
+        if (pose_on())
+            for (int a = 0; a < 3; ++a) {
+                Body b = rest_;
+                const Vec3 e{a == 0 ? 0.01f : 0.0f, a == 1 ? 0.01f : 0.0f, a == 2 ? 0.01f : 0.0f};
+                for (Vec3& q : b.positions) q = q + e;
+                apply_pose(b, turns_);
+                cols[std::size_t(a)].resize(b.positions.size());
+                for (std::size_t v = 0; v < b.positions.size(); ++v) cols[std::size_t(a)][v] = (b.positions[v] - body_.positions[v]) * 100.0f;
+            }
+        const auto to_rest = [&](std::uint32_t v, Vec3 d) {
+            if (cols[0].size() <= v) return d;
+            const Vec3 c0 = cols[0][v], c1 = cols[1][v], c2 = cols[2][v];
+            const float det = dot(c0, math::cross(c1, c2));
+            if (!(std::abs(det) > 1e-6f)) return d;
+            // Rows of the inverse are the cross products of the columns over the determinant.
+            return Vec3{dot(math::cross(c1, c2), d), dot(math::cross(c2, c0), d), dot(math::cross(c0, c1), d)} / det;
+        };
+
         std::vector<Vec3> R(np, Vec3{});
         if (params_.residual.size() == np)
             for (std::size_t p = 0; p < np; ++p)
@@ -684,7 +709,7 @@ private:
                 float back2 = 0;
                 const std::uint32_t m = mtree.nearest(tp[k], &back2);
                 if (m == ~0u || length(X[m] - X[i]) > 0.006f) continue;
-                D[p] = R[p] + tn[k] * dot(tp[k] - X[i], tn[k]);
+                D[p] = R[p] + to_rest(rep[p], tn[k] * dot(tp[k] - X[i], tn[k]));
                 W[p] = 1.0f;
                 taken.push_back(p);
                 dist.push_back(std::sqrt(d2));
@@ -708,7 +733,7 @@ private:
                 // Mean offset of the points this vertex is the nearest to, as one more data term.
                 // Weighted by how many points chose this vertex (up to 4), so a sparse vertex on a
                 // dense feature is not averaged away by its neighbours.
-                const Vec3 rev = R[p] + rsum[p] / rcount[p];
+                const Vec3 rev = R[p] + to_rest(rep[p], rsum[p] / rcount[p]);
                 const float wr = std::min(rcount[p] / 8.0f, 4.0f);
                 if (W[p] > 0.0f) D[p] = (D[p] * W[p] + rev * wr) / (W[p] + wr), W[p] += wr;
                 else D[p] = rev, W[p] = wr, taken.push_back(std::uint32_t(p)), dist.push_back(length(rsum[p] / rcount[p]));
@@ -738,7 +763,7 @@ private:
                 R[p] = Vec3{std::clamp(R[p].x, -lim, lim), std::clamp(R[p].y, -lim, lim), std::clamp(R[p].z, -lim, lim)};
                 params_.residual[p] = {R[p].x * 1000.0f, R[p].y * 1000.0f, R[p].z * 1000.0f};
             }
-            body_ = detail::mimic_generate_skin(params_);
+            regenerate();
             refresh_points();
         }
         return got;
@@ -755,6 +780,12 @@ private:
     std::vector<Stage> stages() const {
         std::vector<Stage> out;
         const float pr = std::max(o_.prior, 0.0f);
+        // ADR-2405: the pose first (on the start shape), and again once the body shape is fitted.
+        // Its variables are filled in by run(), from the current skeleton.
+        const Stage pose{"pose", {}, false, 0.05f};
+        // Three passes at the start: each pass re-measures the Jacobian about the new pose, as the
+        // linear model holds only for small turns.
+        if (pose_on()) out.push_back(pose), out.push_back(pose), out.push_back(pose);
         if (o_.region == ConformRegion::Body) {
             Stage body{"body", {}, false, 1.0f * pr};
             if (o_.identity) {
@@ -766,6 +797,7 @@ private:
                 body.vars.insert(body.vars.end(), pv.begin(), pv.end());
             }
             out.push_back(std::move(body));
+            if (pose_on()) out.push_back(pose), out.push_back(out[out.size() - 2]), out.push_back(pose);
             if (o_.girths) {
                 Stage local{"local", {}, false, 0.6f * pr};
                 for (const Girth g : {Girth::Neck, Girth::UpperArm, Girth::Forearm, Girth::Wrist, Girth::Thigh, Girth::Calf,
@@ -823,7 +855,7 @@ private:
         const std::size_t k = st.vars.size(), ns = samples_.size();
         // Jacobian per whitened unit, forward differences on the skin generator.
         std::vector<float> x0(k);
-        for (std::size_t j = 0; j < k; ++j) x0[j] = slot(params_, st.vars[j]);
+        for (std::size_t j = 0; j < k; ++j) x0[j] = value(st.vars[j]);
         std::vector<Vec3> P0 = mp_;
         std::vector<Vec3> J(k * ns);
         for (std::size_t j = 0; j < k; ++j) {
@@ -831,10 +863,13 @@ private:
             float h = 0.25f * v.sigma;
             if (x0[j] + h > v.hi) h = -h;
             Params p = params_;
-            assign(p, v, x0[j] + h);
-            const float actual = slot(p, v) - x0[j];
+            Turns tw = turns_;
+            set_value(p, tw, v, x0[j] + h);
+            const float actual = (v.kind == Kind::Turn ? tw[std::size_t(v.index)][std::size_t(v.axis)] : slot(p, v)) - x0[j];
             if (actual == 0) continue;
-            const Body b = detail::mimic_generate_skin(p);
+            // A turn only re-skins the rest body; a shape variable regenerates it.
+            Body b = v.kind == Kind::Turn ? rest_ : detail::mimic_generate_skin(p);
+            if (pose_on()) apply_pose(b, tw);
             const float inv = v.sigma / actual;
             for (std::size_t i = 0; i < ns; ++i) J[j * ns + i] = (b.positions[samples_[i]] - P0[i]) * inv;
         }
@@ -941,8 +976,8 @@ private:
                 }
             }
         }
-        for (std::size_t j = 0; j < k; ++j) assign(params_, st.vars[j], float(y[j] * double(st.vars[j].sigma)));
-        body_ = detail::mimic_generate_skin(params_);
+        for (std::size_t j = 0; j < k; ++j) set_value(params_, turns_, st.vars[j], float(y[j] * double(st.vars[j].sigma)));
+        regenerate();
         refresh_points();
         // Report every stage on the same (whole-region) samples.
         use_samples(false);
@@ -976,8 +1011,64 @@ private:
         return b;
     }
 
+    using Turns = std::vector<std::array<float, 3>>; // rotation vectors, rest world axes
+
+    bool pose_on() const { return o_.pose && o_.region == ConformRegion::Body; }
+
+    float value(const Var& v) {
+        return v.kind == Kind::Turn ? turns_[std::size_t(v.index)][std::size_t(v.axis)] : slot(params_, v);
+    }
+    static void set_value(Params& p, Turns& tw, const Var& v, float x) {
+        if (v.kind == Kind::Turn) tw[std::size_t(v.index)][std::size_t(v.axis)] = std::clamp(x, v.lo, v.hi);
+        else assign(p, v, x);
+    }
+
+    static std::vector<Quat> turn_quats(const Turns& tw) {
+        std::vector<Quat> q(tw.size());
+        for (std::size_t j = 0; j < tw.size(); ++j) {
+            const Vec3 r{tw[j][0], tw[j][1], tw[j][2]};
+            const float a = length(r);
+            if (a > 1e-7f && std::isfinite(a)) q[j] = Quat::axis_angle(r / a, a);
+        }
+        return q;
+    }
+
+    // The rest body skinned into the pose (linear blend skinning, about a millisecond).
+    static void apply_pose(Body& b, const Turns& tw) {
+        if (tw.size() != b.joints.size()) return;
+        const Pose ps = pose_from_turns(b.joints, turn_quats(tw));
+        std::vector<Vec3> pos, nrm;
+        skin(b, ps, pos, nrm);
+        if (pos.size() == b.positions.size()) b.positions = std::move(pos);
+        if (nrm.size() == b.normals.size()) b.normals = std::move(nrm);
+    }
+
+    void regenerate() {
+        rest_ = detail::mimic_generate_skin(params_);
+        if (turns_.size() != rest_.joints.size()) turns_.assign(rest_.joints.size(), {});
+        body_ = rest_;
+        if (pose_on()) apply_pose(body_, turns_);
+    }
+
+    // ADR-2405: the posed joints, three rotation-vector components each (radians, whitened by
+    // 0.6 rad, within +-2.6 rad).
+    std::vector<Var> turn_vars() const {
+        static constexpr std::string_view names[] = {"Spine",      "Chest",      "Neck",       "Head",       "Shoulder.L",
+                                                     "UpperArm.L", "LowerArm.L", "Hand.L",     "Shoulder.R", "UpperArm.R",
+                                                     "LowerArm.R", "Hand.R",     "UpperLeg.L", "LowerLeg.L", "Foot.L",
+                                                     "UpperLeg.R", "LowerLeg.R", "Foot.R"};
+        std::vector<Var> out;
+        for (const std::string_view n : names)
+            for (std::size_t j = 0; j < rest_.joints.size(); ++j)
+                if (rest_.joints[j].name == n)
+                    for (int a = 0; a < 3; ++a) out.push_back({Kind::Turn, int(j), a, {}, 0.6f, -2.6f, 2.6f});
+        return out;
+    }
+
     ConformOptions o_;
     Params params_;
+    Body rest_;   // body_ before the pose
+    Turns turns_; // per joint (ADR-2405)
     Cloud tgt_;
     Body body_;
     SkinSet skin_;
