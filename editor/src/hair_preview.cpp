@@ -197,7 +197,9 @@ Status Editor::render_hair_preview(rhi::CommandBuffer& cmd) {
     pv.view->renderer().reset_history();
     const bool was_capturing = cache_->capturing_probes();
     cache_->set_capturing_probes(true);
+    cache_->set_grooms_in_capture(true); // ADR-2496: the preview is of the hair
     auto stats = pv.view->render(cmd, pv.scene, *cache_, pv.target, kHairPreviewSize, kHairPreviewSize, opt);
+    cache_->set_grooms_in_capture(false);
     cache_->set_capturing_probes(was_capturing);
     if (!stats) {
         pv.failed = true;

@@ -237,10 +237,17 @@ bool GroomCache::draw_cards(render::GpuContext& ctx, render::SceneRenderer& rend
         }
         auto gc = std::make_unique<GpuCards>();
         gc->ctx = &ctx;
-        render::Image img;
-        img.width = img.height = made->atlas.size;
-        img.pixels = groom::card_albedo(made->atlas);
-        auto tex = ctx.create_texture(img, {.srgb = true, .mipmaps = true, .name = "groom_card_atlas"});
+        // ADR-2496: a coverage-preserving mip chain, so the alpha-tested cards keep their hair at a distance.
+        std::vector<render::Image> chain;
+        std::uint32_t side = made->atlas.size;
+        for (auto& level : groom::card_albedo_mips(made->atlas, 0.5f)) {
+            render::Image img;
+            img.width = img.height = side;
+            img.pixels = std::move(level);
+            chain.push_back(std::move(img));
+            side = std::max(1u, side / 2);
+        }
+        auto tex = ctx.create_texture_mips(chain, {.srgb = true, .name = "groom_card_atlas"});
         if (!tex) {
             GAMUT_LOG_WARN("groom", "hair card atlas: {}", tex.error().message);
             return false;

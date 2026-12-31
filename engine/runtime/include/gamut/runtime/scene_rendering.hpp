@@ -244,6 +244,10 @@ public:
     void note_probe_capture() noexcept { ++probe_capture_count_; }
     [[nodiscard]] bool capturing_probes() const noexcept { return capturing_probes_; }
     void set_capturing_probes(bool on) noexcept { capturing_probes_ = on; }
+    // ADR-2496: private previews (the Hair panel's) render with probes off but still draw strand
+    // grooms, which probe captures otherwise leave out.
+    [[nodiscard]] bool grooms_in_capture() const noexcept { return grooms_in_capture_; }
+    void set_grooms_in_capture(bool on) noexcept { grooms_in_capture_ = on; }
     [[nodiscard]] Result<render::SceneRenderer*> probe_renderer();
     // Captures allowed per extract_scene call (spreads probe captures over frames; 0 = none).
     void set_probe_captures_per_frame(std::uint32_t n) noexcept { probe_budget_ = n; }
@@ -487,6 +491,7 @@ private:
     std::unique_ptr<render::SceneRenderer> probe_renderer_;
     std::uint32_t probe_capture_count_{0}, probe_budget_{1};
     bool capturing_probes_{false};
+    bool grooms_in_capture_{false};
     std::unordered_map<std::uint64_t, IrradianceBake> irradiance_;
     std::uint32_t irradiance_budget_{8}, irradiance_completed_{0};
     std::unordered_map<Uuid, std::unique_ptr<GpuModel>, UuidHash> models_;

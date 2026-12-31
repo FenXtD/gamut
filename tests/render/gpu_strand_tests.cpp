@@ -946,7 +946,9 @@ TEST_CASE("gpu strands: Groom components draw through scene extraction with dist
         CHECK(hair_pixels(again, GH / 8, GH / 2) > GW * 6);
     }
     // Low tier (ADR-0371): fewer strands at the same distance, and without TAA the strands
-    // draw solid instead of dithered, so the hair stays visible as clean pixels.
+    // draw solid instead of dithered, so the hair stays visible as clean pixels. This 128 px
+    // frame is below the Low preset's card threshold (ADR-2308), so the head draws as cards;
+    // their coverage-preserving mips (ADR-2496) keep the hair from thinning to slivers.
     {
         RenderSettings low = RenderSettings::preset(QualityTier::Low);
         CHECK(low.hair_detail < 1.0f);
@@ -959,6 +961,7 @@ TEST_CASE("gpu strands: Groom components draw through scene extraction with dist
         const auto lowpx = shoot(Camera3D::look_at({0, 1.6f, 0.36f}, {0, 1.58f, 0}), "groom_low", low_stats);
         MESSAGE("low tier strands " << low_stats.groom_strands << ", top px " << hair_pixels(lowpx, GH / 8, GH / 2));
         CHECK(low_stats.groom_strands < shaved_stats.groom_strands);
+        CHECK(low_stats.groom_card_layers > 0);
         CHECK(hair_pixels(lowpx, GH / 8, GH / 2) > GW * 6);
         r.set_settings(rs);
     }

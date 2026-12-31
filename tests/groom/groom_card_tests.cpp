@@ -6,6 +6,8 @@
 
 #include <doctest.h>
 
+#include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 
@@ -404,4 +406,41 @@ TEST_CASE("groom cards: the atlas colour texture and the card tier switch (ADR-2
     CHECK_FALSE(wants_cards(70.0f, 60.0f, true, false));
     CHECK(wants_cards(70.0f, 60.0f, true, true));
     CHECK_FALSE(wants_cards(80.0f, 60.0f, true, true));
+}
+
+TEST_CASE("groom cards: the card mip chain keeps the alpha-tested coverage at every level (ADR-2496)") {
+    const Layer layer = scalp_layer();
+    auto made = make_cards(layer);
+    REQUIRE(made);
+    const CardAtlas& a = made->atlas;
+    const auto chain = card_albedo_mips(a, 0.5f);
+    REQUIRE(chain.size() == std::size_t(std::countr_zero(a.size)) + 1);
+    CHECK(chain[0] == card_albedo(a));
+    const auto share = [](const std::vector<std::uint8_t>& l) {
+        std::size_t k = 0;
+        for (std::size_t i = 3; i < l.size(); i += 4) k += l[i] >= 128;
+        return double(k) / double(l.size() / 4);
+    };
+    const double base = share(chain[0]);
+    REQUIRE(base > 0.0);
+    // A plain 2x2 box filter of level 0 loses most of the thin strands at the cutoff.
+    std::size_t boxed = 0;
+    const std::uint32_t n = a.size / 2;
+    for (std::uint32_t y = 0; y < n; ++y)
+        for (std::uint32_t x = 0; x < n; ++x) {
+            int s = 0;
+            for (std::uint32_t d = 0; d < 4; ++d) s += chain[0][((std::size_t(y * 2 + d / 2) * a.size) + x * 2 + d % 2) * 4 + 3];
+            boxed += s >= 4 * 128;
+        }
+    MESSAGE("covered share: level 0 " << base << ", box level 1 " << double(boxed) / double(n * n));
+    for (std::size_t m = 1; m < chain.size(); ++m) {
+        const std::uint32_t side = std::max(1u, a.size >> m);
+        REQUIRE(chain[m].size() == std::size_t(side) * side * 4);
+        if (side >= 16) CHECK(share(chain[m]) == doctest::Approx(base).epsilon(0.15));
+        for (std::size_t i = 0; i < chain[m].size(); i += 4) {
+            CHECK(chain[m][i] == chain[m][i + 1]);
+            if (chain[m][i + 3] >= 128) CHECK(chain[m][i] >= 110); // covered texels keep the strand grey
+        }
+    }
+    CHECK(card_albedo_mips(CardAtlas{}, 0.5f).empty());
 }

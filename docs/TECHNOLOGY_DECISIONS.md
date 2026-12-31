@@ -20074,3 +20074,17 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Deferred.** Pelvis and chest breadth narrowing are set by hand (up to 8–14 % and 3 %), not fitted to a breadth reference; no Age slider in the Character Creator yet (the `.gbody` line and `--age` reach it); the heritage generator still uses adult means; under 4 years is out of range.
 
 Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths to Age 18](https://math.nist.gov/~SRessler/anthrokids/child77lnk.pdf); the [UMTRI child anthropometry handbook](https://mreed.umtri.umich.edu/Anthro/Child%20Anthro/ChildData_ocr.pdf); [CDC Vital and Health Statistics Series 11](https://stacks.cdc.gov/view/cdc/12647/cdc_12647_DS1.pdf).
+
+### ADR-2496: Coverage-preserving mips for hair cards; grooms in private previews
+
+**Status:** Accepted (2027-01-01). Fixes ADR-2308 and ADR-2314.
+
+**Context.** ADR-2308 drew hair cards with an alpha-tested (0.5) atlas whose mips were a plain box filter. The atlas strands are one or two texels wide, so each mip halves their alpha and they fall below the cutoff after a level or two. In `gpu_strand_tests`, the Low-tier head (68 px tall, 24 px with hair detail 0.35, under the 60 px card threshold) showed 113 hair pixels in the top half of the frame. The test wants more than 768. Separately, the ADR-2314 Hair panel preview renders with `capturing_probes` set, like the Material Editor preview, so the editor scene's probes stay out. But `extract_scene` leaves strand grooms out of probe captures (ADR-0370), so the preview never drew a strand, and `editor_b_tests` waited 120 frames for strands that never came.
+
+**Decision.**
+- `groom::card_albedo_mips(atlas, cutoff)` builds the full chain. Each level averages 2x2 texels, with colour weighted by alpha so empty texels do not darken the strands. Its alpha is then scaled by the smallest factor (found by bisection, at most 64) that brings the share of texels at or above the cutoff back to level 0's share. This is alpha-test coverage preservation as in Castaño, "Computing Alpha Mipmaps" (2010, <https://www.ludicon.com/castano/blog/articles/computing-alpha-mipmaps/>). The runtime uploads it with `create_texture_mips`.
+- `GpuAssetCache::set_grooms_in_capture(bool)` keeps grooms in a capture. The Hair panel preview sets it around its render; probe captures and the other previews do not.
+
+**Alternatives considered.** Turning mips off for the atlas: it covers the head (1,046 px) but shimmers when a card is a few pixels wide. Alpha-to-coverage: it needs MSAA, which the forward path does not use for cards. Dropping `capturing_probes` from the preview: then the editor scene's reflection probes and irradiance volumes would light the preview head.
+
+**Consequences.** The Low-tier head shows 1,357 hair pixels on lavapipe (1,046 without mips, 113 before). `gamut_groom_tests` checks that every level of at least 16 px keeps the level-0 covered share within 15 % and that covered texels keep the strand grey. The scale is per level over the whole atlas, not per tile; tiles are baked alike, so this has not mattered.

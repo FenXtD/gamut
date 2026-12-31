@@ -3894,8 +3894,8 @@ ExtractStats extract_scene(Scene& scene, GpuAssetCache& assets, render::SceneRen
             ++stats.trail_renderers;
         });
     }
-    // Strand grooms (ADR-0370); left out of reflection probe captures.
-    if (!assets.capturing_probes())
+    // Strand grooms (ADR-0370); left out of reflection probe captures, kept in previews (ADR-2496).
+    if (!assets.capturing_probes() || assets.grooms_in_capture())
         assets.grooms().extract(scene, assets, renderer, camera, renderer.last_render_height(), assets.job_system(), stats,
                                 &sun, &env);
     return stats;

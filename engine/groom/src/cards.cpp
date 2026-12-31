@@ -425,6 +425,61 @@ std::vector<std::uint8_t> card_albedo(const CardAtlas& atlas) {
     return out;
 }
 
+std::vector<std::vector<std::uint8_t>> card_albedo_mips(const CardAtlas& atlas, float alpha_cutoff) {
+    std::vector<std::vector<std::uint8_t>> chain;
+    const std::uint32_t n0 = atlas.size;
+    if (n0 == 0 || (n0 & (n0 - 1)) != 0 || atlas.rgba.size() != std::size_t(n0) * n0 * 4) return chain;
+    const float cut = std::clamp(alpha_cutoff, 1.0f / 255.0f, 1.0f);
+    const auto share = [&](const std::vector<float>& a, float scale) {
+        std::size_t k = 0;
+        for (const float v : a) k += std::min(1.0f, v * scale) >= cut;
+        return a.empty() ? 0.0 : double(k) / double(a.size());
+    };
+    chain.push_back(card_albedo(atlas));
+    std::vector<float> grey(std::size_t(n0) * n0), alpha(grey.size());
+    for (std::size_t i = 0; i < grey.size(); ++i) {
+        grey[i] = chain[0][i * 4] / 255.0f;
+        alpha[i] = chain[0][i * 4 + 3] / 255.0f;
+    }
+    const double target = share(alpha, 1.0f);
+    for (std::uint32_t n = n0 / 2; n >= 1; n /= 2) {
+        const std::uint32_t p = n * 2;
+        std::vector<float> g(std::size_t(n) * n), a(g.size());
+        for (std::uint32_t y = 0; y < n; ++y)
+            for (std::uint32_t x = 0; x < n; ++x) {
+                float sa = 0, sg = 0;
+                for (std::uint32_t dy = 0; dy < 2; ++dy)
+                    for (std::uint32_t dx = 0; dx < 2; ++dx) {
+                        const std::size_t i = std::size_t(y * 2 + dy) * p + (x * 2 + dx);
+                        sa += alpha[i];
+                        sg += grey[i] * alpha[i];
+                    }
+                a[std::size_t(y) * n + x] = 0.25f * sa;
+                g[std::size_t(y) * n + x] = sa > 0 ? sg / sa : 0.0f;
+            }
+        // Smallest scale whose covered share reaches level 0's (bisection; share grows with scale).
+        float lo = 1.0f, hi = 1.0f;
+        if (share(a, 1.0f) < target) {
+            while (hi < 64.0f && share(a, hi) < target) hi *= 2.0f;
+            for (int it = 0; it < 20; ++it) {
+                const float mid = 0.5f * (lo + hi);
+                (share(a, mid) < target ? lo : hi) = mid;
+            }
+        }
+        std::vector<std::uint8_t> out(std::size_t(n) * n * 4);
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            a[i] = std::min(1.0f, a[i] * hi);
+            const auto v = static_cast<std::uint8_t>(std::lround(std::clamp(g[i], 0.0f, 1.0f) * 255.0f));
+            out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = v;
+            out[i * 4 + 3] = static_cast<std::uint8_t>(std::lround(a[i] * 255.0f));
+        }
+        chain.push_back(std::move(out));
+        grey = std::move(g);
+        alpha = std::move(a);
+    }
+    return chain;
+}
+
 bool wants_cards(float pixels, float card_pixels, bool strand_shaders, bool previous) noexcept {
     if (!strand_shaders) return true;
     if (!(card_pixels > 0.0f) || !std::isfinite(pixels)) return false;

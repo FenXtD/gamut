@@ -101,6 +101,11 @@ inline constexpr float kClumpTierStrands = 10.0f;
 // coverage; RGB is a grey that darkens toward the roots (light reaches the tips more) and varies
 // a little per strand, multiplied in the shader by the card's vertex colours.
 [[nodiscard]] std::vector<std::uint8_t> card_albedo(const CardAtlas& atlas);
+// ADR-2496: the full mip chain of card_albedo for a square power-of-two atlas, level 0 first
+// (sizes size, size/2 .. 1). Each level averages 2x2 texels, colour weighted by alpha, then scales
+// its alpha so the share of texels at or above `alpha_cutoff` matches level 0. A plain box
+// filter thins sub-texel strands below the cutoff, so alpha-tested cards vanished at a distance.
+[[nodiscard]] std::vector<std::vector<std::uint8_t>> card_albedo_mips(const CardAtlas& atlas, float alpha_cutoff = 0.5f);
 // ADR-2308: whether a layer drawn at `pixels` (projected head height, hair detail applied) shows
 // as cards: always without strand shaders, else when `card_pixels` > 0 and the head is smaller.
 // Hysteresis: cards hand back to strands above 1.25 x card_pixels.
