@@ -356,8 +356,12 @@ std::vector<std::string> validate(const RoadNetwork& net) {
             out.push_back(name + " is shorter than 1 m");
         if (r.lanes + r.lanes_back == 0) out.push_back(name + " has no lanes");
         if (r.lanes > 8 || r.lanes_back > 8) out.push_back(name + " has more than 8 lanes in one direction");
-        if (!(r.lane_width > 0.5f)) out.push_back(name + " lane width must be above 0.5 m");
-        if (!(r.speed_limit > 0)) out.push_back(name + " speed limit must be positive");
+        // Upper bounds too (ADR-1942): an infinite or 1e38 width or limit passed the old checks
+        // and turned lane offsets, curve radii and travel times into Inf/NaN car positions.
+        if (!(r.lane_width > 0.5f && r.lane_width <= kMaxLaneWidth))
+            out.push_back(std::format("{} lane width must be above 0.5 m and at most {} m", name, kMaxLaneWidth));
+        if (!(r.speed_limit > 0 && r.speed_limit <= kMaxSpeedLimit))
+            out.push_back(std::format("{} speed limit must be positive and at most {} m/s", name, kMaxSpeedLimit));
         if (r.shape.size() > 1024) out.push_back(name + " has more than 1024 shape points");
         if (!r.arrows.empty() && r.arrows.size() != r.lanes) out.push_back(name + " needs one arrow per lane (arrows)");
         if (!r.arrows_back.empty() && r.arrows_back.size() != r.lanes_back) out.push_back(name + " needs one arrow per lane (arrows_back)");
@@ -2273,10 +2277,16 @@ NetworkLoader directory_loader(std::filesystem::path assets_root) {
 }
 
 Result<RoadNetwork> authored_road_network(const TrafficNetworkComponent& c, const NetworkLoader& loader) {
-    if (c.network.empty())
-        return grid_network(std::clamp<std::uint32_t>(c.columns, 1, 64), std::clamp<std::uint32_t>(c.rows, 1, 64),
-                            std::max(c.block, 10.0f), std::clamp<std::uint32_t>(c.lanes, 1, 4), Vec3{},
-                            std::max(c.speed_limit, 1.0f));
+    if (c.network.empty()) {
+        // The component's block and speed limit come from scenes and scripts; the grid goes
+        // through validate() like loaded networks so an infinite one is an error (ADR-1942).
+        RoadNetwork grid = grid_network(std::clamp<std::uint32_t>(c.columns, 1, 64), std::clamp<std::uint32_t>(c.rows, 1, 64),
+                                        std::max(c.block, 10.0f), std::clamp<std::uint32_t>(c.lanes, 1, 4), Vec3{},
+                                        std::max(c.speed_limit, 1.0f));
+        if (auto problems = validate(grid); !problems.empty())
+            return make_error(ErrorCode::InvalidArgument, "grid network: " + problems.front());
+        return grid;
+    }
     if (!loader) return make_error(ErrorCode::InvalidArgument, std::format("no loader for network '{}'", c.network));
     auto text = loader(c.network);
     if (!text) return make_error(text.error().code, std::format("cannot read '{}': {}", c.network, text.error().message));

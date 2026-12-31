@@ -2050,3 +2050,51 @@ TEST_CASE("traffic: a TrafficNetwork builds its roads from TrafficRoad splines (
         CHECK(grid->nodes.size() == 16); // the default 4 x 4 grid
     }
 }
+
+// ADR-1942: validate() only had lower bounds, so an infinite or 1e38 lane width or speed limit
+// was accepted and became Inf/NaN lane offsets and car positions.
+TEST_CASE("traffic: validate rejects non-finite and out-of-range lane widths and speed limits") {
+    RoadNetwork net;
+    net.add_node({0, 0, 0});
+    net.add_node({0, 0, 200});
+    net.add_road({0, 1, 1, 1, kMaxLaneWidth, kMaxSpeedLimit}); // the bounds themselves are fine
+    CHECK(validate(net).empty());
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    auto problems_with = [&](float width, float speed) {
+        RoadNetwork bad = net;
+        bad.roads[0].lane_width = width;
+        bad.roads[0].speed_limit = speed;
+        return validate(bad);
+    };
+    for (const float w : {inf, -inf, nan, 1e38f, 10.5f, 0.5f}) {
+        const auto p = problems_with(w, 13.9f);
+        REQUIRE(p.size() == 1);
+        CHECK(p[0] == "road 0 lane width must be above 0.5 m and at most 10 m");
+    }
+    for (const float v : {inf, -inf, nan, 1e38f, 100.5f, 0.0f, -5.0f}) {
+        const auto p = problems_with(3.5f, v);
+        REQUIRE(p.size() == 1);
+        CHECK(p[0] == "road 0 speed limit must be positive and at most 100 m/s");
+    }
+
+    // A file with numbers beyond float range (as_float gives infinity, ADR-1941) is refused.
+    for (const char* field : {R"("lane_width":1e300)", R"("speed_limit":1e300)", R"("speed_limit":1e30)"}) {
+        const std::string text = std::string(R"({"format":"gamut.roads","version":1,"nodes":[{"position":[0,0,0]},{"position":[0,0,200]}],)") +
+                                 R"("roads":[{"a":0,"b":1,)" + field + "}]}";
+        const auto parsed = parse_road_network(std::string_view(text));
+        REQUIRE_FALSE(parsed);
+        CHECK(parsed.error().message.find("road network: road 0") != std::string::npos);
+    }
+
+    // The component's grid goes through the same checks.
+    TrafficNetworkComponent c;
+    CHECK(authored_road_network(c, {}).ok());
+    c.speed_limit = inf;
+    auto g = authored_road_network(c, {});
+    REQUIRE_FALSE(g);
+    CHECK(g.error().message == "grid network: road 0 speed limit must be positive and at most 100 m/s");
+    c.speed_limit = 13.9f;
+    c.block = inf;
+    CHECK_FALSE(authored_road_network(c, {}).ok());
+}
