@@ -44,6 +44,12 @@ constexpr float kLaneChangeMetres = 15.0f;
 constexpr float kLaneChangeSeconds = 1.5f;
 constexpr float kRouteBias = 3.0f;       // m/s^2
 constexpr float kAgentHalfWidth = 1.0f;  // m: an obstacle closer than this plus its radius to a lane is in the way (ADR-0290)
+// Permissive junctions (ADR-1704): metres either side of a crossing point a car's body must be
+// clear of, and the extra seconds a yielding turn wants before the oncoming car arrives.
+constexpr float kConflictClear = 2.5f;
+constexpr float kConflictCommit = 1.0f;    // m before the point: too late to stop, so go on
+constexpr float kCrossingPatience = 10.0f; // s held inside a junction before driving through
+constexpr float kGapMargin = 1.5f;
 
 Vec3 flat(Vec3 v) noexcept { return {v.x, 0, v.z}; }
 
@@ -540,6 +546,29 @@ void build_curved_lanes(LaneGraph& g, const Road& r, std::uint32_t ri, int dir, 
 
 } // namespace
 
+namespace {
+
+// Where polylines `a` and `b` first cross in plan view, as distances along each (ADR-1704).
+bool first_crossing(const Lane& a, const Lane& b, float& sa, float& sb) {
+    for (std::size_t i = 1; i < a.points.size(); ++i) {
+        const Vec3 p = a.points[i - 1], r = a.points[i] - p;
+        for (std::size_t j = 1; j < b.points.size(); ++j) {
+            const Vec3 q = b.points[j - 1], u = b.points[j] - q;
+            const float den = r.x * u.z - r.z * u.x;
+            if (std::abs(den) < 1e-6f) continue;
+            const Vec3 w = q - p;
+            const float t = (w.x * u.z - w.z * u.x) / den, v = (w.x * r.z - w.z * r.x) / den;
+            if (t < 0.0f || t > 1.0f || v < 0.0f || v > 1.0f) continue;
+            sa = a.distance[i - 1] + t * (a.distance[i] - a.distance[i - 1]);
+            sb = b.distance[j - 1] + v * (b.distance[j] - b.distance[j - 1]);
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& settings) {
     GAMUT_PROFILE_SCOPE("traffic.build_lane_graph");
     LaneGraph g;
@@ -658,24 +687,33 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
     // (both must choose each other), when both arrive with two or more lanes: on a single lane a
     // car waiting for its turn phase would hold up the through traffic behind it. In angular order, a pair gets a turn phase (turns across
     // traffic and U-turns) and then a through phase (straight and towards the kerb); an
-    // approach without a partner gets one phase for everything. phase_plan[n][pi] holds the
-    // through phase in .first and the turn phase in .second; empty = split phase.
-    std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> phase_plan(node_count);
-    if (settings.protected_turns)
+    // approach without a partner gets one phase for everything. Permissive turns (ADR-1704):
+    // pairs that do not get protected turns (any lane count) share one phase, and their turns
+    // across traffic yield. Empty plan = split phase.
+    struct PhasePlan {
+        std::uint32_t through{0}, turn{0};
+        bool paired{false}, permissive{false};
+    };
+    std::vector<std::vector<PhasePlan>> phase_plan(node_count);
+    if (settings.protected_turns || settings.permissive_turns)
         for (std::uint32_t n = 0; n < node_count; ++n) {
             if (signal_of[n] == kNone) continue;
             const auto& list = incident[n];
             const auto k = static_cast<std::uint32_t>(list.size());
-            const auto wide = [&](std::uint32_t i) {
+            const auto lanes_in = [&](std::uint32_t i) {
                 const Road& r = net.roads[list[i].road];
-                return lane_ids[list[i].road][r.b == n ? 0 : 1].size() >= 2;
+                return lane_ids[list[i].road][r.b == n ? 0 : 1].size();
+            };
+            const auto wide = [&](std::uint32_t i) { return lanes_in(i) >= 2; };
+            const auto pairable = [&](std::uint32_t i) {
+                return lanes_in(i) >= 1 && (settings.permissive_turns || (settings.protected_turns && wide(i)));
             };
             std::vector<std::uint32_t> best(k, kNone);
             for (std::uint32_t i = 0; i < k; ++i) {
-                if (!wide(i)) continue;
+                if (!pairable(i)) continue;
                 float lowest = -0.7f; // about 135 degrees apart or more
                 for (std::uint32_t j = 0; j < k; ++j) {
-                    if (j == i || !wide(j)) continue;
+                    if (j == i || !pairable(j)) continue;
                     const float d = math::dot(list[i].out, list[j].out);
                     if (d < lowest) {
                         lowest = d;
@@ -693,7 +731,7 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
             if (!paired) continue;
             Signal& sg = g.signals[signal_of[n]];
             auto& plan = phase_plan[n];
-            plan.assign(k, {0, 0});
+            plan.assign(k, PhasePlan{});
             std::vector<bool> placed(k, false);
             std::uint32_t phase = 0;
             sg.turn_phase.clear();
@@ -701,16 +739,23 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
                 if (placed[i]) continue;
                 placed[i] = true;
                 if (partner[i] == kNone) {
-                    plan[i] = {phase, phase};
+                    plan[i] = {phase, phase, false, false};
                     sg.turn_phase.push_back(0);
                     ++phase;
                     continue;
                 }
                 placed[partner[i]] = true;
-                plan[i] = plan[partner[i]] = {phase + 1, phase};
-                sg.turn_phase.push_back(1);
-                sg.turn_phase.push_back(0);
-                phase += 2;
+                if (settings.protected_turns && wide(i) && wide(partner[i])) {
+                    plan[i] = plan[partner[i]] = {phase + 1, phase, true, false};
+                    sg.turn_phase.push_back(1);
+                    sg.turn_phase.push_back(0);
+                    phase += 2;
+                } else {
+                    plan[i] = plan[partner[i]] = {phase, phase, true, true};
+                    sg.turn_phase.push_back(0);
+                    sg.permissive = true;
+                    ++phase;
+                }
             }
             sg.phases = phase;
         }
@@ -780,15 +825,16 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
                     // traffic and U-turns take the pair's turn phase, seen from the approach as in
                     // the turn-lane rule.
                     std::uint32_t phase = pi;
-                    bool paired_turn = false;
+                    bool paired_turn = false, yields = false;
                     if (signal_of[n] != kNone && !phase_plan[n].empty()) {
                         const Vec3 fwd = safe_normalize(flat(li.points.back() - li.points[li.points.size() - 2]), {0, 0, 1});
                         const float kerbward = math::dot(outgoing.out, math::cross(fwd, kUp)) * side;
                         const bool straight = math::dot(outgoing.out, fwd) > 0.0f && std::abs(kerbward) < 0.5f;
                         const bool to_kerb = !straight && kerbward > 0.0f && outgoing.road != in_road;
-                        const auto [through_phase, turn_phase] = phase_plan[n][pi];
-                        phase = straight || to_kerb ? through_phase : turn_phase;
-                        paired_turn = !straight && !to_kerb && !u_turn && through_phase != turn_phase;
+                        const PhasePlan& pp = phase_plan[n][pi];
+                        phase = straight || to_kerb ? pp.through : pp.turn;
+                        paired_turn = !straight && !to_kerb && !u_turn && pp.paired;
+                        yields = !straight && !to_kerb && pp.permissive; // ADR-1704
                     }
                     if (paired_turn) {
                         // The opposite approach turns across at the same time: keep this turn on
@@ -826,6 +872,7 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
                     if (signal_of[n] != kNone) {
                         c.signal = signal_of[n];
                         c.phase = phase;
+                        c.yield = yields;
                     }
                     const auto ci = static_cast<std::uint32_t>(g.lanes.size());
                     c.prev = {in_lane};
@@ -859,6 +906,26 @@ LaneGraph build_lane_graph(const RoadNetwork& net, const LaneGraphSettings& sett
         sg.turn_phase = std::move(kept);
         if (std::none_of(sg.turn_phase.begin(), sg.turn_phase.end(), [](std::uint8_t t) { return t != 0; }))
             sg.turn_phase.clear(); // nothing protected left: a plain split-phase cycle
+    }
+    // Permissive junctions (ADR-1704): where each connector first crosses the junction's other
+    // connectors from other approaches (merges into one exit are handled as merges).
+    {
+        std::vector<std::vector<std::uint32_t>> at_signal(g.signals.size());
+        for (std::uint32_t l = 0; l < g.lanes.size(); ++l) {
+            const Lane& ln = g.lanes[l];
+            if (ln.connector && ln.signal != kNone && g.signals[ln.signal].permissive) at_signal[ln.signal].push_back(l);
+        }
+        for (const auto& list : at_signal)
+            for (std::size_t x = 0; x < list.size(); ++x)
+                for (std::size_t y = x + 1; y < list.size(); ++y) {
+                    Lane& a = g.lanes[list[x]];
+                    Lane& b = g.lanes[list[y]];
+                    if (a.prev == b.prev || a.next == b.next) continue;
+                    float sa = 0, sb = 0;
+                    if (!first_crossing(a, b, sa, sb)) continue;
+                    a.conflicts.push_back({list[y], sa, sb});
+                    b.conflicts.push_back({list[x], sb, sa});
+                }
     }
     // Staggered cycles, once each plan's length is known.
     if (settings.stagger_signals)
@@ -974,6 +1041,7 @@ void register_components() {
             .field(&N::turn_lanes, "turn_lanes", {.label = "Turn Lanes", .tooltip = "Turn towards the kerb from the kerb lane and across traffic from the inner lane only; any lane goes straight"})
             .field(&N::protected_turns, "protected_turns", {.label = "Protected Turns", .tooltip = "Opposite approaches share their green for straight and kerbward turns, after a protected phase for turns across traffic"})
             .field(&N::turn_green, "turn_green", {.min = 1, .max = 120, .speed = 0.1f, .label = "Turn Green Seconds", .tooltip = "Green time of protected turn phases"})
+            .field(&N::permissive_turns, "permissive_turns", {.label = "Permissive Turns", .tooltip = "Opposite approaches share one green; cars turning across traffic yield to oncoming cars"})
             .field(&N::brake_for_bodies, "brake_for_bodies", {.label = "Brake For Bodies", .tooltip = "Cars also brake for moving physics bodies in their lane (crates, players, ragdolls), sized from their colliders"})
             .commit();
     });
@@ -1055,6 +1123,7 @@ struct Leader {
     float speed{0};
     bool light{false};
     bool obstacle{false};
+    bool crossing{false}; // held by another car at a permissive junction's crossing (ADR-1704)
 };
 
 } // namespace
@@ -1514,8 +1583,8 @@ void update_traffic(scene::Scene& scene, float dt) {
         const Snap& me = snap[self];
         const Lane& lane = g.lanes[me.lane];
         Leader best;
-        auto consider = [&](float gap, float v, bool light, bool obstacle = false) {
-            if (gap < best.gap) best = {gap, v, light, obstacle};
+        auto consider = [&](float gap, float v, bool light, bool obstacle = false, bool crossing = false) {
+            if (gap < best.gap) best = {gap, v, light, obstacle, crossing};
         };
         // Obstacles on the path: this lane from the front bumper on, then the lanes after it.
         if (!obstacles.empty()) {
@@ -1597,6 +1666,104 @@ void update_traffic(scene::Scene& scene, float dt) {
                 const bool o_first = o_to_merge < my_to_merge ||
                                      (o_to_merge == my_to_merge && agents[o_idx].entity.index < agents[self].entity.index);
                 if (o_first) consider(my_to_merge - o_to_merge - o.length, o.speed, false);
+            }
+        }
+        // Permissive junctions (ADR-1704) keep the box clear: wait at the stop line unless the
+        // exit lane has room for this car beyond the cars already turning into it, so nobody is
+        // left standing across another movement's crossing.
+        if (!lane.connector && nl.connector && !nl.conflicts.empty() && !nl.next.empty() && rem > 0.0f) {
+            const std::uint32_t out = nl.next[0];
+            float room = g.lanes[out].length;
+            bool slow = false;
+            if (const std::int64_t f = first_on(out); f >= 0) {
+                const Snap& o = snap[static_cast<std::size_t>(f)];
+                room = o.distance - o.length;
+                slow = o.speed < 3.0f;
+            }
+            const auto& ac = *agents[self].c;
+            for (const std::uint32_t feeder : g.lanes[out].prev)
+                if (const auto it = on_lane.find(feeder); it != on_lane.end())
+                    for (const std::uint32_t o_idx : it->second) room -= snap[o_idx].length + std::max(ac.min_gap, 0.0f);
+            if (slow && room < me.length + std::max(ac.min_gap, 0.0f)) consider(rem, 0, true, false, true);
+        }
+        // Crossings at permissive junctions (ADR-1704), on the connector this car is on or about
+        // to take. Nobody drives into a crossing another car is in; a yielding turn also waits
+        // for a gap in the traffic green with it, stopping short of the crossing.
+        const std::uint32_t cross_lane = lane.connector ? me.lane : nl.connector ? me.next : kNone;
+        if (cross_lane != kNone && !g.lanes[cross_lane].conflicts.empty()) {
+            const Lane& cl = g.lanes[cross_lane];
+            const float base = lane.connector ? -me.distance : rem; // my front to the connector's start
+            const auto& ac = *agents[self].c;
+            // A car inside the junction held this long by cars in its way drives on through them
+            // (a circular wait between cars in the box; SUMO's junction-blocker timeout).
+            const bool impatient = lane.connector && ac.crossing_wait > kCrossingPatience;
+            const auto time_to = [](float d, float v, float a) {
+                return d <= 0.0f ? 0.0f : (std::sqrt(v * v + 2.0f * a * d) - v) / std::max(a, 0.1f);
+            };
+            for (const Lane::Conflict& cf : cl.conflicts) {
+                const float to_point = base + cf.at;
+                if (to_point < kConflictCommit || to_point > horizon) continue; // committed, or far off
+                const float stop = to_point - kConflictClear + std::max(ac.min_gap, 0.0f); // IDM stops min_gap short
+                const Lane& other = g.lanes[cf.lane];
+                const float zone_lo = cf.other_at - kConflictClear, zone_hi = cf.other_at + kConflictClear;
+                bool blocked = false;
+                float nearest = std::numeric_limits<float>::infinity(); // other's front to the zone
+                float nearest_speed = 0;
+                std::uint32_t nearest_idx = 0;
+                if (const auto it = on_lane.find(cf.lane); it != on_lane.end())
+                    for (const std::uint32_t o_idx : it->second) {
+                        const Snap& o = snap[o_idx];
+                        // In the crossing once committed to it (as this car is, below).
+                        if (o.distance > cf.other_at - kConflictCommit && o.distance - o.length < zone_hi) blocked = true;
+                        else if (o.distance <= zone_lo && zone_lo - o.distance < nearest) {
+                            nearest = zone_lo - o.distance;
+                            nearest_speed = o.speed;
+                            nearest_idx = o_idx;
+                        }
+                    }
+                if (blocked) {
+                    if (!impatient) consider(stop, 0, false, false, true);
+                    continue;
+                }
+                const float mine = to_point - kConflictClear; // my front to the zone
+                // Cars of another phase still in the junction (clearing at the end of their
+                // green, or this one is): the first to reach the crossing goes first, judged the
+                // same way by both cars.
+                if (other.signal != cl.signal || other.phase != cl.phase) {
+                    if (!std::isfinite(nearest)) continue;
+                    const float t_other = time_to(nearest, nearest_speed, 2.0f), t_mine = time_to(std::max(mine, 0.0f), me.speed, 2.0f);
+                    if (!impatient && (t_other < t_mine || (t_other == t_mine && agents[nearest_idx].entity.index < agents[self].entity.index)))
+                        consider(stop, 0, false, false, true);
+                    continue;
+                }
+                // Yield to the traffic green in this phase: cars on that connector or about to
+                // take it (only turns yield; ties between yielding turns go to the nearer car).
+                if (!cl.yield) continue;
+                if (!std::isfinite(nearest) && !other.prev.empty() && g.light(cf.lane, tw.time) != Light::Red) {
+                    const std::uint32_t feeder = other.prev[0];
+                    if (const auto it = on_lane.find(feeder); it != on_lane.end()) {
+                        const auto& queue = it->second;
+                        int looked = 0;
+                        for (auto o_it = queue.rbegin(); o_it != queue.rend() && looked < 3; ++o_it, ++looked) {
+                            const Snap& o = snap[*o_it];
+                            if (o.next != cf.lane) continue;
+                            nearest = g.lanes[feeder].length - o.distance + zone_lo;
+                            nearest_speed = o.speed;
+                            nearest_idx = *o_it;
+                            break;
+                        }
+                    }
+                }
+                if (!std::isfinite(nearest) || nearest > horizon) continue;
+                bool give_way = false;
+                if (other.yield) { // both yield: the nearer goes first
+                    give_way = nearest < mine || (nearest == mine && agents[nearest_idx].entity.index < agents[self].entity.index);
+                } else {
+                    const float t_other = time_to(nearest, nearest_speed, 2.0f);
+                    const float t_me = time_to(to_point + kConflictClear + me.length, me.speed, std::max(ac.acceleration, 0.1f));
+                    give_way = t_other < t_me + kGapMargin;
+                }
+                if (give_way) consider(stop, 0, false, false, true);
             }
         }
         return best;
@@ -1850,6 +2017,8 @@ void update_traffic(scene::Scene& scene, float dt) {
             }
         }
         if (lead.light && c.speed < 0.5f) ++stats.waiting_at_light;
+        if (c.speed >= 2.0f || (!lead.crossing && c.crossing_wait <= 0.0f)) c.crossing_wait = 0.0f;
+        else if (c.speed < 0.5f) c.crossing_wait += std::max(tick.dt, 0.0f);
         if (lead.obstacle && std::isfinite(lead.gap)) ++stats.held_by_obstacle;
         if (c.route && !c.arrived && c.goal_lane != kNone && beside_goal(g, c.lane, c.goal_lane) && c.speed < 0.5f &&
             std::abs(c.distance - c.goal_distance) < 1.5f) {
@@ -1928,6 +2097,7 @@ LaneGraphSettings authored_lane_settings(const TrafficNetworkComponent& c) {
     settings.green = std::max(c.green, 1.0f);
     settings.protected_turns = c.protected_turns;
     settings.turn_green = std::max(c.turn_green, 1.0f);
+    settings.permissive_turns = c.permissive_turns;
     return settings;
 }
 

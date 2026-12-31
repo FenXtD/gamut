@@ -3837,6 +3837,23 @@ return true
     CHECK(q->as_bool());
 }
 
+TEST_CASE("script: traffic.signals reports permissive plans (ADR-1704)") {
+    TempDir d("gamut_script_traffic_permissive");
+    traffic::register_components();
+    auto host = make_host(d);
+    Scene s;
+    traffic::LaneGraphSettings ls;
+    ls.permissive_turns = true;
+    traffic::set_traffic_graph(s, std::make_shared<traffic::LaneGraph>(traffic::build_lane_graph(traffic::grid_network(3, 3, 60.0f), ls)));
+    auto q = host->eval(R"lua(
+for _, sg in traffic.signals() do assert(sg.plan == "permissive" and sg.phases == 2, sg.plan) end
+return true
+)lua", &s);
+    if (!q.ok()) MESSAGE(q.error().message);
+    REQUIRE(q.ok());
+    CHECK(q->as_bool());
+}
+
 TEST_CASE("script: accessibility settings, subtitles, announcements and names (ADR-0609)") {
     gameui::register_components();
     TempDir d("gamut_script_access");

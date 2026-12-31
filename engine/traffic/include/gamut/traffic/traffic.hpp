@@ -125,7 +125,8 @@ struct LaneGraphSettings {
     // Roads with lane arrows (ADR-1605) follow their arrows either way.
     bool turn_lanes{true};
     // Protected turns (ADR-1703): at signalled intersections, approaches whose roads are roughly
-    // opposite (more than about 135 degrees apart) are paired. Each pair first gets a protected
+    // opposite (more than about 135 degrees apart) and that both arrive with two or more lanes
+    // are paired. Each pair first gets a protected
     // phase of `turn_green` for the turns across oncoming traffic (left in right-hand traffic)
     // and U-turns of both, then a phase of `green` in which both go straight and turn towards the
     // kerb. Approaches without a partner keep a phase of their own for every movement. No two
@@ -136,6 +137,13 @@ struct LaneGraphSettings {
     // split phase either way.
     bool protected_turns{false};
     float turn_green{6.0f};
+    // Permissive turns (ADR-1704): opposite approaches not paired for protected turns (any lane
+    // count) share one phase for everything; cars turning across traffic or U-turning yield to
+    // the oncoming cars, waiting inside the junction for a gap, and finish their turn when the
+    // oncoming traffic stops for red. A two-phase plan at a plain four-way junction. With both
+    // settings on, approaches of two or more lanes get protected turns and the others
+    // permissive. At these junctions no car drives into a crossing another car is in.
+    bool permissive_turns{false};
     // Signal timing for intersections with 3+ roads, seconds per approach.
     float green{12.0f};
     float amber{3.0f};
@@ -162,6 +170,15 @@ struct Lane {
     std::uint32_t inner{kNone};
     std::uint32_t outer{kNone};
     bool connector{false};
+    // Connectors at junctions with permissive turns (ADR-1704): a turn that yields to the
+    // oncoming traffic green with it, and where this connector crosses other connectors of the
+    // junction (distance along this one, distance along the other).
+    bool yield{false};
+    struct Conflict {
+        std::uint32_t lane{kNone};
+        float at{0}, other_at{0};
+    };
+    std::vector<Conflict> conflicts;
     // Curved driving lanes (ADR-0304): places where a bend caps the speed, as (distance along
     // the lane, m/s at 3 m/s^2 lateral) in increasing distance. Cars brake to reach each one,
     // scaled by their own TrafficAgent::lateral_accel (ADR-1606), so bends up to twice
@@ -187,6 +204,7 @@ struct Signal {
     // lasts `turn_green` instead of `green`. Empty = split phase (every phase lasts `green`).
     std::vector<std::uint8_t> turn_phase;
     float turn_green{6};
+    bool permissive{false}; // some turns yield to oncoming traffic in a shared phase (ADR-1704)
     [[nodiscard]] bool protected_turns() const noexcept { return !turn_phase.empty(); }
     // Green seconds of phase `p`.
     [[nodiscard]] float phase_green(std::uint32_t p) const noexcept {
@@ -280,6 +298,9 @@ struct TrafficAgentComponent {
     float distance{0};            // m along the lane (front bumper)
     float speed{0};               // m/s
     std::uint32_t next{kNone};    // lane chosen after this one
+    // Seconds held at a permissive junction (ADR-1704) by a crossing, a full exit or oncoming
+    // traffic; not saved (a resumed car starts patient again).
+    float crossing_wait{0};
     std::uint32_t turns{0};       // lanes driven (advances the turn sequence)
     std::uint32_t change_from{kNone}; // lane being left during a lane change
     float change_progress{1.0f};  // 0..1 sideways progress of the change; 1 = settled in `lane`
@@ -417,6 +438,7 @@ struct TrafficNetworkComponent {
     bool turn_lanes{true};        // LaneGraphSettings::turn_lanes (ADR-1452)
     bool protected_turns{false};  // LaneGraphSettings::protected_turns (ADR-1703)
     float turn_green{6.0f};       // seconds of protected turn green (ADR-1703)
+    bool permissive_turns{false}; // LaneGraphSettings::permissive_turns (ADR-1704)
     bool brake_for_bodies{false}; // TrafficWorld::brake_for_bodies (ADR-1614)
     bool built{false};            // runtime: set once the network is active
 };

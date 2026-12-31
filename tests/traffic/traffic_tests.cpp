@@ -1577,3 +1577,109 @@ TEST_CASE("traffic: cars flow through protected-turn signals and set_signal_timi
     CHECK(protected_speed > split_speed);
 }
 
+
+
+TEST_CASE("traffic: permissive turns share one green and yield across oncoming traffic (ADR-1704)") {
+    LaneGraphSettings ls;
+    ls.stagger_signals = false;
+    ls.permissive_turns = true;
+    const LaneGraph g = build_lane_graph(grid_network(3, 3, 60.0f), ls);
+    REQUIRE(g.signals.size() == 5);
+    for (const Signal& sg : g.signals) {
+        CHECK(sg.permissive);
+        CHECK_FALSE(sg.protected_turns());
+        CHECK(sg.phases == 2); // a two-phase plan: each pair of opposite approaches together
+        CHECK(sg.cycle() == doctest::Approx(2 * (sg.green + sg.amber + sg.all_red)));
+    }
+    std::size_t yielding = 0, crossings = 0;
+    for (std::uint32_t l = 0; l < g.lanes.size(); ++l) {
+        const Lane& a = g.lanes[l];
+        if (!a.connector) continue;
+        yielding += a.yield ? 1 : 0;
+        for (const Lane::Conflict& cf : a.conflicts) {
+            ++crossings;
+            const Lane& b = g.lanes[cf.lane];
+            CHECK(b.node == a.node);
+            CHECK(cf.at >= 0.0f);
+            CHECK(cf.at <= a.length);
+            // The conflict is listed both ways, at the same place.
+            const auto back = std::find_if(b.conflicts.begin(), b.conflicts.end(), [&](const Lane::Conflict& c) { return c.lane == l; });
+            REQUIRE(back != b.conflicts.end());
+            CHECK(back->other_at == doctest::Approx(cf.at));
+            CHECK(math::length(g.point_at(l, cf.at) - g.point_at(cf.lane, cf.other_at)) < 0.05f);
+            // Crossings green together always have a turn that yields.
+            if (a.phase == b.phase) CHECK((a.yield || b.yield));
+        }
+    }
+    CHECK(yielding == 1 * 4 + 4 * 1); // the centre's four left turns, one at each T
+    CHECK(crossings > 0);
+
+    // With protected turns too, approaches of two or more lanes get protected turns instead.
+    ls.protected_turns = true;
+    for (const Signal& sg : build_lane_graph(grid_network(3, 3, 60.0f, 2), ls).signals) {
+        CHECK(sg.protected_turns());
+        CHECK_FALSE(sg.permissive);
+    }
+    // Split phase has no crossings to check.
+    for (const Lane& l : build_lane_graph(grid_network(3, 3, 60.0f)).lanes) CHECK(l.conflicts.empty());
+}
+
+namespace {
+
+// Pairs of cars whose bodies are both within 1 m of the same crossing point.
+std::uint32_t cars_sharing_crossings(scene::Scene& s) {
+    const LaneGraph& g = *traffic_graph(s);
+    std::map<std::uint32_t, std::vector<std::pair<float, float>>> on; // lane -> (front, rear)
+    s.world().each<TrafficAgentComponent>([&](const TrafficAgentComponent& c) {
+        if (c.lane != kNone) on[c.lane].push_back({c.distance, c.distance - c.length});
+    });
+    std::uint32_t shared = 0;
+    const auto inside = [](std::pair<float, float> body, float at) { return body.first > at - 1.0f && body.second < at + 1.0f; };
+    for (const auto& [lane, cars] : on)
+        for (const Lane::Conflict& cf : g.lanes[lane].conflicts) {
+            if (cf.lane < lane) continue; // each pair once
+            const auto it = on.find(cf.lane);
+            if (it == on.end()) continue;
+            for (const auto& a : cars)
+                if (inside(a, cf.at))
+                    for (const auto& b : it->second)
+                        if (inside(b, cf.other_at)) ++shared;
+        }
+    return shared;
+}
+
+} // namespace
+
+TEST_CASE("traffic: cars at permissive junctions never share a crossing and flow better than split phase (ADR-1704)") {
+    const auto run = [](std::uint32_t lanes, std::uint32_t count, bool permissive, float& mean_speed, std::uint32_t& shared,
+                        float& gap) {
+        scene::Scene s;
+        LaneGraphSettings ls;
+        ls.permissive_turns = permissive;
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(4, 4, 70.0f, lanes), ls)));
+        REQUIRE(spawn_traffic(s, count, 3).size() == count);
+        double speed = 0;
+        shared = 0;
+        gap = std::numeric_limits<float>::infinity();
+        const int warmup = 30 * 60, frames = 30 * 240;
+        for (int f = 0; f < frames; ++f) {
+            update_traffic(s, kDt);
+            if (f >= warmup) speed += traffic_stats(s)->mean_speed;
+            if (f % 3 == 0) shared += cars_sharing_crossings(s);
+            if (f % 15 == 0) gap = std::min(gap, min_same_lane_gap(s));
+        }
+        mean_speed = static_cast<float>(speed / (frames - warmup));
+    };
+    for (const std::uint32_t lanes : {1u, 2u}) {
+        const std::uint32_t count = lanes == 1 ? 80 : 160;
+        float split_speed = 0, speed = 0, split_gap = 0, gap = 0;
+        std::uint32_t split_shared = 0, shared = 0;
+        run(lanes, count, false, split_speed, split_shared, split_gap);
+        run(lanes, count, true, speed, shared, gap);
+        MESSAGE(lanes << " lane(s), " << count << " cars: mean speed split " << split_speed << " m/s, permissive " << speed << " m/s");
+        CHECK(shared == 0);
+        CHECK(gap > 0.0f);
+        CHECK(split_gap > 0.0f);
+        CHECK(speed > split_speed * 1.1f);
+    }
+}

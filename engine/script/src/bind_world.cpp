@@ -1147,7 +1147,9 @@ int traffic_signals(lua_State* L) {
         lua_setfield(L, -2, "all_red");
         lua_pushnumber(L, sg.cycle());
         lua_setfield(L, -2, "cycle");
-        lua_pushstring(L, sg.protected_turns() ? "protected" : "split"); // ADR-1703
+        lua_pushstring(L, sg.protected_turns() ? (sg.permissive ? "protected_permissive" : "protected") // ADR-1703
+                          : sg.permissive        ? "permissive" // ADR-1704
+                                                 : "split");
         lua_setfield(L, -2, "plan");
         lua_pushnumber(L, sg.turn_green);
         lua_setfield(L, -2, "turn_green");
