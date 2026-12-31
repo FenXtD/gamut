@@ -3961,7 +3961,8 @@ int cmd_pathtrace(const std::vector<std::string>& a) {
         .option("camera", "x,y,z: camera position (default: the scene's primary camera)", "")
         .option("target", "x,y,z: the point the camera looks at (with --camera)", "0,0,0")
         .option("fov", "vertical field of view in degrees (with --camera)", "60")
-        .flag("gpu", "trace on the GPU (compute) instead of the CPU; same image, usually much faster");
+        .flag("gpu", "trace on the GPU (compute) instead of the CPU; same image, usually much faster")
+        .flag("denoise", "smooth the result with the edge-aware denoiser (biased; for previews and low sample counts)");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
     if (auto st = p.parse(a); !st) return error(st.error().message);
     auto vec3 = [](const std::string& text, math::Vec3& out) {
@@ -4016,6 +4017,7 @@ int cmd_pathtrace(const std::vector<std::string>& a) {
     if (!proj) return error(proj.error().message);
     project::register_components();
     o.scene = p.get("scene");
+    o.denoise = p.has("denoise");
     jobs::JobSystem workers(threads);
     o.jobs = &workers;
     std::unique_ptr<platform::Platform> plat;
@@ -4052,7 +4054,7 @@ int cmd_pathtrace(const std::vector<std::string>& a) {
     }
     std::printf("traced %u meshes (%llu triangles) and %u lights at %ux%u, %u samples, %u bounces on the %s in %.1f s; wrote %s\n",
                 r->meshes, static_cast<unsigned long long>(r->stats.triangles), r->lights, ps.width, ps.height, ps.samples, ps.bounces,
-                r->gpu ? "GPU" : "CPU", r->seconds, out.c_str());
+                r->gpu ? (r->denoised ? "GPU, denoised" : "GPU") : (r->denoised ? "CPU, denoised" : "CPU"), r->seconds, out.c_str());
     return 0;
 }
 

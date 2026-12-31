@@ -90,6 +90,24 @@ Vec3 sky_lookup(const std::vector<Vec3>& table, Vec3 d) {
     return table[static_cast<std::size_t>(y) * kSkyW + x];
 }
 
+float luminance(Vec3 c) { return c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f; }
+
+// The variance of a pixel's mean luminance from the samples' mean squared luminance (ADR-2433).
+float mean_variance(float mean_l2, float mean_l, std::uint32_t n) {
+    if (n < 2) return 0.0f;
+    const float v = std::max(mean_l2 - mean_l * mean_l, 0.0f) * static_cast<float>(n) / static_cast<float>(n - 1);
+    return std::isfinite(v) ? v / static_cast<float>(n) : 0.0f;
+}
+
+ImageF variance_image(std::uint32_t w, std::uint32_t h, std::uint32_t samples) {
+    ImageF v;
+    v.width = w;
+    v.height = h;
+    v.pixels.assign(static_cast<std::size_t>(w) * h * 4, 0.0f);
+    for (std::size_t i = 3; i < v.pixels.size(); i += 4) v.pixels[i] = static_cast<float>(samples);
+    return v;
+}
+
 Vec3 clamp_albedo(Vec3 a) { return math::min(math::max(a, Vec3{0.0f}), Vec3{0.98f}); }
 
 struct Rng {
@@ -246,6 +264,40 @@ public:
         Vec3 c = trace(settings_.camera.position, d, rng);
         if (!finite3(c)) c = {0, 0, 0};
         return c;
+    }
+
+    // First-hit features at a sub-pixel position (ADR-2433): surface albedo (diffuse colour plus
+    // specular F0, clamped to 1), shading normal and hit distance; a miss has albedo 1, normal 0
+    // and distance 0.
+    void features(std::uint32_t x, std::uint32_t y, float jx, float jy, Vec3& albedo, Vec3& normal, float& depth) const {
+        const float sx = (static_cast<float>(x) + jx) / static_cast<float>(settings_.width) * 2.0f - 1.0f;
+        const float sy = 1.0f - (static_cast<float>(y) + jy) / static_cast<float>(settings_.height) * 2.0f;
+        const Vec3 d = math::normalize(fwd_ + right_ * sx + up_ * sy);
+        float t = 0, bu = 0, bv = 0;
+        std::uint32_t ti = 0;
+        if (!closest(settings_.camera.position, d, t, ti, bu, bv)) {
+            albedo = {1, 1, 1};
+            normal = {0, 0, 0};
+            depth = 0.0f;
+            return;
+        }
+        const PathTraceGeometry::Triangle& tr = geo_.triangles[ti];
+        Vec3 g = math::normalize(math::cross(tr.e1, tr.e2));
+        if (math::dot(d, g) > 0.0f) g = -g;
+        const float w = 1.0f - bu - bv;
+        Vec3 n = tr.n0 * w + tr.n1 * bu + tr.n2 * bv;
+        const float nl = math::length(n);
+        n = nl > 1e-6f ? n / nl : g;
+        if (math::dot(n, g) < 0.0f) n = -n;
+        const Material& m = materials_[tr.instance];
+        Vec3 a = m.albedo;
+        const LightmapInstance& inst = scene_.instances[tr.instance];
+        if (inst.albedo_texture && !inst.albedo_texture->empty())
+            a = a * texel_linear(*inst.albedo_texture, tr.uv0 * w + tr.uv1 * bu + tr.uv2 * bv);
+        const float kd = 1.0f - max3(m.specular);
+        albedo = math::min(clamp_albedo(a) * kd + m.specular, Vec3{1.0f});
+        normal = n;
+        depth = t;
     }
 
 private:
@@ -587,8 +639,198 @@ PathTraceGeometry build_path_trace_geometry(const LightmapScene& scene) {
     return out;
 }
 
+Result<PathTraceAovs> path_trace_aovs(const LightmapScene& scene, const PathTraceSettings& settings, jobs::JobSystem* jobs) {
+    if (settings.width == 0 || settings.height == 0 || settings.width > 16384 || settings.height > 16384)
+        return make_error(ErrorCode::InvalidArgument, "path trace: image size must be 1..16384 on each side");
+    const PathTraceGeometry geo = build_path_trace_geometry(scene);
+    const CpuTracer tracer(scene, geo, settings);
+    PathTraceAovs out;
+    for (ImageF* im : {&out.albedo, &out.normal}) {
+        im->width = settings.width;
+        im->height = settings.height;
+        im->pixels.assign(static_cast<std::size_t>(settings.width) * settings.height * 4, 0.0f);
+    }
+    // A 2 x 2 grid per pixel, so an edge pixel holds the mix of both sides that the jittered
+    // colour samples see.
+    static constexpr float kGrid[4][2] = {{0.25f, 0.25f}, {0.75f, 0.25f}, {0.25f, 0.75f}, {0.75f, 0.75f}};
+    auto rows = [&](std::size_t begin, std::size_t end) {
+        for (std::size_t y = begin; y < end; ++y)
+            for (std::uint32_t x = 0; x < settings.width; ++x) {
+                Vec3 a{0, 0, 0}, n{0, 0, 0};
+                float z = 0.0f;
+                int hits = 0;
+                for (const auto& j : kGrid) {
+                    Vec3 sa, sn;
+                    float sz = 0.0f;
+                    tracer.features(x, static_cast<std::uint32_t>(y), j[0], j[1], sa, sn, sz);
+                    a += sa;
+                    n += sn;
+                    if (sz > 0.0f) {
+                        z += sz;
+                        ++hits;
+                    }
+                }
+                const std::size_t i = (y * settings.width + x) * 4;
+                a = a * 0.25f;
+                const float nl = math::length(n);
+                if (nl > 1e-6f) n = n / nl;
+                out.albedo.pixels[i] = a.x;
+                out.albedo.pixels[i + 1] = a.y;
+                out.albedo.pixels[i + 2] = a.z;
+                out.albedo.pixels[i + 3] = 1.0f;
+                out.normal.pixels[i] = n.x;
+                out.normal.pixels[i + 1] = n.y;
+                out.normal.pixels[i + 2] = n.z;
+                out.normal.pixels[i + 3] = hits ? z / static_cast<float>(hits) : 0.0f;
+            }
+    };
+    if (jobs) jobs->parallel_for(0, settings.height, 1, rows);
+    else rows(0, settings.height);
+    return out;
+}
+
+Result<ImageF> path_trace_denoise(const ImageF& color, const PathTraceAovs& aovs, const ImageF* variance,
+                                  const PathTraceDenoiseSettings& settings, jobs::JobSystem* jobs) {
+    const std::uint32_t w = color.width, h = color.height;
+    const std::size_t n = static_cast<std::size_t>(w) * h;
+    if (w == 0 || h == 0 || color.pixels.size() != n * 4)
+        return make_error(ErrorCode::InvalidArgument, "path trace denoise: empty or malformed colour image");
+    for (const ImageF* im : {&aovs.albedo, &aovs.normal})
+        if (im->width != w || im->height != h || im->pixels.size() != n * 4)
+            return make_error(ErrorCode::InvalidArgument, "path trace denoise: the feature images must match the colour image's size");
+    if (variance && (variance->width != w || variance->height != h || variance->pixels.size() != n * 4))
+        return make_error(ErrorCode::InvalidArgument, "path trace denoise: the variance image must match the colour image's size");
+    if (settings.iterations > 8 || !(settings.sigma_luminance > 0.0f) || !(settings.sigma_normal > 0.0f) || !(settings.sigma_depth > 0.0f))
+        return make_error(ErrorCode::InvalidArgument, "path trace denoise: 0..8 iterations and positive sigmas");
+    // Demodulate: filter the light arriving (colour / albedo) so texture detail stays sharp,
+    // then multiply the albedo back. Non-finite input reads as black.
+    std::vector<Vec3> cur(n), next(n), alb(n), nrm(n);
+    std::vector<float> depth(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const float* c = &color.pixels[i * 4];
+        const float* a = &aovs.albedo.pixels[i * 4];
+        const float* nn = &aovs.normal.pixels[i * 4];
+        Vec3 v{c[0], c[1], c[2]};
+        if (!finite3(v)) v = {0, 0, 0};
+        alb[i] = {std::max(a[0], 0.0f), std::max(a[1], 0.0f), std::max(a[2], 0.0f)};
+        if (!finite3(alb[i])) alb[i] = {1, 1, 1};
+        auto demod = [](float x, float al) { return al > 0.01f ? x / al : x; };
+        cur[i] = {demod(math::max(v, Vec3{0.0f}).x, alb[i].x), demod(math::max(v, Vec3{0.0f}).y, alb[i].y),
+                  demod(math::max(v, Vec3{0.0f}).z, alb[i].z)};
+        nrm[i] = {nn[0], nn[1], nn[2]};
+        if (!finite3(nrm[i])) nrm[i] = {0, 0, 0};
+        depth[i] = std::isfinite(nn[3]) ? std::max(nn[3], 0.0f) : 0.0f;
+    }
+    // Luminance noise, demodulated like the colour. From the tracer's per-pixel sample variance
+    // when there are enough samples to trust it, else from the spread of the pixel means in a
+    // 7 x 7 window of similar surfaces (SVGF's fallback for young pixels).
+    auto lum = [](Vec3 v) { return luminance(v); };
+    auto same_surface = [&](std::size_t p, std::size_t q) {
+        if ((depth[p] > 0.0f) != (depth[q] > 0.0f)) return 0.0f;
+        if (depth[p] <= 0.0f) return 1.0f;
+        const float dz = std::fabs(depth[p] - depth[q]) / std::max(depth[p], 1e-4f);
+        return std::pow(std::max(0.0f, math::dot(nrm[p], nrm[q])), settings.sigma_normal) * std::exp(-dz / settings.sigma_depth);
+    };
+    const std::uint32_t var_samples = variance ? static_cast<std::uint32_t>(std::max(variance->pixels[3], 0.0f)) : 0u;
+    std::vector<float> var(n), var_next(n);
+    auto spatial = [&](std::size_t begin, std::size_t end) {
+        for (std::size_t y = begin; y < end; ++y)
+            for (std::uint32_t x = 0; x < w; ++x) {
+                const std::size_t p = y * w + x;
+                if (variance && var_samples >= 4) {
+                    const float al = std::max(lum(alb[p]), 0.01f);
+                    const float v = variance->pixels[p * 4];
+                    var[p] = std::isfinite(v) ? std::max(v, 0.0f) / (al * al) : 0.0f;
+                    continue;
+                }
+                float m1 = 0, m2 = 0, ws = 0;
+                for (int dy = -3; dy <= 3; ++dy)
+                    for (int dx = -3; dx <= 3; ++dx) {
+                        const long long qx = static_cast<long long>(x) + dx, qy = static_cast<long long>(y) + dy;
+                        if (qx < 0 || qy < 0 || qx >= static_cast<long long>(w) || qy >= static_cast<long long>(h)) continue;
+                        const std::size_t q = static_cast<std::size_t>(qy) * w + static_cast<std::size_t>(qx);
+                        const float wt = same_surface(p, q);
+                        if (wt <= 0.0f) continue;
+                        const float l = lum(cur[q]);
+                        m1 += wt * l;
+                        m2 += wt * l * l;
+                        ws += wt;
+                    }
+                var[p] = ws > 0.0f ? std::max(m2 / ws - (m1 / ws) * (m1 / ws), 0.0f) : 0.0f;
+            }
+    };
+    if (jobs) jobs->parallel_for(0, h, 1, spatial);
+    else spatial(0, h);
+    // Edge-avoiding a-trous wavelet filter guided by variance (Dammertz et al. 2010; Schied et
+    // al. 2017, SVGF): a 5 x 5 B3-spline kernel whose taps spread by 2^i, weighted down across
+    // normal and depth edges and by luminance differences measured against the local noise
+    // (sigma_luminance standard deviations of the 3 x 3-blurred variance). The variance is
+    // filtered with the squared weights, so later passes trust the colour more.
+    static constexpr float kKernel[5] = {1.0f / 16.0f, 1.0f / 4.0f, 3.0f / 8.0f, 1.0f / 4.0f, 1.0f / 16.0f};
+    for (std::uint32_t it = 0; it < settings.iterations; ++it) {
+        const int step = 1 << it;
+        auto rows = [&](std::size_t begin, std::size_t end) {
+            for (std::size_t y = begin; y < end; ++y)
+                for (std::uint32_t x = 0; x < w; ++x) {
+                    const std::size_t p = y * w + x;
+                    float vb = 0.0f, vbw = 0.0f;
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const long long qx = static_cast<long long>(x) + dx, qy = static_cast<long long>(y) + dy;
+                            if (qx < 0 || qy < 0 || qx >= static_cast<long long>(w) || qy >= static_cast<long long>(h)) continue;
+                            const float k = (dx == 0 ? 0.5f : 0.25f) * (dy == 0 ? 0.5f : 0.25f);
+                            vb += k * var[static_cast<std::size_t>(qy) * w + static_cast<std::size_t>(qx)];
+                            vbw += k;
+                        }
+                    const float lp = lum(cur[p]);
+                    const float denom = settings.sigma_luminance * std::sqrt(std::max(vb / vbw, 0.0f)) + 1e-4f;
+                    Vec3 sum{0, 0, 0};
+                    float wsum = 0.0f, vsum = 0.0f;
+                    for (int ky = -2; ky <= 2; ++ky) {
+                        const long long qy = static_cast<long long>(y) + static_cast<long long>(ky) * step;
+                        if (qy < 0 || qy >= static_cast<long long>(h)) continue;
+                        for (int kx = -2; kx <= 2; ++kx) {
+                            const long long qx = static_cast<long long>(x) + static_cast<long long>(kx) * step;
+                            if (qx < 0 || qx >= static_cast<long long>(w)) continue;
+                            const std::size_t q = static_cast<std::size_t>(qy) * w + static_cast<std::size_t>(qx);
+                            float wt = kKernel[kx + 2] * kKernel[ky + 2];
+                            if ((depth[p] > 0.0f) != (depth[q] > 0.0f)) continue; // sky never mixes with surfaces
+                            if (depth[p] > 0.0f) {
+                                wt *= std::pow(std::max(0.0f, math::dot(nrm[p], nrm[q])), settings.sigma_normal);
+                                const float dz = std::fabs(depth[p] - depth[q]) / std::max(depth[p], 1e-4f);
+                                wt *= std::exp(-dz / (settings.sigma_depth * static_cast<float>(step)));
+                            }
+                            wt *= std::exp(-std::fabs(lum(cur[q]) - lp) / denom);
+                            sum += cur[q] * wt;
+                            wsum += wt;
+                            vsum += wt * wt * var[q];
+                        }
+                    }
+                    next[p] = wsum > 0.0f ? sum / wsum : cur[p];
+                    var_next[p] = wsum > 0.0f ? vsum / (wsum * wsum) : var[p];
+                }
+        };
+        if (jobs) jobs->parallel_for(0, h, 1, rows);
+        else rows(0, h);
+        cur.swap(next);
+        var.swap(var_next);
+    }
+    ImageF out;
+    out.width = w;
+    out.height = h;
+    out.pixels.resize(n * 4);
+    for (std::size_t i = 0; i < n; ++i) {
+        auto remod = [](float x, float al) { return al > 0.01f ? x * al : x; };
+        out.pixels[i * 4] = remod(cur[i].x, alb[i].x);
+        out.pixels[i * 4 + 1] = remod(cur[i].y, alb[i].y);
+        out.pixels[i * 4 + 2] = remod(cur[i].z, alb[i].z);
+        out.pixels[i * 4 + 3] = 1.0f;
+    }
+    return out;
+}
+
 Result<ImageF> path_trace_cpu(const LightmapScene& scene, const PathTraceSettings& settings, jobs::JobSystem* jobs,
-                              PathTraceStats* stats) {
+                              PathTraceStats* stats, ImageF* variance) {
     if (settings.width == 0 || settings.height == 0 || settings.width > 16384 || settings.height > 16384)
         return make_error(ErrorCode::InvalidArgument, "path trace: image size must be 1..16384 on each side");
     const auto t0 = std::chrono::steady_clock::now();
@@ -599,12 +841,20 @@ Result<ImageF> path_trace_cpu(const LightmapScene& scene, const PathTraceSetting
     img.height = settings.height;
     img.pixels.assign(static_cast<std::size_t>(settings.width) * settings.height * 4, 0.0f);
     const std::uint32_t spp = std::max(settings.samples, 1u);
+    if (variance) *variance = variance_image(settings.width, settings.height, spp);
     auto rows = [&](std::size_t begin, std::size_t end) {
         for (std::size_t y = begin; y < end; ++y)
             for (std::uint32_t x = 0; x < settings.width; ++x) {
                 Vec3 sum{0, 0, 0};
-                for (std::uint32_t s = 0; s < spp; ++s) sum += tracer.pixel(x, static_cast<std::uint32_t>(y), s);
+                float sum_l2 = 0.0f;
+                for (std::uint32_t s = 0; s < spp; ++s) {
+                    const Vec3 c = tracer.pixel(x, static_cast<std::uint32_t>(y), s);
+                    sum += c;
+                    sum_l2 += luminance(c) * luminance(c);
+                }
                 const Vec3 c = sum / static_cast<float>(spp);
+                if (variance)
+                    variance->pixels[(y * settings.width + x) * 4] = mean_variance(sum_l2 / static_cast<float>(spp), luminance(c), spp);
                 float* px = &img.pixels[(y * settings.width + x) * 4];
                 px[0] = c.x;
                 px[1] = c.y;
@@ -922,7 +1172,7 @@ Status GpuPathTracer::accumulate(std::uint32_t samples) {
     return {};
 }
 
-Result<ImageF> GpuPathTracer::image() {
+Result<ImageF> GpuPathTracer::image(ImageF* variance) {
     if (!accum_) return make_error(ErrorCode::InvalidArgument, "path trace: no scene uploaded");
     auto raw = device_.read_buffer(accum_);
     if (!raw) return make_error(raw.error().code, "path trace: " + raw.error().message);
@@ -933,13 +1183,18 @@ Result<ImageF> GpuPathTracer::image() {
     img.height = settings_.height;
     img.pixels.resize(count * 4);
     std::memcpy(img.pixels.data(), raw.value().data(), count * 16);
+    const float n = static_cast<float>(samples_);
+    const float inv = samples_ > 0 ? 1.0f / n : 0.0f;
+    if (variance) *variance = variance_image(settings_.width, settings_.height, samples_);
     for (std::size_t i = 0; i < count; ++i) {
         float* px = &img.pixels[i * 4];
-        const float n = px[3];
-        const float inv = n > 0.0f ? 1.0f / n : 0.0f;
         px[0] *= inv;
         px[1] *= inv;
         px[2] *= inv;
+        if (variance) {
+            const float l = luminance({px[0], px[1], px[2]});
+            variance->pixels[i * 4] = mean_variance(px[3] * inv, l, samples_);
+        }
         px[3] = 1.0f;
     }
     return img;

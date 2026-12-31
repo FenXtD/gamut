@@ -43,6 +43,11 @@ if(NOT hdr MATCHES "^#\\?RADIANCE")
     message(FATAL_ERROR "orbit.hdr is not a Radiance file: ${hdr}")
 endif()
 
+run_ok("${GAMUT_CLI}" pathtrace "${dir}" ${fast} --denoise --out "${WORK}/denoised.png")
+if(NOT LAST_OUTPUT MATCHES "denoised" OR NOT EXISTS "${WORK}/denoised.png")
+    message(FATAL_ERROR "pathtrace --denoise did not denoise: ${LAST_OUTPUT}")
+endif()
+
 run_fails("--out must end" "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --out "${WORK}/view.jpg")
 run_fails("--camera must be" "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --camera 1,2 --out "${WORK}/x.png")
 run_fails("--tonemap must be" "${GAMUT_CLI}" pathtrace "${dir}" ${fast} --tonemap filmic --out "${WORK}/x.png")

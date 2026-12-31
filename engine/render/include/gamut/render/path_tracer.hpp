@@ -78,10 +78,40 @@ struct PathTraceStats {
     double trace_ms{0};
 };
 
+// First-hit feature images for denoising (ADR-2433), traced on the CPU from the settings'
+// camera (primary rays only, a 2 x 2 grid per pixel, so cheap next to the render). `albedo` holds
+// the surface colour (diffuse albedo x texture, plus specular F0; 1 on sky pixels); `normal`
+// holds the world shading normal in xyz (0 on sky) and the hit distance in w (0 on sky). They
+// match a render of the same scene and settings by either tracer.
+struct PathTraceAovs {
+    ImageF albedo;
+    ImageF normal;
+};
+[[nodiscard]] Result<PathTraceAovs> path_trace_aovs(const LightmapScene& scene, const PathTraceSettings& settings,
+                                                    jobs::JobSystem* jobs = nullptr);
+
+// Variance-guided edge-avoiding a-trous denoiser (ADR-2433, after SVGF's spatial filter):
+// `iterations` passes of a 5 x 5 wavelet kernel over the demodulated colour (colour / albedo),
+// stopped by normal and depth differences and by luminance differences larger than the noise.
+// `variance` is the tracers' optional per-pixel variance of the mean luminance (x; w = samples
+// per pixel); with fewer than 4 samples, or none given, the noise is estimated from neighbouring
+// pixels instead. Biased: it trades noise for blur, so it is for previews and low-sample stills,
+// not for comparisons against ground truth.
+struct PathTraceDenoiseSettings {
+    std::uint32_t iterations{3};    // 0..8; the kernel reaches 2^(iterations+1) pixels
+    float sigma_luminance{4.0f};    // luminance differences allowed, in standard deviations
+    float sigma_normal{128.0f};     // exponent on N.N'
+    float sigma_depth{0.05f};       // relative depth difference, times the tap spacing
+};
+[[nodiscard]] Result<ImageF> path_trace_denoise(const ImageF& color, const PathTraceAovs& aovs, const ImageF* variance = nullptr,
+                                                const PathTraceDenoiseSettings& settings = {}, jobs::JobSystem* jobs = nullptr);
+
 // CPU reference: `settings.samples` per pixel, spread over `jobs` when given (the image does not
 // depend on the thread count). Fails on a zero-sized image.
+// `variance` (optional) receives the per-pixel variance of the mean luminance (x; w = samples).
 [[nodiscard]] Result<ImageF> path_trace_cpu(const LightmapScene& scene, const PathTraceSettings& settings,
-                                            jobs::JobSystem* jobs = nullptr, PathTraceStats* stats = nullptr);
+                                            jobs::JobSystem* jobs = nullptr, PathTraceStats* stats = nullptr,
+                                            ImageF* variance = nullptr);
 
 // GPU tracer. upload() sends a scene's geometry, materials and lights; accumulate() adds samples
 // to the running image (each call is one compute dispatch per sample, so callers can spread a
@@ -102,7 +132,8 @@ public:
     void reset();
     // Adds `samples` samples per pixel and waits for the GPU.
     [[nodiscard]] Status accumulate(std::uint32_t samples);
-    [[nodiscard]] Result<ImageF> image();
+    // The mean radiance; `variance` (optional) as path_trace_cpu's.
+    [[nodiscard]] Result<ImageF> image(ImageF* variance = nullptr);
     [[nodiscard]] std::uint32_t samples() const noexcept { return samples_; }
     [[nodiscard]] const PathTraceStats& stats() const noexcept { return stats_; }
 

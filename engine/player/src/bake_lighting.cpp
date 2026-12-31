@@ -137,6 +137,7 @@ Result<PathTraceProjectReport> path_trace_project(const project::Project& projec
     const render::LightmapScene ls = runtime::prepared_lightmap_scene(*prepared);
     report.meshes = static_cast<std::uint32_t>(ls.instances.size());
     report.lights = static_cast<std::uint32_t>(ls.lights.size());
+    render::ImageF variance;
     if (options.device) {
         auto pt = render::GpuPathTracer::create(*options.device);
         if (!pt) return std::move(pt).error();
@@ -147,7 +148,7 @@ Result<PathTraceProjectReport> path_trace_project(const project::Project& projec
             if (auto st = (*pt)->accumulate(n); !st) return std::move(st).error();
             done += n;
         }
-        auto img = (*pt)->image();
+        auto img = (*pt)->image(&variance);
         if (!img) return std::move(img).error();
         report.image = std::move(*img);
         report.stats = (*pt)->stats();
@@ -156,9 +157,17 @@ Result<PathTraceProjectReport> path_trace_project(const project::Project& projec
             report.warnings.push_back(std::to_string(report.stats.mean_colour_textures) +
                                       " texture(s) exceed the GPU tracer's texel budget and are traced as their mean colour");
     } else {
-        auto img = render::path_trace_cpu(ls, settings, options.jobs, &report.stats);
+        auto img = render::path_trace_cpu(ls, settings, options.jobs, &report.stats, &variance);
         if (!img) return std::move(img).error();
         report.image = std::move(*img);
+    }
+    if (options.denoise) {
+        auto aovs = render::path_trace_aovs(ls, settings, options.jobs);
+        if (!aovs) return std::move(aovs).error();
+        auto clean = render::path_trace_denoise(report.image, *aovs, &variance, {}, options.jobs);
+        if (!clean) return std::move(clean).error();
+        report.image = std::move(*clean);
+        report.denoised = true;
     }
     report.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return report;

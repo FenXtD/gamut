@@ -429,3 +429,140 @@ TEST_CASE("path trace: an HDR sky is read from its equirect table (ADR-2424)") {
     REQUIRE(dark.ok());
     CHECK(dark.value().at(3, 3).x == 0.0f);
 }
+
+namespace {
+
+ImageF flat_image(std::uint32_t w, std::uint32_t h, Vec3 v, float a = 1.0f) {
+    ImageF im;
+    im.width = w;
+    im.height = h;
+    im.pixels.resize(static_cast<std::size_t>(w) * h * 4);
+    for (std::size_t i = 0; i < im.pixels.size(); i += 4) {
+        im.pixels[i] = v.x;
+        im.pixels[i + 1] = v.y;
+        im.pixels[i + 2] = v.z;
+        im.pixels[i + 3] = a;
+    }
+    return im;
+}
+
+double image_rmse(const ImageF& a, const ImageF& b) {
+    double s = 0;
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < a.pixels.size(); i += 4)
+        for (int c = 0; c < 3; ++c, ++n) {
+            const double d = a.pixels[i + c] - b.pixels[i + c];
+            s += d * d;
+        }
+    return std::sqrt(s / static_cast<double>(n));
+}
+
+} // namespace
+
+TEST_CASE("path trace denoise: flat input stays flat, bad input is refused (ADR-2433)") {
+    PathTraceAovs aovs{flat_image(16, 8, Vec3{0.5f}), flat_image(16, 8, Vec3{0, 1, 0}, 3.0f)};
+    const ImageF flat = flat_image(16, 8, Vec3{0.3f, 0.2f, 0.1f});
+    auto out = path_trace_denoise(flat, aovs);
+    REQUIRE(out.ok());
+    for (std::size_t i = 0; i < out.value().pixels.size(); i += 4) {
+        CHECK(out.value().pixels[i] == doctest::Approx(0.3f).epsilon(1e-5));
+        CHECK(out.value().pixels[i + 2] == doctest::Approx(0.1f).epsilon(1e-5));
+    }
+    CHECK_FALSE(path_trace_denoise(flat_image(8, 8, Vec3{1}), aovs).ok());
+    CHECK_FALSE(path_trace_denoise(ImageF{}, aovs).ok());
+    PathTraceDenoiseSettings bad;
+    bad.iterations = 9;
+    CHECK_FALSE(path_trace_denoise(flat, aovs, nullptr, bad).ok());
+    bad = {};
+    bad.sigma_luminance = 0.0f;
+    CHECK_FALSE(path_trace_denoise(flat, aovs, nullptr, bad).ok());
+}
+
+TEST_CASE("path trace denoise: albedo and depth edges stay sharp (ADR-2433)") {
+    constexpr std::uint32_t w = 32, h = 16;
+    PathTraceAovs aovs{flat_image(w, h, Vec3{0.8f}), flat_image(w, h, Vec3{0, 0, 1}, 5.0f)};
+    ImageF noisy = flat_image(w, h, Vec3{0});
+    std::uint32_t state = 7;
+    auto rnd = [&] {
+        state = path_trace_hash(state);
+        return static_cast<float>(state >> 8) / 16777216.0f;
+    };
+    for (std::uint32_t y = 0; y < h; ++y)
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::size_t i = (y * w + x) * 4;
+            const bool left = x < w / 2;
+            // Left half: a dark albedo; top half: twice as far away and ten times brighter light.
+            const float albedo = left ? 0.2f : 0.8f;
+            const bool far = y < h / 2;
+            for (int c = 0; c < 3; ++c) aovs.albedo.pixels[i + c] = albedo;
+            aovs.normal.pixels[i + 3] = far ? 10.0f : 5.0f;
+            const float light = far ? 2.0f : 0.2f;
+            for (int c = 0; c < 3; ++c) noisy.pixels[i + c] = albedo * light * (0.5f + rnd());
+        }
+    auto out = path_trace_denoise(noisy, aovs);
+    REQUIRE(out.ok());
+    // Next to both edges every pixel keeps its own side's mean, within the leftover noise.
+    for (std::uint32_t y : {h / 2 - 1, h / 2})
+        for (std::uint32_t x : {w / 2 - 1, w / 2}) {
+            const float expect = (x < w / 2 ? 0.2f : 0.8f) * (y < h / 2 ? 2.0f : 0.2f);
+            CHECK(out.value().at(x, y).x == doctest::Approx(expect).epsilon(0.15));
+        }
+}
+
+TEST_CASE("path trace denoise: a 4 spp render comes much closer to the converged image (ADR-2433)") {
+    const MeshData floor_mesh = make_plane({6, 6}, 2);
+    const MeshData cube = make_cube({0.5f, 0.5f, 0.5f});
+    LightmapScene scene;
+    LightmapInstance floor{&floor_mesh};
+    floor.albedo = {0.7f, 0.7f, 0.7f};
+    scene.instances.push_back(floor);
+    LightmapInstance block{&cube, math::Mat4::translation({0, 0.5f, 0})};
+    block.albedo = {0.8f, 0.3f, 0.2f};
+    scene.instances.push_back(block);
+    LightmapLight area;
+    area.type = LightmapLight::Type::Area;
+    area.position = {0.5f, 2.5f, 0.5f};
+    area.direction = {0, -1, 0};
+    area.right = {1, 0, 0};
+    area.width = area.height = 1.5f;
+    area.radiance = Vec3{3.0f};
+    area.range = 8.0f;
+    scene.lights.push_back(area);
+    scene.sky.intensity = 0.3f;
+    PathTraceSettings s;
+    s.width = s.height = 64;
+    s.bounces = 2;
+    s.camera.position = {1.5f, 2.0f, 3.0f};
+    s.camera.target = {0, 0.4f, 0};
+    jobs::JobSystem workers(2);
+    s.samples = 4;
+    ImageF variance;
+    auto noisy = path_trace_cpu(scene, s, &workers, nullptr, &variance);
+    REQUIRE(noisy.ok());
+    s.samples = 512;
+    s.seed = 99;
+    auto ref = path_trace_cpu(scene, s, &workers);
+    REQUIRE(ref.ok());
+    auto aovs = path_trace_aovs(scene, s, &workers);
+    REQUIRE(aovs.ok());
+    // Features: the floor faces up, the sky has no normal or depth.
+    CHECK(aovs.value().normal.at(32, 62).y > 0.9f);
+    CHECK(aovs.value().normal.at(32, 62).w > 0.0f);
+    CHECK(aovs.value().albedo.at(0, 0).x == doctest::Approx(1.0f));
+    // The variance is that of each pixel's mean: positive where the image is noisy, with the
+    // sample count in w.
+    double var_sum = 0;
+    for (std::size_t i = 0; i < variance.pixels.size(); i += 4) var_sum += variance.pixels[i];
+    CHECK(var_sum > 0.0);
+    CHECK(variance.pixels[3] == 4.0f);
+    auto den = path_trace_denoise(noisy.value(), aovs.value(), &variance, {}, &workers);
+    REQUIRE(den.ok());
+    const double before = image_rmse(noisy.value(), ref.value()), after = image_rmse(den.value(), ref.value());
+    // Without the tracer's variance the noise is estimated from neighbours: still a clear gain.
+    auto spatial = path_trace_denoise(noisy.value(), aovs.value(), nullptr, {}, &workers);
+    REQUIRE(spatial.ok());
+    const double after_spatial = image_rmse(spatial.value(), ref.value());
+    MESSAGE("RMSE vs 512 spp: 4 spp " << before << ", denoised " << after << ", without variance " << after_spatial);
+    CHECK(after < 0.5 * before);
+    CHECK(after_spatial < 0.6 * before);
+}

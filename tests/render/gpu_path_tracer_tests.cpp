@@ -131,10 +131,19 @@ TEST_CASE("gpu path trace: matches the CPU tracer and accumulates progressively"
     CHECK(pt.stats().triangles > 0);
     REQUIRE(pt.accumulate(16).ok());
     CHECK(pt.samples() == 16);
-    auto gpu16 = pt.image();
+    ImageF gpu_var, cpu_var;
+    auto gpu16 = pt.image(&gpu_var);
     REQUIRE(gpu16.ok());
-    auto cpu16 = path_trace_cpu(scene, s);
+    auto cpu16 = path_trace_cpu(scene, s, nullptr, nullptr, &cpu_var);
     REQUIRE(cpu16.ok());
+    // Both tracers report the same per-pixel variance of the mean luminance (ADR-2433).
+    CHECK(gpu_var.pixels[3] == 16.0f);
+    CHECK(cpu_var.pixels[3] == 16.0f);
+    double var_mean = 0;
+    for (std::size_t i = 0; i < cpu_var.pixels.size(); i += 4) var_mean += cpu_var.pixels[i];
+    var_mean /= static_cast<double>(cpu_var.width * cpu_var.height);
+    CHECK(var_mean > 0.0);
+    CHECK(mean_abs_diff(gpu_var, cpu_var) < 0.01 * var_mean + 1e-7);
     // Same random numbers, same maths: only float rounding differs, which can flip the odd
     // grazing path, so compare the image as a whole.
     const double diff = mean_abs_diff(gpu16.value(), cpu16.value());

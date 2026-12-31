@@ -185,6 +185,23 @@ TEST_CASE("path trace project: renders a template scene from its camera with rea
         sum += v;
     }
     CHECK(sum > 32 * 18 * 0.5); // lit, not black (alpha alone is 576)
+    CHECK_FALSE(r->denoised);
+
+    // Denoised (ADR-2433): same size, finite, and smoother than the 2 spp original.
+    o.denoise = true;
+    auto d = player::path_trace_project(*p, o);
+    REQUIRE(d.ok());
+    CHECK(d->denoised);
+    REQUIRE(d->image.pixels.size() == r->image.pixels.size());
+    auto roughness = [](const render::ImageF& im) {
+        double t = 0;
+        for (std::uint32_t y = 0; y < im.height; ++y)
+            for (std::uint32_t x = 1; x < im.width; ++x) t += std::fabs(im.at(x, y).y - im.at(x - 1, y).y);
+        return t;
+    };
+    for (float v : d->image.pixels) REQUIRE(std::isfinite(v));
+    CHECK(roughness(d->image) < roughness(r->image));
+    o.denoise = false;
 
     o.scene = "scenes/missing.vscene";
     CHECK_FALSE(player::path_trace_project(*p, o).ok());

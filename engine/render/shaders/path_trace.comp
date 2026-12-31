@@ -375,6 +375,7 @@ void main() {
     if (px.x >= u.dims.x || px.y >= u.dims.y) return;
     uint index = px.y * u.dims.x + px.x;
     vec3 sum = vec3(0.0);
+    float sum_l2 = 0.0;
     for (uint s = 0u; s < u.dims.w; ++s) {
         uint sample_index = u.dims.z + s;
         rng = hash(index ^ hash(sample_index + u.seed.x));
@@ -385,7 +386,9 @@ void main() {
         vec3 c = trace(u.eye.xyz, d);
         if (!(c.x == c.x && c.y == c.y && c.z == c.z) || any(isinf(c))) c = vec3(0.0); // drop NaN / inf samples
         sum += c;
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        sum_l2 += l * l;
     }
-    vec4 a = accum[index];
-    accum[index] = vec4(a.xyz + sum, a.w + float(u.dims.w));
+    vec4 a = accum[index]; // w: the samples' summed luminance squared (ADR-2433)
+    accum[index] = vec4(a.xyz + sum, a.w + sum_l2);
 }
