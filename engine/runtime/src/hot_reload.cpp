@@ -34,6 +34,7 @@ std::vector<std::string> HotReloadReport::lines() const {
     for (const auto& m : string_tables) out.push_back("reloaded string table " + m);
     for (const auto& m : sequences) out.push_back("reloaded sequence " + m);
     for (const auto& m : anim_controllers) out.push_back("reloaded animation controller " + m);
+    for (const auto& m : grooms) out.push_back("reloaded groom " + m);
     for (const auto& r : restart_needed) out.push_back(r + " changed; restart to see it");
     return out;
 }
@@ -130,6 +131,8 @@ HotReloadReport AssetHotReloader::check() {
             report.sequences.push_back(path);
         } else if (kind == assets::AssetKind::AnimController) {
             report.anim_controllers.push_back(path);
+        } else if (kind == assets::AssetKind::Groom) {
+            report.grooms.push_back(path); // ADR-1930
         } else if (kind == assets::AssetKind::Texture || kind == assets::AssetKind::Model) {
             continue; // handled above (or a dependency of a model that was re-imported)
         } else if (ext == ".bin") {
@@ -150,6 +153,7 @@ void AssetHotReloader::apply(const HotReloadReport& report, GpuAssetCache* cache
     if (animations && !report.sprite_sheets.empty()) animations->clear_sheets();
     if (animations && !report.anim_controllers.empty()) animations->reload_controllers();
     if (cache && !report.materials.empty()) cache->evict_materials();
+    if (cache) (void)cache->reload_grooms(report.grooms);
     for (const auto& uuid : report.reimported) {
         if (cache) cache->evict(uuid);
         if (animations) animations->invalidate(uuid);

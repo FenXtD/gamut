@@ -6,6 +6,9 @@
 // head.
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
+#include "gamut/core/fs.hpp"
+#include "gamut/core/json.hpp"
+#include "gamut/groom/component.hpp"
 
 #include <imgui.h>
 
@@ -15,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <filesystem>
 #include <format>
 #include <string>
 #include <vector>
@@ -202,6 +206,37 @@ bool Editor::set_hair(Entity e, const groom::GroomComponent& hair, std::string l
     return true;
 }
 
+Result<std::string> Editor::save_hair_groom(Entity e, std::string path) {
+    Scene& s = active_scene();
+    auto* g = s.world().alive(e) ? s.world().get<groom::GroomComponent>(e) : nullptr;
+    if (!g) return make_error(ErrorCode::NotFound, "this object has no hair");
+    if (!db_ || db_->packaged()) return make_error(ErrorCode::Unsupported, "open a project to save grooms");
+    if (!g->asset.empty()) return make_error(ErrorCode::InvalidArgument, "this hair already draws " + g->asset);
+    if (g->surface != groom::GroomSurface::Head)
+        return make_error(ErrorCode::Unsupported, "only hair on the procedural head can be saved; mesh hair is grown from the mesh");
+    std::replace(path.begin(), path.end(), '\\', '/');
+    while (path.starts_with("/")) path.erase(0, 1);
+    if (path.starts_with("assets/")) path.erase(0, 7);
+    if (path.empty() || path.find("..") != std::string::npos || path.find(':') != std::string::npos)
+        return make_error(ErrorCode::InvalidArgument, "give a file name inside the project's assets folder");
+    if (!path.ends_with(".vgroom")) path += ".vgroom";
+    groom::Groom built = groom::build_component_groom(*g);
+    if (built.layers.empty()) return make_error(ErrorCode::InvalidArgument, "no strands grew: tick a region first");
+    built.name = entity_name(s, e);
+    const fs::Path file = db_->assets_dir() / fs::Path(path);
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    if (auto st = fs::write_text_atomic(file, json::stringify(groom::to_json(built))); !st) return st.error();
+    (void)db_->refresh();
+    groom::GroomComponent c = *g;
+    c.asset = path;
+    // The file stores the grown density; the component no longer scales it twice.
+    c.density_scale = 1.0f;
+    c.width_scale = 1.0f;
+    (void)set_hair(e, c, "Save Hair as Groom");
+    return path;
+}
+
 const Editor::HairReport& Editor::hair_report(Entity e) {
     static const HairReport kEmpty;
     Scene& s = active_scene();
@@ -211,7 +246,24 @@ const Editor::HairReport& Editor::hair_report(Entity e) {
     if (hair_cache_.valid && hair_cache_.id == id && hair_cache_.key == *g) return hair_cache_.report;
     HairReport r;
     const auto t0 = std::chrono::steady_clock::now();
-    const groom::Groom built = groom::build_component_groom(*g);
+    // ADR-1930: hair drawing a .vgroom reports the file bound to the head, as the viewport draws it.
+    std::string asset_error;
+    const groom::Groom built = [&]() -> groom::Groom {
+        if (g->asset.empty()) return groom::build_component_groom(*g);
+        const assets::AssetRecord* rec = db_ ? db_->find_path(g->asset) : nullptr;
+        if (!rec) {
+            asset_error = std::format("The groom file {} is not in the project, so nothing is drawn.", g->asset);
+            return {};
+        }
+        auto text = fs::read_text(db_->source_path(*rec));
+        auto parsed = text ? groom::parse_groom(*text) : Result<groom::Groom>(text.error());
+        auto bound = parsed ? groom::bind_authored_groom(*g, *parsed) : Result<groom::Groom>(parsed.error());
+        if (!bound) {
+            asset_error = std::format("The groom file {} cannot be drawn: {}", g->asset, bound.error().message);
+            return {};
+        }
+        return std::move(*bound);
+    }();
     r.build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     r.total = groom::stats(built);
     for (const groom::Layer& l : built.layers) {
@@ -227,9 +279,13 @@ const Editor::HairReport& Editor::hair_report(Entity e) {
     }
     const auto regions = groom::parse_regions(g->regions);
     if (!g->enabled) r.warnings.emplace_back("Hair is turned off: it is not drawn or simulated.");
-    if (regions.empty())
+    if (!asset_error.empty())
+        r.warnings.push_back(asset_error);
+    else if (!g->asset.empty() && g->surface == groom::GroomSurface::Mesh)
+        r.warnings.emplace_back("The cost is for the file on the procedural head; on the mesh the count follows the mesh.");
+    else if (g->asset.empty() && regions.empty()) // with a file, regions are unused
         r.warnings.emplace_back("No regions are ticked, so nothing grows.");
-    else if (built.layers.size() < regions.size())
+    else if (g->asset.empty() && built.layers.size() < regions.size())
         r.warnings.emplace_back("Some regions grew no strands: raise Density or Head size.");
     if (r.total.strands > 80000)
         r.warnings.push_back(std::format("{} strands is heavy for laptops and phones: Low and Medium quality draw fewer, but "
@@ -310,6 +366,38 @@ void Editor::draw_hair_panel() {
             (void)set_hair(e, c, std::format("Hair Look: {}", hair_look_name(static_cast<HairLook>(i))));
         }
     }
+
+    // ADR-1930: save the grown hair as a .vgroom asset, or go back to growing it.
+    kit::section_label("Groom file");
+    ImGui::PushTextWrapPos(0);
+    if (!c.asset.empty()) {
+        ImGui::TextColored(tk::kInfo, "Draws %s", c.asset.c_str());
+        ImGui::TextDisabled("Its guides are fitted to this head. Saving the file again updates the hair live.");
+        if (ImGui::SmallButton("Grow from regions instead")) {
+            c.asset.clear();
+            (void)set_hair(e, c, "Hair: Grow From Regions");
+        }
+    } else {
+        ImGui::TextDisabled("Save the grown hair as a groom file to reuse it on other characters and edit it outside Studio.");
+        if (hair_save_path_.empty()) hair_save_path_ = "hair/" + lower(entity_name(s, e)) + ".vgroom";
+        char buf[160]{};
+        hair_save_path_.copy(buf, sizeof(buf) - 1);
+        ImGui::SetNextItemWidth(-90);
+        if (ImGui::InputText("##hair_save", buf, sizeof(buf))) hair_save_path_ = buf;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(c.surface != groom::GroomSurface::Head);
+        if (ImGui::SmallButton("Save groom")) {
+            if (auto saved = save_hair_groom(e, hair_save_path_))
+                notify("Saved hair to " + *saved);
+            else
+                notify("Could not save the hair: " + saved.error().message, true);
+            hair_save_path_.clear();
+        }
+        ImGui::EndDisabled();
+        if (c.surface != groom::GroomSurface::Head) kit::tooltip("Saving works for hair on the procedural head");
+    }
+    ImGui::PopTextWrapPos();
+    if (auto* now = w.get<groom::GroomComponent>(e)) c = *now;
 
     kit::section_label("Regions");
     for (std::size_t i = 0; i < kRegions.size(); ++i) {

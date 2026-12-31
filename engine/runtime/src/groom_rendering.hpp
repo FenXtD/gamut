@@ -66,6 +66,9 @@ public:
     // Releases the GPU chunk meshes and every groom (their next use rebuilds them).
     void clear(render::GpuContext& ctx);
     [[nodiscard]] std::size_t instance_count() const noexcept { return instances_.size(); }
+    // ADR-1930: the .vgroom files at `paths` (relative to assets/) changed on disk; every groom
+    // drawing one of them rebinds it on its next extract. Returns how many grooms were marked.
+    std::size_t reload_assets(const std::vector<std::string>& paths);
     // ADR-1627: what the LOD chose for `entity` when it was last drawn.
     [[nodiscard]] bool lod_report(const Uuid& entity, GroomLodReport& out) const;
 
@@ -163,6 +166,7 @@ private:
         float anim_time{0.0f}; // ADR-1918: simulated seconds, the auto rig's sway clock
         groom::SimLod sim_lod{groom::SimLod::Full}; // ADR-0995, from the projected head height
         bool failed{false}; // the mesh surface could not be built for `key` (warned once)
+        bool reload{false}; // ADR-1930: its .vgroom changed on disk; rebind on the next extract
         Uuid tried_model;   // surface Mesh: the model and mesh the surface was last built from
         std::uint32_t tried_index{0};
         std::uint64_t seen{0};

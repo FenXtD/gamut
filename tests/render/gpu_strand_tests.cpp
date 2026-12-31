@@ -9,6 +9,7 @@
 #include "gamut/assets/database.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/core/json.hpp"
+#include "gamut/runtime/hot_reload.hpp"
 #include "gamut/groom/component.hpp"
 #include "gamut/runtime/scene_rendering.hpp"
 #include "gamut/scene/scene.hpp"
@@ -940,6 +941,86 @@ TEST_CASE("gpu strands: a Groom component draws an authored .vgroom asset (ADR-1
     g.asset = "hair/missing.vgroom";
     (void)frame("groom_asset_missing_first");
     CHECK(frame("groom_asset_missing").groom_strands == 0);
+    std::error_code ec;
+    std::filesystem::remove_all(project, ec);
+}
+
+TEST_CASE("gpu strands: a changed .vgroom reloads into the Groom components drawing it (ADR-1930)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    groom::register_components();
+    const fs::Path project = std::filesystem::temp_directory_path() / ("gamut_vgroom_hot_" + Uuid::generate().to_string().substr(0, 8));
+    std::filesystem::create_directories(project / "assets" / "hair");
+    const auto write = [&](const char* regions, const char* name) {
+        groom::GroomComponent grow;
+        grow.regions = regions;
+        groom::Groom authored = groom::build_component_groom(grow);
+        REQUIRE(authored.layers.size() == 1);
+        REQUIRE(fs::write_text_atomic(project / "assets" / "hair" / name, json::stringify(groom::to_json(authored))).ok());
+        return authored.layers[0].guides.size();
+    };
+    const std::size_t scalp_guides = write("scalp", "style.vgroom");
+    (void)write("scalp", "other.vgroom");
+    auto db = assets::AssetDatabase::open(project);
+    REQUIRE(db.ok());
+    runtime::AssetHotReloader reloader(**db);
+    scene::Scene s;
+    const scene::Entity head = s.create("Head");
+    s.world().get<scene::Transform>(head)->position = {0, 1.6f, 0};
+    auto& g = s.world().add<groom::GroomComponent>(head);
+    g.asset = "hair/style.vgroom";
+    g.simulate = false;
+    const scene::Entity second = s.create("Second");
+    s.world().get<scene::Transform>(second)->position = {0.4f, 1.6f, 0};
+    auto& g2 = s.world().add<groom::GroomComponent>(second);
+    g2.asset = "hair/other.vgroom";
+    g2.simulate = false;
+    s.update_transforms();
+    runtime::GpuAssetCache assets(ctx, db->get());
+    auto sr = SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    SceneRenderer& r = *sr.value();
+    RenderSettings rs = RenderSettings::preset(QualityTier::High);
+    rs.bloom = rs.fxaa = rs.auto_exposure = rs.ssao = rs.occlusion_culling = false;
+    r.set_settings(rs);
+    runtime::SceneViewSettings sv;
+    sv.environment.draw_sky = false;
+    const Camera3D cam = Camera3D::look_at({0.2f, 1.6f, 1.2f}, {0.2f, 1.58f, 0});
+    auto& dev = ctx.device();
+    constexpr std::uint32_t kSize = 64;
+    const auto frame = [&]() {
+        const runtime::ExtractStats st = runtime::extract_scene(s, assets, r, sv, &cam);
+        auto target = test::make_target(kSize, kSize);
+        auto cmd = dev.begin_commands();
+        REQUIRE(r.render(cmd, target, kSize, kSize, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        dev.destroy(target);
+        return st;
+    };
+    (void)frame();
+    const runtime::ExtractStats before = frame();
+    CHECK(before.groom_guides == 2 * scalp_guides);
+    // The artist saves brows over one file: only the component drawing it rebinds.
+    const std::size_t brow_guides = write("eyebrows", "style.vgroom");
+    REQUIRE(brow_guides != scalp_guides);
+    CHECK(frame().groom_guides == 2 * scalp_guides); // nothing reloads until the change is applied
+    const runtime::HotReloadReport changes = reloader.check();
+    REQUIRE(changes.grooms.size() == 1);
+    CHECK(changes.grooms[0] == "hair/style.vgroom");
+    CHECK(changes.restart_needed.empty());
+    runtime::AssetHotReloader::apply(changes, &assets, nullptr);
+    const runtime::ExtractStats after = frame();
+    MESSAGE("guides simulated: before " << before.groom_guides << ", after the reload " << after.groom_guides << " (scalp "
+                                        << scalp_guides << ", brows " << brow_guides << ")");
+    CHECK(after.groom_guides == scalp_guides + brow_guides);
+    CHECK(after.groom_rebuilt >= 1);
+    // A broken save draws nothing for that groom; fixing the file brings it back.
+    REQUIRE(fs::write_text_atomic(project / "assets" / "hair" / "style.vgroom", "{\"format\": \"gamut.groom\", \"layers\": [").ok());
+    runtime::AssetHotReloader::apply(reloader.check(), &assets, nullptr);
+    CHECK(frame().groom_guides == scalp_guides);
+    (void)write("scalp", "style.vgroom");
+    runtime::AssetHotReloader::apply(reloader.check(), &assets, nullptr);
+    CHECK(frame().groom_guides == 2 * scalp_guides);
     std::error_code ec;
     std::filesystem::remove_all(project, ec);
 }

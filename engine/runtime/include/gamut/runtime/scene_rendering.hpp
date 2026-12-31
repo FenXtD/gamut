@@ -427,6 +427,8 @@ public:
     [[nodiscard]] assets::AssetDatabase* database() noexcept { return db_; }
     // Per-entity groom state (simulation, strands, chunk meshes; ADR-0370), created on first use.
     [[nodiscard]] GroomCache& grooms();
+    // ADR-1930: the .vgroom files at `paths` changed; Groom components drawing them rebind.
+    std::size_t reload_grooms(const std::vector<std::string>& paths);
     // The strand LOD of the Groom on `entity` (its scene uuid) the last time it was drawn
     // (ADR-1627); nullopt when it has not been drawn by this cache.
     [[nodiscard]] std::optional<GroomLodReport> groom_lod(const Uuid& entity) const;

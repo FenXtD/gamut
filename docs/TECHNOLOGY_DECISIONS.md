@@ -18442,6 +18442,23 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1930: Groom files reload live and Studio saves hair as .vgroom
+
+**Status:** Accepted
+
+**Context:** Since ADR-1929 a Groom component can draw an authored `.vgroom`, but a change to the file only showed after the component regrew for another reason or the scene reloaded, and Studio could not write the file itself. Groom work is iterative: Unreal reimports a groom asset in place when its Alembic source changes, and grooms bound to skeletal meshes update ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)). The ADR-1929 text also said `regions` filtered an asset's layers. It does not: every layer in the file is drawn. That text is corrected here.
+
+**Decision:**
+- `HotReloadReport::grooms` lists changed `.vgroom` files (`AssetHotReloader::check`; before, they were `restart_needed`). `AssetHotReloader::apply` calls `GpuAssetCache::reload_grooms`, which marks every Groom instance whose `asset` matches the path. On its next extract the instance rebinds the file. A broken save draws nothing for that groom and warns, and the next good save brings it back. Other grooms are not touched.
+- Studio's Hair panel has a "Groom file" section. `Editor::save_hair_groom(entity, path)` writes the grown hair to `assets/<path>.vgroom`, named after the entity, and refreshes the database. It then sets the component's `asset` and resets `density_scale` and `width_scale` to 1 (both are baked into the file), as one undo step. "Grow from regions instead" clears `asset`. Only hair grown on the procedural head is saved; mesh hair needs the skinned surface, which Studio does not hold.
+- The panel's cost table reads the file bound to the head when `asset` is set, and warns when the file is missing or cannot be drawn. It is rebuilt when a groom file changes.
+
+**Alternatives considered:** Re-reading the file every frame, or comparing its modification time per groom, would cost a stat call per groom per frame. The project-wide watcher already scans assets/. Evicting every groom on any `.vgroom` change would reset the simulation of unrelated characters. Writing mesh hair from Studio would need the skinned surface the runtime builds from the model geometry. That is a later step.
+
+**Evidence:** tests/render/gpu_strand_tests.cpp (lavapipe), new "gpu strands: a changed .vgroom reloads into the Groom components drawing it". Two heads draw two scalp files; one file is rewritten as brows. Nothing changes until the reload is applied. After it, the guides simulated go from 2 x scalp to scalp + brows, and only that groom rebuilds. A truncated save draws only the other head, and a good save restores both. tests/editor/editor_b_tests.cpp, new "editor: Hair panel saves grown hair as a .vgroom the Groom then draws": hair at 0.5x density and 1.5x width saves as `hair/hero.vgroom` (kind `groom`), and the component draws the same strand count from the file. Undo restores growing at 0.5x. Paths with `..`, mesh hair and hair that already draws a file are refused. A missing file reports a warning and 0 strands.
+
+**Consequences:** Hair can be grown in Studio, saved, edited outside it (`gamut mimic`, scripts, the guide brushes through the API) and seen live, and reused on other heads. Mesh-grown hair cannot be saved from Studio yet.
+
 ### ADR-1929: Groom components draw authored .vgroom assets
 
 **Status:** Accepted
@@ -18450,7 +18467,7 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Decision:**
 - `GroomComponent::asset` (asset hint "groom") names a `.vgroom`. The new asset kind `AssetKind::Groom` maps the extension. The runtime reads the file through the asset database and draws it instead of growing hair; a missing or unreadable file logs a warning and draws nothing.
-- `bind_authored_groom(component, groom, surface)` keeps each layer whose region the component's `regions` list names. Each guide root moves to the nearest point of the component's head sphere or mesh surface, and the authored shape stays relative to the root, along with ties and leaders. Strands are cooked (`layer_from_curves`) only within about two guide spacings of the roots: the mask is 1 within one spacing and fades to 0 at two. `density_scale`, `width_scale` and the colour fields still apply.
+- `bind_authored_groom(component, groom, surface)` binds every layer in the file (`regions` is ignored). Each guide root moves to the nearest point of the component's head sphere or mesh surface, and the authored shape stays relative to the root, along with ties and leaders. Strands are cooked (`layer_from_curves`) only within about two guide spacings of the roots: the mask is 1 within one spacing and fades to 0 at two. `density_scale`, `width_scale` and the colour fields still apply.
 - `.vgroom` layers get an optional `strands` (the render strand count when written). Binding cooks exactly that count times `density_scale`, spread evenly over the mask. Files without it fall back to the style's density over the masked area. The version stays 1; old files load unchanged.
 - `parse_groom` raises the JSON limits (1 GiB, 64M values) for large grooms. `gamut validate` (category `groom`) and export reject a `.vgroom` that does not parse.
 

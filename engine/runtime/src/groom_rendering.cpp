@@ -373,8 +373,9 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
             }
             const bool mesh_changed = on_mesh && (inst.tried_model != mr->mesh_asset || inst.tried_index != mr->mesh_index);
             // ADR-1918: live fields (wind, LOD, shading, animation) do not regrow the hair.
-            if (!groom::same_build(inst.key, c) || mesh_changed || (!on_mesh && inst.mesh)) {
+            if (!groom::same_build(inst.key, c) || mesh_changed || (!on_mesh && inst.mesh) || inst.reload) {
                 inst.key = c;
+                inst.reload = false;
                 inst.anim_time = 0.0f;
                 inst.failed = false;
                 inst.layers.clear();
@@ -936,6 +937,26 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
         });
     // Forget grooms whose entity is gone (or disabled) for a while.
     std::erase_if(instances_, [&](const auto& kv) { return calls_ - kv.second.seen > 600; });
+}
+
+std::size_t GroomCache::reload_assets(const std::vector<std::string>& paths) {
+    const auto norm = [](std::string p) {
+        std::replace(p.begin(), p.end(), '\\', '/');
+        if (p.starts_with("assets/")) p.erase(0, 7);
+        return p;
+    };
+    std::size_t marked = 0;
+    for (auto& [id, inst] : instances_) {
+        if (inst.key.asset.empty()) continue;
+        const std::string mine = norm(inst.key.asset);
+        for (const auto& p : paths)
+            if (norm(p) == mine) {
+                inst.reload = true;
+                ++marked;
+                break;
+            }
+    }
+    return marked;
 }
 
 bool GroomCache::lod_report(const Uuid& entity, GroomLodReport& out) const {

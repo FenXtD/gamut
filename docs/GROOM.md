@@ -38,7 +38,7 @@ The references, area by area:
 | Shading | Marschner-family BSDF with dual scattering (Unreal); path-traced hair on RTX 50 linear swept spheres ([NVIDIA](https://developer.nvidia.com/blog/render-path-traced-hair-in-real-time-with-nvidia-geforce-rtx-50-series-gpus/)) | Chiang 2016 fitted BSDF, dual scattering, melanin pigment | At par with raster engines; behind path tracing |
 | Shadows | Unreal: voxelized transmittance for every light | Deep opacity maps for the sun and every shadowed spot, point and rect light (ADR-1928) | On par |
 | LOD | Unreal: auto curve decimation by screen coverage, strands to cards to meshes per LOD ([Epic](https://dev.epicgames.com/documentation/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine?application_version=5.7)) | Prefix strand LOD, simulation LOD, clump-strand tier chosen by screen size at runtime (ADR-1924), cards as a separate fallback | Partial: card meshes not drawn at runtime |
-| Asset binding | Unreal: groom assets imported from Alembic bind to a skeletal mesh through a groom binding asset, so one groom fits several heads; grooms are authored in Maya XGen, Houdini, Ornatrix or Yeti and imported as Alembic curves ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)) | A Groom component draws an authored `.vgroom` (`GroomComponent::asset`), rebinding its guides to the component's head or mesh with the authored strand count (ADR-1929) | Behind: no Alembic import, no hot reload |
+| Asset binding | Unreal: groom assets imported from Alembic bind to a skeletal mesh through a groom binding asset, so one groom fits several heads; grooms are authored in Maya XGen, Houdini, Ornatrix or Yeti and imported as Alembic curves ([Epic](https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine)) | A Groom component draws an authored `.vgroom` (`GroomComponent::asset`), rebinding its guides to the component's head or mesh with the authored strand count (ADR-1929). Changed files reload live, and Studio saves head-grown hair as `.vgroom` (ADR-1930) | Behind: no Alembic import |
 | Hair coverage | MetaHuman: scalp, brows, lashes, beards, peach fuzz | Strand scalp, brows, lashes, beards, body hair and peach fuzz (ADR-1910) | At par or ahead on body hair |
 
 ## Model
@@ -246,6 +246,7 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Rods follow the animation (rest shape and pins) | done |
 | Hair rigs in the component, Studio and Luau (auto rigs, skeleton hair joints, live fields) | done |
 | Groom components draw authored `.vgroom` assets, bound to their head or mesh | done |
+| `.vgroom` hot reload; Studio "Save groom" | done |
 | Authored rigs stored in `.vgroom`; keyframing hair joints in Studio | next |
 | Head follow, grid hair friction, sag-free styling, body capsules | done |
 | Roots follow morph targets and expressions | done |
@@ -268,7 +269,7 @@ Strands are anti-aliased without dither. Each ribbon is drawn a pixel wider than
 
 `.vgroom` is JSON: `{"format": "gamut.groom", "version": 1, "layers": [{"region", "style", "seed", "strands", "guides"}]}`. Render strands are not stored; they are cooked from the mesh and seed, deterministically. `strands` (optional, ADR-1929) records how many render strands the layer had, so a component that binds the file cooks the same count; files without it fall back to the style's density.
 
-A Groom component with `asset` set draws that `.vgroom` instead of growing hair from its style (ADR-1929). Each guide root moves to the nearest point of the component's head sphere or mesh surface and keeps its authored shape relative to the root; strands are cooked only within about two guide spacings of the roots, at the stored count times `density_scale`. `width_scale`, the colour fields and `regions` (which layers to draw) still apply. A missing or unreadable file logs a warning and draws nothing; `gamut validate` and export reject a `.vgroom` that does not parse.
+A Groom component with `asset` set draws that `.vgroom` instead of growing hair from its style (ADR-1929). Each guide root moves to the nearest point of the component's head sphere or mesh surface and keeps its authored shape relative to the root; strands are cooked only within about two guide spacings of the roots, at the stored count times `density_scale`. `width_scale` and the colour fields still apply; `regions` is ignored, since every layer in the file is drawn. The runtime reloads the file when it changes on disk (ADR-1930). A missing or unreadable file logs a warning and draws nothing; `gamut validate` and export reject a `.vgroom` that does not parse.
 
 ## Performance
 

@@ -51,6 +51,10 @@ GroomCache& GpuAssetCache::grooms() {
     return *grooms_;
 }
 
+std::size_t GpuAssetCache::reload_grooms(const std::vector<std::string>& paths) {
+    return grooms_ && !paths.empty() ? grooms_->reload_assets(paths) : 0;
+}
+
 std::optional<GroomLodReport> GpuAssetCache::groom_lod(const Uuid& entity) const {
     GroomLodReport r;
     if (!grooms_ || !grooms_->lod_report(entity, r)) return std::nullopt;

@@ -506,6 +506,7 @@ std::size_t Editor::apply_asset_changes(const runtime::HotReloadReport& changes)
         shipped_->rescan(*db_);
         if (cache_) cache_->clear();
     }
+    if (!changes.grooms.empty()) hair_cache_.valid = false; // the Hair panel's cost reads the file
     runtime::AssetHotReloader::apply(changes, cache_.get(), play_animation_.get(), tilemaps_.get(), terrains_.get(),
                                      play_physics_.get());
     for (const auto& uuid : changes.reimported) collider_meshes_.invalidate(uuid);

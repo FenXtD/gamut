@@ -2336,6 +2336,11 @@ public:
         std::vector<std::string> warnings;
     };
     [[nodiscard]] const HairReport& hair_report(scene::Entity e);
+    // ADR-1930: writes `e`'s grown hair to `path` (relative to assets/, ".vgroom" added when
+    // missing) and points the component at it (`asset`) as one undo step; the Groom then draws
+    // the file, and edits to the file reload live. Hair grown on the procedural head only (mesh
+    // hair needs the skinned surface, which Studio does not hold). Returns the asset path.
+    Result<std::string> save_hair_groom(scene::Entity e, std::string path);
     // Live LOD readout (ADR-1627): what strand level of detail chose for `e`'s hair the last time
     // the viewport drew it (nullopt before that, or when `e` has no Groom).
     [[nodiscard]] std::optional<runtime::GroomLodReport> hair_lod(scene::Entity e);
@@ -4088,6 +4093,7 @@ private:
         bool valid{false};
     };
     HairCache hair_cache_;
+    std::string hair_save_path_; // Hair panel: where "Save groom" writes (ADR-1930)
     std::vector<EntityState> hair_drag_before_; // slider drag in progress: state before it
     bool show_face_{false};
     void draw_face_panel();

@@ -14,6 +14,7 @@
 #include "gamut/traffic/traffic.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/core/json.hpp"
+#include "gamut/groom/component.hpp"
 #include "gamut/scene/prefab.hpp"
 
 #include "gamut/render/image.hpp"
@@ -2163,6 +2164,74 @@ TEST_CASE("editor: Hair panel grows hair on a character's head, edits it in undo
     h.frames(1);
     CHECK(ed.panel_open(editor::Panel::Hair));
     CHECK(std::string_view(editor::panel_title(editor::Panel::Hair)) == "Hair");
+}
+
+TEST_CASE("editor: Hair panel saves grown hair as a .vgroom the Groom then draws (ADR-1930)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "HairFile", "HairFile", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    const Entity head = s.create("Head");
+    REQUIRE(ed.add_hair(head, editor::HairLook::Short) == head);
+    groom::GroomComponent c = *s.world().get<groom::GroomComponent>(head);
+    c.density_scale = 0.5f;
+    c.width_scale = 1.5f;
+    REQUIRE(ed.set_hair(head, c, "Thin"));
+    const std::uint32_t grown = ed.hair_report(head).total.strands;
+    REQUIRE(grown > 1000);
+
+    auto saved = ed.save_hair_groom(head, "hair/hero");
+    REQUIRE(saved.ok());
+    CHECK(*saved == "hair/hero.vgroom");
+    const auto* g = s.world().get<groom::GroomComponent>(head);
+    CHECK(g->asset == "hair/hero.vgroom");
+    CHECK(g->density_scale == doctest::Approx(1.0f)); // baked into the file
+    CHECK(g->width_scale == doctest::Approx(1.0f));
+    const assets::AssetRecord* rec = ed.assets()->find_path("hair/hero.vgroom");
+    REQUIRE(rec != nullptr);
+    CHECK(rec->kind == assets::AssetKind::Groom);
+    auto text = fs::read_text(ed.assets()->source_path(*rec));
+    REQUIRE(text.ok());
+    auto file = groom::parse_groom(*text);
+    REQUIRE(file.ok());
+    CHECK(file->name == "Head");
+    const auto& report = ed.hair_report(head);
+    MESSAGE("strands: grown " << grown << ", drawn from the saved file " << report.total.strands);
+    CHECK(report.total.strands == grown); // the file keeps the count
+    CHECK(report.warnings.empty());
+
+    // Errors: already a file, a path out of the project, hair grown on a mesh.
+    CHECK_FALSE(ed.save_hair_groom(head, "hair/again").ok());
+    ed.undo();
+    CHECK(s.world().get<groom::GroomComponent>(head)->asset.empty());
+    CHECK(s.world().get<groom::GroomComponent>(head)->density_scale == doctest::Approx(0.5f));
+    CHECK_FALSE(ed.save_hair_groom(head, "../outside").ok());
+    groom::GroomComponent mesh = *s.world().get<groom::GroomComponent>(head);
+    mesh.surface = groom::GroomSurface::Mesh;
+    REQUIRE(ed.set_hair(head, mesh, "Mesh"));
+    CHECK_FALSE(ed.save_hair_groom(head, "hair/mesh").ok());
+    ed.undo();
+    ed.redo();
+    ed.undo();
+
+    // A file that is gone warns in the report instead of drawing.
+    groom::GroomComponent missing = *s.world().get<groom::GroomComponent>(head);
+    missing.asset = "hair/missing.vgroom";
+    REQUIRE(ed.set_hair(head, missing, "Missing"));
+    const auto& gone = ed.hair_report(head);
+    CHECK(gone.total.strands == 0);
+    REQUIRE(gone.warnings.size() == 1);
+    CHECK(gone.warnings[0].find("not in the project") != std::string::npos);
+
+    // The panel draws with a file and without one.
+    ed.show_panel(editor::Panel::Hair);
+    ed.select(head);
+    h.frames(2);
+    ed.undo();
+    h.frames(1);
 }
 
 TEST_CASE("editor: Hair panel shows the live strand LOD the viewport chose (ADR-1627)") {
