@@ -19,6 +19,8 @@ inline constexpr std::uint32_t kAllMeasurements = (1u << 14) - 1;
 
 // MIMIC's render-vertex -> welded-position map (exact, from the asset).
 [[nodiscard]] std::span<const std::uint32_t> mimic_weld();
+// The number of welded positions (the length of Params::residual, ADR-2403).
+[[nodiscard]] std::size_t mimic_position_count();
 
 // mimic::generate() without the eyes (ADR-0611): the skin alone, as the tape solver measures it.
 [[nodiscard]] Body mimic_generate_skin(const mimic::Params& params);

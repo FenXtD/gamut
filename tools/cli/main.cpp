@@ -527,6 +527,9 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("conform-units", "--conform: mesh units per metre (1 metres, 100 centimetres, 1000 millimetres); 0 = guess "
                                  "from the mesh's size", "0")
         .option("conform-prior", "--conform: pull toward typical shapes, 0.01 .. 10 (lower fits closer, less plausibly)", "1")
+        .flag("conform-residual", "--conform: then add per-vertex offsets for what the shape spaces cannot reach (stylised "
+                                  "or non-human shapes, a scan's detail; saved in .gbody; ADR-2403)")
+        .option("conform-smoothing", "--conform-residual: neighbour weight, 0.05 .. 20 (higher is smoother)", "0.3")
         .option("face-shape",
                 "MIMIC Human face shapes, -1 .. 1, e.g. nose_width=0.5,chin_projection=-0.3 (see --list --model mimic)")
         .option("face-side", "MIMIC Human per-side face shapes, left minus right, -0.5 .. 0.5, e.g. eye_height=0.1 (the "
@@ -1074,6 +1077,11 @@ int cmd_body(const std::vector<std::string>& a) {
             co.units_per_metre = upm > 0 ? upm : anatomy::mimic::guess_units_per_metre(mesh, co.region);
             co.prior = std::strtof(prior.c_str(), &stop);
             if (prior.empty() || *stop != 0 || !(co.prior >= 0.01f && co.prior <= 10.0f)) return error("--conform-prior must be 0.01 .. 10");
+            co.residual = p.has("conform-residual");
+            const std::string smooth = p.get("conform-smoothing");
+            co.residual_smoothing = std::strtof(smooth.c_str(), &stop);
+            if (smooth.empty() || *stop != 0 || !(co.residual_smoothing >= 0.05f && co.residual_smoothing <= 20.0f))
+                return error("--conform-smoothing must be 0.05 .. 20");
             const anatomy::mimic::ConformResult r = anatomy::mimic::conform(mesh, design.resolve(), co);
             if (!r.ok) return error(std::format("--conform {}: {}", file, r.error));
             std::printf("conformed %s: %zu triangles, %g units per metre%s, %.2f mm -> %.2f mm RMS in %.1f s\n", file.c_str(),

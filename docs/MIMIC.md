@@ -1216,6 +1216,12 @@ gamut body --conform sculpt.obj --conform-units 100 --conform-prior 0.2 --textur
 
 The design from the other options (preset, seed, design file, sliders) is the starting point, and the fit replaces its shape. The command prints the error before and after each stage and the fitted height. `--save-design` writes the result as `.gbody` for the Creator. `--conform-units 0` (the default) picks metres, inches, centimetres or millimetres from the mesh's size.
 
+With `residual = true` (`--conform-residual`), a last stage adds a per-vertex offset (ADR-2403). It reaches what the parameter spaces cannot: stylised and non-human shapes, or a scan's own detail. Google's GNM head with a 25 mm horn conforms to 0.90 mm instead of 2.96 mm. `residual_smoothing` (`--conform-smoothing`, default 0.3) trades detail for smoothness. The offsets are `Params::residual`, in mm per template position, and `.gbody` stores them as `residual.<position> x y z` lines. Sliders still work on top. The residual stays in absolute mm, so big later changes carry it along rather than refit it.
+
+```sh
+gamut body --conform troll.obj --conform-region head --conform-residual --save-design troll.gbody
+```
+
 The conform fits shape only and needs a neutral standing pose. Clothes and hair on the mesh are fitted as skin, apart from what the trimming rejects. It reads OBJ only (no GLB or FBX yet), and there is no Creator entry.
 
 ## Makeup and groom side-sweep

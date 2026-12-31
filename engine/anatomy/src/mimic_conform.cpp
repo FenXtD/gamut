@@ -466,6 +466,10 @@ public:
             fit_stage(st);
             res.stages.push_back({st.name, int(st.vars.size()), current_rms()});
         }
+        if (o_.residual) {
+            const int moved = fit_residual();
+            res.stages.push_back({"residual", moved, current_rms()});
+        }
 
         res.params = params_;
         res.params.genitals = start.genitals;
@@ -474,7 +478,14 @@ public:
         if (o_.region == ConformRegion::Body && o_.units_per_metre > 0 && sim_.s > 0) {
             // The mesh in metres is (fitted body) / (s * units_per_metre).
             const float h = body_.height_m / (sim_.s * o_.units_per_metre) * 100.0f;
-            if (std::isfinite(h) && h >= 50.0f && h <= 250.0f) res.params.height_cm = h;
+            if (std::isfinite(h) && h >= 50.0f && h <= 250.0f) {
+                res.params.height_cm = h;
+                // The residual is in mm of the finished body: follow the height change.
+                const float f = h / (body_.height_m * 100.0f);
+                if (std::isfinite(f) && f > 0)
+                    for (auto& d : res.params.residual)
+                        for (float& c : d) c = std::clamp(c * f, -kResidualLimitMm, kResidualLimitMm);
+            }
         }
         res.ok = true;
         res.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -593,6 +604,144 @@ private:
                 if (e < best) best = e, sim_ = sm;
             }
         icp(sim_, 16, true, true, 1);
+    }
+
+    // ADR-2403: per-position offsets toward the target, point-to-plane along the target normal,
+    // kept where the pair is trustworthy (close, facing the same way, mutual nearest) and
+    // smoothed over the template's edges. Six correspondence rounds. Returns the positions
+    // that received data in the last round.
+    int fit_residual() {
+        const auto map = detail::mimic_weld();
+        const std::size_t np = detail::mimic_position_count();
+        if (map.size() != body_.positions.size() || np == 0) return 0;
+        // Position adjacency (CSR) from the render triangles.
+        std::vector<std::uint64_t> edges;
+        edges.reserve(body_.indices.size() * 2);
+        for (std::size_t i = 0; i + 2 < body_.indices.size(); i += 3)
+            for (int e = 0; e < 3; ++e) {
+                const std::uint32_t a = map[body_.indices[i + std::size_t(e)]], b = map[body_.indices[i + std::size_t((e + 1) % 3)]];
+                if (a == b || a >= np || b >= np) continue;
+                edges.push_back(std::uint64_t(a) << 32 | b);
+                edges.push_back(std::uint64_t(b) << 32 | a);
+            }
+        std::sort(edges.begin(), edges.end());
+        edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+        std::vector<std::uint32_t> start(np + 1, 0), nbr(edges.size());
+        for (std::size_t k = 0; k < edges.size(); ++k) ++start[std::size_t(edges[k] >> 32) + 1], nbr[k] = std::uint32_t(edges[k]);
+        for (std::size_t p = 0; p < np; ++p) start[p + 1] += start[p];
+
+        // One skin render vertex per position; positions without one take no data.
+        const bool head_only = o_.region == ConformRegion::Head;
+        // A head fit still matches against the whole skin, so target points beyond the head
+        // (a scan's neck and shoulders) find MIMIC's own neck and are dropped, not pulled onto
+        // the head.
+        std::vector<std::uint32_t> rep(np, ~0u);
+        std::vector<std::uint8_t> takes(np, 0);
+        for (const std::uint32_t v : skin_.verts)
+            if (map[v] < np && rep[map[v]] == ~0u) rep[map[v]] = v, takes[map[v]] = !head_only || skin_.head[v];
+
+        std::vector<Vec3> R(np, Vec3{});
+        if (params_.residual.size() == np)
+            for (std::size_t p = 0; p < np; ++p)
+                R[p] = Vec3{params_.residual[p][0], params_.residual[p][1], params_.residual[p][2]} * 0.001f;
+        const float lambda = std::clamp(std::isfinite(o_.residual_smoothing) ? o_.residual_smoothing : 0.3f, 0.05f, 20.0f);
+        const float lim = kResidualLimitMm * 0.001f;
+        std::vector<Vec3> tp, tn;
+        move_target(sim_, tp, tn);
+        KdTree ttree;
+        ttree.build(tp);
+        int got = 0;
+        for (int round = 0; round < 12; ++round) {
+            std::vector<Vec3> X;
+            std::vector<std::uint32_t> xpos;
+            for (std::size_t p = 0; p < np; ++p)
+                if (rep[p] != ~0u) X.push_back(body_.positions[rep[p]]), xpos.push_back(std::uint32_t(p));
+            KdTree mtree;
+            mtree.build(X);
+            // Positions near the open edge of a head region take no data (Turk-Levoy).
+            std::vector<std::uint8_t> near_edge(X.size(), 0);
+            if (head_only && !boundary_.empty()) {
+                std::vector<Vec3> bp;
+                for (const std::uint32_t v : boundary_) bp.push_back(body_.positions[v]);
+                KdTree btree;
+                btree.build(bp);
+                for (std::size_t i = 0; i < X.size(); ++i) {
+                    float d2 = 0;
+                    near_edge[i] = btree.nearest(X[i], &d2) != ~0u && d2 < 0.015f * 0.015f;
+                }
+            }
+            std::vector<Vec3> D(np, Vec3{});
+            std::vector<float> W(np, 0.0f), dist;
+            std::vector<std::uint32_t> taken;
+            for (std::size_t i = 0; i < X.size(); ++i) {
+                if (near_edge[i] || !takes[xpos[i]]) continue;
+                const std::uint32_t p = xpos[i];
+                float d2 = 0;
+                const std::uint32_t k = ttree.nearest(X[i], &d2);
+                if (k == ~0u || d2 > 0.04f * 0.04f) continue;
+                const Vec3 n = body_.normals.size() > rep[p] ? body_.normals[rep[p]] : Vec3{0, 1, 0};
+                if (std::abs(dot(n, tn[k])) < 0.5f) continue;
+                float back2 = 0;
+                const std::uint32_t m = mtree.nearest(tp[k], &back2);
+                if (m == ~0u || length(X[m] - X[i]) > 0.006f) continue;
+                D[p] = R[p] + tn[k] * dot(tp[k] - X[i], tn[k]);
+                W[p] = 1.0f;
+                taken.push_back(p);
+                dist.push_back(std::sqrt(d2));
+            }
+            // Reverse pairs: every target point pulls its nearest MIMIC vertex toward it, so narrow
+            // protrusions (horns, ears, a snout) that no MIMIC vertex is closest to still grow.
+            std::vector<Vec3> rsum(np, Vec3{});
+            std::vector<float> rcount(np, 0.0f);
+            for (std::size_t k = 0; k < tp.size(); ++k) {
+                float d2 = 0;
+                const std::uint32_t m = mtree.nearest(tp[k], &d2);
+                if (m == ~0u || near_edge[m] || !takes[xpos[m]] || d2 > 0.04f * 0.04f) continue;
+                const std::uint32_t p = xpos[m];
+                const Vec3 n = body_.normals.size() > rep[p] ? body_.normals[rep[p]] : Vec3{0, 1, 0};
+                if (dot(n, tn[k]) < 0.0f) continue;
+                rsum[p] = rsum[p] + n * dot(tp[k] - X[m], n); // along MIMIC's normal: no sliding
+                rcount[p] += 1.0f;
+            }
+            for (std::size_t p = 0; p < np; ++p) {
+                if (rcount[p] <= 0.0f) continue;
+                // Mean offset of the points this vertex is the nearest to, as one more data term.
+                // Weighted by how many points chose this vertex (up to 4), so a sparse vertex on a
+                // dense feature is not averaged away by its neighbours.
+                const Vec3 rev = R[p] + rsum[p] / rcount[p];
+                const float wr = std::min(rcount[p] / 8.0f, 4.0f);
+                if (W[p] > 0.0f) D[p] = (D[p] * W[p] + rev * wr) / (W[p] + wr), W[p] += wr;
+                else D[p] = rev, W[p] = wr, taken.push_back(std::uint32_t(p)), dist.push_back(length(rsum[p] / rcount[p]));
+            }
+            if (taken.empty()) break;
+            // Trim: pairs much longer than the typical one are outliers.
+            std::vector<float> sorted = dist;
+            std::nth_element(sorted.begin(), sorted.begin() + std::ptrdiff_t(sorted.size() / 2), sorted.end());
+            const float cut = std::max(4.0f * sorted[sorted.size() / 2], 0.025f);
+            got = 0;
+            for (std::size_t j = 0; j < taken.size(); ++j)
+                if (dist[j] > cut) W[taken[j]] = 0.0f, D[taken[j]] = Vec3{};
+                else ++got;
+            // Gauss-Seidel on  sum W|R - D|^2 + lambda sum_edges |R_i - R_j|^2 + mu |R|^2.
+            constexpr float mu = 0.002f;
+            for (int it = 0; it < 80; ++it)
+                for (std::size_t p = 0; p < np; ++p) {
+                    if (!takes[p] && rep[p] != ~0u) continue; // outside a head fit's region: stays put
+                    Vec3 sum{};
+                    const std::uint32_t deg = start[p + 1] - start[p];
+                    for (std::uint32_t e = start[p]; e < start[p + 1]; ++e) sum = sum + R[nbr[e]];
+                    const float den = W[p] + lambda * float(deg) + mu;
+                    R[p] = (D[p] * W[p] + sum * lambda) / den;
+                }
+            params_.residual.assign(np, {});
+            for (std::size_t p = 0; p < np; ++p) {
+                R[p] = Vec3{std::clamp(R[p].x, -lim, lim), std::clamp(R[p].y, -lim, lim), std::clamp(R[p].z, -lim, lim)};
+                params_.residual[p] = {R[p].x * 1000.0f, R[p].y * 1000.0f, R[p].z * 1000.0f};
+            }
+            body_ = detail::mimic_generate_skin(params_);
+            refresh_points();
+        }
+        return got;
     }
 
     float current_rms() const {

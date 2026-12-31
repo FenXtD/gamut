@@ -2349,6 +2349,7 @@ Expression make_sourced_expression(const Body& body, std::string_view name, std:
 namespace detail {
 
 std::span<const std::uint32_t> mimic_weld() { return asset().map; }
+std::size_t mimic_position_count() { return asset().np; }
 LashRig mimic_lash_rig(const Body& body) {
     if (!has_eyes(body) || !eye_rig(body.genitals.ok).ok) return {};
     return lash_rig(body);
@@ -4357,6 +4358,16 @@ static Body generate_skin_on(const Asset& A, const mimic::Params& params) {
                              ? std::clamp(params.height_cm, 50.0f, 250.0f) * 0.01f
                              : natural;
     const float s = natural > 1e-6f ? target / natural : 1.0f;
+    // ADR-2403: the per-vertex residual, in mm of the finished body (so after the height scale).
+    if (!params.residual.empty() && params.residual.size() == A.np && s > 0.0f) {
+        const float k = 0.001f / s;
+        for (std::uint32_t p = 0; p < A.np; ++p) {
+            const auto& d = params.residual[p];
+            if (d[0] == 0.0f && d[1] == 0.0f && d[2] == 0.0f) continue;
+            const auto lim = [](float v) { return std::isfinite(v) ? std::clamp(v, -kResidualLimitMm, kResidualLimitMm) : 0.0f; };
+            P[p] = P[p] + Vec3{lim(d[0]), lim(d[1]), lim(d[2])} * k;
+        }
+    }
     // ADR-0790: adult bodies only (MIMIC's identity space is adult; a body scaled below
     // kGenitalMinHeightCm keeps the smooth groin).
     const mimic::Genitals genitals = params.genitals.clamped();
@@ -4512,6 +4523,8 @@ Body detail::mimic_generate_skin(const mimic::Params& params) {
 }
 
 namespace mimic {
+
+std::size_t residual_size() noexcept { return asset().np; }
 
 // ADR-0681: head size. Every vertex moves away from (or towards) the Head joint by its skin weight on
 // the Head joint and its descendants (jaw, eyes, ...), so the head itself, with its eyes, teeth,

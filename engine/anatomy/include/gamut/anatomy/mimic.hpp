@@ -299,9 +299,20 @@ struct Params {
     std::uint32_t asymmetry_seed{1};
     // Standing height in centimetres after identity; 0 keeps the identity's natural height.
     float height_cm{0};
+    // Per-vertex residual (ADR-2403): an offset in mm for each template position, in
+    // residual_size() order (the default template's welded positions), added after the Head
+    // Sculpt so the eyes, mouth, lashes, brows and hair fit the result. Each axis is clamped to
+    // +-kResidualLimitMm. It carries what the parameter spaces cannot reach (stylised and
+    // non-human shapes, a scan's own detail) and is filled by conform() with
+    // ConformOptions::residual. Empty (the default) or any other size has no effect. Joints do
+    // not move, and bodies built on the genital template variant (ADR-0790) ignore it.
+    std::vector<std::array<float, 3>> residual;
 
     [[nodiscard]] bool operator==(const Params&) const noexcept = default;
 };
+inline constexpr float kResidualLimitMm = 60.0f;
+// The length Params::residual must have to apply: the default template's welded positions.
+[[nodiscard]] std::size_t residual_size() noexcept;
 
 struct Info {
     std::uint32_t vertices{0};  // render vertices (split at UV seams)
@@ -979,7 +990,8 @@ enum class MirrorMode : std::uint8_t {
 // .gbody text, sharing the mannequin's "id value" lines: a "model mimic" line, then
 // "height", "identity.<name>", "proportion.<name>", "girth.<name>", "girth_side.<name>", "face.<name>", "face_side.<name>" (ADR-0723),
 // "brow.<name>" (non-default values only), "brow_side.<name>" (ADR-1365), "detail.<name>", "belly" (ADR-0650), "head_size" (ADR-0681), "asymmetry", "asymmetry_seed" and
-// "sculpt.<name> x y z", "sculpt_side.<name> x y z" (mm, ADR-1641) and "slider.<name>", with
+// "sculpt.<name> x y z", "sculpt_side.<name> x y z" (mm, ADR-1641), "residual.<position> x y z" (mm,
+// to 0.01 mm, ADR-2403) and "slider.<name>", with
 // '#' comments; zero values are omitted and floats round-trip exactly.
 [[nodiscard]] std::string write_text(const Design& d);
 struct TextResult {

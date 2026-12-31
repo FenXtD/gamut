@@ -105,10 +105,15 @@ struct ConformOptions {
     int samples{3000};      // MIMIC surface samples per stage (the target gets 16 times as many)
     float trim{0.9f};       // fraction of closest-point pairs kept (the rest are outliers)
     float prior{1.0f};      // scales every stage's pull toward the population mean
+    // ADR-2403: after the parameter stages, fill Params::residual with per-vertex offsets so the
+    // surface reaches what the spaces cannot (stylised and non-human shapes, a scan's detail).
+    // Off by default: the result is then no longer a pure point in the parameter spaces.
+    bool residual{false};
+    float residual_smoothing{0.3f}; // neighbour weight against the data term (0.05 .. 20)
 };
 
 struct ConformStage {
-    std::string_view name; // "align", then "body", "local", "head", "sculpt" (Body) or "identity", "head", "sculpt" (Head)
+    std::string_view name; // "align", then "body", "local", "head", "sculpt" (Body) or "identity", "head", "sculpt" (Head), then "residual"
     int variables{0};
     float rms_mm{0};       // symmetric surface distance after the stage
 };

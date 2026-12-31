@@ -418,6 +418,13 @@ std::string write_text(const Design& d) {
         if (a[0] != 0.0f || a[1] != 0.0f || a[2] != 0.0f)
             out += std::format("sculpt_side.{} {} {} {}\n", kSculptHandles[i].name, number(a[0]), number(a[1]), number(a[2]));
     }
+    // ADR-2403: the per-vertex residual, one line per moved position, to 0.01 mm.
+    for (std::size_t i = 0; i < p.residual.size(); ++i) {
+        const auto& a = p.residual[i];
+        const auto r2 = [](float v) { return std::isfinite(v) ? std::round(v * 100.0f) / 100.0f : 0.0f; };
+        const float x = r2(a[0]), y = r2(a[1]), z = r2(a[2]);
+        if (x != 0.0f || y != 0.0f || z != 0.0f) out += std::format("residual.{} {} {} {}\n", i, number(x), number(y), number(z));
+    }
     const auto gnm_names = gnm_identity_names();
     for (std::size_t i = 0; i < kGnmIdentityCount && i < gnm_names.size(); ++i)
         if (p.gnm[i] != 0.0f) out += std::format("gnm.{} {}\n", gnm_names[i], number(p.gnm[i]));
@@ -480,6 +487,34 @@ TextResult parse_text(std::string_view text) {
             const auto [sp_end, sec] = std::from_chars(val.data(), val.data() + val.size(), seed);
             if (val.empty() || sec != std::errc{} || sp_end != val.data() + val.size()) warn("'asymmetry_seed' needs a whole number");
             else r.design.raw.asymmetry_seed = seed;
+            continue;
+        }
+        if (key.starts_with("residual.")) { // ADR-2403: residual.<position> x y z, mm
+            const std::string_view idx = key.substr(9);
+            std::size_t at = 0;
+            const auto [ie, iec] = std::from_chars(idx.data(), idx.data() + idx.size(), at);
+            const std::size_t n = residual_size();
+            if (idx.empty() || iec != std::errc{} || ie != idx.data() + idx.size() || at >= n) {
+                warn(std::format("'{}' is not a template position (0 .. {})", key, n - 1));
+                continue;
+            }
+            std::array<float, 3> o{};
+            std::string_view rest = val;
+            bool ok = true;
+            for (int c = 0; c < 3 && ok; ++c) {
+                rest = trim(rest);
+                double x = 0;
+                const auto [e, er] = gamut::from_chars_double(rest.data(), rest.data() + rest.size(), x);
+                ok = er == std::errc{} && std::isfinite(x);
+                if (ok) o[std::size_t(c)] = float(std::clamp(x, double(-kResidualLimitMm), double(kResidualLimitMm))),
+                        rest = rest.substr(std::size_t(e - rest.data()));
+            }
+            if (!ok || !trim(rest).empty()) {
+                warn(std::format("'{}' needs three numbers (x y z, mm)", key));
+                continue;
+            }
+            if (r.design.raw.residual.size() != n) r.design.raw.residual.assign(n, {});
+            r.design.raw.residual[at] = o;
             continue;
         }
         if (key.starts_with("sculpt.") || key.starts_with("sculpt_side.")) { // ADR-1641: three numbers, mm

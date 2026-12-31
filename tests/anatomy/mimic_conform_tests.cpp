@@ -44,6 +44,28 @@ mimic::ConformMesh scan_of(const Body& b, math::Quat r, float scale, math::Vec3 
     return m;
 }
 
+// Distance from q to triangle abc (Ericson, Real-Time Collision Detection, 5.1.5).
+float point_triangle_m(math::Vec3 q, math::Vec3 a, math::Vec3 b, math::Vec3 c) {
+    using math::dot;
+    const math::Vec3 ab = b - a, ac = c - a, ap = q - a;
+    const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return math::length(q - a);
+    const math::Vec3 bp = q - b;
+    const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return math::length(q - b);
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return math::length(q - (a + ab * (d1 / (d1 - d3))));
+    const math::Vec3 cp = q - c;
+    const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return math::length(q - c);
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return math::length(q - (a + ac * (d2 / (d2 - d6))));
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return math::length(q - (b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)))));
+    const float den = 1.0f / (va + vb + vc);
+    return math::length(q - (a + ab * (vb * den) + ac * (vc * den)));
+}
+
 mimic::ConformMesh moved_back(const mimic::ConformMesh& m, const mimic::ConformResult& r) {
     mimic::ConformMesh out = m;
     for (math::Vec3& p : out.positions) p = r.rotation.rotate(p) * r.scale + r.offset;
@@ -184,4 +206,97 @@ TEST_CASE("MIMIC conform: mesh units are guessed from the mesh's size") {
     CHECK(mimic::guess_units_per_metre(box(28.0f), mimic::ConformRegion::Head) == 100.0f);
     CHECK(mimic::guess_units_per_metre(box(0.24f), mimic::ConformRegion::Head) == 1.0f);
     CHECK(mimic::guess_units_per_metre({}) == 0.0f);
+}
+
+TEST_CASE("MIMIC conform: the residual layer reaches a stylised head the spaces cannot (ADR-2403)") {
+    gnm::Params gp;
+    gp.identity.assign(gnm::kIdentityCount, 0.0f);
+    for (std::size_t i = 0; i < 12; ++i) gp.identity[i] = (i % 2 ? -1.0f : 1.0f) * (1.5f - 0.1f * float(i));
+    const gnm::Head head = gnm::generate(gp);
+    mimic::ConformMesh scan;
+    scan.positions = head.positions;
+    for (const gnm::Component& c : head.components)
+        if (c.name == "skin")
+            scan.indices.insert(scan.indices.end(), head.indices.begin() + c.first_index,
+                                head.indices.begin() + c.first_index + c.index_count);
+    // A stylised feature no human space holds: a 25 mm horn on the crown (Gaussian, 2.5 cm wide).
+    std::vector<std::uint8_t> used(scan.positions.size(), 0);
+    for (const std::uint32_t i : scan.indices) used[i] = 1;
+    std::size_t top = 0;
+    for (std::size_t i = 0; i < scan.positions.size(); ++i)
+        if (used[i] && (!used[top] || scan.positions[i].y > scan.positions[top].y)) top = i;
+    const math::Vec3 crown = scan.positions[top];
+    for (std::size_t i = 0; i < scan.positions.size(); ++i) {
+        const float d = math::length(scan.positions[i] - crown);
+        scan.positions[i].y += 0.025f * std::exp(-d * d / (2 * 0.025f * 0.025f));
+    }
+    const math::Vec3 tip = scan.positions[top];
+
+    mimic::ConformOptions o;
+    o.region = mimic::ConformRegion::Head;
+    const mimic::ConformResult plain = mimic::conform(scan, {}, o);
+    o.residual = true;
+    const mimic::ConformResult r = mimic::conform(scan, {}, o);
+    INFO(r.error);
+    REQUIRE(plain.ok);
+    REQUIRE(r.ok);
+    for (const auto& s : r.stages) MESSAGE(std::string(s.name) << " vars " << s.variables << " rms " << s.rms_mm << " mm");
+    MESSAGE("without residual " << plain.rms_mm << " mm, with " << r.rms_mm << " mm, " << r.milliseconds << " ms");
+    REQUIRE(r.stages.back().name == "residual");
+    CHECK(r.params.residual.size() == mimic::residual_size());
+    CHECK(r.rms_mm < 0.5f * plain.rms_mm); // measured 2.96 -> 0.90 mm
+
+    // The horn's tip: MIMIC's surface reaches it with the residual, not without.
+    const auto tip_gap_mm = [&](const mimic::ConformResult& c) {
+        const Body b = mimic::generate(c.params);
+        const math::Vec3 q = c.rotation.rotate(tip) * c.scale + c.offset;
+        float best = 1e9f;
+        for (const BodyPart& p : b.parts)
+            if (p.name == "skin")
+                for (std::uint32_t i = p.first_index; i + 2 < p.first_index + p.index_count; i += 3)
+                    best = std::min(best, point_triangle_m(q, b.positions[b.indices[i]], b.positions[b.indices[i + 1]],
+                                                           b.positions[b.indices[i + 2]]));
+        return best * 1000.0f;
+    };
+    const float gap_plain = tip_gap_mm(plain), gap = tip_gap_mm(r);
+    MESSAGE("horn tip gap: without " << gap_plain << " mm, with " << gap << " mm");
+    // Measured: 17.3 mm without, 6.0 mm with (the smoothing rounds the very tip).
+    CHECK(gap_plain > 10.0f);
+    CHECK(gap < 0.4f * gap_plain);
+
+    // The residual survives a .gbody round trip to 0.01 mm.
+    const mimic::Design d{r.params, {}};
+    const auto back = mimic::parse_text(mimic::write_text(d));
+    CHECK(back.warnings.empty());
+    REQUIRE(back.design.raw.residual.size() == r.params.residual.size());
+    float worst = 0;
+    for (std::size_t i = 0; i < r.params.residual.size(); ++i)
+        for (std::size_t c = 0; c < 3; ++c)
+            worst = std::max(worst, std::abs(back.design.raw.residual[i][c] - r.params.residual[i][c]));
+    CHECK(worst <= 0.006f);
+}
+
+TEST_CASE("MIMIC residual: a wrong size is ignored and bad .gbody lines warn (ADR-2403)") {
+    mimic::Params p;
+    const Body base = mimic::generate(p);
+    p.residual.assign(5, {10.0f, 10.0f, 10.0f});
+    const Body same = mimic::generate(p);
+    REQUIRE(same.positions.size() == base.positions.size());
+    for (std::size_t i = 0; i < base.positions.size(); ++i) REQUIRE(math::length(same.positions[i] - base.positions[i]) == 0.0f);
+
+    // One position moved 10 mm along X, clamped values and bad lines.
+    p.residual.assign(mimic::residual_size(), {});
+    p.residual[100] = {10.0f, 0, 0};
+    const Body moved = mimic::generate(p);
+    float most = 0;
+    for (std::size_t i = 0; i < base.positions.size(); ++i) most = std::max(most, math::length(moved.positions[i] - base.positions[i]));
+    CHECK(most == doctest::Approx(0.010f).epsilon(0.02));
+
+    const auto r = mimic::parse_text("model mimic\nresidual.3 1 2 3\nresidual.4 999 0 0\nresidual.x 1 2 3\nresidual.99999999 1 2 3\nresidual.5 1 2\n");
+    REQUIRE(r.design.raw.residual.size() == mimic::residual_size());
+    CHECK(r.design.raw.residual[3][1] == 2.0f);
+    CHECK(r.design.raw.residual[4][0] == mimic::kResidualLimitMm);
+    CHECK(r.design.raw.residual[5][0] == 0.0f);
+    CHECK(r.warnings.size() == 3); // residual.x, residual.99999999, residual.5
+    CHECK(r.design.resolve().residual == r.design.raw.residual);
 }
