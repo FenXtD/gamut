@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Rendering: baked light probes that land inside walls, floors or props are moved to the nearest point outside and baked there (virtual offset), instead of being averaged from neighbours that can be on the other side of the wall, so dark rooms no longer get light leaking through their walls; `gamut bake-lighting` reports how many moved (ADR-1651).
 - Rendering: the virtualised-geometry cluster cut walks a bounding-volume tree per detail level instead of testing every cluster, about 40 times faster on a 1.3M-triangle mesh (0.36 ms to 0.009 ms) with exactly the same clusters drawn (ADR-1650).
 - Groom: Cosserat rods follow art-directed animation: with `solver = rods`, `GuideSim::set_animation` makes the pose the rods' rest shape (`RodSim::set_pose` rebuilds rest frames and Darboux vectors, keeping `settle_rest` offsets) and its weights pin rods as they pin guides (ADR-1917).
 - Groom: art-directed hair animation: hair rigs (`auto_rig` builds joint chains through clusters of guides, `bind_rig` binds authored chains, `forward_kinematics` and `pose_guides` skin the guides without stretching them) and `GuideSim::set_animation`, which makes the animated pose the simulation's shape target and pins points to it with per-point weights that hand over without a pop, so keyed hair still reacts physically (ADR-1916).

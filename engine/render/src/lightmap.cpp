@@ -1168,6 +1168,29 @@ std::array<Vec3, 9> bake_probe(const Tracer& tracer, Vec3 p, std::uint32_t sampl
     return L;
 }
 
+// Virtual offset (ADR-1651): where a probe at `p`, found inside geometry, can be baked instead.
+// Casts `kOffsetRays` spherical-Fibonacci rays; every ray whose closest hit within `search` is a
+// back face leaves the solid through that face, and the shortest such exit wins. The new point
+// is `bias` past the face along the ray. Returns false when no ray gets out within the distance.
+constexpr std::uint32_t kOffsetRays = 128;
+bool virtual_offset(const Tracer& tracer, Vec3 p, float search, float bias, Vec3& out, std::uint64_t& rays) {
+    float best = std::numeric_limits<float>::max();
+    for (std::uint32_t s = 0; s < kOffsetRays; ++s) {
+        const float z = 1.0f - 2.0f * (static_cast<float>(s) + 0.5f) / static_cast<float>(kOffsetRays);
+        const float r = std::sqrt(std::max(0.0f, 1.0f - z * z));
+        const float phi = 2.0f * math::kPi * fract(static_cast<float>(s) * 0.6180339887f);
+        const Vec3 dir{r * std::cos(phi), z, r * std::sin(phi)};
+        ++rays;
+        const Ray ray = make_ray(p, dir);
+        const Hit h = tracer.bvh().closest(ray, search);
+        if (!h.found || h.t > search || h.t >= best) continue;
+        if (math::dot(dir, tracer.bvh().tri(h.tri).n) <= 0.0f) continue; // a front face: not leaving
+        best = h.t;
+        out = p + dir * (h.t + bias);
+    }
+    return best < std::numeric_limits<float>::max();
+}
+
 Result<LightmapProbes> bake_probes_with(const Tracer& tracer, const LightmapScene& scene, const LightmapSettings& settings,
                                         jobs::JobSystem* jobs, LightmapBakeStats* stats) {
     GAMUT_PROFILE_SCOPE("bake_light_probes");
@@ -1187,12 +1210,29 @@ Result<LightmapProbes> bake_probes_with(const Tracer& tracer, const LightmapScen
     const LightmapLight* mask = shadowmask_light(scene, settings);
     const SunDisc disc = mask ? sun_disc(*mask, settings) : SunDisc{};
     if (mask) out.sun.assign(count, 1.0f);
+    const Vec3 spacing = grid->spacing();
+    const float min_spacing = std::min({spacing.x, spacing.y, spacing.z});
+    const float search = std::clamp(settings.probe_offset_search, 0.0f, 1.0f) * min_spacing;
+    const float bias = std::max(0.01f, 0.02f * min_spacing);
+    std::vector<std::uint8_t> offset(count, 0);
     auto run = [&](std::size_t b, std::size_t e) {
         for (std::size_t i = b; i < e; ++i) {
             const auto idx = static_cast<std::uint32_t>(i);
             bool inside = false;
-            const Vec3 at = grid->probe_position(idx);
+            Vec3 at = grid->probe_position(idx);
             out.sh[i] = bake_probe(tracer, at, samples, settings.include_direct, i, settings.seed, inside, rays[i]);
+            Vec3 moved;
+            if (inside && settings.probe_virtual_offset && search > 0.0f &&
+                virtual_offset(tracer, at, search, bias, moved, rays[i])) {
+                bool still = false;
+                auto sh = bake_probe(tracer, moved, samples, settings.include_direct, i, settings.seed, still, rays[i]);
+                if (!still) {
+                    out.sh[i] = sh;
+                    at = moved;
+                    inside = false;
+                    offset[i] = 1;
+                }
+            }
             out.valid[i] = inside ? 0 : 1;
             if (mask && !inside) out.sun[i] = disc_visibility(tracer, disc, at, fract(static_cast<float>(i) * 0.618034f), rays[i]);
             if (inside) out.sh[i] = {};
@@ -1242,6 +1282,7 @@ Result<LightmapProbes> bake_probes_with(const Tracer& tracer, const LightmapScen
         stats->probes = count;
         stats->invalid_probes = invalid;
         stats->dilated_probes = dilated;
+        stats->offset_probes = static_cast<std::uint32_t>(std::count(offset.begin(), offset.end(), std::uint8_t{1}));
         for (std::uint64_t r : rays) stats->rays += r;
         stats->probe_ms = ms_since(t0);
     }

@@ -63,6 +63,12 @@ struct LightmapSettings {
     float probe_spacing{2.0f};
     std::uint32_t probe_samples{256};
     bool probe_dilation{true}; // invalid probes take their valid neighbours' average (Unity APV dilation)
+    // Virtual offset (ADR-1651, Unity APV's "Virtual Offset"): a probe that lands inside geometry is
+    // baked instead at the nearest point just outside it, found within `probe_offset_search` times
+    // the smallest probe spacing; it keeps its grid slot, so sampling is unchanged. Only probes it
+    // cannot move out are left invalid for dilation.
+    bool probe_virtual_offset{true};
+    float probe_offset_search{0.5f};
     math::Aabb probe_bounds{};
     std::uint64_t seed{0x5eed};
 };
@@ -163,6 +169,7 @@ struct LightmapBakeStats {
     std::uint64_t rays{0};
     std::uint32_t probes{0}, invalid_probes{0}; // baked light probes (ADR-0133), and those inside geometry
     std::uint32_t dilated_probes{0};            // invalid probes filled from valid neighbours
+    std::uint32_t offset_probes{0};             // probes moved out of geometry and baked there (ADR-1651)
     double unwrap_ms{0}, trace_ms{0}, post_ms{0}, probe_ms{0};
 };
 

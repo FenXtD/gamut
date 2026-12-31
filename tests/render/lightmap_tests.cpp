@@ -531,6 +531,7 @@ TEST_CASE("light probes inside geometry are invalid and skipped by sampling") {
     s.probe_bounds = {{-0.5f, 0.5f, -0.5f}, {3.5f, 1.5f, 3.5f}};
     s.probe_spacing = 2.0f; // x/z probes at -0.5, 1.5, 3.5
     s.probe_dilation = false;
+    s.probe_virtual_offset = false; // this case is about invalid probes (ADR-1651 moves them out)
     LightmapBakeStats stats;
     auto probes = bake_light_probes(scene, s, nullptr, &stats);
     REQUIRE(probes);
@@ -567,6 +568,7 @@ TEST_CASE("light probes inside geometry are dilated from their valid neighbours"
     s.probe_bounds = {{-0.5f, 0.5f, -0.5f}, {3.5f, 1.5f, 3.5f}};
     s.probe_spacing = 2.0f;
     s.probe_dilation = false;
+    s.probe_virtual_offset = false; // this case is about dilation (ADR-1651 would move them out)
     auto raw = bake_light_probes(scene, s);
     REQUIRE(raw);
     s.probe_dilation = true;
@@ -1006,4 +1008,89 @@ TEST_CASE("lightmap spot cookies tint baked light like the real-time projection 
     CHECK(l.y == doctest::Approx(open.y).epsilon(0.05));
     CHECK(r.x == doctest::Approx(open.x).epsilon(0.05));
     CHECK(r.y < 0.05f * open.y);
+}
+
+namespace {
+
+// A closed room of six 0.6 m slabs around (0, 1.5, 0): inside |x|, |y - 1.5|, |z| < 2.3, outside
+// beyond 2.9. With no lights its inside is pitch dark under any sky.
+struct Room {
+    MeshData x_slab = make_cube({0.3f, 2.9f, 2.9f});
+    MeshData y_slab = make_cube({2.9f, 0.3f, 2.9f});
+    MeshData z_slab = make_cube({2.9f, 2.9f, 0.3f});
+    LightmapScene scene;
+    Room() {
+        for (float sgn : {-1.0f, 1.0f}) {
+            scene.instances.push_back({&x_slab, math::Mat4::translation({2.6f * sgn, 1.5f, 0})});
+            scene.instances.push_back({&y_slab, math::Mat4::translation({0, 1.5f + 2.6f * sgn, 0})});
+            scene.instances.push_back({&z_slab, math::Mat4::translation({0, 1.5f, 2.6f * sgn})});
+        }
+        scene.sky = uniform_sky(1.0f);
+    }
+};
+
+} // namespace
+
+TEST_CASE("light probes: virtual offset bakes a probe in a wall on its near side, so no light leaks in (ADR-1651)") {
+    Room room;
+    LightmapSettings s = fast_settings();
+    s.probe_samples = 256;
+    // x probes at -3.5 (outside), -1.5 and 0.5 (inside), 2.5 (in the +x wall, 0.2 m from its inner
+    // face and 0.4 m from its outer face) and 4.5 (outside); y at 1 and 2, z at -0.5 and 1.5.
+    s.probe_bounds = {{-3.5f, 1.0f, -0.5f}, {4.5f, 2.0f, 1.5f}};
+    s.probe_spacing = 2.0f;
+    s.probe_virtual_offset = false;
+    LightmapBakeStats dstats;
+    auto dilated = bake_light_probes(room.scene, s, nullptr, &dstats);
+    REQUIRE(dilated);
+    REQUIRE(dilated->counts[0] == 5);
+    CHECK(dstats.invalid_probes == 4); // the wall column (2 y x 2 z)
+    CHECK(dstats.dilated_probes == 4);
+    CHECK(dstats.offset_probes == 0);
+    s.probe_virtual_offset = true;
+    LightmapBakeStats ostats;
+    auto offset = bake_light_probes(room.scene, s, nullptr, &ostats);
+    REQUIRE(offset);
+    CHECK(ostats.offset_probes == 4);
+    CHECK(ostats.invalid_probes == 0);
+    CHECK(ostats.dilated_probes == 0);
+    CHECK(offset->valid_count() == offset->probe_count());
+    // Probes that were valid anyway are baked exactly as before.
+    for (std::size_t i = 0; i < offset->sh.size(); ++i)
+        if (dilated->valid[i] && i % 5 != 3) CHECK(offset->sh[i][0].x == dilated->sh[i][0].x);
+    // Inside the room next to the wall: dilation mixed the bright outside probes into the wall
+    // probes and light leaks through 0.6 m of solid wall; the offset probes were baked inside, dark.
+    const Vec3 inside{2.2f, 1.5f, 0.5f};
+    const float leak = dilated->sample(inside, {1, 0, 0}, Vec3{0}).x;
+    const float fixed = offset->sample(inside, {1, 0, 0}, Vec3{0}).x;
+    MESSAGE("irradiance next to the inner wall: dilated " << leak << ", virtual offset " << fixed);
+    CHECK(leak > 0.05f);
+    CHECK(fixed < 1e-4f);
+    // Outside next to the wall the outside probes still light it.
+    CHECK(offset->sample({4.0f, 1.5f, 0.5f}, {1, 0, 0}, Vec3{0}).x > 0.1f);
+}
+
+TEST_CASE("light probes: virtual offset leaves probes deep in geometry to dilation (ADR-1651)") {
+    const MeshData block = make_cube({3, 3, 3}); // a 6 m solid block
+    LightmapScene scene;
+    scene.instances.push_back({&block, math::Mat4::translation({0, 0, 0})});
+    scene.sky = uniform_sky(0.5f);
+    LightmapSettings s = fast_settings();
+    // x at -1.5, 0.5 (1.5 and 2.5 m deep), 2.5 (0.5 m from the +x face) and 4.5 (outside); y spacing 1.
+    s.probe_bounds = {{-1.5f, -0.5f, -1}, {4.5f, 0.5f, 1}};
+    s.probe_spacing = 2.0f;
+    s.probe_offset_search = 0.8f; // 0.8 m: reaches out of the 2.5 column only
+    LightmapBakeStats st;
+    auto probes = bake_light_probes(scene, s, nullptr, &st);
+    REQUIRE(probes);
+    REQUIRE(probes->counts[0] == 4);
+    CHECK(st.offset_probes == 4);   // the x = 2.5 column (2 y x 2 z)
+    CHECK(st.invalid_probes == 8);  // the two deep columns
+    CHECK(st.dilated_probes == 4);  // x = 0.5 borders the moved column; x = -1.5 has no valid neighbour
+    s.probe_offset_search = 0.0f;   // a zero search distance switches it off
+    LightmapBakeStats off;
+    auto none = bake_light_probes(scene, s, nullptr, &off);
+    REQUIRE(none);
+    CHECK(off.offset_probes == 0);
+    CHECK(off.invalid_probes == 12);
 }

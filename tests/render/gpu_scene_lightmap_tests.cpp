@@ -257,8 +257,8 @@ TEST_CASE("gpu: baked light probes shade dynamic objects under cover (ADR-0133)"
     REQUIRE_MESSAGE(bake.ok(), (bake.ok() ? "" : bake.error().message));
     REQUIRE_FALSE(bake->file.probes.empty());
     CHECK(bake->stats.probes == bake->file.probes.probe_count());
-    // The spheres overlap a probe each; dilation fills them from the neighbours.
-    CHECK(bake->stats.dilated_probes > 0);
+    // The spheres overlap a probe each; virtual offset (ADR-1651) or dilation fills them.
+    CHECK(bake->stats.dilated_probes + bake->stats.offset_probes > 0);
     {
         const auto& pr = bake->file.probes;
         const float covered = pr.sample({-2.5f, 1, 0}, {0, 1, 0}, math::Vec3{-1}).x, open = pr.sample({2.5f, 1, 0}, {0, 1, 0}, math::Vec3{-1}).x;

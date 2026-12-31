@@ -3729,8 +3729,9 @@ int cmd_bake_lighting(const std::vector<std::string>& a) {
                 static_cast<unsigned long long>(st.rays), r->seconds);
     if (st.probes > 0) {
         const auto& pr = bake.file.probes;
-        std::printf("baked %u light probes (%ux%ux%u, %u inside geometry, %u dilated) in %.1f s\n", st.probes, pr.counts[0],
-                    pr.counts[1], pr.counts[2], st.invalid_probes, st.dilated_probes, st.probe_ms / 1000.0);
+        std::printf("baked %u light probes (%ux%ux%u, %u moved out of geometry, %u inside geometry, %u dilated) in %.1f s\n",
+                    st.probes, pr.counts[0], pr.counts[1], pr.counts[2], st.offset_probes, st.invalid_probes, st.dilated_probes,
+                    st.probe_ms / 1000.0);
     }
     if (o.dry_run) return std::printf("dry run: would write %s\n", r->out.c_str()), 0;
     if (r->added_environment) std::printf("added an Environment entity (default sky) to reference the lightmap\n");
