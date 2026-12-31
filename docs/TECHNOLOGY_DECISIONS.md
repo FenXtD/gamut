@@ -20000,3 +20000,17 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 - Tests: a script test drives the library from a scripted headset (positions, forward vectors, buttons, nil for a missing hand, a bad hand name, the recorded vibration); an XR unit test checks `rig_pose` against `rig_origin * pose_matrix`. A manual run on Monado's Qwerty headset read the head and right controller through a project script.
 
 **Consequences.** VR games can hold objects in hands, aim rays and give haptic feedback from Luau. Captures (`--record`/`--replay`) do not carry headset state, so a replay sees no headset. Hand tracking, world-space UI and Studio play-in-headset remain open, and nothing has run on a real headset.
+
+### ADR-2444: Importance sampling the HDR sky in the path tracer
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** Both tracers found an HDR environment (ADR-2424) only with bounce rays. A small bright sun in an HDRI is then hit by a tiny fraction of paths, so reference renders under real HDRIs stayed noisy, and at low sample counts they came out too dark because the rare sun hits had not arrived yet. This was listed as a known limitation.
+
+**Decision.** When the sky is an HDR table, each texel gets a weight equal to its luminance times its exact solid angle. Its row's CDF is stored in the sky buffer's `w`, and the rows' CDF plus `1 / total` go in 128 extra entries after the table. At every non-glass hit, the CPU tracer and `path_trace.comp` draw one sky direction: a row and a texel are chosen by binary search, then a direction uniform in solid angle inside the texel, with density `luminance / total`. That direction is shadow-tested and combined with the BSDF's bounce rays by the power heuristic. Camera rays and rays leaving glass keep full weight. `PathTraceSettings::sky_sampling` (default on) turns it off. The uniform's sky flag is 2 when the table is sampled, and the analytic sky is never sampled.
+
+**Alternatives considered.** Sampling the sky without MIS is unbiased but noisy on glossy surfaces facing bright, broad skies. A hierarchical (mip) sampler or alias tables would be faster per sample but are not needed at 32 K texels. Fitting a separate directional light to the sun was rejected because it would double-count unless it were also removed from the map.
+
+**Consequences.** Low-sample renders under HDRIs converge to the table's integral instead of creeping up to it. Each non-glass hit costs one more shadow ray and four random numbers when sampling is on, so CPU and GPU images under an HDR sky differ from earlier renders of the same seed. Without sampling the random streams are exactly as before. The table is still 256 x 128 and read nearest, so a sun smaller than a texel is blurred to one. The sampling choice is taken at upload, so `set_view` does not change it.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `gamut_render_tests -tc="path trac*"`: all 18 cases pass. In the new case, a 0.5-albedo floor under a 0.2 sky with a 2.6 degree sun of luminance about 2800 renders a mean luminance of 2.906 at 1024 spp against the table's quadrature of 2.908. At 16 spp the RMSE against that render is 0.24 with sampling and 12.0 with bounce rays only, whose mean is 1.82, far short. With the analytic sky the flag leaves the image bit-identical. `gamut_gpu_tests -tc="*path trac*"` on lavapipe: all 5 pass, and the new HDR-sun parity case differs from the CPU by a mean of 1.1e-4 (image mean 0.63). `gamut_export_tests -tc="*path*"` and `ctest -R gamut_cli_pathtrace` pass.

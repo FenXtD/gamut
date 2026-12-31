@@ -43,6 +43,10 @@ struct PathTraceSettings {
     std::uint32_t samples{64}; // samples per pixel in total
     std::uint32_t bounces{4};  // diffuse bounces after the camera hit (0 = direct light only)
     std::uint64_t seed{0x5eed};
+    // Importance-sample an HDR sky table (ADR-2444): one sky direction per hit drawn by
+    // luminance, combined with bounce rays by multiple importance sampling. Off draws the same
+    // random numbers as before ADR-2444; the analytic sky is never importance-sampled.
+    bool sky_sampling{true};
     PathTraceCamera camera;
 };
 
@@ -144,6 +148,7 @@ private:
     rhi::ComputePipelineHandle pipeline_{};
     rhi::BufferHandle nodes_{}, triangles_{}, materials_{}, lights_{}, sky_buffer_{}, textures_{}, accum_{};
     bool sky_table_{false};
+    bool sky_sampled_{false}; // the table has its CDFs (ADR-2444)
     PathTraceSettings settings_{};
     LightmapSky sky_{};
     std::uint32_t node_count_{0}, triangle_count_{0}, light_count_{0};

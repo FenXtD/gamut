@@ -17,6 +17,7 @@ using math::Vec3;
 namespace {
 
 constexpr float kPi = 3.14159265358979f;
+constexpr double kPiD = 3.14159265358979323846;
 
 LightmapSky uniform_sky(float v) {
     LightmapSky s;
@@ -638,4 +639,78 @@ TEST_CASE("path trace glass: light passes through glass that an opaque wall bloc
     auto opaque = path_trace_cpu(scene, s);
     REQUIRE(opaque.ok());
     CHECK(opaque.value().at(4, 4).x < 0.05f);
+}
+
+namespace {
+
+// A dim sky with a small, very bright sun: the case bounce rays alone handle badly.
+LightmapScene sun_sky_scene(const MeshData& floor) {
+    LightmapScene scene;
+    LightmapInstance f{&floor};
+    f.albedo = Vec3{0.5f};
+    scene.instances.push_back(f);
+    const Vec3 sun = math::normalize(Vec3{0.4f, 1.0f, 0.3f});
+    scene.sky.intensity = 1.0f;
+    scene.sky.radiance = [sun](Vec3 d) { return math::dot(d, sun) > 0.9990f ? Vec3{3000.0f, 2800.0f, 2500.0f} : Vec3{0.2f}; };
+    return scene;
+}
+
+double mean_luma(const ImageF& im) {
+    double s = 0;
+    for (std::size_t i = 0; i < im.pixels.size(); i += 4) s += im.pixels[i] * 0.2126 + im.pixels[i + 1] * 0.7152 + im.pixels[i + 2] * 0.0722;
+    return s / static_cast<double>(im.pixels.size() / 4);
+}
+
+} // namespace
+
+TEST_CASE("path trace: an HDR sun is importance-sampled without bias (ADR-2444)") {
+    const MeshData floor = make_plane({400, 400}, 1);
+    const LightmapScene scene = sun_sky_scene(floor);
+    // What the 256 x 128 table holds, integrated over the floor's hemisphere: the floor's
+    // radiance is albedo / pi times this irradiance (a quadrature at texel centres).
+    double irradiance = 0;
+    for (int y = 0; y < 128; ++y) {
+        const double th = (y + 0.5) / 128 * kPiD, omega = 2 * kPiD / 256 * (std::cos(y / 128.0 * kPiD) - std::cos((y + 1) / 128.0 * kPiD));
+        for (int x = 0; x < 256; ++x) {
+            const double ph = ((x + 0.5) / 256 - 0.5) * 2 * kPiD;
+            const Vec3 d{float(std::sin(th) * std::sin(ph)), float(std::cos(th)), float(-std::sin(th) * std::cos(ph))};
+            if (d.y <= 0) continue;
+            const Vec3 l = scene.sky.radiance(d);
+            irradiance += (l.x * 0.2126 + l.y * 0.7152 + l.z * 0.0722) * omega * d.y;
+        }
+    }
+    const double expect = 0.5 / kPiD * irradiance;
+    PathTraceSettings s;
+    s.width = s.height = 16;
+    s.bounces = 2;
+    s.camera.position = {0, 3, 0.01f};
+    s.camera.target = {0, 0, 0};
+    s.camera.fov_y = 0.5f;
+    jobs::JobSystem workers(2);
+    s.samples = 1024;
+    auto reference = path_trace_cpu(scene, s, &workers);
+    REQUIRE(reference.ok());
+    s.samples = 16;
+    auto sampled = path_trace_cpu(scene, s, &workers);
+    s.sky_sampling = false;
+    auto naive = path_trace_cpu(scene, s, &workers);
+    REQUIRE((naive.ok() && sampled.ok()));
+    MESSAGE("mean: table quadrature " << expect << ", sampled 1024 spp " << mean_luma(reference.value()) << ", 16 spp sampled "
+                                      << mean_luma(sampled.value()) << ", bounce-only " << mean_luma(naive.value()));
+    MESSAGE("RMSE at 16 spp vs sampled 1024 spp: bounce-only " << rmse(naive.value(), reference.value()) << ", sampled "
+                                                              << rmse(sampled.value(), reference.value()));
+    CHECK(mean_luma(reference.value()) == doctest::Approx(expect).epsilon(0.02));
+    CHECK(mean_luma(sampled.value()) == doctest::Approx(expect).epsilon(0.1));
+    CHECK(rmse(sampled.value(), reference.value()) < 0.25 * rmse(naive.value(), reference.value()));
+
+    // The analytic sky is not sampled, so the flag changes nothing there.
+    LightmapScene plain = scene;
+    plain.sky.radiance = nullptr;
+    s.samples = 4;
+    s.sky_sampling = true;
+    auto a = path_trace_cpu(plain, s);
+    s.sky_sampling = false;
+    auto b = path_trace_cpu(plain, s);
+    REQUIRE((a.ok() && b.ok()));
+    CHECK(a.value().pixels == b.value().pixels);
 }

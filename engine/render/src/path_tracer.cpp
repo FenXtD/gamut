@@ -92,6 +92,76 @@ Vec3 sky_lookup(const std::vector<Vec3>& table, Vec3 d) {
 
 float luminance(Vec3 c) { return c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f; }
 
+// Importance sampling of the HDR sky table (ADR-2444): each texel is picked in proportion to its
+// luminance times its solid angle, then a direction uniform in solid angle inside it, so the
+// density of a direction is luminance(texel) / total. `row` holds each row's inclusive CDF
+// over its texels, `marginal` the rows' inclusive CDF; both are normalised. inv_total is 0 when
+// the sky is black (nothing to sample).
+struct SkySampler {
+    std::vector<float> row, marginal;
+    float inv_total{0.0f};
+};
+
+float sky_cos_theta(std::uint32_t y) { return std::cos(static_cast<float>(y) / static_cast<float>(kSkyH) * kPi); }
+
+SkySampler sky_sampler(const std::vector<Vec3>& table) {
+    SkySampler out;
+    if (table.empty()) return out;
+    out.row.assign(table.size(), 0.0f);
+    out.marginal.assign(kSkyH, 0.0f);
+    double total = 0.0;
+    std::vector<double> sums(kSkyH, 0.0);
+    for (std::uint32_t y = 0; y < kSkyH; ++y) {
+        const double omega = 2.0 * kPi / kSkyW * (static_cast<double>(sky_cos_theta(y)) - sky_cos_theta(y + 1));
+        double acc = 0.0;
+        for (std::uint32_t x = 0; x < kSkyW; ++x) {
+            acc += std::max(static_cast<double>(luminance(table[static_cast<std::size_t>(y) * kSkyW + x])), 0.0) * omega;
+            out.row[static_cast<std::size_t>(y) * kSkyW + x] = static_cast<float>(acc);
+        }
+        for (std::uint32_t x = 0; x < kSkyW; ++x) {
+            float& c = out.row[static_cast<std::size_t>(y) * kSkyW + x];
+            c = acc > 0.0 ? static_cast<float>(c / acc) : static_cast<float>(x + 1) / static_cast<float>(kSkyW);
+        }
+        sums[y] = acc;
+        total += acc;
+    }
+    if (!(total > 1e-12) || !std::isfinite(total)) return SkySampler{};
+    double acc = 0.0;
+    for (std::uint32_t y = 0; y < kSkyH; ++y) {
+        acc += sums[y];
+        out.marginal[y] = static_cast<float>(acc / total);
+    }
+    out.marginal[kSkyH - 1] = 1.0f;
+    out.inv_total = static_cast<float>(1.0 / total);
+    return out;
+}
+
+// The first index whose inclusive CDF exceeds u (the last one when rounding leaves none).
+std::uint32_t cdf_search(const float* cdf, std::uint32_t n, float u) {
+    std::uint32_t lo = 0, hi = n - 1;
+    while (lo < hi) {
+        const std::uint32_t mid = (lo + hi) / 2;
+        if (cdf[mid] > u) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+
+Vec3 sky_sample(const SkySampler& sky, float u0, float u1, float u2, float u3) {
+    const std::uint32_t y = cdf_search(sky.marginal.data(), kSkyH, u0);
+    const std::uint32_t x = cdf_search(sky.row.data() + static_cast<std::size_t>(y) * kSkyW, kSkyW, u1);
+    const float c0 = sky_cos_theta(y), c1 = sky_cos_theta(y + 1);
+    const float ct = c0 - u2 * (c0 - c1), st = std::sqrt(std::max(0.0f, 1.0f - ct * ct));
+    const float ph = ((static_cast<float>(x) + u3) / static_cast<float>(kSkyW) - 0.5f) * 2.0f * kPi;
+    return {st * std::sin(ph), ct, -st * std::cos(ph)};
+}
+
+// The power heuristic's weight for the strategy with density a against one with density b.
+float power_weight(float a, float b) {
+    const float a2 = a * a, b2 = b * b;
+    return a2 + b2 > 0.0f ? a2 / (a2 + b2) : 0.0f;
+}
+
 // The variance of a pixel's mean luminance from the samples' mean squared luminance (ADR-2433).
 float mean_variance(float mean_l2, float mean_l, std::uint32_t n) {
     if (n < 2) return 0.0f;
@@ -257,6 +327,7 @@ class CpuTracer {
 public:
     CpuTracer(const LightmapScene& scene, const PathTraceGeometry& geo, const PathTraceSettings& settings)
         : scene_(scene), geo_(geo), settings_(settings), lights_(trace_lights(scene)), sky_(sky_table(scene.sky)) {
+        if (settings.sky_sampling) sampler_ = sky_sampler(sky_);
         materials_.reserve(scene.instances.size());
         for (const LightmapInstance& inst : scene.instances)
             materials_.push_back({inst.albedo, inst.emissive, clamp_specular(inst.specular), clamp_roughness(inst.roughness),
@@ -529,16 +600,33 @@ private:
             }
             e += l.radiance * sh.eval(ldir) * (ndl * atten);
         }
+        if (sampler_.inv_total > 0.0f) {
+            // One sky direction drawn from the table (ADR-2444), weighted against the BSDF's
+            // chance of finding it with the power heuristic; four numbers are always drawn.
+            const float u0 = rng.next(), u1 = rng.next(), u2 = rng.next(), u3 = rng.next();
+            const Vec3 l = sky_sample(sampler_, u0, u1, u2, u3);
+            const float ndl = math::dot(sh.n, l);
+            if (ndl > 0.0f && math::dot(g, l) > 0.0f) {
+                const Vec3 le = sky_lookup(sky_, l);
+                const float pe = luminance(le) * sampler_.inv_total;
+                if (pe > 0.0f && !occluded(origin, l, 1e30f))
+                    e += le * sh.eval(l) * (ndl * power_weight(pe, sh.pdf(l)) / pe);
+            }
+        }
         return e;
     }
 
     Vec3 trace(Vec3 o, Vec3 d, Rng& rng) const {
         Vec3 throughput{1, 1, 1}, radiance{0, 0, 0};
+        float last_pdf = 0.0f; // the BSDF density of the last bounce; 0 for camera and glass rays
         for (std::uint32_t bounce = 0;; ++bounce) {
             float t = 0, bu = 0, bv = 0;
             std::uint32_t ti = 0;
             if (!closest(o, d, t, ti, bu, bv)) {
-                radiance += throughput * (sky_.empty() ? scene_.sky.evaluate(d) : sky_lookup(sky_, d));
+                const Vec3 le = sky_.empty() ? scene_.sky.evaluate(d) : sky_lookup(sky_, d);
+                float wgt = 1.0f;
+                if (sampler_.inv_total > 0.0f && last_pdf > 0.0f) wgt = power_weight(last_pdf, luminance(le) * sampler_.inv_total);
+                radiance += throughput * le * wgt;
                 break;
             }
             const PathTraceGeometry::Triangle& tr = geo_.triangles[ti];
@@ -574,6 +662,7 @@ private:
                     d = math::dot(refr, g) < 0.0f ? refr : math::normalize(refr - g * (2.0f * math::dot(refr, g)));
                     o = p - g * geo_.epsilon;
                 }
+                last_pdf = 0.0f;
                 continue;
             }
             albedo = clamp_albedo(albedo);
@@ -587,6 +676,7 @@ private:
                 const float u1 = rng.next(), u2 = rng.next();
                 d = cosine_sample(n, u1, u2);
                 if (math::dot(d, g) <= 0.0f) d = math::normalize(d - g * (2.0f * math::dot(d, g)));
+                last_pdf = sh.pdf(d);
             } else {
                 if (max3(throughput) < 1e-3f) break;
                 const float c = rng.next(), u1 = rng.next(), u2 = rng.next();
@@ -595,6 +685,7 @@ private:
                 if (math::dot(l, g) <= 0.0f || !(pdf > 1e-8f)) break;
                 throughput = throughput * sh.eval(l) * (math::dot(n, l) / pdf);
                 d = l;
+                last_pdf = pdf;
             }
             o = p + g * geo_.epsilon;
         }
@@ -607,6 +698,7 @@ private:
     std::vector<TraceLight> lights_;
     std::vector<Material> materials_;
     std::vector<Vec3> sky_;
+    SkySampler sampler_; // empty unless the HDR sky is importance-sampled (ADR-2444)
     Vec3 fwd_, right_, up_;
 };
 
@@ -1065,8 +1157,15 @@ Status GpuPathTracer::upload(const LightmapScene& scene, const PathTraceSettings
     }
     if (texels.empty()) texels.push_back(0);
     const std::vector<Vec3> sky_texels = sky_table(scene.sky);
-    std::vector<float> sky(std::max<std::size_t>(sky_texels.size(), 1) * 4, 0.0f);
-    for (std::size_t i = 0; i < sky_texels.size(); ++i) put(&sky[i * 4], sky_texels[i], 0);
+    // Texels hold radiance and (w) their row's CDF; kSkyH more entries follow with the rows' CDF
+    // in x and, in the first, 1 / total in y (ADR-2444).
+    const SkySampler sampler = settings.sky_sampling ? sky_sampler(sky_texels) : SkySampler{};
+    std::vector<float> sky(std::max<std::size_t>(sky_texels.empty() ? 1 : sky_texels.size() + kSkyH, 1) * 4, 0.0f);
+    for (std::size_t i = 0; i < sky_texels.size(); ++i) put(&sky[i * 4], sky_texels[i], sampler.row.empty() ? 0.0f : sampler.row[i]);
+    if (sampler.inv_total > 0.0f) {
+        for (std::uint32_t y = 0; y < kSkyH; ++y) sky[(sky_texels.size() + y) * 4] = sampler.marginal[y];
+        sky[sky_texels.size() * 4 + 1] = sampler.inv_total;
+    }
     const std::vector<TraceLight> tl = trace_lights(scene);
     std::vector<GpuLight> lights(std::max<std::size_t>(tl.size(), 1));
     for (std::size_t i = 0; i < tl.size(); ++i) {
@@ -1104,6 +1203,7 @@ Status GpuPathTracer::upload(const LightmapScene& scene, const PathTraceSettings
     textures_ = xb.value();
     accum_ = ab.value();
     sky_table_ = !sky_texels.empty();
+    sky_sampled_ = sampler.inv_total > 0.0f;
     node_count_ = static_cast<std::uint32_t>(geo.nodes.size());
     triangle_count_ = static_cast<std::uint32_t>(geo.triangles.size());
     light_count_ = static_cast<std::uint32_t>(tl.size());
@@ -1171,7 +1271,7 @@ Status GpuPathTracer::accumulate(std::uint32_t samples) {
     p.counts[2] = light_count_;
     p.counts[3] = settings_.bounces;
     p.seed[0] = static_cast<std::uint32_t>(settings_.seed ^ (settings_.seed >> 32u));
-    p.seed[1] = sky_table_ ? 1u : 0u;
+    p.seed[1] = sky_table_ ? (sky_sampled_ ? 2u : 1u) : 0u; // 2: importance-sampled (ADR-2444)
     p.seed[2] = kSkyW;
     p.seed[3] = kSkyH;
     put(p.eye, c.position, epsilon_);

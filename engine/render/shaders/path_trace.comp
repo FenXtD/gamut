@@ -167,6 +167,40 @@ vec3 sky_lookup(vec3 d) {
     return sky_table[y * u.seed.z + x].xyz;
 }
 
+// HDR sky importance sampling (ADR-2444), as path_tracer.cpp: texel w holds its row's CDF and
+// seed.w entries after the table hold the rows' CDF (x) and, in the first, 1 / total (y).
+float sky_inv_total() { return u.seed.y == 2u ? sky_table[u.seed.z * u.seed.w].y : 0.0; }
+
+float sky_cos_theta(uint y) { return cos(float(y) / float(u.seed.w) * kPi); }
+
+vec3 sky_sample(float u0, float u1, float u2, float u3) {
+    uint base = u.seed.z * u.seed.w;
+    uint lo = 0u, hi = u.seed.w - 1u;
+    while (lo < hi) {
+        uint mid = (lo + hi) / 2u;
+        if (sky_table[base + mid].x > u0) hi = mid;
+        else lo = mid + 1u;
+    }
+    uint y = lo;
+    uint row = y * u.seed.z;
+    lo = 0u;
+    hi = u.seed.z - 1u;
+    while (lo < hi) {
+        uint mid = (lo + hi) / 2u;
+        if (sky_table[row + mid].w > u1) hi = mid;
+        else lo = mid + 1u;
+    }
+    float c0 = sky_cos_theta(y), c1 = sky_cos_theta(y + 1u);
+    float ct = c0 - u2 * (c0 - c1), st = sqrt(max(0.0, 1.0 - ct * ct));
+    float ph = ((float(lo) + u3) / float(u.seed.z) - 0.5) * 2.0 * kPi;
+    return vec3(st * sin(ph), ct, -st * cos(ph));
+}
+
+float power_weight(float a, float b) {
+    float a2 = a * a, b2 = b * b;
+    return a2 + b2 > 0.0 ? a2 / (a2 + b2) : 0.0;
+}
+
 float srgb_to_linear(float c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
 
 vec3 texel_linear(uvec4 tex, vec2 uv) {
@@ -179,7 +213,7 @@ vec3 texel_linear(uvec4 tex, vec2 uv) {
 }
 
 vec3 sky(vec3 d) {
-    if (u.seed.y != 0u) return sky_lookup(d);
+    if (u.seed.y != 0u) return sky_lookup(d); // 1: table, 2: table + importance sampling
     float h = clamp(d.y, -1.0, 1.0);
     vec3 c = h > 0.0 ? mix(u.horizon.xyz, u.sky.xyz, sqrt(h)) : mix(u.horizon.xyz, u.ground.xyz, pow(-h, 0.4));
     return c * u.sky.w;
@@ -320,16 +354,32 @@ vec3 direct(vec3 p, Shade sh, vec3 g) {
         }
         e += radiance * brdf(sh, ldir) * (ndl * atten);
     }
+    float inv_total = sky_inv_total();
+    if (inv_total > 0.0) {
+        float u0 = rnd(), u1 = rnd(), u2 = rnd(), u3 = rnd();
+        vec3 l = sky_sample(u0, u1, u2, u3);
+        float ndl = dot(n, l);
+        if (ndl > 0.0 && dot(g, l) > 0.0) {
+            vec3 le = sky_lookup(l);
+            float pe = dot(le, vec3(0.2126, 0.7152, 0.0722)) * inv_total;
+            if (pe > 0.0 && !occluded(origin, l, 1e30)) e += le * brdf(sh, l) * (ndl * power_weight(pe, brdf_pdf(sh, l)) / pe);
+        }
+    }
     return e;
 }
 
 vec3 trace(vec3 o, vec3 d) {
     vec3 throughput = vec3(1.0), radiance = vec3(0.0);
+    float last_pdf = 0.0; // the last bounce's BSDF density; 0 for camera and glass rays
+    float inv_total = sky_inv_total();
     for (uint bounce = 0u;; ++bounce) {
         float t, bu, bv;
         uint ti;
         if (!closest(o, d, t, ti, bu, bv)) {
-            radiance += throughput * sky(d);
+            vec3 le = sky(d);
+            float wgt = 1.0;
+            if (inv_total > 0.0 && last_pdf > 0.0) wgt = power_weight(last_pdf, dot(le, vec3(0.2126, 0.7152, 0.0722)) * inv_total);
+            radiance += throughput * le * wgt;
             break;
         }
         Tri tr = tris[ti];
@@ -374,6 +424,7 @@ vec3 trace(vec3 o, vec3 d) {
                 d = dot(refr, g) < 0.0 ? refr : normalize(refr - g * (2.0 * dot(refr, g)));
                 o = p - g * u.eye.w;
             }
+            last_pdf = 0.0;
             continue;
         }
         albedo = clamp(albedo, vec3(0.0), vec3(0.98));
@@ -387,6 +438,7 @@ vec3 trace(vec3 o, vec3 d) {
             float u1 = rnd(), u2 = rnd();
             d = cosine_sample(n, u1, u2);
             if (dot(d, g) <= 0.0) d = normalize(d - g * (2.0 * dot(d, g)));
+            last_pdf = brdf_pdf(sh, d);
         } else {
             if (max3(throughput) < 1e-3) break;
             float c = rnd(), u1 = rnd(), u2 = rnd();
@@ -395,6 +447,7 @@ vec3 trace(vec3 o, vec3 d) {
             if (dot(l, g) <= 0.0 || !(pdf > 1e-8)) break;
             throughput *= brdf(sh, l) * (dot(n, l) / pdf);
             d = l;
+            last_pdf = pdf;
         }
         o = p + g * u.eye.w;
     }

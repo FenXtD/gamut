@@ -269,3 +269,34 @@ TEST_CASE("gpu path trace: glass matches the CPU tracer (ADR-2441)") {
     MESSAGE("GPU vs CPU mean |diff| " << diff << " (image mean " << mean(c.value()) << ")");
     CHECK(diff < 0.01 * std::max(mean(c.value()), 0.05));
 }
+
+TEST_CASE("gpu path trace: HDR sky importance sampling matches the CPU tracer (ADR-2444)") {
+    GAMUT_REQUIRE_COMPUTE_OR_SKIP();
+    auto created = GpuPathTracer::create(*gpu().device);
+    REQUIRE(created.ok());
+    const MeshData floor_mesh = make_plane({8, 8}, 2);
+    const MeshData sphere = make_uv_sphere(0.5f, 24, 16);
+    LightmapScene scene;
+    LightmapInstance floor{&floor_mesh};
+    floor.albedo = {0.6f, 0.6f, 0.6f};
+    scene.instances.push_back(floor);
+    LightmapInstance ball{&sphere, math::Mat4::translation({0, 0.5f, 0})};
+    ball.albedo = {0.8f, 0.4f, 0.3f};
+    ball.specular = Vec3{0.04f};
+    ball.roughness = 0.4f;
+    scene.instances.push_back(ball);
+    const Vec3 sun = math::normalize(Vec3{0.4f, 1.0f, 0.3f});
+    scene.sky.radiance = [sun](Vec3 d) { return math::dot(d, sun) > 0.999f ? Vec3{400.0f} : Vec3{0.3f, 0.4f, 0.6f}; };
+    PathTraceSettings s = view(32);
+    s.samples = 8;
+    s.bounces = 3;
+    REQUIRE(created.value()->upload(scene, s).ok());
+    REQUIRE(created.value()->accumulate(8).ok());
+    auto g = created.value()->image();
+    REQUIRE(g.ok());
+    auto c = path_trace_cpu(scene, s);
+    REQUIRE(c.ok());
+    const double diff = mean_abs_diff(g.value(), c.value());
+    MESSAGE("GPU vs CPU mean |diff| " << diff << " (image mean " << mean(c.value()) << ")");
+    CHECK(diff < 0.01 * std::max(mean(c.value()), 0.05));
+}
