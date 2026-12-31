@@ -2024,6 +2024,7 @@ int cmd_run(const std::vector<std::string>& all) {
         .flag("pseudo-locale", "play with pseudo-localized text (accented, ~30% longer, in [brackets]) to find untranslated and clipped text")
         .option("hdr", "HDR scene colour: compact (R11G11B10F), full (RGBA16F) or auto (compact on phones and Low/Medium)", "auto")
         .option("fp16", "half-precision shading: on, off or auto (on for phones and Low/Medium where the GPU supports it)", "auto")
+        .option("depth", "camera depth buffer: reversed (1 near, 0 far; float depth and [0, 1] clip depth only) or standard", "standard")
         .option("render-scale", "3D resolution scale 0.25..2, overriding the tier and project (e.g. 0.5 to test upscaling)")
         .option("taa", "temporal anti-aliasing and upscaling: on, off or auto (the tier's choice)", "auto")
         .option("reactive", "TAA reactive mask for particles, water and rain: on or off", "on")
@@ -2113,6 +2114,8 @@ int cmd_run(const std::vector<std::string>& all) {
     if (const std::string fp16 = p.get("fp16"); fp16 == "on") o.half_precision = true;
     else if (fp16 == "off") o.half_precision = false;
     else if (fp16 != "auto") return error("--fp16 must be on, off or auto");
+    if (const std::string depth = p.get("depth"); depth == "reversed") o.reversed_z = true;
+    else if (depth != "standard") return error("--depth must be reversed or standard");
     if (p.has("render-scale")) {
         const double scale = p.get_number("render-scale", 0);
         if (!(scale >= 0.25 && scale <= 2.0)) return error("--render-scale must be between 0.25 and 2");

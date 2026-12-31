@@ -64,6 +64,8 @@ struct PlayerOptions {
     std::optional<bool> compact_hdr;
     // Explicit FP16 BRDF maths where supported; unset = half_precision_by_default(tier, mobile).
     std::optional<bool> half_precision;
+    // Reversed camera depth (ADR-1652) where the device supports it; unset = off.
+    std::optional<bool> reversed_z;
     // Overrides of the tier's 3D resolution scale (0.25..2) and TAA, after the project settings;
     // unset = tier/project values. For upscaler comparisons such as `gamut run --render-scale 0.5`.
     std::optional<float> render_scale;

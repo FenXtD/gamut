@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Responsive blended meshes (ADR-0187): writes the TAA reactive mask where an alpha-blended or
 // additive mesh with Material::responsive > 0 covers a pixel. Blended meshes write no motion
 // vectors, so without this the resolve blends a moving glass pane with a history that does not
@@ -20,7 +27,7 @@ layout(location = 0) out vec4 out_reactive;
 
 void main() {
     vec2 suv = gl_FragCoord.xy * u.screen.xy;
-    if (gl_FragCoord.z > textureLod(u_depth, suv, 0.0).r) discard; // behind opaque geometry
+    if (SCENE_DEPTH(gl_FragCoord.z) > SCENE_DEPTH(textureLod(u_depth, suv, 0.0).r)) discard; // behind opaque geometry
     vec4 base = texture(u_base_color, v_uv * u.uv_transform.xy + u.uv_transform.zw) * u.base_color;
     float coverage = u.params.z > 0.5 ? base.a : base.a * v_color.a;
     if (coverage < u.params.y) discard;

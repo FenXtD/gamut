@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Depth-aware 4x4 blur matching the 4x4 period of the SSAO rotation noise. Red is ambient
 // occlusion, green the sun contact shadow (ADR-0183), blue and alpha the contact shadows of two
 // local lights (ADR-1501); all share the weights.
@@ -11,7 +18,7 @@ layout(set = 3, binding = 0) uniform Blur {
     vec4 screen; // xy: 1 / ao size
 } u;
 layout(location = 0) out vec4 out_ao;
-float view_z(vec2 uv) { return u.proj.x / (textureLod(u_depth, uv, 0.0).r * u.proj.y + u.proj.z); }
+float view_z(vec2 uv) { return u.proj.x / (SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r) * u.proj.y + u.proj.z); }
 void main() {
     float z0 = view_z(v_uv);
     // Depth weights against the local plane, not against z0 (ADR-0593): a wall seen at a grazing

@@ -1,4 +1,11 @@
 #version 450
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Hi-Z level 0: the farthest depth of every 8x8 pixel tile of the depth pre-pass.
 // Bindings follow SDL_GPU compute conventions (Vulkan: set 0 samplers, set 1 read-write
 // storage, set 2 uniforms; Metal: [[buffer]] uniforms first, then storage buffers).
@@ -22,7 +29,7 @@ void main() {
     for (int y = 0; y < 8; ++y)
         for (int x = 0; x < 8; ++x) {
             ivec2 c = base + ivec2(x, y);
-            if (c.x < u.size.x && c.y < u.size.y) m = max(m, texelFetch(u_depth, c, 0).r);
+            if (c.x < u.size.x && c.y < u.size.y) m = max(m, SCENE_DEPTH(texelFetch(u_depth, c, 0).r));
         }
     hiz[t.y * u.size.z + t.x] = m;
 }

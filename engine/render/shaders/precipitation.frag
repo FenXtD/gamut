@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Rain streaks and snow flakes (ADR-0113): soft profile, tested against the sampled scene depth
 // (the pass has no depth attachment) and faded where drops meet geometry, hidden where the rain
 // occlusion map has something between the drop and the sky (ADR-0114), alpha blended. Also draws
@@ -107,7 +114,7 @@ void main() {
             if (a <= 0.002) discard;
         }
     }
-    float scene = u.proj.x / (textureLod(u_depth, gl_FragCoord.xy * u.screen.xy, 0.0).r + u.proj.y);
+    float scene = u.proj.x / (SCENE_DEPTH(textureLod(u_depth, gl_FragCoord.xy * u.screen.xy, 0.0).r) + u.proj.y);
     float gap = scene - v_distance;
     if (gap <= 0.0) discard;
     a *= clamp(gap * u.screen.z, 0.0, 1.0);

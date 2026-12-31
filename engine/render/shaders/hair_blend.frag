@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Anti-aliased strand hair (ADR-0988): the two cheap passes of the blended strand composite.
 // Strand ribbons are drawn a pixel wider than the hair (strand.vert, params[1].x) and each
 // fragment computes the exact share of its pixel the fibre covers (strand_alpha, a box filter
@@ -30,7 +37,7 @@ float strand_alpha() {
 void main() {
     float a = strand_alpha();
     if (a <= 0.0 || a >= 0.995) discard;
-    if (gl_FragCoord.z > texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r) discard;
+    if (SCENE_DEPTH(gl_FragCoord.z) > SCENE_DEPTH(texelFetch(u_scene_depth, ivec2(gl_FragCoord.xy), 0).r)) discard;
     if (u.camera.w < 0.5) {
         o_value = vec4(distance(v_world_pos, u.camera.xyz), 0.0, 0.0, 1.0);
     } else {

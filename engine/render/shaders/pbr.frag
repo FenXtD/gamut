@@ -160,7 +160,7 @@ layout(set = 3, binding = 0) uniform Lighting {
     vec4 volumetric;     // volumetric fog grid for blended draws (ADR-0119): xyz froxels, w far (0 off)
     mat4 ssr_prev_vp;    // ADR-0199: world -> previous frame clip (unjittered); clip w is the history's linear depth
     vec4 ssr_params;     // x ray steps (0 off), y max distance (m), z thickness (m), w max roughness
-    vec4 ssr_frame;      // x frame index (noise offset), y history intensity scale
+    vec4 ssr_frame;      // x frame index (noise offset), y history intensity scale, z 1 when the depth buffer is reversed (ADR-1652)
     vec4 sun_cookie;     // ADR-0201: x atlas slot + 1 (0 none), y 1 / tile size (m), zw offset (m)
     vec4 sun_cookie_right; // xyz right axis across the sun (up = cross(right, sun_dir))
     vec4 ssgi_params;    // ADR-0564: x rays per pixel (0 off), y max distance (m), z intensity, w thickness (m)
@@ -1639,7 +1639,9 @@ void main() {
             } else {
                 if (a <= 0.0 || a >= 0.995) discard;
                 ivec2 px = ivec2(gl_FragCoord.xy);
-                if (gl_FragCoord.z > texelFetch(u_lightmap, px, 0).r) discard;
+                // ADR-1652: with reversed depth (1 near, 0 far) "behind" is the smaller value.
+                float opaque_depth = texelFetch(u_lightmap, px, 0).r;
+                if (lighting.ssr_frame.z > 0.5 ? gl_FragCoord.z < opaque_depth : gl_FragCoord.z > opaque_depth) discard;
                 float behind = max(distance(v_world_pos, lighting.camera_pos.xyz) - texelFetch(u_lightmap_dir, px, 0).r, 0.0);
                 hair_weight = a * exp2(-behind * lighting.view_params.z);
             }

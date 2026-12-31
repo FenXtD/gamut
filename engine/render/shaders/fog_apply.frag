@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Volumetric fog, pass 3 of 3 (ADR-0098): composites the integrated froxel grid over the scene.
 // Output (in-scattered light, 1 - transmittance) with premultiplied-alpha blending, so
 // result = scene * transmittance + in-scattered light. The grid is fetched trilinearly at the
@@ -34,7 +41,7 @@ vec4 column(uvec2 a, uvec2 b, vec2 w, uint z) {
 
 void main() {
     vec2 uv = gl_FragCoord.xy * u.screen.xy;
-    float depth = u.proj.x / (textureLod(u_depth, uv, 0.0).r + u.proj.y);
+    float depth = u.proj.x / (SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r) + u.proj.y);
     vec3 g = u.grid.xyz;
     vec2 x = clamp(uv * g.xy - 0.5, vec2(0.0), g.xy - 1.0);
     uvec2 a = uvec2(floor(x));

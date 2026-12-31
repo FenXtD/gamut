@@ -530,6 +530,9 @@ struct PlanarReflectionView {
 // Replaces the depth row of a [0, 1]-depth projection so that its near plane is `view_plane`
 // (a view-space plane, positive on the visible side; the camera must lie on its negative side).
 [[nodiscard]] math::Mat4 oblique_near_plane(const math::Mat4& projection, math::Vec4 view_plane) noexcept;
+// ADR-1652: the same [0, 1]-depth (view-)projection writing clip z' = w - z, i.e. window depth 1 - d:
+// the near plane maps to 1 and the far plane to 0 (reversed depth). x, y and w are unchanged.
+[[nodiscard]] math::Mat4 reverse_depth(const math::Mat4& m) noexcept;
 
 // Agx (ADR-0234): Troy Sobotka's AgX view (Blender 4, Godot 4.4, three.js), which desaturates
 // bright highlights towards white instead of skewing their hue like the ACES fit.
@@ -1271,6 +1274,12 @@ struct SceneRendererOptions {
     // Explicit FP16 BRDF maths in the built-in PBR shader (pbr.frag#fp16, ADR-0137) where the device
     // has shaderFloat16; ignored elsewhere. Surface shaders stay FP32.
     bool half_precision{false};
+    // Reversed depth (ADR-1652): the camera's depth buffer holds 1 at the near plane and 0 at the far plane,
+    // so a 32-bit float buffer keeps sub-millimetre depth at any distance instead of spending its precision
+    // next to the camera (z-fighting of roads, decals and coplanar layers at a few hundred metres,
+    // docs/RENDERING_ARTIFACTS.md D10). Needs a D32_FLOAT depth buffer and [0, 1] clip depth, so it is
+    // ignored on OpenGL ES; reversed_z() says whether it is in use. Shadow maps keep standard depth.
+    bool reversed_z{false};
 };
 
 class SceneRenderer {
@@ -1281,6 +1290,8 @@ public:
     [[nodiscard]] rhi::Format hdr_format() const noexcept { return hdr_format_; }
     // True when the built-in PBR shader runs its BRDF in FP16 (ADR-0137).
     [[nodiscard]] bool half_precision() const noexcept { return half_precision_; }
+    // True when the camera's depth buffer is reversed (ADR-1652).
+    [[nodiscard]] bool reversed_z() const noexcept { return reversed_z_; }
     ~SceneRenderer();
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
@@ -1975,6 +1986,13 @@ private:
     rhi::Format hdr_format_{rhi::Format::RGBA16_FLOAT};
     bool compact_hdr_requested_{false};
     bool half_precision_requested_{false}, half_precision_{false};
+    bool reversed_z_requested_{false}, reversed_z_{false}; // ADR-1652
+    // ADR-1652: pipelines that test or write the camera's depth buffer flip their compare and bias.
+    [[nodiscard]] rhi::PipelineDesc camera_depth(rhi::PipelineDesc d) const noexcept;
+    // ADR-1652: the "#revz" variant of a built-in shader that reads the camera's depth buffer.
+    [[nodiscard]] std::string depth_reader(std::string_view name) const;
+    // ADR-1652: the far-plane clear value of the camera's depth buffer (0 when reversed).
+    [[nodiscard]] float far_depth() const noexcept { return reversed_z_ ? 0.0f : 1.0f; }
 
     Camera3D camera_;
     DirectionalLight sun_;

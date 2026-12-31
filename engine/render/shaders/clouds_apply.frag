@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Volumetric clouds, pass 2 of 2 (ADR-0111): upsamples the cloud target bilinearly over the
 // scene with premultiplied-alpha blending (result = scene * transmittance + cloud light).
 // Pixels whose geometry is nearer than where the view ray enters the cloud layer keep the
@@ -23,7 +30,7 @@ vec3 world_at(vec2 uv, float d) {
 
 void main() {
     vec2 uv = gl_FragCoord.xy * u.screen.xy;
-    float d = textureLod(u_depth, uv, 0.0).r;
+    float d = SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r);
     if (d < 1.0) {
         vec3 o = u.camera.xyz;
         vec3 p = world_at(uv, d);

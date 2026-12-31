@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Volumetric clouds, pass 1 of 2 (ADR-0111): ray marches a horizontal cloud layer at reduced
 // resolution. Density is procedural (value-noise fBm shape thresholded by coverage and a height
 // profile, eroded by a finer detail fBm; Schneider & Vos 2015), lit by the sun through a short
@@ -92,8 +99,8 @@ void main() {
     vec3 dir = normalize(far_p - world_at(uv, 0.0));
     // Farthest scene depth over the footprint of this cloud pixel.
     vec2 hpx = u.screen.zw;
-    float dmax = max(max(textureLod(u_depth, uv + vec2(-hpx.x, -hpx.y), 0.0).r, textureLod(u_depth, uv + vec2(hpx.x, -hpx.y), 0.0).r),
-                     max(textureLod(u_depth, uv + vec2(-hpx.x, hpx.y), 0.0).r, textureLod(u_depth, uv + vec2(hpx.x, hpx.y), 0.0).r));
+    float dmax = max(max(SCENE_DEPTH(textureLod(u_depth, uv + vec2(-hpx.x, -hpx.y), 0.0).r), SCENE_DEPTH(textureLod(u_depth, uv + vec2(hpx.x, -hpx.y), 0.0).r)),
+                     max(SCENE_DEPTH(textureLod(u_depth, uv + vec2(-hpx.x, hpx.y), 0.0).r), SCENE_DEPTH(textureLod(u_depth, uv + vec2(hpx.x, hpx.y), 0.0).r)));
     float t_scene = dmax >= 1.0 ? 1e30 : length(world_at(uv, dmax) - o);
     float max_t = min(u.camera.w, t_scene);
 

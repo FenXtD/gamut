@@ -131,10 +131,12 @@ std::vector<Config> configs() {
     return c;
 }
 
-Rig::Rig(Config config, std::uint32_t width, std::uint32_t height, std::function<void(RenderSettings&)> tweak)
+Rig::Rig(Config config, std::uint32_t width, std::uint32_t height, std::function<void(RenderSettings&)> tweak,
+         SceneRendererOptions options)
     : config_(config), w_(width), h_(height) {
     auto& ctx = *test::gpu().ctx;
-    auto a = SceneRenderer::create(ctx);
+    if (const char* e = std::getenv("GAMUT_ARTIFACT_REVERSED_Z"); e && std::string_view(e) == "1") options.reversed_z = true;
+    auto a = SceneRenderer::create(ctx, options);
     auto b = SceneRenderer::create(ctx);
     REQUIRE(a.ok());
     REQUIRE(b.ok());
@@ -194,6 +196,7 @@ std::map<std::string, double> Rig::path_stats() const {
     m["path.temporal_upscale"] = st.temporal_upscale ? 1 : 0;
     m["path.spatial_upscale"] = st.spatial_upscale ? 1 : 0;
     m["path.msaa_samples"] = st.msaa_samples;
+    m["path.reversed_z"] = sr_->reversed_z() ? 1 : 0;
     m["path.render_width"] = st.render_width;
     m["path.render_height"] = st.render_height;
     const auto& ds = test::gpu().ctx->device().stats();

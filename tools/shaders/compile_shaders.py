@@ -52,6 +52,10 @@ REACTIVE_MARKER = "GAMUT_REACTIVE_VARIANT"
 # "<name>#motion" (VX_MOTION): built-in vertex stages with shadow and motion-vector variants
 # (groom strands, ADR-0369).
 STRAND_MARKER = "GAMUT_STRAND_VARIANTS"
+# Shaders that contain this marker read the camera depth buffer and are also compiled with
+# GAMUT_REVERSED_Z defined, as "<name>#revz" (and "<name>#reactive#revz" etc. for their other
+# variants): the renderer's reversed depth buffer (1 near, 0 far, ADR-1652).
+REVZ_MARKER = "GAMUT_REVZ_VARIANT"
 
 
 class Unit:
@@ -71,6 +75,8 @@ def units():
         if STRAND_MARKER in text:
             out.append(Unit(p, p.name + "#shadow", ["VX_SHADOW=1"]))
             out.append(Unit(p, p.name + "#motion", ["VX_MOTION=1"]))
+        if REVZ_MARKER in text:
+            out += [Unit(p, u.name + "#revz", u.defines + ["GAMUT_REVERSED_Z=1"]) for u in out if u.path == p]
     return out
 
 

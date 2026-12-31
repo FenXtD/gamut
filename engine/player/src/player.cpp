@@ -261,6 +261,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     render::SceneRendererOptions renderer_options;
     renderer_options.compact_hdr = o.compact_hdr.value_or(compact_hdr_by_default(*tier, mobile));
     renderer_options.half_precision = o.half_precision.value_or(half_precision_by_default(*tier, mobile));
+    renderer_options.reversed_z = o.reversed_z.value_or(false);
     auto created_view = runtime::SceneView::create(*gpu, rhi::Format::RGBA8_UNORM, renderer_options);
     if (!created_view) return std::move(created_view).error();
     std::unique_ptr<runtime::SceneView> view = std::move(created_view).value();

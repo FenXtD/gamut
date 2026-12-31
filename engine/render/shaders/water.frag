@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Water shading (ADR-0095): analytic Gerstner normals plus distance-faded ripples, Schlick
 // Fresnel between an environment reflection and the refracted scene, Beer-Lambert absorption
 // over the water thickness reconstructed from scene depth, GGX sun glint, shoreline and crest
@@ -123,7 +130,7 @@ vec4 trace_reflection(vec3 origin, vec3 R) {
         if (clip.w <= 1e-4) break;
         vec2 uv = to_uv(clip);
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
-        float d = textureLod(u_depth, uv, 0.0).r;
+        float d = SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r);
         if (d < 1.0) {
             vec3 p = origin + R * t;
             float ray_d = length(p - u.camera.xyz);
@@ -135,7 +142,7 @@ vec4 trace_reflection(vec3 origin, vec3 R) {
                     float mid = 0.5 * (lo + hi);
                     vec4 mc = u.view_proj * vec4(origin + R * mid, 1.0);
                     vec2 muv = to_uv(mc);
-                    float md = textureLod(u_depth, muv, 0.0).r;
+                    float md = SCENE_DEPTH(textureLod(u_depth, muv, 0.0).r);
                     float mray = length(origin + R * mid - u.camera.xyz);
                     float mscene = md < 1.0 ? length(world_at(muv, md) - u.camera.xyz) : 1e9;
                     if (mray > mscene) { hi = mid; uv = muv; }
@@ -163,8 +170,8 @@ vec3 sky_radiance(vec3 dir, float roughness) {
 
 void main() {
     vec2 suv = gl_FragCoord.xy * u.screen.xy;
-    float scene_depth = textureLod(u_depth, suv, 0.0).r;
-    if (gl_FragCoord.z > scene_depth) discard; // behind opaque geometry
+    float scene_depth = SCENE_DEPTH(textureLod(u_depth, suv, 0.0).r);
+    if (SCENE_DEPTH(gl_FragCoord.z) > scene_depth) discard; // behind opaque geometry
 
     // Normal: the Gerstner waves analytically (GPU Gems 1 ch. 1, eq. 12), plus three ripples.
     vec3 n = vec3(0.0, 1.0, 0.0);
@@ -209,8 +216,8 @@ void main() {
     vec3 behind = world_at(suv, scene_depth);
     float thickness = scene_depth >= 1.0 ? 1e4 : length(behind - v_world);
     vec2 ruv = suv + N.xz * u.params.x * clamp(thickness, 0.0, 2.0) / (1.0 + dist * 0.05);
-    float rdepth = textureLod(u_depth, ruv, 0.0).r;
-    if (rdepth < gl_FragCoord.z || any(lessThan(ruv, vec2(0.0))) || any(greaterThan(ruv, vec2(1.0)))) {
+    float rdepth = SCENE_DEPTH(textureLod(u_depth, ruv, 0.0).r);
+    if (rdepth < SCENE_DEPTH(gl_FragCoord.z) || any(lessThan(ruv, vec2(0.0))) || any(greaterThan(ruv, vec2(1.0)))) {
         ruv = suv;
         rdepth = scene_depth;
     }

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <utility>
 #include <deque>
 
 using namespace gamut;
@@ -586,6 +587,15 @@ TEST_CASE("gpu artifacts: disocclusion behind a moving occluder") {
 // behind it. Four such pairs (a bright layer 1 cm in front of a dark one) at 25, 100, 250 and 450 m,
 // each filling a quarter of the screen. Every pixel of a pair should show the front layer;
 // `fight_*` is the fraction that shows the back one (z-fighting).
+namespace {
+std::vector<std::pair<Config, bool>> depth_precision_cases() {
+    std::vector<std::pair<Config, bool>> out;
+    for (const Config& c : configs())
+        for (const bool reversed : {false, true}) out.emplace_back(c, reversed);
+    return out;
+}
+} // namespace
+
 TEST_CASE("gpu artifacts: depth precision of coplanar layers at distance") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Assets a;
@@ -607,8 +617,13 @@ TEST_CASE("gpu artifacts: depth precision of coplanar layers at distance") {
             sr.submit(a.cube, unlit(1.0f), box({sx * off, sy * off, -d + kSep}, {size, size, 1e-4f}));
         }
     };
-    for (const Config& c : configs()) {
-        Rig rig(c, W, H, plain_settings);
+    // ADR-1652: each configuration with standard and with reversed depth.
+    for (const auto& [c, reversed] : depth_precision_cases()) {
+        SceneRendererOptions options;
+        options.reversed_z = reversed;
+        Rig rig(c, W, H, plain_settings, options);
+        const bool active = rig.renderer().reversed_z();
+        if (reversed && !active) continue; // GLES or no float depth: nothing new to measure
         const auto frames = rig.run(12, view, pairs, 4);
         auto m = base_metrics(rig);
         const char* names[] = {"fight_25m", "fight_100m", "fight_250m", "fight_450m"};
@@ -625,8 +640,11 @@ TEST_CASE("gpu artifacts: depth precision of coplanar layers at distance") {
                     }
             m[names[i]] = back / std::max(n, 1.0);
         }
-        save_strip(c.name() + "_depth_precision", {&frames.back()});
-        record({"depth_precision", "coplanar_1cm", c, m});
+        save_strip(c.name() + (active ? "_depth_precision_reversed_z" : "_depth_precision"), {&frames.back()});
+        record({"depth_precision", active ? "coplanar_1cm_reversed_z" : "coplanar_1cm", c, m});
+        // D10 gate: reversed float depth resolves a 1 cm layer at every distance of the scene.
+        if (active)
+            for (const char* n : names) CHECK_MESSAGE(m[n] < 0.01, n, " ", m[n]);
     }
 }
 

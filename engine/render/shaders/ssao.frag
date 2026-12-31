@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Scalable ambient obscurance (McGuire et al. 2012, "Alchemy" estimator) from the depth
 // buffer alone: view-space positions are reconstructed from depth, normals from the smaller
 // of the neighbouring depth differences, and samples are spread on a per-pixel rotated
@@ -22,7 +29,7 @@ layout(set = 3, binding = 0) uniform Ssao {
 layout(location = 0) out vec4 out_ao;
 
 vec3 view_pos(vec2 uv) {
-    float d = textureLod(u_depth, uv, 0.0).r;
+    float d = SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r);
     vec4 p = u.inv_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     return p.xyz / p.w;
 }
@@ -41,7 +48,7 @@ float contact_march(vec3 P, vec3 N, vec3 Ld, float len, float noise) {
         if (c.w <= 1e-4) break;
         vec2 uv = vec2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
         if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) break;
-        float d = textureLod(u_depth, uv, 0.0).r;
+        float d = SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r);
         if (d >= 1.0) continue; // sky
         vec4 s4 = u.inv_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
         float dz = s4.z / s4.w - Q.z; // > 0: the visible surface is in front of the ray sample
@@ -77,7 +84,7 @@ void main() {
     // column: P and its "neighbour" were sometimes the same texel, the reconstructed normal
     // degenerated, and flat walls came out striped.
     vec2 uv = (floor(v_uv / px) + 0.5) * px;
-    float d = textureLod(u_depth, uv, 0.0).r;
+    float d = SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r);
     if (d >= 1.0) { out_ao = vec4(1.0); return; }
     vec3 P = view_pos(uv);
     vec3 r = view_pos(uv + vec2(px.x, 0.0)) - P, l = P - view_pos(uv - vec2(px.x, 0.0));

@@ -1071,6 +1071,12 @@ math::Vec2 Camera3D::half_extent(float z, float aspect) const noexcept {
 
 Vec3 Camera3D::forward() const noexcept { return normalize(inverse(view).transform_vector({0, 0, -1})); }
 
+Mat4 reverse_depth(const Mat4& m) noexcept {
+    Mat4 r = m;
+    for (int c = 0; c < 4; ++c) r[c].z = m[c].w - m[c].z;
+    return r;
+}
+
 Mat4 oblique_near_plane(const Mat4& projection, Vec4 view_plane) noexcept {
     // Lengyel, "Oblique View Frustum Depth Projection and Clipping" (2005), [0, 1] depth: the far
     // corner q opposite the plane keeps depth 1, the plane itself becomes depth 0.
@@ -1127,6 +1133,10 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     std::unique_ptr<SceneRenderer> r(new SceneRenderer(ctx));
     auto& dev = ctx.device();
     r->depth_format_ = ctx.sampled_depth_format();
+    // ADR-1652: reversed depth only where it gains precision (float depth) and clip depth is [0, 1]
+    // (OpenGL ES maps clip depth -1..1 to 0..1, where 1 - d would not stay exact).
+    r->reversed_z_requested_ = options.reversed_z;
+    r->reversed_z_ = options.reversed_z && r->depth_format_ == rhi::Format::D32_FLOAT && dev.capabilities().backend != rhi::Backend::GLES;
     // Packed HDR (ADR-0050): half the colour bandwidth of RGBA16F where the GPU can render and blend into it.
     constexpr std::uint32_t kHdrUsage = rhi::TextureUsageSampled | rhi::TextureUsageColorTarget;
     r->compact_hdr_requested_ = options.compact_hdr;
@@ -1137,7 +1147,7 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     r->depth_history_format_ = dev.supports_format(rhi::Format::RG16_FLOAT, kHdrUsage)     ? rhi::Format::RG16_FLOAT
                                : dev.supports_format(rhi::Format::RGBA16_FLOAT, kHdrUsage) ? rhi::Format::RGBA16_FLOAT
                                                                                           : rhi::Format::RGBA8_UNORM;
-    auto get = [&](const char* n) { return ctx.shader(n); };
+    auto get = [&](std::string_view n) { return ctx.shader(n); };
     auto mesh_vs = get("mesh.vert");
     // Half-precision shading (ADR-0137) only where the device enabled shaderFloat16.
     r->half_precision_requested_ = options.half_precision;
@@ -1157,12 +1167,12 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     auto skin_depth_vs = get("depth_skinned.vert");
     auto skin_shadow_vs = get("shadow_skinned.vert");
     auto particle_vs = get("particle.vert");
-    auto particle_fs = get("particle.frag");
+    auto particle_fs = get(r->depth_reader("particle.frag"));
     auto ribbon_vs = get("ribbon.vert");
     auto decal_vs = get("decal.vert");
-    auto decal_fs = get("decal.frag");
+    auto decal_fs = get(r->depth_reader("decal.frag"));
     auto water_vs = get("water.vert");
-    auto water_fs = get("water.frag");
+    auto water_fs = get(r->depth_reader("water.frag"));
     for (auto* s : {&water_vs, &water_fs, &mesh_vs, &pbr_fs, &shadow_vs, &shadow_fs, &shadow_alpha_vs, &shadow_alpha_fs, &full_vs, &sky_fs, &line_vs, &line_fs, &depth_vs, &skin_vs, &lightmap_vs,
                     &skin_depth_vs, &skin_shadow_vs, &particle_vs, &particle_fs, &ribbon_vs, &decal_vs, &decal_fs})
         if (!*s) return std::move(*s).error();
@@ -1196,14 +1206,14 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     opaque.depth_compare = rhi::CompareOp::LessEqual; // also accepts depth pre-pass values
     opaque.color_targets = {{r->hdr_format_, rhi::BlendMode::Opaque}};
     opaque.depth_format = r->depth_format_;
-    auto p = dev.create_pipeline(opaque);
+    auto p = dev.create_pipeline(r->camera_depth(opaque));
     if (!p) return std::move(p).error();
     r->opaque_cull_ = p.value();
     r->opaque_desc_ = opaque;
     r->remember_forward(r->opaque_cull_, opaque);
     opaque.name = "pbr_double_sided";
     opaque.cull = rhi::CullMode::None;
-    p = dev.create_pipeline(opaque);
+    p = dev.create_pipeline(r->camera_depth(opaque));
     if (!p) return std::move(p).error();
     r->opaque_double_ = p.value();
     r->remember_forward(r->opaque_double_, opaque);
@@ -1214,14 +1224,14 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     skinned.vertex_buffers = {mesh_layout, instance_layout, skin_layout};
     skinned.attributes = with(opaque.attributes, skin_attrs);
     skinned.cull = rhi::CullMode::Back;
-    p = dev.create_pipeline(skinned);
+    p = dev.create_pipeline(r->camera_depth(skinned));
     if (!p) return std::move(p).error();
     r->skin_cull_ = p.value();
     r->remember_forward(r->skin_cull_, skinned);
     r->skinned_desc_ = skinned;
     skinned.name = "pbr_skinned_double_sided";
     skinned.cull = rhi::CullMode::None;
-    p = dev.create_pipeline(skinned);
+    p = dev.create_pipeline(r->camera_depth(skinned));
     if (!p) return std::move(p).error();
     r->skin_double_ = p.value();
     r->remember_forward(r->skin_double_, skinned);
@@ -1232,14 +1242,14 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     lightmapped.vertex_buffers = {mesh_layout, instance_layout, rhi::VertexBufferLayout{3, sizeof(Vec2), false}};
     lightmapped.attributes = with(opaque.attributes, {{14, 3, rhi::VertexFormat::Float2, 0}});
     lightmapped.cull = rhi::CullMode::Back;
-    p = dev.create_pipeline(lightmapped);
+    p = dev.create_pipeline(r->camera_depth(lightmapped));
     if (!p) return std::move(p).error();
     r->lightmap_cull_ = p.value();
     r->remember_forward(r->lightmap_cull_, lightmapped);
     r->lightmap_desc_ = lightmapped;
     lightmapped.name = "pbr_lightmapped_double_sided";
     lightmapped.cull = rhi::CullMode::None;
-    p = dev.create_pipeline(lightmapped);
+    p = dev.create_pipeline(r->camera_depth(lightmapped));
     if (!p) return std::move(p).error();
     r->lightmap_double_ = p.value();
     r->remember_forward(r->lightmap_double_, lightmapped);
@@ -1253,13 +1263,13 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     prepass.depth_test = prepass.depth_write = true;
     prepass.depth_compare = rhi::CompareOp::Less;
     prepass.depth_format = r->depth_format_;
-    p = dev.create_pipeline(prepass);
+    p = dev.create_pipeline(r->camera_depth(prepass));
     if (!p) return std::move(p).error();
     r->prepass_cull_ = p.value();
     r->prepass_desc_ = prepass;
     prepass.name = "depth_prepass_double_sided";
     prepass.cull = rhi::CullMode::None;
-    p = dev.create_pipeline(prepass);
+    p = dev.create_pipeline(r->camera_depth(prepass));
     if (!p) return std::move(p).error();
     r->prepass_double_ = p.value();
     rhi::PipelineDesc skin_prepass = prepass;
@@ -1270,12 +1280,12 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
                                    {{8, 1, rhi::VertexFormat::Float4, 64}});
     skin_prepass.attributes = with(skin_prepass.attributes, skin_attrs);
     skin_prepass.cull = rhi::CullMode::Back;
-    p = dev.create_pipeline(skin_prepass);
+    p = dev.create_pipeline(r->camera_depth(skin_prepass));
     if (!p) return std::move(p).error();
     r->skin_prepass_cull_ = p.value();
     skin_prepass.name = "depth_prepass_skinned_double_sided";
     skin_prepass.cull = rhi::CullMode::None;
-    p = dev.create_pipeline(skin_prepass);
+    p = dev.create_pipeline(r->camera_depth(skin_prepass));
     if (!p) return std::move(p).error();
     r->skin_prepass_double_ = p.value();
     r->flat_desc_[0] = r->prepass_desc_;
@@ -1361,7 +1371,7 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     lines.depth_compare = rhi::CompareOp::LessEqual;
     lines.color_targets = {{r->hdr_format_, rhi::BlendMode::Alpha}};
     lines.depth_format = r->depth_format_;
-    p = dev.create_pipeline(lines);
+    p = dev.create_pipeline(r->camera_depth(lines));
     if (!p) return std::move(p).error();
     r->line_pipeline_ = p.value();
     r->remember_forward(r->line_pipeline_, lines);
@@ -1424,7 +1434,7 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
         dd.depth_test = dd.depth_write = true;
         dd.depth_compare = rhi::CompareOp::Less;
         dd.depth_format = r->depth_format_;
-        p = dev.create_pipeline(dd);
+        p = dev.create_pipeline(r->camera_depth(dd));
         if (!p) return std::move(p).error();
         r->water_depth_pipeline_ = p.value();
     }
@@ -1433,7 +1443,7 @@ Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(GpuContext& ctx, co
     // depth test against the opaque depth.
     {
         auto mvs = get("mirror.vert");
-        auto mfs = get("mirror.frag");
+        auto mfs = get(r->depth_reader("mirror.frag"));
         if (!mvs) return std::move(mvs).error();
         if (!mfs) return std::move(mfs).error();
         rhi::PipelineDesc pd;
@@ -1479,7 +1489,7 @@ rhi::PipelineHandle SceneRenderer::blend_pipeline(MaterialBlend blend, std::uint
         d.cull = double_sided ? rhi::CullMode::None : rhi::CullMode::Back;
         d.depth_write = false;
         d.color_targets = {{hdr_format_, blend == MaterialBlend::Additive ? rhi::BlendMode::Additive : rhi::BlendMode::Alpha}};
-        auto p = ctx_.device().create_pipeline(d);
+        auto p = ctx_.device().create_pipeline(camera_depth(d));
         if (!p) {
             GAMUT_LOG_ERROR("render", "blend pipeline: {}", p.error().message);
             return {};
@@ -1541,7 +1551,7 @@ rhi::PipelineHandle SceneRenderer::surface_pipeline(rhi::ShaderHandle fragment, 
             d.depth_write = false;
             d.color_targets = {{hdr_format_, blend == MaterialBlend::Additive ? rhi::BlendMode::Additive : rhi::BlendMode::Alpha}};
         }
-        auto p = ctx_.device().create_pipeline(d);
+        auto p = ctx_.device().create_pipeline(camera_depth(d));
         if (!p) {
             GAMUT_LOG_ERROR("render", "surface shader pipeline: {}", p.error().message);
             surface_failed_.insert(key);
@@ -1744,7 +1754,7 @@ bool SceneRenderer::hair_blend_pipelines() {
     if (hair_accum_pipeline_) return true;
     if (hair_blend_failed_) return false;
     const SurfaceVertexStage* stage = strand_vertex_stage();
-    auto fs = ctx_.shader("hair_blend.frag");
+    auto fs = ctx_.shader(depth_reader("hair_blend.frag"));
     if (!stage || !fs || !stage->get(SurfaceVertexVariant::Skinned) || !pbr_fragment_) {
         hair_blend_failed_ = true;
         return false;
@@ -1762,7 +1772,7 @@ bool SceneRenderer::hair_blend_pipelines() {
         p.depth_test = p.depth_write = depth;
         p.depth_compare = rhi::CompareOp::LessEqual;
         p.depth_format = depth ? depth_format_ : rhi::Format::Invalid;
-        auto r = ctx_.device().create_pipeline(p);
+        auto r = ctx_.device().create_pipeline(camera_depth(p));
         if (!r) {
             GAMUT_LOG_WARN("render", "anti-aliased strands unavailable, strands keep dithered coverage: {}", r.error().message);
             return false;
@@ -1884,7 +1894,7 @@ rhi::PipelineHandle SceneRenderer::surface_depth_pipeline(const SurfaceVertexSta
         }
         d.vertex = vs;
         d.cull = double_sided ? rhi::CullMode::None : rhi::CullMode::Back;
-        auto p = ctx_.device().create_pipeline(d);
+        auto p = ctx_.device().create_pipeline(camera_depth(d));
         if (!p) {
             GAMUT_LOG_ERROR("render", "surface shader {} pipeline: {}", motion ? "motion vector" : "depth pre-pass", p.error().message);
             failed.insert(key);
@@ -1924,6 +1934,29 @@ void SceneRenderer::forget_forward(rhi::PipelineHandle pipeline) {
     }
 }
 
+rhi::PipelineDesc SceneRenderer::camera_depth(rhi::PipelineDesc d) const noexcept {
+    if (!reversed_z_ || d.depth_format == rhi::Format::Invalid) return d;
+    // ADR-1652: nearer is larger in a reversed depth buffer, so every ordered test flips and depth
+    // biases (which push a surface away from the camera) change sign.
+    using C = rhi::CompareOp;
+    switch (d.depth_compare) {
+    case C::Less: d.depth_compare = C::Greater; break;
+    case C::LessEqual: d.depth_compare = C::GreaterEqual; break;
+    case C::Greater: d.depth_compare = C::Less; break;
+    case C::GreaterEqual: d.depth_compare = C::LessEqual; break;
+    default: break;
+    }
+    d.depth_bias_constant = -d.depth_bias_constant;
+    d.depth_bias_slope = -d.depth_bias_slope;
+    return d;
+}
+
+std::string SceneRenderer::depth_reader(std::string_view name) const {
+    std::string n(name);
+    if (reversed_z_) n += "#revz";
+    return n;
+}
+
 rhi::PipelineHandle SceneRenderer::multisampled(rhi::PipelineHandle base, std::uint32_t samples, bool alpha_to_coverage) {
     if (!base) return {};
     if (samples != msaa_pipeline_samples_) {
@@ -1940,7 +1973,7 @@ rhi::PipelineHandle SceneRenderer::multisampled(rhi::PipelineHandle base, std::u
         desc.name += alpha_to_coverage ? std::format("_msaa{}_a2c", samples) : std::format("_msaa{}", samples);
         desc.sample_count = samples;
         desc.alpha_to_coverage = alpha_to_coverage;
-        auto p = ctx_.device().create_pipeline(desc);
+        auto p = ctx_.device().create_pipeline(camera_depth(desc));
         if (p) made = *p;
         else GAMUT_LOG_ERROR("render", "multisampled pipeline: {}", p.error().message);
     }
@@ -2046,7 +2079,7 @@ bool SceneRenderer::ensure_occlusion_pipelines() {
     if (occlusion_cull_) return true;
     if (occlusion_failed_) return false;
     auto& d = ctx_.device();
-    auto depth = create_builtin_compute_pipeline(d, "hiz_depth.comp");
+    auto depth = create_builtin_compute_pipeline(d, depth_reader("hiz_depth.comp"));
     auto reduce = depth ? create_builtin_compute_pipeline(d, "hiz_reduce.comp") : Result<rhi::ComputePipelineHandle>(depth.error());
     auto cull = reduce ? create_builtin_compute_pipeline(d, "occlusion_cull.comp") : Result<rhi::ComputePipelineHandle>(reduce.error());
     if (!cull) {
@@ -2082,7 +2115,7 @@ bool SceneRenderer::ensure_fog_pipelines() {
 bool SceneRenderer::ensure_gpu_particle_pipeline() {
     if (particle_sim_) return true;
     if (particle_sim_failed_) return false;
-    auto pl = create_builtin_compute_pipeline(ctx_.device(), "particle_sim.comp");
+    auto pl = create_builtin_compute_pipeline(ctx_.device(), depth_reader("particle_sim.comp"));
     if (!pl) {
         GAMUT_LOG_WARN("render", "GPU particles disabled: {}", pl.error().message);
         particle_sim_failed_ = true;
@@ -2203,7 +2236,7 @@ bool SceneRenderer::ensure_motion_pipelines() {
             pd.cull = (i & 1) ? rhi::CullMode::None : rhi::CullMode::Back;
             // Alpha-tested (D2): only where the cut-out surface itself wrote the depth.
             if (i >= 4) pd.depth_compare = rhi::CompareOp::Equal;
-            auto p = d.create_pipeline(pd);
+            auto p = d.create_pipeline(camera_depth(pd));
             if (!p) failure = p.error();
             else made[i] = p.value();
         }
@@ -2316,7 +2349,7 @@ Result<rhi::PipelineHandle> SceneRenderer::flat_pipeline(bool skinned, bool wire
         d.depth_bias_slope = 1.0f;
     }
     d.color_targets = {{format, wire ? rhi::BlendMode::Alpha : rhi::BlendMode::Opaque}};
-    auto p = ctx_.device().create_pipeline(d);
+    auto p = ctx_.device().create_pipeline(camera_depth(d));
     if (!p) return p;
     slot = p.value();
     return p;
@@ -2351,7 +2384,7 @@ Result<rhi::PipelineHandle> SceneRenderer::precipitation_pipeline(bool splash, b
     if (auto it = post_.find(key); it != post_.end()) return it->second;
     auto vs = ctx_.shader(splash ? "splash.vert" : "precipitation.vert");
     if (!vs) return std::move(vs).error();
-    auto fs = ctx_.shader(reactive ? "precipitation.frag#reactive" : "precipitation.frag");
+    auto fs = ctx_.shader(depth_reader(reactive ? "precipitation.frag#reactive" : "precipitation.frag"));
     if (!fs) return std::move(fs).error();
     rhi::PipelineDesc d;
     d.name = key;
@@ -2374,7 +2407,7 @@ Result<rhi::PipelineHandle> SceneRenderer::reactive_pipeline(int kind, bool addi
     if (auto it = post_.find(key); it != post_.end()) return it->second;
     auto vs = ctx_.shader(kind == 0 ? "particle.vert" : kind == 1 ? "ribbon.vert" : "water.vert");
     if (!vs) return std::move(vs).error();
-    auto fs = ctx_.shader(kind == 2 ? "water.frag#reactive" : "particle.frag#reactive");
+    auto fs = ctx_.shader(depth_reader(kind == 2 ? "water.frag#reactive" : "particle.frag#reactive"));
     if (!fs) return std::move(fs).error();
     rhi::PipelineDesc d;
     d.name = key;
@@ -2399,7 +2432,7 @@ Result<rhi::PipelineHandle> SceneRenderer::reactive_mesh_pipeline(std::uint32_t 
     if (variant >= kVertexVariants) return Error{ErrorCode::InvalidArgument, "reactive mesh pipeline: bad vertex variant"};
     std::string key = std::format("reactive_mesh/{}/{}", variant, double_sided ? 1 : 0);
     if (auto it = post_.find(key); it != post_.end()) return it->second;
-    auto fs = ctx_.shader("reactive_mesh.frag");
+    auto fs = ctx_.shader(depth_reader("reactive_mesh.frag"));
     if (!fs) return std::move(fs).error();
     // The forward variant's vertex stage and layouts; one R8 target, no depth attachment (the
     // shader tests against the sampled opaque depth), single-sampled like the mask.
@@ -3666,6 +3699,13 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     const math::Vec2 jitter = taa ? taa_jitter(frame_index_, upscale ? temporal_jitter_period(upscale_ratio) : 8u) : math::Vec2{};
     const Mat4 proj = taa ? jitter_projection(proj_unjittered, jitter, rw, rh) : proj_unjittered;
     const Mat4 view_proj = proj * camera_.view;
+    // ADR-1652: draws rasterised against the camera's depth buffer write clip z' = w - z (window depth
+    // 1 - d) when it is reversed. Everything that reconstructs or projects positions keeps view_proj and
+    // reads depth through the shaders' SCENE_DEPTH, so only these matrices change.
+    // The flip is applied to the projection before the view: its z row then holds small coefficients, so
+    // vertices far from the origin keep their precision (flipping the product would cancel large terms).
+    const auto raster = [this](const Mat4& m) { return reversed_z_ ? reverse_depth(m) : m; };
+    const Mat4 raster_vp = reversed_z_ ? reverse_depth(proj) * camera_.view : view_proj;
     // ADR-0141: upscaled frames pick material mips for the output resolution.
     const float texture_mip_bias =
         upscale ? std::clamp(-std::log2(upscale_ratio) + S.upscale_mip_bias, -4.0f, 0.0f) : 0.0f;
@@ -3688,6 +3728,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     facts_.compact_hdr = hdr_format_ == rhi::Format::R11G11B10_FLOAT;
     facts_.half_precision_requested = half_precision_requested_;
     facts_.half_precision = half_precision_;
+    facts_.reversed_z_requested = reversed_z_requested_;
+    facts_.reversed_z = reversed_z_;
     facts_.taa = taa;
     facts_.taa_by_scale = taa && !S.taa;
     stats_.taa_by_scale = taa && !S.taa;
@@ -5405,6 +5447,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             lighting.ssgi_params = {static_cast<float>(S.ssgi_rays), S.ssgi_distance, S.ssgi_intensity, S.ssgi_thickness};
         }
     }
+    lighting.ssr_frame.z = reversed_z_ ? 1.0f : 0.0f; // ADR-1652: strands compare against reversed depth
     if (!capture_mode_ && S.debug_view != DebugView::Overdraw) lighting.view_params.x = static_cast<float>(S.debug_view);
     // ADR-0988: strands keep only their fully covered fragments here; the rest are blended. Weight
     // falls by half for every 4 mm behind the nearest strand, so the outer layer of a groom sets
@@ -5646,8 +5689,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     std::uint32_t cloud_w = 0, cloud_h = 0;
     rhi::PipelineHandle cloud_march_pl{}, cloud_apply_pl{};
     if (clouds_valid && S.volumetric_clouds && !capture_mode_ && !clouds_failed_) {
-        auto march = post_pipeline("clouds.frag", rhi::Format::RGBA16_FLOAT);
-        auto apply = march ? post_pipeline("clouds_apply.frag", hdr_format_, rhi::BlendMode::PremultipliedAlpha)
+        auto march = post_pipeline(depth_reader("clouds.frag").c_str(), rhi::Format::RGBA16_FLOAT);
+        auto apply = march ? post_pipeline(depth_reader("clouds_apply.frag").c_str(), hdr_format_, rhi::BlendMode::PremultipliedAlpha)
                            : Result<rhi::PipelineHandle>(march.error());
         if (!apply) {
             GAMUT_LOG_WARN("render", "volumetric clouds disabled: {}", apply.error().message);
@@ -6064,10 +6107,10 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
 
     if (prepass) {
         graph.add_pass(
-            "depth_prepass", [&](PassBuilder& b) { b.write_depth(depth, rhi::LoadOp::Clear, 1.0f); },
+            "depth_prepass", [&](PassBuilder& b) { b.write_depth(depth, rhi::LoadOp::Clear, far_depth()); },
             [&](PassContext& ctx) {
                 rhi::RenderPass& pass = *ctx.pass;
-                FrameUniforms frame{view_proj};
+                FrameUniforms frame{raster_vp};
                 ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 0, frame);
                 rhi::PipelineHandle bound{};
                 for (const Batch& b : main_batches) {
@@ -6187,9 +6230,9 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         const rhi::Format ao_format = local_contacts ? rhi::Format::RGBA8_UNORM : rhi::Format::RG8_UNORM;
         const RGTexture ao_raw = graph.create_texture("ssao_raw", color_desc(ao_format, aw, ah));
         ao = graph.create_texture("ssao", color_desc(ao_format, aw, ah));
-        auto ssao_pl = post_pipeline("ssao.frag", ao_format);
+        auto ssao_pl = post_pipeline(depth_reader("ssao.frag").c_str(), ao_format);
         if (!ssao_pl) return std::move(ssao_pl).error();
-        auto blur_pl = post_pipeline("ssao_blur.frag", ao_format);
+        auto blur_pl = post_pipeline(depth_reader("ssao_blur.frag").c_str(), ao_format);
         if (!blur_pl) return std::move(blur_pl).error();
         SsaoUniforms su{};
         su.inv_proj = inverse(proj);
@@ -6257,7 +6300,8 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     auto forward_body = [&](PassContext& ctx, bool opaque_phase, bool blended_phase, const PlanarPass* mirror = nullptr,
                             bool hair_phase = false) {
             rhi::RenderPass& pass = *ctx.pass;
-            const Mat4& pass_vp = mirror ? mirror->view_proj : view_proj;
+            // The same matrix as the pre-pass and motion pass: alpha-tested motion compares depth Equal (D2).
+            const Mat4 pass_vp = mirror ? raster(mirror->view_proj) : raster_vp;
             // Only the opaque forward pass is multisampled (and the blended phase when it shares it).
             const bool ms = opaque_phase && msaa > 1 && !mirror;
             const auto ms_pipe = [&](rhi::PipelineHandle p, bool a2c) { return ms ? multisampled(p, msaa, a2c) : p; };
@@ -6449,7 +6493,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             }
             if (!lines_.empty()) {
                 pass.bind_pipeline(ms_pipe(line_pipeline_, false));
-                ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 0, view_proj);
+                ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 0, raster_vp);
                 pass.bind_vertex_buffer(0, line_buffer_);
                 pass.draw(static_cast<std::uint32_t>(lines_.size()));
             }
@@ -6485,7 +6529,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                     b.read(hair_layers);
                 }
                 b.write_color(planar_tex, rhi::LoadOp::Clear, env_.clear_color);
-                b.write_depth(planar_depth, rhi::LoadOp::Clear, 1.0f);
+                b.write_depth(planar_depth, rhi::LoadOp::Clear, far_depth());
             },
             [&, pw, ph](PassContext& ctx) {
                 PlanarPass mp{planar->view_proj, inverse(planar->sky_view_proj), lighting, &scratch_->reflected_batches};
@@ -6517,10 +6561,10 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             if (ao.valid()) b.read(ao);
             if (msaa > 1) {
                 b.write_color_resolved(hdr_ms, hdr, rhi::LoadOp::Clear, env_.clear_color);
-                b.write_depth(depth_ms, rhi::LoadOp::Clear, 1.0f, false);
+                b.write_depth(depth_ms, rhi::LoadOp::Clear, far_depth(), false);
             } else {
                 b.write_color(hdr, rhi::LoadOp::Clear, env_.clear_color);
-                b.write_depth(depth, prepass ? rhi::LoadOp::Load : rhi::LoadOp::Clear, 1.0f);
+                b.write_depth(depth, prepass ? rhi::LoadOp::Load : rhi::LoadOp::Clear, far_depth());
             }
         },
         [&](PassContext& ctx) { forward_body(ctx, true, !split_forward); });
@@ -6582,7 +6626,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 pass.bind_texture(rhi::ShaderStage::Fragment, 1, has_planar ? ctx.texture(planar_tex) : ctx_.black(), ctx_.linear_clamp());
                 for (const MirrorSurface* m : mirror_draws) {
                     MirrorFrameUniforms fu{};
-                    fu.view_proj = view_proj;
+                    fu.view_proj = raster_vp;
                     fu.center = Vec4(m->center, 0.0f);
                     fu.right = Vec4(cross(m->up, m->normal) * m->half_extent.x, 0.0f);
                     fu.up = Vec4(m->up * m->half_extent.y, 0.0f);
@@ -6721,7 +6765,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         facts_.water_shadows = base.shadow_on.x > 0.5f;
         auto frame_of = [&](const WaterSurface& w) {
             WaterFrameUniforms f{};
-            f.view_proj = view_proj;
+            f.view_proj = raster_vp;
             const float cells = static_cast<float>(w.resolution);
             f.center = Vec4(w.center, cells);
             f.extent = {w.half_extent.x, w.half_extent.y, 2.0f * std::max(w.half_extent.x, w.half_extent.y) / cells, w.yaw};
@@ -6791,7 +6835,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             });
         graph.add_pass(
             "water_depth",
-            [&](PassBuilder& b) { b.write_depth(depth, rhi::LoadOp::Load, 1.0f); },
+            [&](PassBuilder& b) { b.write_depth(depth, rhi::LoadOp::Load, far_depth()); },
             [&, frame_of, ocean_textures](PassContext& ctx) {
                 rhi::RenderPass& pass = *ctx.pass;
                 pass.bind_pipeline(water_depth_pipeline_);
@@ -6866,7 +6910,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 ip.dispatch((fog_dims[0] + 7) / 8, (fog_dims[1] + 7) / 8);
                 ip.end();
             });
-        auto apply_pl = post_pipeline("fog_apply.frag", hdr_format_, rhi::BlendMode::PremultipliedAlpha);
+        auto apply_pl = post_pipeline(depth_reader("fog_apply.frag").c_str(), hdr_format_, rhi::BlendMode::PremultipliedAlpha);
         if (!apply_pl) return std::move(apply_pl).error();
         graph.add_pass(
             "fog_apply",
@@ -6894,10 +6938,10 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         hair_front = graph.create_texture("hair_front", color_desc(rhi::Format::R32_FLOAT, rw, rh));
         const RGTexture hair_trans = graph.create_texture("hair_transmittance", color_desc(rhi::Format::R16_FLOAT, rw, rh));
         const RGTexture hair_accum = graph.create_texture("hair_accumulate", color_desc(rhi::Format::RGBA16_FLOAT, rw, rh));
-        const auto draw_strands = [&, view_proj](PassContext& ctx, rhi::PipelineHandle pipeline, float mode) {
+        const auto draw_strands = [&, raster_vp](PassContext& ctx, rhi::PipelineHandle pipeline, float mode) {
             rhi::RenderPass& pass = *ctx.pass;
             pass.bind_pipeline(pipeline);
-            FrameUniforms frame{view_proj};
+            FrameUniforms frame{raster_vp};
             ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 0, frame);
             const Vec4 hu(lighting.camera_pos.x, lighting.camera_pos.y, lighting.camera_pos.z, mode);
             ctx.cmd.push_uniforms(rhi::ShaderStage::Fragment, 0, hu);
@@ -6918,7 +6962,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             [&](PassBuilder& b) {
                 b.read(depth);
                 b.write_color(hair_front, rhi::LoadOp::Clear, {1e9f, 0, 0, 0});
-                b.write_depth(hair_front_depth, rhi::LoadOp::Clear, 1.0f, false);
+                b.write_depth(hair_front_depth, rhi::LoadOp::Clear, far_depth(), false);
             },
             [&, draw_strands](PassContext& ctx) { draw_strands(ctx, hair_front_pipeline_, 0.0f); });
         graph.add_pass(
@@ -6976,7 +7020,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 }
                 if (ao.valid()) b.read(ao);
                 b.write_color(hdr, rhi::LoadOp::Load);
-                b.write_depth(depth, rhi::LoadOp::Load, 1.0f);
+                b.write_depth(depth, rhi::LoadOp::Load, far_depth());
             },
             [&](PassContext& ctx) { forward_body(ctx, false, true); });
     }
@@ -6992,7 +7036,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             },
             [&](PassContext& ctx) {
                 rhi::RenderPass& pass = *ctx.pass;
-                FrameUniforms frame{view_proj};
+                FrameUniforms frame{raster_vp};
                 ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 0, frame);
                 const rhi::TextureHandle depth_tex = ctx.texture(depth);
                 rhi::PipelineHandle bound{};
@@ -7211,7 +7255,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         GAMUT_TRY_STATUS(ensure_history(cur, hw, hh));
         if (!history_[prev]) GAMUT_TRY_STATUS(ensure_history(prev, hw, hh)); // steady texture count from frame one
         const bool have_prev = history_valid_ && history_[prev];
-        auto taa_pl = post_pipeline(upscale ? "taa_upscale.frag" : "taa.frag", hdr_format_, rhi::BlendMode::Opaque, depth_history_format_);
+        auto taa_pl = post_pipeline(depth_reader(upscale ? "taa_upscale.frag" : "taa.frag").c_str(), hdr_format_, rhi::BlendMode::Opaque, depth_history_format_);
         if (!taa_pl) return std::move(taa_pl).error();
         TaaUpscaleUniforms tu{};
         tu.reproject = prev_view_proj_ * inverse(view_proj_unjittered);
@@ -7308,11 +7352,11 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 "motion_vectors",
                 [&](PassBuilder& b) {
                     b.write_color(motion, rhi::LoadOp::Clear, {0, 0, 0, 0});
-                    b.write_depth(depth, rhi::LoadOp::Load, 1.0f);
+                    b.write_depth(depth, rhi::LoadOp::Load, far_depth());
                 },
-                [this, &motion_batches, &vertex_motion_batches, &bind_shader_textures, view_proj](PassContext& ctx) {
+                [this, &motion_batches, &vertex_motion_batches, &bind_shader_textures, raster_vp](PassContext& ctx) {
                     rhi::RenderPass& pass = *ctx.pass;
-                    const MotionUniforms mu{view_proj, prev_view_proj_};
+                    const MotionUniforms mu{raster_vp, prev_view_proj_};
                     ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 0, mu);
                     rhi::PipelineHandle bound{};
                     // Vertex functions (ADR-0244): the stage's motion variant runs the function at this
@@ -7410,7 +7454,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
         const std::uint32_t cw = std::max(rw / 2u, 1u), ch = std::max(rh / 2u, 1u);
         GAMUT_TRY_STATUS(ensure_history(cur, cw, ch));
         if (!history_[prev]) GAMUT_TRY_STATUS(ensure_history(prev, cw, ch)); // steady texture count from frame one
-        auto cap_pl = post_pipeline("ssr_history.frag", hdr_format_, rhi::BlendMode::Opaque, depth_history_format_);
+        auto cap_pl = post_pipeline(depth_reader("ssr_history.frag").c_str(), hdr_format_, rhi::BlendMode::Opaque, depth_history_format_);
         if (!cap_pl) return std::move(cap_pl).error();
         const float p22 = proj_unjittered[2].z, p23 = proj_unjittered[3].z;
         const SsrHistoryUniforms hu{{std::abs(p23) > 1e-12f ? 1.0f / p23 : 0.0f, std::abs(p23) > 1e-12f ? p22 / p23 : 1.0f, 0.0f, 0.0f}};
@@ -7677,11 +7721,11 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
             lod_view ? "debug_lod" : "debug_wireframe",
             [&](PassBuilder& b) {
                 b.write_color(out, rhi::LoadOp::Clear, background);
-                b.write_depth(flat_depth, rhi::LoadOp::Clear, 1.0f);
+                b.write_depth(flat_depth, rhi::LoadOp::Clear, far_depth());
             },
             [&, lod_view, shade](PassContext& ctx) {
                 rhi::RenderPass& pass = *ctx.pass;
-                FrameUniforms frame{view_proj};
+                FrameUniforms frame{raster_vp};
                 ctx.cmd.push_uniforms(rhi::ShaderStage::Vertex, 0, frame);
                 for (int wire = lod_view ? 0 : 1; wire < 2; ++wire) {
                     rhi::PipelineHandle bound{};

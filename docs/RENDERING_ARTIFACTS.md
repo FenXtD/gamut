@@ -4,7 +4,7 @@ This page is about the things players complain about: ghost trails, shimmering f
 bleeding into a camera cut. Everything here is measured by `gamut_artifact_gpu_tests`, and anything
 we have not fixed is listed with its number.
 
-Status: audit and suite in place (2026-12-25); fixes D1-D5 and D7-D9 merged; D6 (Medium fence coverage) open; open items in "Remaining".
+Status: audit and suite in place (2026-12-25); fixes D1-D5 and D7-D9 merged, D10 behind a setting (ADR-1652); D6 (Medium fence coverage) open; open items in "Remaining".
 
 ## Running it
 
@@ -86,7 +86,7 @@ or camera; Low = minor or edge case):
 | D7 | Background pixels beside a moving object take its dilated motion and fetch history from another part of the background; D5's footprint did not cover them, so the wrong value stayed inside the clip box and faded at the blend rate | High | tracked `ghost_mae` 23.4 / 38.3, `ghost_max` 114 / 129 (after D5) | Reduced |
 | D5 | Behind moving objects the 3x3 farthest-depth disocclusion footprint finds background beside the object's trailing edge and keeps its history: a striped trail along the whole path on high-contrast backgrounds | High | tracked `ghost_mae` 29.1 / 46.8, `ghost_energy` 0.24 / 0.41 | Reduced; residual in "Remaining" |
 | D9 | Under slow camera motion every frame resamples the history at a fractional offset; the filter's loss at Nyquist compounds and fine texture settles towards grey inside the clip box | Medium | dolly `dolly_mae` 7.57 at High vs 4.57 without TAA (near band 22.5 vs 12) | Reduced |
-| D10 | Standard depth (1 at the far plane) in a 32-bit float buffer with a 0.1 m near plane: float precision is spent near the camera, so a layer 1 cm in front of a surface (road, decal, poster) is lost at a few hundred metres | Medium (open worlds, decals) | `depth_precision/coplanar_1cm` `fight_250m` 1.0 (every pixel shows the back layer) at Medium and High; 25 m and 100 m clean; 450 m correct only by draw-order tie | Open: reversed-Z, see "Remaining" |
+| D10 | Standard depth (1 at the far plane) in a 32-bit float buffer with a 0.1 m near plane: float precision is spent near the camera, so a layer 1 cm in front of a surface (road, decal, poster) is lost at a few hundred metres | Medium (open worlds, decals) | `depth_precision/coplanar_1cm` `fight_250m` 1.0 (every pixel shows the back layer) at Medium and High; 25 m and 100 m clean; 450 m correct only by draw-order tie | Fixed behind a setting (ADR-1652): `SceneRendererOptions::reversed_z` / `gamut run --depth reversed`; `coplanar_1cm_reversed_z` `fight_*` 0 at 25-450 m on lavapipe (High, Low); off by default until validated on hardware |
 
 Measured and not (yet) fixed, see "Remaining": sub-pixel fence coverage, pan stair-stepping, reflections of moving objects, glass and rain residue at low presets.
 
@@ -221,9 +221,8 @@ Measured, not fixed (numbers from the same baseline):
 - Dolly over fine texture: High `dolly_mae` 5.31 after D9, still above Medium without TAA (4.57); half resolution
   9.65.
 - D10, depth precision: standard-Z D32F with near 0.1 m / far 500 m resolves about 1.6e-8 of window depth for 1 cm at
-  250 m, below the float spacing near 1.0 (6e-8), so both layers round to the same depth. Reversed-Z (near at 1)
-  puts the float exponent range where perspective depth compresses and resolves sub-millimetre at any distance.
-  It changes every depth test, clear and depth reader (about 20 shaders, Hi-Z culling, frustum planes, oblique
-  mirror clipping), so it is being introduced behind a setting.
+  250 m, below the float spacing near 1.0 (6e-8), so both layers round to the same depth. Reversed-Z (ADR-1652)
+  resolves it (`fight_250m` 1.0 to 0 on lavapipe) but is opt-in: it is off by default until a hardware GPU run
+  confirms it, and OpenGL ES and D16/D24 depth keep standard depth.
 - Glass over a moving background at half-resolution TAAU: `ghost_max` 33-38 (2.5 native).
 - Reflections of moving objects and rain residue at low presets (see the reflection and weather rows of the suite).

@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Temporal upscaling resolve (ADR-0055). Runs instead of taa.frag when the 3D scene renders below
 // the output resolution: every output pixel is reconstructed from the jittered render-resolution
 // samples around it, weighted by their true (unjittered) distance to the output pixel centre, and
@@ -194,7 +201,7 @@ void main() {
             vec3 cy = to_ycocg(cw);
             m1 += cy;
             m2 += cy * cy;
-            float dd = textureLod(u_depth, uv, 0.0).r;
+            float dd = SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r);
             if (dd < closest) {
                 closest = dd;
                 closest_uv = uv;
@@ -209,7 +216,7 @@ void main() {
     // reads as uncovered every frame.
     // ADR-0148: a thin feature (luma ridge) in this frame's neighbourhood starts a lock.
     float ridge = thin_feature(lum);
-    out_depth = vec2(linear_depth(textureLod(u_depth, v_uv, 0.0).r), ridge);
+    out_depth = vec2(linear_depth(SCENE_DEPTH(textureLod(u_depth, v_uv, 0.0).r)), ridge);
     if (u.params.y < 0.5) { out_color = vec4(safe(current), 1.0); return; }
 
     vec4 prev = u.reproject * vec4(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0, closest, 1.0);

@@ -132,6 +132,35 @@ TEST_CASE("oblique near plane: the plane maps to depth 0 and the far corner stay
     CHECK(oblique_near_plane(proj, {0, 0, 0, 0}) == proj);
 }
 
+TEST_CASE("reverse depth: near maps to 1, far to 0, and a 1 cm layer at 250 m stays resolvable") {
+    // ADR-1652, docs/RENDERING_ARTIFACTS.md D10.
+    const math::Mat4 persp = math::Mat4::perspective(math::radians(60.0f), 1.0f, 0.1f, 500.0f);
+    const math::Mat4 ortho = math::Mat4::orthographic(-5, 5, -5, 5, 0.5f, 80.0f);
+    for (const math::Mat4& proj : {persp, ortho}) {
+        const math::Mat4 r = reverse_depth(proj);
+        const float zn = proj == persp ? 0.1f : 0.5f, zf = proj == persp ? 500.0f : 80.0f;
+        const Vec4 n = r * Vec4(0, 0, -zn, 1), f = r * Vec4(0, 0, -zf, 1);
+        CHECK(n.z / n.w == doctest::Approx(1.0f).epsilon(1e-5));
+        CHECK(f.z / f.w == doctest::Approx(0.0f).scale(1.0).epsilon(1e-5));
+        for (float z : {1.0f, 7.0f, 40.0f}) {
+            const Vec4 a = proj * Vec4(0.3f, -0.2f, -z, 1), b = r * Vec4(0.3f, -0.2f, -z, 1);
+            CHECK(b.z / b.w == doctest::Approx(1.0f - a.z / a.w).epsilon(1e-5));
+            CHECK(b.x == a.x);
+            CHECK(b.y == a.y);
+            CHECK(b.w == a.w);
+        }
+    }
+    // Window depth of two layers 1 cm apart, evaluated in float as the vertex stage does. Standard depth
+    // rounds both to the same value at 250 m; reversed depth keeps them apart, nearer is larger.
+    const auto depth = [](const math::Mat4& m, float z) {
+        const Vec4 c = m * Vec4(0, 0, -z, 1);
+        return c.z / c.w;
+    };
+    CHECK(depth(persp, 250.0f) == depth(persp, 249.99f));
+    const math::Mat4 rev = reverse_depth(persp);
+    for (float d : {25.0f, 100.0f, 250.0f, 450.0f}) CHECK(depth(rev, d - 0.01f) > depth(rev, d));
+}
+
 TEST_CASE("planar reflections: presets, sanitising and the rendering-path report") {
     CHECK_FALSE(RenderSettings::preset(QualityTier::Low).planar_reflections);
     CHECK_FALSE(RenderSettings::preset(QualityTier::Medium).planar_reflections);

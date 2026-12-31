@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Soft particles: the pass has no depth attachment; the scene depth is sampled instead, so
 // particles behind geometry are discarded and fade out where they meet it (no hard seams).
 // The same output serves alpha (src*a + dst*(1-a)) and additive (src*a + dst) blending.
@@ -145,7 +152,7 @@ void main() {
     if (v_blend > 0.0) c = mix(c, texture(u_texture, v_uv_next), v_blend); // constant per quad
     c *= v_color;
     if (u.lit.x > 0.5) c.rgb *= particle_light(v_world);
-    float scene = u.proj.x / (textureLod(u_depth, gl_FragCoord.xy * u.screen.xy, 0.0).r + u.proj.y);
+    float scene = u.proj.x / (SCENE_DEPTH(textureLod(u_depth, gl_FragCoord.xy * u.screen.xy, 0.0).r) + u.proj.y);
     float gap = scene - v_distance;
     if (gap <= 0.0) discard;
     c.a *= clamp(gap * u.screen.z, 0.0, 1.0);

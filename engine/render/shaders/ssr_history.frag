@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Reflection history without TAA (ADR-0250). Writes this frame's HDR colour (a 2x2 box when the
 // target is half size: bilinear at the texel corner) and linear depth, the two images TAA otherwise
 // leaves for next frame's screen-space reflections (ADR-0199).
@@ -19,7 +26,7 @@ void main() {
     out_color = vec4(c, 1.0);
     // The farthest of the 2x2 block: a nearer sample would put a grazing floor in front of its own
     // reflected rays (self-hits) once the history is half size.
-    vec4 d = textureGather(u_depth, v_uv, 0);
+    vec4 d = SCENE_DEPTH(textureGather(u_depth, v_uv, 0));
     vec4 lin = 1.0 / max(u.depth.x * d + u.depth.y, vec4(1e-6));
     float far_d = max(max(lin.x, lin.y), max(lin.z, lin.w));
     out_depth = vec2(min(far_d, 65000.0), 0.0);

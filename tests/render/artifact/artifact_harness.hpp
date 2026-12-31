@@ -45,9 +45,11 @@ struct FramePerf {
 
 class Rig {
 public:
-    // `tweak` adjusts the preset (e.g. turn SSAO off) for both the test and the reference.
+    // `tweak` adjusts the preset (e.g. turn SSAO off) for both the test and the reference. `options`
+    // create the renderer under test (the reference keeps the defaults); GAMUT_ARTIFACT_REVERSED_Z=1
+    // turns on reversed depth (ADR-1652) for every case, to compare a whole run against a baseline.
     Rig(Config config, std::uint32_t width, std::uint32_t height,
-        std::function<void(render::RenderSettings&)> tweak = {});
+        std::function<void(render::RenderSettings&)> tweak = {}, render::SceneRendererOptions options = {});
     ~Rig();
     Rig(const Rig&) = delete;
     Rig& operator=(const Rig&) = delete;

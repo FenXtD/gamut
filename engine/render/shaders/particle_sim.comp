@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // GPU particle simulation (ADR-0097). One shader, two modes:
 //   mode 0 (spawn):  thread i writes spawn record i into its slot and integrates it over its
 //                    pre-age (the part of the frame after its birth); marks it born this frame.
@@ -223,7 +230,7 @@ void collide(inout Particle p) {
     if (abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0) return;
     ivec2 size = ivec2(u.screen.xy);
     ivec2 ip = clamp(ivec2(vec2((ndc.x * 0.5 + 0.5) * u.screen.x, (0.5 - ndc.y * 0.5) * u.screen.y)), ivec2(0), size - 1);
-    float d = texelFetch(u_depth, ip, 0).r;
+    float d = SCENE_DEPTH(texelFetch(u_depth, ip, 0).r);
     if (d >= 1.0) return; // sky
     float scene = linear_depth(d);
     float gap = c.w - scene;
@@ -232,8 +239,8 @@ void collide(inout Particle p) {
     // Normal from the neighbours on the same surface (the side whose depth is closer).
     ivec2 xl = clamp(ip - ivec2(1, 0), ivec2(0), size - 1), xr = clamp(ip + ivec2(1, 0), ivec2(0), size - 1);
     ivec2 yu = clamp(ip - ivec2(0, 1), ivec2(0), size - 1), yd = clamp(ip + ivec2(0, 1), ivec2(0), size - 1);
-    float dl = texelFetch(u_depth, xl, 0).r, dr = texelFetch(u_depth, xr, 0).r;
-    float du = texelFetch(u_depth, yu, 0).r, dd = texelFetch(u_depth, yd, 0).r;
+    float dl = SCENE_DEPTH(texelFetch(u_depth, xl, 0).r), dr = SCENE_DEPTH(texelFetch(u_depth, xr, 0).r);
+    float du = SCENE_DEPTH(texelFetch(u_depth, yu, 0).r), dd = SCENE_DEPTH(texelFetch(u_depth, yd, 0).r);
     vec3 dx = abs(dr - d) < abs(dl - d) ? world_at(xr, dr) - p0 : p0 - world_at(xl, dl);
     vec3 dy = abs(dd - d) < abs(du - d) ? world_at(yd, dd) - p0 : p0 - world_at(yu, du);
     vec3 n = cross(dx, dy);

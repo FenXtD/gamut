@@ -121,6 +121,11 @@ RenderPathReport describe_render_path(const RenderSettings& settings, const Rend
     if (f.half_precision) add("shading_precision", PathState::Reduced, PathReason::Setting, "FP16 BRDF maths (shaderFloat16)");
     else add("shading_precision", PathState::Active, PathReason::None,
              f.half_precision_requested ? "FP32 shading (shaderFloat16 unsupported here)" : "FP32 shading");
+    // Depth precision (ADR-1652): a reversed float depth buffer resolves sub-millimetre at any distance.
+    if (f.reversed_z) add("depth_precision", PathState::Active, PathReason::None, "reversed depth, 1 near .. 0 far");
+    else if (f.reversed_z_requested)
+        add("depth_precision", PathState::Reduced, PathReason::Unsupported, "standard depth (reversed depth needs D32F and [0, 1] clip depth)");
+    else add("depth_precision", PathState::Active, PathReason::None, "standard depth, 0 near .. 1 far");
 
     // Anti-aliasing and reconstruction.
     if (f.capture_mode) add("taa", PathState::Off, PathReason::CaptureMode, "captures are not jittered");

@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Temporal anti-aliasing resolve (Karis 2014, Salvi 2016 variance clipping). The current
 // frame is rendered with a sub-pixel jitter; the history is reprojected from scene depth
 // (closest depth of a 3x3 neighbourhood, so silhouettes follow the foreground), sampled with a
@@ -176,7 +183,7 @@ void main() {
             c = to_ycocg(c);
             m1 += c;
             m2 += c * c;
-            float d = textureLod(u_depth, uv, 0.0).r;
+            float d = SCENE_DEPTH(textureLod(u_depth, uv, 0.0).r);
             if (d < closest) {
                 closest = d;
                 closest_uv = uv;
@@ -188,7 +195,7 @@ void main() {
     // reads as uncovered every frame.
     // ADR-0148: a thin feature (luma ridge) in this frame's neighbourhood starts a lock.
     float ridge = thin_feature(lum);
-    out_depth = vec2(linear_depth(textureLod(u_depth, v_uv, 0.0).r), ridge);
+    out_depth = vec2(linear_depth(SCENE_DEPTH(textureLod(u_depth, v_uv, 0.0).r)), ridge);
     if (u.params.y < 0.5) { out_color = vec4(current, 1.0); return; }
 
     vec4 prev = u.reproject * vec4(v_uv.x * 2.0 - 1.0, 1.0 - v_uv.y * 2.0, closest, 1.0);

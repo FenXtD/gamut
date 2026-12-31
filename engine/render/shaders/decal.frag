@@ -1,5 +1,12 @@
 #version 450
 // SPDX-License-Identifier: Apache-2.0
+// GAMUT_REVZ_VARIANT (ADR-1652): the "#revz" variant reads a reversed depth buffer (1 at the near
+// plane, 0 at the far plane) and SCENE_DEPTH converts it, and gl_FragCoord.z, to 0 near .. 1 far.
+#ifdef GAMUT_REVERSED_Z
+#define SCENE_DEPTH(d) (1.0 - (d))
+#else
+#define SCENE_DEPTH(d) (d)
+#endif
 // Projected decals in the forward pipeline (ADR-0064): the pass has no depth attachment. Each
 // pixel of the decal box reconstructs the opaque surface behind it from scene depth, moves it
 // into decal space and, inside the unit box, samples the decal texture along the local -Z axis.
@@ -17,7 +24,7 @@ layout(set = 3, binding = 0) uniform Params {
 layout(location = 0) out vec4 out_color;
 void main() {
     vec2 suv = gl_FragCoord.xy * u.screen.xy;
-    float depth = textureLod(u_depth, suv, 0.0).r;
+    float depth = SCENE_DEPTH(textureLod(u_depth, suv, 0.0).r);
     vec2 ndc = vec2(suv.x * 2.0 - 1.0, 1.0 - suv.y * 2.0);
     vec4 wp = u.inv_view_proj * vec4(ndc, depth, 1.0);
     vec3 world = wp.xyz / wp.w;
