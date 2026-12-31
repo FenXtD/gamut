@@ -10,8 +10,9 @@ Rules for every entry:
 - A Gamut technology is what Gamut implements. External libraries are listed as dependencies,
   never as part of the name. "Gamut Simulation Core" is Gamut's physics layer. Jolt and Box2D do the solving.
 - Maturity uses the labels of [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) (Finished, Usable, Experimental). Finished subsystems are frozen; see "Finished subsystems are frozen" there (ADR-1335).
-  Platform evidence is in [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md). No backend has been validated on a
-  physical GPU (lavapipe, llvmpipe, WARP, SwiftShader and a virtualised Apple GPU only).
+  Platform evidence is in [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md). Only the Vulkan backend has run on a
+  physical GPU, headless on one datacenter NVIDIA Tesla T4 ([HARDWARE_VALIDATION.md](HARDWARE_VALIDATION.md));
+  everything else ran on lavapipe, llvmpipe, WARP, SwiftShader and a virtualised Apple GPU.
 - "Evidence" names the tests and benchmarks that exist, not a guarantee of zero defects.
 - Name status: **adopted** (checked, no conflict found in game or graphics tooling), **provisional**
   (an unrelated product in a nearby field uses the name; always write it in full, "Gamut ..."),
