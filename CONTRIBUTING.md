@@ -114,3 +114,28 @@ are cut by tagging vX.Y.Z; see docs/RELEASE_PROCESS.md.
 - Do not merge with failing checks. Fix the failure, or explain a genuine infrastructure problem in
   the pull request.
 - Release and pre-release builds come from `main`, as described in docs/RELEASE_PROCESS.md.
+
+## Commit authorship
+
+Commits must preserve accurate human authorship. Keep genuine human co-authors and required human
+sign-offs. Do not add an AI assistant, coding agent, model, provider or automated service as a
+co-author or contributor. This includes Perplexity and every other AI tool, including
+`Co-authored-by`, `Assisted-by`, `Generated-by`, `AI-Generated-By` and equivalent trailers.
+Never alter a human author's or committer's identity to conceal or misrepresent who made a change.
+
+The hook in `.githooks/commit-msg` rejects known AI-tool attribution trailers before local commits
+are created. Install it with:
+
+~~~bash
+chmod +x .githooks/commit-msg && git config --local core.hooksPath .githooks
+~~~
+
+If you use [pre-commit](https://pre-commit.com), `pre-commit install` enables
+[`.pre-commit-config.yaml`](.pre-commit-config.yaml) instead: the same attribution check plus the
+docs lint and the dependency audit, which also keeps [`COPYRIGHT.txt`](COPYRIGHT.txt) current.
+
+The `Commit attribution` workflow checks all commits introduced by each push and pull request.
+GitHub web/API commits skip local hooks, so the workflow is the server-side check. To make it
+merge-blocking, require the `Commit attribution` status check in the repository's branch protection
+or ruleset settings. Without a required check, a failing workflow reports a violation but does not
+prevent a direct push to an unprotected branch.

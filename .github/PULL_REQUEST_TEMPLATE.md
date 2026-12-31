@@ -42,4 +42,5 @@
 
 - [ ] Branch is based on current main.
 - [ ] PR targets main and contains one coherent objective.
+- [ ] Commit attribution check passes; no AI co-author or attribution trailers.
 - [ ] Required CI checks pass and all review conversations are resolved.
