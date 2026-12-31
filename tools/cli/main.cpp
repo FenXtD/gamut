@@ -3572,6 +3572,7 @@ int cmd_export(const std::vector<std::string>& a) {
         .option("sign-key", "Ed25519 key file (`gamut pack keygen`) to sign game.vpak with; the player then requires it", "")
         .flag("no-compress", "store every entry raw (faster export, larger pack)")
         .flag("no-texture-compression", "ship 3D textures uncompressed (default: BC7; cached)")
+        .flag("allow-over-budget", "export even when textures and models go over rendering.texture_budget_mb (a warning instead of an error)")
         .flag("no-shader-cache", "do not precompile shaders into game/shader_cache (players compile them on first launch)")
         .option("compression-level", "zstd level 1..19 (decoding speed does not depend on it)", "12")
         .option("preset", "use a saved export preset from <project>/export_presets.json (Studio: Export Game > Preset); --out still overrides its folder", "")
@@ -3615,6 +3616,7 @@ int cmd_export(const std::vector<std::string>& a) {
         if (o.compression_level < 1 || o.compression_level > 19) return error("--compression-level must be 1..19");
         o.signing_key = p.get("sign-key");
     }
+    o.allow_over_texture_budget = p.has("allow-over-budget");
     auto r = player::export_game(o);
     if (!r) return error(r.error().message);
     for (const auto& w : r->warnings) std::printf("warning: %s\n", w.c_str());

@@ -739,7 +739,26 @@ TEST_CASE("studio export: Export Game builds a runnable folder off the UI thread
     CHECK(sfs::exists(res / "export.json"));
     CHECK(sfs::exists(r.executable));
     CHECK(r.executable.filename().string().starts_with("Tiny"));
+    const std::uint64_t shipped = r.cooked_bytes_out;
     h.frames(2); // the dialog shows the result
+
+    // Over the project's texture budget the export stops; Advanced > "Export even over the
+    // texture budget" turns it into a warning (ADR-2499).
+    REQUIRE(shipped > 0);
+    h.ed->project()->settings().texture_budget_mb = static_cast<double>(shipped) / 2e6;
+    REQUIRE(h.ed->project()->save().ok());
+    REQUIRE(h.ed->start_export(out, "Tiny").ok());
+    h.ed->wait_for_export();
+    CHECK_FALSE(h.ed->last_export().has_value());
+    CHECK(h.ed->export_error().find("texture budget") != std::string::npos);
+    h.ed->export_settings().allow_over_texture_budget = true;
+    REQUIRE(h.ed->start_export(out, "Tiny").ok());
+    h.ed->wait_for_export();
+    REQUIRE_MESSAGE(h.ed->last_export().has_value(), h.ed->export_error());
+    CHECK(h.ed->last_export()->over_texture_budget);
+    h.ed->export_settings().allow_over_texture_budget = false;
+    h.ed->project()->settings().texture_budget_mb = 0.0;
+    REQUIRE(h.ed->project()->save().ok());
 
     // Exporting again into a previous export is allowed (it replaces it).
     REQUIRE(h.ed->start_export(out, "Tiny").ok());

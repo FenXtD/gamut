@@ -51,6 +51,9 @@ struct ExportOptions {
     // textures of linear-filtered materials get BC7, using about
     // a quarter of the GPU memory. Results are cached in .gamut/export_cache.
     bool compress_textures{true};
+    // Over rendering.texture_budget_mb the export fails (ADR-2499); true makes it a warning
+    // instead, for a one-off build (`gamut export --allow-over-budget`).
+    bool allow_over_texture_budget{false};
     // Packaging (ADR-0437): "app" wraps the export in a macOS application bundle
     // (<output>/<Name>.app, see bundle.hpp), "none" keeps the plain folder. "auto" (default):
     // "app" when a macOS host ships its player, else "none".

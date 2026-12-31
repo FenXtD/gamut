@@ -1086,6 +1086,11 @@ void Editor::draw_project_settings() {
     ImGui::InputInt("##bfps", &s.background_fps, 0);
     if (ImGui::IsItemDeactivatedAfterEdit()) changed = true;
     s.background_fps = std::clamp(s.background_fps, 0, 240);
+    row("Texture budget (MB)", "0 = none. An export that ships more cooked textures and models than this stops and lists the largest (ADR-2499)");
+    ImGui::InputDouble("##texbudget", &s.texture_budget_mb, 0.0, 0.0, "%.1f");
+    if (ImGui::IsItemDeactivatedAfterEdit()) changed = true;
+    if (!(s.texture_budget_mb >= 0.0)) s.texture_budget_mb = 0.0; // also catches NaN
+    s.texture_budget_mb = std::min(s.texture_budget_mb, 1048576.0);
     ImGui::Dummy(ImVec2(0, tk::kSpace3));
     kit::heading("Physics");
     changed |= draw_physics_layer_settings(s);

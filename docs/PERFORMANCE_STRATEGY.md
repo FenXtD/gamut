@@ -88,7 +88,7 @@ Release CLI built at c5b6238 (GCC, `GAMUT_WITH_GRAPHICS=ON`), 2 vCPU Intel Xeon 
 | Export, `--target all` (two runs) | 5.25 s / 5.17 s, pack 73.1 MB | 0.06 s, pack 0.19 MB |
 | Export, `--target desktop` | 3.64 s, 42.8 MB | not measured |
 
-The 3D pack is dominated by the two starter characters: each 20 MB `.glb` cooks to about 178 MB with every texture variant, so `--target all` ships 356 MB of payload compressed to 73 MB. See KNOWN_LIMITATIONS. Since then the templates ship one smaller starter character (Mannequin M, 2.8 MB `.glb`, ADR-0689); these sizes have not been re-measured.
+The 3D pack is dominated by the two starter characters: each 20 MB `.glb` cooks to about 178 MB with every texture variant, so `--target all` ships 356 MB of payload compressed to 73 MB. See KNOWN_LIMITATIONS. Since then the templates ship one smaller starter character (Mannequin M, 2.8 MB `.glb`, ADR-0689); these sizes have not been re-measured. Re-measured on 2027-01-01 (Debug CLI, 2-core Linux VM, ADR-2499): the cooked cache holds 123.2 MB for the 3D template; `--target desktop` and `--target web` ship 34.5 MB of it and pack to 20.1 MB, and `--target all` ships 124.4 MB of payload compressed to 56.4 MB. The largest shipped assets are the sky HDR (7.0 MB) and the mannequin model (6.2 MB).
 
 ### Startup and memory (2026-11-22, commit 60ad501)
 

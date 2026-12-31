@@ -449,7 +449,7 @@ TEST_CASE("export: patches and DLC layer over a shipped game.vpak (ADR-2451)") {
     CHECK(plain.error().message.find("not a patch or DLC") != std::string::npos);
 }
 
-TEST_CASE("export: a project texture budget warns and names the largest assets (ADR-1648)") {
+TEST_CASE("export: over the texture budget an export fails and names the largest assets (ADR-1648, ADR-2499)") {
     TempDir tmp("gamut_export_texture_budget");
     const fs::Path src = make_project(tmp.path);
     player::ExportOptions o;
@@ -476,8 +476,15 @@ TEST_CASE("export: a project texture budget warns and names the largest assets (
         REQUIRE(p->save().ok());
     };
     set_budget(static_cast<double>(shipped) / 2e6); // half of what ships
+    auto refused = player::export_game(o); // the default: over budget is an error
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("texture budget") != std::string::npos);
+    CHECK(refused.error().message.find("largest: ") != std::string::npos);
+    CHECK(refused.error().message.find("--allow-over-budget") != std::string::npos);
+    o.allow_over_texture_budget = true; // allowed for this export: a warning
     auto over = player::export_game(o);
-    REQUIRE_MESSAGE(over.ok(), (over.ok() ? "" : over.error().message)); // a warning, not an error
+    o.allow_over_texture_budget = false;
+    REQUIRE_MESSAGE(over.ok(), (over.ok() ? "" : over.error().message));
     CHECK(static_cast<double>(over->texture_budget_bytes) == doctest::Approx(static_cast<double>(shipped) / 2.0).epsilon(0.001));
     CHECK(over->over_texture_budget);
     REQUIRE(has_budget_warning(*over));

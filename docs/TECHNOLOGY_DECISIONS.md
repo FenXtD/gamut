@@ -18957,7 +18957,7 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 
 **Evidence:** `export: a project texture budget warns and names the largest assets (ADR-1648)` (no budget: no warning or manifest keys; half of the shipped bytes: warning, flag and manifest keys, export still succeeds; double: no warning) and the texture budget round-trip and validation in `gamut_project_tests`; `gamut_project_tests` (61 cases) and the four `gamut_export_tests` shards pass, Debug GCC, 2-core Linux VM, 2026-12-30.
 
-**Consequences:** Projects can hold their texture size in check at every export. The budget is not shown in Studio's project settings yet, applies to the whole export rather than per folder, and does not fail the export.
+**Consequences:** Projects can hold their texture size in check at every export. The budget is not shown in Studio's project settings yet, applies to the whole export rather than per folder, and does not fail the export. (ADR-2499 makes going over fail the export by default and adds the budget to Project Settings.)
 
 ### ADR-1649: Project tests drive several gamepads and touch
 
@@ -20125,3 +20125,21 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 **Alternatives considered.** A bitmask number per layer (shorter, but no more readable than the strings). A list of the pairs that do collide (almost every pair collides, so the list would be long). Writing version 1 when no matrix is present, as ADR-0270 did for prefabs: it would avoid churn, but then no shipped project would ever take a real step, which is what this item has to prove. A Gamut 0.2 build cannot open a version 2 project; it says so instead of misreading it (ADR-0100).
 
 **Consequences.** Every saved `gamut.project` is version 2. Older builds refuse it with the "written by a newer Gamut" message. The `physics.query_mask` Luau API and the Project Settings matrix are unchanged; only the file changed.
+
+### ADR-2499: The texture budget fails the export; Studio edits it
+
+**Status:** Accepted (2027-01-01). Amends ADR-1648.
+
+**Context.** Scorecard item X4 asks that exports ship only the target's texture variants, that the template pack is re-measured, that going over the budget fails the export, and that the budget is editable in Studio. The first part was already true: the target profile (ADR-0149, ADR-0429, ADR-0435) drops the variants a target cannot sample. ADR-1648's budget only warned, a warning in a long export log is easy to miss, and Studio had no field for it. The pack sizes in KNOWN_LIMITATIONS were from 2026-11-22, with two starter characters the templates no longer ship.
+
+**Decision.**
+- Over `rendering.texture_budget_mb`, `export_game` returns an error before writing anything. The error has ADR-1648's total, budget, target and five largest cooked assets, and says how to proceed. `ExportOptions::allow_over_texture_budget` (`gamut export --allow-over-budget`, Studio: Export Game > Advanced > "Export even over the texture budget") restores the warning for one export. `export.json` still records `texture_budget_bytes` and `over_texture_budget`.
+- Project Settings > Performance has a Texture budget (MB) field (0 = none), clamped to the range the project file accepts and saved straight away like the other settings.
+- Re-measured 3D template (Mannequin M, Debug CLI, 2-core Linux VM, 2027-01-01). The cooked cache holds 123.2 MB. `--target desktop` and `--target web` ship 34.5 MB, and the pack is 20.1 MB after zstd. `--target all` ships 124.4 MB, and the pack is 56.4 MB. The largest shipped assets are `textures/sky/partly_cloudy.hdr` (6.99 MB) and `models/characters/gamut_mannequin_m.glb` (6.15 MB). With a 20 MB budget, `gamut export --target desktop` exits 1 with that list, and with `--allow-over-budget` it exports with the warning.
+
+**Evidence.** `gamut_export_tests` "export: over the texture budget an export fails and names the largest assets (ADR-1648, ADR-2499)": no budget gives no error and no manifest keys; half of the shipped bytes is refused with the list and the flag hint, then exports with the warning and the manifest keys when allowed; double gives neither. `gamut_studio_tests` "studio export: Export Game builds a runnable folder off the UI thread": the dialog's export stops over the budget and succeeds, flagged, when the Advanced option is ticked. All 86 `gamut_export_tests` cases pass (Debug GCC, 2-core Linux VM). The Studio case needs a GPU and runs in CI; it was compiled but not run locally.
+
+**Alternatives considered.** Keeping the warning and leaving CI to read `over_texture_budget` (the ADR-1648 choice): a budget nobody is stopped by is not a budget, and the flag still exists for one-off builds. A separate hard limit next to the soft one: two numbers for one decision. Cooking only the target's variants into the cache: an editor serves several targets from one cache, and the export already drops the rest, so the shipped bytes are the same.
+
+**Consequences.** A project that set a budget and is over it no longer exports until it shrinks assets, raises the budget or opts out for that export. Projects without a budget (the default) are unaffected.
+

@@ -158,6 +158,7 @@ Status Editor::start_export(const fs::Path& output, std::string executable_name)
     o.output = output;
     o.executable_name = std::move(executable_name);
     o.compress_textures = export_settings_.compress_textures;
+    o.allow_over_texture_budget = export_settings_.allow_over_texture_budget;
     o.compression_level = std::clamp(export_settings_.compression_level, 1, 19);
     if (!export_settings_.signing_key.empty()) {
         const fs::Path key(export_settings_.signing_key);
@@ -321,6 +322,8 @@ void Editor::draw_export_dialog() {
     if (ImGui::CollapsingHeader("Advanced")) {
         ImGui::Checkbox("Compress 3D textures for the GPU", &export_settings_.compress_textures);
         kit::tooltip("BC7 textures: about a quarter of the GPU memory. Cached in .gamut/export_cache.");
+        ImGui::Checkbox("Export even over the texture budget", &export_settings_.allow_over_texture_budget);
+        kit::tooltip("Over the project's texture budget (Project Settings > Performance) the export stops with the largest assets listed. Tick this to export anyway, with a warning.");
         ImGui::SetNextItemWidth(200);
         ImGui::SliderInt("Pack compression (zstd level)", &export_settings_.compression_level, 1, 19);
         kit::tooltip("Higher is smaller and slower to export; loading speed does not depend on it.");

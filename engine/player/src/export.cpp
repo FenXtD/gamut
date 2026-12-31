@@ -341,9 +341,8 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     }
     GAMUT_TRY_STATUS(pw.add_text(".gamut/assets.index.json", json::stringify((*db)->index_json(), false)));
 
-    // Texture budget (ADR-1648): warn, naming the largest cooked textures and models, when the
-    // shipped cooked bytes go over rendering.texture_budget_mb. A warning, not an error, so a
-    // project over budget still exports.
+    // Texture budget (ADR-1648, ADR-2499): going over rendering.texture_budget_mb fails the export,
+    // naming the largest cooked textures and models, unless the caller allows it (then a warning).
     if (const double mb = proj->settings().texture_budget_mb; mb > 0.0) {
         report.texture_budget_bytes = static_cast<std::uint64_t>(mb * 1e6 + 0.5);
         report.over_texture_budget = report.cooked_bytes_out > report.texture_budget_bytes;
@@ -354,9 +353,14 @@ Result<ExportReport> export_game(const ExportOptions& o) {
             for (std::size_t i = 0; i < std::min<std::size_t>(5, shipped_sizes.size()); ++i)
                 largest += std::format("{}{} ({:.2f} MB)", i ? ", " : "", shipped_sizes[i].second,
                                        static_cast<double>(shipped_sizes[i].first) / 1e6);
-            report.warnings.push_back(std::format("textures and models ship {:.2f} MB, over the project's texture budget of {:.2f} MB "
-                                                  "(rendering.texture_budget_mb, target '{}'); largest: {}",
-                                                  static_cast<double>(report.cooked_bytes_out) / 1e6, mb, report.target, largest));
+            std::string message = std::format("textures and models ship {:.2f} MB, over the project's texture budget of {:.2f} MB "
+                                              "(rendering.texture_budget_mb, target '{}'); largest: {}",
+                                              static_cast<double>(report.cooked_bytes_out) / 1e6, mb, report.target, largest);
+            if (!o.allow_over_texture_budget)
+                return make_error(ErrorCode::InvalidArgument,
+                                  message + ". Shrink those assets, raise the budget in Project Settings, or allow it for this export "
+                                            "(`gamut export --allow-over-budget`, Studio: Export Game > Advanced)");
+            report.warnings.push_back(std::move(message));
         }
     }
 

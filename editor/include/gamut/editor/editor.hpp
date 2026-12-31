@@ -2915,6 +2915,7 @@ public:
         bool compress_textures{true};
         int compression_level{12};
         std::string signing_key; // key file path, empty = unsigned
+        bool allow_over_texture_budget{false}; // over rendering.texture_budget_mb: warn instead of failing (ADR-2499)
     };
     [[nodiscard]] ExportSettings& export_settings() noexcept { return export_settings_; }
     // Export presets (ADR-0965): named settings in <project>/export_presets.json, shared with
