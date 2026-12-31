@@ -280,6 +280,8 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         // ADR-1530: integrated desktop GPUs pay for Low's 4x MSAA in shared bandwidth.
         if (o.msaa_samples) q.msaa_samples = *o.msaa_samples;
         else q.msaa_samples = render::device_msaa_samples(profile, t, q.msaa_samples);
+        // ADR-1653: interactive runs build surface pipelines off-thread (no first-use stall).
+        q.async_pipelines = o.max_frames == 0 && o.replay.empty() && o.record.empty();
         return q.sanitized();
     };
     render::RenderSettings quality = settings_for(*tier);

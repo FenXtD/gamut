@@ -22,6 +22,7 @@
 #include <cstring>
 #include <format>
 #include <type_traits>
+#include <thread>
 
 namespace gamut::render {
 using namespace math;
@@ -1551,6 +1552,16 @@ rhi::PipelineHandle SceneRenderer::surface_pipeline(rhi::ShaderHandle fragment, 
             d.depth_write = false;
             d.color_targets = {{hdr_format_, blend == MaterialBlend::Additive ? rhi::BlendMode::Additive : rhi::BlendMode::Alpha}};
         }
+        // ADR-1653: fragment-only surface shaders build on a worker; the built-in pipeline draws
+        // meanwhile. Vertex functions stay synchronous: their depth pre-pass and shadow pipelines
+        // displace the surface, which the undisplaced fallback would not match.
+        if (async_pipelines_ && !vertex && ctx_.device().async_pipelines()) {
+            for (const SurfaceBuild& b : surface_builds_)
+                if (b.key == key && b.slot == i) return {};
+            surface_builds_.push_back({key, i, ctx_.device().begin_pipeline(camera_depth(d)), d});
+            stats_.pipelines_pending = static_cast<std::uint32_t>(surface_builds_.size());
+            return {};
+        }
         auto p = ctx_.device().create_pipeline(camera_depth(d));
         if (!p) {
             GAMUT_LOG_ERROR("render", "surface shader pipeline: {}", p.error().message);
@@ -1561,6 +1572,39 @@ rhi::PipelineHandle SceneRenderer::surface_pipeline(rhi::ShaderHandle fragment, 
         remember_forward(*p, d);
     }
     return it->second[i];
+}
+
+std::uint32_t SceneRenderer::install_surface_builds(bool wait) {
+    // ADR-1653: install finished asynchronous surface pipelines into their sets. A set evicted or
+    // dropped (hot reload) while its pipeline built gets nothing; the pipeline is released.
+    std::uint32_t installed = 0;
+    auto& dev = ctx_.device();
+    for (std::size_t n = 0; n < surface_builds_.size();) {
+        SurfaceBuild& b = surface_builds_[n];
+        auto r = dev.poll_pipeline(b.ticket);
+        while (wait && !r) {
+            std::this_thread::yield();
+            r = dev.poll_pipeline(b.ticket);
+        }
+        if (!r) {
+            ++n;
+            continue;
+        }
+        const auto it = surface_pipelines_.find(b.key);
+        if (!*r) {
+            GAMUT_LOG_ERROR("render", "surface shader pipeline: {}", r->error().message);
+            surface_failed_.insert(b.key);
+        } else if (it == surface_pipelines_.end() || b.slot >= it->second.size() || it->second[b.slot]) {
+            dev.destroy(r->value());
+        } else {
+            it->second[b.slot] = r->value();
+            remember_forward(r->value(), b.desc);
+            ++installed;
+        }
+        surface_builds_[n] = std::move(surface_builds_.back());
+        surface_builds_.pop_back();
+    }
+    return installed;
 }
 
 std::uint32_t SceneRenderer::warm_pipelines(std::uint32_t msaa, bool alpha_to_coverage) {
@@ -2030,6 +2074,7 @@ SceneRenderer::~SceneRenderer() {
     if (cookie_buffer_) d.destroy(cookie_buffer_);
     if (cluster_buffer_) d.destroy(cluster_buffer_);
     for (auto& [k, pl] : post_) d.destroy(pl);
+    (void)install_surface_builds(true); // ADR-1653: no build outlives the renderer
     for (auto& [k, set] : surface_pipelines_)
         for (auto pl : set)
             if (pl) d.destroy(pl);
@@ -3687,7 +3732,11 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
     // MSAA (ADR-0152) replaces TAA's anti-aliasing; never both.
     const std::uint32_t msaa = !taa && S.msaa_samples > 1 && S.debug_view == DebugView::None ? supported_msaa(S.msaa_samples) : 1u;
     stats_.msaa_samples = msaa;
+    // ADR-1653: captures and offline frames draw every material for real, so they wait for builds.
+    async_pipelines_ = S.async_pipelines && !capture_mode_;
+    stats_.pipelines_async_ready = install_surface_builds(!async_pipelines_);
     stats_.pipelines_prewarmed = S.prewarm_pipelines && S.debug_view == DebugView::None ? warm_pipelines(msaa, S.alpha_to_coverage) : 0;
+    stats_.pipelines_pending = static_cast<std::uint32_t>(surface_builds_.size());
     facts_.msaa_samples = msaa;
     facts_.alpha_to_coverage = msaa > 1 && S.alpha_to_coverage;
     const float upscale_ratio = std::max(static_cast<float>(width) / static_cast<float>(rw),

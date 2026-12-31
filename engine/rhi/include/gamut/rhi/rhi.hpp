@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -500,6 +501,17 @@ public:
     [[nodiscard]] Result<ShaderHandle> create_shader(const ShaderDesc& desc);
     [[nodiscard]] Result<PipelineHandle> create_pipeline(const PipelineDesc& desc);
     [[nodiscard]] Result<ComputePipelineHandle> create_compute_pipeline(const ComputePipelineDesc& desc);
+    // Asynchronous pipeline creation (ADR-1653): the driver compile of a graphics pipeline runs on a
+    // worker thread, so a material first seen mid-game does not stall the frame. begin_pipeline
+    // returns a build ticket at once (0 on failure to start); poll_pipeline returns nothing while
+    // the build runs, then its pipeline or error exactly once. Shaders a build uses must stay alive
+    // until it finishes: destroy(ShaderHandle) waits for running builds. On OpenGL ES (one GL
+    // context) and where async_pipelines() is false the build happens inside begin_pipeline.
+    [[nodiscard]] bool async_pipelines() const noexcept;
+    [[nodiscard]] std::uint64_t begin_pipeline(const PipelineDesc& desc);
+    [[nodiscard]] std::optional<Result<PipelineHandle>> poll_pipeline(std::uint64_t build);
+    // Number of builds started and not yet polled to completion.
+    [[nodiscard]] std::uint32_t pending_pipelines() const noexcept;
     void destroy(TextureHandle h);
     void destroy(BufferHandle h);
     void destroy(SamplerHandle h);
@@ -542,6 +554,7 @@ public:
     struct Impl;
 
 private:
+    void finish_pipeline_builds();
     Device() = default;
     friend class CommandBuffer;
     friend class RenderPass;

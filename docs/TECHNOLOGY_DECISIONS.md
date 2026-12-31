@@ -18703,6 +18703,21 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 **Consequences:** The cut costs microseconds instead of a third of a millisecond per draw, so the second, view-culled cut of ADR-0704 is nearly free and many virtual-geometry instances no longer add up to milliseconds. The tree adds about 2.4% to a hierarchy's memory (68-byte nodes, about one per three clusters, plus one index per cluster) and costs about 7 ms to build at load time for 25,122 clusters (a 1M-triangle UV sphere, same machine). `ClusterSelectionStats::tested` and `frustum_culled` now count only the clusters in the leaves reached. The cut still runs on the CPU, one draw at a time.
 
 
+### ADR-1653: Asynchronous surface shader pipelines
+
+**Status:** Accepted
+
+**Context:** Shader and pipeline compile stutter is the most common complaint about current PC releases (Unreal Engine 5 games in particular): the first frame a material appears waits for the driver to build its pipeline. Gamut pre-warms pipelines for submitted draws before culling (ADR-1241), but a material first submitted mid-game, or with pre-warming off, still builds on that frame: a custom surface shader's first frame took 347 to 411 ms on lavapipe against about 17 ms once built. SDL_GPU's Vulkan backend guards its pipeline-layout and descriptor-set-layout caches with locks, so creating a graphics pipeline on another thread while the render thread records is safe there.
+
+**Decision:** `rhi::Device` gains `begin_pipeline(desc)` (returns a ticket and builds on a worker thread through `std::async`), `poll_pipeline(ticket)` (the handle or error once done), `pending_pipelines()` and `async_pipelines()` (false on OpenGL ES, where `begin_pipeline` builds synchronously). The SDL backend copies the description into an owned recipe, so the caller's vectors may go away. Destroying a shader and destroying the device wait for builds in flight. `RenderSettings::async_pipelines` (off by default; the player turns it on in interactive runs, not in frame-counted, recorded or replayed ones) makes `SceneRenderer` start a fragment-only surface shader's missing forward pipeline on a worker and draw it with the built-in PBR pipeline until the build is installed, at the start of a later frame. Surfaces with a vertex function stay synchronous, since their pre-pass and shadow pipelines displace the surface and the undisplaced fallback would not match them. Capture mode waits for every build, so movies and screenshots never show the fallback. A set evicted or reloaded while its pipeline built releases the result. `SceneStats::pipelines_pending` and `pipelines_async_ready` report the queue.
+
+**Alternatives considered:** A driver pipeline cache: SDL_GPU exposes none. Pre-compiling every material permutation at load (the PSO precaching UE 5.2 added): it only covers what the cook knows and still misses runtime combinations; ADR-1241 already covers submitted draws. Hiding the object until ready: a missing object is a worse pop than its built-in shading. Making vertex functions asynchronous too: the shadow and depth pipelines would also need fallbacks that match the displacement.
+
+**Evidence:** tests/render/gpu_surface_shader_tests.cpp "asynchronous surface pipelines draw the fallback until the build is ready (ADR-1653)" draws a blue surface-shader floor with pre-warming off. Synchronously the first frame takes 397 to 411 ms and is blue. Asynchronously it takes 45 to 56 ms, reports one pending build and draws the fallback (not blue); the build is installed after 71 to 95 frames of 1 ms sleeps, after which the floor is blue and nothing is pending, and a renderer destroyed with a build in flight leaves none on the device. All 10 cases in that file pass (lavapipe, GCC RelWithDebInfo, 2-vCPU Linux VM, 2026-12-31), as do all 137 `gamut_render_tests` cases.
+
+**Consequences:** A material's first frames show built-in PBR shading instead of a frame-long stall, which is a visible pop for the few frames a desktop driver takes (hundreds of milliseconds on lavapipe). One worker thread per pending build is started by `std::async`, not the engine's job system. Shadow, depth, MSAA and vertex-function pipelines still build synchronously.
+
+
 ### ADR-1652: Reversed-Z camera depth
 
 **Status:** Accepted

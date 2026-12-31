@@ -625,6 +625,80 @@ TEST_CASE("gpu: pipelines are pre-warmed for submitted draws that are still out 
     cache.clear();
 }
 
+// ADR-1653: with asynchronous pipelines a surface shader first seen mid-game does not stall the
+// frame on the driver compile: the built-in pipeline draws it until the worker's build is ready.
+TEST_CASE("gpu: asynchronous surface pipelines draw the fallback until the build is ready (ADR-1653)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    ShaderScene s;
+    runtime::GpuAssetCache cache(*gpu().ctx, s.db.get());
+    REQUIRE(cache.material(s.material).ok());
+    auto& dev = gpu().ctx->device();
+    constexpr std::uint32_t W = 96, H = 64;
+    s.scene.world().get<Transform>(s.camera)->rotation = math::Quat::axis_angle({1, 0, 0}, math::radians(-90));
+    for (const bool async : {false, true}) {
+        CAPTURE(async);
+        auto sr = render::SceneRenderer::create(*gpu().ctx);
+        REQUIRE(sr.ok());
+        auto settings = (*sr)->settings();
+        settings.prewarm_pipelines = false;
+        settings.async_pipelines = async;
+        (*sr)->set_settings(settings);
+        auto target = test::make_target(W, H);
+        const auto frame = [&]() {
+            s.scene.update_transforms();
+            (void)runtime::extract_scene(s.scene, cache, **sr, {});
+            auto cmd = dev.begin_commands();
+            const auto t0 = std::chrono::steady_clock::now();
+            REQUIRE((*sr)->render(cmd, target, W, H, rhi::Format::RGBA8_UNORM).ok());
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            cmd.submit_and_wait();
+            return ms;
+        };
+        const double first = frame();
+        CHECK((*sr)->stats().visible == 1);
+        const bool threaded = async && dev.async_pipelines();
+        CHECK((*sr)->stats().pipelines_pending == (threaded ? 1u : 0u));
+        auto first_px = dev.read_texture(target);
+        REQUIRE(first_px.ok());
+        // The fallback draws the built-in material, not the shader's blue.
+        CHECK(is_blue(pixel(*first_px, W, W / 2, H / 2)) == !threaded);
+        int frames = 1;
+        std::uint32_t installed = 0;
+        while (((*sr)->stats().pipelines_pending > 0 || frames == 1) && frames < 5000) {
+            if (threaded) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            frame();
+            installed += (*sr)->stats().pipelines_async_ready;
+            ++frames;
+        }
+        CHECK((*sr)->stats().pipelines_pending == 0);
+        CHECK(installed == (threaded ? 1u : 0u));
+        frame();
+        auto px = dev.read_texture(target);
+        REQUIRE(px.ok());
+        CHECK(is_blue(pixel(*px, W, W / 2, H / 2)));
+        MESSAGE("async " << async << ": first frame " << first << " ms, shader drawn after " << frames << " frames");
+        dev.destroy(target);
+    }
+    // A renderer destroyed with a build in flight waits for it and releases it.
+    {
+        auto sr = render::SceneRenderer::create(*gpu().ctx);
+        REQUIRE(sr.ok());
+        auto settings = (*sr)->settings();
+        settings.prewarm_pipelines = false;
+        settings.async_pipelines = true;
+        (*sr)->set_settings(settings);
+        auto target = test::make_target(W, H);
+        s.scene.update_transforms();
+        (void)runtime::extract_scene(s.scene, cache, **sr, {});
+        auto cmd = dev.begin_commands();
+        REQUIRE((*sr)->render(cmd, target, W, H, rhi::Format::RGBA8_UNORM).ok());
+        cmd.submit_and_wait();
+        dev.destroy(target);
+    }
+    CHECK(dev.pending_pipelines() == 0);
+    cache.clear();
+}
+
 // ADR-1282: sampler2DArray slots. Assets get a one-layer default array; engine systems bind
 // arrays built on the GPU from separate textures (each layer filtered from the nearest mip,
 // missing ones cleared to a fill colour) and can redraw single layers.

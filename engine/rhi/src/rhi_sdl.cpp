@@ -25,6 +25,8 @@
 #include <cstring>
 #include <deque>
 #include <format>
+#include <future>
+#include <map>
 #include <unordered_map>
 
 namespace gamut::rhi {
@@ -278,6 +280,15 @@ struct Device::Impl {
     SlotMap<SDL_GPUShader*> shaders;
     SlotMap<PipelineEntry> pipelines;
     SlotMap<SDL_GPUComputePipeline*> compute_pipelines;
+    // ADR-1653: pipelines building on worker threads, by ticket. `ready` holds results of builds
+    // that finished early (OpenGL ES, synchronous fallback, or a wait before a shader destroy).
+    struct PipelineBuild {
+        std::future<std::pair<SDL_GPUGraphicsPipeline*, std::string>> job; // pipeline, or nullptr and the SDL error
+        std::string name;
+    };
+    std::map<std::uint64_t, PipelineBuild> builds;
+    std::map<std::uint64_t, Result<PipelineHandle>> ready;
+    std::uint64_t next_build{1};
     std::vector<TextureHandle> transient;
     SDL_GPUTransferBuffer* upload{nullptr};
     std::uint32_t upload_size{0};
@@ -654,6 +665,7 @@ Device::~Device() {
     }
     if (!device_) return;
     auto* dev = static_cast<SDL_GPUDevice*>(device_);
+    finish_pipeline_builds(); // parked results are slot-map pipelines, released below
     SDL_WaitForGPUIdle(dev);
     impl_->release_in_flight(dev);
     impl_->release_timing_blocks(dev);
@@ -856,30 +868,38 @@ Result<ShaderHandle> Device::create_shader(const ShaderDesc& desc) {
     return h;
 }
 
-Result<PipelineHandle> Device::create_pipeline(const PipelineDesc& desc) {
-    if (auto* gl = impl_->gl.get()) {
-        auto r = gl->create_pipeline(desc);
-        if (r) impl_->pipeline_names[Impl::key(*r)] = desc.name;
-        return r;
-    }
-    SDL_GPUShader** vs = impl_->shaders.get(desc.vertex);
-    SDL_GPUShader** fs = impl_->shaders.get(desc.fragment);
-    if (!vs || !fs) return make_error(ErrorCode::InvalidArgument, std::format("pipeline '{}' references invalid shaders", desc.name));
+namespace {
+// Everything SDL_CreateGPUGraphicsPipeline reads, owned, so a worker thread can build from it while
+// the caller's PipelineDesc goes away (ADR-1653).
+struct PipelineRecipe {
     std::vector<SDL_GPUVertexBufferDescription> vbs;
-    for (const auto& vb : desc.vertex_buffers)
-        vbs.push_back({vb.slot, vb.stride, vb.per_instance ? SDL_GPU_VERTEXINPUTRATE_INSTANCE : SDL_GPU_VERTEXINPUTRATE_VERTEX, 0});
     std::vector<SDL_GPUVertexAttribute> attrs;
-    for (const auto& a : desc.attributes) attrs.push_back({a.location, a.buffer_slot, to_sdl(a.format), a.offset});
     std::vector<SDL_GPUColorTargetDescription> colors;
-    for (const auto& c : desc.color_targets) colors.push_back({to_sdl(c.format), to_sdl(c.blend)});
-
     SDL_GPUGraphicsPipelineCreateInfo ci{};
+    SDL_GPUGraphicsPipeline* build(SDL_GPUDevice* dev) {
+        ci.vertex_input_state.vertex_buffer_descriptions = vbs.data();
+        ci.vertex_input_state.num_vertex_buffers = static_cast<Uint32>(vbs.size());
+        ci.vertex_input_state.vertex_attributes = attrs.data();
+        ci.vertex_input_state.num_vertex_attributes = static_cast<Uint32>(attrs.size());
+        ci.target_info.color_target_descriptions = colors.data();
+        ci.target_info.num_color_targets = static_cast<Uint32>(colors.size());
+        return SDL_CreateGPUGraphicsPipeline(dev, &ci);
+    }
+};
+} // namespace
+
+static Result<PipelineRecipe> pipeline_recipe(SlotMap<SDL_GPUShader*>& shaders, const PipelineDesc& desc, bool depth_clamp_cap) {
+    SDL_GPUShader** vs = shaders.get(desc.vertex);
+    SDL_GPUShader** fs = shaders.get(desc.fragment);
+    if (!vs || !fs) return make_error(ErrorCode::InvalidArgument, std::format("pipeline '{}' references invalid shaders", desc.name));
+    PipelineRecipe r;
+    for (const auto& vb : desc.vertex_buffers)
+        r.vbs.push_back({vb.slot, vb.stride, vb.per_instance ? SDL_GPU_VERTEXINPUTRATE_INSTANCE : SDL_GPU_VERTEXINPUTRATE_VERTEX, 0});
+    for (const auto& a : desc.attributes) r.attrs.push_back({a.location, a.buffer_slot, to_sdl(a.format), a.offset});
+    for (const auto& c : desc.color_targets) r.colors.push_back({to_sdl(c.format), to_sdl(c.blend)});
+    SDL_GPUGraphicsPipelineCreateInfo& ci = r.ci;
     ci.vertex_shader = *vs;
     ci.fragment_shader = *fs;
-    ci.vertex_input_state.vertex_buffer_descriptions = vbs.data();
-    ci.vertex_input_state.num_vertex_buffers = static_cast<Uint32>(vbs.size());
-    ci.vertex_input_state.vertex_attributes = attrs.data();
-    ci.vertex_input_state.num_vertex_attributes = static_cast<Uint32>(attrs.size());
     switch (desc.primitive) {
     case Primitive::TriangleList: ci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST; break;
     case Primitive::TriangleStrip: ci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP; break;
@@ -895,24 +915,93 @@ Result<PipelineHandle> Device::create_pipeline(const PipelineDesc& desc) {
         ci.rasterizer_state.depth_bias_constant_factor = desc.depth_bias_constant;
         ci.rasterizer_state.depth_bias_slope_factor = desc.depth_bias_slope;
     }
-    ci.rasterizer_state.enable_depth_clip = !(desc.depth_clamp && caps_.depth_clamp);
+    ci.rasterizer_state.enable_depth_clip = !(desc.depth_clamp && depth_clamp_cap);
     ci.multisample_state.sample_count = to_sdl_samples(desc.sample_count);
     ci.multisample_state.enable_alpha_to_coverage = desc.alpha_to_coverage && desc.sample_count > 1;
     ci.depth_stencil_state.enable_depth_test = desc.depth_test;
     ci.depth_stencil_state.enable_depth_write = desc.depth_write;
     ci.depth_stencil_state.compare_op = to_sdl(desc.depth_compare);
-    ci.target_info.color_target_descriptions = colors.data();
-    ci.target_info.num_color_targets = static_cast<Uint32>(colors.size());
     if (desc.depth_format != Format::Invalid) {
         ci.target_info.has_depth_stencil_target = true;
         ci.target_info.depth_stencil_format = to_sdl(desc.depth_format);
     }
-    SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(static_cast<SDL_GPUDevice*>(device_), &ci);
+    return r;
+}
+
+Result<PipelineHandle> Device::create_pipeline(const PipelineDesc& desc) {
+    if (auto* gl = impl_->gl.get()) {
+        auto r = gl->create_pipeline(desc);
+        if (r) impl_->pipeline_names[Impl::key(*r)] = desc.name;
+        return r;
+    }
+    auto recipe = pipeline_recipe(impl_->shaders, desc, caps_.depth_clamp);
+    if (!recipe) return std::move(recipe).error();
+    SDL_GPUGraphicsPipeline* p = recipe->build(static_cast<SDL_GPUDevice*>(device_));
     if (!p) return make_error(ErrorCode::DeviceError, std::format("create pipeline '{}' failed: {}", desc.name, SDL_GetError()));
     auto h = impl_->pipelines.insert<PipelineHandle>(PipelineEntry{p});
     stats_.live_pipelines = impl_->pipelines.live;
     impl_->pipeline_names[Impl::key(h)] = desc.name;
     return h;
+}
+
+bool Device::async_pipelines() const noexcept { return device_ && impl_ && !impl_->gl; }
+
+std::uint64_t Device::begin_pipeline(const PipelineDesc& desc) {
+    const std::uint64_t id = impl_->next_build++;
+    if (!async_pipelines()) {
+        impl_->ready.emplace(id, create_pipeline(desc));
+        return id;
+    }
+    auto recipe = pipeline_recipe(impl_->shaders, desc, caps_.depth_clamp);
+    if (!recipe) {
+        impl_->ready.emplace(id, std::move(recipe).error());
+        return id;
+    }
+    auto* dev = static_cast<SDL_GPUDevice*>(device_);
+    // SDL_GPU's Vulkan, D3D12 and Metal backends lock their shared layout and render-pass caches
+    // while creating a pipeline; the driver compile itself is thread-safe in all three APIs.
+    Impl::PipelineBuild b;
+    b.name = desc.name;
+    b.job = std::async(std::launch::async, [dev, r = std::move(recipe).value()]() mutable {
+        SDL_GPUGraphicsPipeline* p = r.build(dev);
+        return std::pair<SDL_GPUGraphicsPipeline*, std::string>{p, p ? std::string{} : std::string(SDL_GetError())};
+    });
+    impl_->builds.emplace(id, std::move(b));
+    return id;
+}
+
+std::optional<Result<PipelineHandle>> Device::poll_pipeline(std::uint64_t build) {
+    if (auto it = impl_->ready.find(build); it != impl_->ready.end()) {
+        Result<PipelineHandle> r = std::move(it->second);
+        impl_->ready.erase(it);
+        return r;
+    }
+    auto it = impl_->builds.find(build);
+    if (it == impl_->builds.end()) return Result<PipelineHandle>(make_error(ErrorCode::InvalidArgument, "unknown pipeline build"));
+    if (it->second.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    auto [p, error] = it->second.job.get();
+    const std::string name = std::move(it->second.name);
+    impl_->builds.erase(it);
+    if (!p) return Result<PipelineHandle>(make_error(ErrorCode::DeviceError, std::format("create pipeline '{}' failed: {}", name, error)));
+    auto h = impl_->pipelines.insert<PipelineHandle>(PipelineEntry{p});
+    stats_.live_pipelines = impl_->pipelines.live;
+    impl_->pipeline_names[Impl::key(h)] = name;
+    return Result<PipelineHandle>(h);
+}
+
+std::uint32_t Device::pending_pipelines() const noexcept {
+    return impl_ ? static_cast<std::uint32_t>(impl_->builds.size() + impl_->ready.size()) : 0u;
+}
+
+// Finishes every running build and parks its result for poll_pipeline (before a shader is
+// destroyed, and at shutdown).
+void Device::finish_pipeline_builds() {
+    while (!impl_->builds.empty()) {
+        const std::uint64_t id = impl_->builds.begin()->first;
+        impl_->builds.begin()->second.job.wait();
+        auto r = poll_pipeline(id);
+        if (r) impl_->ready.emplace(id, std::move(*r));
+    }
 }
 
 void Device::destroy(TextureHandle h) {
@@ -940,6 +1029,7 @@ void Device::destroy(SamplerHandle h) {
 }
 void Device::destroy(ShaderHandle h) {
     if (auto* gl = impl_->gl.get()) return gl->destroy(h);
+    finish_pipeline_builds(); // a running build may read this shader (ADR-1653)
     SDL_GPUShader* s = nullptr;
     if (!impl_->shaders.remove(h, s)) return;
     SDL_ReleaseGPUShader(static_cast<SDL_GPUDevice*>(device_), s);

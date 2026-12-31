@@ -225,4 +225,9 @@ Measured, not fixed (numbers from the same baseline):
   resolves it (`fight_250m` 1.0 to 0 on lavapipe) but is opt-in: it is off by default until a hardware GPU run
   confirms it, and OpenGL ES and D16/D24 depth keep standard depth.
 - Glass over a moving background at half-resolution TAAU: `ghost_max` 33-38 (2.5 native).
+- Specular shimmer from minified normal maps: Toksvig roughening (variance from the filtered normal's length, only
+  on minified footprints) was tried on a Gaussian-bump glossy metal floor against a 4x supersampled reference with an
+  unmipped normal map. It made the mid-band error worse (MAE 12.8 to 38.7 at High, 17.5 to 43.8 at Low; even 0.1
+  strength gave 27.6) by over-brightening grazing glints, as the geometric specular AA rejected in ADR-0150 did, so it
+  was not shipped.
 - Reflections of moving objects and rain residue at low presets (see the reflection and weather rows of the suite).

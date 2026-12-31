@@ -1053,6 +1053,12 @@ struct RenderSettings {
     // material compiles when its object is first submitted (usually at scene load) rather than the
     // frame it first comes into view, when the driver compile shows as a hitch. On by default.
     bool prewarm_pipelines{true};
+    // Asynchronous pipelines (ADR-1653): a custom surface shader's forward pipeline is compiled by
+    // the driver on a worker thread, and the draw uses the built-in PBR pipeline until it is ready,
+    // so the first frame a material appears never stalls on the driver. Off by default because the
+    // first frames then differ (offline renders and captures want the real material at once); the
+    // player turns it on in interactive runs. Surfaces with a vertex function stay synchronous.
+    bool async_pipelines{false};
     // Irradiance volumes (ADR-0056): baked probe grids replace environment diffuse light inside
     // their box. Off on Low (runtime cubemap capture, 18 extra texture fetches per lit pixel).
     bool irradiance_volumes{true};
@@ -1169,6 +1175,8 @@ struct SceneStats {
     std::uint32_t shadow_cascades{0}, shadow_draws{0}, prepass_draws{0};
     std::uint32_t surface_pipeline_sets_evicted{0}; // dropped as least recently used this frame
     std::uint32_t pipelines_prewarmed{0}; // forward pipelines created this frame before culling (ADR-1241)
+    std::uint32_t pipelines_pending{0};   // surface pipelines still building on a worker thread (ADR-1653)
+    std::uint32_t pipelines_async_ready{0}; // asynchronous surface pipelines installed this frame (ADR-1653)
     std::uint32_t render_width{0}, render_height{0};
     bool taa{false};                   // TAA resolved this frame
     bool taa_by_scale{false};          // ... because the render scale fell below taa_below_scale (ADR-0188)
@@ -1780,6 +1788,17 @@ private:
     // when creation failed (the built-in pipeline is used and the failure logged once).
     std::unordered_map<std::uint64_t, std::array<rhi::PipelineHandle, 4 * kVertexVariants * 2>> surface_pipelines_;
     std::unordered_set<std::uint64_t> surface_failed_; // shaders whose pipeline failed (logged once)
+    // ADR-1653: surface pipelines building on a worker: set key and slot, the device's build ticket
+    // and the description (remembered as forward pipelines once installed).
+    struct SurfaceBuild {
+        std::uint64_t key{0};
+        std::size_t slot{0};
+        std::uint64_t ticket{0};
+        rhi::PipelineDesc desc;
+    };
+    std::vector<SurfaceBuild> surface_builds_;
+    bool async_pipelines_{false};
+    std::uint32_t install_surface_builds(bool wait);
     // Shadow and depth/motion pipelines that failed, apart from the forward ones (their keys
     // share a space, so one set let a failure in one stage mark another shader; ADR-1268).
     std::unordered_set<std::uint64_t> surface_shadow_failed_;
