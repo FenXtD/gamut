@@ -6755,7 +6755,7 @@ Status SceneRenderer::render(rhi::CommandBuffer& cmd, rhi::TextureHandle target,
                 if (planar_tex.valid() && planar_mirror) b.read(planar_tex);
                 b.write_color(hdr, rhi::LoadOp::Load);
             },
-            [&, view_proj, rw, rh, planar_tex](PassContext& ctx) {
+            [&, rw, rh, planar_tex](PassContext& ctx) {
                 rhi::RenderPass& pass = *ctx.pass;
                 pass.bind_pipeline(mirror_pipeline_);
                 const bool has_planar = planar_tex.valid() && planar_mirror;
