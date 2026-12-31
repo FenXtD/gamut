@@ -60,6 +60,17 @@ before on the left:
 
 ![Stubble and lip colour before and after](images/mimic/stubble_lips_before_after.jpg)
 
+## Before and after: cinematic review light and firmer stubble (ADR-1925)
+
+The MetaHuman showcase portrait is lit low-key: one hard warm key, almost no fill, a cool rim, a
+black stage. Our review renders only had soft portrait light, which hides bone structure and hides
+how flat the skin is. `mimic_look light=cinematic` adds that rig (with shadows and a near-black
+background), and under it the stubble was still too faint, so the follicle shadow is now darker and
+cooler and covers the cheek a little lower toward the jaw. Mature athletic male, `stubble=0.8
+age=0.8`, before on the left:
+
+![Cinematic light and stubble before and after](images/mimic/cinematic_stubble_before_after.jpg)
+
 ## Feature by feature
 
 "At par" means MIMIC covers what MetaHuman documents. "Ahead" means MIMIC does something

@@ -311,7 +311,7 @@ int main(int argc, char** argv) {
             preset_id = v; // mimic::presets() id (ignored when seed is set)
         else if (k == "recipe") recipe_path = v; // a full .gbody (design and look lines), generated as is
         else if (k == "bg") bg = v;       // "city": night-city bokeh backdrop
-        else if (k == "light") light_rig = v; // "portrait": soft key, cool and warm rims; "back": raking key from behind
+        else if (k == "light") light_rig = v; // "portrait": soft key, cool and warm rims; "back": raking key from behind; "cinematic": low-key short light (ADR-1924)
         else if (k == "acc") acc = v; // accessories (ADR-0673): name[:v1,v2..];... e.g. glasses;choker;glasses.wire_mm:1
         else if (k == "makeup") makeup = v; // name:value,... (mimic::makeup_controls(), ADR-0671)
         else if (k == "iris") std::sscanf(v.c_str(), "%f,%f,%f", &look.iris_color[0], &look.iris_color[1], &look.iris_color[2]);
@@ -674,6 +674,9 @@ int main(int argc, char** argv) {
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) col[std::size_t(y * W + x)] = Vec3{0.10f, 0.105f, 0.11f} * (1.0f - 0.5f * float(y) / float(H));
     if (bg == "city") city_backdrop(col, W, H);
+    if (bg == "black" || (bg.empty() && light_rig == "cinematic")) // ADR-1924: a near-black stage
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) col[std::size_t(y * W + x)] = Vec3{0.006f, 0.007f, 0.008f};
     // Skin subsurface scattering (ADR-0779): skin pixels keep their diffuse light apart, divided by
     // the square root of the albedo, blurred after the raster with the measured six-Gaussian skin
     // profile (d'Eon & Luebke 2007) as a separable, depth-aware screen-space filter (Jimenez 2015),
@@ -693,6 +696,15 @@ int main(int argc, char** argv) {
         // camera-facing side of the hair, and the R lobe of the surface fibres lit it up as blue-white frost.
         rim = math::normalize(Vec3{0.4f, 0.35f, -0.87f}), rim_rad = Vec3{1.4f, 1.6f, 2.1f};
         ambient = 0.07f;
+    }
+    if (light_rig == "cinematic") { // ADR-1924: low-key short light, as in MetaHuman's key art
+        // A soft key high and in front of the face on the side away from a yaw<0 camera (short
+        // lighting: the cheek turned to the camera falls into shadow), almost no fill, a cool
+        // edge light from behind on the camera side, and little ambient.
+        key = math::normalize(Vec3{0.62f, 0.5f, 0.6f}), key_rad = Vec3{1.6f, 1.5f, 1.4f};
+        fill = math::normalize(Vec3{-0.5f, 0.05f, 0.85f}), fill_rad = Vec3{0.06f, 0.07f, 0.09f};
+        rim = math::normalize(Vec3{-0.55f, 0.35f, -0.76f}), rim_rad = Vec3{0.45f, 0.55f, 0.75f};
+        ambient = 0.03f;
     }
     if (light_rig == "back") { // raking key from behind and to one side, for back views (yaw near 180)
         key = math::normalize(Vec3{-0.8f, 0.55f, -0.25f});
@@ -715,7 +727,7 @@ int main(int argc, char** argv) {
     // light is shadowed; the fill and rims stay unshadowed, as bounce light would be.
     if (keydir[0] != 0 || keydir[1] != 0 || keydir[2] != 0) key = math::normalize(Vec3{keydir[0], keydir[1], keydir[2]});
     if (keyrgb[0] >= 0) key_rad = Vec3{keyrgb[0], keyrgb[1], keyrgb[2]};
-    if (shadow < 0) shadow = light_rig == "portrait" ? 1 : 0;
+    if (shadow < 0) shadow = light_rig == "portrait" || light_rig == "cinematic" ? 1 : 0;
     constexpr int kSM = 2048;
     std::vector<float> smap;
     Vec3 lx{}, ly{};

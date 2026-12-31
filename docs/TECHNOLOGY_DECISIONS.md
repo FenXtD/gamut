@@ -18895,3 +18895,18 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 **Evidence:** docs/images/mimic/nose_before_after.jpg (`mimic_look preset=leading_male light=portrait yaw=-30 dist=0.30 size=4096`, and `clay=1 yaw=-60`): the red pore rash is gone, the rim is softer and lighter, and the ala reads as its own lobe with a groove behind it. The full `gamut_anatomy_tests` suite (265 cases) passes with the sculpt, and the nostril, skin, bake and makeup cases pass with the final material changes. `mimic_look` also gains `wrap=K`, which scales the skin's red wrap, for this kind of diagnosis.
 
 **Consequences:** Positions change by at most 1.1 mm on the alae; counts and topology are unchanged. The nostril interior still shows a faint lit patch under a high side key, and the rim keeps a thin red terminator, as thin alar skin does.
+
+### ADR-1925: MIMIC cinematic review light and firmer stubble
+
+**Status:** Accepted
+
+**Context:** MIMIC portraits were only reviewed under soft portrait light, while the MetaHuman reference is low-key cinematic light, which shows up flat skin and weak structure. Under that light, `stubble=0.8` read as clean-shaven beyond a metre.
+
+**Decision:** `mimic_look light=cinematic` adds a warm hard key, a very weak cool fill, a cool rim, 0.03 ambient, shadow maps and a near-black stage (`bg=black`). Stubble shadow is cast toward (0.60, 0.67, 0.72) at 0.9 of the stubble weight, with a follicle weight of 0.85 and a 0.16 floor (was 0.70/0.76/0.80, 0.85, 0.75 and 0.10). The beard's lateral cheek line now ends 7 mm below the nose tip (was 2 mm), keeping the soft +4/-8 mm fade; a firmer 2/6 mm fade was tried and drew a visible horizontal edge across the cheek.
+
+**Alternatives considered:** A denser follicle texture alone (the dots are below texel size at portrait range, which ADR-1920 already covered); a hard beard boundary (rejected, visible line).
+
+**Evidence:** Side-by-side `docs/images/mimic/cinematic_stubble_before_after.jpg`; skin, bake, makeup and beard tests pass (47 cases).
+
+**Consequences:** Review renders can now be compared against the MetaHuman showcase under matching light. Existing characters with stubble get darker jaws.
+

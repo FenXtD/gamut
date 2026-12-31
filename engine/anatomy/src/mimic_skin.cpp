@@ -821,12 +821,12 @@ public:
                                     smooth(L_.mouth_mid.y - 2 * L_.mm, L_.mouth_mid.y + 4 * L_.mm, p.y);
             const float dense = clamp01(0.55f + 0.45f * (f.chin + moustache));
             const float tone_k = 1.0f - 0.55f * clamp01(look_.tone); // deeper skin hides the cast
-            c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.70f, 0.76f, 0.80f}, 0.85f * sb * dense * tone_k));
+            c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.60f, 0.67f, 0.72f}, 0.9f * sb * dense * tone_k)); // ADR-1924: deeper (was 0.70, 0.76, 0.80 at 0.85)
             // The hair stubs seen through the skin are cooler than the hair colour itself (Rayleigh
             // scatter in the dermis above them), so the dark target is half the hair, half a grey-blue.
             const float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
             const Vec3 stub = lerp(math::min(hair_, c * 0.45f), Vec3{0.36f, 0.42f, 0.47f} * lum, 0.5f);
-            c = lerp(c, stub, clamp01((0.75f * follicle + 0.10f) * sb * dense));
+            c = lerp(c, stub, clamp01((0.85f * follicle + 0.16f) * sb * dense)); // ADR-1924: was 0.75 / 0.10
         }
         // Under-eye: thin, slightly darker and cooler skin.
         c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.86f, 0.80f, 0.86f}, f.under_eye));
@@ -1095,7 +1095,7 @@ private:
             // (the sideburn) does the beard reach eye level.
             const float cheek_line =
                 ax < 22 ? lerp(L_.nose_tip.y - 9 * mm, L_.nose_tip.y - 14 * mm, ax / 22)
-                        : lerp(L_.nose_tip.y - 14 * mm, L_.nose_tip.y - 2 * mm, clamp01((ax - 22) / 30));
+                        : lerp(L_.nose_tip.y - 14 * mm, L_.nose_tip.y - 7 * mm, clamp01((ax - 22) / 30)); // ADR-1924: was -2 mm
             const float ear_z = 0.5f * (L_.ear[0].z + L_.ear[1].z);
             const float near_ear = smooth(ear_z + 32 * mm, ear_z + 18 * mm, p.z);
             const float top = lerp(cheek_line, ec.y - 4 * mm, near_ear);
