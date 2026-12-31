@@ -1048,6 +1048,10 @@ public:
 
     // ---- editing (all undoable while editing; direct while playing) ----
     scene::Entity create_entity(Primitive kind, scene::Entity parent = scene::kNullEntity);
+    // A road drawn as a spline (ADR-1710): an entity with a Spline and a TrafficRoad, 80 m long
+    // and running away from the camera, below the selected TrafficNetwork (or the one the
+    // selection is inside, or the scene's first), or a new one when there is none. One undo step.
+    scene::Entity create_traffic_road();
     void delete_selected();
     // Ctrl+D. Repeat duplicate (ADR-1255): duplicating the copies the last Duplicate made, after
     // moving them all by one local offset, offsets the new copies by it too (rows and stairs).

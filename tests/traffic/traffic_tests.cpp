@@ -3,6 +3,7 @@
 #include "gamut/traffic/traffic.hpp"
 
 #include "gamut/gameplay/framework.hpp"
+#include "gamut/gameplay/spline.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/scene/reflect.hpp"
 #include "gamut/scene/scene.hpp"
@@ -1944,4 +1945,108 @@ TEST_CASE("traffic: drivers differ in the gaps they accept at permissive turns (
     CHECK(bold_shared == 0);
     CHECK(cautious_shared == 0);
     CHECK(bold > cautious);
+}
+
+namespace {
+
+scene::Entity add_road_spline(scene::Scene& s, scene::Entity parent, const char* name, std::vector<Vec3> points, bool closed = false,
+                              std::uint32_t lanes = 1, std::uint32_t back = 1) {
+    const scene::Entity e = s.create(name, parent);
+    gameplay::SplineComponent sp;
+    sp.points = std::move(points);
+    sp.closed = closed;
+    s.world().add<gameplay::SplineComponent>(e, sp);
+    TrafficRoadComponent r;
+    r.lanes = lanes;
+    r.lanes_back = back;
+    s.world().add<TrafficRoadComponent>(e, r);
+    return e;
+}
+
+} // namespace
+
+TEST_CASE("traffic: a TrafficNetwork builds its roads from TrafficRoad splines (ADR-1710)") {
+    register_components();
+    CHECK(scene::find_schema("TrafficRoad") != nullptr);
+    scene::Scene s;
+    const scene::Entity owner = s.create("Traffic");
+    s.world().get<scene::Transform>(owner)->position = {1000, 0, 0}; // roads are read in its space
+    TrafficNetworkComponent n;
+    n.vehicles = 10;
+    s.world().add<TrafficNetworkComponent>(owner, n);
+    // A road child comes first in the hierarchy: the car template is still the first other child.
+    // Main street east-west with a point at x = 0; a side street ends on that point (a T), and
+    // runs on north to a loop drawn as one closed spline, and a two-lane-each-way avenue through
+    // the side street's middle point (a crossing of two drawn points) is grouped below a folder.
+    const scene::Entity main = add_road_spline(s, owner, "Main", {{-100, 0, 0}, {0, 0, 0}, {100, 0, 0}});
+    const scene::Entity templ = s.create("Car", owner);
+    s.world().add<scene::MeshRendererComponent>(templ).primitive = "cube";
+    add_road_spline(s, owner, "Side", {{0, 0, 1.5f}, {0, 0, 80}, {0, 0, 160}});
+    const scene::Entity folder = s.create("Avenues", owner);
+    s.world().get<scene::Transform>(folder)->position = {0, 0, 80}; // its roads are drawn in its space
+    add_road_spline(s, folder, "Avenue", {{-80, 0, 0}, {-1, 0, 0}, {80, 0, 0}}, false, 2, 2);
+    add_road_spline(s, owner, "Loop", {{0, 0, 160}, {50, 0, 220}, {-50, 0, 220}}, true);
+    CHECK(has_spline_roads(s, owner));
+
+    const auto net = spline_road_network(s, owner);
+    REQUIRE(net);
+    CHECK(validate(*net).empty());
+    // Junctions: Main's two ends, Side's far end (also the loop's start), the avenue's two ends,
+    // Main's middle (Side's end, 1.5 m away), the side street's middle (the avenue's point) and
+    // the loop's middle point.
+    CHECK(net->nodes.size() == 8);
+    // Main 2, Side 2, Avenue 2, Loop 2.
+    CHECK(net->roads.size() == 8);
+    const auto degree = [&](Vec3 p) {
+        std::uint32_t d = 0;
+        for (const Road& r : net->roads)
+            for (const std::uint32_t k : {r.a, r.b})
+                if (math::length(net->nodes[k].position - p) < kRoadSnap) ++d;
+        return d;
+    };
+    CHECK(degree({0, 0, 0}) == 3);  // the T
+    CHECK(degree({0, 0, 80}) == 4); // the crossing
+    CHECK(degree({0, 0, 160}) == 3); // the side street meets both ends of the loop
+    for (const Road& r : net->roads)
+        if (math::length(net->nodes[r.a].position - Vec3{-80, 0, 80}) < 1.0f || math::length(net->nodes[r.b].position - Vec3{80, 0, 80}) < 1.0f)
+            CHECK(r.lanes == 2);
+
+    // Play builds that network, takes the right template and drives cars on it.
+    REQUIRE(build_authored_network(s));
+    const LaneGraph* g = traffic_graph(s);
+    REQUIRE(g != nullptr);
+    CHECK(g->signals.size() == 3); // the T, the crossing and the loop's junction
+    CHECK(s.world().count<TrafficAgentComponent>() == 10);
+    CHECK_FALSE(s.world().get<scene::MeshRendererComponent>(templ)->visible);
+    CHECK(s.world().get<gameplay::SplineComponent>(main) != nullptr);
+    float driven = 0;
+    for (int f = 0; f < 30 * 60; ++f) {
+        update_traffic(s, kDt);
+        driven += traffic_stats(s)->mean_speed * kDt;
+    }
+    MESSAGE("mean distance driven in 60 s on the drawn roads: " << driven << " m");
+    CHECK(driven > 100.0f);
+
+    // A bad road is reported by name; a disabled one is left out; with a .vroads file set the
+    // splines are ignored.
+    {
+        scene::Scene t;
+        const scene::Entity o = t.create("Traffic");
+        t.world().add<TrafficNetworkComponent>(o);
+        add_road_spline(t, o, "Stub", {{0, 0, 0}});
+        const auto bad = spline_road_network(t, o);
+        REQUIRE_FALSE(bad);
+        CHECK(bad.error().message.find("TrafficRoad 'Stub'") != std::string::npos);
+        const scene::Entity tight = add_road_spline(t, o, "Hairpin", {{0, 0, 0}, {40, 0, 0}, {0, 0, 8}, {40, 0, 16}}, false, 2, 2);
+        t.world().get<TrafficRoadComponent>(t.children(o).front())->enabled = false;
+        const auto hairpin = spline_road_network(t, o);
+        REQUIRE_FALSE(hairpin);
+        MESSAGE(hairpin.error().message);
+        CHECK(hairpin.error().message.find("TrafficRoad 'Hairpin' bends tighter") != std::string::npos);
+        t.world().get<TrafficRoadComponent>(tight)->enabled = false;
+        CHECK_FALSE(has_spline_roads(t, o));
+        const auto grid = authored_road_network(t, o, *t.world().get<TrafficNetworkComponent>(o), {});
+        REQUIRE(grid);
+        CHECK(grid->nodes.size() == 16); // the default 4 x 4 grid
+    }
 }

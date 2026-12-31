@@ -92,7 +92,7 @@ constexpr SystemInfo kSystems[] = {
     {"World", "Procedural Cities & Trees", "procgen", "Generated road networks, lots, buildings, pedestrians and trees", Maturity::Experimental,
      {"City", "Tree", "Pedestrian", nullptr}, Panel::World, "World"},
     {"World", "Traffic", "traffic", "Lane graphs, cars with car-following and lane changes, traffic signals", Maturity::Experimental,
-     {"TrafficNetwork", "TrafficAgent", "TrafficObstacle", nullptr}, Panel::World, "World"},
+     {"TrafficNetwork", "TrafficRoad", "TrafficAgent", "TrafficObstacle", nullptr}, Panel::World, "World"},
     {"World", "Water", "gameplay", "Lakes, rivers and oceans with waves and buoyancy", Maturity::Usable, {"Water", nullptr}, Panel::Place, "Place World"},
     {"Audio", "Audio", "audio", "3D sound sources, listener, buses, reverb zones and acoustic materials", Maturity::Usable,
      {"AudioSource", "AudioListener", "ReverbZone", "AcousticMaterial", nullptr}, Panel::AudioMixer, "Audio Mixer"},

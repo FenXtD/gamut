@@ -8,11 +8,13 @@
 #include "gamut/core/profiler.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/sim_lod.hpp"
+#include "gamut/gameplay/spline.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -1110,9 +1112,17 @@ void register_components() {
             .field(&O::radius, "radius", {.min = 0, .max = 50, .speed = 0.05f, .tooltip = "Metres around this object that traffic cars keep clear of"})
             .field(&O::enabled, "enabled")
             .commit();
+        using R = TrafficRoadComponent;
+        scene::Schema<R>("TrafficRoad", "Gameplay")
+            .field(&R::lanes, "lanes", {.min = 0, .max = 8, .tooltip = "Lanes in the spline's direction (first point to last)"})
+            .field(&R::lanes_back, "lanes_back", {.min = 0, .max = 8, .label = "Lanes Back", .tooltip = "Lanes the other way; 0 makes the road one-way"})
+            .field(&R::speed_limit, "speed_limit", {.min = 1, .max = 60, .speed = 0.1f, .label = "Speed Limit", .tooltip = "m/s (13.9 = 50 km/h)"})
+            .field(&R::lane_width, "lane_width", {.min = 0.6f, .max = 10, .speed = 0.05f, .label = "Lane Width", .tooltip = "Metres"})
+            .field(&R::enabled, "enabled")
+            .commit();
         using N = TrafficNetworkComponent;
         scene::Schema<N>("TrafficNetwork", "Gameplay")
-            .field(&N::network, "network", {.tooltip = "Road network (.vroads) relative to the assets folder; empty generates a grid"})
+            .field(&N::network, "network", {.tooltip = "Road network (.vroads) relative to the assets folder; empty uses the TrafficRoad splines below this entity, or generates a grid without them"})
             .field(&N::columns, "columns", {.min = 1, .max = 64, .tooltip = "Grid intersections across"})
             .field(&N::rows, "rows", {.min = 1, .max = 64, .tooltip = "Grid intersections deep"})
             .field(&N::block, "block", {.min = 10, .max = 1000, .speed = 1, .tooltip = "Metres between grid intersections"})
@@ -2275,6 +2285,157 @@ Result<RoadNetwork> authored_road_network(const TrafficNetworkComponent& c, cons
     return parsed;
 }
 
+namespace {
+
+// Enabled TrafficRoad splines below `owner`, depth first in hierarchy order.
+std::vector<Entity> spline_roads(const scene::Scene& scene, Entity owner) {
+    std::vector<Entity> out;
+    auto& w = const_cast<scene::Scene&>(scene).world();
+    if (!w.alive(owner)) return out;
+    std::vector<Entity> stack;
+    const std::vector<Entity> top = scene.children(owner);
+    stack.assign(top.rbegin(), top.rend());
+    while (!stack.empty()) {
+        const Entity e = stack.back();
+        stack.pop_back();
+        const auto* road = w.get<TrafficRoadComponent>(e);
+        if (road && road->enabled && w.get<gameplay::SplineComponent>(e)) out.push_back(e);
+        const std::vector<Entity> kids = scene.children(e);
+        stack.insert(stack.end(), kids.rbegin(), kids.rend());
+    }
+    return out;
+}
+
+} // namespace
+
+bool has_spline_roads(const scene::Scene& scene, Entity owner) { return !spline_roads(scene, owner).empty(); }
+
+Result<RoadNetwork> spline_road_network(const scene::Scene& scene, Entity owner) {
+    auto& w = const_cast<scene::Scene&>(scene).world();
+    const std::vector<Entity> roads = spline_roads(scene, owner);
+    RoadNetwork net;
+    if (roads.empty()) return net;
+    const math::Mat4 to_owner = math::inverse(scene.world_matrix(owner));
+    const auto label = [&](Entity e) {
+        const auto* n = w.get<scene::Name>(e);
+        return std::format("TrafficRoad '{}'", n && !n->value.empty() ? n->value : std::to_string(e.index));
+    };
+    // Each road's points in the network's space (a closed spline ends where it starts).
+    struct Drawn {
+        Entity e;
+        std::vector<Vec3> pts;
+    };
+    std::vector<Drawn> drawn;
+    std::size_t total = 0;
+    for (const Entity e : roads) {
+        const auto& sp = *w.get<gameplay::SplineComponent>(e);
+        const math::Mat4 m = to_owner * scene.world_matrix(e);
+        Drawn d{e, {}};
+        for (const Vec3& p : sp.points) {
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+            const Vec3 q = m.transform_point(p);
+            if (d.pts.empty() || math::length(q - d.pts.back()) > 0.01f) d.pts.push_back(q);
+        }
+        if (sp.closed && d.pts.size() >= 3) d.pts.push_back(d.pts.front());
+        if (d.pts.size() < 2) return make_error(ErrorCode::InvalidArgument, label(e) + " needs two or more spline points");
+        total += d.pts.size();
+        drawn.push_back(std::move(d));
+    }
+    if (total > 65536) return make_error(ErrorCode::InvalidArgument, "TrafficRoad splines have more than 65536 points");
+    // Junctions: road ends, then points two roads share (a road end on another road's point, or
+    // two roads' points within the snap distance).
+    const auto find_node = [&](Vec3 p) -> std::uint32_t {
+        for (std::uint32_t i = 0; i < net.nodes.size(); ++i)
+            if (math::length(net.nodes[i].position - p) <= kRoadSnap) return i;
+        return kNone;
+    };
+    for (const Drawn& d : drawn)
+        for (const Vec3 p : {d.pts.front(), d.pts.back()})
+            if (find_node(p) == kNone) net.add_node(p);
+    for (std::size_t a = 0; a < drawn.size(); ++a)
+        for (std::size_t i = 1; i + 1 < drawn[a].pts.size(); ++i) {
+            const Vec3 p = drawn[a].pts[i];
+            if (find_node(p) != kNone) continue;
+            for (std::size_t b = a + 1; b < drawn.size(); ++b) {
+                const auto& q = drawn[b].pts;
+                if (std::any_of(q.begin() + 1, q.end() - 1, [&](Vec3 x) { return math::length(x - p) <= kRoadSnap; })) {
+                    net.add_node(p);
+                    break;
+                }
+            }
+        }
+    std::vector<Entity> source; // per road: the spline it was cut from
+    // Roads: each spline cut at every point on a junction; a piece that would start and end at
+    // the same junction (a loop) gets one more junction at its middle point.
+    for (const Drawn& d : drawn) {
+        const auto& rc = *w.get<TrafficRoadComponent>(d.e);
+        Road base;
+        base.lanes = rc.lanes;
+        base.lanes_back = rc.lanes_back;
+        base.speed_limit = rc.speed_limit;
+        base.lane_width = rc.lane_width;
+        const auto emit = [&](std::uint32_t from, std::uint32_t to, std::vector<Vec3> shape) {
+            if (from == to) {
+                if (shape.empty()) return false;
+                const std::size_t mid = shape.size() / 2;
+                const std::uint32_t m = net.add_node(shape[mid]);
+                Road r1 = base, r2 = base;
+                r1.a = from;
+                r1.b = m;
+                r1.shape.assign(shape.begin(), shape.begin() + static_cast<std::ptrdiff_t>(mid));
+                r2.a = m;
+                r2.b = to;
+                r2.shape.assign(shape.begin() + static_cast<std::ptrdiff_t>(mid) + 1, shape.end());
+                net.add_road(r1);
+                net.add_road(r2);
+                source.insert(source.end(), 2, d.e);
+                return true;
+            }
+            Road r = base;
+            r.a = from;
+            r.b = to;
+            r.shape = std::move(shape);
+            net.add_road(r);
+            source.push_back(d.e);
+            return true;
+        };
+        std::uint32_t from = find_node(d.pts.front());
+        std::vector<Vec3> shape;
+        for (std::size_t i = 1; i < d.pts.size(); ++i) {
+            const std::uint32_t at = find_node(d.pts[i]);
+            if (at == kNone) {
+                shape.push_back(d.pts[i]);
+                continue;
+            }
+            if (at == from && shape.empty()) continue; // a point next to its own junction
+            if (!emit(from, at, std::move(shape))) return make_error(ErrorCode::InvalidArgument, label(d.e) + " starts and ends at one junction");
+            shape.clear();
+            from = at;
+        }
+    }
+    // Problems are reported against the road entity they came from ("road N ..." -> its spline).
+    const std::vector<std::string> problems = validate(net);
+    if (!problems.empty()) {
+        const std::string& first = problems.front();
+        constexpr std::string_view prefix = "road ";
+        std::size_t index = 0;
+        if (first.starts_with(prefix)) {
+            const char* begin = first.data() + prefix.size();
+            const auto [end, ec] = std::from_chars(begin, first.data() + first.size(), index);
+            if (ec == std::errc{} && index < source.size())
+                return make_error(ErrorCode::InvalidArgument, label(source[index]) + std::string(end, first.data() + first.size()));
+        }
+        return make_error(ErrorCode::InvalidArgument, "TrafficRoad splines: " + first);
+    }
+    return net;
+}
+
+Result<RoadNetwork> authored_road_network(const scene::Scene& scene, Entity owner, const TrafficNetworkComponent& c,
+                                          const NetworkLoader& loader) {
+    if (c.network.empty() && has_spline_roads(scene, owner)) return spline_road_network(scene, owner);
+    return authored_road_network(c, loader);
+}
+
 LaneGraphSettings authored_lane_settings(const TrafficNetworkComponent& c) {
     LaneGraphSettings settings;
     settings.left_hand = c.left_hand;
@@ -2299,7 +2460,7 @@ bool build_authored_network(scene::Scene& scene, const NetworkLoader& loader) {
     });
     if (!net_c) return true;
     net_c->built = true;
-    auto net = authored_road_network(*net_c, loader);
+    auto net = authored_road_network(scene, owner, *net_c, loader);
     if (!net) {
         GAMUT_LOG_WARN("traffic", "{}", net.error().message);
         return false;
@@ -2309,8 +2470,13 @@ bool build_authored_network(scene::Scene& scene, const NetworkLoader& loader) {
     set_traffic_graph(scene, std::make_shared<LaneGraph>(build_lane_graph(*net, settings)), owner);
     traffic_world(scene).brake_for_bodies = net_c->brake_for_bodies;
     // Copy the template before spawning so the agents become its siblings' children (not its).
-    const std::vector<Entity> kids = scene.children(owner);
-    const Entity templ = kids.empty() ? Entity{} : kids.front();
+    // The vehicle template is the first child that is not a road (ADR-1710).
+    Entity templ{};
+    for (const Entity k : scene.children(owner))
+        if (!w.get<TrafficRoadComponent>(k)) {
+            templ = k;
+            break;
+        }
     const std::vector<Entity> cars = spawn_traffic(scene, vehicles, seed, owner);
     if (templ != Entity{}) {
         for (const Entity car : cars) {

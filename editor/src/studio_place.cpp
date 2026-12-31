@@ -148,6 +148,8 @@ void Editor::draw_place_panel() {
         {PlaceGroup::World, "City", "A procedural city block layout", kit::Icon::Cube, c_world, with_component("City", "City")},
         {PlaceGroup::World, "Traffic Network", "Roads and lanes that traffic drives along", kit::Icon::Graph, c_world,
          with_component("Traffic Network", "TrafficNetwork")},
+        {PlaceGroup::World, "Traffic Road", "A road you draw by moving its spline points; ends that meet make junctions", kit::Icon::Graph,
+         c_world, [this] { (void)create_traffic_road(); }},
         {PlaceGroup::World, "Nav Mesh Surface", "Where AI characters can walk", kit::Icon::Tree, c_world,
          with_component("Nav Mesh", "NavMeshSurface")},
         {PlaceGroup::World, "Streaming Source", "Loads world cells around this object", kit::Icon::Network, c_world,

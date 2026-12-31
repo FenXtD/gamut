@@ -10,6 +10,7 @@
 #include "gamut/animation/animation.hpp"
 #include "gamut/gameplay/capture.hpp"
 #include "gamut/editor/undo.hpp"
+#include "gamut/gameplay/spline.hpp"
 #include "gamut/traffic/traffic.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/core/json.hpp"
@@ -2400,6 +2401,59 @@ TEST_CASE("editor: vertex snapping puts the dragged pivot on another object's ve
     ed.set_show_traffic(true);
     h.frames(1);
     CHECK(ed.show_traffic());
+}
+
+TEST_CASE("editor: Place > Traffic Road draws a road the lane preview follows, in one undo step (ADR-1710)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Roads", "Roads", "3d").ok());
+    editor::Editor& ed = *h.ed;
+    Scene& s = ed.edit_scene();
+    ed.camera().target = {10, 0, 0};
+    const std::size_t depth = ed.undo_stack().size();
+    // No network yet: one is made at the camera focus, with the road below it.
+    const Entity road = ed.create_traffic_road();
+    REQUIRE_FALSE(road.is_null());
+    const Uuid road_id = s.uuid(road);
+    const Entity net = s.parent(road);
+    REQUIRE_FALSE(net.is_null());
+    REQUIRE(s.world().get<traffic::TrafficNetworkComponent>(net) != nullptr);
+    REQUIRE(s.world().get<traffic::TrafficRoadComponent>(road) != nullptr);
+    const auto* sp = s.world().get<gameplay::SplineComponent>(road);
+    REQUIRE(sp != nullptr);
+    REQUIRE(sp->points.size() == 3);
+    const std::vector<math::Vec3> drawn = sp->points; // the pointer moves when more roads are added
+    CHECK(math::length(drawn.back() - drawn.front()) == doctest::Approx(80.0f).epsilon(0.01));
+    CHECK(ed.undo_stack().size() == depth + 1);
+    CHECK(ed.selection() == std::vector<Uuid>{road_id});
+    // The lane preview is the drawn road: two lanes along it, none of the default grid's.
+    const auto lines = ed.traffic_overlay_lines();
+    REQUIRE_FALSE(lines.empty());
+    float lo = 1e9f, hi = -1e9f;
+    for (const auto& l : lines) {
+        lo = std::min({lo, l.a.x, l.b.x, l.a.z, l.b.z});
+        hi = std::max({hi, l.a.x, l.b.x, l.a.z, l.b.z});
+    }
+    CHECK(hi - lo < 100.0f);
+    // A second road with the first selected joins the same network; moving its end onto the
+    // first road's middle point makes a junction the preview shows.
+    const Entity cross = ed.create_traffic_road();
+    const Uuid cross_id = s.uuid(cross);
+    CHECK(s.parent(cross) == net);
+    auto& cp = s.world().get<gameplay::SplineComponent>(cross)->points;
+    const math::Vec3 mid = drawn[1];
+    const math::Vec3 side = math::cross(drawn.back() - drawn.front(), math::Vec3{0, 1, 0}) * (1.0f / 80.0f);
+    cp = {mid, mid + side * 40.0f, mid + side * 80.0f};
+    const std::size_t before = lines.size();
+    CHECK(ed.traffic_overlay_lines().size() > before);
+    // Undo removes the second road, then the first with its network.
+    ed.undo();
+    CHECK(s.find(cross_id).is_null());
+    CHECK_FALSE(s.find(road_id).is_null());
+    ed.undo();
+    CHECK(s.find(road_id).is_null());
+    CHECK(s.world().count<traffic::TrafficNetworkComponent>() == 0);
 }
 
 TEST_CASE("editor: transform gizmo moves, rotates and scales the selection with undo, snapping and cancel") {

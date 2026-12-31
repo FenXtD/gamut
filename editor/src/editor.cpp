@@ -793,6 +793,54 @@ Entity Editor::create_entity(Primitive kind, Entity parent) {
     return e;
 }
 
+Entity Editor::create_traffic_road() {
+    Scene& s = active_scene();
+    auto& w = s.world();
+    traffic::register_components();
+    // The network: the selection's own or an ancestor's, else the scene's first, else a new one.
+    Entity net{};
+    if (!selection_.empty())
+        for (Entity e = s.find(selection_.front()); !e.is_null() && net.is_null(); e = s.parent(e))
+            if (w.get<traffic::TrafficNetworkComponent>(e)) net = e;
+    if (net.is_null())
+        w.each<traffic::TrafficNetworkComponent>([&](Entity e, const traffic::TrafficNetworkComponent&) {
+            if (net.is_null()) net = e;
+        });
+    std::vector<Uuid> created;
+    if (net.is_null()) {
+        net = s.create("Traffic Network");
+        w.get<Transform>(net)->position = camera_.target;
+        w.add<traffic::TrafficNetworkComponent>(net);
+        created.push_back(s.uuid(net));
+    }
+    const Entity road = s.create("Road", net);
+    // Placed at the camera focus, in the network's space, heading away from the camera.
+    s.update_transforms();
+    const math::Mat4 to_net = math::inverse(s.world_matrix(net));
+    math::Vec3 ahead = camera_.target - camera_.camera3d().position;
+    ahead.y = 0;
+    const float len = math::length(ahead);
+    ahead = len > 1e-3f ? ahead * (1.0f / len) : math::Vec3{0, 0, -1};
+    gameplay::SplineComponent sp;
+    sp.points.clear();
+    for (const float d : {-40.0f, 0.0f, 40.0f}) {
+        math::Vec3 p = to_net.transform_point(camera_.target + ahead * d);
+        p.y = 0;
+        sp.points.push_back(p);
+    }
+    w.add<gameplay::SplineComponent>(road, sp);
+    w.add<traffic::TrafficRoadComponent>(road);
+    s.update_transforms();
+    created.push_back(s.uuid(road));
+    if (play_state_ == PlayState::Editing) {
+        auto after = capture(*scene_, created);
+        undo_.push({"Create Traffic Road", absent(after), std::move(after)});
+        update_title();
+    }
+    selection_ = {s.uuid(road)};
+    return road;
+}
+
 void Editor::prune_selection() {
     Scene& s = active_scene();
     std::erase_if(selection_, [&](const Uuid& u) { return s.find(u).is_null(); });
@@ -2647,8 +2695,13 @@ const std::vector<navigation::DebugLine>& Editor::traffic_overlay_lines() {
         for (TrafficPreview& old : traffic_previews_)
             if (old.entity == id->uuid) p = std::move(old);
         p.entity = id->uuid;
-        const std::string fields = std::format("{}|{}|{}|{}|{}|{}|{}|{}", c.network, c.columns, c.rows, c.block, c.lanes,
-                                               c.speed_limit, c.left_hand, c.green);
+        std::string fields = std::format("{}|{}|{}|{}|{}|{}|{}|{}", c.network, c.columns, c.rows, c.block, c.lanes,
+                                         c.speed_limit, c.left_hand, c.green);
+        // Roads drawn as splines (ADR-1710): rebuild when any of them moves or changes.
+        if (c.network.empty() && traffic::has_spline_roads(s, e)) {
+            const auto net = traffic::spline_road_network(s, e);
+            fields += net ? json::stringify(traffic::road_network_to_json(*net), false) : net.error().message;
+        }
         std::string text;
         const bool reread = !c.network.empty() && (p.frames-- <= 0 || fields != p.fields);
         if (reread) {
@@ -2660,7 +2713,7 @@ const std::vector<navigation::DebugLine>& Editor::traffic_overlay_lines() {
             p.fields = fields;
             p.network = text;
             p.graph.reset();
-            auto net = traffic::authored_road_network(c, loader);
+            auto net = traffic::authored_road_network(s, e, c, loader);
             if (net) {
                 p.error.clear();
                 p.graph = std::make_shared<const traffic::LaneGraph>(traffic::build_lane_graph(*net, traffic::authored_lane_settings(c)));

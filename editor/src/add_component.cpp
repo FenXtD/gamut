@@ -107,6 +107,7 @@ constexpr Blurb kBlurbs[] = {
     {"TrafficAgent", "A car that drives the traffic network's lanes"},
     {"TrafficNetwork", "Roads, traffic lights and cars that drive them"},
     {"TrafficObstacle", "Traffic cars brake for this, like the player's car"},
+    {"TrafficRoad", "Makes this entity's spline a road of the Traffic Network above it"},
     {"UiButton", "A button players can click or tap"},
     {"UiCanvas", "The root of an on-screen interface"},
     {"UiImage", "An image in the interface"},

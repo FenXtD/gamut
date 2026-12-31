@@ -502,7 +502,7 @@ void update_traffic(scene::Scene& scene, float dt);
 // hidden (its meshes are made invisible). The template's local transform is kept as each copy's
 // offset from its car, so author it at the origin. The graph is in this entity's local space.
 struct TrafficNetworkComponent {
-    std::string network;          // .vroads asset; empty = grid
+    std::string network;          // .vroads asset; empty = TrafficRoad splines below it, else a grid
     std::uint32_t columns{4}, rows{4};
     float block{80.0f};           // m between grid intersections
     std::uint32_t lanes{1};       // grid lanes each way
@@ -520,6 +520,26 @@ struct TrafficNetworkComponent {
     bool built{false};            // runtime: set once the network is active
 };
 
+// A road drawn as a spline (ADR-1710): put it on an entity with a Spline component below a
+// TrafficNetwork whose `network` is empty, and the network is built from these roads instead of
+// a grid. The road runs through the spline's points (a closed spline is a loop); road ends that
+// meet within `kRoadSnap` metres share a junction, and so does a road end on another road's
+// point, or two roads' points that meet. Serialized as "TrafficRoad".
+struct TrafficRoadComponent {
+    std::uint32_t lanes{1};      // lanes along the spline's direction (first point to last)
+    std::uint32_t lanes_back{1}; // lanes the other way; 0 = one-way
+    float speed_limit{13.9f};    // m/s
+    float lane_width{3.5f};      // m
+    bool enabled{true};
+};
+inline constexpr float kRoadSnap = 3.0f;
+
+// The road network the TrafficRoad splines below `owner` describe, in `owner`'s local space, or
+// an error naming the road entity that is wrong. No roads: an empty network.
+[[nodiscard]] Result<RoadNetwork> spline_road_network(const scene::Scene& scene, Entity owner);
+// Whether any enabled TrafficRoad spline is below `owner`.
+[[nodiscard]] bool has_spline_roads(const scene::Scene& scene, Entity owner);
+
 using NetworkLoader = std::function<Result<std::string>(std::string_view path)>;
 // Reads .vroads files relative to an assets folder (paths are sanitized).
 [[nodiscard]] NetworkLoader directory_loader(std::filesystem::path assets_root);
@@ -528,6 +548,10 @@ using NetworkLoader = std::function<Result<std::string>(std::string_view path)>;
 // its grid) and the lane graph settings it asks for. build_authored_network uses these, and
 // a tool can build the same graph before Play (ADR-1436).
 [[nodiscard]] Result<RoadNetwork> authored_road_network(const TrafficNetworkComponent& c, const NetworkLoader& loader);
+// The same for the TrafficNetwork on `owner`: with an empty `network` and TrafficRoad splines
+// below it (ADR-1710), the network of those roads.
+[[nodiscard]] Result<RoadNetwork> authored_road_network(const scene::Scene& scene, Entity owner, const TrafficNetworkComponent& c,
+                                                      const NetworkLoader& loader);
 [[nodiscard]] LaneGraphSettings authored_lane_settings(const TrafficNetworkComponent& c);
 
 // Builds the scene's network from its first TrafficNetworkComponent if one is waiting (what the
