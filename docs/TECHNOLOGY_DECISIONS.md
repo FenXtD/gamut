@@ -18807,7 +18807,7 @@ All 124 `gamut_groom_tests` cases pass.
 **Alternatives considered:** Friction applied as a position-level coupling (moving each point toward the local mean displacement) would make rods stick into bundles. It changes the rods' statics, so styled hair would no longer be the equilibrium of ADR-1912. A separate rod-to-rod contact solve, as in research rod solvers, is the eventual answer for self-collision but costs a broad phase per substep.
 
 **Evidence:** tests/groom/groom_rod_tests.cpp, on the default scalp with the procedural head's field:
-- Volume: in 6 m/s steady wind with gravity sag, the 1 cm packing rises to x1.138 of rest without volume and x1.107 with `volume = 1` (a 23% smaller excess), with stretch at most 2.0% and every point slower than 2.2 mm/s after 4 s.
+- Volume: in 6 m/s steady wind with gravity sag, the 1 cm packing rises to x1.138 of rest without volume and x1.107 with `volume = 1` (a 23% smaller excess), with stretch at most 2.0% and every point slower than 2.2 mm/s after 4 s. (Since ADR-2311 raised the default front hairline: x1.134 and x1.113, a 15% smaller excess, with stretch at most 1.4%.)
 - Gusts: per-guide gusts and eddies (RMS 0.5) move points up to 10.0 and 8.0 mm from the steady-wind pose after 1 s, deterministically.
 - Friction: in a fully gusting 5 m/s wind, `hair_friction = 1` lowers the neighbouring tips' relative speed from 0.01398 to 0.01382 m/s (1.1%) and the tip speed from 0.01066 to 0.01056 m/s. At real hair stiffness the rods answer gusts quasi-statically, so smoothing their velocities changes little; it only takes motion out.
 
@@ -19435,6 +19435,20 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Alternatives considered.** Storing the points in the component (long arrays in every scene file and inspector; a file can be shared by every character on that head). Picking landmarks automatically (left to the MIMIC conform).
 
 **Consequences.** In the new test, a groom on a 32-segment 11 cm head fitted onto a 20-segment 13 cm head through 26 landmarks keeps its tips' lift within 8.8 mm on average, against 26.3 mm when bound by the roots. Not covered yet: picking landmarks in the viewport and reloading the file when it changes.
+
+### ADR-2311: All seven hair regions on one head, and a higher default front hairline
+
+**Status:** Accepted (2026-12-31). Extends ADR-0370 (Groom component regions).
+
+**Context.** The region masks were tested one by one, and the component groom with six regions at a time, but no test grew every region together on one head and checked that each lands where it belongs. The "all-region proof on a head" was the last planned item of the runtime list. Writing it showed a real defect: on the procedural head the scalp's hairline sat about 1 cm above the brow roots at the middle of the forehead (direction y = 0.35 from the head centre), so scalp roots grew between the brows. Real foreheads are 5 to 6 cm high.
+
+**Decision.**
+- A test grows scalp, eyebrows, eyelashes, moustache, beard, sideburns and body on one head (17 169 strands at a quarter density). It checks each layer's mean root direction (scalp up, brows and lashes forward at eye height, moustache and beard below, sideburns at the sides), that its mean guide length is within 0.4 to 1.3 of its preset, and that no scalp root comes within 5 mm of a brow, lash or moustache root.
+- The scalp hairline gets `0.15 * smooth01(0.75, 0.95, z)` more height at the front only, so the temples and nape are unchanged. The nearest scalp root to a face root moves from 1.2 mm to 6.3 mm, at the brow tail by the temple.
+
+**Alternatives considered.** Cutting brow-height roots out of the scalp with the brow mask (the hairline would still be too low between the brows). Raising the whole hairline (bares the temples, which already sit right).
+
+**Consequences.** The default groom has a forehead. The rod volume test of ADR-1913 loses margin (volume now takes 15% off the wind packing instead of 23%, since fewer roots stand on the forehead), so its check is now "a tenth or more". Mesh heads are unchanged: they read the scalp from a cranium fit (ADR-1504).
 
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 

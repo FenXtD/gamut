@@ -220,7 +220,7 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Low tiers at runtime: clump strands chosen by screen size (ADR-1924) | done |
 | Opacity-preserving strand thinning and area-matched clump strands (ADR-1926) | done |
 | Card meshes (alpha-tested, atlas) drawn as the lowest runtime tier | done (ADR-2308) |
-| All-region proof on a head: scalp, brows, lashes, moustache, beard, sideburns, body | planned |
+| All-region proof on a head: scalp, brows, lashes, moustache, beard, sideburns, body (ADR-2311) | done |
 | Skin binding: grow on the character mesh, roots follow skinned triangles | done |
 | Studio Hair panel: looks, regions, colours, shape, sim and shading controls, per-region cost and warnings | done |
 | Layers from authored curves; MIMIC Human hair locks as engine guides | done |

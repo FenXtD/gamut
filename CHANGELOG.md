@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: the procedural head's scalp hairline is higher at the front, so scalp hair no longer grows down to the eyebrows; a new test grows all seven regions on one head and checks where each lands (ADR-2311).
 - Groom: the Groom component's new `landmarks` field names a JSON file of landmark pairs, so a groom authored on a `source_head` of another topology is fitted to the character instead of only re-rooted. `groom::parse_landmarks` reads the file and `gamut groom-fit --landmarks` uses it too (ADR-2310).
 - Groom: `gamut groom-fit G.vgroom --source A.obj --target B.obj --out F.vgroom` fits a groom authored on one head onto another, with `--landmarks` pairs for heads of different topology (ADR-2309).
 - Docs: `docs/ENGINE_AUDIT.md` scores 39 areas of Gamut against Godot 4, Unity 6 and Unreal Engine 5 from 0 to 5, with cited competitor documentation, a chart and the order of work from the largest gap down; `tools/audit/engine_audit.py` renders it from `docs/engine_audit.json` and the docs lint checks it is current (ADR-2417).

@@ -1092,8 +1092,10 @@ std::vector<float> region_mask(const Surface& surface, Region region, const Sphe
         float m = 0;
         switch (region) {
         case Region::Scalp: {
-            // Hairline: high over the forehead, dropping past the temples to the nape.
-            const float h = -0.35f + 0.7f * smooth01(-0.2f, 0.85f, z);
+            // Hairline: high over the forehead, dropping past the temples to the nape. The front
+            // rises a further 0.15 so the forehead stays bare above the brows (ADR-2311: it used
+            // to reach 1 cm from the brow roots).
+            const float h = -0.35f + 0.7f * smooth01(-0.2f, 0.85f, z) + 0.15f * smooth01(0.75f, 0.95f, z);
             m = smooth01(h - 0.04f, h + 0.06f, y) * (1.0f - smooth01(0.55f, 0.8f, z) * smooth01(0.0f, -0.1f, y - 0.3f));
             break;
         }

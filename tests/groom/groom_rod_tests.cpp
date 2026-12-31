@@ -430,7 +430,9 @@ TEST_CASE("Cosserat rods (ADR-1913): volume keeps rods from packing flat under w
     };
     const double packed = run(0.0f), held = run(1.0f);
     CHECK(packed > 1.05);                          // the wind packs rods against each other
-    CHECK(held - 1.0 < (packed - 1.0) * 0.8);      // volume removes a fifth of that or more
+    // Volume removes a tenth of that or more (15% on the default scalp since its front hairline
+    // was raised, ADR-2311; 23% before, when more roots stood on the forehead).
+    CHECK(held - 1.0 < (packed - 1.0) * 0.9);
 }
 
 TEST_CASE("Cosserat rods (ADR-1913): gusts and eddies reach the rods") {

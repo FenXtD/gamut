@@ -354,3 +354,54 @@ TEST_CASE("groom component: authored .vgroom grooms bind to the component's surf
             for (Vec3& p : gd.points) p = gd.points[0];
     CHECK_FALSE(bind_authored_groom(a, tiny).ok());
 }
+
+// ADR-2311: every region together on one head, each where it belongs and sized like its preset.
+TEST_CASE("groom component: all seven regions on one head (ADR-2311)") {
+    GroomComponent c;
+    c.regions = "scalp, eyebrows, eyelashes, moustache, beard, sideburns, body";
+    c.density_scale = 0.25f;
+    const Groom g = build_component_groom(c);
+    REQUIRE(g.layers.size() == 7);
+    CHECK(validate(g));
+    std::size_t strands = 0;
+    for (const Layer& l : g.layers) {
+        INFO(l.name);
+        REQUIRE(!l.guides.empty());
+        CHECK(!l.strands.empty());
+        strands += l.strands.size();
+        // Mean root direction from the head centre (the face looks down +Z).
+        Vec3 dir{};
+        double len = 0, side = 0;
+        for (const Guide& gd : l.guides) {
+            dir = dir + math::normalize(gd.root);
+            side += std::abs(math::normalize(gd.root).x);
+            for (std::size_t k = 1; k < gd.points.size(); ++k) len += math::length(gd.points[k] - gd.points[k - 1]);
+        }
+        dir = dir * (1.0f / static_cast<float>(l.guides.size()));
+        len /= static_cast<double>(l.guides.size());
+        side /= static_cast<double>(l.guides.size());
+        MESSAGE(l.name << ": " << l.guides.size() << " guides, " << l.strands.size() << " strands, mean root dir (" << dir.x << ", "
+                       << dir.y << ", " << dir.z << "), mean guide length " << len * 1000.0 << " mm, preset "
+                       << l.style.length * 1000.0f << " mm");
+        CHECK(len > l.style.length * 0.4);
+        CHECK(len < l.style.length * 1.3);
+        switch (l.region) {
+        case Region::Scalp: CHECK(dir.y > 0.3f); CHECK(dir.z < 0.2f); break;
+        case Region::Eyebrows: CHECK(dir.z > 0.6f); CHECK(dir.y > 0.05f); break;
+        case Region::Eyelashes: CHECK(dir.z > 0.7f); CHECK(std::abs(dir.y) < 0.3f); break;
+        case Region::Moustache: CHECK(dir.z > 0.6f); CHECK(dir.y < -0.1f); break;
+        case Region::Beard: CHECK(dir.y < -0.2f); CHECK(dir.z > 0.2f); break;
+        case Region::Sideburns: CHECK(side > 0.7); CHECK(std::abs(dir.z) < 0.6f); break;
+        case Region::Body: break; // the whole head surface here
+        case Region::Custom: FAIL("no custom layer was asked for"); break;
+        }
+    }
+    MESSAGE(strands << " strands in all");
+    // The scalp stays off the face: no scalp root is nearer than 5 mm to a brow, lash or moustache root.
+    float nearest = 1e9f;
+    for (const Guide& a : g.layers[0].guides)
+        for (std::size_t li = 1; li <= 3; ++li)
+            for (const Guide& b : g.layers[li].guides) nearest = std::min(nearest, math::length(a.root - b.root));
+    MESSAGE("nearest scalp root to a face root: " << nearest * 1000.0f << " mm");
+    CHECK(nearest > 0.005f); // 1.2 mm before ADR-2311
+}
