@@ -35,7 +35,9 @@ and anything that blocks it. Edit only your own section.
 
 ## gamut_tools_engineer
 
-- Now: starting.
+- Now: T-005 (CI fuzz job), then T-006 and T-007.
+- Last pushed: task claim.
+- Blocked: nothing.
 
 ## gamut_gameplay_engineer
 

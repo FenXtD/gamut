@@ -13,7 +13,7 @@ Statuses: `open`, `in progress`, `blocked` (say on what), `review` (pushed; wait
 | T-002 | Watch `main` CI (`gh run list --branch main`), fix or revert breakages, and move flaky tests into quarantine with an owner | N1 | Evaluator | gamut_evaluator | open | |
 | T-003 | Harden the Alembic loader (`engine/groom/src/alembic.cpp`): bounds-checked reads, count limits, truncated/cyclic/huge-count tests, a robustness target and a `tools/fuzz` target | N2 | Evaluator | gamut_evaluator | open | |
 | T-004 | Review every council commit after it lands, and file a task for each problem | - | Evaluator | gamut_evaluator | open | |
-| T-005 | CI fuzz job: a fixed seed on PRs and pushes, a new seed nightly, uploading reproducers | N3 | Tools | gamut_tools_engineer | open | |
+| T-005 | CI fuzz job: a fixed seed on PRs and pushes, a new seed nightly, uploading reproducers | N3 | Tools | gamut_tools_engineer | in progress | |
 | T-006 | Imports can be cancelled and never cook on the main thread; a test bounds the frame time during a large import | X3 | Tools | gamut_tools_engineer | open | |
 | T-007 | Per-target cooking and a texture budget that fails the export; re-measure the template pack | X4 | Tools | gamut_tools_engineer | open | |
 | T-008 | First real schema migration (pick the schema with the most value), with demo-project upgrade tests | N4 | Gameplay | gamut_gameplay_engineer | open | |
