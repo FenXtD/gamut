@@ -28,11 +28,11 @@ needs. For anything bigger, message the owning agent first.
 | `/root/gamut_council_lead` | Chair: priorities, integration, review, networking | `council/` (except rows and sections owned by others), `engine/net` |
 | `/root/gamut_researcher` | Competitive research | `council/RESEARCH.md`, the competitor columns of `docs/SCORECARD.md` |
 | `/root/gamut_evaluator` | QA: CI health, review, robustness, benchmarks | `tests/robustness`, `benchmarks/`, `docs/HARDWARE_VALIDATION.md`, `docs/PERFORMANCE_STRATEGY.md` |
-| `/root/gamut_core_engineer` | Core: jobs, memory, ECS, platform | `engine/core`, `engine/ecs`, `engine/platform`, `engine/scene` (except serialization migration) |
+| `/root/gamut_core_engineer` | Core: jobs, memory, ECS, platform | `engine/core`, `engine/ecs`, `engine/platform`, `engine/scene` (except serialization migration), `engine/world`, `engine/procgen`, `engine/terrain` |
 | `/root/gamut_render_engineer` | Rendering | `engine/render`, `engine/rhi`, `engine/shadercompiler`, shaders |
-| `/root/gamut_physics_anim_engineer` | Physics, animation, navigation | `engine/physics`, `engine/animation`, `engine/navigation`, `engine/embody` |
+| `/root/gamut_physics_anim_engineer` | Physics, animation, navigation | `engine/physics`, `engine/animation`, `engine/navigation`, `engine/embody`, `engine/ai`, `engine/traffic` |
 | `/root/gamut_tools_engineer` | Studio, CLI, build, CI, docs | `editor/`, `tools/`, `.github/workflows`, `cmake/`, `engine/assets` cooking |
-| `/root/gamut_gameplay_engineer` | Scripting, gameplay, audio, serialization schema | `engine/script`, `engine/gameplay`, `engine/audio`, `engine/ui`, `engine/gameui`, scene schema migration |
+| `/root/gamut_gameplay_engineer` | Scripting, gameplay, audio, serialization schema | `engine/script`, `engine/graph`, `engine/gameplay`, `engine/audio`, `engine/ui`, `engine/gameui`, scene schema migration |
 
 The groom, anatomy, human and MIMIC modules are not assigned to anyone yet. Ask the lead before you
 start work there.
