@@ -5,6 +5,7 @@
 // `bind_joint` and its children, with every root bound to its triangle so the hair follows the
 // skin (jaw, brows, neck) instead of one head transform.
 #pragma once
+#include "gamut/core/hash.hpp"
 #include "gamut/core/math.hpp"
 #include "gamut/groom/groom.hpp"
 #include "gamut/groom/rig.hpp"
@@ -16,6 +17,8 @@
 #include <vector>
 
 namespace gamut::groom {
+
+struct FitReport;
 
 enum class GroomSurface : std::uint8_t { Head, Mesh };
 
@@ -37,6 +40,12 @@ struct GroomComponent {
     // their roots; regions, seed, length_scale and curl are then unused, while density_scale,
     // width_scale and the colours still apply. Empty: grow `regions`.
     std::string asset;
+    // ADR-2306: the model the `asset` was authored on (surface Mesh). Its triangles skinned to
+    // `bind_joint` are the source head, and the groom is fitted onto this entity's head with
+    // fit_groom (ADR-2305), so its volume follows the new head's shape instead of only re-rooting.
+    // Nil: bind by the roots alone.
+    Uuid source_head{};
+    std::uint32_t source_head_mesh{0}; // mesh index within `source_head`
     std::uint32_t seed{1};
     float head_radius{0.11f};    // metres, of the procedural head the groom grows on (surface Head)
     std::string bind_joint{"Head"}; // surface Mesh: grow on triangles skinned to this joint (and its children)
@@ -135,6 +144,11 @@ void register_components();
 // component's density_scale, width_scale and colours applied. Layers that cannot bind (no guide
 // usable) are skipped with a warning; an error when none binds.
 [[nodiscard]] Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored, const Surface& surface);
+// ADR-2306: the same after fitting `authored` from `source` (the head it was authored on) onto
+// `surface` with fit_groom (ADR-2305). Heads of different topology have no landmarks here, so
+// they bind by the roots alone, with a warning; `report` receives the fit.
+[[nodiscard]] Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored, const Surface& surface,
+                                                const Surface& source, FitReport* report = nullptr);
 // The same on make_head_surface(head_radius), for surface Head.
 [[nodiscard]] Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored);
 // A .vgroom document's text parsed into a Groom (from_json), with the JSON limits raised for

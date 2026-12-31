@@ -195,3 +195,42 @@ TEST_CASE("groom fit: the space map is exact at its centres and affine maps are 
     CHECK(dx.x == doctest::Approx(2.0f).epsilon(1e-3));
     CHECK(dy.y == doctest::Approx(-1.0f).epsilon(1e-3));
 }
+
+TEST_CASE("groom component: a groom fitted from its source head keeps its lift on a reshaped head (ADR-2306)") {
+    const Groom g = scalp_groom();
+    const Surface source = make_head_surface(0.11f);
+    Surface target = source;
+    for (Vec3& p : target.positions) p = {p.x * 1.18f, p.y * 0.94f, p.z * 1.06f};
+    target.normals.clear();
+    // How far each guide's tip stands off its head, on the source and after binding.
+    const auto lifts = [](const Groom& gr, const Surface& s) {
+        std::vector<float> out;
+        for (const Guide& gd : gr.layers[0].guides) out.push_back(to_surface(s, gd.points.back()));
+        return out;
+    };
+    const std::vector<float> want = lifts(g, source);
+    FitReport rep;
+    auto fitted = bind_authored_groom(GroomComponent{}, g, target, source, &rep);
+    REQUIRE(fitted.ok());
+    CHECK(rep.same_topology);
+    auto rooted = bind_authored_groom(GroomComponent{}, g, target);
+    REQUIRE(rooted.ok());
+    REQUIRE(fitted->layers[0].guides.size() == want.size());
+    REQUIRE(rooted->layers[0].guides.size() == want.size());
+    const std::vector<float> got = lifts(*fitted, target), plain = lifts(*rooted, target);
+    double err_fit = 0, err_plain = 0;
+    for (std::size_t i = 0; i < want.size(); ++i) {
+        err_fit += std::abs(got[i] - want[i]);
+        err_plain += std::abs(plain[i] - want[i]);
+    }
+    err_fit /= static_cast<double>(want.size());
+    err_plain /= static_cast<double>(want.size());
+    MESSAGE("mean tip lift error: fitted " << err_fit * 1000.0 << " mm, roots only " << err_plain * 1000.0 << " mm");
+    CHECK(err_fit < 0.5 * err_plain);
+    CHECK(fitted->layers[0].authored.points.size() == g.layers[0].authored.points.size());
+    for (const Guide& gd : fitted->layers[0].guides) CHECK(to_surface(target, gd.points.front()) < 1e-4f);
+    // Another topology has no landmarks here: the groom binds by its roots.
+    auto other = bind_authored_groom(GroomComponent{}, g, target, make_head_surface(0.11f, 20));
+    REQUIRE(other.ok());
+    CHECK(other->layers[0].guides.size() == want.size());
+}

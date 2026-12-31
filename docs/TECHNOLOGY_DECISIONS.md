@@ -19359,6 +19359,22 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 
 **Consequences.** One groom can be carried onto any head of the same topology, or onto another mesh through landmarks. In the tests a rigid move is reproduced to 2.2 um, root lift is kept to 0.01 um on a reshaped head, roots land within 0.02 um of a remeshed target, and lengths are kept to 0.00004 %. Not covered yet: a Groom component or Studio field naming the source mesh, so fitting is a library call (`gamut/groom/fit.hpp`), and automatic landmarks for heads of different topology.
 
+### ADR-2306: A Groom component fits its authored groom from a named source head
+
+**Status:** Accepted (2026-12-31). Uses ADR-2305 (groom fitting) and ADR-1929 (authored grooms).
+
+**Context.** `fit_groom` (ADR-2305) was a library call. A character drawing an authored `.vgroom` still bound it by moving each root to the nearest point of its own mesh, so a groom made on one head sat too close or too far off a wider or narrower skull. Unreal's groom binding asset names the source skeletal mesh a groom was made on and the target it is drawn on (<https://dev.epicgames.com/documentation/unreal-engine/using-alembic-for-grooms-in-unreal-engine>).
+
+**Decision.**
+- `GroomComponent` gains `source_head` (a model asset, nil by default) and `source_head_mesh` (its mesh index). Both are in the reflected schema, so the Studio inspector shows a model picker and Luau's `entity:set("Groom", {...})` reaches them. They are build fields: changing them refits the groom.
+- On surface `mesh`, the runtime selects the source head exactly like the target: the triangles of that mesh skinned to `bind_joint` and its children with at least `bind_weight` (all triangles when the mesh has no skin).
+- `bind_authored_groom(c, authored, surface, source, report)` runs `fit_groom` from the source to the target and then the usual bind (ADR-1929), so strand counts, ties, rigs and authored strands (ADR-2304) carry over as before.
+- Heads of different topology have no landmarks in the component, so they bind by the roots alone and log a warning naming both vertex counts. Surface `head` (the procedural head) ignores the field.
+
+**Alternatives considered.** Storing the source head inside the `.vgroom` (would copy a head mesh into every groom file and go stale when the head is edited). Landmark fields on the component (a list of point pairs is hard to edit in the inspector; it belongs in a later fitting tool).
+
+**Consequences.** A MetaHuman or MIMIC head groom moves onto every head of that topology with its volume following the new shape. In the new test, on a head stretched 18 %, shrunk 6 % and lengthened 6 %, the mean error of the guide tips' height off the scalp falls from 9.6 mm with roots alone to 2.7 mm, every root lies on the target and the authored strands are kept. Not covered yet: landmarks for heads of other topology in the component and Studio, and reloading when the source model changes on disk.
+
 ### ADR-2400: The script API snapshot records Luau signatures, and gamut.d.luau is typed and checked in
 
 **Status:** Accepted (2026-12-31).

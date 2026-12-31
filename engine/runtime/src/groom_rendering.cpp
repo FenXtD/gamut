@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "groom_rendering.hpp"
+#include "gamut/groom/fit.hpp"
 #include "gamut/runtime/groom_access.hpp"
 
 #include "gamut/animation/animation.hpp"
@@ -163,6 +164,42 @@ bool descends_from(const assets::CookedModel& model, std::uint32_t node, std::in
          n = model.nodes[static_cast<std::size_t>(n)].parent)
         if (n == ancestor) return true;
     return false;
+}
+
+// ADR-2306: the head a fitted groom was authored on, selected like the target: the triangles of
+// mesh `mesh_index` in `model` skinned to `bind_joint` and its children (all of them when the
+// mesh has no skin).
+Result<groom::Surface> source_head_surface(assets::AssetDatabase& db, const Uuid& model, std::uint32_t mesh_index,
+                                           std::string_view bind_joint, float bind_weight) {
+    auto geo = db.load_model_geometry(model);
+    if (!geo) return geo.error();
+    if (mesh_index >= geo->meshes.size()) return make_error(ErrorCode::InvalidArgument, "source_head_mesh out of range");
+    const render::MeshData& md = geo->meshes[mesh_index].data;
+    std::vector<Vec3> positions(md.vertices.size()), normals(md.vertices.size());
+    for (std::size_t v = 0; v < md.vertices.size(); ++v) {
+        positions[v] = md.vertices[v].position;
+        normals[v] = md.vertices[v].normal;
+    }
+    std::int32_t skin_index = -1;
+    for (const assets::ModelNode& n : geo->nodes)
+        if (n.skin >= 0 && std::find(n.meshes.begin(), n.meshes.end(), mesh_index) != n.meshes.end()) skin_index = n.skin;
+    std::vector<float> weight;
+    if (md.skinned() && skin_index >= 0 && static_cast<std::size_t>(skin_index) < geo->skins.size()) {
+        const std::int32_t node = find_node(*geo, bind_joint);
+        if (node < 0) return make_error(ErrorCode::NotFound, std::format("no joint named '{}' in the source head", bind_joint));
+        const assets::ModelSkin& skin = geo->skins[static_cast<std::size_t>(skin_index)];
+        std::vector<char> in_tree(skin.joints.size(), 0);
+        for (std::size_t j = 0; j < skin.joints.size(); ++j) in_tree[j] = descends_from(*geo, skin.joints[j], node) ? 1 : 0;
+        weight.assign(md.vertices.size(), 0.0f);
+        for (std::size_t v = 0; v < md.skin.size(); ++v)
+            for (int k = 0; k < 4; ++k) {
+                const std::uint16_t j = md.skin[v].joints[k];
+                if (j < in_tree.size() && in_tree[j]) weight[v] += md.skin[v].weights[k];
+            }
+    }
+    auto sel = groom::select_surface(positions, normals, md.indices, weight, std::clamp(bind_weight, 0.0f, 1.0f));
+    if (!sel) return sel.error();
+    return std::move(sel->surface);
 }
 
 } // namespace
@@ -493,7 +530,18 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                         }
                     }
                     if (authored) {
-                        auto g = groom::bind_authored_groom(c, *authored, ms->selection.surface);
+                        Result<groom::Groom> g = make_error(ErrorCode::InvalidArgument, "unbound");
+                        if (!c.source_head.is_nil()) {
+                            auto source = source_head_surface(*db, c.source_head, c.source_head_mesh, c.bind_joint, c.bind_weight);
+                            if (!source) return fail(std::format("source head: {}", source.error().message));
+                            groom::FitReport report;
+                            g = groom::bind_authored_groom(c, *authored, ms->selection.surface, *source, &report);
+                            if (g && report.centres)
+                                GAMUT_LOG_INFO("groom", "groom on '{}': fitted from the source head ({} centres, roots within {:.3g} mm)",
+                                               id.to_string(), report.centres, report.max_root_offset * 1000.0f);
+                        } else {
+                            g = groom::bind_authored_groom(c, *authored, ms->selection.surface);
+                        }
                         if (!g) return fail(std::format("asset '{}': {}", c.asset, g.error().message));
                         inst.groom = std::move(*g);
                         ms->rest_head = groom::fit_sphere(ms->selection.surface.positions);

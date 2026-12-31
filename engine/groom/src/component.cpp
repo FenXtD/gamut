@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/groom/component.hpp"
+#include "gamut/groom/fit.hpp"
 #include "gamut/groom/curves.hpp"
 #include "gamut/groom/field.hpp"
 
@@ -31,6 +32,11 @@ void register_components() {
                    {.tooltip = "Authored groom (.vgroom) drawn instead of the regions, bound to this surface by its roots; "
                                "empty grows the regions",
                     .hint = "groom"})
+            .field(&G::source_head, "source_head",
+                   {.tooltip = "Surface mesh: the model the groom asset was authored on; the groom is fitted from its head "
+                               "onto this one. Empty binds by the roots alone",
+                    .hint = "model"})
+            .field(&G::source_head_mesh, "source_head_mesh", {.min = 0, .max = 1024, .tooltip = "Mesh index in source_head"})
             .field(&G::seed, "seed", {.tooltip = "Changes the random growth"})
             .field(&G::head_radius, "head_radius", {.min = 0.02f, .max = 1, .speed = 0.001f, .tooltip = "Metres"})
             .field(&G::bind_joint, "bind_joint", {.tooltip = "Surface mesh: grow on triangles skinned to this joint and its children"})
@@ -273,6 +279,19 @@ Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored
         return make_error(ErrorCode::InvalidArgument, authored.layers.empty() ? std::string("the groom has no layers")
                                                                               : std::format("no layer binds: {}", why));
     return g;
+}
+
+Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored, const Surface& surface,
+                                  const Surface& source, FitReport* report) {
+    const bool same = source.positions.size() == surface.positions.size() && source.indices == surface.indices;
+    if (!same) {
+        GAMUT_LOG_WARN("groom", "groom '{}': the source head has another topology ({} vs {} vertices); binding by the roots",
+                       authored.name, source.positions.size(), surface.positions.size());
+        return bind_authored_groom(c, authored, surface);
+    }
+    auto fitted = fit_groom(authored, source, surface, {}, report);
+    if (!fitted) return fitted.error();
+    return bind_authored_groom(c, *fitted, surface);
 }
 
 Result<Groom> bind_authored_groom(const GroomComponent& c, const Groom& authored) {
