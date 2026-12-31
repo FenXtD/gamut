@@ -60,6 +60,7 @@ struct PreparedLightmapBake {
         math::Vec3 emissive{0, 0, 0};
         math::Vec3 specular{0.04f, 0.04f, 0.04f}; // F0 for the path tracer (ADR-2422)
         float roughness{0.5f};
+        float transmission{0.0f}; // 1 - alpha of alpha-blended materials, traced as glass (ADR-2442)
         bool receives{false};
     };
     std::vector<Item> items;

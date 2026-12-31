@@ -19960,3 +19960,17 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Consequences.** Clear glass in a uniform sky conserves energy (a white-furnace test), a pane passes the incoherent-slab fraction \((1-R)/(1+R)\), and the GPU matches the CPU. Lights are not seen through glass by shadow rays, so the region under glass is lit only by paths that happen to hit an emitter (caustics are found by bounce rays only and are noisy); point, spot and sun lights, which are not geometry, never light through glass. Glass is smooth only. Project materials do not map to transmission yet, so `gamut pathtrace` and Studio's Path Traced view show glass only when a `LightmapScene` is built in C++. The denoiser (ADR-2433) treats refracted detail as texture and blurs it.
 
 **Evidence (local, Release, GCC, 2-core sandbox).** `gamut_render_tests -tc="path trac*,*glass*"`: all pass, including the furnace test (clear sphere in a 0.7 sky, 48 bounces, within 1 %) and the pane test (2.0 emitter seen at 2·0.96/1.04 within 3 % through glass, below 0.05 opaque, 1024 spp). `gamut_gpu_tests -tc="*path trac*"` on lavapipe: the new glass parity case passes with a mean absolute GPU-CPU difference of 3.1e-5 (image mean 0.53).
+
+### ADR-2442: Alpha-blended project materials trace as glass
+
+**Status:** Accepted (2026-12-31).
+
+**Context.** ADR-2441 gave the path tracer smooth glass, but only through `LightmapInstance::transmission` in C++. Project scenes have no glass parameter: transparent surfaces are `.vmat` materials with `"blend": "alpha"` or imported glTF `BLEND` / FBX transparency (ADR-2413), so `gamut pathtrace` and Studio's Path Traced view traced every window as an opaque wall.
+
+**Decision.** The path-trace gather (`prepare_scene_path_trace`) sets `transmission = 1 - alpha` for alpha-blended materials, where alpha is the material's base alpha times the renderer's tint alpha, with the index of refraction left at 1.5. Opaque, alpha-tested and additive materials stay opaque. The lightmap bake reads the same field but ignores it.
+
+**Alternatives considered.** Reading `KHR_materials_transmission` and `KHR_materials_ior` would be more faithful, but the importer does not keep them and `.vmat` has no such keys. A new `.vmat` `transmission` key would need editor UI and a material-format change. Both can come later and would override this mapping.
+
+**Consequences.** Windows, bottles and imported `BLEND` glass now refract in reference renders. A blended material that is not glass (smoke cards, fading decals, holograms) is traced as glass too. Partial alpha becomes a stochastic mix of glass and the opaque surface rather than a thin transparent sheet. Every blended material uses an index of 1.5.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `gamut_export_tests -tc="*path trace*"`: both cases pass, including the new one, in which a 0.2-alpha `.vmat` on a 0.5-alpha renderer gathers `transmission` 0.9 while additive and opaque renderers stay at 0.

@@ -2,6 +2,8 @@
 // Project lighting bakes (gamut/player/bake_lighting.hpp, ADR-0134): what counts as static for
 // lighting, and 3D templates that ship baked.
 #include "doctest.h"
+#include "gamut/assets/database.hpp"
+#include "gamut/assets/material.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/core/jobs.hpp"
@@ -205,4 +207,53 @@ TEST_CASE("path trace project: renders a template scene from its camera with rea
 
     o.scene = "scenes/missing.vscene";
     CHECK_FALSE(player::path_trace_project(*p, o).ok());
+}
+
+TEST_CASE("path trace project: alpha-blended materials trace as glass (ADR-2442)") {
+    project::register_components();
+    TempDir tmp("gamut_pathtrace_glass");
+    const fs::Path root = tmp.path / "proj";
+    std::filesystem::create_directories(root / "assets");
+    auto opened = assets::AssetDatabase::open(root);
+    REQUIRE(opened.ok());
+    auto db = std::move(opened).value();
+    assets::MaterialAsset glass;
+    glass.base_color = {0.9f, 1.0f, 0.95f, 0.2f};
+    glass.metallic = 0.0f;
+    glass.blend = assets::MaterialBlendMode::Alpha;
+    REQUIRE(assets::save_material_file(root / "assets" / "glass.vmat", glass).ok());
+    assets::MaterialAsset additive = glass;
+    additive.blend = assets::MaterialBlendMode::Additive;
+    REQUIRE(assets::save_material_file(root / "assets" / "glow.vmat", additive).ok());
+    (void)db->refresh();
+    const Uuid glass_id = db->find_path("glass.vmat")->uuid;
+    const Uuid glow_id = db->find_path("glow.vmat")->uuid;
+
+    scene::Scene s;
+    const scene::Entity pane = s.create("Pane");
+    auto& a = s.world().add<scene::MeshRendererComponent>(pane);
+    a.primitive = "cube";
+    a.material_asset = glass_id;
+    a.base_color = {1, 1, 1, 0.5f}; // the renderer's tint multiplies alpha too
+    const scene::Entity glow = s.create("Glow");
+    auto& b = s.world().add<scene::MeshRendererComponent>(glow);
+    b.primitive = "sphere";
+    b.material_asset = glow_id;
+    const scene::Entity solid = s.create("Solid");
+    s.world().add<scene::MeshRendererComponent>(solid).primitive = "plane";
+    s.update_transforms();
+    auto prepared = runtime::prepare_scene_path_trace(s, db.get());
+    REQUIRE(prepared.ok());
+    REQUIRE(prepared->items.size() == 3);
+    const render::LightmapScene ls = runtime::prepared_lightmap_scene(*prepared);
+    for (std::size_t i = 0; i < prepared->items.size(); ++i) {
+        const auto& it = prepared->items[i];
+        if (it.entity == s.uuid(pane)) {
+            CHECK(it.transmission == doctest::Approx(0.9f)); // 1 - 0.2 x 0.5
+            CHECK(it.albedo.y == doctest::Approx(1.0f));
+        } else {
+            CHECK(it.transmission == 0.0f); // additive and opaque stay surfaces
+        }
+        CHECK(ls.instances[i].transmission == it.transmission);
+    }
 }

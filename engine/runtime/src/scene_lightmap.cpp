@@ -84,6 +84,7 @@ struct BakeSource {
     math::Vec3 emissive{0, 0, 0};
     math::Vec3 specular{0.04f, 0.04f, 0.04f}; // F0 (ADR-2422; read by the path tracer only)
     float roughness{0.5f};
+    float transmission{0.0f}; // alpha-blended materials trace as glass (ADR-2442)
 };
 
 Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::AssetDatabase* db,
@@ -96,6 +97,7 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
     float metallic = mr->metallic;
     float roughness = mr->roughness;
     math::Vec3 emissive{0, 0, 0};
+    bool blended = false;
     const auto* pm = w.get<scene::ProceduralMeshComponent>(entity);
     if (pm && pm->mesh) {
         if (pm->mesh->positions.empty() || pm->mesh->indices.empty()) return make_error(ErrorCode::InvalidArgument, "empty procedural mesh");
@@ -136,6 +138,7 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
             metallic = mat.metallic;
             roughness = mat.roughness;
             emissive = rgb(mat.emissive) * finite_nonneg(mat.emissive_strength, 1.0f);
+            blended = mat.blend == assets::MaterialBlendMode::Alpha;
         }
     } else if (!mr->primitive.empty()) {
         out.mesh = primitive_mesh_data(mr->primitive);
@@ -149,6 +152,7 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
             metallic = mat->metallic;
             roughness = mat->roughness;
             emissive = rgb(mat->emissive) * finite_nonneg(mat->emissive_strength, 1.0f);
+            blended = mat->blend == assets::MaterialBlendMode::Alpha;
         }
     }
     // Metals have no diffuse albedo; their bounce light is mostly specular, which v1 ignores.
@@ -163,6 +167,12 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
     out.specular = math::Vec3{0.04f} * diffuse + colour * metal;
     out.roughness = std::isfinite(roughness) ? std::clamp(roughness, 0.0f, 1.0f) : 0.5f;
     out.emissive = emissive;
+    // Alpha blending stands in for glass (ADR-2442): what the rasteriser lets through
+    // (1 - alpha) is the share of hits the path tracer treats as a smooth dielectric.
+    if (blended) {
+        const float alpha = base.a * mr->base_color.a;
+        out.transmission = std::isfinite(alpha) ? std::clamp(1.0f - alpha, 0.0f, 1.0f) : 0.0f;
+    }
     return out;
 }
 
@@ -214,6 +224,7 @@ Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDat
             item.emissive = src->emissive;
             item.specular = src->specular;
             item.roughness = src->roughness;
+            item.transmission = src->transmission;
             item.receives = mr.lightmapped && !id.is_nil();
             if (item.receives) ++receivers;
             out.items.push_back(std::move(item));
@@ -345,6 +356,7 @@ render::LightmapScene prepared_lightmap_scene(const PreparedLightmapBake& prepar
         inst.emissive = it.emissive;
         inst.specular = it.specular;
         inst.roughness = it.roughness;
+        inst.transmission = it.transmission;
         inst.receives = it.receives;
         ls.instances.push_back(inst);
     }
