@@ -9,10 +9,13 @@
 #include "gamut/player/bake_lighting.hpp"
 #include "gamut/project/project.hpp"
 #include "gamut/render/lightmap.hpp"
+#include "gamut/runtime/scene_lightmap.hpp"
 #include "gamut/scene/scene.hpp"
 #include "gamut/script/script.hpp"
 
+#include <cmath>
 #include <filesystem>
+#include <limits>
 
 using namespace gamut;
 
@@ -118,4 +121,71 @@ TEST_CASE("bake lighting: 3D templates mark their scenery static and bake it on 
     REQUIRE(baked.ok());
     CHECK_FALSE(*baked);
     CHECK_FALSE(std::filesystem::exists(flat->root() / "scenes" / "main.vlightmap"));
+}
+
+TEST_CASE("path trace project: renders a template scene from its camera with real materials (ADR-2423)") {
+    project::register_components();
+    TempDir tmp("gamut_pathtrace");
+    auto p = project::Project::create(tmp.path / "pt", "Traced", "3d");
+    REQUIRE(p.ok());
+
+    // The gather keeps every visible renderer and turns metallic-roughness into F0.
+    scene::Scene s;
+    const scene::Entity metal = s.create("Metal");
+    auto& mm = s.world().add<scene::MeshRendererComponent>(metal);
+    mm.primitive = "sphere";
+    mm.base_color = {0.9f, 0.5f, 0.2f, 1};
+    mm.metallic = 1.0f;
+    mm.roughness = 0.25f;
+    const scene::Entity matte = s.create("Matte");
+    auto& pm = s.world().add<scene::MeshRendererComponent>(matte);
+    pm.primitive = "cube";
+    pm.base_color = {0.5f, 0.5f, 0.5f, 1};
+    pm.roughness = std::numeric_limits<float>::quiet_NaN();
+    s.update_transforms();
+    auto prepared = runtime::prepare_scene_path_trace(s, nullptr);
+    REQUIRE(prepared.ok());
+    REQUIRE(prepared->items.size() == 2);
+    for (const auto& it : prepared->items) {
+        if (it.entity == s.uuid(metal)) {
+            CHECK(it.albedo.x == doctest::Approx(0.0f));
+            CHECK(it.specular.x == doctest::Approx(0.9f));
+            CHECK(it.specular.z == doctest::Approx(0.2f));
+            CHECK(it.roughness == doctest::Approx(0.25f));
+        } else {
+            CHECK(it.albedo.x == doctest::Approx(0.5f));
+            CHECK(it.specular.x == doctest::Approx(0.04f));
+            CHECK(it.roughness == doctest::Approx(0.5f)); // NaN falls back
+        }
+    }
+    CHECK_FALSE(runtime::prepare_scene_lightmap(s, nullptr).ok()); // the bake still needs receivers
+    CHECK_FALSE(runtime::scene_path_trace_camera(s).has_value());
+    const render::LightmapScene ls = runtime::prepared_lightmap_scene(*prepared);
+    CHECK(ls.instances.size() == 2);
+    CHECK(ls.instances[0].mesh == &prepared->items[0].mesh);
+
+    jobs::JobSystem workers(2);
+    player::PathTraceProjectOptions o;
+    o.settings.width = 32;
+    o.settings.height = 18;
+    o.settings.samples = 2;
+    o.settings.bounces = 1;
+    o.jobs = &workers;
+    auto r = player::path_trace_project(*p, o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+    CHECK(r->used_scene_camera);
+    CHECK(r->exposure == doctest::Approx(0.6f)); // the 3D template's Environment
+    CHECK(r->meshes >= 3);
+    CHECK(r->lights >= 1);
+    CHECK(r->stats.triangles > 0);
+    REQUIRE(r->image.width == 32);
+    double sum = 0;
+    for (float v : r->image.pixels) {
+        REQUIRE(std::isfinite(v));
+        sum += v;
+    }
+    CHECK(sum > 32 * 18 * 0.5); // lit, not black (alpha alone is 576)
+
+    o.scene = "scenes/missing.vscene";
+    CHECK_FALSE(player::path_trace_project(*p, o).ok());
 }

@@ -118,6 +118,11 @@ private:
     PathTraceStats stats_{};
 };
 
+// An 8-bit sRGB view of a linear render (ADR-2423): radiance x 2^exposure, then the fitted
+// ACES curve (Narkowicz 2015) when `aces`, else clamped, then sRGB-encoded; alpha 255. NaN
+// pixels come out black.
+[[nodiscard]] Image path_trace_display(const ImageF& image, float exposure_ev = 0.0f, bool aces = true);
+
 // The random numbers both tracers draw: a PCG hash (Jarzynski & Olano 2020). Exposed for tests.
 [[nodiscard]] std::uint32_t path_trace_hash(std::uint32_t v) noexcept;
 

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- CLI: `gamut pathtrace <project> --out F.png|F.hdr` renders a reference image of a scene with the path tracer, from the scene camera or `--camera`, with the scene's metallic-roughness materials (ADR-2423).
 - Rendering: the reference path tracer renders GGX materials (`LightmapInstance::specular` and `roughness`): metals, glossy highlights and mirror reflections, on the CPU and GPU (ADR-2422).
 - Rendering: a reference path tracer over a BVH, on the CPU and as a progressive SDL_GPU compute pass that matches it, with sun, point, spot and rectangle lights, emission and the analytic sky (ADR-2420).
 - XR: new `engine/xr` module with OpenXR sessions on the RHI (`rhi::DeviceDesc::xr`, `xr::Session`): session lifecycle, view/local/stage spaces, the stereo frame loop with one swapchain per eye, and off-axis eye cameras (`Camera3D::off_axis`, `Mat4::perspective_off_axis`) that SceneRenderer draws into; tested on Monado's simulated headset; needs `GAMUT_SDL_PREVIEW=ON` (ADR-2421).

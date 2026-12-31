@@ -592,6 +592,25 @@ Result<ImageF> path_trace_cpu(const LightmapScene& scene, const PathTraceSetting
     return img;
 }
 
+Image path_trace_display(const ImageF& image, float exposure_ev, bool aces) {
+    Image out;
+    out.width = image.width;
+    out.height = image.height;
+    out.pixels.assign(static_cast<std::size_t>(image.width) * image.height * 4, 255);
+    const float scale = std::isfinite(exposure_ev) ? std::exp2(std::clamp(exposure_ev, -20.0f, 20.0f)) : 1.0f;
+    auto encode = [&](float v) {
+        v = std::isfinite(v) ? std::max(v * scale, 0.0f) : 0.0f;
+        if (aces) v = (v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f);
+        v = std::clamp(v, 0.0f, 1.0f);
+        const float srgb = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+        return static_cast<std::uint8_t>(std::lround(std::clamp(srgb, 0.0f, 1.0f) * 255.0f));
+    };
+    const std::size_t n = std::min(out.pixels.size(), image.pixels.size());
+    for (std::size_t i = 0; i < n; i += 4)
+        for (std::size_t c = 0; c < 3; ++c) out.pixels[i + c] = encode(image.pixels[i + c]);
+    return out;
+}
+
 // --- GPU -------------------------------------------------------------------------------------
 
 namespace {

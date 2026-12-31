@@ -19830,3 +19830,20 @@ A review of the 211 `as_float` callers found none that relied on a value other t
 **Consequences.** Metals and glossy dielectrics render with highlights and mirror reflections. Like `pbr.frag`, the lobe is single scattering, so a rough metal loses energy (a roughness 1, F0 1 surface reflects 31 % of a uniform sky). There is still no glass, refraction or clear coat.
 
 **Evidence (local, Release, GCC, 2-core sandbox).** `tests/render/path_tracer_tests.cpp`: a sun highlight seen along the normal equals 2 x (0.8 x 0.5 / pi + 0.2 / (pi alpha²) / 4) within 0.2 %; under a uniform sky the traced mean matches midpoint quadrature of the lobe for roughness 0.2, 0.5 and 1 and F0 0.04 and 1 within 0.1 % (0.5198 vs 0.5199 ... 0.3067 vs 0.3069); a roughness 0.02 metal floor mirrors a red ceiling at 0.8 while a matte one shows 0.4; NaN and out-of-range materials stay finite and below the incoming light. The ADR-2420 tests pass unchanged.
+
+### ADR-2423: `gamut pathtrace`: reference renders of project scenes
+
+**Status:** Accepted (2026-12-31). Extends ADR-2420 and ADR-2422.
+
+**Context.** The path tracer could only trace hand-built `LightmapScene`s in tests. A reference renderer is only useful when it renders the same scene the game draws, from the same camera, with the same materials. The lightmap gather (`prepare_scene_lightmap`) already turns a scene into meshes, lights and sky, but refuses scenes without lightmapped renderers and drops specular.
+
+**Decision.**
+- `runtime::prepare_scene_path_trace` is the lightmap gather without the receiver requirement: every visible renderer is traced, and each one that cannot be (skinned, morphing, missing asset) is a warning. The gather now also derives F0 (4 % for dielectrics, the base colour for metals, as `pbr.frag`) and roughness from the renderer, the model material or the `.vmat`; the lightmapper ignores both. `prepared_lightmap_scene` builds the `LightmapScene` and `scene_path_trace_camera` returns the primary perspective camera (else the first perspective one).
+- `player::path_trace_project` loads a project scene, imports its assets and traces it on the CPU, reporting the Environment's manual exposure.
+- `gamut pathtrace <project> [--scene S] --out F.png|F.hdr`, with `--width`, `--height`, `--samples`, `--bounces`, `--seed`, `--threads`, `--camera x,y,z --target x,y,z --fov D`, `--exposure EV` and `--tonemap aces|none`. A `.hdr` keeps linear radiance; a `.png` applies the Environment's exposure, the fitted ACES curve and sRGB (`render::path_trace_display`).
+
+**Alternatives considered.** Tracing on the GPU from the CLI (needs a headless device in the CLI, which `gamut pathtrace` should not require on a build server; the `GpuPathTracer` is for Studio). Matching every tonemapper and grading option of `tonemap.frag` (the reference is about light transport; `.hdr` output is the exact data).
+
+**Consequences.** Any project scene can be rendered as ground truth from the command line. The CPU tracer samples the Environment's HDR map (at the lightmapper's 256 x 128) and albedo textures per hit; the GPU tracer still uses the analytic sky and mean texture colours. Auto exposure, bloom and grading are not applied to the `.png`. Skinned and morphing meshes are not traced.
+
+**Evidence (local, Release, GCC, 2-core sandbox).** `tests/export/bake_lighting_tests.cpp`: the gather turns a metallic orange sphere into albedo 0 and F0 (0.9, 0.5, 0.2) at roughness 0.25 and a matte cube into F0 0.04, falls back from a NaN roughness, still refuses to bake without receivers, and a fresh 3D template renders from its camera at the Environment's exposure 0.6 with finite, lit pixels. `tests/cli/pathtrace.cmake` (`gamut_cli_pathtrace`) renders a 3D template to a PNG from its camera and to a Radiance `.hdr` from `--camera`, and refuses a `.jpg`, a two-number `--camera`, an unknown `--tonemap`, a non-number `--samples` and a missing scene. `path_trace_display` is checked for clamping, NaN, the ACES roll-off and exposure. By hand, the 3D template at 480 x 270, 64 samples and 4 bounces (16 meshes, 520 triangles, 2 lights) took 2.2 s on two threads.

@@ -472,6 +472,14 @@ add_test(NAME gamut_cli_bake_lighting
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/bake_lighting.cmake)
 set_tests_properties(gamut_cli_bake_lighting PROPERTIES LABELS "cli;gpu")
 
+# `gamut pathtrace` renders a 3D template to .png and .hdr (ADR-2423). CPU only.
+add_test(NAME gamut_cli_pathtrace
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_pathtrace
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/pathtrace.cmake)
+set_tests_properties(gamut_cli_pathtrace PROPERTIES LABELS cli)
+
 # Crash handlers end to end (real SIGSEGV / std::terminate in a child process) and
 # `gamut diagnose` bundling the reports (ADR-0072). No GPU needed.
 add_test(NAME gamut_cli_diagnostics

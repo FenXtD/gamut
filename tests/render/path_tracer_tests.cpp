@@ -380,3 +380,25 @@ TEST_CASE("path trace ggx: bad material values are clamped") {
         CHECK(v <= 1.0f + 1e-3f);
     }
 }
+
+TEST_CASE("path trace display: exposure, ACES and sRGB to 8 bits") {
+    ImageF img;
+    img.width = 4;
+    img.height = 1;
+    img.pixels = {0, 0, 0, 1, 1, 1, 1, 1, 100, 0.5f, std::numeric_limits<float>::quiet_NaN(), 1, -1, 0.214f, 0.0031308f, 1};
+    const Image none = path_trace_display(img, 0.0f, false);
+    REQUIRE(none.pixels.size() == 16);
+    CHECK(none.pixels[0] == 0);
+    CHECK(none.pixels[4] == 255);
+    CHECK(none.pixels[8] == 255);   // clamped
+    CHECK(none.pixels[10] == 0);    // NaN is black
+    CHECK(none.pixels[12] == 0);    // negative is black
+    CHECK(none.pixels[13] == 127);  // 0.214 linear is about half in sRGB
+    CHECK(none.pixels[15] == 255);
+    const Image aces = path_trace_display(img, 0.0f, true);
+    CHECK(aces.pixels[4] < 255);    // the curve rolls off 1.0
+    CHECK(aces.pixels[4] > 200);
+    CHECK(aces.pixels[8] == 255);   // and saturates by 100
+    const Image brighter = path_trace_display(img, 1.0f, false);
+    CHECK(brighter.pixels[13] > none.pixels[13]);
+}

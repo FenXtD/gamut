@@ -6,6 +6,7 @@
 #pragma once
 #include "gamut/core/result.hpp"
 #include "gamut/render/lightmap.hpp"
+#include "gamut/render/path_tracer.hpp"
 #include "gamut/runtime/scene_lightmap.hpp"
 #include "gamut/scene/scene.hpp"
 
@@ -55,5 +56,29 @@ struct BakeLightingReport {
 // renderers (the 3D templates), with template settings (128 samples, 3 bounces, 8 texels/m,
 // probes). Returns false without touching anything when there is nothing to bake.
 [[nodiscard]] Result<bool> bake_template_lighting(const project::Project& project, jobs::JobSystem* jobs = nullptr);
+
+// Reference renders of a project scene (ADR-2423, `gamut pathtrace`): every visible mesh
+// renderer, the scene's lights and analytic or HDR sky, traced on the CPU by path_trace_cpu.
+struct PathTraceProjectOptions {
+    std::string scene;                 // project-relative; empty = the startup scene
+    render::PathTraceSettings settings{};
+    bool scene_camera{true};           // use the scene's camera (settings.camera when it has none)
+    jobs::JobSystem* jobs{nullptr};
+};
+
+struct PathTraceProjectReport {
+    render::ImageF image;
+    render::PathTraceStats stats;
+    std::string scene;
+    std::uint32_t meshes{0}, lights{0};
+    bool used_scene_camera{false};
+    // The Environment's manual exposure x 2^exposure_compensation (linear; 1 without one), so a
+    // display image matches the game's brightness. Auto exposure is not applied.
+    float exposure{1.0f};
+    std::vector<std::string> warnings;
+    double seconds{0};
+};
+
+[[nodiscard]] Result<PathTraceProjectReport> path_trace_project(const project::Project& project, const PathTraceProjectOptions& options);
 
 } // namespace gamut::player

@@ -14,6 +14,7 @@
 #include "gamut/sequencer/sequencer.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 
 namespace gamut::player {
@@ -99,6 +100,47 @@ Result<BakeLightingReport> bake_project_lighting(const project::Project& project
     if (rewrite)
         if (auto sv = s.save_file(*path); !sv) return std::move(sv).error();
     report.scene_updated = rewrite;
+    return report;
+}
+
+Result<PathTraceProjectReport> path_trace_project(const project::Project& project, const PathTraceProjectOptions& options) {
+    PathTraceProjectReport report;
+    report.scene = options.scene.empty() ? project.settings().startup_scene : options.scene;
+    auto path = project.resolve(report.scene);
+    if (!path) return std::move(path).error();
+    scene::Scene s;
+    if (auto st = s.load_file(*path); !st) return std::move(st).error();
+    auto db = assets::AssetDatabase::open(project.root());
+    if (!db) return std::move(db).error();
+    const auto imported = (*db)->import_all();
+    for (const auto& m : imported.messages) GAMUT_LOG_WARN("pathtrace", "{}", m);
+    s.update_transforms();
+    const auto t0 = std::chrono::steady_clock::now();
+    auto prepared = runtime::prepare_scene_path_trace(s, db->get());
+    if (!prepared) return std::move(prepared).error();
+    report.warnings = prepared->warnings;
+    bool has_env = false;
+    s.world().each<gameplay::EnvironmentComponent>([&](const gameplay::EnvironmentComponent& e) {
+        if (has_env) return;
+        has_env = true;
+        const float manual = std::isfinite(e.exposure) && e.exposure > 0.0f ? e.exposure : 1.0f;
+        const float comp = std::isfinite(e.exposure_compensation) ? std::clamp(e.exposure_compensation, -16.0f, 16.0f) : 0.0f;
+        report.exposure = manual * std::exp2(comp);
+        if (e.auto_exposure) report.warnings.push_back("the Environment uses auto exposure; the image uses its manual exposure");
+    });
+    render::PathTraceSettings settings = options.settings;
+    if (options.scene_camera)
+        if (auto cam = runtime::scene_path_trace_camera(s)) {
+            settings.camera = *cam;
+            report.used_scene_camera = true;
+        }
+    const render::LightmapScene ls = runtime::prepared_lightmap_scene(*prepared);
+    report.meshes = static_cast<std::uint32_t>(ls.instances.size());
+    report.lights = static_cast<std::uint32_t>(ls.lights.size());
+    auto img = render::path_trace_cpu(ls, settings, options.jobs, &report.stats);
+    if (!img) return std::move(img).error();
+    report.image = std::move(*img);
+    report.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return report;
 }
 

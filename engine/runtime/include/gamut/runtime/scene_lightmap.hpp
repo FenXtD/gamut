@@ -11,8 +11,10 @@
 #pragma once
 #include "gamut/assets/database.hpp"
 #include "gamut/render/lightmap.hpp"
+#include "gamut/render/path_tracer.hpp"
 #include "gamut/scene/scene.hpp"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,6 +58,8 @@ struct PreparedLightmapBake {
         math::Mat4 model;
         math::Vec3 albedo{0.8f, 0.8f, 0.8f};
         math::Vec3 emissive{0, 0, 0};
+        math::Vec3 specular{0.04f, 0.04f, 0.04f}; // F0 for the path tracer (ADR-2422)
+        float roughness{0.5f};
         bool receives{false};
     };
     std::vector<Item> items;
@@ -71,6 +75,13 @@ struct PreparedLightmapBake {
 // intensity). Fails when no visible mesh renderer is lightmapped.
 [[nodiscard]] Result<PreparedLightmapBake> prepare_scene_lightmap(scene::Scene& scene, assets::AssetDatabase* db,
                                                                   const render::LightmapSettings& settings = {});
+// The same gather for the reference path tracer (ADR-2423): every visible renderer, lightmapped
+// or not, with a warning for each one that cannot be traced; never fails for a lack of receivers.
+[[nodiscard]] Result<PreparedLightmapBake> prepare_scene_path_trace(scene::Scene& scene, assets::AssetDatabase* db);
+// A LightmapScene over a prepared gather (points into `prepared`, which must outlive it).
+[[nodiscard]] render::LightmapScene prepared_lightmap_scene(const PreparedLightmapBake& prepared);
+// The scene's primary perspective camera (else its first perspective one) as a path-trace camera.
+[[nodiscard]] std::optional<render::PathTraceCamera> scene_path_trace_camera(scene::Scene& scene);
 // Bakes a prepared scene (CPU, on `jobs` when given). Safe on any thread.
 [[nodiscard]] Result<SceneLightmapBake> bake_prepared_lightmap(const PreparedLightmapBake& prepared, jobs::JobSystem* jobs = nullptr);
 // prepare_scene_lightmap + bake_prepared_lightmap.

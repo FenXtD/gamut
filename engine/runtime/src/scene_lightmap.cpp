@@ -82,6 +82,8 @@ struct BakeSource {
     render::MeshData mesh;
     math::Vec3 albedo{0.8f, 0.8f, 0.8f};
     math::Vec3 emissive{0, 0, 0};
+    math::Vec3 specular{0.04f, 0.04f, 0.04f}; // F0 (ADR-2422; read by the path tracer only)
+    float roughness{0.5f};
 };
 
 Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::AssetDatabase* db,
@@ -92,6 +94,7 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
     BakeSource out;
     math::Color base{1, 1, 1, 1};
     float metallic = mr->metallic;
+    float roughness = mr->roughness;
     math::Vec3 emissive{0, 0, 0};
     const auto* pm = w.get<scene::ProceduralMeshComponent>(entity);
     if (pm && pm->mesh) {
@@ -131,6 +134,7 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
                 base.b *= t.z;
             }
             metallic = mat.metallic;
+            roughness = mat.roughness;
             emissive = rgb(mat.emissive) * finite_nonneg(mat.emissive_strength, 1.0f);
         }
     } else if (!mr->primitive.empty()) {
@@ -143,13 +147,21 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
         if (auto mat = db->load_material(mr->material_asset)) {
             base = mat->base_color;
             metallic = mat->metallic;
+            roughness = mat->roughness;
             emissive = rgb(mat->emissive) * finite_nonneg(mat->emissive_strength, 1.0f);
         }
     }
     // Metals have no diffuse albedo; their bounce light is mostly specular, which v1 ignores.
-    const float diffuse = 1.0f - std::clamp(std::isfinite(metallic) ? metallic : 0.0f, 0.0f, 1.0f);
-    out.albedo = math::Vec3{base.r * mr->base_color.r, base.g * mr->base_color.g, base.b * mr->base_color.b} * diffuse;
-    out.albedo = {std::clamp(out.albedo.x, 0.0f, 1.0f), std::clamp(out.albedo.y, 0.0f, 1.0f), std::clamp(out.albedo.z, 0.0f, 1.0f)};
+    const float metal = std::clamp(std::isfinite(metallic) ? metallic : 0.0f, 0.0f, 1.0f);
+    const float diffuse = 1.0f - metal;
+    math::Vec3 colour{base.r * mr->base_color.r, base.g * mr->base_color.g, base.b * mr->base_color.b};
+    colour = {std::clamp(colour.x, 0.0f, 1.0f), std::clamp(colour.y, 0.0f, 1.0f), std::clamp(colour.z, 0.0f, 1.0f)};
+    if (!(colour.x >= 0.0f && colour.y >= 0.0f && colour.z >= 0.0f)) colour = {0.8f, 0.8f, 0.8f}; // NaN
+    out.albedo = colour * diffuse;
+    // The metallic-roughness model's specular colour, as pbr.frag computes it: 4 % for
+    // dielectrics, the base colour for metals.
+    out.specular = math::Vec3{0.04f} * diffuse + colour * metal;
+    out.roughness = std::isfinite(roughness) ? std::clamp(roughness, 0.0f, 1.0f) : 0.5f;
     out.emissive = emissive;
     return out;
 }
@@ -173,7 +185,10 @@ std::uint64_t scene_lightmap_fingerprint(const render::MeshData& mesh, const mat
     return h;
 }
 
-Result<PreparedLightmapBake> prepare_scene_lightmap(scene::Scene& scene, assets::AssetDatabase* db, const render::LightmapSettings& settings) {
+namespace {
+
+Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDatabase* db, const render::LightmapSettings& settings,
+                                           bool need_receivers) {
     ecs::World& w = scene.world();
     PreparedLightmapBake out;
     out.settings = settings;
@@ -185,7 +200,7 @@ Result<PreparedLightmapBake> prepare_scene_lightmap(scene::Scene& scene, assets:
             const Uuid id = scene.uuid(e);
             auto src = gather(scene, e, db, &models);
             if (!src) {
-                if (mr.lightmapped) {
+                if (mr.lightmapped || !need_receivers) {
                     const auto* n = w.get<scene::Name>(e);
                     out.warnings.push_back(std::format("{}: {}", n ? n->value : id.to_string(), src.error().message));
                 }
@@ -197,11 +212,14 @@ Result<PreparedLightmapBake> prepare_scene_lightmap(scene::Scene& scene, assets:
             item.model = wt.matrix;
             item.albedo = src->albedo;
             item.emissive = src->emissive;
+            item.specular = src->specular;
+            item.roughness = src->roughness;
             item.receives = mr.lightmapped && !id.is_nil();
             if (item.receives) ++receivers;
             out.items.push_back(std::move(item));
         });
-    if (receivers == 0) return make_error(ErrorCode::InvalidArgument, "no visible MeshRenderer is marked lightmapped (static lighting)");
+    if (need_receivers && receivers == 0)
+        return make_error(ErrorCode::InvalidArgument, "no visible MeshRenderer is marked lightmapped (static lighting)");
 
     bool has_env = false;
     render::ExtractedSun sky_sun; // the HDR sky's sun, removed from the bake sky (ADR-0236)
@@ -304,6 +322,54 @@ Result<PreparedLightmapBake> prepare_scene_lightmap(scene::Scene& scene, assets:
         out.lights.push_back(light);
     }
     return out;
+}
+
+} // namespace
+
+Result<PreparedLightmapBake> prepare_scene_lightmap(scene::Scene& scene, assets::AssetDatabase* db, const render::LightmapSettings& settings) {
+    return prepare_scene(scene, db, settings, true);
+}
+
+Result<PreparedLightmapBake> prepare_scene_path_trace(scene::Scene& scene, assets::AssetDatabase* db) {
+    return prepare_scene(scene, db, {}, false);
+}
+
+render::LightmapScene prepared_lightmap_scene(const PreparedLightmapBake& prepared) {
+    render::LightmapScene ls;
+    ls.instances.reserve(prepared.items.size());
+    for (const auto& it : prepared.items) {
+        render::LightmapInstance inst;
+        inst.mesh = &it.mesh;
+        inst.model = it.model;
+        inst.albedo = it.albedo;
+        inst.emissive = it.emissive;
+        inst.specular = it.specular;
+        inst.roughness = it.roughness;
+        inst.receives = it.receives;
+        ls.instances.push_back(inst);
+    }
+    ls.lights = prepared.lights;
+    ls.sky = prepared.sky;
+    return ls;
+}
+
+std::optional<render::PathTraceCamera> scene_path_trace_camera(scene::Scene& scene) {
+    std::optional<render::PathTraceCamera> found, fallback;
+    scene.world().each<scene::CameraComponent, scene::WorldTransform>(
+        [&](const scene::CameraComponent& c, const scene::WorldTransform& wt) {
+            if (c.projection != scene::CameraComponent::Projection::Perspective) return;
+            render::PathTraceCamera pc;
+            pc.position = wt.matrix.transform_point({});
+            const math::Vec3 fwd = wt.matrix.transform_vector({0, 0, -1}), up = wt.matrix.transform_vector({0, 1, 0});
+            if (!(math::length(fwd) > 1e-6f)) return;
+            pc.target = pc.position + math::normalize(fwd);
+            pc.up = math::length(up) > 1e-6f ? math::normalize(up) : math::Vec3{0, 1, 0};
+            const float fov = std::isfinite(c.fov_y_degrees) ? std::clamp(c.fov_y_degrees, 1.0f, 170.0f) : 60.0f;
+            pc.fov_y = math::radians(fov);
+            if (c.primary && !found) found = pc;
+            if (!fallback) fallback = pc;
+        });
+    return found ? found : fallback;
 }
 
 Result<SceneLightmapBake> bake_prepared_lightmap(const PreparedLightmapBake& prepared, jobs::JobSystem* jobs) {

@@ -162,6 +162,7 @@ constexpr const char* kUsage =
     "  pack keygen --out FILE | verify PAK [--key HEX] | list PAK  pack signing keys, verification, contents\n"
     "  world <project> --scene S --out DIR [--cell-size N]       split a scene into streamed world cells (.vworld)\n"
     "  bake-lighting <project> [--scene S] [--samples N] [--density T] [--mark-static]  bake lightmaps for Static Lighting meshes\n"
+    "  pathtrace <project> [--scene S] --out F.png|F.hdr [--samples N] [--width W --height H]  reference path-traced render\n"
     "  library providers|search|install|import-zip|list|remove|credits ...  Asset Store: CC0/CC BY content into a project\n"
     "  diagnose [project] --out FILE.zip [--no-logs] [--keep-paths] ...  bundle crash reports, logs and checks\n"
     "  prefab <project> <model> --out P.vprefab [--name N] [--clip C] [--character]  a prefab of an imported model\n"
@@ -3938,6 +3939,96 @@ int cmd_library(const std::vector<std::string>& a) {
     return error("unknown library subcommand '" + sub + "'\n" + kLibraryUsage);
 }
 
+int cmd_pathtrace(const std::vector<std::string>& a) {
+    cli::Parser p("gamut pathtrace", "Render a reference image of a scene with the path tracer (ADR-2420, ADR-2423)");
+    p.positional("project", "project folder", true)
+        .option("scene", "scene to render (project-relative; default: the startup scene)", "")
+        .option("out", "image to write: .png (tonemapped, sRGB) or .hdr (linear radiance)", "pathtrace.png")
+        .option("width", "image width in pixels", "640")
+        .option("height", "image height in pixels", "360")
+        .option("samples", "samples per pixel (more = less noise, slower)", "64")
+        .option("bounces", "indirect bounces", "4")
+        .option("seed", "random seed", "0")
+        .option("threads", "worker threads (0 = all cores)", "0")
+        .option("exposure", "extra exposure in stops for the .png, on top of the Environment's", "0")
+        .option("tonemap", "aces|none, for the .png", "aces")
+        .option("camera", "x,y,z: camera position (default: the scene's primary camera)", "")
+        .option("target", "x,y,z: the point the camera looks at (with --camera)", "0,0,0")
+        .option("fov", "vertical field of view in degrees (with --camera)", "60");
+    if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
+    if (auto st = p.parse(a); !st) return error(st.error().message);
+    auto vec3 = [](const std::string& text, math::Vec3& out) {
+        float v[3];
+        int n = 0;
+        std::size_t at = 0;
+        while (n < 3) {
+            const std::size_t comma = text.find(',', at);
+            const std::string part = text.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+            char* end = nullptr;
+            v[n] = std::strtof(part.c_str(), &end);
+            if (part.empty() || end == part.c_str() || *end != '\0' || !std::isfinite(v[n])) return false;
+            ++n;
+            if (comma == std::string::npos) break;
+            at = comma + 1;
+        }
+        if (n != 3 || text.find(',', at) != std::string::npos) return false;
+        out = {v[0], v[1], v[2]};
+        return true;
+    };
+    player::PathTraceProjectOptions o;
+    render::PathTraceSettings& ps = o.settings;
+    std::uint32_t threads = 0;
+    float exposure = 0, fov = 60;
+    try {
+        ps.width = static_cast<std::uint32_t>(std::clamp(std::stoi(p.get("width")), 1, 16384));
+        ps.height = static_cast<std::uint32_t>(std::clamp(std::stoi(p.get("height")), 1, 16384));
+        ps.samples = static_cast<std::uint32_t>(std::clamp(std::stoi(p.get("samples")), 1, 1 << 20));
+        ps.bounces = static_cast<std::uint32_t>(std::clamp(std::stoi(p.get("bounces")), 0, 64));
+        ps.seed = std::stoull(p.get("seed"));
+        threads = static_cast<std::uint32_t>(std::clamp(std::stoi(p.get("threads")), 0, 256));
+        exposure = std::stof(p.get("exposure"));
+        fov = std::stof(p.get("fov"));
+    } catch (const std::exception&) {
+        return error("--width, --height, --samples, --bounces, --seed, --threads, --exposure and --fov must be numbers");
+    }
+    if (!std::isfinite(exposure) || !std::isfinite(fov) || fov < 1.0f || fov > 170.0f)
+        return error("--exposure must be finite and --fov between 1 and 170 degrees");
+    const std::string tonemap = p.get("tonemap");
+    if (tonemap != "aces" && tonemap != "none") return error("--tonemap must be aces or none");
+    if (const std::string cam = p.get("camera"); !cam.empty()) {
+        if (!vec3(cam, ps.camera.position)) return error("--camera must be three numbers x,y,z");
+        if (!vec3(p.get("target"), ps.camera.target)) return error("--target must be three numbers x,y,z");
+        if (math::length(ps.camera.target - ps.camera.position) < 1e-6f) return error("--target must differ from --camera");
+        ps.camera.fov_y = math::radians(fov);
+        o.scene_camera = false;
+    }
+    const std::string out = p.get("out");
+    const std::string ext = std::filesystem::path(out).extension().string();
+    if (ext != ".png" && ext != ".hdr") return error("--out must end in .png or .hdr");
+    auto proj = project::Project::open(p.get("project"));
+    if (!proj) return error(proj.error().message);
+    project::register_components();
+    o.scene = p.get("scene");
+    jobs::JobSystem workers(threads);
+    o.jobs = &workers;
+    auto r = player::path_trace_project(*proj, o);
+    if (!r) return error(r.error().message);
+    for (const auto& w : r->warnings) std::fprintf(stderr, "gamut: warning: %s\n", w.c_str());
+    if (o.scene_camera && !r->used_scene_camera)
+        std::fprintf(stderr, "gamut: warning: the scene has no perspective camera; rendering from the default view (use --camera)\n");
+    if (ext == ".hdr") {
+        auto bytes = render::encode_hdr(r->image);
+        if (!bytes) return error(bytes.error().message);
+        if (auto wr = fs::write_atomic(out, *bytes); !wr) return error(wr.error().message);
+    } else if (auto wr = render::save_png(out, render::path_trace_display(r->image, exposure + std::log2(r->exposure), tonemap == "aces")); !wr) {
+        return error(wr.error().message);
+    }
+    std::printf("traced %u meshes (%llu triangles) and %u lights at %ux%u, %u samples, %u bounces in %.1f s; wrote %s\n", r->meshes,
+                static_cast<unsigned long long>(r->stats.triangles), r->lights, ps.width, ps.height, ps.samples, ps.bounces, r->seconds,
+                out.c_str());
+    return 0;
+}
+
 int cmd_bake_lighting(const std::vector<std::string>& a) {
     cli::Parser p("gamut bake-lighting", "Bake static lighting (lightmaps) for a scene's Lightmapped mesh renderers");
     p.positional("project", "project folder", true)
@@ -4675,6 +4766,7 @@ int main(int argc, char** argv) {
     if (cmd == "diagnose") return cmd_diagnose(args);
     if (cmd == "world") return cmd_world(args);
     if (cmd == "bake-lighting") return cmd_bake_lighting(args);
+    if (cmd == "pathtrace") return cmd_pathtrace(args);
     if (cmd == "library") return cmd_library(args);
     if (cmd == "crash-test") return cmd_crash_test(args);
     if (cmd == "merge") return cmd_merge(args);
