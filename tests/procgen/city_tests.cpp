@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <string>
 
 using namespace gamut;
@@ -257,6 +258,46 @@ TEST_CASE("procgen city: builds into a scene with transient content, traffic and
     REQUIRE(city_stats(s2) != nullptr);
     CHECK(city_stats(s2)->buildings == st->buildings);
     CHECK(city_stats(s2)->triangles == st->triangles);
+}
+
+TEST_CASE("procgen city: traffic signals can run protected and permissive plans (ADR-1705)") {
+    register_components();
+    const auto build = [](bool protect, bool permissive, std::map<std::string, int>& plans) {
+        scene::Scene s;
+        const scene::Entity owner = s.create("City");
+        CityComponent cc;
+        cc.columns = 4;
+        cc.rows = 4;
+        cc.vehicles = 40;
+        cc.pedestrians = 40;
+        cc.pedestrian_model = Uuid{1, 2};
+        cc.colliders = false;
+        cc.protected_turns = protect;
+        cc.permissive_turns = permissive;
+        s.world().add<CityComponent>(owner, cc);
+        gameplay::Simulation sim;
+        add_procgen_systems(sim);
+        traffic::add_traffic_systems(sim);
+        for (int i = 0; i < 30 * 20; ++i) sim.tick(s, 1.0f / 30.0f);
+        const traffic::LaneGraph* g = traffic::traffic_graph(s);
+        REQUIRE(g != nullptr);
+        for (const traffic::Signal& sg : g->signals)
+            ++plans[sg.protected_turns() ? (sg.permissive ? "both" : "protected") : sg.permissive ? "permissive" : "split"];
+        // Every pedestrian crossing at a signal still finds the phases its approach drives in.
+        for (const CrossingSignal& c : crossing_signals(*scene_city(s), *g))
+            if (c.signal != traffic::kNone) CHECK(c.phase_mask != 0);
+        CHECK(traffic::traffic_stats(s)->mean_speed > 0.5f);
+    };
+    std::map<std::string, int> split, both;
+    build(false, false, split);
+    build(true, true, both);
+    MESSAGE("signals: split " << split["split"] << "; with both settings: protected " << both["protected"] << ", both kinds "
+                              << both["both"] << ", permissive " << both["permissive"] << ", split " << both["split"]);
+    CHECK(split.size() == 1);
+    CHECK(split.count("split") == 1);
+    CHECK(both["split"] == 0);
+    CHECK(both["permissive"] > 0); // street meets street
+    CHECK(both["both"] + both["protected"] > 0); // avenues pair for protected turns
 }
 
 TEST_CASE("procgen city: zebra crossings link the sidewalks of neighbouring blocks (ADR-0293)") {

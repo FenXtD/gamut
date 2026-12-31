@@ -85,6 +85,8 @@ void register_components() {
             .field(&C::cell_size, "cell_size", {.min = 0, .max = 5000, .tooltip = "Mesh cell size for culling, m (0 = one cell)"})
             .field(&C::colliders, "colliders", {.tooltip = "Static colliders for buildings, kerbs and the ground"})
             .field(&C::vehicles, "vehicles", {.min = 0, .max = 20000, .tooltip = "Traffic agents; the first child is the vehicle template"})
+            .field(&C::protected_turns, "protected_turns", {.label = "Protected Turns", .tooltip = "Signals give avenues a protected phase for turns across traffic, then opposite approaches go together"})
+            .field(&C::permissive_turns, "permissive_turns", {.label = "Permissive Turns", .tooltip = "Opposite approaches share one green; cars turning across traffic yield to oncoming cars"})
             .field(&C::pedestrians, "pedestrians", {.min = 0, .max = 100000, .tooltip = "Crowd agents walking the sidewalks"})
             .field(&C::pedestrian_model, "pedestrian_model", {.tooltip = "Skinned model drawn by each pedestrian", .hint = "model"})
             .field(&C::pedestrian_clip, "pedestrian_clip", {.tooltip = "Walk clip of the pedestrian model"})
@@ -222,6 +224,8 @@ bool build_city(scene::Scene& scene) {
         for (const float wdt : city->x_width) widest = std::max(widest, wdt);
         for (const float wdt : city->z_width) widest = std::max(widest, wdt);
         ls.intersection_radius = widest * 0.5f + 4.0f;
+        ls.protected_turns = conf.protected_turns; // ADR-1705
+        ls.permissive_turns = conf.permissive_turns;
         traffic::set_traffic_graph(scene, std::make_shared<traffic::LaneGraph>(traffic::build_lane_graph(city->roads, ls)), owner);
         const std::vector<Entity> cars = traffic::spawn_traffic(scene, conf.vehicles, conf.seed, owner);
         for (const Entity car : cars) {

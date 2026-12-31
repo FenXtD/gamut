@@ -164,6 +164,10 @@ struct CityComponent {
     float cell_size{200.0f};
     bool colliders{true};
     std::uint32_t vehicles{60};
+    // Signal plans of the city's traffic (ADR-1705): traffic::LaneGraphSettings::protected_turns
+    // (ADR-1703, avenues of two or more lanes) and permissive_turns (ADR-1704, every street).
+    bool protected_turns{false};
+    bool permissive_turns{false};
     std::uint32_t pedestrians{300};
     Uuid pedestrian_model;        // skinned model drawn by each pedestrian; nil = none spawned
     std::string pedestrian_clip{"Walk"};

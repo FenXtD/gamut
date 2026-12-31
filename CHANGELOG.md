@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Procedural city: Protected Turns and Permissive Turns on the `City` component run the city's traffic signals on protected-turn and permissive plans (ADR-1705).
 - Groom: Cosserat rod hair simulation in physical units (`RodSim`, `RodSettings`): guides bend, twist and stretch with hair keratin's Young's and shear moduli, density and diameter, curls and twist are rest shape, and a direct block-tridiagonal solve per strand matches beam theory (sag within 7.3%, fourth-power thickness scaling, first mode within 5%); CPU only, not yet used by the `Groom` component (ADR-1911).
 - Traffic: permissive turns (`LaneGraphSettings::permissive_turns`, the `TrafficNetwork` component's Permissive Turns) give opposite approaches one shared green on roads of any width, with cars turning across traffic waiting inside the junction for a gap; at these junctions cars never drive into a crossing another car is in and keep the box clear, and on a 4x4 grid mean speed rises 20 % (one lane, 80 cars) to 33 % (two lanes, 160 cars) over split phase (ADR-1704).
 - Groom: MIMIC body hair and peach fuzz (`mimic_body_groom`, `gamut body --groom --body-hair --peach-fuzz`): strand layers on the arms, hands, legs, feet, chest, abdomen, back, under the arms and on the face, with density masks and per-vertex hair-stream flow (`Surface::flow`) so forearm hair points to the wrist and the trail converges on the navel; about 123 000 strands in 0.6 s on the male default (ADR-1910).
