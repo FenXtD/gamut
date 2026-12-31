@@ -1,7 +1,8 @@
 // MIMIC review dump (developer tool, not built by CMake; see README.md).
 // Each argument is NAME=SPEC, where SPEC is a .gbody file path, "seed:N", "preset:ID" or
 // slider settings "frame=0.5,waist=-4", optionally followed by "@expr=w,expr=w" to apply
-// expressions ("seed:3@eyeBlinkLeft=1"). Writes OUT_DIR/NAME.bin: u32 vertex count, u32 index
+// expressions ("seed:3@eyeBlinkLeft=1"); "~age=N" before any "@" makes the body that age
+// ("preset:average_female~age=9"). Writes OUT_DIR/NAME.bin: u32 vertex count, u32 index
 // count, float32 xyz positions, u32 triangle indices; and OUT_DIR/NAME.parts: one line per
 // material part, "name first count r g b a".
 #include "gamut/anatomy/mimic.hpp"
@@ -45,7 +46,11 @@ int main(int argc, char** argv) {
         if (eq == std::string::npos) return std::fprintf(stderr, "bad argument '%s'\n", argv[i]), 2;
         const std::string name = arg.substr(0, eq), full = arg.substr(eq + 1);
         const auto atp = full.find('@');
-        const std::string spec = full.substr(0, atp), exprs = atp == std::string::npos ? "" : full.substr(atp + 1);
+        std::string spec = full.substr(0, atp);
+        const std::string exprs = atp == std::string::npos ? "" : full.substr(atp + 1);
+        float age = 0; // "~age=N" after the spec renders that design as a child (ADR-2490)
+        if (const auto ti = spec.find("~age="); ti != std::string::npos)
+            age = std::strtof(spec.c_str() + ti + 5, nullptr), spec.resize(ti);
         mm::Design d;
         if (spec.starts_with("seed:")) {
             d = mm::random(std::strtoull(spec.c_str() + 5, nullptr, 10));
@@ -71,7 +76,9 @@ int main(int argc, char** argv) {
                 at = comma + 1;
             }
         }
-        Body body = mm::generate(d.resolve());
+        mm::Params params = d.resolve();
+        if (age > 0) params.age_years = age;
+        Body body = mm::generate(params);
         if (!exprs.empty()) {
             const std::vector<Expression> ex = expressions(body);
             std::vector<float> w(ex.size(), 0.0f);

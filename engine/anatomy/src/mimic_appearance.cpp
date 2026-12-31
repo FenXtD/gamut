@@ -3,6 +3,8 @@
 // texture size) as .gbody lines, one call that builds the dressed body, and vertex-colour preview
 // helpers for viewports without material textures. Original Gamut code.
 #include "gamut/anatomy/mimic.hpp"
+
+#include "age_internal.hpp"
 #include "gamut/core/charconv.hpp"
 
 #include <algorithm>
@@ -454,8 +456,10 @@ Body generate(const Design& design, const Look& look, bool textures,
         (void)add_beard(body, b);
     }
     (void)apply_mascara(body, look.skin.makeup.mascara); // ADR-0671
-    if (!look.outfit.items.empty()) { // ADR-0770: garments before the jewellery laid over them
-        Outfit o = look.outfit;
+    // ADR-2490: a child body is always dressed; with no outfit it wears the casual preset.
+    const bool child = detail::mimic_is_child(body.age_years);
+    if (!look.outfit.items.empty() || child) { // ADR-0770: garments before the jewellery laid over them
+        Outfit o = look.outfit.items.empty() ? outfit_preset("casual") : look.outfit;
         if (!textures) o.texture_size = 0;
         (void)dress(body, o);
     }

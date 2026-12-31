@@ -256,3 +256,38 @@ TEST_CASE("MIMIC expression: primitives sharing one weight holder are driven onc
             for (const auto& [n, v] : a) CHECK_MESSAGE(b.at(n) == doctest::Approx(v).epsilon(1e-4), std::string(emotion) << " " << n);
         }
 }
+
+TEST_CASE("MIMIC child: each ARKit shape at weight 1 keeps the mouth interior inside the skin (#37, ADR-2490)") {
+    const auto names = anatomy::expression_names();
+    const anatomy::mimic::Preset* pr = anatomy::mimic::find_preset("average_female");
+    REQUIRE(pr);
+    const anatomy::Body adult = anatomy::mimic::generate(pr->design.resolve());
+    const Face adult_face(adult);
+    for (const float age : {6.0f, 9.0f, 12.0f}) {
+        anatomy::mimic::Params params = pr->design.resolve();
+        params.age_years = age;
+        const anatomy::Body child = anatomy::mimic::generate(params);
+        REQUIRE(child.age_years == age);
+        const Face face(child);
+        REQUIRE(face.shapes.size() == adult_face.shapes.size());
+        const Face::Result rest = face.measure({});
+        CHECK(rest.exposed == 0);
+        CHECK(rest.folded == 0);
+        int worst = 0, worst_folded = 0;
+        for (const std::string_view n : names) {
+            const Face::Result r = face.measure({{std::string(n), 1.0f}});
+            const Face::Result base = adult_face.measure({{std::string(n), 1.0f}});
+            worst = std::max(worst, r.exposed);
+            worst_folded = std::max(worst_folded, r.folded - base.folded);
+            // The child mouth shows about as little of its interior as the adult it was made from: the
+            // child face shapes move a few lip-corner slivers (at most 3 of 419 cavity vertices exposed,
+            // and 11 more folded triangles of about 5,100, were measured at 6, 9 and 12), so the margins are 0.5 % of
+            // the cavity and 0.4 % of the mouth triangles.
+            const int exposed_margin = int(face.cavity.size() / 200), folded_margin = int(face.tris.size() / 3 / 250);
+            CHECK_MESSAGE(r.exposed <= base.exposed + exposed_margin, age << " " << std::string(n) << ": exposed " << r.exposed << " (adult " << base.exposed << ")");
+            CHECK_MESSAGE(r.folded <= base.folded + folded_margin, age << " " << std::string(n) << ": folded " << r.folded << " (adult " << base.folded << ")");
+        }
+        MESSAGE("age " << age << ": " << names.size() << " shapes, worst exposed " << worst << ", worst extra folded " << worst_folded << " ("
+                        << face.cavity.size() << " cavity vertices, " << face.tris.size() / 3 << " mouth triangles)");
+    }
+}

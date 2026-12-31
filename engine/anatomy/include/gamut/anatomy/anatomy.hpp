@@ -311,6 +311,7 @@ struct Body {
     std::uint32_t beard_seed{0};
     float height_m{0};
     float model_scale{1.0f}; // uniform scale applied to the base model's units (MIMIC height fit)
+    float age_years{0};      // MIMIC child proportions (ADR-2490): 0 an adult, else the age it was built at
     float head_scale{1.0f};  // MIMIC head size (ADR-0681): the head's scale about the Head joint
     // MIMIC upper-lid fold per side (ADR-0734; 0 = the body's left, -1 .. 1): the skin bake lowers
     // and fades the lid crease under a full lid (+) and deepens it on a hollow one (-).

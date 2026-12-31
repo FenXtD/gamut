@@ -8,6 +8,9 @@ Developer tools for reviewing MIMIC bodies by eye. CMake does not build them, an
 - `mimic_dump.cpp` writes bodies as small `.bin` files. Each argument is `NAME=SPEC`. SPEC is a
   `.gbody` path, `seed:N`, `preset:ID` or slider settings such as `frame=0.5,thigh_side=5`.
   Add `@expr=w,...` to apply expressions at those weights, for example `seed:0@eyeBlinkLeft=0.5`.
+  Add `~age=N` (before any `@`) to build that design as a child (ADR-2490). The child review set:
+  `mimic_dump /tmp/rv f6=preset:average_female~age=6 f9=preset:average_female~age=9 f12=preset:average_female~age=12
+  m6=preset:heavy_male~age=6 m9=preset:heavy_male~age=9 m12=preset:heavy_male~age=12`, rendered with `"views":["front","three"]`.
   Next to each `NAME.bin` it writes `NAME.parts`, one line per material part
   (`name first count r g b a`).
 - `render.py` draws contact sheets from those files with a per-pixel depth buffer and smooth

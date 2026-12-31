@@ -1029,6 +1029,25 @@ The tube's front follows the thighs, so it lies over the lap when seated, its ba
 the pelvis, and the weights in between are smoothed over the tube so a stride opens the hem without
 tearing it. The cloth stretches rather than folds: it is skinned, not simulated (see the limitations).
 
+## Children
+
+`age_years` (4 to 18; 0, the default, is an adult) makes the design the child it grew from (ADR-2490):
+
+```text
+age_years 9
+```
+
+or `gamut body --model mimic --preset average_female --age 9 --out girl.glb`. The skeleton and skin
+are retargeted so head height and leg length over stature follow published paediatric references
+(within 1 SD at 6, 9 and 12 on the presets), the stature is the design's adult height scaled by the
+reference child-to-adult ratio, and the face takes a smaller nose and lower face, fuller cheeks and
+near-adult eyes. Rigging, skin weights, expressions, LODs and the starter clips keep working.
+Whatever the design says, a child has no genital, cleavage or breast detail and no breast or buttock
+soft tissue, and is always dressed: with no outfit in its look it wears `casual`.
+`mimic::age_proportions(body)` measures the ratios and `mimic::age_reference(age, masculine)` gives
+the reference means and SDs. Review renders: `mimic_dump OUT a6=preset:average_female~age=6 ...`
+(see `tools/anatomy/review/README.md`).
+
 ## Baked soft tissue
 
 `--soft-tissue` gives the character jiggle joints and bakes its breast and buttock motion into

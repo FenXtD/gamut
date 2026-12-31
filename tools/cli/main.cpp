@@ -562,6 +562,7 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("set", "comma-separated overrides, e.g. muscle=0.5,waist=-0.3")
         .option("sex", "0 female .. 1 male")
         .option("height", "height in centimetres")
+        .option("age", "MIMIC: a child of this age, 4 .. 18 years, always clothed (ADR-2490); --height stays the adult's")
         .option("color", "skin base colour as r,g,b in 0..1", "0.80,0.66,0.56")
         .option("measure", "also write tape measurements (cm) as CSV to this file ('-' = stdout)")
         .option("pose", "show this pose in the file's joint nodes (see --list; 'custom' = the design file's pose lines; "
@@ -625,6 +626,7 @@ int cmd_body(const std::vector<std::string>& a) {
     if (mimic_model && (p.has("set") || (p.has("sex") && !p.has("parents") && !p.has("heritage"))))
         return error("--set and --sex are mannequin options; MIMIC Human takes --slider, --identity, --proportion and --height "
                      "(--sex only with --parents or --heritage)");
+    if (!mimic_model && p.has("age")) return error("--age is a MIMIC Human option (add --model mimic)");
     if (mimic_model && !text.empty() && !mimic_text) return error("this parameter file is a mannequin body (no 'model mimic' line)");
     if (!mimic_model && (p.has("identity") || p.has("proportion") || p.has("slider") || p.has("face-shape") || p.has("gnm") ||
                          p.has("face-side") || p.has("detail") || p.has("genitals") || p.has("brow-side") ||
@@ -1119,6 +1121,11 @@ int cmd_body(const std::vector<std::string>& a) {
                 return 0;
             }
         }
+        if (p.has("age")) { // ADR-2490
+            const float age = float_option(p, "age").value_or(-1.0f);
+            if (!(age >= 4.0f && age <= 18.0f)) return error("--age must be 4 .. 18 years");
+            design.raw.age_years = age >= 18.0f ? 0.0f : age;
+        }
         mimic_params = design.resolve();
         final_design = design;
     }
@@ -1173,6 +1180,8 @@ int cmd_body(const std::vector<std::string>& a) {
                     file_look->beard_style == anatomy::mimic::BeardStyle::None ? "none" : "yes");
     } else {
         body = mimic_model ? anatomy::mimic::generate(mimic_params) : anatomy::generate(params);
+        // A child is always clothed (ADR-2490): with no look, the casual outfit.
+        if (mimic_model && body.age_years > 0) (void)anatomy::mimic::dress(body, anatomy::mimic::outfit_preset("casual"));
     }
     if (random_look && !p.has("hair") && random_look->hair_style != anatomy::mimic::HairStyle::None) {
         anatomy::mimic::HairOptions hair;

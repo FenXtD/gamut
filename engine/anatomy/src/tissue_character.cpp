@@ -104,7 +104,8 @@ CharacterTissue character_tissue(const Body& body, const Physique& in) {
     CharacterTissue out;
     out.profile = default_profile();
     out.profile.name = "character";
-    if (!ph.enabled) {
+    // ADR-2490: no breast or buttock soft tissue on a child body.
+    if (!ph.enabled || (body.age_years > 0 && body.age_years < 18)) {
         out.profile.quality = Quality::Off;
         return out;
     }

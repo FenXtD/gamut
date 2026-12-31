@@ -19,6 +19,7 @@
 #include "hair_internal.hpp"
 #include "lashes_internal.hpp"
 #include "mouth_internal.hpp"
+#include "age_internal.hpp"
 #include "mimic_internal.hpp"
 #include "body_detail_internal.hpp"
 #include "genitals_internal.hpp"
@@ -4563,11 +4564,15 @@ static void apply_head_size(Body& body, float k) {
     for (Socket& so : body.sockets)
         if (so.parent >= 0 && in[std::size_t(so.parent)]) so.translation = so.translation * s;
     body.height_m += top1 - top0;
-    body.head_scale = s;
+    body.head_scale *= s;
 }
 
-Body generate(const Params& params) {
+Body generate(const Params& design_params) {
     const auto t0 = std::chrono::steady_clock::now();
+    // ADR-2490: a child design is built as its adult with the adult-only detail forced off and
+    // the child face offsets, then retargeted to the child's proportions below.
+    Params params = design_params;
+    detail::mimic_child_params(params);
     Body body = detail::mimic_generate_skin(params);
     resolve_body_contacts(body);
     {
@@ -4589,6 +4594,7 @@ Body generate(const Params& params) {
         body.lid_fold = {std::clamp(lf + ls, -1.0f, 1.0f), std::clamp(lf - ls, -1.0f, 1.0f)};
     }
     apply_head_size(body, params.head_size);
+    detail::mimic_apply_age(body, params);
     body.facs_source = params.facs_source == FacsSource::Gnm ? std::uint8_t(FacsSource::Gnm) : std::uint8_t(FacsSource::Mhr);
     body.stats.vertices = std::uint32_t(body.positions.size());
     body.stats.milliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

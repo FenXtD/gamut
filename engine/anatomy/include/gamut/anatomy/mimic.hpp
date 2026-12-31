@@ -208,12 +208,27 @@ struct DetailControlInfo {
 [[nodiscard]] int detail_control_index(std::string_view name) noexcept;
 
 // External genitalia and perineum (ADR-0790), off by default: the groin stays the smooth,
-// non-explicit surface of the scan template unless `vulva` is above 0. MIMIC bodies are adults (the
-// MHR identity space is fitted to adult scans); the detail is not applied to a body generated
-// shorter than kGenitalMinHeightCm. Shape controls are clamped to -1 .. 1, `vulva` to 0 .. 1.
+// non-explicit surface of the scan template unless `vulva` is above 0. The MHR identity space is
+// fitted to adult scans; the detail is never applied to a child (Params::age_years, ADR-2490) or to
+// a body generated shorter than kGenitalMinHeightCm. Shape controls are clamped to -1 .. 1, `vulva` to 0 .. 1.
 // A body with the detail is built on a refined-groin variant of the template (more vertices, a
 // different topology from the same body without it; Body::genitals.ok marks it).
 inline constexpr float kGenitalMinHeightCm = 140.0f;
+// Child body measurements (ADR-2490), as fractions of the standing height: the head from the vertex
+// to the menton (the lowest head-weighted skin on the midline) and the leg from the floor to the
+// crotch (the lowest midline skin above the knees). generate() aims these at the references.
+struct AgeProportions {
+    float stature_m{0}, head{0}, leg{0};
+};
+[[nodiscard]] AgeProportions age_proportions(const Body& body);
+// The reference means and standard deviations those targets come from, for `age` (4 .. 18) and
+// masculine weight (0 female .. 1 male): head/stature from Domljan et al. 2024 (sexes pooled),
+// leg/stature as 1 - sitting height/stature from Fredriks et al. 2005, stature (cm) the CDC 2000
+// median.
+struct AgeReference {
+    float stature_cm{0}, head{0}, head_sd{0}, leg{0}, leg_sd{0};
+};
+[[nodiscard]] AgeReference age_reference(float age, float masculine);
 struct Genitals {
     float vulva{0};         // 0 off .. 1 full anatomical vulva, perineum and anal verge
     float mons{0};          // mons pubis fullness, 0.4 .. 1.6 times
@@ -295,6 +310,16 @@ struct Params {
     // the Head joint by 1 + 0.15 x (0.85 .. 1.15 times), blended down the neck by the skin weights,
     // as stylised characters' heads are larger than life. The standing height grows with it.
     float head_size{0};
+    // Child proportions (ADR-2490): 0 (the default) is an adult and changes nothing; 4 .. 18 (values
+    // between 0 and 4 count as 4) builds a body of that age from the adult one. Stature, head height
+    // and leg length follow paediatric references (CDC 2000 stature medians, Fredriks et al. 2005
+    // sitting height ratios, Domljan et al. 2024 head canons), as offsets from this body's own adult
+    // ratios so the identity's build shows through; the pelvis narrows, the eyes keep their near-adult
+    // size, the face rounds (shorter nose and chin, fuller cheeks, softer brow), and below 18 the
+    // genital detail, cleavage, ptosis and bust shape are forced off in generate() whatever the other
+    // fields say. height_cm (or the identity's natural height) stays the adult's: the child is shorter in
+    // the reference's ratio (a 170 cm adult design at 9 is about 139 cm). See the ADR for the limits.
+    float age_years{0};
     float asymmetry{0};
     std::uint32_t asymmetry_seed{1};
     // Standing height in centimetres after identity; 0 keeps the identity's natural height.

@@ -54,3 +54,8 @@ traffic: actuated signals let cars through grids faster than fixed time*
 traffic: drivers differ in the gaps they accept at permissive turns*
 MIMIC wardrobe: skirts*
 MIMIC wardrobe: an open robe shows*
+MIMIC child: head and leg ratios at 6*
+MIMIC child: adult-only detail is zeroed below 18*
+MIMIC child: a design with a look is always dressed*
+MIMIC child: no breast or buttock soft tissue*
+MIMIC child: each ARKit shape at weight 1*
