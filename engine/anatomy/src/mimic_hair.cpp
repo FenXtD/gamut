@@ -1730,7 +1730,10 @@ bool grow_hair_fibres(const Body& body, const HairOptions& options, HairFibres& 
             const bool stray = frand(fs) < 0.015f * fly;
             // ADR-1569: a flyaway arcs 6-30 mm off the mass (was 2-10 mm, which stayed inside the
             // lock's own thickness, so the silhouette was a smooth helmet).
-            const float sa = (6.0f + 24.0f * frand(fs) * frand(fs)) * mm, sdir = 6.2831853f * frand(fs);
+            // ADR-1922: but never more than a quarter of the lock's own length: on a 40 mm crop a
+            // 30 mm arc stood the strays straight up off the crown like antennae, which short hair
+            // cannot do (a stray bends out from where it leaves the mass, it does not grow longer).
+            const float sa = std::min((6.0f + 24.0f * frand(fs) * frand(fs)) * mm, 0.25f * L), sdir = 6.2831853f * frand(fs);
             const float frz = g.frizz * 1.2f * mm;
             // Per-fibre colour: log-normal brightness, grey fibres, darker roots, lighter tips.
             const float bright = std::exp(cvar * gauss());

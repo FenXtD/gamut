@@ -18817,3 +18817,17 @@ All 119 `gamut_groom_tests` cases pass. `groom/rod_step` is 6.86 ms on one threa
 **Evidence:** In tests/anatomy/mimic_makeup_tests.cpp the ADR-1902 case now also checks that the inner vermilion's sRGB R/G is within 1.2x the skin's above the lip (measured lips are about 1.11x): it is 1.567 against 1.350 (1.16x) now and was 1.71 (1.27x) before. Its border check became relative to the lip's own contrast against the skin (border R/G 1.48 against 1.57 inside), since the absolute range shrank. Portraits before and after are in docs/MIMIC_VS_METAHUMAN.md.
 
 **Consequences:** Bare lips are less saturated on every character. Looks that relied on the old colour can add `makeup.lipstick` with a lip colour.
+
+### ADR-1922: Scalp flyaways are capped at a quarter of their lock's length
+
+**Status:** Accepted
+
+**Context:** ADR-1569 made flyaways arc 6-30 mm off the hair mass so the silhouette stopped reading as a helmet. On short styles that arc is longer than the hair: on the 40 mm `crop`, strays stood straight up off the crown and temples as bright, stiff antennae, the first thing a viewer saw next to MetaHuman's short grooms, whose strays bend out from where they leave the mass.
+
+**Decision:** In engine/anatomy/src/mimic_hair.cpp (`grow_hair_fibres`) the stray arc amplitude is the ADR-1569 draw limited to a quarter of the lock length. Long styles (150 mm and more) keep the full 6-30 mm range; a 40 mm crop's strays reach at most 10 mm.
+
+**Alternatives considered:** Fewer strays on short hair (a smooth helmet again); shortening only the stray fibres' length (they still leave the mass at the same steep angle).
+
+**Evidence:** `mimic_look preset=leading_male hair=crop fibres=1 yaw=-30` before and after, docs/images/mimic/flyaway_cap_before_after.jpg: the antennae are gone and the crown keeps a broken, soft edge. The fibre, groom and hair cases of `gamut_anatomy_tests` (31 cases) pass.
+
+**Consequences:** Only stray fibres on locks shorter than about 120 mm change; card hair is unchanged.

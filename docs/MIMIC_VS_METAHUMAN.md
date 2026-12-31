@@ -109,3 +109,9 @@ Where MIMIC can go beyond MetaHuman: it is open data and code, it runs without a
 cloud step, its procedural materials scale to any resolution, it exports to any engine through
 GLB, and its whole pipeline runs from the command line, so characters can be generated in bulk and
 checked in tests.
+
+### Flyaways on short hair (ADR-1922)
+
+Short grooms no longer grow strays longer than the hair itself; on a 40 mm crop they now curl out at most 10 mm from the mass.
+
+![Flyaways before and after ADR-1922](images/mimic/flyaway_cap_before_after.jpg)
