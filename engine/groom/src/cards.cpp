@@ -334,6 +334,41 @@ Layer clump_strand_layer(const Layer& layer, const CardMesh& cards) {
     return out;
 }
 
+Result<Layer> make_clump_tier(const Layer& layer) {
+    if (layer.strands.empty() || layer.guides.empty()) return Error{ErrorCode::InvalidArgument, "layer has no strands"};
+    CardOptions o;
+    o.atlas_size = 64, o.atlas_tiles = 1; // only the mesh's widths are used
+    auto cards = make_cards(layer, o);
+    if (!cards) return cards.error();
+    const CardMesh& m = cards->mesh;
+    if (m.cards() < 8 || static_cast<double>(m.strands_covered) < 0.8 * static_cast<double>(layer.strands.size()))
+        return Error{ErrorCode::InvalidArgument, "clumps too small for a clump tier"};
+    return clump_strand_layer(layer, m);
+}
+
+GroomTier select_tier(const Layer& layer, std::size_t clump_strands, const Lod& lod, GroomTier previous) noexcept {
+    // A layer drawn at full count stays strands however few strands share a clump (sparse
+    // eyebrows or stubble would otherwise turn into clumps up close).
+    if (clump_strands == 0 || !(lod.strands < 1.0f)) return GroomTier::Strands;
+    const double kept = static_cast<double>(std::clamp(lod.strands, 0.0f, 1.0f)) * static_cast<double>(layer.strands.size());
+    const double per = kept / static_cast<double>(clump_strands);
+    if (previous == GroomTier::Clumps) return per > kClumpTierStrands * 1.25 ? GroomTier::Strands : GroomTier::Clumps;
+    return per < kClumpTierStrands ? GroomTier::Clumps : GroomTier::Strands;
+}
+
+double strand_coverage(const StrandBuffer& strands) noexcept {
+    const std::uint32_t per = strands.points_per_strand;
+    double sum = 0;
+    if (per < 2) return 0;
+    for (std::uint32_t s = 0; s < strands.strands; ++s)
+        for (std::uint32_t j = 0; j + 1 < per; ++j) {
+            const math::Vec4 a = strands.points[std::size_t(s) * per + j], b = strands.points[std::size_t(s) * per + j + 1];
+            const Vec3 d{b.x - a.x, b.y - a.y, b.z - a.z};
+            sum += static_cast<double>(length(d)) * 0.5 * static_cast<double>(a.w + b.w);
+        }
+    return sum;
+}
+
 void deform_cards(const Layer& layer, const CardMesh& mesh, std::span<const Vec3> guides, Quat head,
                   std::vector<Vec3>& positions, std::vector<Vec3>& normals) {
     positions.resize(mesh.positions.size());

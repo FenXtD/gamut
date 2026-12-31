@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Hair cards from a strand groom (ADR-1133).
+// Hair cards from a strand groom (ADR-1133) and the runtime clump tier (ADR-1924).
 #include "gamut/groom/cards.hpp"
+#include "gamut/groom/component.hpp"
 #include "gamut/groom/groom.hpp"
 
 #include <doctest.h>
@@ -241,4 +242,88 @@ TEST_CASE("groom cards: options are checked (ADR-1133)") {
     auto six = make_cards(layer, o);
     REQUIRE(six);
     CHECK(six->mesh.vertices_per_card == 7 * 3);
+}
+
+// ADR-1924: the clump tier at runtime.
+namespace {
+// Front-view opacity of strands drawn with a head `px` pixels tall (0.23 m): each segment
+// deposits its area into the pixels it crosses, transmittance multiplies. Returns the mean
+// opacity over the pixels `mask` marks (filled when empty: pixels the full groom covers > 5%).
+double front_opacity(const StrandBuffer& sb, float px, std::vector<char>& mask) {
+    const float pixel = 0.23f / px;
+    const float x0 = -0.2f, y0 = -0.25f;
+    const int n = static_cast<int>(std::ceil(0.4f / pixel)), m = static_cast<int>(std::ceil(0.5f / pixel));
+    std::vector<float> t(static_cast<std::size_t>(n) * m, 1.0f);
+    const std::uint32_t per = sb.points_per_strand;
+    for (std::uint32_t si = 0; si < sb.strands; ++si)
+        for (std::uint32_t j = 0; j + 1 < per; ++j) {
+            const math::Vec4 a = sb.points[std::size_t(si) * per + j], b = sb.points[std::size_t(si) * per + j + 1];
+            const float len = std::hypot(b.x - a.x, b.y - a.y);
+            const int steps = std::max(1, static_cast<int>(std::ceil(len / (0.5f * pixel))));
+            for (int k = 0; k < steps; ++k) {
+                const float f = (static_cast<float>(k) + 0.5f) / static_cast<float>(steps);
+                const float x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f, w = a.w + (b.w - a.w) * f;
+                const int ix = static_cast<int>((x - x0) / pixel), iy = static_cast<int>((y - y0) / pixel);
+                if (ix < 0 || iy < 0 || ix >= n || iy >= m) continue;
+                const float cov = std::min(1.0f, w * (len / static_cast<float>(steps)) / (pixel * pixel));
+                t[std::size_t(iy) * n + ix] *= 1.0f - cov;
+            }
+        }
+    const bool fill = mask.empty();
+    if (fill) mask.assign(t.size(), 0);
+    double sum = 0;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < t.size(); ++i) {
+        if (fill) mask[i] = 1.0f - t[i] > 0.05f;
+        if (!mask[i]) continue;
+        sum += 1.0 - t[i];
+        ++count;
+    }
+    return count ? sum / static_cast<double>(count) : 0.0;
+}
+} // namespace
+
+TEST_CASE("hair cards: the clump tier keeps a distant head's coverage at a fraction of the points") {
+    GroomComponent c;
+    c.regions = "scalp";
+    const Groom g = build_component_groom(c);
+    REQUIRE(!g.layers.empty());
+    const Layer& scalp = g.layers[0];
+    auto tier = make_clump_tier(scalp);
+    REQUIRE(tier);
+    CHECK(tier->guides.size() == scalp.guides.size()); // same simulated guides drive it
+    CHECK_FALSE(make_clump_tier(Layer{}));
+    const auto guides = guide_points(scalp);
+    StrandBuffer full, thin, clumps;
+    deform_strands(scalp, guides, Lod{}, full);
+    MESSAGE(scalp.strands.size() << " strands, " << tier->strands.size() << " clump strands");
+    GroomTier t = GroomTier::Strands;
+    float switched = -1;
+    for (const float px : {400.0f, 200.0f, 150.0f, 100.0f, 70.0f, 40.0f}) {
+        const Lod lod = select_lod(px, 1.0f, scalp.style);
+        deform_strands(scalp, guides, lod, thin);
+        deform_strands(*tier, guides, Lod{1.0f, lod.max_segments}, clumps);
+        std::vector<char> mask;
+        const double o_full = front_opacity(full, px, mask);
+        const double o_thin = front_opacity(thin, px, mask), o_clumps = front_opacity(clumps, px, mask);
+        const GroomTier next = select_tier(scalp, tier->strands.size(), lod, t);
+        if (next == GroomTier::Clumps && t == GroomTier::Strands) switched = px;
+        t = next;
+        MESSAGE(px << " px: opacity full " << o_full << ", LOD strands " << o_thin << " in " << thin.points.size()
+                   << " points, clumps " << o_clumps << " in " << clumps.points.size() << " points; tier "
+                   << (t == GroomTier::Clumps ? std::string("clumps") : std::string("strands")));
+        if (t == GroomTier::Clumps) {
+            CHECK(std::abs(o_clumps - o_full) < std::abs(o_thin - o_full)); // closer to the full groom's look
+            CHECK(clumps.points.size() <= thin.points.size());
+        }
+    }
+    CHECK(switched > 0);
+    // Hysteresis: just above the switch the tier holds; well above it hands back.
+    const Lod at = select_lod(switched * 1.05f, 1.0f, scalp.style);
+    CHECK(select_tier(scalp, tier->strands.size(), at, GroomTier::Clumps) == GroomTier::Clumps);
+    CHECK(select_tier(scalp, tier->strands.size(), Lod{}, GroomTier::Clumps) == GroomTier::Strands);
+    CHECK(select_tier(scalp, 0, Lod{0.02f, 3}, GroomTier::Strands) == GroomTier::Strands);
+    // Sparse layers: few strands per clump even at full count, still strands up close.
+    CHECK(select_tier(scalp, scalp.strands.size() / 4, Lod{}, GroomTier::Strands) == GroomTier::Strands);
+    CHECK(select_tier(scalp, scalp.strands.size() / 4, Lod{0.9f, 0}, GroomTier::Strands) == GroomTier::Clumps);
 }

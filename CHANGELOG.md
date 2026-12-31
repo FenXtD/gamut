@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: distant heads switch to a clump-strand tier (one card-wide strand per clump on the same guides), keeping the hair opaque at about a third of the deform cost; Studio's LOD readout shows it (ADR-1924).
 - MIMIC: the nose gains an alar lobule and alar-facial groove, loses the red pore rash and the red-brown band round the nostril, and the review renderer applies baked occlusion to ambient light only, as the engine does (ADR-1923).
 - MIMIC: scalp flyaways arc out at most a quarter of their lock's length, so short styles lose the stiff antennae standing off the crown (ADR-1922).
 - Rendering: reversed-Z camera depth (`SceneRendererOptions::reversed_z`, `gamut run --depth reversed`, off by default): the camera depth buffer stores 1 at the near plane and 0 far away, so a layer 1 cm in front of a surface no longer z-fights at 250 m; shaders that read depth get `#revz` variants and shadow maps keep standard depth (ADR-1652).

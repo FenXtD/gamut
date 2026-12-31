@@ -2178,6 +2178,11 @@ TEST_CASE("editor: Hair panel shows the live strand LOD the viewport chose (ADR-
     r.layers_drawn = 3;
     r.sim_tier = 2;
     CHECK(editor::hair_lod_text(r).ends_with("rest pose (no simulation) (3 of 4 layers in view)"));
+    r.clump_layers = 3; // ADR-1924
+    CHECK(editor::hair_lod_text(r).ends_with("(3 of 4 layers in view); clump strands (one per clump)"));
+    r.clump_layers = 1;
+    CHECK(editor::hair_lod_text(r).ends_with("; 1 layer as clump strands"));
+    r.clump_layers = 0;
     r.layers_drawn = 0;
     CHECK(editor::hair_lod_text(r) == "Head 140 px tall: out of view, nothing drawn");
 

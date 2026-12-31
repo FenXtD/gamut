@@ -135,6 +135,7 @@ struct GroomLodReport {
     float strands{1.0f};              // mean fraction of render strands kept by the drawn layers
     std::uint32_t segments{0};        // largest segment count the drawn layers render with
     std::uint32_t full_segments{0};   // the same at full detail
+    std::uint32_t clump_layers{0};    // drawn layers on the clump tier (ADR-1924): one card-wide strand per clump
     std::uint64_t frame{0};           // extract call that produced it (grows every rendered view)
 };
 

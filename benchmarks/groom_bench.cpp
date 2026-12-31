@@ -12,6 +12,8 @@
 // forward kinematics, posed onto the guides and blended in with root-to-tip pin weights each frame;
 // "groom/sim_step_rods_animated" is the same with solver Rods (ADR-1917): the pose is the rods'
 // rest shape each frame and the pins blend them toward it.
+// "groom/clump_tier_build" builds a layer's clump tier (ADR-1924); "groom/deform_far_strands" and
+// "groom/deform_far_clumps" deform a 100 px head with thinned strands and with that tier.
 // "groom/component_rig_sway" is the Groom component's auto rig (ADR-1918) swayed, bent and handed
 // to GuideSim::set_animation, without the step.
 // "groom/rig_pose" is the forward kinematics and pose_guides part alone.
@@ -19,6 +21,7 @@
 #include "bench_harness.hpp"
 
 #include "gamut/core/jobs.hpp"
+#include "gamut/groom/cards.hpp"
 #include "gamut/groom/component.hpp"
 #include "gamut/groom/field.hpp"
 #include "gamut/groom/rig.hpp"
@@ -104,6 +107,18 @@ int main(int argc, char** argv) {
             groom::deform_strands(layer, guides, lod, out, js);
             h.run("groom/" + name + suffix, out.points.size(), [&] { groom::deform_strands(layer, guides, lod, out, js); });
         }
+    }
+    if (h.selected("groom/clump_tier_build")) { // ADR-1924: once per layer, the first time it is drawn small
+        h.run("groom/clump_tier_build", layer.strands.size(), [&] { (void)groom::make_clump_tier(layer); });
+    }
+    if (h.selected("groom/deform_far")) { // ADR-1924: a 100 px head, thinned strands against the clump tier
+        const std::vector<math::Vec3> pts = groom::guide_points(layer);
+        const groom::Lod lod = groom::select_lod(100.0f, 1.0f, layer.style);
+        auto tier = groom::make_clump_tier(layer);
+        if (!tier) return 4;
+        groom::StrandBuffer a, b;
+        h.run("groom/deform_far_strands", layer.strands.size(), [&] { groom::deform_strands(layer, pts, lod, a); });
+        h.run("groom/deform_far_clumps", tier->strands.size(), [&] { groom::deform_strands(*tier, pts, groom::Lod{1.0f, lod.max_segments}, b); });
     }
     if (h.selected("groom/component_rig_sway")) { // ADR-1918: sway and bend posed and handed to the sim, items are guide points
         groom::GroomComponent cc = c;

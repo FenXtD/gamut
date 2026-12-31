@@ -76,6 +76,25 @@ struct HairCards {
 // the source layer's, so the same simulated guide points drive it.
 [[nodiscard]] Layer clump_strand_layer(const Layer& layer, const CardMesh& cards);
 
+// Far-LOD tiers at runtime (ADR-1924). Thinned strands keep only a fraction f of the strands
+// with widths grown by 1/sqrt(f), so their coverage falls as sqrt(f) and a distant head turns
+// see-through; the clump tier draws one card-wide strand per clump on the same simulated guides
+// instead, keeping the silhouette at a fraction of the points.
+enum class GroomTier : std::uint8_t { Strands, Clumps };
+// The clump tier takes over once the strand LOD keeps fewer than this many strands per clump
+// strand, and hands back above 1.25 times as many (hysteresis, so a groom does not flicker).
+inline constexpr float kClumpTierStrands = 10.0f;
+// The clump tier of `layer` (cards measured from its strands, then clump_strand_layer), or an
+// error when its clumps are too small to stand for the strands: fewer than 8 cards, or cards
+// covering under 80% of the strands (brows, lashes, sparse body hair).
+[[nodiscard]] Result<Layer> make_clump_tier(const Layer& layer);
+// The tier for `layer` drawn at `lod`, with `clump_strands` strands in its clump tier (0: none).
+// Always strands at full count (lod.strands >= 1).
+[[nodiscard]] GroomTier select_tier(const Layer& layer, std::size_t clump_strands, const Lod& lod, GroomTier previous) noexcept;
+// Coverage of drawn strands: the sum over segments of length x mean width (m^2), the area the
+// hair hides seen side on. For comparing LOD tiers.
+[[nodiscard]] double strand_coverage(const StrandBuffer& strands) noexcept;
+
 // Re-poses the cards from guide points (as guide_points(), e.g. the simulation's). `head` turns
 // every root frame (the head joint's rotation since rest), so a rigid head motion moves the cards
 // rigidly; past the root each frame follows its guide by parallel transport.

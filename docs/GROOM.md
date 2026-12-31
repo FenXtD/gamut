@@ -37,7 +37,7 @@ The references, area by area:
 | Art direction | Unreal 5.7: joint-based groom deformation and blending simulation with animation ([MetaHuman 5.7](https://dev.epicgames.com/documentation/metahuman/hair-art-directability?application_version=5.7)) | Brushes, styles, ties and leader guides; hair rigs built from the groom or authored, skinned onto guides without stretch, blended with the simulation per point (ADR-1916) | At par: both solvers (ADR-1917); the Groom component, Studio and Luau drive auto rigs or the character skeleton's hair joints (ADR-1918); no in-editor keyframing of hair joints |
 | Shading | Marschner-family BSDF with dual scattering (Unreal); path-traced hair on RTX 50 linear swept spheres ([NVIDIA](https://developer.nvidia.com/blog/render-path-traced-hair-in-real-time-with-nvidia-geforce-rtx-50-series-gpus/)) | Chiang 2016 fitted BSDF, dual scattering, melanin pigment | At par with raster engines; behind path tracing |
 | Shadows | Unreal: voxelized transmittance for every light | One deep opacity map for the sun; local lights use depth maps | Behind on local lights |
-| LOD | Unreal: auto curve decimation by screen coverage, strands to cards to meshes per LOD ([Epic](https://dev.epicgames.com/documentation/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine?application_version=5.7)) | Prefix strand LOD, simulation LOD, cards as a separate fallback | Partial: no runtime strand-to-card switch |
+| LOD | Unreal: auto curve decimation by screen coverage, strands to cards to meshes per LOD ([Epic](https://dev.epicgames.com/documentation/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine?application_version=5.7)) | Prefix strand LOD, simulation LOD, clump-strand tier chosen by screen size at runtime (ADR-1924), cards as a separate fallback | Partial: card meshes not drawn at runtime |
 | Hair coverage | MetaHuman: scalp, brows, lashes, beards, peach fuzz | Strand scalp, brows, lashes, beards, body hair and peach fuzz (ADR-1910) | At par or ahead on body hair |
 
 ## Model
@@ -56,6 +56,8 @@ The references, area by area:
 ## LOD
 
 Strands are stored shuffled so any prefix is spread evenly over the surface. `Lod{strands, max_segments}` draws the first fraction and widens strands by 1/sqrt(fraction) so coverage holds. Segment count can drop per LOD.
+
+Far heads draw a clump tier instead (ADR-1924): `make_clump_tier` measures cards from the strands and returns one card-wide strand per clump on the same guides, and `select_tier` switches to it when the LOD keeps fewer than 10 strands per clump strand (back above 12.5; never at full count). Layers whose clumps cannot stand for the strands (brows, lashes, sparse hair) keep strands. The runtime builds the tier the first time a layer is drawn that small. On the default scalp, front-on opacity at a 100 px head is 0.64 with 1 488 clump points against 0.22 with 3 516 thinned-strand points (0.69 at full detail), and deforming the far head costs 0.039 ms against 0.099 ms (`groom/deform_far_*`).
 
 ## Simulation
 
@@ -213,7 +215,8 @@ ADR-0974. With `surface = mesh`, put the Groom on the entity that has the charac
 | Quality-tier budgets and solid strands without TAA | done |
 | Card fallback: cards and a strand-baked atlas from the groom, posed by the guides (`make_cards`) | done |
 | Clump-strand tier: one card-wide strand per clump on the same guides (`clump_strand_layer`) | done |
-| Low tiers at runtime: cards and clump strands chosen by screen size | next |
+| Low tiers at runtime: clump strands chosen by screen size (ADR-1924) | done |
+| Card meshes (alpha-tested, atlas) drawn as the lowest runtime tier; opacity-preserving strand thinning | next |
 | All-region proof on a head: scalp, brows, lashes, moustache, beard, sideburns, body | planned |
 | Skin binding: grow on the character mesh, roots follow skinned triangles | done |
 | Studio Hair panel: looks, regions, colours, shape, sim and shading controls, per-region cost and warnings | done |

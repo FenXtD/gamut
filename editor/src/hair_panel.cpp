@@ -527,6 +527,9 @@ std::string hair_lod_text(const runtime::GroomLodReport& r) {
     std::string out = std::format("Head {:.0f} px tall: {:.0f}% of strands, {} of {} segments, {}", r.head_pixels,
                                   std::clamp(r.strands, 0.0f, 1.0f) * 100.0f, r.segments, r.full_segments, sim);
     if (r.layers_drawn < r.layers) out += std::format(" ({} of {} layers in view)", r.layers_drawn, r.layers);
+    if (r.clump_layers > 0) // ADR-1924
+        out += r.clump_layers == r.layers_drawn ? std::string("; clump strands (one per clump)")
+                                                : std::format("; {} {} as clump strands", r.clump_layers, r.clump_layers == 1 ? "layer" : "layers");
     return out;
 }
 

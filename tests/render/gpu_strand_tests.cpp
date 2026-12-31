@@ -545,6 +545,27 @@ TEST_CASE("gpu strands: Groom components draw through scene extraction with dist
     MESSAGE("far strands " << far_stats.groom_strands);
     CHECK(far_stats.groom_strands < near_stats.groom_strands / 4);
     CHECK(far_stats.groom_strands > 0);
+    // ADR-1924: that far the scalp draws its clump tier, one card-wide strand per clump.
+    {
+        const auto far_lod = assets.groom_lod(s.uuid(head));
+        REQUIRE(far_lod);
+        MESSAGE("far: head " << far_lod->head_pixels << " px, " << far_lod->clump_layers << " of " << far_lod->layers_drawn
+                             << " layers as clump strands");
+        CHECK(far_lod->clump_layers >= 1);
+        const std::uint32_t far_clumps = far_lod->clump_layers;
+        // Further still: the clumps keep the hair visible (the strands alone thin out to 2%).
+        runtime::ExtractStats farther;
+        const auto shot = shoot(Camera3D::look_at({0, 1.62f, 14.0f}, {0, 1.58f, 0}), "groom_far_clumps", farther);
+        CHECK(farther.groom_strands > 0);
+        CHECK(hair_pixels(shot, 0, GH) > 0);
+        const auto near_lod = (shoot(Camera3D::look_at({0, 1.6f, 0.36f}, {0, 1.58f, 0}), "groom_near_again", farther),
+                               assets.groom_lod(s.uuid(head)));
+        REQUIRE(near_lod);
+        MESSAGE("near again: head " << near_lod->head_pixels << " px, " << near_lod->clump_layers << " layers as clump strands");
+        // Back to strands closer in (this small test image keeps the head under 70 px, so the
+        // densest layer may still be thinned enough to stay clumps).
+        CHECK(near_lod->clump_layers < far_clumps);
+    }
     // View culling (ADR-0996). Looking away from the head, with the sun going down and away
     // from the view (-z), the hair can neither show nor shadow anything in view: not rebuilt.
     {

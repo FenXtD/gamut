@@ -18442,6 +18442,23 @@ Consequences: The lower lip still lacks volume shading, and a hairline gap betwe
 
 **Consequences:** `.vgroom` stores guides, so flow-grown hair reloads as grown; the flow and masks are not stored and regrow from the body. No pubic hair, nose or ear hair, and no per-tract colour or greying; the layers are not yet bound to the skin by default (callers `bind_layer` with the returned surface) and the Character Creator has no body-hair card. Body hair is kinematic in practice (short, no collision), and the masks are by eye from the charts, not fitted to scans.
 
+### ADR-1924: Clump-strand tier for distant heads at runtime
+
+**Status:** Accepted
+
+**Context:** Unreal switches grooms from strands to cards to meshes by screen coverage ([Epic, LOD for grooms](https://dev.epicgames.com/documentation/unreal-engine/setting-up-level-of-detail-for-grooms-in-unreal-engine?application_version=5.7)), and shipped strand renderers keep a cheap far representation for crowds ([Frostbite, Dragon Age: The Veilguard](https://www.frostbite.com/technology/news/strand-hair-dragon-age-the-veilguard)). Gamut's runtime only thinned strands (`select_lod`, widths x 1/sqrt(fraction)); cards and clump strands existed as offline outputs. Measured by rasterizing the default component scalp (31 630 strands, 372 clumps) front on, the thinned strands lose most of their opacity at distance: 0.69 at full detail, 0.38 at a 200 px head, 0.22 at 100 px and 0.20 at 70 px, so far heads go see-through.
+
+**Decision:**
+- `make_clump_tier(layer)` measures cards from the strands (`make_cards`, a 64 px, one-tile atlas) and returns `clump_strand_layer`: one card-wide strand per clump on the same guides. It fails for layers whose clumps cannot stand for the strands (fewer than 8 cards, or cards covering under 80% of the strands: brows, lashes, sparse body hair).
+- `select_tier(layer, clump_strands, lod, previous)` picks `GroomTier::Clumps` when the LOD keeps fewer than `kClumpTierStrands` (10) strands per clump strand and returns to strands above 12.5 (25% hysteresis, as the other tiers). A layer drawn at full count always stays strands, so a sparse layer never turns into clumps up close.
+- The runtime builds the clump tier lazily, the first time a layer is drawn small enough, with its own draw caches (CPU strands, GPU palette and chunks) driven by the same simulated guides, and widens the cull pad and chunk bounds by the card widths. Switching marks the other tier's caches stale so it comes back without a motion streak. `GroomLodReport::clump_layers` counts the layers drawn as clumps, and Studio's live LOD readout names them.
+
+**Alternatives considered:** Drawing the card meshes with the atlas needs an alpha-tested hair-card material path in the scene renderer that does not exist yet; clump strands reuse the strand renderer, its shading and shadows, so the far tier looks like the near one. Widening thinned strands further (1/fraction) keeps opacity but leaves every kept strand's deform cost and makes single wide ribbons visible; it stays a candidate for the mid range.
+
+**Evidence:** tests/groom/groom_card_tests.cpp, "hair cards: the clump tier keeps a distant head's coverage at a fraction of the points": front opacity strands vs clumps at a 200 px head 0.377 (21 090 points) vs 0.397 (2 232), 150 px 0.307 (9 885) vs 0.491 (1 860), 100 px 0.222 (3 516) vs 0.640 (1 488), 70 px 0.196 (2 532) vs 0.772 (1 488); at 400 px the strands (0.568) are kept; hysteresis, the full-count rule and sparse layers rejected. tests/render/gpu_strand_tests.cpp (lavapipe): at 8 m 2 of 3 layers draw as clumps, at 14 m the hair still shows, closing in drops clump layers. Benchmarks (2-core sandbox): `groom/deform_far_strands` 0.099 ms vs `groom/deform_far_clumps` 0.039 ms for the same far head; building the tier once costs 61.7 ms (`groom/clump_tier_build`), off the per-frame path. Near heads run the same code as before (the change only adds functions in cards.cpp and the tier branch in the runtime); `groom/deform_full_1thread` read 10.2 ms and `_jobs` 9.0 ms on this run with the sandbox loaded by test builds, so no before/after claim is made for them.
+
+**Consequences:** Distant heads keep their hair opaque for about a third of the deform work. Clumps overshoot the full-detail opacity below about 100 px (0.64-0.91 against 0.69), the card mesh tier is still not drawn at runtime, and thinned strands above the switch still lose opacity; both are next items.
+
 ### ADR-1918: Hair rigs in the Groom component, Studio and Luau
 
 **Status:** Accepted

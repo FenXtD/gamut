@@ -217,7 +217,8 @@ bool GroomCache::build_gpu(render::GpuContext& ctx, LayerState& ls, const groom:
         for (std::uint32_t i = k * render::kStrandChunkStrands; i < last; ++i) {
             const groom::Strand& sd = layer.strands[i];
             used.insert(used.end(), {sd.guides[0], sd.guides[1], sd.guides[2], sd.clump});
-            g->chunk_pad[k] = std::max(g->chunk_pad[k], length(sd.offset) + spread);
+            // Clump-tier strands (ADR-1924) are card wide: their own width scale counts too.
+            g->chunk_pad[k] = std::max(g->chunk_pad[k], length(sd.offset) + spread + sd.width * std::max(st.root_width, st.tip_width));
         }
         std::sort(used.begin(), used.end());
         used.erase(std::unique(used.begin(), used.end()), used.end());
@@ -654,6 +655,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
             if (step) inst.sim_lod = groom::select_sim_lod(px * detail, c.quality, c.sim_pixels, inst.sim_lod);
             inst.last_pixels = px * detail;
             inst.last_lod.assign(inst.layers.size(), groom::Lod{-1.0f, 0});
+            inst.last_tier.assign(inst.layers.size(), groom::GroomTier::Strands);
             const groom::Sphere head{head_centre, head_radius * 0.97f};
             if (env && std::isfinite(c.scene_wind) && c.scene_wind > 0)
                 air = air + render::wind_at(*env, head_centre, clock) * std::min(c.scene_wind, 4.0f);
@@ -706,11 +708,41 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     }
                     if (!in_view(b)) {
                         ls.skipped = true;
+                        if (ls.clump_draw) ls.clump_draw->skipped = true;
                         continue;
                     }
                 }
                 const groom::Lod lod = groom::select_lod(px * detail, c.quality, layer.style);
                 if (li < inst.last_lod.size()) inst.last_lod[li] = lod;
+                // ADR-1924: a small head draws the clump tier, one card-wide strand per clump on
+                // the same simulated guides, instead of strands thinned until the hair turns
+                // see-through. Built the first time the layer is drawn small enough.
+                // (Clumps are at most one per guide, so the guide count tells when one could be wanted.)
+                if (!ls.clump_tried &&
+                    groom::select_tier(layer, layer.guides.size(), lod, groom::GroomTier::Strands) == groom::GroomTier::Clumps) {
+                    ls.clump_tried = true;
+                    if (auto t = groom::make_clump_tier(layer)) {
+                        ls.clump_layer = std::move(*t);
+                        ls.clump_draw = std::make_unique<LayerState>();
+                        // Clump strands are card wide: widen the layer's cull pad to match.
+                        const groom::Style& cs = ls.clump_layer.style;
+                        for (const groom::Strand& sd : ls.clump_layer.strands)
+                            ls.reach = std::max(ls.reach, sd.width * std::max(cs.root_width, cs.tip_width) + 0.002f);
+                    }
+                }
+                ls.tier = groom::select_tier(layer, ls.clump_draw ? ls.clump_layer.strands.size() : 0, lod, ls.tier);
+                const bool far = ls.tier == groom::GroomTier::Clumps && ls.clump_draw;
+                if (li < inst.last_tier.size()) inst.last_tier[li] = far ? groom::GroomTier::Clumps : groom::GroomTier::Strands;
+                LayerState& d = far ? *ls.clump_draw : ls; // the draw caches of the tier in use
+                const groom::Layer& dl = far ? ls.clump_layer : layer;
+                const groom::Lod dlod = far ? groom::Lod{1.0f, lod.max_segments} : lod;
+                if (far) {
+                    d.fresh = d.fresh || ls.fresh;
+                    ls.fresh = false;
+                    ls.skipped = true; // its palette is stale when the strands come back
+                } else if (ls.clump_draw) {
+                    ls.clump_draw->skipped = true;
+                }
                 render::Material m;
                 m.base_color = {1, 1, 1, 1};
                 m.roughness = std::clamp(c.roughness, 0.05f, 1.0f);
@@ -722,21 +754,21 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 const std::uint32_t strands_per = render::kStrandChunkStrands;
                 // GPU path (ADR-0982): the compute pass interpolates strands from this frame's
                 // guides into a palette the chunks draw from; only guides go up each frame.
-                if (!ls.gpu && !ls.gpu_failed && renderer.strand_deform_supported())
-                    ls.gpu_failed = !build_gpu(ctx, ls, layer);
-                if (GpuStrands* g = ls.gpu.get()) {
-                    const groom::GpuDeformParams dp = groom::gpu_deform_params(layer, lod);
+                if (!d.gpu && !d.gpu_failed && renderer.strand_deform_supported())
+                    d.gpu_failed = !build_gpu(ctx, d, dl);
+                if (GpuStrands* g = d.gpu.get()) {
+                    const groom::GpuDeformParams dp = groom::gpu_deform_params(dl, dlod);
                     if (dp.strands == 0) continue;
                     const std::span<const Vec3> guides = ls.sim.positions();
-                    const bool same_lod = g->lod.strands == lod.strands && g->lod.max_segments == lod.max_segments;
+                    const bool same_lod = g->lod.strands == dlod.strands && g->lod.max_segments == dlod.max_segments;
                     // ADR-1500: guides that did not move since both regions were written need
                     // no deform; the previous region equals the current one (no motion).
-                    const bool same_guides = same_points(ls.built, guides);
-                    if (ls.fresh && !ls.skipped && same_lod && same_guides && ls.still) {
-                        ls.fresh = false;
+                    const bool same_guides = same_points(d.built, guides);
+                    if (d.fresh && !d.skipped && same_lod && same_guides && d.still) {
+                        d.fresh = false;
                         ++stats.groom_reused;
                     }
-                    if (ls.fresh || ls.skipped || !same_lod) {
+                    if (d.fresh || d.skipped || !same_lod) {
                         render::StrandDeform job;
                         job.records = g->records;
                         job.output = g->output;
@@ -752,25 +784,25 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                         // New guide positions go to the other region, keeping the previous one
                         // for motion vectors. Back from culling, the previous region is stale:
                         // write both, so the hair reappears without a motion streak.
-                        const int writes = ls.skipped ? 2 : 1;
+                        const int writes = d.skipped ? 2 : 1;
                         bool ok = true;
                         for (int wi = 0; wi < writes && ok; ++wi) {
-                            if (ls.fresh || ls.skipped) g->current ^= 1u;
+                            if (d.fresh || d.skipped) g->current ^= 1u;
                             job.output_offset = g->current * g->region * 4;
                             ok = renderer.submit_strand_deform(job);
                         }
                         if (!ok) {
-                            ls.gpu.reset();
-                            ls.gpu_failed = true;
+                            d.gpu.reset();
+                            d.gpu_failed = true;
                             continue; // next frame deforms on the CPU
                         }
                         // Both regions hold these guides after a double write, or after a
                         // single write of guides equal to the last ones.
-                        ls.still = same_lod && (writes == 2 || (ls.fresh && same_guides));
-                        if (!same_guides) ls.built.assign(guides.begin(), guides.end());
-                        g->lod = lod;
-                        ls.fresh = false;
-                        ls.skipped = false;
+                        d.still = same_lod && (writes == 2 || (d.fresh && same_guides));
+                        if (!same_guides) d.built.assign(guides.begin(), guides.end());
+                        g->lod = dlod;
+                        d.fresh = false;
+                        d.skipped = false;
                         ++stats.groom_rebuilt;
                     }
                     const render::GpuMesh* mesh = chunk_mesh(ctx, dp.points);
@@ -778,7 +810,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     // Per-guide boxes, then per-chunk unions of the guides its strands read.
                     const std::uint32_t per = dp.per_guide;
                     const std::size_t guide_count = guides.size() / per;
-                    std::vector<Aabb>& gb = ls.guide_bounds;
+                    std::vector<Aabb>& gb = d.guide_bounds;
                     gb.assign(guide_count, Aabb{});
                     for (std::size_t gi = 0; gi < guide_count; ++gi)
                         for (std::uint32_t j = 0; j < per; ++j) gb[gi].expand(guides[gi * per + j]);
@@ -808,29 +840,29 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 // chunk bounds as the last build (another view this frame, or hair at rest).
                 const std::span<const Vec3> guides = ls.sim.positions();
                 const bool same_lod =
-                    ls.built_lod.strands == lod.strands && ls.built_lod.max_segments == lod.max_segments;
-                if (same_lod && same_points(ls.built, guides)) {
+                    d.built_lod.strands == dlod.strands && d.built_lod.max_segments == dlod.max_segments;
+                if (same_lod && same_points(d.built, guides)) {
                     ++stats.groom_reused;
                 } else {
-                    groom::deform_strands(layer, guides, lod, ls.strands, jobs);
-                    ls.built.assign(guides.begin(), guides.end());
-                    ls.built_lod = lod;
+                    groom::deform_strands(dl, guides, dlod, d.strands, jobs);
+                    d.built.assign(guides.begin(), guides.end());
+                    d.built_lod = dlod;
                     ++stats.groom_rebuilt;
-                    ls.chunk_count = 0;
-                    ls.chunk_bounds.clear();
-                    if (ls.strands.strands > 0) {
-                        const std::uint32_t points = ls.strands.points_per_strand;
-                        ls.chunk_count =
-                            render::pack_strand_chunks(ls.strands.points, ls.strands.colors, points, ls.palette);
-                        ls.chunk_bounds.assign(ls.chunk_count, Aabb{});
-                        for (std::uint32_t k = 0; k < ls.chunk_count; ++k) {
-                            Aabb& b = ls.chunk_bounds[k];
+                    d.chunk_count = 0;
+                    d.chunk_bounds.clear();
+                    if (d.strands.strands > 0) {
+                        const std::uint32_t points = d.strands.points_per_strand;
+                        d.chunk_count =
+                            render::pack_strand_chunks(d.strands.points, d.strands.colors, points, d.palette);
+                        d.chunk_bounds.assign(d.chunk_count, Aabb{});
+                        for (std::uint32_t k = 0; k < d.chunk_count; ++k) {
+                            Aabb& b = d.chunk_bounds[k];
                             const std::uint32_t first = k * strands_per;
-                            const std::uint32_t last = std::min(first + strands_per, ls.strands.strands);
+                            const std::uint32_t last = std::min(first + strands_per, d.strands.strands);
                             float wmax = 0;
                             for (std::uint32_t si = first; si < last; ++si)
                                 for (std::uint32_t j = 0; j < points; ++j) {
-                                    const Vec4 p = ls.strands.points[static_cast<std::size_t>(si) * points + j];
+                                    const Vec4 p = d.strands.points[static_cast<std::size_t>(si) * points + j];
                                     b.expand({p.x, p.y, p.z});
                                     wmax = std::max(wmax, p.w);
                                 }
@@ -841,23 +873,23 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                         }
                     }
                 }
-                ls.fresh = false;
-                ls.skipped = false;
-                if (ls.strands.strands == 0 || ls.chunk_count == 0) continue;
-                const std::uint32_t points = ls.strands.points_per_strand;
+                d.fresh = false;
+                d.skipped = false;
+                if (d.strands.strands == 0 || d.chunk_count == 0) continue;
+                const std::uint32_t points = d.strands.points_per_strand;
                 const render::GpuMesh* mesh = chunk_mesh(ctx, points);
                 if (!mesh) continue;
                 const std::uint32_t per = render::strand_chunk_matrices(points);
-                for (std::uint32_t k = 0; k < ls.chunk_count; ++k) {
-                    const Aabb& b = ls.chunk_bounds[k];
+                for (std::uint32_t k = 0; k < d.chunk_count; ++k) {
+                    const Aabb& b = d.chunk_bounds[k];
                     if (!b.valid()) continue;
                     const std::uint64_t motion = mix(mix(mix(0x67726f6f6dull, id.hi ^ (id.lo * 31u)), li), k);
                     renderer.submit_skinned(*mesh, m, Mat4::identity(),
-                                            std::span<const Mat4>(ls.palette).subspan(static_cast<std::size_t>(k) * per, per), b,
+                                            std::span<const Mat4>(d.palette).subspan(static_cast<std::size_t>(k) * per, per), b,
                                             motion);
                     ++stats.groom_chunks;
                 }
-                stats.groom_strands += ls.strands.strands;
+                stats.groom_strands += d.strands.strands;
             }
         });
     // Forget grooms whose entity is gone (or disabled) for a while.
@@ -881,6 +913,7 @@ bool GroomCache::lod_report(const Uuid& entity, GroomLodReport& out) const {
         const std::uint32_t full = st.render_segments ? st.render_segments : st.segments;
         ++out.layers_drawn;
         strands += l.strands;
+        if (i < inst.last_tier.size() && inst.last_tier[i] == groom::GroomTier::Clumps) ++out.clump_layers;
         out.full_segments = std::max(out.full_segments, full);
         out.segments = std::max(out.segments, l.max_segments ? std::min(l.max_segments, full) : full);
     }

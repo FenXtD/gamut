@@ -5,6 +5,7 @@
 #include "gamut/core/hash.hpp"
 #include "gamut/ecs/world.hpp"
 #include "gamut/groom/binding.hpp"
+#include "gamut/groom/cards.hpp"
 #include "gamut/groom/component.hpp"
 #include "gamut/groom/field.hpp"
 #include "gamut/groom/simulation.hpp"
@@ -111,6 +112,12 @@ private:
         groom::Binding binding;               // surface Mesh: roots bound to the head surface
         std::vector<groom::Attachment> roots; // surface Mesh: this frame's per-guide attachments
         std::unique_ptr<groom::ComponentRig> rig; // ADR-1918: the component's hair rig on this layer
+        // ADR-1924: the clump tier (one card-wide strand per clump, same guides), built the first
+        // time the layer is drawn small; `clump_draw` holds its strand and GPU caches.
+        groom::Layer clump_layer;
+        std::unique_ptr<LayerState> clump_draw;
+        bool clump_tried{false};
+        groom::GroomTier tier{groom::GroomTier::Strands};
     };
     // Surface Mesh (ADR-0974): the part of the mesh the groom grew on, in mesh space.
     struct MeshSurface {
@@ -162,6 +169,7 @@ private:
         // ADR-1627: the last drawn view's LOD inputs and choices (per layer; strands < 0 = culled).
         float last_pixels{0.0f};
         std::vector<groom::Lod> last_lod;
+        std::vector<groom::GroomTier> last_tier;
     };
     const render::GpuMesh* chunk_mesh(render::GpuContext& ctx, std::uint32_t points);
     // Creates `ls.gpu` for `layer` (records uploaded); false when buffers cannot be made.
