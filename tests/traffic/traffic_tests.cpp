@@ -1887,3 +1887,61 @@ TEST_CASE("traffic: routing prices actuated signals by the waits their cars got 
     set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(3, 3, 70.0f, 1), ls)));
     CHECK(s.world().resource<TrafficWorld>()->signal_waits.empty());
 }
+
+TEST_CASE("traffic: drivers differ in the gaps they accept at permissive turns (ADR-1709)") {
+    // A held driver accepts less, down to 40% after 30 s.
+    TrafficAgentComponent c;
+    c.gap_acceptance = 2.0f;
+    CHECK(traffic_gap_margin(c) == doctest::Approx(2.0f));
+    c.crossing_wait = 15.0f;
+    CHECK(traffic_gap_margin(c) == doctest::Approx(1.4f));
+    c.crossing_wait = 60.0f;
+    CHECK(traffic_gap_margin(c) == doctest::Approx(0.8f));
+    c.crossing_wait = 0;
+    c.gap_acceptance = 100.0f;
+    CHECK(traffic_gap_margin(c) == doctest::Approx(6.0f));
+    c.gap_acceptance = std::numeric_limits<float>::quiet_NaN();
+    CHECK(traffic_gap_margin(c) == doctest::Approx(1.5f));
+    // spawn_traffic gives each car its own margin, without moving any car.
+    {
+        scene::Scene s;
+        LaneGraphSettings ls;
+        ls.permissive_turns = true;
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(4, 4, 70.0f, 1), ls)));
+        float lo = 10, hi = 0;
+        for (const Entity e : spawn_traffic(s, 40, 3)) {
+            const float a = s.world().get<TrafficAgentComponent>(e)->gap_acceptance;
+            lo = std::min(lo, a);
+            hi = std::max(hi, a);
+        }
+        CHECK(lo >= 1.0f);
+        CHECK(hi <= 2.5f);
+        CHECK(hi - lo > 0.8f);
+    }
+    // Bold drivers (0.3 s) keep a busy permissive grid moving better than cautious ones (5 s),
+    // and nobody shares a crossing either way.
+    const auto run = [](float accept, float& mean_speed, std::uint32_t& shared) {
+        scene::Scene s;
+        LaneGraphSettings ls;
+        ls.permissive_turns = true;
+        set_traffic_graph(s, std::make_shared<LaneGraph>(build_lane_graph(grid_network(4, 4, 70.0f, 1), ls)));
+        for (const Entity e : spawn_traffic(s, 80, 3)) s.world().get<TrafficAgentComponent>(e)->gap_acceptance = accept;
+        double speed = 0;
+        shared = 0;
+        const int warmup = 30 * 60, frames = 30 * 240;
+        for (int f = 0; f < frames; ++f) {
+            update_traffic(s, kDt);
+            if (f >= warmup) speed += traffic_stats(s)->mean_speed;
+            if (f % 3 == 0) shared += cars_sharing_crossings(s);
+        }
+        mean_speed = static_cast<float>(speed / (frames - warmup));
+    };
+    float bold = 0, cautious = 0;
+    std::uint32_t bold_shared = 0, cautious_shared = 0;
+    run(0.3f, bold, bold_shared);
+    run(5.0f, cautious, cautious_shared);
+    MESSAGE("80 cars, permissive: mean speed with 0.3 s gaps " << bold << " m/s, with 5 s gaps " << cautious << " m/s");
+    CHECK(bold_shared == 0);
+    CHECK(cautious_shared == 0);
+    CHECK(bold > cautious);
+}

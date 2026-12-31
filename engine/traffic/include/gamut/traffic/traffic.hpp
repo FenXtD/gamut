@@ -335,6 +335,11 @@ struct TrafficAgentComponent {
     // Lateral acceleration it accepts on bends and turns (ADR-1606), m/s^2, 0.5 to 20: curve
     // speeds scale with sqrt(lateral_accel / 3), so a bus (2) slows more than a sports car (6).
     float lateral_accel{3.0f};
+    // Gap acceptance at permissive junctions (ADR-1709): seconds a turn across traffic wants
+    // between clearing the crossing and the oncoming car reaching it, 0.2 to 6. Cars
+    // spawn_traffic places get 1 to 2.5 s from their seed. Held there, a driver accepts less:
+    // the margin falls linearly to 40% over 30 s of waiting.
+    float gap_acceptance{1.5f};
     // Routing (ADR-0291): with `route` on, the car takes the shortest way along the lanes to the
     // road point nearest `destination` (graph space), stops there and emits `traffic_arrived`
     // {lane, distance} to itself once. Turning `route` off (or changing `destination`) drives on.
@@ -436,6 +441,11 @@ struct TrafficWorld {
     bool brake_for_bodies{false};
     std::unordered_map<Entity, math::Vec3, ecs::EntityHash> body_last; // runtime: for the speed estimate
 };
+
+// Seconds car `c` wants between clearing a permissive crossing and the oncoming car reaching it
+// (ADR-1709): its gap_acceptance (clamped to 0.2..6), falling linearly with its crossing_wait to
+// 40% at 30 s held.
+[[nodiscard]] float traffic_gap_margin(const TrafficAgentComponent& c);
 
 void register_components();
 

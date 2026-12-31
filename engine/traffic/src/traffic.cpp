@@ -49,7 +49,10 @@ constexpr float kAgentHalfWidth = 1.0f;  // m: an obstacle closer than this plus
 constexpr float kConflictClear = 2.5f;
 constexpr float kConflictCommit = 1.0f;    // m before the point: too late to stop, so go on
 constexpr float kCrossingPatience = 10.0f; // s held inside a junction before driving through
-constexpr float kGapMargin = 1.5f;
+// Gap acceptance (ADR-1709): a held driver's margin falls to this share over this many seconds.
+constexpr float kGapFloor = 0.4f;
+constexpr float kGapImpatience = 30.0f;
+
 
 Vec3 flat(Vec3 v) noexcept { return {v.x, 0, v.z}; }
 
@@ -522,6 +525,12 @@ void step_signals(const LaneGraph& graph, std::vector<SignalState>& state, const
         }
         }
     }
+}
+
+float traffic_gap_margin(const TrafficAgentComponent& c) {
+    const float base = std::clamp(std::isfinite(c.gap_acceptance) ? c.gap_acceptance : 1.5f, 0.2f, 6.0f);
+    const float waited = std::isfinite(c.crossing_wait) ? std::max(c.crossing_wait, 0.0f) : 0.0f;
+    return base * std::max(kGapFloor, 1.0f - (1.0f - kGapFloor) * waited / kGapImpatience);
 }
 
 float observed_red_wait(const PhaseWaits& w) {
@@ -1081,6 +1090,7 @@ void register_components() {
             .field(&C::change_lanes, "change_lanes", {.label = "Change Lanes", .tooltip = "Overtake slower cars on roads with more than one lane each way"})
             .field(&C::politeness, "politeness", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How much the braking it causes other cars holds a lane change back (0 = selfish, 1 = fully considerate)"})
             .field(&C::lateral_accel, "lateral_accel", {.min = 0.5f, .max = 20, .speed = 0.05f, .label = "Lateral Acceleration", .tooltip = "Sideways acceleration accepted on bends and turns, m/s^2 (3 = typical car; lower slows more)"})
+            .field(&C::gap_acceptance, "gap_acceptance", {.min = 0.2f, .max = 6, .speed = 0.05f, .label = "Gap Acceptance", .tooltip = "Seconds a turn across traffic wants before an oncoming car reaches its path; shrinks while it waits"})
             .field(&C::route, "route", {.label = "Drive To Destination", .tooltip = "Drive to Destination, stop there and send traffic_arrived"})
             .field(&C::destination, "destination", {.tooltip = "Where to drive, in the traffic network's space; the nearest road point is used"})
             .field(&C::avoid_traffic, "avoid_traffic", {.label = "Avoid Traffic", .tooltip = "Take the quickest way given speed limits, red lights and current traffic; off takes the shortest way"})
@@ -1573,6 +1583,9 @@ std::vector<Entity> spawn_traffic(scene::Scene& scene, std::uint32_t count, std:
         c.lane = lane;
         c.distance = std::clamp(cursor - lane_start, 0.0f, g->lanes[lane].length);
         c.max_speed = g->lanes[lane].speed_limit * (0.85f + 0.3f * rng.next_float());
+        // Drivers differ in the gaps they take (ADR-1709); from the car's seed so the spawn
+        // stream, and every car's place, stays as before.
+        c.gap_acceptance = 1.0f + 1.5f * Random(c.seed ^ 0x9e3779b9u).next_float();
         c.next = choose_next(*g, lane, c.seed, 0);
         Vec3 t;
         const Vec3 p = g->point_at(lane, c.distance - 0.5f * c.length, &t);
@@ -1933,7 +1946,7 @@ void update_traffic(scene::Scene& scene, float dt) {
                 } else {
                     const float t_other = time_to(nearest, nearest_speed, 2.0f);
                     const float t_me = time_to(to_point + kConflictClear + me.length, me.speed, std::max(ac.acceleration, 0.1f));
-                    give_way = t_other < t_me + kGapMargin;
+                    give_way = t_other < t_me + traffic_gap_margin(ac);
                 }
                 if (give_way) consider(stop, 0, false, false, true);
             }
