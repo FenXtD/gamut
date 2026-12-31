@@ -56,6 +56,28 @@ struct Touch {
     float pressure{0};
 };
 
+// A VR headset and its controllers in world space (ADR-2450), for the `xr` script library. The
+// player fills it each headset frame with tracking space placed in the world; `active` is false
+// outside `gamut run --xr`.
+struct XrPoseState {
+    bool tracked{false};
+    math::Vec3 position{};
+    math::Quat rotation{};
+};
+struct XrHandState {
+    bool active{false};       // a controller is bound to this hand
+    XrPoseState grip;         // the palm: where a held object sits
+    XrPoseState aim;          // along the controller: rays and pointing (-Z of the rotation)
+    float trigger{0}, squeeze{0};
+    math::Vec2 thumbstick{};  // -1..1, +Y forward
+    bool thumbstick_click{false}, primary{false}, secondary{false}, menu{false};
+};
+struct XrState {
+    bool active{false};
+    XrPoseState head;
+    XrHandState hands[2]; // left, right
+};
+
 class InputSource {
 public:
     virtual ~InputSource() = default;
@@ -87,6 +109,10 @@ public:
     // writes; `set_clipboard_text` is const because UI systems only see a const InputSource.
     [[nodiscard]] virtual std::string clipboard_text() const { return {}; }
     virtual void set_clipboard_text(std::string_view /*utf8*/) const {}
+    // The VR headset and controllers (ADR-2450); nullptr or inactive without one. Haptics are
+    // const for the same reason as the clipboard: scripts only see a const InputSource.
+    [[nodiscard]] virtual const XrState* xr() const { return nullptr; }
+    virtual void xr_vibrate(int /*hand*/, float /*amplitude*/, float /*seconds*/) const {}
 };
 
 // Programmatic input for tests, headless runs, bots and replays. `pressed`/`released` edges are
@@ -103,6 +129,15 @@ public:
     }
     void set_mouse_position(math::Vec2 p) noexcept { mouse_pos_ = p; }
     void set_touches(std::vector<Touch> touches) { touches_ = std::move(touches); }
+    // A scripted headset for tests (ADR-2450); vibrations are recorded in `vibrations`.
+    void set_xr(const XrState& state) { xr_ = state; }
+    [[nodiscard]] const XrState* xr() const override { return &xr_; }
+    struct Vibration {
+        int hand;
+        float amplitude, seconds;
+    };
+    void xr_vibrate(int hand, float amplitude, float seconds) const override { vibrations.push_back({hand, amplitude, seconds}); }
+    mutable std::vector<Vibration> vibrations;
     [[nodiscard]] int touch_count() const override { return static_cast<int>(touches_.size()); }
     [[nodiscard]] Touch touch(int i) const override {
         return i >= 0 && i < touch_count() ? touches_[static_cast<std::size_t>(i)] : Touch{};
@@ -172,6 +207,7 @@ public:
     }
 
 private:
+    XrState xr_;
     std::string text_;
     std::string composition_;
     std::size_t composition_cursor_{0};

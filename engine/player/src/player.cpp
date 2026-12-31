@@ -292,6 +292,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     bool xr_mirror_valid = false;
     std::array<xr::Controller, 2> xr_hands{};
     int xr_pad = -1; // gamepad slot the controllers fill
+    gameplay::XrState xr_script; // world-space headset and hands for the xr library (ADR-2450)
     const char* hdr_format = view->renderer().hdr_format() == rhi::Format::R11G11B10_FLOAT ? "R11G11B10F" : "RGBA16F";
     // The tier preset with the project's and the command line's overrides; also used when a
     // game's options screen switches tier at run time (graphics.set_quality, ADR-0404).
@@ -508,6 +509,10 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     (*physics_world)->set_mesh_provider(assets::collision_mesh_provider(**db));
     PlatformInput input((*plat)->input());
     input.set_clipboard_platform((*plat).get());
+    if (xr_session)
+        input.set_xr(&xr_script, [&xr_session](int hand, float amplitude, float seconds) {
+            xr_session->vibrate(hand == 0 ? xr::Hand::Left : xr::Hand::Right, amplitude, seconds);
+        });
     bool text_input_on = false;
     std::optional<gameui::TextInputArea> ime_area; // last area given to the window
     gameplay::Simulation sim;
@@ -1372,11 +1377,38 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 }
                 xr_hands = xf->hands;
                 report.xr_controllers = std::max(report.xr_controllers, static_cast<std::uint32_t>(xr_hands[0].active) + static_cast<std::uint32_t>(xr_hands[1].active));
+                scene.update_transforms();
+                const auto primary = runtime::primary_camera(scene);
+                const render::Camera3D game_camera = primary ? primary->camera : render::Camera3D::look_at({6, 5, 8}, {0, 0.5f, 0});
+                {
+                    // What scripts read next update: the same rig the eyes render from.
+                    const auto place = [&](const xr::Pose& p, bool tracked) {
+                        const xr::Pose w = xr::rig_pose(p, game_camera.position, game_camera.forward());
+                        return gameplay::XrPoseState{tracked, w.position, w.orientation};
+                    };
+                    xr_script.active = true;
+                    if (!xf->eyes.empty()) {
+                        xr::Pose head = xf->eyes[0].pose;
+                        if (xf->eyes.size() > 1) head.position = (xf->eyes[0].pose.position + xf->eyes[1].pose.position) * 0.5f;
+                        xr_script.head = place(head, xf->tracked);
+                    }
+                    for (std::size_t h = 0; h < 2; ++h) {
+                        const xr::Controller& c = xf->hands[h];
+                        gameplay::XrHandState& out = xr_script.hands[h];
+                        out.active = c.active;
+                        out.grip = place(c.grip, c.grip_tracked);
+                        out.aim = place(c.aim, c.aim_tracked);
+                        out.trigger = c.trigger;
+                        out.squeeze = c.squeeze;
+                        out.thumbstick = c.thumbstick;
+                        out.thumbstick_click = c.thumbstick_click;
+                        out.primary = c.primary;
+                        out.secondary = c.secondary;
+                        out.menu = c.menu;
+                    }
+                }
                 Status eyes_ok;
                 if (xf->should_render) {
-                    scene.update_transforms();
-                    const auto primary = runtime::primary_camera(scene);
-                    const render::Camera3D game_camera = primary ? primary->camera : render::Camera3D::look_at({6, 5, 8}, {0, 0.5f, 0});
                     const math::Mat4 origin = xr::rig_origin(game_camera.position, game_camera.forward());
                     runtime::SceneViewOptions eye_options;
                     eye_options.draw_world = gameplay::graphics_settings(scene).draw_world;
@@ -1409,6 +1441,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 }
                 report.xr_frames = xr_session->stats().frames_submitted;
             } else {
+                xr_script.active = false; // scripts see no headset until the session runs
                 // Not yet (or no longer) running: nothing paces the loop.
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }

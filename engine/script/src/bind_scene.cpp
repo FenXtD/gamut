@@ -402,6 +402,94 @@ int input_gamepad_axis(lua_State* L) {
 }
 
 
+// --- xr (ADR-2450): the VR headset and controllers in world space --------------------------------
+
+namespace {
+const gameplay::XrState* xr_state(lua_State* L) {
+    const auto* in = host_of(L).input;
+    const gameplay::XrState* s = in ? in->xr() : nullptr;
+    return s && s->active ? s : nullptr;
+}
+int hand_arg(lua_State* L, int idx) {
+    const std::string_view h = luaL_checkstring(L, idx);
+    if (h == "left") return 0;
+    if (h == "right") return 1;
+    luaL_error(L, "xr hand must be \"left\" or \"right\", got '%s'", std::string(h).c_str());
+    return 0;
+}
+// {position, rotation (Euler degrees), forward} of a pose, into fields `prefix`position etc.
+void set_pose_fields(lua_State* L, const gameplay::XrPoseState& p, const char* position, const char* rotation, const char* forward) {
+    push_vec3(L, p.position);
+    lua_setfield(L, -2, position);
+    push_vec3(L, euler_degrees(p.rotation));
+    lua_setfield(L, -2, rotation);
+    push_vec3(L, p.rotation.rotate(math::Vec3{0, 0, -1}));
+    lua_setfield(L, -2, forward);
+}
+void set_bool(lua_State* L, const char* k, bool v) {
+    lua_pushboolean(L, v);
+    lua_setfield(L, -2, k);
+}
+void set_number(lua_State* L, const char* k, float v) {
+    lua_pushnumber(L, v);
+    lua_setfield(L, -2, k);
+}
+} // namespace
+
+// xr.active() -> true while the game runs in a headset (gamut run --xr)
+int xr_active(lua_State* L) {
+    lua_pushboolean(L, xr_state(L) != nullptr);
+    return 1;
+}
+
+// xr.head() -> {position, rotation, forward} of the headset in world space; nil without one or
+// while tracking is lost
+int xr_head(lua_State* L) {
+    const auto* s = xr_state(L);
+    if (!s || !s->head.tracked) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 3);
+    set_pose_fields(L, s->head, "position", "rotation", "forward");
+    return 1;
+}
+
+// xr.hand("left"|"right") -> {tracked, position, rotation, forward (grip), aim_position,
+// aim_rotation, aim_forward, trigger, squeeze, thumbstick, thumbstick_click, primary, secondary,
+// menu}; nil without a controller in that hand
+int xr_hand(lua_State* L) {
+    const int h = hand_arg(L, 1);
+    const auto* s = xr_state(L);
+    if (!s || !s->hands[h].active) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const gameplay::XrHandState& c = s->hands[h];
+    lua_createtable(L, 0, 14);
+    set_bool(L, "tracked", c.grip.tracked);
+    set_pose_fields(L, c.grip, "position", "rotation", "forward");
+    set_pose_fields(L, c.aim, "aim_position", "aim_rotation", "aim_forward");
+    set_number(L, "trigger", c.trigger);
+    set_number(L, "squeeze", c.squeeze);
+    lua_pushvector(L, c.thumbstick.x, c.thumbstick.y, 0.0f);
+    lua_setfield(L, -2, "thumbstick");
+    set_bool(L, "thumbstick_click", c.thumbstick_click);
+    set_bool(L, "primary", c.primary);
+    set_bool(L, "secondary", c.secondary);
+    set_bool(L, "menu", c.menu);
+    return 1;
+}
+
+// xr.vibrate("left"|"right", amplitude 0..1, seconds = 0.1): rumble a controller
+int xr_vibrate(lua_State* L) {
+    const int h = hand_arg(L, 1);
+    const float amplitude = std::clamp(static_cast<float>(luaL_checknumber(L, 2)), 0.0f, 1.0f);
+    const float seconds = std::clamp(static_cast<float>(luaL_optnumber(L, 3, 0.1)), 0.0f, 10.0f);
+    if (xr_state(L)) host_of(L).input->xr_vibrate(h, amplitude, seconds);
+    return 0;
+}
+
 int time_delta(lua_State* L) {
     lua_pushnumber(L, host_of(L).time.dt);
     return 1;

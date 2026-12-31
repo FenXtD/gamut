@@ -46,7 +46,7 @@ Every engine module is a static library `gamut_<name>` (alias `GAMUT::<Name>`) u
 | 3 | `gameplay` | Fixed-step Simulation, systems, input sources, gameplay components |
 | 3 | `world` | World streaming: `.vworld` descriptors, cells loaded additively around streaming sources on background jobs, cell state persistence, scene partitioning (6h) |
 | 4 | `ui` | Dear ImGui on the RHI (editor and debug UI) |
-| 4 | `xr` | OpenXR sessions on the RHI: lifecycle, reference spaces, stereo frame loop, per-eye swapchains and off-axis eye cameras for SceneRenderer (ADR-2421); controller actions and the controllers-as-gamepad mapping (ADR-2440) |
+| 4 | `xr` | OpenXR sessions on the RHI: lifecycle, reference spaces, stereo frame loop, per-eye swapchains and off-axis eye cameras for SceneRenderer (ADR-2421); controller actions and the controllers-as-gamepad mapping (ADR-2440); `rig_pose` for the world-space poses scripts read (ADR-2450) |
 | 4 | `physics`, `animation`, `particles`, `audio`, `gameui` | Jolt/Box2D bodies and characters; clips and skinning; CPU emitters; miniaudio; in-game UI components |
 | 4 | `groom` | Gamut MIMIC Groom: strand hair for every region (scalp, brows, lashes, beard, body) from one representation: guides grown on a mesh, interpolated render strands, LOD by strand prefix, `.vgroom`; the `Groom` scene component (depends on `scene`); MIMIC hairstyles become grooms with `mimic_groom` (depends on `anatomy`); hair cards and their atlas from the strands (`make_cards`) |
 | 4 | `plugin` | Native plugin host: `.vplugin` manifests, dependency resolution, versioned C ABI (`gamut_plugin.h`), lifecycle |

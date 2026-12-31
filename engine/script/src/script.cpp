@@ -276,6 +276,9 @@ void open_gamut_libs(lua_State* L) {
                                   {"gamepad_axis", input_gamepad_axis},
                                   {nullptr, nullptr}};
     register_lib(L, "input", input_fns);
+    const luaL_Reg xr_fns[] = {{"active", xr_active}, {"head", xr_head}, {"hand", xr_hand}, {"vibrate", xr_vibrate}, {nullptr, nullptr}};
+    register_lib(L, "xr", xr_fns); // ADR-2450
+
     const luaL_Reg game_fns[] = {{"add_score", game_add_score}, {"score", game_score}, {"win", game_win}, {"lose", game_lose}, {"quit", game_quit}, {"set_paused", game_set_paused}, {"paused", game_paused}, {nullptr, nullptr}};
     register_lib(L, "game", game_fns);
     const luaL_Reg graphics_fns[] = {{"quality", graphics_quality},         {"set_quality", graphics_set_quality},

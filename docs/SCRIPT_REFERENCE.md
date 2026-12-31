@@ -3,7 +3,7 @@
 Every function a Luau script can call, with arguments and results. A lint check fails the build if
 this page and the engine disagree, so it is about as up to date as documentation gets.
 
-Every global, library function, `Entity` and `Bridge` member and engine callback that Gamut adds to Luau, with its arguments and results. This page covers script API **1.13** (`gamut script-api` prints the API of your build, version included). Versioning rules, autocomplete in VS Code and the frozen snapshots are in [Script API versioning](SCRIPT_API.md); worked examples are in the [User guide](USER_GUIDE.md#scripting).
+Every global, library function, `Entity` and `Bridge` member and engine callback that Gamut adds to Luau, with its arguments and results. This page covers script API **1.18** (`gamut script-api` prints the API of your build, version included). Versioning rules, autocomplete in VS Code and the frozen snapshots are in [Script API versioning](SCRIPT_API.md); worked examples are in the [User guide](USER_GUIDE.md#scripting).
 
 `tools/lint/check_docs.py` (CTest `gamut_docs_lint`) fails when a symbol of the newest snapshot in `engine/script/api/` is missing here or when this page names one that does not exist, so the list stays complete. Argument and result details come from the bindings in `engine/script/src/`; they are not machine-checked, so report anything that disagrees with the engine.
 
@@ -333,6 +333,15 @@ Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input
 - `input.gamepad_connected(pad?) -> boolean`: any pad when nil.
 - `input.gamepad_button(name, pad?) -> boolean`: `"South"`, `"Start"`, ...
 - `input.gamepad_axis(name, pad?) -> number`: `"LeftX"`, `"RightTrigger"`, ... -1..1 (triggers 0..1).
+
+## xr
+
+Headset and controllers when the game runs with `gamut run --xr` (script API 1.18, ADR-2450). Poses are in world space (the rig origin is the scene's primary camera), in meters, and rotations are Euler degrees. Without a headset every query returns `false` or nil, so the same script runs on a monitor. Controllers also drive the virtual gamepad (`input.gamepad_*` and actions).
+
+- `xr.active() -> boolean`: true while an OpenXR session is rendering.
+- `xr.head() -> table?`: `{position, rotation, forward}` of the headset (between the eyes); nil without a headset and while tracking is lost (often the first frame).
+- `xr.hand(hand) -> table?`: `hand` is `"left"` or `"right"` (anything else raises). nil when that controller is not connected. The table has `tracked`, `position`, `rotation`, `forward` (grip pose), `aim_position`, `aim_rotation`, `aim_forward` (the pointing ray), `trigger` and `squeeze` (0..1), `thumbstick` (a vector, x and y in -1..1), and the booleans `thumbstick_click`, `primary`, `secondary` and `menu`.
+- `xr.vibrate(hand, amplitude, seconds = 0.1)`: haptic pulse; amplitude is clamped to 0..1 and seconds to 0..10. Does nothing without a headset.
 
 ## time
 

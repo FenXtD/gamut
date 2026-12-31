@@ -5,6 +5,8 @@
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/platform/platform.hpp"
 
+#include <functional>
+
 static_assert(static_cast<int>(gamut::platform::GamepadButton::Count) == gamut::gameplay::kGamepadButtonCount);
 static_assert(static_cast<int>(gamut::platform::GamepadAxis::Count) == gamut::gameplay::kGamepadAxisCount);
 static_assert(gamut::platform::InputState::kMaxGamepads == gamut::gameplay::kMaxGamepads);
@@ -27,6 +29,15 @@ public:
     }
     // The platform whose system clipboard text fields copy to and paste from (none: no clipboard).
     void set_clipboard_platform(platform::Platform* platform) noexcept { platform_ = platform; }
+    // The headset state the player keeps current, and where script haptics go (ADR-2450).
+    void set_xr(const gameplay::XrState* state, std::function<void(int, float, float)> vibrate) {
+        xr_ = state;
+        vibrate_ = std::move(vibrate);
+    }
+    const gameplay::XrState* xr() const override { return enabled_ ? xr_ : nullptr; }
+    void xr_vibrate(int hand, float amplitude, float seconds) const override {
+        if (enabled_ && vibrate_) vibrate_(hand, amplitude, seconds);
+    }
 
     bool key_down(std::string_view key) const override { return enabled_ && state_->key_down(lookup(key)); }
     bool key_pressed(std::string_view key) const override { return enabled_ && state_->key_pressed(lookup(key)); }
@@ -80,6 +91,8 @@ public:
     }
 
 private:
+    const gameplay::XrState* xr_{nullptr};
+    std::function<void(int, float, float)> vibrate_;
     // Unknown names map to Key::Unknown, which is never down.
     static platform::Key lookup(std::string_view key) noexcept { return platform::key_from_name(key); }
     static bool valid(int b) noexcept { return b >= 0 && b < 3; }

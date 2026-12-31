@@ -119,6 +119,22 @@ TEST_CASE("the XR rig keeps the game camera's position and heading, not its pitc
     CHECK(near(m.view[3].x, eye.view[3].x));
 }
 
+TEST_CASE("rig_pose places tracked poses in the world like rig_origin (ADR-2450)") {
+    const Vec3 fwd = math::normalize(Vec3{1, -1, 0});
+    const xr::Pose hand{{0.2f, -0.3f, -0.5f}, math::Quat::axis_angle({1, 0, 0}, 0.4f)};
+    const xr::Pose w = xr::rig_pose(hand, {2, 1.7f, 5}, fwd);
+    const Mat4 m = xr::rig_origin({2, 1.7f, 5}, fwd) * xr::pose_matrix(hand);
+    const Vec3 p = m.transform_point({0, 0, 0});
+    CHECK(near(w.position.x, p.x, 1e-4f));
+    CHECK(near(w.position.y, p.y, 1e-4f));
+    CHECK(near(w.position.z, p.z, 1e-4f));
+    const Vec3 a = m.transform_vector({0, 0, -1});
+    const Vec3 b = w.orientation.rotate({0, 0, -1});
+    CHECK(near(a.x, b.x, 1e-4f));
+    CHECK(near(a.y, b.y, 1e-4f));
+    CHECK(near(a.z, b.z, 1e-4f));
+}
+
 TEST_CASE("session lifecycle actions follow the OpenXR state machine") {
     using xr::SessionAction;
     using xr::SessionState;

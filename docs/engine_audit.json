@@ -1584,9 +1584,9 @@
    "id": "xr",
    "area": "XR",
    "group": "Shipping",
-   "gamut": 2.0,
-   "gamut_evidence": "OpenXR sessions with stereo SceneRenderer eyes, `gamut run --xr` playing projects in the headset and controllers through OpenXR actions played as a gamepad, tested on Monado's simulated and Qwerty headsets (gamut_xr, ADR-2421, ADR-2432, ADR-2440, Experimental)",
-   "gap": "SDL 3.6 preview builds only; no head or hand poses in scripts, hand tracking or Studio play-in-headset; never run on a real headset",
+   "gamut": 2.5,
+   "gamut_evidence": "OpenXR sessions with stereo SceneRenderer eyes, `gamut run --xr` playing projects in the headset and controllers through OpenXR actions played as a gamepad, and the Luau `xr` library for world-space head and hand poses and haptics, tested on Monado's simulated and Qwerty headsets (gamut_xr, ADR-2421, ADR-2432, ADR-2440, ADR-2450, Experimental)",
+   "gap": "SDL 3.6 preview builds only; no hand tracking, world-space UI or Studio play-in-headset; never run on a real headset",
    "godot": 2,
    "godot_features": [
     {

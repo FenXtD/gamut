@@ -41,6 +41,8 @@ struct Fov {
 // `forward`: that position, turned about +Y only (pitch and roll would tilt the player's horizon).
 // `gamut run --xr` puts the headset's local space at the scene's primary camera this way.
 [[nodiscard]] math::Mat4 rig_origin(math::Vec3 position, math::Vec3 forward) noexcept;
+// A tracking-space pose placed in the world by the same rig (what scripts read, ADR-2450).
+[[nodiscard]] Pose rig_pose(const Pose& tracked, math::Vec3 position, math::Vec3 forward) noexcept;
 // The desktop mirror of an eye: the eye's position and orientation with a symmetric `fov_y`, so
 // it fills a window of any aspect without stretching.
 [[nodiscard]] render::Camera3D mirror_camera(const render::Camera3D& eye, float fov_y) noexcept;

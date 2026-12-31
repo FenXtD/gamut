@@ -449,6 +449,10 @@ constexpr ApiSignature kSignatures[] = {
     {"world.state", "(cell: string) -> (string, string?)"},
     {"world.stats", "() -> {[string]: any}?"},
     {"world.unpin", "(cell: string) -> boolean"},
+    {"xr.active", "() -> boolean"},
+    {"xr.hand", "(hand: string) -> {[string]: any}?"},
+    {"xr.head", "() -> {[string]: any}?"},
+    {"xr.vibrate", "(hand: string, amplitude: number, seconds: number?) -> ()"},
 };
 } // namespace
 

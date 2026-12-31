@@ -36,11 +36,20 @@ render::Camera3D eye_camera(const Pose& eye, const Fov& fov, float z_near, float
     return c;
 }
 
-Mat4 rig_origin(Vec3 position, Vec3 forward) noexcept {
+namespace {
+math::Quat rig_yaw(Vec3 forward) noexcept {
     const float len = std::sqrt(forward.x * forward.x + forward.z * forward.z);
     // Straight up or down: no heading to keep, so tracking space faces the world's -Z.
     const float yaw = len > 1e-5f ? std::atan2(-forward.x, -forward.z) : 0.0f;
-    return Mat4::trs(position, math::Quat::axis_angle({0, 1, 0}, yaw), {1, 1, 1});
+    return math::Quat::axis_angle({0, 1, 0}, yaw);
+}
+} // namespace
+
+Mat4 rig_origin(Vec3 position, Vec3 forward) noexcept { return Mat4::trs(position, rig_yaw(forward), {1, 1, 1}); }
+
+Pose rig_pose(const Pose& tracked, Vec3 position, Vec3 forward) noexcept {
+    const math::Quat yaw = rig_yaw(forward);
+    return {position + yaw.rotate(tracked.position), yaw * tracked.orientation};
 }
 
 render::Camera3D mirror_camera(const render::Camera3D& eye, float fov_y) noexcept {

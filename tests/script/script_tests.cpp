@@ -372,6 +372,71 @@ return M
     CHECK(g.quality == "high"); // only the host changes what is in effect
 }
 
+TEST_CASE("script: xr reads the headset and controllers and vibrates them (ADR-2450)") {
+    TempDir d("gamut_script_xr");
+    d.write("scripts/vr.luau", R"lua(
+local M = {}
+function M:update(dt)
+    assert(not pcall(xr.hand, "middle"), "bad hand raises")
+    if not xr.active() then
+        assert(xr.head() == nil and xr.hand("left") == nil, "nothing without a headset")
+        self.entity.position = vector.create(-1, -1, -1)
+        return
+    end
+    local head = xr.head()
+    local right = xr.hand("right")
+    -- Hold the entity in the right hand; report the rest through scale.
+    self.entity.position = right.position
+    self.entity.scale = vector.create(head.position.y, right.trigger, (xr.hand("left") == nil) and 1 or 0)
+    assert(math.abs(right.aim_forward.x + 1) < 1e-4, "aim forward follows the aim rotation")
+    assert(right.thumbstick.y == 0.5 and right.primary and not right.menu, "buttons")
+    assert(math.abs(head.forward.z + 1) < 1e-4, "identity head looks along -Z")
+    if right.trigger > 0.5 then xr.vibrate("right", 0.8, 0.2) end
+end
+return M
+)lua");
+    Scene s;
+    const Entity e = scripted(s, "Sword", "scripts/vr.luau");
+    auto host = make_host(d);
+    gameplay::ManualInput in;
+    gameplay::Simulation sim;
+    sim.input = &in;
+    script::add_script_systems(sim, *host);
+    const auto errors = [&] {
+        for (const auto& m : host->recent_errors()) MESSAGE(m);
+        return host->stats().errors;
+    };
+
+    sim.tick(s, 1.0f / 60);
+    REQUIRE(errors() == 0);
+    CHECK(s.world().get<Transform>(e)->position.x == doctest::Approx(-1));
+
+    gameplay::XrState xs;
+    xs.active = true;
+    xs.head = {true, {0, 1.7f, 0}, {}};
+    auto& r = xs.hands[1];
+    r.active = true;
+    r.grip = {true, {0.3f, 1.2f, -0.4f}, {}};
+    r.aim = {true, {0.3f, 1.2f, -0.45f}, math::Quat::axis_angle({0, 1, 0}, 1.5707964f)}; // turned left: -Z becomes -X
+    r.trigger = 0.9f;
+    r.thumbstick = {0, 0.5f};
+    r.primary = true;
+    in.set_xr(xs);
+    sim.tick(s, 1.0f / 60);
+    REQUIRE(errors() == 0);
+    const auto* t = s.world().get<Transform>(e);
+    CHECK(t->position.x == doctest::Approx(0.3f));
+    CHECK(t->position.y == doctest::Approx(1.2f));
+    CHECK(t->position.z == doctest::Approx(-0.4f));
+    CHECK(t->scale.x == doctest::Approx(1.7f));
+    CHECK(t->scale.y == doctest::Approx(0.9f));
+    CHECK(t->scale.z == doctest::Approx(1.0f)); // no left controller
+    REQUIRE(in.vibrations.size() == 1);
+    CHECK(in.vibrations[0].hand == 1);
+    CHECK(in.vibrations[0].amplitude == doctest::Approx(0.8f));
+    CHECK(in.vibrations[0].seconds == doctest::Approx(0.2f));
+}
+
 TEST_CASE("script: input actions, gamepads and rebinding") {
     TempDir d("gamut_script_actions");
     d.write("scripts/actions.luau", R"lua(
