@@ -115,3 +115,9 @@ checked in tests.
 Short grooms no longer grow strays longer than the hair itself; on a 40 mm crop they now curl out at most 10 mm from the mass.
 
 ![Flyaways before and after ADR-1922](images/mimic/flyaway_cap_before_after.jpg)
+
+### The nose (ADR-1923)
+
+The ala now reads as its own lobe with a groove where it meets the cheek. The pores on the nose are clean dimples instead of a red rash, and the nostril rim is no longer outlined in dark red-brown.
+
+![Nose before and after ADR-1923](images/mimic/nose_before_after.jpg)

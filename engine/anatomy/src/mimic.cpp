@@ -778,7 +778,13 @@ void carve_nostrils(Asset& a) {
             // ADR-1534: the rim and the skin just around the opening (the sill toward the lip, the
             // soft triangle toward the tip) sit in the nose's own shadow; record how close they are
             // so the skin bake can shade them.
-            if (r < 1.8f && h < 2.5f * mm) a.nostril_rim[p] = std::max(a.nostril_rim[p], smooth((1.8f - r) / 0.8f));
+            // ADR-1923: only the basal skin that faces down (the sill, the soft triangle, the rim's
+            // underside); the ala's outer wall faces sideways and is lit, and shading it drew a dark
+            // red-brown band round the nostril in three-quarter views.
+            if (r < 1.8f && h < 2.5f * mm && math::dot(pn[p], pn[p]) > 0) {
+                const float down = smooth((math::dot(math::normalize(pn[p]), nb) - 0.2f) / 0.5f);
+                a.nostril_rim[p] = std::max(a.nostril_rim[p], down * smooth((1.8f - r) / 0.8f));
+            }
             if (r >= 1.0f || math::dot(pn[p], pn[p]) <= 0) continue;
             // The basal skin only: not the ala's outside or the tip above the opening.
             const float facing = smooth((math::dot(math::normalize(pn[p]), nb) + 0.1f) / 0.5f);
@@ -861,10 +867,49 @@ void carve_nostrils(Asset& a) {
         for (std::size_t n = 0; n < g.idx.size(); ++n) a.reg_offset[j] = a.reg_offset[j] + d[g.idx[n]] * g.w[n];
     }
     a.nostril_depth.assign(a.np, 0.0f);
-    for (std::uint32_t p = 0; p < a.np; ++p) {
-        a.nostril_depth[p] = std::clamp(math::length(d[p]) / (kNostrilDepth * mm), 0.0f, 1.0f);
-        a.pos[p] = a.pos[p] + d[p];
+    for (std::uint32_t p = 0; p < a.np; ++p) a.nostril_depth[p] = std::clamp(math::length(d[p]) / (kNostrilDepth * mm), 0.0f, 1.0f);
+    // ADR-1923: the alar lobule and the alar-facial groove. MHR's 3 mm nose carries the ala as a
+    // smooth continuation of the sidewall and cheek, so from the side the nostril read as a slit
+    // cut into a flat shell and the ala did not read as its own lobe. Each ala is an ellipse in the
+    // side view (centred 4 mm above the naris centre and 5.5 mm behind it, half-axes 7.5 x 5.5 mm,
+    // an adult lobule's 12-14 x 9-10 mm): inside it the skin is pushed out by up to 0.6 mm, easing out toward its edge, and
+    // along its back a groove up to 1.1 mm deep, 1.4 mm wide, marks where the ala meets
+    // the cheek and the sidewall, fading toward the tip (where the ala runs into the dome) and
+    // below the base (where the groove runs out into the lip). Lateral skin only (9 mm or more
+    // from the midline), along the surface normal.
+    {
+        std::vector<Vec3> sc(a.np, Vec3{0, 0, 0});
+        for (int side = 0; side < 2; ++side) {
+            const Vec3 c = F.c[std::size_t(side)];
+            const float sx = F.sx[std::size_t(side)], cx = c.x - sx * 6.5f * mm;
+            const Vec3 A = c + Vec3{0, 4.0f * mm, -5.5f * mm};
+            const float py = 0.25f, pz = 0.97f; // the groove's strongest direction: back, a little up
+            for (std::uint32_t p = 0; p < a.np; ++p) {
+                const Vec3 q = a.pos[p] - A;
+                const float lat = (a.pos[p].x - cx) * sx;
+                if (lat < 7.0f * mm || lat > 30.0f * mm || std::abs(q.y) > 14.0f * mm || std::abs(q.z) > 18.0f * mm) continue;
+                if (math::dot(pn[p], pn[p]) <= 0) continue;
+                const Vec3 n = math::normalize(pn[p]);
+                const float ey = q.y / (5.5f * mm), ez = q.z / (7.5f * mm);
+                const float rho = std::sqrt(ey * ey + ez * ez);
+                const float gate_lat = smooth((lat - 7.0f * mm) / (2.5f * mm));
+                const float facing = smooth((n.x * sx + 0.1f) / 0.4f); // the nose's side and the cheek, not the base
+                // Direction round the ellipse: 1 behind and above, 0 toward the tip and below the base.
+                const float u = rho > 1e-4f ? (ey * py - ez * pz) / rho : 0.0f;
+                const float dir = smooth((u - 0.05f) / 0.6f);
+                const float gw = (rho - 1.0f) / 0.22f;
+                const float groove = 1.1f * mm * std::exp(-gw * gw) * dir;
+                const float lobule = 0.6f * mm * smooth((1.1f - rho) / 0.9f);
+                sc[p] = n * ((lobule - groove) * gate_lat * facing);
+            }
+        }
+        for (std::uint32_t p = 0; p < a.np; ++p) d[p] = d[p] + sc[p];
+        for (std::size_t j = 0; j < a.reg.size(); ++j) {
+            const Regressor& g = a.reg[j];
+            for (std::size_t n = 0; n < g.idx.size(); ++n) a.reg_offset[j] = a.reg_offset[j] + sc[g.idx[n]] * g.w[n];
+        }
     }
+    for (std::uint32_t p = 0; p < a.np; ++p) a.pos[p] = a.pos[p] + d[p];
 }
 
 Asset load(bool genitals) {

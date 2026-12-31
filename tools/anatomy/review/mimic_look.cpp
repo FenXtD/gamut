@@ -187,6 +187,7 @@ int main(int argc, char** argv) {
     float sss = 1.0f;     // sss=S: skin scattering width scale (0 off; ADR-0779)
     float envspec = 1.0f; // envspec=E: studio reflections on dielectrics (0 off; ADR-0779)
     float refract_ior = 1.336f; // refract=IOR: cornea refraction into the aqueous (0 off; ADR-1509)
+    float wrap_k = 1.0f;        // wrap=K: scale of the skin red wrap with the scattering blur on
     float micro_k = 1.0f;       // micro=K: micro-shadowing of direct light by the baked occlusion (0 off; ADR-1511)
     float peach = 1.0f;         // peach=K: vellus sheen on the skin (0 off; ADR-1510)
     int shadow = -1; // key-light shadow map: -1 = on for light=portrait, 0 off, 1 on
@@ -238,6 +239,7 @@ int main(int argc, char** argv) {
         else if (k == "refract") refract_ior = f;
         else if (k == "peach") peach = f;
         else if (k == "micro") micro_k = f;
+        else if (k == "wrap") wrap_k = f;
         else if (k == "size") opt.skin_size = std::uint32_t(f);
         else if (k == "yaw") yaw = f;
         else if (k == "pitch") pitch = f;
@@ -1127,7 +1129,7 @@ int main(int argc, char** argv) {
                             // which read as wax. Only a little red wrap remains for the light the
                             // screen-space blur cannot carry around the silhouette.
                             const bool blur = sss > 0 && !clay;
-                            const float wr = blur ? 0.15f : 0.45f, wg = blur ? 0.06f : 0.22f, wb = blur ? 0.04f : 0.16f;
+                            const float wr = wrap_k * (blur ? 0.15f : 0.45f), wg = wrap_k * (blur ? 0.06f : 0.22f), wb = wrap_k * (blur ? 0.04f : 0.16f);
                             diff = Vec3{std::max(0.0f, (nl + wr) / (1 + wr)), std::max(0.0f, (nl + wg) / (1 + wg)), std::max(0.0f, (nl + wb) / (1 + wb))};
                         } else {
                             const float d = std::max(0.0f, nl);
@@ -1198,7 +1200,12 @@ int main(int argc, char** argv) {
                         // cavity wall does not mirror a light its opening cannot see.
                         spec_sum = spec_sum + (key_rad * (lk * 1.6f * micro(key)) + rim_rad * (lr * 0.9f * micro(rim)) + Vec3{sky, sky, sky}) * (F * g2 * envspec);
                     }
-                    c = c * ao + spec_sum * ao;
+                    // ADR-1923: as in engine/render/shaders/pbr.frag, the baked occlusion scales the
+                    // ambient term (above) and the reflections, not the direct light, which the
+                    // micro-shadowing cone already closes in real cavities. Multiplying the key by it
+                    // too dimmed every pore and the nostril's sill to a dark green-blue spot that the
+                    // scattering blur then refilled with red: a rash of red dots and a red-brown rim.
+                    c = c + spec_sum * ao;
                     const std::size_t pi = std::size_t(y * W + x);
                     if (pass == 1) {
                         Vec3& dst = col[pi];

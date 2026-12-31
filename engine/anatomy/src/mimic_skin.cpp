@@ -938,7 +938,14 @@ public:
         // ADR-1610: half as dark on the nose, whose sparse 0.9 mm sebaceous pits read as an orange rash
         // of separate dots; their relief still shades them.
         const float cavity = 1.0f - (0.02f + 0.12f * f.face) * pore * (1.0f - 0.5f * clamp01(f.nose * 1.3f));
-        c = c * cavity;
+        // ADR-1923: a pore's floor is keratin and sebum, not deeper skin: darken toward a muted
+        // grey-brown of the skin's own luminance, not a more saturated copy of it (multiplying an
+        // orange skin by 0.88 drew the nose's sebaceous pits as an orange-red rash).
+        {
+            const float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+            const Vec3 floor_c = lerp(c, Vec3{lum * 1.08f, lum * 1.0f, lum * 0.90f}, 0.6f) * cavity;
+            c = lerp(c * cavity, floor_c, clamp01(pore));
+        }
         // ADR-1510: fine pigment variation and small imperfections, kept faint so the skin stays
         // clean: melanin speckle at 1-2 mm, a few flat pale-brown macules (1-2 mm), a pinker alar
         // crease and nasal sidewall (the facial artery's branches under thin skin).
@@ -1020,7 +1027,9 @@ private:
         // texel noise; at these spacings each pit stays a separate dot a few texels wide on a
         // 4096 atlas, deeper so it holds a little shadow and breaks up the highlight.
         m.spacing = lerp(0.5f, lerp(lerp(0.95f, 0.6f, clamp01(nose + peri)), 0.7f, eye), face);
-        m.depth = lerp(1.0f, 1.7f, face) * (1.0f - 0.4f * eye);
+        // ADR-1923: 35 % shallower on the nose: its sparse sebaceous pits, deep enough to hold a
+        // shadow, turned to red dots once the scattering blur refilled them with red light.
+        m.depth = lerp(1.0f, 1.7f, face) * (1.0f - 0.4f * eye) * (1.0f - 0.35f * nose);
         m.fine = lerp(0.6f, 0.3f, face) * (1.0f - 0.3f * nose);
         m.lines = lerp(1.0f, 0.75f, face) + 0.5f * eye; // finer, denser lines on the thin lid skin
         m.stretch = 0.35f * clamp01(f.cheek + peri) * (1.0f - nose);
@@ -1749,6 +1758,7 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                     // darker, loses its pores and, deeper in, all but a trace of ambient light, so
                     // the openings read as dark from below and from the side as real ones do (no
                     // light reaches 5 mm up a 5 mm opening; the 25 mm occlusion rays cannot see it).
+                    float bounce = 0.0f; // ADR-1923: bounced light under the nasal base
                     if (i0 < nostrils.map.size() && i1 < nostrils.map.size() && i2 < nostrils.map.size() && !nostrils.depth.empty()) {
                         const float nd = nostrils.depth[nostrils.map[i0]] * w0 + nostrils.depth[nostrils.map[i1]] * w1 +
                                          nostrils.depth[nostrils.map[i2]] * w2;
@@ -1757,7 +1767,10 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                                 e = std::clamp(e, 0.0f, 1.0f);
                                 return e * e * (3.0f - 2.0f * e);
                             };
-                            s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.62f, 0.44f, 0.42f}), 0.6f * sm(nd / 0.55f)); // ADR-1562: 60 %
+                            // ADR-1923: the lining keeps the skin's colour at the rim and only darkens deeper in
+                            // (0.72, 0.58, 0.56 from a third of the depth): the deep red from the rim drew a
+                            // red-brown band along the inner wall that faces the camera in three-quarter views.
+                            s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.72f, 0.58f, 0.56f}), 0.6f * sm((nd - 0.3f) / 0.5f)); // ADR-1562: 60 %
                             // ADR-1618: from 0.04 deep (was 0.12 over 0.7): the shallow sill just inside the
                             // naris lit up as a pale blob under a frontal key.
                             s.occlusion *= 1.0f - 0.93f * sm((nd - 0.04f) / 0.6f);
@@ -1770,8 +1783,13 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                             const float nr = nostrils.rim[nostrils.map[i0]] * w0 + nostrils.rim[nostrils.map[i1]] * w1 +
                                              nostrils.rim[nostrils.map[i2]] * w2;
                             if (nr > 0.0f) {
-                                s.occlusion *= 1.0f - 0.30f * nr; // ADR-1562: half the ADR-1534 shade
-                                s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.80f, 0.70f, 0.69f}), 0.5f * nr);
+                                s.occlusion *= 1.0f - 0.12f * nr; // ADR-1923: 0.12 (ADR-1562: 0.30)
+                                // ADR-1923: the rim and sill outside the opening face the upper lip, which
+                                // throws warm light back up at them; the 25 mm occlusion rays count the lip as
+                                // a blocker, so with no bounce the rim went near black and the scattering
+                                // turned it into a red-brown band. Give back half the blocked light there.
+                                bounce = 0.5f * nr * (1.0f - std::clamp(nd / 0.08f, 0.0f, 1.0f)); // outside the opening only
+                                s.albedo = lerp(s.albedo, mul(s.albedo, Vec3{0.88f, 0.84f, 0.84f}), 0.5f * nr); // ADR-1923: was (0.80, 0.70, 0.69), a red-brown band
                             }
                         }
                     }
@@ -1784,7 +1802,8 @@ Maps bake_skin(const Body& b, const Landmarks& L, const SkinLook& look, std::uin
                     m.normal[i * 4 + 0] = to_unorm8(0.5f + 0.5f * tn.x);
                     m.normal[i * 4 + 1] = to_unorm8(0.5f + 0.5f * tn.y);
                     m.normal[i * 4 + 2] = to_unorm8(0.5f + 0.5f * tn.z);
-                    const float ao = cavity[i0] * w0 + cavity[i1] * w1 + cavity[i2] * w2;
+                    float ao = cavity[i0] * w0 + cavity[i1] * w1 + cavity[i2] * w2;
+                    ao += (1.0f - ao) * bounce;
                     m.orm[i * 4 + 0] = to_unorm8(s.occlusion * ao);
                     m.orm[i * 4 + 1] = to_unorm8(s.roughness);
                     m.orm[i * 4 + 2] = 0;
