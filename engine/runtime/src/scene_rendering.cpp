@@ -888,7 +888,8 @@ void GpuAssetCache::set_async_loading(jobs::JobSystem* jobs, const AsyncLoadingS
             if (!m) return std::move(m).error();
             return assets::LoadPayload{std::move(m).value()};
         },
-        assets::LoaderSettings{.max_in_flight = settings.max_in_flight});
+        assets::LoaderSettings{.max_in_flight = settings.max_in_flight,
+                              .max_decoded_bytes = settings.max_decoded_bytes});
 }
 
 bool GpuAssetCache::settled(const Uuid& uuid, assets::LoadType type) const {
