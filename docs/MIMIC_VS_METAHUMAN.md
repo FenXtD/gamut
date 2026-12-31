@@ -1,7 +1,7 @@
 # MIMIC and MetaHuman, side by side
 
 This page compares what MIMIC Human (Gamut's digital-human system, [MIMIC.md](MIMIC.md)) can do
-with what Epic's MetaHuman offers in Unreal Engine 5.6 and 5.7, and lists the work that would take
+with what Epic's MetaHuman offers in Unreal Engine 5.6 to 5.9, and lists the work that would take
 MIMIC to the same level or past it. It is kept up to date as MIMIC passes land; each pass names its
 ADR in [TECHNOLOGY_DECISIONS.md](TECHNOLOGY_DECISIONS.md).
 
@@ -11,6 +11,8 @@ MIMIC. Sources:
 
 - MetaHuman 5.6 release notes: <https://dev.epicgames.com/documentation/metahuman/metahuman-5-6-release-notes?application_version=5.6>
 - MetaHuman 5.7 release notes: <https://dev.epicgames.com/documentation/metahuman/metahuman-5-7-release-notes?application_version=5.7>
+- MetaHuman 5.8 release notes: <https://dev.epicgames.com/documentation/metahuman/metahuman-5-8-release-notes-in-unreal-engine?application_version=5.8>
+- MetaHuman 5.9 release notes: <https://dev.epicgames.com/documentation/metahuman/metahuman-5-9-release-notes-in-unreal-engine>
 - Navigating MetaHuman Creator: <https://dev.epicgames.com/documentation/metahuman/navigating-metahuman-creator?application_version=5.7>
 - Audio-driven animation: <https://dev.epicgames.com/documentation/metahuman/audio-driven-animation>
 - Real-time animation: <https://dev.epicgames.com/documentation/metahuman/realtime-animation-for-metahumans-in-unreal-engine?lang=en-US>
@@ -90,8 +92,8 @@ MetaHuman's documentation does not describe. "Behind" lists the gap.
 |---|---|---|---|
 | Where it runs | Creator inside the Unreal Editor on Windows, Linux and macOS since 5.7 | Inside Gamut Studio (Character Creator), the `gamut body` CLI and a C++ API; Linux tested, no cloud service | At par; MIMIC also runs headless from the CLI |
 | Licence of the result | Epic's MetaHuman licence; assets tied to Unreal use rules | Built from Meta MHR (Apache-2.0) and Google GNM (Apache-2.0) data plus Gamut code; export to GLB for any engine | Ahead on freedom of use |
-| Head shape | Presets, blend between presets, conform to a scan or mesh, transform and sculpt handles (including teeth and eyelashes) | 45 MHR identity components, 126 GNM head components, 34 Head Sculpt handles with a surface falloff (ADR-1641), heritage blends | Behind: no conform to a scan or mesh, no teeth or lash sculpt |
-| Body shape | Parametric body (5.6), pose-agnostic conform (5.7), hand and foot circumference | MHR body components, proportions, local girths, pinned measurements solved with `mimic::solve`, breast and buttock soft tissue (ADR-1751) | At par on sliders and measurements; behind on conform to a scan |
+| Head shape | Presets, blend between presets, conform to a scan or mesh, transform and sculpt handles (including teeth and eyelashes) | 45 MHR identity components, 126 GNM head components, 34 Head Sculpt handles with a surface falloff (ADR-1641), heritage blends, conform to any head mesh (`mimic::conform`, ADR-2401) | Close on conform (C++ API only, no residual layer for shapes outside the parameter spaces); behind on teeth and lash sculpt |
+| Body shape | Parametric body (5.6), pose-agnostic conform (5.7), full-body Mesh to MetaHuman (5.8), hand and foot circumference | MHR body components, proportions, local girths, pinned measurements solved with `mimic::solve`, breast and buttock soft tissue (ADR-1751) | At par on sliders and measurements; full-body conform to any mesh (ADR-2401) in A or T pose, not pose-agnostic, and without texture transfer |
 | Skin | Scan-based texture library, skin tone, texture variation, freckles, custom textures | Procedural skin (`mimic::bake_materials`): ancestry tone, pores, creases, veins, moles, age, wrinkle maps, lip colour that follows the lip shape (ADR-1900) | Behind on photographic detail, ahead on resolution independence and no texture library to ship |
 | Makeup | Foundation, eyeshadow, eyeliner, blush, lipstick | Makeup layers in the skin bake, lipstick following the painted lip border | Close; fewer presets |
 | Eyes | Iris colour and detail, sclera, eye occlusion and tear line | Procedural iris and sclera, caruncle and tear line geometry, eye occlusion that fades continuously once baked (ADR-1901) | Behind: no plica, simple tear line |
@@ -114,9 +116,10 @@ The order follows what a viewer notices first in a portrait.
    - nostril flare and lip roll at expression time;
    - lashes with thickness and taper instead of flat ribbons, and an upper-lid crease that follows the blink;
    - a tiling micro-detail normal map for pores at close range.
-2. Conform: fit MIMIC's head and body to a scan or any mesh, using the existing `mimic::solve`
-   landmarks, so a user can start from a photo-built or sculpted head the way MetaHuman's conform
-   tools allow.
+2. Conform: fit MIMIC's head and body to a scan or any mesh. The fit itself landed in ADR-2401
+   (`mimic::conform`, whole body or head). Still open: a CLI and Creator entry, a per-vertex
+   residual layer for stylised shapes the parameter spaces cannot reach, posed meshes, and
+   transferring the scan's texture, as MetaHuman 5.8's full-body Mesh to MetaHuman does.
 3. Shipping strand hair: move the review fibres and the engine strand groom onto exported
    characters, add curly, coily and braided styles and peach fuzz.
 4. Rig depth: a control board in Studio with face controls grouped by region, plus correctives

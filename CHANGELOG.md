@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC: `mimic::conform` fits a MIMIC character to any triangle mesh, such as a scan, a sculpt or another tool's character, in any units, orientation and topology. It works on a whole body or a head, and the result is ordinary Params with identity, proportions, girths, GNM head, face shapes, Head Sculpt and height. A re-meshed, rotated body in centimetres comes back to 1.6 mm RMS, and Google's GNM head to 3.6 mm (ADR-2401).
 - Groom: authored render strands. Alembic grooms keep the file's own strands, each bound to its three nearest guides and moved by their rotation along their length every frame, so partings, flyaways and per-strand shapes survive simulation and binding to a head or mesh. `.vgroom` stores them as quantised base64 points; `AlembicImport::keep_strands = false` restores the guides-plus-count import (ADR-2304).
 - CI: the Alembic groom reader joins the sanitizer fuzz suite. tools/fuzz/alembic_fuzz mutates reference-library fixtures, including their 64-bit offsets and counts, and imports each result; the fuzz workflow now builds the groom module (ADR-2302).
 - ECS: Debug and sanitizer builds check parallel systems against their declared component accesses. Undeclared components are reported once in `schedule_diagnostics()` and the log; the built-in audio and particle declarations were corrected (ADR-2303).

@@ -1186,6 +1186,25 @@ python3 tools/anatomy/fit/likeness_tune.py face.gbody photo.jpg --model face_lan
     --look-args "corr=0 light=portrait w=800 h=1000 ss=1 dist=2.0 ty=-0.22 size=512"
 ```
 
+## Conforming to a mesh
+
+`mimic::conform` (`gamut/anatomy/mimic_fit.hpp`, ADR-2401) turns any triangle mesh into a MIMIC character, the way MetaHuman's Mesh to MetaHuman does. The mesh can be a scan, a sculpt, a photogrammetry head or a character from another tool, with any topology, units or orientation. The result is ordinary `Params`, so the rig, expressions, eyes, mouth, hair, materials, LODs and `.gbody` files all work on it.
+
+```cpp
+mimic::ConformMesh scan{positions, indices};   // triangles; winding does not matter
+mimic::ConformOptions o;
+o.units_per_metre = 100;                        // the mesh is in centimetres
+const mimic::ConformResult r = mimic::conform(scan, {}, o);
+if (r.ok) save(mimic::write_text(mimic::Design{r.params, {}}));   // r.rms_mm: surface distance
+```
+
+- `region = Body` (the default) fits a whole standing body in A or T pose. It fits identity and proportions first, then girths, then the head (GNM components and face shapes), then Head Sculpt handles, and sets the height from the mesh. `region = Head` fits a head with or without neck and shoulders. Target points beyond MIMIC's neck edge are ignored.
+- The alignment is found automatically (Y-up or Z-up, four facings). Set `align = false` for a mesh already in MIMIC's frame.
+- `prior` sets how strongly the fit stays near the population mean. The default keeps faces plausible. Lower values fit closer: Google's GNM head conforms to 3.6 mm at 1 and 2.6 mm at 0.02.
+- A re-meshed, rotated body in centimetres comes back to 1.6 mm RMS in about 8 s on two cores (`tests/anatomy/mimic_conform_tests.cpp`).
+
+The conform fits shape only and needs a neutral standing pose. Clothes and hair on the mesh are fitted as skin, apart from what the trimming rejects. There is no CLI or Creator entry yet.
+
 ## Makeup and groom side-sweep
 
 `SkinLook::makeup` (`mimic::Makeup`) paints liner (with width, wing and lower liner), eye shadow, lipstick with gloss, blush and mascara into the skin albedo/roughness. The masks follow the real eyelid rims of the generated head (taken from the lash rig) and the lip landmarks, so they track the face shape. `mimic::makeup_controls()` lists the sliders. In `.gbody` the keys are `makeup.<name> = value` and `makeup.<name>_color = r g b`. `mimic::apply_mascara` darkens and thickens the lashes, and records the amount in `Body::mascara` so expression rows regrow the lashes with the same coat.
