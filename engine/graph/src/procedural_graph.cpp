@@ -883,7 +883,7 @@ private:
         const PositionsOf positions{ex};
         Points out;
         for (ProceduralPoint& p : in)
-            if (!hash.any_within(p.position, positions)) out.push_back(std::move(p));
+            if (!hash.any_within(p.position, positions)) out.push_back(p);
         return out;
     }
 

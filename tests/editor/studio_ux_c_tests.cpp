@@ -1010,9 +1010,13 @@ TEST_CASE("studio find in files: search the project, open a match, replace in al
         std::ofstream out(proj / "assets" / ("filler_" + std::to_string(i) + ".txt"));
         out << "filler text " << i << "\n";
     }
+    (void)h.ed->wait_for_abandoned_finds(); // the search cancelled above, if it is still running
     REQUIRE(h.ed->start_find_in_files().ok());
     h.ed->cancel_find_in_files();
-    CHECK(h.ed->wait_for_abandoned_finds() == 1);
+    // Usually 1. A preempted main thread can let the worker read all 3000 small files before
+    // Cancel lands (seen once on a loaded macOS runner), so 0 is allowed here; the deterministic
+    // cancel checks are the text_search tests (ADR-1355, ADR-1476).
+    CHECK(h.ed->wait_for_abandoned_finds() <= 1);
     CHECK(h.ed->wait_for_abandoned_finds() == 0);
     for (int i = 0; i < 3000; ++i) sfs::remove(proj / "assets" / ("filler_" + std::to_string(i) + ".txt"));
     f.regex = true;

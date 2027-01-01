@@ -3,6 +3,10 @@
 #include "doctest.h"
 #include "gamut/core/unicode_case.hpp"
 
+#include <ostream> // doctest prints std::string_view operands through operator<< (MSVC 14.52)
+#include <string>
+#include <string_view>
+
 namespace u = gamut::unicode;
 
 TEST_CASE("unicode case: letters of every cased script map one to one (ADR-1479)") {
