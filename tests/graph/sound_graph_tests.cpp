@@ -5,6 +5,7 @@
 #include "doctest.h"
 
 #include <cmath>
+#include <optional>
 #include <set>
 
 using namespace gamut;
@@ -57,13 +58,13 @@ double rms_of_difference(const std::vector<float>& s) {
 
 } // namespace
 
-TEST_CASE("snd: the library has unique Number nodes (plus Text clip names) found through the shared lookup") {
+TEST_CASE("snd: the library has unique Number nodes (plus Text clip and name pins) found through the shared lookup") {
     std::set<std::string> types;
     for (const auto& d : graph::sound_node_library()) {
         CHECK(types.insert(d.type).second);
         CHECK(d.type.starts_with("snd."));
         for (const auto& p : d.inputs)
-            CHECK((p.type == graph::PinType::Number || (p.name == "clip" && p.type == graph::PinType::String)));
+            CHECK((p.type == graph::PinType::Number || ((p.name == "clip" || p.name == "name") && p.type == graph::PinType::String)));
         for (const auto& p : d.outputs) CHECK(p.type == graph::PinType::Number);
         CHECK(graph::find_node_desc(d.type, GraphDomain::Sound) == &d);
     }
@@ -460,4 +461,144 @@ TEST_CASE("snd: a Granular node makes a steady, deterministic texture from a cli
     auto silent = graph::compile_sound_graph(g).program->render(48000, tone);
     REQUIRE(silent);
     CHECK(silent->peak == 0.0f);
+}
+
+namespace {
+
+// sine(frequency = parameter "pitch") x (decay(start = trigger "hit") or 1) into the Output.
+ScriptGraph live_graph(double duration, bool with_trigger) {
+    ScriptGraph g = sound_graph(duration);
+    const auto param = g.add_node("snd.parameter", 0, 0);
+    g.node(param)->inputs.set("name", Value(std::string("pitch")));
+    g.node(param)->inputs.set("default", Value(440.0));
+    g.node(param)->inputs.set("smooth", Value(0.0));
+    const auto sine = g.add_node("snd.sine", 200, 0);
+    REQUIRE(g.connect(param, "value", sine, "frequency"));
+    if (!with_trigger) {
+        REQUIRE(g.connect(sine, "signal", output_of(g), "left"));
+        return g;
+    }
+    const auto trig = g.add_node("snd.trigger", 0, 200);
+    g.node(trig)->inputs.set("name", Value(std::string("hit")));
+    const auto env = g.add_node("snd.decay", 200, 200);
+    g.node(env)->inputs.set("time", Value(0.01));
+    REQUIRE(g.connect(trig, "start", env, "start"));
+    const auto mul = g.add_node("snd.multiply", 400, 0);
+    REQUIRE(g.connect(sine, "signal", mul, "a"));
+    REQUIRE(g.connect(env, "envelope", mul, "b"));
+    REQUIRE(g.connect(mul, "result", output_of(g), "left"));
+    return g;
+}
+
+// Zero crossings per second of a mono block, halved: the frequency of a sine.
+double frequency_of(const std::vector<float>& s, double rate) {
+    int crossings = 0;
+    for (std::size_t i = 1; i < s.size(); ++i) crossings += (s[i - 1] < 0) != (s[i] < 0);
+    return crossings * 0.5 * rate / double(s.size());
+}
+
+} // namespace
+
+TEST_CASE("snd: Parameter and Trigger nodes make a live program; endless graphs only play as voices (ADR-2605)") {
+    const auto c = graph::compile_sound_graph(live_graph(0.0, true));
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    const graph::SoundProgram& p = *c.program;
+    CHECK(p.live());
+    CHECK(p.endless());
+    REQUIRE(p.parameters().size() == 1);
+    CHECK(p.parameters()[0].name == "pitch");
+    CHECK(p.parameters()[0].default_value == doctest::Approx(440.0f));
+    REQUIRE(p.triggers().size() == 1);
+    CHECK(p.parameter_index("pitch") == std::optional<std::size_t>(0));
+    CHECK_FALSE(p.trigger_index("nope"));
+    CHECK_FALSE(p.render(48000)); // endless: no clip
+
+    // A finite graph without live nodes is not live; a finite live graph still renders at its defaults.
+    ScriptGraph plain = sound_graph(0.1);
+    const auto sine = plain.add_node("snd.sine", 0, 0);
+    REQUIRE(plain.connect(sine, "signal", output_of(plain), "left"));
+    CHECK_FALSE(graph::compile_sound_graph(plain).program->live());
+    const RenderedSound at_default = render(live_graph(0.5, false));
+    CHECK(frequency_of(at_default.samples, 48000) == doctest::Approx(440).epsilon(0.02));
+
+    // Names are required and the Parameter's default and smooth are literals.
+    ScriptGraph unnamed = live_graph(0.1, false);
+    for (auto& n : unnamed.nodes)
+        if (n.type == "snd.parameter") n.inputs.set("name", Value(std::string()));
+    CHECK(first_error(unnamed) == "type a name");
+    ScriptGraph linked = live_graph(0.1, false);
+    const auto num = linked.add_node("snd.number", 0, 300);
+    for (auto& n : linked.nodes)
+        if (n.type == "snd.parameter") REQUIRE(linked.connect(num, "value", n.id, "smooth"));
+    CHECK(first_error(linked).find("must be typed on the Parameter node") != std::string::npos);
+    ScriptGraph bad = sound_graph(-1.0);
+    CHECK(first_error(bad).find("0 (endless)") != std::string::npos);
+}
+
+TEST_CASE("snd: a SoundVoice follows parameters block by block and replays envelopes on triggers (ADR-2605)") {
+    const auto c = graph::compile_sound_graph(live_graph(0.0, true));
+    REQUIRE(c.ok());
+    auto voice = graph::SoundVoice::create(c.program, 48000);
+    REQUIRE(voice);
+    graph::SoundVoice& v = **voice;
+    CHECK(v.length_frames() == 0);
+    std::vector<float> block(4800);
+    // Silent before the first fire (the envelope starts far in the future).
+    CHECK(v.render(block.data(), block.size()) == block.size());
+    CHECK(rms(block) < 1e-6);
+    CHECK(v.trigger("hit"));
+    CHECK_FALSE(v.trigger("miss"));
+    REQUIRE(v.render(block.data(), block.size()) == block.size());
+    CHECK(std::fabs(block[1]) > 0.0f);
+    CHECK(rms(std::vector<float>(block.begin(), block.begin() + 240)) > 0.2); // the hit, then it decays
+    CHECK(rms(std::vector<float>(block.end() - 480, block.end())) < 1e-3);
+    CHECK_FALSE(v.finished());
+
+    // A parameter change takes effect at the next block: the pitch follows it.
+    const auto pc = graph::compile_sound_graph(live_graph(0.0, false));
+    auto pv = graph::SoundVoice::create(pc.program, 48000);
+    REQUIRE(pv);
+    std::vector<float> tone(9600);
+    (void)(*pv)->render(tone.data(), tone.size());
+    CHECK(frequency_of(tone, 48000) == doctest::Approx(440).epsilon(0.02));
+    CHECK((*pv)->set_parameter("pitch", 1000.0f));
+    CHECK_FALSE((*pv)->set_parameter("pitch", std::nanf("")));
+    CHECK((*pv)->parameter(0) == doctest::Approx(1000.0f));
+    (void)(*pv)->render(tone.data(), tone.size());
+    CHECK(frequency_of(tone, 48000) == doctest::Approx(1000).epsilon(0.02));
+
+    // Finite voices stop at their duration; the offline render is the same samples as the voice.
+    const auto fc = graph::compile_sound_graph(live_graph(0.05, false));
+    auto fv = graph::SoundVoice::create(fc.program, 48000);
+    REQUIRE(fv);
+    CHECK((*fv)->length_frames() == 2400);
+    std::vector<float> all(4000);
+    CHECK((*fv)->render(all.data(), all.size()) == 2400);
+    CHECK((*fv)->finished());
+    CHECK((*fv)->render(all.data(), all.size()) == 0);
+    const RenderedSound offline = render(live_graph(0.05, false));
+    REQUIRE(offline.samples.size() == 2400);
+    for (std::size_t i = 0; i < 2400; i += 97) CHECK(offline.samples[i] == all[i]);
+    (*fv)->restart();
+    CHECK((*fv)->position() == 0);
+    CHECK((*fv)->render(all.data(), 100) == 100);
+}
+
+TEST_CASE("snd: Parameter smoothing glides instead of jumping (ADR-2605)") {
+    ScriptGraph g = sound_graph(0.0);
+    const auto param = g.add_node("snd.parameter", 0, 0);
+    g.node(param)->inputs.set("name", Value(std::string("level")));
+    g.node(param)->inputs.set("smooth", Value(0.1));
+    REQUIRE(g.connect(param, "value", output_of(g), "left"));
+    const auto c = graph::compile_sound_graph(g);
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    auto v = graph::SoundVoice::create(c.program, 48000);
+    REQUIRE(v);
+    std::vector<float> block(4800);
+    (void)(*v)->render(block.data(), block.size());
+    CHECK(block.back() == 0.0f);
+    (*v)->set_parameter("level", 1.0f);
+    (void)(*v)->render(block.data(), block.size()); // 0.1 s = one time constant
+    CHECK(block[0] < 0.01f);
+    CHECK(block.back() == doctest::Approx(1.0 - std::exp(-1.0)).epsilon(0.02));
 }

@@ -243,6 +243,9 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:stop_audio()`
 - `entity:pause_audio(paused = true)`
 - `entity:audio_playing() -> boolean`
+- `entity:set_sound_parameter(name, value) -> boolean`: sets a Parameter node of the live sound graph the entity plays (ADR-2605); false without one of that name.
+- `entity:sound_parameter(name) -> number?`
+- `entity:trigger_sound(name) -> boolean`: fires a Trigger node of the live sound graph.
 - `entity:audio_occlusion() -> {blocked, gain, cutoff}?`: when occlusion traced the voice.
 
 ### UI and text

@@ -166,6 +166,7 @@ declare extern type Entity with
     function set_peripheral(self, inner_deg: number?, outer_deg: number?, options: {[string]: any}?): ()
     function set_ragdoll(self, mode: string, blend: number?): ()
     function set_render_layer(self, layer: string): ()
+    function set_sound_parameter(self, name: string, value: number): boolean
     function set_sprite(self, texture_path: string?): ()
     function set_text(self, text: any): ()
     function set_text_choice(self, choice: string?): ()
@@ -181,6 +182,7 @@ declare extern type Entity with
     function set_visible(self, visible: boolean, options: {[string]: any}?): ()
     function set_wind(self, velocity: vector): ()
     function shown_text(self): string
+    function sound_parameter(self, name: string): number?
     function speak(self, text: string, duration: (number | {[string]: any})?): boolean
     function speech(self): {[string]: any}?
     function sprite(self): string?
@@ -200,6 +202,7 @@ declare extern type Entity with
     function tile_to_world(self, x: number, y: number): vector
     function timer_left(self, name: string): number?
     function translate(self, offset: vector): ()
+    function trigger_sound(self, name: string): boolean
     function ui_state(self): {[string]: any}?
     function ui_value(self): (number | boolean | string)?
     function vehicle_state(self): {[string]: any}

@@ -219,6 +219,71 @@ ma_vec3f world_pos(const math::Mat4& m) { return {m[3].x, m[3].y, m[3].z}; }
 
 } // namespace
 
+namespace {
+
+// Resolves Sample and Granular clips (ADR-2601) relative to the .vsnd's folder: decoded to mono
+// (packs first, then loose files); a clip may not be a sound graph itself.
+graph::SoundSampleLoader clip_loader(fs::Path dir) {
+    return [dir = std::move(dir)](std::string_view clip) -> Result<graph::SoundSample> {
+        const fs::Path file = dir / fs::Path(std::string(clip));
+        if (file.extension() == graph::kSoundGraphExtension)
+            return make_error(ErrorCode::InvalidArgument, "a sound graph cannot play another sound graph as a clip");
+        auto clip_bytes = fs::read_binary(file, 256ull << 20);
+        if (!clip_bytes) return std::move(clip_bytes).error();
+        auto mono = decode_clip_mono(*clip_bytes, 192000ull * 600);
+        if (!mono) return std::move(mono).error();
+        return graph::SoundSample{mono->sample_rate, std::move(mono->samples)};
+    };
+}
+
+// A live sound graph voice (ADR-2605) as a miniaudio data source: the mixer pulls blocks from the
+// SoundVoice, so parameters and triggers set by the game are heard at the next block.
+struct GraphSource {
+    ma_data_source_base base{}; // must be first: miniaudio casts ma_data_source* to it
+    std::unique_ptr<graph::SoundVoice> voice;
+
+    static GraphSource& self(ma_data_source* ds) { return *reinterpret_cast<GraphSource*>(ds); }
+    static ma_result on_read(ma_data_source* ds, void* out, ma_uint64 frames, ma_uint64* read) {
+        const std::size_t n = self(ds).voice->render(static_cast<float*>(out), static_cast<std::size_t>(frames));
+        if (read) *read = n;
+        return n == 0 && frames > 0 ? MA_AT_END : MA_SUCCESS;
+    }
+    static ma_result on_seek(ma_data_source* ds, ma_uint64 frame) {
+        graph::SoundVoice& v = *self(ds).voice;
+        v.restart();
+        // Synthesis has no random access: seeking forward renders and drops the frames between.
+        std::array<float, 2 * 512> scratch{};
+        while (v.position() < frame && !v.finished()) {
+            const auto step = static_cast<std::size_t>(std::min<ma_uint64>(frame - v.position(), 512));
+            if (v.render(scratch.data(), step) == 0) break;
+        }
+        return MA_SUCCESS;
+    }
+    static ma_result on_format(ma_data_source* ds, ma_format* format, ma_uint32* channels, ma_uint32* rate, ma_channel* map,
+                               size_t map_cap) {
+        const graph::SoundVoice& v = *self(ds).voice;
+        if (format) *format = ma_format_f32;
+        if (channels) *channels = v.channels();
+        if (rate) *rate = v.sample_rate();
+        if (map) ma_channel_map_init_standard(ma_standard_channel_map_default, map, map_cap, v.channels());
+        return MA_SUCCESS;
+    }
+    static ma_result on_cursor(ma_data_source* ds, ma_uint64* cursor) {
+        if (cursor) *cursor = self(ds).voice->position();
+        return MA_SUCCESS;
+    }
+    static ma_result on_length(ma_data_source* ds, ma_uint64* length) {
+        const std::uint64_t n = self(ds).voice->length_frames();
+        if (length) *length = n;
+        return n ? MA_SUCCESS : MA_NOT_IMPLEMENTED; // endless
+    }
+};
+
+const ma_data_source_vtable kGraphSourceVtable{GraphSource::on_read, GraphSource::on_seek, GraphSource::on_format,
+                                               GraphSource::on_cursor, GraphSource::on_length, nullptr, 0};
+
+} // namespace
+
 // miniaudio VFS that serves clips from mounted packs (exported games) and falls back to the
 // default stdio VFS for loose files. Packed clips are read into memory once per open; streamed
 // music therefore streams from memory (decoding stays incremental). Sound graphs (`.vsnd`,
@@ -271,18 +336,7 @@ struct PackVfs {
         const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
         // Sample and Granular nodes (ADR-2601) name clips relative to the .vsnd; they are decoded
         // to mono here (packs first, then loose files) and may not be sound graphs themselves.
-        const fs::Path dir = path.parent_path();
-        const graph::SoundSampleLoader loader = [&dir](std::string_view clip) -> Result<graph::SoundSample> {
-            const fs::Path file = dir / fs::Path(std::string(clip));
-            if (file.extension() == graph::kSoundGraphExtension)
-                return make_error(ErrorCode::InvalidArgument, "a sound graph cannot play another sound graph as a clip");
-            auto clip_bytes = fs::read_binary(file, 256ull << 20);
-            if (!clip_bytes) return std::move(clip_bytes).error();
-            auto mono = decode_clip_mono(*clip_bytes, 192000ull * 600);
-            if (!mono) return std::move(mono).error();
-            return graph::SoundSample{mono->sample_rate, std::move(mono->samples)};
-        };
-        auto sound = graph::render_sound_graph_text(text, rate, loader);
+        auto sound = graph::render_sound_graph_text(text, rate, clip_loader(path.parent_path()));
         if (!sound) return std::move(sound).error();
         return encode_wav(sound->samples.data(), sound->frames(), sound->channels, sound->sample_rate);
     }
@@ -520,6 +574,7 @@ struct AudioEngine::Impl {
     float decay{0.7f};
     float damping{kDefaultDamping};
     std::unordered_map<Entity, Voice, ecs::EntityHash> voices;
+    std::unordered_map<const ma_sound*, std::unique_ptr<GraphSource>> graph_sources; // live sound graphs (ADR-2605)
     std::unordered_set<Entity, ecs::EntityHash> autostarted;
     std::deque<OneShotVoice> one_shots;
     std::uint64_t one_shot_order{0};
@@ -900,6 +955,11 @@ struct AudioEngine::Impl {
         auto sound = std::make_unique<ma_sound>();
         const ma_uint32 flags = stream ? MA_SOUND_FLAG_STREAM : MA_SOUND_FLAG_DECODE;
         ma_sound_group* group = group_ok[static_cast<std::size_t>(bus)] ? &groups[static_cast<std::size_t>(bus)] : nullptr;
+        if (path->extension() == graph::kSoundGraphExtension) {
+            auto live = open_live(clip, *path, group, *sound);
+            if (!live) return std::move(live).error();
+            if (*live) return sound;
+        }
 #if defined(_WIN32)
         const ma_result r = ma_sound_init_from_file_w(&engine, path->wstring().c_str(), flags, group, nullptr, sound.get());
 #else
@@ -923,6 +983,57 @@ struct AudioEngine::Impl {
         }
         if (!stream && !clip_levels.contains(std::string(clip))) clip_levels.emplace(std::string(clip), measure_level(sound.get()));
         return sound;
+    }
+
+    // A sound graph with Parameter or Trigger nodes, or an endless one (ADR-2605), plays through a
+    // SoundVoice; true when `sound` was made that way, false for a graph the VFS renders as a clip.
+    Result<bool> open_live(std::string_view clip, const fs::Path& path, ma_sound_group* group, ma_sound& sound) {
+        const std::string key(clip);
+        const auto fail = [&](Error e) -> Result<bool> {
+            ++load_errors;
+            if (failed.insert(key).second) GAMUT_LOG_WARN("audio", "sound graph '{}': {}", key, e.message);
+            return e;
+        };
+        auto bytes = fs::read_binary(path, 16ull << 20);
+        if (!bytes) return fail(std::move(bytes).error());
+        auto program = graph::compile_sound_graph_text(
+            std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+        if (!program) return fail(std::move(program).error());
+        if (!(*program)->live()) return false;
+        const std::uint32_t rate = engine_ok ? ma_engine_get_sample_rate(&engine) : 48000;
+        auto voice = graph::SoundVoice::create(std::move(program).value(), std::clamp<std::uint32_t>(rate, 8000, 192000),
+                                               clip_loader(path.parent_path()));
+        if (!voice) return fail(std::move(voice).error());
+        auto src = std::make_unique<GraphSource>();
+        src->voice = std::move(voice).value();
+        ma_data_source_config cfg = ma_data_source_config_init();
+        cfg.vtable = &kGraphSourceVtable;
+        if (ma_data_source_init(&cfg, &src->base) != MA_SUCCESS)
+            return fail(Error{ErrorCode::Unknown, "cannot create the sound graph voice"});
+        const ma_result r = ma_sound_init_from_data_source(&engine, &src->base, 0, group, &sound);
+        if (r != MA_SUCCESS) {
+            ma_data_source_uninit(&src->base);
+            return fail(Error{ErrorCode::IoError, std::string("cannot play the sound graph: ") + ma_result_description(r)});
+        }
+        loaded.insert(key);
+        graph_sources.emplace(&sound, std::move(src));
+        return true;
+    }
+
+    // Every ma_sound is released here so a live graph's voice goes with it.
+    void uninit_sound(ma_sound* s) {
+        ma_sound_uninit(s);
+        if (const auto it = graph_sources.find(s); it != graph_sources.end()) {
+            ma_data_source_uninit(&it->second->base);
+            graph_sources.erase(it);
+        }
+    }
+
+    [[nodiscard]] graph::SoundVoice* live_voice(Entity e) const {
+        const auto it = voices.find(e);
+        if (it == voices.end() || !it->second.sound) return nullptr;
+        const auto g = graph_sources.find(it->second.sound.get());
+        return g == graph_sources.end() ? nullptr : g->second->voice.get();
     }
 
     void configure(Voice& v, const AudioSourceComponent& c, const math::Mat4* world) {
@@ -973,7 +1084,7 @@ struct AudioEngine::Impl {
     }
 
     void destroy(Voice& v) {
-        if (v.sound) ma_sound_uninit(v.sound.get());
+        if (v.sound) uninit_sound(v.sound.get());
         v.sound.reset();
         if (v.lpf) ma_lpf_node_uninit(v.lpf.get(), nullptr);
         v.lpf.reset();
@@ -1240,7 +1351,7 @@ struct AudioEngine::Impl {
     }
 
     void release(OneShotVoice& o) {
-        if (o.sound) ma_sound_uninit(o.sound.get());
+        if (o.sound) uninit_sound(o.sound.get());
         if (o.fx) ma_node_uninit(o.fx.get(), nullptr);
         o.sound.reset();
         o.fx.reset();
@@ -1564,7 +1675,7 @@ AudioEngine::AudioEngine(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 AudioEngine::~AudioEngine() {
     if (!impl_) return;
     impl_->release_all();
-    for (auto& [k, snd] : impl_->preloaded) ma_sound_uninit(snd.get());
+    for (auto& [k, snd] : impl_->preloaded) impl_->uninit_sound(snd.get());
     impl_->preloaded.clear();
     impl_->uninit_effects();
     for (std::size_t i = kBusCount; i-- > 0;)
@@ -1773,6 +1884,26 @@ bool AudioEngine::is_playing(Entity e) const {
     return it != impl_->voices.end() && Impl::live(it->second);
 }
 
+bool AudioEngine::set_sound_parameter(Entity e, std::string_view name, float value) {
+    graph::SoundVoice* v = impl_->live_voice(e);
+    return v && v->set_parameter(name, value);
+}
+
+std::optional<float> AudioEngine::sound_parameter(Entity e, std::string_view name) const {
+    const graph::SoundVoice* v = impl_->live_voice(e);
+    if (!v) return std::nullopt;
+    const auto i = v->program().parameter_index(name);
+    if (!i) return std::nullopt;
+    return v->parameter(*i);
+}
+
+bool AudioEngine::trigger_sound(Entity e, std::string_view name) {
+    graph::SoundVoice* v = impl_->live_voice(e);
+    return v && v->trigger(name);
+}
+
+bool AudioEngine::is_live_sound(Entity e) const { return impl_->live_voice(e) != nullptr; }
+
 bool AudioEngine::is_paused(Entity e) const {
     const auto it = impl_->voices.find(e);
     return it != impl_->voices.end() && it->second.sound && it->second.paused && !ma_sound_at_end(it->second.sound.get());
@@ -1800,6 +1931,12 @@ Status AudioEngine::play_one_shot(std::string_view clip, const OneShot& o) {
     auto s = impl_->open(clip, o.bus, false);
     if (!s) return s.error();
     ma_sound* snd = s->get();
+    // A one-shot cannot be reached to stop it: an endless sound graph (ADR-2605) would never end.
+    if (const auto g = impl_->graph_sources.find(snd); g != impl_->graph_sources.end() && g->second->voice->length_frames() == 0) {
+        impl_->uninit_sound(snd);
+        return make_error(ErrorCode::InvalidArgument, "'" + std::string(clip) +
+                                                           "' is an endless sound graph (duration 0); play it on an AudioSource");
+    }
     ma_sound_set_volume(snd, std::max(0.0f, o.volume));
     ma_sound_set_pitch(snd, std::max(0.01f, o.pitch));
     const bool binaural = o.binaural && o.position && ma_engine_get_channels(&impl_->engine) == 2;
@@ -1867,7 +2004,7 @@ Status AudioEngine::preload(std::string_view clip) {
 std::size_t AudioEngine::reload_clip(std::string_view clip) {
     const std::string key(clip);
     if (auto it = impl_->preloaded.find(key); it != impl_->preloaded.end()) {
-        ma_sound_uninit(it->second.get());
+        impl_->uninit_sound(it->second.get());
         impl_->preloaded.erase(it);
     }
     impl_->failed.erase(key);
@@ -1897,7 +2034,7 @@ std::size_t AudioEngine::reload_clip(std::string_view clip) {
                             ma_sound_is_spatialization_enabled(s) == MA_TRUE, ma_sound_get_position(s),
                             ma_sound_get_min_distance(s), ma_sound_get_max_distance(s), ma_sound_get_rolloff(s),
                             ma_sound_get_attenuation_model(s)});
-        ma_sound_uninit(s);
+        impl_->uninit_sound(s);
     }
     std::size_t restarted = 0;
     for (auto& r : restarts) {
@@ -2220,8 +2357,13 @@ Result<ClipInfo> decode_clip(std::span<const std::uint8_t> bytes, std::uint64_t 
     std::size_t lead = 0;
     while (lead < bytes.size() && (bytes[lead] == ' ' || bytes[lead] == '\t' || bytes[lead] == '\n' || bytes[lead] == '\r')) ++lead;
     if (lead < bytes.size() && bytes[lead] == '{') {
-        auto sound = graph::render_sound_graph_text(
-            std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), 48000);
+        const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        // An endless live graph (ADR-2605) is valid but has no length to report or analyse.
+        if (auto program = graph::compile_sound_graph_text(text); program && (*program)->endless()) {
+            if (mono) return make_error(ErrorCode::InvalidArgument, "sound graph: an endless graph (duration 0) has no samples to analyse");
+            return ClipInfo{(*program)->channels(), 48000, 0};
+        }
+        auto sound = graph::render_sound_graph_text(text, 48000);
         if (!sound) return make_error(ErrorCode::ParseError, "sound graph: " + sound.error().message);
         ClipInfo info{sound->channels, sound->sample_rate, sound->frames()};
         if (info.frames > max_frames) return make_error(ErrorCode::LimitExceeded, "audio clip is longer than the allowed length");

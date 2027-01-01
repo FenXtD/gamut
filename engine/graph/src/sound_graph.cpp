@@ -3,6 +3,7 @@
 #include "gamut/graph/sound_graph.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <format>
 #include <map>
@@ -25,12 +26,14 @@ enum Op : std::uint16_t {
     kLowpass, kHighpass, kBandpass, kDelay, kDrive,
     kAdd, kSub, kMul, kMix, kMin, kMax, kAbs, kClamp, kMapRange,
     kSample, kGranular,
+    kParam, kTriggerTime, kTriggerCount,
 };
 
 constexpr double kTau = 6.283185307179586;
 
 PinDesc pin(std::string name, double def = 0.0) { return {std::move(name), T::Number, Value(def), {}}; }
 PinDesc clip_pin() { return {"clip", T::String, Value(std::string()), {}}; }
+PinDesc name_pin() { return {"name", T::String, Value(std::string()), {}}; }
 
 struct Library {
     std::vector<NodeDesc> nodes;
@@ -51,12 +54,22 @@ Library build() {
     node(std::string(kSoundOutputNode), "Output", "Output", {pin("left"), pin("right"), pin("duration", 1.0), pin("seed", 0.0)}, {},
          {},
          "The sound. left and right are the two channels (leave right unlinked and unset for a mono sound); duration "
-         "(0.01..30 s) and seed (for Noise nodes) are typed on the node. Samples outside -1..1 are clipped.");
+         "(0.01..30 s, or 0 for an endless sound that plays until stopped) and seed (for Noise nodes) are typed on the "
+         "node. Samples outside -1..1 are clipped.");
 
     // Inputs.
     node("snd.time", "Input", "Time", {}, {"time", "progress"}, {kTime, kProgress},
          "Seconds since the sound started, and progress = time / duration (0..1).");
     node("snd.number", "Input", "Number", {pin("value")}, {"value"}, {kAdd}, "A constant number.");
+    // Live inputs (ADR-2605): set by the game while the sound plays.
+    node("snd.parameter", "Input", "Parameter", {name_pin(), pin("default", 0.0), pin("smooth", 0.05)}, {"value"}, {kParam},
+         "A number the game sets while the sound plays (AudioEngine::set_sound_parameter, entity:set_sound_parameter in Luau): "
+         "engine RPM, wind strength, health. default is the value until it is set; smooth (seconds) glides to a new value "
+         "instead of jumping (0 = at once). Nodes with the same name share one parameter.");
+    node("snd.trigger", "Input", "Trigger", {name_pin()}, {"start", "count"}, {kTriggerTime, kTriggerCount},
+         "Fired by the game while the sound plays (AudioEngine::trigger_sound, entity:trigger_sound in Luau). start is the time "
+         "of the last fire (far in the future before the first), so linking it to an envelope's start replays the envelope "
+         "on every fire: footsteps, shots, impacts in one endless sound. count is how many times it has fired.");
     node("snd.note", "Input", "Note to Hz", {pin("note", 69.0)}, {"frequency"}, {kNoteHz},
          "The frequency of a MIDI note number (69 = A4 = 440 Hz, 60 = middle C; fractions bend the pitch).");
 
@@ -232,7 +245,7 @@ private:
                 const Value* v = n.inputs.find(p.name);
                 if (p.type == T::String) {
                     if (!v || !v->is_string() || v->as_string().empty())
-                        error(n.id, p.name, "choose a clip (a path relative to this .vsnd)");
+                        error(n.id, p.name, p.name == "clip" ? "choose a clip (a path relative to this .vsnd)" : "type a name");
                     continue;
                 }
                 float tmp = 0;
@@ -246,8 +259,13 @@ private:
         float duration = 1.0f, seed = 0.0f;
         if (const Value* v = out.inputs.find("duration")) (void)literal_value(*v, duration);
         if (const Value* v = out.inputs.find("seed")) (void)literal_value(*v, seed);
-        if (!(duration >= 0.01f && duration <= kMaxSoundSeconds))
-            error(out.id, "duration", std::format("duration must be between 0.01 and {} seconds", kMaxSoundSeconds));
+        if (!(duration == 0.0f || (duration >= 0.01f && duration <= kMaxSoundSeconds)))
+            error(out.id, "duration", std::format("duration must be 0 (endless) or between 0.01 and {} seconds", kMaxSoundSeconds));
+        for (const GraphNode& n : g_.nodes)
+            if (n.type == "snd.parameter")
+                for (const char* name : {"default", "smooth"})
+                    if (links_.contains({n.id, name}))
+                        error(n.id, name, std::format("'{}' must be typed on the Parameter node, not linked", name));
         if (!(seed >= 0.0f && seed <= 4294967295.0f && std::floor(seed) == seed))
             error(out.id, "seed", "seed must be a whole number from 0 to 4294967295");
         program_->duration_ = duration;
@@ -279,7 +297,7 @@ private:
             return;
         }
         if (i->type != o->type) {
-            error(l.to_node, l.to_pin, std::format("'{}' takes a clip name typed on the node, not a link", l.to_pin));
+            error(l.to_node, l.to_pin, std::format("'{}' takes text typed on the node, not a link", l.to_pin));
             return;
         }
         const std::pair<std::uint32_t, std::string> key{l.to_node, l.to_pin};
@@ -356,12 +374,18 @@ private:
                 const std::uint16_t dst = new_register();
                 P.code_.push_back({static_cast<std::uint16_t>(ops[o]), dst, id, src});
                 if (ops[o] == kSample || ops[o] == kGranular) P.code_.back().sample = clip_index(n);
+                if (ops[o] == kParam) P.code_.back().sample = param_index(n);
+                if (ops[o] == kTriggerTime || ops[o] == kTriggerCount) P.code_.back().sample = trigger_index(n);
                 outputs_[{id, d.outputs[o].name}] = dst;
             }
         }
         if (P.code_.size() > kMaxSoundInstructions)
             error(0, {}, std::format("the graph makes {} instructions; the limit is {}", P.code_.size(), kMaxSoundInstructions));
         if (P.constants_.size() > 65535) error(0, {}, "the graph is too large");
+        if (P.params_.size() > kMaxSoundParameters)
+            error(0, {}, std::format("the graph has {} parameters; the limit is {}", P.params_.size(), kMaxSoundParameters));
+        if (P.triggers_.size() > kMaxSoundParameters)
+            error(0, {}, std::format("the graph has {} triggers; the limit is {}", P.triggers_.size(), kMaxSoundParameters));
         if (P.clips_.size() > kMaxSoundSamples)
             error(0, {}, std::format("the graph plays {} different clips; the limit is {}", P.clips_.size(), kMaxSoundSamples));
     }
@@ -373,6 +397,31 @@ private:
         if (it != clips.end()) return static_cast<std::uint16_t>(it - clips.begin());
         clips.push_back(clip);
         return static_cast<std::uint16_t>(clips.size() - 1);
+    }
+
+    std::uint16_t param_index(const GraphNode& n) {
+        const std::string name = n.inputs.find("name")->as_string();
+        float def = 0;
+        if (const Value* v = n.inputs.find("default")) (void)literal_value(*v, def);
+        auto& params = program_->params_;
+        for (std::size_t i = 0; i < params.size(); ++i)
+            if (params[i].name == name) {
+                if (params[i].default_value != def)
+                    warning(n.id, std::format("parameter '{}' has another default on another node; the first one ({}) is used", name,
+                                              params[i].default_value));
+                return static_cast<std::uint16_t>(i);
+            }
+        params.push_back({name, def});
+        return static_cast<std::uint16_t>(params.size() - 1);
+    }
+
+    std::uint16_t trigger_index(const GraphNode& n) {
+        const std::string name = n.inputs.find("name")->as_string();
+        auto& triggers = program_->triggers_;
+        const auto it = std::find(triggers.begin(), triggers.end(), name);
+        if (it != triggers.end()) return static_cast<std::uint16_t>(it - triggers.begin());
+        triggers.push_back(name);
+        return static_cast<std::uint16_t>(triggers.size() - 1);
     }
 
     const ScriptGraph& g_;
@@ -388,72 +437,94 @@ private:
 
 // ---- synthesiser ----
 
-Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate, const SoundSampleLoader& loader) const {
-    if (sample_rate < 8000 || sample_rate > 192000)
-        return make_error(ErrorCode::InvalidArgument, std::format("sample rate {} is outside 8000..192000 Hz", sample_rate));
-    std::vector<SoundSample> clips;
-    if (!clips_.empty() && !loader)
-        return make_error(ErrorCode::InvalidArgument, "the graph plays clips (Sample or Granular nodes) but no sample loader was given");
-    for (const std::string& name : clips_) {
-        auto loaded = loader(name);
-        if (!loaded) return make_error(loaded.error().code, std::format("clip '{}': {}", name, loaded.error().message));
-        if (loaded->sample_rate == 0 || loaded->samples.empty())
-            return make_error(ErrorCode::ParseError, std::format("clip '{}' has no samples", name));
-        clips.push_back(std::move(loaded).value());
-    }
-    const double rate = sample_rate;
-    const auto frames = static_cast<std::uint64_t>(std::llround(duration_ * rate));
-    RenderedSound out;
-    out.sample_rate = sample_rate;
-    out.channels = channels();
-    out.samples.resize(frames * out.channels);
-
+struct SoundVoice::State {
     struct Slot {
         double phase{0};
         double ic1{0}, ic2{0};
         std::uint64_t rng{0};
         std::size_t delay_base{0};
         double head{0};      // Sample: read position in clip frames
-        bool started{false}; // Sample: passed its start time
+        bool started{false}; // Sample: passed its start time; Parameter: took its first value
         std::vector<std::array<double, 4>> grains; // Granular: {read position, age, length, step}
     };
-    std::vector<Slot> slot(code_.size());
-    const std::size_t delay_len = static_cast<std::size_t>(std::ceil(kMaxSoundDelaySeconds * rate)) + 4;
-    std::size_t delays = 0;
-    for (std::size_t i = 0; i < code_.size(); ++i) {
-        if (code_[i].op == kNoise) slot[i].rng = splitmix(seed_ ^ (static_cast<std::uint64_t>(code_[i].node) << 32)) | 1u;
-        if (code_[i].op == kDelay) slot[i].delay_base = delay_len * delays++;
-        if (code_[i].op == kGranular) {
-            slot[i].rng = splitmix(seed_ ^ 0xA5A5ull ^ (static_cast<std::uint64_t>(code_[i].node) << 32)) | 1u;
-            slot[i].grains.reserve(kMaxSoundGrains);
+    std::shared_ptr<const SoundProgram> program;
+    std::uint32_t sample_rate{48000};
+    std::vector<SoundSample> clips;
+    std::vector<Slot> slot;
+    std::size_t delay_len{0}, delays{0}, write{0};
+    std::vector<float> delay;
+    std::vector<float> r;
+    std::uint64_t frame{0}, end{0}; // end 0 = endless
+    // Set from any thread, read at the start of each block on the rendering thread.
+    std::unique_ptr<std::atomic<float>[]> params;
+    std::unique_ptr<std::atomic<std::uint32_t>[]> fired;
+    std::vector<float> ptarget;
+    std::vector<std::uint32_t> trig_seen;
+    std::vector<double> trig_time;
+    float peak{0};
+    std::uint64_t clipped{0};
+
+    void reset() {
+        const SoundProgram& P = *program;
+        slot.assign(P.code_.size(), {});
+        delay_len = static_cast<std::size_t>(std::ceil(kMaxSoundDelaySeconds * sample_rate)) + 4;
+        delays = 0;
+        for (std::size_t i = 0; i < P.code_.size(); ++i) {
+            if (P.code_[i].op == kNoise) slot[i].rng = splitmix(P.seed_ ^ (static_cast<std::uint64_t>(P.code_[i].node) << 32)) | 1u;
+            if (P.code_[i].op == kDelay) slot[i].delay_base = delay_len * delays++;
+            if (P.code_[i].op == kGranular) {
+                slot[i].rng = splitmix(P.seed_ ^ 0xA5A5ull ^ (static_cast<std::uint64_t>(P.code_[i].node) << 32)) | 1u;
+                slot[i].grains.reserve(kMaxSoundGrains);
+            }
+        }
+        delay.assign(delay_len * delays, 0.0f);
+        write = 0;
+        r = P.constants_;
+        frame = 0;
+        // Fires before the restart are not replayed; the parameters keep their values.
+        for (std::size_t i = 0; i < trig_seen.size(); ++i) {
+            trig_seen[i] = 0;
+            fired[i].store(0, std::memory_order_relaxed);
+            trig_time[i] = 1e9;
         }
     }
-    std::vector<float> delay(delay_len * delays, 0.0f);
-    std::size_t write = 0; // shared write position in every delay line
-    std::vector<float> r = constants_;
-    const double nyquist = 0.49 * rate;
 
-    const auto finite = [](double v) { return std::isfinite(v) ? v : 0.0; };
-    const auto step = [&](double f) { return std::min(std::fabs(finite(f)) / rate, 0.5); };
-    // Linear interpolation into a clip; outside it is silence.
-    const auto read = [](const std::vector<float>& c, double pos) -> double {
-        if (!(pos >= 0.0)) return 0.0;
-        const auto i0 = static_cast<std::size_t>(pos);
-        if (i0 >= c.size()) return 0.0;
-        const double frac = pos - static_cast<double>(i0);
-        const double b = i0 + 1 < c.size() ? c[i0 + 1] : 0.0;
-        return c[i0] * (1.0 - frac) + b * frac;
-    };
-    for (std::uint64_t s = 0; s < frames; ++s) {
-        const double t = static_cast<double>(s) / rate;
-        for (std::size_t k = 0; k < code_.size(); ++k) {
-            const Instr& in = code_[k];
-            Slot& st = slot[k];
-            const auto a = [&](std::size_t i) { return static_cast<double>(r[in.src[i]]); };
-            double v = 0;
+    std::size_t run(float* out, std::size_t frames) {
+        const SoundProgram& P = *program;
+        const auto& code_ = P.code_;
+        const std::size_t todo = end ? static_cast<std::size_t>(std::min<std::uint64_t>(frames, end - std::min(frame, end))) : frames;
+        for (std::size_t i = 0; i < ptarget.size(); ++i) ptarget[i] = params[i].load(std::memory_order_relaxed);
+        const double rate = sample_rate;
+        for (std::size_t i = 0; i < trig_seen.size(); ++i) {
+            const std::uint32_t n = fired[i].load(std::memory_order_acquire);
+            if (n != trig_seen[i]) {
+                trig_seen[i] = n;
+                trig_time[i] = static_cast<double>(frame) / rate;
+            }
+        }
+        const double nyquist = 0.49 * rate;
+        const auto finite = [](double x) { return std::isfinite(x) ? x : 0.0; };
+        const auto step = [&](double f) { return std::min(std::fabs(finite(f)) / rate, 0.5); };
+        // Linear interpolation into a clip; outside it is silence.
+        const auto read = [](const std::vector<float>& c, double pos) -> double {
+            if (!(pos >= 0.0)) return 0.0;
+            const auto i0 = static_cast<std::size_t>(pos);
+            if (i0 >= c.size()) return 0.0;
+            const double frac = pos - static_cast<double>(i0);
+            const double b = i0 + 1 < c.size() ? c[i0 + 1] : 0.0;
+            return c[i0] * (1.0 - frac) + b * frac;
+        };
+        const std::uint32_t channels = P.channels();
+        for (std::size_t s = 0; s < todo; ++s, ++frame) {
+            const double t = static_cast<double>(frame) / rate;
+            for (std::size_t k = 0; k < code_.size(); ++k) {
+                const SoundProgram::Instr& in = code_[k];
+                Slot& st = slot[k];
+                const auto a = [&](std::size_t i) { return static_cast<double>(r[in.src[i]]); };
+                double v = 0;
             switch (static_cast<Op>(in.op)) {
             case kTime: v = t; break;
-            case kProgress: v = duration_ > 0 ? t / duration_ : 0.0; break;
+            case kProgress: v = P.duration_ > 0 ? t / P.duration_ : 0.0; break;
             case kNoteHz: v = 440.0 * std::exp2((a(0) - 69.0) / 12.0); break;
             case kSine:
             case kSaw:
@@ -614,26 +685,133 @@ Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate, const Soun
                 v = sum / std::max(1.0, density * grain * 0.5);
                 break;
             }
+            case kParam: {
+                const double target = ptarget[in.sample];
+                if (!st.started) {
+                    st.started = true;
+                    st.phase = target;
+                }
+                const double smooth = std::max(0.0, a(2));
+                st.phase = smooth > 0 ? st.phase + (target - st.phase) * (1.0 - std::exp(-1.0 / (smooth * rate))) : target;
+                v = st.phase;
+                break;
             }
-            r[in.dst] = static_cast<float>(finite(v));
-        }
-        if (delays) write = (write + 1) % delay_len;
-        const auto put = [&](std::size_t index, float x) {
-            if (!std::isfinite(x)) x = 0;
-            out.peak = std::max(out.peak, std::fabs(x));
-            if (std::fabs(x) > 1.0f) {
-                ++out.clipped;
-                x = std::clamp(x, -1.0f, 1.0f);
+            case kTriggerTime: v = trig_time[in.sample]; break;
+            case kTriggerCount: v = static_cast<double>(trig_seen[in.sample]); break;
             }
-            out.samples[index] = x;
-        };
-        if (out.channels == 2) {
-            put(2 * s, r[left_]);
-            put(2 * s + 1, r[right_]);
-        } else {
-            put(s, r[left_]);
+                r[in.dst] = static_cast<float>(finite(v));
+            }
+            if (delays) write = (write + 1) % delay_len;
+            const auto put = [&](std::size_t index, float x) {
+                if (!std::isfinite(x)) x = 0;
+                peak = std::max(peak, std::fabs(x));
+                if (std::fabs(x) > 1.0f) {
+                    ++clipped;
+                    x = std::clamp(x, -1.0f, 1.0f);
+                }
+                out[index] = x;
+            };
+            if (channels == 2) {
+                put(2 * s, r[P.left_]);
+                put(2 * s + 1, r[P.right_]);
+            } else {
+                put(s, r[P.left_]);
+            }
         }
+        return todo;
     }
+};
+
+Result<std::unique_ptr<SoundVoice>> SoundVoice::create(std::shared_ptr<const SoundProgram> program, std::uint32_t sample_rate,
+                                                       const SoundSampleLoader& loader) {
+    if (!program) return make_error(ErrorCode::InvalidArgument, "no sound program");
+    if (sample_rate < 8000 || sample_rate > 192000)
+        return make_error(ErrorCode::InvalidArgument, std::format("sample rate {} is outside 8000..192000 Hz", sample_rate));
+    const auto& clip_names = program->sample_clips();
+    if (!clip_names.empty() && !loader)
+        return make_error(ErrorCode::InvalidArgument, "the graph plays clips (Sample or Granular nodes) but no sample loader was given");
+    auto st = std::make_unique<State>();
+    for (const std::string& name : clip_names) {
+        auto loaded = loader(name);
+        if (!loaded) return make_error(loaded.error().code, std::format("clip '{}': {}", name, loaded.error().message));
+        if (loaded->sample_rate == 0 || loaded->samples.empty())
+            return make_error(ErrorCode::ParseError, std::format("clip '{}' has no samples", name));
+        st->clips.push_back(std::move(loaded).value());
+    }
+    st->sample_rate = sample_rate;
+    st->end = program->endless() ? 0 : std::max<std::uint64_t>(1, static_cast<std::uint64_t>(std::llround(program->duration() * sample_rate)));
+    const std::size_t np = program->parameters().size(), nt = program->triggers().size();
+    st->params = std::make_unique<std::atomic<float>[]>(std::max<std::size_t>(np, 1));
+    for (std::size_t i = 0; i < np; ++i) st->params[i].store(program->parameters()[i].default_value, std::memory_order_relaxed);
+    st->fired = std::make_unique<std::atomic<std::uint32_t>[]>(std::max<std::size_t>(nt, 1));
+    st->ptarget.assign(np, 0.0f);
+    st->trig_seen.assign(nt, 0);
+    st->trig_time.assign(nt, 1e9);
+    st->program = std::move(program);
+    st->reset();
+    return std::unique_ptr<SoundVoice>(new SoundVoice(std::move(st)));
+}
+
+SoundVoice::SoundVoice(std::unique_ptr<State> s) : s_(std::move(s)) {}
+SoundVoice::~SoundVoice() = default;
+
+const SoundProgram& SoundVoice::program() const noexcept { return *s_->program; }
+std::uint32_t SoundVoice::sample_rate() const noexcept { return s_->sample_rate; }
+std::uint32_t SoundVoice::channels() const noexcept { return s_->program->channels(); }
+std::uint64_t SoundVoice::length_frames() const noexcept { return s_->end; }
+std::uint64_t SoundVoice::position() const noexcept { return s_->frame; }
+bool SoundVoice::finished() const noexcept { return s_->end && s_->frame >= s_->end; }
+float SoundVoice::peak() const noexcept { return s_->peak; }
+std::uint64_t SoundVoice::clipped() const noexcept { return s_->clipped; }
+
+bool SoundVoice::set_parameter(std::size_t index, float value) noexcept {
+    if (index >= s_->ptarget.size() || !std::isfinite(value)) return false;
+    s_->params[index].store(value, std::memory_order_relaxed);
+    return true;
+}
+bool SoundVoice::set_parameter(std::string_view name, float value) noexcept {
+    const auto i = s_->program->parameter_index(name);
+    return i && set_parameter(*i, value);
+}
+float SoundVoice::parameter(std::size_t index) const noexcept {
+    return index < s_->ptarget.size() ? s_->params[index].load(std::memory_order_relaxed) : 0.0f;
+}
+bool SoundVoice::trigger(std::size_t index) noexcept {
+    if (index >= s_->trig_seen.size()) return false;
+    s_->fired[index].fetch_add(1, std::memory_order_acq_rel);
+    return true;
+}
+bool SoundVoice::trigger(std::string_view name) noexcept {
+    const auto i = s_->program->trigger_index(name);
+    return i && trigger(*i);
+}
+std::size_t SoundVoice::render(float* out, std::size_t frames) { return out && frames ? s_->run(out, frames) : 0; }
+void SoundVoice::restart() { s_->reset(); }
+
+std::optional<std::size_t> SoundProgram::parameter_index(std::string_view name) const noexcept {
+    for (std::size_t i = 0; i < params_.size(); ++i)
+        if (params_[i].name == name) return i;
+    return std::nullopt;
+}
+std::optional<std::size_t> SoundProgram::trigger_index(std::string_view name) const noexcept {
+    for (std::size_t i = 0; i < triggers_.size(); ++i)
+        if (triggers_[i] == name) return i;
+    return std::nullopt;
+}
+
+Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate, const SoundSampleLoader& loader) const {
+    if (endless())
+        return make_error(ErrorCode::InvalidArgument, "an endless sound graph (duration 0) plays only as a live voice");
+    // A non-owning alias: the voice never outlives this call.
+    auto voice = SoundVoice::create(std::shared_ptr<const SoundProgram>(std::shared_ptr<const SoundProgram>(), this), sample_rate, loader);
+    if (!voice) return std::move(voice).error();
+    RenderedSound out;
+    out.sample_rate = sample_rate;
+    out.channels = channels();
+    out.samples.resize((*voice)->length_frames() * out.channels);
+    (void)(*voice)->render(out.samples.data(), static_cast<std::size_t>((*voice)->length_frames()));
+    out.peak = (*voice)->peak();
+    out.clipped = (*voice)->clipped();
     return out;
 }
 

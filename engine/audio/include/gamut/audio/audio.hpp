@@ -305,6 +305,16 @@ public:
     // ADR-1608: seconds into the entity's clip (virtual voices included); 0 without a voice.
     [[nodiscard]] double playback_seconds(Entity e) const;
     [[nodiscard]] bool is_virtual(Entity e) const;
+    // ---- live sound graphs (ADR-2605) ----
+    // A `.vsnd` with Parameter or Trigger nodes (or an Output duration of 0, endless) is synthesised
+    // while it plays. These reach the entity's voice of it; false (nullopt) when the entity has no
+    // such voice or the graph has no parameter / trigger of that name. Values take effect at the
+    // next mixer block. A restart (play, a loop wrapping round, hot reload) forgets earlier fires;
+    // play() and hot reload also reset the parameters to their defaults.
+    bool set_sound_parameter(Entity e, std::string_view name, float value);
+    [[nodiscard]] std::optional<float> sound_parameter(Entity e, std::string_view name) const;
+    bool trigger_sound(Entity e, std::string_view name);
+    [[nodiscard]] bool is_live_sound(Entity e) const;
     // ---- one-shots ----
     Status play_one_shot(std::string_view clip, const OneShot& options = {});
     // Decodes and caches a clip ahead of first use.
@@ -419,7 +429,8 @@ struct ClipInfo {
 // Decodes a clip file image (WAV, Ogg Vorbis, MP3, FLAC) from memory with the same decoders the
 // engine plays it with, without an AudioEngine or output device. Fails with ParseError for data no
 // decoder accepts or that decodes to nothing, and with LimitExceeded once more than `max_frames`
-// frames come out. Used to validate clips before shipping and by the robustness fuzz suite.
+// frames come out. Used to validate clips before shipping and by the robustness fuzz suite. An
+// endless sound graph (ADR-2605) is valid with 0 frames.
 [[nodiscard]] Result<ClipInfo> inspect_clip(std::span<const std::uint8_t> bytes,
                                             std::uint64_t max_frames = 48000ull * 60 * 30);
 

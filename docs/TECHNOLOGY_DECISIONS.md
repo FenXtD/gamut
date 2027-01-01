@@ -20750,3 +20750,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Recast's DetourTileCache (layers, compression, cylinder and box obstacles): the closest to other engines but a second build path beside the existing tiled one. Caching every tile: memory grows with level size for no gain on tiles no obstacle reaches.
 
 **Consequences.** Moving crates and doors cost a region and detail re-build per touched tile instead of a full re-voxelisation. Kinematic colliders without a NavObstacle still go through the geometry path. Obstacles use the axis-aligned bounds of their rotated box.
+
+### ADR-2605: Live sound graph voices with parameters and triggers
+
+**Status.** Accepted.
+
+**Context.** The comparison doc's audio gap put sound graphs behind MetaSounds because they rendered into a clip when opened: nothing in the graph could change while it played, so an engine hum could not follow RPM and a footstep could not be replayed without reopening the clip.
+
+**Decision.** Two input nodes and an endless mode. `snd.parameter` (a `name`, a literal `default` and a `smooth` time constant) outputs a number the game sets; `snd.trigger` (a `name`) outputs `start`, the time of its last fire (far in the future before the first, so a linked envelope stays silent), and `count`. An Output `duration` of 0 makes the sound endless. A graph with any of these is live. The synthesiser became `SoundVoice`, which renders blocks and keeps its state between them; `SoundProgram::render` now runs a voice over the whole duration, so offline clips are sample-identical to before. Parameter targets and fire counts are atomics read at the start of each block, so any thread may set them. The audio engine plays live graphs through a miniaudio data source wrapping the voice (seek restarts and renders forward, length is the duration or unknown when endless), so buses, spatialisation, filters, occlusion and looping apply as for clips. `AudioEngine::set_sound_parameter`, `sound_parameter`, `trigger_sound` and `is_live_sound` reach an entity's voice, and Luau gets `entity:set_sound_parameter`, `entity:sound_parameter` and `entity:trigger_sound` (API 1.19, unreleased, extended in place). Endless graphs cannot be one-shots, and `inspect_clip` accepts them with 0 frames.
+
+**Evidence.** `tests/graph/sound_graph_tests.cpp`: a parameter moves a sine's pitch from 440 to 1000 Hz at the next block; smoothing reaches 1 - 1/e after one time constant; a trigger replays a decay; finite voices stop at their length, match the offline render and restart; names and literal checks are diagnosed. `tests/audio/sound_graph_audio_tests.cpp`: an AudioSource playing an endless graph is silent at level 0, sounds when the level is set, plays a hit on a trigger and is still playing after two seconds; a finite live graph ends, loops and plays as a one-shot; graphs without live nodes stay rendered clips.
+
+**Alternatives considered.** Rendering a new clip on every parameter change: latency of a full render and clicks at the switch. Sample-accurate event queues: more machinery than block-rate control needs for game parameters; a later change can add timestamps without changing the nodes.
+
+**Consequences.** Sound designers can build engines, wind and rhythmic effects that respond to play. Live voices cost their graph per sample on the audio thread (the mixer profile shows it). Parameters reset when a source restarts.

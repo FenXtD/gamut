@@ -1118,6 +1118,9 @@ int entity_play_audio(lua_State* L);
 int entity_stop_audio(lua_State* L);
 int entity_pause_audio(lua_State* L);
 int entity_audio_playing(lua_State* L);
+int entity_set_sound_parameter(lua_State* L);
+int entity_sound_parameter(lua_State* L);
+int entity_trigger_sound(lua_State* L);
 int entity_audio_occlusion(lua_State* L);
 int audio_acoustics(lua_State* L);
 

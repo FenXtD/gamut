@@ -3,6 +3,7 @@
 #include "script_internal.hpp"
 #include "gamut/audio/microphone.hpp"
 #include <cmath>
+#include <optional>
 
 namespace gamut::script::detail {
 
@@ -215,6 +216,38 @@ int entity_audio_playing(lua_State* L) {
     const Entity e = check_live(L, 1, s);
     auto* a = audio::engine_of(s);
     lua_pushboolean(L, a && a->is_playing(e));
+    return 1;
+}
+
+// Live sound graphs (ADR-2605): entity:set_sound_parameter(name, value) -> boolean,
+// entity:sound_parameter(name) -> number?, entity:trigger_sound(name) -> boolean.
+int entity_set_sound_parameter(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const char* name = luaL_checkstring(L, 2);
+    const auto value = static_cast<float>(luaL_checknumber(L, 3));
+    auto* a = audio::engine_of(s);
+    lua_pushboolean(L, a && a->set_sound_parameter(e, name, value));
+    return 1;
+}
+
+int entity_sound_parameter(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const char* name = luaL_checkstring(L, 2);
+    auto* a = audio::engine_of(s);
+    const auto v = a ? a->sound_parameter(e, name) : std::nullopt;
+    if (v) lua_pushnumber(L, *v);
+    else lua_pushnil(L);
+    return 1;
+}
+
+int entity_trigger_sound(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const char* name = luaL_checkstring(L, 2);
+    auto* a = audio::engine_of(s);
+    lua_pushboolean(L, a && a->trigger_sound(e, name));
     return 1;
 }
 
