@@ -1462,3 +1462,181 @@ TEST_CASE("export: shaders are precompiled into game/shader_cache and the player
     CHECK(pack_only->baked_shaders == 0);
     CHECK_FALSE(std::filesystem::exists(cache));
 }
+
+TEST_CASE("export: the pack signer is written into the shipped player, which then ignores export.json (ADR-2622)") {
+    // This test binary links the player library, so it carries the (blank) slot itself: a copy
+    // of it has exactly one, proving the compiler kept the marker and the 48 bytes behind it.
+    CHECK_FALSE(player::embedded_pack_key().has_value());
+    TempDir tmp("gamut_export_embed");
+    auto key = pack::generate_signing_key();
+    REQUIRE(key.ok());
+    const fs::Path self_copy = tmp.path / "self_copy.bin";
+    std::filesystem::copy_file(fs::executable_path(), self_copy);
+    auto self_slots = player::embed_pack_key(self_copy, key->public_key());
+    REQUIRE_MESSAGE(self_slots.ok(), (self_slots.ok() ? "" : self_slots.error().message));
+    CHECK(*self_slots == 1);
+
+    // A stand-in player with two slots (the two slices of a universal macOS binary).
+    const std::string marker = player::embedded_key_marker();
+    REQUIRE(marker.size() == 16);
+    std::string body = "#!/bin/sh\nexit 0\n";
+    const std::size_t first = body.size() + 5;
+    body += std::string(5, 'x') + marker + std::string(48, '\0') + "middle" + marker + std::string(48, '\0') + "tail";
+    const std::size_t second = body.find(marker, first + 1);
+    const fs::Path fake_player = tmp.path / "fake_player";
+    REQUIRE(fs::write_text_atomic(fake_player, body).ok());
+
+    const fs::Path src = make_project(tmp.path);
+    const fs::Path key_file = tmp.path / "game.key";
+    REQUIRE(pack::save_signing_key(*key, key_file).ok());
+    player::ExportOptions o;
+    o.project = src;
+    o.output = tmp.path / "out";
+    o.player_executable = fake_player;
+    o.executable_name = "Signed";
+    o.bundle = "none";
+    o.bake_shaders = false;
+    o.signing_key = key_file;
+    auto r = player::export_game(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+    CHECK(r->key_embedded);
+    CHECK(r->hook_commands.empty());
+    auto shipped = fs::read_text(r->executable);
+    REQUIRE(shipped.ok());
+    REQUIRE(shipped->size() == body.size());
+    const std::string expected(reinterpret_cast<const char*>(key->public_key().data()), 32);
+    CHECK(shipped->substr(first + 16, 32) == expected);
+    CHECK(shipped->substr(second + 16, 32) == expected);
+    CHECK(shipped->substr(second + 48) == std::string(16, '\0') + "tail"); // nothing else moved
+    auto manifest = json::parse(fs::read_text(tmp.path / "out" / "export.json").value());
+    REQUIRE(manifest.ok());
+    CHECK((*manifest)["signing_key_embedded"].as_bool(false));
+    // The source player is untouched.
+    CHECK(fs::read_text(fake_player).value() == body);
+
+    // A player with no slot still exports, with a warning, and the key stays in export.json only.
+    const fs::Path old_player = tmp.path / "old_player";
+    REQUIRE(fs::write_text_atomic(old_player, "#!/bin/sh\n").ok());
+    o.player_executable = old_player;
+    o.output = tmp.path / "old";
+    auto old = player::export_game(o);
+    REQUIRE(old.ok());
+    CHECK_FALSE(old->key_embedded);
+    CHECK(std::any_of(old->warnings.begin(), old->warnings.end(),
+                      [](const std::string& w) { return w.find("only in export.json") != std::string::npos; }));
+
+    // A player with a key in its slot trusts that key alone: an export.json naming another signer
+    // (an attacker's pack and manifest) changes nothing. An explicit --pack-key still wins.
+    auto attacker = pack::generate_signing_key();
+    REQUIRE(attacker.ok());
+    const fs::Path game = tmp.path / "out" / "game";
+    (*manifest).set("signing_public_key", pack::to_hex(attacker->public_key()));
+    REQUIRE(fs::write_text_atomic(tmp.path / "out" / "export.json", json::stringify(*manifest, true)).ok());
+    auto before = player::pack_open_options(game);
+    REQUIRE(before.ok());
+    CHECK(before->trusted_keys.at(0) == attacker->public_key()); // a blank slot reads export.json
+    player::set_embedded_pack_key_for_tests(key->public_key());
+    auto after = player::pack_open_options(game);
+    auto explicit_key = player::pack_open_options(game, pack::to_hex(attacker->public_key()));
+    player::set_embedded_pack_key_for_tests(std::nullopt);
+    REQUIRE(after.ok());
+    REQUIRE(after->trusted_keys.size() == 1);
+    CHECK(after->trusted_keys[0] == key->public_key());
+    CHECK(pack::Pack::open(game / "game.vpak", *after).ok());
+    REQUIRE(explicit_key.ok());
+    CHECK(explicit_key->trusted_keys.at(0) == attacker->public_key());
+    CHECK_FALSE(player::embedded_pack_key().has_value());
+}
+
+TEST_CASE("export: sign and notarize hooks run over the finished export; dry runs only list them (ADR-2622)") {
+    // Command lines split like a shell's words, without a shell.
+    auto words = player::split_command_line(R"(codesign --sign "Developer ID: A \"B\"" 'x y'  {path})");
+    REQUIRE(words.ok());
+    CHECK(*words == std::vector<std::string>{"codesign", "--sign", "Developer ID: A \"B\"", "x y", "{path}"});
+    CHECK(player::split_command_line("").value().empty());
+    CHECK(player::split_command_line("a \"\" b").value() == std::vector<std::string>{"a", "", "b"});
+    CHECK_FALSE(player::split_command_line("sign \"open").ok());
+    player::HookPaths hp{fs::Path("/o/Game.app"), fs::Path("/o/Game.app/Contents/MacOS/Game"), fs::Path("/o")};
+    const std::vector<std::string> cmd{"tool", "{path}", "--exe={executable}", "{output}/log {output}"};
+    CHECK(player::expand_hook(cmd, hp) ==
+          std::vector<std::string>{"tool", fs::Path("/o/Game.app").string(), "--exe=" + fs::Path("/o/Game.app/Contents/MacOS/Game").string(),
+                                   fs::Path("/o").string() + "/log " + fs::Path("/o").string()});
+    CHECK(player::format_command(std::vector<std::string>{"a", "b c", "d\"e"}) == R"(a "b c" "d\"e")");
+
+    TempDir tmp("gamut_export_hooks");
+    const fs::Path src = make_project(tmp.path);
+    const fs::Path fake_player = tmp.path / "fake_player";
+    REQUIRE(fs::write_text_atomic(fake_player, "#!/bin/sh\n").ok());
+    player::ExportOptions o;
+    o.project = src;
+    o.output = tmp.path / "out";
+    o.player_executable = fake_player;
+    o.executable_name = "Hooked";
+    o.bundle = "none";
+    o.bake_shaders = false;
+    // Hooks need something to sign.
+    o.sign_command = {"true"};
+    o.include_player = false;
+    auto pack_only = player::export_game(o);
+    REQUIRE_FALSE(pack_only.ok());
+    CHECK(pack_only.error().message.find("ADR-2622") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(tmp.path / "out" / "export.json"));
+    o.include_player = true;
+
+    // Dry run: the commands are listed with the paths filled in and nothing runs.
+    o.sign_command = {"no_such_signing_tool_2622", "--sign", "{path}"};
+    o.notarize_command = {"no_such_notary_2622", "{output}"};
+    o.dry_run_hooks = true;
+    auto dry = player::export_game(o);
+    REQUIRE_MESSAGE(dry.ok(), (dry.ok() ? "" : dry.error().message));
+    REQUIRE(dry->hook_commands.size() == 2);
+    CHECK(dry->hook_commands[0] ==
+          player::format_command(std::vector<std::string>{"no_such_signing_tool_2622", "--sign", dry->executable.string()}));
+    CHECK(dry->hook_commands[1].starts_with("no_such_notary_2622 "));
+    // Not a dry run: a tool that cannot be started fails the export.
+    o.dry_run_hooks = false;
+    auto missing = player::export_game(o);
+    REQUIRE_FALSE(missing.ok());
+    CHECK(missing.error().message.find("sign command") != std::string::npos);
+#if !defined(_WIN32)
+    // Stand-ins for codesign and notarytool: each appends its arguments and what it can see,
+    // so the log shows the order and that the export was complete when signing started.
+    const fs::Path log = tmp.path / "hooks.log";
+    const fs::Path signer = tmp.path / "fake_sign.sh";
+    REQUIRE(fs::write_text_atomic(signer, "#!/bin/sh\necho \"sign $1 $(test -f export.json && echo manifest)\" >> \"$2\"\n").ok());
+    const fs::Path notary = tmp.path / "fake_notary.sh";
+    REQUIRE(fs::write_text_atomic(notary, "#!/bin/sh\necho \"notarize $1\" >> \"$2\"\necho rejected: $3\n[ \"$3\" = ok ]\n").ok());
+    std::filesystem::permissions(signer, std::filesystem::perms::owner_all);
+    std::filesystem::permissions(notary, std::filesystem::perms::owner_all);
+    o.sign_command = {signer.string(), "{executable}", log.string()};
+    o.notarize_command = {notary.string(), "{path}", log.string(), "ok"};
+    auto ran = player::export_game(o);
+    REQUIRE_MESSAGE(ran.ok(), (ran.ok() ? "" : ran.error().message));
+    CHECK(fs::read_text(log).value() == std::format("sign {} manifest\nnotarize {}\n", ran->executable.string(), ran->executable.string()));
+    // A failing hook fails the export and carries its output.
+    o.notarize_command.back() = "bad";
+    auto failed = player::export_game(o);
+    REQUIRE_FALSE(failed.ok());
+    CHECK(failed.error().message.find("notarize command failed (exit code 1)") != std::string::npos);
+    CHECK(failed.error().message.find("rejected: bad") != std::string::npos);
+#endif
+}
+
+TEST_CASE("export presets keep sign and notarize commands (ADR-2622)") {
+    TempDir tmp("gamut_export_preset_hooks");
+    player::ExportPreset p;
+    p.name = "mac";
+    p.output = "out";
+    p.sign_command = {"codesign", "--force", "--options", "runtime", "--sign", "Developer ID Application: Me", "{path}"};
+    p.notarize_command = {"xcrun", "notarytool", "submit", "{path}.zip", "--wait"};
+    REQUIRE(player::save_export_presets(tmp.path, std::vector<player::ExportPreset>{p}).ok());
+    auto loaded = player::load_export_presets(tmp.path);
+    REQUIRE(loaded.ok());
+    REQUIRE(loaded->size() == 1);
+    CHECK((*loaded)[0].sign_command == p.sign_command);
+    CHECK((*loaded)[0].notarize_command == p.notarize_command);
+    auto o = player::export_options_for((*loaded)[0], tmp.path);
+    REQUIRE(o.ok());
+    CHECK(o->sign_command == p.sign_command);
+    CHECK(o->notarize_command == p.notarize_command);
+}

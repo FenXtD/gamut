@@ -56,8 +56,15 @@ $B/gamut pack verify build/MyGame/game/game.vpak
 ```
 
 A signed game refuses to start if someone swaps `game.vpak` for a pack your key didn't sign.
+The key is written into the shipped executable, so editing `export.json` doesn't get around it.
 That protects the content, not the executable, so for store releases also code-sign the
-executable with your platform's tools.
+executable with your platform's tools. The export can run them for you once everything is written:
+
+```bash
+$B/gamut export MyGame --out build/MyGame --sign-key mygame.key \
+    --sign-command "codesign --force --options runtime --sign 'Developer ID Application: Me' {path}" \
+    --dry-run-hooks   # prints the command; drop it to run
+```
 
 Touch input is there: `input.touch_count()` and `input.touch(i)` give normalised finger positions.
 Put on-screen buttons on a UiCanvas, and test at the phone preview sizes in the UI Editor.

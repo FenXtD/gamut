@@ -68,6 +68,10 @@ Result<std::vector<ExportPreset>> load_export_presets(const fs::Path& project_ro
         p.compression_level = static_cast<int>(e["compression_level"].as_int(12));
         p.compress_textures = e["compress_textures"].as_bool(true);
         p.signing_key = e["signing_key"].as_string_or("");
+        for (const auto& [field, hook] : {std::pair<const char*, std::vector<std::string>*>{"sign_command", &p.sign_command},
+                                          {"notarize_command", &p.notarize_command}})
+            for (const json::Value& arg : e[field].as_array())
+                if (arg.is_string()) hook->push_back(arg.as_string());
         if (p.name.empty() || find_export_preset(out, p.name)) continue; // the first of a name wins
         out.push_back(std::move(p));
     }
@@ -91,6 +95,13 @@ Status save_export_presets(const fs::Path& project_root, std::span<const ExportP
         e.set("compression_level", static_cast<double>(p.compression_level));
         if (!p.compress_textures) e.set("compress_textures", false);
         if (!p.signing_key.empty()) e.set("signing_key", p.signing_key);
+        for (const auto& [field, hook] : {std::pair<const char*, const std::vector<std::string>*>{"sign_command", &p.sign_command},
+                                          {"notarize_command", &p.notarize_command}}) {
+            if (hook->empty()) continue;
+            json::Value args = json::Value::array();
+            for (const auto& arg : *hook) args.push(arg);
+            e.set(field, std::move(args));
+        }
         list.push(std::move(e));
     }
     json::Value doc = json::Value::object();
@@ -119,6 +130,8 @@ Result<ExportOptions> export_options_for(const ExportPreset& preset, const fs::P
     o.compression_level = preset.compression_level;
     o.compress_textures = preset.compress_textures;
     o.signing_key = resolve(project_root, preset.signing_key);
+    o.sign_command = preset.sign_command;
+    o.notarize_command = preset.notarize_command;
     return o;
 }
 

@@ -212,6 +212,8 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     }
 
     const bool web = o.target == "web"; // ADR-0902: a folder to put on a web server
+    if ((!o.sign_command.empty() || !o.notarize_command.empty()) && (!o.include_player || web))
+        return make_error(ErrorCode::InvalidArgument, "sign and notarize commands need a desktop export with the player (ADR-2622)");
     const std::string bundle_mode = web && (o.bundle.empty() || o.bundle == "auto") ? std::string("none")
                                                                                     : resolve_export_bundle(o.bundle, o.include_player);
     if (web && bundle_mode != "none") return make_error(ErrorCode::InvalidArgument, "a web export cannot be an app bundle or AppImage");
@@ -701,6 +703,13 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         if (ec) return make_error(ErrorCode::IoError, std::format("cannot copy player to {}: {}", report.executable.string(), ec.message()));
         sfs::permissions(report.executable, sfs::perms::owner_exec | sfs::perms::group_exec | sfs::perms::others_exec,
                          sfs::perm_options::add, ec);
+        // The signer goes into the shipped player itself (ADR-2622), before any resource edits
+        // and the code signing hooks.
+        if (key) {
+            if (auto slots = embed_pack_key(report.executable, key->public_key())) report.key_embedded = true;
+            else
+                report.warnings.push_back(std::format("the pack signer is only in export.json: {}", slots.error().message));
+        }
     }
     // Precompiled shaders (ADR-1529), loose next to the pack so the player's cache reads them.
     stage(ExportStage::Shaders);
@@ -805,6 +814,7 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     manifest.set("pack_version", static_cast<double>(pack::kPackVersion));
     manifest.set("payload_bytes", static_cast<double>(report.payload_bytes));
     manifest.set("signing_public_key", report.signer);
+    manifest.set("signing_key_embedded", report.key_embedded);
     manifest.set("target", report.target);
     manifest.set("cooked_bytes", static_cast<double>(report.cooked_bytes_in));
     manifest.set("cooked_bytes_shipped", static_cast<double>(report.cooked_bytes_out));
@@ -833,6 +843,20 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         report.bundle = image;
         report.executable = image;
     }
+    // Code signing, then notarisation (ADR-2622), over the finished export.
+    if (!o.sign_command.empty() || !o.notarize_command.empty()) {
+        HookPaths hp;
+        hp.executable = report.executable;
+        hp.path = report.bundle.empty() ? report.executable : report.bundle;
+        hp.output = out;
+        for (const auto& [label, command] : {std::pair<std::string_view, const std::vector<std::string>*>{"sign", &o.sign_command},
+                                             {"notarize", &o.notarize_command}}) {
+            if (command->empty()) continue;
+            const auto args = expand_hook(*command, hp);
+            report.hook_commands.push_back(format_command(args));
+            if (!o.dry_run_hooks) GAMUT_TRY_STATUS(run_export_hook(label, args, out));
+        }
+    }
     GAMUT_LOG_INFO("export", "exported '{}' to {} ({} files, {} bytes)", proj->settings().name, out.string(), report.files,
                     report.pack_bytes);
     return report;
@@ -853,6 +877,10 @@ Result<pack::OpenOptions> pack_open_options(const fs::Path& game_dir, std::strin
     pack::OpenOptions po;
     std::string expected(explicit_key);
     if (expected.empty()) {
+        if (const auto embedded = embedded_pack_key()) {
+            po.trusted_keys.push_back(*embedded); // ADR-2622: export.json cannot name another signer
+            return po;
+        }
         fs::Path dir = game_dir.lexically_normal();
         if (!dir.has_filename()) dir = dir.parent_path();
         const fs::Path manifest = dir.parent_path() / "export.json";

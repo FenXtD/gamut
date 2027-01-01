@@ -17,6 +17,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,6 +66,15 @@ struct ExportOptions {
     // Ed25519 key file (pack::save_signing_key) to sign game.vpak with; empty = unsigned. The
     // public key is recorded in export.json, and the player then refuses a pack not signed by it.
     fs::Path signing_key;
+    // Platform code signing and notarisation (ADR-2622): argument lists (no shell), run in this
+    // order once everything else is written, so a signature covers every file. In each argument
+    // {path} becomes what ships (the .app bundle, the AppImage, else the executable), {executable}
+    // the executable and {output} the output folder; they run in the output folder. Empty = not
+    // run. A command that fails, or cannot be started, fails the export with its output.
+    // `dry_run_hooks` lists them in ExportReport::hook_commands without running them.
+    std::vector<std::string> sign_command;
+    std::vector<std::string> notarize_command;
+    bool dry_run_hooks{false};
     // Shader cache (ADR-1529): compile every surface shader and material graph of the project, and
     // the engine's built-in surface shaders, for the backends the shipped player uses, into
     // <game>/shader_cache, so players do not run glslang on first launch. Only with the player
@@ -89,6 +100,8 @@ struct ExportReport {
     std::size_t textures_compressed{0}; // block-compressed by this export or its cache (ADR-0435)
     std::size_t compressed_entries{0};  // entries stored as zstd frames
     std::string signer;                // hex Ed25519 public key, empty when unsigned
+    bool key_embedded{false};          // the signer is in the shipped executable's key slot (ADR-2622)
+    std::vector<std::string> hook_commands; // sign, then notarize commands as run (or, dry run, as they would run)
     std::size_t baked_shaders{0};      // entries in <game>/shader_cache (ADR-1529)
     // rendering.texture_budget_mb in bytes (0 = none) and whether cooked_bytes_out went over it;
     // going over adds a warning naming the largest textures and models (ADR-1648).
@@ -120,11 +133,42 @@ inline constexpr std::string_view kPackFile = "game.vpak";
 [[nodiscard]] bool holds_previous_export(const fs::Path& folder);
 
 // How the player opens an exported game's pack (ADR-0154): `explicit_key` (hex) or else the
-// `signing_public_key` of the export.json next to `game_dir` becomes the only trusted signer.
-// Neither = any unsigned pack, or a pack with a valid signature, is accepted. This catches a
-// pack replaced or corrupted on disk; it is not a defence against someone who can also edit
-// export.json or the executable (platform code signing covers those).
+// key embedded in this executable (ADR-2622) or else the `signing_public_key` of the export.json
+// next to `game_dir` becomes the only trusted signer. None = any unsigned pack, or a pack with a
+// valid signature, is accepted. This catches a pack replaced or corrupted on disk; with the
+// embedded key also a replaced export.json. A replaced executable is left to platform code signing.
 [[nodiscard]] Result<pack::OpenOptions> pack_open_options(const fs::Path& game_dir, std::string_view explicit_key = {});
+
+// Trusted pack key in the player executable (ADR-2622). The player carries a 64-byte slot (a
+// 16-byte marker, the 32-byte key, 16 reserved bytes) that is blank in every build; a signed
+// export writes the signer into the copy it ships, before the code signing hooks run, so the
+// OS signature covers it. A player whose slot holds a key trusts only that key, whatever
+// export.json says, so replacing export.json no longer lets another pack in; replacing the
+// executable is what platform code signing detects.
+inline constexpr std::size_t kEmbeddedKeySlotBytes = 64;
+// The key in this executable's slot, or nullopt when blank (development builds, Studio, the CLI).
+[[nodiscard]] std::optional<pack::PublicKey> embedded_pack_key() noexcept;
+// Writes `key` into every slot of the executable file `executable` (one per architecture of a
+// universal binary) and returns how many; NotFound when it has none.
+[[nodiscard]] Result<std::size_t> embed_pack_key(const fs::Path& executable, const pack::PublicKey& key);
+// The slot's marker, for tests that build a stand-in player.
+[[nodiscard]] std::string embedded_key_marker();
+// Fills this process's own slot; tests only.
+void set_embedded_pack_key_for_tests(const std::optional<pack::PublicKey>& key) noexcept;
+
+// Export hooks (ADR-2622). A command line split into arguments: blanks separate them, single
+// or double quotes group them (\" and \\ inside double quotes); an unterminated quote is an error.
+[[nodiscard]] Result<std::vector<std::string>> split_command_line(std::string_view line);
+struct HookPaths {
+    fs::Path path;       // {path}
+    fs::Path executable; // {executable}
+    fs::Path output;     // {output}
+};
+[[nodiscard]] std::vector<std::string> expand_hook(std::span<const std::string> command, const HookPaths& paths);
+// Arguments joined with quotes where needed, for logs and dry runs.
+[[nodiscard]] std::string format_command(std::span<const std::string> args);
+// Runs one hook and waits for it; a non-zero exit is an error carrying the tail of its output.
+[[nodiscard]] Status run_export_hook(std::string_view label, std::span<const std::string> args, const fs::Path& working_directory);
 
 // Patches and DLC (ADR-2451): layer packs in `<game_dir>/dlc/` and `<game_dir>/patches/`, mounted
 // over the game pack already mounted at `game_dir`. DLC goes first, then patches above it, each

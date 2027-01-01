@@ -35,6 +35,10 @@ struct ExportPreset {
     int compression_level{12};     // 1..19
     bool compress_textures{true};
     std::string signing_key;       // Ed25519 key file; relative = from the project folder
+    // Code signing and notarisation hooks (ADR-2622): argument lists as in ExportOptions, for
+    // example ["codesign", "--force", "--options", "runtime", "--sign", "Developer ID Application: Me", "{path}"].
+    std::vector<std::string> sign_command;
+    std::vector<std::string> notarize_command;
 };
 
 // Targets in the order Studio offers them.

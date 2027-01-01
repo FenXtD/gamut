@@ -3608,7 +3608,10 @@ int cmd_export(const std::vector<std::string>& a) {
         .option("target", "auto (desktop, or all with --pack-only), all (cooked cache as is), desktop (no ASTC), web (a folder for a web server: index.html + WebAssembly player)", "auto")
         .flag("pack-only", "write game/game.vpak and the manifest without copying the player")
         .option("bundle", "packaging: auto (a macOS .app on macOS, else a folder), app (macOS .app bundle), appimage (Linux, needs appimagetool) or none", "auto")
-        .option("sign-key", "Ed25519 key file (`gamut pack keygen`) to sign game.vpak with; the player then requires it", "")
+        .option("sign-key", "Ed25519 key file (`gamut pack keygen`) to sign game.vpak with; the shipped player then requires it (the key is written into the executable)", "")
+        .option("sign-command", "command that code-signs the export once written, e.g. \"codesign --force --options runtime --sign ID {path}\" or \"signtool sign /fd sha256 /a {path}\" ({path}: the .app, AppImage or executable; {executable}; {output}); no shell", "")
+        .option("notarize-command", "command run after --sign-command, e.g. \"xcrun notarytool submit {path}.zip --keychain-profile P --wait\"", "")
+        .flag("dry-run-hooks", "print the sign and notarize commands instead of running them")
         .flag("no-compress", "store every entry raw (faster export, larger pack)")
         .flag("no-texture-compression", "ship 3D textures uncompressed (default: BC7; cached)")
         .flag("allow-over-budget", "export even when textures and models go over rendering.texture_budget_mb (a warning instead of an error)")
@@ -3656,6 +3659,14 @@ int cmd_export(const std::vector<std::string>& a) {
         o.signing_key = p.get("sign-key");
     }
     o.allow_over_texture_budget = p.has("allow-over-budget");
+    for (const auto& [hook_flag, hook_args] : {std::pair<const char*, std::vector<std::string>*>{"sign-command", &o.sign_command},
+                                     {"notarize-command", &o.notarize_command}}) {
+        if (p.get(hook_flag).empty()) continue; // a preset's hooks stay unless the command line gives new ones
+        auto args = player::split_command_line(p.get(hook_flag));
+        if (!args) return error(std::format("--{}: {}", hook_flag, args.error().message));
+        *hook_args = std::move(args).value();
+    }
+    o.dry_run_hooks = p.has("dry-run-hooks");
     auto r = player::export_game(o);
     if (!r) return error(r.error().message);
     for (const auto& w : r->warnings) std::printf("warning: %s\n", w.c_str());
@@ -3668,7 +3679,8 @@ int cmd_export(const std::vector<std::string>& a) {
     if (r->baked_shaders) std::printf("%zu shaders precompiled into %s\n", r->baked_shaders, std::string(player::kShaderCacheFolder).c_str());
     std::printf("pack payload %llu bytes, %zu entries zstd-compressed\n", static_cast<unsigned long long>(r->payload_bytes),
                 r->compressed_entries);
-    if (!r->signer.empty()) std::printf("signed by %s\n", r->signer.c_str());
+    if (!r->signer.empty()) std::printf("signed by %s%s\n", r->signer.c_str(), r->key_embedded ? " (key written into the executable)" : "");
+    for (const auto& c : r->hook_commands) std::printf("%s%s\n", o.dry_run_hooks ? "would run: " : "ran: ", c.c_str());
     if (r->plugins) std::printf("exported %zu native plugin(s) to game/plugins\n", r->plugins);
     if (!r->bundle.empty()) std::printf("package: %s\n", r->bundle.string().c_str());
     if (o.target == "web" && !r->executable.empty())
