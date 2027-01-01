@@ -51,6 +51,11 @@ HOST_PROXIES = {
     "tools/fuzz/ies_fuzz.cpp": ["engine/assets/src/ies.cpp"],
     "tools/fuzz/alembic_fuzz.cpp": ["engine/groom/src/alembic.cpp"],  # Alembic groom reader (ADR-2312)
     "tools/fuzz/json_zip_fuzz.cpp": ["engine/core/src/zip.cpp"],
+    # Coverage-guided libFuzzer targets built by tools/fuzz/libfuzzer.sh (ADR-2497).
+    "tools/fuzz/libfuzzer/gltf_libfuzzer.cpp": ["engine/assets/src/importers.cpp"],
+    "tools/fuzz/libfuzzer/ktx2_libfuzzer.cpp": ["engine/render/src/ktx2_image.cpp"],
+    "tools/fuzz/libfuzzer/vpak_libfuzzer.cpp": ["engine/core/src/pack.cpp"],
+    "tools/fuzz/libfuzzer/make_vpak_seeds.cpp": ["engine/core/src/pack.cpp"],
     # Reproducer self-test of fuzz_harness.hpp (tools/fuzz/selftest.sh, ADR-2300); standard library only.
     "tools/fuzz/harness_selftest.cpp": ["engine/core/src/zip.cpp"],
     # text_formats_fuzz drives the gameplay and gameui text parsers (ADR-1336).

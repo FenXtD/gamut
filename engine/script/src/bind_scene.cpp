@@ -414,8 +414,8 @@ int hand_arg(lua_State* L, int idx) {
     const std::string_view h = luaL_checkstring(L, idx);
     if (h == "left") return 0;
     if (h == "right") return 1;
+    // luaL_error never returns; a fallback return is unreachable code to MSVC (C4702).
     luaL_error(L, "xr hand must be \"left\" or \"right\", got '%s'", std::string(h).c_str());
-    return 0;
 }
 // {position, rotation (Euler degrees), forward} of a pose, into fields `prefix`position etc.
 void set_pose_fields(lua_State* L, const gameplay::XrPoseState& p, const char* position, const char* rotation, const char* forward) {

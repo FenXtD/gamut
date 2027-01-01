@@ -718,7 +718,8 @@
         "project",
         "runtime",
         "script",
-        "world"
+        "world",
+        "xr"
       ],
       "graphics": true,
       "fetch": [],
