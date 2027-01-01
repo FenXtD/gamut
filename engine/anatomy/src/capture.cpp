@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // MIMIC Capture (ADR-0623): BVH and ARKit face tracks onto an anatomy::Body. See capture.hpp.
 #include "gamut/anatomy/capture.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include <algorithm>
 #include <array>
@@ -87,12 +88,12 @@ struct Tokens {
 
 bool to_float(std::string_view s, float& out) {
     if (s.empty()) return false;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    const auto r = gamut::from_chars_float(s.data(), s.data() + s.size(), out);
     return r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(out);
 }
 bool to_double(std::string_view s, double& out) {
     if (s.empty()) return false;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    const auto r = gamut::from_chars_double(s.data(), s.data() + s.size(), out);
     return r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(out);
 }
 

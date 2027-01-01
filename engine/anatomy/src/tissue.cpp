@@ -3,6 +3,7 @@
 // Sahillioglu, "Real-Time Secondary Animation with Spring Decomposed Skinning", CGF 44(5), 2025):
 // simulate a few deformation handles instead of every vertex.
 #include "gamut/anatomy/tissue.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include <algorithm>
 #include <array>
@@ -240,7 +241,7 @@ std::vector<std::string_view> split_ws(std::string_view line) {
 }
 
 bool to_float(std::string_view s, float& out) {
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    const auto r = gamut::from_chars_float(s.data(), s.data() + s.size(), out);
     return r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(out);
 }
 
