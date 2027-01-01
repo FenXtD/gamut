@@ -20764,3 +20764,18 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Rendering a new clip on every parameter change: latency of a full render and clicks at the switch. Sample-accurate event queues: more machinery than block-rate control needs for game parameters; a later change can add timestamps without changing the nodes.
 
 **Consequences.** Sound designers can build engines, wind and rhythmic effects that respond to play. Live voices cost their graph per sample on the audio thread (the mixer profile shows it). Parameters reset when a source restarts.
+
+### ADR-2606: The engine audit is reviewed against Unreal 5.9, Unity 6.7 LTS and Godot 4.8
+
+**Status.** Accepted.
+
+**Context.** All three competitors shipped in December 2026: Unity 6.7 LTS on 9 December, and Unreal Engine 5.9 and Godot 4.8 on 10 December. Many audit rows cited Unreal 5.0 or Godot 4.3 pages, and the prose still said ray tracing and XR were near zero and listed finished work as next.
+
+**Decision.** Each affected row in `docs/engine_audit.json` leads its competitor references with the current release's feature, citing that release's notes: Unreal 5.9 for web export, the Unreal Animation Framework, Mass Characters, Lore, Insights MCP and Gaussian splats; Unity 6.7 for Surface Cache GI, the URP upscaler list, scriptable audio effects, Physics Core 2D, Graph Toolkit state machines and the Unity CLI; Godot 4.8 for Trail3D, texture mip streaming, UI sounds, docks and OpenXR spatial containers. Godot's XR score rises from 2 to 3 (spatial containers and Apple Vision Pro export on top of its OpenXR and WebXR support). No other score changes, because the new features deepen areas where the engines already held their grade. The "What the audit shows" and "Order of work" sections are rewritten from the regenerated table.
+
+**Evidence.** `python3 tools/audit/engine_audit.py --check` passes on the regenerated table, and `docs/images/engine_audit.png` is regenerated from the same data.
+
+**Alternatives considered.** Regrading every row from scratch: no competitor feature moved a grade other than Godot's XR, so the extra churn would only hide the real change.
+
+**Consequences.** The next review is due with Unity 7 and Godot 4.9, both in preview now.
+

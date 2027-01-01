@@ -27,6 +27,10 @@
    "unity": 4,
    "unity_features": [
     {
+     "feature": "Unity 6.7 LTS: Surface Cache GI, real-time indirect light in URP without baking",
+     "url": "https://unity.com/blog/unity-6.7-lts-is-now-available"
+    },
+    {
      "feature": "Baked Global Illumination",
      "url": "https://docs.unity3d.com/6/Documentation/Manual/choose-a-lighting-setup.html"
     },
@@ -197,6 +201,10 @@
    "unreal": 5,
    "unreal_features": [
     {
+     "feature": "UE 5.9: Gaussian Splats imported as PLY/SPZ (Experimental)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
+    {
      "feature": "Hybrid real-time hardware ray tracing",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/ray-tracing-and-path-tracing-features-in-unreal-engine?lang=en-US"
     },
@@ -234,6 +242,10 @@
    ],
    "unity": 4,
    "unity_features": [
+    {
+     "feature": "Unity 6.7 LTS: one URP upscaler interface with a priority list (DLSS, FSR, MetalFX)",
+     "url": "https://unity.com/blog/unity-6.7-lts-is-now-available"
+    },
     {
      "feature": "Dynamic resolution on supported URP and Built-In platforms",
      "url": "https://docs.unity3d.com/6/Documentation/Manual/resolution-scale-introduction.html"
@@ -432,6 +444,10 @@
    "godot": 3,
    "godot_features": [
     {
+     "feature": "Godot 4.8: built-in Trail3D node for sword, projectile and tyre trails",
+     "url": "https://godotengine.org/releases/4.8/"
+    },
+    {
      "feature": "GPU-accelerated 3D particle systems",
      "url": "https://docs.godotengine.org/en/stable/tutorials/3d/particles/index.html"
     },
@@ -499,6 +515,10 @@
    ],
    "unity": 4,
    "unity_features": [
+    {
+     "feature": "Unity 6.7: Physics Core 2D GameObject components and a Physics Core 2D profiler",
+     "url": "https://docs.unity.com/en-us/engine/6000.7/manual/whats-new/unity67"
+    },
     {
      "feature": "Sprite import and rendering",
      "url": "https://docs.unity3d.com/6/Documentation/Manual/2d-game-creation-wokflow.html"
@@ -590,6 +610,10 @@
    "gap": "No World Partition-class editing of cells in Studio, one untextured HLOD level, no impostors",
    "godot": 3,
    "godot_features": [
+    {
+     "feature": "Godot 4.8: texture mip-level streaming to a VRAM budget (Forward+ and Mobile)",
+     "url": "https://godotengine.org/releases/4.8/"
+    },
     {
      "feature": "Automatic view-frustum culling",
      "url": "https://docs.godotengine.org/en/latest/tutorials/performance/optimizing_3d_performance.html"
@@ -693,6 +717,10 @@
    "godot": 3,
    "godot_features": [
     {
+     "feature": "Godot 4.8: Makima key interpolation and AnimationNode observer signals",
+     "url": "https://godotengine.org/releases/4.8/"
+    },
+    {
      "feature": "AnimationPlayer property and transform tracks",
      "url": "https://docs.godotengine.org/en/latest/tutorials/animation/animation_tree.html"
     },
@@ -722,6 +750,10 @@
    ],
    "unreal": 5,
    "unreal_features": [
+    {
+     "feature": "UE 5.9: Unreal Animation Framework with Motion Matching, Choosers and State Tree (Experimental)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
     {
      "feature": "Animation Blueprints and state machines",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/animating-characters-and-objects-in-unreal-engine?application_version=5.0"
@@ -969,6 +1001,10 @@
    "unity": 4,
    "unity_features": [
     {
+     "feature": "Unity 6.7: scriptable audio effects, seekable generators and 7.1.4 output (EAF)",
+     "url": "https://docs.unity.com/en-us/engine/6000.7/manual/whats-new/unity67"
+    },
+    {
      "feature": "Import of common audio file formats",
      "url": "https://docs.unity3d.com/6/Documentation/Manual/AudioOverview.html"
     },
@@ -1006,6 +1042,10 @@
    "gap": "No visual style editor; style sheets restyle appearance, not layout; Studio UI is Dear ImGui",
    "godot": 3,
    "godot_features": [
+    {
+     "feature": "Godot 4.8: theme sound items played on Control events; fit-to-size fonts",
+     "url": "https://godotengine.org/releases/4.8/"
+    },
     {
      "feature": "Control-node UI system",
      "url": "https://docs.godotengine.org/en/stable/tutorials/ui/index.html"
@@ -1128,6 +1168,10 @@
    "unity": 4,
    "unity_features": [
     {
+     "feature": "Unity 6.7 Graph Toolkit: state machine tools, set-variable nodes, polymorphic ports",
+     "url": "https://docs.unity.com/en-us/engine/6000.7/manual/whats-new/unity67"
+    },
+    {
      "feature": "Node-based graphs for designing behavior without C#",
      "url": "https://docs.unity3d.com/6/Documentation/Manual/com.unity.visualscripting.html"
     },
@@ -1249,6 +1293,10 @@
    "unreal": 5,
    "unreal_features": [
     {
+     "feature": "UE 5.9: StateTree completion status and forced transitions",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
+    {
      "feature": "Behavior Trees with Blackboard-driven decision logic",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/behavior-tree-in-unreal-engine---quick-start-guide?lang=en-US"
     },
@@ -1302,6 +1350,10 @@
    "unreal": 5,
    "unreal_features": [
     {
+     "feature": "UE 5.9: Mass Characters, replicated crowds by significance (Experimental)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
+    {
      "feature": "Client-server multiplayer architecture",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/networking-overview-for-unreal-engine?lang=en-US"
     },
@@ -1325,6 +1377,10 @@
    "godot": 3,
    "godot_features": [
     {
+     "feature": "Godot 4.8: main screens become floating/closable docks; game view embedded by default",
+     "url": "https://godotengine.org/releases/4.8/"
+    },
+    {
      "feature": "Scene tree editor and built-in script editor",
      "url": "https://docs.godotengine.org/en/latest/about/list_of_features.html"
     },
@@ -1340,6 +1396,10 @@
    "unity": 4,
    "unity_features": [
     {
+     "feature": "Unity 6.7 LTS: Unity CLI to automate the editor from tools and agents",
+     "url": "https://unity.com/blog/unity-6.7-lts-is-now-available"
+    },
+    {
      "feature": "Project, Scene, Game, Hierarchy, and Inspector editor windows",
      "url": "https://docs.unity3d.com/6000.1/Documentation/Manual/unity-editor.html"
     },
@@ -1354,6 +1414,10 @@
    ],
    "unreal": 5,
    "unreal_features": [
+    {
+     "feature": "UE 5.9: Unreal MCP toolsets and expanded editor Python (Experimental)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
     {
      "feature": "Level Editor for creating and modifying levels by placing and editing Actors",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/level-editor-in-unreal-engine?lang=en-US"
@@ -1461,6 +1525,10 @@
    "unreal": 5,
    "unreal_features": [
     {
+     "feature": "UE 5.9: Movie Render Graph PSD output, 180-degree panoramas, per-render memory stats",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
+    {
      "feature": "Sequencer multi-track editing and real-time cinematic preview",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/cinematics-and-movie-making-in-unreal-engine?lang=en-US"
     },
@@ -1513,6 +1581,10 @@
    ],
    "unreal": 5,
    "unreal_features": [
+    {
+     "feature": "UE 5.9: Unreal Insights MCP server and per-actor memory snapshot attribution",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
     {
      "feature": "Built-in CPU and GPU profiling tools for frame-cost analysis",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/optimizing-and-debugging-projects-for-realtime-rendering-in-unreal-engine?application_version=5.7"
@@ -1567,6 +1639,10 @@
    "unreal": 5,
    "unreal_features": [
     {
+     "feature": "UE 5.9: projects build for the browser on WebAssembly and WebGPU (Experimental)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
+    {
      "feature": "Windows, macOS, and Linux packaging",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project?lang=en-US"
     },
@@ -1587,8 +1663,16 @@
    "gamut": 2.5,
    "gamut_evidence": "OpenXR sessions with stereo SceneRenderer eyes, `gamut run --xr` playing projects in the headset and controllers through OpenXR actions played as a gamepad, and the Luau `xr` library for world-space head and hand poses and haptics, tested on Monado's simulated and Qwerty headsets (gamut_xr, ADR-2421, ADR-2432, ADR-2440, ADR-2450, Experimental)",
    "gap": "SDL 3.6 preview builds only; no hand tracking, world-space UI or Studio play-in-headset; never run on a real headset",
-   "godot": 2,
+   "godot": 3,
    "godot_features": [
+    {
+     "feature": "Godot 4.8: OpenXR Spatial Containers for system-managed spatial apps",
+     "url": "https://godotengine.org/releases/4.8/"
+    },
+    {
+     "feature": "Godot 4.8 exports XR games and apps to Apple Vision Pro",
+     "url": "https://godotengine.org/blog/"
+    },
     {
      "feature": "XRServer/XRInterface abstraction for AR and VR platforms",
      "url": "https://docs.godotengine.org/en/stable/tutorials/xr/setting_up_xr.html"
@@ -1658,6 +1742,10 @@
    "unity": 4,
    "unity_features": [
     {
+     "feature": "Unity 6.7: build-profile destinations and a headless Linux Editor image for CI",
+     "url": "https://docs.unity.com/en-us/engine/6000.7/manual/whats-new/unity67"
+    },
+    {
      "feature": "Runtime AssetBundle loading for downloadable content and reduced initial installs",
      "url": "https://docs.unity3d.com/6/Documentation/Manual/AssetBundlesIntro.html"
     },
@@ -1672,6 +1760,10 @@
    ],
    "unreal": 5,
    "unreal_features": [
+    {
+     "feature": "UE 5.9: Web platform (Wasm + WebGPU) as an editor target (Experimental)",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
     {
      "feature": "Standalone project packaging for desktop and mobile targets",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/packaging-your-project?lang=en-US"
@@ -1884,6 +1976,10 @@
    ],
    "unreal": 4,
    "unreal_features": [
+    {
+     "feature": "UE 5.9: Lore version control inside the editor",
+     "url": "https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes"
+    },
     {
      "feature": "Shared Multi-User Editing sessions with a client-server model",
      "url": "https://dev.epicgames.com/documentation/unreal-engine/multi-user-editing-overview-for-unreal-engine?lang=en-US"
