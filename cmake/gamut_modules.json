@@ -458,6 +458,7 @@
       "summary": "audio engine",
       "deps": [
         "gameplay",
+        "graph",
         "scene"
       ],
       "graphics": false,

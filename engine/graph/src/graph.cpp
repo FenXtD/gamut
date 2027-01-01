@@ -5,6 +5,7 @@
 #include "gamut/graph/material_graph.hpp"
 #include "gamut/graph/procedural_graph.hpp"
 #include "gamut/graph/particle_graph.hpp"
+#include "gamut/graph/sound_graph.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -58,6 +59,7 @@ bool pin_types_compatible(PinType from, PinType to, GraphDomain domain) noexcept
     if (domain == GraphDomain::Procedural) return from == to; // only point sets are linked (ADR-2501)
     if (domain == GraphDomain::Particle) // a Number splats onto a vector or colour (ADR-2511)
         return from == to || (from == PinType::Number && (to == PinType::Vector || to == PinType::Vec4));
+    if (domain == GraphDomain::Sound) return from == to; // every signal is a Number (ADR-2512)
     return from == to || from == PinType::Any || to == PinType::Any;
 }
 
@@ -561,6 +563,7 @@ std::span<const NodeDesc> node_library(GraphDomain domain) {
     case GraphDomain::Material: return material_node_library();
     case GraphDomain::Procedural: return procedural_node_library();
     case GraphDomain::Particle: return particle_node_library();
+    case GraphDomain::Sound: return sound_node_library();
     case GraphDomain::Script: break;
     }
     return node_library();
@@ -580,9 +583,11 @@ const NodeDesc* find_node_desc(std::string_view type, GraphDomain domain) {
     static const Index material = build(material_node_library());
     static const Index procedural = build(procedural_node_library());
     static const Index particle = build(particle_node_library());
+    static const Index sound = build(sound_node_library());
     const Index& idx = domain == GraphDomain::Material     ? material
                        : domain == GraphDomain::Procedural ? procedural
                        : domain == GraphDomain::Particle   ? particle
+                       : domain == GraphDomain::Sound      ? sound
                                                            : script;
     const auto it = idx.find(type);
     return it == idx.end() ? nullptr : it->second;
@@ -592,7 +597,8 @@ const NodeDesc* find_node_desc(std::string_view type) {
     if (const NodeDesc* d = find_node_desc(type, GraphDomain::Script)) return d;
     if (const NodeDesc* d = find_node_desc(type, GraphDomain::Material)) return d;
     if (const NodeDesc* d = find_node_desc(type, GraphDomain::Procedural)) return d;
-    return find_node_desc(type, GraphDomain::Particle);
+    if (const NodeDesc* d = find_node_desc(type, GraphDomain::Particle)) return d;
+    return find_node_desc(type, GraphDomain::Sound);
 }
 
 // ---- graph editing ----
@@ -1051,6 +1057,7 @@ json::Value graph_to_json(const ScriptGraph& g) {
     if (g.domain == GraphDomain::Material) doc.set("domain", "material");
     if (g.domain == GraphDomain::Procedural) doc.set("domain", "procedural");
     if (g.domain == GraphDomain::Particle) doc.set("domain", "particle");
+    if (g.domain == GraphDomain::Sound) doc.set("domain", "sound");
     std::uint32_t next = g.next_id;
     for (const auto& n : g.nodes) next = std::max(next, n.id + 1);
     doc.set("next_id", next);
@@ -1166,6 +1173,7 @@ Result<ScriptGraph> graph_from_json(const json::Value& doc) {
     if (domain == "material") g.domain = GraphDomain::Material;
     else if (domain == "procedural") g.domain = GraphDomain::Procedural;
     else if (domain == "particle") g.domain = GraphDomain::Particle;
+    else if (domain == "sound") g.domain = GraphDomain::Sound;
     else if (domain != "script") return make_error(ErrorCode::ParseError, std::format("unknown graph domain '{}'", domain));
     constexpr std::size_t kMaxNodes = 20000;
     for (const Value& v : doc["variables"].is_array() ? doc["variables"].as_array() : json::Array{}) {
@@ -2049,6 +2057,7 @@ std::vector<GraphDiagnostic> validate_graph(const ScriptGraph& graph) {
     if (graph.domain == GraphDomain::Material) return validate_material_graph(graph);
     if (graph.domain == GraphDomain::Procedural) return validate_procedural_graph(graph);
     if (graph.domain == GraphDomain::Particle) return validate_particle_graph(graph);
+    if (graph.domain == GraphDomain::Sound) return validate_sound_graph(graph);
     return compile_graph(graph).diagnostics;
 }
 

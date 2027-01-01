@@ -949,8 +949,8 @@
    "area": "Audio",
    "group": "Simulation",
    "gamut": 2.5,
-   "gamut_evidence": "miniaudio buses, 3D spatialisation, streaming, reverb with convolution, occlusion",
-   "gap": "No audio graph (MetaSounds class), no HRTF",
+   "gamut_evidence": "miniaudio buses, 3D spatialisation, streaming, reverb with convolution, occlusion; node-based sound graphs (.vsnd, ADR-2512) of band-limited oscillators, noise, envelopes, state-variable filters, delay and drive, synthesised by the engine into clips that play like any other, edited and previewed in Studio's Graph Editor",
+   "gap": "Sound graphs render whole clips when opened: no live parameters, triggers or graph-driven voices while playing (MetaSounds class), no sample-player or granular nodes; no measured HRTF",
    "godot": 3,
    "godot_features": [
     {

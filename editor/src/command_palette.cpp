@@ -245,6 +245,12 @@ std::vector<EditorCommand> Editor::commands() {
         else if (auto st = open_graph_editor(*id); !st.ok())
             notify(st.error().message, true);
     });
+    add("Assets: New Sound Graph", {}, has_db, [this] {
+        if (auto id = create_sound_graph(); !id)
+            notify("cannot create sound graph: " + id.error().message, true);
+        else if (auto st = open_graph_editor(*id); !st.ok())
+            notify(st.error().message, true);
+    });
     add("Assets: New Surface Shader", {}, has_db, [this] {
         if (auto id = create_surface_shader(); !id) notify("cannot create shader: " + id.error().message, true);
     });

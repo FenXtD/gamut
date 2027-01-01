@@ -12,6 +12,7 @@
 #include "gamut/graph/material_graph.hpp"
 #include "gamut/graph/procedural_graph.hpp"
 #include "gamut/graph/particle_graph.hpp"
+#include "gamut/graph/sound_graph.hpp"
 #include "gamut/particles/particles.hpp"
 #include "gamut/procgen/pcg.hpp"
 #include "gamut/terrain/terrain.hpp"
@@ -263,18 +264,35 @@ Result<Uuid> Editor::create_particle_graph(std::string_view relative_path) {
     return create_graph_file(relative_path, graph::GraphDomain::Particle);
 }
 
+Result<Uuid> Editor::create_sound_graph(std::string_view relative_path) {
+    return create_graph_file(relative_path, graph::GraphDomain::Sound);
+}
+
+Status Editor::preview_sound_graph() {
+    if (graph_.domain != graph::GraphDomain::Sound || graph_path_.empty())
+        return make_error(ErrorCode::InvalidArgument, "no sound graph is open");
+    if (graph_dirty_) GAMUT_TRY_STATUS(save_graph());
+    audio::AudioEngine* a = audio();
+    if (!a) return make_error(ErrorCode::Unsupported, "audio is not available");
+    (void)a->reload_clip(graph_path_); // synthesise the saved graph again
+    return a->play_one_shot(graph_path_, {.bus = audio::Bus::Ui});
+}
+
 Result<Uuid> Editor::create_graph_file(std::string_view relative_path, graph::GraphDomain domain) {
     if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
     const bool material = domain == graph::GraphDomain::Material;
     const bool procedural = domain == graph::GraphDomain::Procedural;
     const bool particle = domain == graph::GraphDomain::Particle;
+    const bool sound = domain == graph::GraphDomain::Sound;
     const std::string ext = material     ? std::string(graph::kMaterialGraphExtension)
                             : procedural ? std::string(graph::kProceduralGraphExtension)
                             : particle   ? std::string(graph::kParticleGraphExtension)
+                            : sound      ? std::string(graph::kSoundGraphExtension)
                                          : std::string(".vgraph");
     const std::string stem = material     ? "shaders/MaterialGraph"
                              : procedural ? "world/ProceduralGraph"
                              : particle   ? "fx/ParticleGraph"
+                             : sound      ? "audio/SoundGraph"
                                           : "scripts/Graph";
     std::string rel(relative_path);
     if (rel.empty()) {
@@ -291,6 +309,7 @@ Result<Uuid> Editor::create_graph_file(std::string_view relative_path, graph::Gr
     const graph::ScriptGraph starter = material     ? graph::starter_material_graph()
                                        : procedural ? graph::starter_procedural_graph()
                                        : particle   ? graph::starter_particle_graph()
+                                       : sound      ? graph::starter_sound_graph()
                                                     : starter_graph();
     GAMUT_TRY_STATUS(fs::write_text_atomic(db_->assets_dir() / *clean, graph::serialize_graph(starter)));
     (void)db_->refresh();
@@ -299,6 +318,7 @@ Result<Uuid> Editor::create_graph_file(std::string_view relative_path, graph::Gr
     notify((material     ? "Created material graph "
             : procedural ? "Created procedural graph "
             : particle   ? "Created particle graph "
+            : sound      ? "Created sound graph "
                          : "Created visual script ") +
            *clean);
     return rec->uuid;
@@ -308,7 +328,8 @@ Status Editor::open_graph_editor(const Uuid& asset) {
     if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
     const assets::AssetRecord* rec = db_->find(asset);
     if (!rec || !(rec->path.ends_with(".vgraph") || rec->path.ends_with(graph::kMaterialGraphExtension) ||
-                  rec->path.ends_with(graph::kProceduralGraphExtension) || rec->path.ends_with(graph::kParticleGraphExtension)))
+                  rec->path.ends_with(graph::kProceduralGraphExtension) || rec->path.ends_with(graph::kParticleGraphExtension) ||
+                  rec->path.ends_with(graph::kSoundGraphExtension)))
         return make_error(ErrorCode::NotFound, "graph asset " + asset.to_string() + " not found");
     auto text = fs::read_text(db_->source_path(*rec));
     if (!text) return std::move(text).error();
@@ -318,6 +339,7 @@ Status Editor::open_graph_editor(const Uuid& asset) {
     g->domain = rec->path.ends_with(graph::kMaterialGraphExtension)     ? graph::GraphDomain::Material
                 : rec->path.ends_with(graph::kProceduralGraphExtension) ? graph::GraphDomain::Procedural
                 : rec->path.ends_with(graph::kParticleGraphExtension)   ? graph::GraphDomain::Particle
+                : rec->path.ends_with(graph::kSoundGraphExtension)      ? graph::GraphDomain::Sound
                                                                         : graph::GraphDomain::Script;
     graph_ = std::move(*g);
     graph_asset_ = asset;
@@ -380,6 +402,9 @@ Status Editor::save_graph() {
         // Emitters using it pick up the saved graph on their next update (ADR-2511).
         if (play_particles_) play_particles_->reload_graphs();
         if (effect_preview_system_) effect_preview_system_->reload_graphs();
+    } else if (graph_.domain == graph::GraphDomain::Sound) {
+        // Sources playing it restart with the newly synthesised sound (ADR-2512).
+        if (audio_) (void)audio_->reload_clip(path);
     } else {
         // The inspector's property discovery and a running play session pick up the new module.
         if (edit_scripts_) (void)edit_scripts_->reload_changed();
@@ -1515,11 +1540,16 @@ void Editor::draw_graph_editor() {
                 const bool mg = r.kind == assets::AssetKind::Shader && r.path.ends_with(".vmatgraph");
                 const bool pg = r.path.ends_with(graph::kProceduralGraphExtension);
                 const bool fx = r.path.ends_with(graph::kParticleGraphExtension);
-                if (!vs && !mg && !pg && !fx) continue;
+                const bool sg = r.path.ends_with(graph::kSoundGraphExtension);
+                if (!vs && !mg && !pg && !fx && !sg) continue;
                 const auto slash = r.path.find_last_of('/');
-                items.push_back({vs || pg || fx ? kit::Icon::Graph : kit::Icon::Material,
+                items.push_back({vs || pg || fx || sg ? kit::Icon::Graph : kit::Icon::Material,
                                  slash == std::string::npos ? r.path : r.path.substr(slash + 1),
-                                 vs ? "Visual script" : pg ? "Procedural graph" : fx ? "Particle graph" : "Material graph"});
+                                 vs   ? "Visual script"
+                                 : pg ? "Procedural graph"
+                                 : fx ? "Particle graph"
+                                 : sg ? "Sound graph"
+                                      : "Material graph"});
                 ids.push_back(r.uuid);
             }
         (void)kit::empty_state(kit::Icon::Graph, ids.empty() ? "No graphs in this project yet" : "Open a graph",
@@ -1676,6 +1706,12 @@ void Editor::draw_graph_editor() {
     } else if (graph_.domain == graph::GraphDomain::Particle) {
         ImGui::TextDisabled("Particle graph");
         ImGui::SetItemTooltip("Set a particle emitter's Update Graph to this file's path to run it on every particle");
+    } else if (graph_.domain == graph::GraphDomain::Sound) {
+        if (ImGui::Button("Play")) {
+            if (auto st = preview_sound_graph(); !st) notify("cannot play: " + st.error().message, true);
+        }
+        ImGui::SetItemTooltip("Saves the graph, synthesises it and plays it once on the UI bus. Use the file as any "
+                              "AudioSource clip or one-shot.");
     } else {
         ImGui::BeginDisabled(selected().is_null());
         if (ImGui::Button("Use on Selected")) (void)assign_graph_to(selected());
@@ -1773,6 +1809,15 @@ void Editor::draw_graph_side_panel() {
         ImGui::TextDisabled("Right-click the canvas to add nodes. Sources make points, filters keep or drop them, and the "
                             "Output node's points are spawned by Generate: each as its Set Asset prefab, mesh or "
                             "primitive (a cube without one).");
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    if (graph_.domain == graph::GraphDomain::Sound) {
+        ImGui::SeparatorText("Sound Graph");
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("Right-click the canvas to add nodes. Oscillators, noise, envelopes, filters and effects are "
+                            "signals evaluated for every sample; link them into the Output node's left (and right, for "
+                            "stereo). Duration and seed are typed on the Output node. Play previews it.");
         ImGui::PopTextWrapPos();
         return;
     }

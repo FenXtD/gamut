@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Gamut audio: sound sources and a listener as scene components, mixed by miniaudio.
-// - Clips are project assets (.wav, .ogg, .mp3, .flac) addressed by asset-relative path. Short
-//   clips are decoded once and cached; `stream` sources decode on the fly (music, ambience).
+// - Clips are project assets (.wav, .ogg, .mp3, .flac, or .vsnd sound graphs synthesised when opened,
+//   ADR-2512) addressed by asset-relative path. Short clips are decoded once and cached;
+//   `stream` sources decode on the fly (music, ambience).
 // - Every sound plays through one of the fixed buses below; each bus has its own volume and mute
 //   and all of them feed Master. Bus volumes are per AudioEngine (game settings), not per scene.
 // - Bus effects: each bus has an optional low-pass filter (2nd-order Butterworth, e.g. muffled

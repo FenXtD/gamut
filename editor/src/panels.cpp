@@ -1161,6 +1161,10 @@ void Editor::draw_menu_bar() {
             if (auto id = create_particle_graph(); !id) notify("cannot create particle graph: " + id.error().message, true);
             else if (auto st = open_graph_editor(*id); !st.ok()) notify(st.error().message, true);
         }
+        if (ImGui::MenuItem("New Sound Graph", nullptr, false, db_ != nullptr)) {
+            if (auto id = create_sound_graph(); !id) notify("cannot create sound graph: " + id.error().message, true);
+            else if (auto st = open_graph_editor(*id); !st.ok()) notify(st.error().message, true);
+        }
         ImGui::MenuItem("Graph Editor", nullptr, &show_graph_editor_);
         if (ImGui::MenuItem("New Behaviour Tree", nullptr, false, db_ != nullptr)) {
             if (auto id = create_behavior_tree(); !id) notify("cannot create behaviour tree: " + id.error().message, true);
@@ -3426,6 +3430,8 @@ void Editor::draw_asset_item(const assets::AssetRecord& r) {
                 w.get<script::ScriptComponent>(e)->script = r.path;
                 record_edit("Assign script", std::move(before));
             }
+        } else if (r.kind == assets::AssetKind::Audio && r.path.ends_with(".vsnd")) {
+            if (auto st = open_graph_editor(r.uuid); !st.ok()) notify(st.error().message, true); // ADR-2512
         } else if (r.kind == assets::AssetKind::Audio) {
             if (auto* a = audio()) {
                 if (auto st = a->play_one_shot(r.path, {.bus = audio::Bus::Ui}); !st) notify(st.error().message, true);

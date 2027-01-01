@@ -1539,6 +1539,11 @@ public:
     Result<Uuid> create_procedural_graph(std::string_view relative_path = {});
     // Writes a starter particle update graph (ADR-2511; default "fx/ParticleGraph.vpfx").
     Result<Uuid> create_particle_graph(std::string_view relative_path = {});
+    // Writes a starter sound graph (ADR-2512; default "audio/SoundGraph.vsnd"), an audio clip
+    // synthesised by the audio engine when opened.
+    Result<Uuid> create_sound_graph(std::string_view relative_path = {});
+    // Saves the sound graph open in the Graph Editor and plays it once on the UI bus.
+    Status preview_sound_graph();
     // Evaluates the procedural graph open in the Graph Editor over the active scene's terrain and
     // spawns its points under a transient "Procedural: <path>" root (not saved, not undoable),
     // replacing the previous one. Returns the number of entities spawned.

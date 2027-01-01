@@ -42,7 +42,8 @@ enum class PinType : std::uint8_t { Exec, Any, Number, Bool, String, Vector, Ent
 // ADR-0062) or placed points (.vpcg, evaluated on the CPU, ADR-2501). All share this document
 // model, serialization and the editor canvas.
 // Particle: per-particle update graphs (.vpfx, run on the CPU every simulation step, ADR-2511).
-enum class GraphDomain : std::uint8_t { Script, Material, Procedural, Particle };
+// Sound: procedural sound assets (.vsnd, synthesised to a clip when the audio engine opens one, ADR-2512).
+enum class GraphDomain : std::uint8_t { Script, Material, Procedural, Particle, Sound };
 
 // Whether a link from an output of type `from` may feed an input of type `to`. In material
 // graphs every numeric type converts to every other (splat, truncate or pad).

@@ -12,6 +12,7 @@
 
 #include "gamut/core/fs.hpp"
 #include "gamut/core/log.hpp"
+#include "gamut/graph/sound_graph.hpp"
 #include "gamut/scene/reflect.hpp"
 
 #include <miniaudio.h>
@@ -58,7 +59,7 @@ void register_components() {
     static std::once_flag once;
     std::call_once(once, [] {
         scene::Schema<AudioSourceComponent>("AudioSource", "Audio")
-            .field(&AudioSourceComponent::clip, "clip", {.tooltip = "Asset-relative path (.wav .ogg .mp3 .flac)", .hint = "audio"})
+            .field(&AudioSourceComponent::clip, "clip", {.tooltip = "Asset-relative path (.wav .ogg .mp3 .flac, or a .vsnd sound graph)", .hint = "audio"})
             .enumeration(&AudioSourceComponent::bus, "bus", {"master", "music", "sfx", "ui", "ambient", "voice"})
             .field(&AudioSourceComponent::volume, "volume", {.min = 0, .max = 4, .speed = 0.01f})
             .field(&AudioSourceComponent::pitch, "pitch", {.min = 0.05f, .max = 4, .speed = 0.01f})
@@ -220,10 +221,12 @@ ma_vec3f world_pos(const math::Mat4& m) { return {m[3].x, m[3].y, m[3].z}; }
 
 // miniaudio VFS that serves clips from mounted packs (exported games) and falls back to the
 // default stdio VFS for loose files. Packed clips are read into memory once per open; streamed
-// music therefore streams from memory (decoding stays incremental).
+// music therefore streams from memory (decoding stays incremental). Sound graphs (`.vsnd`,
+// ADR-2512) are synthesised at the engine rate when opened and served as an in-memory WAV.
 struct PackVfs {
     ma_vfs_callbacks cb{}; // must be first: miniaudio casts ma_vfs* to ma_vfs_callbacks*
     ma_default_vfs fallback{};
+    std::uint32_t sound_rate{48000}; // rate sound graphs are synthesised at (the engine's)
 
     struct File {
         bool memory{false};
@@ -239,7 +242,16 @@ struct PackVfs {
         if (!out) return MA_INVALID_ARGS;
         *out = nullptr;
         auto f = std::make_unique<File>();
-        if (fs::is_virtual(path)) {
+        if (path.extension() == graph::kSoundGraphExtension) {
+            if (mode & MA_OPEN_MODE_WRITE) return MA_ACCESS_DENIED;
+            auto wav = synthesise(path, self(v).sound_rate);
+            if (!wav) {
+                GAMUT_LOG_WARN("audio", "sound graph '{}': {}", path.generic_string(), wav.error().message);
+                return wav.error().code == ErrorCode::NotFound ? MA_DOES_NOT_EXIST : MA_INVALID_FILE;
+            }
+            f->memory = true;
+            f->data = std::move(wav).value();
+        } else if (fs::is_virtual(path)) {
             if (mode & MA_OPEN_MODE_WRITE) return MA_ACCESS_DENIED;
             auto bytes = fs::read_binary(path, 1ull << 31);
             if (!bytes) return MA_DOES_NOT_EXIST;
@@ -252,6 +264,14 @@ struct PackVfs {
         }
         *out = f.release();
         return MA_SUCCESS;
+    }
+    static Result<std::vector<std::uint8_t>> synthesise(const fs::Path& path, std::uint32_t rate) {
+        auto bytes = fs::read_binary(path, 16ull << 20);
+        if (!bytes) return std::move(bytes).error();
+        const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+        auto sound = graph::render_sound_graph_text(text, rate);
+        if (!sound) return std::move(sound).error();
+        return encode_wav(sound->samples.data(), sound->frames(), sound->channels, sound->sample_rate);
     }
     static ma_result on_open(ma_vfs* v, const char* p, ma_uint32 mode, ma_vfs_file* out) {
         if (!p) return MA_INVALID_ARGS;
@@ -1556,6 +1576,7 @@ Result<std::unique_ptr<AudioEngine>> AudioEngine::create(const EngineOptions& op
     };
     cfg.channels = std::clamp<std::uint32_t>(options.channels, 1, 8);
     cfg.sampleRate = std::clamp<std::uint32_t>(options.sample_rate, 8000, 192000);
+    impl->vfs.sound_rate = cfg.sampleRate; // sound graphs render at the mix rate (ADR-2512)
     ma_result r = MA_ERROR;
     if (!options.null_device) {
         r = ma_engine_init(&cfg, &impl->engine);
@@ -2182,6 +2203,25 @@ namespace {
 // Decodes `bytes` to f32; `mono`, when given, receives the channel-averaged samples.
 Result<ClipInfo> decode_clip(std::span<const std::uint8_t> bytes, std::uint64_t max_frames, std::vector<float>* mono) {
     if (bytes.empty()) return make_error(ErrorCode::ParseError, "audio clip is empty");
+    // A sound graph (ADR-2512) is JSON text: synthesise it at 48 kHz like the engine would.
+    std::size_t lead = 0;
+    while (lead < bytes.size() && (bytes[lead] == ' ' || bytes[lead] == '\t' || bytes[lead] == '\n' || bytes[lead] == '\r')) ++lead;
+    if (lead < bytes.size() && bytes[lead] == '{') {
+        auto sound = graph::render_sound_graph_text(
+            std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), 48000);
+        if (!sound) return make_error(ErrorCode::ParseError, "sound graph: " + sound.error().message);
+        ClipInfo info{sound->channels, sound->sample_rate, sound->frames()};
+        if (info.frames > max_frames) return make_error(ErrorCode::LimitExceeded, "audio clip is longer than the allowed length");
+        if (mono) {
+            mono->resize(static_cast<std::size_t>(info.frames));
+            for (std::size_t f = 0; f < mono->size(); ++f) {
+                float sum = 0;
+                for (std::uint32_t c = 0; c < info.channels; ++c) sum += sound->samples[f * info.channels + c];
+                (*mono)[f] = sum / static_cast<float>(info.channels);
+            }
+        }
+        return info;
+    }
     // f32 output so every decoder goes through the same conversion path the engine uses.
     const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
     ma_decoder decoder;

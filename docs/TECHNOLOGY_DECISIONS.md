@@ -20354,3 +20354,36 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 
 **Consequences.** Emitter behaviour can be authored as data without engine changes, and graphs are deterministic and safe on worker threads. This covers the update stage only. There are no spawn/initial-value stages, custom per-particle attributes, graph-fired events or GPU compilation, and the graph editor has no live preview. Each node costs one interpreted operation per particle per step.
 
+### ADR-2512: Sound graphs
+
+**Status.** Accepted.
+
+**Context.** The engine audit's audio gap was "no audio graph (MetaSounds class)". Every sound had to be a recorded file, so a game needed an external tool for the simple procedural sounds (lasers, pickups, UI blips, engine hums, wind) that MetaSounds and tools like sfxr build from oscillators, envelopes and filters.
+
+**Decision.**
+- A fifth graph domain, `GraphDomain::Sound` (`"domain": "sound"`, `.vsnd`), shares the document model, serialization and Studio canvas. Every pin is a Number, an audio-rate signal, so links between any nodes are valid.
+- `sound_node_library` has these nodes:
+  - Time and Note to Hz inputs.
+  - Sine, band-limited Saw and Square (PolyBLEP), Triangle and seeded white Noise oscillators, whose frequency may itself be a signal (FM, sweeps).
+  - ADSR, Decay and Ramp envelopes, as functions of time.
+  - Low-, high- and band-pass filters: Simper's topology-preserving state-variable filter, stable when the cutoff moves every sample.
+  - Delay (up to 2 s, interpolated, with feedback), Drive (loudness-compensated tanh), and math.
+- One Output node takes left, optional right (unset = mono) and the literal duration (0.01..30 s) and seed.
+- `compile_sound_graph` checks the graph (types, links, loops, literals, Output rules) and emits a post-order instruction list with per-node state. `SoundProgram::render(rate)` runs it once per sample in double precision. It clamps to [-1, 1], reporting the peak and the clipped count, and gives identical samples for the same graph, rate and seed.
+- The audio engine's VFS recognises `.vsnd`. On open it reads the graph (loose or packed), renders it at the engine's mix rate and serves a WAV image from memory. Decoded and streamed sources, one-shots, preload, `reload_clip`, clip levels, voice ranking and hot reload then work unchanged. Errors are logged and count as load errors. `inspect_clip` and `decode_clip_mono` render graph text at 48 kHz, so checks and lip sync accept it. `.vsnd` is classified as an Audio asset.
+- Studio gains New Sound Graph (menu and command search), and double-clicking a `.vsnd` opens it in the Graph Editor. The Graph Editor has a Play button (save, re-render, play on the UI bus), and saving reloads the clip for playing sources.
+
+**Evidence.** `gamut_graph_tests`: six "snd:" cases.
+- The library is unique and Number-only.
+- A 1 kHz sine at 0.5 has the expected peak, zero-crossing count and RMS. Saw, square and triangle are full-scale. A set right input makes it stereo.
+- Noise repeats for a seed and changes with it. A 200 Hz low-pass cuts the sample-to-sample RMS below 5% and a 5 kHz high-pass keeps over 80%. A high-pass blocks DC and a low-pass passes it. Drive saturates without clipping.
+- ADSR values match at five times. A 10 ms delay with feedback 0.5 repeats a click at 1, 0.5 and 0.25. Note 81 gives 880 Hz. A 100 to 1000 Hz ramp crosses zero about 29 and 191 times in its first and last 0.1 s.
+- Diagnostics cover structure, literals, the Output's rules, loops and domain.
+- The starter graph round-trips and is loud at the start and silent at the end.
+
+`gamut_audio_tests`: two "sound graphs:" cases. A `.vsnd` source plays at the expected RMS and clip level, ends, streams, preloads and plays as a one-shot. `inspect_clip` and `decode_clip_mono` read it. Broken, non-graph and missing files are load errors, and `reload_clip` re-renders a changed graph at a quarter of the level. The full audio suite (72 cases) passes.
+
+**Alternatives considered.** A live graph that runs on the audio thread per voice, with parameters set from scripts, is the full MetaSounds model. It needs a real-time-safe graph runtime, parameter plumbing through voices and listening tests on real devices; offline rendering gets procedural sound design with none of that risk and reuses every clip feature. Rendering in the cooker to `.wav` was rejected because Studio edits need no cook step, and the graph (a few KB) ships smaller than its PCM.
+
+**Consequences.** Simple procedural sounds can be authored in Studio, are deterministic and ship as small text files. Nothing changes while a sound plays: there are no parameters, triggers, sample players or granular nodes, rendering happens on the opening thread (a long, complex graph can stall that open), and a streamed `.vsnd` is re-rendered on every start.
+
