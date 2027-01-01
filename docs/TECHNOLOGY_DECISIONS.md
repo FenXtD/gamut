@@ -20320,3 +20320,18 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 **Alternatives considered.** Recording every frame without reduction makes sequences too large to edit (a minute is 1,800 keys per channel). Fitting Bezier curves to the samples would give fewer keys, but linear keys within a millimetre are exact to play back and simple to edit. Recording from Studio's Play mode is the natural Studio entry point; it needs the editor UI and is left for later, since the recorder itself is the same.
 
 **Consequences.** Gameplay, AI runs and replays can be turned into sequences for cutscenes or reviewed in the timeline. Skeletal bones are not recorded (the Animator replays clips instead), keys are linear only, and there is no Studio button yet.
+
+### ADR-2510: Named point attributes in procedural graphs
+
+**Status.** Accepted.
+
+**Context.** Procedural graph points had fixed fields (position, normal, up, yaw, scale, density, seed, asset). Unreal PCG and Houdini let a graph attach its own values to points, then filter on them or drive transforms with them; the engine audit lists the missing attributes as the first pcg gap.
+
+**Decision.** `ProceduralPoint` carries `std::array<float, kMaxPointAttributes> attributes` (4 slots). Names come from the graph's Set Attribute nodes in node-id order and are reported in `ProceduralResult::attributes`, so a slot's meaning is fixed before evaluation. Three nodes use them: `pcg.set_attribute` (source constant, random between min and max hashed from the point seed and node id, density, height or slope), `pcg.filter_attribute` (inside/outside by a range) and `pcg.use_attribute` (linear, clamped remap from in_min..in_max to out_min..out_max onto scale (multiplied), yaw (degrees, set) or density (set)). Validation rejects names that are not identifiers, unknown sources and targets, empty ranges, a fifth name and reads of a name no node writes. `ProceduralResult::attribute(point, name)` reads a value and Luau `procgen.evaluate` adds an `attributes` table per point.
+
+**Evidence.** `gamut_graph_tests`: "pcg: attributes are set, filtered, remapped onto scale and yaw, and reach the Output" (a random age from 0 to 10 filtered to 5..10 keeps between 120 and 280 of 400 points, scale equals 1 + (age - 5) / 5 and yaw equals age x 9 degrees on every point, the result repeats, height sources read the point) and "pcg: attribute nodes diagnose bad names, sources, targets, ranges and too many names". `gamut_script_tests`: "script: procgen.evaluate returns named point attributes".
+
+**Alternatives considered.** A string-keyed map per point is flexible but costs an allocation per point on million-point sets. Dynamic slot counts were not needed by any graph yet; 4 floats keep the point 16 bytes larger and trivially copyable.
+
+**Consequences.** Graphs can carry values between branches (random age, slope band) instead of abusing density. Attributes are floats only, with no attribute-to-attribute math, texture or mesh-vertex sources; the spawner does not pass them to spawned objects.
+

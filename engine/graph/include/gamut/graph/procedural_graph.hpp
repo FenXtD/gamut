@@ -19,13 +19,20 @@
 // - Splines (ADR-2505) come from the caller too, by name, through `ProceduralContext::splines`:
 //   Spline Points places points along one, Spline Distance keeps points near or away from one
 //   (a road corridor) and Inside Spline keeps the points within a closed one (a forest outline).
+// - Attributes (ADR-2510): Set Attribute gives points named numbers (up to
+//   kMaxPointAttributes per graph) from a constant, a random range or the point's density,
+//   height or slope; Attribute Filter splits by one and Use Attribute remaps one onto the
+//   point's density, scale or yaw. They reach the Output in ProceduralPoint::attributes, named by
+//   ProceduralResult::attributes.
 // - Point sets are limited to kMaxProceduralPoints per node; a node that would make more is an
 //   error rather than an allocation failure.
 #pragma once
 #include "gamut/core/math.hpp"
 #include "gamut/graph/graph.hpp"
 
+#include <array>
 #include <cstddef>
+#include <optional>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -38,6 +45,7 @@ namespace gamut::graph {
 inline constexpr std::string_view kProceduralGraphExtension = ".vpcg";
 inline constexpr std::string_view kProceduralOutputNode = "pcg.output";
 inline constexpr std::size_t kMaxProceduralPoints = 1'000'000;
+inline constexpr std::size_t kMaxPointAttributes = 4; // named per graph (ADR-2510)
 
 // Every procedural node type, in palette order.
 [[nodiscard]] std::span<const NodeDesc> procedural_node_library();
@@ -51,11 +59,17 @@ struct ProceduralPoint {
     float density{1.0f};     // 0..1; Noise writes its value here
     std::uint32_t seed{0};   // stable per point (see the header comment)
     std::uint32_t asset{0};  // index into ProceduralResult::assets; 0 = none
+    // Values of the graph's attributes (ProceduralResult::attributes names them, in order); an
+    // attribute no Set Attribute wrote on this point's way is 0 (ADR-2510).
+    std::array<float, kMaxPointAttributes> attributes{};
 };
 
 struct ProceduralResult {
     std::vector<ProceduralPoint> points; // what reached the Output node, in a stable order
     std::vector<std::string> assets{std::string()}; // assets[0] is "" (no asset)
+    std::vector<std::string> attributes;            // names of ProceduralPoint::attributes
+    // The attribute's value on `p`, or nothing when the graph has no attribute of that name.
+    [[nodiscard]] std::optional<float> attribute(const ProceduralPoint& p, std::string_view name) const noexcept;
     std::vector<GraphDiagnostic> diagnostics;
     [[nodiscard]] bool ok() const noexcept;
     // "node 12 (Grid): message" lines for every error.

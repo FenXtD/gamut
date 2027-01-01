@@ -94,6 +94,30 @@ TEST_CASE("script: procgen.evaluate returns a graph's points") {
     )") == "same");
 }
 
+TEST_CASE("script: procgen.evaluate returns named point attributes (ADR-2510)") {
+    graph::ScriptGraph g;
+    g.domain = graph::GraphDomain::Procedural;
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", json::Value(2.0));
+    g.node(grid)->inputs.set("count_z", json::Value(1.0));
+    const std::uint32_t set = g.add_node("pcg.set_attribute");
+    g.node(set)->inputs.set("name", json::Value("age"));
+    g.node(set)->inputs.set("source", json::Value("constant"));
+    g.node(set)->inputs.set("value", json::Value(4.0));
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(grid, "points", set, "points"));
+    REQUIRE(g.connect(set, "points", out, "points"));
+    GraphDir d;
+    d.write("world/aged.vpcg", graph::serialize_graph(g));
+    d.write("world/rocks.vpcg", rocks());
+    auto host = host_for(d);
+    CHECK(eval_str(*host, R"(
+        local p = procgen.evaluate("world/aged.vpcg")[2]
+        local r = procgen.evaluate("world/rocks.vpcg")[1]
+        return p.attributes.age .. " " .. tostring(next(r.attributes))
+    )") == "4 nil");
+}
+
 TEST_CASE("script: procgen.evaluate errors name the graph and respect the limit") {
     GraphDir d;
     d.write("world/rocks.vpcg", rocks());

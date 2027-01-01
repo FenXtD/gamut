@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <set>
 
@@ -601,4 +602,118 @@ TEST_CASE("pcg: spline nodes validate spacing and range, and respect the point l
     output_from(h, d, "inside");
     CHECK(errors_in(graph::validate_procedural_graph(h)));
     CHECK_FALSE(graph::procedural_graph_uses_splines(procedural()));
+}
+
+TEST_CASE("pcg: attributes are set, filtered, remapped onto scale and yaw, and reach the Output (ADR-2510)") {
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(20.0));
+    g.node(grid)->inputs.set("count_z", Value(20.0));
+    const std::uint32_t age = g.add_node("pcg.set_attribute");
+    g.node(age)->inputs.set("name", Value("age"));
+    g.node(age)->inputs.set("source", Value("random"));
+    g.node(age)->inputs.set("min", Value(0.0));
+    g.node(age)->inputs.set("max", Value(10.0));
+    REQUIRE(g.connect(grid, "points", age, "points"));
+    const std::uint32_t tall = g.add_node("pcg.set_attribute");
+    g.node(tall)->inputs.set("name", Value("kind"));
+    g.node(tall)->inputs.set("source", Value("constant"));
+    g.node(tall)->inputs.set("value", Value(3.0));
+    REQUIRE(g.connect(age, "points", tall, "points"));
+    const std::uint32_t filter = g.add_node("pcg.filter_attribute");
+    g.node(filter)->inputs.set("name", Value("age"));
+    g.node(filter)->inputs.set("min", Value(5.0));
+    g.node(filter)->inputs.set("max", Value(10.0));
+    REQUIRE(g.connect(tall, "points", filter, "points"));
+    const std::uint32_t use = g.add_node("pcg.use_attribute");
+    g.node(use)->inputs.set("name", Value("age"));
+    g.node(use)->inputs.set("in_min", Value(5.0));
+    g.node(use)->inputs.set("in_max", Value(10.0));
+    g.node(use)->inputs.set("out_min", Value(1.0));
+    g.node(use)->inputs.set("out_max", Value(2.0));
+    REQUIRE(g.connect(filter, "inside", use, "points"));
+    const std::uint32_t yaw = g.add_node("pcg.use_attribute");
+    g.node(yaw)->inputs.set("name", Value("age"));
+    g.node(yaw)->inputs.set("target", Value("yaw"));
+    g.node(yaw)->inputs.set("in_min", Value(0.0));
+    g.node(yaw)->inputs.set("in_max", Value(10.0));
+    g.node(yaw)->inputs.set("out_min", Value(0.0));
+    g.node(yaw)->inputs.set("out_max", Value(90.0));
+    REQUIRE(g.connect(use, "points", yaw, "points"));
+    output_from(g, yaw);
+
+    const auto r = graph::evaluate_procedural_graph(g);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.attributes == std::vector<std::string>{"age", "kind"});
+    CHECK(r.points.size() > 120);
+    CHECK(r.points.size() < 280);
+    for (const ProceduralPoint& p : r.points) {
+        const float a = *r.attribute(p, "age");
+        CHECK(a >= 5.0f);
+        CHECK(a <= 10.0f);
+        CHECK(*r.attribute(p, "kind") == doctest::Approx(3.0f));
+        CHECK(p.scale == doctest::Approx(1.0f + (a - 5.0f) / 5.0f).epsilon(1e-4));
+        CHECK(p.yaw == doctest::Approx(math::radians(a * 9.0f)).epsilon(1e-4));
+    }
+    CHECK_FALSE(r.attribute(r.points.front(), "missing").has_value());
+
+    // Deterministic per point: the same graph gives the same values.
+    const auto again = graph::evaluate_procedural_graph(g);
+    REQUIRE(again.points.size() == r.points.size());
+    CHECK(again.points.front().attributes == r.points.front().attributes);
+
+    // Height and slope sources read the point.
+    g.node(tall)->inputs.set("source", Value("height"));
+    const auto h = graph::evaluate_procedural_graph(g);
+    REQUIRE(h.ok());
+    CHECK(*h.attribute(h.points.front(), "kind") == doctest::Approx(h.points.front().position.y));
+}
+
+TEST_CASE("pcg: attribute nodes diagnose bad names, sources, targets, ranges and too many names (ADR-2510)") {
+    const auto first_error = [](const ScriptGraph& g) {
+        const auto r = graph::evaluate_procedural_graph(g);
+        for (const auto& d : r.diagnostics)
+            if (d.severity == graph::GraphDiagnostic::Severity::Error) return d.message;
+        return std::string();
+    };
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    const std::uint32_t set = g.add_node("pcg.set_attribute");
+    REQUIRE(g.connect(grid, "points", set, "points"));
+    const std::uint32_t filter = g.add_node("pcg.filter_attribute");
+    REQUIRE(g.connect(set, "points", filter, "points"));
+    output_from(g, filter, "inside");
+    CHECK(first_error(g).empty());
+
+    g.node(set)->inputs.set("name", Value("1bad"));
+    CHECK(first_error(g).find("name the attribute") != std::string::npos);
+    g.node(set)->inputs.set("name", Value("value"));
+    g.node(set)->inputs.set("source", Value("colour"));
+    CHECK(first_error(g).find("source must be") != std::string::npos);
+    g.node(set)->inputs.set("source", Value("random"));
+    g.node(filter)->inputs.set("name", Value("other"));
+    CHECK(first_error(g).find("no Set Attribute node writes 'other'") != std::string::npos);
+    g.node(filter)->inputs.set("name", Value("value"));
+
+    std::uint32_t prev = set;
+    for (int i = 0; i < 4; ++i) {
+        const std::uint32_t s = g.add_node("pcg.set_attribute");
+        g.node(s)->inputs.set("name", Value(std::format("a{}", i)));
+        REQUIRE(g.connect(prev, "points", s, "points"));
+        prev = s;
+    }
+    CHECK(first_error(g).find("at most 4 attribute names") != std::string::npos);
+
+    ScriptGraph u = procedural();
+    const std::uint32_t ug = u.add_node("pcg.grid");
+    const std::uint32_t us = u.add_node("pcg.set_attribute");
+    REQUIRE(u.connect(ug, "points", us, "points"));
+    const std::uint32_t use = u.add_node("pcg.use_attribute");
+    REQUIRE(u.connect(us, "points", use, "points"));
+    output_from(u, use);
+    u.node(use)->inputs.set("target", Value("colour"));
+    CHECK(first_error(u).find("target must be") != std::string::npos);
+    u.node(use)->inputs.set("target", Value("density"));
+    u.node(use)->inputs.set("in_max", Value(0.0));
+    CHECK(first_error(u).find("must differ") != std::string::npos);
 }

@@ -142,6 +142,13 @@ int procgen_evaluate(lua_State* L) {
         const std::string_view asset = result.asset_of(p);
         lua_pushlstring(L, asset.data(), asset.size());
         lua_setfield(L, -2, "asset");
+        // Named attributes (ADR-2510): {name = value}, empty when the graph sets none.
+        lua_createtable(L, 0, static_cast<int>(result.attributes.size()));
+        for (std::size_t a = 0; a < result.attributes.size() && a < graph::kMaxPointAttributes; ++a) {
+            lua_pushnumber(L, p.attributes[a]);
+            lua_setfield(L, -2, result.attributes[a].c_str());
+        }
+        lua_setfield(L, -2, "attributes");
         lua_rawseti(L, -2, ++i);
     }
     return 1;

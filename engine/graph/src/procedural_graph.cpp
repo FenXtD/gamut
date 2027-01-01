@@ -3,6 +3,7 @@
 #include "gamut/graph/procedural_graph.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -113,6 +114,24 @@ std::vector<NodeDesc> build_library() {
          inside_outside(),
          "Splits the points by whether they lie within the closed spline's outline seen from above: fill a drawn forest, "
          "field or lake edge.");
+    // Attributes (ADR-2510).
+    node("pcg.set_attribute", "Attribute", "Set Attribute",
+         {points(), pin("name", T::String, Value(std::string("value"))), pin("source", T::String, Value(std::string("random"))),
+          pin("value", T::Number, Value(0.0)), pin("min", T::Number, Value(0.0)), pin("max", T::Number, Value(1.0))},
+         {points()},
+         "Gives every point a named number. source: constant (value), random (between min and max, fixed per point), density, "
+         "height (y) or slope (degrees from flat). A graph has up to 4 attribute names.");
+    node("pcg.filter_attribute", "Attribute", "Attribute Filter",
+         {points(), pin("name", T::String, Value(std::string("value"))), pin("min", T::Number, Value(0.5)),
+          pin("max", T::Number, Value(1.0))},
+         inside_outside(), "Splits the points by a named attribute: inside when min <= value <= max.");
+    node("pcg.use_attribute", "Attribute", "Use Attribute",
+         {points(), pin("name", T::String, Value(std::string("value"))), pin("target", T::String, Value(std::string("scale"))),
+          pin("in_min", T::Number, Value(0.0)), pin("in_max", T::Number, Value(1.0)), pin("out_min", T::Number, Value(0.5)),
+          pin("out_max", T::Number, Value(1.5))},
+         {points()},
+         "Maps a named attribute from in_min..in_max onto out_min..out_max (clamped) and writes it to the point's scale "
+         "(multiplied), yaw (degrees, set) or density (set): bigger trees where a noise value is high, rocks turned by slope.");
     node("pcg.asset", "Modify", "Set Asset", {points(), pin("asset", T::String, Value(std::string()))}, {points()},
          "What the points spawn: a prefab or mesh asset path. Tag branches with different assets and Merge them.");
     return L;
@@ -234,6 +253,8 @@ public:
         }
         for (const GraphNode& n : g_.nodes)
             if (desc_.contains(n.id)) check_literals(n);
+        if (has_errors()) return false;
+        check_attributes();
         if (has_errors()) return false;
         check_cycles();
         if (has_errors()) return false;
@@ -373,9 +394,52 @@ private:
             if (t == "pcg.spline_sample") positive("spacing");
             if (t == "pcg.spline_distance" && number(n, "min") > number(n, "max"))
                 error(n.id, "min", "min is above max: nothing would be inside");
+        } else if (t == "pcg.set_attribute" || t == "pcg.filter_attribute" || t == "pcg.use_attribute") {
+            const std::string name = literal(n, "name").as_string_or("");
+            const bool ident = !name.empty() && name.size() <= 64 &&
+                               (std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_') &&
+                               std::all_of(name.begin(), name.end(), [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; });
+            if (!ident) error(n.id, "name", "name the attribute with letters, digits and _ (not starting with a digit)");
+            if (t == "pcg.set_attribute") {
+                const std::string src = literal(n, "source").as_string_or("");
+                if (src != "constant" && src != "random" && src != "density" && src != "height" && src != "slope")
+                    error(n.id, "source", "source must be constant, random, density, height or slope");
+                if (src == "random" && number(n, "min") > number(n, "max")) error(n.id, "min", "min is above max");
+            } else if (t == "pcg.filter_attribute") {
+                if (number(n, "min") > number(n, "max")) error(n.id, "min", "min is above max: nothing would be inside");
+            } else {
+                const std::string target = literal(n, "target").as_string_or("");
+                if (target != "scale" && target != "yaw" && target != "density") error(n.id, "target", "target must be scale, yaw or density");
+                if (number(n, "in_min") == number(n, "in_max")) error(n.id, "in_max", "in_min and in_max must differ");
+            }
         } else if (t == "pcg.transform") {
             if (number(n, "scale_min") < 0.0f || number(n, "scale_max") < 0.0f) error(n.id, "scale_min", "scales must not be negative");
         }
+    }
+
+    // Attribute names come from the Set Attribute nodes, in node id order (ADR-2510).
+    void check_attributes() {
+        std::vector<const GraphNode*> sets;
+        for (const GraphNode& n : g_.nodes)
+            if (n.type == "pcg.set_attribute") sets.push_back(&n);
+        std::sort(sets.begin(), sets.end(), [](const GraphNode* a, const GraphNode* b) { return a->id < b->id; });
+        for (const GraphNode* n : sets) {
+            const std::string name = literal(*n, "name").as_string_or("");
+            if (std::find(out_.attributes.begin(), out_.attributes.end(), name) != out_.attributes.end()) continue;
+            if (out_.attributes.size() == kMaxPointAttributes) {
+                error(n->id, "name", std::format("a graph has at most {} attribute names", kMaxPointAttributes));
+                return;
+            }
+            out_.attributes.push_back(name);
+        }
+        for (const GraphNode& n : g_.nodes)
+            if ((n.type == "pcg.filter_attribute" || n.type == "pcg.use_attribute") && attribute_slot(n) < 0)
+                error(n.id, "name", std::format("no Set Attribute node writes '{}'", literal(n, "name").as_string_or("")));
+    }
+    [[nodiscard]] int attribute_slot(const GraphNode& n) const {
+        const std::string name = literal(n, "name").as_string_or("");
+        const auto it = std::find(out_.attributes.begin(), out_.attributes.end(), name);
+        return it == out_.attributes.end() ? -1 : static_cast<int>(it - out_.attributes.begin());
     }
 
     void check_cycles() {
@@ -536,6 +600,40 @@ private:
                 return {Points{}, Points{}};
             }
             return split(input(n, "points"), [&](const ProceduralPoint& p) { return inside_xz(*sp, p.position); });
+        }
+        if (t == "pcg.set_attribute") {
+            const auto slot = static_cast<std::size_t>(attribute_slot(n));
+            const std::string src = literal(n, "source").as_string_or("");
+            const float value = number(n, "value"), lo = number(n, "min"), hi = number(n, "max");
+            Points in = input(n, "points");
+            for (ProceduralPoint& p : in) {
+                float v = value;
+                if (src == "random") v = lo + (hi - lo) * chance(p, n);
+                else if (src == "density") v = p.density;
+                else if (src == "height") v = p.position.y;
+                else if (src == "slope") v = math::degrees(std::acos(math::clamp(math::normalize(p.normal).y, -1.0f, 1.0f)));
+                p.attributes[slot] = v;
+            }
+            return {std::move(in)};
+        }
+        if (t == "pcg.filter_attribute") {
+            const auto slot = static_cast<std::size_t>(attribute_slot(n));
+            const float lo = number(n, "min"), hi = number(n, "max");
+            return split(input(n, "points"), [&](const ProceduralPoint& p) { return p.attributes[slot] >= lo && p.attributes[slot] <= hi; });
+        }
+        if (t == "pcg.use_attribute") {
+            const auto slot = static_cast<std::size_t>(attribute_slot(n));
+            const std::string target = literal(n, "target").as_string_or("");
+            const float i0 = number(n, "in_min"), i1 = number(n, "in_max"), o0 = number(n, "out_min"), o1 = number(n, "out_max");
+            Points in = input(n, "points");
+            for (ProceduralPoint& p : in) {
+                const float u = math::clamp((p.attributes[slot] - i0) / (i1 - i0), 0.0f, 1.0f);
+                const float v = o0 + (o1 - o0) * u;
+                if (target == "scale") p.scale *= std::max(v, 0.0f);
+                else if (target == "yaw") p.yaw = math::radians(v);
+                else p.density = v;
+            }
+            return {std::move(in)};
         }
         if (t == "pcg.asset") {
             const std::string name = literal(n, "asset").as_string_or("");
@@ -866,6 +964,12 @@ std::string ProceduralResult::error_text() const {
 
 std::string_view ProceduralResult::asset_of(const ProceduralPoint& p) const noexcept {
     return p.asset < assets.size() ? std::string_view(assets[p.asset]) : std::string_view();
+}
+
+std::optional<float> ProceduralResult::attribute(const ProceduralPoint& p, std::string_view name) const noexcept {
+    for (std::size_t i = 0; i < attributes.size() && i < kMaxPointAttributes; ++i)
+        if (attributes[i] == name) return p.attributes[i];
+    return std::nullopt;
 }
 
 ProceduralResult evaluate_procedural_graph(const ScriptGraph& graph, const ProceduralContext& context) {
