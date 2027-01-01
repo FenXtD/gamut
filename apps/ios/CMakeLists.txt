@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The iOS player (ADR-2608): an .app bundle that runs an exported game on SDL_GPU's Metal back end.
+# The iOS player (ADR-2617): an .app bundle that runs an exported game on SDL_GPU's Metal back end.
 # GAMUT_IOS_GAME is an exported game folder (`gamut export MyGame --out MyGame-export --target all`,
 # the folder holding game/game.vpak); its "game" folder is copied into the bundle as a resource.
 # Without it the bundle is built with no game, which is enough to check that the engine compiles.

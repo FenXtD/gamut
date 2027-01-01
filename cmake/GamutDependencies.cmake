@@ -286,7 +286,7 @@ function(gamut_fetch_miniaudio)
     target_compile_options(gamut_miniaudio PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/w,-w>)
     gamut_third_party_tsan(gamut_miniaudio)
     if(IOS)
-        # ADR-2608: on iOS miniaudio sets up the AVAudioSession, which is Objective-C
+        # ADR-2617: on iOS miniaudio sets up the AVAudioSession, which is Objective-C
         # (enable_language(OBJC) is in the top-level CMakeLists.txt).
         set_source_files_properties(${PROJECT_SOURCE_DIR}/engine/audio/third_party/miniaudio_impl.c PROPERTIES LANGUAGE OBJC)
         target_compile_definitions(gamut_miniaudio PUBLIC MA_NO_RUNTIME_LINKING)

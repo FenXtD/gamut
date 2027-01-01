@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// iOS entry point (ADR-2608). The exported game folder (game/game.vpak, export.json) is copied
+// iOS entry point (ADR-2617). The exported game folder (game/game.vpak, export.json) is copied
 // into the app bundle as a resource folder named "game"; bundle resources are ordinary read-only
 // files on iOS, so the player mounts that folder directly, exactly as an exported desktop game.
 // SDL_main.h turns `main` into the function SDL calls from UIApplicationMain.
@@ -17,6 +17,7 @@
 #include <charconv>
 #include <cstdint>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -28,6 +29,8 @@ std::string documents_dir() {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    // Engine messages go to the unified log (ConsoleSink uses os_log on iOS).
+    gamut::log::logger().add_sink(std::make_shared<gamut::log::ConsoleSink>(false));
     gamut::player::PlayerOptions o;
     const char* base = SDL_GetBasePath(); // the .app bundle folder, with a trailing slash
     o.project = gamut::fs::Path(std::string(base ? base : "") + "game");

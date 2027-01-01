@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Locale-independent floating-point parsing. std::from_chars for double is missing from the libc++ of the Android
 // NDK (r27) and from Apple SDKs before iOS/macOS 26, so Gamut parses through these helpers on every platform
-// (ADR-2608: an iOS 17 deployment target may not call std::from_chars for floating point).
+// (ADR-2617: an iOS 17 deployment target may not call std::from_chars for floating point).
 #pragma once
 #include <charconv>
 #include <cerrno>

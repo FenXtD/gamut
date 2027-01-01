@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# iOS player (ADR-2608, docs/IOS.md): build the engine and the player app for the iOS Simulator,
+# iOS player (ADR-2617, docs/IOS.md): build the engine and the player app for the iOS Simulator,
 # bundle an exported template game, boot a simulator, run the game for a fixed number of frames
 # and keep its screenshot. Hosted macOS runners are scarce (ADR-1473), so this runs on changes to
 # the iOS files, nightly, and by hand, not on every push.

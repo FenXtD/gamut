@@ -76,7 +76,7 @@ void ConsoleSink::write(const Record& record) {
     return;
 #elif defined(__APPLE__) && TARGET_OS_IPHONE
     // An iOS app's stdout reaches no one; the unified log is what Console.app, Xcode and
-    // `xcrun simctl spawn <device> log` show (ADR-2608).
+    // `xcrun simctl spawn <device> log` show (ADR-2617).
     os_log_type_t type = OS_LOG_TYPE_DEFAULT;
     if (record.level >= Level::Error) type = OS_LOG_TYPE_ERROR;
     else if (record.level <= Level::Debug) type = OS_LOG_TYPE_DEBUG;

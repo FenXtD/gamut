@@ -477,6 +477,9 @@ struct GlesBackend::State {
     std::uint32_t enabled_attribs{0};
     // Swapchain emulation: the frame renders into an RGBA8 texture that submit() blits to the window.
     SDL_Window* present_window{nullptr};
+    // The framebuffer a window's frame is blitted into: 0 except on iOS, where SDL renders the
+    // window into a framebuffer object of its own (ADR-2617).
+    GLuint window_fbo{0};
     TextureHandle swapchain;
     bool presented{false};
     int swap_interval{1};
@@ -504,7 +507,7 @@ Result<std::unique_ptr<GlesBackend>> GlesBackend::create(Device& device, const D
     // canvas itself, filling the document; Platform::create_window adopts it as the game window.
     SDL_Window* w = SDL_CreateWindow("gamut", 1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_FILL_DOCUMENT | SDL_WINDOW_HIGH_PIXEL_DENSITY);
 #elif defined(__APPLE__) && TARGET_OS_IPHONE
-    // ADR-2608: iOS allows one window per screen, so the context window is the full-screen game
+    // ADR-2617: iOS allows one window per screen, so the context window is the full-screen game
     // window; Platform::create_window adopts it as on the Web.
     SDL_Window* w = SDL_CreateWindow("gamut", 0, 0, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
 #else
@@ -632,6 +635,8 @@ Status GlesBackend::attach_window(platform::Window& window, PresentMode mode) {
     if (!SDL_GL_MakeCurrent(w, static_cast<SDL_GLContext>(context_)))
         return make_error(ErrorCode::DeviceError, std::format("GLES make current failed: {}", SDL_GetError()));
     s_->present_window = w;
+    s_->window_fbo = static_cast<GLuint>(
+        SDL_GetNumberProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_UIKIT_OPENGL_FRAMEBUFFER_NUMBER, 0));
     s_->swap_interval = mode == PresentMode::Immediate ? 0 : mode == PresentMode::Mailbox ? -1 : 1;
     if (!SDL_GL_SetSwapInterval(s_->swap_interval) && s_->swap_interval < 0) SDL_GL_SetSwapInterval(1);
     return {};
@@ -1331,7 +1336,7 @@ void GlesBackend::submit(bool wait) {
             // The frame is stored top row first; the default framebuffer's row 0 is the bottom.
             gl.BindFramebuffer(GL_READ_FRAMEBUFFER, s.read_fbo);
             attach_read(gl, *sc, 0, 0);
-            gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+            gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, s.window_fbo);
             gl.Disable(GL_SCISSOR_TEST);
             gl.ColorMask(GL_TRUE_, GL_TRUE_, GL_TRUE_, GL_TRUE_);
             const auto w = static_cast<GLint>(sc->desc.width), h = static_cast<GLint>(sc->desc.height);

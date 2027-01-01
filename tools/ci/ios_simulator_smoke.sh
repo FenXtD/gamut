@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# iOS Simulator smoke test (ADR-2608): boot an iPhone simulator, install the app, run the bundled
+# iOS Simulator smoke test (ADR-2617): boot an iPhone simulator, install the app, run the bundled
 # game for a fixed number of frames and copy back the player's screenshot and the app's log.
 # Usage: ios_simulator_smoke.sh <GamutGame.app> <out-dir> [frames]
 set -euo pipefail
