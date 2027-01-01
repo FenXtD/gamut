@@ -51,6 +51,7 @@ HOST_PROXIES = {
     "tools/fuzz/ies_fuzz.cpp": ["engine/assets/src/ies.cpp"],
     "tools/fuzz/alembic_fuzz.cpp": ["engine/groom/src/alembic.cpp"],  # Alembic groom reader (ADR-2312)
     "tools/fuzz/json_zip_fuzz.cpp": ["engine/core/src/zip.cpp"],
+    "tools/fuzz/collab_fuzz.cpp": ["engine/collab/src/host.cpp"],  # Studio collaboration protocol (ADR-2616)
     # Coverage-guided libFuzzer targets built by tools/fuzz/libfuzzer.sh (ADR-2497).
     "tools/fuzz/libfuzzer/gltf_libfuzzer.cpp": ["engine/assets/src/importers.cpp"],
     "tools/fuzz/libfuzzer/ktx2_libfuzzer.cpp": ["engine/render/src/ktx2_image.cpp"],

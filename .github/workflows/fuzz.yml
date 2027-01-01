@@ -55,11 +55,11 @@ jobs:
       - name: Build the libraries the fuzzers link
         run: |
           tools/ci/retry.sh cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGAMUT_DEBUG_INFO=none \
-            -DGAMUT_MODULES=gameui,gameplay,anatomy,human,traffic,animation,groom -DGAMUT_BUILD_TESTS=OFF \
+            -DGAMUT_MODULES=gameui,gameplay,anatomy,human,traffic,animation,groom,collab -DGAMUT_BUILD_TESTS=OFF \
             -DGAMUT_BUILD_BENCHMARKS=OFF -DGAMUT_BUILD_SAMPLES=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           ccache -z
-          cmake --build build --parallel --target gamut_core gamut_gameui gamut_gameplay gamut_anatomy gamut_human gamut_traffic gamut_animation gamut_groom
+          cmake --build build --parallel --target gamut_core gamut_gameui gamut_gameplay gamut_anatomy gamut_human gamut_traffic gamut_animation gamut_groom gamut_collab
           ccache -s
       - name: Save compiler cache
         if: github.event_name != 'pull_request'

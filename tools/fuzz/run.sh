@@ -104,6 +104,18 @@ else
     skip alembic_fuzz "gamut_groom not built in $dev"
 fi
 
+# collab_fuzz (ADR-2616) links gamut_collab and its dependencies from build/dev
+# (cmake --build build/dev --target gamut_collab); the collaboration module is recompiled here
+# with the sanitizers. The seeds are recorded from a session it runs itself.
+if [[ -f "$dev/engine/collab/libgamut_collab.a" ]]; then
+    compile collab_fuzz "${flags[@]}" "${includes[@]}" -I"$dev/engine/core/include" \
+        "$root/tools/fuzz/collab_fuzz.cpp" "$root"/engine/collab/src/{merge,protocol,host,client,session}.cpp \
+        -Wl,--start-group "$dev"/engine/*/lib*.a "$dev"/lib*.a -Wl,--end-group -ldl -lpthread &&
+        fuzz collab_fuzz "$out/collab_fuzz" "$iters" "$seed"
+else
+    skip collab_fuzz "gamut_collab not built in $dev"
+fi
+
 if (( ${#skipped[@]} )) && [[ ${GAMUT_FUZZ_REQUIRE_ALL:-0} == 1 ]]; then
     failed+=("${skipped[@]/%/ (not built)}")
 fi
