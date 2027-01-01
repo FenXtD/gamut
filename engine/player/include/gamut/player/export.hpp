@@ -137,14 +137,18 @@ inline constexpr std::string_view kDlcFolder = "dlc";
 struct MountedLayer {
     fs::Path file;
     pack::LayerInfo info;
-    bool skipped{false}; // a patch for another game pack
+    bool skipped{false}; // a patch for another game pack, or whose parent patch is missing (ADR-2516)
 };
 // pack::write_layer for exported games: a DLC layer leaves the game's asset index alone and
 // carries its new asset records as `.gamut/assets.index.d/<name>.json` instead, which
 // AssetDatabase::open_packaged merges. `gamut pack patch|dlc` uses this.
 [[nodiscard]] Result<pack::LayerStats> write_game_layer(const pack::Pack& base, const pack::Pack& target, pack::LayerKind kind,
                                                         std::string_view name, const fs::Path& out,
-                                                        const pack::WriteOptions& options = {});
+                                                        const pack::WriteOptions& options = {},
+                                                        const pack::Pack* after = nullptr); // ADR-2516 parent patch
+// Patches mount in chain order (ADR-2516): one made from the game pack alone first, in file-name
+// order, then each patch whose `parent` is already mounted; a patch whose parent is missing or
+// skipped is skipped too. DLC mounts before every patch.
 // Patches hold `game` as the base their delta entries decode against (ADR-2507); the reference
 // overload does not own it, so the caller keeps it alive while the layers are mounted.
 [[nodiscard]] Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, std::shared_ptr<const pack::Pack> game,

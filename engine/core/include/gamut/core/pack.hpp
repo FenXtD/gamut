@@ -173,6 +173,9 @@ struct LayerInfo {
     std::string name;                 // free text, e.g. "1.0.1" or "Desert Expansion"
     std::string base;                 // patch: content_id() of the game pack it applies to
     std::vector<std::string> removed; // patch: entries of the base that no longer exist
+    // Patch chains (ADR-2516): content_id() of the patch this one was made on top of; empty =
+    // made from the game pack alone. Players mount a chained patch only after its parent.
+    std::string parent;
 };
 
 // Identity of a pack's contents: BLAKE2b-256 (hex) over every entry's path, size, codec and
@@ -192,9 +195,14 @@ struct LayerStats {
 // target changes or removes any base entry. The layer is signed when `options` has a key.
 // `extras.skip` entries are left out of the comparison (generated files the caller merges
 // itself), `extras.add` entries are written as given.
+// Patch chains (ADR-2516): with `extras.after` (an earlier patch of the same `base`), the new
+// patch is made against base + that patch: entries the earlier patch adds or changes compare
+// against its bytes and are stored whole, the rest as deltas against `base` as usual, and its
+// removals count as gone. The manifest names the earlier patch as `parent`.
 struct LayerExtras {
     std::vector<std::string> skip;
     std::vector<std::pair<std::string, std::string>> add;
+    const Pack* after{nullptr};
 };
 [[nodiscard]] Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind kind, std::string_view name,
                                              const fs::Path& out, const WriteOptions& options = {},

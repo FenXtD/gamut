@@ -472,6 +472,76 @@ TEST_CASE("pack layers: a patch replaces, adds and removes entries of the game p
     CHECK_FALSE(fs::is_mounted(game));
 }
 
+TEST_CASE("pack layers: a patch made on top of an earlier patch holds only what changed since it (ADR-2516)") {
+    TempDir dir("gamut_pack_chain");
+    const auto make = [&](const char* name, std::vector<std::pair<std::string, std::string>> files) {
+        pack::PackWriter w;
+        for (const auto& [p, t] : files) REQUIRE(w.add_text(p, t));
+        REQUIRE(w.write(dir.path / name));
+        auto pk = pack::Pack::open(dir.path / name);
+        REQUIRE(pk.ok());
+        return std::move(pk).value();
+    };
+    std::string big(64 * 1024, ' '); // varied bytes that compress poorly alone, so a delta pays
+    std::uint64_t x = 0x2545f4914f6cdd1dull;
+    for (char& c : big) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        c = static_cast<char>('a' + x % 26);
+    }
+    auto v1 = make("game.vpak", {{"gamut.project", "v1"}, {"a.txt", "A"}, {"old.txt", "OLD"}, {"big.bin", big}, {"gone2.txt", "G"}});
+    auto v2 = make("v2.vpak", {{"gamut.project", "v2"}, {"a.txt", "A"}, {"b.txt", "B"}, {"big.bin", big}, {"gone2.txt", "G"}});
+    auto v3 = make("v3.vpak", {{"gamut.project", "v3"}, {"a.txt", "A2"}, {"b.txt", "B"}, {"big.bin", big + "!"}, {"c.txt", "C"}, {"old.txt", "BACK"}});
+    REQUIRE(pack::write_layer(*v1, *v2, pack::LayerKind::Patch, "1.0.1", dir.path / "p1.vpak"));
+    auto p1 = pack::Pack::open(dir.path / "p1.vpak");
+    REQUIRE(p1.ok());
+
+    pack::LayerExtras chain;
+    chain.after = p1->get();
+    auto st = pack::write_layer(*v1, *v3, pack::LayerKind::Patch, "1.0.2", dir.path / "p2.vpak", {}, chain);
+    REQUIRE_MESSAGE(st.ok(), (st.ok() ? "" : st.error().message));
+    CHECK(st->changed == 3);   // gamut.project (from p1), a.txt and big.bin (from the game pack)
+    CHECK(st->added == 2);     // c.txt, and old.txt, which p1 removed
+    CHECK(st->removed == 1);   // gone2.txt
+    CHECK(st->unchanged == 1); // b.txt: p1 already added it
+    CHECK(st->write.delta_entries >= 1); // big.bin against the game pack
+    auto p2 = pack::Pack::open(dir.path / "p2.vpak");
+    REQUIRE(p2.ok());
+    CHECK((*p2)->find("big.bin")->codec == pack::Codec::ZstdDelta);
+    CHECK((*p2)->find("gamut.project")->codec != pack::Codec::ZstdDelta); // p1's bytes: stored whole
+    CHECK_FALSE((*p2)->contains("b.txt"));
+    auto info = pack::read_layer(**p2);
+    REQUIRE(info.ok());
+    REQUIRE(info->has_value());
+    CHECK((*info)->base == pack::content_id(*v1));
+    CHECK((*info)->parent == pack::content_id(**p1));
+    CHECK((*info)->removed == std::vector<std::string>{"gone2.txt"});
+    auto p1info = pack::read_layer(**p1);
+    REQUIRE(p1info.ok());
+    CHECK((*p1info)->parent.empty());
+
+    // Game + p1 + p2 reads exactly as v3.
+    const fs::Path game = dir.path / "game";
+    fs::mount(game, v1);
+    fs::mount_layer(game, *p1, (*p1info)->removed);
+    (*p2)->set_delta_base(v1);
+    fs::mount_layer(game, *p2, (*info)->removed);
+    CHECK(fs::list_files(game) == std::vector<std::string>{"a.txt", "b.txt", "big.bin", "c.txt", "gamut.project", "old.txt"});
+    for (const pack::EntryInfo& e : v3->entries()) CHECK(*fs::read_binary(game / e.path) == *v3->read(e.path));
+    fs::unmount(game);
+
+    // Only a patch of the same game pack can be the parent.
+    auto dlc = make("dlc.vpak", {{"x.txt", "X"}});
+    pack::LayerExtras bad;
+    bad.after = dlc.get();
+    CHECK(pack::write_layer(*v1, *v3, pack::LayerKind::Patch, "bad", dir.path / "bad.vpak", {}, bad).error().message.find("not a patch") != std::string::npos);
+    REQUIRE(pack::write_layer(*v2, *v3, pack::LayerKind::Patch, "other", dir.path / "other.vpak"));
+    auto other = pack::Pack::open(dir.path / "other.vpak");
+    REQUIRE(other.ok());
+    bad.after = other->get();
+    CHECK(pack::write_layer(*v1, *v3, pack::LayerKind::Patch, "bad", dir.path / "bad.vpak", {}, bad).error().message.find("different game pack") != std::string::npos);
+    CHECK_FALSE(pack::write_layer(*v1, *v3, pack::LayerKind::Dlc, "bad", dir.path / "bad.vpak", {}, chain).ok());
+}
+
 TEST_CASE("pack layers: a changed entry ships as a delta against the game pack (ADR-2507)") {
     TempDir dir("gamut_pack_delta");
     // 256 KiB of varied bytes that compress poorly alone, then the same file with a few edits.

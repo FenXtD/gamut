@@ -874,8 +874,10 @@ Result<pack::OpenOptions> pack_open_options(const fs::Path& game_dir, std::strin
 }
 
 Result<pack::LayerStats> write_game_layer(const pack::Pack& base, const pack::Pack& target, pack::LayerKind kind,
-                                          std::string_view name, const fs::Path& out, const pack::WriteOptions& options) {
+                                          std::string_view name, const fs::Path& out, const pack::WriteOptions& options,
+                                          const pack::Pack* after) {
     pack::LayerExtras extras;
+    extras.after = after;
     if (kind == pack::LayerKind::Dlc) {
         constexpr std::string_view kIndex = ".gamut/assets.index.json";
         const auto load = [&](const pack::Pack& p) -> Result<json::Value> {
@@ -917,6 +919,17 @@ Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, st
                                                     const pack::OpenOptions& options) {
     std::vector<MountedLayer> out;
     const std::string game_id = pack::content_id(*game);
+    struct Pending {
+        MountedLayer layer;
+        std::shared_ptr<pack::Pack> pack;
+        std::string id;
+    };
+    std::vector<Pending> patches; // ADR-2516: mounted below in chain order
+    const auto mount = [&](MountedLayer& m, std::shared_ptr<pack::Pack> pk) {
+        // Changed entries may be deltas against the game pack (ADR-2507).
+        pk->set_delta_base(game);
+        fs::mount_layer(game_dir, std::move(pk), m.info.removed);
+    };
     for (const std::string_view folder : {kDlcFolder, kPatchFolder}) {
         const fs::Path dir = game_dir / std::string(folder);
         std::error_code ec;
@@ -940,13 +953,36 @@ Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, st
             if (m.info.kind == pack::LayerKind::Patch && m.info.base != game_id) {
                 GAMUT_LOG_WARN("player", "skipping patch {}: it was made for a different game.vpak", f.filename().string());
                 m.skipped = true;
+            } else if (m.info.kind == pack::LayerKind::Patch) {
+                std::string id = pack::content_id(**pk);
+                patches.push_back({std::move(m), std::move(pk).value(), std::move(id)});
+                continue;
             } else {
-                // Changed entries may be deltas against the game pack (ADR-2507).
-                pk.value()->set_delta_base(game);
-                fs::mount_layer(game_dir, std::move(pk).value(), m.info.removed);
+                mount(m, std::move(pk).value());
             }
             out.push_back(std::move(m));
         }
+    }
+    // Chain order: a patch mounts once its parent has (roots first, each pass in file-name order).
+    std::set<std::string> mounted;
+    std::vector<bool> done(patches.size(), false);
+    for (bool progress = true; progress;) {
+        progress = false;
+        for (std::size_t i = 0; i < patches.size(); ++i) {
+            Pending& p = patches[i];
+            if (done[i] || !(p.layer.info.parent.empty() || mounted.contains(p.layer.info.parent))) continue;
+            mount(p.layer, std::move(p.pack));
+            mounted.insert(p.id);
+            out.push_back(std::move(p.layer));
+            done[i] = progress = true;
+        }
+    }
+    for (std::size_t i = 0; i < patches.size(); ++i) {
+        if (done[i]) continue;
+        GAMUT_LOG_WARN("player", "skipping patch {}: it needs the patch it was made on top of, which is not installed",
+                       patches[i].layer.file.filename().string());
+        patches[i].layer.skipped = true;
+        out.push_back(std::move(patches[i].layer));
     }
     return out;
 }

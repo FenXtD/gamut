@@ -15,6 +15,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <set>
 #include <thread>
 
 namespace gamut::pack {
@@ -611,6 +612,8 @@ Result<std::optional<LayerInfo>> read_layer(const Pack& pack) {
     info.name = (*doc)["name"].as_string_or("");
     info.base = (*doc)["base"].as_string_or("");
     if (info.kind == LayerKind::Patch && info.base.size() != 64) return bad("names no base pack");
+    info.parent = (*doc)["parent"].as_string_or("");
+    if (!info.parent.empty() && (info.kind != LayerKind::Patch || info.parent.size() != 64)) return bad("names an invalid parent patch");
     if (const json::Value& r = (*doc)["removed"]; r.is_array()) {
         for (const json::Value& v : r.as_array()) {
             if (!v.is_string()) return bad("lists a removed entry that is not a string");
@@ -630,15 +633,35 @@ Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind k
     const auto skipped = [&](const std::string& p) {
         return p == kLayerManifest || std::find(extras.skip.begin(), extras.skip.end(), p) != extras.skip.end();
     };
+    // ADR-2516: with an earlier patch, the "before" state is base + that patch.
+    const Pack* after = extras.after;
+    std::set<std::string> after_removed;
+    if (after) {
+        if (kind != LayerKind::Patch) return make_error(ErrorCode::InvalidArgument, "only a patch can be made on top of another patch");
+        auto info = read_layer(*after);
+        if (!info) return std::move(info).error();
+        if (!*info || (*info)->kind != LayerKind::Patch)
+            return make_error(ErrorCode::InvalidArgument, std::format("'{}' is not a patch", after->file_path().string()));
+        if ((*info)->base != content_id(base))
+            return make_error(ErrorCode::InvalidArgument, std::format("'{}' was made for a different game pack than the base", after->file_path().string()));
+        after_removed.insert((*info)->removed.begin(), (*info)->removed.end());
+    }
+    // Which pack holds the old bytes of `path`, if any.
+    const auto before_pack = [&](const std::string& path) -> const Pack* {
+        if (after && path != kLayerManifest && after->contains(path)) return after;
+        if (after_removed.contains(path)) return nullptr;
+        return base.contains(path) ? &base : nullptr;
+    };
     for (const EntryInfo& e : target.entries()) {
         if (skipped(e.path)) continue;
-        const EntryInfo* old = base.find(e.path);
+        const Pack* from = before_pack(e.path);
+        const EntryInfo* old = from ? from->find(e.path) : nullptr;
         auto bytes = target.read(e.path);
         if (!bytes) return std::move(bytes).error();
         if (old) {
             bool same = old->size == e.size;
             if (same && !(old->codec == e.codec && old->digest == e.digest && old->hash == e.hash)) {
-                auto before = base.read(e.path);
+                auto before = from->read(e.path);
                 if (!before) return std::move(before).error();
                 same = *before == *bytes;
             }
@@ -652,7 +675,8 @@ Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind k
         } else {
             ++st.added;
         }
-        if (old && options.delta) {
+        // Deltas decode against the game pack only, so entries an earlier patch holds are stored whole.
+        if (old && options.delta && from == &base) {
             auto before = base.read(e.path);
             if (!before) return std::move(before).error();
             if (auto a = w.add_delta(e.path, *bytes, *before); !a) return std::move(a).error();
@@ -661,13 +685,20 @@ Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind k
         }
     }
     json::Value removed = json::Value::array();
-    for (const EntryInfo& e : base.entries()) {
-        if (skipped(e.path) || target.contains(e.path)) continue;
-        if (kind == LayerKind::Dlc)
-            return make_error(ErrorCode::InvalidArgument, std::format("DLC cannot remove '{}' from the game pack; make a patch", e.path));
-        removed.as_array().push_back(e.path);
-        ++st.removed;
-    }
+    std::set<std::string> gone;
+    const auto remove_missing = [&](const Pack& from) -> Status {
+        for (const EntryInfo& e : from.entries()) {
+            if (skipped(e.path) || target.contains(e.path) || before_pack(e.path) != &from || !gone.insert(e.path).second) continue;
+            if (kind == LayerKind::Dlc)
+                return make_error(ErrorCode::InvalidArgument, std::format("DLC cannot remove '{}' from the game pack; make a patch", e.path));
+            removed.as_array().push_back(e.path);
+            ++st.removed;
+        }
+        return {};
+    };
+    if (auto r = remove_missing(base); !r) return std::move(r).error();
+    if (after)
+        if (auto r = remove_missing(*after); !r) return std::move(r).error();
     std::sort(removed.as_array().begin(), removed.as_array().end(),
               [](const json::Value& a, const json::Value& b) { return a.as_string_or("") < b.as_string_or(""); });
     json::Value manifest = json::Value::object();
@@ -675,6 +706,7 @@ Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind k
     manifest.set("name", std::string(name));
     if (kind == LayerKind::Patch) {
         manifest.set("base", content_id(base));
+        if (after) manifest.set("parent", content_id(*after));
         manifest.set("removed", std::move(removed));
     }
     for (const auto& [path, text] : extras.add)

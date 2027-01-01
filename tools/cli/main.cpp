@@ -3684,6 +3684,7 @@ int cmd_pack(const std::vector<std::string>& a) {
         .positional("pack", "pack file (verify, list; patch, dlc: the new game.vpak)")
         .option("out", "keygen: key file to create (must not exist); patch, dlc: layer pack to write", "")
         .option("base", "patch, dlc: the game.vpak players already have; verify: the game pack a delta patch applies to", "")
+        .option("after", "patch: an earlier patch of --base that players already have; the new patch holds only what changed since it and mounts after it (ADR-2516)", "")
         .option("name", "patch, dlc: name shown when the player mounts it (default: the output file name)", "")
         .option("sign-key", "patch, dlc: sign the layer with this key file (a signed game needs signed layers)", "")
         .option("key", "verify: required signer public key (hex)", "")
@@ -3711,6 +3712,13 @@ int cmd_pack(const std::vector<std::string>& a) {
         auto target = pack::Pack::open(p.get("pack"));
         if (!target) return error(target.error().message);
         if (auto layer = pack::read_layer(**base); !layer || *layer) return error("--base must be a game pack, not a patch or DLC");
+        std::shared_ptr<pack::Pack> after;
+        if (!p.get("after").empty()) {
+            if (action != "patch") return error("--after applies to patches only");
+            auto opened = pack::Pack::open(p.get("after"));
+            if (!opened) return error(opened.error().message);
+            after = std::move(opened).value();
+        }
         pack::WriteOptions wo;
         wo.delta = !p.has("no-delta");
         std::optional<pack::SigningKey> key;
@@ -3722,12 +3730,13 @@ int cmd_pack(const std::vector<std::string>& a) {
         }
         const fs::Path out = p.get("out");
         const std::string name = p.get("name").empty() ? out.stem().string() : p.get("name");
-        auto st = player::write_game_layer(**base, **target, action == "dlc" ? pack::LayerKind::Dlc : pack::LayerKind::Patch, name, out, wo);
+        auto st = player::write_game_layer(**base, **target, action == "dlc" ? pack::LayerKind::Dlc : pack::LayerKind::Patch, name, out, wo, after.get());
         if (!st) return error(st.error().message);
         std::printf("wrote %s %s: %zu added, %zu changed (%zu as deltas), %zu removed, %zu unchanged; %llu bytes stored%s\n", action.c_str(),
                     out.string().c_str(), st->added, st->changed, st->write.delta_entries, st->removed, st->unchanged,
                     static_cast<unsigned long long>(st->write.stored_bytes), key ? ", signed" : "");
-        std::printf("ship it as game/%s/%s\n", action == "dlc" ? "dlc" : "patches", out.filename().string().c_str());
+        std::printf("ship it as game/%s/%s%s\n", action == "dlc" ? "dlc" : "patches", out.filename().string().c_str(),
+                    after ? " beside the patch it follows" : "");
         return 0;
     }
     if (action != "verify" && action != "list") return error("unknown pack action '" + action + "' (keygen, verify, list, patch, dlc)");

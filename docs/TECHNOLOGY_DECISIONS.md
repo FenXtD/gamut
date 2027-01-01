@@ -20475,3 +20475,31 @@ The `gamut_export_tests` case "validate: canvases name style sheets that load…
 **Alternatives considered.** Keeping the wait but ignoring known-flaky lanes would still cost up to two hours of waiting. Dropping tests from the release entirely would leave the packaged optimised build untested.
 
 **Consequences.** A release takes one build plus the suites without GPU, about an hour. The GPU suites run only on CI's builds of the commit, not on the packaged RelWithDebInfo binaries.
+
+### ADR-2516: Patch-on-patch chains
+
+**Status.** Accepted.
+
+**Context.** Patches (ADR-2451, ADR-2507) were always made from the original `game.vpak`, so each one was cumulative and grew with every update. The engine audit's deploy gap and KNOWN_LIMITATIONS both named "no patch-on-patch chains". Unity's Addressables content updates and Unreal's patch chunks let a patch build on the previous one.
+
+**Decision.** A patch's layer manifest gains an optional `parent`: the `content_id` of the patch it was made on top of.
+- Writing: `pack::LayerExtras::after` (CLI `gamut pack patch --after PATCH`) makes `write_layer` compare the target against base + that patch. An entry the earlier patch holds is compared with its bytes. An entry the earlier patch removed counts as gone, and removals cover entries of both packs.
+- Deltas: they still decode against the game pack only. Entries the earlier patch holds are therefore stored whole, and the rest stay deltas against `base`.
+- Validation: the parent must be a patch of the same base, and DLC cannot chain.
+- Mounting: `player::mount_game_layers` mounts DLC first, then the patches. Root patches go first, in file-name order, then each patch once its parent has mounted. A patch whose parent is missing or skipped is itself skipped with a warning.
+- Cycles cannot occur, because a patch's `content_id` covers its manifest and hence its parent.
+
+**Evidence.** `tests/core/pack_tests.cpp` builds game + p1 + p2 and checks:
+- The stats for added, changed, removed and unchanged entries.
+- That an entry p1 removed and v3 brings back counts as added.
+- That p1's bytes are stored whole, while an entry from the game pack is a delta.
+- That the mounted result reads exactly as v3.
+- The errors for a parent that is not a patch, comes from another game pack, or is a DLC.
+
+`tests/export/export_tests.cpp` puts a chained patch whose file name sorts before its parent into a signed exported game. It checks that the chained patch mounts after its parent, and that an orphan chained patch is skipped.
+
+**Alternatives considered.**
+- Deltas against the earlier patch's bytes would need a delta base that resolves paths through the whole layer stack. That is deferred.
+- Ordering patches by file name alone would depend on players keeping the names.
+
+**Consequences.** Players from before this change ignore `parent` and mount in file-name order, so ship chained patches with names that sort after their parents. There is still no update delivery service.

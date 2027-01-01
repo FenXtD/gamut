@@ -436,6 +436,49 @@ TEST_CASE("export: patches and DLC layer over a shipped game.vpak (ADR-2451)") {
     CHECK((*db)->find_path("textures/logo.png") != nullptr);
     fs::unmount(game);
 
+    // ADR-2516: a patch made on top of 1.0.1 mounts after it even though its file sorts first;
+    // one made on top of a patch players do not have is skipped.
+    {
+        pack::PackWriter w3;
+        for (const pack::EntryInfo& e : (*v2pack)->entries()) {
+            auto bytes = (*v2pack)->read(e.path);
+            REQUIRE(bytes.ok());
+            REQUIRE(w3.add(e.path, *bytes));
+        }
+        REQUIRE(w3.add_text("chain.txt", "after 1.0.1"));
+        REQUIRE(w3.write(tmp.path / "v3.vpak", wo));
+        auto v3 = pack::Pack::open(tmp.path / "v3.vpak", *po);
+        REQUIRE(v3.ok());
+        auto p1 = pack::Pack::open(game / "patches" / "001.vpak", *po);
+        REQUIRE(p1.ok());
+        auto chained = player::write_game_layer(**base, **v3, pack::LayerKind::Patch, "1.0.2", game / "patches" / "000_next.vpak", wo, p1->get());
+        REQUIRE_MESSAGE(chained.ok(), (chained.ok() ? "" : chained.error().message));
+        CHECK(chained->added == 1);
+        REQUIRE(player::write_game_layer(**base, **dlcpack, pack::LayerKind::Patch, "loose", tmp.path / "loose.vpak", wo).ok());
+        auto loose = pack::Pack::open(tmp.path / "loose.vpak", *po);
+        REQUIRE(loose.ok());
+        REQUIRE(player::write_game_layer(**base, **v3, pack::LayerKind::Patch, "orphan", game / "patches" / "004_orphan.vpak", wo, loose->get()).ok());
+
+        fs::mount(game, *base);
+        auto chain = player::mount_game_layers(game, **base, *po);
+        REQUIRE_MESSAGE(chain.ok(), (chain.ok() ? "" : chain.error().message));
+        REQUIRE(chain->size() == 5);
+        CHECK((*chain)[0].info.name == "Banner");
+        CHECK((*chain)[1].skipped); // the stale patch
+        CHECK((*chain)[2].info.name == "1.0.1");
+        CHECK((*chain)[3].info.name == "1.0.2");
+        CHECK_FALSE((*chain)[3].skipped);
+        CHECK((*chain)[4].info.name == "orphan");
+        CHECK((*chain)[4].skipped);
+        CHECK(fs::read_text(game / "chain.txt").value() == "after 1.0.1");
+        auto proj2 = project::Project::open(game);
+        REQUIRE(proj2.ok());
+        CHECK(proj2->settings().name == "Export Test 2");
+        fs::unmount(game);
+        std::filesystem::remove(game / "patches" / "000_next.vpak");
+        std::filesystem::remove(game / "patches" / "004_orphan.vpak");
+    }
+
     // A signed game refuses unsigned layers; a plain pack in patches/ is an error.
     REQUIRE(pack::write_layer(**base, **v2pack, pack::LayerKind::Patch, "unsigned", game / "patches" / "002.vpak").ok());
     fs::mount(game, *base);
