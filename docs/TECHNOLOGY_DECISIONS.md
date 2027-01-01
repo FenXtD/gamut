@@ -20806,3 +20806,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Making the queue write the `.meta` only after it finishes would keep the watcher quiet, but a crash mid-import would lose the new settings, and ADR-2523 relies on the `.meta` to restore the old ones on failure. Sending every stale asset the watcher finds through the queue would also cover external edits, but it changes when hot-reloaded assets appear in a running game preview. That belongs with the remaining in-place imports under X3.
 
 **Consequences.** External edits to sources that are not queued (and skeleton and sprite-sheet migrations) are still imported on the main thread; X3 keeps them, and preview compression, as remaining work.
+
+### ADR-2609: The model import dialog reads its summary on a worker
+
+**Status.** Accepted.
+
+**Context.** The Model Import Settings dialog shows what the current import produced (meshes, triangles, LODs, clips, size, cooked size) and derives the Clips section from it. It built that summary on the main thread with `AssetDatabase::load_model`, which imports a stale model before loading it. After Apply queued a re-import (ADR-0575) the summary was dropped and rebuilt on the next frame, so the dialog cooked the model a second time on the main thread while the queue cooked it on a worker. Even an up-to-date character froze the window while its cooked file was read and decompressed.
+
+**Decision.** `Editor::summarize_model` takes any `AssetDatabase`, and the dialog runs it through `std::async` with a private database on the project, as the import queue's workers do. The dialog starts no read while a settings re-import or a queue item for the model is pending (reading would cook it a second time), shows "Waiting for the import..." or "Reading the imported model..." meanwhile, and keeps the settings disabled until the summary arrives, because the clip list needs the file's clips. A job whose dialog was closed, reopened on another model or whose project was closed is kept aside until it finishes and its result is dropped. Without an import queue (tests and tools), the summary is read in place as before.
+
+**Evidence.** The Studio test "the dialog reads its summary on a worker, after a queued import" checks that the summary is not there on the frame that opened the dialog and arrives from the worker. With the queue paused behind a queued scale change, it checks that the dialog starts no read and that nothing cooked the model. After the import, it checks that the summary shows the doubled height. Closing the project during a read leaves no summary on the next dialog. The existing model import dialog tests (ADR-0574, ADR-0575, ADR-0576) pass unchanged.
+
+**Alternatives considered.** Caching the summary in the cooked file's header would make it instant, but it changes the cooked format and its version for a dialog. Reading it on the import queue's worker would serialise it behind long imports of other assets.
+
+**Consequences.** Opening the dialog on a large character no longer stalls Studio. The summary appears a moment after the dialog opens. A model changed outside Studio is still imported by the asset watcher on the main thread (X3).

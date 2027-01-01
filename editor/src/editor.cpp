@@ -408,6 +408,8 @@ void Editor::close_project() {
     model_settings_results_.clear();
     import_model_waiting_ = false;
     import_model_error_.clear();
+    import_model_summary_.reset();
+    if (import_model_summary_job_.valid()) retired_summary_jobs_.push_back(std::move(import_model_summary_job_));
     unload_plugins();
     plugin_manifests_.clear();
     plugin_watcher_.reset();

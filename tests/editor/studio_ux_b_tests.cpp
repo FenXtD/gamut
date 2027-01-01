@@ -2415,6 +2415,69 @@ TEST_CASE("studio imports: frames keep running while a batch of BC7 textures coo
     CHECK(worst < total / 4.0);
 }
 
+TEST_CASE("studio model import settings: the dialog reads its summary on a worker, after a queued import (ADR-2609)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "SummaryJob", "SummaryJob", "3d").ok());
+    h.frames(2);
+    const sfs::path src = h.dir / "column.gltf";
+    REQUIRE(assets::export_gltf(test::make_skinned_column(), src).ok());
+    const auto r = h.ed->import_files({src});
+    REQUIRE(r.added.size() == 1);
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    auto* q = h.ed->import_queue();
+    REQUIRE(q);
+    const Uuid model = h.ed->assets()->find_path(r.added[0])->uuid;
+
+    const auto settle = [&] {
+        for (int i = 0; i < 600 && (h.ed->model_import_summary_loading() || !h.ed->model_import_dialog_summary()); ++i) {
+            h.frames(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    };
+    // Opened on an up-to-date model: the summary comes from the worker and the dialog shows it.
+    REQUIRE(h.ed->open_model_import_settings(model));
+    h.frames(1);
+    CHECK_FALSE(h.ed->model_import_dialog_summary()); // not read on the frame that opened it
+    settle();
+    REQUIRE(h.ed->model_import_dialog_summary());
+    CHECK(h.ed->model_import_dialog_summary()->meshes >= 1);
+    const float height = h.ed->model_import_dialog_summary()->size.y;
+    REQUIRE(height > 0.0f);
+
+    // A queued re-import: while it waits, the dialog starts no read (it would cook the model a
+    // second time on another thread), and the summary after it shows the new scale.
+    q->set_paused(true);
+    auto s = assets::ModelImportSettings::from_json(h.ed->assets()->find(model)->settings);
+    s.scale = 2.0f;
+    REQUIRE(h.ed->queue_model_import_settings(model, s).ok());
+    REQUIRE(h.ed->open_model_import_settings(model));
+    h.frames(3);
+    CHECK_FALSE(h.ed->model_import_summary_loading());
+    CHECK_FALSE(h.ed->model_import_dialog_summary());
+    CHECK(h.ed->assets()->is_up_to_date(model).ok());
+    CHECK_FALSE(*h.ed->assets()->is_up_to_date(model)); // nothing cooked it behind the paused queue
+    q->set_paused(false);
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    for (int i = 0; i < 20 && h.ed->model_settings_pending(model); ++i) REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    h.frames(2); // the dialog takes the result and closes
+    CHECK_FALSE(h.ed->model_import_settings_open());
+    REQUIRE(h.ed->open_model_import_settings(model));
+    settle();
+    REQUIRE(h.ed->model_import_dialog_summary());
+    CHECK(h.ed->model_import_dialog_summary()->size.y == doctest::Approx(height * 2.0f).epsilon(0.01));
+
+    // Closing the project while a read runs neither blocks nor applies its result to the next dialog.
+    REQUIRE(h.ed->open_model_import_settings(model));
+    h.frames(1);
+    REQUIRE(h.ed->create_project(h.dir / "SummaryJob2", "SummaryJob2", "3d").ok());
+    h.frames(2);
+    CHECK_FALSE(h.ed->model_import_settings_open());
+    CHECK_FALSE(h.ed->model_import_dialog_summary());
+}
+
 TEST_CASE("studio model import settings: changes apply to several models, each keeping its clips (ADR-0576)") {
     using editor::Editor;
     assets::ModelImportSettings original, edited, target;

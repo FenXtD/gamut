@@ -1229,6 +1229,12 @@ public:
         std::vector<float> clip_durations;   // their lengths in seconds
     };
     [[nodiscard]] Result<ModelImportSummary> model_import_summary(const Uuid& model);
+    // The same from any database on the project (the import dialog runs it on a worker thread
+    // with a private one, so loading a large model does not stall Studio's frame, ADR-2609).
+    [[nodiscard]] static Result<ModelImportSummary> summarize_model(assets::AssetDatabase& db, const Uuid& model);
+    // The dialog's summary job is running (tests wait on it).
+    [[nodiscard]] bool model_import_summary_loading() const { return import_model_summary_job_.valid(); }
+    [[nodiscard]] const std::optional<ModelImportSummary>& model_import_dialog_summary() const { return import_model_summary_; }
     // Clip list (ADR-0574). The clips the model file itself holds, worked out from what an import
     // with `applied` produced: clips the list does not name pass through, and the list names the
     // rest. duration < 0 when only cut ranges of a clip were imported, so its length is unknown.
@@ -4076,6 +4082,9 @@ private:
     Uuid import_model_; // "Model Import Settings" popup target
     assets::ModelImportSettings import_model_edit_;
     std::optional<ModelImportSummary> import_model_summary_;
+    std::future<Result<ModelImportSummary>> import_model_summary_job_; // summarize_model off the main thread
+    std::vector<std::future<Result<ModelImportSummary>>> retired_summary_jobs_; // dialog closed while running
+    void poll_model_import_summary();
     std::vector<FileClip> import_model_file_clips_;
     bool import_model_waiting_{false};
     std::string import_model_error_; // why the last Apply failed, shown in the dialog

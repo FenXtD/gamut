@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <future>
+#include <chrono>
 #include <cstdio>
 #include <optional>
 #include <set>
@@ -279,10 +281,14 @@ std::optional<Editor::ModelSettingsResult> Editor::take_model_settings_result(co
 
 Result<Editor::ModelImportSummary> Editor::model_import_summary(const Uuid& model) {
     if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
-    const assets::AssetRecord* rec = db_->find(model);
+    return summarize_model(*db_, model);
+}
+
+Result<Editor::ModelImportSummary> Editor::summarize_model(assets::AssetDatabase& db, const Uuid& model) {
+    const assets::AssetRecord* rec = db.find(model);
     if (!rec || rec->kind != assets::AssetKind::Model)
         return make_error(ErrorCode::NotFound, "model asset " + model.to_string() + " not found");
-    auto m = db_->load_model(model, {});
+    auto m = db.load_model(model, {});
     if (!m) return std::move(m).error();
     ModelImportSummary s;
     s.meshes = m->meshes.size();
@@ -337,9 +343,41 @@ Result<Editor::ModelImportSummary> Editor::model_import_summary(const Uuid& mode
             for (const auto& v : m->meshes[mi].data.vertices) box.expand(v.position);
     if (box.min.x <= box.max.x) s.size = box.max - box.min;
     std::error_code ec;
-    const auto bytes = std::filesystem::file_size(db_->cooked_path(model), ec);
+    const auto bytes = std::filesystem::file_size(db.cooked_path(model), ec);
     s.cooked_bytes = ec ? 0 : bytes;
     return s;
+}
+
+void Editor::poll_model_import_summary() {
+    std::erase_if(retired_summary_jobs_, [](auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    if (import_model_summary_ || import_model_.is_nil() || !db_) return;
+    const auto finish = [&](Result<ModelImportSummary> r) {
+        import_model_summary_ = r ? std::move(*r) : ModelImportSummary{};
+        if (const auto* rec = db_->find(import_model_)) {
+            const auto applied = assets::ModelImportSettings::from_json(rec->settings);
+            import_model_file_clips_ = model_file_clips(*import_model_summary_, applied.clips);
+        }
+    };
+    if (import_model_summary_job_.valid()) {
+        if (import_model_summary_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        finish(import_model_summary_job_.get());
+        return;
+    }
+    // Without a queue (tests, packaged tools) the summary is read here, as before.
+    if (!imports_ || !project_) {
+        finish(model_import_summary(import_model_));
+        return;
+    }
+    // A queued or running import of the model cooks it on a worker: reading it now would cook it
+    // a second time (ADR-2608), so the summary waits for that import's result.
+    if (import_model_waiting_ || import_pending_in_queue(import_model_)) return;
+    // Loading a cooked character (and importing it, when its source changed outside Studio) takes
+    // seconds; a private database on a worker keeps Studio's frames going meanwhile (ADR-2609).
+    import_model_summary_job_ = std::async(std::launch::async, [root = project_->root(), id = import_model_]() -> Result<ModelImportSummary> {
+        auto db = assets::AssetDatabase::open(root);
+        if (!db) return std::move(db).error();
+        return summarize_model(**db, id);
+    });
 }
 
 std::vector<Editor::FileClip> Editor::model_file_clips(const ModelImportSummary& imported,
@@ -428,6 +466,7 @@ bool Editor::open_model_import_settings(const Uuid& model) {
     import_model_original_ = import_model_edit_;
     import_model_also_.clear();
     import_model_summary_.reset();
+    if (import_model_summary_job_.valid()) retired_summary_jobs_.push_back(std::move(import_model_summary_job_));
     import_model_waiting_ = model_settings_pending(model);
     return true;
 }
@@ -458,13 +497,11 @@ void Editor::draw_model_import_settings() {
         }
         ImGui::Separator();
     }
+    poll_model_import_summary();
     if (!import_model_summary_) {
-        if (auto s = model_import_summary(import_model_); s) import_model_summary_ = *s;
-        else import_model_summary_ = ModelImportSummary{};
-        const auto applied = assets::ModelImportSettings::from_json(rec->settings);
-        import_model_file_clips_ = model_file_clips(*import_model_summary_, applied.clips);
-    }
-    {
+        ImGui::TextDisabled(import_model_waiting_ || import_pending_in_queue(import_model_) ? "Waiting for the import..."
+                                                                                           : "Reading the imported model...");
+    } else {
         const ModelImportSummary& s = *import_model_summary_;
         ImGui::TextDisabled("Imported: %zu meshes, %zu triangles, %zu LODs, %zu textures, %zu clips", s.meshes, s.triangles,
                             s.lod_levels, s.textures, s.animations);
@@ -497,7 +534,8 @@ void Editor::draw_model_import_settings() {
     } else if (!import_model_error_.empty()) {
         ImGui::TextColored(ui::tokens::kWarning, "Not applied: %s", import_model_error_.c_str());
     }
-    ImGui::BeginDisabled(import_model_waiting_);
+    // Clip and skeleton edits need the file's clips from the summary.
+    ImGui::BeginDisabled(import_model_waiting_ || !import_model_summary_);
     ImGui::SeparatorText("Geometry");
     ImGui::InputFloat("Scale", &e.scale, 0.0f, 0.0f, "%.4g");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Multiplies the whole model. 0.01 turns centimetres into metres");
@@ -622,6 +660,7 @@ void Editor::draw_model_import_settings() {
     const auto close = [&] {
         import_model_ = {};
         import_model_summary_.reset();
+        if (import_model_summary_job_.valid()) retired_summary_jobs_.push_back(std::move(import_model_summary_job_));
         import_model_waiting_ = false;
         import_model_error_.clear();
         ImGui::CloseCurrentPopup();
