@@ -65,3 +65,19 @@ TEST_CASE("gltf import: a .glb at an unaligned address imports like an aligned o
         for (std::size_t i = 0; i < ref->meshes.size(); ++i) CHECK(moved->meshes[i].data.indices == ref->meshes[i].data.indices);
     }
 }
+
+TEST_CASE("gltf import: a data URI buffer cannot declare more bytes than it holds (ADR-2497)") {
+    // The glTF libFuzzer target grew the seed's byteLength to 10^96; cgltf allocated the declared
+    // size (saturated to 8 EiB) before decoding the base64 payload.
+    assets::ModelImportSettings settings;
+    settings.import_textures = false;
+    const auto good = seed("triangle.gltf");
+    for (const char* length : {"4096", "1000000", "18446744073709551615", "999999999999999999999999999999999999999999"}) {
+        CAPTURE(length);
+        const auto bad = replace(good, "\"byteLength\":104,\"uri\"", std::string("\"byteLength\":") + length + ",\"uri\"");
+        const auto r = assets::import_gltf_memory(bad, "triangle.gltf", settings);
+        REQUIRE_FALSE(r.ok());
+    }
+    // The seed's own byteLength, which its payload holds, still imports.
+    CHECK(assets::import_gltf_memory(good, "triangle.gltf", settings).ok());
+}

@@ -1885,6 +1885,26 @@ private:
 
 namespace {
 
+// cgltf decodes a base64 `data:` buffer into an allocation of the declared byteLength before it
+// looks at the payload, so a tiny data URI with a huge byteLength asked malloc for up to 8 EiB
+// (found by the glTF libFuzzer target, ADR-2497). A data URI can only hold 3 bytes per 4
+// characters, so a byteLength above that is rejected before any buffer is loaded.
+Result<void> check_data_uri_sizes(const cgltf_data& data) {
+    for (cgltf_size i = 0; i < data.buffers_count; ++i) {
+        const cgltf_buffer& b = data.buffers[i];
+        if (!b.uri || std::strncmp(b.uri, "data:", 5) != 0) continue;
+        const char* comma = std::strchr(b.uri, ',');
+        if (!comma) continue; // cgltf rejects it as unknown format
+        const std::uint64_t chars = std::strlen(comma + 1);
+        const std::uint64_t capacity = chars / 4 * 3 + (chars % 4) * 3 / 4;
+        if (b.size > capacity)
+            return make_error(ErrorCode::ParseError,
+                              std::format("buffer {}: byteLength {} is larger than its data URI holds ({} bytes)", i, b.size,
+                                          capacity));
+    }
+    return {};
+}
+
 Result<CookedModel> import_gltf_bytes(std::span<const std::uint8_t> bytes, const fs::Path& path,
                                       const ModelImportSettings& settings, ReadContext& ctx, ImportResult& res) {
     cgltf_options options{};
@@ -1895,6 +1915,8 @@ Result<CookedModel> import_gltf_bytes(std::span<const std::uint8_t> bytes, const
     cgltf_result r = cgltf_parse(&options, bytes.data(), bytes.size(), &guard.data);
     if (r != cgltf_result_success)
         return make_error(ErrorCode::ParseError, std::format("{}: {}", path.filename().string(), result_name(r)));
+    if (auto sized = check_data_uri_sizes(*guard.data); !sized)
+        return make_error(ErrorCode::ParseError, std::format("{}: {}", path.filename().string(), sized.error().message));
     const std::string path_s = path.string();
     r = cgltf_load_buffers(&options, guard.data, path_s.c_str());
     if (r != cgltf_result_success)
