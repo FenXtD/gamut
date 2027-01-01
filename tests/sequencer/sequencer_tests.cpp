@@ -692,3 +692,97 @@ TEST_CASE("sequencer curves: property tracks animate built-in and reflected comp
     CHECK_FALSE(read_property(s, lamp, "Light", "nope"));
     CHECK_FALSE(write_property(s, lamp, "Nope", "intensity", {}));
 }
+
+TEST_CASE("take recorder: reduce_keys keeps only the keys a straight line cannot reproduce (ADR-2509)") {
+    std::vector<Key<math::Vec3>> line, bend;
+    for (int i = 0; i <= 30; ++i) {
+        const float t = static_cast<float>(i) / 30.0f;
+        line.push_back({.time = t, .value = {t * 3.0f, 0, 0}});
+        bend.push_back({.time = t, .value = {t < 0.5f ? t : 0.5f, t < 0.5f ? 0.0f : t - 0.5f, 0}});
+    }
+    const auto l = reduce_keys(line, 0.001f);
+    REQUIRE(l.size() == 2); // a straight line: its ends
+    CHECK(l.front().time == 0.0f);
+    CHECK(l.back().time == doctest::Approx(1.0f));
+    const auto b = reduce_keys(bend, 0.001f);
+    CHECK(b.size() == 3); // the corner stays
+    CHECK(b[1].time == doctest::Approx(0.5f));
+    for (const auto& k : b) CHECK(k.interp == Interp::Linear);
+    // Still: one key. Every sample reproduced within tolerance.
+    std::vector<Key<math::Vec3>> still(10, Key<math::Vec3>{.time = 0, .value = {1, 2, 3}});
+    for (std::size_t i = 0; i < still.size(); ++i) still[i].time = static_cast<float>(i);
+    CHECK(reduce_keys(still, 0.001f).size() == 1);
+    CHECK(reduce_keys(std::vector<Key<math::Vec3>>{}, 0.001f).empty());
+    // A turn at constant speed reduces to its ends; the sampled path is reproduced within 0.1 degrees.
+    std::vector<Key<math::Quat>> spin;
+    for (int i = 0; i <= 20; ++i)
+        spin.push_back({.time = static_cast<float>(i) * 0.05f, .value = math::Quat::axis_angle({0, 1, 0}, static_cast<float>(i) * 0.05f)});
+    const auto sp = reduce_keys(spin, 0.1f);
+    CHECK(sp.size() == 2);
+    for (const auto& k : spin) {
+        const math::Quat q = *sample(sp, k.time);
+        const float d = std::abs(q.x * k.value.x + q.y * k.value.y + q.z * k.value.z + q.w * k.value.w);
+        CHECK(2.0f * std::acos(std::min(d, 1.0f)) * 180.0f / std::numbers::pi_v<float> < 0.1f);
+    }
+}
+
+TEST_CASE("take recorder: a recorded take plays the motion back (ADR-2509)") {
+    register_components();
+    Scene s;
+    const Entity mover = s.create("Mover");
+    const Entity lamp = s.create("Lamp");
+    auto& light = s.world().add<scene::LightComponent>(lamp);
+    TakeRecorder rec({.sample_rate = 30.0f});
+    REQUIRE(rec.add(s, mover).ok());
+    REQUIRE(rec.add_property(s, lamp, "Light", "intensity").ok());
+    CHECK_FALSE(rec.add_property(s, lamp, "Light", "nope").ok());
+    CHECK_FALSE(rec.add(s, Entity{}).ok());
+    // Two seconds at 60 frames per second: the mover goes 2 m along x, then climbs 1 m; the light fades in.
+    const auto pose_at = [](float t) { return t < 1.0f ? math::Vec3{2.0f * t, 0, 0} : math::Vec3{2, t - 1.0f, 0}; };
+    for (int f = 0; f <= 120; ++f) {
+        const float t = static_cast<float>(f) / 60.0f;
+        s.world().get<Transform>(mover)->position = pose_at(t);
+        s.world().get<Transform>(mover)->rotation = math::Quat::axis_angle({0, 1, 0}, t);
+        light.intensity = 5.0f * t;
+        rec.capture(s, t);
+    }
+    CHECK(rec.samples() == 61); // every other frame at 30 per second
+    const Sequence take = rec.finish(s, 2.0f);
+    CHECK(take.duration == doctest::Approx(2.0f));
+    REQUIRE(take.tracks.size() == 2);
+    const Track& tr = take.tracks[0];
+    CHECK(tr.type == TrackType::Transform);
+    CHECK(tr.target == "Mover");
+    CHECK(tr.position.size() == 3); // start, corner, end
+    CHECK(tr.rotation.size() == 2);
+    CHECK(tr.scale.size() == 1);
+    CHECK(take.tracks[1].type == TrackType::Property);
+    CHECK(take.tracks[1].values.size() == 2);
+
+    // It saves as a .vseq and plays back on a fresh scene.
+    auto parsed = Sequence::parse(json::stringify(take.to_json()), "take.vseq");
+    REQUIRE(parsed.ok());
+    Scene play;
+    const Entity root = play.create("Director");
+    const Entity m2 = play.create("Mover");
+    const Entity l2 = play.create("Lamp");
+    play.world().add<scene::LightComponent>(l2);
+    play.world().add<SequencePlayerComponent>(root);
+    SequencerSystem sys;
+    sys.set_sequence(play, root, *parsed);
+    for (const float t : {0.25f, 0.9f, 1.4f, 2.0f}) {
+        REQUIRE(sys.seek(play, root, t));
+        CHECK(math::length(play.world().get<Transform>(m2)->position - pose_at(t)) < 0.01f);
+        CHECK(play.world().get<scene::LightComponent>(l2)->intensity == doctest::Approx(5.0f * t).epsilon(0.01));
+    }
+
+    // Without reduction every sample is a key; a removed entity stops recording.
+    TakeRecorder all({.sample_rate = 10.0f, .reduce = false});
+    REQUIRE(all.add(s, mover).ok());
+    for (int f = 0; f < 10; ++f) all.capture(s, static_cast<float>(f) * 0.1f);
+    s.destroy(mover);
+    all.capture(s, 1.0f);
+    const Sequence raw = all.finish(s, 1.0f);
+    REQUIRE(raw.tracks.size() == 1);
+    CHECK(raw.tracks[0].position.size() == 10);
+}

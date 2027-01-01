@@ -1426,8 +1426,8 @@
    "area": "Cinematics",
    "group": "Tools",
    "gamut": 2.5,
-   "gamut_evidence": "Sequencer tracks, curve editor, camera cuts, video render through ffmpeg",
-   "gap": "No take recorder, no movie render queue features (AA accumulation, passes)",
+   "gamut_evidence": "Sequencer tracks, curve editor, camera cuts, video render through ffmpeg, a headless take recorder that writes reduced transform tracks (ADR-2509)",
+   "gap": "No take recorder in Studio's Play mode or for skeletal animation, no movie render queue features (AA accumulation, passes)",
    "godot": 2,
    "godot_features": [
     {

@@ -2840,6 +2840,9 @@ int cmd_simulate(const std::vector<std::string>& a) {
         .option("expect-players", "with --connect: exit 4 unless at least N players were seen", "0")
         .option("record", "record input, frame times and state digests to this .vcapture file")
         .option("replay", "replay a .vcapture file headless; exit 5 at the first diverging state digest")
+        .option("take", "record a take: write the motion of the --take-entities to this .vseq sequence (ADR-2509)")
+        .option("take-entities", "with --take: comma-separated entity names to record")
+        .option("take-rate", "with --take: samples per second", "30")
         .option("seed", "script random seed (math.random) for this run (default: fixed, so runs repeat; time-based with --connect); recordings store it", "0");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
     if (auto st = p.parse(a); !st) return error(st.error().message);
@@ -2903,6 +2906,23 @@ int cmd_simulate(const std::vector<std::string>& a) {
         std::signal(SIGINT, on_signal);
     }
 
+    // Take recorder (ADR-2509): the named entities' motion becomes a sequence.
+    std::optional<sequencer::TakeRecorder> take;
+    if (p.has("take")) {
+        const auto names = split_list(p.get("take-entities"));
+        if (names.empty()) return error("--take needs --take-entities NAME[,NAME...]");
+        const double rate = p.get_number("take-rate", 30);
+        if (!(rate > 0 && rate <= 1000)) return error("--take-rate must be between 0 and 1000");
+        take.emplace(sequencer::TakeOptions{.sample_rate = static_cast<float>(rate)});
+        for (const auto& n : names) {
+            const scene::Entity e = hs->scene.find_by_name(n);
+            if (e.is_null()) return error("--take-entities: no entity named '" + n + "' in the scene");
+            if (auto st = take->add(hs->scene, e); !st) return error(n + ": " + st.error().message);
+        }
+    }
+    float take_time = 0.0f;
+    if (take) take->capture(hs->scene, take_time);
+
     const auto frames = replaying ? static_cast<std::uint64_t>(capture->frames.size())
                                   : static_cast<std::uint64_t>(p.get_number("frames", 600));
     std::size_t most_players = 0;
@@ -2927,11 +2947,23 @@ int cmd_simulate(const std::vector<std::string>& a) {
             captured_input.end_frame();
             capture->after_tick(hs->scene);
         }
+        if (take) {
+            take_time += dt;
+            take->capture(hs->scene, take_time);
+        }
         if (client) {
             most_players = std::max(most_players, client->clients().size());
             if (client->failed()) break;
             pacer.wait();
         }
+    }
+    if (take) {
+        const sequencer::Sequence seq = take->finish(hs->scene, take_time);
+        std::size_t keys = 0;
+        for (const auto& tr : seq.tracks) keys += tr.key_count();
+        if (auto ws = fs::write_text_atomic(p.get("take"), json::stringify(seq.to_json())); !ws) return error(ws.error().message);
+        std::printf("take: %zu track(s), %zu keys from %zu samples, %.2f s -> %s\n", seq.tracks.size(), keys, take->samples(),
+                    static_cast<double>(seq.duration), p.get("take").c_str());
     }
     const auto& st = hs->host->stats();
     std::printf("simulated %llu frames (%.2f s game time): %zu entities, %zu script instances, %llu script errors\n",

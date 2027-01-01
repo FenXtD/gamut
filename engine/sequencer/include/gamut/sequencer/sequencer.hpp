@@ -195,6 +195,62 @@ struct AnimatableProperty {
 bool write_property(scene::Scene& scene, Entity e, std::string_view component, std::string_view property,
                     math::Vec4 value);
 
+// ---- take recorder (ADR-2509) ------------------------------------------------------------------
+
+// Drops keys that linear interpolation between the kept neighbours reproduces within `tolerance`
+// (metres or units for vectors, degrees for rotations; every component for Vec4). The first and
+// last keys always stay; a channel that never moves keeps one key. Keys become Linear.
+[[nodiscard]] std::vector<Key<math::Vec3>> reduce_keys(const std::vector<Key<math::Vec3>>& keys, float tolerance);
+[[nodiscard]] std::vector<Key<math::Quat>> reduce_keys(const std::vector<Key<math::Quat>>& keys, float tolerance_degrees);
+[[nodiscard]] std::vector<Key<math::Vec4>> reduce_keys(const std::vector<Key<math::Vec4>>& keys, float tolerance);
+
+struct TakeOptions {
+    float sample_rate{30.0f};          // samples per second (capture() skips calls closer than 1/rate)
+    float position_tolerance{0.001f};  // metres kept by key reduction
+    float rotation_tolerance{0.1f};    // degrees
+    float scale_tolerance{0.001f};
+    float property_tolerance{0.001f};
+    bool reduce{true};                 // false keeps every sample
+};
+
+// Records entities while a game runs into a Sequence, like Unreal's Take Recorder: each recorded
+// entity becomes a transform track of its local position, rotation and scale (and each recorded
+// property a property track), sampled at `sample_rate` and reduced to the keys that matter.
+// Playing the take on any SequencePlayer re-enacts the motion (targets are entity names, which
+// resolve anywhere in the scene).
+class TakeRecorder {
+  public:
+    explicit TakeRecorder(TakeOptions options = {});
+    // Records `e`'s transform. `target` is the track target written (default: the entity's name).
+    [[nodiscard]] Status add(scene::Scene& scene, Entity e, std::string target = {});
+    // Records one animatable component field (see animatable_properties).
+    [[nodiscard]] Status add_property(scene::Scene& scene, Entity e, std::string_view component, std::string_view property,
+                                      std::string target = {});
+    // Samples every recorded entity at `time` seconds since the take started (increasing). The first
+    // call always samples; later ones only once 1/sample_rate has passed. Dead entities stop.
+    void capture(scene::Scene& scene, float time);
+    // Samples one last time at `time` so the take ends where the game did, then builds the sequence.
+    [[nodiscard]] Sequence finish(scene::Scene& scene, float time);
+    [[nodiscard]] std::size_t samples() const noexcept { return samples_; }
+    [[nodiscard]] std::size_t tracks() const noexcept { return tracks_.size(); }
+
+  private:
+    struct Recorded {
+        Entity entity;
+        std::string target, component, property;
+        std::uint8_t channels{0}; // 0 = transform
+        std::vector<Key<math::Vec3>> position, scale;
+        std::vector<Key<math::Quat>> rotation;
+        std::vector<Key<math::Vec4>> values;
+        bool alive{true};
+    };
+    void sample(scene::Scene& scene, float time);
+    TakeOptions options_;
+    std::vector<Recorded> tracks_;
+    std::optional<float> last_;
+    std::size_t samples_{0};
+};
+
 // ---- components -------------------------------------------------------------------------------
 
 struct SequencePlayerComponent {

@@ -140,6 +140,16 @@ auto doc = sequence->to_json();               // deterministic; Sequence::parse 
 
 `set_sequence(scene, entity, sequence)` plays an in-memory sequence (editor previews, tests).
 
+## Recording takes
+
+A take records what happens while the game runs and turns it into a sequence, like Unreal's Take Recorder: run the game headless and name the entities to record.
+
+```bash
+gamut simulate MyGame --frames 600 --hold D --take sequences/take1.vseq --take-entities Player,Drone --take-rate 30
+```
+
+Each entity becomes a transform track of its local position, rotation and scale, sampled `--take-rate` times a second. Keys that a straight line between their neighbours reproduces (within 1 mm, 0.1 degrees and 0.001 of scale) are dropped, so a straight walk is two keys and a still entity one. Targets are entity names, so the take plays on a SequencePlayer anywhere in the scene and can be edited like any other sequence. Replaying a `.vcapture` (`--replay`) with `--take` records the same run again. In C++, `sequencer::TakeRecorder` records transforms (`add`) and animatable properties (`add_property`) from any loop, and `reduce_keys` is the key reduction on its own (ADR-2509).
+
 ## Editor
 
 Window > Sequencer (or the command palette entry "Sequencer") opens the timeline panel.
