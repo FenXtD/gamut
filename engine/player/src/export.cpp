@@ -124,18 +124,16 @@ std::string resolve_export_target(std::string_view target, bool include_player) 
 namespace {
 // ADR-1529: compiles what the player would compile at run time into `dir`, keyed exactly as the
 // player's own compile_glsl calls are (same names, backends and sources).
-std::size_t bake_shader_cache(const assets::AssetDatabase& db, const fs::Path& dir) {
+std::size_t bake_shader_cache(const assets::AssetDatabase& db, const fs::Path& dir, std::string_view os) {
     namespace sfs = std::filesystem;
     std::error_code ec;
     sfs::remove_all(dir, ec);
     sfs::create_directories(dir, ec);
     const shadercompiler::ScopedBakeDirectory scope(dir);
-#if defined(__APPLE__)
-    const rhi::Backend backends[] = {rhi::Backend::Metal};
-#else
-    // Vulkan (and D3D12, which reads the same SPIR-V entries) plus the OpenGL ES fallback.
-    const rhi::Backend backends[] = {rhi::Backend::Vulkan, rhi::Backend::GLES};
-#endif
+    // macOS players use Metal; the others Vulkan (and D3D12, which reads the same SPIR-V entries)
+    // plus the OpenGL ES fallback. Follows the export's platform, not the host (ADR-2623).
+    const std::vector<rhi::Backend> backends =
+        os == "macos" ? std::vector<rhi::Backend>{rhi::Backend::Metal} : std::vector<rhi::Backend>{rhi::Backend::Vulkan, rhi::Backend::GLES};
     std::vector<std::pair<std::string, std::string>> sources; // name, code
     for (const assets::AssetRecord& r : db.records()) {
         if (r.kind != assets::AssetKind::Shader) continue;
@@ -214,8 +212,35 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     const bool web = o.target == "web"; // ADR-0902: a folder to put on a web server
     if ((!o.sign_command.empty() || !o.notarize_command.empty()) && (!o.include_player || web))
         return make_error(ErrorCode::InvalidArgument, "sign and notarize commands need a desktop export with the player (ADR-2622)");
+    // The OS the export is for (ADR-2623): named, else the player's, else this one.
+    std::string target_os = resolve_export_platform(o.platform);
+    if (target_os.empty())
+        return make_error(ErrorCode::InvalidArgument, "platform must be auto, windows, macos or linux, not '" + o.platform + "'");
+    const bool named_platform = !o.platform.empty() && o.platform != "auto" && o.platform != "host";
+    // In auto mode a macOS bundle or an AppImage names the OS too (a stand-in player has no header).
+    if (!named_platform && o.bundle == "app") target_os = "macos";
+    if (!named_platform && o.bundle == "appimage") target_os = "linux";
+    std::string target_arch = target_os == build::platform() ? build::architecture() : "unknown";
+    if (o.include_player && !web && !o.player_executable.empty()) {
+        if (auto detected = detect_executable_platform(o.player_executable)) {
+            if ((named_platform || o.bundle == "app" || o.bundle == "appimage") && detected->os != target_os)
+                return make_error(ErrorCode::InvalidArgument, std::format("the player {} is built for {}, not {}", o.player_executable.string(),
+                                                                          detected->os, target_os));
+            target_os = detected->os;
+            target_arch = detected->arch;
+        }
+    }
+    if (web && named_platform) return make_error(ErrorCode::InvalidArgument, "a web export runs in any browser; it takes no platform");
+    const bool cross = target_os != build::platform();
+    if (cross && o.include_player && !web && o.player_executable.empty())
+        return make_error(ErrorCode::InvalidArgument,
+                          std::format("an export for {} needs the {} player (--player), built for it (ADR-2623)", target_os, target_os));
     const std::string bundle_mode = web && (o.bundle.empty() || o.bundle == "auto") ? std::string("none")
-                                                                                    : resolve_export_bundle(o.bundle, o.include_player);
+                                                                                    : resolve_export_bundle(o.bundle, o.include_player, target_os);
+    if (bundle_mode == "app" && target_os != "macos")
+        return make_error(ErrorCode::InvalidArgument, std::format("an app bundle is for macOS, not {}", target_os));
+    if (bundle_mode == "appimage" && target_os != "linux")
+        return make_error(ErrorCode::InvalidArgument, std::format("an AppImage is for Linux, not {}", target_os));
     if (web && bundle_mode != "none") return make_error(ErrorCode::InvalidArgument, "a web export cannot be an app bundle or AppImage");
     const fs::Path web_player = o.player_executable.empty() ? fs::executable_dir() / "web" : o.player_executable;
     if (web && o.include_player) // checked before anything is written, so a failed export leaves no folder behind
@@ -692,11 +717,7 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     } else if (o.include_player) {
         const fs::Path src = o.player_executable.empty() ? default_player() : o.player_executable;
         if (!sfs::is_regular_file(src, ec)) return make_error(ErrorCode::NotFound, "player executable not found: " + src.string());
-#if defined(_WIN32)
-        const std::string name = bundle_dir.empty() ? exe_base + ".exe" : exe_base;
-#else
-        const std::string& name = exe_base;
-#endif
+        const std::string name = target_os == "windows" && bundle_dir.empty() ? exe_base + ".exe" : exe_base;
         sfs::create_directories(exe_dir, ec);
         report.executable = exe_dir / name;
         sfs::copy_file(src, report.executable, sfs::copy_options::overwrite_existing, ec);
@@ -713,7 +734,8 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     }
     // Precompiled shaders (ADR-1529), loose next to the pack so the player's cache reads them.
     stage(ExportStage::Shaders);
-    if (o.bake_shaders && o.include_player && !web) report.baked_shaders = bake_shader_cache(**db, game_dir / std::string(kShaderCacheFolder));
+    if (o.bake_shaders && o.include_player && !web)
+        report.baked_shaders = bake_shader_cache(**db, game_dir / std::string(kShaderCacheFolder), target_os);
     else sfs::remove_all(game_dir / std::string(kShaderCacheFolder), ec);
     stage(ExportStage::Finishing);
     // Native plugins (ADR-0078) ship as loose files next to the pack: shared libraries cannot be
@@ -728,10 +750,9 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         sfs::remove_all(plugins_out, ec);
         for (const auto& m : manifests) {
             if (!m.enabled || std::find(m.targets.begin(), m.targets.end(), "player") == m.targets.end()) continue;
-            const auto lib = m.libraries.find(std::string(plugin::platform_key()));
+            const auto lib = m.libraries.find(target_os); // the export's OS, not the host's (ADR-2623)
             if (lib == m.libraries.end() || !sfs::is_regular_file(m.dir / lib->second, ec)) {
-                report.warnings.push_back(std::format("plugin '{}' has no built library for {}; not exported", m.name,
-                                                      plugin::platform_key()));
+                report.warnings.push_back(std::format("plugin '{}' has no built library for {}; not exported", m.name, target_os));
                 continue;
             }
             const fs::Path dst = plugins_out / m.name;
@@ -749,15 +770,20 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         if (auto img = render::load_image(proj->root() / rel)) icon = std::move(img).value();
         else report.warnings.push_back(std::format("window.icon {}: {}; the executable keeps the Gamut icon", rel, img.error().message));
     }
-#if defined(_WIN32)
-    // Explorer, shortcuts and the taskbar show the executable's icon resource (ADR-0438).
-    if (icon && bundle_dir.empty()) {
+    // Explorer, shortcuts and the taskbar show the executable's icon resource (ADR-0438). The
+    // resources are written with the Windows API, so a cross-export from another OS skips them.
+    const bool windows_resources = target_os == "windows" && bundle_dir.empty() && o.include_player && !web;
+#if !defined(_WIN32)
+    if (windows_resources)
+        report.warnings.push_back("the executable keeps the player's icon and version information: they can only be set when exporting on Windows (ADR-2623)");
+#else
+    if (icon && windows_resources) {
         auto ico = make_ico(*icon);
         Status st = ico ? set_windows_executable_icon(report.executable, *ico) : Status(std::move(ico).error());
         if (!st) report.warnings.push_back("cannot set the executable's icon: " + st.error().message);
     }
     // Explorer's Details tab and Task Manager read the version resource (ADR-1375).
-    if (bundle_dir.empty() && o.include_player && report.executable.extension() == ".exe") {
+    if (windows_resources && report.executable.extension() == ".exe") {
         WindowsVersionInfo vi;
         vi.product_name = proj->settings().name;
         vi.original_filename = report.executable.filename().string();
@@ -806,7 +832,8 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     manifest.set("startup_scene", proj->settings().startup_scene);
     manifest.set("engine_version", build::version());
     manifest.set("engine_revision", build::git_revision());
-    manifest.set("platform", std::format("{}-{}", build::platform(), build::architecture()));
+    report.platform = std::format("{}-{}", target_os, target_arch);
+    manifest.set("platform", report.platform);
     manifest.set("executable", report.executable.empty() ? std::string() : report.executable.filename().string());
     manifest.set("bundle", appimage ? exe_base + ".AppImage" : bundle_dir.empty() ? std::string() : bundle_dir.filename().string());
     manifest.set("pack", std::format("{}/{}", kGameFolder, kPackFile));
@@ -862,15 +889,10 @@ Result<ExportReport> export_game(const ExportOptions& o) {
     return report;
 }
 
-std::string resolve_export_bundle(std::string_view bundle, bool include_player) {
+std::string resolve_export_bundle(std::string_view bundle, bool include_player, std::string_view platform) {
     if (bundle == "app" || bundle == "appimage" || bundle == "none") return std::string(bundle);
     if (!bundle.empty() && bundle != "auto") return {};
-#if defined(__APPLE__)
-    return include_player ? "app" : "none";
-#else
-    (void)include_player;
-    return "none";
-#endif
+    return include_player && resolve_export_platform(platform) == "macos" ? "app" : "none";
 }
 
 Result<pack::OpenOptions> pack_open_options(const fs::Path& game_dir, std::string_view explicit_key) {

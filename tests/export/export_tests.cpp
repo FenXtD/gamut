@@ -8,6 +8,7 @@
 #include "gamut/assets/shipped_textures.hpp"
 #include "gamut/assets/material.hpp"
 #include "gamut/audio/audio.hpp"
+#include "gamut/core/build_info.hpp"
 #include "gamut/core/pack.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/player/bundle.hpp"
@@ -1639,4 +1640,169 @@ TEST_CASE("export presets keep sign and notarize commands (ADR-2622)") {
     REQUIRE(o.ok());
     CHECK(o->sign_command == p.sign_command);
     CHECK(o->notarize_command == p.notarize_command);
+}
+
+namespace {
+std::string le(std::uint32_t v, int bytes) {
+    std::string s;
+    for (int i = 0; i < bytes; ++i) s += static_cast<char>((v >> (8 * i)) & 0xff);
+    return s;
+}
+std::string be(std::uint32_t v) {
+    std::string s;
+    for (int i = 3; i >= 0; --i) s += static_cast<char>((v >> (8 * i)) & 0xff);
+    return s;
+}
+// Just enough of an executable header for detect_executable_platform, plus a key slot.
+std::string fake_elf(std::uint16_t machine) {
+    std::string h = std::string("\x7f" "ELF\x02\x01\x01", 7) + std::string(9, '\0') + le(2, 2) + le(machine, 2);
+    return h + std::string(64 - h.size(), '\0');
+}
+std::string fake_pe(std::uint16_t machine) {
+    std::string h = "MZ" + std::string(0x3A, '\0') + le(0x40, 4) + std::string("PE\0\0", 4) + le(machine, 2);
+    return h + std::string(128 - h.size(), '\0');
+}
+std::string fake_macho(std::uint32_t cputype) { return le(0xFEEDFACFu, 4) + le(cputype, 4) + std::string(56, '\0'); }
+} // namespace
+
+TEST_CASE("export: executable headers name the OS and CPU a player was built for (ADR-2623)") {
+    TempDir tmp("gamut_export_detect");
+    const auto detect = [&](const std::string& bytes) {
+        const fs::Path f = tmp.path / "exe";
+        REQUIRE(fs::write_text_atomic(f, bytes).ok());
+        return player::detect_executable_platform(f);
+    };
+    const auto is = [&](const std::string& bytes, const char* os, const char* arch) {
+        auto d = detect(bytes);
+        REQUIRE_MESSAGE(d.ok(), (d.ok() ? "" : d.error().message));
+        CHECK(d->os == os);
+        CHECK(d->arch == arch);
+    };
+    is(fake_elf(0x3E), "linux", "x86_64");
+    is(fake_elf(0xB7), "linux", "arm64");
+    is(fake_elf(0x08), "linux", "other");
+    is(fake_pe(0x8664), "windows", "x86_64");
+    is(fake_pe(0xAA64), "windows", "arm64");
+    is(fake_macho(0x0100000Cu), "macos", "arm64");
+    is(fake_macho(0x01000007u), "macos", "x86_64");
+    is(be(0xCAFEBABEu) + be(2) + be(0x01000007u) + std::string(52, '\0'), "macos", "universal");
+    is(be(0xCAFEBABEu) + be(1) + be(0x0100000Cu) + std::string(52, '\0'), "macos", "arm64");
+    CHECK_FALSE(detect(be(0xCAFEBABEu) + be(0x34) + std::string(56, '\0')).ok()); // a Java class file
+    CHECK_FALSE(detect("#!/bin/sh\nexit 0\n").ok());
+    CHECK_FALSE(detect("MZ").ok());
+    CHECK_FALSE(player::detect_executable_platform(tmp.path / "missing").ok());
+    // This test binary is a native executable of the host.
+    auto self = player::detect_executable_platform(fs::executable_path());
+    REQUIRE(self.ok());
+    CHECK(self->os == build::platform());
+    CHECK(self->arch == build::architecture());
+
+    CHECK(player::resolve_export_platform("auto") == build::platform());
+    CHECK(player::resolve_export_platform("") == build::platform());
+    CHECK(player::resolve_export_platform("windows") == "windows");
+    CHECK(player::resolve_export_platform("macos") == "macos");
+    CHECK(player::resolve_export_platform("linux") == "linux");
+    CHECK(player::resolve_export_platform("android").empty());
+    CHECK(player::resolve_export_bundle("auto", true, "macos") == "app");
+    CHECK(player::resolve_export_bundle("auto", false, "macos") == "none");
+    CHECK(player::resolve_export_bundle("auto", true, "windows") == "none");
+    CHECK(player::resolve_export_bundle("auto", true, "linux") == "none");
+}
+
+TEST_CASE("export: a game for another desktop OS is exported from this one with that OS's player (ADR-2623)") {
+    TempDir tmp("gamut_export_cross");
+    const fs::Path src = make_project(tmp.path);
+    const std::string marker = player::embedded_key_marker();
+    const fs::Path win_player = tmp.path / "gamut_player.exe";
+    REQUIRE(fs::write_text_atomic(win_player, fake_pe(0x8664) + marker + std::string(48, '\0')).ok());
+    const fs::Path mac_player = tmp.path / "gamut_player_mac";
+    REQUIRE(fs::write_text_atomic(mac_player, fake_macho(0x0100000Cu) + marker + std::string(48, '\0')).ok());
+    auto key = pack::generate_signing_key();
+    REQUIRE(key.ok());
+    const fs::Path key_file = tmp.path / "game.key";
+    REQUIRE(pack::save_signing_key(*key, key_file).ok());
+
+    // Windows: the platform comes from the player's PE header; the executable gets .exe and the
+    // signer, and export.json names the platform.
+    player::ExportOptions o;
+    o.project = src;
+    o.output = tmp.path / "windows";
+    o.player_executable = win_player;
+    o.executable_name = "Cross";
+    o.signing_key = key_file;
+    o.bake_shaders = false;
+    auto w = player::export_game(o);
+    REQUIRE_MESSAGE(w.ok(), (w.ok() ? "" : w.error().message));
+    CHECK(w->executable == tmp.path / "windows" / "Cross.exe");
+    CHECK(w->bundle.empty());
+    CHECK(w->platform == "windows-x86_64");
+    CHECK(w->key_embedded);
+    auto wm = json::parse(fs::read_text(tmp.path / "windows" / "export.json").value());
+    REQUIRE(wm.ok());
+    CHECK((*wm)["platform"].as_string() == "windows-x86_64");
+    CHECK((*wm)["executable"].as_string() == "Cross.exe");
+    const bool resources_warned = std::any_of(w->warnings.begin(), w->warnings.end(),
+                                              [](const std::string& s) { return s.find("only be set when exporting on Windows") != std::string::npos; });
+#if defined(_WIN32)
+    CHECK_FALSE(resources_warned);
+#else
+    CHECK(resources_warned);
+#endif
+
+    // macOS: an arm64 Mach-O player makes "auto" packaging a .app bundle, and the shader cache is
+    // baked for Metal.
+    o.output = tmp.path / "macos";
+    o.player_executable = mac_player;
+    o.platform = "macos";
+    o.bake_shaders = true;
+    auto m = player::export_game(o);
+    REQUIRE_MESSAGE(m.ok(), (m.ok() ? "" : m.error().message));
+    CHECK(m->bundle == tmp.path / "macos" / "Cross.app");
+    CHECK(m->executable == tmp.path / "macos" / "Cross.app" / "Contents" / "MacOS" / "Cross");
+    CHECK(m->platform == "macos-arm64");
+    CHECK(m->key_embedded);
+    CHECK(std::filesystem::is_regular_file(tmp.path / "macos" / "Cross.app" / "Contents" / "Info.plist"));
+    CHECK(m->baked_shaders > 0);
+    o.bake_shaders = false;
+
+    // A player built for another OS than the one named, a bundle for the wrong OS, a web export
+    // with a platform, an unknown platform, and another OS without its player all fail before
+    // anything is written.
+    o.output = tmp.path / "bad";
+    o.platform = "linux";
+    auto mismatch = player::export_game(o);
+    REQUIRE_FALSE(mismatch.ok());
+    CHECK(mismatch.error().message.find("built for macos, not linux") != std::string::npos);
+    o.player_executable = win_player;
+    o.platform = "windows";
+    o.bundle = "app";
+    auto wrong_bundle = player::export_game(o);
+    REQUIRE_FALSE(wrong_bundle.ok());
+    CHECK(wrong_bundle.error().message.find("app bundle is for macOS") != std::string::npos);
+    o.bundle = "auto";
+    o.platform = "beos";
+    CHECK_FALSE(player::export_game(o).ok());
+    o.platform = build::platform() == std::string_view("linux") ? "windows" : "linux";
+    o.player_executable.clear();
+    auto no_player = player::export_game(o);
+    REQUIRE_FALSE(no_player.ok());
+    CHECK(no_player.error().message.find("needs the") != std::string::npos);
+    o.target = "web";
+    auto web = player::export_game(o);
+    REQUIRE_FALSE(web.ok());
+    CHECK(web.error().message.find("takes no platform") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(tmp.path / "bad" / "export.json"));
+
+    // Presets keep the platform.
+    player::ExportPreset p;
+    p.name = "windows";
+    p.output = "out";
+    p.platform = "windows";
+    REQUIRE(player::save_export_presets(tmp.path, std::vector<player::ExportPreset>{p}).ok());
+    auto loaded = player::load_export_presets(tmp.path);
+    REQUIRE(loaded.ok());
+    CHECK(loaded->at(0).platform == "windows");
+    CHECK(player::export_options_for(loaded->at(0), tmp.path).value().platform == "windows");
+    p.platform = "amiga";
+    CHECK_FALSE(player::validate_export_preset(p).empty());
 }

@@ -37,6 +37,8 @@ std::vector<std::string> validate_export_preset(const ExportPreset& p) {
         problems.push_back(std::format("unknown target '{}' (desktop, web or all)", p.target));
     if (std::find(kBundles.begin(), kBundles.end(), p.bundle) == kBundles.end())
         problems.push_back(std::format("unknown packaging '{}' (auto, app, appimage or none)", p.bundle));
+    if (p.platform != "auto" && resolve_export_platform(p.platform).empty())
+        problems.push_back(std::format("unknown platform '{}' (auto, windows, macos or linux)", p.platform));
     if (p.output.empty()) problems.emplace_back("choose a folder for the export");
     if (p.compression_level < 1 || p.compression_level > 19) problems.emplace_back("compression level must be 1 to 19");
     return problems;
@@ -64,6 +66,7 @@ Result<std::vector<ExportPreset>> load_export_presets(const fs::Path& project_ro
         p.executable_name = e["executable_name"].as_string_or("");
         p.pack_only = e["pack_only"].as_bool(false);
         p.bundle = e["bundle"].as_string_or("auto");
+        p.platform = e["platform"].as_string_or("auto");
         p.compress = e["compress"].as_bool(true);
         p.compression_level = static_cast<int>(e["compression_level"].as_int(12));
         p.compress_textures = e["compress_textures"].as_bool(true);
@@ -91,6 +94,7 @@ Status save_export_presets(const fs::Path& project_root, std::span<const ExportP
         if (!p.executable_name.empty()) e.set("executable_name", p.executable_name);
         if (p.pack_only) e.set("pack_only", true);
         if (p.bundle != "auto") e.set("bundle", p.bundle);
+        if (p.platform != "auto") e.set("platform", p.platform);
         if (!p.compress) e.set("compress", false);
         e.set("compression_level", static_cast<double>(p.compression_level));
         if (!p.compress_textures) e.set("compress_textures", false);
@@ -126,6 +130,7 @@ Result<ExportOptions> export_options_for(const ExportPreset& preset, const fs::P
     o.target = preset.target;
     o.include_player = export_target_ships_player(preset.target) && !preset.pack_only;
     o.bundle = preset.target == "desktop" ? preset.bundle : "none";
+    o.platform = preset.target == "desktop" ? preset.platform : "auto";
     o.compress = preset.compress;
     o.compression_level = preset.compression_level;
     o.compress_textures = preset.compress_textures;

@@ -3608,6 +3608,7 @@ int cmd_export(const std::vector<std::string>& a) {
         .option("target", "auto (desktop, or all with --pack-only), all (cooked cache as is), desktop (no ASTC), web (a folder for a web server: index.html + WebAssembly player)", "auto")
         .flag("pack-only", "write game/game.vpak and the manifest without copying the player")
         .option("bundle", "packaging: auto (a macOS .app on macOS, else a folder), app (macOS .app bundle), appimage (Linux, needs appimagetool) or none", "auto")
+        .option("platform", "desktop OS to export for: auto (the --player's, else this one), windows, macos or linux; another OS needs --player built for it", "auto")
         .option("sign-key", "Ed25519 key file (`gamut pack keygen`) to sign game.vpak with; the shipped player then requires it (the key is written into the executable)", "")
         .option("sign-command", "command that code-signs the export once written, e.g. \"codesign --force --options runtime --sign ID {path}\" or \"signtool sign /fd sha256 /a {path}\" ({path}: the .app, AppImage or executable; {executable}; {output}); no shell", "")
         .option("notarize-command", "command run after --sign-command, e.g. \"xcrun notarytool submit {path}.zip --keychain-profile P --wait\"", "")
@@ -3651,6 +3652,7 @@ int cmd_export(const std::vector<std::string>& a) {
         o.include_player = !p.has("pack-only");
         o.target = p.get("target");
         o.bundle = p.get("bundle");
+        o.platform = p.get("platform");
         o.compress = !p.has("no-compress");
         o.compress_textures = !p.has("no-texture-compression");
         o.bake_shaders = !p.has("no-shader-cache");
@@ -3682,6 +3684,7 @@ int cmd_export(const std::vector<std::string>& a) {
     if (!r->signer.empty()) std::printf("signed by %s%s\n", r->signer.c_str(), r->key_embedded ? " (key written into the executable)" : "");
     for (const auto& c : r->hook_commands) std::printf("%s%s\n", o.dry_run_hooks ? "would run: " : "ran: ", c.c_str());
     if (r->plugins) std::printf("exported %zu native plugin(s) to game/plugins\n", r->plugins);
+    if (o.include_player && o.target != "web") std::printf("platform: %s\n", r->platform.c_str());
     if (!r->bundle.empty()) std::printf("package: %s\n", r->bundle.string().c_str());
     if (o.target == "web" && !r->executable.empty())
         std::printf("web page: %s\nserve the folder over http (for example `python3 -m http.server -d %s`) and open it in a browser\n",

@@ -31,6 +31,7 @@ struct ExportPreset {
     std::string executable_name;   // empty = from the project name
     bool pack_only{false};         // always true for "all"
     std::string bundle{"auto"};    // auto, app, appimage or none (desktop only)
+    std::string platform{"auto"};  // desktop OS: auto (the player's, else this one), windows, macos or linux (ADR-2623)
     bool compress{true};
     int compression_level{12};     // 1..19
     bool compress_textures{true};

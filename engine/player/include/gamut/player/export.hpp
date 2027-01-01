@@ -60,6 +60,14 @@ struct ExportOptions {
     // (<output>/<Name>.app, see bundle.hpp), "none" keeps the plain folder. "auto" (default):
     // "app" when a macOS host ships its player, else "none".
     std::string bundle{"auto"};
+    // Desktop OS the export is for (ADR-2623): "windows", "macos" or "linux". "auto" (default):
+    // the OS `player_executable` was built for, read from its header, else this one. Exporting for
+    // another OS (cross-export) needs `player_executable` built for it; a player built for a
+    // different OS than `platform` names fails the export. What depends on the OS follows it:
+    // the .exe name, the "auto" bundle (.app for macOS), the shader backends baked, the plugin
+    // libraries copied and the manifest's platform. Windows icon and version resources can only
+    // be written on Windows; elsewhere they are skipped with a warning.
+    std::string platform{"auto"};
     // Pack compression (ADR-0154): zstd per entry, entries that do not shrink by 3 % stay raw.
     bool compress{true};
     int compression_level{12};
@@ -93,6 +101,7 @@ struct ExportReport {
     fs::Path pack;
     fs::Path executable;              // empty when include_player is false
     fs::Path bundle;                  // the .app folder of a macOS bundle export, else empty
+    std::string platform;             // "<os>-<arch>" the export is for, as in export.json (ADR-2623)
     std::size_t plugins{0};           // native plugins copied to game/plugins (ADR-0078)
     std::string target{"all"};
     std::uint64_t cooked_bytes_in{0};  // cooked asset bytes before the target profile
@@ -113,8 +122,19 @@ struct ExportReport {
 // The texture profile an export uses: `target` itself, or for "auto"/empty "desktop" when the
 // desktop player is shipped (its GPUs sample BC, not ASTC) and "all" for a pack-only export.
 [[nodiscard]] std::string resolve_export_target(std::string_view target, bool include_player);
-// "app" or "none" for ExportOptions::bundle ("auto" resolves for the host); empty when invalid.
-[[nodiscard]] std::string resolve_export_bundle(std::string_view bundle, bool include_player);
+// "app", "appimage" or "none" for ExportOptions::bundle ("auto" resolves for `platform`, empty =
+// the host: "app" for macOS with the player); empty when invalid.
+[[nodiscard]] std::string resolve_export_bundle(std::string_view bundle, bool include_player, std::string_view platform = {});
+// "windows", "linux" or "macos" for ExportOptions::platform ("auto"/"host"/empty = this OS);
+// empty when invalid.
+[[nodiscard]] std::string resolve_export_platform(std::string_view platform);
+// The OS ("windows", "linux", "macos") and CPU ("x86_64", "arm64", "universal" for a multi-slice
+// Mach-O, "other") an executable was built for, from its PE, ELF or Mach-O header (ADR-2623).
+struct ExecutablePlatform {
+    std::string os;
+    std::string arch;
+};
+[[nodiscard]] Result<ExecutablePlatform> detect_executable_platform(const fs::Path& executable);
 
 // Imports stale assets, validates every scene and script, then writes the export.
 [[nodiscard]] Result<ExportReport> export_game(const ExportOptions& options);

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- `gamut export --platform windows|macos|linux` exports for another desktop OS with that OS's player (`--player`): its OS and CPU come from the executable header, and the .exe name, bundle, shader backends, plugin libraries and manifest platform follow it (ADR-2623).
 - Signed exports write the pack signer into the shipped player, which then ignores the key in `export.json`; `gamut export --sign-command`, `--notarize-command` and `--dry-run-hooks` run (or list) code signing and notarisation over the finished export, also from export presets (ADR-2622).
 - Traffic: `gamut simulate`, `gamut test` and `gamut serve` run traffic headless, so traffic games can be tested. A car stopped by an obstacle within 10 m of the start of its road now changes lanes round it once no car is turning into the target lane; before, it waited for ever and its queue could lock up a grid. `gamut_bench_traffic` records the cost of 100 and 1 000 cars (about 0.33 ms a tick for 1 000 on 2 cores), and the Rush Hour demo project uses traffic with a play-through test, so the Traffic row is Usable (ADR-2621).
 - Studio: the workspace tabs and the command search moved into the menu bar, and the quality and experience controls to the right end of the toolbar, so three top bars became two. The dock space now reaches the status bar, panel tabs show their close button on hover, and the widget kit has frameless `kit::ghost_combo` and `kit::ghost_button` (ADR-2619).

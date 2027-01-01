@@ -87,6 +87,7 @@ gamut_add_module(player
         src/export.cpp
         src/export_presets.cpp
         src/release_signing.cpp
+        src/cross_export.cpp
         src/validate.cpp
         src/migrate.cpp
         src/diagnostics.cpp
