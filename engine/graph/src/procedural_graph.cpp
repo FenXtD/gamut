@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -94,6 +96,23 @@ std::vector<NodeDesc> build_library() {
          "Moves every point by offset, gives it a random yaw between yaw_min and yaw_max degrees and multiplies its scale by a "
          "random factor between scale_min and scale_max. align_to_normal stands objects along the surface normal instead of "
          "world up.");
+    // Splines (ADR-2505).
+    node("pcg.spline_sample", "Spline", "Spline Points",
+         {pin("spline", T::String, Value(std::string())), pin("spacing", T::Number, Value(2.0)), pin("offset", T::Number, Value(0.0)),
+          pin("both_sides", T::Bool, Value(false))},
+         {points()},
+         "Points every spacing metres along the spline named `spline` (an entity with a Spline component), facing along it. "
+         "offset moves them to the right of the direction of travel (negative: left); both_sides also places a mirrored row on "
+         "the left, for fences, lamp posts or trees lining a road.");
+    node("pcg.spline_distance", "Spline", "Spline Distance",
+         {points(), pin("spline", T::String, Value(std::string())), pin("min", T::Number, Value(0.0)), pin("max", T::Number, Value(4.0))},
+         inside_outside(),
+         "Splits the points by their distance to the spline across the ground (XZ): inside when min <= distance <= max. Send "
+         "outside on to keep a road or river corridor clear.");
+    node("pcg.spline_inside", "Spline", "Inside Spline", {points(), pin("spline", T::String, Value(std::string()))},
+         inside_outside(),
+         "Splits the points by whether they lie within the closed spline's outline seen from above: fill a drawn forest, "
+         "field or lake edge.");
     node("pcg.asset", "Modify", "Set Asset", {points(), pin("asset", T::String, Value(std::string()))}, {points()},
          "What the points spawn: a prefab or mesh asset path. Tag branches with different assets and Merge them.");
     return L;
@@ -349,6 +368,11 @@ private:
         } else if (t == "pcg.filter_slope") {
             if (number(n, "min_degrees") > number(n, "max_degrees"))
                 error(n.id, "min_degrees", "min_degrees is above max_degrees: nothing would be inside");
+        } else if (t == "pcg.spline_sample" || t == "pcg.spline_distance" || t == "pcg.spline_inside") {
+            if (literal(n, "spline").as_string_or("").empty()) error(n.id, "spline", "name the spline entity to use");
+            if (t == "pcg.spline_sample") positive("spacing");
+            if (t == "pcg.spline_distance" && number(n, "min") > number(n, "max"))
+                error(n.id, "min", "min is above max: nothing would be inside");
         } else if (t == "pcg.transform") {
             if (number(n, "scale_min") < 0.0f || number(n, "scale_max") < 0.0f) error(n.id, "scale_min", "scales must not be negative");
         }
@@ -494,6 +518,25 @@ private:
             return {std::move(a)};
         }
         if (t == "pcg.transform") return {transform(n)};
+        if (t == "pcg.spline_sample") return {spline_points(n)};
+        if (t == "pcg.spline_distance") {
+            const ProceduralSpline* sp = spline(n);
+            if (!sp) return {Points{}, Points{}};
+            const float lo = number(n, "min"), hi = number(n, "max");
+            return split(input(n, "points"), [&](const ProceduralPoint& p) {
+                const float d = distance_xz(*sp, p.position);
+                return d >= lo && d <= hi;
+            });
+        }
+        if (t == "pcg.spline_inside") {
+            const ProceduralSpline* sp = spline(n);
+            if (!sp) return {Points{}, Points{}};
+            if (!sp->closed) {
+                error(n.id, "spline", std::format("spline '{}' is open; Inside Spline needs a closed one", literal(n, "spline").as_string_or("")));
+                return {Points{}, Points{}};
+            }
+            return split(input(n, "points"), [&](const ProceduralPoint& p) { return inside_xz(*sp, p.position); });
+        }
         if (t == "pcg.asset") {
             const std::string name = literal(n, "asset").as_string_or("");
             std::uint32_t index = 0;
@@ -692,6 +735,102 @@ private:
         return in;
     }
 
+    // The spline the node names, looked up once per name; null (and an error) when missing.
+    const ProceduralSpline* spline(const GraphNode& n) {
+        const std::string name = literal(n, "spline").as_string_or("");
+        if (const auto it = splines_.find(name); it != splines_.end()) {
+            if (!it->second) error(n.id, "spline", std::format("no spline named '{}'", name));
+            return it->second ? &*it->second : nullptr;
+        }
+        std::optional<ProceduralSpline> found;
+        ProceduralSpline sp;
+        if (ctx_.splines && ctx_.splines(name, sp)) {
+            std::erase_if(sp.points, [](const Vec3& v) { return !std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z); });
+            if (sp.points.size() >= 2) found = std::move(sp);
+        }
+        auto& slot = splines_[name] = std::move(found);
+        if (!slot) {
+            error(n.id, "spline", ctx_.splines ? std::format("no spline named '{}' (or it has fewer than two points)", name)
+                                               : std::string("no splines are available here"));
+            return nullptr;
+        }
+        return &*slot;
+    }
+    static std::size_t segment_count(const ProceduralSpline& s) noexcept {
+        return s.closed && s.points.size() >= 3 ? s.points.size() : s.points.size() - 1;
+    }
+    static float distance_xz(const ProceduralSpline& s, Vec3 p) noexcept {
+        float best = std::numeric_limits<float>::infinity();
+        const std::size_t segs = segment_count(s);
+        for (std::size_t i = 0; i < segs; ++i) {
+            const Vec3 a = s.points[i], b = s.points[(i + 1) % s.points.size()];
+            const float dx = b.x - a.x, dz = b.z - a.z;
+            const float len2 = dx * dx + dz * dz;
+            float t = len2 > 0.0f ? ((p.x - a.x) * dx + (p.z - a.z) * dz) / len2 : 0.0f;
+            t = math::clamp(t, 0.0f, 1.0f);
+            const float ex = a.x + dx * t - p.x, ez = a.z + dz * t - p.z;
+            best = std::min(best, ex * ex + ez * ez);
+        }
+        return std::sqrt(best);
+    }
+    // Even-odd rule over the XZ outline.
+    static bool inside_xz(const ProceduralSpline& s, Vec3 p) noexcept {
+        bool in = false;
+        const std::size_t count = s.points.size();
+        for (std::size_t i = 0, j = count - 1; i < count; j = i++) {
+            const Vec3 a = s.points[i], b = s.points[j];
+            if ((a.z > p.z) != (b.z > p.z) && p.x < (b.x - a.x) * (p.z - a.z) / (b.z - a.z) + a.x) in = !in;
+        }
+        return in;
+    }
+
+    Points spline_points(const GraphNode& n) {
+        const ProceduralSpline* sp = spline(n);
+        if (!sp) return {};
+        const float spacing = number(n, "spacing"), offset = number(n, "offset");
+        const bool both = literal(n, "both_sides").as_bool(false);
+        const std::size_t segs = segment_count(*sp);
+        double length = 0.0;
+        for (std::size_t i = 0; i < segs; ++i) length += math::length(sp->points[(i + 1) % sp->points.size()] - sp->points[i]);
+        const double per_row = std::floor(length / spacing) + (sp->closed ? 0.0 : 1.0);
+        if (per_row * (both ? 2.0 : 1.0) > static_cast<double>(kMaxProceduralPoints)) {
+            error(n.id, "spacing", std::format("spacing {} would make {} points along a {:.0f} m spline; the limit is {}", spacing,
+                                               per_row * (both ? 2.0 : 1.0), length, kMaxProceduralPoints));
+            return {};
+        }
+        Points pts;
+        pts.reserve(static_cast<std::size_t>(per_row) * (both ? 2u : 1u));
+        const auto count = static_cast<std::size_t>(per_row);
+        std::size_t seg = 0;
+        double seg_start = 0.0;
+        for (std::size_t k = 0; k < count; ++k) {
+            const double at = static_cast<double>(k) * static_cast<double>(spacing);
+            Vec3 a = sp->points[seg], b = sp->points[(seg + 1) % sp->points.size()];
+            double seg_len = math::length(b - a);
+            while (seg + 1 < segs && at > seg_start + seg_len) {
+                seg_start += seg_len;
+                ++seg;
+                a = sp->points[seg];
+                b = sp->points[(seg + 1) % sp->points.size()];
+                seg_len = math::length(b - a);
+            }
+            const float f = seg_len > 0.0 ? static_cast<float>(math::clamp((at - seg_start) / seg_len, 0.0, 1.0)) : 0.0f;
+            const Vec3 pos = a + (b - a) * f;
+            Vec3 dir{b.x - a.x, 0.0f, b.z - a.z};
+            if (math::length(dir) < 1e-6f) dir = {0.0f, 0.0f, -1.0f};
+            dir = math::normalize(dir);
+            const Vec3 right = math::normalize(math::cross(dir, Vec3{0.0f, 1.0f, 0.0f}));
+            const float yaw = std::atan2(-dir.x, -dir.z); // turns -Z (forward) onto the direction of travel
+            for (int side = 0; side < (both ? 2 : 1); ++side) {
+                const float o = side == 0 ? offset : -offset;
+                ProceduralPoint p = make_point(n, pts.size(), pos + right * o);
+                p.yaw = side == 0 ? yaw : yaw + math::kPi;
+                pts.push_back(p);
+            }
+        }
+        return pts;
+    }
+
     const ScriptGraph& g_;
     const ProceduralContext& ctx_;
     ProceduralResult& out_;
@@ -699,11 +838,16 @@ private:
     std::vector<std::uint32_t> outputs_nodes_;
     std::map<std::pair<std::uint32_t, std::string>, const GraphLink*> links_;
     std::unordered_map<std::uint32_t, std::vector<Points>> cache_;
+    std::unordered_map<std::string, std::optional<ProceduralSpline>> splines_;
 };
 
 } // namespace
 
 std::span<const NodeDesc> procedural_node_library() { return library(); }
+
+bool procedural_graph_uses_splines(const ScriptGraph& graph) {
+    return std::any_of(graph.nodes.begin(), graph.nodes.end(), [](const GraphNode& n) { return n.type.starts_with("pcg.spline_"); });
+}
 
 bool ProceduralResult::ok() const noexcept {
     return std::none_of(diagnostics.begin(), diagnostics.end(),

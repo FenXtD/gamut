@@ -501,6 +501,7 @@
         "net",
         "particles",
         "physics",
+        "procgen",
         "scene",
         "sequencer",
         "terrain",

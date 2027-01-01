@@ -20246,3 +20246,21 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 **Alternatives considered.** Rebuilding only the points over edited chunks would need per-point provenance and incremental spawning, and was deferred. Debouncing rebuilds while a brush stroke is held was also deferred. Sculpting under a graph of a few thousand points stays interactive. Larger graphs rebuild each frame of the stroke.
 
 **Consequences.** Scatter stays on the ground through edits in Studio and in games. A rebuild still replaces every point of a component.
+
+### ADR-2505: Spline nodes in procedural graphs
+
+**Status.** Accepted.
+
+**Context.** Roads, rivers, fences and drawn outlines are the usual way a level designer steers scatter. ADR-2501 graphs could only filter by height, slope, noise, chance, a box or other points. Fence posts along a road, a clear corridor through a forest or a forest inside a drawn outline needed hand-placed Box and Difference nodes that did not follow the spline when it moved.
+
+**Decision.**
+- Three nodes in a new Spline category. Spline Points places points every `spacing` metres along a spline, facing along it (yaw turns -Z onto the direction of travel). `offset` moves them to the right of travel, and `both_sides` adds a mirrored row facing the other way. Spline Distance splits points by their horizontal (XZ) distance to the spline, with `min` and `max`. Inside Spline splits them by the even-odd rule over a closed spline's outline seen from above, and an open spline is an error.
+- The graph module stays independent of gameplay. `ProceduralContext::splines` is a lookup by name that returns a world-space polyline and whether it is closed. A node whose spline is missing, has fewer than two finite points or is named with no lookup available is an evaluation error. Each name is looked up once per evaluation. An empty name or a non-positive spacing is a validation error, and Spline Points respects the per-node point limit.
+- `procgen::scene_spline_lookup(scene)` finds the entity with that name and flattens its Spline component with `gameplay::build_spline_path` and the entity's world matrix. The ProceduralGraph component system, Studio's Generate and Luau `procgen.evaluate` all pass it.
+- `procgen::scene_spline_revision(scene)` hashes every spline's name, points, closed flag, type and world matrix. It is mixed into the settings hash only of components whose graph has a spline node (`graph::procedural_graph_uses_splines`), so moving or editing a spline rebuilds the graphs that read splines and no others.
+
+**Evidence.** `gamut_graph_tests` "pcg: Spline Points walk a spline at a spacing, face along it and mirror to both sides (ADR-2505)" checks positions at corners, yaw on both legs of an L-shaped road, the offset and mirrored rows, and that a closed spline does not repeat its first point. "pcg: Spline Distance clears a road corridor and Inside Spline fills a closed outline (ADR-2505)" checks that no kept point is within 2 m of either leg, that exactly the 100 grid points inside a 10 m square are kept, and that open, missing and unavailable splines are reported. "pcg: spline nodes validate spacing and range, and respect the point limit (ADR-2505)" covers the validation. `gamut_procgen_tests` "pcg: spline nodes read scene splines and rebuild when the spline moves (ADR-2505)" flattens a scene spline to world space. It then checks that moving the spline or adding a point rebuilds only the graph that reads it, and that removing the spline fails the component cleanly.
+
+**Alternatives considered.** Passing spline entities as point inputs (Unreal's Get Spline Data) would let graphs link splines like points, but the graph links only point pins, and naming the entity matches how Studio authors other references. Sampling the curve analytically instead of the flattened path would be exact, but the 24-samples-per-segment path is within centimetres for level-scale splines and is the same path followers use. Distance in 3D was rejected because a road on a slope would clear a thinner corridor uphill.
+
+**Consequences.** Scatter can line, avoid or fill splines and follows them when they are edited. Any spline edit rebuilds every spline-reading graph in the scene rather than only the ones that read that spline, and a rebuild still replaces every point.

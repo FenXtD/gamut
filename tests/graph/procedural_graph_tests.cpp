@@ -451,3 +451,154 @@ TEST_CASE("pcg: procedural graphs round-trip through the .vpcg format and the st
     CHECK(graph::procedural_noise(std::numeric_limits<float>::infinity(), 0.0f, 1) == 0.0f);
     CHECK(graph::procedural_noise(std::nanf(""), 0.0f, 1) == 0.0f);
 }
+
+namespace {
+
+// An L-shaped road: (0,0,0) -> (20,0,0) -> (20,0,-10), and a 10 x 10 closed square at the origin.
+bool errors_in(const std::vector<graph::GraphDiagnostic>& d) {
+    return std::any_of(d.begin(), d.end(), [](const auto& x) { return x.severity == graph::GraphDiagnostic::Severity::Error; });
+}
+
+graph::SplineLookup test_splines(int* lookups = nullptr) {
+    return [lookups](std::string_view name, graph::ProceduralSpline& out) {
+        if (lookups) ++*lookups;
+        if (name == "road") {
+            out.points = {{0, 0, 0}, {20, 0, 0}, {20, 0, -10}};
+            out.closed = false;
+            return true;
+        }
+        if (name == "square") {
+            out.points = {{-5, 0, -5}, {5, 0, -5}, {5, 0, 5}, {-5, 0, 5}};
+            out.closed = true;
+            return true;
+        }
+        return false;
+    };
+}
+
+} // namespace
+
+TEST_CASE("pcg: Spline Points walk a spline at a spacing, face along it and mirror to both sides (ADR-2505)") {
+    ScriptGraph g = procedural();
+    const std::uint32_t s = g.add_node("pcg.spline_sample");
+    g.node(s)->inputs.set("spline", Value(std::string("road")));
+    g.node(s)->inputs.set("spacing", Value(5.0));
+    output_from(g, s);
+    CHECK(graph::procedural_graph_uses_splines(g));
+    graph::ProceduralContext ctx;
+    ctx.splines = test_splines();
+    auto r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    // 30 m of road every 5 m: 0, 5, ... 30 -> 7 points.
+    REQUIRE(r.points.size() == 7);
+    CHECK(r.points[0].position.x == doctest::Approx(0.0f));
+    CHECK(r.points[2].position.x == doctest::Approx(10.0f));
+    CHECK(r.points[5].position.x == doctest::Approx(20.0f));
+    CHECK(r.points[5].position.z == doctest::Approx(-5.0f));
+    CHECK(r.points[6].position.z == doctest::Approx(-10.0f));
+    // Facing +X then -Z: yaw turns -Z onto the direction of travel.
+    CHECK(r.points[1].yaw == doctest::Approx(-math::kPi * 0.5f));
+    CHECK(r.points[6].yaw == doctest::Approx(0.0f));
+
+    // offset moves to the right of travel (direction x up); the mirrored row faces back the other way.
+    g.node(s)->inputs.set("offset", Value(3.0));
+    g.node(s)->inputs.set("both_sides", Value(true));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.points.size() == 14);
+    const Vec3 right = math::cross(Vec3{1, 0, 0}, Vec3{0, 1, 0});
+    CHECK(r.points[2].position.z == doctest::Approx(3.0f * right.z));
+    CHECK(r.points[3].position.z == doctest::Approx(-3.0f * right.z));
+    CHECK(r.points[3].yaw == doctest::Approx(r.points[2].yaw + math::kPi));
+    for (const auto& p : r.points) CHECK(std::isfinite(p.yaw));
+
+    // A closed spline does not repeat its first point at the end: 40 m every 5 m -> 8.
+    g.node(s)->inputs.set("spline", Value(std::string("square")));
+    g.node(s)->inputs.set("offset", Value(0.0));
+    g.node(s)->inputs.set("both_sides", Value(false));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    CHECK(r.points.size() == 8);
+    CHECK(min_distance(r.points) == doctest::Approx(5.0f));
+}
+
+TEST_CASE("pcg: Spline Distance clears a road corridor and Inside Spline fills a closed outline (ADR-2505)") {
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(41.0));
+    g.node(grid)->inputs.set("count_z", Value(41.0));
+    g.node(grid)->inputs.set("spacing", Value(1.0));
+    const std::uint32_t dist = g.add_node("pcg.spline_distance");
+    g.node(dist)->inputs.set("spline", Value(std::string("road")));
+    g.node(dist)->inputs.set("max", Value(2.0));
+    REQUIRE(g.connect(grid, "points", dist, "points"));
+    output_from(g, dist, "outside");
+    int lookups = 0;
+    graph::ProceduralContext ctx;
+    ctx.splines = test_splines(&lookups);
+    auto r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE_FALSE(r.points.empty());
+    const auto seg = [](Vec3 p, Vec3 a, Vec3 b) {
+        const Vec3 ab = b - a;
+        const float t = math::clamp(math::dot(p - a, ab) / math::dot(ab, ab), 0.0f, 1.0f);
+        return math::length(a + ab * t - p);
+    };
+    for (const auto& p : r.points) {
+        const Vec3 q{p.position.x, 0, p.position.z};
+        CHECK(std::min(seg(q, {0, 0, 0}, {20, 0, 0}), seg(q, {20, 0, 0}, {20, 0, -10})) > 2.0f);
+    }
+    CHECK(r.points.size() < 41u * 41u);
+
+    // Inside the square: the 9 x 9 block strictly inside plus the edges the even-odd rule assigns.
+    ScriptGraph h = procedural();
+    const std::uint32_t grid2 = h.add_node("pcg.grid");
+    h.node(grid2)->inputs.set("count_x", Value(20.0));
+    h.node(grid2)->inputs.set("count_z", Value(20.0));
+    h.node(grid2)->inputs.set("spacing", Value(1.0)); // half-integer positions: none on the outline
+    const std::uint32_t in = h.add_node("pcg.spline_inside");
+    h.node(in)->inputs.set("spline", Value(std::string("square")));
+    REQUIRE(h.connect(grid2, "points", in, "points"));
+    output_from(h, in, "inside");
+    r = graph::evaluate_procedural_graph(h, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    CHECK(r.points.size() == 100);
+    for (const auto& p : r.points) CHECK((std::abs(p.position.x) < 5.0f && std::abs(p.position.z) < 5.0f));
+
+    // An open spline cannot bound anything; a missing one and a missing lookup are errors.
+    h.node(in)->inputs.set("spline", Value(std::string("road")));
+    r = graph::evaluate_procedural_graph(h, ctx);
+    CHECK_FALSE(r.ok());
+    CHECK(r.error_text().find("open") != std::string::npos);
+    h.node(in)->inputs.set("spline", Value(std::string("river")));
+    r = graph::evaluate_procedural_graph(h, ctx);
+    CHECK(r.error_text().find("no spline named 'river'") != std::string::npos);
+    r = graph::evaluate_procedural_graph(h, graph::ProceduralContext{});
+    CHECK(r.error_text().find("no splines are available") != std::string::npos);
+    h.node(in)->inputs.set("spline", Value(std::string()));
+    CHECK(errors_in(graph::validate_procedural_graph(h)));
+}
+
+TEST_CASE("pcg: spline nodes validate spacing and range, and respect the point limit (ADR-2505)") {
+    ScriptGraph g = procedural();
+    const std::uint32_t s = g.add_node("pcg.spline_sample");
+    g.node(s)->inputs.set("spline", Value(std::string("road")));
+    g.node(s)->inputs.set("spacing", Value(0.0));
+    output_from(g, s);
+    CHECK(errors_in(graph::validate_procedural_graph(g)));
+    g.node(s)->inputs.set("spacing", Value(1e-5));
+    graph::ProceduralContext ctx;
+    ctx.splines = test_splines();
+    const auto r = graph::evaluate_procedural_graph(g, ctx);
+    CHECK_FALSE(r.ok());
+    CHECK(r.error_text().find("the limit is") != std::string::npos);
+
+    ScriptGraph h = procedural();
+    const std::uint32_t d = h.add_node("pcg.spline_distance");
+    h.node(d)->inputs.set("spline", Value(std::string("road")));
+    h.node(d)->inputs.set("min", Value(5.0));
+    h.node(d)->inputs.set("max", Value(1.0));
+    output_from(h, d, "inside");
+    CHECK(errors_in(graph::validate_procedural_graph(h)));
+    CHECK_FALSE(graph::procedural_graph_uses_splines(procedural()));
+}

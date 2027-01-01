@@ -2,6 +2,7 @@
 // Spawning procedural graph points into a scene (ADR-2501).
 #include "doctest.h"
 #include "gamut/procgen/city.hpp"
+#include "gamut/gameplay/spline.hpp"
 #include "gamut/procgen/pcg.hpp"
 
 #include <cmath>
@@ -288,4 +289,63 @@ TEST_CASE("pcg: ProceduralGraphComponent follows its surface's revision (ADR-250
     CHECK(sys.update(s) == 1);
     CHECK(s.world_matrix(s.children(owner).front()).transform_point({}).y == doctest::Approx(3.0f));
     CHECK(sys.update(s) == 0);
+}
+
+TEST_CASE("pcg: spline nodes read scene splines and rebuild when the spline moves (ADR-2505)") {
+    graph::ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    const std::uint32_t posts = g.add_node("pcg.spline_sample");
+    g.node(posts)->inputs.set("spline", Value(std::string("Road")));
+    g.node(posts)->inputs.set("spacing", Value(5.0));
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(posts, "points", out, "points"));
+    graph::ScriptGraph plain = graph::starter_procedural_graph();
+
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view path) -> Result<std::string> {
+        return graph::serialize_graph(path == "world/posts.vpcg" ? g : plain);
+    };
+    procgen::ProceduralGraphSystem sys(settings);
+    scene::Scene s;
+    const Entity road = s.create("Road");
+    auto& sp = s.world().add<gameplay::SplineComponent>(road);
+    sp.points = {{0, 0, 0}, {20, 0, 0}};
+    sp.type = gameplay::SplineType::Linear;
+    s.world().get<scene::Transform>(road)->position = {0, 0, 7};
+
+    // The lookup flattens the spline to world space.
+    graph::ProceduralSpline found;
+    REQUIRE(procgen::scene_spline_lookup(s)("Road", found));
+    REQUIRE(found.points.size() == 2);
+    CHECK(found.points.front().z == doctest::Approx(7.0f));
+    CHECK_FALSE(procgen::scene_spline_lookup(s)("River", found));
+
+    const Entity owner = s.create("Posts");
+    s.world().add<procgen::ProceduralGraphComponent>(owner).graph = "world/posts.vpcg";
+    const Entity other = s.create("Scatter");
+    auto& oc = s.world().add<procgen::ProceduralGraphComponent>(other);
+    oc.graph = "world/plain.vpcg";
+    oc.project = false;
+    CHECK(sys.update(s) == 2);
+    CHECK(sys.stats().failed == 0);
+    CHECK(s.children(owner).size() == 5); // 20 m every 5 m
+    CHECK(s.world_matrix(s.children(owner).back()).transform_point({}).x == doctest::Approx(20.0f));
+    CHECK(sys.update(s) == 0);
+
+    // Moving the road rebuilds only the graph that reads it.
+    const std::uint64_t before = procgen::scene_spline_revision(s);
+    s.world().get<scene::Transform>(road)->position = {0, 0, -3};
+    CHECK(procgen::scene_spline_revision(s) != before);
+    CHECK(sys.update(s) == 1);
+    CHECK(s.world_matrix(s.children(owner).front()).transform_point({}).z == doctest::Approx(-3.0f));
+    s.world().get<gameplay::SplineComponent>(road)->points.push_back({20, 0, -10});
+    CHECK(sys.update(s) == 1);
+    CHECK(s.children(owner).size() == 7);
+    CHECK(sys.update(s) == 0);
+
+    // A graph naming a spline that is gone fails cleanly.
+    s.world().remove<gameplay::SplineComponent>(road);
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().failed == 1);
+    CHECK(s.children(owner).empty());
 }

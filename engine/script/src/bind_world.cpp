@@ -2,6 +2,7 @@
 // Script bindings: terrain.*, procgen.*, nav.*, ai.*, sequencer.* and the matching entity methods.
 #include "script_internal.hpp"
 #include "gamut/graph/procedural_graph.hpp"
+#include "gamut/procgen/pcg.hpp"
 #include <cctype>
 #include <memory>
 #include <optional>
@@ -68,6 +69,7 @@ constexpr std::size_t kMaxScriptProceduralPoints = 100000;
 // yaw, scale, density, seed, asset}}. Runs a .vpcg graph over the scene's terrain; errors when the
 // graph does not load or evaluate, or makes more than `limit` points. Without an active scene,
 // without a terrain in it or with project = false, Project to Surface keeps the points' heights.
+// Spline nodes read the scene's Spline entities by name.
 int procgen_evaluate(lua_State* L) {
     auto& h = host_of(L);
     scene::Scene* const s = h.scene; // none (e.g. eval without a scene): points keep their height
@@ -110,6 +112,7 @@ int procgen_evaluate(lua_State* L) {
                     hit.normal = sample->normal;
                     return true;
                 };
+            if (s) ctx.splines = procgen::scene_spline_lookup(*s); // Spline nodes (ADR-2505)
             result = graph::evaluate_procedural_graph(*parsed, ctx);
             if (!result.ok()) error = std::format("procgen.evaluate: '{}': {}", path, result.error_text());
             else if (static_cast<double>(result.points.size()) > limit)

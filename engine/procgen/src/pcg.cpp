@@ -6,6 +6,7 @@
 #include "gamut/core/hash.hpp"
 #include "gamut/core/log.hpp"
 #include "gamut/core/profiler.hpp"
+#include "gamut/gameplay/spline.hpp"
 #include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
@@ -188,13 +189,53 @@ Result<std::shared_ptr<const graph::ScriptGraph>> ProceduralGraphSystem::graph(c
     return shared;
 }
 
+graph::SplineLookup scene_spline_lookup(scene::Scene& scene) {
+    scene::Scene* s = &scene;
+    return [s](std::string_view name, graph::ProceduralSpline& out) {
+        const Entity e = s->find_by_name(name);
+        const auto* spline = e != scene::kNullEntity ? s->world().get<gameplay::SplineComponent>(e) : nullptr;
+        if (!spline) return false;
+        gameplay::SplinePath path = gameplay::build_spline_path(*spline, s->world_matrix(e));
+        if (path.empty()) return false;
+        // A closed path repeats its first point at the end; the graph joins them itself.
+        if (path.closed && path.points.size() > 2 && math::length(path.points.front() - path.points.back()) <= 1e-4f)
+            path.points.pop_back();
+        out.points = std::move(path.points);
+        out.closed = path.closed;
+        return true;
+    };
+}
+
+std::uint64_t scene_spline_revision(scene::Scene& scene) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    const auto mix_bytes = [&h](const void* data, std::size_t size) {
+        h = fnv1a64(std::string_view(static_cast<const char*>(data), size), h);
+    };
+    scene.world().each<gameplay::SplineComponent>([&](Entity e, gameplay::SplineComponent& sp) {
+        if (const auto* n = scene.world().get<scene::Name>(e)) h = fnv1a64(n->value, h);
+        mix_bytes(sp.points.data(), sp.points.size() * sizeof(Vec3));
+        const std::uint8_t flags[2]{static_cast<std::uint8_t>(sp.closed), static_cast<std::uint8_t>(sp.type)};
+        mix_bytes(flags, sizeof flags);
+        const math::Mat4 m = scene.world_matrix(e);
+        mix_bytes(&m, sizeof m);
+    });
+    return h;
+}
+
+bool ProceduralGraphSystem::uses_splines(const std::string& path) const {
+    const auto it = cache_.find(path);
+    return it != cache_.end() && it->second && graph::procedural_graph_uses_splines(*it->second);
+}
+
 namespace {
-std::uint64_t settings_hash(const ProceduralGraphComponent& c, std::uint64_t revision, std::uint64_t surface) {
+std::uint64_t settings_hash(const ProceduralGraphComponent& c, std::uint64_t revision, std::uint64_t surface,
+                            std::uint64_t splines) {
     std::uint64_t h = fnv1a64(c.graph);
     h = fnv1a64(c.default_primitive, h ^ (static_cast<std::uint64_t>(c.seed) * 0x9e3779b97f4a7c15ull));
     h ^= (c.project ? 0x51ull : 0x17ull) + (c.enabled ? 0x2300ull : 0x4100ull);
     h = fnv1a64(std::to_string(revision), h);
     if (c.project && c.enabled) h = fnv1a64(std::to_string(surface), h);
+    if (splines != 0) h = fnv1a64(std::to_string(splines), h);
     return h == 0 ? 1 : h;
 }
 } // namespace
@@ -205,9 +246,16 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
     stats_.graphs = static_cast<std::uint32_t>(w.count<ProceduralGraphComponent>());
     if (stats_.graphs == 0) return 0;
     const std::uint64_t surface = settings_.surface_revision ? settings_.surface_revision(scene) : 0;
+    // Only graphs with spline nodes follow spline edits (hashed once, when any is loaded).
+    std::optional<std::uint64_t> spline_rev;
+    const auto splines_for = [&](const ProceduralGraphComponent& c) -> std::uint64_t {
+        if (!c.enabled || !uses_splines(c.graph)) return 0;
+        if (!spline_rev) spline_rev = scene_spline_revision(scene);
+        return *spline_rev;
+    };
     std::vector<Entity> stale;
     w.each<ProceduralGraphComponent>([&](Entity e, ProceduralGraphComponent& c) {
-        if (c.built != settings_hash(c, revision_, surface)) stale.push_back(e);
+        if (c.built != settings_hash(c, revision_, surface, splines_for(c))) stale.push_back(e);
     });
     if (stale.empty()) return 0;
     GAMUT_PROFILE_SCOPE("procgen.graphs");
@@ -217,10 +265,12 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         auto* found = w.get<ProceduralGraphComponent>(owner);
         if (!found) continue;
         const ProceduralGraphComponent c = *found; // copy: spawning may move component storage
-        found->built = settings_hash(c, revision_, surface);
+        found->built = settings_hash(c, revision_, surface, 0);
         ++stats_.built;
         if (!c.enabled || c.graph.empty()) continue;
         auto g = graph(c.graph);
+        if (g && graph::procedural_graph_uses_splines(**g))
+            if (auto* again = w.get<ProceduralGraphComponent>(owner)) again->built = settings_hash(c, revision_, surface, splines_for(c));
         if (!g) {
             ++stats_.failed;
             GAMUT_LOG_WARN("procgen", "procedural graph '{}': {}", c.graph, g.error().message);
@@ -229,6 +279,7 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         graph::ProceduralContext ctx;
         ctx.seed = c.seed;
         if (c.project && settings_.surface) ctx.surface = settings_.surface(scene);
+        ctx.splines = scene_spline_lookup(scene);
         graph::ProceduralResult result = graph::evaluate_procedural_graph(**g, ctx);
         if (!result.ok()) {
             ++stats_.failed;

@@ -16,6 +16,9 @@
 //   one branch of a graph does not reshuffle the others.
 // - The surface (usually a terrain) comes from the caller through `ProceduralContext::surface`;
 //   with none, Project keeps each point's height and gives it an up normal.
+// - Splines (ADR-2505) come from the caller too, by name, through `ProceduralContext::splines`:
+//   Spline Points places points along one, Spline Distance keeps points near or away from one
+//   (a road corridor) and Inside Spline keeps the points within a closed one (a forest outline).
 // - Point sets are limited to kMaxProceduralPoints per node; a node that would make more is an
 //   error rather than an allocation failure.
 #pragma once
@@ -67,10 +70,23 @@ struct SurfaceHit {
 // The surface under (x, z), or false where there is none (off a terrain, in a hole).
 using SurfaceSampler = std::function<bool(float x, float z, SurfaceHit& hit)>;
 
+// A spline as a world-space polyline (dense enough that straight segments follow the curve).
+struct ProceduralSpline {
+    std::vector<math::Vec3> points;
+    bool closed{false}; // the last point joins the first
+};
+// Finds the spline called `name`; false when there is none.
+using SplineLookup = std::function<bool(std::string_view name, ProceduralSpline& out)>;
+
 struct ProceduralContext {
     std::uint32_t seed{0};
     SurfaceSampler surface;
+    SplineLookup splines;
 };
+
+// True when the graph has a node that reads a spline (a caller can skip rebuilding other graphs
+// when splines change).
+[[nodiscard]] bool procedural_graph_uses_splines(const ScriptGraph& graph);
 
 [[nodiscard]] ProceduralResult evaluate_procedural_graph(const ScriptGraph& graph, const ProceduralContext& context = {});
 // The errors and warnings evaluation would report, without making any points.

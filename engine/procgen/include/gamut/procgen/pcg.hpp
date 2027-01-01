@@ -78,6 +78,13 @@ struct ProceduralGraphStats {
 using ProceduralGraphTextLoader = std::function<Result<std::string>(std::string_view path)>;
 [[nodiscard]] ProceduralGraphTextLoader procedural_graph_directory_loader(std::filesystem::path assets_root);
 
+// Splines for procedural graphs (ADR-2505): `name` is an entity with a SplineComponent, flattened
+// to world space with gameplay::build_spline_path. The lookup holds a reference to `scene`.
+[[nodiscard]] graph::SplineLookup scene_spline_lookup(scene::Scene& scene);
+// Changes when any spline in the scene (its name, points, type or world transform) does; graphs
+// with spline nodes rebuild when it changes.
+[[nodiscard]] std::uint64_t scene_spline_revision(scene::Scene& scene);
+
 struct ProceduralGraphSettings {
     ProceduralGraphTextLoader loader;
     std::function<Uuid(std::string_view path)> resolve; // see PcgSpawnOptions
@@ -103,6 +110,7 @@ public:
 private:
     [[nodiscard]] Result<std::shared_ptr<const graph::ScriptGraph>> graph(const std::string& path);
     ProceduralGraphSettings settings_;
+    [[nodiscard]] bool uses_splines(const std::string& path) const;
     std::unordered_map<std::string, std::shared_ptr<const graph::ScriptGraph>> cache_;
     std::uint64_t revision_{1};
     ProceduralGraphStats stats_;
