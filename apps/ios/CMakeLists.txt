@@ -6,7 +6,7 @@
 set(GAMUT_IOS_GAME "" CACHE PATH "Exported game folder to bundle into the iOS app (holds game/game.vpak)")
 set(GAMUT_IOS_BUNDLE_ID "dev.gamut.player" CACHE STRING "CFBundleIdentifier of the iOS app")
 set(GAMUT_IOS_APP_NAME "Gamut Game" CACHE STRING "Name shown under the app icon")
-set(GAMUT_IOS_MIN_VERSION "16.0" CACHE STRING "Lowest iOS version the app installs on")
+set(GAMUT_IOS_MIN_VERSION "17.0" CACHE STRING "Lowest iOS version the app installs on")
 
 add_executable(gamut_ios MACOSX_BUNDLE main.cpp)
 target_link_libraries(gamut_ios PRIVATE GAMUT::Player GAMUT::Platform GAMUT::Core SDL3::SDL3)

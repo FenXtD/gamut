@@ -57,7 +57,7 @@ jobs:
         run: |
           tools/ci/retry.sh cmake -S . -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DGAMUT_BUILD_TESTS=OFF -DGAMUT_BUILD_BENCHMARKS=OFF \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 -DGAMUT_BUILD_TESTS=OFF -DGAMUT_BUILD_BENCHMARKS=OFF \
             -DGAMUT_WARNINGS_AS_ERRORS=ON -DGAMUT_IOS_GAME="$PWD/Game2D-export" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build-ios --parallel --target gamut_ios
