@@ -2525,6 +2525,47 @@ TEST_CASE("studio viewport: a stale asset waiting on the import queue draws when
     CHECK_FALSE(h.ed->instantiate_asset(model).is_null());
 }
 
+TEST_CASE("studio hot reload: a texture edited outside Studio is cooked by the import queue (X3, ADR-2612)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Outside", "Outside", "3d").ok());
+    h.frames(2);
+    auto* q = h.ed->import_queue();
+    REQUIRE(q);
+    const auto assets_dir = h.dir / "Outside" / "assets";
+    auto png = render::encode_png(render::make_checker(8, 2, 0xff0000ffu, 0xffffffffu));
+    REQUIRE(png.ok());
+    REQUIRE(fs::write_atomic(assets_dir / "decal.png", *png).ok());
+    CHECK(h.ed->check_asset_changes() == 1); // the explicit scan still imports at once
+    const Uuid tex = h.ed->assets()->find_path("decal.png")->uuid;
+    REQUIRE(*h.ed->assets()->is_up_to_date(tex));
+
+    // With the queue paused, the frame loop's scan hands the edit over and cooks nothing itself.
+    q->set_paused(true);
+    png = render::encode_png(render::make_checker(8, 2, 0xff00ff00u, 0xffffffffu));
+    REQUIRE(png.ok());
+    REQUIRE(fs::write_atomic(assets_dir / "decal.png", *png).ok());
+    sfs::last_write_time(assets_dir / "decal.png", sfs::file_time_type::clock::now() + std::chrono::seconds(2));
+    CHECK(h.ed->poll_asset_changes() == 0);
+    CHECK(q->pending(tex));
+    CHECK_FALSE(*h.ed->assets()->is_up_to_date(tex));
+    h.frames(2);
+    CHECK_FALSE(*h.ed->assets()->is_up_to_date(tex));
+
+    // The queue cooks it and the finished import is reported and swapped in as a hot reload.
+    const std::size_t before = h.ed->messages().size();
+    q->set_paused(false);
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    CHECK(*h.ed->assets()->is_up_to_date(tex));
+    const auto& msgs = h.ed->messages();
+    CHECK(std::find(msgs.begin() + static_cast<std::ptrdiff_t>(before), msgs.end(), std::string("Reloaded decal.png")) !=
+          msgs.end());
+    h.frames(2);
+    CHECK(h.ed->asset_cache()->texture(tex).ok());
+}
+
 TEST_CASE("studio model import settings: changes apply to several models, each keeping its clips (ADR-0576)") {
     using editor::Editor;
     assets::ModelImportSettings original, edited, target;

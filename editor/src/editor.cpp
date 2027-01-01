@@ -300,7 +300,14 @@ Status Editor::open_project(const fs::Path& path) {
     hot_reload_ = std::make_unique<runtime::AssetHotReloader>(*db_);
     // A settings change queued for the background import queue writes the .meta first; without
     // this the scan would see it and cook the asset again on the main thread (ADR-2608).
-    hot_reload_->set_skip_import([this](const assets::AssetRecord& rec) { return import_pending_in_queue(rec.uuid); });
+    // During the frame loop's scan, sources edited outside Studio go to the queue too (ADR-2612):
+    // the watcher never cooks on the main thread; poll_imports applies the result as a hot reload.
+    hot_reload_->set_skip_import([this](const assets::AssetRecord& rec) {
+        if (import_pending_in_queue(rec.uuid)) return true;
+        if (!watch_through_queue_ || !imports_ || imports_->enqueue({assets::ImportRequest{rec.uuid, {}}}) == 0) return false;
+        watcher_imports_[rec.uuid] = rec.path;
+        return true;
+    });
     edit_sprites_ = std::make_unique<animation::AnimationSystem>(
         animation::AnimationSettings{.sheets = assets::sprite_sheet_provider(*db_)});
     tilemaps_ = std::make_unique<tilemap::TilemapSystem>(assets::tileset_provider(*db_));
@@ -497,6 +504,13 @@ std::size_t Editor::check_asset_changes() {
     const auto changes = hot_reload_->check();
     if (changes.empty()) return 0;
     return apply_asset_changes(changes);
+}
+
+std::size_t Editor::poll_asset_changes() {
+    watch_through_queue_ = true;
+    const std::size_t n = check_asset_changes();
+    watch_through_queue_ = false;
+    return n;
 }
 
 std::size_t Editor::apply_asset_changes(const runtime::HotReloadReport& changes) {

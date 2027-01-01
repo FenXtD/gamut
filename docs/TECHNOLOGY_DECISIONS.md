@@ -20848,3 +20848,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Loading the previous cooked file while the new one cooks would keep the old look on screen, but the cooked file is replaced atomically by the queue and reading it during the swap needs the shared database that ADR-2610 says Studio lacks. Turning on `set_async_loading` in Studio needs that database too.
 
 **Consequences.** An asset being re-imported disappears from the viewport until its import finishes, instead of freezing Studio until then. Sources edited outside Studio are still imported in place by the asset watcher, because they are not in the queue.
+
+### ADR-2612: The asset watcher hands outside edits to the import queue
+
+**Status.** Accepted.
+
+**Context.** After ADR-2608 to ADR-2611, the last main-thread cook in Studio's import workflow was the asset watcher. About once a second the frame loop calls `AssetHotReloader::check`, which imports every stale texture and model in place. A source saved from an image editor or a DCC tool is not in the import queue, so the frame that noticed it cooked it, freezing Studio for the whole encode (seconds for a large BC7 texture or a character).
+
+**Decision.** Studio's frame loop scans through `Editor::poll_asset_changes`. During that scan, the reloader's skip predicate (ADR-2608) enqueues a stale texture or model that is not already pending and records it in `watcher_imports_`, so the reloader neither imports nor reports it. When the queue finishes such an item, `poll_imports` reports it exactly as a hot reload: `apply_asset_changes` re-packs atlases, rescans the shipped preview, evicts caches and collider meshes, and posts "Reloaded <path>", or "Reload failed, keeping the previous version" for a failed import. Meanwhile the viewport gate (ADR-2611) draws without the asset. The explicit `check_asset_changes` keeps importing in place, for scripted tools and tests that need the result at once, and Studio without a queue (safe mode) keeps the old behaviour.
+
+**Evidence.** The Studio test "a texture edited outside Studio is cooked by the import queue" imports a texture, pauses the queue, and rewrites the PNG. The frame loop's scan reloads nothing, the texture is pending in the queue, and it stays stale over two frames. After the queue resumes and finishes, it is up to date, "Reloaded decal.png" is posted, and the viewport loads it. The existing hot-reload test still passes through `check_asset_changes`.
+
+**Alternatives considered.** Making `check_asset_changes` itself asynchronous would change the meaning of its return value for every caller and test. Watching files on a separate thread would still need the editor's database, which Studio changes every frame (ADR-2610).
+
+**Consequences.** An outside edit shows in the viewport after the queue cooks it, a moment later than before, and no longer freezes Studio. It appears in the Import Queue panel but is left out of the batch summary, because it is reported as a reload. This closes X3.

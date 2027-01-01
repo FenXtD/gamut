@@ -22,6 +22,7 @@ std::size_t Editor::poll_imports() {
     auto finished = imports_->take_finished();
     runtime::HotReloadReport changes;
     runtime::HotReloadReport settings_changes; // model settings applied from the dialog (ADR-0575)
+    runtime::HotReloadReport watched;          // outside edits the asset watcher queued (ADR-2612)
     for (const auto& item : finished) {
         if (auto p = pending_model_settings_.find(item.uuid); p != pending_model_settings_.end()) {
             if (p->second.requeue && item.state != assets::ImportState::Cancelled) {
@@ -47,6 +48,19 @@ std::size_t Editor::poll_imports() {
                 notify(std::format("Import settings of {} not applied: {}", pending.path, result.error), true);
             }
             model_settings_results_[item.uuid] = std::move(result);
+            continue;
+        }
+        if (auto w = watcher_imports_.find(item.uuid); w != watcher_imports_.end()) {
+            // An outside edit the watcher queued (ADR-2612): report it like a hot reload.
+            const std::string path = std::move(w->second);
+            watcher_imports_.erase(w);
+            if (item.state == assets::ImportState::Imported) {
+                watched.reimported.push_back(item.uuid);
+                watched.reimported_paths.push_back(path);
+            } else if (item.state == assets::ImportState::Failed) {
+                watched.failed.push_back(item.error);
+            }
+            for (const auto& m : item.messages) notify(m, false);
             continue;
         }
         import_batch_.reported = false;
@@ -79,6 +93,10 @@ std::size_t Editor::poll_imports() {
     if (!settings_changes.reimported.empty()) {
         if (cache_) cache_->wait_loads(); // no background decode may read the old cooked file meanwhile
         (void)apply_asset_changes(settings_changes);
+    }
+    if (!watched.reimported.empty() || !watched.failed.empty()) {
+        if (cache_) cache_->wait_loads();
+        (void)apply_asset_changes(watched);
     }
     if (!import_batch_.reported && !imports_->progress().busy()) {
         const auto& b = import_batch_;

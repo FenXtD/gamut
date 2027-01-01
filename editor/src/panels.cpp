@@ -760,7 +760,7 @@ void Editor::frame(float dt) {
     if (!stopped && (script_poll_ += dt) >= 1.0f) {
         script_poll_ = 0;
         if (edit_scripts_) (void)edit_scripts_->reload_changed();
-        (void)check_asset_changes(); // textures, models and audio edited outside the editor
+        (void)poll_asset_changes(); // outside edits of textures, models and audio (ADR-2612)
         (void)check_plugin_changes(ImGui::GetTime()); // rebuilt plugin libraries (ADR-0707)
         sync_graph_from_disk();
     }

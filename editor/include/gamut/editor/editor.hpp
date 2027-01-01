@@ -725,6 +725,10 @@ public:
     // a running play session, reloads changed audio clips, and notifies about files that need a
     // restart. Polled about once a second from frame(); returns the number of assets reloaded.
     std::size_t check_asset_changes();
+    // The frame loop's scan (ADR-2612): like check_asset_changes, but stale textures and models go
+    // to the background import queue (when there is one) and are swapped in by poll_imports once
+    // cooked, so an outside edit never cooks on the main thread. Returns the assets reloaded now.
+    std::size_t poll_asset_changes();
     // Swaps re-imported assets into the viewport, previews and a running play session exactly as
     // a change on disk would (check_asset_changes calls it); returns the number of assets reloaded.
     std::size_t apply_asset_changes(const runtime::HotReloadReport& changes);
@@ -4101,6 +4105,10 @@ private:
     };
     std::unordered_map<Uuid, PendingModelSettings, UuidHash> pending_model_settings_;
     std::unordered_map<Uuid, ModelSettingsResult, UuidHash> model_settings_results_;
+    // Stale sources the asset watcher handed to the import queue (ADR-2612); poll_imports applies
+    // them as a hot reload once the queue finishes them.
+    std::unordered_map<Uuid, std::string, UuidHash> watcher_imports_;
+    bool watch_through_queue_{false}; // set while poll_asset_changes scans
     // Writes `next` to the .meta and queues the re-import, remembering `current` to put back.
     Status queue_settings_reimport(const Uuid& asset, const std::string& path, const json::Value& current,
                                    const json::Value& next);
