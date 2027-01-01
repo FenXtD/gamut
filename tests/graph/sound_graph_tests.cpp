@@ -57,12 +57,13 @@ double rms_of_difference(const std::vector<float>& s) {
 
 } // namespace
 
-TEST_CASE("snd: the library has unique Number-only nodes found through the shared lookup") {
+TEST_CASE("snd: the library has unique Number nodes (plus Text clip names) found through the shared lookup") {
     std::set<std::string> types;
     for (const auto& d : graph::sound_node_library()) {
         CHECK(types.insert(d.type).second);
         CHECK(d.type.starts_with("snd."));
-        for (const auto& p : d.inputs) CHECK(p.type == graph::PinType::Number);
+        for (const auto& p : d.inputs)
+            CHECK((p.type == graph::PinType::Number || (p.name == "clip" && p.type == graph::PinType::String)));
         for (const auto& p : d.outputs) CHECK(p.type == graph::PinType::Number);
         CHECK(graph::find_node_desc(d.type, GraphDomain::Sound) == &d);
     }
@@ -313,4 +314,150 @@ TEST_CASE("snd: sound graphs round-trip through .vsnd text and the starter sound
     pfx.domain = GraphDomain::Particle;
     CHECK_FALSE(graph::compile_sound_graph_text(graph::serialize_graph(pfx)));
     CHECK_FALSE(graph::compile_sound_graph_text("not json"));
+}
+
+// ---- Sample and Granular (ADR-2601) ----
+
+namespace {
+
+// A loader serving one ramp clip ("ramp.wav": 0, 0.001, 0.002 ... at 48 kHz) and counting calls.
+struct RampLoader {
+    int calls = 0;
+    std::size_t frames = 1000;
+    graph::SoundSampleLoader fn() {
+        return [this](std::string_view clip) -> Result<graph::SoundSample> {
+            ++calls;
+            if (clip != "ramp.wav") return make_error(ErrorCode::NotFound, "no such clip");
+            graph::SoundSample s{48000, {}};
+            for (std::size_t i = 0; i < frames; ++i) s.samples.push_back(static_cast<float>(i) * 0.001f);
+            return s;
+        };
+    }
+};
+
+ScriptGraph sample_graph(const char* clip, double speed, double loop, double duration = 0.05) {
+    ScriptGraph g = sound_graph(duration);
+    const auto smp = g.add_node("snd.sample", 0, 0);
+    g.node(smp)->inputs.set("clip", Value(std::string(clip)));
+    g.node(smp)->inputs.set("speed", Value(speed));
+    g.node(smp)->inputs.set("loop", Value(loop));
+    REQUIRE(g.connect(smp, "signal", output_of(g), "left"));
+    return g;
+}
+
+} // namespace
+
+TEST_CASE("snd: a Sample node plays its clip at the given speed, once or looped") {
+    RampLoader L;
+    const auto c = graph::compile_sound_graph(sample_graph("ramp.wav", 1.0, 0.0));
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    REQUIRE(c.program->sample_clips() == std::vector<std::string>{"ramp.wav"});
+    auto once = c.program->render(48000, L.fn());
+    REQUIRE(once);
+    CHECK(once->samples[0] == doctest::Approx(0.0));
+    CHECK(once->samples[500] == doctest::Approx(0.5));
+    CHECK(once->samples[999] == doctest::Approx(0.999));
+    CHECK(once->samples[1500] == 0.0f); // past the end: silence
+    CHECK(L.calls == 1);
+
+    // Double speed reads every other frame; the clip at 24 kHz played at 48 kHz is half speed.
+    auto fast = graph::compile_sound_graph(sample_graph("ramp.wav", 2.0, 0.0)).program->render(48000, L.fn());
+    REQUIRE(fast);
+    CHECK(fast->samples[250] == doctest::Approx(0.5));
+    const graph::SoundSampleLoader slow_clip = [](std::string_view) -> Result<graph::SoundSample> {
+        return graph::SoundSample{24000, {0.0f, 1.0f, 0.0f}};
+    };
+    auto half = graph::compile_sound_graph(sample_graph("x.wav", 1.0, 0.0)).program->render(48000, slow_clip);
+    REQUIRE(half);
+    CHECK(half->samples[1] == doctest::Approx(0.5)); // interpolated between frames 0 and 1
+    CHECK(half->samples[2] == doctest::Approx(1.0));
+
+    // Looped, the ramp wraps; backwards it starts from the end.
+    auto looped = graph::compile_sound_graph(sample_graph("ramp.wav", 1.0, 1.0)).program->render(48000, L.fn());
+    REQUIRE(looped);
+    CHECK(looped->samples[1250] == doctest::Approx(0.25));
+    auto reverse = graph::compile_sound_graph(sample_graph("ramp.wav", -1.0, 1.0)).program->render(48000, L.fn());
+    REQUIRE(reverse);
+    CHECK(reverse->samples[1] == doctest::Approx(0.999));
+
+    // start delays the clip, offset skips into it.
+    ScriptGraph later = sample_graph("ramp.wav", 1.0, 0.0);
+    for (auto& n : later.nodes)
+        if (n.type == "snd.sample") {
+            n.inputs.set("start", Value(0.01));  // 480 frames
+            n.inputs.set("offset", Value(0.002)); // 96 frames in
+        }
+    auto delayed = graph::compile_sound_graph(later).program->render(48000, L.fn());
+    REQUIRE(delayed);
+    CHECK(delayed->samples[479] == 0.0f);
+    CHECK(delayed->samples[480] == doctest::Approx(0.096));
+}
+
+TEST_CASE("snd: Sample nodes need a clip name and a loader, and share loaded clips") {
+    // No clip typed, a link into the clip pin, no loader, a loader that fails.
+    ScriptGraph none = sample_graph("", 1.0, 0.0);
+    CHECK(first_error(none).find("choose a clip") != std::string::npos);
+    ScriptGraph linked = sample_graph("ramp.wav", 1.0, 0.0);
+    const auto num = linked.add_node("snd.number", 0, 100);
+    for (auto& n : linked.nodes)
+        if (n.type == "snd.sample") {
+            CHECK_FALSE(linked.connect(num, "value", n.id, "clip")); // the editor refuses it
+            linked.links.push_back({num, "value", n.id, "clip"});    // a hand-edited file
+        }
+    CHECK_FALSE(graph::compile_sound_graph(linked).ok());
+    const auto c = graph::compile_sound_graph(sample_graph("missing.wav", 1.0, 0.0));
+    REQUIRE(c.ok());
+    CHECK(c.program->render(48000).error().message.find("no sample loader") != std::string::npos);
+    RampLoader L;
+    auto failed = c.program->render(48000, L.fn());
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().message.find("missing.wav") != std::string::npos);
+
+    // Two nodes on the same clip load it once.
+    ScriptGraph two = sound_graph(0.01);
+    const auto a = two.add_node("snd.sample", 0, 0);
+    const auto b = two.add_node("snd.granular", 0, 100);
+    two.node(a)->inputs.set("clip", Value(std::string("ramp.wav")));
+    two.node(b)->inputs.set("clip", Value(std::string("ramp.wav")));
+    const auto add = two.add_node("snd.add", 200, 0);
+    REQUIRE(two.connect(a, "signal", add, "a"));
+    REQUIRE(two.connect(b, "signal", add, "b"));
+    REQUIRE(two.connect(add, "result", output_of(two), "left"));
+    L.calls = 0;
+    const auto both = graph::compile_sound_graph(two);
+    REQUIRE_MESSAGE(both.ok(), both.error_text());
+    CHECK(both.program->sample_clips().size() == 1);
+    REQUIRE(both.program->render(48000, L.fn()));
+    CHECK(L.calls == 1);
+}
+
+TEST_CASE("snd: a Granular node makes a steady, deterministic texture from a clip") {
+    const graph::SoundSampleLoader tone = [](std::string_view) -> Result<graph::SoundSample> {
+        graph::SoundSample s{48000, {}};
+        for (int i = 0; i < 48000; ++i) s.samples.push_back(static_cast<float>(0.5 * std::sin(6.283185307 * 220.0 * i / 48000.0)));
+        return s;
+    };
+    ScriptGraph g = sound_graph(1.0);
+    const auto gr = g.add_node("snd.granular", 0, 0);
+    g.node(gr)->inputs.set("clip", Value(std::string("tone.wav")));
+    g.node(gr)->inputs.set("density", Value(40.0));
+    g.node(gr)->inputs.set("grain", Value(0.1));
+    REQUIRE(g.connect(gr, "signal", output_of(g), "left"));
+    const auto c = graph::compile_sound_graph(g);
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    auto s = c.program->render(48000, tone);
+    REQUIRE(s);
+    // It sounds throughout (after the first grains), stays in range and repeats exactly.
+    const std::vector<float> first(s->samples.begin() + 4800, s->samples.begin() + 24000);
+    const std::vector<float> last(s->samples.begin() + 24000, s->samples.end());
+    CHECK(rms(first) > 0.05);
+    CHECK(rms(last) > 0.05);
+    CHECK(s->peak < 1.5f);
+    CHECK(c.program->render(48000, tone)->samples == s->samples);
+
+    // density 0 is silence.
+    g.node(gr)->inputs.set("density", Value(0.0));
+    auto silent = graph::compile_sound_graph(g).program->render(48000, tone);
+    REQUIRE(silent);
+    CHECK(silent->peak == 0.0f);
 }

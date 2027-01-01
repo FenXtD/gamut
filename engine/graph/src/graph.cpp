@@ -59,7 +59,7 @@ bool pin_types_compatible(PinType from, PinType to, GraphDomain domain) noexcept
     if (domain == GraphDomain::Procedural) return from == to; // only point sets are linked (ADR-2501)
     if (domain == GraphDomain::Particle) // a Number splats onto a vector or colour (ADR-2511)
         return from == to || (from == PinType::Number && (to == PinType::Vector || to == PinType::Vec4));
-    if (domain == GraphDomain::Sound) return from == to; // every signal is a Number (ADR-2512)
+    if (domain == GraphDomain::Sound) return from == to; // signals are Numbers (ADR-2512); clip names are typed Text (ADR-2601)
     return from == to || from == PinType::Any || to == PinType::Any;
 }
 

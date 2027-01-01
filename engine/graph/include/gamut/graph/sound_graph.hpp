@@ -9,8 +9,14 @@
 // MetaSounds / procedural sound-design idea in the engine's own graph editor, rendered offline
 // (per clip open), not a live graph with parameters changed while it plays.
 //
+// Sample and Granular nodes (ADR-2601) play a recorded clip inside the graph. Their `clip` pin is
+// a text literal naming the clip relative to the `.vsnd` file; render() asks a SoundSampleLoader
+// for the decoded (mono) samples, so the graph module stays free of decoders. The audio engine
+// passes a loader that decodes .wav/.ogg/.mp3/.flac through miniaudio.
+//
 // - Every pin is a Number: an audio-rate signal evaluated once per sample. Unlinked inputs use the
-//   literal on the node, so a constant frequency is just a number in the node.
+//   literal on the node, so a constant frequency is just a number in the node. The one exception
+//   is the Text `clip` pin of the Sample and Granular nodes.
 // - The Output node's `duration` (seconds, 0.01..30) and `seed` (for noise) must be literals; its
 //   `right` input left unlinked and unset makes a mono sound.
 // - compile_sound_graph checks the graph and turns it into a SoundProgram: a flat list of
@@ -23,6 +29,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -36,6 +43,8 @@ inline constexpr std::string_view kSoundOutputNode = "snd.output";
 inline constexpr std::size_t kMaxSoundInstructions = 1024;
 inline constexpr double kMaxSoundSeconds = 30.0;
 inline constexpr double kMaxSoundDelaySeconds = 2.0;
+inline constexpr std::size_t kMaxSoundSamples = 16;   // distinct clips one graph may load
+inline constexpr std::size_t kMaxSoundGrains = 64;    // grains sounding at once per Granular node
 
 // Every sound node type, in palette order.
 [[nodiscard]] std::span<const NodeDesc> sound_node_library();
@@ -51,6 +60,14 @@ struct RenderedSound {
     [[nodiscard]] std::uint64_t frames() const noexcept { return channels ? samples.size() / channels : 0; }
 };
 
+// A decoded clip handed to render(): mono samples at `sample_rate`.
+struct SoundSample {
+    std::uint32_t sample_rate{0};
+    std::vector<float> samples;
+};
+// Resolves a Sample/Granular node's `clip` text to decoded samples.
+using SoundSampleLoader = std::function<Result<SoundSample>(std::string_view clip)>;
+
 class SoundProgram {
 public:
     struct Instr {
@@ -58,9 +75,13 @@ public:
         std::uint16_t dst{0};
         std::uint32_t node{0};  // graph node id (seeds noise)
         std::array<std::uint16_t, 6> src{};
+        std::uint16_t sample{0xFFFF}; // index into sample_clips() (Sample and Granular)
     };
-    // Synthesises the sound at `sample_rate` (8 000..192 000 Hz).
-    [[nodiscard]] Result<RenderedSound> render(std::uint32_t sample_rate = 48000) const;
+    // Synthesises the sound at `sample_rate` (8 000..192 000 Hz). A graph with Sample or Granular
+    // nodes needs `loader`; without one (or when it fails) render() returns the error.
+    [[nodiscard]] Result<RenderedSound> render(std::uint32_t sample_rate = 48000, const SoundSampleLoader& loader = {}) const;
+    // The clip names the Sample and Granular nodes reference, without duplicates.
+    [[nodiscard]] const std::vector<std::string>& sample_clips() const noexcept { return clips_; }
     [[nodiscard]] double duration() const noexcept { return duration_; }
     [[nodiscard]] std::uint32_t channels() const noexcept { return stereo_ ? 2u : 1u; }
     [[nodiscard]] std::size_t instruction_count() const noexcept { return code_.size(); }
@@ -69,6 +90,7 @@ private:
     friend class SoundCompiler;
     std::vector<Instr> code_;
     std::vector<float> constants_;
+    std::vector<std::string> clips_;
     double duration_{1.0};
     std::uint64_t seed_{0};
     bool stereo_{false};
@@ -86,7 +108,8 @@ struct SoundGraphCompiled {
 // Parses `.vsnd` text and compiles it; errors name the first problem.
 [[nodiscard]] Result<std::shared_ptr<const SoundProgram>> compile_sound_graph_text(std::string_view text);
 // Parses, compiles and renders in one go (what the audio engine does when it opens a .vsnd).
-[[nodiscard]] Result<RenderedSound> render_sound_graph_text(std::string_view text, std::uint32_t sample_rate = 48000);
+[[nodiscard]] Result<RenderedSound> render_sound_graph_text(std::string_view text, std::uint32_t sample_rate = 48000,
+                                                           const SoundSampleLoader& loader = {});
 
 // A small starter: a laser "pew" (a saw sweeping down through a resonant low-pass, silent after 0.26 s).
 [[nodiscard]] ScriptGraph starter_sound_graph();

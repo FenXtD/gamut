@@ -138,3 +138,36 @@ TEST_CASE("sound graphs: broken graphs are load errors and reload_clip re-synthe
     std::error_code ec;
     sfs::remove_all(dir, ec);
 }
+
+TEST_CASE("sound graphs: a Sample node plays a clip next to the .vsnd (ADR-2601)") {
+    const auto dir = temp_dir("sample");
+    sfs::create_directories(dir / "sfx");
+    std::vector<float> pcm(24000);
+    for (std::size_t i = 0; i < pcm.size(); ++i) pcm[i] = static_cast<float>(0.5 * std::sin(6.283185307 * 330.0 * double(i) / 24000.0));
+    REQUIRE(audio::write_wav(fs::Path((dir / "sfx" / "hum.wav").string()), pcm.data(), pcm.size(), 1, 24000).ok());
+
+    graph::ScriptGraph g;
+    g.domain = graph::GraphDomain::Sound;
+    const auto smp = g.add_node("snd.sample", 0, 0);
+    g.node(smp)->inputs.set("clip", json::Value(std::string("hum.wav")));
+    const auto out = g.add_node(std::string(graph::kSoundOutputNode), 200, 0);
+    g.node(out)->inputs.set("duration", json::Value(0.5));
+    REQUIRE(g.connect(smp, "signal", out, "left"));
+    std::ofstream(dir / "sfx" / "hum.vsnd", std::ios::binary) << graph::serialize_graph(g);
+    // The same graph pointing at a clip that is not there fails to open instead of playing silence.
+    g.node(smp)->inputs.set("clip", json::Value(std::string("gone.wav")));
+    std::ofstream(dir / "sfx" / "gone.vsnd", std::ios::binary) << graph::serialize_graph(g);
+
+    auto a = make_engine(dir);
+    scene::Scene s;
+    const auto e = s.create("Source");
+    auto& src = s.world().add<audio::AudioSourceComponent>(e);
+    src.clip = "sfx/hum.vsnd";
+    src.spatial = false;
+    a->update(s);
+    REQUIRE(a->is_playing(e));
+    const float level = mix_rms(*a, 4800);
+    CHECK(level > 0.2f); // the 0.5 sine resampled from 24 kHz
+    CHECK(level < 0.45f);
+    CHECK_FALSE(a->preload("sfx/gone.vsnd").ok());
+}

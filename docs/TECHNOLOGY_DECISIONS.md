@@ -20694,3 +20694,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Consequences.**
 - Textures now behave like models in the Import Queue panel and can be cancelled there.
 - Skeleton migrations, correctives, character builds and sprite sheets still import in place. So does `AssetDatabase::refresh` after a save, which walks the whole assets tree (about 50 ms for 5 000 assets in a Release build).
+
+### ADR-2601: Sample and Granular nodes in sound graphs
+
+**Status.** Accepted.
+
+**Context.** Sound graphs (ADR-2512) could only synthesise: oscillators, noise and filters. The engine audit and KNOWN_LIMITATIONS both listed "no sample-player or granular nodes" against MetaSounds, and most real game sounds start from a recording (a whoosh pitched per use, a footstep layered with noise, an ambience stretched from a short clip).
+
+**Decision.** Two nodes in a new Sample category. `snd.sample` plays a clip: `clip` (a Text literal, relative to the `.vsnd`), `speed` (a signal; negative plays backwards), `start`, `offset`, `loop` and `amplitude`, with linear interpolation and resampling from the clip's own rate. `snd.granular` spawns `density` Hann-windowed grains per second of `grain` seconds from `position` (0..1) plus random `jitter`, read at `pitch`, with the sum normalised by the average overlap (density x grain x 0.5) and the randomness seeded from the Output seed and node id, so a render is reproducible. The graph module stays decoder-free: `SoundProgram::render` takes a `SoundSampleLoader` that returns mono samples for each distinct clip name (`sample_clips()`, loaded once per render, at most 16). The audio engine's pack-aware VFS passes a loader that reads the clip beside the `.vsnd` (packs first) and decodes it with miniaudio via `decode_clip_mono`; a `.vsnd` cannot load another `.vsnd`. The Text pin is only typed on the node: links into it are refused by the editor (`pin_types_compatible`) and by the compiler for hand-edited files.
+
+**Evidence.** tests/graph/sound_graph_tests.cpp checks exact sample values at speeds 1 and 2, resampling a 24 kHz clip, looping, reverse, start and offset, the errors for a missing clip name, a link into `clip`, no loader and a failing loader, clip sharing between nodes, and that Granular is steady, in range, silent at density 0 and identical on every render. tests/audio/sound_graph_audio_tests.cpp plays a `.vsnd` wrapping a real WAV through `AudioSourceComponent` and checks the mixed level, and that a graph naming a missing clip fails to open instead of playing silence.
+
+**Alternatives considered.** Decoding inside the graph module (would pull miniaudio into `gamut_graph` and every tool that links it). Stereo clip outputs (doubles the node's registers for a case a pan or two Sample nodes already cover). Resolving clips from the asset root (the VFS only sees the opened file's path; relative to the `.vsnd` also keeps a sound and its recordings movable together).
+
+**Consequences.** Recorded material can be layered, pitched, reversed, looped and granulated without leaving the graph. The graph is still rendered whole when opened (no live parameters). Sample nodes are mono. `inspect_clip` and lip-sync decoding, which get bytes without a folder, cannot render graphs that use samples.

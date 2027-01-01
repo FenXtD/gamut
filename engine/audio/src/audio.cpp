@@ -269,7 +269,20 @@ struct PackVfs {
         auto bytes = fs::read_binary(path, 16ull << 20);
         if (!bytes) return std::move(bytes).error();
         const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-        auto sound = graph::render_sound_graph_text(text, rate);
+        // Sample and Granular nodes (ADR-2601) name clips relative to the .vsnd; they are decoded
+        // to mono here (packs first, then loose files) and may not be sound graphs themselves.
+        const fs::Path dir = path.parent_path();
+        const graph::SoundSampleLoader loader = [&dir](std::string_view clip) -> Result<graph::SoundSample> {
+            const fs::Path file = dir / fs::Path(std::string(clip));
+            if (file.extension() == graph::kSoundGraphExtension)
+                return make_error(ErrorCode::InvalidArgument, "a sound graph cannot play another sound graph as a clip");
+            auto clip_bytes = fs::read_binary(file, 256ull << 20);
+            if (!clip_bytes) return std::move(clip_bytes).error();
+            auto mono = decode_clip_mono(*clip_bytes, 192000ull * 600);
+            if (!mono) return std::move(mono).error();
+            return graph::SoundSample{mono->sample_rate, std::move(mono->samples)};
+        };
+        auto sound = graph::render_sound_graph_text(text, rate, loader);
         if (!sound) return std::move(sound).error();
         return encode_wav(sound->samples.data(), sound->frames(), sound->channels, sound->sample_rate);
     }

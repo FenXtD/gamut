@@ -24,11 +24,13 @@ enum Op : std::uint16_t {
     kAdsr, kDecay, kRamp,
     kLowpass, kHighpass, kBandpass, kDelay, kDrive,
     kAdd, kSub, kMul, kMix, kMin, kMax, kAbs, kClamp, kMapRange,
+    kSample, kGranular,
 };
 
 constexpr double kTau = 6.283185307179586;
 
 PinDesc pin(std::string name, double def = 0.0) { return {std::move(name), T::Number, Value(def), {}}; }
+PinDesc clip_pin() { return {"clip", T::String, Value(std::string()), {}}; }
 
 struct Library {
     std::vector<NodeDesc> nodes;
@@ -94,6 +96,20 @@ Library build() {
          "repeats, mix 0 = dry, 1 = only the echo.");
     node("snd.drive", "Effect", "Drive", {pin("input"), pin("amount", 0.5)}, {"signal"}, {kDrive},
          "Soft saturation, amount 0..1 (0 = clean, 1 = heavily distorted), at about the same loudness.");
+
+    // Samples (ADR-2601).
+    node("snd.sample", "Sample", "Sample", {clip_pin(), pin("speed", 1.0), pin("start", 0.0), pin("offset", 0.0), pin("loop", 0.0),
+                                            pin("amplitude", 1.0)},
+         {"signal"}, {kSample},
+         "Plays a recorded clip (mono mix; path relative to this .vsnd) from start seconds, offset seconds into the clip. "
+         "speed is the playback rate (2 = an octave up, negative plays backwards; it may be a signal for scratches and "
+         "tape stops); loop 1 repeats the clip, 0 plays it once.");
+    node("snd.granular", "Sample", "Granular", {clip_pin(), pin("position", 0.5), pin("grain", 0.08), pin("density", 30.0),
+                                                pin("pitch", 1.0), pin("jitter", 0.1)},
+         {"signal"}, {kGranular},
+         "Granular synthesis: density short grains per second (grain seconds long, Hann-windowed) read from position "
+         "(0..1 through the clip, +/- jitter at random) at pitch times the clip's speed. A slowly moving position "
+         "stretches time; a still one freezes it into a texture. The output is normalised for the grain overlap.");
 
     // Math.
     const auto binary = [&](std::string type, std::string title, Op op, std::string tip, double a = 0, double b = 0) {
@@ -214,6 +230,11 @@ private:
             for (const PinDesc& p : it->second->inputs) {
                 if (links_.contains({n.id, p.name})) continue;
                 const Value* v = n.inputs.find(p.name);
+                if (p.type == T::String) {
+                    if (!v || !v->is_string() || v->as_string().empty())
+                        error(n.id, p.name, "choose a clip (a path relative to this .vsnd)");
+                    continue;
+                }
                 float tmp = 0;
                 if (v && !literal_value(*v, tmp)) error(n.id, p.name, std::format("'{}' must be a finite number", p.name));
             }
@@ -257,6 +278,10 @@ private:
             error(l.to_node, l.to_pin, std::format("{} has no input '{}'", td->title, l.to_pin));
             return;
         }
+        if (i->type != o->type) {
+            error(l.to_node, l.to_pin, std::format("'{}' takes a clip name typed on the node, not a link", l.to_pin));
+            return;
+        }
         const std::pair<std::uint32_t, std::string> key{l.to_node, l.to_pin};
         if (links_.contains(key)) error(l.to_node, l.to_pin, "this input has more than one link");
         links_[key] = &l;
@@ -297,6 +322,7 @@ private:
     }
 
     std::uint16_t input_register(const GraphNode& n, const PinDesc& p) {
+        if (p.type == T::String) return 0;
         if (const auto it = links_.find({n.id, p.name}); it != links_.end()) {
             const GraphLink& l = *it->second;
             return outputs_.at({l.from_node, l.from_pin});
@@ -329,12 +355,24 @@ private:
                 }
                 const std::uint16_t dst = new_register();
                 P.code_.push_back({static_cast<std::uint16_t>(ops[o]), dst, id, src});
+                if (ops[o] == kSample || ops[o] == kGranular) P.code_.back().sample = clip_index(n);
                 outputs_[{id, d.outputs[o].name}] = dst;
             }
         }
         if (P.code_.size() > kMaxSoundInstructions)
             error(0, {}, std::format("the graph makes {} instructions; the limit is {}", P.code_.size(), kMaxSoundInstructions));
         if (P.constants_.size() > 65535) error(0, {}, "the graph is too large");
+        if (P.clips_.size() > kMaxSoundSamples)
+            error(0, {}, std::format("the graph plays {} different clips; the limit is {}", P.clips_.size(), kMaxSoundSamples));
+    }
+
+    std::uint16_t clip_index(const GraphNode& n) {
+        const std::string clip = n.inputs.find("clip")->as_string();
+        auto& clips = program_->clips_;
+        const auto it = std::find(clips.begin(), clips.end(), clip);
+        if (it != clips.end()) return static_cast<std::uint16_t>(it - clips.begin());
+        clips.push_back(clip);
+        return static_cast<std::uint16_t>(clips.size() - 1);
     }
 
     const ScriptGraph& g_;
@@ -350,9 +388,19 @@ private:
 
 // ---- synthesiser ----
 
-Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate) const {
+Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate, const SoundSampleLoader& loader) const {
     if (sample_rate < 8000 || sample_rate > 192000)
         return make_error(ErrorCode::InvalidArgument, std::format("sample rate {} is outside 8000..192000 Hz", sample_rate));
+    std::vector<SoundSample> clips;
+    if (!clips_.empty() && !loader)
+        return make_error(ErrorCode::InvalidArgument, "the graph plays clips (Sample or Granular nodes) but no sample loader was given");
+    for (const std::string& name : clips_) {
+        auto loaded = loader(name);
+        if (!loaded) return make_error(loaded.error().code, std::format("clip '{}': {}", name, loaded.error().message));
+        if (loaded->sample_rate == 0 || loaded->samples.empty())
+            return make_error(ErrorCode::ParseError, std::format("clip '{}' has no samples", name));
+        clips.push_back(std::move(loaded).value());
+    }
     const double rate = sample_rate;
     const auto frames = static_cast<std::uint64_t>(std::llround(duration_ * rate));
     RenderedSound out;
@@ -365,6 +413,9 @@ Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate) const {
         double ic1{0}, ic2{0};
         std::uint64_t rng{0};
         std::size_t delay_base{0};
+        double head{0};      // Sample: read position in clip frames
+        bool started{false}; // Sample: passed its start time
+        std::vector<std::array<double, 4>> grains; // Granular: {read position, age, length, step}
     };
     std::vector<Slot> slot(code_.size());
     const std::size_t delay_len = static_cast<std::size_t>(std::ceil(kMaxSoundDelaySeconds * rate)) + 4;
@@ -372,6 +423,10 @@ Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate) const {
     for (std::size_t i = 0; i < code_.size(); ++i) {
         if (code_[i].op == kNoise) slot[i].rng = splitmix(seed_ ^ (static_cast<std::uint64_t>(code_[i].node) << 32)) | 1u;
         if (code_[i].op == kDelay) slot[i].delay_base = delay_len * delays++;
+        if (code_[i].op == kGranular) {
+            slot[i].rng = splitmix(seed_ ^ 0xA5A5ull ^ (static_cast<std::uint64_t>(code_[i].node) << 32)) | 1u;
+            slot[i].grains.reserve(kMaxSoundGrains);
+        }
     }
     std::vector<float> delay(delay_len * delays, 0.0f);
     std::size_t write = 0; // shared write position in every delay line
@@ -380,6 +435,15 @@ Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate) const {
 
     const auto finite = [](double v) { return std::isfinite(v) ? v : 0.0; };
     const auto step = [&](double f) { return std::min(std::fabs(finite(f)) / rate, 0.5); };
+    // Linear interpolation into a clip; outside it is silence.
+    const auto read = [](const std::vector<float>& c, double pos) -> double {
+        if (!(pos >= 0.0)) return 0.0;
+        const auto i0 = static_cast<std::size_t>(pos);
+        if (i0 >= c.size()) return 0.0;
+        const double frac = pos - static_cast<double>(i0);
+        const double b = i0 + 1 < c.size() ? c[i0 + 1] : 0.0;
+        return c[i0] * (1.0 - frac) + b * frac;
+    };
     for (std::uint64_t s = 0; s < frames; ++s) {
         const double t = static_cast<double>(s) / rate;
         for (std::size_t k = 0; k < code_.size(); ++k) {
@@ -493,6 +557,63 @@ Result<RenderedSound> SoundProgram::render(std::uint32_t sample_rate) const {
                 v = span == 0 ? a(3) : a(3) + (a(0) - a(1)) / span * (a(4) - a(3));
                 break;
             }
+            case kSample: {
+                const SoundSample& clip = clips[in.sample];
+                const double len = static_cast<double>(clip.samples.size());
+                const double ratio = static_cast<double>(clip.sample_rate) / rate;
+                const bool loop = a(4) >= 0.5;
+                if (!st.started) {
+                    if (t < a(2)) break;
+                    st.started = true;
+                    st.head = std::max(0.0, finite(a(3))) * clip.sample_rate;
+                    if (loop) st.head = std::fmod(st.head, len);
+                }
+                v = read(clip.samples, st.head) * a(5);
+                st.head += std::clamp(finite(a(1)), -16.0, 16.0) * ratio;
+                if (loop) {
+                    st.head = std::fmod(st.head, len);
+                    if (st.head < 0) st.head += len;
+                }
+                break;
+            }
+            case kGranular: {
+                const SoundSample& clip = clips[in.sample];
+                const double len = static_cast<double>(clip.samples.size());
+                const double density = std::clamp(finite(a(3)), 0.0, 1000.0);
+                const double grain = std::clamp(finite(a(2)), 0.002, 2.0);
+                const auto uniform = [&] {
+                    st.rng ^= st.rng << 13;
+                    st.rng ^= st.rng >> 7;
+                    st.rng ^= st.rng << 17;
+                    return static_cast<double>(st.rng >> 11) * (1.0 / 9007199254740992.0);
+                };
+                st.phase += density / rate;
+                while (st.phase >= 1.0) {
+                    st.phase -= 1.0;
+                    if (st.grains.size() >= kMaxSoundGrains) continue;
+                    const double jitter = std::clamp(finite(a(5)), 0.0, 1.0);
+                    const double pos = std::clamp(finite(a(1)) + jitter * (uniform() - 0.5), 0.0, 1.0);
+                    const double step_clip = std::clamp(finite(a(4)), -16.0, 16.0) * clip.sample_rate / rate;
+                    st.grains.push_back({pos * len, 0.0, grain * rate, step_clip});
+                }
+                double sum = 0;
+                for (std::size_t g = 0; g < st.grains.size();) {
+                    auto& gr = st.grains[g];
+                    const double w = 0.5 - 0.5 * std::cos(kTau * gr[1] / gr[2]);
+                    sum += w * read(clip.samples, gr[0]);
+                    gr[0] += gr[3];
+                    gr[1] += 1.0;
+                    if (gr[1] >= gr[2]) {
+                        gr = st.grains.back();
+                        st.grains.pop_back();
+                    } else {
+                        ++g;
+                    }
+                }
+                // Hann grains average 0.5, so density x grain x 0.5 grains overlap on average.
+                v = sum / std::max(1.0, density * grain * 0.5);
+                break;
+            }
             }
             r[in.dst] = static_cast<float>(finite(v));
         }
@@ -544,10 +665,10 @@ Result<std::shared_ptr<const SoundProgram>> compile_sound_graph_text(std::string
     return std::move(c.program);
 }
 
-Result<RenderedSound> render_sound_graph_text(std::string_view text, std::uint32_t sample_rate) {
+Result<RenderedSound> render_sound_graph_text(std::string_view text, std::uint32_t sample_rate, const SoundSampleLoader& loader) {
     auto program = compile_sound_graph_text(text);
     if (!program) return std::move(program).error();
-    return (*program)->render(sample_rate);
+    return (*program)->render(sample_rate, loader);
 }
 
 ScriptGraph starter_sound_graph() {
