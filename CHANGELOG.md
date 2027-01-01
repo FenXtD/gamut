@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: with View > Texture Preview on, the import workers block-compress the shipped textures after each import and for the whole project when the preview is turned on, so the viewport no longer stalls on its first use of each texture. `ImportQueue::set_after_import` runs a hook on the worker after every successful import (ADR-2610).
 - Studio: the Model Import Settings dialog reads what the current import produced on a worker thread, so opening it on a large character no longer stalls the window, and it waits for a queued re-import instead of cooking the model a second time on the main thread (ADR-2609).
 - Studio: the window keeps drawing while texture re-imports cook on the background queue. The asset watcher imported the same stale textures again on the main thread, so a batch of BC7 re-encodes still froze the editor; it now leaves queued assets to the queue, and a test times Studio frames during a batch (ADR-2608).
 - Collaboration: new `collab` module for editing one scene together. `collab::Session::share(scene)` returns an invite code and `Session::join(scene, invite)` is all a teammate needs; edits merge field by field at the host, each participant applies its own edits at once and converges on the host's scene, and sessions carry presence, Owner/Editor/Viewer permissions, conflict notices and reconnection with replay, over encrypted UDP (ADR-2607).

@@ -3079,6 +3079,21 @@ Status Editor::apply_texture_preview() {
     }
     shipped_ = next;
     db_->set_shipped_preview(next);
+    if (imports_) {
+        // The preview's first encode of each texture runs on the import workers (ADR-2610): after
+        // every import, and for the whole project now, so the viewport finds the shipped form in
+        // the export cache instead of block-compressing it on the main thread when it loads it.
+        // Sharing the object also shares its per-asset memo, so the loader's lookup is immediate.
+        if (next) {
+            imports_->set_after_import([next](const assets::AssetRecord& r, const fs::Path& cooked) {
+                if (auto p = next->shipped_path(r, cooked); !p)
+                    GAMUT_LOG_WARN("assets", "texture preview of {}: {}", r.path, p.error().message);
+            });
+            (void)imports_->enqueue_all(); // up-to-date assets finish at once, after the hook
+        } else {
+            imports_->set_after_import(nullptr);
+        }
+    }
     if (cache_) cache_->clear();
     if (thumbnails_) thumbnails_->clear();
     return {};

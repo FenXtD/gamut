@@ -226,10 +226,16 @@ void ImportQueue::refresh_if_needed() {
     for (const auto& e : report.errors) GAMUT_LOG_WARN("assets", "import queue: {}", e);
 }
 
+void ImportQueue::set_after_import(AfterImport hook) {
+    std::lock_guard lock(mutex_);
+    after_import_ = std::move(hook);
+}
+
 void ImportQueue::worker() {
     for (;;) {
         Uuid id;
         auto cancel = std::make_shared<std::atomic<bool>>(false);
+        AfterImport after;
         {
             std::unique_lock lock(mutex_);
             wake_.wait(lock, [&] { return stop_ || (!paused_ && !pending_.empty()); });
@@ -243,6 +249,7 @@ void ImportQueue::worker() {
             ++item->attempts;
             ++running_;
             running_flags_.emplace_back(id, cancel);
+            after = after_import_;
         }
         // Workers wait here while another one re-reads the project (exclusive lock).
         refresh_if_needed();
@@ -254,6 +261,8 @@ void ImportQueue::worker() {
             std::shared_lock db_lock(db_mutex_);
             if (const AssetRecord* rec = db_->find(id)) path = rec->path;
             result = db_->import(id, &messages, cancel.get());
+            if (result && after && !cancel->load())
+                if (const AssetRecord* rec = db_->find(id)) after(*rec, db_->cooked_path(id));
         }
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         {

@@ -20820,3 +20820,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Caching the summary in the cooked file's header would make it instant, but it changes the cooked format and its version for a dialog. Reading it on the import queue's worker would serialise it behind long imports of other assets.
 
 **Consequences.** Opening the dialog on a large character no longer stalls Studio. The summary appears a moment after the dialog opens. A model changed outside Studio is still imported by the asset watcher on the main thread (X3).
+
+### ADR-2610: Import workers encode the shipped-texture preview
+
+**Status.** Accepted.
+
+**Context.** With `rendering.preview_textures` set (ADR-0501), Studio samples the textures an export ships: 3D-surface textures block-compressed for the target. `ShippedTextures::shipped_path` encodes a texture the first time it is asked for it and keeps the result in `.gamut/export_cache`. The first asker was the viewport's loader on the main thread, so turning the preview on, opening a project with it on, or re-importing a texture stalled Studio for one encode per uncached texture, the stall `docs/KNOWN_LIMITATIONS.md` listed.
+
+**Decision.** `ImportQueue::set_after_import` takes a thread-safe hook that the worker runs after each successful import (Imported or UpToDate), with the asset's record and cooked file, before the item is reported finished. Studio sets it to `shipped_path` on the active preview whenever the preview is on, and queues the whole project when the preview is turned on or the project opens with it (up-to-date assets finish at once, after the hook). The hook shares the preview object, and with it the per-asset memo, so when the queue reports an import and the viewport reloads the texture, its lookup is answered without touching the file. Turning the preview off clears the hook.
+
+**Evidence.** The Studio test "the import workers encode the shipped textures, not the viewport" turns the preview on in a new 3D project and waits for the queue. The workers resolve 18 assets and encode 17. After four viewport frames that reload every texture, the preview's counters are unchanged: nothing was encoded or looked up on the main thread. `gamut_asset_tests` checks that the hook runs on a worker for each successful import with the cooked file in place, that it does not run for a failed one, that it runs for up-to-date assets, and that it does not run once cleared.
+
+**Alternatives considered.** Studio's own async loader (`GpuAssetCache::set_async_loading`, as `gamut run` uses it) would move every texture and model load off the main thread, not only the preview. It reads through the editor's database, though, which Studio changes every frame, so it needs a database that is safe to share first. A separate preview job beside the queue would duplicate the queue's scheduling and would race it on assets being re-imported.
+
+**Consequences.** The preview stalls only for a texture the viewport needs before the queue reaches it, and for sources edited outside Studio, which the asset watcher still imports in place. The import panel shows the preview work as imports of up-to-date assets.

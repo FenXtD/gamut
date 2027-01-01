@@ -18,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -31,6 +32,7 @@
 namespace gamut::assets {
 
 class AssetDatabase;
+struct AssetRecord;
 
 enum class ImportState : std::uint8_t {
     Queued,
@@ -113,6 +115,14 @@ public:
 
     [[nodiscard]] std::uint32_t worker_count() const noexcept { return static_cast<std::uint32_t>(workers_.size()); }
 
+    // Runs on the worker after each import that succeeded (Imported or UpToDate), with the
+    // asset's record and cooked file, before the item is reported finished. Studio derives the
+    // shipped-texture preview there (ADR-2610), so the main thread finds it ready when it swaps
+    // the import in. Must be thread-safe; null (the default) runs nothing. Items already running
+    // use the hook that was set when they started.
+    using AfterImport = std::function<void(const AssetRecord&, const fs::Path& cooked)>;
+    void set_after_import(AfterImport hook);
+
 private:
     explicit ImportQueue(std::unique_ptr<AssetDatabase> db);
     void worker();
@@ -136,6 +146,7 @@ private:
     std::vector<std::pair<Uuid, std::shared_ptr<std::atomic<bool>>>> running_flags_;
     bool paused_{false};
     bool stop_{false};
+    AfterImport after_import_; // guarded by mutex_
     std::vector<std::thread> workers_;
 };
 

@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 using namespace gamut;
@@ -339,4 +340,44 @@ TEST_CASE("asset database: cached source hashes notice edits to files with old t
     CHECK_FALSE((*db)->is_up_to_date(id).value());
     REQUIRE((*db)->import(id).ok());
     CHECK((*db)->is_up_to_date(id).value());
+}
+
+TEST_CASE("import queue: the after-import hook runs on the worker for each successful import (ADR-2610)") {
+    Project p("gamut_import_queue_hook");
+    for (int i = 0; i < 3; ++i) p.texture(std::format("h{}.png", i), 32, 0xff00ff00u + static_cast<std::uint32_t>(i));
+    p.broken("bad.png");
+    auto q = ImportQueue::open(p.path, 2);
+    REQUIRE(q.ok());
+    std::mutex m;
+    std::vector<std::string> seen;
+    bool cooked_present = true, off_main = true;
+    const auto main_thread = std::this_thread::get_id();
+    (*q)->set_after_import([&](const AssetRecord& r, const fs::Path& cooked) {
+        std::lock_guard lock(m);
+        seen.push_back(r.path);
+        cooked_present = cooked_present && std::filesystem::is_regular_file(cooked);
+        off_main = off_main && std::this_thread::get_id() != main_thread;
+    });
+    CHECK((*q)->enqueue_all() == 4);
+    REQUIRE((*q)->wait_idle());
+    {
+        std::lock_guard lock(m);
+        CHECK(seen.size() == 3); // not for the failed import
+        CHECK(cooked_present);
+        CHECK(off_main);
+        seen.clear();
+    }
+    // Up-to-date assets run it too (Studio warms a whole project this way); cleared, it runs nothing.
+    CHECK((*q)->enqueue_all() == 4);
+    REQUIRE((*q)->wait_idle());
+    {
+        std::lock_guard lock(m);
+        CHECK(seen.size() == 3);
+        seen.clear();
+    }
+    (*q)->set_after_import(nullptr);
+    CHECK((*q)->enqueue_all() == 4);
+    REQUIRE((*q)->wait_idle());
+    std::lock_guard lock(m);
+    CHECK(seen.empty());
 }

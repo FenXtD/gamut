@@ -267,6 +267,36 @@ TEST_CASE("studio texture preview: View > Texture Preview samples the shipped te
     CHECK(h.ed->shipped_textures() == nullptr);
 }
 
+TEST_CASE("studio texture preview: the import workers encode the shipped textures, not the viewport (ADR-2610)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "PreviewWarm", "PreviewWarm", "3d").ok());
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    h.frames(2);
+    REQUIRE(h.ed->import_queue());
+
+    // Turning the preview on queues the project; the workers derive every shipped texture before
+    // the viewport (which only draws in h.frames) asks for one.
+    REQUIRE(h.ed->set_texture_preview("desktop").ok());
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(5)));
+    const auto warm = h.ed->shipped_textures()->stats();
+    MESSAGE("workers: " << warm.assets << " assets, " << warm.encoded << " encoded, " << warm.cached << " from the cache");
+    CHECK(warm.assets > 0);
+    CHECK(warm.encoded > 0); // the template's material textures are block-compressed for desktop
+
+    // The viewport reloads every texture through the preview: each lookup is answered from what
+    // the workers resolved, so nothing is encoded (or even looked up again) on the main thread.
+    h.frames(4);
+    const auto drawn = h.ed->shipped_textures()->stats();
+    CHECK(drawn.encoded == warm.encoded);
+    CHECK(drawn.assets == warm.assets);
+
+    // Off clears the hook: later imports do no preview work.
+    REQUIRE(h.ed->set_texture_preview("off").ok());
+    CHECK(h.ed->shipped_textures() == nullptr);
+}
+
 TEST_CASE("studio redraw: the main loop sleeps when nothing changes (ADR-0503)") {
     using editor::RedrawInput;
     using editor::RedrawMode;
