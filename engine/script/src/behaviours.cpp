@@ -1022,7 +1022,11 @@ void first_person_look(ScriptHost::Impl& h, Scene& s, float dt) {
         auto* m = s.world().get<FirstPersonMovementComponent>(e);
         first_person_init(s, e, *m);
         if (active && alive && m->capture_mouse) want = true;
-        if (in) {
+        if (const auto r = in ? in->control_rotation() : std::nullopt) {
+            // A remote player's own view for this frame (ADR-2614): applied, not integrated again.
+            m->yaw = std::fmod(r->yaw, 360.0f);
+            m->pitch = math::clamp(r->pitch, std::min(m->min_pitch, m->max_pitch), std::max(m->min_pitch, m->max_pitch));
+        } else if (in) {
             const Vec2 d = gameplay::mouse_look_suspended(s) ? Vec2{} : in->mouse_delta();
             const float flip = m->invert_y ? -1.0f : 1.0f;
             m->yaw -= d.x * m->look_sensitivity;
@@ -1033,6 +1037,7 @@ void first_person_look(ScriptHost::Impl& h, Scene& s, float dt) {
             m->yaw = std::fmod(m->yaw, 360.0f);
         }
         first_person_pose(s, e, *m);
+        gameplay::set_control_rotation(s, e, {m->yaw, m->pitch});
     }
     gameplay::set_mouse_capture_by_behaviours(s, want);
 }

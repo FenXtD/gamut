@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,6 +55,14 @@ struct Touch {
     std::uint64_t id{0};
     math::Vec2 position{};
     float pressure{0};
+};
+
+// Where a player looks, in degrees (ADR-2614): the view a client's own simulation produced for an
+// input frame, sent with it like Unreal's control rotation. A server applies it instead of
+// integrating the look input again, so holding a late frame cannot turn the view further.
+struct ControlRotation {
+    float yaw{0};
+    float pitch{0};
 };
 
 // A VR headset and its controllers in world space (ADR-2450), for the `xr` script library. The
@@ -113,6 +122,9 @@ public:
     // const for the same reason as the clipboard: scripts only see a const InputSource.
     [[nodiscard]] virtual const XrState* xr() const { return nullptr; }
     virtual void xr_vibrate(int /*hand*/, float /*amplitude*/, float /*seconds*/) const {}
+    // The view the player's own machine settled on for this frame (ADR-2614); empty for local
+    // input, which integrates look from the mouse and sticks itself.
+    [[nodiscard]] virtual std::optional<ControlRotation> control_rotation() const { return std::nullopt; }
 };
 
 // Programmatic input for tests, headless runs, bots and replays. `pressed`/`released` edges are
@@ -268,6 +280,11 @@ struct MouseCapture {
 void set_mouse_capture_by_behaviours(scene::Scene& scene, bool wanted);
 void set_mouse_capture_by_script(scene::Scene& scene, bool wanted);
 void set_mouse_look_suspended(scene::Scene& scene, bool suspended);
+
+// The latest view of each looking character (ADR-2614). Look behaviours record it every frame;
+// a network client reads its own character's to send with its input.
+void set_control_rotation(scene::Scene& scene, scene::Entity e, ControlRotation r);
+[[nodiscard]] std::optional<ControlRotation> control_rotation(scene::Scene& scene, scene::Entity e);
 
 // Display settings asked for by a game's own options screen (ADR-0404). Scripts write the
 // `requested_*` fields (graphics.set_quality, graphics.set_render_scale, game.quit); the host that

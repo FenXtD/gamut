@@ -41,7 +41,7 @@ namespace gamut::net {
 using scene::Entity;
 
 // 2: gamepad state in input frames; 3: delta snapshots against acknowledged baselines
-inline constexpr std::uint32_t kProtocolVersion = 11; // 4: reconnect tokens; 5: view time in input (ADR-0271); 6: kCull (ADR-0703); 7: spawned entities (ADR-0709); 8: mouse delta in input (ADR-1272); 9: wheel and pointer position in input (ADR-1459); 10: touch and text in input (ADR-1465); 11: IME composition in input (ADR-1470)
+inline constexpr std::uint32_t kProtocolVersion = 12; // 4: reconnect tokens; 5: view time in input (ADR-0271); 6: kCull (ADR-0703); 7: spawned entities (ADR-0709); 8: mouse delta in input (ADR-1272); 9: wheel and pointer position in input (ADR-1459); 10: touch and text in input (ADR-1465); 11: IME composition in input (ADR-1470); 12: view after each input frame (ADR-2614)
 inline constexpr std::uint16_t kDefaultPort = 27960;
 inline constexpr std::uint16_t kServerId = 0;      // sender id of messages from the server
 inline constexpr std::uint16_t kAllClients = 0xFFFF;

@@ -112,6 +112,9 @@ struct InputFrame {
     std::string composition;
     std::uint8_t composition_cursor{0};
     double view{-1}; // server: session time the client displayed when it sampled this frame
+    // The view the client's simulation settled on after this frame (protocol 12, ADR-2614).
+    bool rotated{false};
+    gameplay::ControlRotation rotation{};
 };
 
 std::int16_t quantize_axis(float v) {
@@ -227,6 +230,7 @@ public:
         text_ = f.text;
         composition_ = f.composition;
         composition_cursor_ = f.composition_cursor;
+        if (f.rotated) rotation_ = f.rotation; // held through later holds, so the view stays put
     }
     // A tick without a fresh frame repeats the held keys but not the pointer motion: the late
     // frame still brings its own delta, so the total rotation matches the client's (ADR-1272).
@@ -265,6 +269,7 @@ public:
     [[nodiscard]] std::string_view text_input() const override { return text_; }
     [[nodiscard]] std::string_view text_composition() const override { return composition_; }
     [[nodiscard]] std::size_t text_composition_cursor() const override { return composition_cursor_; }
+    [[nodiscard]] std::optional<gameplay::ControlRotation> control_rotation() const override { return rotation_; }
     [[nodiscard]] bool mouse_released(int b) const override {
         return b >= 0 && b < 8 && !((mouse_ >> b) & 1) && ((prev_mouse_ >> b) & 1);
     }
@@ -287,6 +292,7 @@ private:
     math::Vec2 delta_{};
     float wheel_{0};
     math::Vec2 pointer_{};
+    std::optional<gameplay::ControlRotation> rotation_;
     std::string composition_; // held, like the keys, until a frame changes it
     std::size_t composition_cursor_{0};
     std::uint8_t touch_count_{0};
@@ -1380,9 +1386,9 @@ struct NetServer::Impl {
             frames[i].keys.hi = r.u64();
             frames[i].mouse = r.u8();
             // 1: gamepad, 2: mouse motion (protocol 8), 4: wheel, 8: pointer position (protocol 9),
-            // 16: touches, 32: typed text (protocol 10)
+            // 16: touches, 32: typed text (protocol 10), 64: composition (protocol 11), 128: the
+            // view after the frame (protocol 12, ADR-2614)
             const std::uint8_t flags = r.u8();
-            if (flags > 127) return violation(c, "malformed input");
             if (flags & 1) {
                 frames[i].pad = true;
                 frames[i].pad_buttons = static_cast<std::uint16_t>(r.u16() & ((1u << gameplay::kGamepadButtonCount) - 1));
@@ -1430,6 +1436,12 @@ struct NetServer::Impl {
                     return violation(c, "malformed input");
                 frames[i].composition = std::move(comp);
                 frames[i].composition_cursor = cursor;
+            }
+            if (flags & 128) {
+                const float yaw = r.f32(), pitch = r.f32();
+                if (!std::isfinite(yaw) || !std::isfinite(pitch)) return violation(c, "malformed input");
+                frames[i].rotated = true;
+                frames[i].rotation = {std::fmod(yaw, 360.0f), std::clamp(pitch, -90.0f, 90.0f)};
             }
         }
         const double client_time = r.f64();
@@ -1555,6 +1567,10 @@ struct NetServer::Impl {
             m.mouse_delta = clamp_mouse_delta(f.mouse_delta + next.mouse_delta); // no rotation is lost
             m.wheel = clamp_wheel(f.wheel + next.wheel);                        // nor any scrolling
             m.text = clamp_text(f.text + next.text, kMaxQueuedText);            // nor typing
+            if (!m.rotated) {
+                m.rotated = f.rotated;
+                m.rotation = f.rotation;
+            }
             f = m;
         }
         c.input.apply(f);
@@ -2184,6 +2200,7 @@ struct NetClient::Impl {
         bool recorded{false};
     };
     std::deque<History> history;
+    bool input_unsent{false}; // sampled in receive(), sent by replicate() after the frame ran
     math::Vec3 pending_correction;
     float last_error{0};
     std::uint64_t corrections{0};
@@ -2776,10 +2793,17 @@ struct NetClient::Impl {
         }
         if (state == State::Reconnecting) try_rejoin();
         if (state != State::Connected) return;
-        // Sample this tick's input, remember it for reconciliation and send the newest frames.
+        // Sample this tick's input and remember it for reconciliation; replicate() sends it once
+        // the simulation has run the frame, with the view it produced (ADR-2614).
         const InputFrame f = sample(input, ++seq, queued_text);
         history.push_back({seq, f, {}, false});
         while (history.size() > 256) history.pop_front();
+        input_unsent = true;
+    }
+
+    void send_input() {
+        input_unsent = false;
+        if (state != State::Connected || history.empty()) return;
         ByteWriter w;
         w.u8(kInput);
         w.u32(seq);
@@ -2798,7 +2822,8 @@ struct NetClient::Impl {
             const bool typed = !h.text.empty();
             const bool composing = !h.composition.empty();
             w.u8(static_cast<std::uint8_t>((h.pad ? 1 : 0) | (moved ? 2 : 0) | (scrolled ? 4 : 0) | (pointed ? 8 : 0) |
-                                           (touched ? 16 : 0) | (typed ? 32 : 0) | (composing ? 64 : 0)));
+                                           (touched ? 16 : 0) | (typed ? 32 : 0) | (composing ? 64 : 0) |
+                                           (h.rotated ? 128 : 0)));
             if (h.pad) {
                 w.u16(h.pad_buttons);
                 for (const auto a : h.pad_axes) w.u16(static_cast<std::uint16_t>(a));
@@ -2825,6 +2850,10 @@ struct NetClient::Impl {
             if (composing) {
                 w.str(h.composition);
                 w.u8(h.composition_cursor);
+            }
+            if (h.rotated) {
+                w.f32(h.rotation.yaw);
+                w.f32(h.rotation.pitch);
             }
         }
         w.f64(now);
@@ -2855,6 +2884,14 @@ struct NetClient::Impl {
                     history.back().recorded = true;
                 }
             }
+        }
+        if (input_unsent) {
+            if (!history.empty() && w.alive(local_player))
+                if (const auto r = gameplay::control_rotation(s, local_player)) {
+                    history.back().frame.rotated = true;
+                    history.back().frame.rotation = *r;
+                }
+            send_input();
         }
         // Everything else: interpolate between snapshots `interpolation_delay` in the past.
         const double render = now + clock_offset - options.interpolation_delay;

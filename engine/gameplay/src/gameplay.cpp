@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/gameplay/gameplay.hpp"
+
+#include <unordered_map>
 #include "gamut/gameplay/capture.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/sim_lod.hpp"
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <cmath>
 
 namespace gamut::gameplay {
@@ -431,6 +434,28 @@ void set_mouse_capture_by_script(scene::Scene& scene, bool wanted) {
 
 void set_mouse_look_suspended(scene::Scene& scene, bool suspended) {
     if (auto* m = mouse_capture_for(scene, suspended)) m->suspended = suspended;
+}
+
+namespace {
+struct ControlRotations {
+    std::unordered_map<scene::Entity, ControlRotation, ecs::EntityHash> by_entity;
+};
+} // namespace
+
+void set_control_rotation(scene::Scene& scene, scene::Entity e, ControlRotation r) {
+    auto* c = scene.world().resource<ControlRotations>();
+    if (!c) c = &scene.world().set_resource<ControlRotations>();
+    if (c->by_entity.size() > 4096) // drop destroyed characters now and then
+        std::erase_if(c->by_entity, [&](const auto& kv) { return !scene.world().alive(kv.first); });
+    c->by_entity[e] = r;
+}
+
+std::optional<ControlRotation> control_rotation(scene::Scene& scene, scene::Entity e) {
+    const auto* c = scene.world().resource<ControlRotations>();
+    if (!c) return std::nullopt;
+    const auto it = c->by_entity.find(e);
+    if (it == c->by_entity.end()) return std::nullopt;
+    return it->second;
 }
 
 GraphicsSettings& graphics_settings(scene::Scene& scene) {

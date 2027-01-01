@@ -866,7 +866,7 @@ TickDrift drift_at_mismatched_rates(bool fixed_frames) {
 }
 } // namespace
 
-TEST_CASE("session: on fixed frames a 144 Hz client and a 30 Hz server agree on dt-scaled input (X6, ADR-2613)") {
+TEST_CASE("session: on fixed frames a 144 Hz client and a 30 Hz server agree on dt-scaled input (X6, ADR-2613, ADR-2614)") {
     const TickDrift fixed = drift_at_mismatched_rates(true);
     const TickDrift frames = drift_at_mismatched_rates(false);
     MESSAGE("fixed frames: " << fixed.position << " m, " << fixed.yaw << " deg apart after " << fixed.moved << " m, "
@@ -877,9 +877,9 @@ TEST_CASE("session: on fixed frames a 144 Hz client and a 30 Hz server agree on 
     CHECK(fixed.turned > 10.0f);
     CHECK(fixed.merges == 0); // one input frame per server frame: nothing to catch up on
     CHECK(fixed.position < 0.05f);
-    // Look is not reconciled: the server turns one extra frame for each frame it held (the
-    // client's frame had not arrived yet), 0.5 x 150 deg/s / 60 at most, and nothing else.
-    CHECK(fixed.yaw <= static_cast<float>(fixed.holds) * 1.25f + 0.05f);
+    // The client sends the view its frame produced (ADR-2614): a held frame keeps that view
+    // instead of turning one more frame (up to 1.25 deg each before), so the look agrees.
+    CHECK(fixed.yaw < 0.05f);
     // Stepping per rendered frame, the server merges the 144 Hz client's frames to keep up.
     CHECK(frames.merges > 100);
 }

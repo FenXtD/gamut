@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Networking: each input frame carries the view the client's simulation produced (protocol 12), and the server applies it to FirstPersonMovement instead of turning again, so frames held for late input no longer drift a remote player's look (ADR-2614).
 - Networking: the server and clients of a network session step whole fixed 60 Hz frames (`Simulation::fixed_frames`), so a 144 Hz client and a 30 Hz server agree on what each input frame means. `gamut run --host/--connect`, `gamut serve` and Studio's network play turn it on; input is latched per frame so presses are neither lost nor repeated (ADR-2613).
 - Studio: the texture preview keeps its lookups when a rescan changes no material's textures, so a hot-reload scan no longer makes the viewport resolve every texture again (ADR-2610).
 - Studio: collaboration. Press Share in the toolbar (or File > Share Scene...), send the invite code, and teammates paste it into File > Join Session... to edit the same scene together. Edits, undo and redo reach everyone as they happen, remote edits wait while you drag a gizmo, the Collaboration window lists who is in the session and what they are selecting, lets the host make someone view-only or remove them, and shows an activity log. Opening another scene, or New Scene, leaves the session. See docs/COLLABORATION.md (ADR-2607).
