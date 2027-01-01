@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Collaboration: new `collab` module for editing one scene together. `collab::Session::share(scene)` returns an invite code and `Session::join(scene, invite)` is all a teammate needs; edits merge field by field at the host, each participant applies its own edits at once and converges on the host's scene, and sessions carry presence, Owner/Editor/Viewer permissions, conflict notices and reconnection with replay, over encrypted UDP (ADR-2607).
 - Docs: the scorecard grades Unity against 6.7 LTS (6.6 is unsupported), records the met GI lightmapper and TileCache carving criteria, notes the queued texture re-import under X3, and drops the procedural-content graph from "Not pursued yet" now that `.vpcg` graphs exist (ADR-2606).
 - Export: building a patch over a chain that already holds a delta patch no longer fails with "is a delta against the game pack it was made from, which is not loaded". The new layer reads each earlier file through the pack it was a delta against (`Pack::read_over`) before comparing bytes (ADR-2516).
 - Docs: the engine audit is reviewed against Unreal Engine 5.9, Unity 6.7 LTS and Godot 4.8. Rows cite the current release notes, Godot's XR score rises to 3, the chart is regenerated, and the summary and work order now reflect the path tracer, XR, PCG and full-body IK that have shipped (ADR-2606).

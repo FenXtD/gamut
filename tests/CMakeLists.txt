@@ -948,6 +948,15 @@ gamut_add_test(gamut_net_tests
     DEPS GAMUT::Net GAMUT::Script GAMUT::Physics GAMUT::World gamut_noise_c
     LABELS net)
 
+# Studio collaboration sessions (ADR-2607); the protocol header is internal to the module.
+gamut_add_test(gamut_collab_tests
+    SOURCES collab/collab_tests.cpp collab/session_tests.cpp
+    DEPS GAMUT::Collab GAMUT::Net GAMUT::Scene
+    LABELS collab net)
+if(TARGET gamut_collab)
+    target_include_directories(gamut_collab_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/collab/src)
+endif()
+
 gamut_add_test(gamut_sequencer_tests
     SOURCES sequencer/sequencer_tests.cpp
     DEPS GAMUT::Sequencer GAMUT::Animation GAMUT::Audio GAMUT::Core

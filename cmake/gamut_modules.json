@@ -60,6 +60,7 @@
     "procgen",
     "ai",
     "net",
+    "collab",
     "audio",
     "sequencer",
     "script",
@@ -452,6 +453,21 @@
       ],
       "tests": [
         "tests/net"
+      ]
+    },
+    "collab": {
+      "summary": "Studio collaboration sessions: shared scene editing, presence, permissions",
+      "deps": [
+        "net",
+        "scene"
+      ],
+      "graphics": false,
+      "fetch": [],
+      "paths": [
+        "engine/collab"
+      ],
+      "tests": [
+        "tests/collab"
       ]
     },
     "audio": {
