@@ -2,6 +2,7 @@
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/gameui/accessibility.hpp"
 #include "gamut/gameui/localization.hpp"
+#include "gamut/gameui/style.hpp"
 
 #include "gamut/core/profiler.hpp"
 #include "gamut/scene/reflect.hpp"
@@ -584,45 +585,9 @@ void edit_text(Scene& scene, UiFrame& f, const gameplay::InputSource& in) {
     }
 }
 
-bool parse_hex(std::string_view h, math::Color& out) {
-    if (h.size() != 6 && h.size() != 8) return false;
-    float v[4]{0, 0, 0, 1};
-    for (std::size_t i = 0; i < h.size() / 2; ++i) {
-        int byte = 0;
-        for (int k = 0; k < 2; ++k) {
-            const char ch = h[i * 2 + static_cast<std::size_t>(k)];
-            int d;
-            if (ch >= '0' && ch <= '9') d = ch - '0';
-            else if (ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
-            else if (ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
-            else return false;
-            byte = byte * 16 + d;
-        }
-        v[i] = static_cast<float>(byte) / 255.0f;
-    }
-    out = {v[0], v[1], v[2], v[3]};
-    return true;
-}
-
 bool parse_color_name(std::string_view n, math::Color& out) {
     if (n.size() >= 2 && (n.front() == '"' || n.front() == '\'') && n.back() == n.front()) n = n.substr(1, n.size() - 2);
-    if (!n.empty() && n.front() == '#') return parse_hex(n.substr(1), out);
-    struct Named {
-        std::string_view name;
-        math::Color c;
-    };
-    static constexpr Named kNames[] = {
-        {"white", {1, 1, 1, 1}},          {"black", {0, 0, 0, 1}},        {"red", {1, 0.23f, 0.19f, 1}},
-        {"green", {0.2f, 0.84f, 0.29f, 1}}, {"blue", {0.25f, 0.5f, 1, 1}}, {"yellow", {1, 0.84f, 0.04f, 1}},
-        {"orange", {1, 0.58f, 0, 1}},     {"gray", {0.56f, 0.56f, 0.58f, 1}}, {"grey", {0.56f, 0.56f, 0.58f, 1}},
-        {"cyan", {0.39f, 0.82f, 1, 1}},   {"magenta", {0.75f, 0.35f, 0.95f, 1}},
-    };
-    for (const Named& k : kNames)
-        if (k.name == n) {
-            out = k.c;
-            return true;
-        }
-    return false;
+    return parse_style_color(n, out); // #rgb.. #rrggbbaa, rgb()/rgba() and the named colours (ADR-2513)
 }
 
 template <class Pred>
@@ -843,6 +808,7 @@ void register_components() {
     static std::once_flag once;
     std::call_once(once, [] {
         register_accessibility_components();
+        register_style_components();
         scene::Schema<UiCanvasComponent>("UiCanvas", "UI")
             .field(&UiCanvasComponent::visible, "visible")
             .enumeration(&UiCanvasComponent::scale_mode, "scale_mode", {"constant_pixel_size", "scale_with_screen"})
@@ -853,6 +819,7 @@ void register_components() {
             .field(&UiCanvasComponent::blocks_input, "blocks_input", {.tooltip = "Modal: the pointer is always over UI"})
             .field(&UiCanvasComponent::use_safe_area, "use_safe_area",
                    {.tooltip = "Keep elements inside the safe area: clear of notches, rounded corners and the home indicator"})
+            .field(&UiCanvasComponent::style_sheet, "style_sheet", {.tooltip = "Style sheet under assets/ (.vstyle) that themes the canvas's elements"})
             .commit();
         scene::Schema<UiRectComponent>("UiRect", "UI")
             .field(&UiRectComponent::anchor_min, "anchor_min", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Fraction of the parent (0,0 = top-left)"})
@@ -1514,17 +1481,49 @@ std::vector<TextRun> parse_rich_text(std::string_view text, math::Color base, bo
     return runs;
 }
 
+namespace {
+// The element's component, or a copy restyled by its style sheet (ADR-2513).
+template <typename T>
+const T* styled(ecs::World& w, Entity e, const ResolvedStyle* rs, std::optional<T>& slot) {
+    const T* c = w.get<T>(e);
+    if (!c || !rs) return c;
+    slot.emplace(*c);
+    apply_style(*slot, *rs);
+    return &*slot;
+}
+} // namespace
+
 void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
     out.clear();
     ecs::World& w = scene.world();
     const UiFrame& f = frame_of(scene);
     const Localization* loc = localization_of(scene);
+    // Style sheets (ADR-2513): each canvas's sheet is looked up once per draw list, and elements
+    // draw from styled copies of their components.
+    std::vector<std::pair<Entity, std::shared_ptr<const StyleSheet>>> sheets;
+    const auto sheet_for = [&](Entity canvas) -> const StyleSheet* {
+        for (const auto& [c, sh] : sheets)
+            if (c == canvas) return sh.get();
+        sheets.emplace_back(canvas, canvas_style_sheet(scene, canvas));
+        return sheets.back().second.get();
+    };
     for (const Entity e : f.order) {
         const auto* st = w.get<UiStateComponent>(e);
         if (!st || !st->visible || st->opacity <= 0.0f || w.has<UiCanvasComponent>(e)) continue;
         if (st->clip.w <= 0 || st->clip.h <= 0) continue;
-        const auto* panel = w.get<UiPanelComponent>(e);
-        const auto* button = w.get<UiButtonComponent>(e);
+        ResolvedStyle resolved;
+        if (const StyleSheet* sheet = sheet_for(st->canvas)) resolved = resolve_style(scene, *sheet, e);
+        const ResolvedStyle* rs = resolved.empty() ? nullptr : &resolved;
+        std::optional<UiPanelComponent> panel_s;
+        std::optional<UiButtonComponent> button_s;
+        std::optional<UiProgressBarComponent> pb_s;
+        std::optional<UiSliderComponent> sl_s;
+        std::optional<UiToggleComponent> tg_s;
+        std::optional<UiTextInputComponent> ti_s;
+        std::optional<UiImageComponent> img_s;
+        std::optional<UiTextComponent> txt_s;
+        const auto* panel = styled(w, e, rs, panel_s);
+        const auto* button = styled(w, e, rs, button_s);
         if (panel || button) {
             DrawItem d;
             d.kind = DrawItem::Kind::Rect;
@@ -1560,12 +1559,12 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
         };
         const Rect& R = st->rect;
         const bool emphasised = st->hovered || st->focused || st->pressed;
-        if (const auto* pb = w.get<UiProgressBarComponent>(e)) {
+        if (const auto* pb = styled(w, e, rs, pb_s)) {
             const float v = std::clamp(pb->value, 0.0f, 1.0f), r = pb->corner_radius * st->scale;
             rect_item(R, pb->background, r);
             if (v > 0) rect_item(pb->vertical ? Rect{R.x, R.y + R.h * (1 - v), R.w, R.h * v} : Rect{R.x, R.y, R.w * v, R.h}, pb->fill, r);
         }
-        if (const auto* sl = w.get<UiSliderComponent>(e)) {
+        if (const auto* sl = styled(w, e, rs, sl_s)) {
             const float range = sl->max_value - sl->min_value;
             const float t = range != 0 ? std::clamp((sl->value - sl->min_value) / range, 0.0f, 1.0f) : 0.0f;
             const float hs = sl->handle_size * st->scale, th = sl->track_thickness * st->scale;
@@ -1583,7 +1582,7 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
                 rect_item({hx - hs * 0.5f, cy - hs * 0.5f, hs, hs}, dim(sl->handle), hs * 0.5f, sl->fill, emphasised ? 2 * st->scale : 0);
             }
         }
-        if (const auto* tg = w.get<UiToggleComponent>(e)) {
+        if (const auto* tg = styled(w, e, rs, tg_s)) {
             const float alpha = tg->interactable ? 1.0f : 0.45f;
             math::Color track = tg->on ? tg->on_color : tg->off_color;
             track.a *= alpha;
@@ -1593,7 +1592,7 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
             knob.a *= alpha;
             rect_item({tg->on ? R.x + R.w - inset - k : R.x + inset, R.y + inset, k, k}, knob, k * 0.5f);
         }
-        if (const auto* ti = w.get<UiTextInputComponent>(e)) {
+        if (const auto* ti = styled(w, e, rs, ti_s)) {
             const bool is_editing = f.editing == e;
             rect_item(R, ti->background, ti->corner_radius * st->scale, is_editing || st->focused ? ti->focused_border : ti->border,
                       (is_editing ? 2.0f : 1.0f) * st->scale);
@@ -1647,7 +1646,7 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
             }
             if ((!d.text.empty() || d.caret >= 0) && d.color.a > 0) out.push_back(std::move(d));
         }
-        if (const auto* img = w.get<UiImageComponent>(e)) {
+        if (const auto* img = styled(w, e, rs, img_s)) {
             DrawItem d;
             d.kind = DrawItem::Kind::Image;
             d.entity = e;
@@ -1659,7 +1658,7 @@ void build_draw_list(Scene& scene, std::vector<DrawItem>& out) {
             d.corner_radius = img->corner_radius * st->scale;
             if (d.color.a > 0) out.push_back(std::move(d));
         }
-        const UiTextComponent* txt = w.get<UiTextComponent>(e);
+        const UiTextComponent* txt = styled(w, e, rs, txt_s);
         const std::string shown = txt ? shown_text(*txt, loc) : std::string();
         if (txt && !shown.empty()) {
             DrawItem d;

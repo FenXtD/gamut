@@ -649,3 +649,31 @@ TEST_CASE("validate: variables a script declares stay out of the process-wide re
     CHECK_FALSE(find(*r, "tune.luau"));
     CHECK(cvar::global().find("g.validate_leak") == nullptr);
 }
+
+TEST_CASE("validate: canvases name style sheets that load, and rules a sheet skips are warnings (ADR-2513)") {
+    TempDir tmp("gamut_validate_style");
+    const fs::Path dir = tmp.path / "game";
+    auto created = project::Project::create(dir, "Styled", "3d");
+    REQUIRE(created.ok());
+    const fs::Path assets = dir / "assets";
+    REQUIRE(fs::write_text_atomic(assets / "ui" / "menu.vstyle", "Button { background: #223; }\nText { colour: red; }\n").ok());
+    {
+        scene::Scene s;
+        auto path = created->startup_scene_path();
+        REQUIRE(path.ok());
+        REQUIRE(s.load_file(*path).ok());
+        s.world().add<gameui::UiCanvasComponent>(s.create("Menu")).style_sheet = "ui/menu.vstyle";
+        s.world().add<gameui::UiCanvasComponent>(s.create("Hud")).style_sheet = "ui/hud.vstyle";
+        REQUIRE(s.save_file(*path).ok());
+    }
+    auto r = player::validate_project(*created);
+    REQUIRE(r.ok());
+    for (const auto& d : r->diagnostics) MESSAGE(d.line());
+    const auto* skipped = find(*r, "entity 'Menu': ui/menu.vstyle:2: unknown property 'colour'");
+    REQUIRE(skipped);
+    CHECK(skipped->severity == player::Severity::Warning);
+    CHECK(skipped->entity_name == "Menu");
+    const auto* missing = find(*r, "entity 'Hud': style sheet ui/hud.vstyle");
+    REQUIRE(missing);
+    CHECK(missing->severity == player::Severity::Error);
+}

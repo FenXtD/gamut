@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/gameui/gameui.hpp"
+#include "gamut/gameui/style.hpp"
 #include "gamut/player/player.hpp"
 #include "gamut/plugin/plugin.hpp"
 #include "gamut/runtime/hot_reload.hpp"
@@ -531,6 +532,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     sim.jobs = &workers; // parallel systems (ADR-0305); `workers` outlives `sim`
     gameplay::add_builtin_systems(sim);
     gameui::add_ui_systems(sim);
+    gameui::set_style_sheet_loader(gameui::style_sheet_directory_loader((*db)->assets_dir())); // ADR-2513
     script::add_script_systems(sim, **scripts);
     physics::add_physics_systems(sim, **physics_world);
     animation::AnimationSystem animations(

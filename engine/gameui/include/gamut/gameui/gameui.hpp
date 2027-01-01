@@ -57,6 +57,9 @@ struct UiCanvasComponent {
     // rounded corners or home indicator then never covers them. The canvas still scales with
     // the whole screen, and backgrounds on other canvases can keep filling it.
     bool use_safe_area{false};
+    // Style sheet (ADR-2513) under assets/ (e.g. "ui/menu.vstyle") that restyles every element
+    // of the canvas; empty = the components' own colours and fonts.
+    std::string style_sheet;
 };
 
 // Element rectangle relative to the parent element (the canvas for top-level elements), in

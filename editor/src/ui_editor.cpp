@@ -9,7 +9,9 @@
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
 
+#include "gamut/core/fs.hpp"
 #include "gamut/editor/undo.hpp"
+#include "gamut/gameui/style.hpp"
 #include "gamut/ui/style.hpp"
 #include "gamut/ui/ui.hpp"
 
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <optional>
 #include <span>
@@ -127,6 +130,28 @@ const std::vector<UiPreviewSize>& ui_preview_sizes() {
 }
 
 // ---- model -----------------------------------------------------------------------------------------------
+
+Result<std::string> Editor::create_style_sheet(std::string_view relative_path) {
+    if (!db_) return make_error(ErrorCode::InvalidArgument, "no project is open");
+    namespace sfs = std::filesystem;
+    std::string rel(relative_path);
+    if (rel.empty()) {
+        rel = "ui/Theme.vstyle";
+        for (int i = 2; sfs::exists(db_->assets_dir() / rel); ++i) rel = std::format("ui/Theme_{}.vstyle", i);
+    } else if (!rel.ends_with(".vstyle")) {
+        rel += ".vstyle";
+    }
+    auto clean = fs::sanitize_relative(rel);
+    if (!clean) return std::move(clean).error();
+    const sfs::path file = db_->assets_dir() / *clean;
+    if (sfs::exists(file)) return make_error(ErrorCode::AlreadyExists, *clean + " already exists");
+    std::error_code ec;
+    sfs::create_directories(file.parent_path(), ec);
+    GAMUT_TRY_STATUS(fs::write_text_atomic(file, gameui::starter_style_sheet()));
+    (void)db_->refresh();
+    notify("Created style sheet " + *clean + " (name it in a canvas's Style Sheet; edits restyle the UI live)");
+    return *clean;
+}
 
 Entity Editor::ui_editor_canvas() {
     if (!scene_) return {};

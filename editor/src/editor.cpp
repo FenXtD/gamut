@@ -3,6 +3,7 @@
 #include "gamut/gameui/localization.hpp"
 #include "gamut/player/bake_lighting.hpp"
 #include "gamut/gameui/gameui.hpp"
+#include "gamut/gameui/style.hpp"
 #include "gamut/editor/editor.hpp"
 
 #include "editor_client.hpp"
@@ -263,6 +264,7 @@ Status Editor::open_project(const fs::Path& path) {
     if (!db) return std::move(db).error();
     project_ = std::move(p).value();
     db_ = std::move(db).value();
+    gameui::set_style_sheet_loader(gameui::style_sheet_directory_loader(db_->assets_dir())); // UI style sheets (ADR-2513)
     for (const auto& e : report.errors) notify("asset metadata: " + e, true);
     if (!safe_mode_) {
         // Textures and models cook in the background (ADR-0189); the viewport imports what it
@@ -445,6 +447,7 @@ void Editor::close_project() {
     audio_.reset(); // clips resolve against the project's assets
     audio_failed_ = false;
     db_.reset();
+    gameui::set_style_sheet_loader({});
     recovery_.reset();
     autosave_written_ = false;
     project_.reset();

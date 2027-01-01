@@ -2,6 +2,7 @@
 // Script bindings: In-game UI (ui.*), materials, colours, sprites, tilemaps, animation and particle entity methods.
 #include "script_internal.hpp"
 #include "gamut/gameui/accessibility.hpp"
+#include "gamut/gameui/style.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/animation/hand_pose.hpp"
 #include "gamut/animation/body_shape.hpp"
@@ -105,6 +106,38 @@ int entity_set_text_key(lua_State* L) {
     else if (auto* tr = s.world().get<gameplay::TextRenderComponent>(e)) tr->key = std::move(key);
     else luaL_error(L, "entity has no UiText or TextRender component");
     return 0;
+}
+
+// entity:add_class(name) / remove_class(name) / has_class(name) (ADR-2513): the UiStyle classes
+// a canvas's style sheet selects; add_class gives the entity a UiStyle when it has none. add and
+// remove return whether the list changed.
+int entity_add_class(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const std::string_view name = luaL_checkstring(L, 2);
+    if (name.find_first_of(" \t,") != std::string_view::npos) luaL_error(L, "add_class: a class name is one word");
+    auto* c = s.world().get<gameui::UiStyleComponent>(e);
+    if (!c) c = &s.world().add<gameui::UiStyleComponent>(e);
+    lua_pushboolean(L, gameui::add_style_class(c->classes, name));
+    return 1;
+}
+
+int entity_remove_class(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const std::string_view name = luaL_checkstring(L, 2);
+    auto* c = s.world().get<gameui::UiStyleComponent>(e);
+    lua_pushboolean(L, c && gameui::remove_style_class(c->classes, name));
+    return 1;
+}
+
+int entity_has_class(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const std::string_view name = luaL_checkstring(L, 2);
+    const auto* c = s.world().get<gameui::UiStyleComponent>(e);
+    lua_pushboolean(L, c && gameui::has_style_class(c->classes, name));
+    return 1;
 }
 
 // entity:set_text_count(n, kind?) (ADR-0296): a keyed UiText shows the key's plural form for n

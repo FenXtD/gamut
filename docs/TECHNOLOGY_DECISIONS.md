@@ -20387,3 +20387,40 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 
 **Consequences.** Simple procedural sounds can be authored in Studio, are deterministic and ship as small text files. Nothing changes while a sound plays: there are no parameters, triggers, sample players or granular nodes, rendering happens on the opening thread (a long, complex graph can stall that open), and a streamed `.vsnd` is re-rendered on every start.
 
+
+### ADR-2513: UI style sheets
+
+**Status.** Accepted.
+
+**Context.** The audit's In-game UI gap read "No style sheets / UI builder". Every colour, corner, border and font sat on each element's component. Re-theming a menu meant editing every button, and there was no way to give a state (hover, pressed, focused) or a group of elements one look. Unity's UI Toolkit (USS), Godot's Theme resources and Unreal's Common UI style assets all separate look from structure.
+
+**Decision.**
+- A `.vstyle` asset holds CSS-like rules, and `UiCanvas.style_sheet` names one under `assets/`. A new `UiStyle` component gives elements space-separated `classes`. Scripts edit them with `entity:add_class`, `remove_class` and `has_class`.
+- Selectors can use:
+  - Types: Panel, Button, Text, Image, Slider, Toggle, TextInput, ProgressBar, Layout, Scroll, Canvas, Element, and `*`.
+  - `.class` and `#EntityName`.
+  - The states `:hover`, `:pressed`, `:focused`, `:disabled`, `:on` and `:editing`.
+  - Descendant (space) and child (`>`) combinators, with backtracking, and selector lists (`,`).
+- Specificity is computed as in CSS (ids, then classes and states, then types), and later rules win ties. `--name: value` defines a sheet-wide variable for `var(--name[, fallback])`; cycles are reported.
+- There are 18 properties: colours, corner radius, border, font, size, bold, alignment, wrap, shadow, tint, and slider, toggle and progress parts. Colours are `#rgb` to `#rrggbbaa`, `rgb()`/`rgba()` or names. The rich-text `<color>` parser now shares this colour reader, so it gains `#rgb`, `rgb()` and `transparent`.
+- Parsing never fails. An unknown property, a bad value, an unknown type or state, a nested rule or a stray brace becomes a line-numbered diagnostic, and that declaration or rule is skipped.
+- Styles apply when the UI is drawn. `build_draw_list` resolves each element against its canvas's sheet using the element's current state, then draws from restyled copies of its components. Saved components keep their authored values, and layout, input and serialization are unchanged.
+- A process-wide `StyleSheetLoader` serves sheets. The player, Studio (set when a project opens, cleared when it closes) and the CLI's simulate path install `style_sheet_directory_loader(assets)`. It caches parsed sheets and re-parses after the file's modification time changes, checking at most every 250 ms, so saving restyles a running game.
+- `gamut check` and the Problems panel report a canvas whose sheet is missing or outside `assets/` as an error, and each diagnostic as a warning with the sheet's line. Studio has Assets: New Style Sheet (a starter theme with variables and state rules). `.vstyle` locations in messages open in the code editor.
+
+**Evidence.** `gamut_gameui_tests` has six "ui style:" cases; the full suite (58 cases, 1159 assertions) passes locally.
+- Colour forms and rejects. Variables, aliases and fallbacks work, and the five expected diagnostics carry the right line. A broken sheet keeps its good rule, and the starter sheet has no diagnostics.
+- 20 selector checks cover type, `*`/Element, class, compound class, id, descendant, child, mixed chains, `:hover` before and after the state changes, `:disabled` and `:on`/`:checked`.
+- The cascade: a class beats a type, an id beats both, and the later of two equal rules wins.
+- Draw items: a panel's colour, radius and border are replaced while its component keeps red. A button is restyled by `Button:hover` once hovered. `Button > Text` sets colour, size and alignment. A transparent background removes the progress bar's track. A `.ghost` class wins over the type rule. A missing sheet falls back to the components and reports "not found".
+- The directory loader caches, rejects `..` and missing files, reloads an edited sheet, and `UiStyle` and `style_sheet` round-trip through a scene.
+- Class lists add, remove and test words, with messy separators.
+
+The `gamut_export_tests` case "validate: canvases name style sheets that load…" and the Studio wiring were not built locally (that suite and the editor need the full engine); CI builds them. The script bindings compiled locally.
+
+**Alternatives considered.**
+- Writing styles into the components at layout time would have made the Inspector show and save theme values, and lost the authored ones.
+- A JSON theme resource (Godot-style) is easier to parse, but harder to write and read than CSS, which most UI authors know.
+- Full CSS (the box model, transitions, attribute and structural pseudo-classes, scoped custom properties) is a much larger surface. Layout properties would also need the layout pass to resolve styles before measuring; this first step leaves that out.
+
+**Consequences.** A game can re-theme every canvas from one file, give hover and focus looks to all buttons at once, and switch looks from scripts with classes. Sheets change only appearance, and there are no transitions or visual style editor. Resolution runs per element per draw list, costing rules times selector depth, which is fine for menu-sized UIs but untested on thousands of elements.

@@ -882,6 +882,9 @@ int entity_embody_reset(lua_State* L);
 // bind_render.cpp
 int entity_set_text(lua_State* L);
 int entity_set_text_key(lua_State* L);
+int entity_add_class(lua_State* L);
+int entity_remove_class(lua_State* L);
+int entity_has_class(lua_State* L);
 int entity_set_text_count(lua_State* L);
 int entity_set_text_range(lua_State* L);
 int entity_set_text_choice(lua_State* L);

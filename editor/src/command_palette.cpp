@@ -251,6 +251,10 @@ std::vector<EditorCommand> Editor::commands() {
         else if (auto st = open_graph_editor(*id); !st.ok())
             notify(st.error().message, true);
     });
+    add("Assets: New Style Sheet", {}, has_db, [this] {
+        if (auto path = create_style_sheet(); !path) notify("cannot create style sheet: " + path.error().message, true);
+        else if (auto st = open_in_code_editor(*path); !st.ok()) notify(st.error().message, true);
+    });
     add("Assets: New Surface Shader", {}, has_db, [this] {
         if (auto id = create_surface_shader(); !id) notify("cannot create shader: " + id.error().message, true);
     });

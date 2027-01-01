@@ -16,6 +16,7 @@
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/gameui/localization.hpp"
+#include "gamut/gameui/style.hpp"
 #include "gamut/platform/platform.hpp"
 #include "gamut/project/project.hpp"
 #include "gamut/runtime/surface_shader.hpp"
@@ -488,6 +489,25 @@ Result<ValidationReport> validate_project(const project::Project& proj) {
         scene.world().each<gameui::UiTextComponent>([&](scene::Entity e, gameui::UiTextComponent& t) {
             if (!t.key.empty())
                 key_uses.push_back({rel, t.key, entity_name(scene, e), scene.uuid(e), false, fills(t.plural, t.params)});
+        });
+        // UI style sheets (ADR-2513) must load; what their parser skips is a warning.
+        scene.world().each<gameui::UiCanvasComponent>([&](scene::Entity e, gameui::UiCanvasComponent& c) {
+            if (c.style_sheet.empty()) return;
+            auto clean = fs::sanitize_relative(c.style_sheet);
+            if (!clean) {
+                entity(Severity::Error, e, who(e) + ": style sheet '" + c.style_sheet + "': " + clean.error().message,
+                       "Name a .vstyle file under assets/ in UiCanvas.style_sheet.");
+                return;
+            }
+            auto text = fs::read_text(assets / *clean, 1u << 20);
+            if (!text) {
+                entity(Severity::Error, e, who(e) + ": style sheet " + *clean + ": " + text.error().message,
+                       "Create the .vstyle file or clear UiCanvas.style_sheet.");
+                return;
+            }
+            for (const gameui::StyleDiagnostic& d : gameui::parse_style_sheet(*text).diagnostics)
+                entity(Severity::Warning, e, std::format("{}: {}:{}: {}", who(e), *clean, d.line, d.message),
+                       "Fix the rule at that line; it is skipped until then.");
         });
         scene.world().each<gameplay::TextRenderComponent>([&](scene::Entity e, gameplay::TextRenderComponent& t) {
             if (!t.key.empty())

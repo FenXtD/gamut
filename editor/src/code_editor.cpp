@@ -9,8 +9,8 @@
 namespace gamut::editor {
 
 namespace {
-constexpr std::array<std::string_view, 12> kSourceExtensions{
-    ".luau", ".lua", ".vgraph", ".vbt", ".vanim", ".vshader", ".vmat", ".vscene", ".vprefab", ".json", ".cpp", ".hpp"};
+constexpr std::array<std::string_view, 13> kSourceExtensions{
+    ".luau", ".lua", ".vgraph", ".vbt", ".vanim", ".vshader", ".vmat", ".vscene", ".vprefab", ".vstyle", ".json", ".cpp", ".hpp"};
 
 bool is_path_char(char c) {
     const auto u = static_cast<unsigned char>(c);

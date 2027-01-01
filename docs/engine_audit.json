@@ -1002,8 +1002,8 @@
    "area": "In-game UI",
    "group": "Gameplay",
    "gamut": 2.5,
-   "gamut_evidence": "Canvases, anchors, rich text, widgets, layout, navigation, accessibility kit",
-   "gap": "No style sheets / UI builder; Studio UI is Dear ImGui",
+   "gamut_evidence": "Canvases, anchors, rich text, widgets, layout, navigation, accessibility kit, CSS-like style sheets with classes, states and variables (ADR-2513)",
+   "gap": "No visual style editor; style sheets restyle appearance, not layout; Studio UI is Dear ImGui",
    "godot": 3,
    "godot_features": [
     {

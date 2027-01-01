@@ -1325,6 +1325,9 @@ public:
     // Writes a new surface shader from the template (default "shaders/Surface.vshader", made
     // unique). Returns its UUID.
     Result<Uuid> create_surface_shader(std::string_view relative_path = {});
+    // Writes a starter UI style sheet (ADR-2513; default "ui/Theme.vstyle", made unique) and
+    // returns its path under assets/, for a canvas's UiCanvas.style_sheet.
+    Result<std::string> create_style_sheet(std::string_view relative_path = {});
     // Sets (or clears) the surface shader of the material open in the Material Editor and saves it.
     bool set_editing_material_shader(const Uuid& shader);
     void open_material_editor(const Uuid& asset);

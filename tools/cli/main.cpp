@@ -10,6 +10,7 @@
 #include "gamut/gameui/gameui.hpp"
 #include "gamut/gameui/localization.hpp"
 #include "gamut/gameui/localization_exchange.hpp"
+#include "gamut/gameui/style.hpp"
 #include "gamut/assets/database.hpp"
 #include "gamut/compute/compute.hpp"
 #include "gamut/core/build_info.hpp"
@@ -2632,6 +2633,7 @@ struct Headless {
         navigation::add_navigation_systems(sim, nav);
         ai_system = std::make_unique<ai::AiSystem>(db ? ai::directory_loader(db->assets_dir()) : ai::TreeLoader{});
         if (db) particle_system.set_update_graphs(particles::particle_graph_directory_loader(db->assets_dir()));
+        if (db) gameui::set_style_sheet_loader(gameui::style_sheet_directory_loader(db->assets_dir())); // ADR-2513
         ai::add_ai_systems(sim, *ai_system);
         sequencer_system = std::make_unique<sequencer::SequencerSystem>(db ? sequencer::directory_loader(db->assets_dir()) : sequencer::SequenceLoader{});
         sequencer::add_sequencer_systems(sim, *sequencer_system);

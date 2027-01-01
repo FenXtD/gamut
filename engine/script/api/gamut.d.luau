@@ -23,6 +23,7 @@ declare extern type Entity with
     function ability_cooldown(self, name: string): number
     function activate_ability(self, ability: {[string]: any}): (boolean, string)
     function add_angular_impulse(self, impulse: vector): ()
+    function add_class(self, name: string): boolean
     function add_force(self, force: vector): ()
     function add_impulse(self, impulse: vector): ()
     function add_item(self, item: string, count: number, stack_size: number?): number
@@ -79,6 +80,7 @@ declare extern type Entity with
     function hand_pose(self): {[string]: any}?
     function has(self, component: string): boolean
     function has_authority(self): boolean
+    function has_class(self, name: string): boolean
     function has_tag(self, tag: string): boolean
     function heal(self, amount: number, source: Entity?): boolean
     function hurt(self, amount: number, source: Entity?): boolean
@@ -123,6 +125,7 @@ declare extern type Entity with
     function ragdoll_state(self): {[string]: any}
     function react(self, name: string, intensity: number?, duration: number?): boolean
     function remove(self, component: string): ()
+    function remove_class(self, name: string): boolean
     function remove_effect(self, effect: number | string): number
     function remove_ik_rig(self): number
     function remove_item(self, item: string, count: number): number

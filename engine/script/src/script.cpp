@@ -142,6 +142,8 @@ void open_gamut_libs(lua_State* L) {
                                 {"audio_occlusion", entity_audio_occlusion},
                                 {"set_text", entity_set_text},
                                 {"set_text_key", entity_set_text_key},
+                                {"add_class", entity_add_class}, {"remove_class", entity_remove_class},
+                                {"has_class", entity_has_class},
                                 {"set_text_count", entity_set_text_count}, {"set_text_range", entity_set_text_range},
                                 {"set_text_choice", entity_set_text_choice}, {"set_text_params", entity_set_text_params},
                                 {"shown_text", entity_shown_text},

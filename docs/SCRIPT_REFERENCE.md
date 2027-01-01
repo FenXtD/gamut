@@ -250,6 +250,9 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:set_text(value)`: the UiText (numbers and booleans are converted).
 - `entity:text() -> string?`: the UiText or world text.
 - `entity:set_text_key(key?)`: shows a localisation key and follows locale changes; nil goes back to literal text.
+- `entity:add_class(name)`: adds one of the UiStyle classes a canvas's style sheet selects (ADR-2513), adding a UiStyle when the entity has none; returns whether the list changed, e.g. `button:add_class("selected")`.
+- `entity:remove_class(name)`: removes a UiStyle class; returns whether the list changed.
+- `entity:has_class(name)`: whether the entity's UiStyle lists the class.
 - `entity:set_text_count(n, kind = "cardinal")`: a keyed UiText shows the plural form for `n`; `"ordinal"` for ranks, `"none"` stops.
 - `entity:set_text_range(start, finish)`: a keyed UiText or TextRender shows the key's plural-range form for `start`..`finish` (as `loc.plural_range`) with `{start}` and `{end}` filled (ADR-1574).
 - `entity:set_text_choice(choice?)`: a keyed text shows `key.<choice>`, then `key.other` (as `loc.select`); nil or `""` goes back to the plain key (ADR-1574).
