@@ -20629,3 +20629,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - Each particle grows by 20 bytes.
 - GPU emitters still ignore update graphs.
 - An event reaches only the emitter's single sub-emitter, not arbitrary listeners.
+
+### ADR-2521: Bounded nearest-guide search for authored strands
+
+**Status.** Accepted.
+
+**Context.** Authored strands (ADR-2304), which the Alembic importer creates, are bound to their three nearest guide roots through a uniform grid (`RootGrid::nearest`, `engine/groom/src/authored.cpp`). The grid searched up to 33 rings of cells around the strand root and only then tested every guide. Each ring looped over its whole (2 ring + 1)^3 cube, so a root far from every guide cost about 4.6 million cell lookups. A damaged or hostile 25 KB `.abc` file took 20 s to import on the 2-core build machine, and the Alembic mutation fuzzer (ADR-2302) ran about 30 inputs a second. That is why the 200 000-mutation campaign of scorecard item N2 could not be recorded. The fallback also kept the rings' partial results, so a guide found by a ring could be kept twice.
+
+**Decision.** A ring is searched only while its cube costs no more than about four lookups per guide (`(2 ring + 1)^3 <= 4 guides + 64`). Past that, the brute-force pass runs, starting from an empty result. Both paths are exact, so bindings of ordinary grooms do not change.
+
+**Evidence.** The mutated file that took 20.6 s now imports in 4 ms. The optimised fuzzer runs 550 to 2 400 inputs a second on the three seed files, and its slowest input takes 127 ms. `tests/groom/groom_authored_tests.cpp` binds strands rooted from 0 to 1 000 km away from two guide clusters and checks that each strand's three guides are distinct and match a brute-force search.
+
+**Alternatives considered.** A k-d tree would bound every query by log n but costs a second structure for a search that is almost always answered by rings 0 to 2. Rejecting files with far roots would refuse real grooms whose strands are not grown from the guides.
+
+**Consequences.** A far root costs one pass over the guides (at most `max_guides`, 8 000 by default) instead of millions of lookups.

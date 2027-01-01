@@ -63,7 +63,13 @@ struct RootGrid {
         };
         const std::int32_t x = c(p.x, cell), y = c(p.y, cell), z = c(p.z, cell);
         int found_at = -1;
+        // A ring visits (2 ring + 1)^3 cells. Once that costs more than testing every guide, the
+        // brute-force pass below is cheaper and still exact. Without this bound a point far from
+        // every root (a damaged or hostile file) cost about 4.6 million cell lookups, per strand.
+        const std::size_t brute_cost = guides.size() * 4 + 64;
         for (int ring = 0; ring <= 32; ++ring) {
+            const std::size_t side = static_cast<std::size_t>(2 * ring + 1);
+            if (side * side * side > brute_cost) break;
             for (std::int32_t dx = -ring; dx <= ring; ++dx)
                 for (std::int32_t dy = -ring; dy <= ring; ++dy)
                     for (std::int32_t dz = -ring; dz <= ring; ++dz) {
@@ -77,7 +83,9 @@ struct RootGrid {
             const float reach = static_cast<float>(ring) * cell;
             if (found_at >= 0 && best[want - 1].first <= reach * reach) return best;
         }
-        for (std::size_t i = 0; i < guides.size(); ++i) consider(static_cast<std::uint32_t>(i)); // sparse: exact
+        // Sparse or far: exact. Start again, or a guide the rings already kept would be kept twice.
+        best.fill({std::numeric_limits<float>::max(), 0});
+        for (std::size_t i = 0; i < guides.size(); ++i) consider(static_cast<std::uint32_t>(i));
         return best;
     }
 };

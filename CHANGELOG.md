@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Groom: importing an Alembic file whose strands are rooted far from every guide no longer stalls. The nearest-guide search switches to testing every guide once that is cheaper, so a damaged 25 KB file that took 20 s imports in 4 ms, and a strand can no longer be bound to the same guide twice (ADR-2521).
 - Particle graphs: every particle carries four custom numbers (Particle `custom`, written by the Spawn and Update nodes' new `custom` inputs; Split Vec4 and Make Vec4 nodes take them apart and build them), so a graph can keep a per-particle timer, phase or generation. The Update node's new `event` input fires the emitter's sub-emitter, with the new trigger `event`, on the step it turns true: fuses, mid-flight bursts, splashes when a particle crosses a height (ADR-2520).
 - Procedural graphs: Mesh Surface scatters points over a named entity's mesh, evenly by area and with face normals (moss on rocks, props along a hull), and rebuilds when that mesh moves. Attribute Math combines two attributes or one and a constant (add, subtract, multiply, divide, min, max, pow), and graphs may name up to 8 attributes instead of 4 (ADR-2519).
 - CI: the informational Windows GPU steps (D3D12 WARP and lavapipe, not passing yet) run weekly or on request instead of on every push, cutting about 45 minutes off the slowest lane (ADR-2517).

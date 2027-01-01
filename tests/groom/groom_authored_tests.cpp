@@ -9,6 +9,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -240,4 +241,58 @@ TEST_CASE("authored strands: Alembic strands import as authored strands and bind
     REQUIRE(bound.ok());
     CHECK(bound->layers[0].strands.size() == 110);
     CHECK_FALSE(bound->layers[0].authored.empty());
+}
+
+TEST_CASE("authored strands: roots far from every guide bind to the exact three nearest, once each") {
+    // Two guide clusters 40 cm apart, and strands rooted near them, between them and up to 1 000 km
+    // away: the shapes a damaged or hostile Alembic file gives. The grid search used to scan 33
+    // rings of cells (about 4.6 million lookups) per far strand before falling back to brute force,
+    // and that fallback could keep a guide twice. Every binding must match a brute-force search.
+    Layer l;
+    l.name = "far";
+    l.region = Region::Custom;
+    l.seed = 3;
+    l.style = region_style(Region::Custom);
+    l.style.segments = 4;
+    l.style.render_segments = 8;
+    for (int cluster = 0; cluster < 2; ++cluster)
+        for (int k = 0; k < 5; ++k) {
+            Guide g;
+            const Vec3 root{0.4f * static_cast<float>(cluster) + 0.01f * static_cast<float>(k), 0.0f, 0.003f * static_cast<float>(k * k)};
+            for (std::uint32_t m = 0; m <= l.style.segments; ++m) g.points.push_back(root + Vec3{0.0f, -0.05f * static_cast<float>(m), 0.0f});
+            g.root = root;
+            g.normal = {0, -1, 0};
+            l.guides.push_back(std::move(g));
+        }
+    std::vector<Vec3> pts;
+    std::vector<std::uint32_t> first{0};
+    const float reach[] = {0.0f, 0.02f, 0.2f, 0.7f, 3.0f, 50.0f, 1e4f, 1e6f};
+    for (const float r : reach)
+        for (int k = 0; k < 6; ++k) {
+            const float a = 1.1f * static_cast<float>(k);
+            const Vec3 root{0.2f + r * std::cos(a), 0.3f * r * std::sin(a * 0.7f), r * std::sin(a)};
+            pts.push_back(root);
+            pts.push_back(root + Vec3{0.0f, -0.1f, 0.0f});
+            first.push_back(static_cast<std::uint32_t>(pts.size()));
+        }
+    REQUIRE(bind_authored_strands(l, {pts, first, {}, {}}).ok());
+    const std::uint32_t pps = l.authored.points_per_strand;
+    REQUIRE(l.strands.size() == std::size(reach) * 6);
+    for (std::size_t s = 0; s < l.strands.size(); ++s) {
+        const Vec3 root = l.authored.points[s * pps];
+        std::vector<std::pair<float, std::uint32_t>> all;
+        for (std::uint32_t g = 0; g < l.guides.size(); ++g) {
+            const Vec3 d = l.guides[g].root - root;
+            all.push_back({math::dot(d, d), g});
+        }
+        std::sort(all.begin(), all.end());
+        const auto& st = l.strands[s];
+        CHECK(st.guides[0] != st.guides[1]);
+        CHECK(st.guides[1] != st.guides[2]);
+        CHECK(st.guides[0] != st.guides[2]);
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 d = l.guides[st.guides[k]].root - root;
+            CHECK(math::dot(d, d) == doctest::Approx(all[k].first).epsilon(1e-5));
+        }
+    }
 }
