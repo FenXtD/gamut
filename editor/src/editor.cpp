@@ -282,6 +282,14 @@ Status Editor::open_project(const fs::Path& path) {
     cache_ = std::make_unique<runtime::GpuAssetCache>(gpu_, db_.get());
     // Impostor bakes run on workers (ADR-0963); the meshes draw until a bake lands.
     cache_->set_background_bakes(&workers());
+    // An asset whose stale import waits on the queue draws when the queue finishes it, rather
+    // than being cooked by the frame that first needs it (ADR-2611). Up-to-date assets still in
+    // the queue (every asset is listed at open) load at once.
+    cache_->set_load_gate([this](const Uuid& id) {
+        if (!db_ || !import_pending_in_queue(id)) return false;
+        const auto fresh = db_->is_up_to_date(id);
+        return fresh && !*fresh;
+    });
     if (safe_mode_) {
         // no thumbnails: they render every model, material and prefab
     } else if (auto thumbs = ThumbnailCache::create(gpu_); thumbs) {
@@ -1087,7 +1095,7 @@ void Editor::commit_inline_rename() {
 
 Entity Editor::instantiate_asset(const Uuid& asset) {
     if (!db_ || !cache_) return kNullEntity;
-    auto model = cache_->model(asset);
+    auto model = cache_->model_now(asset); // the hierarchy is needed now, even mid-import (ADR-2611)
     if (!model) {
         notify("cannot load model: " + model.error().message, true);
         return kNullEntity;
@@ -1278,7 +1286,7 @@ std::size_t Editor::replace_selected(const Uuid& asset) {
         prefab = std::move(*p);
     } else {
         if (!cache_) return 0;
-        auto m = cache_->model(asset);
+        auto m = cache_->model_now(asset);
         if (!m) {
             notify("cannot load model: " + m.error().message, true);
             return 0;

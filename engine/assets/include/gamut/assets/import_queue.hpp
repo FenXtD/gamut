@@ -106,6 +106,8 @@ public:
     [[nodiscard]] bool paused() const;
 
     [[nodiscard]] std::vector<ImportItem> items() const;
+    // The asset is queued or being imported (without copying the item list).
+    [[nodiscard]] bool pending(const Uuid& uuid) const;
     [[nodiscard]] ImportProgress progress() const;
     // Items that finished since the previous call (in completion order), for callers that need to
     // react on their own thread: evict GPU copies, refresh thumbnails, report errors.

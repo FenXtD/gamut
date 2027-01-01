@@ -20834,3 +20834,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Studio's own async loader (`GpuAssetCache::set_async_loading`, as `gamut run` uses it) would move every texture and model load off the main thread, not only the preview. It reads through the editor's database, though, which Studio changes every frame, so it needs a database that is safe to share first. A separate preview job beside the queue would duplicate the queue's scheduling and would race it on assets being re-imported.
 
 **Consequences.** The preview stalls only for a texture the viewport needs before the queue reaches it, and for sources edited outside Studio, which the asset watcher still imports in place. The import panel shows the preview work as imports of up-to-date assets.
+
+### ADR-2611: Studio's viewport waits for the import queue instead of cooking
+
+**Status.** Accepted.
+
+**Context.** Studio loads textures and models synchronously through `GpuAssetCache`, and `AssetDatabase::load_texture` and `load_model` import a stale asset before reading it. When a frame needed an asset whose import was queued (a settings change waiting behind others, or a model evicted by the texture budget while its new settings were queued), the frame cooked it itself, duplicating the queue's work and freezing the window for the whole encode. The renderer already draws without assets that answer `ErrorCode::Pending` and counts them in `loading_assets`, because `gamut run` loads asynchronously.
+
+**Decision.** `GpuAssetCache::set_load_gate` takes a predicate that, on the synchronous path, makes `texture()` and `model()` answer `Pending` without loading. Studio's gate is true for an asset that is pending in its import queue (`ImportQueue::pending`, or a queued settings change) and whose cooked file is stale. Up-to-date assets still listed in the queue, which is every asset just after a project opens, load at once. When the queue reports the import, the usual swap (ADR-0189) evicts the asset and its materials, and the next frame loads the new cooked file. `GpuAssetCache::model_now` bypasses the gate for callers that need the hierarchy at once: placing a model, spawning a prefab from a model and the ragdoll tools. `gated_loads()` counts gated requests.
+
+**Evidence.** The Studio test "a stale asset waiting on the import queue draws when the queue finishes it" places a model, queues a scale change behind the paused queue and evicts the model. Three frames ask for it and are gated: it answers `Pending` and stays stale, so no frame cooked it. After the queue finishes, the next frames load it, and placing it bypasses the gate.
+
+**Alternatives considered.** Loading the previous cooked file while the new one cooks would keep the old look on screen, but the cooked file is replaced atomically by the queue and reading it during the swap needs the shared database that ADR-2610 says Studio lacks. Turning on `set_async_loading` in Studio needs that database too.
+
+**Consequences.** An asset being re-imported disappears from the viewport until its import finishes, instead of freezing Studio until then. Sources edited outside Studio are still imported in place by the asset watcher, because they are not in the queue.

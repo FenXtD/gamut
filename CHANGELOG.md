@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the viewport no longer cooks an asset whose import is waiting on the background queue. The asset draws when the queue finishes it, instead of the frame that first needs it freezing the window for the encode. `GpuAssetCache::set_load_gate` answers such loads as pending, and `model_now` is for callers that need a model at once (ADR-2611).
 - Studio: with View > Texture Preview on, the import workers block-compress the shipped textures after each import and for the whole project when the preview is turned on, so the viewport no longer stalls on its first use of each texture. `ImportQueue::set_after_import` runs a hook on the worker after every successful import (ADR-2610).
 - Studio: the Model Import Settings dialog reads what the current import produced on a worker thread, so opening it on a large character no longer stalls the window, and it waits for a queued re-import instead of cooking the model a second time on the main thread (ADR-2609).
 - Studio: the window keeps drawing while texture re-imports cook on the background queue. The asset watcher imported the same stale textures again on the main thread, so a batch of BC7 re-encodes still froze the editor; it now leaves queued assets to the queue, and a test times Studio frames during a batch (ADR-2608).

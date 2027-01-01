@@ -24,6 +24,7 @@
 #include "gamut/runtime/surface_shader.hpp"
 #include "gamut/scene/scene.hpp"
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -349,6 +350,15 @@ public:
     // frame on a bake. Ignored while set_async_loading has a job system (that one is used). Bakes
     // in flight on the previous system are waited for. nullptr = bake synchronously.
     void set_background_bakes(jobs::JobSystem* jobs);
+    // Synchronous loads only (no set_async_loading): texture() and model() answer
+    // ErrorCode::Pending, without loading, for an asset the gate returns true for, and the
+    // renderer draws without it until a later frame asks again. Studio gates assets whose stale
+    // import waits on its background queue, so a frame never cooks one itself (ADR-2611).
+    using LoadGate = std::function<bool(const Uuid&)>;
+    void set_load_gate(LoadGate gate) { load_gate_ = std::move(gate); }
+    [[nodiscard]] std::uint32_t gated_loads() const noexcept { return gated_loads_; }
+    // model() past the gate, for a caller that needs the data now (placing a model in a scene).
+    [[nodiscard]] Result<const GpuModel*> model_now(const Uuid& uuid);
     // Built-in primitive mesh: "cube", "sphere", "plane", "cylinder". nullptr when unknown.
     [[nodiscard]] const render::GpuMesh* primitive(std::string_view name);
     // GPU copy of a procedural mesh (scene::ProceduralMeshComponent), uploaded on first use and
@@ -645,6 +655,8 @@ private:
     std::unique_ptr<assets::AsyncLoader> loader_;
     AsyncLoadingSettings async_settings_;
     jobs::JobSystem* bake_jobs_{nullptr}; // set_background_bakes (ADR-0963)
+    LoadGate load_gate_;                  // ADR-2611
+    std::uint32_t gated_loads_{0};        // loads the gate answered Pending
     void wait_impostor_bakes();
     AsyncLoadingStats async_stats_;
     [[nodiscard]] Result<rhi::TextureHandle> upload_texture(const Uuid& uuid, const assets::CookedTexture& cooked);

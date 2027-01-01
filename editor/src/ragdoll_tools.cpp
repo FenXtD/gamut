@@ -177,7 +177,7 @@ Entity Editor::add_character(std::string_view id, Entity parent, math::Vec3 posi
         notify("cannot add the character: " + uuid.error().message, true);
         return kNullEntity;
     }
-    auto model = cache_ ? cache_->model(uuid.value()) : decltype(cache_->model(uuid.value()))(
+    auto model = cache_ ? cache_->model_now(uuid.value()) : decltype(cache_->model(uuid.value()))(
                                                             make_error(ErrorCode::InvalidArgument, "no asset cache"));
     if (!model) {
         notify("cannot load the character: " + model.error().message, true);

@@ -38,6 +38,7 @@
 #include <format>
 #include <cfloat>
 #include <limits>
+#include <utility>
 
 namespace gamut::runtime {
 
@@ -855,6 +856,10 @@ Result<rhi::TextureHandle> GpuAssetCache::texture(const Uuid& uuid) {
         (void)loader_->request(uuid, assets::LoadType::Texture);
         if (const auto it = textures_.find(uuid); it != textures_.end()) return it->second; // never: uploads happen in pump()
         return not_resident(*loader_, uuid, assets::LoadType::Texture);
+    }
+    if (load_gate_ && load_gate_(uuid)) {
+        ++gated_loads_;
+        return make_error(ErrorCode::Pending, uuid.to_string() + " is importing");
     }
     auto cooked = db_->load_texture(uuid);
     if (!cooked) return std::move(cooked).error();
@@ -1746,9 +1751,20 @@ Result<const GpuModel*> GpuAssetCache::model(const Uuid& uuid) {
         (void)loader_->request(uuid, assets::LoadType::Model);
         return not_resident(*loader_, uuid, assets::LoadType::Model);
     }
+    if (load_gate_ && load_gate_(uuid)) {
+        ++gated_loads_;
+        return make_error(ErrorCode::Pending, uuid.to_string() + " is importing");
+    }
     auto cooked = db_->load_model(uuid, variant_filter());
     if (!cooked) return std::move(cooked).error();
     return add_model(uuid, std::move(cooked).value());
+}
+
+Result<const GpuModel*> GpuAssetCache::model_now(const Uuid& uuid) {
+    LoadGate gate = std::exchange(load_gate_, nullptr);
+    auto r = model(uuid);
+    load_gate_ = std::move(gate);
+    return r;
 }
 
 Result<const GpuModel*> GpuAssetCache::add_model(const Uuid& uuid, assets::CookedModel model) {

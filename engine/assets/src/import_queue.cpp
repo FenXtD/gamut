@@ -226,6 +226,12 @@ void ImportQueue::refresh_if_needed() {
     for (const auto& e : report.errors) GAMUT_LOG_WARN("assets", "import queue: {}", e);
 }
 
+bool ImportQueue::pending(const Uuid& uuid) const {
+    std::lock_guard lock(mutex_);
+    const auto it = std::find_if(items_.begin(), items_.end(), [&](const ImportItem& i) { return i.uuid == uuid; });
+    return it != items_.end() && !import_finished(it->state);
+}
+
 void ImportQueue::set_after_import(AfterImport hook) {
     std::lock_guard lock(mutex_);
     after_import_ = std::move(hook);

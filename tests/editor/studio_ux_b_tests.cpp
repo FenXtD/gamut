@@ -2478,6 +2478,53 @@ TEST_CASE("studio model import settings: the dialog reads its summary on a worke
     CHECK_FALSE(h.ed->model_import_dialog_summary());
 }
 
+TEST_CASE("studio viewport: a stale asset waiting on the import queue draws when the queue finishes it (ADR-2611)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "Gate", "Gate", "3d").ok());
+    h.frames(2);
+    const sfs::path src = h.dir / "column.gltf";
+    REQUIRE(assets::export_gltf(test::make_skinned_column(), src).ok());
+    const auto r = h.ed->import_files({src});
+    REQUIRE(r.added.size() == 1);
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    auto* q = h.ed->import_queue();
+    auto* cache = h.ed->asset_cache();
+    REQUIRE(q);
+    REQUIRE(cache);
+    const Uuid model = h.ed->assets()->find_path(r.added[0])->uuid;
+    REQUIRE_FALSE(h.ed->instantiate_asset(model).is_null());
+    h.frames(2);
+    REQUIRE(cache->model(model).ok());
+
+    // A settings change waits behind the paused queue; the model leaves the GPU (as a budget
+    // eviction would). The frames that need it again answer "importing" and cook nothing.
+    q->set_paused(true);
+    auto s = assets::ModelImportSettings::from_json(h.ed->assets()->find(model)->settings);
+    s.scale = 2.0f;
+    REQUIRE(h.ed->queue_model_import_settings(model, s).ok());
+    cache->evict(model);
+    const std::uint32_t gated = cache->gated_loads();
+    h.frames(3);
+    CHECK(cache->gated_loads() > gated);
+    CHECK_FALSE(*h.ed->assets()->is_up_to_date(model));
+    const auto waiting = cache->model(model);
+    REQUIRE_FALSE(waiting.ok());
+    CHECK(waiting.error().code == ErrorCode::Pending);
+
+    // Once the queue has cooked it, the next frame loads it.
+    q->set_paused(false);
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    for (int i = 0; i < 20 && h.ed->model_settings_pending(model); ++i) REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    h.frames(2);
+    CHECK(*h.ed->assets()->is_up_to_date(model));
+    CHECK(cache->model(model).ok());
+    // Placing a model needs it at once, so it bypasses the gate.
+    CHECK_FALSE(h.ed->instantiate_asset(model).is_null());
+}
+
 TEST_CASE("studio model import settings: changes apply to several models, each keeping its clips (ADR-0576)") {
     using editor::Editor;
     assets::ModelImportSettings original, edited, target;

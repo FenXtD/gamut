@@ -752,6 +752,8 @@ public:
     [[nodiscard]] Status set_texture_preview(std::string_view target);
     // The active preview (null when off): its stats count the textures re-encoded or reused.
     [[nodiscard]] const assets::ShippedTextures* shipped_textures() const noexcept { return shipped_.get(); }
+    // The viewport's GPU asset cache (tests read its load statistics).
+    [[nodiscard]] runtime::GpuAssetCache* asset_cache() noexcept { return cache_.get(); }
     // Viewport debug view (View > Overdraw): editor-only, never saved to the project.
     [[nodiscard]] render::DebugView debug_view() const noexcept { return debug_view_; }
     void set_debug_view(render::DebugView view);
