@@ -85,6 +85,16 @@ using ProceduralGraphTextLoader = std::function<Result<std::string>(std::string_
 // with spline nodes rebuild when it changes.
 [[nodiscard]] std::uint64_t scene_spline_revision(scene::Scene& scene);
 
+// Local-space triangles of an entity's MeshRenderer (e.g. runtime::static_mesh_data); false when
+// it has none. Supplied by the caller because procgen does not load mesh assets itself.
+using MeshDataSource = std::function<bool(scene::Scene& scene, scene::Entity entity, graph::ProceduralMesh& local)>;
+// Meshes for procedural graphs (ADR-2519): `name` is a non-transient entity with a MeshRenderer,
+// its geometry from `source`, moved to world space. The lookup holds a reference to `scene`.
+[[nodiscard]] graph::MeshLookup scene_mesh_lookup(scene::Scene& scene, MeshDataSource source);
+// Changes when any non-transient MeshRenderer (its name, mesh, primitive or world transform)
+// does; graphs with Mesh Surface nodes rebuild when it changes.
+[[nodiscard]] std::uint64_t scene_mesh_revision(scene::Scene& scene);
+
 struct ProceduralGraphSettings {
     ProceduralGraphTextLoader loader;
     std::function<Uuid(std::string_view path)> resolve; // see PcgSpawnOptions
@@ -94,6 +104,8 @@ struct ProceduralGraphSettings {
     // Changes when that surface does (e.g. terrain::surface_revision); components with `project`
     // rebuild when it changes (ADR-2504). None: they rebuild only when their settings change.
     std::function<std::uint64_t(scene::Scene& scene)> surface_revision;
+    // Mesh geometry for Mesh Surface nodes (ADR-2519); none = those nodes report no meshes.
+    MeshDataSource mesh_data;
 };
 
 class ProceduralGraphSystem {
@@ -111,6 +123,7 @@ private:
     [[nodiscard]] Result<std::shared_ptr<const graph::ScriptGraph>> graph(const std::string& path);
     ProceduralGraphSettings settings_;
     [[nodiscard]] bool uses_splines(const std::string& path) const;
+    [[nodiscard]] bool uses_meshes(const std::string& path) const;
     std::unordered_map<std::string, std::shared_ptr<const graph::ScriptGraph>> cache_;
     std::uint64_t revision_{1};
     ProceduralGraphStats stats_;

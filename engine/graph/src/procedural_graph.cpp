@@ -120,7 +120,14 @@ std::vector<NodeDesc> build_library() {
           pin("value", T::Number, Value(0.0)), pin("min", T::Number, Value(0.0)), pin("max", T::Number, Value(1.0))},
          {points()},
          "Gives every point a named number. source: constant (value), random (between min and max, fixed per point), density, "
-         "height (y) or slope (degrees from flat). A graph has up to 4 attribute names.");
+         "height (y) or slope (degrees from flat). A graph has up to 8 attribute names.");
+    node("pcg.attribute_math", "Attribute", "Attribute Math",
+         {points(), pin("name", T::String, Value(std::string("result"))), pin("a", T::String, Value(std::string("value"))),
+          pin("op", T::String, Value(std::string("multiply"))), pin("b", T::String, Value(std::string())),
+          pin("value", T::Number, Value(1.0))},
+         {points()},
+         "Writes the attribute `name` as a op b, where b is another attribute or, when empty, value. op: add, subtract, "
+         "multiply, divide (by 0 gives 0), min, max or pow. Combine two noise layers, scale a slope by height.");
     node("pcg.filter_attribute", "Attribute", "Attribute Filter",
          {points(), pin("name", T::String, Value(std::string("value"))), pin("min", T::Number, Value(0.5)),
           pin("max", T::Number, Value(1.0))},
@@ -132,6 +139,14 @@ std::vector<NodeDesc> build_library() {
          {points()},
          "Maps a named attribute from in_min..in_max onto out_min..out_max (clamped) and writes it to the point's scale "
          "(multiplied), yaw (degrees, set) or density (set): bigger trees where a noise value is high, rocks turned by slope.");
+    // Meshes (ADR-2519).
+    node("pcg.mesh_surface", "Surface", "Mesh Surface",
+         {pin("mesh", T::String, Value(std::string())), pin("count", T::Number, Value(100.0)),
+          pin("align_to_normal", T::Bool, Value(true))},
+         {points()},
+         "count points scattered over the triangles of the entity named `mesh` (one with a Mesh Renderer), evenly by area. "
+         "Each point takes its triangle's normal; align_to_normal stands objects along it (moss on rocks, barnacles on a "
+         "hull, lights along a ceiling).");
     node("pcg.asset", "Modify", "Set Asset", {points(), pin("asset", T::String, Value(std::string()))}, {points()},
          "What the points spawn: a prefab or mesh asset path. Tag branches with different assets and Merge them.");
     return L;
@@ -394,13 +409,23 @@ private:
             if (t == "pcg.spline_sample") positive("spacing");
             if (t == "pcg.spline_distance" && number(n, "min") > number(n, "max"))
                 error(n.id, "min", "min is above max: nothing would be inside");
-        } else if (t == "pcg.set_attribute" || t == "pcg.filter_attribute" || t == "pcg.use_attribute") {
-            const std::string name = literal(n, "name").as_string_or("");
-            const bool ident = !name.empty() && name.size() <= 64 &&
-                               (std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_') &&
-                               std::all_of(name.begin(), name.end(), [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; });
-            if (!ident) error(n.id, "name", "name the attribute with letters, digits and _ (not starting with a digit)");
-            if (t == "pcg.set_attribute") {
+        } else if (t == "pcg.mesh_surface") {
+            if (literal(n, "mesh").as_string_or("").empty()) error(n.id, "mesh", "name the mesh entity to use");
+            count("count");
+        } else if (t == "pcg.set_attribute" || t == "pcg.filter_attribute" || t == "pcg.use_attribute" || t == "pcg.attribute_math") {
+            const auto identifier = [](const std::string& name) {
+                return !name.empty() && name.size() <= 64 && (std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_') &&
+                       std::all_of(name.begin(), name.end(), [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; });
+            };
+            if (!identifier(literal(n, "name").as_string_or("")))
+                error(n.id, "name", "name the attribute with letters, digits and _ (not starting with a digit)");
+            if (t == "pcg.attribute_math") {
+                if (!identifier(literal(n, "a").as_string_or(""))) error(n.id, "a", "name the attribute a to read");
+                const std::string b = literal(n, "b").as_string_or("");
+                if (!b.empty() && !identifier(b)) error(n.id, "b", "b must be an attribute name or empty (use value)");
+                if (math_op(literal(n, "op").as_string_or("")) < 0)
+                    error(n.id, "op", "op must be add, subtract, multiply, divide, min, max or pow");
+            } else if (t == "pcg.set_attribute") {
                 const std::string src = literal(n, "source").as_string_or("");
                 if (src != "constant" && src != "random" && src != "density" && src != "height" && src != "slope")
                     error(n.id, "source", "source must be constant, random, density, height or slope");
@@ -417,11 +442,37 @@ private:
         }
     }
 
-    // Attribute names come from the Set Attribute nodes, in node id order (ADR-2510).
+    static int math_op(std::string_view op) noexcept {
+        constexpr std::string_view ops[]{"add", "subtract", "multiply", "divide", "min", "max", "pow"};
+        for (int i = 0; i < 7; ++i)
+            if (op == ops[i]) return i;
+        return -1;
+    }
+    static float apply_math(int op, float a, float b) noexcept {
+        switch (op) {
+        case 0: return a + b;
+        case 1: return a - b;
+        case 2: return a * b;
+        case 3: return b != 0.0f ? a / b : 0.0f;
+        case 4: return std::min(a, b);
+        case 5: return std::max(a, b);
+        default: {
+            const float r = std::pow(a, b);
+            return std::isfinite(r) ? r : 0.0f;
+        }
+        }
+    }
+    [[nodiscard]] int slot_of(std::string_view name) const {
+        const auto it = std::find(out_.attributes.begin(), out_.attributes.end(), name);
+        return it == out_.attributes.end() ? -1 : static_cast<int>(it - out_.attributes.begin());
+    }
+
+    // Attribute names come from the Set Attribute and Attribute Math nodes, in node id order
+    // (ADR-2510, ADR-2519).
     void check_attributes() {
         std::vector<const GraphNode*> sets;
         for (const GraphNode& n : g_.nodes)
-            if (n.type == "pcg.set_attribute") sets.push_back(&n);
+            if (n.type == "pcg.set_attribute" || n.type == "pcg.attribute_math") sets.push_back(&n);
         std::sort(sets.begin(), sets.end(), [](const GraphNode* a, const GraphNode* b) { return a->id < b->id; });
         for (const GraphNode* n : sets) {
             const std::string name = literal(*n, "name").as_string_or("");
@@ -435,6 +486,12 @@ private:
         for (const GraphNode& n : g_.nodes)
             if ((n.type == "pcg.filter_attribute" || n.type == "pcg.use_attribute") && attribute_slot(n) < 0)
                 error(n.id, "name", std::format("no Set Attribute node writes '{}'", literal(n, "name").as_string_or("")));
+            else if (n.type == "pcg.attribute_math")
+                for (const char* pin_name : {"a", "b"}) {
+                    const std::string name = literal(n, pin_name).as_string_or("");
+                    if (!name.empty() && slot_of(name) < 0)
+                        error(n.id, pin_name, std::format("no Set Attribute node writes '{}'", name));
+                }
     }
     [[nodiscard]] int attribute_slot(const GraphNode& n) const {
         const std::string name = literal(n, "name").as_string_or("");
@@ -616,6 +673,18 @@ private:
             }
             return {std::move(in)};
         }
+        if (t == "pcg.attribute_math") {
+            const auto slot = static_cast<std::size_t>(attribute_slot(n));
+            const auto a = static_cast<std::size_t>(slot_of(literal(n, "a").as_string_or("")));
+            const int b = slot_of(literal(n, "b").as_string_or(""));
+            const int op = math_op(literal(n, "op").as_string_or(""));
+            const float value = number(n, "value");
+            Points in = input(n, "points");
+            for (ProceduralPoint& p : in)
+                p.attributes[slot] = apply_math(op, p.attributes[a], b >= 0 ? p.attributes[static_cast<std::size_t>(b)] : value);
+            return {std::move(in)};
+        }
+        if (t == "pcg.mesh_surface") return {mesh_points(n)};
         if (t == "pcg.filter_attribute") {
             const auto slot = static_cast<std::size_t>(attribute_slot(n));
             const float lo = number(n, "min"), hi = number(n, "max");
@@ -882,6 +951,54 @@ private:
         return in;
     }
 
+    // count points on the named mesh, triangles chosen by area (binary search over the running
+    // sum), positions uniform within each by the square-root barycentric mapping (Osada et al.,
+    // "Shape Distributions", 2002).
+    Points mesh_points(const GraphNode& n) {
+        const std::string name = literal(n, "mesh").as_string_or("");
+        ProceduralMesh mesh;
+        if (!ctx_.meshes || !ctx_.meshes(name, mesh)) {
+            error(n.id, "mesh", ctx_.meshes ? std::format("no mesh named '{}'", name) : std::string("no meshes are available here"));
+            return {};
+        }
+        std::vector<double> sums;
+        std::vector<std::uint32_t> tris;
+        double total = 0.0;
+        for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+            const std::uint32_t i0 = mesh.indices[i], i1 = mesh.indices[i + 1], i2 = mesh.indices[i + 2];
+            if (i0 >= mesh.positions.size() || i1 >= mesh.positions.size() || i2 >= mesh.positions.size()) continue;
+            const Vec3 c = math::cross(mesh.positions[i1] - mesh.positions[i0], mesh.positions[i2] - mesh.positions[i0]);
+            const double area = 0.5 * static_cast<double>(math::length(c));
+            if (!(area > 1e-12) || !std::isfinite(area)) continue;
+            total += area;
+            sums.push_back(total);
+            tris.push_back(static_cast<std::uint32_t>(i));
+        }
+        if (tris.empty()) {
+            error(n.id, "mesh", std::format("mesh '{}' has no triangles with area", name));
+            return {};
+        }
+        const auto count = static_cast<std::size_t>(number(n, "count"));
+        const bool align = literal(n, "align_to_normal").as_bool(true);
+        Points pts;
+        pts.reserve(count);
+        for (std::size_t k = 0; k < count; ++k) {
+            ProceduralPoint p = make_point(n, k, {});
+            const double pick = static_cast<double>(chance(p, n, 1)) * total;
+            const auto it = std::upper_bound(sums.begin(), sums.end(), pick);
+            const std::size_t tri = std::min(static_cast<std::size_t>(it - sums.begin()), tris.size() - 1);
+            const std::uint32_t base = tris[tri];
+            const Vec3 a = mesh.positions[mesh.indices[base]], b = mesh.positions[mesh.indices[base + 1]],
+                       c = mesh.positions[mesh.indices[base + 2]];
+            const float r1 = std::sqrt(chance(p, n, 2)), r2 = chance(p, n, 3);
+            p.position = a * (1.0f - r1) + b * (r1 * (1.0f - r2)) + c * (r1 * r2);
+            p.normal = math::normalize(math::cross(b - a, c - a));
+            if (align) p.up = p.normal;
+            pts.push_back(p);
+        }
+        return pts;
+    }
+
     Points spline_points(const GraphNode& n) {
         const ProceduralSpline* sp = spline(n);
         if (!sp) return {};
@@ -945,6 +1062,10 @@ std::span<const NodeDesc> procedural_node_library() { return library(); }
 
 bool procedural_graph_uses_splines(const ScriptGraph& graph) {
     return std::any_of(graph.nodes.begin(), graph.nodes.end(), [](const GraphNode& n) { return n.type.starts_with("pcg.spline_"); });
+}
+
+bool procedural_graph_uses_meshes(const ScriptGraph& graph) {
+    return std::any_of(graph.nodes.begin(), graph.nodes.end(), [](const GraphNode& n) { return n.type == "pcg.mesh_surface"; });
 }
 
 bool ProceduralResult::ok() const noexcept {

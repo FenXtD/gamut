@@ -349,3 +349,67 @@ TEST_CASE("pcg: spline nodes read scene splines and rebuild when the spline move
     CHECK(sys.stats().failed == 1);
     CHECK(s.children(owner).empty());
 }
+
+TEST_CASE("pcg: Mesh Surface reads scene meshes and rebuilds when the mesh moves, not on its own spawns (ADR-2519)") {
+    graph::ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    const std::uint32_t moss = g.add_node("pcg.mesh_surface");
+    g.node(moss)->inputs.set("mesh", Value(std::string("Rock")));
+    g.node(moss)->inputs.set("count", Value(12.0));
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(moss, "points", out, "points"));
+
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view) -> Result<std::string> { return graph::serialize_graph(g); };
+    int reads = 0;
+    // A 2 x 2 floor quad at local y = 0 for every renderer (what runtime::static_mesh_data gives
+    // for real meshes).
+    settings.mesh_data = [&reads](scene::Scene&, Entity, graph::ProceduralMesh& local) {
+        ++reads;
+        local.positions = {{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}};
+        local.indices = {0, 2, 1, 0, 3, 2};
+        return true;
+    };
+    procgen::ProceduralGraphSystem sys(settings);
+    scene::Scene s;
+    const Entity rock = s.create("Rock");
+    s.world().add<scene::MeshRendererComponent>(rock).primitive = "cube";
+    s.world().get<scene::Transform>(rock)->position = {10, 4, 0};
+
+    graph::ProceduralMesh found;
+    REQUIRE(procgen::scene_mesh_lookup(s, settings.mesh_data)("Rock", found));
+    CHECK(found.positions.front().x == doctest::Approx(9.0f));
+    CHECK(found.positions.front().y == doctest::Approx(4.0f));
+    CHECK_FALSE(procgen::scene_mesh_lookup(s, settings.mesh_data)("Tree", found));
+    CHECK_FALSE(procgen::scene_mesh_lookup(s, {})("Rock", found));
+
+    const Entity owner = s.create("Moss");
+    auto& pc = s.world().add<procgen::ProceduralGraphComponent>(owner);
+    pc.graph = "world/moss.vpcg";
+    pc.project = false;
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().failed == 0);
+    REQUIRE(s.children(owner).size() == 12);
+    for (const Entity child : s.children(owner)) {
+        const Vec3 p = s.world_matrix(child).transform_point({});
+        CHECK(p.y == doctest::Approx(4.0f));
+        CHECK(std::abs(p.x - 10.0f) <= 1.0001f);
+    }
+    // The spawned cubes are MeshRenderers too, but transient: no rebuild loop.
+    CHECK(sys.update(s) == 0);
+    CHECK(sys.update(s) == 0);
+
+    const std::uint64_t before = procgen::scene_mesh_revision(s);
+    s.world().get<scene::Transform>(rock)->position = {0, 8, 0};
+    CHECK(procgen::scene_mesh_revision(s) != before);
+    CHECK(sys.update(s) == 1);
+    CHECK(s.world_matrix(s.children(owner).front()).transform_point({}).y == doctest::Approx(8.0f));
+    CHECK(sys.update(s) == 0);
+
+    // A mesh that is gone fails cleanly.
+    s.world().remove<scene::MeshRendererComponent>(rock);
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().failed == 1);
+    CHECK(s.children(owner).empty());
+    CHECK(reads > 0);
+}

@@ -639,8 +639,8 @@
    "area": "Procedural content",
    "group": "World",
    "gamut": 2.0,
-   "gamut_evidence": "Procedural graphs (.vpcg, Experimental, ADR-2501..2505, ADR-2510): point sources, surface projection, height/slope/noise filters, pruning and prefab spawning, authored in Studio's Graph Editor and rebuilt with the scene by a ProceduralGraph component, with Luau procgen.evaluate and spline sampling/filters (ADR-2505), named point attributes set, filtered and remapped onto scale/yaw/density (ADR-2510); seeded procedural city; terrain generation",
-   "gap": "At most 4 attributes per graph and no attribute math or per-point attribute reads from textures; no mesh-surface samplers or incremental/per-cell rebuilds; no demo project uses it",
+   "gamut_evidence": "Procedural graphs (.vpcg, Experimental, ADR-2501..2505, ADR-2510): point sources, surface projection, height/slope/noise filters, pruning and prefab spawning, authored in Studio's Graph Editor and rebuilt with the scene by a ProceduralGraph component, with Luau procgen.evaluate and spline sampling/filters (ADR-2505), named point attributes set, filtered and remapped onto scale/yaw/density (ADR-2510), up to 8 attributes with Attribute Math and Mesh Surface scattering over scene meshes by area (ADR-2519); seeded procedural city; terrain generation",
+   "gap": "No per-point attribute reads from textures, no volume samplers and no incremental/per-cell rebuilds; no demo project uses it",
    "godot": 2,
    "godot_features": [
     {

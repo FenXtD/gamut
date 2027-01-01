@@ -20530,3 +20530,60 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Keeping the step with a shorter cap would still cost minutes for no signal. Deleting it would lose the weekly check for when mesa-dist-win or the loader starts working.
 
 **Consequences.** Windows GPU regressions are still caught only through the weekly informational run. macOS Metal and Linux lavapipe and GLES still gate every run.
+
+### ADR-2519: Procedural graphs scatter over meshes and do attribute math
+
+**Status.** Accepted.
+
+**Context.** The comparison doc gave procedural content 2 of 4. Its gap named three things that Unreal PCG and Houdini scatter setups use all the time:
+- Graphs had at most 4 attribute names.
+- There was no math between attributes.
+- Points could only come from grids, scatters, Poisson fills and splines, not from the surface of a mesh, so moss on rocks or props along a ship hull could not be authored.
+
+**Decision.**
+- `kMaxPointAttributes` goes from 4 to 8. A `ProceduralPoint` grows by 16 bytes, which a million-point node can afford.
+- A new `pcg.attribute_math` node (Attribute Math) writes attribute `name` as `a op b`:
+  - `b` is another attribute, or the literal `value` when `b` is empty.
+  - `op` is add, subtract, multiply, divide, min, max or pow.
+  - Division by 0 gives 0, and a pow that is not finite gives 0, so points never carry NaN.
+  - `name` declares an attribute the same way Set Attribute does. It can also rewrite `a` in place.
+  - Validation rejects unknown ops and reads of names that no node writes.
+- A new `pcg.mesh_surface` node (Mesh Surface) places `count` points on the triangles of the entity named `mesh`:
+  - Each triangle is picked with probability proportional to its area, by a binary search over the running area sums.
+  - Within the triangle, the point uses the square-root barycentric mapping (Osada et al., "Shape Distributions", 2002), so the points are uniform.
+  - Each point takes its face normal. `align_to_normal` (on by default) stands objects along it.
+  - Degenerate triangles and out-of-range indices are skipped.
+  - Every random choice hashes the point seed, as the other source nodes do.
+- `ProceduralContext::meshes` is a `MeshLookup` that the caller supplies, in the same way as splines.
+  - `procgen::scene_mesh_lookup` resolves a non-transient entity with a MeshRenderer by name and moves its geometry to world space.
+  - The geometry comes from a `MeshDataSource` in `ProceduralGraphSettings::mesh_data`, because procgen does not load mesh assets itself.
+  - The player wires it to `runtime::static_mesh_data`, the same CPU geometry the lightmap baker uses. That covers primitives, procedural meshes and cooked model meshes.
+- `procgen::scene_mesh_revision` hashes every non-transient MeshRenderer's name, mesh, primitive and world matrix. Graphs with a Mesh Surface node rebuild when it changes.
+  - Spawned points are transient MeshRenderers, so they are excluded. Otherwise each rebuild would trigger the next one.
+
+**Evidence.**
+- `tests/graph/procedural_graph_tests.cpp`:
+  - Attribute Math adds two attributes and halves the sum in place.
+  - It diagnoses a bad op and a read of an unwritten name.
+  - pow with exponent 0 gives 1.
+  - The attribute limit test now fails at the ninth name.
+- `tests/graph/procedural_graph_tests.cpp`, Mesh Surface on a 1 m² floor plus a 9 m² wall:
+  - 1,700 to 1,900 of 2,000 points land on the wall, as area weighting predicts (1,800).
+  - Every point lies inside its face and carries that face's normal.
+  - The result is deterministic.
+  - It reports missing meshes, a missing lookup, an empty name and a mesh with no area.
+- `tests/procgen/pcg_tests.cpp`:
+  - The ProceduralGraph component spawns 12 points on a scene entity's mesh at its world position.
+  - It does not rebuild on its own spawns.
+  - It rebuilds when the mesh entity moves.
+  - It fails cleanly when the MeshRenderer is removed.
+
+**Alternatives considered.**
+- Sampling mesh vertices would bunch points where the mesh is dense and leave large faces bare.
+- Letting procgen load mesh assets would pull the asset database into a module that only needs triangles.
+- An expression-string attribute node would need a parser and error reporting for little gain over seven ops.
+
+**Consequences.**
+- Mesh Surface reads LOD 0 and ignores skinning and morphs, because `static_mesh_data` refuses those meshes.
+- A moving mesh rebuilds every mesh-reading graph, as splines do.
+- Volume samplers and texture-driven attributes are still missing.

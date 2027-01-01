@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Procedural graphs: Mesh Surface scatters points over a named entity's mesh, evenly by area and with face normals (moss on rocks, props along a hull), and rebuilds when that mesh moves. Attribute Math combines two attributes or one and a constant (add, subtract, multiply, divide, min, max, pow), and graphs may name up to 8 attributes instead of 4 (ADR-2519).
 - CI: the informational Windows GPU steps (D3D12 WARP and lavapipe, not passing yet) run weekly or on request instead of on every push, cutting about 45 minutes off the slowest lane (ADR-2517).
 - Deploy: patch-on-patch chains (ADR-2516). `gamut pack patch NEW --base game.vpak --after 1.1.vpak` makes a patch holding only what changed since patch 1.1. Players mount it after its parent whatever the file names, and skip it with a warning when the parent is missing.
 - Releases are faster (ADR-2515). Tags no longer get their own CI run, and the release's tests no longer wait for CI or fall back to the full suite after a flaky lane. Each platform runs the non-GPU suites once on its release build. Wait for CI on `main` to pass before tagging.

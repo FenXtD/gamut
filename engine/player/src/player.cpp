@@ -42,6 +42,7 @@
 #include "gamut/project/project.hpp"
 #include "gamut/render/image.hpp"
 #include "gamut/render/temporal.hpp"
+#include "gamut/runtime/scene_lightmap.hpp"
 #include "gamut/runtime/scene_view.hpp"
 #include "gamut/runtime/world_streaming.hpp"
 #include "gamut/script/script.hpp"
@@ -579,6 +580,15 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             hit.normal = sample->normal;
             return true;
         };
+    };
+    // Mesh Surface nodes scatter over any static MeshRenderer's CPU geometry (ADR-2519).
+    pcg_settings.mesh_data = [assets = db->get()](scene::Scene& target, scene::Entity e, graph::ProceduralMesh& local) {
+        auto mesh = runtime::static_mesh_data(target, e, assets);
+        if (!mesh) return false;
+        local.positions.reserve(mesh->vertices.size());
+        for (const render::Vertex3D& v : mesh->vertices) local.positions.push_back(v.position);
+        local.indices = std::move(mesh->indices);
+        return true;
     };
     procgen::ProceduralGraphSystem procedural_graphs(std::move(pcg_settings));
     procgen::add_procedural_graph_systems(sim, procedural_graphs);

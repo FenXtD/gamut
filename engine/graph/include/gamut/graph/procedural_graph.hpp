@@ -22,8 +22,12 @@
 // - Attributes (ADR-2510): Set Attribute gives points named numbers (up to
 //   kMaxPointAttributes per graph) from a constant, a random range or the point's density,
 //   height or slope; Attribute Filter splits by one and Use Attribute remaps one onto the
-//   point's density, scale or yaw. They reach the Output in ProceduralPoint::attributes, named by
+//   point's density, scale or yaw; Attribute Math (ADR-2519) combines two attributes or one and
+//   a constant into another. They reach the Output in ProceduralPoint::attributes, named by
 //   ProceduralResult::attributes.
+// - Meshes (ADR-2519) come from the caller by name through `ProceduralContext::meshes`: Mesh
+//   Surface scatters points over a named entity's triangles, weighted by area, with the face
+//   normal as each point's normal.
 // - Point sets are limited to kMaxProceduralPoints per node; a node that would make more is an
 //   error rather than an allocation failure.
 #pragma once
@@ -45,7 +49,7 @@ namespace gamut::graph {
 inline constexpr std::string_view kProceduralGraphExtension = ".vpcg";
 inline constexpr std::string_view kProceduralOutputNode = "pcg.output";
 inline constexpr std::size_t kMaxProceduralPoints = 1'000'000;
-inline constexpr std::size_t kMaxPointAttributes = 4; // named per graph (ADR-2510)
+inline constexpr std::size_t kMaxPointAttributes = 8; // named per graph (ADR-2510, ADR-2519)
 
 // Every procedural node type, in palette order.
 [[nodiscard]] std::span<const NodeDesc> procedural_node_library();
@@ -92,15 +96,26 @@ struct ProceduralSpline {
 // Finds the spline called `name`; false when there is none.
 using SplineLookup = std::function<bool(std::string_view name, ProceduralSpline& out)>;
 
+// A triangle mesh in world space (ADR-2519): a triangle list over `positions`.
+struct ProceduralMesh {
+    std::vector<math::Vec3> positions;
+    std::vector<std::uint32_t> indices;
+};
+// Finds the mesh of the entity called `name`; false when there is none.
+using MeshLookup = std::function<bool(std::string_view name, ProceduralMesh& out)>;
+
 struct ProceduralContext {
     std::uint32_t seed{0};
     SurfaceSampler surface;
     SplineLookup splines;
+    MeshLookup meshes;
 };
 
 // True when the graph has a node that reads a spline (a caller can skip rebuilding other graphs
 // when splines change).
 [[nodiscard]] bool procedural_graph_uses_splines(const ScriptGraph& graph);
+// True when the graph has a node that reads a scene mesh (Mesh Surface).
+[[nodiscard]] bool procedural_graph_uses_meshes(const ScriptGraph& graph);
 
 [[nodiscard]] ProceduralResult evaluate_procedural_graph(const ScriptGraph& graph, const ProceduralContext& context = {});
 // The errors and warnings evaluation would report, without making any points.

@@ -696,13 +696,13 @@ TEST_CASE("pcg: attribute nodes diagnose bad names, sources, targets, ranges and
     g.node(filter)->inputs.set("name", Value("value"));
 
     std::uint32_t prev = set;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 8; ++i) {
         const std::uint32_t s = g.add_node("pcg.set_attribute");
         g.node(s)->inputs.set("name", Value(std::format("a{}", i)));
         REQUIRE(g.connect(prev, "points", s, "points"));
         prev = s;
     }
-    CHECK(first_error(g).find("at most 4 attribute names") != std::string::npos);
+    CHECK(first_error(g).find("at most 8 attribute names") != std::string::npos);
 
     ScriptGraph u = procedural();
     const std::uint32_t ug = u.add_node("pcg.grid");
@@ -716,4 +716,123 @@ TEST_CASE("pcg: attribute nodes diagnose bad names, sources, targets, ranges and
     u.node(use)->inputs.set("target", Value("density"));
     u.node(use)->inputs.set("in_max", Value(0.0));
     CHECK(first_error(u).find("must differ") != std::string::npos);
+}
+
+TEST_CASE("pcg: Attribute Math combines attributes and constants, and diagnoses bad ops and reads (ADR-2519)") {
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(5.0));
+    g.node(grid)->inputs.set("count_z", Value(5.0));
+    const std::uint32_t a = g.add_node("pcg.set_attribute");
+    g.node(a)->inputs.set("name", Value("a"));
+    g.node(a)->inputs.set("source", Value("random"));
+    g.node(a)->inputs.set("min", Value(1.0));
+    g.node(a)->inputs.set("max", Value(3.0));
+    REQUIRE(g.connect(grid, "points", a, "points"));
+    const std::uint32_t b = g.add_node("pcg.set_attribute");
+    g.node(b)->inputs.set("name", Value("b"));
+    g.node(b)->inputs.set("source", Value("constant"));
+    g.node(b)->inputs.set("value", Value(4.0));
+    REQUIRE(g.connect(a, "points", b, "points"));
+    const std::uint32_t sum = g.add_node("pcg.attribute_math");
+    g.node(sum)->inputs.set("name", Value("sum"));
+    g.node(sum)->inputs.set("a", Value("a"));
+    g.node(sum)->inputs.set("op", Value("add"));
+    g.node(sum)->inputs.set("b", Value("b"));
+    REQUIRE(g.connect(b, "points", sum, "points"));
+    const std::uint32_t half = g.add_node("pcg.attribute_math");
+    g.node(half)->inputs.set("name", Value("a")); // rewrites an existing attribute in place
+    g.node(half)->inputs.set("a", Value("sum"));
+    g.node(half)->inputs.set("op", Value("divide"));
+    g.node(half)->inputs.set("value", Value(2.0));
+    REQUIRE(g.connect(sum, "points", half, "points"));
+    output_from(g, half);
+
+    const auto r = graph::evaluate_procedural_graph(g);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.attributes == std::vector<std::string>{"a", "b", "sum"});
+    REQUIRE(r.points.size() == 25);
+    for (const ProceduralPoint& p : r.points) {
+        const float s = *r.attribute(p, "sum");
+        CHECK(s >= 5.0f);
+        CHECK(s <= 7.0f);
+        CHECK(*r.attribute(p, "a") == doctest::Approx(s * 0.5f));
+    }
+
+    const auto first_error = [](const ScriptGraph& graph_in) {
+        const auto res = graph::evaluate_procedural_graph(graph_in);
+        for (const auto& d : res.diagnostics)
+            if (d.severity == graph::GraphDiagnostic::Severity::Error) return d.message;
+        return std::string();
+    };
+    g.node(half)->inputs.set("op", Value("modulo"));
+    CHECK(first_error(g).find("op must be") != std::string::npos);
+    g.node(half)->inputs.set("op", Value("pow"));
+    g.node(half)->inputs.set("b", Value("nope"));
+    CHECK(first_error(g).find("no Set Attribute node writes 'nope'") != std::string::npos);
+    g.node(half)->inputs.set("b", Value(""));
+    g.node(half)->inputs.set("value", Value(0.0));
+    const auto zero_pow = graph::evaluate_procedural_graph(g);
+    REQUIRE(zero_pow.ok());
+    CHECK(*zero_pow.attribute(zero_pow.points.front(), "a") == doctest::Approx(1.0f));
+}
+
+TEST_CASE("pcg: Mesh Surface scatters points over a mesh by area with face normals (ADR-2519)") {
+    // Two squares: a 1 x 1 floor (y = 0, up) and a 3 x 3 wall (z = 5, facing -Z), so 90% of the
+    // area (and of the points) is on the wall.
+    graph::ProceduralMesh mesh;
+    mesh.positions = {{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}, {0, 0, 5}, {3, 0, 5}, {3, 3, 5}, {0, 3, 5}};
+    mesh.indices = {0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6, 1, 1, 1}; // the last triangle is degenerate
+    graph::ProceduralContext ctx;
+    ctx.meshes = [&mesh](std::string_view name, graph::ProceduralMesh& out) {
+        if (name != "Rock") return false;
+        out = mesh;
+        return true;
+    };
+    ScriptGraph g = procedural();
+    const std::uint32_t surf = g.add_node("pcg.mesh_surface");
+    g.node(surf)->inputs.set("mesh", Value("Rock"));
+    g.node(surf)->inputs.set("count", Value(2000.0));
+    output_from(g, surf);
+    REQUIRE(graph::procedural_graph_uses_meshes(g));
+
+    const auto r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.points.size() == 2000);
+    std::size_t on_wall = 0;
+    for (const ProceduralPoint& p : r.points) {
+        const bool wall = std::abs(p.position.z - 5.0f) < 1e-4f;
+        if (wall) {
+            ++on_wall;
+            CHECK(p.position.x >= -1e-4f);
+            CHECK(p.position.x <= 3.0001f);
+            CHECK(p.position.y >= -1e-4f);
+            CHECK(p.position.y <= 3.0001f);
+            CHECK(p.normal.z == doctest::Approx(-1.0f));
+        } else {
+            CHECK(std::abs(p.position.y) < 1e-4f);
+            CHECK(p.position.x <= 1.0001f);
+            CHECK(p.position.z <= 1.0001f);
+            CHECK(p.normal.y == doctest::Approx(1.0f));
+        }
+        CHECK(math::length(p.up - p.normal) < 1e-4f); // align_to_normal is on by default
+    }
+    CHECK(on_wall > 1700);
+    CHECK(on_wall < 1900);
+    const auto again = graph::evaluate_procedural_graph(g, ctx);
+    CHECK(again.points.front().position == r.points.front().position);
+
+    g.node(surf)->inputs.set("align_to_normal", Value(false));
+    const auto upright = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE(upright.ok());
+    CHECK(upright.points.front().up == Vec3{0.0f, 1.0f, 0.0f});
+
+    g.node(surf)->inputs.set("mesh", Value("Tree"));
+    CHECK(graph::evaluate_procedural_graph(g, ctx).error_text().find("no mesh named 'Tree'") != std::string::npos);
+    CHECK(graph::evaluate_procedural_graph(g).error_text().find("no meshes are available") != std::string::npos);
+    g.node(surf)->inputs.set("mesh", Value(""));
+    CHECK(graph::evaluate_procedural_graph(g, ctx).error_text().find("name the mesh") != std::string::npos);
+    mesh.indices = {1, 1, 1};
+    g.node(surf)->inputs.set("mesh", Value("Rock"));
+    CHECK(graph::evaluate_procedural_graph(g, ctx).error_text().find("no triangles with area") != std::string::npos);
 }
