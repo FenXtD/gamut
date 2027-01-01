@@ -48,10 +48,11 @@ if [ -f "$data/Documents/smoke.png" ]; then
     echo "player screenshot: $(wc -c < "$out/frame.png") bytes"
 else
     ls -la "$data/Documents" || true
+    if [ -f "$data/Documents/gamut_error.txt" ]; then echo "::error::$(cat "$data/Documents/gamut_error.txt")"; cp "$data/Documents/gamut_error.txt" "$out/"; fi
     echo "::error::the game wrote no screenshot (exit status $status)"
     [ "$status" -eq 0 ] && status=1
 fi
-if ! grep -q "game ended after $frames frames" "$out/app.log"; then
+if ! grep -q "game ended after $frames frames" "$out/app.log" "$out/system.log"; then
     echo "::error::the game did not finish $frames frames"
     [ "$status" -eq 0 ] && status=1
 fi

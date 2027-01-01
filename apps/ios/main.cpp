@@ -16,6 +16,7 @@
 
 #include <charconv>
 #include <cstdint>
+#include <fstream>
 #include <string>
 #include <string_view>
 
@@ -47,10 +48,16 @@ int main(int argc, char* argv[]) {
     GAMUT_LOG_INFO("ios", "starting game from {}", o.project.string());
     auto r = gamut::player::run(o);
     if (!r) {
+        // Also in the system log (Console.app, `simctl spawn ... log`) and in Documents/, where the
+        // Files app and `simctl get_app_container` can reach it.
         GAMUT_LOG_ERROR("ios", "{}", r.error().message);
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The game could not start", r.error().message.c_str(), nullptr);
+        SDL_Log("gamut: the game could not start: %s", r.error().message.c_str());
+        std::ofstream(documents_dir() + "gamut_error.txt") << r.error().message << "\n";
+        if (o.max_frames == 0) // a person is looking; automated runs must not block on the alert
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The game could not start", r.error().message.c_str(), nullptr);
         return 1;
     }
     GAMUT_LOG_INFO("ios", "game ended after {} frames", r->frames);
+    SDL_Log("gamut: game ended after %llu frames", static_cast<unsigned long long>(r->frames));
     return 0;
 }
