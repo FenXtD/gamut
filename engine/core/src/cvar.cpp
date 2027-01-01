@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/core/cvar.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -29,7 +30,7 @@ bool parse_number(std::string_view t, double& out) {
     const char* b = t.data();
     const char* e = b + t.size();
     if (*b == '+') ++b;
-    const auto r = std::from_chars(b, e, out);
+    const auto r = gamut::from_chars_double(b, e, out);
     return r.ec == std::errc{} && r.ptr == e && std::isfinite(out);
 }
 
