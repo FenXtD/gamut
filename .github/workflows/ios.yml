@@ -51,8 +51,8 @@ jobs:
       - name: Export the 2D template game
         run: |
           ./build-host/bin/gamut new Game2D --template empty2d --name "Gamut 2D"
-          ./build-host/bin/gamut export Game2D --out Game2D-export --target all
-          ls -la Game2D-export Game2D-export/game
+          ./build-host/bin/gamut export Game2D --out Game2D-export --pack-only --target all
+          find Game2D-export | head -40
       - name: Build the iOS Simulator app
         run: |
           tools/ci/retry.sh cmake -S . -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release \
