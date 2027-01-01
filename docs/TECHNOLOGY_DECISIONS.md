@@ -20671,3 +20671,26 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - A binding whose recorded signature disagrees with how scripts use it fails CI in about a minute.
 - Project templates embedded in C++ and users' `*.test.luau` files are not checked; the `t` context type is still unknown to luau-lsp.
 - The luau-lsp pin has to be raised by hand.
+
+### ADR-2523: Texture import settings re-import on the background queue
+
+**Status.** Accepted.
+
+**Context.** Scorecard item X3 asks for no cooking on the main thread in the viewport or the import dialog. Model import settings have used the background queue since ADR-0575. The texture Import Settings dialog's Apply and the Assets panel's "Apply Defaults to Assets Here" still called `set_texture_import_settings`, which re-imports in place. With BC7 or ASTC compression, thorough encoding or mipmaps of a 4K source, Studio froze for seconds per texture, and "Apply Defaults" froze once per texture in the folder.
+
+**Decision.**
+- `Editor::queue_texture_import_settings` writes the `.meta` and queues the re-import, as `queue_model_import_settings` does. Both now share `queue_settings_reimport`.
+- `poll_imports` swaps the result in through `apply_asset_changes`, as for models. A failed or cancelled import puts the previous settings back, and a change made while an older import runs queues it again.
+- The dialog and the folder menu use the queued call. `set_texture_import_settings` stays for scripts, tests and safe mode, which has no queue.
+- `import_settings_pending` reports a pending change for either kind. `take_model_settings_result` returns texture results too; its name is kept so existing callers do not change.
+
+**Evidence.** The test `studio texture import settings: re-import on the background queue, not the main thread (ADR-2523)` pauses the queue before the call and checks these points:
+- The `.meta` has the new settings at once, while the cooked file is byte-for-byte unchanged across frames, so nothing cooked on the calling thread.
+- After the queue resumes, the cooked file shrinks to a single mip level.
+- A broken source puts the previous settings back.
+
+**Alternatives considered.** Moving `set_texture_import_settings` itself onto the queue would change its result for existing callers, which expect the import to be done when it returns.
+
+**Consequences.**
+- Textures now behave like models in the Import Queue panel and can be cancelled there.
+- Skeleton migrations, correctives, character builds and sprite sheets still import in place. So does `AssetDatabase::refresh` after a save, which walks the whole assets tree (about 50 ms for 5 000 assets in a Release build).

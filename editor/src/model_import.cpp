@@ -177,16 +177,36 @@ Status Editor::queue_model_import_settings(const Uuid& model, const assets::Mode
     const json::Value current = rec->settings;
     const json::Value next = assets::ModelImportSettings::from_json(settings.to_json()).to_json();
     if (next == current) return {};
-    GAMUT_TRY_STATUS(db_->set_settings(model, next));
+    return queue_settings_reimport(model, path, current, next);
+}
+
+Status Editor::queue_texture_import_settings(const Uuid& texture, const assets::TextureImportSettings& settings) {
+    if (!imports_) return set_texture_import_settings(texture, settings);
+    if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
+    const assets::AssetRecord* rec = db_->find(texture);
+    if (!rec || rec->kind != assets::AssetKind::Texture)
+        return make_error(ErrorCode::NotFound, "texture asset " + texture.to_string() + " not found");
+    if (db_->packaged()) return make_error(ErrorCode::InvalidArgument, "packaged projects cannot be re-imported");
+    const std::string path = rec->path;
+    const json::Value current = rec->settings;
+    // Round trip as the importer reads it, so equal settings queue nothing.
+    const json::Value next = assets::TextureImportSettings::from_json(settings.to_json()).to_json();
+    if (next == current) return {};
+    return queue_settings_reimport(texture, path, current, next);
+}
+
+Status Editor::queue_settings_reimport(const Uuid& asset, const std::string& path, const json::Value& current,
+                                       const json::Value& next) {
+    GAMUT_TRY_STATUS(db_->set_settings(asset, next));
     // A change queued while an earlier one is still pending keeps the oldest settings to go back to:
-    // those are what the cooked model on disk was built with.
-    PendingModelSettings& pending = pending_model_settings_.try_emplace(model, PendingModelSettings{current, path, false}).first->second;
-    model_settings_results_.erase(model);
-    if (imports_->enqueue({assets::ImportRequest{model, path}}) == 0) {
+    // those are what the cooked file on disk was built with.
+    PendingModelSettings& pending = pending_model_settings_.try_emplace(asset, PendingModelSettings{current, path, false}).first->second;
+    model_settings_results_.erase(asset);
+    if (imports_->enqueue({assets::ImportRequest{asset, path}}) == 0) {
         // Already listed. A queued import re-reads the .meta before it runs; a running one was
         // built from the old settings, so it is queued again when it ends (poll_imports).
         for (const auto& item : imports_->items())
-            if (item.uuid == model && item.state == assets::ImportState::Running) pending.requeue = true;
+            if (item.uuid == asset && item.state == assets::ImportState::Running) pending.requeue = true;
     }
     return {};
 }

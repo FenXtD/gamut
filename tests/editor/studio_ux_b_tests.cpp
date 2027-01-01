@@ -2278,6 +2278,66 @@ TEST_CASE("studio model import settings: re-import on the background queue, with
     h.frames(2);
 }
 
+TEST_CASE("studio texture import settings: re-import on the background queue, not the main thread (ADR-2523)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "QueuedTexture", "QueuedTexture", "3d").ok());
+    h.frames(2);
+    const sfs::path src = h.dir / "bricks.png";
+    auto png = render::encode_png(render::make_checker(64, 4, 0xff3366ccu, 0xff000000u));
+    REQUIRE(png.ok());
+    REQUIRE(fs::write_atomic(src, *png).ok());
+    const auto r = h.ed->import_files({src});
+    REQUIRE(r.added.size() == 1);
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    auto* q = h.ed->import_queue();
+    REQUIRE(q);
+    const Uuid tex = h.ed->assets()->find_path(r.added[0])->uuid;
+    const auto cooked = h.ed->assets()->cooked_path(tex);
+    const auto cooked_before = fs::read_binary(cooked);
+    REQUIRE(cooked_before.ok());
+
+    // Unchanged settings queue nothing.
+    auto s = assets::TextureImportSettings::from_json(h.ed->assets()->find(tex)->settings);
+    REQUIRE(h.ed->queue_texture_import_settings(tex, s).ok());
+    CHECK_FALSE(h.ed->import_settings_pending(tex));
+
+    // With the queue paused nothing cooks, so the call cannot have imported on this thread: the
+    // .meta has the new settings and the cooked file is untouched until a worker runs.
+    q->set_paused(true);
+    s.mipmaps = false;
+    REQUIRE(h.ed->queue_texture_import_settings(tex, s).ok());
+    CHECK(h.ed->import_settings_pending(tex));
+    CHECK_FALSE(h.ed->assets()->find(tex)->settings["mipmaps"].as_bool(true));
+    h.frames(2);
+    CHECK(fs::read_binary(cooked).value() == *cooked_before);
+    q->set_paused(false);
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    for (int i = 0; i < 20 && h.ed->import_settings_pending(tex); ++i) REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    CHECK_FALSE(h.ed->import_settings_pending(tex));
+    const auto ok = h.ed->take_model_settings_result(tex);
+    REQUIRE(ok);
+    CHECK(ok->ok);
+    const auto cooked_after = fs::read_binary(cooked);
+    REQUIRE(cooked_after.ok());
+    CHECK(cooked_after->size() < cooked_before->size()); // one level instead of a mip chain
+
+    // A failing import puts the previous .meta back.
+    const json::Value good = h.ed->assets()->find(tex)->settings;
+    REQUIRE(fs::write_text_atomic(h.ed->project()->assets_dir() / r.added[0], "not a png").ok());
+    s.nearest = true;
+    REQUIRE(h.ed->queue_texture_import_settings(tex, s).ok());
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    const auto failed = h.ed->take_model_settings_result(tex);
+    REQUIRE(failed);
+    CHECK_FALSE(failed->ok);
+    CHECK(h.ed->assets()->find(tex)->settings == good);
+    CHECK_FALSE(h.ed->queue_texture_import_settings(Uuid{}, s).ok());
+    h.frames(2);
+}
+
 TEST_CASE("studio model import settings: changes apply to several models, each keeping its clips (ADR-0576)") {
     using editor::Editor;
     assets::ModelImportSettings original, edited, target;

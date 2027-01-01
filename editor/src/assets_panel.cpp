@@ -359,7 +359,7 @@ void Editor::draw_asset_folders(const std::vector<std::string>& folders) {
                         const auto* r = db_->find(id);
                         if (!r) continue;
                         const Status st = r->importer == "texture"
-                                              ? set_texture_import_settings(id, assets::TextureImportSettings::from_json(next))
+                                              ? queue_texture_import_settings(id, assets::TextureImportSettings::from_json(next))
                                               : queue_model_import_settings(id, assets::ModelImportSettings::from_json(next));
                         failed += !st.ok();
                     }

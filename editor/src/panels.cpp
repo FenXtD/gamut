@@ -3788,7 +3788,7 @@ void Editor::draw_assets() {
             ImGui::Checkbox("Thorough encoding", &import_edit_.compression_thorough);
         }
         if (ImGui::Button("Apply")) {
-            if (auto st = set_texture_import_settings(import_texture_, import_edit_); !st) notify(st.error().message, true);
+            if (auto st = queue_texture_import_settings(import_texture_, import_edit_); !st) notify(st.error().message, true);
             import_texture_ = {};
             ImGui::CloseCurrentPopup();
         }

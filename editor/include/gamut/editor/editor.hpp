@@ -1181,6 +1181,13 @@ public:
     [[nodiscard]] std::string atlas_json_for(const Uuid& texture) const;
     // Writes a texture's import settings (.meta), re-imports it and refreshes the GPU cache.
     Status set_texture_import_settings(const Uuid& texture, const assets::TextureImportSettings& settings);
+    // The same on the background import queue (ADR-2523), as queue_model_import_settings does for
+    // models: the .meta is written at once, the texture cooks on a worker (block compression and
+    // mipmaps of a large texture take seconds) and poll_imports swaps it in, or puts the previous
+    // settings back when the import fails or is cancelled. Without a queue it imports in place.
+    Status queue_texture_import_settings(const Uuid& texture, const assets::TextureImportSettings& settings);
+    // Whether a queued settings change of this asset (model or texture) is still importing.
+    [[nodiscard]] bool import_settings_pending(const Uuid& asset) const { return pending_model_settings_.contains(asset); }
     // Model import settings (ADR-0499): writes the model's .meta, re-imports it and swaps the
     // result into every scene instance, preview and play session (apply_asset_changes). On a
     // failed import the .meta keeps the previous settings and the previous cooked model stays.
@@ -4080,6 +4087,9 @@ private:
     };
     std::unordered_map<Uuid, PendingModelSettings, UuidHash> pending_model_settings_;
     std::unordered_map<Uuid, ModelSettingsResult, UuidHash> model_settings_results_;
+    // Writes `next` to the .meta and queues the re-import, remembering `current` to put back.
+    Status queue_settings_reimport(const Uuid& asset, const std::string& path, const json::Value& current,
+                                   const json::Value& next);
     int sheet_columns_{4}, sheet_rows_{1};
     float sheet_fps_{10.0f};
     // "Pack Folder into Atlas" popup: the folder and the packer settings.
