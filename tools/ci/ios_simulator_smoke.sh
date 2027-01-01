@@ -28,9 +28,16 @@ xcrun simctl bootstatus "$udid" -b
 xcrun simctl install "$udid" "$app"
 
 status=0
-# --console-pty streams the app's stdout/stderr and waits until it exits.
-xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle_id" \
+# --console-pty streams the app's stdout/stderr and waits until it exits; a watchdog (perl's
+# alarm: macOS has no `timeout`) stops a game that hangs, so its log and screen still come back.
+limit=${GAMUT_IOS_SMOKE_SECONDS:-300}
+perl -e 'alarm shift; exec @ARGV' "$limit" xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle_id" \
     --frames "$frames" --screenshot smoke.png > "$out/app.log" 2>&1 || status=$?
+if [ "$status" -eq 142 ]; then echo "::error::the game was still running after $limit s"; fi
+# The system log of the app (crashes, Metal and SDL messages that do not reach stdout).
+xcrun simctl spawn "$udid" log show --last 10m --style compact --predicate 'process == "GamutGame"' > "$out/system.log" 2>&1 || true
+tail -n 80 "$out/system.log" || true
+ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i gamut && cp "$HOME"/Library/Logs/DiagnosticReports/*Gamut* "$out/" 2>/dev/null || true
 tail -n 60 "$out/app.log"
 # Whatever the app did, also keep the simulator's own view of the screen.
 xcrun simctl io "$udid" screenshot "$out/simulator.png" || true
@@ -40,12 +47,14 @@ if [ -f "$data/Documents/smoke.png" ]; then
     cp "$data/Documents/smoke.png" "$out/frame.png"
     echo "player screenshot: $(wc -c < "$out/frame.png") bytes"
 else
+    ls -la "$data/Documents" || true
     echo "::error::the game wrote no screenshot (exit status $status)"
     [ "$status" -eq 0 ] && status=1
 fi
-xcrun simctl shutdown "$udid" || true
 if ! grep -q "game ended after $frames frames" "$out/app.log"; then
     echo "::error::the game did not finish $frames frames"
     [ "$status" -eq 0 ] && status=1
 fi
+xcrun simctl terminate "$udid" "$bundle_id" 2>/dev/null || true
+xcrun simctl shutdown "$udid" || true
 exit "$status"
