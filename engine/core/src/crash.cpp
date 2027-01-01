@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Crash reports and diagnostic sessions (ADR-0072). See gamut/core/crash.hpp.
 #include "gamut/core/crash.hpp"
+#include "gamut/core/crash_handler_protocol.hpp"
 #include "gamut/core/assert.hpp"
 #include "gamut/core/build_info.hpp"
 #include "gamut/core/log.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cctype>
 #include <chrono>
 #include <csignal>
@@ -17,7 +19,9 @@
 #include <exception>
 #include <filesystem>
 #include <stdexcept>
+#include <string>
 #include <system_error>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -42,6 +46,16 @@
 #include <elf.h>
 #include <link.h>
 #define GAMUT_HAVE_BUILD_ID 1
+// Out-of-process minidumps (ADR-2620): the client side of apps/crash_handler.
+#include <poll.h>
+#include <spawn.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <signal.h>
+extern char** environ;
+#define GAMUT_HAVE_MINIDUMP_CLIENT 1
 #endif
 #endif
 
@@ -65,6 +79,8 @@ std::atomic<bool> g_in_fatal{false};
 char g_report[64 * 1024];
 char g_last_path[kPathMax] = {0};
 char g_exe[kPathMax] = {0}; // absolute executable path (dladdr may report argv[0], e.g. "./game")
+std::atomic<int> g_handler_fd{-1}; // socket to the out-of-process handler (ADR-2620), -1: none
+char g_dump_name[256] = {0};      // file name of the minidump the handler wrote for this crash
 
 char g_crumbs[kCrumbs][kCrumbLen];
 std::atomic<std::uint64_t> g_crumb_next{0};
@@ -256,6 +272,11 @@ bool write_fatal(const char* reason, std::uintptr_t fault_address, bool has_faul
     o.put("\nuptime_seconds: ");
     o.dec(static_cast<std::uint64_t>(now >= g_start ? now - g_start : 0));
     o.put("\n");
+    if (g_dump_name[0]) {
+        o.put("minidump: ");
+        o.put(g_dump_name);
+        o.put("\n");
+    }
     o.put(g_header);
     put_frames(o, frames, count);
     put_crumbs(o);
@@ -400,12 +421,56 @@ LONG WINAPI gamut_unhandled_exception(EXCEPTION_POINTERS* ep) {
 #else
 alignas(16) char g_alt_stack[64 * 1024];
 
-extern "C" void gamut_fatal_signal(int sig, siginfo_t* info, void*) {
+// Asks the out-of-process handler for a minidump and waits (up to 30 s) while it suspends this
+// process and reads it from outside. Async-signal-safe: fixed buffers and system calls only.
+void request_minidump([[maybe_unused]] int sig, [[maybe_unused]] siginfo_t* info, [[maybe_unused]] void* uctx) {
+#if defined(GAMUT_HAVE_MINIDUMP_CLIENT)
+    const int fd = g_handler_fd.load();
+    if (fd < 0) return;
+    protocol::Request r;
+    r.pid = static_cast<std::uint64_t>(getpid());
+    r.tid = static_cast<std::uint64_t>(::syscall(SYS_gettid));
+    r.signo = sig;
+    r.code = info ? info->si_code : 0;
+    r.fault_address = info ? reinterpret_cast<std::uint64_t>(info->si_addr) : 0;
+    r.context_address = reinterpret_cast<std::uint64_t>(uctx);
+    r.unix_time = static_cast<std::int64_t>(std::time(nullptr));
+    if (::send(fd, &r, sizeof r, MSG_NOSIGNAL) != static_cast<ssize_t>(sizeof r)) return;
+    protocol::Reply reply;
+    std::size_t got = 0;
+    const std::time_t deadline = std::time(nullptr) + 30;
+    while (got < sizeof reply && std::time(nullptr) <= deadline) {
+        pollfd p{fd, POLLIN, 0};
+        const int ready = ::poll(&p, 1, 1000);
+        if (ready < 0 && errno != EINTR) return;
+        if (ready <= 0) continue;
+        const ssize_t n = ::recv(fd, reinterpret_cast<char*>(&reply) + got, sizeof reply - got, 0);
+        if (n == 0) return;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return;
+        }
+        got += static_cast<std::size_t>(n);
+    }
+    if (got != sizeof reply || reply.magic != protocol::kMagic || reply.status != 0) return;
+    Out name{g_dump_name, sizeof g_dump_name};
+    name.put("crash-");
+    name.dec(static_cast<std::uint64_t>(r.unix_time));
+    name.put("-");
+    name.dec(r.pid);
+    name.put("-");
+    name.put(g_app);
+    name.put(".dmp");
+#endif
+}
+
+extern "C" void gamut_fatal_signal(int sig, siginfo_t* info, void* uctx) {
     if (g_in_fatal.exchange(true)) {
         ::signal(sig, SIG_DFL);
         ::raise(sig);
         return;
     }
+    request_minidump(sig, info, uctx);
     void* frames[kMaxFrames];
     const int n = capture_frames(frames, kMaxFrames);
     const bool has_fault = sig == SIGSEGV || sig == SIGBUS || sig == SIGFPE || sig == SIGILL;
@@ -429,6 +494,9 @@ extern "C" void gamut_fatal_signal(int sig, siginfo_t* info, void*) {
         }
     }
     if (!g_in_fatal.exchange(true)) {
+#if !defined(_WIN32)
+        request_minidump(0, nullptr, nullptr);
+#endif
         void* frames[kMaxFrames];
         const int n = capture_frames(frames, kMaxFrames);
         announce(what.c_str(), write_fatal(what.c_str(), 0, false, frames, n));
@@ -689,6 +757,7 @@ Result<std::unique_ptr<Session>> Session::start(Options options) {
     }
     prune(s->dir_ / "crashes", "crash-", ".txt", options.keep_crashes);
     install_handlers(s->dir_, app);
+    if (options.minidumps) s->start_handler(options, app);
     s->crumbs_ = std::make_shared<CrumbSink>();
     log::logger().add_sink(s->crumbs_);
     if (options.log_file) {
@@ -708,7 +777,62 @@ Result<std::unique_ptr<Session>> Session::start(Options options) {
     return s;
 }
 
+void Session::start_handler([[maybe_unused]] const Options& options, [[maybe_unused]] const std::string& app) {
+#if defined(GAMUT_HAVE_MINIDUMP_CLIENT)
+    if (g_handler_fd.load() >= 0) return; // one handler per process
+    fs::Path exe = options.handler;
+    if (exe.empty()) {
+        if (const char* env = std::getenv("GAMUT_CRASH_HANDLER"); env && *env) exe = env;
+        else if (g_exe[0]) exe = fs::Path(g_exe).parent_path() / "gamut_crash_handler";
+    }
+    std::error_code ec;
+    if (exe.empty() || !sfs::is_regular_file(exe, ec)) {
+        GAMUT_LOG_INFO("diagnostics", "no crash handler executable{}{}; crash reports without minidumps",
+                       exe.empty() ? "" : " at ", exe.string());
+        return;
+    }
+    int sv[2];
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return;
+    ::fcntl(sv[0], F_SETFD, FD_CLOEXEC);
+    const std::string fd = std::to_string(sv[1]), pid = std::to_string(current_pid()), dir = (dir_ / "crashes").string(),
+                      keep = std::to_string(std::max<std::size_t>(options.keep_crashes, 1)), path = exe.string();
+    std::vector<char*> argv;
+    std::string args[] = {path, "--fd", fd, "--pid", pid, "--dir", dir, "--app", app, "--keep", keep};
+    for (std::string& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    pid_t child = 0;
+    const int rc = ::posix_spawn(&child, path.c_str(), nullptr, nullptr, argv.data(), environ);
+    ::close(sv[1]);
+    if (rc != 0) {
+        ::close(sv[0]);
+        GAMUT_LOG_WARN("diagnostics", "cannot start the crash handler {}: {}", path, std::strerror(rc));
+        return;
+    }
+    ::prctl(PR_SET_PTRACER, static_cast<unsigned long>(child), 0, 0, 0); // Yama: let the handler attach to us
+    pollfd p{sv[0], POLLIN, 0};
+    char ready = 0;
+    if (::poll(&p, 1, 5000) != 1 || ::recv(sv[0], &ready, 1, 0) != 1 || static_cast<std::uint8_t>(ready) != protocol::kReady) {
+        ::close(sv[0]);
+        ::kill(child, SIGKILL);
+        ::waitpid(child, nullptr, 0);
+        GAMUT_LOG_WARN("diagnostics", "the crash handler {} did not start; crash reports without minidumps", path);
+        return;
+    }
+    handler_fd_ = sv[0];
+    handler_pid_ = child;
+    g_handler_fd.store(sv[0]);
+    GAMUT_LOG_INFO("diagnostics", "out-of-process crash handler running (pid {})", static_cast<long long>(child));
+#endif
+}
+
 Session::~Session() {
+#if defined(GAMUT_HAVE_MINIDUMP_CLIENT)
+    if (handler_fd_ >= 0) {
+        g_handler_fd.store(-1);
+        ::close(handler_fd_); // the handler exits on end of file
+        ::waitpid(static_cast<pid_t>(handler_pid_), nullptr, 0);
+    }
+#endif
     std::error_code ec;
     if (!marker_.empty()) sfs::remove(marker_, ec);
     if (file_sink_) log::logger().remove_sink(file_sink_);

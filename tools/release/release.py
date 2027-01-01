@@ -35,7 +35,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-EXECUTABLES = ["gamut", "gamut_editor", "gamut_player"]
+# gamut_crash_handler: the out-of-process minidump writer the others start (ADR-2620).
+EXECUTABLES = ["gamut", "gamut_editor", "gamut_player", "gamut_crash_handler"]
 DOCS = ["README.md", "LICENSE", "COPYRIGHT.txt", "CHANGELOG.md", ".github/SECURITY.md"]
 GUIDES = ["GETTING_STARTED.md", "USER_GUIDE.md", "DIAGNOSTICS.md", "KNOWN_LIMITATIONS.md", "PLATFORM_SUPPORT.md", "WEB.md"]
 # Demo projects shipped in samples/ when --demos points at a gamut-demo-projects checkout.
@@ -370,6 +371,7 @@ def package(build: Path, config: str, version: str, platform: str, out: Path, ex
     (syms / "README.txt").write_text(
         f"Debug symbols for Gamut {version} ({platform}). Keep them for as long as this build is in use.\n"
         "Resolve a crash report: python3 tools/crash/symbolize.py crash.txt --symbols <this folder>\n"
+        "Resolve a minidump: python3 tools/crash/minidump.py crash.dmp --symbols <this folder>\n"
         "Files: " + ", ".join(symbol_files) + "\n", encoding="utf-8")
 
     use_zip = kind == "windows"
@@ -401,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", required=True)
     p.add_argument("--platform", required=True, help="e.g. linux-x86_64, windows-x86_64, macos-arm64")
     p.add_argument("--out", required=True, type=Path)
-    p.add_argument("--exe", action="append", help="executable to ship (default: gamut, gamut_editor, gamut_player)")
+    p.add_argument("--exe", action="append", help="executable to ship (default: gamut, gamut_editor, gamut_player, gamut_crash_handler)")
     p.add_argument("--allow-missing", action="store_true", help="skip executables that were not built")
     p.add_argument("--web-player", type=Path, help="folder with gamut_web.{html,js,wasm} to ship as bin/web (ADR-0902)")
     p.add_argument("--demos", type=Path, help="gamut-demo-projects checkout whose projects ship in samples/")

@@ -40,6 +40,12 @@ struct Options {
     bool log_file{true};      // write logs/<app>-<time>-<pid>.log through the process logger
     std::size_t keep_logs{5}; // session logs kept per app (older ones are deleted)
     std::size_t keep_crashes{20}; // crash reports kept (oldest deleted at session start)
+    // Start the out-of-process crash handler (ADR-2620), which writes a minidump of the crashed
+    // process next to the text report. Missing handler executable: text reports only.
+    bool minidumps{true};
+    // The handler executable; empty = $GAMUT_CRASH_HANDLER, else gamut_crash_handler next to
+    // the running executable.
+    fs::Path handler;
 };
 
 // One diagnostic session per process: installs the fatal-signal/terminate handlers, adds the
@@ -57,10 +63,15 @@ public:
     [[nodiscard]] const fs::Path& directory() const noexcept { return dir_; }
     [[nodiscard]] const fs::Path& log_path() const noexcept { return log_path_; }
     [[nodiscard]] bool previous_session_ended_unexpectedly() const noexcept { return previous_unclean_; }
+    // True while the out-of-process handler is running and will write a minidump on a crash.
+    [[nodiscard]] bool minidumps_active() const noexcept { return handler_fd_ >= 0; }
 
 private:
     Session() = default;
+    void start_handler(const Options& options, const std::string& app);
     fs::Path dir_, log_path_, marker_;
+    int handler_fd_{-1};
+    std::int64_t handler_pid_{0};
     std::shared_ptr<log::Sink> file_sink_, crumbs_;
     bool previous_unclean_{false};
 };

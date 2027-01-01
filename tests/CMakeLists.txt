@@ -1066,3 +1066,16 @@ set_source_files_properties(
     render/gpu_expression_tests.cpp
     render/gpu_eye_shading_tests.cpp
     PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/wd4505,-Wno-unused-function>")
+
+# Out-of-process minidumps (ADR-2620): a probe crashes inside a crash::Session; the separate
+# handler process writes the dump and tools/crash/minidump.py symbolises it.
+# Not under sanitizers: their runtimes own the fatal signals and ptrace-stopping them is untested.
+if(TARGET gamut_crash_handler AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_Interpreter_FOUND AND NOT GAMUT_SANITIZE)
+    add_executable(gamut_crash_probe core/crash_probe.cpp)
+    target_link_libraries(gamut_crash_probe PRIVATE GAMUT::Core)
+    gamut_configure_target(gamut_crash_probe)
+    add_dependencies(gamut_crash_probe gamut_crash_handler)
+    add_test(NAME gamut_minidump COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/core/minidump_test.py
+             $<TARGET_FILE:gamut_crash_probe> $<TARGET_FILE:gamut_crash_handler> ${PROJECT_SOURCE_DIR})
+    set_tests_properties(gamut_minidump PROPERTIES LABELS "core" TIMEOUT 180)
+endif()

@@ -42,7 +42,25 @@ build: Release
 
 Reasons are fatal signals (SIGSEGV, SIGABRT, SIGFPE, SIGILL, SIGBUS), Windows structured exceptions (an unhandled MSVC C++ exception, code `0xE06D7363`, is decoded to its `std::exception::what()` text), `std::terminate` with the exception message, and failed `GAMUT_VERIFY`/`GAMUT_ASSERT` (shown as SIGABRT, with the assertion text in the recent log). Tools can call `crash::write_report(reason)` to record a non-fatal problem in the same format.
 
-The handler runs inside the crashing process. It is written to avoid allocation and locks, but a corrupted heap or stack can still stop it. There are no minidumps.
+The text report is written inside the crashing process. It is written to avoid allocation and locks, but a corrupted heap or stack can still stop it.
+
+## Minidumps
+
+On Linux, `crash::Session` also starts `gamut_crash_handler`, a separate process, next to the game (ADR-2620). The player, the editor and the CLI look for it in their own folder; `GAMUT_CRASH_HANDLER` or `crash::Options::handler` names another path, and `Options::minidumps = false` turns it off. If the executable is missing, the game runs as before with text reports only.
+
+On a fatal signal the game sends the handler one request and waits up to 30 seconds. The handler stops every thread with ptrace and reads the registers at the fault (from the signal's `ucontext_t`), each thread's stack (up to 256 KiB), the loaded modules with their GNU build ids, and `/proc/<pid>/maps`. It writes `crashes/crash-<time>-<pid>-<app>.dmp`, then lets the game continue with its text report, which gets a `minidump:` line. The handler keeps the newest `keep_crashes` dumps. It reads the process from outside, so the dump is still written when the game's heap or the crashing stack is too damaged for the text report.
+
+The file uses the standard minidump format. WinDbg, Visual Studio, Breakpad's `minidump_stackwalk` and rust-minidump open it. Without those tools:
+
+```
+python3 tools/crash/minidump.py crashes/crash-1795007111-31174-gamut_player.dmp --symbols gamut-0.4.0-linux-x86_64-symbols
+```
+
+This prints the exception, threads and modules, then the crashing thread's frames. Frame 0 comes from the fault context. Later frames are found by scanning the stack for return addresses inside executable modules, as Breakpad does without call-frame information, so an occasional extra frame can appear. Symbol files are matched by build id, exactly as for text reports (see [Turning stack frames into function names](#turning-stack-frames-into-function-names)).
+
+Minidumps contain stack memory, which can hold user data, so `gamut diagnose` does not include them.
+
+Windows and macOS do not write minidumps yet; they get the text report only.
 
 ## Diagnostics bundles
 
@@ -86,3 +104,5 @@ Windows frames have no build-id; resolve them with the matching `.pdb` (WinDbg, 
 ## Testing the handlers
 
 `gamut crash-test segv|abort|terminate|assert` crashes on purpose; `ctest -R gamut_cli_diagnostics` does this in a temporary diagnostics folder and checks the reports and the bundle.
+
+`ctest -R gamut_minidump` (Linux) crashes a probe inside a session with the handler running, then checks that the separate process wrote the dump, that the text report names it, and that `tools/crash/minidump.py` resolves the crashing frames to `crash::trigger`. An independent parser (the `minidump` Python package) reads the same file: architecture, platform, threads, modules and the exception.
