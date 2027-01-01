@@ -3,6 +3,7 @@
 // compiler to Luau (ADR-0058).
 #include "gamut/graph/graph.hpp"
 #include "gamut/graph/material_graph.hpp"
+#include "gamut/graph/procedural_graph.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -30,13 +31,14 @@ std::string_view pin_type_name(PinType t) noexcept {
     case PinType::Entity: return "entity";
     case PinType::Vec2: return "vec2";
     case PinType::Vec4: return "vec4";
+    case PinType::Points: return "points";
     }
     return "any";
 }
 
 bool parse_pin_type(std::string_view name, PinType& out) noexcept {
     for (PinType t : {PinType::Exec, PinType::Any, PinType::Number, PinType::Bool, PinType::String, PinType::Vector,
-                      PinType::Entity, PinType::Vec2, PinType::Vec4})
+                      PinType::Entity, PinType::Vec2, PinType::Vec4, PinType::Points})
         if (pin_type_name(t) == name) {
             out = t;
             return true;
@@ -52,6 +54,7 @@ bool pin_types_compatible(PinType from, PinType to, GraphDomain domain) noexcept
         };
         return from == to || (numeric(from) && numeric(to));
     }
+    if (domain == GraphDomain::Procedural) return from == to; // only point sets are linked (ADR-2501)
     return from == to || from == PinType::Any || to == PinType::Any;
 }
 
@@ -538,6 +541,7 @@ std::string literal(PinType type, const Value& v) {
         return "nil";
     case PinType::Vec2:
     case PinType::Vec4:
+    case PinType::Points:
     case PinType::Exec: break;
     }
     return "nil";
@@ -550,7 +554,12 @@ std::string variable_field(const GraphVariable& v) { return v.exposed ? v.name :
 std::span<const NodeDesc> node_library() { return library(); }
 
 std::span<const NodeDesc> node_library(GraphDomain domain) {
-    return domain == GraphDomain::Material ? material_node_library() : node_library();
+    switch (domain) {
+    case GraphDomain::Material: return material_node_library();
+    case GraphDomain::Procedural: return procedural_node_library();
+    case GraphDomain::Script: break;
+    }
+    return node_library();
 }
 
 const NodeDesc* find_node_desc(std::string_view type, GraphDomain domain) {
@@ -565,14 +574,16 @@ const NodeDesc* find_node_desc(std::string_view type, GraphDomain domain) {
     };
     static const Index script = build(node_library());
     static const Index material = build(material_node_library());
-    const Index& idx = domain == GraphDomain::Material ? material : script;
+    static const Index procedural = build(procedural_node_library());
+    const Index& idx = domain == GraphDomain::Material ? material : domain == GraphDomain::Procedural ? procedural : script;
     const auto it = idx.find(type);
     return it == idx.end() ? nullptr : it->second;
 }
 
 const NodeDesc* find_node_desc(std::string_view type) {
     if (const NodeDesc* d = find_node_desc(type, GraphDomain::Script)) return d;
-    return find_node_desc(type, GraphDomain::Material);
+    if (const NodeDesc* d = find_node_desc(type, GraphDomain::Material)) return d;
+    return find_node_desc(type, GraphDomain::Procedural);
 }
 
 // ---- graph editing ----
@@ -1029,6 +1040,7 @@ json::Value graph_to_json(const ScriptGraph& g) {
     doc.set("format", "gamut.graph");
     doc.set("version", g.required_version());
     if (g.domain == GraphDomain::Material) doc.set("domain", "material");
+    if (g.domain == GraphDomain::Procedural) doc.set("domain", "procedural");
     std::uint32_t next = g.next_id;
     for (const auto& n : g.nodes) next = std::max(next, n.id + 1);
     doc.set("next_id", next);
@@ -1142,6 +1154,7 @@ Result<ScriptGraph> graph_from_json(const json::Value& doc) {
     ScriptGraph g;
     const std::string domain = doc["domain"].as_string_or("script");
     if (domain == "material") g.domain = GraphDomain::Material;
+    else if (domain == "procedural") g.domain = GraphDomain::Procedural;
     else if (domain != "script") return make_error(ErrorCode::ParseError, std::format("unknown graph domain '{}'", domain));
     constexpr std::size_t kMaxNodes = 20000;
     for (const Value& v : doc["variables"].is_array() ? doc["variables"].as_array() : json::Array{}) {
@@ -1303,7 +1316,8 @@ public:
 
     CompiledGraph run() {
         if (g_.domain != GraphDomain::Script) {
-            error(0, {}, "this is a material graph: it compiles to a surface shader, not a script");
+            error(0, {}, g_.domain == GraphDomain::Material ? "this is a material graph: it compiles to a surface shader, not a script"
+                                                             : "this is a procedural graph: it places points, it is not a script");
             return finish(false);
         }
         index();
@@ -2022,6 +2036,7 @@ CompiledGraph compile_graph(const ScriptGraph& graph, const GraphCompileOptions&
 
 std::vector<GraphDiagnostic> validate_graph(const ScriptGraph& graph) {
     if (graph.domain == GraphDomain::Material) return validate_material_graph(graph);
+    if (graph.domain == GraphDomain::Procedural) return validate_procedural_graph(graph);
     return compile_graph(graph).diagnostics;
 }
 

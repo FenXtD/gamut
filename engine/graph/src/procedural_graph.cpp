@@ -1,0 +1,774 @@
+// SPDX-License-Identifier: Apache-2.0
+// Procedural content graphs: node library and the CPU evaluator (ADR-2501).
+#include "gamut/graph/procedural_graph.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <map>
+#include <numeric>
+#include <set>
+#include <unordered_map>
+#include <utility>
+
+namespace gamut::graph {
+
+using json::Value;
+using math::Vec3;
+
+namespace {
+
+using T = PinType;
+
+PinDesc pin(std::string name, PinType type, Value def = {}) { return {std::move(name), type, std::move(def), {}}; }
+Value vec(double x, double y, double z) { return Value(json::Array{Value(x), Value(y), Value(z)}); }
+
+std::vector<NodeDesc> build_library() {
+    std::vector<NodeDesc> L;
+    auto node = [&](std::string type, std::string category, std::string title, std::vector<PinDesc> ins, std::vector<PinDesc> outs,
+                    std::string tip) {
+        L.push_back({std::move(type), std::move(category), std::move(title), std::move(tip), NodeKind::Pure, std::move(ins),
+                     std::move(outs), {}, {}, {}});
+    };
+    const auto points = [] { return pin("points", T::Points); };
+    const auto inside_outside = [] { return std::vector<PinDesc>{pin("inside", T::Points), pin("outside", T::Points)}; };
+
+    node(std::string(kProceduralOutputNode), "Output", "Output", {points()}, {},
+         "The points to spawn. Each becomes one object: the point's asset (a prefab or mesh) at its position, turned by its yaw "
+         "about its up direction and scaled.");
+
+    // Sources.
+    node("pcg.grid", "Source", "Grid",
+         {pin("origin", T::Vector, vec(0, 0, 0)), pin("count_x", T::Number, Value(10.0)), pin("count_z", T::Number, Value(10.0)),
+          pin("spacing", T::Number, Value(2.0)), pin("jitter", T::Number, Value(0.0))},
+         {points()},
+         "count_x by count_z points centred on origin, spacing metres apart on the XZ plane. Jitter (0..1) moves each point "
+         "randomly by up to that fraction of the spacing.");
+    node("pcg.scatter", "Source", "Scatter",
+         {pin("origin", T::Vector, vec(0, 0, 0)), pin("size", T::Vector, vec(20, 0, 20)), pin("count", T::Number, Value(100.0))},
+         {points()}, "count points placed uniformly at random in the box of `size` centred on origin. Points may clump.");
+    node("pcg.poisson", "Source", "Poisson Disc",
+         {pin("origin", T::Vector, vec(0, 0, 0)), pin("size", T::Vector, vec(20, 0, 20)), pin("radius", T::Number, Value(2.0)),
+          pin("max_points", T::Number, Value(10000.0))},
+         {points()},
+         "Fills the XZ rectangle of `size` centred on origin with points no closer than radius to each other (Bridson's "
+         "algorithm): an even, natural-looking spread for trees, rocks and grass clumps.");
+
+    // Surface.
+    node("pcg.project", "Surface", "Project to Surface", {points(), pin("offset", T::Number, Value(0.0))},
+         {pin("points", T::Points), pin("missed", T::Points)},
+         "Drops each point onto the surface below or above it (the terrain) and records the surface normal; offset lifts it "
+         "along world up. Points with no surface under them (off the terrain, in a hole) leave through missed.");
+
+    // Filters.
+    node("pcg.filter_height", "Filter", "Height Filter",
+         {points(), pin("min", T::Number, Value(0.0)), pin("max", T::Number, Value(100.0))}, inside_outside(),
+         "Splits the points by height: inside when min <= y <= max.");
+    node("pcg.filter_slope", "Filter", "Slope Filter",
+         {points(), pin("min_degrees", T::Number, Value(0.0)), pin("max_degrees", T::Number, Value(30.0))}, inside_outside(),
+         "Splits the points by the steepness of their normal (0 = flat, 90 = a wall), usually after Project to Surface.");
+    node("pcg.noise", "Filter", "Noise Filter",
+         {points(), pin("scale", T::Number, Value(0.05)), pin("threshold", T::Number, Value(0.5)), pin("seed", T::Number, Value(0.0))},
+         inside_outside(),
+         "Smooth 2D noise over XZ (scale = features per metre): inside where the noise is at least threshold, so points "
+         "gather in patches. The noise value is written to each point's density.");
+    node("pcg.random", "Filter", "Random Keep", {points(), pin("keep", T::Number, Value(0.5))}, inside_outside(),
+         "Keeps each point with probability keep (0..1). The choice is fixed per point, so it survives edits elsewhere.");
+    node("pcg.bounds", "Filter", "Box Filter",
+         {points(), pin("center", T::Vector, vec(0, 0, 0)), pin("size", T::Vector, vec(10, 10, 10))}, inside_outside(),
+         "Splits the points by whether they lie inside the box of `size` centred on center (a clearing, a road corridor).");
+    node("pcg.self_prune", "Filter", "Self Prune", {points(), pin("radius", T::Number, Value(1.0))}, {points()},
+         "Removes points until no two are closer than radius, visiting them in a random order fixed per point.");
+    node("pcg.difference", "Filter", "Difference",
+         {points(), pin("exclude", T::Points), pin("radius", T::Number, Value(1.0))}, {points()},
+         "Removes the points within radius of any point in exclude: keeps bushes off paths, grass away from rocks.");
+
+    // Combine and modify.
+    node("pcg.merge", "Combine", "Merge", {pin("a", T::Points), pin("b", T::Points)}, {points()},
+         "The points of a followed by the points of b.");
+    node("pcg.transform", "Modify", "Transform",
+         {points(), pin("offset", T::Vector, vec(0, 0, 0)), pin("yaw_min", T::Number, Value(0.0)), pin("yaw_max", T::Number, Value(360.0)),
+          pin("scale_min", T::Number, Value(1.0)), pin("scale_max", T::Number, Value(1.0)),
+          pin("align_to_normal", T::Bool, Value(false))},
+         {points()},
+         "Moves every point by offset, gives it a random yaw between yaw_min and yaw_max degrees and multiplies its scale by a "
+         "random factor between scale_min and scale_max. align_to_normal stands objects along the surface normal instead of "
+         "world up.");
+    node("pcg.asset", "Modify", "Set Asset", {points(), pin("asset", T::String, Value(std::string()))}, {points()},
+         "What the points spawn: a prefab or mesh asset path. Tag branches with different assets and Merge them.");
+    return L;
+}
+
+const std::vector<NodeDesc>& library() {
+    static const std::vector<NodeDesc> lib = build_library();
+    return lib;
+}
+
+const NodeDesc* find_desc(std::string_view type) {
+    static const auto index = [] {
+        std::unordered_map<std::string_view, const NodeDesc*> idx;
+        for (const auto& d : library()) idx.emplace(d.type, &d);
+        return idx;
+    }();
+    const auto it = index.find(type);
+    return it == index.end() ? nullptr : it->second;
+}
+
+// ---- hashing and randomness ----
+
+constexpr std::uint32_t fmix(std::uint32_t h) noexcept {
+    h ^= h >> 16;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    return h;
+}
+constexpr std::uint32_t mix(std::uint32_t a, std::uint32_t b) noexcept { return fmix(a * 0x9E3779B1u ^ fmix(b + 0x7F4A7C15u)); }
+constexpr float unit(std::uint32_t h) noexcept { return static_cast<float>(h >> 8) * (1.0f / 16777216.0f); }
+
+// A small counter-based generator for sources that draw many numbers (Poisson disc).
+struct Rng {
+    std::uint32_t key;
+    std::uint32_t counter{0};
+    float next() noexcept { return unit(mix(key, counter++)); }
+};
+
+float lattice(int x, int z, std::uint32_t seed) noexcept {
+    return unit(mix(mix(seed, static_cast<std::uint32_t>(x)), static_cast<std::uint32_t>(z)));
+}
+
+using Points = std::vector<ProceduralPoint>;
+
+struct CellKey {
+    int x, y, z;
+    friend bool operator==(const CellKey&, const CellKey&) = default;
+};
+struct CellHash {
+    std::size_t operator()(const CellKey& k) const noexcept {
+        return mix(mix(static_cast<std::uint32_t>(k.x), static_cast<std::uint32_t>(k.y)), static_cast<std::uint32_t>(k.z));
+    }
+};
+
+// A uniform grid of point indices with cells `radius` wide, for "is anything within radius".
+class SpatialHash {
+public:
+    explicit SpatialHash(float radius) : inv_(1.0f / radius), r2_(radius * radius) {}
+    void insert(const Vec3& p, std::size_t index) { cells_[key(p)].push_back(index); }
+    template <typename Positions>
+    [[nodiscard]] bool any_within(const Vec3& p, const Positions& positions) const {
+        const CellKey c = key(p);
+        for (int dz = -1; dz <= 1; ++dz)
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const auto it = cells_.find({c.x + dx, c.y + dy, c.z + dz});
+                    if (it == cells_.end()) continue;
+                    for (std::size_t i : it->second) {
+                        const Vec3 d = positions[i] - p;
+                        if (math::dot(d, d) < r2_) return true;
+                    }
+                }
+        return false;
+    }
+
+private:
+    [[nodiscard]] CellKey key(const Vec3& p) const noexcept {
+        constexpr int kLimit = 1 << 28;
+        return {math::floor_to_int(p.x * inv_, -kLimit, kLimit), math::floor_to_int(p.y * inv_, -kLimit, kLimit),
+                math::floor_to_int(p.z * inv_, -kLimit, kLimit)};
+    }
+    float inv_;
+    float r2_;
+    std::unordered_map<CellKey, std::vector<std::size_t>, CellHash> cells_;
+};
+
+struct PositionsOf {
+    const Points& pts;
+    Vec3 operator[](std::size_t i) const { return pts[i].position; }
+};
+
+// ---- evaluation ----
+
+class Evaluator {
+public:
+    Evaluator(const ScriptGraph& g, const ProceduralContext& ctx, ProceduralResult& out) : g_(g), ctx_(ctx), out_(out) {}
+
+    // Structural and literal checks; false when there are errors.
+    bool check() {
+        if (g_.domain != GraphDomain::Procedural) {
+            error(0, {}, "this is not a procedural graph");
+            return false;
+        }
+        for (const GraphNode& n : g_.nodes) {
+            const NodeDesc* d = find_desc(n.type);
+            if (!d) {
+                error(n.id, {}, std::format("unknown procedural node type '{}'", n.type));
+                continue;
+            }
+            desc_[n.id] = d;
+            if (n.type == kProceduralOutputNode) outputs_nodes_.push_back(n.id);
+        }
+        for (const GraphLink& l : g_.links) check_link(l);
+        if (outputs_nodes_.empty()) error(0, {}, "the graph needs an Output node");
+        else if (outputs_nodes_.size() > 1) {
+            for (std::size_t i = 1; i < outputs_nodes_.size(); ++i) error(outputs_nodes_[i], {}, "only one Output node is allowed");
+        }
+        for (const GraphNode& n : g_.nodes)
+            if (desc_.contains(n.id)) check_literals(n);
+        if (has_errors()) return false;
+        check_cycles();
+        if (has_errors()) return false;
+        warn_unused();
+        return true;
+    }
+
+    void run() {
+        if (!check()) return;
+        const std::uint32_t out_id = outputs_nodes_.front();
+        Points result = input(*g_.node(out_id), "points");
+        if (has_errors()) return;
+        out_.points = std::move(result);
+    }
+
+private:
+    void error(std::uint32_t node, std::string pin_name, std::string message) {
+        out_.diagnostics.push_back({GraphDiagnostic::Severity::Error, node, std::move(pin_name), std::move(message)});
+    }
+    void warning(std::uint32_t node, std::string message) {
+        out_.diagnostics.push_back({GraphDiagnostic::Severity::Warning, node, {}, std::move(message)});
+    }
+    [[nodiscard]] bool has_errors() const noexcept { return !out_.ok(); }
+
+    static const PinDesc* find_pin(const std::vector<PinDesc>& pins, std::string_view name) {
+        for (const PinDesc& p : pins)
+            if (p.name == name) return &p;
+        return nullptr;
+    }
+
+    void check_link(const GraphLink& l) {
+        const GraphNode* from = g_.node(l.from_node);
+        const GraphNode* to = g_.node(l.to_node);
+        if (!from || !to) {
+            error(from ? l.to_node : l.from_node, {}, "a link points at a node that does not exist");
+            return;
+        }
+        const NodeDesc* fd = find_desc(from->type);
+        const NodeDesc* td = find_desc(to->type);
+        if (!fd || !td) return; // already reported
+        const PinDesc* o = find_pin(fd->outputs, l.from_pin);
+        const PinDesc* i = find_pin(td->inputs, l.to_pin);
+        if (!o) {
+            error(l.from_node, l.from_pin, std::format("{} has no output '{}'", fd->title, l.from_pin));
+            return;
+        }
+        if (!i) {
+            error(l.to_node, l.to_pin, std::format("{} has no input '{}'", td->title, l.to_pin));
+            return;
+        }
+        if (o->type != T::Points || i->type != T::Points) {
+            error(l.to_node, l.to_pin, "only point pins can be linked in a procedural graph; set numbers, vectors and text on the node");
+            return;
+        }
+        const auto key = std::make_pair(l.to_node, l.to_pin);
+        if (links_.contains(key)) error(l.to_node, l.to_pin, "this input has more than one link; use Merge to combine point sets");
+        links_[key] = &l;
+    }
+
+    [[nodiscard]] const Value& literal(const GraphNode& n, std::string_view name) const {
+        if (const Value* v = n.inputs.find(name)) return *v;
+        static const Value kNull;
+        const PinDesc* p = find_pin(desc_.at(n.id)->inputs, name);
+        return p ? p->default_value : kNull;
+    }
+    [[nodiscard]] float number(const GraphNode& n, std::string_view name) const {
+        const PinDesc* p = find_pin(desc_.at(n.id)->inputs, name);
+        return literal(n, name).as_float(p ? p->default_value.as_float(0.0f) : 0.0f);
+    }
+    [[nodiscard]] Vec3 vector(const GraphNode& n, std::string_view name) const {
+        const Value& v = literal(n, name);
+        if (!v.is_array() || v.size() < 3) return {};
+        return {v[std::size_t{0}].as_float(), v[std::size_t{1}].as_float(), v[std::size_t{2}].as_float()};
+    }
+
+    void check_literals(const GraphNode& n) {
+        const NodeDesc& d = *desc_.at(n.id);
+        for (const PinDesc& p : d.inputs) {
+            if (links_.contains(std::make_pair(n.id, p.name))) continue;
+            const Value* v = n.inputs.find(p.name);
+            if (!v) continue;
+            bool finite = true;
+            switch (p.type) {
+            case T::Number: finite = v->is_number() && std::isfinite(v->as_number()); break;
+            case T::Vector:
+                finite = v->is_array() && v->size() >= 3;
+                for (std::size_t i = 0; finite && i < 3; ++i) finite = (*v)[i].is_number() && std::isfinite((*v)[i].as_number());
+                break;
+            case T::Bool: finite = v->is_bool(); break;
+            case T::String: finite = v->is_string(); break;
+            default: break;
+            }
+            if (!finite) error(n.id, p.name, std::format("'{}' must be a finite {}", p.name, pin_type_name(p.type)));
+        }
+        const auto positive = [&](std::string_view name) {
+            if (!(number(n, name) > 0.0f)) error(n.id, std::string(name), std::format("{} must be greater than 0", name));
+        };
+        const auto count = [&](std::string_view name) {
+            const float c = number(n, name);
+            if (!(c >= 0.0f) || c > static_cast<float>(kMaxProceduralPoints) || c != std::floor(c))
+                error(n.id, std::string(name), std::format("{} must be a whole number from 0 to {}", name, kMaxProceduralPoints));
+        };
+        const auto fraction = [&](std::string_view name) {
+            const float f = number(n, name);
+            if (!(f >= 0.0f && f <= 1.0f)) error(n.id, std::string(name), std::format("{} must be between 0 and 1", name));
+        };
+        const std::string_view t = n.type;
+        if (t == "pcg.grid") {
+            count("count_x");
+            count("count_z");
+            positive("spacing");
+            fraction("jitter");
+            if (has_errors()) return;
+            const double total = static_cast<double>(number(n, "count_x")) * static_cast<double>(number(n, "count_z"));
+            if (total > static_cast<double>(kMaxProceduralPoints))
+                error(n.id, {}, std::format("the grid would make {} points; the limit is {}", total, kMaxProceduralPoints));
+        } else if (t == "pcg.scatter") {
+            count("count");
+        } else if (t == "pcg.poisson") {
+            positive("radius");
+            count("max_points");
+            const Vec3 s = vector(n, "size");
+            if (s.x < 0.0f || s.z < 0.0f) error(n.id, "size", "size must not be negative");
+        } else if (t == "pcg.self_prune" || t == "pcg.difference") {
+            positive("radius");
+        } else if (t == "pcg.noise") {
+            positive("scale");
+        } else if (t == "pcg.random") {
+            fraction("keep");
+        } else if (t == "pcg.filter_height") {
+            if (number(n, "min") > number(n, "max")) error(n.id, "min", "min is above max: nothing would be inside");
+        } else if (t == "pcg.filter_slope") {
+            if (number(n, "min_degrees") > number(n, "max_degrees"))
+                error(n.id, "min_degrees", "min_degrees is above max_degrees: nothing would be inside");
+        } else if (t == "pcg.transform") {
+            if (number(n, "scale_min") < 0.0f || number(n, "scale_max") < 0.0f) error(n.id, "scale_min", "scales must not be negative");
+        }
+    }
+
+    void check_cycles() {
+        // Iterative DFS over links (from -> to); a back edge is a cycle.
+        std::map<std::uint32_t, std::vector<std::uint32_t>> next;
+        for (const auto& [key, link] : links_) next[link->from_node].push_back(key.first);
+        std::map<std::uint32_t, int> state; // 1 = on the stack, 2 = done
+        for (const GraphNode& root : g_.nodes) {
+            if (state[root.id] != 0) continue;
+            std::vector<std::pair<std::uint32_t, std::size_t>> stack{{root.id, 0}};
+            state[root.id] = 1;
+            while (!stack.empty()) {
+                auto& [id, child] = stack.back();
+                const auto& kids = next[id];
+                if (child == kids.size()) {
+                    state[id] = 2;
+                    stack.pop_back();
+                    continue;
+                }
+                const std::uint32_t k = kids[child++];
+                if (state[k] == 1) {
+                    error(k, {}, "this node feeds itself through a loop of links");
+                    return;
+                }
+                if (state[k] == 0) {
+                    state[k] = 1;
+                    stack.emplace_back(k, 0);
+                }
+            }
+        }
+    }
+
+    void warn_unused() {
+        // Walk upstream from the Output node (a std::set worklist: GCC 15 reports a false
+        // -Wfree-nonheap-object for a copied std::vector here).
+        std::map<std::uint32_t, bool> used;
+        std::set<std::uint32_t> todo{outputs_nodes_.front()};
+        while (!todo.empty()) {
+            const std::uint32_t id = *todo.begin();
+            todo.erase(todo.begin());
+            if (used[id]) continue;
+            used[id] = true;
+            for (const auto& [key, link] : links_)
+                if (key.first == id) todo.insert(link->from_node);
+        }
+        for (const GraphNode& n : g_.nodes)
+            if (!used[n.id]) warning(n.id, "not connected to the Output node; it makes nothing");
+    }
+
+    // The points arriving at input `name` of `n` (empty when unlinked).
+    Points input(const GraphNode& n, std::string_view name) {
+        const auto it = links_.find(std::make_pair(n.id, std::string(name)));
+        if (it == links_.end()) return {};
+        const GraphLink& l = *it->second;
+        const std::vector<Points>& outs = evaluate(l.from_node);
+        const NodeDesc& d = *desc_.at(l.from_node);
+        for (std::size_t i = 0; i < d.outputs.size() && i < outs.size(); ++i)
+            if (d.outputs[i].name == l.from_pin) return outs[i];
+        return {};
+    }
+
+    const std::vector<Points>& evaluate(std::uint32_t id) {
+        if (const auto it = cache_.find(id); it != cache_.end()) return it->second;
+        const GraphNode& n = *g_.node(id);
+        std::vector<Points> outs = compute(n);
+        for (const Points& p : outs)
+            if (p.size() > kMaxProceduralPoints) {
+                error(id, {}, std::format("{} made {} points; the limit is {}", desc_.at(id)->title, p.size(), kMaxProceduralPoints));
+                outs.assign(outs.size(), Points{});
+                break;
+            }
+        return cache_[id] = std::move(outs);
+    }
+
+    [[nodiscard]] ProceduralPoint make_point(const GraphNode& n, std::size_t index, Vec3 position) const {
+        ProceduralPoint p;
+        p.position = position;
+        p.seed = mix(mix(ctx_.seed, n.id), static_cast<std::uint32_t>(index));
+        return p;
+    }
+    // A number in [0, 1) fixed for this point and node, channel `c` (several per node).
+    [[nodiscard]] static float chance(const ProceduralPoint& p, const GraphNode& n, std::uint32_t c = 0) noexcept {
+        return unit(mix(mix(p.seed, n.id), c));
+    }
+
+    template <typename Pred>
+    static std::vector<Points> split(Points in, Pred keep) {
+        Points inside, outside;
+        for (ProceduralPoint& p : in) (keep(p) ? inside : outside).push_back(std::move(p));
+        return {std::move(inside), std::move(outside)};
+    }
+
+    std::vector<Points> compute(const GraphNode& n) {
+        const std::string_view t = n.type;
+        if (t == "pcg.grid") return {grid(n)};
+        if (t == "pcg.scatter") return {scatter(n)};
+        if (t == "pcg.poisson") return {poisson(n)};
+        if (t == "pcg.project") return project(n);
+        if (t == "pcg.filter_height") {
+            const float lo = number(n, "min"), hi = number(n, "max");
+            return split(input(n, "points"), [&](const ProceduralPoint& p) { return p.position.y >= lo && p.position.y <= hi; });
+        }
+        if (t == "pcg.filter_slope") {
+            const float lo = number(n, "min_degrees"), hi = number(n, "max_degrees");
+            return split(input(n, "points"), [&](const ProceduralPoint& p) {
+                const float ny = math::clamp(math::normalize(p.normal).y, -1.0f, 1.0f);
+                const float slope = math::degrees(std::acos(ny));
+                return slope >= lo && slope <= hi;
+            });
+        }
+        if (t == "pcg.noise") {
+            const float scale = number(n, "scale"), threshold = number(n, "threshold");
+            const std::uint32_t seed = mix(ctx_.seed, static_cast<std::uint32_t>(static_cast<std::int64_t>(number(n, "seed"))));
+            Points in = input(n, "points");
+            for (ProceduralPoint& p : in) p.density = procedural_noise(p.position.x * scale, p.position.z * scale, seed);
+            return split(std::move(in), [&](const ProceduralPoint& p) { return p.density >= threshold; });
+        }
+        if (t == "pcg.random") {
+            const float keep = number(n, "keep");
+            return split(input(n, "points"), [&](const ProceduralPoint& p) { return chance(p, n) < keep; });
+        }
+        if (t == "pcg.bounds") {
+            const Vec3 c = vector(n, "center");
+            const Vec3 h = vector(n, "size") * 0.5f;
+            return split(input(n, "points"), [&](const ProceduralPoint& p) {
+                const Vec3 d = p.position - c;
+                return std::abs(d.x) <= h.x && std::abs(d.y) <= h.y && std::abs(d.z) <= h.z;
+            });
+        }
+        if (t == "pcg.self_prune") return {self_prune(n)};
+        if (t == "pcg.difference") return {difference(n)};
+        if (t == "pcg.merge") {
+            Points a = input(n, "a");
+            Points b = input(n, "b");
+            if (a.size() + b.size() > kMaxProceduralPoints) {
+                error(n.id, {}, std::format("Merge would make {} points; the limit is {}", a.size() + b.size(), kMaxProceduralPoints));
+                return {Points{}};
+            }
+            a.insert(a.end(), std::make_move_iterator(b.begin()), std::make_move_iterator(b.end()));
+            return {std::move(a)};
+        }
+        if (t == "pcg.transform") return {transform(n)};
+        if (t == "pcg.asset") {
+            const std::string name = literal(n, "asset").as_string_or("");
+            std::uint32_t index = 0;
+            if (!name.empty()) {
+                const auto it = std::find(out_.assets.begin(), out_.assets.end(), name);
+                index = static_cast<std::uint32_t>(it - out_.assets.begin());
+                if (it == out_.assets.end()) out_.assets.push_back(name);
+            }
+            Points in = input(n, "points");
+            for (ProceduralPoint& p : in) p.asset = index;
+            return {std::move(in)};
+        }
+        return {}; // the Output node has no outputs
+    }
+
+    Points grid(const GraphNode& n) const {
+        const auto cx = static_cast<std::size_t>(number(n, "count_x"));
+        const auto cz = static_cast<std::size_t>(number(n, "count_z"));
+        const float s = number(n, "spacing");
+        const float jitter = number(n, "jitter") * s;
+        const Vec3 o = vector(n, "origin");
+        Points pts;
+        pts.reserve(cx * cz);
+        for (std::size_t j = 0; j < cz; ++j)
+            for (std::size_t i = 0; i < cx; ++i) {
+                const Vec3 at{o.x + (static_cast<float>(i) - static_cast<float>(cx - 1) * 0.5f) * s, o.y,
+                              o.z + (static_cast<float>(j) - static_cast<float>(cz - 1) * 0.5f) * s};
+                ProceduralPoint p = make_point(n, pts.size(), at);
+                if (jitter > 0.0f) {
+                    p.position.x += (chance(p, n, 1) - 0.5f) * jitter;
+                    p.position.z += (chance(p, n, 2) - 0.5f) * jitter;
+                }
+                pts.push_back(p);
+            }
+        return pts;
+    }
+
+    Points scatter(const GraphNode& n) const {
+        const auto count = static_cast<std::size_t>(number(n, "count"));
+        const Vec3 o = vector(n, "origin");
+        const Vec3 s = vector(n, "size");
+        Points pts;
+        pts.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            ProceduralPoint p = make_point(n, i, o);
+            p.position += Vec3{(chance(p, n, 1) - 0.5f) * s.x, (chance(p, n, 2) - 0.5f) * s.y, (chance(p, n, 3) - 0.5f) * s.z};
+            pts.push_back(p);
+        }
+        return pts;
+    }
+
+    // Bridson, "Fast Poisson Disk Sampling in Arbitrary Dimensions" (SIGGRAPH 2007 sketch), in 2D.
+    Points poisson(const GraphNode& n) {
+        const Vec3 o = vector(n, "origin");
+        const Vec3 s = vector(n, "size");
+        const float r = number(n, "radius");
+        const auto max_points = static_cast<std::size_t>(number(n, "max_points"));
+        if (max_points == 0 || s.x <= 0.0f || s.z <= 0.0f) return {};
+        const double estimate = static_cast<double>(s.x) * static_cast<double>(s.z) / (static_cast<double>(r) * static_cast<double>(r));
+        if (estimate > 4.0 * static_cast<double>(kMaxProceduralPoints)) {
+            error(n.id, "radius", std::format("radius {} is too small for a {} x {} area (the point limit is {})", r, s.x, s.z,
+                                              kMaxProceduralPoints));
+            return {};
+        }
+        const float cell = r / std::sqrt(2.0f);
+        const auto gw = static_cast<std::size_t>(std::ceil(s.x / cell)) + 1;
+        const auto gh = static_cast<std::size_t>(std::ceil(s.z / cell)) + 1;
+        std::vector<std::int32_t> grid(gw * gh, -1);
+        std::vector<math::Vec2> samples;
+        std::vector<std::size_t> active;
+        Rng rng{mix(mix(ctx_.seed, n.id), 0x5EEDu)};
+        const auto cell_of = [&](math::Vec2 p) {
+            const auto gx = std::min(gw - 1, static_cast<std::size_t>(p.x / cell));
+            const auto gz = std::min(gh - 1, static_cast<std::size_t>(p.y / cell));
+            return std::pair{gx, gz};
+        };
+        const auto fits = [&](math::Vec2 p) {
+            if (p.x < 0.0f || p.y < 0.0f || p.x > s.x || p.y > s.z) return false;
+            const auto [gx, gz] = cell_of(p);
+            const std::size_t x0 = gx >= 2 ? gx - 2 : 0, z0 = gz >= 2 ? gz - 2 : 0;
+            for (std::size_t z = z0; z <= std::min(gh - 1, gz + 2); ++z)
+                for (std::size_t x = x0; x <= std::min(gw - 1, gx + 2); ++x) {
+                    const std::int32_t k = grid[z * gw + x];
+                    if (k < 0) continue;
+                    const math::Vec2 d = samples[static_cast<std::size_t>(k)] - p;
+                    if (math::dot(d, d) < r * r) return false;
+                }
+            return true;
+        };
+        const auto add = [&](math::Vec2 p) {
+            const auto [gx, gz] = cell_of(p);
+            grid[gz * gw + gx] = static_cast<std::int32_t>(samples.size());
+            active.push_back(samples.size());
+            samples.push_back(p);
+        };
+        add({rng.next() * s.x, rng.next() * s.z});
+        constexpr int kAttempts = 30;
+        while (!active.empty() && samples.size() < max_points) {
+            const std::size_t pick = std::min(active.size() - 1, static_cast<std::size_t>(rng.next() * static_cast<float>(active.size())));
+            const math::Vec2 c = samples[active[pick]];
+            bool placed = false;
+            for (int a = 0; a < kAttempts && !placed; ++a) {
+                const float angle = rng.next() * math::kTau;
+                const float dist = r * (1.0f + rng.next());
+                const math::Vec2 q{c.x + std::cos(angle) * dist, c.y + std::sin(angle) * dist};
+                if (fits(q)) {
+                    add(q);
+                    placed = true;
+                }
+            }
+            if (!placed) {
+                active[pick] = active.back();
+                active.pop_back();
+            }
+        }
+        Points pts;
+        pts.reserve(samples.size());
+        for (std::size_t i = 0; i < samples.size(); ++i)
+            pts.push_back(make_point(n, i, {o.x - s.x * 0.5f + samples[i].x, o.y, o.z - s.z * 0.5f + samples[i].y}));
+        return pts;
+    }
+
+    std::vector<Points> project(const GraphNode& n) {
+        const float offset = number(n, "offset");
+        Points in = input(n, "points");
+        Points hit, missed;
+        hit.reserve(in.size());
+        for (ProceduralPoint& p : in) {
+            SurfaceHit h;
+            if (!ctx_.surface) {
+                p.normal = {0.0f, 1.0f, 0.0f};
+                p.position.y += offset;
+                hit.push_back(p);
+                continue;
+            }
+            if (ctx_.surface(p.position.x, p.position.z, h) && std::isfinite(h.height)) {
+                p.position.y = h.height + offset;
+                const float len = math::length(h.normal);
+                p.normal = len > 1e-6f && std::isfinite(len) ? h.normal / len : Vec3{0.0f, 1.0f, 0.0f};
+                hit.push_back(p);
+            } else {
+                missed.push_back(p);
+            }
+        }
+        return {std::move(hit), std::move(missed)};
+    }
+
+    Points self_prune(const GraphNode& n) {
+        const float r = number(n, "radius");
+        Points in = input(n, "points");
+        std::vector<std::size_t> order(in.size());
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::vector<std::uint32_t> priority(in.size());
+        for (std::size_t i = 0; i < in.size(); ++i) priority[i] = mix(mix(in[i].seed, n.id), 0xB11Du);
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return priority[a] < priority[b]; });
+        SpatialHash kept(r);
+        std::vector<Vec3> positions(in.size());
+        std::vector<bool> keep(in.size(), false);
+        for (std::size_t i : order) {
+            positions[i] = in[i].position;
+            if (kept.any_within(in[i].position, positions)) continue;
+            kept.insert(in[i].position, i);
+            keep[i] = true;
+        }
+        Points out;
+        for (std::size_t i = 0; i < in.size(); ++i)
+            if (keep[i]) out.push_back(in[i]);
+        return out;
+    }
+
+    Points difference(const GraphNode& n) {
+        const float r = number(n, "radius");
+        Points in = input(n, "points");
+        const Points ex = input(n, "exclude");
+        SpatialHash hash(r);
+        for (std::size_t i = 0; i < ex.size(); ++i) hash.insert(ex[i].position, i);
+        const PositionsOf positions{ex};
+        Points out;
+        for (ProceduralPoint& p : in)
+            if (!hash.any_within(p.position, positions)) out.push_back(std::move(p));
+        return out;
+    }
+
+    Points transform(const GraphNode& n) {
+        const Vec3 offset = vector(n, "offset");
+        const float y0 = math::radians(number(n, "yaw_min")), y1 = math::radians(number(n, "yaw_max"));
+        const float s0 = number(n, "scale_min"), s1 = number(n, "scale_max");
+        const bool align = literal(n, "align_to_normal").as_bool(false);
+        Points in = input(n, "points");
+        for (ProceduralPoint& p : in) {
+            p.position += offset;
+            p.yaw = math::lerp(y0, y1, chance(p, n, 1));
+            p.scale *= math::lerp(s0, s1, chance(p, n, 2));
+            p.up = align ? p.normal : Vec3{0.0f, 1.0f, 0.0f};
+        }
+        return in;
+    }
+
+    const ScriptGraph& g_;
+    const ProceduralContext& ctx_;
+    ProceduralResult& out_;
+    std::unordered_map<std::uint32_t, const NodeDesc*> desc_;
+    std::vector<std::uint32_t> outputs_nodes_;
+    std::map<std::pair<std::uint32_t, std::string>, const GraphLink*> links_;
+    std::unordered_map<std::uint32_t, std::vector<Points>> cache_;
+};
+
+} // namespace
+
+std::span<const NodeDesc> procedural_node_library() { return library(); }
+
+bool ProceduralResult::ok() const noexcept {
+    return std::none_of(diagnostics.begin(), diagnostics.end(),
+                        [](const GraphDiagnostic& d) { return d.severity == GraphDiagnostic::Severity::Error; });
+}
+
+std::string ProceduralResult::error_text() const {
+    std::string out;
+    for (const auto& d : diagnostics) {
+        if (d.severity != GraphDiagnostic::Severity::Error) continue;
+        if (!out.empty()) out += "\n";
+        out += d.node ? std::format("node {}: {}", d.node, d.message) : d.message;
+    }
+    return out;
+}
+
+std::string_view ProceduralResult::asset_of(const ProceduralPoint& p) const noexcept {
+    return p.asset < assets.size() ? std::string_view(assets[p.asset]) : std::string_view();
+}
+
+ProceduralResult evaluate_procedural_graph(const ScriptGraph& graph, const ProceduralContext& context) {
+    ProceduralResult out;
+    Evaluator(graph, context, out).run();
+    if (!out.ok()) out.points.clear();
+    return out;
+}
+
+std::vector<GraphDiagnostic> validate_procedural_graph(const ScriptGraph& graph) {
+    ProceduralResult out;
+    const ProceduralContext none;
+    Evaluator(graph, none, out).check();
+    return std::move(out.diagnostics);
+}
+
+ScriptGraph starter_procedural_graph() {
+    ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    const std::uint32_t fill = g.add_node("pcg.poisson", 0.0f, 0.0f);
+    g.node(fill)->inputs.set("size", vec(40, 0, 40));
+    g.node(fill)->inputs.set("radius", Value(3.0));
+    const std::uint32_t project = g.add_node("pcg.project", 260.0f, 0.0f);
+    const std::uint32_t slope = g.add_node("pcg.filter_slope", 520.0f, 0.0f);
+    const std::uint32_t turn = g.add_node("pcg.transform", 780.0f, 0.0f);
+    g.node(turn)->inputs.set("scale_min", Value(0.8));
+    g.node(turn)->inputs.set("scale_max", Value(1.2));
+    const std::uint32_t out = g.add_node(std::string(kProceduralOutputNode), 1040.0f, 0.0f);
+    g.connect(fill, "points", project, "points");
+    g.connect(project, "points", slope, "points");
+    g.connect(slope, "inside", turn, "points");
+    g.connect(turn, "points", out, "points");
+    return g;
+}
+
+float procedural_noise(float x, float z, std::uint32_t seed) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(z)) return 0.0f;
+    constexpr int kLimit = 1 << 28;
+    const int ix = math::floor_to_int(x, -kLimit, kLimit);
+    const int iz = math::floor_to_int(z, -kLimit, kLimit);
+    const float fx = math::clamp(x - static_cast<float>(ix), 0.0f, 1.0f);
+    const float fz = math::clamp(z - static_cast<float>(iz), 0.0f, 1.0f);
+    const float ux = fx * fx * (3.0f - 2.0f * fx);
+    const float uz = fz * fz * (3.0f - 2.0f * fz);
+    const float a = lattice(ix, iz, seed), b = lattice(ix + 1, iz, seed);
+    const float c = lattice(ix, iz + 1, seed), d = lattice(ix + 1, iz + 1, seed);
+    return math::lerp(math::lerp(a, b, ux), math::lerp(c, d, ux), uz);
+}
+
+} // namespace gamut::graph

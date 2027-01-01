@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: Apache-2.0
+// Procedural content graphs (ADR-2501): sources, filters, determinism, limits and the file format.
+#include "gamut/graph/procedural_graph.hpp"
+
+#include "doctest.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <set>
+
+using namespace gamut;
+using graph::GraphDomain;
+using graph::ProceduralPoint;
+using graph::ScriptGraph;
+using json::Value;
+using math::Vec3;
+
+namespace {
+
+Value vec(double x, double y, double z) { return Value(json::Array{Value(x), Value(y), Value(z)}); }
+
+ScriptGraph procedural() {
+    ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    return g;
+}
+
+// source -> ... -> Output; returns the Output node's id.
+std::uint32_t output_from(ScriptGraph& g, std::uint32_t node, std::string_view pin = "points") {
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(node, pin, out, "points"));
+    return out;
+}
+
+float min_distance(const std::vector<ProceduralPoint>& pts) {
+    float best = 1e30f;
+    for (std::size_t i = 0; i < pts.size(); ++i)
+        for (std::size_t j = i + 1; j < pts.size(); ++j) best = std::min(best, math::length(pts[i].position - pts[j].position));
+    return best;
+}
+
+// A hill: y = 10 - 0.1 r^2 inside r < 10, nothing outside (like the edge of a terrain).
+graph::SurfaceSampler hill() {
+    return [](float x, float z, graph::SurfaceHit& hit) {
+        const float r2 = x * x + z * z;
+        if (r2 >= 100.0f) return false;
+        hit.height = 10.0f - 0.1f * r2;
+        hit.normal = math::normalize(Vec3{0.2f * x, 1.0f, 0.2f * z});
+        return true;
+    };
+}
+
+// Flat ground at y = 2 inside r < 15.
+graph::SurfaceSampler plateau() {
+    return [](float x, float z, graph::SurfaceHit& hit) {
+        if (x * x + z * z >= 225.0f) return false;
+        hit.height = 2.0f;
+        return true;
+    };
+}
+
+} // namespace
+
+TEST_CASE("pcg: every node type is unique, has a tooltip and is found through the shared library") {
+    std::set<std::string> seen;
+    for (const graph::NodeDesc& d : graph::procedural_node_library()) {
+        CAPTURE(d.type);
+        CHECK(d.type.starts_with("pcg."));
+        CHECK(seen.insert(d.type).second);
+        CHECK_FALSE(d.tooltip.empty());
+        CHECK(graph::find_node_desc(d.type, GraphDomain::Procedural) == &d);
+        CHECK(graph::find_node_desc(d.type) == &d);
+        CHECK(graph::find_node_desc(d.type, GraphDomain::Script) == nullptr);
+    }
+    CHECK(graph::node_library(GraphDomain::Procedural).size() == graph::procedural_node_library().size());
+    {
+        graph::PinType t = graph::PinType::Any;
+        REQUIRE(graph::parse_pin_type("points", t));
+        CHECK(t == graph::PinType::Points);
+        CHECK(graph::pin_types_compatible(graph::PinType::Points, graph::PinType::Points, GraphDomain::Procedural));
+        CHECK_FALSE(graph::pin_types_compatible(graph::PinType::Number, graph::PinType::Points, GraphDomain::Procedural));
+        CHECK_FALSE(graph::pin_types_compatible(graph::PinType::Any, graph::PinType::Number, GraphDomain::Procedural));
+    }
+}
+
+TEST_CASE("pcg: a grid is centred on its origin and jitter stays within the spacing") {
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("origin", vec(100, 5, -50));
+    g.node(grid)->inputs.set("count_x", Value(4.0));
+    g.node(grid)->inputs.set("count_z", Value(3.0));
+    g.node(grid)->inputs.set("spacing", Value(2.0));
+    output_from(g, grid);
+    const auto r = graph::evaluate_procedural_graph(g);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.points.size() == 12);
+    Vec3 sum{};
+    for (const auto& p : r.points) sum += p.position;
+    const Vec3 mean = sum / 12.0f;
+    CHECK(mean.x == doctest::Approx(100.0f));
+    CHECK(mean.y == doctest::Approx(5.0f));
+    CHECK(mean.z == doctest::Approx(-50.0f));
+    CHECK(r.points.front().position.x == doctest::Approx(97.0f));
+    CHECK(r.points.back().position.z == doctest::Approx(-48.0f));
+    CHECK(min_distance(r.points) == doctest::Approx(2.0f));
+
+    g.node(grid)->inputs.set("jitter", Value(0.5));
+    const auto j = graph::evaluate_procedural_graph(g);
+    REQUIRE(j.points.size() == 12);
+    float moved = 0.0f;
+    for (std::size_t i = 0; i < 12; ++i) {
+        const Vec3 d = j.points[i].position - r.points[i].position;
+        CHECK(std::abs(d.x) <= 0.5f);
+        CHECK(std::abs(d.z) <= 0.5f);
+        CHECK(d.y == 0.0f);
+        moved = std::max(moved, std::abs(d.x) + std::abs(d.z));
+    }
+    CHECK(moved > 0.1f);
+}
+
+TEST_CASE("pcg: Poisson disc keeps points radius apart, fills the area and repeats for a seed") {
+    ScriptGraph g = procedural();
+    const std::uint32_t fill = g.add_node("pcg.poisson");
+    g.node(fill)->inputs.set("size", vec(40, 0, 30));
+    g.node(fill)->inputs.set("radius", Value(2.0));
+    output_from(g, fill);
+    graph::ProceduralContext ctx;
+    ctx.seed = 7;
+    const auto a = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(a.ok(), a.error_text());
+    CHECK(min_distance(a.points) >= 2.0f - 1e-4f);
+    // Bridson's sets reach about 0.55-0.7 of the hexagonal packing (1200 m^2 / (0.866 * 4) = 346).
+    MESSAGE("poisson points: ", a.points.size());
+    CHECK(a.points.size() > 160);
+    CHECK(a.points.size() < 346);
+    for (const auto& p : a.points) {
+        CHECK(std::abs(p.position.x) <= 20.0f);
+        CHECK(std::abs(p.position.z) <= 15.0f);
+    }
+    const auto b = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE(b.points.size() == a.points.size());
+    for (std::size_t i = 0; i < a.points.size(); ++i) CHECK(b.points[i].position == a.points[i].position);
+    ctx.seed = 8;
+    const auto c = graph::evaluate_procedural_graph(g, ctx);
+    CHECK(c.points.front().position != a.points.front().position);
+
+    g.node(fill)->inputs.set("max_points", Value(25.0));
+    CHECK(graph::evaluate_procedural_graph(g, ctx).points.size() == 25);
+}
+
+TEST_CASE("pcg: Project drops points onto the surface, reports misses and filters split by slope and height") {
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(25.0));
+    g.node(grid)->inputs.set("count_z", Value(25.0));
+    g.node(grid)->inputs.set("spacing", Value(1.0));
+    g.node(grid)->inputs.set("origin", vec(0, 50, 0));
+    const std::uint32_t project = g.add_node("pcg.project");
+    g.node(project)->inputs.set("offset", Value(0.25));
+    REQUIRE(g.connect(grid, "points", project, "points"));
+    const std::uint32_t slope = g.add_node("pcg.filter_slope");
+    g.node(slope)->inputs.set("max_degrees", Value(45.3)); // r = 5 is exactly 45 degrees; the next grid radius is 45.6
+    REQUIRE(g.connect(project, "points", slope, "points"));
+    const std::uint32_t out = output_from(g, slope, "inside");
+
+    graph::ProceduralContext ctx;
+    ctx.surface = hill();
+    const auto r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    // 45 degrees: |grad| = 0.2 r = 1 at r = 5.
+    REQUIRE_FALSE(r.points.empty());
+    for (const auto& p : r.points) {
+        const float rr = std::sqrt(p.position.x * p.position.x + p.position.z * p.position.z);
+        CHECK(rr <= 5.0f + 1e-4f);
+        CHECK(p.position.y == doctest::Approx(10.0f - 0.1f * rr * rr + 0.25f).epsilon(1e-4));
+        CHECK(p.normal.y >= std::cos(math::radians(45.0f)) - 1e-4f);
+    }
+    // 81 grid points lie within r <= 5 (the 9x9 block has 81, minus corners beyond 5, plus axis points).
+    std::size_t expected = 0;
+    for (int z = -12; z <= 12; ++z)
+        for (int x = -12; x <= 12; ++x)
+            if (x * x + z * z <= 25) ++expected;
+    CHECK(r.points.size() == expected);
+
+    // Missed points: everything at r >= 10.
+    g.disconnect_input(out, "points");
+    REQUIRE(g.connect(project, "missed", out, "points"));
+    const auto missed = graph::evaluate_procedural_graph(g, ctx);
+    std::size_t outside = 0;
+    for (int z = -12; z <= 12; ++z)
+        for (int x = -12; x <= 12; ++x)
+            if (x * x + z * z >= 100) ++outside;
+    CHECK(missed.points.size() == outside);
+    for (const auto& p : missed.points) CHECK(p.position.y == 50.0f);
+
+    // Height filter: the top of the hill.
+    const std::uint32_t height = g.add_node("pcg.filter_height");
+    g.node(height)->inputs.set("min", Value(9.0));
+    g.node(height)->inputs.set("max", Value(20.0));
+    REQUIRE(g.connect(project, "points", height, "points"));
+    g.disconnect_input(out, "points");
+    REQUIRE(g.connect(height, "inside", out, "points"));
+    const auto top = graph::evaluate_procedural_graph(g, ctx);
+    for (const auto& p : top.points) CHECK(p.position.y >= 9.0f);
+    std::size_t above = 0;
+    for (int z = -12; z <= 12; ++z)
+        for (int x = -12; x <= 12; ++x)
+            if (10.25f - 0.1f * static_cast<float>(x * x + z * z) >= 9.0f && x * x + z * z < 100) ++above;
+    CHECK(top.points.size() == above);
+
+    // Without a surface Project keeps heights and gives up normals.
+    const auto flat = graph::evaluate_procedural_graph(g);
+    REQUIRE(flat.ok());
+    CHECK(flat.points.empty()); // y = 50.25 is above the height filter
+}
+
+TEST_CASE("pcg: a point's random choices survive upstream filtering, so editing one branch does not reshuffle another") {
+    // Grid -> Random Keep -> Transform -> Output, then insert a Box Filter before Random Keep:
+    // every point that survives both graphs has the same yaw and scale and the same keep decision.
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(30.0));
+    g.node(grid)->inputs.set("count_z", Value(30.0));
+    const std::uint32_t keep = g.add_node("pcg.random");
+    g.node(keep)->inputs.set("keep", Value(0.3));
+    const std::uint32_t turn = g.add_node("pcg.transform");
+    g.node(turn)->inputs.set("scale_min", Value(0.5));
+    g.node(turn)->inputs.set("scale_max", Value(2.0));
+    REQUIRE(g.connect(grid, "points", keep, "points"));
+    REQUIRE(g.connect(keep, "inside", turn, "points"));
+    const std::uint32_t out = output_from(g, turn);
+    const auto before = graph::evaluate_procedural_graph(g);
+    REQUIRE(before.ok());
+    const double kept = static_cast<double>(before.points.size()) / 900.0;
+    CHECK(kept == doctest::Approx(0.3).epsilon(0.2));
+
+    const std::uint32_t box = g.add_node("pcg.bounds");
+    g.node(box)->inputs.set("size", vec(30, 10, 30));
+    REQUIRE(g.connect(grid, "points", box, "points"));
+    REQUIRE(g.connect(box, "inside", keep, "points"));
+    const auto after = graph::evaluate_procedural_graph(g);
+    REQUIRE(after.ok());
+    REQUIRE_FALSE(after.points.empty());
+    std::size_t matched = 0;
+    for (const auto& p : after.points) {
+        CHECK(std::abs(p.position.x) <= 15.0f);
+        const auto it = std::find_if(before.points.begin(), before.points.end(), [&](const ProceduralPoint& q) { return q.seed == p.seed; });
+        REQUIRE(it != before.points.end());
+        CHECK(it->yaw == p.yaw);
+        CHECK(it->scale == p.scale);
+        CHECK(p.scale >= 0.5f);
+        CHECK(p.scale <= 2.0f);
+        CHECK(p.yaw >= 0.0f);
+        CHECK(p.yaw <= math::kTau);
+        ++matched;
+    }
+    // And every point of `before` inside the box is still there.
+    const auto inside = std::count_if(before.points.begin(), before.points.end(),
+                                      [](const ProceduralPoint& p) { return std::abs(p.position.x) <= 15.0f && std::abs(p.position.z) <= 15.0f; });
+    CHECK(matched == static_cast<std::size_t>(inside));
+    (void)out;
+}
+
+TEST_CASE("pcg: Self Prune, Difference, Noise, Merge and Set Asset") {
+    ScriptGraph g = procedural();
+    const std::uint32_t scatter = g.add_node("pcg.scatter");
+    g.node(scatter)->inputs.set("size", vec(50, 0, 50));
+    g.node(scatter)->inputs.set("count", Value(3000.0));
+    const std::uint32_t prune = g.add_node("pcg.self_prune");
+    g.node(prune)->inputs.set("radius", Value(1.5));
+    REQUIRE(g.connect(scatter, "points", prune, "points"));
+    const std::uint32_t out = output_from(g, prune);
+    const auto pruned = graph::evaluate_procedural_graph(g);
+    REQUIRE(pruned.ok());
+    CHECK(pruned.points.size() < 3000);
+    CHECK(pruned.points.size() > 300);
+    CHECK(min_distance(pruned.points) >= 1.5f - 1e-4f);
+
+    // Keep "trees" (a sparse Poisson set) and "bushes" (the pruned scatter) apart, tag and merge them.
+    const std::uint32_t trees = g.add_node("pcg.poisson");
+    g.node(trees)->inputs.set("size", vec(50, 0, 50));
+    g.node(trees)->inputs.set("radius", Value(8.0));
+    const std::uint32_t diff = g.add_node("pcg.difference");
+    g.node(diff)->inputs.set("radius", Value(3.0));
+    REQUIRE(g.connect(prune, "points", diff, "points"));
+    REQUIRE(g.connect(trees, "points", diff, "exclude"));
+    const std::uint32_t tree_asset = g.add_node("pcg.asset");
+    g.node(tree_asset)->inputs.set("asset", Value("prefabs/tree.vprefab"));
+    const std::uint32_t bush_asset = g.add_node("pcg.asset");
+    g.node(bush_asset)->inputs.set("asset", Value("prefabs/bush.vprefab"));
+    REQUIRE(g.connect(trees, "points", tree_asset, "points"));
+    REQUIRE(g.connect(diff, "points", bush_asset, "points"));
+    const std::uint32_t merge = g.add_node("pcg.merge");
+    REQUIRE(g.connect(tree_asset, "points", merge, "a"));
+    REQUIRE(g.connect(bush_asset, "points", merge, "b"));
+    g.disconnect_input(out, "points");
+    REQUIRE(g.connect(merge, "points", out, "points"));
+    const auto mixed = graph::evaluate_procedural_graph(g);
+    REQUIRE_MESSAGE(mixed.ok(), mixed.error_text());
+    REQUIRE(mixed.assets.size() == 3);
+    std::vector<Vec3> tree_pos, bush_pos;
+    for (const auto& p : mixed.points) {
+        const std::string_view a = mixed.asset_of(p);
+        if (a == "prefabs/tree.vprefab") tree_pos.push_back(p.position);
+        else if (a == "prefabs/bush.vprefab") bush_pos.push_back(p.position);
+        else FAIL("point without an asset");
+    }
+    CHECK(tree_pos.size() > 10);
+    CHECK(bush_pos.size() > 100);
+    CHECK(bush_pos.size() < pruned.points.size());
+    float closest = 1e30f;
+    for (const Vec3& b : bush_pos)
+        for (const Vec3& t : tree_pos) closest = std::min(closest, math::length(b - t));
+    CHECK(closest >= 3.0f);
+    // Merge keeps a before b.
+    CHECK(mixed.asset_of(mixed.points.front()) == "prefabs/tree.vprefab");
+    CHECK(mixed.asset_of(mixed.points.back()) == "prefabs/bush.vprefab");
+
+    // Noise: inside and outside partition the points, inside ones have density >= threshold, and
+    // they gather in patches (neighbours agree far more often than chance).
+    ScriptGraph n = procedural();
+    const std::uint32_t grid = n.add_node("pcg.grid");
+    n.node(grid)->inputs.set("count_x", Value(60.0));
+    n.node(grid)->inputs.set("count_z", Value(60.0));
+    n.node(grid)->inputs.set("spacing", Value(1.0));
+    const std::uint32_t noise = n.add_node("pcg.noise");
+    n.node(noise)->inputs.set("scale", Value(0.1));
+    REQUIRE(n.connect(grid, "points", noise, "points"));
+    const std::uint32_t nout = output_from(n, noise, "inside");
+    const auto in = graph::evaluate_procedural_graph(n);
+    n.disconnect_input(nout, "points");
+    REQUIRE(n.connect(noise, "outside", nout, "points"));
+    const auto outside = graph::evaluate_procedural_graph(n);
+    CHECK(in.points.size() + outside.points.size() == 3600);
+    CHECK(in.points.size() > 300);
+    CHECK(outside.points.size() > 300);
+    for (const auto& p : in.points) CHECK(p.density >= 0.5f);
+    for (const auto& p : outside.points) CHECK(p.density < 0.5f);
+    std::set<std::pair<int, int>> inside_cells;
+    for (const auto& p : in.points) inside_cells.emplace(static_cast<int>(std::lround(p.position.x * 2)), static_cast<int>(std::lround(p.position.z * 2)));
+    std::size_t agree = 0, pairs = 0;
+    for (int z = -59; z <= 57; z += 2)
+        for (int x = -59; x <= 57; x += 2) {
+            ++pairs;
+            if (inside_cells.contains({x, z}) == inside_cells.contains({x + 2, z})) ++agree;
+        }
+    CHECK(static_cast<double>(agree) / static_cast<double>(pairs) > 0.85);
+}
+
+TEST_CASE("pcg: structure errors, bad literals and point limits are diagnosed, not crashed on") {
+    const auto errors_of = [](const ScriptGraph& g) {
+        std::vector<std::string> out;
+        for (const auto& d : graph::validate_procedural_graph(g))
+            if (d.severity == graph::GraphDiagnostic::Severity::Error) out.push_back(d.message);
+        return out;
+    };
+    ScriptGraph g = procedural();
+    CHECK(errors_of(g).front().find("Output") != std::string::npos);
+
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    const std::uint32_t out = output_from(g, grid);
+    CHECK(errors_of(g).empty());
+    const std::uint32_t lonely = g.add_node("pcg.scatter");
+    const auto diags = graph::validate_procedural_graph(g);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].severity == graph::GraphDiagnostic::Severity::Warning);
+    CHECK(diags[0].node == lonely);
+
+    g.node(grid)->inputs.set("count_x", Value(2000.0));
+    g.node(grid)->inputs.set("count_z", Value(2000.0));
+    CHECK(errors_of(g).front().find("limit") != std::string::npos);
+    const auto r = graph::evaluate_procedural_graph(g);
+    CHECK_FALSE(r.ok());
+    CHECK(r.points.empty());
+    g.node(grid)->inputs.set("count_x", Value(-1.0));
+    CHECK_FALSE(errors_of(g).empty());
+    g.node(grid)->inputs.set("count_x", Value(2.5));
+    CHECK_FALSE(errors_of(g).empty());
+    g.node(grid)->inputs.set("count_x", Value(10.0));
+    g.node(grid)->inputs.set("count_z", Value(10.0));
+    g.node(grid)->inputs.set("spacing", Value(0.0));
+    CHECK_FALSE(errors_of(g).empty());
+    g.node(grid)->inputs.set("spacing", Value("wide"));
+    CHECK_FALSE(errors_of(g).empty());
+    g.node(grid)->inputs.set("spacing", Value(1.0));
+    CHECK(errors_of(g).empty());
+
+    // A tiny Poisson radius over a huge area is refused up front.
+    const std::uint32_t fill = g.add_node("pcg.poisson");
+    g.node(fill)->inputs.set("size", vec(1e6, 0, 1e6));
+    g.node(fill)->inputs.set("radius", Value(0.01));
+    g.node(fill)->inputs.set("max_points", Value(1e6));
+    g.disconnect_input(out, "points");
+    REQUIRE(g.connect(fill, "points", out, "points"));
+    const auto huge = graph::evaluate_procedural_graph(g);
+    CHECK_FALSE(huge.ok());
+    CHECK(huge.error_text().find("too small") != std::string::npos);
+
+    // Cycles (written by hand: connect() would accept them) and duplicate Output nodes.
+    ScriptGraph c = procedural();
+    const std::uint32_t a = c.add_node("pcg.self_prune");
+    const std::uint32_t b = c.add_node("pcg.self_prune");
+    c.links.push_back({a, "points", b, "points"});
+    c.links.push_back({b, "points", a, "points"});
+    output_from(c, b);
+    CHECK(errors_of(c).front().find("loop") != std::string::npos);
+    CHECK_FALSE(graph::evaluate_procedural_graph(c).ok());
+    c.add_node(std::string(graph::kProceduralOutputNode));
+    const auto two = errors_of(c);
+    CHECK(std::any_of(two.begin(), two.end(), [](const std::string& m) { return m.find("only one Output") != std::string::npos; }));
+
+    // Non-point pins cannot be linked, and script graphs are not procedural.
+    ScriptGraph wrong = procedural();
+    const std::uint32_t s = wrong.add_node("pcg.scatter");
+    const std::uint32_t o = output_from(wrong, s);
+    wrong.links.push_back({s, "points", o, "count"});
+    CHECK_FALSE(errors_of(wrong).empty());
+    ScriptGraph script;
+    CHECK(errors_of(script).front().find("not a procedural graph") != std::string::npos);
+}
+
+TEST_CASE("pcg: procedural graphs round-trip through the .vpcg format and the starter graph runs") {
+    const ScriptGraph g = graph::starter_procedural_graph();
+    const std::string text = graph::serialize_graph(g);
+    CHECK(text.find("\"domain\": \"procedural\"") != std::string::npos);
+    auto back = graph::parse_graph(text);
+    REQUIRE(back);
+    CHECK(back->domain == GraphDomain::Procedural);
+    CHECK(graph::serialize_graph(*back) == text);
+    CHECK(graph::validate_graph(*back).empty());
+    // Procedural graphs do not compile to Luau.
+    CHECK_FALSE(graph::compile_graph(*back).ok());
+
+    graph::ProceduralContext ctx;
+    ctx.seed = 3;
+    ctx.surface = plateau();
+    const auto r = graph::evaluate_procedural_graph(*back, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE_FALSE(r.points.empty());
+    for (const auto& p : r.points) {
+        CHECK(p.position.x * p.position.x + p.position.z * p.position.z < 225.0f); // on the plateau
+        CHECK(p.position.y == 2.0f);
+        CHECK(p.scale >= 0.8f);
+        CHECK(p.scale <= 1.2f);
+    }
+    CHECK(min_distance(r.points) >= 3.0f - 1e-3f);
+    const float far = graph::procedural_noise(1e30f, 0.0f, 1); // clamped to the lattice range
+    CHECK(far >= 0.0f);
+    CHECK(far <= 1.0f);
+    CHECK(graph::procedural_noise(std::numeric_limits<float>::infinity(), 0.0f, 1) == 0.0f);
+    CHECK(graph::procedural_noise(std::nanf(""), 0.0f, 1) == 0.0f);
+}

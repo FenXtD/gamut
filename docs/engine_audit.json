@@ -638,9 +638,9 @@
    "id": "pcg",
    "area": "Procedural content",
    "group": "World",
-   "gamut": 1.5,
-   "gamut_evidence": "Seeded procedural city (Experimental), terrain generation",
-   "gap": "No general PCG graph",
+   "gamut": 2.0,
+   "gamut_evidence": "Procedural graphs (.vpcg, Experimental, ADR-2501): point sources, surface projection, height/slope/noise filters, pruning and prefab spawning; seeded procedural city; terrain generation",
+   "gap": "No Studio editor or scene component for procedural graphs yet, no custom point attributes or spline/mesh samplers",
    "godot": 2,
    "godot_features": [
     {

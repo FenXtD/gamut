@@ -82,7 +82,7 @@ TEST_CASE("graph format: unknown versions, formats and domains are refused with 
 
 TEST_CASE("graph format: pin type names round-trip and link rules follow the domain") {
     const PinType all[] = {PinType::Exec,   PinType::Any,    PinType::Number, PinType::Bool, PinType::String,
-                           PinType::Vector, PinType::Entity, PinType::Vec2,   PinType::Vec4};
+                           PinType::Vector, PinType::Entity, PinType::Vec2,   PinType::Vec4, PinType::Points};
     for (PinType t : all) {
         PinType back = PinType::Any;
         CAPTURE(graph::pin_type_name(t));

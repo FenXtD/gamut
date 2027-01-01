@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+// Procedural content graphs (ADR-2501).
+//
+// A `.vpcg` asset is a node graph (the visual script document model with
+// "domain": "procedural") that places things in a world: source nodes make point sets (a grid, a
+// random scatter, a Poisson-disc fill), point nodes project them onto a surface, filter them by
+// height, slope, noise, chance, a box or distance to other points, thin them so no two are closer
+// than a radius, jitter their yaw and scale and tag them with an asset, and one Output node
+// collects the points to spawn. It is the Unreal PCG / Houdini scatter idea in the engine's own
+// graph editor, evaluated on the CPU rather than compiled to Luau or GLSL.
+//
+// - Only Points pins are linked; every other input is a literal on the node.
+// - Evaluation is deterministic: each point carries a seed made from the graph seed, the node that
+//   created it and its index, and every random choice hashes that seed with the deciding node's
+//   id, so a point kept by a filter keeps the same yaw, scale and fate downstream, and changing
+//   one branch of a graph does not reshuffle the others.
+// - The surface (usually a terrain) comes from the caller through `ProceduralContext::surface`;
+//   with none, Project keeps each point's height and gives it an up normal.
+// - Point sets are limited to kMaxProceduralPoints per node; a node that would make more is an
+//   error rather than an allocation failure.
+#pragma once
+#include "gamut/core/math.hpp"
+#include "gamut/graph/graph.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace gamut::graph {
+
+inline constexpr std::string_view kProceduralGraphExtension = ".vpcg";
+inline constexpr std::string_view kProceduralOutputNode = "pcg.output";
+inline constexpr std::size_t kMaxProceduralPoints = 1'000'000;
+
+// Every procedural node type, in palette order.
+[[nodiscard]] std::span<const NodeDesc> procedural_node_library();
+
+struct ProceduralPoint {
+    math::Vec3 position;
+    math::Vec3 normal{0.0f, 1.0f, 0.0f}; // surface normal after Project (up before)
+    math::Vec3 up{0.0f, 1.0f, 0.0f};     // what the spawned object's +Y points along
+    float yaw{0.0f};                     // radians about `up`
+    float scale{1.0f};
+    float density{1.0f};     // 0..1; Noise writes its value here
+    std::uint32_t seed{0};   // stable per point (see the header comment)
+    std::uint32_t asset{0};  // index into ProceduralResult::assets; 0 = none
+};
+
+struct ProceduralResult {
+    std::vector<ProceduralPoint> points; // what reached the Output node, in a stable order
+    std::vector<std::string> assets{std::string()}; // assets[0] is "" (no asset)
+    std::vector<GraphDiagnostic> diagnostics;
+    [[nodiscard]] bool ok() const noexcept;
+    // "node 12 (Grid): message" lines for every error.
+    [[nodiscard]] std::string error_text() const;
+    [[nodiscard]] std::string_view asset_of(const ProceduralPoint& p) const noexcept;
+};
+
+struct SurfaceHit {
+    float height{0.0f};
+    math::Vec3 normal{0.0f, 1.0f, 0.0f};
+};
+// The surface under (x, z), or false where there is none (off a terrain, in a hole).
+using SurfaceSampler = std::function<bool(float x, float z, SurfaceHit& hit)>;
+
+struct ProceduralContext {
+    std::uint32_t seed{0};
+    SurfaceSampler surface;
+};
+
+[[nodiscard]] ProceduralResult evaluate_procedural_graph(const ScriptGraph& graph, const ProceduralContext& context = {});
+// The errors and warnings evaluation would report, without making any points.
+[[nodiscard]] std::vector<GraphDiagnostic> validate_procedural_graph(const ScriptGraph& graph);
+
+// The graph a new procedural graph begins with: a Poisson-disc fill projected onto the surface,
+// kept off steep slopes, with random yaw and scale.
+[[nodiscard]] ScriptGraph starter_procedural_graph();
+
+// 2D value noise in [0, 1] (smoothstep-interpolated lattice hashes), the one Noise uses.
+[[nodiscard]] float procedural_noise(float x, float z, std::uint32_t seed) noexcept;
+
+} // namespace gamut::graph

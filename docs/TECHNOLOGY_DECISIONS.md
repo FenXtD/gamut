@@ -20159,3 +20159,38 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 **Alternatives considered.** A Jacobian or FABRIK-style whole-skeleton solver (Final IK's FBBIK, Unreal's Full Body IK) that treats every joint as a degree of freedom: more general, but it would replace ADR-0975's limb and spine limits, its restore-before-solve bookkeeping and the rig's behaviour in one step. The passes keep each part's meaning and limits. Centre of mass from per-bone masses authored on the skeleton: no rig in Gamut carries them, and bone length is a usable stand-in for a humanoid. Balance on by default: it changes every existing reach, and a game that wants a character to lunge should not have to turn it off.
 
 **Consequences.** Far reaches close more of their gap by default (four passes of the previous work; at most 16). A rig can now lean into a reach while keeping its mass over its feet. What remains: the mass estimate ignores authored masses and props, balance moves only the hips (no stepping, no ankle strategy), hands' rotation targets still do not pull the body, and only two-bone limbs take part.
+
+### ADR-2501: Procedural content graphs
+
+**Status:** Accepted (2027-01-01).
+
+**Context.** The engine audit scores procedural content 1.5 of 4. Its gap is "No general PCG graph". The seeded city (ADR-0202) and the terrain generator (ADR-1353) each make one kind of thing from a fixed set of settings. A game that wants rocks on the flat parts of its terrain, bushes kept off its paths and grass only in patches has to write that placement in Luau or C++ each time. Unreal's PCG framework and Houdini's scatter networks solve this with a graph of point operations. KNOWN_LIMITATIONS' Procedural city row also said "Not a general PCG authoring graph".
+
+**Decision.**
+- `.vpcg` is a third domain of the graph document (`"domain": "procedural"`, `GraphDomain::Procedural`). It uses the same serialization, node model and validation entry point (`validate_graph`) as visual scripts and material graphs. A new pin type, `points`, is the only one that is linked. Numbers, vectors, booleans and text are literals on the node.
+- `graph::evaluate_procedural_graph` runs the graph on the CPU into `ProceduralPoint`s (position, normal, up, yaw, scale, density, seed, asset). It is not compiled to Luau or GLSL. There are 15 nodes:
+  - Sources: Grid (with jitter), Scatter, and Poisson Disc (Bridson's algorithm).
+  - Project to Surface: drops points onto a caller-given `SurfaceSampler`, usually a terrain. Points with no surface under them leave through `missed`.
+  - Filters, each with inside and outside outputs: Height, Slope, Noise (smooth value noise that also writes density), Random Keep and Box.
+  - Self Prune and Difference: keep points a radius apart, from each other or from another set.
+  - Merge, Transform (offset, yaw range, scale range, align to normal) and Set Asset.
+  - One Output node.
+- Randomness is per point. A point's seed is made from the graph seed, its source node and its index. Every choice hashes that seed with the deciding node's id. A point that survives a filter therefore keeps its yaw, scale and fate, and adding a filter upstream does not reshuffle what it lets through.
+- Validation: unknown nodes, links to pins that do not exist, links between non-point pins, several links into one input, loops, a missing or second Output node, and non-finite or out-of-range literals are errors. Nodes that do not reach the Output are warnings. Each node may make at most `kMaxProceduralPoints` (1,000,000) points. A Grid, Merge or Poisson Disc that would exceed that is an error before anything is allocated.
+- `procgen::spawn_procedural_points` turns the points into transient children of an entity, so they are not saved and are regenerated instead. The four built-in primitive names become MeshRenderer primitives. A `.vprefab` path becomes a prefab instance. Any other path becomes a MeshRenderer on that mesh asset. The caller's resolver and prefab loader look up the paths. Assets that do not resolve are counted and skipped.
+
+**Evidence.** `gamut_graph_tests` "pcg:" cases (8, Release GCC 15, 2-core Linux VM):
+- The library: unique `pcg.` types with tooltips, found through `find_node_desc`, and `points` link rules.
+- Grid centring and jitter bounds.
+- Poisson disc: no two points closer than the radius. 200 points on 40 x 30 m at radius 2, where hexagonal packing would fit 346. The result repeats for a seed, changes with it, and `max_points` caps it.
+- Project, Slope and Height on an analytic hill. Exactly the grid points within the 45 degree radius pass, at the surface height plus the offset, and the misses are the points off the hill.
+- Stability: after a Box Filter is inserted upstream of Random Keep and Transform, every surviving point has the same seed, yaw and scale as before, and every earlier point inside the box is still there.
+- Self Prune, Difference, Merge and Set Asset: no bush within 3 m of a tree. Noise splits 3,600 points with the density on the right side of the threshold, and over 85% of neighbours 1 m apart agree.
+- Errors for missing Output, a 4-million-point grid, bad counts and spacings, a huge Poisson area, loops, two Outputs and non-point links.
+- The starter graph round-trips byte for byte and runs.
+
+`gamut_procgen_tests` "pcg spawn:" covers the rotation (+Y onto up, yaw about it, upside down, bad input). It also spawns one graph of 16 cubes and 4 tree prefabs onto a 30 degree slope: all 20 are transient, stand on the slope along its normal, and carry the point's scale times the prefab's. Saving skips them, missing resolvers leave 4 unresolved, and the default primitive fills untagged points.
+
+**Alternatives considered.** Compiling procedural graphs to Luau like visual scripts: every operation here is a loop over many points, which is the slow case for the VM, and a script budget would cut generation short. Attributes on points as a general key-value table, as Unreal PCG has: more flexible, but every node would have to name which attribute it reads. A fixed point struct covers placement, and attributes can be added later without breaking files. A Studio-only feature: the evaluator is in `engine/graph` with no scene or GPU dependency so the CLI, tests and games can run it.
+
+**Consequences.** Games and tools can place content from a graph through the C++ API. Studio's graph editor does not yet create or open `.vpcg` files, there is no component that regenerates a graph's points when a scene loads, and Luau has no binding. Until then this is Experimental. Point sets have no per-point attributes beyond the fixed fields, and there are no spline, mesh-surface or volume samplers yet.

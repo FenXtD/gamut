@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Procedural graphs (Experimental, C++ API): `.vpcg` node graphs place content. Grid, Scatter and Poisson Disc make points; Project to Surface drops them on a terrain or any height sampler; Height, Slope, Noise, Random Keep and Box filters, Self Prune and Difference thin them; Transform and Set Asset give them yaw, scale and a prefab, mesh or primitive. Random choices are fixed per point, so editing one branch does not reshuffle the rest. `graph::evaluate_procedural_graph` runs a graph and `procgen::spawn_procedural_points` turns its points into transient entities (ADR-2501).
 - Animation: full-body IK is iterative and can balance. `FullBodyIK.iterations` (default 4) solves the hips, balance and spine together, re-measuring the shoulders after each spine lean. With the hips held to 5 cm a far hand target ends 1.0 cm away instead of 6.5 cm. `FullBodyIK.balance` (off by default) and `balance_margin` move the hips back so the centre of mass stays over the planted feet, and the spine leans further instead. `animation::balance_offset` is the pure solver behind it (ADR-2500).
 
 ## [0.5.0] - 2027-01-01

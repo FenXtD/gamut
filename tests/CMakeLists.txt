@@ -64,10 +64,12 @@ gamut_add_test(gamut_scene_tests
     DEPS GAMUT::Scene
     LABELS scene)
 
-# The node-graph document model alone: formats, pin rules, damaged files. No Luau, no GPU.
+# The node-graph document model alone: formats, pin rules, damaged files, and the procedural
+# graph evaluator (ADR-2501). No Luau, no GPU.
 gamut_add_test(gamut_graph_tests
     SOURCES
         graph/graph_format_tests.cpp
+        graph/procedural_graph_tests.cpp
     DEPS GAMUT::Graph
     LABELS graph)
 
@@ -1015,7 +1017,7 @@ gamut_add_test(gamut_traffic_tests
     LABELS traffic)
 
 gamut_add_test(gamut_procgen_tests
-    SOURCES procgen/city_tests.cpp procgen/tree_tests.cpp
+    SOURCES procgen/city_tests.cpp procgen/tree_tests.cpp procgen/pcg_tests.cpp
     DEPS GAMUT::Procgen GAMUT::Traffic GAMUT::Animation GAMUT::Physics GAMUT::Scene GAMUT::Core
     LABELS procgen)
 

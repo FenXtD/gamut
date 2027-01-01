@@ -34,12 +34,14 @@ namespace gamut::graph {
 
 // Vec2/Vec4 exist for material graphs (ADR-0062); in material graphs Number is a GLSL float and
 // Vector a vec3.
-enum class PinType : std::uint8_t { Exec, Any, Number, Bool, String, Vector, Entity, Vec2, Vec4 };
+// Points is a procedural graph's point set (ADR-2501).
+enum class PinType : std::uint8_t { Exec, Any, Number, Bool, String, Vector, Entity, Vec2, Vec4, Points };
 [[nodiscard]] std::string_view pin_type_name(PinType t) noexcept;
 [[nodiscard]] bool parse_pin_type(std::string_view name, PinType& out) noexcept;
-// What a graph compiles to: a Luau script module (.vgraph) or a surface shader (.vmatgraph,
-// ADR-0062). Both share this document model, serialization and the editor canvas.
-enum class GraphDomain : std::uint8_t { Script, Material };
+// What a graph compiles to: a Luau script module (.vgraph), a surface shader (.vmatgraph,
+// ADR-0062) or placed points (.vpcg, evaluated on the CPU, ADR-2501). All share this document
+// model, serialization and the editor canvas.
+enum class GraphDomain : std::uint8_t { Script, Material, Procedural };
 
 // Whether a link from an output of type `from` may feed an input of type `to`. In material
 // graphs every numeric type converts to every other (splat, truncate or pad).
@@ -119,7 +121,8 @@ struct GraphNode;
 // Every built-in node type, in palette order.
 [[nodiscard]] std::span<const NodeDesc> node_library();
 [[nodiscard]] std::span<const NodeDesc> node_library(GraphDomain domain);
-// Searches every domain (node types are unique across domains: material nodes start with "mat.").
+// Searches every domain (node types are unique across domains: material nodes start with "mat.",
+// procedural ones with "pcg.").
 [[nodiscard]] const NodeDesc* find_node_desc(std::string_view type);
 [[nodiscard]] const NodeDesc* find_node_desc(std::string_view type, GraphDomain domain);
 
@@ -178,7 +181,7 @@ struct ScriptGraph {
     // Version 2 adds functions, comment frames and breakpoints. Graphs that use none of them are
     // still written as version 1, so existing files do not change and older builds can open them.
     static constexpr std::uint32_t kVersion = 2;
-    GraphDomain domain{GraphDomain::Script}; // serialized as "domain": "material" when not a script
+    GraphDomain domain{GraphDomain::Script}; // serialized as "domain": "material" / "procedural" when not a script
     std::vector<GraphVariable> variables;
     std::vector<GraphNode> nodes;
     std::vector<GraphLink> links;
@@ -250,8 +253,8 @@ struct CompiledGraph {
 
 // Validates and compiles. Errors leave `source` empty; warnings (unreachable nodes) do not.
 [[nodiscard]] CompiledGraph compile_graph(const ScriptGraph& graph, const GraphCompileOptions& options = {});
-// Validation only (the diagnostics compile_graph would report; material graphs are validated by
-// validate_material_graph).
+// Validation only (the diagnostics compile_graph would report; material and procedural graphs are
+// validated by validate_material_graph and validate_procedural_graph).
 [[nodiscard]] std::vector<GraphDiagnostic> validate_graph(const ScriptGraph& graph);
 
 // The node pin a generated Luau local holds ("n12_entity" -> {12, "entity"}), for showing

@@ -402,6 +402,7 @@
         "animation",
         "core",
         "gameplay",
+        "graph",
         "physics",
         "scene",
         "traffic"

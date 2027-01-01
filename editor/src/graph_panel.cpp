@@ -53,6 +53,7 @@ ImU32 pin_color(PinType t) {
     case PinType::Entity: return IM_COL32(80, 170, 240, 255);
     case PinType::Vec2: return IM_COL32(110, 215, 215, 255);
     case PinType::Vec4: return IM_COL32(225, 140, 245, 255);
+    case PinType::Points: return IM_COL32(120, 230, 150, 255);
     case PinType::Any: break;
     }
     return IM_COL32(160, 160, 160, 255);
