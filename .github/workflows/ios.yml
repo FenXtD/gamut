@@ -4,6 +4,7 @@
 # and keep its screenshot. Hosted macOS runners are scarce (ADR-1473), so this runs on changes to
 # the iOS files, nightly, and by hand, not on every push.
 name: iOS
+# (iterating on the ios-port branch)
 
 on:
   push:
