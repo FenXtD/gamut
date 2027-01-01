@@ -72,7 +72,7 @@ private:
     fs::Path dir_, log_path_, marker_;
     int handler_fd_{-1};             // POSIX: socket to the handler
     std::int64_t handler_pid_{0};
-    void* handler_process_{nullptr}; // Windows: the handler's process handle
+    [[maybe_unused]] void* handler_process_{nullptr}; // Windows: the handler's process handle (unused elsewhere)
     bool minidumps_{false};
     std::shared_ptr<log::Sink> file_sink_, crumbs_;
     bool previous_unclean_{false};

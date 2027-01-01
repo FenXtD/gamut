@@ -87,7 +87,9 @@
         "zstd"
       ],
       "paths": [
-        "engine/core"
+        "engine/core",
+        "apps/crash_handler",
+        "tools/crash"
       ],
       "tests": [
         "tests/core"

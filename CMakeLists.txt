@@ -156,7 +156,7 @@ if(TARGET gamut_compute AND GAMUT_BUILD_TOOLS AND EXISTS ${PROJECT_SOURCE_DIR}/t
     add_subdirectory(tools/compute)
 endif()
 # Out-of-process crash handler (ADR-2620): started by crash::Session on desktop platforms.
-if(TARGET gamut_core AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT IOS)
+if(TARGET gamut_core AND NOT EMSCRIPTEN AND NOT ANDROID AND NOT IOS AND EXISTS ${PROJECT_SOURCE_DIR}/apps/crash_handler/CMakeLists.txt)
     add_subdirectory(apps/crash_handler)
 endif()
 if(GAMUT_ALL_MODULES AND GAMUT_WITH_GRAPHICS)
