@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Networking: a 30-minute real-socket soak runs four encrypted clients through a UDP proxy that adds delay, jitter, loss, reordering and duplicates, and checks published bounds on corrections, prediction error, memory and server time (`tools/net/soak.py`, `gamut_net_soak`, ctest `gamut_net_soak_short`; ADR-2617).
 - Networking: snapshots carry the client's own movement velocity (protocol 13), and the client corrects its prediction's velocity as well as its position, so a launch or push only the server knows about is followed after one acknowledgement instead of chased every frame (`ClientOptions::reconcile_velocity`, `PhysicsWorld::add_character_velocity`; ADR-2615).
 - Networking: each input frame carries the view the client's simulation produced (protocol 12), and the server applies it to FirstPersonMovement instead of turning again, so frames held for late input no longer drift a remote player's look (ADR-2614).
 - CI: the Studio collaboration protocol joins the sanitizer fuzz suite. tools/fuzz/collab_fuzz records a real session (joins, conflicting edits, a delete, presence, a permission change, a fragmented scene, leaves), then replays mutated copies of what the host and a client received into a fresh host or client, and mutates invite codes; the fuzz workflow now builds the collab module (ADR-2616).

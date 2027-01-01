@@ -1,0 +1,94 @@
+{
+  "soak": {
+    "seconds": 1800.0,
+    "clients": 4,
+    "frames": 107998,
+    "late_ms": 0.0,
+    "p50_prediction_error_m": 0.0076,
+    "velocity_corrections": 305,
+    "input_holds": 47,
+    "input_merges": 3,
+    "max_rtt_ms": 133.6,
+    "bounds": [
+      {
+        "name": "disconnected_frames",
+        "value": 0.0,
+        "limit": 0.0,
+        "ok": true
+      },
+      {
+        "name": "reconnects",
+        "value": 0.0,
+        "limit": 0.0,
+        "ok": true
+      },
+      {
+        "name": "corrections_per_client_s",
+        "value": 0.2437,
+        "limit": 1.0,
+        "ok": true
+      },
+      {
+        "name": "p99_prediction_error_m",
+        "value": 0.0097,
+        "limit": 0.25,
+        "ok": true
+      },
+      {
+        "name": "final_gap_m",
+        "value": 0.0087,
+        "limit": 0.05,
+        "ok": true
+      },
+      {
+        "name": "rss_growth_mb",
+        "value": 4.6133,
+        "limit": 64.0,
+        "ok": true
+      },
+      {
+        "name": "server_p99_ms",
+        "value": 1.5791,
+        "limit": 8.0,
+        "ok": true
+      },
+      {
+        "name": "violations",
+        "value": 0.0,
+        "limit": 0.0,
+        "ok": true
+      }
+    ],
+    "ok": true
+  },
+  "proxy": {
+    "seconds": 1804.089,
+    "clients": 4,
+    "conditions": {
+      "latency": 50.0,
+      "jitter": 10.0,
+      "loss": 0.02,
+      "reorder": 0.01,
+      "reorder_ms": 30.0,
+      "duplicate": 0.005,
+      "seed": 7
+    },
+    "to_server": {
+      "received": 453097,
+      "sent": 446439,
+      "dropped": 8953,
+      "reordered": 4460,
+      "duplicated": 2301,
+      "bytes": 94314854
+    },
+    "to_clients": {
+      "received": 238408,
+      "sent": 234809,
+      "dropped": 4762,
+      "reordered": 2336,
+      "duplicated": 1168,
+      "bytes": 27270384
+    }
+  },
+  "exit_code": 0
+}

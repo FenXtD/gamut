@@ -20923,3 +20923,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Fuzzing each decoder on raw bytes would reach the decoders but rarely a merge: a mutated Change almost never comes from a joined, permitted user. libFuzzer with coverage (ADR-2497) would need the collab module and its dependencies rebuilt with clang; the recorded streams already give structure, and a corpus can be added later. Fuzzing over real UDP would add encryption, which rejects any mutated packet before the protocol sees it.
 
 **Consequences.** The Fuzz workflow builds the collab module. Host tokens are random, so the recorded streams differ between runs in those bytes; a saved reproducer still replays exactly because `--replay` feeds the saved stream. What the fuzzer does not reach: encryption and the UDP transport, Studio's panel code, and the session wrapper's invite handshake.
+
+### ADR-2617: A 30-minute real-socket soak through an impairing UDP proxy
+
+**Status.** Accepted, 2027-01-01.
+
+**Context.** Backlog item X6 asked for network validation beyond loopback and the in-memory transport. Every earlier impairment test used `with_conditions` inside the process, so the real ENet sockets, the Noise handshake and the operating system's UDP path were never exercised under delay, loss or reordering, and `tc netem` needs root, which CI machines and the build sandbox do not give.
+
+**Decision.** `tools/net/udp_proxy.py` is a user-space UDP proxy with one upstream socket per client that delays (latency plus jitter), drops, reorders and duplicates datagrams from a seeded generator and writes its counters as JSON. `tests/net/net_soak.cpp` builds `gamut_net_soak`: a dedicated server and N clients over ENet with Noise encryption in one process, stepped in real time at 60 Hz with fixed frames (ADR-2613), each client walking a FirstPersonMovement character on a 400 m floor with changing input and look. `tools/net/soak.py` runs both and checks published bounds: no disconnected frames, reconnects or protocol violations; at most 1 position correction per client per second; p99 prediction error at most 0.25 m; final client-server gap at most 0.05 m; resident memory growth at most 64 MB; server frame p99 at most 8 ms. The exit code is 0 when all hold, 1 when a bound fails and 2 on a setup error. A 45-second run is the ctest `gamut_net_soak_short` (Linux, not under sanitizers); the 30-minute run is a command in [NETWORKING.md](NETWORKING.md).
+
+**Evidence.** 30 minutes, four clients, 50 ms each way, 10 ms jitter, 2 % loss, 1 % reorder by 30 ms, 0.5 % duplicates, Debug, 2-core sandbox: 107,998 frames, 0 disconnects, 0.244 corrections per client per second, p99 error 0.0097 m, final gap 0.0087 m, 4.6 MB memory growth, server p99 1.58 ms, 133.6 ms highest RTT; the proxy dropped 8,953 of 453,097 datagrams to the server and 4,762 of 238,408 to clients ([perf/net_soak_30min.json](perf/net_soak_30min.json)).
+
+**Alternatives considered.** Only in-process `with_conditions`: it skips the sockets, the encryption and the kernel path. `tc netem`: the standard tool, but it needs root and a network namespace. A C++ proxy: faster, but Python is enough for four clients and easier to change.
+
+**Consequences.** X6 is done. The proxy runs on one machine over loopback, so real WAN effects (bursty loss, path MTU, NAT rebinding) are not covered, and the soak covers movement only, not spawns, interest management or lag-compensated hits.

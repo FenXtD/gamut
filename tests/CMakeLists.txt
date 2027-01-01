@@ -949,6 +949,23 @@ gamut_add_test(gamut_net_tests
     DEPS GAMUT::Net GAMUT::Script GAMUT::Physics GAMUT::World gamut_noise_c
     LABELS net)
 
+# Real-socket network soak (ADR-2617): its own main, run through tools/net/soak.py, which puts
+# tools/net/udp_proxy.py in front of it. CI runs a 45-second variant; the 30-minute run is manual.
+if(TARGET gamut_net AND TARGET gamut_script AND TARGET gamut_physics)
+    add_executable(gamut_net_soak net/net_soak.cpp)
+    target_link_libraries(gamut_net_soak PRIVATE GAMUT::Net GAMUT::Script GAMUT::Physics GAMUT::Gameplay)
+    gamut_configure_target(gamut_net_soak)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    # Real time at 60 Hz: Linux only (Windows sleeps in 15 ms steps) and not under sanitizers,
+    # whose slowdown would be measured as network error.
+    if(Python3_Interpreter_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT GAMUT_SANITIZE)
+        add_test(NAME gamut_net_soak_short
+                 COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/net/soak.py --soak $<TARGET_FILE:gamut_net_soak>
+                         --minutes 0.75 --interval 15)
+        set_tests_properties(gamut_net_soak_short PROPERTIES LABELS "net;soak" TIMEOUT 180 RUN_SERIAL TRUE)
+    endif()
+endif()
+
 # Studio collaboration sessions (ADR-2607); the protocol header is internal to the module.
 gamut_add_test(gamut_collab_tests
     SOURCES collab/collab_tests.cpp collab/session_tests.cpp

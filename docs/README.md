@@ -43,6 +43,7 @@ New here? Read [Getting started](GETTING_STARTED.md), then follow [the journey](
 | Page | What it covers |
 |---|---|
 | [Web](WEB.md) | The WebAssembly and WebGL 2 export |
+| [Networking](NETWORKING.md) | Sessions, prediction, reconciliation and the real-socket soak bounds |
 | [Diagnostics](DIAGNOSTICS.md) | Crash reports and problem bundles |
 | [Remote compute](REMOTE_COMPUTE.md) | Running GPU jobs on Kaggle |
 | [Hardware validation](HARDWARE_VALIDATION.md) | Results on real GPUs |
