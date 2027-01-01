@@ -164,7 +164,7 @@ TEST_CASE("the template and editor scripts analyse without errors or false warni
         ++files;
     };
     // The scripts every project template writes (the demo games live in gamut-demo-projects, ADR-1435).
-    for (const project::TemplateInfo& t : project::templates())
+    for (const project::TemplateInfo& t : project::all_templates())
         for (const project::TemplateFile& f : project::template_files(t.id))
             if (sfs::path(f.path).extension() == ".luau") check(t.id + "/" + f.path, f.content);
     const sfs::path root = sfs::path(GAMUT_SOURCE_DIR) / "editor/assets";

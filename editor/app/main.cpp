@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     cli::Parser args("gamut_editor", "Gamut Editor");
     args.positional("project", "project folder to open")
         .option("new", "create a project in this folder, then open it")
-        .option("template", "template for --new (3d, 2d, empty, empty2d, nocode, nocode3d, horror, firstperson, bodycam, simulation, multiplayer)", "3d")
+        .option("template", "template for --new (empty or empty2d)", "empty")
         .option("name", "project name for --new (default: folder name)")
         .option("frames", "exit after N frames (0 = run until closed)", "0")
         .option("screenshot", "write the last frame to this PNG")

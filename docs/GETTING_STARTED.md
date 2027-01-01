@@ -66,7 +66,7 @@ Run one suite or one case: `./build/dev/bin/gamut_physics_tests -tc="*character*
 ~~~bash
 B=build/dev/bin
 $B/gamut templates                          # empty2d, empty, nocode, nocode3d, firstperson, horror, bodycam, 2d, 3d, simulation, multiplayer
-$B/gamut new MyGame --template 3d           # MyGame/gamut.project, scenes/, assets/
+$B/gamut new MyGame                       # MyGame/gamut.project, scenes/, assets/ (empty 3D scene)
 $B/gamut run MyGame                         # play it in a window
 $B/gamut check MyGame                       # validate scenes, scripts, shaders, trees, sequences
 $B/gamut simulate MyGame --frames 600 --hold D   # headless: gameplay + scripts, no GPU

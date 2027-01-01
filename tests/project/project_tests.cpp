@@ -79,7 +79,7 @@ TEST_CASE("gameplay: fixed and variable phases, built-in behaviours") {
 
 TEST_CASE("project: create from every template, reopen, sandboxing") {
     project::register_components();
-    for (const auto& tpl : project::templates()) {
+    for (const auto& tpl : project::all_templates()) {
         CAPTURE(tpl.id);
         const auto dir = temp_dir("proj");
         auto p = project::Project::create(dir, "My Game", tpl.id);

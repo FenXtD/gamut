@@ -52,7 +52,7 @@ Then make a project and open it:
 
 ```bash
 B=build/release/bin
-$B/gamut new MyGame --template 3d   # `gamut templates` lists the others
+$B/gamut new MyGame                 # empty 3D scene; --template empty2d for 2D
 $B/gamut run MyGame                 # play it in a window
 $B/gamut_editor MyGame              # open it in Gamut Studio
 $B/gamut export MyGame --out dist   # a player build for this platform

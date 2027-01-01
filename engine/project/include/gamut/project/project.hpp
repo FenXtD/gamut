@@ -150,6 +150,7 @@ struct TemplateInfo {
     std::string display_name;
     std::string description;
     bool characters{false}; // has a player character: TemplateOptions::character applies
+    bool listed{true};      // offered to users; false: an internal test fixture (ADR-2506)
 };
 
 // Choices made when creating a project from a template.
@@ -161,7 +162,14 @@ struct TemplateOptions {
     std::string helmet{"auto"};
 };
 
+// The templates offered to users (New Project, `gamut new`, `gamut templates`): Empty 3D and
+// Empty 2D since ADR-2506.
 [[nodiscard]] const std::vector<TemplateInfo>& templates();
+// Any template by id, including the unlisted sample scenes kept as test fixtures (ADR-2506);
+// null when unknown. Project::create accepts every id this finds.
+[[nodiscard]] const TemplateInfo* find_template(std::string_view id);
+// Every template, listed or not (tests that cover them all).
+[[nodiscard]] const std::vector<TemplateInfo>& all_templates();
 // Fills `scene` with the template's starter content (cleared first).
 [[nodiscard]] Status build_template_scene(std::string_view template_id, scene::Scene& scene,
                                           const TemplateOptions& options = {});

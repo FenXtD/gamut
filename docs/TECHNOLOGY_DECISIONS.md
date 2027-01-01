@@ -20264,3 +20264,17 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 **Alternatives considered.** Passing spline entities as point inputs (Unreal's Get Spline Data) would let graphs link splines like points, but the graph links only point pins, and naming the entity matches how Studio authors other references. Sampling the curve analytically instead of the flattened path would be exact, but the 24-samples-per-segment path is within centimetres for level-scale splines and is the same path followers use. Distance in 3D was rejected because a road on a slope would clear a thinner corridor uphill.
 
 **Consequences.** Scatter can line, avoid or fill splines and follows them when they are edited. Any spline edit rebuilds every spline-reading graph in the scene rather than only the ones that read that spline, and a rebuild still replaces every point.
+
+### ADR-2506: New projects start empty; sample templates become internal test fixtures
+
+**Status.** Accepted (2027-01-01).
+
+**Context.** New Project offered eleven templates (3D, 2D, Empty 3D, Empty 2D, No-Code Platformer, No-Code 3D Adventure, Horror, First Person, Bodycam, Simulation, Multiplayer) with preview pictures and filter chips. The maintainer asked to remove them: they overlap the finished sample games on the Samples page, each one is a scene to keep working across engine changes, and their previews add about a megabyte to Studio. The same template scenes are also the fixtures for roughly 350 calls in about 30 Studio, export, performance, fuzz and CLI tests.
+
+**Decision.** `project::TemplateInfo` gains `listed`. Only `empty` and `empty2d` are listed: `project::templates()` returns those, and New Project, `gamut templates` and the help of `gamut new` and `gamut_editor --template` show only them. `empty` is the default for `gamut new` and `gamut_editor --new`. `project::find_template()` and `project::all_templates()` still see every template, so `Project::create` accepts the old ids and tests keep their fixtures. The New Project filter chips, the preview pictures (`editor/data/template_previews`) and their embed step are removed; the Learn page's lessons keep using the hidden `2d` and `3d` scenes.
+
+**Evidence.** `tests/cli/cli_smoke.cmake` checks that `gamut templates` lists `empty` and `empty2d` and none of the sample templates. Project, analysis and fuzz tests that create every template loop over `project::all_templates()`, so the hidden scenes stay covered.
+
+**Alternatives considered.** Deleting the template code would remove the fixtures under about 350 test calls; rewriting them to build scenes by hand would be a large change with no user-visible benefit. Keeping a reduced set (3D and 2D starters) would still advertise scenes that the samples already cover.
+
+**Consequences.** New users start from an empty scene or open a sample. Some tutorial chapters in `docs/journey` still run `gamut new --template nocode` or `multiplayer`; those commands keep working because the ids are still accepted. Removing the fixtures for good needs the tests moved to the sample projects or to scenes built in code.

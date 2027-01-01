@@ -378,7 +378,7 @@ json::Value load_json_file(std::string_view relative) {
 std::vector<json::Value> scene_seeds() {
     project::register_components();
     std::vector<json::Value> out;
-    for (const auto& t : project::templates()) {
+    for (const auto& t : project::all_templates()) {
         scene::Scene s;
         if (project::build_template_scene(t.id, s).ok()) out.push_back(s.save());
     }
@@ -388,7 +388,7 @@ std::vector<json::Value> scene_seeds() {
 }
 
 std::string text_of_template_file(std::string_view suffix) {
-    for (const auto& t : project::templates())
+    for (const auto& t : project::all_templates())
         for (const auto& f : project::template_files(t.id))
             if (f.path.size() >= suffix.size() && f.path.compare(f.path.size() - suffix.size(), suffix.size(), suffix) == 0)
                 return f.content;

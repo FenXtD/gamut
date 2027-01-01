@@ -130,7 +130,7 @@ constexpr const char* kUsage =
     "usage: gamut <command> [options]\n"
     "\n"
     "commands:\n"
-    "  new <folder> [--template 3d|2d|empty|empty2d|nocode|...] [--name NAME] [--character mannequin_m|none]\n"
+    "  new <folder> [--template empty|empty2d] [--name NAME] [--character mannequin_m|none]\n"
     "      [--helmet auto|on|off]                                 ...the player's head: helmet or bare\n"
     "  templates                                                  list project templates\n"
     "  info <project>                                             show project settings, scenes, assets\n"
@@ -219,7 +219,7 @@ bool wants_help(const std::vector<std::string>& a) {
 int cmd_new(const std::vector<std::string>& a) {
     cli::Parser p("gamut new", "Create a project from a template");
     p.positional("folder", "new project folder", true)
-        .option("template", "3d, 2d, empty, empty2d, nocode, nocode3d, horror, firstperson, bodycam, simulation or multiplayer", "3d")
+        .option("template", "empty (3D) or empty2d", "empty")
         .option("name", "project name (default: folder name)")
         .option("character", "starter character for 3d/multiplayer: mannequin_m or none", "mannequin_m")
         .option("helmet", "player character's head: auto (the character's own default), on or off", "auto")

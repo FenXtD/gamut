@@ -29,16 +29,6 @@
 namespace gamut::editor {
 
 namespace embedded {
-// Generated from editor/data/template_previews/<id>.jpg (editor/CMakeLists.txt).
-std::span<const std::uint8_t> kPreview_3d();
-std::span<const std::uint8_t> kPreview_2d();
-std::span<const std::uint8_t> kPreview_nocode();
-std::span<const std::uint8_t> kPreview_nocode3d();
-std::span<const std::uint8_t> kPreview_simulation();
-std::span<const std::uint8_t> kPreview_multiplayer();
-std::span<const std::uint8_t> kPreview_horror();
-std::span<const std::uint8_t> kPreview_firstperson();
-std::span<const std::uint8_t> kPreview_bodycam();
 // Generated from editor/data/brand/gamut_mark.png.
 std::span<const std::uint8_t> kBrandMark();
 } // namespace embedded
@@ -49,9 +39,8 @@ namespace tk = ui::tokens;
 namespace {
 
 // Filter categories on the New Project page.
-enum TemplateKind : unsigned { k2D = 1u, k3D = 2u, kNoCode = 8u, kFirstPerson = 16u };
-constexpr const char* kTemplateFilters[] = {"All", "2D", "3D", "First person", "No code"};
-constexpr unsigned kTemplateFilterBits[] = {~0u, k2D, k3D, kFirstPerson, kNoCode};
+// New Project offers Empty 3D and Empty 2D only (ADR-2506).
+enum TemplateKind : unsigned { k2D = 1u, k3D = 2u };
 
 struct TemplateLook {
     kit::Icon icon;
@@ -61,49 +50,11 @@ struct TemplateLook {
 };
 
 std::span<const std::uint8_t> template_preview_bytes(std::string_view id) {
-    if (id == "3d") return embedded::kPreview_3d();
-    if (id == "2d") return embedded::kPreview_2d();
-    if (id == "nocode") return embedded::kPreview_nocode();
-    if (id == "nocode3d") return embedded::kPreview_nocode3d();
-    if (id == "simulation") return embedded::kPreview_simulation();
-    if (id == "multiplayer") return embedded::kPreview_multiplayer();
-    if (id == "horror") return embedded::kPreview_horror();
-    if (id == "firstperson") return embedded::kPreview_firstperson();
-    if (id == "bodycam") return embedded::kPreview_bodycam();
     if (id == "brand_mark") return embedded::kBrandMark(); // the brand mark, drawn in the sidebar
     return {};
 }
 
 TemplateLook template_look(std::string_view id) {
-    if (id == "3d")
-        return {kit::Icon::Cube, "Walk Mannequin M through a lit 3D level with physics, a companion and a follow camera.",
-                "3D  -  Character  -  Physics", k3D};
-    if (id == "2d")
-        return {kit::Icon::Sprite, "Run and jump through a side-scrolling platformer with coins, music and sound.",
-                "2D  -  Platformer  -  Physics", k2D};
-    if (id == "nocode")
-        return {kit::Icon::Sprite, "Build a whole platformer level from ready-made behaviours, with no code at all.",
-                "2D  -  No code  -  Beginner", k2D | kNoCode};
-    if (id == "nocode3d")
-        return {kit::Icon::Cube, "Jump across lava, collect coins and beat a robot in 3D, all from behaviours and no code.",
-                "3D  -  No code  -  Beginner", k3D | kNoCode};
-    if (id == "horror")
-        return {kit::Icon::Cube, "Creep down a dark hallway with a dying flashlight, find the key and get out. No code.",
-                "3D  -  Horror  -  First person", k3D | kFirstPerson | kNoCode};
-    if (id == "firstperson")
-        return {kit::Icon::Cube, "Walk and look with the mouse, climb ledges and collect coins: the simplest first-person start.",
-                "3D  -  First person  -  Beginner", k3D | kFirstPerson | kNoCode};
-    if (id == "bodycam")
-        return {kit::Icon::Cube, "A rainy night through a grainy, wide-angle body camera: search a warehouse yard. No code.",
-                "3D  -  Realistic  -  First person", k3D | kFirstPerson | kNoCode};
-    if (id == "simulation")
-        return {kit::Icon::Particles,
-                "Hundreds of animated objects and an orbiting camera: a base for visual or data-heavy work.",
-                "3D  -  Systems  -  Camera", k3D};
-    if (id == "multiplayer")
-        return {kit::Icon::Network,
-                "Collect coins in an arena you can host and join over the network, or play offline.",
-                "3D  -  Online  -  Character", k3D};
     if (id == "empty2d") // ADR-0490: the start of the website's 2D video course
         return {kit::Icon::Sprite, "An orthographic camera and nothing else: build a 2D game yourself, from zero.",
                 "2D  -  Empty  -  From scratch", k2D};
@@ -657,8 +608,7 @@ void Editor::release_template_previews() {
 
 void Editor::draw_launcher_new() {
     kit::heading("Create a new project", tk::kTypeTitle);
-    kit::subtitle("Pick a starting point. Each one is a small game that runs the moment it opens, and you can change "
-                  "everything.");
+    kit::subtitle("Start from an empty 3D or 2D scene. To start from a finished game, open one from the Samples page.");
     // First-timers see the guided lessons from here too, not only from the Learn page (ADR-0413).
     ImGui::TextColored(tk::kTextMuted, "First time making a game?");
     ImGui::SameLine();
@@ -668,23 +618,7 @@ void Editor::draw_launcher_new() {
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, tk::kSpace3));
 
-    // Filter: All, 2D, 3D, First person, No code.
-    for (int f = 0; f < static_cast<int>(std::size(kTemplateFilters)); ++f) {
-        if (f > 0) ImGui::SameLine(0, tk::kSpace2);
-        const bool on = template_filter_ == f;
-        ImGui::PushStyleColor(ImGuiCol_Button, on ? tk::kAccentSubtle : tk::kSurfaceRaised);
-        ImGui::PushStyleColor(ImGuiCol_Text, on ? tk::kAccentHover : tk::kTextMuted);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 999.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(tk::kSpace5, tk::kSpace2 + 1));
-        if (ImGui::Button(kTemplateFilters[f])) template_filter_ = f;
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor(2);
-    }
-    ImGui::Dummy(ImVec2(0, tk::kSpace4));
-
     const auto& tpls = project::templates();
-    const unsigned want = kTemplateFilterBits[std::clamp(template_filter_, 0, static_cast<int>(std::size(kTemplateFilters)) - 1)];
-    const auto visible = [&](const project::TemplateInfo& t) { return (template_look(t.id).kinds & want) != 0; };
 
     // Wide windows: cards on the left, the chosen template and the form on the right (as the
     // Unity Hub and Godot's project manager do). Narrow windows stack them.
@@ -705,7 +639,6 @@ void Editor::draw_launcher_new() {
     const project::TemplateInfo* chosen = nullptr;
     for (const auto& t : tpls) {
         if (t.id == new_template_) chosen = &t;
-        if (!visible(t)) continue;
         const TemplateLook look = template_look(t.id);
         if (col > 0) ImGui::SameLine(0, gap);
         const TemplatePreview* pv = template_preview(t.id);

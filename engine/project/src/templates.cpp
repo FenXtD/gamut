@@ -2773,8 +2773,11 @@ void build_bodycam(Scene& s) {
 
 } // namespace
 
-const std::vector<TemplateInfo>& templates() {
-    static const std::vector<TemplateInfo> list = {
+// Every template. Only Empty 3D and Empty 2D are listed: the sample scenes are kept as test
+// fixtures for Studio, export and performance tests, and are not offered to users (ADR-2506).
+const std::vector<TemplateInfo>& all_templates() {
+    static const std::vector<TemplateInfo> list = [] {
+        std::vector<TemplateInfo> out = {
         {"3d", "3D Scene", "A Mannequin M starter character you walk with WASD/arrow keys, jump with Space and interact with E (Luau + CharacterController) that climbs steps, swings a hinged gate and shoves a stack of physics crates with positional impact sounds, a half-size Mannequin M companion that follows you over an automatic navmesh, a follow camera, sun shadows, PBR primitives and a point light.", true},
         {"2d", "2D Game", "A playable platformer on Box2D physics with music and sound effects: a CharacterController2D you run with A/D or arrows and jump with Space, a one-way ledge you jump through and drop off with S/Down, a lantern swinging on a joint and coins to collect. Gameplay is in Luau scripts."},
         {"nocode", "No-Code Platformer",
@@ -2798,7 +2801,26 @@ const std::vector<TemplateInfo>& templates() {
         {"multiplayer", "Multiplayer Arena",
          "A networked coin-collecting arena: host it with `gamut serve` and join with `gamut run --connect` (or play it offline). Each client gets its own predicted Mannequin M character from the player template, coins and scores are replicated server state, and the HUD shows the session status and scoreboard.", true},
     };
+        for (TemplateInfo& t : out) t.listed = t.id == "empty" || t.id == "empty2d";
+        return out;
+    }();
     return list;
+}
+
+const std::vector<TemplateInfo>& templates() {
+    static const std::vector<TemplateInfo> listed = [] {
+        std::vector<TemplateInfo> out;
+        for (const TemplateInfo& t : all_templates())
+            if (t.listed) out.push_back(t);
+        return out;
+    }();
+    return listed;
+}
+
+const TemplateInfo* find_template(std::string_view id) {
+    const auto& list = all_templates();
+    const auto it = std::find_if(list.begin(), list.end(), [&](const TemplateInfo& t) { return t.id == id; });
+    return it == list.end() ? nullptr : &*it;
 }
 
 std::vector<TemplateFile> template_files(std::string_view id, const TemplateOptions& options) {

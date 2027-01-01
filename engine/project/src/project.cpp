@@ -411,9 +411,7 @@ bool Project::is_project_dir(const fs::Path& directory) {
 
 Result<Project> Project::create(const fs::Path& directory, std::string_view name, std::string_view template_id,
                                 const TemplateOptions& options) {
-    const auto& list = templates();
-    const auto it = std::find_if(list.begin(), list.end(), [&](const TemplateInfo& t) { return t.id == template_id; });
-    if (it == list.end()) return make_error(ErrorCode::InvalidArgument, "unknown template '" + std::string(template_id) + "'");
+    if (!find_template(template_id)) return make_error(ErrorCode::InvalidArgument, "unknown template '" + std::string(template_id) + "'");
     if (options.character != kNoCharacter && !find_starter_character(options.character))
         return make_error(ErrorCode::InvalidArgument, "unknown starter character '" + options.character + "' (mannequin_m or none)");
     if (name.empty()) return make_error(ErrorCode::InvalidArgument, "project name must not be empty");

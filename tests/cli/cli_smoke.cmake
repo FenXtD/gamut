@@ -36,11 +36,15 @@ if(NOT LAST_OUTPUT MATCHES "Gamut [0-9]+\\.[0-9]+")
     message(FATAL_ERROR "unexpected version output: ${LAST_OUTPUT}")
 endif()
 run_ok("${GAMUT_CLI}" templates)
-foreach(t 3d 2d simulation multiplayer)
+# Only the empty starters are offered (ADR-2506); the sample scenes stay as unlisted fixtures.
+foreach(t "empty " empty2d)
     if(NOT LAST_OUTPUT MATCHES "${t}")
         message(FATAL_ERROR "template ${t} missing from: ${LAST_OUTPUT}")
     endif()
 endforeach()
+if(LAST_OUTPUT MATCHES "multiplayer|nocode|Horror")
+    message(FATAL_ERROR "sample templates are still listed: ${LAST_OUTPUT}")
+endif()
 
 # Unknown commands and missing projects must fail.
 execute_process(COMMAND "${GAMUT_CLI}" no-such-command RESULT_VARIABLE rc OUTPUT_QUIET ERROR_QUIET)

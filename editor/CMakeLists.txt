@@ -126,26 +126,12 @@ if(MSVC)
     set_source_files_properties(src/editor.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
 endif()
 
-# Template preview pictures for the New Project page (captured with `gamut run --screenshot`,
-# see editor/data/template_previews/README.md), embedded like the starter characters (ADR-0069).
+# Embedded pictures: hex arrays on MSVC, incbin elsewhere (ADR-0069).
 if(MSVC)
     set(_gamut_preview_mode hex)
 else()
     set(_gamut_preview_mode incbin)
 endif()
-set(_gamut_previews ${CMAKE_CURRENT_SOURCE_DIR}/data/template_previews)
-foreach(_t 3d 2d nocode nocode3d simulation multiplayer horror firstperson bodycam)
-    set(_out ${CMAKE_CURRENT_BINARY_DIR}/generated/template_preview_${_t}.cpp)
-    add_custom_command(OUTPUT ${_out}
-        COMMAND ${CMAKE_COMMAND} -DINPUT=${_gamut_previews}/${_t}.jpg -DOUTPUT=${_out}
-                -DSYMBOL=kPreview_${_t} -DNAMESPACE=gamut::editor::embedded -DMODE=${_gamut_preview_mode}
-                -P ${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake
-        DEPENDS ${_gamut_previews}/${_t}.jpg ${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake
-        COMMENT "Embedding template preview ${_t}.jpg"
-        VERBATIM)
-    set_source_files_properties(${_out} PROPERTIES OBJECT_DEPENDS ${_gamut_previews}/${_t}.jpg)
-    target_sources(gamut_editor_core PRIVATE ${_out})
-endforeach()
 # The mark beside the wordmark on the start screen (written by tools/brand/build.py).
 set(_gamut_brand_mark ${CMAKE_CURRENT_SOURCE_DIR}/data/brand/gamut_mark.png)
 set(_out ${CMAKE_CURRENT_BINARY_DIR}/generated/brand_mark.cpp)

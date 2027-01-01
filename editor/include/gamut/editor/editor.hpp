@@ -2841,7 +2841,6 @@ public:
     // person, 4 No code).
     [[nodiscard]] const std::string& new_project_template() const noexcept { return new_template_; }
     void set_new_project_template(std::string id) { new_template_ = std::move(id); }
-    void set_new_project_filter(int filter) noexcept { template_filter_ = filter; }
 
     // ---- workspace ----
     // Experience level (ADR-0451); saved with the preferences.
@@ -4551,7 +4550,7 @@ private:
     // launcher state
     std::string new_name_{"My Game"};
     std::string new_location_;
-    std::string new_template_{"3d"};
+    std::string new_template_{"empty"};
     std::string new_character_{project::kDefaultCharacter}; // starter character for templates with one
     std::string open_path_;
     std::string launcher_error_;
@@ -4565,7 +4564,6 @@ private:
         bool failed{false};
     };
     std::map<std::string, TemplatePreview, std::less<>> template_previews_; // by template id
-    int template_filter_{0}; // New Project filter: 0 all, then 2D, 3D, First person, No code
     const TemplatePreview* template_preview(const std::string& id);
     void release_template_previews();
     void draw_launcher_template_details(const project::TemplateInfo& t);
