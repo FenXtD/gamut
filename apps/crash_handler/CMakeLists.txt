@@ -6,3 +6,6 @@ target_include_directories(gamut_crash_handler PRIVATE ${PROJECT_SOURCE_DIR}/eng
 target_compile_features(gamut_crash_handler PRIVATE cxx_std_20)
 gamut_configure_target(gamut_crash_handler)
 set_target_properties(gamut_crash_handler PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
+if(WIN32)
+    target_link_libraries(gamut_crash_handler PRIVATE dbghelp shell32)
+endif()

@@ -18,6 +18,7 @@
 #include <ctime>
 #include <exception>
 #include <filesystem>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -395,9 +396,41 @@ const char* safe_cpp_exception_reason(const EXCEPTION_RECORD& r) {
 #endif
 }
 
+// The out-of-process handler (ADR-2620): shared block, events and its process.
+protocol::Shared* g_win_shared = nullptr;
+HANDLE g_win_request = nullptr, g_win_done = nullptr, g_win_handler = nullptr;
+
+// Asks the handler to write a minidump with MiniDumpWriteDump and waits up to 30 s.
+void request_minidump(EXCEPTION_POINTERS* ep, DWORD code) {
+    protocol::Shared* sh = g_win_shared;
+    if (!sh || !g_win_request || !g_win_done || !g_win_handler) return;
+    protocol::Request r;
+    r.pid = static_cast<std::uint64_t>(GetCurrentProcessId());
+    r.tid = static_cast<std::uint64_t>(GetCurrentThreadId());
+    r.code = static_cast<std::int32_t>(code);
+    r.fault_address = ep && ep->ExceptionRecord ? reinterpret_cast<std::uint64_t>(ep->ExceptionRecord->ExceptionAddress) : 0;
+    r.context_address = reinterpret_cast<std::uint64_t>(ep);
+    r.unix_time = static_cast<std::int64_t>(std::time(nullptr));
+    sh->request = r;
+    sh->reply = {};
+    sh->reply.status = -1;
+    SetEvent(g_win_request);
+    HANDLE wait[2] = {g_win_done, g_win_handler};
+    if (WaitForMultipleObjects(2, wait, FALSE, 30000) != WAIT_OBJECT_0 || sh->reply.status != 0) return;
+    Out name{g_dump_name, sizeof g_dump_name};
+    name.put("crash-");
+    name.dec(static_cast<std::uint64_t>(r.unix_time));
+    name.put("-");
+    name.dec(r.pid);
+    name.put("-");
+    name.put(g_app);
+    name.put(".dmp");
+}
+
 LONG WINAPI gamut_unhandled_exception(EXCEPTION_POINTERS* ep) {
     if (g_in_fatal.exchange(true)) return EXCEPTION_EXECUTE_HANDLER;
     const DWORD code = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
+    request_minidump(ep, code);
     const char* cpp = code == kMsvcCppException ? safe_cpp_exception_reason(*ep->ExceptionRecord) : nullptr;
     const char* reason = cpp                                       ? cpp
                          : code == kMsvcCppException               ? "unhandled exception"
@@ -820,8 +853,65 @@ void Session::start_handler([[maybe_unused]] const Options& options, [[maybe_unu
     }
     handler_fd_ = sv[0];
     handler_pid_ = child;
+    minidumps_ = true;
     g_handler_fd.store(sv[0]);
     GAMUT_LOG_INFO("diagnostics", "out-of-process crash handler running (pid {})", static_cast<long long>(child));
+#elif defined(_WIN32)
+    if (g_win_shared) return; // one handler per process
+    fs::Path exe = options.handler;
+    if (exe.empty()) {
+        if (const char* env = std::getenv("GAMUT_CRASH_HANDLER"); env && *env) exe = env;
+        else if (g_exe[0]) exe = fs::Path(g_exe).parent_path() / "gamut_crash_handler.exe";
+    }
+    std::error_code ec;
+    if (exe.empty() || !sfs::is_regular_file(exe, ec)) {
+        GAMUT_LOG_INFO("diagnostics", "no crash handler executable{}{}; crash reports without minidumps",
+                       exe.empty() ? "" : " at ", exe.string());
+        return;
+    }
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE}; // inherited by the handler
+    HANDLE request = CreateEventW(&sa, FALSE, FALSE, nullptr);
+    HANDLE done = CreateEventW(&sa, FALSE, FALSE, nullptr);
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(protocol::Shared), nullptr);
+    HANDLE self = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, 0, TRUE, DUPLICATE_SAME_ACCESS);
+    void* view = mapping ? MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(protocol::Shared)) : nullptr;
+    const auto fail = [&](const char* what) {
+        if (view) UnmapViewOfFile(view);
+        for (HANDLE h : {request, done, mapping, self})
+            if (h) CloseHandle(h);
+        GAMUT_LOG_WARN("diagnostics", "crash handler {}: {}; crash reports without minidumps", exe.string(), what);
+    };
+    if (!request || !done || !view || !self) return fail("cannot create the shared state");
+    new (view) protocol::Shared{};
+    const auto handle = [](HANDLE h) { return std::to_wstring(reinterpret_cast<std::uintptr_t>(h)); };
+    std::wstring cmd = L"\"" + exe.wstring() + L"\" --pid " + std::to_wstring(GetCurrentProcessId()) + L" --dir \"" +
+                       (dir_ / "crashes").wstring() + L"\" --app " + fs::Path(app).wstring() + L" --keep " +
+                       std::to_wstring(std::max<std::size_t>(options.keep_crashes, 1)) + L" --process " + handle(self) +
+                       L" --request " + handle(request) + L" --done " + handle(done) + L" --shared " + handle(mapping);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    const BOOL ok = CreateProcessW(exe.wstring().c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(self); // the handler has its own copy
+    self = nullptr;
+    if (!ok) return fail("cannot start it");
+    CloseHandle(pi.hThread);
+    HANDLE wait[2] = {done, pi.hProcess};
+    if (WaitForMultipleObjects(2, wait, FALSE, 5000) != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hProcess);
+        return fail("it did not start");
+    }
+    CloseHandle(mapping); // the view stays valid
+    g_win_request = request;
+    g_win_done = done;
+    g_win_handler = pi.hProcess;
+    g_win_shared = static_cast<protocol::Shared*>(view);
+    handler_process_ = pi.hProcess;
+    handler_pid_ = static_cast<std::int64_t>(pi.dwProcessId);
+    minidumps_ = true;
+    GAMUT_LOG_INFO("diagnostics", "out-of-process crash handler running (pid {})", static_cast<long long>(pi.dwProcessId));
 #endif
 }
 
@@ -831,6 +921,21 @@ Session::~Session() {
         g_handler_fd.store(-1);
         ::close(handler_fd_); // the handler exits on end of file
         ::waitpid(static_cast<pid_t>(handler_pid_), nullptr, 0);
+    }
+#elif defined(_WIN32)
+    if (handler_process_ && g_win_shared) {
+        g_win_shared->quit = 1;
+        SetEvent(g_win_request);
+        WaitForSingleObject(static_cast<HANDLE>(handler_process_), 5000);
+        protocol::Shared* sh = g_win_shared;
+        g_win_shared = nullptr;
+        // The mapping handle is not kept: unmapping the view and closing the events is enough,
+        // and the handler's copies close when it exits.
+        UnmapViewOfFile(sh);
+        CloseHandle(g_win_request);
+        CloseHandle(g_win_done);
+        CloseHandle(static_cast<HANDLE>(handler_process_));
+        g_win_request = g_win_done = g_win_handler = nullptr;
     }
 #endif
     std::error_code ec;

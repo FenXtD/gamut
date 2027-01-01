@@ -31,4 +31,13 @@ struct Reply {
     std::int32_t status{0}; // 0: the dump was written
 };
 
+// Windows: the game and the handler share this block through an inherited file mapping, with
+// two inherited auto-reset events: "request" (game to handler) and "done" (handler to game,
+// also set once when the handler is ready).
+struct Shared {
+    Request request;
+    Reply reply;
+    std::uint32_t quit{0}; // set with "request" when the session ends normally
+};
+
 } // namespace gamut::crash::protocol

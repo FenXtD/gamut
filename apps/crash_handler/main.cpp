@@ -36,6 +36,18 @@
 #include <unistd.h>
 #endif
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <dbghelp.h>
+#include <shellapi.h>
+#endif
+
 namespace ch = gamut::crashhandler;
 namespace proto = gamut::crash::protocol;
 namespace fs = std::filesystem;
@@ -47,7 +59,11 @@ struct Args {
     long long pid{0};
     std::string dir, app{"gamut"};
     int keep{10};
+    std::uint64_t process{0}, request{0}, done{0}, shared{0}; // Windows: inherited handles
 };
+
+// The crash folder; arguments are UTF-8 on every platform.
+[[maybe_unused]] fs::path dir_path(const Args& a) { return fs::path(std::u8string(a.dir.begin(), a.dir.end())); }
 
 bool parse(int argc, char** argv, Args& a) {
     for (int i = 1; i + 1 < argc; i += 2) {
@@ -57,9 +73,17 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--dir") a.dir = v;
         else if (k == "--app") a.app = v;
         else if (k == "--keep") a.keep = std::max(1, std::atoi(v.c_str()));
+        else if (k == "--process") a.process = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "--request") a.request = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "--done") a.done = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "--shared") a.shared = std::strtoull(v.c_str(), nullptr, 10);
         else return false;
     }
+#if defined(_WIN32)
+    return a.pid > 0 && !a.dir.empty() && a.process && a.request && a.done && a.shared;
+#else
     return a.fd >= 0 && a.pid > 0 && !a.dir.empty();
+#endif
 }
 
 [[maybe_unused]] std::string dump_name(const Args& a, std::int64_t t) {
@@ -70,7 +94,7 @@ bool parse(int argc, char** argv, Args& a) {
 [[maybe_unused]] void prune(const Args& a) {
     std::error_code ec;
     std::vector<fs::path> dumps;
-    for (const auto& e : fs::directory_iterator(a.dir, ec))
+    for (const auto& e : fs::directory_iterator(dir_path(a), ec))
         if (e.path().extension() == ".dmp") dumps.push_back(e.path());
     std::sort(dumps.begin(), dumps.end());
     while (dumps.size() > static_cast<std::size_t>(a.keep)) {
@@ -372,7 +396,7 @@ int dump(const Args& a, const proto::Request& req) {
 #endif
     d.modules = modules(pid, maps);
     for (const pid_t tid : attached) ptrace(PTRACE_DETACH, tid, nullptr, nullptr);
-    const fs::path out = fs::path(a.dir) / dump_name(a, req.unix_time);
+    const fs::path out = dir_path(a) / dump_name(a, req.unix_time);
     if (!write_file(out, ch::write_minidump(d))) return 2;
     prune(a);
     std::fprintf(stderr, "gamut_crash_handler: minidump written to %s\n", out.string().c_str());
@@ -405,6 +429,57 @@ int serve(const Args& a) {
     }
 }
 
+#elif defined(_WIN32)
+
+// MiniDumpWriteDump from this process: it suspends the game's threads and reads them with the
+// game's exception pointers (which stay valid while the game waits for the reply).
+int dump(const Args& a, HANDLE process, const proto::Request& req) {
+    const fs::path out = dir_path(a) / dump_name(a, req.unix_time);
+    const fs::path part = out.wstring() + L".part";
+    HANDLE file = CreateFileW(part.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return 2;
+    MINIDUMP_EXCEPTION_INFORMATION mei{};
+    mei.ThreadId = static_cast<DWORD>(req.tid);
+    mei.ExceptionPointers = reinterpret_cast<PEXCEPTION_POINTERS>(static_cast<std::uintptr_t>(req.context_address));
+    mei.ClientPointers = TRUE; // the pointers are in the game's address space
+    const auto type = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory |
+                                                 MiniDumpWithUnloadedModules | MiniDumpWithProcessThreadData);
+    const BOOL ok = MiniDumpWriteDump(process, static_cast<DWORD>(a.pid), file, type, req.context_address ? &mei : nullptr, nullptr, nullptr);
+    const DWORD err = ok ? 0 : GetLastError();
+    CloseHandle(file);
+    std::error_code ec;
+    if (!ok) {
+        fs::remove(part, ec);
+        std::fprintf(stderr, "gamut_crash_handler: MiniDumpWriteDump failed (error %lu)\n", static_cast<unsigned long>(err));
+        return 1;
+    }
+    fs::rename(part, out, ec);
+    if (ec) return 2;
+    prune(a);
+    std::fprintf(stderr, "gamut_crash_handler: minidump written to %s\n", out.string().c_str());
+    return 0;
+}
+
+int serve(const Args& a) {
+    const auto h = [](std::uint64_t v) { return reinterpret_cast<HANDLE>(static_cast<std::uintptr_t>(v)); };
+    HANDLE process = h(a.process), request = h(a.request), done = h(a.done);
+    auto* shared = static_cast<proto::Shared*>(MapViewOfFile(h(a.shared), FILE_MAP_ALL_ACCESS, 0, 0, sizeof(proto::Shared)));
+    if (!shared) return 1;
+    SetEvent(done); // ready
+    for (;;) {
+        HANDLE wait[2] = {request, process};
+        if (WaitForMultipleObjects(2, wait, FALSE, INFINITE) != WAIT_OBJECT_0) return 0; // the game exited
+        if (shared->quit) return 0;
+        const proto::Request req = shared->request;
+        int status = 3;
+        if (req.magic == proto::kMagic && req.version == proto::kVersion && static_cast<long long>(req.pid) == a.pid)
+            status = dump(a, process, req);
+        shared->reply.magic = proto::kMagic;
+        shared->reply.status = status;
+        SetEvent(done);
+    }
+}
+
 #else
 
 int serve(const Args&) {
@@ -418,6 +493,24 @@ int serve(const Args&) {
 
 int main(int argc, char** argv) {
     Args a;
+#if defined(_WIN32)
+    // UTF-8 arguments from the wide command line, so crash folders with any characters work.
+    std::vector<std::string> utf8;
+    std::vector<char*> wargv;
+    int wargc = 0;
+    if (LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &wargc)) {
+        for (int i = 0; i < wargc; ++i) {
+            const int n = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, nullptr, 0, nullptr, nullptr);
+            std::string s(static_cast<std::size_t>(n > 0 ? n - 1 : 0), '\0');
+            if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w[i], -1, s.data(), n, nullptr, nullptr);
+            utf8.push_back(std::move(s));
+        }
+        LocalFree(w);
+        for (std::string& s : utf8) wargv.push_back(s.data());
+        argc = static_cast<int>(wargv.size());
+        argv = wargv.data();
+    }
+#endif
     if (!parse(argc, argv, a)) {
         std::fprintf(stderr, "usage: gamut_crash_handler --fd N --pid P --dir DIR --app NAME [--keep K]\n");
         return 64;

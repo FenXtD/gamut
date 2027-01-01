@@ -64,14 +64,16 @@ public:
     [[nodiscard]] const fs::Path& log_path() const noexcept { return log_path_; }
     [[nodiscard]] bool previous_session_ended_unexpectedly() const noexcept { return previous_unclean_; }
     // True while the out-of-process handler is running and will write a minidump on a crash.
-    [[nodiscard]] bool minidumps_active() const noexcept { return handler_fd_ >= 0; }
+    [[nodiscard]] bool minidumps_active() const noexcept { return minidumps_; }
 
 private:
     Session() = default;
     void start_handler(const Options& options, const std::string& app);
     fs::Path dir_, log_path_, marker_;
-    int handler_fd_{-1};
+    int handler_fd_{-1};             // POSIX: socket to the handler
     std::int64_t handler_pid_{0};
+    void* handler_process_{nullptr}; // Windows: the handler's process handle
+    bool minidumps_{false};
     std::shared_ptr<log::Sink> file_sink_, crumbs_;
     bool previous_unclean_{false};
 };

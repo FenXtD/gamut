@@ -106,9 +106,10 @@ class Dump:
         if EXCEPTION not in self.streams:
             return None
         _, rva = self.streams[EXCEPTION]
-        tid, _, code, flags, _, address = struct.unpack_from("<IIIIQQ", self.data, rva)
+        tid, _, code, flags, _, address, nparams = struct.unpack_from("<IIIIQQI", self.data, rva)
+        info = list(struct.unpack_from(f"<{min(nparams, 15)}Q", self.data, rva + 40)) if nparams else []
         csize, crva = struct.unpack_from("<II", self.data, rva + 160)
-        return {"thread": tid, "code": code, "flags": flags, "address": address,
+        return {"thread": tid, "code": code, "flags": flags, "address": address, "information": info,
                 "context": self.data[crva:crva + csize]}
 
     def module_of(self, addr: int) -> dict | None:
@@ -171,6 +172,23 @@ def is_exec_elf(path: str) -> bool:
         return False
 
 
+def resolve_pe(obj: str, rva: int, dirs: list[str]) -> list[str]:
+    """Windows: llvm-symbolizer finds the .pdb through the executable's debug directory (or in
+    --symbols folders via --dsym-hint-like search paths) and takes an image-relative address."""
+    import shutil
+    import subprocess
+    tool = next((t for t in ("llvm-symbolizer", "llvm-symbolizer.exe") if shutil.which(t)), None)
+    if not tool:
+        return []
+    cmd = [tool, "--functions=linkage", "--demangle", "--inlining", "--relative-address", f"--obj={obj}", hex(rva)]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    lines = [l.strip() for l in out.splitlines() if l.strip()]
+    return [f"{lines[i]} at {lines[i + 1]}" for i in range(0, len(lines) - 1, 2) if lines[i] != "??"]
+
+
 def symbolise(d: Dump, frames: list[int], dirs: list[str]) -> list[dict]:
     tool = symbolize.symbolizer()
     cache: dict = {}
@@ -179,7 +197,12 @@ def symbolise(d: Dump, frames: list[int], dirs: list[str]) -> list[dict]:
         m = d.module_of(addr)
         entry = {"frame": i, "address": addr, "module": m["name"] if m else None,
                  "offset": addr - m["base"] if m else None, "build_id": m["build_id"] if m else None, "symbols": []}
-        if m and tool:
+        if m and d.platform == "windows":
+            base = os.path.basename(m["name"].replace("\\", "/"))
+            obj = next((p for p in [os.path.join(x, base) for x in dirs] + [m["name"]] if os.path.isfile(p)), None)
+            if obj:
+                entry["symbols"] = resolve_pe(obj, addr - m["base"] if i == 0 else addr - m["base"] - 1, dirs)
+        elif m and tool:
             obj, _ = symbolize.find_symbols(m["name"], m["build_id"], dirs, cache)
             if obj:
                 off = addr if is_exec_elf(obj) else addr - m["base"]

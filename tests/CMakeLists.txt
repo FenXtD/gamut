@@ -1070,7 +1070,7 @@ set_source_files_properties(
 # Out-of-process minidumps (ADR-2620): a probe crashes inside a crash::Session; the separate
 # handler process writes the dump and tools/crash/minidump.py symbolises it.
 # Not under sanitizers: their runtimes own the fatal signals and ptrace-stopping them is untested.
-if(TARGET gamut_crash_handler AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_Interpreter_FOUND AND NOT GAMUT_SANITIZE)
+if(TARGET gamut_crash_handler AND (CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32) AND Python3_Interpreter_FOUND AND NOT GAMUT_SANITIZE)
     add_executable(gamut_crash_probe core/crash_probe.cpp)
     target_link_libraries(gamut_crash_probe PRIVATE GAMUT::Core)
     gamut_configure_target(gamut_crash_probe)

@@ -27,8 +27,10 @@ def main() -> int:
         if "minidumps_active: 1" not in run.stdout:
             print("FAIL: the handler did not start")
             return 1
-        if run.returncode >= 0:
-            print(f"FAIL: the probe did not die from a signal (exit {run.returncode})")
+        windows = os.name == "nt"
+        died = run.returncode not in (0, 64, 65, 66) if windows else run.returncode < 0
+        if not died:
+            print(f"FAIL: the probe did not crash (exit {run.returncode})")
             return 1
         dumps = glob.glob(os.path.join(tmp, "crashes", "crash-*-crash_probe.dmp"))
         reports = glob.glob(os.path.join(tmp, "crashes", "crash-*-crash_probe.txt"))
@@ -43,10 +45,15 @@ def main() -> int:
         with open(dumps[0], "rb") as f:
             d = minidump.Dump(f.read())
         problems = []
-        if not d.exception or d.exception["code"] != 11:
-            problems.append(f"exception code {d.exception and d.exception['code']} (want 11, SIGSEGV)")
-        if d.exception and d.exception["address"] != 0:
-            problems.append(f"fault address {d.exception['address']:#x} (want 0)")
+        want = 0xC0000005 if windows else 11  # EXCEPTION_ACCESS_VIOLATION / SIGSEGV
+        if not d.exception or d.exception["code"] != want:
+            problems.append(f"exception code {d.exception and d.exception['code']} (want {want:#x})")
+        # Linux puts the fault address in ExceptionAddress (Breakpad's convention); Windows puts the
+        # faulting instruction there and the data address in ExceptionInformation[1].
+        fault = (d.exception["information"][1] if windows and len(d.exception["information"]) > 1 else
+                 None if windows else d.exception["address"]) if d.exception else None
+        if fault != 0:
+            problems.append(f"fault address {fault} (want 0)")
         if not d.threads or not any(m["build_id"] for m in d.modules):
             problems.append("no threads or no module with a build id")
         if not any(os.path.basename(m["name"]) == os.path.basename(probe) for m in d.modules):
@@ -54,8 +61,11 @@ def main() -> int:
         frames = minidump.symbolise(d, minidump.walk(d), [])
         text = "\n".join(s for fr in frames for s in fr["symbols"])
         print(text)
-        if minidump.symbolize.symbolizer() and "store_through_null" not in text and "trigger" not in text:
+        resolved = "store_through_null" in text or "trigger" in text
+        if not resolved and not windows and minidump.symbolize.symbolizer():
             problems.append("the crashing frames do not resolve to crash::trigger")
+        if not resolved and windows:
+            print("note: no Windows symbols resolved (needs llvm-symbolizer and the .pdb)")
         if frames and frames[0]["module"] is None:
             problems.append("frame 0 is outside every module")
         for p in problems:
