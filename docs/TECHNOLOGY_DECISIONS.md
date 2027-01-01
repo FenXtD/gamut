@@ -20708,3 +20708,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Decoding inside the graph module (would pull miniaudio into `gamut_graph` and every tool that links it). Stereo clip outputs (doubles the node's registers for a case a pan or two Sample nodes already cover). Resolving clips from the asset root (the VFS only sees the opened file's path; relative to the `.vsnd` also keeps a sound and its recordings movable together).
 
 **Consequences.** Recorded material can be layered, pitched, reversed, looped and granulated without leaving the graph. The graph is still rendered whole when opened (no live parameters). Sample nodes are mono. `inspect_clip` and lip-sync decoding, which get bytes without a folder, cannot render graphs that use samples.
+
+### ADR-2602: Per-texel albedo textures in scene bakes
+
+**Status.** Accepted.
+
+**Context.** The engine audit said the lightmapper "ignores .vmat textures and HDRI". HDR environments have been baked since ADR-0236, so that half was stale. The other half was true: `render::LightmapInstance` already had `albedo_texture` (sampled per hit by the lightmapper and both path tracers), but the scene gather never filled it. glTF model materials bounced the mean of their base colour texture (ADR-0145), and `.vmat` materials replaced the model material without their texture at all, bouncing the constant factor as if the texture were white.
+
+**Decision.** `prepare_scene_lightmap` and `prepare_scene_path_trace` give each item the albedo image (`PreparedLightmapBake::Item::albedo_texture`), shared between renderers through a cache keyed by model plus texture index or by texture asset. `bake_albedo_image` copies the first mip no larger than 512 texels on its longer side, because a bake samples it a few hundred times per texel at most and a 4K copy per texture would be memory for nothing. `.vmat` uv tiling and offset are applied to the item's copy of the mesh uvs, so the lightmapper, the CPU path tracer and the GPU path tracer sample the image directly with no new parameters; lightmap fingerprints hash positions and normals only, so stored bakes still match the renderer's mesh. Triplanar `.vmat` materials (no mesh uvs) and linear textures keep the mean colour. `static_mesh_data` and other callers without a cache also keep the mean, so they pay for no image copies.
+
+**Evidence.** tests/export/bake_lighting_tests.cpp bakes a scene with a tiled `.vmat` on two planes and a triplanar one: the tiled ones carry one shared 2 x 1 image and uvs scaled by 2 and offset by 0.25, the triplanar one has no image and a half red, half green mean, the bake scene passes the image pointer on, and the fingerprint with tiling equals the one without.
+
+**Alternatives considered.** Uv scale and offset fields on `LightmapInstance` (three tracers, one of them a compute shader, would each need them). Full-resolution images (memory without a visible gain at lightmap densities of 8 texels per metre).
+
+**Consequences.** Textured scenery bounces its real colours in bakes and reference renders. Sampling is nearest with wrap, as before in the tracers. Triplanar materials and the physical sky remain averaged or unbaked.

@@ -14,6 +14,7 @@
 #include <format>
 #include <map>
 #include <memory>
+#include <utility>
 
 namespace gamut::runtime {
 
@@ -40,6 +41,19 @@ math::Vec3 texture_mean_color(const assets::CookedTexture& texture) {
         }
     const auto inv = 1.0 / static_cast<double>(n);
     return {static_cast<float>(sum[0] * inv), static_cast<float>(sum[1] * inv), static_cast<float>(sum[2] * inv)};
+}
+
+std::shared_ptr<const render::Image> bake_albedo_image(const assets::CookedTexture& texture) {
+    // The baker decodes sRGB texels itself, so linear (non-colour) textures keep the mean path.
+    if (!texture.srgb) return nullptr;
+    const render::Image* pick = nullptr;
+    for (const render::Image& m : texture.mips) {
+        const std::size_t n = static_cast<std::size_t>(m.width) * m.height;
+        if (n == 0 || m.pixels.size() < n * 4) continue;
+        pick = &m;
+        if (std::max(m.width, m.height) <= kLightmapAlbedoTextureSize) break;
+    }
+    return pick ? std::make_shared<const render::Image>(*pick) : nullptr;
 }
 
 namespace {
@@ -85,10 +99,16 @@ struct BakeSource {
     math::Vec3 specular{0.04f, 0.04f, 0.04f}; // F0 (ADR-2422; read by the path tracer only)
     float roughness{0.5f};
     float transmission{0.0f}; // alpha-blended materials trace as glass (ADR-2442)
+    // Per-texel albedo (ADR-2602): sampled with the mesh uvs times uv_scale plus uv_offset.
+    std::shared_ptr<const render::Image> albedo_texture;
+    math::Vec2 uv_scale{1, 1}, uv_offset{0, 0};
 };
 
+// Albedo images shared between renderers, by model (and texture index) or by texture asset.
+using TextureCache = std::map<std::pair<Uuid, std::int64_t>, std::shared_ptr<const render::Image>>;
+
 Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::AssetDatabase* db,
-                          std::map<Uuid, std::shared_ptr<assets::CookedModel>>* models) {
+                          std::map<Uuid, std::shared_ptr<assets::CookedModel>>* models, TextureCache* textures = nullptr) {
     ecs::World& w = scene.world();
     const auto* mr = w.get<scene::MeshRendererComponent>(entity);
     if (!mr) return make_error(ErrorCode::InvalidArgument, "no MeshRenderer");
@@ -130,10 +150,19 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
             // Bounce light takes its colour from the albedo texture's mean (ADR-0145), not only the
             // constant factor, so textured surfaces do not bounce as if they were white.
             if (mat.base_color_texture >= 0 && static_cast<std::size_t>(mat.base_color_texture) < model->textures.size()) {
-                const math::Vec3 t = texture_mean_color(model->textures[static_cast<std::size_t>(mat.base_color_texture)]);
-                base.r *= t.x;
-                base.g *= t.y;
-                base.b *= t.z;
+                const assets::CookedTexture& tex = model->textures[static_cast<std::size_t>(mat.base_color_texture)];
+                // Per texel when the caller collects textures (ADR-2602), else the mean.
+                if (textures) {
+                    auto& slot = (*textures)[{mr->mesh_asset, mat.base_color_texture}];
+                    if (!slot) slot = bake_albedo_image(tex);
+                    out.albedo_texture = slot;
+                }
+                if (!out.albedo_texture) {
+                    const math::Vec3 t = texture_mean_color(tex);
+                    base.r *= t.x;
+                    base.g *= t.y;
+                    base.b *= t.z;
+                }
             }
             metallic = mat.metallic;
             roughness = mat.roughness;
@@ -149,6 +178,40 @@ Result<BakeSource> gather(scene::Scene& scene, scene::Entity entity, assets::Ass
     if (!mr->material_asset.is_nil() && db) {
         if (auto mat = db->load_material(mr->material_asset)) {
             base = mat->base_color;
+            // A .vmat replaces the model's material, albedo texture included (ADR-2602): sampled
+            // per texel with the material's uv tiling; triplanar materials, which do not use the
+            // mesh uvs, and collection without a cache bounce the texture's mean colour.
+            out.albedo_texture = nullptr;
+            if (!mat->base_color_texture.is_nil()) {
+                std::shared_ptr<const render::Image> image;
+                bool loaded = false;
+                math::Vec3 mean{1, 1, 1};
+                if (textures && !mat->triplanar) {
+                    const std::pair<Uuid, std::int64_t> key{mat->base_color_texture, -1};
+                    if (const auto it = textures->find(key); it != textures->end()) {
+                        image = it->second;
+                        loaded = true;
+                    }
+                }
+                if (!loaded) {
+                    if (auto tex = db->load_texture(mat->base_color_texture)) {
+                        if (textures && !mat->triplanar) {
+                            image = bake_albedo_image(*tex);
+                            (*textures)[{mat->base_color_texture, -1}] = image;
+                        }
+                        if (!image) mean = texture_mean_color(*tex);
+                    }
+                }
+                if (image) {
+                    out.albedo_texture = std::move(image);
+                    out.uv_scale = mat->uv_scale;
+                    out.uv_offset = mat->uv_offset;
+                } else {
+                    base.r *= mean.x;
+                    base.g *= mean.y;
+                    base.b *= mean.z;
+                }
+            }
             metallic = mat->metallic;
             roughness = mat->roughness;
             emissive = rgb(mat->emissive) * finite_nonneg(mat->emissive_strength, 1.0f);
@@ -203,12 +266,13 @@ Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDat
     PreparedLightmapBake out;
     out.settings = settings;
     std::map<Uuid, std::shared_ptr<assets::CookedModel>> models;
+    TextureCache textures;
     std::uint32_t receivers = 0;
     w.each<scene::MeshRendererComponent, scene::WorldTransform>(
         [&](scene::Entity e, const scene::MeshRendererComponent& mr, const scene::WorldTransform& wt) {
             if (!mr.visible) return;
             const Uuid id = scene.uuid(e);
-            auto src = gather(scene, e, db, &models);
+            auto src = gather(scene, e, db, &models, &textures);
             if (!src) {
                 if (mr.lightmapped || !need_receivers) {
                     const auto* n = w.get<scene::Name>(e);
@@ -225,6 +289,13 @@ Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDat
             item.specular = src->specular;
             item.roughness = src->roughness;
             item.transmission = src->transmission;
+            item.albedo_texture = src->albedo_texture;
+            // The tiling goes into this copy's uvs, so every tracer samples the image directly.
+            // Lightmap fingerprints ignore uvs, so the stored bake still matches the renderer.
+            if (item.albedo_texture && (src->uv_scale.x != 1.0f || src->uv_scale.y != 1.0f || src->uv_offset.x != 0.0f ||
+                                        src->uv_offset.y != 0.0f))
+                for (render::Vertex3D& v : item.mesh.vertices)
+                    v.uv = {v.uv.x * src->uv_scale.x + src->uv_offset.x, v.uv.y * src->uv_scale.y + src->uv_offset.y};
             item.receives = mr.lightmapped && !id.is_nil();
             if (item.receives) ++receivers;
             out.items.push_back(std::move(item));
@@ -357,6 +428,7 @@ render::LightmapScene prepared_lightmap_scene(const PreparedLightmapBake& prepar
         inst.specular = it.specular;
         inst.roughness = it.roughness;
         inst.transmission = it.transmission;
+        inst.albedo_texture = it.albedo_texture.get();
         inst.receives = it.receives;
         ls.instances.push_back(inst);
     }
@@ -395,6 +467,7 @@ Result<SceneLightmapBake> bake_prepared_lightmap(const PreparedLightmapBake& pre
         inst.model = it.model;
         inst.albedo = it.albedo;
         inst.emissive = it.emissive;
+        inst.albedo_texture = it.albedo_texture.get();
         inst.receives = it.receives;
         ls.instances.push_back(inst);
         if (it.receives) ++out.receivers;

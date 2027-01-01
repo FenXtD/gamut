@@ -14,6 +14,7 @@
 #include "gamut/render/path_tracer.hpp"
 #include "gamut/scene/scene.hpp"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -37,6 +38,11 @@ inline constexpr std::string_view kLightmapExtension = ".vlightmap";
 // Mean linear colour of a cooked texture (from its smallest mip; sRGB decoded). The baker multiplies
 // a model material's base colour factor by its albedo texture's mean (ADR-0145). White when empty.
 [[nodiscard]] math::Vec3 texture_mean_color(const assets::CookedTexture& texture);
+// Per-texel albedo for bakes (ADR-2602): the first mip no larger than kLightmapAlbedoTextureSize on
+// its longer side (else the smallest decoded one), copied; null for linear or empty textures,
+// which bake with their mean colour instead.
+inline constexpr std::uint32_t kLightmapAlbedoTextureSize = 512;
+[[nodiscard]] std::shared_ptr<const render::Image> bake_albedo_image(const assets::CookedTexture& texture);
 
 [[nodiscard]] Result<render::MeshData> static_mesh_data(scene::Scene& scene, scene::Entity entity, assets::AssetDatabase* db);
 
@@ -61,6 +67,9 @@ struct PreparedLightmapBake {
         math::Vec3 specular{0.04f, 0.04f, 0.04f}; // F0 for the path tracer (ADR-2422)
         float roughness{0.5f};
         float transmission{0.0f}; // 1 - alpha of alpha-blended materials, traced as glass (ADR-2442)
+        // Albedo texture sampled per texel by the lightmapper and path tracers (ADR-2602), the
+        // material's uv tiling already applied to `mesh`'s uvs; null = `albedo` is the whole colour.
+        std::shared_ptr<const render::Image> albedo_texture;
         bool receives{false};
     };
     std::vector<Item> items;

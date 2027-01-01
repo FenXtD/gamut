@@ -7,8 +7,8 @@
    "area": "Global illumination",
    "group": "Rendering",
    "gamut": 2.5,
-   "gamut_evidence": "SSGI (High/Ultra, TAA only), irradiance volumes and probes, CPU lightmapper with analytic sky only",
-   "gap": "No dynamic GI that works off screen (Lumen, SDFGI, VoxelGI class); lightmapper ignores .vmat textures and HDRI",
+   "gamut_evidence": "SSGI (High/Ultra, TAA only), irradiance volumes and probes, CPU lightmapper under the analytic sky or the HDR environment map (ADR-0236), with model and .vmat albedo textures sampled per texel (ADR-2602)",
+   "gap": "No dynamic GI that works off screen (Lumen, SDFGI, VoxelGI class); lightmapper does not bake the physical sky or triplanar textures",
    "godot": 3,
    "godot_features": [
     {

@@ -257,3 +257,80 @@ TEST_CASE("path trace project: alpha-blended materials trace as glass (ADR-2442)
         CHECK(ls.instances[i].transmission == it.transmission);
     }
 }
+
+TEST_CASE("scene lightmap: .vmat albedo textures are sampled per texel with the material tiling (ADR-2602)") {
+    project::register_components();
+    TempDir tmp("gamut_lightmap_vmat_texture");
+    const fs::Path root = tmp.path / "proj";
+    std::filesystem::create_directories(root / "assets");
+    // A 2 x 1 texture: red on the left, green on the right.
+    render::Image img;
+    img.width = 2;
+    img.height = 1;
+    img.pixels = {255, 0, 0, 255, 0, 255, 0, 255};
+    REQUIRE(render::save_png(root / "assets" / "split.png", img).ok());
+    auto opened = assets::AssetDatabase::open(root);
+    REQUIRE(opened.ok());
+    auto db = std::move(opened).value();
+    (void)db->refresh();
+    const Uuid tex_id = db->find_path("split.png")->uuid;
+    assets::MaterialAsset tiled;
+    tiled.base_color_texture = tex_id;
+    tiled.uv_scale = {2, 1};
+    tiled.uv_offset = {0.25f, 0};
+    REQUIRE(assets::save_material_file(root / "assets" / "tiled.vmat", tiled).ok());
+    assets::MaterialAsset projected = tiled;
+    projected.triplanar = true;
+    REQUIRE(assets::save_material_file(root / "assets" / "projected.vmat", projected).ok());
+    (void)db->refresh();
+    const Uuid tiled_id = db->find_path("tiled.vmat")->uuid;
+    const Uuid projected_id = db->find_path("projected.vmat")->uuid;
+
+    scene::Scene s;
+    const auto add = [&](const char* name, Uuid material) {
+        const scene::Entity e = s.create(name);
+        auto& mr = s.world().add<scene::MeshRendererComponent>(e);
+        mr.primitive = "plane";
+        mr.material_asset = material;
+        mr.lightmapped = true;
+        return s.uuid(e);
+    };
+    const Uuid a = add("A", tiled_id);
+    const Uuid b = add("B", tiled_id);
+    const Uuid c = add("C", projected_id);
+    s.update_transforms();
+    auto prepared = runtime::prepare_scene_lightmap(s, db.get());
+    REQUIRE(prepared.ok());
+    REQUIRE(prepared->items.size() == 3);
+    const render::Image* shared = nullptr;
+    for (const auto& it : prepared->items) {
+        if (it.entity == a || it.entity == b) {
+            REQUIRE(it.albedo_texture);
+            CHECK(it.albedo_texture->width == 2);
+            if (!shared) shared = it.albedo_texture.get();
+            CHECK(it.albedo_texture.get() == shared); // one copy per texture
+            float lo = 1e9f, hi = -1e9f;
+            for (const auto& v : it.mesh.vertices) {
+                lo = std::min(lo, v.uv.x);
+                hi = std::max(hi, v.uv.x);
+            }
+            CHECK(lo == doctest::Approx(0.25f)); // plane uvs 0..1 times 2 plus 0.25
+            CHECK(hi == doctest::Approx(2.25f));
+            CHECK(it.albedo.x == doctest::Approx(it.albedo.y)); // the colour is in the texture now
+        } else {
+            REQUIRE(it.entity == c);
+            CHECK_FALSE(it.albedo_texture); // triplanar: mean colour, half red and half green
+            CHECK(it.albedo.x > 0.3f);
+            CHECK(it.albedo.y > 0.3f);
+            CHECK(it.albedo.z < 0.05f);
+        }
+    }
+    // The bake scene hands the image to the tracer, and the fingerprint still ignores the tiling.
+    const render::LightmapScene ls = runtime::prepared_lightmap_scene(*prepared);
+    for (std::size_t i = 0; i < ls.instances.size(); ++i)
+        CHECK(ls.instances[i].albedo_texture == prepared->items[i].albedo_texture.get());
+    auto plain = runtime::static_mesh_data(s, s.find_by_name("A"), db.get());
+    REQUIRE(plain.ok());
+    CHECK(runtime::scene_lightmap_fingerprint(*plain, prepared->items[0].model) ==
+          runtime::scene_lightmap_fingerprint(prepared->items[0].mesh, prepared->items[0].model));
+}
