@@ -2338,6 +2338,80 @@ TEST_CASE("studio texture import settings: re-import on the background queue, no
     h.frames(2);
 }
 
+TEST_CASE("studio imports: frames keep running while a batch of BC7 textures cooks (X3, ADR-2607)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio h;
+    REQUIRE(h.init());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    REQUIRE(h.ed->create_project(h.dir / "ImportFrames", "ImportFrames", "3d").ok());
+    h.frames(2);
+
+    // Noise, so the block encoder cannot take a shortcut on flat or two-colour blocks.
+    constexpr int kTextures = 4;
+    std::vector<sfs::path> srcs;
+    std::uint32_t seed = 0x9e3779b9u;
+    for (int i = 0; i < kTextures; ++i) {
+        render::Image img;
+        img.width = img.height = 512;
+        img.pixels.resize(std::size_t{512} * 512 * 4);
+        for (auto& p : img.pixels) {
+            seed = seed * 1664525u + 1013904223u;
+            p = static_cast<std::uint8_t>(seed >> 24);
+        }
+        auto png = render::encode_png(img);
+        REQUIRE(png.ok());
+        srcs.push_back(h.dir / std::format("noise_{}.png", i));
+        REQUIRE(fs::write_atomic(srcs.back(), *png).ok());
+    }
+    const auto r = h.ed->import_files(srcs);
+    REQUIRE(r.added.size() == kTextures);
+    REQUIRE(h.ed->wait_for_imports(std::chrono::minutes(2)));
+    auto* q = h.ed->import_queue();
+    REQUIRE(q);
+
+    // Queue a thorough BC7 + ASTC re-encode of every texture with the queue paused, then time each
+    // Studio frame while the workers cook. If any frame did the cooking itself, that frame would
+    // take most of the batch's time; frame times are compared with the batch, not with a fixed
+    // budget, so the test holds on a slow CI machine and in Debug builds.
+    q->set_paused(true);
+    std::vector<Uuid> ids;
+    for (const auto& path : r.added) {
+        const Uuid id = h.ed->assets()->find_path(path)->uuid;
+        auto s = assets::TextureImportSettings::from_json(h.ed->assets()->find(id)->settings);
+        s.compression = "auto";
+        s.compression_thorough = true;
+        REQUIRE(h.ed->queue_texture_import_settings(id, s).ok());
+        ids.push_back(id);
+    }
+    h.frames(1);
+    using clock = std::chrono::steady_clock;
+    const auto pending = [&] {
+        return q->progress().busy() ||
+               std::any_of(ids.begin(), ids.end(), [&](const Uuid& id) { return h.ed->import_settings_pending(id); });
+    };
+    q->set_paused(false);
+    const auto start = clock::now();
+    double worst = 0.0;
+    int frames = 0;
+    while (pending() && clock::now() - start < std::chrono::minutes(5)) {
+        const auto f = clock::now();
+        h.frames(1);
+        worst = std::max(worst, std::chrono::duration<double>(clock::now() - f).count());
+        ++frames;
+    }
+    const double total = std::chrono::duration<double>(clock::now() - start).count();
+    REQUIRE_FALSE(pending());
+    MESSAGE(std::format("{} BC7/ASTC re-imports: {:.2f} s over {} frames, worst frame {:.1f} ms", kTextures, total,
+                        frames, worst * 1000.0));
+    for (const auto& id : ids) {
+        const auto res = h.ed->take_model_settings_result(id);
+        REQUIRE(res);
+        CHECK(res->ok);
+    }
+    CHECK(frames >= 8);
+    CHECK(worst < total / 4.0);
+}
+
 TEST_CASE("studio model import settings: changes apply to several models, each keeping its clips (ADR-0576)") {
     using editor::Editor;
     assets::ModelImportSettings original, edited, target;
