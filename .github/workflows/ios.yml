@@ -9,7 +9,9 @@ name: iOS
 on:
   push:
     branches: [main, ios-port]
+    # ios-port: every push while iterating (paths-ignore below is empty)
     paths:
+      - "**"
       - "apps/ios/**"
       - ".github/workflows/ios.yml"
       - "engine/platform/**"
