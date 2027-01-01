@@ -4,6 +4,12 @@
 #if defined(__ANDROID__)
 #include <android/log.h>
 #endif
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <os/log.h>
+#endif
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -67,6 +73,14 @@ void ConsoleSink::write(const Record& record) {
     default: break;
     }
     __android_log_write(prio, "Gamut", format_line(record).c_str());
+    return;
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    // An iOS app's stdout reaches no one; the unified log is what Console.app, Xcode and
+    // `xcrun simctl spawn <device> log` show (ADR-2608).
+    os_log_type_t type = OS_LOG_TYPE_DEFAULT;
+    if (record.level >= Level::Error) type = OS_LOG_TYPE_ERROR;
+    else if (record.level <= Level::Debug) type = OS_LOG_TYPE_DEBUG;
+    os_log_with_type(OS_LOG_DEFAULT, type, "%{public}s", format_line(record).c_str());
     return;
 #endif
     std::FILE* out = record.level >= Level::Error ? stderr : stdout;

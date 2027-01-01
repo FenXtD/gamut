@@ -503,6 +503,10 @@ Result<std::unique_ptr<GlesBackend>> GlesBackend::create(Device& device, const D
     // ADR-0902: a WebGL context belongs to one canvas, so the context window is the page's
     // canvas itself, filling the document; Platform::create_window adopts it as the game window.
     SDL_Window* w = SDL_CreateWindow("gamut", 1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_FILL_DOCUMENT | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    // ADR-2608: iOS allows one window per screen, so the context window is the full-screen game
+    // window; Platform::create_window adopts it as on the Web.
+    SDL_Window* w = SDL_CreateWindow("gamut", 0, 0, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
 #else
     SDL_Window* w = SDL_CreateWindow("gamut-gles", 1, 1, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
 #endif

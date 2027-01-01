@@ -404,8 +404,9 @@ void Platform::set_clipboard(const std::string& text) { SDL_SetClipboardText(tex
 
 Result<std::unique_ptr<Window>> Platform::create_window(const WindowDesc& desc) {
     if (!desc_.video) return make_error(ErrorCode::Unsupported, "cannot create a window on a headless platform");
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
     // ADR-0902: the page has one canvas, already owned by the GLES device's context window.
+    // ADR-2608: likewise iOS allows one window per screen, which the GLES fallback already made.
     int count = 0;
     if (SDL_Window** windows = SDL_GetWindows(&count)) {
         SDL_Window* existing = count > 0 ? windows[0] : nullptr;
