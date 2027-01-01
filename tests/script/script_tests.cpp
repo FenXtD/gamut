@@ -294,6 +294,11 @@ function M:update(dt)
     if input.pressed("Space") then self.jumps = (self.jumps or 0) + 1 end
     self.mouse = input.mouse_position()
     self.clicking = input.mouse_down(0)
+    -- One vector each, as gamut.d.luau declares (ADR-2522), also without input.
+    assert(select("#", input.mouse_position()) == 1 and typeof(self.mouse) == "vector", "mouse_position is one vector")
+    local md = input.mouse_delta()
+    assert(select("#", input.mouse_delta()) == 1 and typeof(md) == "vector", "mouse_delta is one vector")
+    assert(self.mouse == vector.create(0, 0, 0) or (self.mouse.x == 12 and self.mouse.y == 34 and md.x == 1 and md.y == -1), "mouse values")
 end
 return M
 )lua");

@@ -56,6 +56,32 @@ jobs:
       - name: Validate vegetation catalogue and source assets
         run: python3 tools/library/check_vegetation.py
 
+  # ADR-2522: the demo projects' scripts type-check against the checked-in gamut.d.luau, so a
+  # wrong signature or a renamed engine name shows up without building the engine. A branch of
+  # the demo repository with the same name as this one is used when it exists.
+  luau-types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Demo projects branch
+        id: demos
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          ref=main
+          if git ls-remote --exit-code --heads https://github.com/FenXtD/gamut-demo-projects.git "$BRANCH" >/dev/null; then
+            ref=$BRANCH
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: FenXtD/gamut-demo-projects
+          ref: ${{ steps.demos.outputs.ref }}
+          path: demos
+      - name: Type-check demo scripts with luau-lsp
+        run: tools/ci/luau_types.sh demos
+
   character-pipeline:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -357,6 +357,9 @@ TEST_CASE("script api: every function, method and Entity property has a Luau sig
     REQUIRE(recorded.is_object());
     CHECK(recorded.as_object().size() == live.size());
     CHECK((*api)["signatures"]["scene.find"].as_string_or("") == "(name: string) -> Entity?");
+    // The bindings push one vector (ADR-2522); 1.18 recorded two numbers.
+    CHECK((*api)["signatures"]["input.mouse_position"].as_string_or("") == "() -> vector");
+    CHECK((*api)["signatures"]["input.mouse_delta"].as_string_or("") == "() -> vector");
 }
 
 TEST_CASE("script api: gamut.d.luau parses as Luau and the checked-in copy is current") {

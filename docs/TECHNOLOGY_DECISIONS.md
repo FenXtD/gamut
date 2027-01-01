@@ -20643,3 +20643,31 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** A k-d tree would bound every query by log n but costs a second structure for a search that is almost always answered by rings 0 to 2. Rejecting files with far roots would refuse real grooms whose strands are not grown from the guides.
 
 **Consequences.** A far root costs one pass over the guides (at most `max_guides`, 8 000 by default) instead of millions of lookups.
+
+### ADR-2522: Demo scripts type-check against gamut.d.luau in CI
+
+**Status.** Accepted.
+
+**Context.** `gamut.d.luau` has been typed from the recorded signatures since ADR-2400, and a test keeps the checked-in copy current, but nothing checked that the types agree with real scripts. Scorecard item X8 asks for luau-lsp to type-check the demo projects without errors in CI. `docs/SCRIPT_API.md` told users to run `luau-analyze --definitions=gamut.d.luau`, but the stock `luau-analyze` (0.751) has no such option.
+
+**Decision.**
+- `tools/ci/luau_types.sh <folder>...` downloads luau-lsp 1.71.0 (SHA-256 checked) and runs `luau-lsp analyze --no-flags-enabled --platform=standard --definitions=@gamut=engine/script/api/gamut.d.luau` on every script under the folders. Type and syntax errors fail; lint warnings are printed only.
+- The new `luau-types` CI job runs it on the demo projects. It needs no engine build, because the definitions are checked in. It uses the demo repository's branch with the same name as the engine branch when there is one, otherwise `main`.
+- Scripts are checked non-strict, as they are written. `--no-flags-enabled` keeps the old type solver, which the VS Code extension uses by default. With every flag on, luau-lsp 1.71 uses the new solver, which does not report a misspelt `scene.spwan_entity` or `local n: number = "a"` in non-strict scripts.
+- `input.mouse_position()` and `input.mouse_delta()` are recorded as `() -> vector`. The bindings have always pushed one vector, while the signatures (and `docs/SCRIPT_REFERENCE.md`) said two numbers, so `input.mouse_delta().x` in the Robot Arena and Ridge Run cameras was a type error. API 1.19 is unreleased, so its snapshot is corrected in place; 1.18 keeps what it recorded.
+- The demo scripts that indexed `Entity?`, `number?` or component results without a check now use `assert(...)` with a message (Ridge Run tests) or an `if` (Showcase's crate cap). A missing entity now fails its test with a message instead of a nil-index error.
+
+**Evidence.**
+- Before the fixes, the 28 demo scripts gave 17 type errors: two came from the wrong vector signature and 15 were unchecked optionals. After the fixes there are none. The one lint warning left is an `ImplicitReturn` in the platformer's `update`.
+- With planted mistakes (a misspelt library function and a string assigned to a `number` local), the script exits 1 and names both lines.
+- `tests/script/script_tests.cpp` checks that both functions return exactly one vector, with the fake input's values. `tests/script/api_tests.cpp` checks the recorded signatures.
+
+**Alternatives considered.**
+- Strict mode finds the same mistakes but reports dozens of errors in correct code, because script property tables are typed from their literals. Demo authors would have to annotate every `self` field.
+- The new solver in strict mode has the same cost and reports even more errors.
+- Running the check through the engine would need a Luau type checker linked into `gamut`. luau-lsp is what users run in their editors, so it is the better reference.
+
+**Consequences.**
+- A binding whose recorded signature disagrees with how scripts use it fails CI in about a minute.
+- Project templates embedded in C++ and users' `*.test.luau` files are not checked; the `t` context type is still unknown to luau-lsp.
+- The luau-lsp pin has to be raised by hand.

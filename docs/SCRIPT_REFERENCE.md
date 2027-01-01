@@ -316,8 +316,8 @@ Keys are SDL key names (`"A"`, `"Space"`, `"Left"`). In a network session, input
 - `input.axis(negative, positive, ...) -> number`: -1, 0 or 1; extra pairs are alternatives (`input.axis("A", "D", "Left", "Right")`).
 - `input.mouse_down(button = 1) -> boolean`: 1 left, 2 middle, 3 right.
 - `input.mouse_pressed(button = 1) -> boolean`
-- `input.mouse_position() -> x, y`: window pixels.
-- `input.mouse_delta() -> dx, dy`: movement this frame.
+- `input.mouse_position() -> vector`: window pixels, as `x` and `y` (`z` is 0).
+- `input.mouse_delta() -> vector`: movement this frame in pixels, as `x` and `y` (`z` is 0).
 - `input.mouse_wheel() -> number`: wheel notches this frame (positive away from the user).
 - `input.text() -> string`: UTF-8 text typed this frame (`""` when none), for custom name entry or chat boxes.
 - `input.composition() -> (string, number)`: what an input method is composing (a pinyin or kana reading before it is converted; `""` when nothing is) and how many bytes of it come before its cursor. It is not typed yet: the converted text arrives through `input.text()` on the frame the composition clears. Show it at your own caret in a custom text box. UI text fields already do. In a network session the server sees the client's composition too.

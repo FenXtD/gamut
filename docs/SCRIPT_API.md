@@ -54,8 +54,12 @@ loads it into [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) and
 `.vscode/extensions.json` recommending that extension. Open the project folder in VS Code,
 install luau-lsp when asked, and scripts get completion for `scene.`, `self.entity:` and the
 rest, with misspelt engine names underlined. Other editors with luau-lsp (Neovim, Zed, Helix)
-use the same file through `luau-lsp.types.definitionFiles`, and `luau-analyze
---definitions=gamut.d.luau script.luau` checks scripts from the command line.
+use the same file through `luau-lsp.types.definitionFiles`, and `luau-lsp analyze
+--no-flags-enabled --platform=standard --definitions=@gamut=gamut.d.luau script.luau` checks
+scripts from the command line (the stock `luau-analyze` cannot load definition files).
+`--no-flags-enabled` keeps the type checker that the VS Code extension uses by default; with
+every flag on, luau-lsp 1.71 uses the new solver, which does not report misspelt names in
+non-strict scripts.
 
 After upgrading the engine, refresh the file with `gamut script-api --luau-defs <project>`
 (existing `.vscode` files are kept). Since API 1.16 the file is typed from the recorded signatures,
@@ -84,7 +88,7 @@ repository as `engine/script/api/gamut.d.luau`.
 | 1.14 | `entity:set_text_range`, `entity:set_text_choice`, `entity:set_text_params` for keyed text (ADR-1574) | `gamut_script_api_1.14.json` |
 | 1.15 | `data.peek` and `data.value` for reading data-table rows and cells without copying (ADR-1604) | `gamut_script_api_1.15.json` |
 | 1.18 | The `xr` library: `xr.active`, `xr.head`, `xr.hand` and `xr.vibrate` for headset and controller poses and haptics under `gamut run --xr` (ADR-2450) | `gamut_script_api_1.18.json` |
-| 1.19 | The `procgen` library: `procgen.evaluate` returns a procedural graph's points (ADR-2503); `Entity:add_class`, `remove_class` and `has_class` for UI style sheet classes (ADR-2513) | `gamut_script_api_1.19.json` |
+| 1.19 | The `procgen` library: `procgen.evaluate` returns a procedural graph's points (ADR-2503); `Entity:add_class`, `remove_class` and `has_class` for UI style sheet classes (ADR-2513); `input.mouse_position` and `input.mouse_delta` are typed as returning a vector, as they always did (ADR-2522) | `gamut_script_api_1.19.json` |
 | 1.17 | `Entity:set_look` and `Entity:look` (issue #28); `game.set_paused`, `game.paused`, `time.scale`, `time.set_scale`, `time.real_delta`, `time.real_now` and the `on_paused_update` callback (issue #29); an optional `{ recursive = true }` options table for `set_visible`, `visible` and `set_peripheral` (issue #34) | `gamut_script_api_1.17.json` |
 | 1.16 | No new symbols; the snapshot records the Luau signature of every function, method and `Entity` member (ADR-2400) | `gamut_script_api_1.16.json` |
 The repository has no release tag yet, so 1.1 was extended in place by four commits after it was first frozen (2c44a8b, 4d0b22b, f3194ce and the ADR-0205 cloth commit). That is allowed while no engine with 1.1 has been released. After the first release, every addition needs a new minor version.
