@@ -13,12 +13,16 @@
 // Assets that do not resolve are counted and skipped, never spawned as empty entities.
 #pragma once
 #include "gamut/core/result.hpp"
+#include "gamut/gameplay/gameplay.hpp"
 #include "gamut/graph/procedural_graph.hpp"
 #include "gamut/scene/prefab.hpp"
 #include "gamut/scene/scene.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <memory>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 
@@ -45,5 +49,67 @@ struct PcgSpawnStats {
 
 // The rotation that turns +Y to `up` and then turns `yaw` radians about it.
 [[nodiscard]] math::Quat procedural_point_rotation(math::Vec3 up, float yaw) noexcept;
+
+// ---- scene integration ----------------------------------------------------------------------
+//
+// Put on an entity to regenerate a procedural graph's points under it whenever a scene loads or
+// the component changes. The points are evaluated in world space (so Project lands on the
+// scene's terrain wherever the entity is) and spawned as transient children, moved into the
+// entity's space, so they are never saved: the scene keeps only the graph path and the settings.
+// The entity should not be rotated or scaled if the points are meant to sit on the surface.
+struct ProceduralGraphComponent {
+    std::string graph;                   // project-relative .vpcg path
+    std::uint32_t seed{0};               // mixed into every seed node (0 = the graph's own seeds)
+    std::string default_primitive{"cube"}; // what points without an asset show ("" = skipped)
+    bool project{true};                  // give the graph the scene's surface (the terrain)
+    bool enabled{true};                  // off: no points
+    std::uint64_t built{0};              // runtime: what the current points were made from
+};
+
+struct ProceduralGraphStats {
+    std::uint32_t graphs{0};     // components in the scene (last update)
+    std::uint32_t built{0};      // components rebuilt (last update)
+    std::uint32_t points{0};     // points spawned (last update)
+    std::uint32_t failed{0};     // components whose graph did not load or evaluate (last update)
+    std::uint32_t unresolved{0}; // points whose asset did not resolve (last update)
+};
+
+// Project-relative path -> file text (e.g. procedural_graph_directory_loader).
+using ProceduralGraphTextLoader = std::function<Result<std::string>(std::string_view path)>;
+[[nodiscard]] ProceduralGraphTextLoader procedural_graph_directory_loader(std::filesystem::path assets_root);
+
+struct ProceduralGraphSettings {
+    ProceduralGraphTextLoader loader;
+    std::function<Uuid(std::string_view path)> resolve; // see PcgSpawnOptions
+    scene::PrefabLoader prefabs;                        // see PcgSpawnOptions
+    // The surface Project samples in `scene` (e.g. terrain::sample_at); none = points keep their height.
+    std::function<graph::SurfaceSampler(scene::Scene& scene)> surface;
+};
+
+class ProceduralGraphSystem {
+public:
+    explicit ProceduralGraphSystem(ProceduralGraphSettings settings = {});
+    // Rebuilds the points of every ProceduralGraphComponent that changed or was never built.
+    // Returns the number rebuilt. Cheap when nothing changed (one hash per component).
+    std::uint32_t update(scene::Scene& scene);
+    // Forgets loaded graphs and rebuilds every component on the next update (after .vpcg files
+    // or the terrain changed).
+    void reload();
+    [[nodiscard]] const ProceduralGraphStats& stats() const noexcept { return stats_; }
+
+private:
+    [[nodiscard]] Result<std::shared_ptr<const graph::ScriptGraph>> graph(const std::string& path);
+    ProceduralGraphSettings settings_;
+    std::unordered_map<std::string, std::shared_ptr<const graph::ScriptGraph>> cache_;
+    std::uint64_t revision_{1};
+    ProceduralGraphStats stats_;
+};
+
+// Registers ProceduralGraphComponent with the scene reflection (register_components calls it).
+void register_procedural_graph_components();
+
+// Runs update() in Phase::PreUpdate ("procgen.graphs"), after the terrain system resolved its
+// height fields for the frame.
+void add_procedural_graph_systems(gameplay::Simulation& sim, ProceduralGraphSystem& system);
 
 } // namespace gamut::procgen

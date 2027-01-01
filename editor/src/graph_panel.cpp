@@ -357,7 +357,8 @@ Status Editor::save_graph() {
         }
         (void)check_asset_changes();
     } else if (graph_.domain == graph::GraphDomain::Procedural) {
-        // Nothing runs a procedural graph on its own: Generate places its points (ADR-2501).
+        // ProceduralGraph components using it rebuild their points with the saved graph (ADR-2501).
+        if (procedural_graphs_) procedural_graphs_->reload();
     } else {
         // The inspector's property discovery and a running play session pick up the new module.
         if (edit_scripts_) (void)edit_scripts_->reload_changed();

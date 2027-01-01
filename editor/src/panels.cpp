@@ -732,6 +732,7 @@ void Editor::frame(float dt) {
         if (terrains_) terrains_->update(active_scene());                   // terrain chunks in edit mode
         if (tilemaps_) tilemaps_->update(active_scene());                   // tile sets for drawing
         (void)procgen::build_trees(active_scene());                         // tree meshes (ADR-0243)
+        if (procedural_graphs_) (void)procedural_graphs_->update(active_scene()); // ProceduralGraph points (ADR-2501)
         (void)gameplay::build_spline_geometry(active_scene());              // spline meshes and copies (ADR-0597)
     }
     {

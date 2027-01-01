@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // City component, generation into a scene, and pedestrians (ADR-0202).
 #include "gamut/procgen/city.hpp"
+#include "gamut/procgen/pcg.hpp"
 #include "gamut/procgen/tree.hpp"
 
 #include "gamut/animation/crowd.hpp"
@@ -107,6 +108,7 @@ void register_components() {
             .commit();
     });
     register_tree_components();
+    register_procedural_graph_components();
     animation::register_components();
     physics::register_components();
     traffic::register_components();

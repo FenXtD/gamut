@@ -3,6 +3,7 @@
 // translation unit is big enough to crash MSVC (ADR-1475).
 #include "../render/gpu_fixture.hpp"
 #include "gamut/procgen/tree.hpp"
+#include "gamut/procgen/pcg.hpp"
 #include "gamut/gameui/localization.hpp"
 #include "gamut/editor/editor.hpp"
 #include "gamut/core/process.hpp"
@@ -278,6 +279,17 @@ TEST_CASE("editor: procedural graphs are created, opened with their own nodes an
     roots = 0;
     s.world().each<scene::Name>([&](Entity, scene::Name& name) { roots += name.value.starts_with("Procedural: ") ? 1 : 0; });
     CHECK(roots == 0);
+
+    // A Procedural Graph component keeps the points in the scene: built in edit mode, not saved.
+    const Entity scatter = ed.create_entity(editor::Primitive::Empty);
+    s.world().add<procgen::ProceduralGraphComponent>(scatter).graph = "world/ProceduralGraph.vpcg";
+    h.frames(2);
+    const std::size_t placed = s.children(scatter).size();
+    CHECK(placed == *n);
+    CHECK(json::stringify(s.save()).find("Point 0") == std::string::npos);
+    REQUIRE(ed.save_graph().ok()); // rebuilds the component's points from the saved graph
+    h.frames(2);
+    CHECK(s.children(scatter).size() == placed);
     h.frames(2);
 }
 

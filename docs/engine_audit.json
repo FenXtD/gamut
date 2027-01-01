@@ -639,8 +639,8 @@
    "area": "Procedural content",
    "group": "World",
    "gamut": 2.0,
-   "gamut_evidence": "Procedural graphs (.vpcg, Experimental, ADR-2501): point sources, surface projection, height/slope/noise filters, pruning and prefab spawning, authored in Studio's Graph Editor with a terrain preview; seeded procedural city; terrain generation",
-   "gap": "Generated points are a Studio preview (no scene component regenerates them at load), no custom point attributes or spline/mesh samplers",
+   "gamut_evidence": "Procedural graphs (.vpcg, Experimental, ADR-2501/2502): point sources, surface projection, height/slope/noise filters, pruning and prefab spawning, authored in Studio's Graph Editor and rebuilt with the scene by a Procedural Graph component; seeded procedural city; terrain generation",
+   "gap": "No Luau binding, custom point attributes, spline/mesh samplers, or incremental/per-cell rebuilds",
    "godot": 2,
    "godot_features": [
     {

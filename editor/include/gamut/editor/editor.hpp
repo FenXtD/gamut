@@ -23,6 +23,7 @@
 #include "gamut/animation/face_performance.hpp"
 #include "gamut/anatomy/live_face.hpp"
 #include "gamut/terrain/terrain.hpp"
+#include "gamut/procgen/pcg.hpp"
 #include "gamut/tilemap/tilemap.hpp"
 #include "gamut/ai/ai.hpp"
 #include "gamut/core/process.hpp"
@@ -4044,6 +4045,8 @@ private:
     std::unique_ptr<animation::AnimationSystem> edit_sprites_;   // previews SpriteAnimator frames while editing
     std::unique_ptr<tilemap::TilemapSystem> tilemaps_;           // tile sets + tile colliders (edit and play)
     std::unique_ptr<terrain::TerrainSystem> terrains_;           // terrain chunks + colliders (edit and play)
+    std::unique_ptr<procgen::ProceduralGraphSystem> procedural_graphs_; // ProceduralGraph points (edit and play, ADR-2501)
+    [[nodiscard]] procgen::ProceduralGraphSettings procedural_graph_settings() const;
     // "Create Sprite Sheet" popup of the asset table.
     Uuid sheet_texture_;
     bool rename_popup_{false}; // Edit > Rename Selected... (ADR-1242)

@@ -292,6 +292,7 @@ Status Editor::open_project(const fs::Path& path) {
         animation::AnimationSettings{.sheets = assets::sprite_sheet_provider(*db_)});
     tilemaps_ = std::make_unique<tilemap::TilemapSystem>(assets::tileset_provider(*db_));
     terrains_ = std::make_unique<terrain::TerrainSystem>(assets::terrain_provider(*db_));
+    procedural_graphs_ = std::make_unique<procgen::ProceduralGraphSystem>(procedural_graph_settings());
     if (!safe_mode_) {
         script::HostOptions so;
         so.assets_root = db_->assets_dir();
@@ -1099,6 +1100,28 @@ Entity Editor::instantiate_asset(const Uuid& asset) {
 }
 
 // ---- prefabs -------------------------------------------------------------------------------------
+
+procgen::ProceduralGraphSettings Editor::procedural_graph_settings() const {
+    procgen::ProceduralGraphSettings ps;
+    if (db_) {
+        ps.loader = procgen::procedural_graph_directory_loader(db_->assets_dir());
+        ps.resolve = [this](std::string_view path) {
+            const assets::AssetRecord* rec = db_ ? db_->find_path(path) : nullptr;
+            return rec ? rec->uuid : Uuid{};
+        };
+    }
+    ps.prefabs = prefab_loader();
+    ps.surface = [](scene::Scene& s) -> graph::SurfaceSampler {
+        return [&s](float x, float z, graph::SurfaceHit& hit) {
+            const auto sample = terrain::sample_at(s, x, z);
+            if (!sample) return false;
+            hit.height = sample->height;
+            hit.normal = sample->normal;
+            return true;
+        };
+    };
+    return ps;
+}
 
 PrefabLoader Editor::prefab_loader() const {
     return [this](const Uuid& asset) -> Result<Prefab> {
@@ -2273,6 +2296,8 @@ void Editor::start_play(std::uint64_t seed, bool networked) {
     play_ai_ = std::make_unique<ai::AiSystem>(db_ ? ai::directory_loader(db_->assets_dir()) : ai::TreeLoader{});
     ai::add_ai_systems(sim_, *play_ai_);
     procgen::add_procgen_systems(sim_);
+    if (!procedural_graphs_) procedural_graphs_ = std::make_unique<procgen::ProceduralGraphSystem>(procedural_graph_settings());
+    procgen::add_procedural_graph_systems(sim_, *procedural_graphs_);
     traffic::add_traffic_systems(sim_, db_ ? traffic::directory_loader(db_->assets_dir()) : traffic::NetworkLoader{});
     play_sequencer_ = std::make_unique<sequencer::SequencerSystem>(db_ ? sequencer::directory_loader(db_->assets_dir()) : sequencer::SequenceLoader{});
     sequencer::add_sequencer_systems(sim_, *play_sequencer_);

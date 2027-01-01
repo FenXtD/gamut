@@ -5,6 +5,7 @@
 #include "gamut/procgen/pcg.hpp"
 
 #include <cmath>
+#include <filesystem>
 #include <map>
 
 using namespace gamut;
@@ -150,4 +151,109 @@ TEST_CASE("pcg spawn: primitives, prefabs and unknown assets from one graph") {
     CHECK(procgen::spawn_procedural_points(t, owner2, untagged, none).spawned == 20);
     none.default_primitive.clear();
     CHECK(procgen::spawn_procedural_points(t, owner2, untagged, none).spawned == 0);
+}
+
+TEST_CASE("pcg: ProceduralGraphComponent regenerates its points on load and when it changes") {
+    // A 3x3 grid projected onto a flat surface at height 2, under an owner at x = 10.
+    graph::ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(3.0));
+    g.node(grid)->inputs.set("count_z", Value(3.0));
+    const std::uint32_t project = g.add_node("pcg.project");
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(grid, "points", project, "points"));
+    REQUIRE(g.connect(project, "points", out, "points"));
+    std::map<std::string, std::string, std::less<>> files{{"world/grid.vpcg", graph::serialize_graph(g)},
+                                                          {"world/broken.vpcg", "{ not json"}};
+    int loads = 0;
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view path) -> Result<std::string> {
+        ++loads;
+        const auto it = files.find(path);
+        if (it == files.end()) return make_error(ErrorCode::NotFound, std::string(path));
+        return it->second;
+    };
+    settings.surface = [](scene::Scene&) -> graph::SurfaceSampler {
+        return [](float, float, graph::SurfaceHit& hit) {
+            hit.height = 2.0f;
+            return true;
+        };
+    };
+    procgen::ProceduralGraphSystem sys(settings);
+
+    scene::Scene s;
+    const Entity owner = s.create("Scatter");
+    s.world().get<scene::Transform>(owner)->position = {10, 0, 0};
+    s.world().add<procgen::ProceduralGraphComponent>(owner).graph = "world/grid.vpcg";
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().points == 9);
+    auto kids = s.children(owner);
+    REQUIRE(kids.size() == 9);
+    for (const Entity k : kids) {
+        CHECK(s.world().get<scene::TransientComponent>(k) != nullptr);
+        CHECK(s.world().get<scene::MeshRendererComponent>(k)->primitive == "cube");
+        const Vec3 at = s.world_matrix(k).transform_point({});
+        CHECK(at.y == doctest::Approx(2.0f)); // projected in world space, placed in the owner's
+    }
+    const float first_x = s.world().get<scene::Transform>(kids.front())->position.x;
+    CHECK(s.world_matrix(kids.front()).transform_point({}).x == doctest::Approx(first_x + 10.0f));
+    // Nothing changed: no rebuild, and the graph is not read again.
+    CHECK(sys.update(s) == 0);
+    CHECK(loads == 1);
+    CHECK(s.children(owner).size() == 9);
+
+    // Saving keeps only the component; a loaded scene builds the points again.
+    const json::Value doc = s.save();
+    scene::Scene t;
+    REQUIRE(t.load(doc).ok());
+    Entity loaded{};
+    t.world().each<procgen::ProceduralGraphComponent>([&](Entity e, procgen::ProceduralGraphComponent& c) {
+        loaded = e;
+        CHECK(c.graph == "world/grid.vpcg");
+        CHECK(c.default_primitive == "cube");
+    });
+    REQUIRE(!loaded.is_null());
+    CHECK(t.children(loaded).empty());
+    CHECK(sys.update(t) == 1);
+    CHECK(t.children(loaded).size() == 9);
+
+    // Changing a setting replaces the points; disabling removes them.
+    s.world().get<procgen::ProceduralGraphComponent>(owner)->default_primitive = "sphere";
+    CHECK(sys.update(s) == 1);
+    kids = s.children(owner);
+    REQUIRE(kids.size() == 9);
+    CHECK(s.world().get<scene::MeshRendererComponent>(kids.front())->primitive == "sphere");
+    s.world().get<procgen::ProceduralGraphComponent>(owner)->enabled = false;
+    CHECK(sys.update(s) == 1);
+    CHECK(s.children(owner).empty());
+    s.world().get<procgen::ProceduralGraphComponent>(owner)->enabled = true;
+    CHECK(sys.update(s) == 1);
+    CHECK(s.children(owner).size() == 9);
+
+    // reload() reads the file again and rebuilds: the edited graph has 4 points.
+    g.node(grid)->inputs.set("count_x", Value(2.0));
+    g.node(grid)->inputs.set("count_z", Value(2.0));
+    files["world/grid.vpcg"] = graph::serialize_graph(g);
+    CHECK(sys.update(s) == 0);
+    sys.reload();
+    CHECK(sys.update(s) == 1);
+    CHECK(s.children(owner).size() == 4);
+
+    // Missing and broken graphs are counted, logged and leave no points.
+    const Entity missing = s.create("Missing");
+    s.world().add<procgen::ProceduralGraphComponent>(missing).graph = "world/none.vpcg";
+    const Entity broken = s.create("Broken");
+    s.world().add<procgen::ProceduralGraphComponent>(broken).graph = "world/broken.vpcg";
+    CHECK(sys.update(s) == 2);
+    CHECK(sys.stats().failed == 2);
+    CHECK(sys.stats().graphs == 3);
+    CHECK(s.children(missing).empty());
+    CHECK(s.children(broken).empty());
+}
+
+TEST_CASE("pcg: procedural_graph_directory_loader reads inside the assets folder only") {
+    const auto loader = procgen::procedural_graph_directory_loader(std::filesystem::temp_directory_path());
+    CHECK_FALSE(loader("../outside.vpcg").ok());
+    CHECK_FALSE(loader("no_such_graph_here.vpcg").ok());
 }

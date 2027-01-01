@@ -121,6 +121,8 @@ void Editor::start_editor_clients() {
         c->ai = std::make_unique<ai::AiSystem>(db_ ? ai::directory_loader(db_->assets_dir()) : ai::TreeLoader{});
         ai::add_ai_systems(c->sim, *c->ai);
         procgen::add_procgen_systems(c->sim);
+        if (!procedural_graphs_) procedural_graphs_ = std::make_unique<procgen::ProceduralGraphSystem>(procedural_graph_settings());
+        procgen::add_procedural_graph_systems(c->sim, *procedural_graphs_);
         traffic::add_traffic_systems(c->sim, db_ ? traffic::directory_loader(db_->assets_dir()) : traffic::NetworkLoader{});
         c->sequencer = std::make_unique<sequencer::SequencerSystem>(db_ ? sequencer::directory_loader(db_->assets_dir()) : sequencer::SequenceLoader{});
         sequencer::add_sequencer_systems(c->sim, *c->sequencer);

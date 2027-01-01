@@ -23,6 +23,7 @@
 #include "gamut/tilemap/tilemap.hpp"
 #include "gamut/ai/ai.hpp"
 #include "gamut/procgen/city.hpp"
+#include "gamut/procgen/pcg.hpp"
 #include "gamut/traffic/traffic.hpp"
 #include "gamut/sequencer/sequencer.hpp"
 #include "gamut/embody/embody.hpp"
@@ -551,6 +552,30 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     ai::AiSystem ai_system(ai::directory_loader((*db)->assets_dir()));
     ai::add_ai_systems(sim, ai_system);
     procgen::add_procgen_systems(sim);
+    // ProceduralGraph components place their points on the scene's terrain (ADR-2501).
+    procgen::ProceduralGraphSettings pcg_settings;
+    pcg_settings.loader = procgen::procedural_graph_directory_loader((*db)->assets_dir());
+    pcg_settings.resolve = [assets = db->get()](std::string_view path) {
+        const assets::AssetRecord* rec = assets->find_path(path);
+        return rec ? rec->uuid : Uuid{};
+    };
+    pcg_settings.prefabs = [assets = db->get()](const Uuid& asset) -> Result<scene::Prefab> {
+        const assets::AssetRecord* rec = assets->find(asset);
+        if (!rec || rec->kind != assets::AssetKind::Prefab)
+            return make_error(ErrorCode::NotFound, "prefab asset " + asset.to_string() + " not found");
+        return scene::load_prefab_file(assets->source_path(*rec));
+    };
+    pcg_settings.surface = [](scene::Scene& target) -> graph::SurfaceSampler {
+        return [&target](float x, float z, graph::SurfaceHit& hit) {
+            const auto sample = terrain::sample_at(target, x, z);
+            if (!sample) return false;
+            hit.height = sample->height;
+            hit.normal = sample->normal;
+            return true;
+        };
+    };
+    procgen::ProceduralGraphSystem procedural_graphs(std::move(pcg_settings));
+    procgen::add_procedural_graph_systems(sim, procedural_graphs);
     traffic::add_traffic_systems(sim, traffic::directory_loader((*db)->assets_dir()));
     sequencer::SequencerSystem sequencer_system(sequencer::directory_loader((*db)->assets_dir()));
     sequencer::add_sequencer_systems(sim, sequencer_system);

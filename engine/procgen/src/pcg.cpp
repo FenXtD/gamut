@@ -2,13 +2,17 @@
 // Spawning procedural graph points into a scene (ADR-2501).
 #include "gamut/procgen/pcg.hpp"
 
+#include "gamut/core/fs.hpp"
+#include "gamut/core/hash.hpp"
 #include "gamut/core/log.hpp"
 #include "gamut/core/profiler.hpp"
+#include "gamut/scene/reflect.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -134,6 +138,123 @@ PcgSpawnStats spawn_procedural_points(scene::Scene& scene, Entity parent, const 
         ++stats.spawned;
     }
     return stats;
+}
+
+// ---- scene integration ----------------------------------------------------------------------
+
+void register_procedural_graph_components() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        using C = ProceduralGraphComponent;
+        scene::Schema<C>("Procedural Graph", "World")
+            .field(&C::graph, "graph", {.tooltip = "Procedural graph (.vpcg) whose points are placed under this entity",
+                                        .hint = "procedural_graph"})
+            .field(&C::seed, "seed", {.tooltip = "Mixed into every seed of the graph: same seed, same points"})
+            .field(&C::default_primitive, "default_primitive",
+                   {.tooltip = "What points without an asset show: cube, sphere, plane, cylinder or empty (skipped)"})
+            .field(&C::project, "project", {.tooltip = "Let Project nodes land on the scene's terrain"})
+            .field(&C::enabled, "enabled")
+            .commit();
+    });
+}
+
+ProceduralGraphTextLoader procedural_graph_directory_loader(std::filesystem::path assets_root) {
+    return [root = std::move(assets_root)](std::string_view path) -> Result<std::string> {
+        auto clean = fs::sanitize_relative(path);
+        if (!clean) return std::move(clean).error();
+        return fs::read_text(root / *clean, 16u * 1024u * 1024u);
+    };
+}
+
+ProceduralGraphSystem::ProceduralGraphSystem(ProceduralGraphSettings settings) : settings_(std::move(settings)) {
+    register_procedural_graph_components();
+}
+
+void ProceduralGraphSystem::reload() {
+    cache_.clear();
+    ++revision_;
+}
+
+Result<std::shared_ptr<const graph::ScriptGraph>> ProceduralGraphSystem::graph(const std::string& path) {
+    if (const auto it = cache_.find(path); it != cache_.end()) return it->second;
+    if (!settings_.loader) return make_error(ErrorCode::InvalidArgument, "no loader for procedural graphs");
+    auto text = settings_.loader(path);
+    if (!text) return std::move(text).error();
+    auto parsed = graph::parse_graph(*text);
+    if (!parsed) return std::move(parsed).error();
+    parsed->domain = graph::GraphDomain::Procedural;
+    auto shared = std::make_shared<const graph::ScriptGraph>(std::move(*parsed));
+    cache_[path] = shared;
+    return shared;
+}
+
+namespace {
+std::uint64_t settings_hash(const ProceduralGraphComponent& c, std::uint64_t revision) {
+    std::uint64_t h = fnv1a64(c.graph);
+    h = fnv1a64(c.default_primitive, h ^ (static_cast<std::uint64_t>(c.seed) * 0x9e3779b97f4a7c15ull));
+    h ^= (c.project ? 0x51ull : 0x17ull) + (c.enabled ? 0x2300ull : 0x4100ull);
+    h = fnv1a64(std::to_string(revision), h);
+    return h == 0 ? 1 : h;
+}
+} // namespace
+
+std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
+    auto& w = scene.world();
+    stats_ = {};
+    stats_.graphs = static_cast<std::uint32_t>(w.count<ProceduralGraphComponent>());
+    if (stats_.graphs == 0) return 0;
+    std::vector<Entity> stale;
+    w.each<ProceduralGraphComponent>([&](Entity e, ProceduralGraphComponent& c) {
+        if (c.built != settings_hash(c, revision_)) stale.push_back(e);
+    });
+    if (stale.empty()) return 0;
+    GAMUT_PROFILE_SCOPE("procgen.graphs");
+    for (const Entity owner : stale) {
+        for (const Entity child : scene.children(owner))
+            if (w.get<scene::TransientComponent>(child)) scene.destroy(child);
+        auto* found = w.get<ProceduralGraphComponent>(owner);
+        if (!found) continue;
+        const ProceduralGraphComponent c = *found; // copy: spawning may move component storage
+        found->built = settings_hash(c, revision_);
+        ++stats_.built;
+        if (!c.enabled || c.graph.empty()) continue;
+        auto g = graph(c.graph);
+        if (!g) {
+            ++stats_.failed;
+            GAMUT_LOG_WARN("procgen", "procedural graph '{}': {}", c.graph, g.error().message);
+            continue;
+        }
+        graph::ProceduralContext ctx;
+        ctx.seed = c.seed;
+        if (c.project && settings_.surface) ctx.surface = settings_.surface(scene);
+        graph::ProceduralResult result = graph::evaluate_procedural_graph(**g, ctx);
+        if (!result.ok()) {
+            ++stats_.failed;
+            GAMUT_LOG_WARN("procgen", "procedural graph '{}': {}", c.graph, result.error_text());
+            continue;
+        }
+        // World -> owner space (translation and rotation; see the header about scale).
+        const math::Mat4 to_local = math::inverse(scene.world_matrix(owner));
+        for (graph::ProceduralPoint& p : result.points) {
+            p.position = to_local.transform_point(p.position);
+            const Vec3 up = to_local.transform_vector(p.up);
+            if (math::length(up) > 1e-6f) p.up = math::normalize(up);
+        }
+        PcgSpawnOptions options;
+        options.resolve = settings_.resolve;
+        options.prefabs = settings_.prefabs;
+        options.default_primitive = c.default_primitive;
+        const PcgSpawnStats spawned = spawn_procedural_points(scene, owner, result, options);
+        stats_.points += spawned.spawned;
+        stats_.unresolved += spawned.unresolved;
+    }
+    return stats_.built;
+}
+
+void add_procedural_graph_systems(gameplay::Simulation& sim, ProceduralGraphSystem& system) {
+    ProceduralGraphSystem* sys = &system;
+    sim.add_system("procgen.graphs", gameplay::Phase::PreUpdate,
+                   [sys](scene::Scene& scene, const gameplay::FrameTime&) { (void)sys->update(scene); });
 }
 
 } // namespace gamut::procgen
