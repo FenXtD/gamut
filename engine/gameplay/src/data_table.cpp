@@ -26,7 +26,7 @@ std::optional<std::int64_t> to_int(std::string_view s) {
         if (!s.empty() && (s.front() == '-' || s.front() == '+')) return std::nullopt; // "+-5" (ADR-1402)
     }
     std::int64_t v = 0;
-    const auto [end, ec] = gamut::from_chars_double(s.data(), s.data() + s.size(), v);
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
     if (ec != std::errc{} || end != s.data() + s.size() || s.empty()) return std::nullopt;
     return v;
 }

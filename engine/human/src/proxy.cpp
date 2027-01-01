@@ -29,7 +29,7 @@ std::vector<std::string_view> tokens(std::string_view line) {
 }
 
 bool to_u32(std::string_view s, std::uint32_t& v) {
-    return gamut::from_chars_float(s.data(), s.data() + s.size(), v).ec == std::errc{} && !s.empty();
+    return std::from_chars(s.data(), s.data() + s.size(), v).ec == std::errc{} && !s.empty();
 }
 
 bool to_f(std::string_view s, float& v) {
