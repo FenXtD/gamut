@@ -70,6 +70,7 @@ gamut_add_test(gamut_graph_tests
     SOURCES
         graph/graph_format_tests.cpp
         graph/procedural_graph_tests.cpp
+        graph/particle_graph_tests.cpp
     DEPS GAMUT::Graph
     LABELS graph)
 
@@ -921,7 +922,7 @@ if(GAMUT_WITH_GRAPHICS)
     set(_gamut_particles_extra_deps GAMUT::Runtime GAMUT::Physics)
 endif()
 gamut_add_test(gamut_particles_tests
-    SOURCES particles/particles_tests.cpp ${_gamut_particles_extra_sources}
+    SOURCES particles/particles_tests.cpp particles/particle_graph_emitter_tests.cpp ${_gamut_particles_extra_sources}
     DEPS GAMUT::Particles GAMUT::Core ${_gamut_particles_extra_deps}
     LABELS particles)
 

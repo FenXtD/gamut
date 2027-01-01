@@ -11,6 +11,8 @@
 #include "gamut/runtime/surface_shader.hpp"
 #include "gamut/graph/material_graph.hpp"
 #include "gamut/graph/procedural_graph.hpp"
+#include "gamut/graph/particle_graph.hpp"
+#include "gamut/particles/particles.hpp"
 #include "gamut/procgen/pcg.hpp"
 #include "gamut/terrain/terrain.hpp"
 
@@ -257,14 +259,23 @@ Result<Uuid> Editor::create_procedural_graph(std::string_view relative_path) {
     return create_graph_file(relative_path, graph::GraphDomain::Procedural);
 }
 
+Result<Uuid> Editor::create_particle_graph(std::string_view relative_path) {
+    return create_graph_file(relative_path, graph::GraphDomain::Particle);
+}
+
 Result<Uuid> Editor::create_graph_file(std::string_view relative_path, graph::GraphDomain domain) {
     if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
     const bool material = domain == graph::GraphDomain::Material;
     const bool procedural = domain == graph::GraphDomain::Procedural;
+    const bool particle = domain == graph::GraphDomain::Particle;
     const std::string ext = material     ? std::string(graph::kMaterialGraphExtension)
                             : procedural ? std::string(graph::kProceduralGraphExtension)
+                            : particle   ? std::string(graph::kParticleGraphExtension)
                                          : std::string(".vgraph");
-    const std::string stem = material ? "shaders/MaterialGraph" : procedural ? "world/ProceduralGraph" : "scripts/Graph";
+    const std::string stem = material     ? "shaders/MaterialGraph"
+                             : procedural ? "world/ProceduralGraph"
+                             : particle   ? "fx/ParticleGraph"
+                                          : "scripts/Graph";
     std::string rel(relative_path);
     if (rel.empty()) {
         rel = stem + ext;
@@ -279,12 +290,17 @@ Result<Uuid> Editor::create_graph_file(std::string_view relative_path, graph::Gr
     sfs::create_directories((db_->assets_dir() / *clean).parent_path(), ec);
     const graph::ScriptGraph starter = material     ? graph::starter_material_graph()
                                        : procedural ? graph::starter_procedural_graph()
+                                       : particle   ? graph::starter_particle_graph()
                                                     : starter_graph();
     GAMUT_TRY_STATUS(fs::write_text_atomic(db_->assets_dir() / *clean, graph::serialize_graph(starter)));
     (void)db_->refresh();
     const assets::AssetRecord* rec = db_->find_path(*clean);
     if (!rec) return make_error(ErrorCode::IoError, "graph was written but not registered: " + *clean);
-    notify((material ? "Created material graph " : procedural ? "Created procedural graph " : "Created visual script ") + *clean);
+    notify((material     ? "Created material graph "
+            : procedural ? "Created procedural graph "
+            : particle   ? "Created particle graph "
+                         : "Created visual script ") +
+           *clean);
     return rec->uuid;
 }
 
@@ -292,7 +308,7 @@ Status Editor::open_graph_editor(const Uuid& asset) {
     if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
     const assets::AssetRecord* rec = db_->find(asset);
     if (!rec || !(rec->path.ends_with(".vgraph") || rec->path.ends_with(graph::kMaterialGraphExtension) ||
-                  rec->path.ends_with(graph::kProceduralGraphExtension)))
+                  rec->path.ends_with(graph::kProceduralGraphExtension) || rec->path.ends_with(graph::kParticleGraphExtension)))
         return make_error(ErrorCode::NotFound, "graph asset " + asset.to_string() + " not found");
     auto text = fs::read_text(db_->source_path(*rec));
     if (!text) return std::move(text).error();
@@ -301,6 +317,7 @@ Status Editor::open_graph_editor(const Uuid& asset) {
     // The extension decides what the graph compiles to.
     g->domain = rec->path.ends_with(graph::kMaterialGraphExtension)     ? graph::GraphDomain::Material
                 : rec->path.ends_with(graph::kProceduralGraphExtension) ? graph::GraphDomain::Procedural
+                : rec->path.ends_with(graph::kParticleGraphExtension)   ? graph::GraphDomain::Particle
                                                                         : graph::GraphDomain::Script;
     graph_ = std::move(*g);
     graph_asset_ = asset;
@@ -359,6 +376,10 @@ Status Editor::save_graph() {
     } else if (graph_.domain == graph::GraphDomain::Procedural) {
         // ProceduralGraph components using it rebuild their points with the saved graph (ADR-2501).
         if (procedural_graphs_) procedural_graphs_->reload();
+    } else if (graph_.domain == graph::GraphDomain::Particle) {
+        // Emitters using it pick up the saved graph on their next update (ADR-2511).
+        if (play_particles_) play_particles_->reload_graphs();
+        if (effect_preview_system_) effect_preview_system_->reload_graphs();
     } else {
         // The inspector's property discovery and a running play session pick up the new module.
         if (edit_scripts_) (void)edit_scripts_->reload_changed();
@@ -1493,11 +1514,12 @@ void Editor::draw_graph_editor() {
                 const bool vs = r.kind == assets::AssetKind::Script && r.path.ends_with(".vgraph");
                 const bool mg = r.kind == assets::AssetKind::Shader && r.path.ends_with(".vmatgraph");
                 const bool pg = r.path.ends_with(graph::kProceduralGraphExtension);
-                if (!vs && !mg && !pg) continue;
+                const bool fx = r.path.ends_with(graph::kParticleGraphExtension);
+                if (!vs && !mg && !pg && !fx) continue;
                 const auto slash = r.path.find_last_of('/');
-                items.push_back({vs || pg ? kit::Icon::Graph : kit::Icon::Material,
+                items.push_back({vs || pg || fx ? kit::Icon::Graph : kit::Icon::Material,
                                  slash == std::string::npos ? r.path : r.path.substr(slash + 1),
-                                 vs ? "Visual script" : pg ? "Procedural graph" : "Material graph"});
+                                 vs ? "Visual script" : pg ? "Procedural graph" : fx ? "Particle graph" : "Material graph"});
                 ids.push_back(r.uuid);
             }
         (void)kit::empty_state(kit::Icon::Graph, ids.empty() ? "No graphs in this project yet" : "Open a graph",
@@ -1651,6 +1673,9 @@ void Editor::draw_graph_editor() {
         ImGui::BeginDisabled(procedural_preview_.is_nil());
         if (ImGui::Button("Clear")) clear_procedural_preview();
         ImGui::EndDisabled();
+    } else if (graph_.domain == graph::GraphDomain::Particle) {
+        ImGui::TextDisabled("Particle graph");
+        ImGui::SetItemTooltip("Set a particle emitter's Update Graph to this file's path to run it on every particle");
     } else {
         ImGui::BeginDisabled(selected().is_null());
         if (ImGui::Button("Use on Selected")) (void)assign_graph_to(selected());
@@ -1748,6 +1773,15 @@ void Editor::draw_graph_side_panel() {
         ImGui::TextDisabled("Right-click the canvas to add nodes. Sources make points, filters keep or drop them, and the "
                             "Output node's points are spawned by Generate: each as its Set Asset prefab, mesh or "
                             "primitive (a cube without one).");
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    if (graph_.domain == graph::GraphDomain::Particle) {
+        ImGui::SeparatorText("Particle Graph");
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("Right-click the canvas to add nodes. The graph runs on every particle of the emitters whose "
+                            "Update Graph names this file, each step: link Particle and Emitter inputs through math to the "
+                            "Update node's acceleration, velocity, size, color and kill.");
         ImGui::PopTextWrapPos();
         return;
     }

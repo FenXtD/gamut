@@ -1537,6 +1537,8 @@ public:
     // Writes a starter procedural graph (ADR-2501; default "world/ProceduralGraph.vpcg"). It opens
     // in the Graph Editor with the procedural node library.
     Result<Uuid> create_procedural_graph(std::string_view relative_path = {});
+    // Writes a starter particle update graph (ADR-2511; default "fx/ParticleGraph.vpfx").
+    Result<Uuid> create_particle_graph(std::string_view relative_path = {});
     // Evaluates the procedural graph open in the Graph Editor over the active scene's terrain and
     // spawns its points under a transient "Procedural: <path>" root (not saved, not undoable),
     // replacing the previous one. Returns the number of entities spawned.

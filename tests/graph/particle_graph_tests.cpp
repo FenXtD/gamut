@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: Apache-2.0
+// Particle update graphs (ADR-2511): library, compiler, VM and the file format.
+#include "gamut/graph/particle_graph.hpp"
+
+#include "doctest.h"
+
+#include <cmath>
+#include <set>
+
+using namespace gamut;
+using graph::GraphDomain;
+using graph::ParticleGraphInput;
+using graph::ParticleGraphOutput;
+using graph::ScriptGraph;
+using json::Value;
+using math::Vec3;
+
+namespace {
+
+ScriptGraph particle_graph() {
+    ScriptGraph g;
+    g.domain = GraphDomain::Particle;
+    return g;
+}
+
+ParticleGraphOutput run(const ScriptGraph& g, const ParticleGraphInput& in) {
+    const auto c = graph::compile_particle_graph(g);
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    std::vector<math::Vec4> scratch;
+    ParticleGraphOutput out;
+    c.program->run(in, out, scratch);
+    return out;
+}
+
+std::string first_error(const ScriptGraph& g) {
+    for (const auto& d : graph::validate_graph(g))
+        if (d.severity == graph::GraphDiagnostic::Severity::Error) return d.message;
+    return {};
+}
+
+} // namespace
+
+TEST_CASE("pfx: every node type is unique, has a tooltip and is found through the shared library") {
+    std::set<std::string> seen;
+    for (const graph::NodeDesc& d : graph::particle_node_library()) {
+        CHECK(seen.insert(d.type).second);
+        CHECK(d.type.starts_with("pfx."));
+        CHECK_FALSE(d.tooltip.empty());
+        CHECK(graph::find_node_desc(d.type, GraphDomain::Particle) == &d);
+        CHECK(graph::find_node_desc(d.type) == &d);
+    }
+    CHECK(seen.contains(std::string(graph::kParticleUpdateNode)));
+    CHECK(graph::node_library(GraphDomain::Particle).size() == seen.size());
+}
+
+TEST_CASE("pfx: an unset Update node writes nothing; literals on the Update node are written") {
+    ScriptGraph g = particle_graph();
+    const std::uint32_t update = g.add_node(std::string(graph::kParticleUpdateNode));
+    auto out = run(g, {});
+    CHECK_FALSE(out.has_acceleration);
+    CHECK_FALSE(out.has_velocity);
+    CHECK_FALSE(out.has_size);
+    CHECK_FALSE(out.has_color);
+    CHECK_FALSE(out.has_kill);
+    g.node(update)->inputs.set("acceleration", Value(json::Array{Value(0.0), Value(-9.8), Value(0.0)}));
+    g.node(update)->inputs.set("kill", Value(true));
+    out = run(g, {});
+    CHECK(out.has_acceleration);
+    CHECK(out.acceleration.y == doctest::Approx(-9.8f));
+    CHECK(out.kill);
+    CHECK_FALSE(out.has_size);
+}
+
+TEST_CASE("pfx: particle inputs flow through math into velocity, size, colour and kill") {
+    ScriptGraph g = particle_graph();
+    const std::uint32_t p = g.add_node("pfx.particle");
+    const std::uint32_t update = g.add_node(std::string(graph::kParticleUpdateNode));
+    // velocity = velocity x (1 + random)
+    const std::uint32_t one_plus = g.add_node("pfx.add");
+    g.node(one_plus)->inputs.set("a", Value(1.0));
+    REQUIRE(g.connect(p, "random", one_plus, "b"));
+    const std::uint32_t scale = g.add_node("pfx.vscale");
+    REQUIRE(g.connect(p, "velocity", scale, "v"));
+    REQUIRE(g.connect(one_plus, "result", scale, "s"));
+    REQUIRE(g.connect(scale, "result", update, "velocity"));
+    // size = 1 - progress (a Number feeding a Number)
+    const std::uint32_t shrink = g.add_node("pfx.subtract");
+    g.node(shrink)->inputs.set("a", Value(1.0));
+    REQUIRE(g.connect(p, "progress", shrink, "b"));
+    REQUIRE(g.connect(shrink, "result", update, "size"));
+    // colour: white -> red over life
+    const std::uint32_t tint = g.add_node("pfx.color_lerp");
+    g.node(tint)->inputs.set("a", Value(json::Array{Value(1.0), Value(1.0), Value(1.0), Value(1.0)}));
+    g.node(tint)->inputs.set("b", Value(json::Array{Value(1.0), Value(0.0), Value(0.0), Value(1.0)}));
+    REQUIRE(g.connect(p, "progress", tint, "t"));
+    REQUIRE(g.connect(tint, "result", update, "color"));
+    // kill when below the floor
+    const std::uint32_t split = g.add_node("pfx.split");
+    REQUIRE(g.connect(p, "position", split, "v"));
+    const std::uint32_t below = g.add_node("pfx.less");
+    REQUIRE(g.connect(split, "y", below, "a"));
+    REQUIRE(g.connect(below, "result", update, "kill"));
+
+    ParticleGraphInput in;
+    in.velocity = {1, 2, 3};
+    in.random = 0.5f;
+    in.age = 1.0f;
+    in.life = 4.0f;
+    in.position = {0, 2, 0};
+    auto out = run(g, in);
+    CHECK(out.has_velocity);
+    CHECK(out.velocity.x == doctest::Approx(1.5f));
+    CHECK(out.velocity.z == doctest::Approx(4.5f));
+    CHECK(out.size == doctest::Approx(0.75f));
+    CHECK(out.color.g == doctest::Approx(0.75f));
+    CHECK(out.color.r == doctest::Approx(1.0f));
+    CHECK_FALSE(out.kill);
+    in.position.y = -0.5f;
+    CHECK(run(g, in).kill);
+}
+
+TEST_CASE("pfx: vector, logic and noise nodes") {
+    ScriptGraph g = particle_graph();
+    const std::uint32_t p = g.add_node("pfx.particle");
+    const std::uint32_t e = g.add_node("pfx.emitter");
+    const std::uint32_t update = g.add_node(std::string(graph::kParticleUpdateNode));
+    // acceleration = normalize(emitter - position) x 5 (pull towards the emitter) when farther than 2 m, else 0
+    const std::uint32_t to = g.add_node("pfx.vsubtract");
+    REQUIRE(g.connect(e, "position", to, "a"));
+    REQUIRE(g.connect(p, "position", to, "b"));
+    const std::uint32_t dir = g.add_node("pfx.normalize");
+    REQUIRE(g.connect(to, "result", dir, "v"));
+    const std::uint32_t pull = g.add_node("pfx.vscale");
+    g.node(pull)->inputs.set("s", Value(5.0));
+    REQUIRE(g.connect(dir, "result", pull, "v"));
+    const std::uint32_t dist = g.add_node("pfx.length");
+    REQUIRE(g.connect(to, "result", dist, "v"));
+    const std::uint32_t far = g.add_node("pfx.greater");
+    g.node(far)->inputs.set("b", Value(2.0));
+    REQUIRE(g.connect(dist, "length", far, "a"));
+    const std::uint32_t pick = g.add_node("pfx.vselect");
+    REQUIRE(g.connect(far, "result", pick, "condition"));
+    REQUIRE(g.connect(pull, "result", pick, "a"));
+    REQUIRE(g.connect(pick, "result", update, "acceleration"));
+
+    ParticleGraphInput in;
+    in.position = {4, 0, 0};
+    auto out = run(g, in);
+    CHECK(out.acceleration.x == doctest::Approx(-5.0f));
+    in.position = {1, 0, 0};
+    out = run(g, in);
+    CHECK(math::length(out.acceleration) == doctest::Approx(0.0f));
+
+    // Curl noise is deterministic, bounded and (numerically) divergence-free; value noise is in 0..1.
+    ScriptGraph n = particle_graph();
+    const std::uint32_t np = n.add_node("pfx.particle");
+    const std::uint32_t curl = n.add_node("pfx.curl_noise");
+    const std::uint32_t nu = n.add_node(std::string(graph::kParticleUpdateNode));
+    REQUIRE(n.connect(np, "position", curl, "position"));
+    REQUIRE(n.connect(curl, "force", nu, "acceleration"));
+    const std::uint32_t noise = n.add_node("pfx.noise");
+    REQUIRE(n.connect(np, "position", noise, "position"));
+    REQUIRE(n.connect(noise, "value", nu, "size"));
+    const auto c = graph::compile_particle_graph(n);
+    REQUIRE(c.ok());
+    std::vector<math::Vec4> scratch;
+    const auto field = [&](Vec3 at) {
+        ParticleGraphInput i;
+        i.position = at;
+        i.time = 0.7f;
+        ParticleGraphOutput o;
+        c.program->run(i, o, scratch);
+        return o;
+    };
+    for (int k = 0; k < 50; ++k) {
+        const Vec3 at{static_cast<float>(k) * 0.37f, static_cast<float>(k % 7) * 0.5f, static_cast<float>(k % 5) * -0.8f};
+        const auto o = field(at);
+        CHECK(math::length(o.acceleration) <= 1.5f);
+        CHECK(o.size >= 0.0f);
+        CHECK(o.size <= 1.0f);
+        const float h = 1e-2f;
+        const float div = (field(at + Vec3{h, 0, 0}).acceleration.x - field(at - Vec3{h, 0, 0}).acceleration.x +
+                           field(at + Vec3{0, h, 0}).acceleration.y - field(at - Vec3{0, h, 0}).acceleration.y +
+                           field(at + Vec3{0, 0, h}).acceleration.z - field(at - Vec3{0, 0, h}).acceleration.z) /
+                          (2 * h);
+        CHECK(std::fabs(div) < 1e-2f);
+        CHECK(field(at).acceleration.x == o.acceleration.x);
+    }
+}
+
+TEST_CASE("pfx: the compiler diagnoses structure, types, literals and loops") {
+    ScriptGraph g = particle_graph();
+    CHECK(first_error(g).find("needs an Update node") != std::string::npos);
+    const std::uint32_t update = g.add_node(std::string(graph::kParticleUpdateNode));
+    CHECK(first_error(g).empty());
+    g.add_node(std::string(graph::kParticleUpdateNode));
+    CHECK(first_error(g).find("only one Update node") != std::string::npos);
+    g.nodes.pop_back();
+
+    // A vector cannot feed a number; a number feeds a vector.
+    const std::uint32_t p = g.add_node("pfx.particle");
+    g.links.push_back({p, "velocity", update, "size"});
+    CHECK(first_error(g).find("cannot feed") != std::string::npos);
+    g.links.clear();
+    CHECK(g.connect(p, "age", update, "acceleration"));
+    CHECK(first_error(g).empty());
+    CHECK_FALSE(g.connect(p, "velocity", update, "size"));
+
+    const std::uint32_t add = g.add_node("pfx.add");
+    g.node(add)->inputs.set("a", Value("text"));
+    REQUIRE(g.connect(add, "result", update, "size"));
+    CHECK(first_error(g).find("must be a finite") != std::string::npos);
+    g.node(add)->inputs.set("a", Value(1.0));
+
+    // a + (a + ...) loop
+    const std::uint32_t add2 = g.add_node("pfx.add");
+    REQUIRE(g.connect(add2, "result", add, "b"));
+    g.links.push_back({add, "result", add2, "a"});
+    CHECK(first_error(g).find("loop") != std::string::npos);
+
+    ScriptGraph wrong;
+    wrong.domain = GraphDomain::Procedural;
+    CHECK_FALSE(graph::compile_particle_graph(wrong).ok());
+    ScriptGraph unknown = particle_graph();
+    unknown.add_node("pfx.nope");
+    CHECK(first_error(unknown).find("unknown particle node") != std::string::npos);
+}
+
+TEST_CASE("pfx: particle graphs round-trip through .vpfx text and the starter graph fades and swirls") {
+    const ScriptGraph starter = graph::starter_particle_graph();
+    const std::string text = graph::serialize_graph(starter);
+    CHECK(text.find("\"domain\": \"particle\"") != std::string::npos);
+    auto parsed = graph::parse_graph(text);
+    REQUIRE(parsed);
+    CHECK(parsed->domain == GraphDomain::Particle);
+    CHECK(graph::serialize_graph(*parsed) == text);
+    auto program = graph::compile_particle_graph_text(text);
+    REQUIRE_MESSAGE(program, (program ? "" : program.error().message));
+    CHECK((*program)->instruction_count() > 0);
+    ParticleGraphInput young, old;
+    young.position = old.position = {0.3f, 1.0f, -0.2f};
+    young.age = 0.1f;
+    old.age = 0.95f;
+    std::vector<math::Vec4> scratch;
+    ParticleGraphOutput a, b;
+    (*program)->run(young, a, scratch);
+    (*program)->run(old, b, scratch);
+    CHECK(a.has_acceleration);
+    CHECK(math::length(a.acceleration) > 0.0f);
+    CHECK(a.color.a == doctest::Approx(1.0f));
+    CHECK(b.color.a < 0.1f);
+    CHECK_FALSE(graph::compile_particle_graph_text("{ not json"));
+    ScriptGraph pcg;
+    pcg.domain = GraphDomain::Procedural;
+    CHECK_FALSE(graph::compile_particle_graph_text(graph::serialize_graph(pcg)));
+}

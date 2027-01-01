@@ -12,11 +12,15 @@
 #include "gamut/core/hash.hpp"
 #include "gamut/core/math.hpp"
 #include "gamut/gameplay/gameplay.hpp"
+#include "gamut/graph/particle_graph.hpp"
 #include "gamut/scene/reflect.hpp"
 #include "gamut/scene/scene.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <string>
+#include <unordered_map>
 #include <memory>
 #include <span>
 #include <utility>
@@ -167,6 +171,12 @@ struct ParticleEmitterComponent {
     // Alpha-blended GPU emitters are depth sorted on the GPU every frame (ADR-0107). Trails are
     // recorded and built on the GPU (ADR-0110), up to 2^18 segments per emitter.
     bool gpu{false};
+    // Particle update graph (ADR-2511, CPU emitters): a project-relative .vpfx path run once per
+    // live particle every step, after gravity, drag, turbulence and force fields and before the
+    // particle moves. Its Update node may add an acceleration, replace the velocity, multiply the
+    // size and colour and kill the particle. Loaded through ParticleSettings::update_graphs; empty
+    // = none. GPU emitters ignore it.
+    std::string update_graph;
     // Depth-buffer collision (GPU emitters in world space): particles bounce off what the camera
     // sees, using the scene depth of the frame. Off-screen or hidden particles do not collide.
     // CPU emitters collide with the system's ParticleCollider instead (ADR-0306).
@@ -404,7 +414,12 @@ struct ParticleStats {
     std::uint32_t collision_queries{0}, collisions{0};
     // ADR-0346: force fields applied this update (at most kMaxForceFields).
     std::uint32_t force_fields{0};
+    // ADR-2511: particles run through an update graph, and emitters whose graph did not load.
+    std::uint32_t graph_particles{0}, graph_failed{0};
 };
+
+// Project-relative .vpfx path -> compiled particle update graph (ADR-2511).
+using ParticleGraphLoader = std::function<Result<std::shared_ptr<const graph::ParticleProgram>>(std::string_view path)>;
 
 struct ParticleSettings {
     jobs::JobSystem* jobs{nullptr};    // simulates emitters in parallel when set
@@ -419,7 +434,14 @@ struct ParticleSettings {
     std::uint32_t max_cpu_particles{0};
     // CPU particle collision (ADR-0306); empty = CPU emitters do not collide.
     ParticleCollider collider;
+    // Particle update graphs (ADR-2511): project-relative .vpfx path -> compiled program (or an
+    // error). Called from update() on the calling thread, once per path until reload_graphs();
+    // empty = emitters' update_graph is ignored.
+    ParticleGraphLoader update_graphs;
 };
+
+// Reads `<assets_root>/<path>` and compiles it (paths leaving the folder are refused).
+[[nodiscard]] ParticleGraphLoader particle_graph_directory_loader(std::filesystem::path assets_root);
 
 class ParticleSystem {
 public:
@@ -449,6 +471,15 @@ public:
     // the selected effect in edit mode). Rejected emitters lose their particles and runtime
     // state, so they draw nothing; an empty filter (the default) simulates every emitter.
     void set_filter(std::function<bool(scene::Entity)> filter) { filter_ = std::move(filter); }
+    // Forgets loaded update graphs (after .vpfx files changed); they load again on the next update.
+    void reload_graphs() { graphs_.clear(); }
+    // Replaces ParticleSettings::update_graphs and forgets loaded graphs.
+    void set_update_graphs(ParticleGraphLoader loader) {
+        settings_.update_graphs = std::move(loader);
+        graphs_.clear();
+    }
+    // The load error of an update graph path used by the last update, empty when it loaded (ADR-2511).
+    [[nodiscard]] std::string graph_error(std::string_view path) const;
 
 private:
     ParticleSettings settings_;
@@ -457,6 +488,11 @@ private:
     bool explicit_viewers_{false};
     std::vector<ForceField> fields_;
     std::function<bool(scene::Entity)> filter_;
+    struct LoadedGraph {
+        std::shared_ptr<const graph::ParticleProgram> program;
+        std::string error;
+    };
+    std::unordered_map<std::string, LoadedGraph> graphs_;
     struct Work;
     std::vector<Work> work_;
 };

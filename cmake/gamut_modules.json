@@ -249,6 +249,7 @@
       "summary": "particle systems",
       "deps": [
         "gameplay",
+        "graph",
         "scene"
       ],
       "graphics": false,

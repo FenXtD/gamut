@@ -173,7 +173,8 @@ void Editor::update_effect_preview(float dt) {
         return;
     }
     if (!effect_preview_system_) {
-        effect_preview_system_ = std::make_unique<particles::ParticleSystem>(particles::ParticleSettings{.jobs = &workers()});
+        effect_preview_system_ = std::make_unique<particles::ParticleSystem>(particles::ParticleSettings{
+            .jobs = &workers(), .update_graphs = db_ ? particles::particle_graph_directory_loader(db_->assets_dir()) : particles::ParticleGraphLoader{}});
         effect_preview_system_->set_viewers({}); // no viewers: full rate, no LOD culling of the previewed effect
     }
     if (key != effect_preview_uuid_) { // another effect was selected: it starts from its first frame

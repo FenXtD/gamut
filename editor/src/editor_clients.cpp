@@ -114,7 +114,9 @@ void Editor::start_editor_clients() {
         if (!terrains_) terrains_ = std::make_unique<terrain::TerrainSystem>();
         terrain::add_terrain_systems(c->sim, *terrains_);
         c->particles = std::make_unique<particles::ParticleSystem>(particles::ParticleSettings{
-            .jobs = &workers(), .collider = c->physics ? runtime::physics_particle_collider(*c->physics) : particles::ParticleCollider{}});
+            .jobs = &workers(),
+            .collider = c->physics ? runtime::physics_particle_collider(*c->physics) : particles::ParticleCollider{},
+            .update_graphs = db_ ? particles::particle_graph_directory_loader(db_->assets_dir()) : particles::ParticleGraphLoader{}});
         particles::add_particle_systems(c->sim, *c->particles);
         c->navigation = std::make_unique<navigation::NavigationSystem>();
         navigation::add_navigation_systems(c->sim, *c->navigation);

@@ -2631,6 +2631,7 @@ struct Headless {
         particles::add_particle_systems(sim, particle_system);
         navigation::add_navigation_systems(sim, nav);
         ai_system = std::make_unique<ai::AiSystem>(db ? ai::directory_loader(db->assets_dir()) : ai::TreeLoader{});
+        if (db) particle_system.set_update_graphs(particles::particle_graph_directory_loader(db->assets_dir()));
         ai::add_ai_systems(sim, *ai_system);
         sequencer_system = std::make_unique<sequencer::SequencerSystem>(db ? sequencer::directory_loader(db->assets_dir()) : sequencer::SequenceLoader{});
         sequencer::add_sequencer_systems(sim, *sequencer_system);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/particles/particles.hpp"
 
+#include "gamut/core/fs.hpp"
 #include "gamut/core/jobs.hpp"
 #include "gamut/scene/reflect.hpp"
 
@@ -9,6 +10,7 @@
 #include <atomic>
 #include <cmath>
 #include <deque>
+#include <format>
 #include <functional>
 #include <mutex>
 
@@ -42,6 +44,8 @@ struct Particle {
     Vec3 axis{0, 1, 0};           // mesh particles: tumble axis (unit)
     Color tint{1, 1, 1, 1};       // ADR-0346 per-particle tint
     std::uint32_t id{0};          // ADR-0347: birth order, picks which particles carry lights
+    float graph_size{1};          // ADR-2511: update graph multipliers
+    Color graph_color{1, 1, 1, 1};
 };
 
 struct TrailPoint {
@@ -98,6 +102,8 @@ struct EmitterState {
     bool gpu{false}; // simulated by the last update on the GPU path
     GpuBook book;
     std::vector<SubEvent> events;   // produced by the last update (this emitter as a source)
+    std::shared_ptr<const graph::ParticleProgram> program; // ADR-2511 update graph, resolved by update()
+    std::vector<math::Vec4> graph_registers;                // its scratch registers
     std::vector<SubEvent> incoming; // delivered by sources, spawned on the next update
     // Simulation LOD (ADR-0210).
     float spawn_scale{1};      // applied to rate and bursts by schedule()
@@ -575,6 +581,7 @@ Mat4 mesh_transform(const ParticleEmitterComponent& e, const Particle& p, const 
 struct Counts {
     std::uint32_t spawned{0}, died{0};
     std::uint32_t queries{0}, collisions{0};
+    std::uint32_t graph{0}; // ADR-2511: particles run through the update graph
 };
 
 std::uint32_t trail_capacity(const ParticleEmitterComponent& e) {
@@ -646,6 +653,18 @@ void record_trail(const ParticleEmitterComponent& e, Particle& p, TrailPoint* bl
     }
 }
 
+// SplitMix64 of (seed, particle id): the update graph's per-particle random number (ADR-2511).
+std::uint64_t graph_hash(std::uint64_t seed, std::uint32_t id) {
+    std::uint64_t z = seed + 0x9e3779b97f4a7c15ull * (static_cast<std::uint64_t>(id) + 1);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+}
+
+Color graph_tinted(Color c, const Particle& p) {
+    return {c.r * p.graph_color.r, c.g * p.graph_color.g, c.b * p.graph_color.b, c.a * p.graph_color.a};
+}
+
 Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& world, float dt, std::uint64_t uuid_seed,
                 const ParticleCollider* collider, std::span<const ForceField> all_fields) {
     const bool mesh = has_mesh(e);
@@ -680,6 +699,16 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
     const float keep_tangent = 1.0f - (std::isfinite(e.friction) ? std::clamp(e.friction, 0.0f, 1.0f) : 0.0f);
     const float life_loss = std::isfinite(e.collision_life_loss) ? std::clamp(e.collision_life_loss, 0.0f, 1.0f) : 0.0f;
     const Mat4 to_local = collide && !e.world_space ? math::inverse(world) : Mat4::identity();
+    // ADR-2511: the update graph's per-step inputs.
+    const graph::ParticleProgram* program = s.program.get();
+    graph::ParticleGraphInput gin;
+    graph::ParticleGraphOutput gout;
+    if (program) {
+        gin.emitter = e.world_space ? world.transform_point({0, 0, 0}) : Vec3{};
+        gin.time = static_cast<float>(s.clock);
+        gin.dt = dt;
+    }
+    const std::uint64_t graph_seed = e.seed != 0 ? e.seed : uuid_seed;
     for (std::size_t i = 0; i < s.particles.size();) {
         Particle& p = s.particles[i];
         const float t0 = clamp01(p.age / p.life); // over-life motion curves at the step's start
@@ -704,6 +733,31 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
             accel = accel + (e.world_space ? fa : field_to_local.transform_vector(fa));
         }
         p.velocity = (p.velocity + accel * dt) * damping;
+        if (program) {
+            gin.position = p.position;
+            gin.velocity = p.velocity;
+            gin.age = p.age;
+            gin.life = p.life;
+            gin.random = static_cast<float>(graph_hash(graph_seed, p.id) >> 40) * (1.0f / 16777216.0f);
+            gin.size = p.graph_size;
+            gin.color = p.graph_color;
+            program->run(gin, gout, s.graph_registers);
+            ++counts.graph;
+            if (gout.has_acceleration) p.velocity = p.velocity + gout.acceleration * dt;
+            if (gout.has_velocity) p.velocity = gout.velocity;
+            if (gout.has_size) p.graph_size = gout.size;
+            if (gout.has_color) p.graph_color = gout.color;
+            if (gout.has_kill && gout.kill) {
+                if (sub_death) push_event(e, s, e.world_space ? p.position : world.transform_point(p.position),
+                                          e.world_space ? p.velocity : world.transform_vector(p.velocity));
+                const std::size_t last = s.particles.size() - 1;
+                if (cap > 0 && i != last) std::copy_n(s.trail.begin() + static_cast<std::ptrdiff_t>(last * cap), cap, s.trail.begin() + static_cast<std::ptrdiff_t>(i * cap));
+                p = s.particles.back();
+                s.particles.pop_back();
+                ++counts.died;
+                continue;
+            }
+        }
         const Vec3 from = p.position;
         p.position = p.position + p.velocity * (speed_scale * dt);
         if (collide && math::length(p.position - from) > 1e-7f) {
@@ -839,19 +893,19 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
         const float t = clamp01(p.age / p.life);
         Billboard& b = s.billboards[i];
         if (s.lights.size() < light_max && light_carrier(p.id, light_ratio)) {
-            const Color c = color_at(e, t);
+            const Color c = graph_tinted(color_at(e, t), p);
             ParticleLight l;
             l.position = e.world_space ? p.position : world.transform_point(p.position);
             l.color = e.light_particle_color ? Color(c.r * p.tint.r, c.g * p.tint.g, c.b * p.tint.b, 1) : Color(e.light_color.r, e.light_color.g, e.light_color.b, 1);
             l.intensity = std::max(0.0f, std::isfinite(e.light_intensity) ? e.light_intensity : 0.0f) * clamp01(c.a * p.tint.a);
             float range = std::max(0.0f, std::isfinite(e.light_range) ? e.light_range : 0.0f);
-            if (e.light_size_range && e.size_start > 0) range *= std::max(0.0f, size_at(e, t) * p.size_scale) / e.size_start;
+            if (e.light_size_range && e.size_start > 0) range *= std::max(0.0f, size_at(e, t) * p.size_scale * p.graph_size) / e.size_start;
             l.range = range;
             if (l.intensity > 0 && l.range > 0) s.lights.push_back(l);
         }
         b.position = e.world_space ? p.position : world.transform_point(p.position);
-        b.size = std::max(0.0f, size_at(e, t) * p.size_scale);
-        const Color c = color_at(e, t);
+        b.size = std::max(0.0f, size_at(e, t) * p.size_scale * p.graph_size);
+        const Color c = graph_tinted(color_at(e, t), p);
         b.color = Color(c.r * p.tint.r * intensity, c.g * p.tint.g * intensity, c.b * p.tint.b * intensity, clamp01(c.a * p.tint.a));
         b.rotation = p.rotation;
         b.frame = !flipbook            ? 0.0f
@@ -1263,6 +1317,7 @@ void register_components() {
             .field(&ParticleEmitterComponent::turbulence, "turbulence", {.min = 0, .max = 1000, .speed = 0.05f, .tooltip = "Swirling curl-noise acceleration (m/s^2); 0 = off"})
             .field(&ParticleEmitterComponent::turbulence_frequency, "turbulence_frequency", {.min = 0, .max = 100, .speed = 0.01f, .tooltip = "Swirls per metre"})
             .field(&ParticleEmitterComponent::turbulence_speed, "turbulence_speed", {.min = 0, .max = 100, .speed = 0.01f, .tooltip = "How fast the swirls change"})
+            .field(&ParticleEmitterComponent::update_graph, "update_graph", {.tooltip = "Particle update graph (.vpfx) run on every particle each step: forces, velocity, size, colour and kill (CPU emitters)"})
             .field(&ParticleEmitterComponent::gpu, "gpu", {.tooltip = "Simulate on the GPU (3D): up to a million particles, depth collision, sorting and trails"})
             .field(&ParticleEmitterComponent::collision, "collision", {.tooltip = "Bounce off surfaces: GPU = what the camera sees (world space); CPU = the scene's physics colliders"})
             .field(&ParticleEmitterComponent::bounce, "bounce", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "0 = stop, 1 = elastic"})
@@ -1294,6 +1349,23 @@ void register_components() {
     });
 }
 
+ParticleGraphLoader particle_graph_directory_loader(std::filesystem::path assets_root) {
+    return [root = std::move(assets_root)](std::string_view path) -> Result<std::shared_ptr<const graph::ParticleProgram>> {
+        auto clean = fs::sanitize_relative(path);
+        if (!clean) return std::move(clean).error();
+        auto text = fs::read_text(root / *clean, 4u * 1024u * 1024u);
+        if (!text) return std::move(text).error();
+        auto program = graph::compile_particle_graph_text(*text);
+        if (!program) return make_error(program.error().code, std::format("{}: {}", *clean, program.error().message));
+        return program;
+    };
+}
+
+std::string ParticleSystem::graph_error(std::string_view path) const {
+    const auto it = graphs_.find(std::string(path));
+    return it == graphs_.end() ? std::string() : it->second.error;
+}
+
 ParticleSystem::ParticleSystem(ParticleSettings settings) : settings_(settings) { register_components(); }
 ParticleSystem::~ParticleSystem() = default;
 
@@ -1320,6 +1392,24 @@ void ParticleSystem::update(Scene& scene, float dt) {
     world.each<ParticleEmitterComponent, EmitterState>([&](Entity e, ParticleEmitterComponent& c, EmitterState& s) {
         work_.push_back({e, &c, &s, scene.world_matrix(e), seed_of(scene.uuid(e), e), {}, false});
     });
+    // ADR-2511: resolve update graphs serially (the loader and the cache are not thread-safe).
+    std::uint32_t graph_failed = 0;
+    for (Work& w : work_) {
+        const std::string& path = w.emitter->update_graph;
+        if (path.empty() || !settings_.update_graphs) {
+            w.state->program.reset();
+            continue;
+        }
+        auto it = graphs_.find(path);
+        if (it == graphs_.end()) {
+            LoadedGraph loaded;
+            if (auto r = settings_.update_graphs(path)) loaded.program = std::move(*r);
+            else loaded.error = r.error().message;
+            it = graphs_.emplace(path, std::move(loaded)).first;
+        }
+        if (!it->second.program) ++graph_failed;
+        w.state->program = it->second.program;
+    }
     if (!explicit_viewers_) viewers_ = camera_viewers(scene, settings_.viewer_aspect);
     const std::span<const ParticleViewer> viewers(viewers_);
     fields_ = gather_force_fields(scene);
@@ -1448,6 +1538,7 @@ void ParticleSystem::update(Scene& scene, float dt) {
         stats_.died += w.counts.died;
         stats_.collision_queries += w.counts.queries;
         stats_.collisions += w.counts.collisions;
+        stats_.graph_particles += w.counts.graph;
         switch (w.state->lod) {
         case Lod::Full: ++stats_.lod_full; break;
         case Lod::Throttled: ++stats_.lod_throttled; break;
@@ -1462,6 +1553,7 @@ void ParticleSystem::update(Scene& scene, float dt) {
     }
     stats_.viewers = static_cast<std::uint32_t>(viewers_.size());
     stats_.force_fields = static_cast<std::uint32_t>(fields_.size());
+    stats_.graph_failed = graph_failed;
     // Deliver sub-emitter events serially in work order, so the result does not depend on jobs.
     for (Work& w : work_) {
         std::vector<SubEvent>& events = w.state->events;

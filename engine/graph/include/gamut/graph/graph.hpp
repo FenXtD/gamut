@@ -41,7 +41,8 @@ enum class PinType : std::uint8_t { Exec, Any, Number, Bool, String, Vector, Ent
 // What a graph compiles to: a Luau script module (.vgraph), a surface shader (.vmatgraph,
 // ADR-0062) or placed points (.vpcg, evaluated on the CPU, ADR-2501). All share this document
 // model, serialization and the editor canvas.
-enum class GraphDomain : std::uint8_t { Script, Material, Procedural };
+// Particle: per-particle update graphs (.vpfx, run on the CPU every simulation step, ADR-2511).
+enum class GraphDomain : std::uint8_t { Script, Material, Procedural, Particle };
 
 // Whether a link from an output of type `from` may feed an input of type `to`. In material
 // graphs every numeric type converts to every other (splat, truncate or pad).

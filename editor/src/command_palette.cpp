@@ -239,6 +239,12 @@ std::vector<EditorCommand> Editor::commands() {
         else if (auto st = open_graph_editor(*id); !st.ok())
             notify(st.error().message, true);
     });
+    add("Assets: New Particle Graph", {}, has_db, [this] {
+        if (auto id = create_particle_graph(); !id)
+            notify("cannot create particle graph: " + id.error().message, true);
+        else if (auto st = open_graph_editor(*id); !st.ok())
+            notify(st.error().message, true);
+    });
     add("Assets: New Surface Shader", {}, has_db, [this] {
         if (auto id = create_surface_shader(); !id) notify("cannot create shader: " + id.error().message, true);
     });

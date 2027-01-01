@@ -1157,6 +1157,10 @@ void Editor::draw_menu_bar() {
             if (auto id = create_procedural_graph(); !id) notify("cannot create procedural graph: " + id.error().message, true);
             else if (auto st = open_graph_editor(*id); !st.ok()) notify(st.error().message, true);
         }
+        if (ImGui::MenuItem("New Particle Graph", nullptr, false, db_ != nullptr)) {
+            if (auto id = create_particle_graph(); !id) notify("cannot create particle graph: " + id.error().message, true);
+            else if (auto st = open_graph_editor(*id); !st.ok()) notify(st.error().message, true);
+        }
         ImGui::MenuItem("Graph Editor", nullptr, &show_graph_editor_);
         if (ImGui::MenuItem("New Behaviour Tree", nullptr, false, db_ != nullptr)) {
             if (auto id = create_behavior_tree(); !id) notify("cannot create behaviour tree: " + id.error().message, true);
