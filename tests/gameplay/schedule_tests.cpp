@@ -684,3 +684,150 @@ TEST_CASE("simulation lod: authored scene settings are saved and drive the tiers
     sim.tick(s, kDt);
     CHECK(s.world().get<SimulationLodComponent>(a)->tier == 0);
 }
+
+// ---- fixed frames (ADR-2613) ----
+
+namespace {
+// Moves its entity in Update by dt while "D" is held and counts presses of "Space" and mouse
+// motion, as a network game's character controller would.
+struct Walker {
+    Simulation sim;
+    Scene s;
+    scene::Entity e;
+    ManualInput input;
+    int presses{0};
+    float look{0};
+    std::vector<float> update_dt;
+    int fixed_in_frame{0};
+    std::vector<int> fixed_per_frame;
+    Walker() {
+        sim.fixed_frames = true;
+        sim.input = &input;
+        e = s.create("Body");
+        sim.add_system("fixed", Phase::FixedUpdate, [this](Scene&, const FrameTime&) { ++fixed_in_frame; });
+        sim.add_system("walk", Phase::Update, [this](Scene& sc, const FrameTime& t) {
+            update_dt.push_back(t.dt);
+            fixed_per_frame.push_back(fixed_in_frame);
+            fixed_in_frame = 0;
+            if (sim.input->key_down("D")) sc.world().get<scene::Transform>(e)->position.x += 2.0f * t.dt;
+            if (sim.input->key_pressed("Space")) ++presses;
+            look += sim.input->mouse_delta().x;
+        });
+    }
+    // One host frame of `dt`: the host's input is read, then its edges end, as in the player.
+    void tick(float dt) {
+        sim.tick(s, dt);
+        input.end_frame();
+    }
+    float x() { return s.world().get<scene::Transform>(e)->position.x; }
+};
+} // namespace
+
+TEST_CASE("fixed frames: every phase steps at fixed_dt whatever the frame rate (ADR-2613)") {
+    Walker fast, slow;
+    fast.input.set_key("D", true);
+    slow.input.set_key("D", true);
+    for (int i = 0; i < 144; ++i) fast.tick(1.0f / 144.0f);
+    for (int i = 0; i < 30; ++i) slow.tick(1.0f / 30.0f);
+    // One second either way: the same 60 frames (give or take the one rounding puts on the edge).
+    CHECK(std::abs(static_cast<int>(fast.update_dt.size()) - 60) <= 1);
+    CHECK(std::abs(static_cast<int>(slow.update_dt.size()) - 60) <= 1);
+    for (const float dt : fast.update_dt) CHECK(dt == doctest::Approx(kDt));
+    for (const float dt : slow.update_dt) CHECK(dt == doctest::Approx(kDt));
+    for (const int n : fast.fixed_per_frame) CHECK(n == 1);
+    for (const int n : slow.fixed_per_frame) CHECK(n == 1);
+    // Identical frames give identical motion per frame: 2 m/s for the frames that ran.
+    CHECK(fast.x() == doctest::Approx(2.0f * kDt * static_cast<float>(fast.update_dt.size())));
+    CHECK(slow.x() == doctest::Approx(2.0f * kDt * static_cast<float>(slow.update_dt.size())));
+    CHECK(fast.sim.time().dt == doctest::Approx(kDt));
+}
+
+TEST_CASE("fixed frames: presses are reported once and motion is summed across frames and ticks (ADR-2613)") {
+    // 144 Hz host: a press and release land between two frames; the next frame still sees it.
+    Walker fast;
+    int quiet = 0;
+    for (int i = 0; i < 40; ++i) {
+        const std::size_t before = fast.update_dt.size();
+        fast.tick(1.0f / 144.0f);
+        if (fast.update_dt.size() == before && i > 4) { // this tick ran no frame
+            quiet = i;
+            break;
+        }
+    }
+    REQUIRE(quiet > 0);
+    fast.input.set_key("Space", true);
+    const std::size_t at_press = fast.update_dt.size();
+    fast.sim.tick(fast.s, 0.0f); // a tick too short for any frame
+    fast.input.end_frame();
+    fast.input.set_key("Space", false);
+    REQUIRE(fast.update_dt.size() == at_press);
+    for (int i = 0; i < 6; ++i) fast.tick(1.0f / 144.0f);
+    CHECK(fast.presses == 1);
+
+    // 30 Hz host: one tick runs two frames; the press counts once, not twice.
+    Walker slow;
+    for (int i = 0; i < 5; ++i) slow.tick(1.0f / 30.0f);
+    slow.input.set_key("Space", true);
+    const std::size_t before = slow.update_dt.size();
+    slow.tick(1.0f / 30.0f);
+    CHECK(slow.update_dt.size() - before >= 2);
+    CHECK(slow.presses == 1);
+    slow.tick(1.0f / 30.0f);
+    CHECK(slow.presses == 1); // still held: no new press
+}
+
+namespace {
+// Mouse motion as a delta the host reports each tick.
+class DeltaInput final : public InputSource {
+public:
+    math::Vec2 delta{};
+    [[nodiscard]] bool key_down(std::string_view) const override { return false; }
+    [[nodiscard]] bool key_pressed(std::string_view) const override { return false; }
+    [[nodiscard]] bool key_released(std::string_view) const override { return false; }
+    [[nodiscard]] bool mouse_down(int) const override { return false; }
+    [[nodiscard]] bool mouse_pressed(int) const override { return false; }
+    [[nodiscard]] math::Vec2 mouse_position() const override { return {}; }
+    [[nodiscard]] math::Vec2 mouse_delta() const override { return delta; }
+};
+} // namespace
+
+TEST_CASE("fixed frames: mouse motion of ticks that run no frame reaches the next frame (ADR-2613)") {
+    Simulation sim;
+    sim.fixed_frames = true;
+    DeltaInput in;
+    in.delta = {3, 0};
+    sim.input = &in;
+    Scene s;
+    float look = 0;
+    sim.add_system("look", Phase::Update, [&](Scene&, const FrameTime&) { look += sim.input->mouse_delta().x; });
+    for (int i = 0; i < 144; ++i) sim.tick(s, 1.0f / 144.0f);
+    in.delta = {};
+    sim.tick(s, kDt); // a frame for the ticks since the last one
+    // Every tick's 3 px arrive, whichever frame they land in.
+    CHECK(look == doctest::Approx(3.0f * 144.0f));
+    CHECK(sim.input == &in); // the host's source is put back after each tick
+}
+
+TEST_CASE("fixed frames: with interpolation, what the last frame moved is shown between its poses (ADR-2613)") {
+    Simulation sim;
+    sim.fixed_frames = true;
+    sim.interpolate = true;
+    Scene s;
+    const scene::Entity e = s.create("Body");
+    int frames = 0;
+    sim.add_system("move", Phase::Update, [&](Scene& sc, const FrameTime&) {
+        ++frames;
+        sc.world().get<scene::Transform>(e)->position.x += 1.0f; // moved in Update, not FixedUpdate
+    });
+    float last = -1.0f;
+    for (int i = 0; i < 144; ++i) {
+        sim.tick(s, 1.0f / 144.0f);
+        if (frames == 0) continue;
+        const float shown = s.world().get<scene::Transform>(e)->position.x;
+        CHECK(shown >= static_cast<float>(frames) - 1.0f - 1e-4f);
+        CHECK(shown <= static_cast<float>(frames) + 1e-4f);
+        CHECK(shown >= last - 1e-4f);
+        last = shown;
+    }
+    CHECK(sim.interpolated() == 1);
+}

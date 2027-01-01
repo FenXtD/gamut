@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/gameplay/gameplay.hpp"
+#include "gamut/gameplay/capture.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/sim_lod.hpp"
 #include "gamut/gameplay/spline.hpp"
@@ -43,11 +44,94 @@ SystemInfo* Simulation::find(std::string_view name) {
     return nullptr;
 }
 
+// Input for fixed frames (ADR-2613): the host's source is sampled once per tick() and handed to
+// the frames that tick runs, with edges taken against the last frame that ran rather than the
+// last tick, so no press is lost or repeated when ticks and frames do not line up.
+class Simulation::FrameInput final : public InputSource {
+public:
+    void capture(const InputSource& in) {
+        inner_ = &in;
+        InputState next = sample_input(in);
+        if (!consumed_) {
+            // No frame ran since the last sample: keep what it held, so a press and release
+            // between two frames still reaches the next one (the release follows a frame later).
+            for (auto& k : cur_.keys)
+                if (!has(next, k)) next.keys.push_back(std::move(k));
+            next.mouse |= cur_.mouse;
+            for (std::size_t p = 0; p < next.pads.size(); ++p) {
+                next.pads[p].buttons |= cur_.pads[p].buttons;
+                next.pads[p].connected = next.pads[p].connected || cur_.pads[p].connected;
+            }
+        }
+        cur_ = std::move(next);
+        consumed_ = false;
+        delta_ = delta_ + cur_.mouse_delta;
+        wheel_ += in.mouse_wheel();
+        text_ += in.text_input();
+    }
+    void end_frame() {
+        prev_ = cur_;
+        consumed_ = true;
+        delta_ = {};
+        wheel_ = 0;
+        text_.clear();
+    }
+    void reset() {
+        cur_ = prev_ = {};
+        end_frame();
+    }
+    [[nodiscard]] bool key_down(std::string_view k) const override { return has(cur_, k); }
+    [[nodiscard]] bool key_pressed(std::string_view k) const override { return has(cur_, k) && !has(prev_, k); }
+    [[nodiscard]] bool key_released(std::string_view k) const override { return !has(cur_, k) && has(prev_, k); }
+    [[nodiscard]] bool mouse_down(int b) const override { return bit(cur_, b); }
+    [[nodiscard]] bool mouse_pressed(int b) const override { return bit(cur_, b) && !bit(prev_, b); }
+    [[nodiscard]] bool mouse_released(int b) const override { return !bit(cur_, b) && bit(prev_, b); }
+    [[nodiscard]] math::Vec2 mouse_position() const override { return cur_.mouse_position; }
+    [[nodiscard]] math::Vec2 mouse_delta() const override { return delta_; }
+    [[nodiscard]] float mouse_wheel() const override { return wheel_; }
+    [[nodiscard]] bool gamepad_connected(int pad) const override {
+        return pad >= 0 && pad < kMaxGamepads && cur_.pads[static_cast<std::size_t>(pad)].connected;
+    }
+    [[nodiscard]] bool gamepad_button(int pad, int button, bool previous = false) const override {
+        if (pad < 0 || pad >= kMaxGamepads || button < 0 || button >= kGamepadButtonCount) return false;
+        return ((previous ? prev_ : cur_).pads[static_cast<std::size_t>(pad)].buttons >> button) & 1u;
+    }
+    [[nodiscard]] float gamepad_axis(int pad, int axis, bool previous = false) const override {
+        if (pad < 0 || pad >= kMaxGamepads || axis < 0 || axis >= kGamepadAxisCount) return 0;
+        return (previous ? prev_ : cur_).pads[static_cast<std::size_t>(pad)].axes[static_cast<std::size_t>(axis)];
+    }
+    [[nodiscard]] int touch_count() const override { return inner_ ? inner_->touch_count() : 0; }
+    [[nodiscard]] Touch touch(int i) const override { return inner_ ? inner_->touch(i) : Touch{}; }
+    [[nodiscard]] std::string_view text_input() const override { return text_; }
+    [[nodiscard]] std::string_view text_composition() const override { return inner_ ? inner_->text_composition() : std::string_view{}; }
+    [[nodiscard]] std::size_t text_composition_cursor() const override { return inner_ ? inner_->text_composition_cursor() : 0; }
+    [[nodiscard]] std::string clipboard_text() const override { return inner_ ? inner_->clipboard_text() : std::string{}; }
+    void set_clipboard_text(std::string_view utf8) const override {
+        if (inner_) inner_->set_clipboard_text(utf8);
+    }
+    [[nodiscard]] const XrState* xr() const override { return inner_ ? inner_->xr() : nullptr; }
+    void xr_vibrate(int hand, float amplitude, float seconds) const override {
+        if (inner_) inner_->xr_vibrate(hand, amplitude, seconds);
+    }
+
+private:
+    static bool has(const InputState& s, std::string_view k) { return std::find(s.keys.begin(), s.keys.end(), k) != s.keys.end(); }
+    static bool bit(const InputState& s, int b) { return b >= 0 && b < 8 && ((s.mouse >> b) & 1); }
+    const InputSource* inner_{nullptr};
+    InputState cur_, prev_;
+    math::Vec2 delta_{};
+    float wheel_{0};
+    std::string text_;
+    bool consumed_{true};
+};
+
 void Simulation::reset() noexcept {
     before_step_.clear();
     moving_.clear();
     shown_.clear();
     accumulator_ = 0;
+    frame_accumulator_ = 0;
+    if (frame_input_) frame_input_->reset();
     time_ = {};
     fixed_steps_ = 0;
     for (auto& s : systems_) {
@@ -401,9 +485,42 @@ void Simulation::show_interpolated(scene::Scene& scene) {
 
 void Simulation::tick(scene::Scene& scene, float dt) {
     GAMUT_PROFILE_SCOPE("simulation.tick");
+    if (fixed_frames) {
+        tick_fixed_frames(scene, dt);
+        return;
+    }
+    frame_accumulator_ = 0;
+    frame(scene, dt, false);
+}
+
+void Simulation::capture_before(scene::Scene& scene) {
+    before_step_.clear();
+    scene.world().each<scene::Transform>([&](scene::Entity e, scene::Transform& tr) { before_step_.emplace_back(e, tr); });
+}
+
+void Simulation::collect_moving(scene::Scene& scene) {
+    moving_.clear();
+    const float teleport2 = interpolation_teleport_distance * interpolation_teleport_distance;
+    auto& w = scene.world();
+    for (const auto& [e, before] : before_step_) {
+        const auto* now = w.alive(e) ? w.get<scene::Transform>(e) : nullptr;
+        if (!now || same_pose(*now, before)) continue;
+        const math::Vec3 d = now->position - before.position;
+        if (math::dot(d, d) > teleport2) continue;
+        moving_.push_back({e, before, *now, *now});
+    }
+    before_step_.clear();
+}
+
+// One frame of every phase. `whole`: a fixed frame (ADR-2613) of exactly one fixed step, with
+// the time scale and interpolation handled by tick_fixed_frames.
+void Simulation::frame(scene::Scene& scene, float dt, bool whole) {
     dt = std::clamp(dt, 0.0f, max_frame_dt);
-    if (!shown_.empty()) restore_interpolated(scene);
-    if (!interpolate) moving_.clear();
+    const bool smooth = interpolate && !whole;
+    if (!whole) {
+        if (!shown_.empty()) restore_interpolated(scene);
+        if (!interpolate) moving_.clear();
+    }
     const float real_dt = dt;
     FrameTime t = time_;
     t.dt = dt;
@@ -420,20 +537,18 @@ void Simulation::tick(scene::Scene& scene, float dt) {
         ++time_.frame;
         return;
     }
-    dt *= game_time_scale(scene); // read after PreUpdate, so a pause menu's change applies now
+    if (!whole) dt *= game_time_scale(scene); // read after PreUpdate, so a pause menu's change applies now
     t.dt = dt;
+    if (whole) accumulator_ = 0;
     accumulator_ += dt;
     std::uint32_t steps = 0;
+    const std::uint32_t max_steps = whole ? 1 : max_fixed_steps;
     // The pose of every entity before the last fixed step of this tick (only that step is
     // interpolated; earlier ones are already behind the frame).
     const auto planned = static_cast<std::uint32_t>(
-        std::min<double>(std::floor(accumulator_ / fixed_dt_), static_cast<double>(max_fixed_steps)));
-    while (accumulator_ >= fixed_dt_ && steps < max_fixed_steps) {
-        if (interpolate && steps + 1 == planned) {
-            before_step_.clear();
-            scene.world().each<scene::Transform>(
-                [&](scene::Entity e, scene::Transform& tr) { before_step_.emplace_back(e, tr); });
-        }
+        std::min<double>(std::floor(accumulator_ / fixed_dt_), static_cast<double>(max_steps)));
+    while (accumulator_ >= fixed_dt_ && steps < max_steps) {
+        if (smooth && steps + 1 == planned) capture_before(scene);
         FrameTime ft = t;
         ft.dt = fixed_dt_;
         ft.time = static_cast<double>(fixed_steps_) * fixed_dt_;
@@ -442,21 +557,10 @@ void Simulation::tick(scene::Scene& scene, float dt) {
         ++fixed_steps_;
         ++steps;
     }
-    if (steps == max_fixed_steps) accumulator_ = std::min(accumulator_, static_cast<double>(fixed_dt_));
-    if (interpolate) {
-        if (steps > 0 && !before_step_.empty()) {
-            moving_.clear();
-            const float teleport2 = interpolation_teleport_distance * interpolation_teleport_distance;
-            auto& w = scene.world();
-            for (const auto& [e, before] : before_step_) {
-                const auto* now = w.alive(e) ? w.get<scene::Transform>(e) : nullptr;
-                if (!now || same_pose(*now, before)) continue;
-                const math::Vec3 d = now->position - before.position;
-                if (math::dot(d, d) > teleport2) continue;
-                moving_.push_back({e, before, *now, *now});
-            }
-            before_step_.clear();
-        }
+    if (whole) accumulator_ = 0;
+    else if (steps == max_fixed_steps) accumulator_ = std::min(accumulator_, static_cast<double>(fixed_dt_));
+    if (smooth) {
+        if (steps > 0 && !before_step_.empty()) collect_moving(scene);
         show_interpolated(scene); // before Update, so cameras following a body follow what is shown
     }
     run_phase(scene, Phase::Update, t);
@@ -465,6 +569,37 @@ void Simulation::tick(scene::Scene& scene, float dt) {
     time_.time += dt;
     time_.dt = dt;
     ++time_.frame;
+}
+
+void Simulation::tick_fixed_frames(scene::Scene& scene, float dt) {
+    dt = std::clamp(dt, 0.0f, max_frame_dt);
+    if (!shown_.empty()) restore_interpolated(scene);
+    if (!interpolate) moving_.clear();
+    frame_accumulator_ += static_cast<double>(dt) * game_time_scale(scene);
+    const InputSource* host = input;
+    if (host) {
+        if (!frame_input_) frame_input_ = std::make_shared<FrameInput>();
+        frame_input_->capture(*host);
+        input = frame_input_.get();
+    }
+    const auto frames = static_cast<std::uint32_t>(
+        std::min<double>(std::floor(frame_accumulator_ / fixed_dt_), static_cast<double>(max_fixed_steps)));
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        if (interpolate && i + 1 == frames) capture_before(scene);
+        frame(scene, fixed_dt_, true);
+        frame_accumulator_ -= fixed_dt_;
+        if (host) frame_input_->end_frame();
+    }
+    if (frames == max_fixed_steps) frame_accumulator_ = std::min(frame_accumulator_, static_cast<double>(fixed_dt_));
+    input = host;
+    if (interpolate) {
+        if (frames > 0 && !before_step_.empty()) collect_moving(scene);
+        const double saved = accumulator_;
+        accumulator_ = frame_accumulator_; // show_interpolated reads how far into the next frame we are
+        show_interpolated(scene);
+        accumulator_ = saved;
+        if (!shown_.empty()) scene.update_transforms();
+    }
 }
 
 void register_components() {

@@ -530,6 +530,9 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // Smooth fixed-step motion on real-time displays (ADR-0432); captures and network sessions
     // keep the exact simulated poses.
     sim.interpolate = o.max_frames == 0 && o.replay.empty() && o.record.empty() && !o.host && o.connect.empty();
+    // Network sessions step whole fixed frames (ADR-2613): the server and every client advance on
+    // the same 60 Hz tick whatever their frame rates, so an input frame means the same to both.
+    sim.fixed_frames = o.host || !o.connect.empty();
     sim.jobs = &workers; // parallel systems (ADR-0305); `workers` outlives `sim`
     gameplay::add_builtin_systems(sim);
     gameui::add_ui_systems(sim);

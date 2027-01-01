@@ -812,6 +812,78 @@ TEST_CASE("session: mouse look on a client turns its first-person character on t
     CHECK(s.server->client_diagnostics().at(0).input_merges > 0);
 }
 
+namespace {
+struct TickDrift {
+    float position{0}, yaw{0}, moved{0}, turned{0};
+    std::uint64_t holds{0}, merges{0}; // server input holds and merges during the run
+};
+// A 144 Hz client walks and turns with the right stick (dt-scaled look) against a 30 Hz server,
+// then lets go; how far apart the client's and the server's view of the character end up.
+TickDrift drift_at_mismatched_rates(bool fixed_frames) {
+    Session s(first_person_file(), ServerOptions{});
+    NetClient& a = s.add_client("alice");
+    Peer& pa = *s.peers[0];
+    s.server_peer.sim.fixed_frames = fixed_frames;
+    pa.sim.fixed_frames = fixed_frames;
+    s.step(60);
+    REQUIRE(a.connected());
+    const Entity local = a.local_player();
+    const Entity remote = s.server_player(s.server->clients()[0].id);
+    REQUIRE(pa.scene.world().alive(local));
+    REQUIRE(s.server_peer.scene.world().alive(remote));
+    const std::uint64_t holds0 = s.server->client_diagnostics().at(0).input_holds;
+    const std::uint64_t merges0 = s.server->client_diagnostics().at(0).input_merges;
+    const auto yaw = [](Scene& sc, Entity e) { return sc.world().get<script::FirstPersonMovementComponent>(e)->yaw; };
+    const math::Vec3 start = s.server_peer.position(remote);
+    const float start_yaw = yaw(s.server_peer.scene, remote);
+    const int stick = gameplay::gamepad_axis_index("RightX");
+    // Four seconds on one clock: the client renders at 144 Hz, the server at 30 Hz.
+    double t = 0, next_client = 0, next_server = 0;
+    while (t < 4.0) {
+        const bool held = t < 2.0;
+        pa.input.set_key("W", held);
+        pa.input.set_gamepad_axis(0, stick, held ? 0.5f : 0.0f);
+        if (next_server <= next_client) {
+            s.server_peer.sim.tick(s.server_peer.scene, 1.0f / 30.0f);
+            s.server_peer.input.end_frame();
+            t = next_server;
+            next_server += 1.0 / 30.0;
+        } else {
+            pa.sim.tick(pa.scene, 1.0f / 144.0f);
+            pa.input.end_frame();
+            t = next_client;
+            next_client += 1.0 / 144.0;
+        }
+    }
+    TickDrift d;
+    d.holds = s.server->client_diagnostics().at(0).input_holds - holds0;
+    d.merges = s.server->client_diagnostics().at(0).input_merges - merges0;
+    d.position = math::length(pa.position(local) - s.server_peer.position(remote));
+    d.yaw = std::abs(std::remainder(yaw(pa.scene, local) - yaw(s.server_peer.scene, remote), 360.0f));
+    d.moved = math::length(s.server_peer.position(remote) - start);
+    d.turned = std::abs(std::remainder(yaw(s.server_peer.scene, remote) - start_yaw, 360.0f));
+    return d;
+}
+} // namespace
+
+TEST_CASE("session: on fixed frames a 144 Hz client and a 30 Hz server agree on dt-scaled input (X6, ADR-2613)") {
+    const TickDrift fixed = drift_at_mismatched_rates(true);
+    const TickDrift frames = drift_at_mismatched_rates(false);
+    MESSAGE("fixed frames: " << fixed.position << " m, " << fixed.yaw << " deg apart after " << fixed.moved << " m, "
+                             << fixed.turned << " deg, " << fixed.holds << " holds, " << fixed.merges
+                             << " merges; per rendered frame: " << frames.position << " m, " << frames.yaw << " deg apart, "
+                             << frames.holds << " holds, " << frames.merges << " merges");
+    CHECK(fixed.moved > 1.0f); // it did walk and turn
+    CHECK(fixed.turned > 10.0f);
+    CHECK(fixed.merges == 0); // one input frame per server frame: nothing to catch up on
+    CHECK(fixed.position < 0.05f);
+    // Look is not reconciled: the server turns one extra frame for each frame it held (the
+    // client's frame had not arrived yet), 0.5 x 150 deg/s / 60 at most, and nothing else.
+    CHECK(fixed.yaw <= static_cast<float>(fixed.holds) * 1.25f + 0.05f);
+    // Stepping per rendered frame, the server merges the 144 Hz client's frames to keep up.
+    CHECK(frames.merges > 100);
+}
+
 TEST_CASE("session: a client's wheel and pointer position reach the server (ADR-1459)") {
     ServerOptions so;
     so.input_buffer = 1; // merged frames must keep every frame's scrolling

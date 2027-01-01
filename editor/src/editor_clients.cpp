@@ -70,6 +70,7 @@ void Editor::start_editor_clients() {
             notify(std::format("in-editor client {}: {}", n, st.error().message), true);
             break;
         }
+        c->sim.fixed_frames = true; // the shared network tick (ADR-2613)
         gameplay::add_builtin_systems(c->sim);
         gameui::add_ui_systems(c->sim);
         if (db_) {

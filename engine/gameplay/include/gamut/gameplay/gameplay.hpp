@@ -376,6 +376,16 @@ public:
     // interpolation. Off by default; the player and Studio turn it on for real-time play and keep
     // it off for fixed-clock runs, recordings, replays and network sessions.
     bool interpolate{false};
+    // Whole fixed frames (ADR-2613): every phase runs once per `fixed_dt` of elapsed time, with
+    // `dt = fixed_dt` and exactly one FixedUpdate step, 0..max_fixed_steps frames per tick(). A
+    // network session's server and clients then advance on the same tick at any frame rate, so
+    // input frame N means the same thing to both. The input is latched per frame: a press seen
+    // during a tick that runs no frame is reported by the next frame that runs, a tick that runs
+    // several frames reports it once, and mouse motion, wheel and typed text are summed into the
+    // first frame. With `interpolate`, everything the last frame moved is shown between its poses
+    // before and after that frame. Off by default; the player and Studio turn it on for network
+    // sessions. The game time scale changes how fast frames come, not their length.
+    bool fixed_frames{false};
     // A step that moves an entity further than this (metres) is a teleport and is not smoothed.
     float interpolation_teleport_distance{5.0f};
     // Entities shown at an interpolated pose after the last tick.
@@ -394,6 +404,13 @@ private:
     std::vector<std::size_t> shown_;       // indices into moving_ written this tick
 
     void run_phase(scene::Scene& scene, Phase phase, const FrameTime& t);
+    void frame(scene::Scene& scene, float dt, bool whole);
+    void tick_fixed_frames(scene::Scene& scene, float dt);
+    void capture_before(scene::Scene& scene);
+    void collect_moving(scene::Scene& scene);
+    class FrameInput;
+    std::shared_ptr<FrameInput> frame_input_; // latched input for fixed frames
+    double frame_accumulator_{0};
     static void run_system(scene::Scene& scene, SystemInfo& s, const FrameTime& t);
     void report_access(SystemInfo& s);
     void build_order();

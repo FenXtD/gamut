@@ -3070,6 +3070,7 @@ int cmd_serve(const std::vector<std::string>& a) {
     so.streamed = [](const scene::Scene& s, scene::Entity e) { return s.world().get<world::CellMember>(e) != nullptr; };
     net::NetServer server(std::move(transport), so);
     server.install(hs->sim);
+    hs->sim.fixed_frames = true; // the shared network tick (ADR-2613)
     // Server-side world streaming (ADR-0714): the server simulates the cells its players are in,
     // so their colliders and networked entities exist where the clients see them.
     hs->stream_settings.skip_existing = true;
