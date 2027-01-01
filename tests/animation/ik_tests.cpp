@@ -817,6 +817,128 @@ TEST_CASE("ik: FullBodyIK balance keeps the centre of mass over the planted foot
     CHECK(loaded->iterations == 6);
 }
 
+TEST_CASE("ik: step_arc and plan_balance_step (ADR-2508)") {
+    const Vec3 from{0, 0, 0}, to{0, 0, 0.4f};
+    CHECK(near(step_arc(from, to, 0.0f, 0.1f), from));
+    CHECK(near(step_arc(from, to, 1.0f, 0.1f), to));
+    CHECK(near(step_arc(from, to, 0.5f, 0.1f), Vec3{0, 0.1f, 0.2f}, 1e-5f)); // apex halfway, lifted by the height
+    CHECK(near(step_arc(from, to, 7.0f, 0.1f), to));                          // clamped
+    // Two feet side by side, mass 0.4 m ahead: a foot steps forward and the mass is over the feet again.
+    const Vec3 feet[] = {{-0.1f, 0, 0}, {0.1f, 0, 0}};
+    Vec3 dest;
+    const int foot = plan_balance_step({0.05f, 1, 0.4f}, feet, 0.08f, 0.5f, dest);
+    REQUIRE(foot >= 0);
+    CHECK(dest.z > 0.25f);
+    Vec3 after[] = {feet[0], feet[1]};
+    after[foot] = dest;
+    CHECK(math::length(balance_offset({0.05f, 1, 0.4f}, after, 0.08f)) < 1e-3f);
+    // The nearer foot (right, on the side the mass leans) is the better one.
+    CHECK(foot == 1);
+    // A short max_step still helps but leaves some overhang; balanced or no feet: no step.
+    CHECK(plan_balance_step({0, 1, 0.4f}, feet, 0.08f, 0.1f, dest) >= 0);
+    CHECK(plan_balance_step({0, 1, 0.0f}, feet, 0.08f, 0.5f, dest) == -1);
+    CHECK(plan_balance_step({0, 1, 0.4f}, {}, 0.08f, 0.5f, dest) == -1);
+    CHECK(plan_balance_step({0, 1, 0.4f}, feet, 0.08f, 0.0f, dest) == -1);
+}
+
+TEST_CASE("ik: FullBodyIK stepping keeps a foot planted, then steps it along an arc (ADR-2508)") {
+    register_components();
+    Humanoid h;
+    Scene& s = h.scene;
+    IkRigOptions o;
+    o.head = false;
+    (void)make_humanoid_ik_rig(s, h.root, o);
+    auto* body = s.world().get<FullBodyIkComponent>(h.hips);
+    body->stepping = true;
+    body->step_trigger = 0.15f;
+    body->step_duration = 0.3f;
+    body->step_height = 0.08f;
+    const float dt = 1.0f / 60.0f;
+    IkStats st = apply_ik(s, dt); // plants the foot
+    s.update_transforms();
+    CHECK(st.steps == 0);
+    const Vec3 planted = world_pos(s, h.foot);
+
+    // The character walks 0.1 m forward: under the trigger, the foot stays where it stood.
+    s.world().get<Transform>(h.root)->position.z += 0.1f;
+    s.update_transforms();
+    st = apply_ik(s, dt);
+    s.update_transforms();
+    CHECK(st.steps == 0);
+    CHECK(math::length(world_pos(s, h.foot) - planted) < 0.01f);
+
+    // Another 0.2 m: past the trigger, the foot steps to its target, lifting on the way.
+    s.world().get<Transform>(h.root)->position.z += 0.2f;
+    s.update_transforms();
+    const Entity target = s.find(s.world().get<IkConstraintComponent>(h.foot)->target);
+    const Vec3 goal = world_pos(s, target);
+    std::uint32_t steps = 0;
+    float highest = -1e9f;
+    for (int frame = 0; frame < 30; ++frame) {
+        steps += apply_ik(s, dt).steps;
+        s.update_transforms();
+        highest = std::max(highest, world_pos(s, h.foot).y);
+    }
+    MESSAGE("step: highest foot " << highest << " (planted " << planted.y << "), lands " << math::length(world_pos(s, h.foot) - goal) << " m from its target");
+    CHECK(steps == 1);
+    CHECK(highest > planted.y + 0.04f);
+    CHECK(math::length(world_pos(s, h.foot) - goal) < 0.02f);
+
+    // No frame time (editor posing, scripts): the foot follows its target as before.
+    s.world().get<Transform>(h.root)->position.z += 0.3f;
+    s.update_transforms();
+    CHECK(apply_ik(s).steps == 0);
+    s.update_transforms();
+    CHECK(math::length(world_pos(s, h.foot) - world_pos(s, target)) < 0.02f);
+
+    // It saves and loads.
+    body = s.world().get<FullBodyIkComponent>(h.hips);
+    body->max_step = 0.4f;
+    Scene copy;
+    REQUIRE(copy.load(s.save()).ok());
+    const auto* loaded = copy.world().get<FullBodyIkComponent>(copy.find(s.uuid(h.hips)));
+    REQUIRE(loaded != nullptr);
+    CHECK(loaded->stepping);
+    CHECK(loaded->max_step == doctest::Approx(0.4f));
+    CHECK(loaded->step_duration == doctest::Approx(0.3f));
+}
+
+TEST_CASE("ik: FullBodyIK stepping catches a far reach with a step (ADR-2508)") {
+    register_components();
+    const auto run = [](bool stepping, float& overhang, std::uint32_t& steps) {
+        Humanoid h;
+        Scene& s = h.scene;
+        IkRigOptions o;
+        o.head = false;
+        (void)make_humanoid_ik_rig(s, h.root, o);
+        auto* body = s.world().get<FullBodyIkComponent>(h.hips);
+        body->stepping = stepping;
+        body->step_trigger = 0.05f;
+        body->max_step = 0.5f;
+        const Entity target = s.find(s.world().get<IkConstraintComponent>(h.hand)->target);
+        const Vec3 goal = world_pos(s, h.upper_arm) + Vec3{0, 0, 0.9f};
+        s.world().get<Transform>(target)->position += goal - world_pos(s, target);
+        s.update_transforms();
+        steps = 0;
+        for (int frame = 0; frame < 60; ++frame) {
+            steps += apply_ik(s, 1.0f / 60.0f).steps;
+            s.update_transforms();
+        }
+        // Horizontal distance from the foot to the length-weighted middle of the reaching body.
+        const Vec3 foot = world_pos(s, h.foot);
+        const Vec3 mid = (world_pos(s, h.hips) + world_pos(s, h.neck) + world_pos(s, h.hand)) * (1.0f / 3.0f);
+        overhang = std::hypot(mid.x - foot.x, mid.z - foot.z);
+    };
+    float still = 0, stepped = 0;
+    std::uint32_t n0 = 0, n1 = 0;
+    run(false, still, n0);
+    run(true, stepped, n1);
+    MESSAGE("far reach: body " << still << " m past the foot standing still, " << stepped << " m after " << n1 << " step(s)");
+    CHECK(n0 == 0);
+    CHECK(n1 >= 1);
+    CHECK(stepped < still - 0.1f);
+}
+
 TEST_CASE("ik: two-bone twist is shared with the middle bone and limited") {
     const auto run = [](float max_twist, float share, float& mid_twist, float& end_twist) {
         Scene s;

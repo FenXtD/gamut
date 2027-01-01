@@ -2133,7 +2133,7 @@ void AnimationSystem::update(Scene& scene, float dt) {
     // foot placement sets the foot targets first and tilts the feet after.
     detail::restore_body_ik(scene); // before foot placement reads the pelvis it also moves
     stats_.feet = prepare_foot_placement(scene, impl_->settings.ground, dt);
-    stats_.ik = apply_ik(scene);
+    stats_.ik = apply_ik(scene, dt);
     finish_foot_placement(scene);
     // Face layers compose through the shared channels (ADR-0363): expression, eyes, a captured
     // performance, then speech.
@@ -2173,7 +2173,7 @@ bool AnimationSystem::update_entity(Scene& scene, Entity e, float dt) {
     else if (!a->controller.empty()) stats_.controller_errors = 1;
     detail::restore_body_ik(scene); // before foot placement reads the pelvis it also moves
     stats_.feet = prepare_foot_placement(scene, impl_->settings.ground, dt);
-    stats_.ik = apply_ik(scene);
+    stats_.ik = apply_ik(scene, dt);
     finish_foot_placement(scene);
     // Face layers compose through the shared channels (ADR-0363): expression, eyes, a captured
     // performance, then speech.

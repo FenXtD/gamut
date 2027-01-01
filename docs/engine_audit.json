@@ -741,8 +741,8 @@
    "area": "IK and rigging",
    "group": "Characters",
    "gamut": 2.5,
-   "gamut_evidence": "Humanoid IK rig with poles and look-at; full-body IK solving hips, spine and balance over the planted feet in passes (ADR-2500)",
-   "gap": "No whole-skeleton solver with hand rotation pull or stepping, no Control Rig-class rig graph",
+   "gamut_evidence": "Humanoid IK rig with poles and look-at; full-body IK solving hips, spine and balance over the planted feet in passes (ADR-2500) and stepping a foot to follow its target or catch a lean (ADR-2508)",
+   "gap": "No whole-skeleton solver with hand rotation pull, no Control Rig-class rig graph",
    "godot": 2,
    "godot_features": [
     {

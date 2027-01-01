@@ -136,7 +136,28 @@ struct FullBodyIkComponent {
     // pointing at their targets. Needs leg IK targets (pin_feet on). 0 = off.
     float balance{0.0f};
     float balance_margin{0.08f}; // metres the mass may pass the feet's outline
+    // Stepping (ADR-2508): feet stay planted where they are in the world and step, one at a
+    // time along an arc, when their leg target moves more than `step_trigger` metres from where
+    // the foot was planted (the character walked or turned), or when the centre of mass (with
+    // reaching arms) still passes the planted feet by more than `step_trigger` after the hips and
+    // spine moved (a far reach: a foot steps to catch it, at most `max_step` metres). Needs pin_feet and a frame time (the
+    // animation system's update); with no frame time the feet follow their targets as before.
+    bool stepping{false};
+    float step_trigger{0.15f};  // metres
+    float step_duration{0.3f};  // seconds a step takes
+    float step_height{0.08f};   // metres the foot lifts at the middle of a step
+    float max_step{0.5f};       // metres, the longest balance step
 };
+
+// One foot's step (ADR-2508): where it is at `t` in 0..1 of a step from `from` to `to`, lifted
+// by `height` along `up` at the middle (a smoothstep along the ground and a parabola up).
+[[nodiscard]] math::Vec3 step_arc(math::Vec3 from, math::Vec3 to, float t, float height, math::Vec3 up = {0, 1, 0}) noexcept;
+// Which planted foot to step, and where, to bring `com` back over the feet (ADR-2508): each foot
+// is tried moved across the overhang by up to `max_step` metres, and the one that leaves the
+// least overhang wins. Returns the foot index, or -1 when no step leaves less overhang than
+// standing still; `to` receives the foot's new position.
+[[nodiscard]] int plan_balance_step(math::Vec3 com, std::span<const math::Vec3> feet, float margin, float max_step,
+                                    math::Vec3& to, math::Vec3 up = {0, 1, 0}) noexcept;
 
 enum class IkSolver : std::uint8_t { TwoBone, Chain, LookAt };
 
@@ -183,6 +204,7 @@ struct IkStats {
     std::uint32_t unreachable{0}; // TwoBone/Chain targets out of reach (clamped)
     std::uint32_t invalid{0};     // missing target, chain longer than the hierarchy, zero-length bones
     std::uint32_t bodies{0};      // FullBodyIK pelvises that moved
+    std::uint32_t steps{0};       // FullBodyIK steps started this update (ADR-2508)
 };
 
 // Registers IKConstraint (reflection: serialization, inspector, scripts). Idempotent; also
@@ -193,7 +215,8 @@ void register_ik_components();
 // local rotations. Call after the animated pose is written (AnimationSystem::update does).
 // A chain whose joints nothing re-animates (procedural rigs) solves from the pose it had before
 // IK first touched it, so weights below 1 do not drift toward the solution frame after frame.
-IkStats apply_ik(scene::Scene& scene);
+// `dt` (seconds since the last update) drives FullBodyIK stepping; 0 leaves feet on their targets.
+IkStats apply_ik(scene::Scene& scene, float dt = 0.0f);
 
 // ---- humanoid IK rig (ADR-0487) ------------------------------------------------------------
 

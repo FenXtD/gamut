@@ -13,6 +13,19 @@ namespace gamut::animation::detail {
 struct IkRuntime {
     std::vector<scene::Entity> joints;
     std::vector<math::Quat> input, output;
+    // Set by FullBodyIK stepping for this frame: the leg solves to this instead of its target.
+    bool has_step_target{false};
+    math::Vec3 step_target{};
+};
+
+// One foot of a stepping FullBodyIK body (ADR-2508).
+struct FootStepState {
+    scene::Entity end;
+    math::Vec3 planted{};          // where the foot stands (world)
+    math::Vec3 target_at_plant{};  // its leg target when it was planted
+    bool flying{false};
+    math::Vec3 from{}, to{};
+    float t{0.0f};                 // seconds into the step
 };
 
 // FullBodyIK runtime (ADR-0975): the pelvis position and spine rotations it read and wrote.
@@ -21,6 +34,7 @@ struct BodyIkRuntime {
     math::Vec3 pelvis_input, pelvis_written;
     std::vector<scene::Entity> spine;
     std::vector<math::Quat> spine_input, spine_written;
+    std::vector<FootStepState> feet; // stepping only
 };
 // Undoes last frame's FullBodyIK motion on joints still holding it. apply_ik calls it first; the
 // animation system calls it before foot placement, which moves the same pelvis.

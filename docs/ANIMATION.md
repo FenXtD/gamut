@@ -386,6 +386,7 @@ A `FullBodyIK` component on the hips lets the body help the limbs. Before the li
 | `pin_feet` | Planted feet limit the hips |
 | `iterations` | Passes that solve hips, balance and spine together (1 = one hips move, then the spine) |
 | `balance`, `balance_margin` | Share of the centre of mass's overhang past the planted feet the hips move back (0 = off), and how far past the feet's outline it may go (m) |
+| `stepping`, `step_trigger`, `step_duration`, `step_height`, `max_step` | Feet stay planted in the world and step one at a time along an arc when their targets move more than `step_trigger` metres (the character walked) or the body still leans past them after the hips and spine moved (a far reach; the catch step is at most `max_step` metres). Runs from the animation system's update, which knows the frame time; `apply_ik` without a frame time leaves the feet on their targets (ADR-2508) |
 
 ```lua
 -- Hand-made ground contact (for full foot placement use the FootPlacement component).

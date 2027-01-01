@@ -333,6 +333,37 @@ Vec3 balance_offset(Vec3 com, std::span<const Vec3> support, float margin, Vec3 
     return u * ((best.x - c.x) * k) + v * ((best.y - c.y) * k);
 }
 
+Vec3 step_arc(Vec3 from, Vec3 to, float t, float height, Vec3 up) noexcept {
+    const float u = std::isfinite(t) ? std::clamp(t, 0.0f, 1.0f) : 1.0f;
+    const float s = u * u * (3.0f - 2.0f * u);
+    const Vec3 n = length(up) > kEps ? normalize(up) : Vec3{0, 1, 0};
+    return from + (to - from) * s + n * (4.0f * height * u * (1.0f - u));
+}
+
+int plan_balance_step(Vec3 com, std::span<const Vec3> feet, float margin, float max_step, Vec3& to, Vec3 up) noexcept {
+    if (feet.empty() || !(max_step > 0.0f)) return -1;
+    const Vec3 back = balance_offset(com, feet, margin, up);
+    const float over = length(back);
+    if (over < 1e-6f) return -1;
+    const Vec3 dir = back * (-1.0f / over); // toward where the mass went
+    std::vector<Vec3> moved(feet.begin(), feet.end());
+    int best = -1;
+    float best_left = over;
+    for (std::size_t i = 0; i < feet.size(); ++i) {
+        // Far enough that the mass ends inside the feet with the margin to spare, at most max_step.
+        const float reach = std::min(over + margin, max_step);
+        moved.assign(feet.begin(), feet.end());
+        moved[i] = feet[i] + dir * reach;
+        const float left = length(balance_offset(com, moved, margin, up));
+        if (left + 1e-5f < best_left) {
+            best_left = left;
+            best = static_cast<int>(i);
+            to = moved[i];
+        }
+    }
+    return best;
+}
+
 // ---- component and scene application ---------------------------------------------------------
 
 namespace {
@@ -434,6 +465,13 @@ void register_ik_components() {
                    {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Share of the centre of mass's overhang past the planted feet the hips move back"})
             .field(&FullBodyIkComponent::balance_margin, "balance_margin",
                    {.min = 0, .max = 0.5f, .speed = 0.005f, .tooltip = "metres the centre of mass may pass the feet's outline"})
+            .field(&FullBodyIkComponent::stepping, "stepping",
+                   {.tooltip = "Feet stay planted and step when their targets move away or the body leans past them"})
+            .field(&FullBodyIkComponent::step_trigger, "step_trigger",
+                   {.min = 0, .max = 1, .speed = 0.005f, .tooltip = "metres a target moves (or the mass overhangs) before a foot steps"})
+            .field(&FullBodyIkComponent::step_duration, "step_duration", {.min = 0.01f, .max = 2, .speed = 0.01f, .tooltip = "seconds"})
+            .field(&FullBodyIkComponent::step_height, "step_height", {.min = 0, .max = 0.5f, .speed = 0.005f, .tooltip = "metres the foot lifts"})
+            .field(&FullBodyIkComponent::max_step, "max_step", {.min = 0, .max = 2, .speed = 0.01f, .tooltip = "metres, the longest step that catches the body"})
             .commit();
     });
 }
@@ -464,7 +502,7 @@ Quat world_rotation(Scene& scene, Entity e) {
 }
 
 // Moves every FullBodyIK pelvis (and leans its spine) before the limbs solve (ADR-0975).
-void apply_body_ik(Scene& scene, IkStats& stats) {
+void apply_body_ik(Scene& scene, IkStats& stats, float dt) {
     ecs::World& world = scene.world();
     std::vector<Entity> bodies;
     world.each<FullBodyIkComponent>([&](Entity e, FullBodyIkComponent& c) {
@@ -475,6 +513,7 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
         Entity top;
         Entity branch; // child of the pelvis holding the limb
         BodyLimb limb;
+        Entity end;
     };
     std::vector<Limb> arms, legs;
     std::vector<BodyLimb> arm_limbs, leg_limbs;
@@ -497,11 +536,53 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
             if (branch.is_null()) return;
             Limb limb{chain[0], branch,
                       {a, target, (l1 + l2) * std::clamp(ik.max_extension, 0.01f, 1.0f), std::abs(l1 - l2) * 1.05f,
-                       std::clamp(ik.weight, 0.0f, 1.0f)}};
+                       std::clamp(ik.weight, 0.0f, 1.0f)},
+                      end};
             (branch == chain[0] ? legs : arms).push_back(limb);
         });
-        if (arms.empty()) continue;
+        const bool stepping = c.stepping && c.pin_feet && dt > 0.0f && std::isfinite(dt) && !legs.empty();
+        if (arms.empty() && !stepping) continue;
         if (!world.has<detail::BodyIkRuntime>(pelvis)) world.add<detail::BodyIkRuntime>(pelvis);
+        if (!stepping) world.get<detail::BodyIkRuntime>(pelvis)->feet.clear();
+        if (stepping) {
+            // Feet stay where they were planted; a foot whose target moved away steps to it (ADR-2508).
+            for (const Limb& l : legs)
+                if (!world.has<IkRuntime>(l.end)) world.add<IkRuntime>(l.end);
+            auto& feet_state = world.get<detail::BodyIkRuntime>(pelvis)->feet;
+            std::erase_if(feet_state, [&](const detail::FootStepState& f) {
+                return std::none_of(legs.begin(), legs.end(), [&](const Limb& l) { return l.end == f.end; });
+            });
+            const float trigger = std::isfinite(c.step_trigger) ? std::max(c.step_trigger, 0.0f) : 0.15f;
+            const float duration = std::isfinite(c.step_duration) ? std::max(c.step_duration, 0.01f) : 0.3f;
+            const float height = std::isfinite(c.step_height) ? std::max(c.step_height, 0.0f) : 0.0f;
+            bool any_flying = false;
+            for (detail::FootStepState& f : feet_state) any_flying = any_flying || f.flying;
+            for (Limb& l : legs) {
+                auto it = std::find_if(feet_state.begin(), feet_state.end(), [&](const detail::FootStepState& f) { return f.end == l.end; });
+                if (it == feet_state.end()) {
+                    feet_state.push_back({l.end, l.limb.target, l.limb.target});
+                    it = feet_state.end() - 1;
+                }
+                detail::FootStepState& f = *it;
+                if (f.flying) {
+                    f.t += dt;
+                    if (f.t >= duration) {
+                        f.flying = false;
+                        f.planted = f.to;
+                    }
+                } else if (!any_flying && length(l.limb.target - f.target_at_plant) > trigger) {
+                    f = {f.end, f.planted, l.limb.target, true, f.planted, l.limb.target, 0.0f};
+                    any_flying = true;
+                    ++stats.steps;
+                }
+                const Vec3 at = f.flying ? step_arc(f.from, f.to, f.t / duration, height) : f.planted;
+                l.limb.target = at;
+                IkRuntime& leg_rt = *world.get<IkRuntime>(l.end);
+                leg_rt.has_step_target = true;
+                leg_rt.step_target = at;
+            }
+            if (arms.empty()) continue;
+        }
         auto& rt = *world.get<detail::BodyIkRuntime>(pelvis);
         auto* pt = world.get<scene::Transform>(pelvis);
         rt.spine.clear();
@@ -521,8 +602,18 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
         arm_limbs.clear();
         leg_limbs.clear();
         for (const Limb& l : arms) arm_limbs.push_back(l.limb);
+        // A foot in the air does not hold the body (stepping, ADR-2508).
+        std::vector<bool> leg_grounded(legs.size(), true);
+        for (std::size_t i = 0; i < legs.size(); ++i)
+            for (const detail::FootStepState& f : rt.feet)
+                if (f.end == legs[i].end && f.flying) leg_grounded[i] = false;
+        std::vector<std::size_t> support_legs;
         if (c.pin_feet)
-            for (const Limb& l : legs) leg_limbs.push_back(l.limb);
+            for (std::size_t i = 0; i < legs.size(); ++i)
+                if (leg_grounded[i]) {
+                    leg_limbs.push_back(legs[i].limb);
+                    support_legs.push_back(i);
+                }
 
         // Spine joints: the branch that holds the arms down to the joint they share (one arm: its
         // parent, skipping a clavicle).
@@ -582,7 +673,7 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
         // Centre of mass of everything under the pelvis, each bone weighted by its length at its
         // middle; a reaching arm counts as pointing at its target (it will once the limbs solve).
         std::vector<Entity> body_joints;
-        if (balance_w > 0.0f && c.pin_feet && !legs.empty()) {
+        if ((balance_w > 0.0f || stepping) && c.pin_feet && !legs.empty()) {
             std::vector<Entity> stack{pelvis};
             while (!stack.empty()) {
                 const Entity e = stack.back();
@@ -616,7 +707,7 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
             return mass > kEps ? sum * (1.0f / mass) : world_position(scene, pelvis);
         };
         std::vector<Vec3> feet;
-        for (const Limb& l : legs) feet.push_back(l.limb.target);
+        for (const std::size_t i : support_legs) feet.push_back(legs[i].limb.target);
 
         // Passes: hips toward what the arms fall short by (feet kept in reach), back under the mass,
         // then the spine leans for what is left. Every pass measures the current pose.
@@ -626,17 +717,17 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
             pose(offset, turn);
             for (std::size_t i = 0; i < arms.size(); ++i) arm_limbs[i].root = world_position(scene, arms[i].top);
             if (c.pin_feet)
-                for (std::size_t i = 0; i < legs.size(); ++i) leg_limbs[i].root = world_position(scene, legs[i].top);
+                for (std::size_t i = 0; i < support_legs.size(); ++i) leg_limbs[i].root = world_position(scene, legs[support_legs[i]].top);
             const Vec3 step = solve_body_offset(arm_limbs, leg_limbs, {.max_offset = max_offset}) * hips_w;
             offset = clamp_offset(offset + step);
             pose(offset, turn);
-            if (!body_joints.empty()) {
+            if (!body_joints.empty() && balance_w > 0.0f) {
                 const Vec3 back = balance_offset(centre_of_mass(), feet, c.balance_margin) * balance_w;
                 if (length(back) > 1e-6f) {
                     Vec3 next = clamp_offset(offset + back);
                     // The feet still win: a step back the legs cannot reach is pulled in again.
                     pose(next, turn);
-                    for (std::size_t i = 0; i < legs.size(); ++i) leg_limbs[i].root = world_position(scene, legs[i].top);
+                    for (std::size_t i = 0; i < support_legs.size(); ++i) leg_limbs[i].root = world_position(scene, legs[support_legs[i]].top);
                     next = clamp_offset(next + solve_body_offset({}, leg_limbs, {.max_offset = max_offset}));
                     offset = next;
                     pose(offset, turn);
@@ -665,6 +756,24 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
                 }
             }
         }
+        // Stepping (ADR-2508): a centre of mass still past the planted feet by more than the
+        // trigger after the hips and spine did what they could takes a step to catch it.
+        if (stepping && !body_joints.empty() && feet.size() == legs.size()) {
+            const float trigger = std::isfinite(c.step_trigger) ? std::max(c.step_trigger, 0.0f) : 0.15f;
+            const Vec3 com = centre_of_mass();
+            if (length(balance_offset(com, feet, c.balance_margin)) > trigger) {
+                Vec3 to;
+                const float max_step = std::isfinite(c.max_step) ? std::max(c.max_step, 0.0f) : 0.0f;
+                if (const int foot = plan_balance_step(com, feet, c.balance_margin, max_step, to); foot >= 0) {
+                    for (detail::FootStepState& f : rt.feet)
+                        if (f.end == legs[static_cast<std::size_t>(foot)].end) {
+                            // The leg target stays where it was, so no drift step brings it back.
+                            f = {f.end, f.planted, f.target_at_plant, true, f.planted, to, 0.0f};
+                            ++stats.steps;
+                        }
+                }
+            }
+        }
         // The weight blends the solved body with the animated one.
         pose(offset * w, clamp_turn(scale_rotation(turn, w)));
         rt.pelvis_written = pt->position;
@@ -681,16 +790,17 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
 
 } // namespace
 
-IkStats apply_ik(Scene& scene) {
+IkStats apply_ik(Scene& scene, float dt) {
     IkStats stats;
     ecs::World& world = scene.world();
     detail::restore_body_ik(scene);
+    world.each<IkRuntime>([](Entity, IkRuntime& rt) { rt.has_step_target = false; });
     std::vector<Entity> ends;
     world.each<IkConstraintComponent>([&](Entity e, IkConstraintComponent& c) {
         if (c.enabled && c.weight > 0.0f) ends.push_back(e);
     });
     if (ends.empty()) return stats;
-    apply_body_ik(scene, stats);
+    apply_body_ik(scene, stats, dt);
     // Parents first: a spine look-at runs before the arm IK that hangs off it.
     std::stable_sort(ends.begin(), ends.end(), [&](Entity a, Entity b) { return depth_of(scene, a) < depth_of(scene, b); });
     for (const Entity e : ends)
@@ -712,6 +822,7 @@ IkStats apply_ik(Scene& scene) {
             ++stats.invalid;
             continue;
         }
+        if (rt.has_step_target) target = rt.step_target; // a stepping foot (ADR-2508)
         const std::size_t n = rt.joints.size();
         // Input pose: the current local rotations, unless they are exactly what IK wrote last time
         // (nothing re-animated them), in which case the remembered input is used.
