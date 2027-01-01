@@ -2,6 +2,7 @@
 #include "gamut/gameplay/gameplay.hpp"
 
 #include <unordered_map>
+#include <utility>
 #include "gamut/gameplay/capture.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/sim_lod.hpp"
@@ -437,25 +438,58 @@ void set_mouse_look_suspended(scene::Scene& scene, bool suspended) {
 }
 
 namespace {
-struct ControlRotations {
-    std::unordered_map<scene::Entity, ControlRotation, ecs::EntityHash> by_entity;
+// Per-character state shared between movement behaviours and networking (ADR-2614, ADR-2615).
+struct MovementRecord {
+    std::optional<ControlRotation> rotation;
+    std::optional<math::Vec3> velocity;
+    math::Vec3 correction{};
 };
-} // namespace
+struct MovementRecords {
+    std::unordered_map<scene::Entity, MovementRecord, ecs::EntityHash> by_entity;
+};
 
-void set_control_rotation(scene::Scene& scene, scene::Entity e, ControlRotation r) {
-    auto* c = scene.world().resource<ControlRotations>();
-    if (!c) c = &scene.world().set_resource<ControlRotations>();
+MovementRecord& movement_record(scene::Scene& scene, scene::Entity e) {
+    auto* c = scene.world().resource<MovementRecords>();
+    if (!c) c = &scene.world().set_resource<MovementRecords>();
     if (c->by_entity.size() > 4096) // drop destroyed characters now and then
         std::erase_if(c->by_entity, [&](const auto& kv) { return !scene.world().alive(kv.first); });
-    c->by_entity[e] = r;
+    return c->by_entity[e];
 }
 
-std::optional<ControlRotation> control_rotation(scene::Scene& scene, scene::Entity e) {
-    const auto* c = scene.world().resource<ControlRotations>();
-    if (!c) return std::nullopt;
+const MovementRecord* find_movement_record(scene::Scene& scene, scene::Entity e) {
+    const auto* c = scene.world().resource<MovementRecords>();
+    if (!c) return nullptr;
     const auto it = c->by_entity.find(e);
-    if (it == c->by_entity.end()) return std::nullopt;
-    return it->second;
+    return it == c->by_entity.end() ? nullptr : &it->second;
+}
+} // namespace
+
+void set_control_rotation(scene::Scene& scene, scene::Entity e, ControlRotation r) { movement_record(scene, e).rotation = r; }
+
+std::optional<ControlRotation> control_rotation(scene::Scene& scene, scene::Entity e) {
+    const auto* r = find_movement_record(scene, e);
+    return r ? r->rotation : std::nullopt;
+}
+
+void set_movement_velocity(scene::Scene& scene, scene::Entity e, math::Vec3 v) { movement_record(scene, e).velocity = v; }
+
+std::optional<math::Vec3> movement_velocity(scene::Scene& scene, scene::Entity e) {
+    const auto* r = find_movement_record(scene, e);
+    return r ? r->velocity : std::nullopt;
+}
+
+void correct_velocity(scene::Scene& scene, scene::Entity e, math::Vec3 dv) {
+    if (!std::isfinite(dv.x) || !std::isfinite(dv.y) || !std::isfinite(dv.z)) return;
+    auto& r = movement_record(scene, e);
+    r.correction = r.correction + dv;
+}
+
+math::Vec3 take_velocity_correction(scene::Scene& scene, scene::Entity e) {
+    auto* c = scene.world().resource<MovementRecords>();
+    if (!c) return {};
+    const auto it = c->by_entity.find(e);
+    if (it == c->by_entity.end()) return {};
+    return std::exchange(it->second.correction, math::Vec3{});
 }
 
 GraphicsSettings& graphics_settings(scene::Scene& scene) {

@@ -119,6 +119,7 @@ public:
     virtual void add_angular_impulse(Entity e, math::Vec3 i) = 0;
     virtual void move_character(Entity e, math::Vec3 v) = 0;
     virtual bool jump_character(Entity e, float speed) = 0;
+    virtual void add_character_velocity(Entity e, math::Vec3 dv) = 0;
     virtual bool set_character_height(Entity e, float height) = 0;
     virtual bool set_character_size(Entity e, float height, float radius) = 0;
     [[nodiscard]] virtual std::optional<bool> touching(const scene::Scene& scene, Entity a, Entity b, float margin) const = 0;

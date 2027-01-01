@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Networking: snapshots carry the client's own movement velocity (protocol 13), and the client corrects its prediction's velocity as well as its position, so a launch or push only the server knows about is followed after one acknowledgement instead of chased every frame (`ClientOptions::reconcile_velocity`, `PhysicsWorld::add_character_velocity`; ADR-2615).
 - Networking: each input frame carries the view the client's simulation produced (protocol 12), and the server applies it to FirstPersonMovement instead of turning again, so frames held for late input no longer drift a remote player's look (ADR-2614).
 - Networking: the server and clients of a network session step whole fixed 60 Hz frames (`Simulation::fixed_frames`), so a 144 Hz client and a 30 Hz server agree on what each input frame means. `gamut run --host/--connect`, `gamut serve` and Studio's network play turn it on; input is latched per frame so presses are neither lost nor repeated (ADR-2613).
 - Studio: the texture preview keeps its lookups when a rescan changes no material's textures, so a hot-reload scan no longer makes the viewport resolve every texture again (ADR-2610).

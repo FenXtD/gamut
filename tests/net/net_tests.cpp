@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -339,12 +340,14 @@ struct Session {
         server = std::make_unique<NetServer>(with_conditions(std::move(network.listen(7777)).value(), server_link), so);
         server->install(server_peer.sim);
     }
-    NetClient& add_client(const char* name, LinkConditions link = {}, std::string game_id = "arena") {
+    NetClient& add_client(const char* name, LinkConditions link = {}, std::string game_id = "arena",
+                          const std::function<void(ClientOptions&)>& tweak = {}) {
         peers.push_back(std::make_unique<Peer>(file));
         std::unique_ptr<Transport> t = network.endpoint();
         if (link.active()) t = with_conditions(std::move(t), link);
         auto o = client_options(7777, name);
         o.game_id = std::move(game_id);
+        if (tweak) tweak(o);
         clients.push_back(std::make_unique<NetClient>(std::move(t), o));
         clients.back()->install(peers.back()->sim);
         return *clients.back();
@@ -882,6 +885,91 @@ TEST_CASE("session: on fixed frames a 144 Hz client and a 30 Hz server agree on 
     CHECK(fixed.yaw < 0.05f);
     // Stepping per rendered frame, the server merges the 144 Hz client's frames to keep up.
     CHECK(frames.merges > 100);
+}
+
+// A first-person character with a Jolt character controller, for state the client cannot
+// predict (ADR-2615).
+fs::Path first_person_character_file() {
+    static const fs::Path f = [] {
+        register_all();
+        Scene s;
+        const Entity floor = s.create("Floor");
+        s.world().get<Transform>(floor)->position = {0, -0.5f, 0};
+        s.world().add<physics::RigidBodyComponent>(floor).type = physics::BodyType::Static;
+        s.world().add<physics::ColliderComponent>(floor).size = {200, 1, 200};
+        const Entity player = s.create("Player");
+        s.world().add<NetworkIdentityComponent>(player).player_template = true;
+        s.world().add<physics::CharacterControllerComponent>(player);
+        auto& fp = s.world().add<script::FirstPersonMovementComponent>(player);
+        fp.head_bob = 0;
+        fp.sway = 0;
+        s.update_transforms();
+        const fs::Path file = script_dir() / "first_person_character.vscene";
+        REQUIRE(s.save_file(file).ok());
+        return file;
+    }();
+    return f;
+}
+
+struct LaunchResult {
+    std::uint64_t corrections{0};      // position reconciliations during the flight
+    std::uint64_t velocity_corrections{0};
+    float worst_error{0};              // largest acknowledged position error (m)
+    float rose{0};                     // highest the server's character rose (m)
+    float final_gap{0};                // client vs server position once both landed (m)
+};
+
+// The server alone launches the walking character upward (a jump pad only it runs); the client
+// predicts walking on the floor until acknowledgements tell it otherwise.
+LaunchResult launch_over_link(bool reconcile_velocity) {
+    Session s(first_person_character_file(), ServerOptions{});
+    LinkConditions link;
+    link.latency_ms = 50;
+    link.jitter_ms = 5;
+    link.seed = 41;
+    NetClient& a = s.add_client("alice", link, "arena", [&](ClientOptions& o) { o.reconcile_velocity = reconcile_velocity; });
+    s.step(90);
+    REQUIRE(a.connected());
+    Peer& pa = *s.peers[0];
+    const Entity local = a.local_player();
+    const Entity remote = s.server_player(s.server->clients()[0].id);
+    REQUIRE(pa.scene.world().alive(local));
+    REQUIRE(s.server_peer.scene.world().alive(remote));
+    pa.input.set_key("W", true);
+    s.step(60);
+    const std::uint64_t before = a.diagnostics().corrections;
+    const float floor_y = s.server_peer.position(remote).y;
+    gameplay::correct_velocity(s.server_peer.scene, remote, {0, 7.0f, 0});
+    LaunchResult r;
+    for (int i = 0; i < 120; ++i) {
+        s.step();
+        r.rose = std::max(r.rose, s.server_peer.position(remote).y - floor_y);
+        r.worst_error = std::max(r.worst_error, a.diagnostics().prediction_error);
+    }
+    r.corrections = a.diagnostics().corrections - before;
+    r.velocity_corrections = a.diagnostics().velocity_corrections;
+    pa.input.set_key("W", false);
+    s.step(90);
+    r.final_gap = math::length(pa.position(local) - s.server_peer.position(remote));
+    return r;
+}
+
+TEST_CASE("session: the client reconciles velocity, not only position, after a server-only launch (X6, ADR-2615)") {
+    const LaunchResult full = launch_over_link(true);
+    const LaunchResult position_only = launch_over_link(false);
+    MESSAGE("velocity too: " << full.corrections << " position corrections, " << full.velocity_corrections
+                             << " velocity corrections, worst " << full.worst_error << " m, final gap " << full.final_gap
+                             << " m; position only: " << position_only.corrections << " corrections, worst "
+                             << position_only.worst_error << " m, final gap " << position_only.final_gap << " m; rose "
+                             << full.rose << " m");
+    CHECK(full.rose > 1.5f); // the launch happened
+    CHECK(full.velocity_corrections >= 1);
+    CHECK(position_only.velocity_corrections == 0);
+    // Correcting the velocity once lets prediction follow the flight; correcting position alone
+    // has to chase it every acknowledgement, and errs further each time.
+    CHECK(full.corrections * 2 < position_only.corrections);
+    CHECK(full.worst_error < position_only.worst_error);
+    CHECK(full.final_gap < 0.05f);
 }
 
 TEST_CASE("session: a client's wheel and pointer position reach the server (ADR-1459)") {
@@ -1680,7 +1768,7 @@ TEST_CASE("session: late joiners get the current world and prune destroyed scene
 
 TEST_CASE("session: delta snapshots omit acknowledged state and stay exact under loss") {
     // Header of a snapshot without entries: type, tick, input ack, echo, held, seq, baseline, count.
-    constexpr std::uint32_t kHeader = 1 + 4 + 4 + 8 + 8 + 4 + 4 + 2;
+    constexpr std::uint32_t kHeader = 1 + 4 + 4 + 8 + 8 + 4 + 4 + 2 + 1; // + the own-velocity flag (ADR-2615)
     Session s;
     LinkConditions lossy;
     lossy.latency_ms = 30;

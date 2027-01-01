@@ -941,6 +941,10 @@ public:
     // Jumps with the given upward speed on the next step. Returns false (and does nothing) when the
     // character is not grounded.
     bool jump_character(Entity e, float speed);
+    // ADR-2615: changes a 3D character's current velocity by `dv` (m/s) before its next step, as
+    // a network client does when the server's velocity for an input differs from its prediction.
+    // On walkable ground the walking velocity replaces it at once; in the air it carries on.
+    void add_character_velocity(Entity e, math::Vec3 dv);
     // ADR-1370: resizes a 3D character's capsule to `height` metres (feet stay put; at least twice
     // the radius) without touching the component, so crouching can shrink it and standing up can
     // restore `CharacterControllerComponent::height`. Growing fails, returning false and keeping

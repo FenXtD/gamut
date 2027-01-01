@@ -1124,6 +1124,18 @@ void first_person_step(ScriptHost::Impl& h, Scene& s, physics::PhysicsWorld* pw,
     auto* m = s.world().get<FirstPersonMovementComponent>(e);
     if (!m) return;
     first_person_init(s, e, *m);
+    // A network client's reconciliation (ADR-2615): the server's velocity for an input differed
+    // from the prediction. Walking velocity takes the horizontal part, the character all of it.
+    if (const Vec3 dv = gameplay::take_velocity_correction(s, e); dv.x != 0 || dv.y != 0 || dv.z != 0) {
+        m->velocity = m->velocity + Vec3{dv.x, 0, dv.z};
+        if (has_character(pw, e)) pw->add_character_velocity(e, dv);
+    }
+    {
+        // Recorded before this step's input on every machine, so the values compare (ADR-2615).
+        Vec3 v = m->velocity;
+        if (has_character(pw, e)) v.y = pw->character_state(e).velocity.y;
+        gameplay::set_movement_velocity(s, e, v);
+    }
     Vec2 stick{action_value(h, in, m->move_x_action), action_value(h, in, m->move_y_action)};
     if (math::length(stick) > 1) stick = math::normalize(stick);
     const float yaw = m->yaw * kDegToRad;

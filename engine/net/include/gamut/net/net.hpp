@@ -41,7 +41,7 @@ namespace gamut::net {
 using scene::Entity;
 
 // 2: gamepad state in input frames; 3: delta snapshots against acknowledged baselines
-inline constexpr std::uint32_t kProtocolVersion = 12; // 4: reconnect tokens; 5: view time in input (ADR-0271); 6: kCull (ADR-0703); 7: spawned entities (ADR-0709); 8: mouse delta in input (ADR-1272); 9: wheel and pointer position in input (ADR-1459); 10: touch and text in input (ADR-1465); 11: IME composition in input (ADR-1470); 12: view after each input frame (ADR-2614)
+inline constexpr std::uint32_t kProtocolVersion = 13; // 4: reconnect tokens; 5: view time in input (ADR-0271); 6: kCull (ADR-0703); 7: spawned entities (ADR-0709); 8: mouse delta in input (ADR-1272); 9: wheel and pointer position in input (ADR-1459); 10: touch and text in input (ADR-1465); 11: IME composition in input (ADR-1470); 12: view after each input frame (ADR-2614); 13: own movement velocity in snapshots (ADR-2615)
 inline constexpr std::uint16_t kDefaultPort = 27960;
 inline constexpr std::uint16_t kServerId = 0;      // sender id of messages from the server
 inline constexpr std::uint16_t kAllClients = 0xFFFF;
@@ -226,6 +226,8 @@ struct NetDiagnostics {
     std::uint32_t entities_deferred{0}; // server: entities left out of the last snapshot by the budget
     float prediction_error{0};         // client: last reconciliation error of the local player (m)
     std::uint64_t corrections{0};      // client: reconciliations that moved the local player
+    std::uint64_t velocity_corrections{0}; // client: reconciliations that changed its velocity (ADR-2615)
+    float velocity_error{0};               // client: m/s, last acknowledged input
     double view_time{0};               // client: server time (s, tick / 60) remote entities are shown at; 0 = none yet
     std::uint64_t rewinds{0};          // server: lag-compensated hit queries (ADR-0271)
     std::uint64_t rewinds_clamped{0};  // server: of those, claimed view times clamped to the window
@@ -516,6 +518,10 @@ struct ClientOptions {
     float interpolation_delay{0.1f};  // seconds behind the newest snapshot for remote entities
     float correction_rate{12.0f};     // how fast prediction errors are blended away (1/s)
     float snap_distance{2.0f};        // errors beyond this teleport the local player
+    // ADR-2615: also correct the local player's movement velocity from the server's value for
+    // each acknowledged input, when it differs by more than `velocity_tolerance` (m/s).
+    bool reconcile_velocity{true};
+    float velocity_tolerance{0.05f};
     float input_redundancy{4};        // input frames repeated in each packet (loss tolerance)
     double timeout{10.0};             // seconds without server traffic before giving up
     // After losing an established connection, keep trying to rejoin (reclaiming this player's

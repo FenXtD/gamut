@@ -336,6 +336,7 @@ void PhysicsWorld::move_character(Entity e, math::Vec3 v) {
 bool PhysicsWorld::jump_character(Entity e, float speed) {
     return impl_->w2->has_character(e) ? impl_->w2->jump_character(e, speed) : impl_->w3->jump_character(e, speed);
 }
+void PhysicsWorld::add_character_velocity(Entity e, math::Vec3 dv) { impl_->w3->add_character_velocity(e, dv); }
 bool PhysicsWorld::set_character_height(Entity e, float height) { return impl_->w3->set_character_height(e, height); }
 bool PhysicsWorld::set_character_size(Entity e, float height, float radius) {
     return impl_->w3->set_character_size(e, height, radius);

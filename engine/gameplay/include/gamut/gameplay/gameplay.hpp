@@ -286,6 +286,15 @@ void set_mouse_look_suspended(scene::Scene& scene, bool suspended);
 void set_control_rotation(scene::Scene& scene, scene::Entity e, ControlRotation r);
 [[nodiscard]] std::optional<ControlRotation> control_rotation(scene::Scene& scene, scene::Entity e);
 
+// A character's movement velocity (m/s) as its movement behaviour saw it this frame (ADR-2615),
+// recorded at the same point of the frame on every machine so a server's value for an input can
+// be compared with a client's prediction for it. `correct_velocity` queues a change the
+// behaviour applies at the start of its next step; `take_velocity_correction` hands it over.
+void set_movement_velocity(scene::Scene& scene, scene::Entity e, math::Vec3 v);
+[[nodiscard]] std::optional<math::Vec3> movement_velocity(scene::Scene& scene, scene::Entity e);
+void correct_velocity(scene::Scene& scene, scene::Entity e, math::Vec3 dv);
+[[nodiscard]] math::Vec3 take_velocity_correction(scene::Scene& scene, scene::Entity e);
+
 // Display settings asked for by a game's own options screen (ADR-0404). Scripts write the
 // `requested_*` fields (graphics.set_quality, graphics.set_render_scale, game.quit); the host that
 // renders (the player) applies them between frames, clears them and reports what is in effect in

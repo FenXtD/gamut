@@ -685,6 +685,11 @@ public:
         c->second.jump = std::max(0.0f, speed);
         return true;
     }
+    void add_character_velocity(Entity e, math::Vec3 dv) override {
+        if (!std::isfinite(dv.x) || !std::isfinite(dv.y) || !std::isfinite(dv.z)) return;
+        if (auto c = chars_.find(e.bits()); c != chars_.end())
+            c->second.ch->SetLinearVelocity(c->second.ch->GetLinearVelocity() + to_jolt(dv));
+    }
     CharacterState character_state(Entity e) const override {
         CharacterState s;
         const auto c = chars_.find(e.bits());

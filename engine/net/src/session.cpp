@@ -673,6 +673,7 @@ struct NetServer::Impl {
         std::uint64_t token{0}; // presented by this client to reclaim its character after a drop
         std::deque<InputFrame> inputs;
         std::uint32_t last_received_seq{0}, last_processed_seq{0};
+        bool fresh_input{false}; // this frame applied input last_processed_seq (not a hold)
         std::uint64_t holds{0}, merges{0};
         double view_time{-1}; // of the newest applied frame
         float view_lag_ms{0};
@@ -1540,6 +1541,7 @@ struct NetServer::Impl {
         if (c.inputs.empty()) {
             ++c.holds;
             c.input.hold();
+            c.fresh_input = false;
             return;
         }
         InputFrame f = c.inputs.front();
@@ -1575,6 +1577,7 @@ struct NetServer::Impl {
         }
         c.input.apply(f);
         c.last_processed_seq = f.seq;
+        c.fresh_input = true;
         if (f.view > 0) {
             c.view_time = f.view;
             c.view_lag_ms = static_cast<float>((static_cast<double>(tick) * kTickSeconds - f.view) * 1000.0);
@@ -1920,6 +1923,17 @@ struct NetServer::Impl {
                 ++n;
             }
             sw.patch_u16(count_at, n);
+            // The client's own character's movement velocity for the acknowledged input (protocol
+            // 13, ADR-2615), only when this frame ran that input: after a hold it would belong to
+            // a later frame than the one acknowledged.
+            const std::optional<math::Vec3> own_velocity =
+                c.fresh_input && w.alive(c.player) ? gameplay::movement_velocity(s, c.player) : std::nullopt;
+            sw.u8(own_velocity ? 1 : 0);
+            if (own_velocity) {
+                sw.f32(own_velocity->x);
+                sw.f32(own_velocity->y);
+                sw.f32(own_velocity->z);
+            }
             send(c, Channel::Unreliable, sw);
             if (options.delta_snapshots) {
                 c.views.emplace_back(seq, std::move(view));
@@ -2198,8 +2212,12 @@ struct NetClient::Impl {
         InputFrame frame;
         math::Vec3 predicted;
         bool recorded{false};
+        bool has_velocity{false};
+        math::Vec3 velocity; // movement velocity the prediction used (ADR-2615)
     };
     std::deque<History> history;
+    float last_velocity_error{0};
+    std::uint64_t velocity_corrections{0};
     bool input_unsent{false}; // sampled in receive(), sent by replicate() after the frame ran
     math::Vec3 pending_correction;
     float last_error{0};
@@ -2622,6 +2640,11 @@ struct NetClient::Impl {
             put_state(view, eid, st);
             list.push_back({eid, position_of(st), rotation_of(st), entry_at - r.remaining()});
         }
+        std::optional<math::Vec3> own_velocity; // protocol 13 (ADR-2615)
+        if (r.ok() && r.u8() == 1) {
+            const float vx = r.f32(), vy = r.f32(), vz = r.f32();
+            if (std::isfinite(vx) && std::isfinite(vy) && std::isfinite(vz)) own_velocity = math::Vec3{vx, vy, vz};
+        }
         if (!r.done()) return;
         ++snapshots_received;
         delta_snapshots += baseline_seq != 0;
@@ -2652,7 +2675,7 @@ struct NetClient::Impl {
             rm.bytes += en.bytes;
             rm.last_update = now;
             if (rm.local) {
-                reconcile(ack, en.p);
+                reconcile(ack, en.p, own_velocity);
                 continue;
             }
             // Resuming after a pause: it stood at its last sample until `still_at`, so it starts
@@ -2676,10 +2699,23 @@ struct NetClient::Impl {
         }
     }
 
-    // Compares the server's position after input `ack` with what we predicted for that input.
-    void reconcile(std::uint32_t ack, math::Vec3 server_pos) {
+    // Compares the server's state after input `ack` with what we predicted for that input: the
+    // position, and the movement velocity when the server sent it (ADR-2615). A velocity error
+    // would otherwise keep reopening the position error every acknowledgement (a server-only
+    // push, a launch): it is applied to the character at once, and to every later prediction.
+    void reconcile(std::uint32_t ack, math::Vec3 server_pos, std::optional<math::Vec3> server_velocity) {
         const auto it = std::find_if(history.begin(), history.end(), [&](const History& h) { return h.seq == ack && h.recorded; });
         if (it == history.end()) return;
+        if (server_velocity && it->has_velocity && options.reconcile_velocity) {
+            const math::Vec3 dv = *server_velocity - it->velocity;
+            last_velocity_error = math::length(dv);
+            if (last_velocity_error > options.velocity_tolerance) {
+                ++velocity_corrections;
+                gameplay::correct_velocity(*scene, local_player, dv);
+                for (auto h = it + 1; h != history.end(); ++h)
+                    if (h->has_velocity) h->velocity = h->velocity + dv;
+            }
+        }
         const math::Vec3 error = server_pos - it->predicted;
         last_error = math::length(error);
         history.erase(history.begin(), it + 1);
@@ -2882,6 +2918,10 @@ struct NetClient::Impl {
                 if (!history.empty() && !history.back().recorded) {
                     history.back().predicted = tr->position;
                     history.back().recorded = true;
+                    if (const auto v = gameplay::movement_velocity(s, local_player)) {
+                        history.back().has_velocity = true;
+                        history.back().velocity = *v;
+                    }
                 }
             }
         }
@@ -3042,6 +3082,8 @@ NetDiagnostics NetClient::diagnostics() const {
     d.snapshot_bytes = m.last_snapshot_bytes;
     d.prediction_error = m.last_error;
     d.corrections = m.corrections;
+    d.velocity_corrections = m.velocity_corrections;
+    d.velocity_error = m.last_velocity_error;
     d.view_time = m.render_time;
     d.reconnects = m.reconnects;
     d.encrypted = m.transport->encrypted();

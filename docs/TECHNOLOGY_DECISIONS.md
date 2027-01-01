@@ -20890,3 +20890,22 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Sending the view from before the frame would keep sending in PreUpdate, but the server would still have to integrate the held frame's input on top of it, so holds would still drift. Reconciling yaw on the client, by snapping to the server's copy, would make the player's camera jump on their own screen. Trusting the client's view lets a modified client aim anywhere at once, as in Unreal. Limiting the turn rate is left to the game, because aim-speed caps depend on the game.
 
 **Consequences.** Look is client-authoritative for remote players who use FirstPersonMovement. Protocol 11 clients cannot join protocol 12 servers (the version check already refuses them). Full-state reconciliation (position only today) and the real-socket soak remain for X6.
+
+### ADR-2615: Clients reconcile movement velocity as well as position
+
+**Status.** Accepted.
+
+**Context.** Client reconciliation compared only the position the server acknowledged for an input with the client's prediction. When the server changed the character's velocity in a way the client could not predict (a server-only jump pad, knockback, a launch from game rules), the client kept predicting the old velocity. Each acknowledgement then found a new, larger error: the position was corrected but the motion causing the error was not. Full-state reconciliation is one of X6's requirements, and Unreal's character movement and Unity's Netcode for Entities both correct velocity along with position.
+
+**Decision.**
+- FirstPersonMovement records its movement velocity at the start of every step with the new `gameplay::set_movement_velocity`. This is the walking velocity, plus the Jolt character's vertical velocity when the entity has a CharacterController. Because it is recorded at the same point in the frame on every machine, the server's value for an input and the client's prediction for it compare directly.
+- Snapshots end with the receiving client's own movement velocity (protocol 13): a flag byte, then three floats. The server sends it only when that frame applied the acknowledged input. After a hold it would belong to a later frame.
+- The client stores the recorded velocity with each predicted input. When the difference exceeds `ClientOptions::velocity_tolerance` (0.05 m/s), it queues the difference on the local player with `gameplay::correct_velocity` and shifts its later predictions by the same amount.
+- FirstPersonMovement takes the correction at its next step. The horizontal part goes into its walking velocity, and all of it into the character through the new `PhysicsWorld::add_character_velocity`. On walkable ground the walking velocity replaces it; in the air it carries on, as on the server.
+- `ClientOptions::reconcile_velocity` (on by default) turns it off, and `NetDiagnostics` reports `velocity_corrections` and `velocity_error`.
+
+**Evidence.** The new net test has a client walk a Jolt character over a 100 ms RTT link while the server alone launches it upward at 7 m/s; it rises 2.3 m. With velocity reconciliation the client made 11 position corrections during the two-second flight and 5 velocity corrections. The worst acknowledged error was 0.40 m. With position only, it made 42 corrections and the error reached 1.29 m. Both end within 0.3 mm of the server after landing. All 66 net tests and the physics suite pass. The snapshot header grows by the one flag byte.
+
+**Alternatives considered.** Rewinding to the server's state and replaying the unacknowledged inputs through the whole simulation is the fullest form. But replaying script behaviours, physics and events for up to 250 ms of frames on every correction needs a rollback-capable simulation that Gamut does not have. Replicating velocity for every entity would cost snapshot bytes for state only the owner predicts.
+
+**Consequences.** Position and movement velocity are reconciled for FirstPersonMovement characters. Other predicted state (crouch, stamina, script variables) is still taken from the server without prediction. Movement from other behaviours or scripts reconciles position only unless they record their velocity with `gameplay::set_movement_velocity`. The real-socket soak remains for X6.
