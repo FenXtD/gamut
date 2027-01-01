@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Particle update graphs (ADR-2511): library, compiler, VM and the file format.
+// Particle update graphs (ADR-2511) and spawn stages (ADR-2514): library, compiler, VM and the file format.
 #include "gamut/graph/particle_graph.hpp"
 
 #include "doctest.h"
@@ -11,6 +11,7 @@ using namespace gamut;
 using graph::GraphDomain;
 using graph::ParticleGraphInput;
 using graph::ParticleGraphOutput;
+using graph::ParticleSpawnOutput;
 using graph::ScriptGraph;
 using json::Value;
 using math::Vec3;
@@ -190,7 +191,7 @@ TEST_CASE("pfx: vector, logic and noise nodes") {
 
 TEST_CASE("pfx: the compiler diagnoses structure, types, literals and loops") {
     ScriptGraph g = particle_graph();
-    CHECK(first_error(g).find("needs an Update node") != std::string::npos);
+    CHECK(first_error(g).find("needs an Update node, a Spawn node") != std::string::npos);
     const std::uint32_t update = g.add_node(std::string(graph::kParticleUpdateNode));
     CHECK(first_error(g).empty());
     g.add_node(std::string(graph::kParticleUpdateNode));
@@ -253,4 +254,92 @@ TEST_CASE("pfx: particle graphs round-trip through .vpfx text and the starter gr
     ScriptGraph pcg;
     pcg.domain = GraphDomain::Procedural;
     CHECK_FALSE(graph::compile_particle_graph_text(graph::serialize_graph(pcg)));
+}
+
+TEST_CASE("pfx: the Spawn stage writes a newborn's start values, separately from Update") {
+    ScriptGraph g = particle_graph();
+    const std::uint32_t spawn = g.add_node(std::string(graph::kParticleSpawnNode));
+    // A Spawn-only graph is valid; Update does nothing.
+    auto c = graph::compile_particle_graph(g);
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    CHECK(c.program->has_spawn());
+    CHECK_FALSE(c.program->has_update());
+    g.add_node(std::string(graph::kParticleSpawnNode));
+    CHECK(first_error(g).find("only one Spawn node") != std::string::npos);
+    g.nodes.pop_back();
+
+    // velocity = (index, 2, random seed 7) * 1; life = 3; size from a literal; colour unset.
+    const std::uint32_t p = g.add_node("pfx.particle");
+    const std::uint32_t rnd = g.add_node("pfx.random");
+    g.node(rnd)->inputs.set("seed", Value(7.0));
+    const std::uint32_t v = g.add_node("pfx.compose");
+    g.node(v)->inputs.set("y", Value(2.0));
+    REQUIRE(g.connect(p, "index", v, "x"));
+    REQUIRE(g.connect(rnd, "value", v, "z"));
+    REQUIRE(g.connect(v, "vector", spawn, "velocity"));
+    g.node(spawn)->inputs.set("life", Value(3.0));
+    g.node(spawn)->inputs.set("size", Value(-2.0)); // clamped to 0
+    // An Update node whose input is fed by the same Particle node: each stage runs its own nodes.
+    const std::uint32_t update = g.add_node(std::string(graph::kParticleUpdateNode));
+    REQUIRE(g.connect(p, "velocity", update, "acceleration"));
+    c = graph::compile_particle_graph(g);
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    CHECK(c.program->has_update());
+    CHECK(c.program->spawn_instruction_count() > 0);
+    for (const auto& d : c.diagnostics) CHECK(d.severity != graph::GraphDiagnostic::Severity::Warning);
+
+    std::vector<math::Vec4> scratch;
+    ParticleGraphInput in;
+    in.index = 4;
+    in.random = 0.25f;
+    ParticleSpawnOutput s;
+    c.program->spawn(in, s, scratch);
+    CHECK_FALSE(s.has_position);
+    CHECK_FALSE(s.has_color);
+    REQUIRE(s.has_velocity);
+    CHECK(s.velocity.x == doctest::Approx(4.0f));
+    CHECK(s.velocity.y == doctest::Approx(2.0f));
+    CHECK(s.velocity.z >= 0.0f);
+    CHECK(s.velocity.z < 1.0f);
+    CHECK(s.has_life);
+    CHECK(s.life == doctest::Approx(3.0f));
+    CHECK(s.has_size);
+    CHECK(s.size == 0.0f);
+    const float z = s.velocity.z;
+    // Random nodes are deterministic per particle, and differ between particles and seeds.
+    c.program->spawn(in, s, scratch);
+    CHECK(s.velocity.z == z);
+    in.random = 0.75f;
+    c.program->spawn(in, s, scratch);
+    CHECK(s.velocity.z != z);
+
+    ParticleGraphOutput u;
+    in.velocity = {1, 0, 0};
+    c.program->run(in, u, scratch);
+    CHECK(u.has_acceleration);
+    CHECK(u.acceleration.x == doctest::Approx(1.0f));
+    CHECK_FALSE(u.has_velocity);
+
+    // A node feeding neither stage still warns.
+    g.add_node("pfx.sin");
+    bool warned = false;
+    for (const auto& d : graph::validate_graph(g))
+        warned |= d.severity == graph::GraphDiagnostic::Severity::Warning && d.message.find("Update or Spawn") != std::string::npos;
+    CHECK(warned);
+}
+
+TEST_CASE("pfx: the starter graph spawns particles along a golden-angle ring") {
+    const auto c = graph::compile_particle_graph(graph::starter_particle_graph());
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    REQUIRE(c.program->has_spawn());
+    std::vector<math::Vec4> scratch;
+    ParticleGraphInput a, b;
+    a.index = 0;
+    b.index = 1;
+    ParticleSpawnOutput sa, sb;
+    c.program->spawn(a, sa, scratch);
+    c.program->spawn(b, sb, scratch);
+    REQUIRE(sa.has_velocity);
+    CHECK(sa.velocity.y > 0.0f);
+    CHECK(math::length(sa.velocity - sb.velocity) > 0.5f);
 }

@@ -427,8 +427,8 @@
    "area": "Particles and VFX",
    "group": "Rendering",
    "gamut": 2.5,
-   "gamut_evidence": "CPU and GPU (compute) particles, effects assets, used by demos; node-based particle update graphs (.vpfx, ADR-2511) compiled to a register program run per CPU particle each step: forces, velocity, size, colour and kill from particle and emitter inputs, math, noise and logic nodes, edited in Studio's Graph Editor",
-   "gap": "Particle graphs cover the update stage of CPU emitters only: no spawn/init stages, events, custom particle attributes, GPU compilation or graph-driven emitters; no demo uses one",
+   "gamut_evidence": "CPU and GPU (compute) particles, effects assets, used by demos; node-based particle update graphs (.vpfx, ADR-2511) compiled to a register program run per CPU particle each step: forces, velocity, size, colour and kill from particle and emitter inputs, math, noise and logic nodes, plus a Spawn stage (ADR-2514) setting each newborn's position, velocity, life, size and colour from its birth index and seeded random numbers, edited in Studio's Graph Editor",
+   "gap": "Particle graphs cover the spawn and update stages of CPU emitters only: no events, custom particle attributes, GPU compilation or graph-driven emitters; no demo uses one",
    "godot": 3,
    "godot_features": [
     {

@@ -582,6 +582,7 @@ struct Counts {
     std::uint32_t spawned{0}, died{0};
     std::uint32_t queries{0}, collisions{0};
     std::uint32_t graph{0}; // ADR-2511: particles run through the update graph
+    std::uint32_t graph_spawned{0}; // ADR-2514: newborns run through the spawn stage
 };
 
 std::uint32_t trail_capacity(const ParticleEmitterComponent& e) {
@@ -733,7 +734,7 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
             accel = accel + (e.world_space ? fa : field_to_local.transform_vector(fa));
         }
         p.velocity = (p.velocity + accel * dt) * damping;
-        if (program) {
+        if (program && program->has_update()) {
             gin.position = p.position;
             gin.velocity = p.velocity;
             gin.age = p.age;
@@ -741,6 +742,7 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
             gin.random = static_cast<float>(graph_hash(graph_seed, p.id) >> 40) * (1.0f / 16777216.0f);
             gin.size = p.graph_size;
             gin.color = p.graph_color;
+            gin.index = static_cast<float>(p.id);
             program->run(gin, gout, s.graph_registers);
             ++counts.graph;
             if (gout.has_acceleration) p.velocity = p.velocity + gout.acceleration * dt;
@@ -818,6 +820,15 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
     s.trail.reserve((s.particles.size() + spawn + sub_spawn) * cap);
     std::size_t event = 0;
     std::uint32_t event_used = 0;
+    // ADR-2514: the graph's Spawn stage sees each newborn after the emitter has placed it.
+    const graph::ParticleProgram* spawner = s.program && s.program->has_spawn() ? s.program.get() : nullptr;
+    graph::ParticleGraphInput born;
+    graph::ParticleSpawnOutput start;
+    if (spawner) {
+        born.emitter = e.world_space ? world.transform_point({0, 0, 0}) : Vec3{};
+        born.time = static_cast<float>(s.clock);
+        born.dt = dt;
+    }
     for (std::uint32_t i = 0; i < spawn + sub_spawn; ++i) {
         const SubEvent* ev = nullptr;
         if (i >= spawn) { // sub-emitter spawns follow the regular ones, event by event
@@ -860,9 +871,26 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
         }
         // Drawn only when the tints differ, so other emitters keep their exact random sequence.
         p.tint = tint_varies(e) ? tint_mix(e, s.rng.next_float()) : e.tint_min;
+        p.id = s.next_id++;
+        if (spawner) {
+            born.position = p.position;
+            born.velocity = p.velocity;
+            born.age = 0;
+            born.life = p.life;
+            born.random = static_cast<float>(graph_hash(graph_seed, p.id) >> 40) * (1.0f / 16777216.0f);
+            born.size = 1;
+            born.color = {1, 1, 1, 1};
+            born.index = static_cast<float>(p.id);
+            spawner->spawn(born, start, s.graph_registers);
+            ++counts.graph_spawned;
+            if (start.has_position) p.position = start.position;
+            if (start.has_velocity) p.velocity = start.velocity;
+            if (start.has_life) p.life = start.life;
+            if (start.has_size) p.graph_size = start.size;
+            if (start.has_color) p.graph_color = start.color;
+        }
         if (sub && e.sub_emitter_trigger == SubEmitterTrigger::Birth)
             push_event(e, s, e.world_space ? p.position : world.transform_point(p.position), e.world_space ? p.velocity : world.transform_vector(p.velocity));
-        p.id = s.next_id++;
         s.particles.push_back(p);
         if (cap > 0) {
             s.trail.resize(s.particles.size() * cap);
@@ -1539,6 +1567,7 @@ void ParticleSystem::update(Scene& scene, float dt) {
         stats_.collision_queries += w.counts.queries;
         stats_.collisions += w.counts.collisions;
         stats_.graph_particles += w.counts.graph;
+        stats_.graph_spawned += w.counts.graph_spawned;
         switch (w.state->lod) {
         case Lod::Full: ++stats_.lod_full; break;
         case Lod::Throttled: ++stats_.lod_throttled; break;

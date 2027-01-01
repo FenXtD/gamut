@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Particle update graphs (ADR-2511): library, compiler and the register VM.
+// Particle update graphs (ADR-2511) and their spawn stage (ADR-2514): library, compiler and the register VM.
 #include "gamut/graph/particle_graph.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <map>
 #include <set>
@@ -21,7 +22,7 @@ namespace {
 using T = PinType;
 
 enum Op : std::uint16_t {
-    kPosition, kVelocity, kAge, kLife, kProgress, kRandom, kSize, kColor, kEmitter, kTime, kDt,
+    kPosition, kVelocity, kAge, kLife, kProgress, kRandom, kSize, kColor, kEmitter, kTime, kDt, kIndex, kHash,
     kAdd, kSub, kMul, kDiv, kMin, kMax, kLerp, kClamp, kSmoothstep, kSin, kCos, kAbs,
     kLength, kNormalize, kDot, kCross, kCompose, kSplitX, kSplitY, kSplitZ,
     kCurl, kNoise, kGreater, kLess, kAnd, kOr, kNot, kSelect,
@@ -64,14 +65,28 @@ Library build() {
          "it; size and color multiply the emitter's own size and colour; kill removes the particle. Unlinked, unset inputs "
          "leave the particle alone.");
 
+    node(std::string(kParticleSpawnNode), "Output", "Spawn",
+         {pin("position", T::Vector), pin("velocity", T::Vector), pin("life", T::Number), pin("size", T::Number),
+          pin("color", T::Vec4)},
+         {}, {},
+         "What the graph does to each particle once, when it is born, after the emitter's shape, speed, lifetime and tint "
+         "(ADR-2514). position and velocity replace the emitter's (simulation space); life replaces the lifetime in seconds; "
+         "size and color set the starting multipliers the Update stage reads and drawing applies. Unlinked, unset inputs keep "
+         "the emitter's values.");
+
     // Inputs.
     node("pfx.particle", "Input", "Particle", {},
          {pin("position", T::Vector), pin("velocity", T::Vector), pin("age", T::Number), pin("life", T::Number),
-          pin("progress", T::Number), pin("random", T::Number), pin("size", T::Number), pin("color", T::Vec4)},
-         {kPosition, kVelocity, kAge, kLife, kProgress, kRandom, kSize, kColor},
-         "The particle being updated: position and velocity in the emitter's simulation space, age and life in seconds, "
-         "progress = age / life (0..1), a random number fixed for its life, and the size and colour multipliers the graph set "
-         "last step (1 at birth).");
+          pin("progress", T::Number), pin("random", T::Number), pin("size", T::Number), pin("color", T::Vec4),
+          pin("index", T::Number)},
+         {kPosition, kVelocity, kAge, kLife, kProgress, kRandom, kSize, kColor, kIndex},
+         "The particle: position and velocity in the emitter's simulation space, age and life in seconds, "
+         "progress = age / life (0..1), a random number fixed for its life, the size and colour multipliers the graph set "
+         "(1 at birth) and its birth order on the emitter (index: 0, 1, 2, ...). In the Spawn stage age is 0 and the rest "
+         "are what the emitter gave the newborn particle.");
+    node("pfx.random", "Input", "Random", {num("seed")}, {pin("value", T::Number)}, {kHash},
+         "Another random number in 0..1, fixed for the particle's life: each seed gives an independent one (for a random "
+         "direction, use three seeds).");
     node("pfx.emitter", "Input", "Emitter", {}, {pin("position", T::Vector), pin("time", T::Number), pin("dt", T::Number)},
          {kEmitter, kTime, kDt}, "The emitter's position (in the simulation space), seconds since it started and this step.");
     node("pfx.number", "Input", "Number", {num("value")}, {pin("value", T::Number)}, {kAdd}, "A constant number.");
@@ -283,10 +298,12 @@ private:
             }
             desc_[n.id] = d;
             if (n.type == kParticleUpdateNode) updates_.push_back(n.id);
+            if (n.type == kParticleSpawnNode) spawns_.push_back(n.id);
         }
         for (const GraphLink& l : g_.links) check_link(l);
-        if (updates_.empty()) error(0, {}, "the graph needs an Update node");
+        if (updates_.empty() && spawns_.empty()) error(0, {}, "the graph needs an Update node, a Spawn node or both");
         for (std::size_t i = 1; i < updates_.size(); ++i) error(updates_[i], {}, "only one Update node is allowed");
+        for (std::size_t i = 1; i < spawns_.size(); ++i) error(spawns_[i], {}, "only one Spawn node is allowed");
         for (const GraphNode& n : g_.nodes) {
             const auto it = desc_.find(n.id);
             if (it == desc_.end()) continue;
@@ -299,9 +316,10 @@ private:
             }
         }
         if (has_errors()) return;
-        order_from(updates_.front());
+        if (!updates_.empty()) update_order_ = order_from(updates_.front());
+        if (!spawns_.empty() && !has_errors()) spawn_order_ = order_from(spawns_.front());
         for (const GraphNode& n : g_.nodes)
-            if (!placed_.contains(n.id) && !has_errors()) warning(n.id, "not connected to the Update node; it does nothing");
+            if (!placed_.contains(n.id) && !has_errors()) warning(n.id, "not connected to the Update or Spawn node; it does nothing");
     }
 
     void check_link(const GraphLink& l) {
@@ -334,8 +352,9 @@ private:
         links_[key] = &l;
     }
 
-    // Post-order from the Update node (iterative; a node on the stack reached again is a loop).
-    void order_from(std::uint32_t root) {
+    // Post-order from an output node (iterative; a node on the stack reached again is a loop).
+    std::vector<std::uint32_t> order_from(std::uint32_t root) {
+        std::vector<std::uint32_t> order;
         std::map<std::uint32_t, int> state;
         std::vector<std::pair<std::uint32_t, std::size_t>> stack{{root, 0}};
         state[root] = 1;
@@ -344,7 +363,7 @@ private:
             const NodeDesc& d = *desc_.at(id);
             if (next == d.inputs.size()) {
                 state[id] = 2;
-                order_.push_back(id);
+                order.push_back(id);
                 placed_.insert(id);
                 stack.pop_back();
                 continue;
@@ -354,13 +373,14 @@ private:
             const std::uint32_t up = it->second->from_node;
             if (state[up] == 1) {
                 error(up, {}, "this node feeds itself through a loop of links");
-                return;
+                return order;
             }
             if (state[up] == 0) {
                 state[up] = 1;
                 stack.emplace_back(up, 0);
             }
         }
+        return order;
     }
 
     std::uint16_t new_register(Vec4 initial = {}) {
@@ -383,18 +403,38 @@ private:
     void emit() {
         ParticleProgram& P = *program_;
         new_register(); // register 0: zero, the target of unset outputs
-        for (std::uint32_t id : order_) {
+        P.has_update_ = !updates_.empty();
+        P.has_spawn_ = !spawns_.empty();
+        emit_stage(update_order_, P.code_, false);
+        outputs_.clear(); // registers reset per run: the spawn stage computes its own values
+        emit_stage(spawn_order_, P.spawn_code_, true);
+        const std::size_t total = P.code_.size() + P.spawn_code_.size();
+        if (total > kMaxParticleInstructions)
+            error(0, {}, std::format("the graph makes {} instructions; the limit is {}", total, kMaxParticleInstructions));
+        if (P.constants_.size() > 65535) error(0, {}, "the graph is too large");
+    }
+
+    void emit_stage(const std::vector<std::uint32_t>& order, std::vector<ParticleProgram::Instr>& code, bool spawn) {
+        ParticleProgram& P = *program_;
+        for (std::uint32_t id : order) {
             const GraphNode& n = *g_.node(id);
             const NodeDesc& d = *desc_.at(id);
-            if (n.type == kParticleUpdateNode) {
-                ParticleGraphOutput& w = P.writes_;
-                bool* has[5] = {&w.has_acceleration, &w.has_velocity, &w.has_size, &w.has_color, &w.has_kill};
+            if (n.type == kParticleUpdateNode || n.type == kParticleSpawnNode) {
+                bool* has[5];
+                if (spawn) {
+                    ParticleSpawnOutput& w = P.spawn_writes_;
+                    has[0] = &w.has_position, has[1] = &w.has_velocity, has[2] = &w.has_life, has[3] = &w.has_size, has[4] = &w.has_color;
+                } else {
+                    ParticleGraphOutput& w = P.writes_;
+                    has[0] = &w.has_acceleration, has[1] = &w.has_velocity, has[2] = &w.has_size, has[3] = &w.has_color, has[4] = &w.has_kill;
+                }
+                auto& regs = spawn ? P.spawn_regs_ : P.out_regs_;
                 for (std::size_t i = 0; i < d.inputs.size() && i < 5; ++i) {
                     const PinDesc& p = d.inputs[i];
                     const bool linked = links_.contains({n.id, p.name});
                     const bool set = linked || n.inputs.find(p.name) != nullptr;
                     *has[i] = set;
-                    P.out_regs_[i] = set ? input_register(n, p) : 0;
+                    regs[i] = set ? input_register(n, p) : 0;
                 }
                 continue;
             }
@@ -408,13 +448,10 @@ private:
                     continue;
                 }
                 const std::uint16_t dst = new_register();
-                P.code_.push_back({static_cast<std::uint16_t>(ops.ops[o]), dst, src});
+                code.push_back({static_cast<std::uint16_t>(ops.ops[o]), dst, src});
                 outputs_[{id, d.outputs[o].name}] = dst;
             }
         }
-        if (P.code_.size() > kMaxParticleInstructions)
-            error(0, {}, std::format("the graph makes {} instructions; the limit is {}", P.code_.size(), kMaxParticleInstructions));
-        if (P.constants_.size() > 65535) error(0, {}, "the graph is too large");
     }
 
     const ScriptGraph& g_;
@@ -423,17 +460,17 @@ private:
     std::map<std::uint32_t, const NodeDesc*> desc_;
     std::map<std::pair<std::uint32_t, std::string>, const GraphLink*> links_;
     std::map<std::pair<std::uint32_t, std::string>, std::uint16_t> outputs_;
-    std::vector<std::uint32_t> updates_;
-    std::vector<std::uint32_t> order_;
+    std::vector<std::uint32_t> updates_, spawns_;
+    std::vector<std::uint32_t> update_order_, spawn_order_;
     std::set<std::uint32_t> placed_;
 };
 
 // ---- VM ----
 
-void ParticleProgram::run(const ParticleGraphInput& in, ParticleGraphOutput& out, std::vector<Vec4>& r) const {
+void ParticleProgram::exec(const std::vector<Instr>& code, const ParticleGraphInput& in, std::vector<Vec4>& r) const {
     r.assign(constants_.begin(), constants_.end());
     const float life = in.life > 0 ? in.life : 1.0f;
-    for (const Instr& i : code_) {
+    for (const Instr& i : code) {
         const Vec4& a = r[i.src[0]];
         const Vec4& b = r[i.src[1]];
         const Vec4& c = r[i.src[2]];
@@ -450,6 +487,17 @@ void ParticleProgram::run(const ParticleGraphInput& in, ParticleGraphOutput& out
         case kEmitter: v = v4(in.emitter); break;
         case kTime: v = splat(in.time); break;
         case kDt: v = splat(in.dt); break;
+        case kIndex: v = splat(in.index); break;
+        case kHash: {
+            // Mix the particle's random bits with the seed's: an independent 0..1 per seed.
+            std::uint32_t rb = 0, sb = 0;
+            const float seed = a.x;
+            std::memcpy(&rb, &in.random, sizeof rb);
+            std::memcpy(&sb, &seed, sizeof sb);
+            const std::uint32_t h = hash3(static_cast<std::int32_t>(rb), static_cast<std::int32_t>(sb), 0x5bd1e995);
+            v = splat(static_cast<float>(h >> 8) * (1.0f / 16777216.0f));
+            break;
+        }
         case kAdd: v = {a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w}; break;
         case kSub: v = {a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w}; break;
         case kMul: v = {a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w}; break;
@@ -501,7 +549,42 @@ void ParticleProgram::run(const ParticleGraphInput& in, ParticleGraphOutput& out
         }
         r[i.dst] = v;
     }
+}
+
+void ParticleProgram::spawn(const ParticleGraphInput& in, ParticleSpawnOutput& out, std::vector<Vec4>& r) const {
+    out = spawn_writes_;
+    if (!has_spawn_) return;
+    exec(spawn_code_, in, r);
+    const auto finite3 = [](Vec3 x) { return std::isfinite(x.x) && std::isfinite(x.y) && std::isfinite(x.z); };
+    if (out.has_position) {
+        out.position = xyz(r[spawn_regs_[0]]);
+        if (!finite3(out.position)) out.has_position = false;
+    }
+    if (out.has_velocity) {
+        out.velocity = xyz(r[spawn_regs_[1]]);
+        if (!finite3(out.velocity)) out.has_velocity = false;
+    }
+    if (out.has_life) {
+        out.life = r[spawn_regs_[2]].x;
+        if (!std::isfinite(out.life)) out.has_life = false;
+        else out.life = std::max(out.life, 0.001f);
+    }
+    if (out.has_size) {
+        out.size = r[spawn_regs_[3]].x;
+        if (!std::isfinite(out.size)) out.size = 1.0f;
+        out.size = std::max(out.size, 0.0f);
+    }
+    if (out.has_color) {
+        const Vec4& c = r[spawn_regs_[4]];
+        out.color = {c.x, c.y, c.z, c.w};
+        if (!(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && std::isfinite(c.w))) out.color = {1, 1, 1, 1};
+    }
+}
+
+void ParticleProgram::run(const ParticleGraphInput& in, ParticleGraphOutput& out, std::vector<Vec4>& r) const {
     out = writes_;
+    if (!has_update_) return;
+    exec(code_, in, r);
     const auto finite3 = [](Vec3 x) { return std::isfinite(x.x) && std::isfinite(x.y) && std::isfinite(x.z); };
     if (out.has_acceleration) {
         out.acceleration = xyz(r[out_regs_[0]]);
@@ -567,6 +650,23 @@ ScriptGraph starter_particle_graph() {
     g.node(tint)->inputs.set("a", col(1, 1, 1, 0));
     g.node(tint)->inputs.set("b", col(1, 1, 1, 1));
     const std::uint32_t update = g.add_node(std::string(kParticleUpdateNode), 780.0f, 100.0f);
+    // Spawn (ADR-2514): each particle leaves along the next golden-angle step of a ring.
+    const std::uint32_t angle = g.add_node("pfx.multiply", 260.0f, 420.0f);
+    g.node(angle)->inputs.set("b", Value(2.39996));
+    const std::uint32_t sin = g.add_node("pfx.sin", 520.0f, 380.0f);
+    const std::uint32_t cos = g.add_node("pfx.cos", 520.0f, 460.0f);
+    const std::uint32_t dir = g.add_node("pfx.compose", 700.0f, 420.0f);
+    g.node(dir)->inputs.set("y", Value(1.5));
+    const std::uint32_t speed = g.add_node("pfx.vscale", 880.0f, 420.0f);
+    g.node(speed)->inputs.set("s", Value(1.5));
+    const std::uint32_t spawn = g.add_node(std::string(kParticleSpawnNode), 1060.0f, 420.0f);
+    (void)g.connect(particle, "index", angle, "a");
+    (void)g.connect(angle, "result", sin, "x");
+    (void)g.connect(angle, "result", cos, "x");
+    (void)g.connect(cos, "result", dir, "x");
+    (void)g.connect(sin, "result", dir, "z");
+    (void)g.connect(dir, "vector", speed, "v");
+    (void)g.connect(speed, "result", spawn, "velocity");
     (void)g.connect(particle, "position", curl, "position");
     (void)g.connect(curl, "force", scale, "v");
     (void)g.connect(scale, "result", update, "acceleration");

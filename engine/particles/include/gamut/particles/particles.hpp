@@ -174,8 +174,10 @@ struct ParticleEmitterComponent {
     // Particle update graph (ADR-2511, CPU emitters): a project-relative .vpfx path run once per
     // live particle every step, after gravity, drag, turbulence and force fields and before the
     // particle moves. Its Update node may add an acceleration, replace the velocity, multiply the
-    // size and colour and kill the particle. Loaded through ParticleSettings::update_graphs; empty
-    // = none. GPU emitters ignore it.
+    // size and colour and kill the particle. A Spawn node in the same graph (ADR-2514) runs once
+    // per newborn, after the emitter's shape, speed, lifetime and tint, and may set its starting
+    // position, velocity, life, size and colour. Loaded through ParticleSettings::update_graphs;
+    // empty = none. GPU emitters ignore it.
     std::string update_graph;
     // Depth-buffer collision (GPU emitters in world space): particles bounce off what the camera
     // sees, using the scene depth of the frame. Off-screen or hidden particles do not collide.
@@ -416,6 +418,8 @@ struct ParticleStats {
     std::uint32_t force_fields{0};
     // ADR-2511: particles run through an update graph, and emitters whose graph did not load.
     std::uint32_t graph_particles{0}, graph_failed{0};
+    // ADR-2514: newborn particles run through a graph's Spawn stage.
+    std::uint32_t graph_spawned{0};
 };
 
 // Project-relative .vpfx path -> compiled particle update graph (ADR-2511).

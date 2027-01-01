@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Particle update graphs on CPU emitters (ADR-2511).
+// Particle update graphs (ADR-2511) and spawn stages (ADR-2514) on CPU emitters.
 #include "gamut/particles/particles.hpp"
 
 #include <doctest.h>
@@ -193,4 +193,44 @@ TEST_CASE("particle graphs: the directory loader reads .vpfx files under the ass
     CHECK_FALSE(load("fx/none.vpfx"));
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("particle graphs: a Spawn stage sets each newborn's position, velocity, life and colour") {
+    ScriptGraph g;
+    g.domain = graph::GraphDomain::Particle;
+    const std::uint32_t spawn = g.add_node(std::string(graph::kParticleSpawnNode));
+    const std::uint32_t p = g.add_node("pfx.particle");
+    const std::uint32_t at = g.add_node("pfx.compose");
+    REQUIRE(g.connect(p, "index", at, "x"));
+    REQUIRE(g.connect(at, "vector", spawn, "position"));
+    g.node(spawn)->inputs.set("velocity", Value(json::Array{Value(0.0), Value(0.0), Value(0.0)}));
+    g.node(spawn)->inputs.set("life", Value(0.5));
+    g.node(spawn)->inputs.set("color", Value(json::Array{Value(1.0), Value(0.0), Value(0.0), Value(1.0)}));
+    Graphs graphs;
+    graphs.by_path["fx/line.vpfx"] = g;
+    ParticleSettings settings;
+    settings.update_graphs = graphs.loader();
+    ParticleSystem sys(settings);
+
+    Scene s;
+    const Entity e = s.create("Line");
+    emitter(s, e).update_graph = "fx/line.vpfx";
+    sys.update(s, 1.0f / 30.0f);
+    CHECK(sys.stats().graph_failed == 0);
+    CHECK(sys.stats().graph_spawned == 64);
+    CHECK(sys.stats().graph_particles == 0); // no Update node: nothing runs per step
+    auto v = views_of(s, e);
+    REQUIRE(v.size() == 64);
+    std::vector<float> xs;
+    for (const Billboard& b : v) {
+        xs.push_back(b.position.x);
+        CHECK(b.position.y == doctest::Approx(0.0f));
+        CHECK(b.color.g == doctest::Approx(0.0f));
+        CHECK(b.color.r > 0.5f);
+    }
+    std::sort(xs.begin(), xs.end());
+    for (std::size_t i = 0; i < xs.size(); ++i) CHECK(xs[i] == doctest::Approx(static_cast<float>(i)));
+    // The Spawn life (0.5 s) replaces the emitter's 4 s.
+    for (int i = 0; i < 20; ++i) sys.update(s, 1.0f / 30.0f);
+    CHECK(views_of(s, e).empty());
 }

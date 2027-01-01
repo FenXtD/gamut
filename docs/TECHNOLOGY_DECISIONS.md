@@ -20424,3 +20424,29 @@ The `gamut_export_tests` case "validate: canvases name style sheets that load…
 - Full CSS (the box model, transitions, attribute and structural pseudo-classes, scoped custom properties) is a much larger surface. Layout properties would also need the layout pass to resolve styles before measuring; this first step leaves that out.
 
 **Consequences.** A game can re-theme every canvas from one file, give hover and focus looks to all buttons at once, and switch looks from scripts with classes. Sheets change only appearance, and there are no transitions or visual style editor. Resolution runs per element per draw list, costing rules times selector depth, which is fine for menu-sized UIs but untested on thousands of elements.
+
+### ADR-2514: Particle graph spawn stage
+
+**Status.** Accepted.
+
+**Context.** Particle graphs (ADR-2511) ran per step only, so starting values came only from emitter fields. Niagara's particle spawn stage and Godot's process-material start values let authors place and colour particles by birth order or random choices, for rings, spirals, grids and alternating colours. The engine audit's vfx gap and KNOWN_LIMITATIONS both listed the missing spawn or initial-value stage first.
+
+**Decision.** Add a `pfx.spawn` output node with five inputs: position, velocity, life, size and color.
+- Stages: a graph may have an Update node, a Spawn node or both, with at most one of each. The compiler orders each stage from its own output node and emits two instruction lists that share one constant table. It warns about nodes that feed neither stage, and the instruction limit counts both lists.
+- Timing: `ParticleProgram::spawn` runs once per newborn CPU particle, after the emitter's shape, speed, lifetime and tint. It runs before birth sub-emitter events, so those events use the graph's position.
+- Values: the newborn's age is 0 and its size and colour are 1. Unset inputs keep the emitter's values, and non-finite results are dropped. Life is clamped to at least 1 ms and size to at least 0. Size and colour become the particle's starting multipliers, which the Update stage reads and drawing applies.
+- New inputs: the Particle node gains `index` (birth order). A new `pfx.random` node hashes the particle's fixed random bits with a seed, giving independent, deterministic numbers.
+- The starter graph launches particles along a golden-angle ring.
+
+**Evidence.** `tests/graph/particle_graph_tests.cpp` covers:
+- Spawn-only graphs and the duplicate Spawn node error.
+- Each stage running only its own nodes.
+- Life and size clamping.
+- Random numbers that repeat for the same particle and differ between particles.
+- The starter graph's ring.
+
+`tests/particles/particle_graph_emitter_tests.cpp` uses a Spawn graph to lay 64 burst particles along x by index, colour them red and cut their life to 0.5 s. It checks that `graph_spawned == 64` and that no per-step runs happen when the graph has no Update node.
+
+**Alternatives considered.** A separate `.vpfx` file for spawn would mean two assets per effect, and the two stages could not share nodes. Graph-set custom attributes need per-particle storage and type plumbing, so they are deferred. GPU compilation of both stages is still future work.
+
+**Consequences.** Graphs still run on CPU emitters only. Each newborn costs one extra VM pass. Graph-fired events, custom attributes and GPU emitters remain gaps.
