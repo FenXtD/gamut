@@ -26,6 +26,7 @@ enum Op : std::uint16_t {
     kAdd, kSub, kMul, kDiv, kMin, kMax, kLerp, kClamp, kSmoothstep, kSin, kCos, kAbs,
     kLength, kNormalize, kDot, kCross, kCompose, kSplitX, kSplitY, kSplitZ,
     kCurl, kNoise, kGreater, kLess, kAnd, kOr, kNot, kSelect,
+    kCustom, kSplitW, kCompose4, // ADR-2520
 };
 
 PinDesc pin(std::string name, PinType type, Value def = {}) { return {std::move(name), type, std::move(def), {}}; }
@@ -59,31 +60,33 @@ Library build() {
 
     node(std::string(kParticleUpdateNode), "Output", "Update",
          {pin("acceleration", T::Vector), pin("velocity", T::Vector), pin("size", T::Number), pin("color", T::Vec4),
-          pin("kill", T::Bool)},
+          pin("kill", T::Bool), pin("custom", T::Vec4), pin("event", T::Bool)},
          {}, {},
          "What the graph does to each particle every step. acceleration (m/s^2) is added to the velocity; velocity replaces "
-         "it; size and color multiply the emitter's own size and colour; kill removes the particle. Unlinked, unset inputs "
-         "leave the particle alone.");
+         "it; size and color multiply the emitter's own size and colour; kill removes the particle; custom replaces the "
+         "particle's four custom numbers (ADR-2520); event fires the emitter's sub-emitter (trigger: event) at the particle "
+         "on each step it turns true. Unlinked, unset inputs leave the particle alone.");
 
     node(std::string(kParticleSpawnNode), "Output", "Spawn",
          {pin("position", T::Vector), pin("velocity", T::Vector), pin("life", T::Number), pin("size", T::Number),
-          pin("color", T::Vec4)},
+          pin("color", T::Vec4), pin("custom", T::Vec4)},
          {}, {},
          "What the graph does to each particle once, when it is born, after the emitter's shape, speed, lifetime and tint "
          "(ADR-2514). position and velocity replace the emitter's (simulation space); life replaces the lifetime in seconds; "
-         "size and color set the starting multipliers the Update stage reads and drawing applies. Unlinked, unset inputs keep "
-         "the emitter's values.");
+         "size and color set the starting multipliers the Update stage reads and drawing applies; custom sets the particle's "
+         "four custom numbers (0 otherwise). Unlinked, unset inputs keep the emitter's values.");
 
     // Inputs.
     node("pfx.particle", "Input", "Particle", {},
          {pin("position", T::Vector), pin("velocity", T::Vector), pin("age", T::Number), pin("life", T::Number),
           pin("progress", T::Number), pin("random", T::Number), pin("size", T::Number), pin("color", T::Vec4),
-          pin("index", T::Number)},
-         {kPosition, kVelocity, kAge, kLife, kProgress, kRandom, kSize, kColor, kIndex},
+          pin("index", T::Number), pin("custom", T::Vec4)},
+         {kPosition, kVelocity, kAge, kLife, kProgress, kRandom, kSize, kColor, kIndex, kCustom},
          "The particle: position and velocity in the emitter's simulation space, age and life in seconds, "
          "progress = age / life (0..1), a random number fixed for its life, the size and colour multipliers the graph set "
          "(1 at birth) and its birth order on the emitter (index: 0, 1, 2, ...). In the Spawn stage age is 0 and the rest "
-         "are what the emitter gave the newborn particle.");
+         "are what the emitter gave the newborn particle. custom holds the four numbers the graph stored on the particle "
+         "(ADR-2520): a phase, a target height, a generation, a timer.");
     node("pfx.random", "Input", "Random", {num("seed")}, {pin("value", T::Number)}, {kHash},
          "Another random number in 0..1, fixed for the particle's life: each seed gives an independent one (for a random "
          "direction, use three seeds).");
@@ -128,6 +131,11 @@ Library build() {
          "(x, y, z)");
     node("pfx.split", "Vector", "Split Vector", {v3("v")}, {pin("x", T::Number), pin("y", T::Number), pin("z", T::Number)},
          {kSplitX, kSplitY, kSplitZ}, "The components of v");
+    node("pfx.split4", "Vector", "Split Vec4", {c4("v", 0, 0, 0, 0)},
+         {pin("x", T::Number), pin("y", T::Number), pin("z", T::Number), pin("w", T::Number)}, {kSplitX, kSplitY, kSplitZ, kSplitW},
+         "The four components of a colour or of the particle's custom numbers");
+    node("pfx.compose4", "Vector", "Make Vec4", {v3("xyz"), num("w")}, {pin("vec4", T::Vec4)}, {kCompose4},
+         "(x, y, z, w) from a vector and a number: build the custom numbers or a colour");
 
     // Colour.
     node("pfx.color_lerp", "Color", "Color Lerp", {c4("a"), c4("b", 1, 1, 1, 0), num("t", 0.5)}, {pin("result", T::Vec4)},
@@ -420,16 +428,18 @@ private:
             const GraphNode& n = *g_.node(id);
             const NodeDesc& d = *desc_.at(id);
             if (n.type == kParticleUpdateNode || n.type == kParticleSpawnNode) {
-                bool* has[5];
+                bool* has[7]{};
                 if (spawn) {
                     ParticleSpawnOutput& w = P.spawn_writes_;
                     has[0] = &w.has_position, has[1] = &w.has_velocity, has[2] = &w.has_life, has[3] = &w.has_size, has[4] = &w.has_color;
+                    has[5] = &w.has_custom;
                 } else {
                     ParticleGraphOutput& w = P.writes_;
                     has[0] = &w.has_acceleration, has[1] = &w.has_velocity, has[2] = &w.has_size, has[3] = &w.has_color, has[4] = &w.has_kill;
+                    has[5] = &w.has_custom, has[6] = &w.has_event;
                 }
-                auto& regs = spawn ? P.spawn_regs_ : P.out_regs_;
-                for (std::size_t i = 0; i < d.inputs.size() && i < 5; ++i) {
+                std::uint16_t* regs = spawn ? P.spawn_regs_.data() : P.out_regs_.data();
+                for (std::size_t i = 0; i < d.inputs.size() && i < 7 && has[i]; ++i) {
                     const PinDesc& p = d.inputs[i];
                     const bool linked = links_.contains({n.id, p.name});
                     const bool set = linked || n.inputs.find(p.name) != nullptr;
@@ -538,6 +548,9 @@ void ParticleProgram::exec(const std::vector<Instr>& code, const ParticleGraphIn
         case kSplitX: v = splat(a.x); break;
         case kSplitY: v = splat(a.y); break;
         case kSplitZ: v = splat(a.z); break;
+        case kSplitW: v = splat(a.w); break;
+        case kCustom: v = in.custom; break;
+        case kCompose4: v = {a.x, a.y, a.z, b.x}; break;
         case kCurl: v = v4(curl_noise(xyz(a), b.x, std::isfinite(in.time * c.x) ? std::fmod(in.time * c.x, 2.0f * math::kPi * 100.0f) : 0.0f)); break;
         case kNoise: v = splat(value_noise(xyz(a) * b.x)); break;
         case kGreater: v = splat(a.x > b.x ? 1.0f : 0.0f); break;
@@ -579,6 +592,11 @@ void ParticleProgram::spawn(const ParticleGraphInput& in, ParticleSpawnOutput& o
         out.color = {c.x, c.y, c.z, c.w};
         if (!(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && std::isfinite(c.w))) out.color = {1, 1, 1, 1};
     }
+    if (out.has_custom) {
+        const Vec4& c = r[spawn_regs_[5]];
+        out.custom = c;
+        if (!(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && std::isfinite(c.w))) out.custom = {};
+    }
 }
 
 void ParticleProgram::run(const ParticleGraphInput& in, ParticleGraphOutput& out, std::vector<Vec4>& r) const {
@@ -605,6 +623,12 @@ void ParticleProgram::run(const ParticleGraphInput& in, ParticleGraphOutput& out
         if (!(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && std::isfinite(c.w))) out.color = {1, 1, 1, 1};
     }
     if (out.has_kill) out.kill = r[out_regs_[4]].x != 0.0f;
+    if (out.has_custom) {
+        const Vec4& c = r[out_regs_[5]];
+        out.custom = c;
+        if (!(std::isfinite(c.x) && std::isfinite(c.y) && std::isfinite(c.z) && std::isfinite(c.w))) out.has_custom = false;
+    }
+    if (out.has_event) out.event = r[out_regs_[6]].x != 0.0f;
 }
 
 // ---- public API ----

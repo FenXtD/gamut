@@ -343,3 +343,58 @@ TEST_CASE("pfx: the starter graph spawns particles along a golden-angle ring") {
     CHECK(sa.velocity.y > 0.0f);
     CHECK(math::length(sa.velocity - sb.velocity) > 0.5f);
 }
+
+TEST_CASE("pfx: custom numbers are set at spawn, read and rewritten by Update, and the event flag is written (ADR-2520)") {
+    ScriptGraph g = particle_graph();
+    const std::uint32_t spawn = g.add_node(std::string(graph::kParticleSpawnNode));
+    g.node(spawn)->inputs.set("custom", Value(json::Array{Value(1.0), Value(2.0), Value(3.0), Value(4.0)}));
+    const std::uint32_t p = g.add_node("pfx.particle");
+    const std::uint32_t split = g.add_node("pfx.split4");
+    REQUIRE(g.connect(p, "custom", split, "v"));
+    const std::uint32_t timer = g.add_node("pfx.add");
+    REQUIRE(g.connect(split, "x", timer, "a"));
+    g.node(timer)->inputs.set("b", Value(0.5));
+    const std::uint32_t xyz = g.add_node("pfx.compose");
+    REQUIRE(g.connect(timer, "result", xyz, "x"));
+    REQUIRE(g.connect(split, "w", xyz, "y"));
+    const std::uint32_t pack = g.add_node("pfx.compose4");
+    REQUIRE(g.connect(xyz, "vector", pack, "xyz"));
+    g.node(pack)->inputs.set("w", Value(9.0));
+    const std::uint32_t over = g.add_node("pfx.greater");
+    REQUIRE(g.connect(timer, "result", over, "a"));
+    g.node(over)->inputs.set("b", Value(1.0));
+    const std::uint32_t update = g.add_node(std::string(graph::kParticleUpdateNode));
+    REQUIRE(g.connect(pack, "vec4", update, "custom"));
+    REQUIRE(g.connect(over, "result", update, "event"));
+
+    const auto c = graph::compile_particle_graph(g);
+    REQUIRE_MESSAGE(c.ok(), c.error_text());
+    std::vector<math::Vec4> scratch;
+    ParticleSpawnOutput start;
+    c.program->spawn({}, start, scratch);
+    REQUIRE(start.has_custom);
+    CHECK(start.custom.w == doctest::Approx(4.0f));
+    CHECK(c.program->writes().has_custom);
+    CHECK(c.program->writes().has_event);
+
+    ParticleGraphInput in;
+    in.custom = start.custom; // (1, 2, 3, 4)
+    ParticleGraphOutput out;
+    c.program->run(in, out, scratch);
+    CHECK(out.custom.x == doctest::Approx(1.5f));
+    CHECK(out.custom.y == doctest::Approx(4.0f)); // w moved into y
+    CHECK(out.custom.z == doctest::Approx(0.0f));
+    CHECK(out.custom.w == doctest::Approx(9.0f));
+    CHECK(out.event); // 1.5 > 1
+    in.custom = {};
+    c.program->run(in, out, scratch);
+    CHECK(out.custom.x == doctest::Approx(0.5f));
+    CHECK_FALSE(out.event);
+
+    // A graph without custom or event leaves them unwritten.
+    ScriptGraph plain = particle_graph();
+    plain.add_node(std::string(graph::kParticleUpdateNode));
+    const auto none = run(plain, {});
+    CHECK_FALSE(none.has_custom);
+    CHECK_FALSE(none.has_event);
+}

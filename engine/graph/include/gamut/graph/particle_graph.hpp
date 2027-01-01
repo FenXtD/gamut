@@ -7,7 +7,8 @@
 // and size multipliers), the emitter (its position, the time, the step) and constants, combines
 // them with math, vector, noise and comparison nodes, and its one Update node writes any of:
 // an acceleration added to the velocity, a new velocity, a size multiplier, a colour multiplier
-// and a kill flag. This is the Niagara / VFX Graph "particle update" stage in the engine's own
+// a kill flag, four custom numbers kept on the particle and an event flag that fires the emitter's
+// sub-emitter (ADR-2520). This is the Niagara / VFX Graph "particle update" stage in the engine's own
 // graph editor, on the CPU. A Spawn node (ADR-2514) in the same graph runs once when each
 // particle is born, after the emitter's shape, speed, lifetime and tint, and may set its starting
 // position, velocity, life, size and colour: Niagara's "particle spawn" stage. A graph needs an
@@ -59,26 +60,32 @@ struct ParticleGraphInput {
     float time{0};     // seconds since the emitter started
     float dt{0};       // this step
     float index{0};    // birth order on the emitter (0, 1, 2, ...): rings, spirals, alternation
+    math::Vec4 custom{}; // the particle's four custom numbers (ADR-2520); 0 until a stage writes them
 };
 
 // What it writes back; each `has_` flag says whether the Update node's input is linked (or set).
 struct ParticleGraphOutput {
     bool has_acceleration{false}, has_velocity{false}, has_size{false}, has_color{false}, has_kill{false};
+    bool has_custom{false}, has_event{false}; // ADR-2520
     math::Vec3 acceleration;
     math::Vec3 velocity;
     float size{1};
     math::Color color{1, 1, 1, 1};
     bool kill{false};
+    math::Vec4 custom{}; // replaces the particle's custom numbers
+    bool event{false};   // true this step; the emitter fires its sub-emitter when it turns true
 };
 
 // What the Spawn stage writes; each `has_` flag says whether the Spawn node's input is linked or set.
 struct ParticleSpawnOutput {
     bool has_position{false}, has_velocity{false}, has_life{false}, has_size{false}, has_color{false};
+    bool has_custom{false}; // ADR-2520
     math::Vec3 position;
     math::Vec3 velocity;
     float life{1};  // seconds, at least 0.001
     float size{1};  // starting size multiplier (>= 0)
     math::Color color{1, 1, 1, 1}; // starting colour multiplier
+    math::Vec4 custom{};           // starting custom numbers
 };
 
 class ParticleProgram {
@@ -107,10 +114,10 @@ private:
     std::vector<Instr> code_;
     std::vector<math::Vec4> constants_; // initial register values (literals; inputs are loaded by ops)
     ParticleGraphOutput writes_;
-    std::array<std::uint16_t, 5> out_regs_{}; // acceleration, velocity, size, color, kill
+    std::array<std::uint16_t, 7> out_regs_{}; // acceleration, velocity, size, color, kill, custom, event
     std::vector<Instr> spawn_code_;
     ParticleSpawnOutput spawn_writes_;
-    std::array<std::uint16_t, 5> spawn_regs_{}; // position, velocity, life, size, color
+    std::array<std::uint16_t, 6> spawn_regs_{}; // position, velocity, life, size, color, custom
     bool has_update_{false}, has_spawn_{false};
     void exec(const std::vector<Instr>& code, const ParticleGraphInput& in, std::vector<math::Vec4>& r) const;
 };

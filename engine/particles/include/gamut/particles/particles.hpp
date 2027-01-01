@@ -42,7 +42,8 @@ enum class Blend : std::uint8_t { Alpha, Additive };
 // 4 x 4 flipbooks: their grid replaces flipbook_columns/rows (flipbook_frames, fps, random start
 // and blending still apply). Smoke plays once over a particle's life; Flame loops (set flipbook_fps).
 enum class BuiltinTexture : std::uint8_t { SoftDisc, Smoke, Flame };
-enum class SubEmitterTrigger : std::uint8_t { Death, Birth, Collision };
+// Event (ADR-2520): the emitter's update graph fires it through the Update node's event input.
+enum class SubEmitterTrigger : std::uint8_t { Death, Birth, Collision, Event };
 
 // CPU particle collision (ADR-0306): one surface hit along a particle's step, in world space.
 struct ParticleHit {
@@ -194,7 +195,8 @@ struct ParticleEmitterComponent {
     bool collision_kill{false};
     float collision_life_loss{0};
     // Sub-emitter (ADR-0108, CPU source emitters): when one of this emitter's particles dies (or
-    // is born, or hits a surface: SubEmitterTrigger::Collision, ADR-0306), the `sub_emitter` entity's emitter spawns `sub_emitter_count` particles from its
+    // is born, or hits a surface: SubEmitterTrigger::Collision, ADR-0306, or its update graph's
+    // event turns true: SubEmitterTrigger::Event, ADR-2520), the `sub_emitter` entity's emitter spawns `sub_emitter_count` particles from its
     // own shape, placed at that particle's position and oriented like the target entity, adding
     // `sub_emitter_inherit_velocity` x the particle's velocity. Delivered on the target's next
     // update (one step later), in a fixed order, so runs stay deterministic. The target may be a

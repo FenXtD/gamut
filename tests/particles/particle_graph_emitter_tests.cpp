@@ -234,3 +234,73 @@ TEST_CASE("particle graphs: a Spawn stage sets each newborn's position, velocity
     for (int i = 0; i < 20; ++i) sys.update(s, 1.0f / 30.0f);
     CHECK(views_of(s, e).empty());
 }
+
+TEST_CASE("particle graphs: custom numbers persist per particle and an event fires the sub-emitter once (ADR-2520)") {
+    // Update: custom.x += dt (a per-particle timer kept across steps); event when it passes 0.3 s.
+    ScriptGraph g;
+    g.domain = graph::GraphDomain::Particle;
+    const std::uint32_t p = g.add_node("pfx.particle");
+    const std::uint32_t em = g.add_node("pfx.emitter");
+    const std::uint32_t split = g.add_node("pfx.split4");
+    REQUIRE(g.connect(p, "custom", split, "v"));
+    const std::uint32_t timer = g.add_node("pfx.add");
+    REQUIRE(g.connect(split, "x", timer, "a"));
+    REQUIRE(g.connect(em, "dt", timer, "b"));
+    const std::uint32_t xyz = g.add_node("pfx.compose");
+    REQUIRE(g.connect(timer, "result", xyz, "x"));
+    const std::uint32_t pack = g.add_node("pfx.compose4");
+    REQUIRE(g.connect(xyz, "vector", pack, "xyz"));
+    const std::uint32_t due = g.add_node("pfx.greater");
+    REQUIRE(g.connect(timer, "result", due, "a"));
+    g.node(due)->inputs.set("b", Value(0.3));
+    const std::uint32_t update = g.add_node(std::string(graph::kParticleUpdateNode));
+    REQUIRE(g.connect(pack, "vec4", update, "custom"));
+    REQUIRE(g.connect(due, "result", update, "event"));
+    Graphs graphs;
+    graphs.by_path["fx/fuse.vpfx"] = g;
+    ParticleSettings settings;
+    settings.update_graphs = graphs.loader();
+    ParticleSystem sys(settings);
+
+    Scene s;
+    const Entity src = s.create("Fuse");
+    const Entity dst = s.create("Pop");
+    auto& c = emitter(s, src);
+    c.burst = 8;
+    c.update_graph = "fx/fuse.vpfx";
+    c.sub_emitter = s.uuid(dst);
+    c.sub_emitter_trigger = SubEmitterTrigger::Event;
+    c.sub_emitter_count = 2;
+    auto& t = s.world().add<ParticleEmitterComponent>(dst);
+    t.rate = 0;
+    t.shape = Shape::Point;
+    t.speed_min = t.speed_max = 0;
+    t.lifetime_min = t.lifetime_max = 10;
+
+    std::uint32_t events = 0;
+    for (int i = 0; i < 30; ++i) { // 1 s at 30 Hz: the event stays true after 0.3 s but fires once
+        sys.update(s, 1.0f / 30.0f);
+        CHECK(sys.stats().graph_failed == 0);
+        events += sys.stats().sub_emitter_events;
+        if (i == 5) CHECK(events == 0); // 0.2 s: not yet
+    }
+    CHECK(events == 8);
+    CHECK(views_of(s, dst).size() == 16);
+    CHECK(views_of(s, src).size() == 8); // the fuse particles live on
+
+    // The same graph on a death-triggered emitter fires nothing through the event.
+    Scene s2;
+    const Entity a = s2.create("Fuse");
+    const Entity b = s2.create("Pop");
+    auto& c2 = emitter(s2, a);
+    c2.burst = 8;
+    c2.update_graph = "fx/fuse.vpfx";
+    c2.sub_emitter = s2.uuid(b);
+    s2.world().add<ParticleEmitterComponent>(b).rate = 0;
+    std::uint32_t none = 0;
+    for (int i = 0; i < 30; ++i) {
+        sys.update(s2, 1.0f / 30.0f);
+        none += sys.stats().sub_emitter_events;
+    }
+    CHECK(none == 0);
+}

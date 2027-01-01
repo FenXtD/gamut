@@ -20587,3 +20587,45 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - Mesh Surface reads LOD 0 and ignores skinning and morphs, because `static_mesh_data` refuses those meshes.
 - A moving mesh rebuilds every mesh-reading graph, as splines do.
 - Volume samplers and texture-driven attributes are still missing.
+
+### ADR-2520: Particle graphs keep custom numbers and fire events
+
+**Status.** Accepted.
+
+**Context.** The comparison doc's VFX gap said particle graphs had no events and no custom particle attributes. Niagara and VFX Graph both let a particle carry its own parameters, such as a timer, a phase or a generation. Both also let a particle fire an event partway through its life, not only at birth, death or collision. Without that, a graph could not build a fuse that bursts after a random delay, or a drop that splashes when it crosses a height.
+
+**Decision.**
+- Each CPU particle stores a `Vec4` of custom numbers, which start at 0.
+- Reading and writing:
+  - The Particle node's new `custom` output reads them.
+  - The Spawn node's new `custom` input sets them at birth.
+  - The Update node's new `custom` input replaces them each step. A value that is not finite keeps the old one.
+- Two new nodes, Split Vec4 (x, y, z, w) and Make Vec4 (a vector and w), take them apart and build them. Split Vec4 works on colours too.
+- Events:
+  - The Update node's new `event` Bool input works with a new `SubEmitterTrigger::Event` (reflected as `"event"`).
+  - The emitter fires its sub-emitter at the particle on the step the flag turns from false to true. Each particle stores the previous value.
+  - A condition that stays true therefore fires once, and a graph can fire again by clearing the flag.
+  - Emitters with another trigger ignore the flag.
+- The new pins are added at the end of the nodes, so every existing `.vpfx` file loads and compiles unchanged.
+- Four unnamed numbers keep the register VM flat, with one `Vec4` register and no per-particle allocation. Named attributes can later map names onto these slots.
+
+**Evidence.**
+- `tests/graph/particle_graph_tests.cpp`:
+  - A Spawn custom literal arrives whole.
+  - Update reads it, moves w into y, adds 0.5 to x and sets w from Make Vec4.
+  - The event flag follows a Greater node.
+  - Graphs without the pins report them as unwritten.
+- `tests/particles/particle_graph_emitter_tests.cpp`:
+  - A per-particle timer in `custom.x` accumulates `dt` across 30 steps.
+  - The event passes 0.3 s and fires the sub-emitter exactly once per particle: 8 events and 16 sub-particles, with none by 0.2 s.
+  - The same graph on a death-triggered emitter fires nothing.
+- The existing particle suites (61 cases) pass unchanged.
+
+**Alternatives considered.**
+- Named attributes, declared by Set nodes as in ADR-2510 for procedural graphs, would need a per-emitter slot table and a variable-size particle record. The four fixed slots cover timers and phases now.
+- Firing on every true step would spawn a burst every frame. An edge trigger matches what authors expect from Niagara's location events.
+
+**Consequences.**
+- Each particle grows by 20 bytes.
+- GPU emitters still ignore update graphs.
+- An event reaches only the emitter's single sub-emitter, not arbitrary listeners.

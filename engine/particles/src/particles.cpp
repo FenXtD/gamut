@@ -46,6 +46,8 @@ struct Particle {
     std::uint32_t id{0};          // ADR-0347: birth order, picks which particles carry lights
     float graph_size{1};          // ADR-2511: update graph multipliers
     Color graph_color{1, 1, 1, 1};
+    math::Vec4 graph_custom{};    // ADR-2520: the graph's custom numbers
+    bool graph_event{false};      // ADR-2520: the Update event flag last step (fires on false -> true)
 };
 
 struct TrailPoint {
@@ -694,6 +696,7 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
     const bool sub = has_sub_emitter(e);
     const bool sub_death = sub && e.sub_emitter_trigger == SubEmitterTrigger::Death;
     const bool sub_collision = sub && e.sub_emitter_trigger == SubEmitterTrigger::Collision;
+    const bool sub_event = sub && e.sub_emitter_trigger == SubEmitterTrigger::Event;
     // ADR-0306: CPU collision against the system's collider, tested in world space.
     const bool collide = e.collision && collider && *collider;
     const float bounce = std::isfinite(e.bounce) ? std::clamp(e.bounce, 0.0f, 1.0f) : 0.0f;
@@ -743,12 +746,20 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
             gin.size = p.graph_size;
             gin.color = p.graph_color;
             gin.index = static_cast<float>(p.id);
+            gin.custom = p.graph_custom;
             program->run(gin, gout, s.graph_registers);
             ++counts.graph;
             if (gout.has_acceleration) p.velocity = p.velocity + gout.acceleration * dt;
             if (gout.has_velocity) p.velocity = gout.velocity;
             if (gout.has_size) p.graph_size = gout.size;
             if (gout.has_color) p.graph_color = gout.color;
+            if (gout.has_custom) p.graph_custom = gout.custom;
+            if (gout.has_event) {
+                if (sub_event && gout.event && !p.graph_event)
+                    push_event(e, s, e.world_space ? p.position : world.transform_point(p.position),
+                               e.world_space ? p.velocity : world.transform_vector(p.velocity));
+                p.graph_event = gout.event;
+            }
             if (gout.has_kill && gout.kill) {
                 if (sub_death) push_event(e, s, e.world_space ? p.position : world.transform_point(p.position),
                                           e.world_space ? p.velocity : world.transform_vector(p.velocity));
@@ -888,6 +899,7 @@ Counts simulate(const ParticleEmitterComponent& e, EmitterState& s, const Mat4& 
             if (start.has_life) p.life = start.life;
             if (start.has_size) p.graph_size = start.size;
             if (start.has_color) p.graph_color = start.color;
+            if (start.has_custom) p.graph_custom = start.custom;
         }
         if (sub && e.sub_emitter_trigger == SubEmitterTrigger::Birth)
             push_event(e, s, e.world_space ? p.position : world.transform_point(p.position), e.world_space ? p.velocity : world.transform_vector(p.velocity));
@@ -1354,7 +1366,7 @@ void register_components() {
             .field(&ParticleEmitterComponent::collision_life_loss, "collision_life_loss", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "CPU: fraction of lifetime lost per contact"})
             .field(&ParticleEmitterComponent::collision_thickness, "collision_thickness", {.min = 0.01f, .max = 100, .speed = 0.01f, .tooltip = "Metres behind a visible surface treated as solid"})
             .field(&ParticleEmitterComponent::sub_emitter, "sub_emitter", {.tooltip = "Emitter that bursts where this emitter's particles die, are born or hit a surface (CPU emitters)", .hint = "entity"})
-            .enumeration(&ParticleEmitterComponent::sub_emitter_trigger, "sub_emitter_trigger", {"death", "birth", "collision"})
+            .enumeration(&ParticleEmitterComponent::sub_emitter_trigger, "sub_emitter_trigger", {"death", "birth", "collision", "event"})
             .field(&ParticleEmitterComponent::sub_emitter_count, "sub_emitter_count", {.min = 0, .max = 65536, .tooltip = "Particles per birth, death or contact"})
             .field(&ParticleEmitterComponent::sub_emitter_inherit_velocity, "sub_emitter_inherit_velocity", {.min = -10, .max = 10, .speed = 0.01f, .tooltip = "Fraction of the particle's velocity passed on"})
             .field(&ParticleEmitterComponent::cull_distance, "cull_distance", {.min = 0, .max = 1e5f, .speed = 0.5f, .tooltip = "Metres from the nearest camera beyond which the effect is removed and stops; 0 = never"})
