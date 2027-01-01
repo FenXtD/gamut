@@ -45,7 +45,8 @@ def main() -> int:
         with open(dumps[0], "rb") as f:
             d = minidump.Dump(f.read())
         problems = []
-        want = 0xC0000005 if windows else 11  # EXCEPTION_ACCESS_VIOLATION / SIGSEGV
+        mac = sys.platform == "darwin"
+        want = 0xC0000005 if windows else 1 if mac else 11  # EXCEPTION_ACCESS_VIOLATION / EXC_BAD_ACCESS / SIGSEGV
         if not d.exception or d.exception["code"] != want:
             problems.append(f"exception code {d.exception and d.exception['code']} (want {want:#x})")
         # Linux puts the fault address in ExceptionAddress (Breakpad's convention); Windows puts the
@@ -62,10 +63,10 @@ def main() -> int:
         text = "\n".join(s for fr in frames for s in fr["symbols"])
         print(text)
         resolved = "store_through_null" in text or "trigger" in text
-        if not resolved and not windows and minidump.symbolize.symbolizer():
+        if not resolved and not windows and not mac and minidump.symbolize.symbolizer():
             problems.append("the crashing frames do not resolve to crash::trigger")
-        if not resolved and windows:
-            print("note: no Windows symbols resolved (needs llvm-symbolizer and the .pdb)")
+        if not resolved and (windows or mac):
+            print("note: no symbols resolved (Windows needs llvm-symbolizer and the .pdb; macOS needs atos)")
         if frames and frames[0]["module"] is None:
             problems.append("frame 0 is outside every module")
         for p in problems:

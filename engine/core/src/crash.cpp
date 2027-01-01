@@ -58,6 +58,22 @@
 extern char** environ;
 #define GAMUT_HAVE_MINIDUMP_CLIENT 1
 #endif
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+// macOS: the handler is the task's Mach exception port (ADR-2620).
+#include <mach/mach.h>
+#include <poll.h>
+#include <servers/bootstrap.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <signal.h>
+extern char** environ;
+#define GAMUT_HAVE_MACH_CLIENT 1
+constexpr exception_mask_t kMachCrashMask = EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_ARITHMETIC;
+#endif
+#endif
 #endif
 
 namespace gamut::crash {
@@ -494,6 +510,29 @@ void request_minidump([[maybe_unused]] int sig, [[maybe_unused]] siginfo_t* info
     name.put("-");
     name.put(g_app);
     name.put(".dmp");
+#elif defined(GAMUT_HAVE_MACH_CLIENT)
+    // The kernel already sent the fault to the handler as a Mach exception, before this signal;
+    // the handler wrote the dump and its Reply before answering the kernel. Collect the Reply.
+    const int fd = g_handler_fd.load();
+    if (fd < 0 || !(sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE)) return;
+    protocol::Reply reply;
+    std::size_t got = 0;
+    for (int tries = 0; got < sizeof reply && tries < 3; ++tries) {
+        pollfd p{fd, POLLIN, 0};
+        if (::poll(&p, 1, 1000) != 1) continue;
+        const ssize_t n = ::recv(fd, reinterpret_cast<char*>(&reply) + got, sizeof reply - got, 0);
+        if (n <= 0) return;
+        got += static_cast<std::size_t>(n);
+    }
+    if (got != sizeof reply || reply.magic != protocol::kMagic || reply.status != 0) return;
+    Out name{g_dump_name, sizeof g_dump_name};
+    name.put("crash-");
+    name.dec(static_cast<std::uint64_t>(reply.unix_time));
+    name.put("-");
+    name.dec(static_cast<std::uint64_t>(getpid()));
+    name.put("-");
+    name.put(g_app);
+    name.put(".dmp");
 #endif
 }
 
@@ -811,7 +850,7 @@ Result<std::unique_ptr<Session>> Session::start(Options options) {
 }
 
 void Session::start_handler([[maybe_unused]] const Options& options, [[maybe_unused]] const std::string& app) {
-#if defined(GAMUT_HAVE_MINIDUMP_CLIENT)
+#if defined(GAMUT_HAVE_MINIDUMP_CLIENT) || defined(GAMUT_HAVE_MACH_CLIENT)
     if (g_handler_fd.load() >= 0) return; // one handler per process
     fs::Path exe = options.handler;
     if (exe.empty()) {
@@ -829,8 +868,14 @@ void Session::start_handler([[maybe_unused]] const Options& options, [[maybe_unu
     ::fcntl(sv[0], F_SETFD, FD_CLOEXEC);
     const std::string fd = std::to_string(sv[1]), pid = std::to_string(current_pid()), dir = (dir_ / "crashes").string(),
                       keep = std::to_string(std::max<std::size_t>(options.keep_crashes, 1)), path = exe.string();
+    std::vector<std::string> args = {path, "--fd", fd, "--pid", pid, "--dir", dir, "--app", app, "--keep", keep};
+#if defined(GAMUT_HAVE_MACH_CLIENT)
+    // A bootstrap name only this session knows; the handler checks in under it.
+    const std::string service = "dev.gamut.crash_handler." + pid + "." +
+                                std::to_string(static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    args.insert(args.end(), {"--service", service});
+#endif
     std::vector<char*> argv;
-    std::string args[] = {path, "--fd", fd, "--pid", pid, "--dir", dir, "--app", app, "--keep", keep};
     for (std::string& a : args) argv.push_back(a.data());
     argv.push_back(nullptr);
     pid_t child = 0;
@@ -841,7 +886,9 @@ void Session::start_handler([[maybe_unused]] const Options& options, [[maybe_unu
         GAMUT_LOG_WARN("diagnostics", "cannot start the crash handler {}: {}", path, std::strerror(rc));
         return;
     }
+#if defined(GAMUT_HAVE_MINIDUMP_CLIENT)
     ::prctl(PR_SET_PTRACER, static_cast<unsigned long>(child), 0, 0, 0); // Yama: let the handler attach to us
+#endif
     pollfd p{sv[0], POLLIN, 0};
     char ready = 0;
     if (::poll(&p, 1, 5000) != 1 || ::recv(sv[0], &ready, 1, 0) != 1 || static_cast<std::uint8_t>(ready) != protocol::kReady) {
@@ -851,6 +898,18 @@ void Session::start_handler([[maybe_unused]] const Options& options, [[maybe_unu
         GAMUT_LOG_WARN("diagnostics", "the crash handler {} did not start; crash reports without minidumps", path);
         return;
     }
+#if defined(GAMUT_HAVE_MACH_CLIENT)
+    mach_port_t port = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, service.c_str(), &port) != KERN_SUCCESS ||
+        task_set_exception_ports(mach_task_self(), kMachCrashMask, port, static_cast<exception_behavior_t>(EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES),
+                                 THREAD_STATE_NONE) != KERN_SUCCESS) {
+        ::close(sv[0]);
+        ::kill(child, SIGKILL);
+        ::waitpid(child, nullptr, 0);
+        GAMUT_LOG_WARN("diagnostics", "cannot register the crash handler {} for exceptions; crash reports without minidumps", path);
+        return;
+    }
+#endif
     handler_fd_ = sv[0];
     handler_pid_ = child;
     minidumps_ = true;
@@ -916,8 +975,11 @@ void Session::start_handler([[maybe_unused]] const Options& options, [[maybe_unu
 }
 
 Session::~Session() {
-#if defined(GAMUT_HAVE_MINIDUMP_CLIENT)
+#if defined(GAMUT_HAVE_MINIDUMP_CLIENT) || defined(GAMUT_HAVE_MACH_CLIENT)
     if (handler_fd_ >= 0) {
+#if defined(GAMUT_HAVE_MACH_CLIENT)
+        task_set_exception_ports(mach_task_self(), kMachCrashMask, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
+#endif
         g_handler_fd.store(-1);
         ::close(handler_fd_); // the handler exits on end of file
         ::waitpid(static_cast<pid_t>(handler_pid_), nullptr, 0);

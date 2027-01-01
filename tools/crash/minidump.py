@@ -189,6 +189,19 @@ def resolve_pe(obj: str, rva: int, dirs: list[str]) -> list[str]:
     return [f"{lines[i]} at {lines[i + 1]}" for i in range(0, len(lines) - 1, 2) if lines[i] != "??"]
 
 
+def resolve_macho(obj: str, base: int, addr: int) -> list[str]:
+    """macOS: atos reads the binary's dSYM or its debug map and takes the load address."""
+    import shutil
+    import subprocess
+    if not shutil.which("atos"):
+        return []
+    try:
+        out = subprocess.run(["atos", "-o", obj, "-l", hex(base), hex(addr)], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [l.strip() for l in out.splitlines() if l.strip() and not l.strip().startswith("0x")]
+
+
 def symbolise(d: Dump, frames: list[int], dirs: list[str]) -> list[dict]:
     tool = symbolize.symbolizer()
     cache: dict = {}
@@ -202,6 +215,11 @@ def symbolise(d: Dump, frames: list[int], dirs: list[str]) -> list[dict]:
             obj = next((p for p in [os.path.join(x, base) for x in dirs] + [m["name"]] if os.path.isfile(p)), None)
             if obj:
                 entry["symbols"] = resolve_pe(obj, addr - m["base"] if i == 0 else addr - m["base"] - 1, dirs)
+        elif m and d.platform == "macos":
+            base = os.path.basename(m["name"])
+            obj = next((p for p in [os.path.join(x, base) for x in dirs] + [m["name"]] if os.path.isfile(p)), None)
+            if obj:
+                entry["symbols"] = resolve_macho(obj, m["base"], addr if i == 0 else addr - 1)
         elif m and tool:
             obj, _ = symbolize.find_symbols(m["name"], m["build_id"], dirs, cache)
             if obj:

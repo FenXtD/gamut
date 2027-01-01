@@ -36,6 +36,20 @@
 #include <unistd.h>
 #endif
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <mach-o/dyld_images.h>
+#include <mach-o/loader.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <servers/bootstrap.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <thread>
+#include <unistd.h>
+#endif
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -60,6 +74,7 @@ struct Args {
     std::string dir, app{"gamut"};
     int keep{10};
     std::uint64_t process{0}, request{0}, done{0}, shared{0}; // Windows: inherited handles
+    std::string service;                                      // macOS: bootstrap name to check in under
 };
 
 // The crash folder; arguments are UTF-8 on every platform.
@@ -77,10 +92,13 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--request") a.request = std::strtoull(v.c_str(), nullptr, 10);
         else if (k == "--done") a.done = std::strtoull(v.c_str(), nullptr, 10);
         else if (k == "--shared") a.shared = std::strtoull(v.c_str(), nullptr, 10);
+        else if (k == "--service") a.service = v;
         else return false;
     }
 #if defined(_WIN32)
     return a.pid > 0 && !a.dir.empty() && a.process && a.request && a.done && a.shared;
+#elif defined(__APPLE__)
+    return a.fd >= 0 && a.pid > 0 && !a.dir.empty() && !a.service.empty();
 #else
     return a.fd >= 0 && a.pid > 0 && !a.dir.empty();
 #endif
@@ -477,6 +495,268 @@ int serve(const Args& a) {
         shared->reply.magic = proto::kMagic;
         shared->reply.status = status;
         SetEvent(done);
+    }
+}
+
+#elif defined(__APPLE__) && TARGET_OS_OSX
+
+// Reads `n` bytes at `addr` of the task, page by page, stopping at the first unreadable page.
+std::vector<std::uint8_t> read_memory(task_t task, std::uint64_t addr, std::size_t n) {
+    std::vector<std::uint8_t> out(n);
+    std::size_t done = 0;
+    while (done < n) {
+        const std::uint64_t at = addr + done;
+        const std::size_t chunk = std::min<std::size_t>(n - done, 0x4000 - (at & 0x3fff));
+        mach_vm_size_t got = 0;
+        if (mach_vm_read_overwrite(task, at, chunk, reinterpret_cast<mach_vm_address_t>(out.data() + done), &got) != KERN_SUCCESS ||
+            got == 0)
+            break;
+        done += static_cast<std::size_t>(got);
+    }
+    out.resize(done);
+    return out;
+}
+
+std::string read_string(task_t task, std::uint64_t addr) {
+    std::string s;
+    for (int block = 0; block < 8; ++block) {
+        const auto bytes = read_memory(task, addr + s.size(), 256);
+        if (bytes.empty()) break;
+        for (const std::uint8_t c : bytes) {
+            if (!c) return s;
+            s.push_back(static_cast<char>(c));
+        }
+    }
+    return s;
+}
+
+// One module from the Mach-O header at `base`: its __TEXT size and LC_UUID.
+bool macho_module(task_t task, std::uint64_t base, ch::ModuleRecord& m) {
+    const auto head = read_memory(task, base, sizeof(mach_header_64));
+    if (head.size() < sizeof(mach_header_64)) return false;
+    mach_header_64 h;
+    std::memcpy(&h, head.data(), sizeof h);
+    if (h.magic != MH_MAGIC_64 || h.sizeofcmds > 1024 * 1024) return false;
+    const auto cmds = read_memory(task, base + sizeof h, h.sizeofcmds);
+    std::size_t at = 0;
+    for (std::uint32_t i = 0; i < h.ncmds && at + sizeof(load_command) <= cmds.size(); ++i) {
+        load_command lc;
+        std::memcpy(&lc, cmds.data() + at, sizeof lc);
+        if (lc.cmdsize < sizeof lc || at + lc.cmdsize > cmds.size()) break;
+        if (lc.cmd == LC_SEGMENT_64 && lc.cmdsize >= sizeof(segment_command_64)) {
+            segment_command_64 seg;
+            std::memcpy(&seg, cmds.data() + at, sizeof seg);
+            if (std::strncmp(seg.segname, "__TEXT", 16) == 0) m.size = static_cast<std::uint32_t>(std::min<std::uint64_t>(seg.vmsize, 0xffffffffu));
+        } else if (lc.cmd == LC_UUID && lc.cmdsize >= sizeof(uuid_command)) {
+            uuid_command u;
+            std::memcpy(&u, cmds.data() + at, sizeof u);
+            m.build_id.assign(u.uuid, u.uuid + 16);
+        }
+        at += lc.cmdsize;
+    }
+    m.base = base;
+    return m.size != 0;
+}
+
+std::vector<ch::ModuleRecord> modules(task_t task) {
+    std::vector<ch::ModuleRecord> out;
+    task_dyld_info_data_t info{};
+    mach_msg_type_number_t count = TASK_DYLD_INFO_COUNT;
+    if (task_info(task, TASK_DYLD_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return out;
+    const auto raw = read_memory(task, info.all_image_info_addr, sizeof(dyld_all_image_infos));
+    if (raw.size() < sizeof(dyld_all_image_infos)) return out;
+    dyld_all_image_infos all;
+    std::memcpy(&all, raw.data(), sizeof all);
+    const std::uint32_t n = std::min<std::uint32_t>(all.infoArrayCount, 4096);
+    const auto images = read_memory(task, reinterpret_cast<std::uint64_t>(all.infoArray), n * sizeof(dyld_image_info));
+    for (std::size_t i = 0; i + sizeof(dyld_image_info) <= images.size(); i += sizeof(dyld_image_info)) {
+        dyld_image_info im;
+        std::memcpy(&im, images.data() + i, sizeof im);
+        ch::ModuleRecord m;
+        m.name = read_string(task, reinterpret_cast<std::uint64_t>(im.imageFilePath));
+        if (macho_module(task, reinterpret_cast<std::uint64_t>(im.imageLoadAddress), m)) out.push_back(std::move(m));
+    }
+    ch::ModuleRecord dyld;
+    dyld.name = "/usr/lib/dyld";
+    if (all.dyldImageLoadAddress && macho_module(task, reinterpret_cast<std::uint64_t>(all.dyldImageLoadAddress), dyld))
+        out.push_back(std::move(dyld));
+    return out;
+}
+
+// The thread's context in the minidump's layout, and its stack and instruction pointers.
+bool thread_context(thread_t thread, std::vector<std::uint8_t>& c, std::uint64_t& sp, std::uint64_t& pc) {
+    const auto put32 = [&](std::size_t at, std::uint32_t v) { std::memcpy(c.data() + at, &v, 4); };
+    const auto put64 = [&](std::size_t at, std::uint64_t v) { std::memcpy(c.data() + at, &v, 8); };
+#if defined(__aarch64__) || defined(__arm64__)
+    arm_thread_state64_t st{};
+    mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
+    if (thread_get_state(thread, ARM_THREAD_STATE64, reinterpret_cast<thread_state_t>(&st), &n) != KERN_SUCCESS) return false;
+    c.assign(912, 0); // CONTEXT_ARM64: flags, cpsr, x0..x28, fp, lr, sp, pc, then the vector registers
+    put32(0, 0x00400003u); // CONTEXT_ARM64 | CONTROL | INTEGER
+    put32(4, st.__cpsr);
+    for (int i = 0; i < 29; ++i) put64(8 + 8 * static_cast<std::size_t>(i), st.__x[i]);
+    put64(8 + 8 * 29, arm_thread_state64_get_fp(st));
+    put64(8 + 8 * 30, arm_thread_state64_get_lr(st));
+    sp = arm_thread_state64_get_sp(st);
+    pc = arm_thread_state64_get_pc(st);
+    put64(8 + 8 * 31, sp);
+    put64(8 + 8 * 32, pc);
+    arm_neon_state64_t fp{};
+    mach_msg_type_number_t fn = ARM_NEON_STATE64_COUNT;
+    if (thread_get_state(thread, ARM_NEON_STATE64, reinterpret_cast<thread_state_t>(&fp), &fn) == KERN_SUCCESS) {
+        put32(0, 0x00400007u);
+        std::memcpy(c.data() + 272, &fp.__v, 512);
+        put32(784, fp.__fpcr);
+        put32(788, fp.__fpsr);
+    }
+    return true;
+#elif defined(__x86_64__)
+    x86_thread_state64_t st{};
+    mach_msg_type_number_t n = x86_THREAD_STATE64_COUNT;
+    if (thread_get_state(thread, x86_THREAD_STATE64, reinterpret_cast<thread_state_t>(&st), &n) != KERN_SUCCESS) return false;
+    c.assign(1232, 0);
+    put32(48, 0x0010000Bu);
+    std::uint16_t cs = static_cast<std::uint16_t>(st.__cs), fs16 = static_cast<std::uint16_t>(st.__fs), gs = static_cast<std::uint16_t>(st.__gs);
+    std::memcpy(c.data() + 56, &cs, 2);
+    std::memcpy(c.data() + 62, &fs16, 2);
+    std::memcpy(c.data() + 64, &gs, 2);
+    put32(68, static_cast<std::uint32_t>(st.__rflags));
+    const std::uint64_t gp[16] = {st.__rax, st.__rcx, st.__rdx, st.__rbx, st.__rsp, st.__rbp, st.__rsi, st.__rdi,
+                                  st.__r8,  st.__r9,  st.__r10, st.__r11, st.__r12, st.__r13, st.__r14, st.__r15};
+    for (int i = 0; i < 16; ++i) put64(120 + 8 * static_cast<std::size_t>(i), gp[i]);
+    put64(248, st.__rip);
+    sp = st.__rsp;
+    pc = st.__rip;
+    return true;
+#else
+    (void)thread, (void)c, (void)sp, (void)pc;
+    return false;
+#endif
+}
+
+std::uint32_t thread_id(thread_t thread) {
+    thread_identifier_info_data_t id{};
+    mach_msg_type_number_t n = THREAD_IDENTIFIER_INFO_COUNT;
+    if (thread_info(thread, THREAD_IDENTIFIER_INFO, reinterpret_cast<thread_info_t>(&id), &n) != KERN_SUCCESS) return thread;
+    return static_cast<std::uint32_t>(id.thread_id);
+}
+
+// The crashing thread waits for this handler's reply; the other threads are suspended here so
+// the dump is consistent, and resumed before the reply.
+int dump(const Args& a, task_t task, thread_t crashing, std::int32_t exception, std::int64_t code0, std::int64_t code1, std::int64_t stamp) {
+    task_suspend(task);
+    ch::DumpContents d;
+    d.platform = ch::kPlatformMac;
+#if defined(__aarch64__) || defined(__arm64__)
+    d.cpu = ch::kCpuArm64;
+#else
+    d.cpu = ch::kCpuAmd64;
+#endif
+    d.time_stamp = static_cast<std::uint32_t>(stamp);
+    char version[64] = {0};
+    std::size_t len = sizeof version - 1;
+    if (sysctlbyname("kern.osproductversion", version, &len, nullptr, 0) == 0) {
+        d.os_version = std::string("macOS ") + version;
+        std::sscanf(version, "%u.%u.%u", &d.os_major, &d.os_minor, &d.os_build);
+    }
+    d.processors = static_cast<std::uint8_t>(std::clamp<long>(sysconf(_SC_NPROCESSORS_ONLN), 1, 255));
+    d.crashing_thread = thread_id(crashing);
+    d.exception_code = static_cast<std::uint32_t>(exception); // EXC_BAD_ACCESS and so on, as Breakpad writes for macOS
+    d.exception_flags = static_cast<std::uint32_t>(code0);    // KERN_INVALID_ADDRESS and so on
+    d.exception_address = static_cast<std::uint64_t>(code1);  // the fault address for EXC_BAD_ACCESS
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t count = 0;
+    if (task_threads(task, &threads, &count) == KERN_SUCCESS) {
+        for (mach_msg_type_number_t i = 0; i < count; ++i) {
+            ch::ThreadRecord t;
+            t.id = thread_id(threads[i]);
+            std::uint64_t sp = 0, pc = 0;
+            if (thread_context(threads[i], t.context, sp, pc)) {
+                const std::uint64_t from = sp >= 128 ? sp - 128 : sp;
+                t.stack_start = from;
+                t.stack = read_memory(task, from, 256 * 1024);
+                if (t.id == d.crashing_thread) {
+                    d.exception_context = t.context;
+                    const std::uint64_t near = pc >= 256 ? pc - 256 : 0;
+                    d.memory.push_back({near, read_memory(task, near, 512)});
+                }
+            }
+            d.threads.push_back(std::move(t));
+            mach_port_deallocate(mach_task_self(), threads[i]);
+        }
+        mach_vm_deallocate(mach_task_self(), reinterpret_cast<mach_vm_address_t>(threads), count * sizeof(thread_act_t));
+    }
+    d.modules = modules(task);
+    task_resume(task);
+    const fs::path out = dir_path(a) / dump_name(a, stamp);
+    if (!write_file(out, ch::write_minidump(d))) return 2;
+    prune(a);
+    std::fprintf(stderr, "gamut_crash_handler: minidump written to %s\n", out.string().c_str());
+    return 0;
+}
+
+#pragma pack(push, 4)
+// mach_exception_raise (EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES), message id 2405.
+struct ExceptionRequest {
+    mach_msg_header_t head;
+    mach_msg_body_t body;
+    mach_msg_port_descriptor_t thread;
+    mach_msg_port_descriptor_t task;
+    NDR_record_t ndr;
+    exception_type_t exception;
+    mach_msg_type_number_t code_count;
+    std::int64_t code[2];
+    mach_msg_trailer_t trailer;
+};
+struct ExceptionReply {
+    mach_msg_header_t head;
+    NDR_record_t ndr;
+    kern_return_t result;
+};
+#pragma pack(pop)
+
+int serve(const Args& a) {
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGINT, SIG_IGN);
+    mach_port_t port = MACH_PORT_NULL;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (bootstrap_check_in(bootstrap_port, a.service.c_str(), &port) != KERN_SUCCESS) return 1;
+#pragma clang diagnostic pop
+    const char ready = static_cast<char>(proto::kReady);
+    if (send(a.fd, &ready, 1, 0) != 1) return 1;
+    // The game closes its end when its session ends: exit then.
+    std::thread([fd = a.fd] {
+        char c;
+        while (recv(fd, &c, 1, 0) > 0) {
+        }
+        _exit(0);
+    }).detach();
+    for (;;) {
+        ExceptionRequest req{};
+        if (mach_msg(&req.head, MACH_RCV_MSG, 0, sizeof req, port, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL) != MACH_MSG_SUCCESS) continue;
+        if (req.head.msgh_id != 2405) {
+            mach_msg_destroy(&req.head);
+            continue;
+        }
+        const std::int64_t stamp = static_cast<std::int64_t>(std::time(nullptr));
+        proto::Reply reply;
+        reply.unix_time = stamp;
+        reply.status = dump(a, req.task.name, req.thread.name, req.exception, req.code_count > 0 ? req.code[0] : 0,
+                            req.code_count > 1 ? req.code[1] : 0, stamp);
+        send(a.fd, &reply, sizeof reply, 0); // before the kernel reply, so the game's signal handler finds it
+        mach_port_deallocate(mach_task_self(), req.thread.name);
+        mach_port_deallocate(mach_task_self(), req.task.name);
+        // KERN_FAILURE: not handled, so the kernel raises the signal and the game writes its text report.
+        ExceptionReply out{};
+        out.head.msgh_bits = MACH_MSGH_BITS(MACH_MSGH_BITS_REMOTE(req.head.msgh_bits), 0);
+        out.head.msgh_remote_port = req.head.msgh_remote_port;
+        out.head.msgh_local_port = MACH_PORT_NULL;
+        out.head.msgh_size = sizeof out;
+        out.head.msgh_id = req.head.msgh_id + 100;
+        out.ndr = NDR_record;
+        out.result = KERN_FAILURE;
+        mach_msg(&out.head, MACH_SEND_MSG, sizeof out, 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
     }
 }
 

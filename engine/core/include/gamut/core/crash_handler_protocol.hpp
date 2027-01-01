@@ -28,7 +28,8 @@ struct Request {
 
 struct Reply {
     std::uint32_t magic{kMagic};
-    std::int32_t status{0}; // 0: the dump was written
+    std::int32_t status{0};    // 0: the dump was written
+    std::int64_t unix_time{0}; // the dump's name stamp (macOS, where the handler picks it)
 };
 
 // Windows: the game and the handler share this block through an inherited file mapping, with
