@@ -30,6 +30,7 @@
 #include "gamut/runtime/surface_shader.hpp"
 #include "gamut/runtime/scene_rendering.hpp"
 #include "gamut/graph/material_graph.hpp"
+#include "gamut/graph/procedural_graph.hpp"
 #include "gamut/script/script.hpp"
 #include "gamut/tilemap/tilemap.hpp"
 #include "gamut/particles/effects.hpp"
@@ -213,6 +214,70 @@ TEST_CASE("editor: material graphs are created, edited on the canvas and shade t
     CHECK_FALSE(ed.graph_diagnostics().empty());
     REQUIRE(ed.save_graph().ok());
     CHECK(std::any_of(ed.messages().begin(), ed.messages().end(), [](const std::string& m) { return m.find("1 error") != std::string::npos; }));
+    h.frames(2);
+}
+
+TEST_CASE("editor: procedural graphs are created, opened with their own nodes and generate onto the terrain (ADR-2501)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Scatter", "Scatter", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    REQUIRE(ed.create_terrain().ok());
+    h.frames(3); // the terrain's height field is resolved
+
+    auto id = ed.create_procedural_graph();
+    REQUIRE(id.ok());
+    const auto* rec = ed.assets()->find(*id);
+    REQUIRE(rec);
+    CHECK(rec->path == "world/ProceduralGraph.vpcg");
+    REQUIRE(ed.open_graph_editor(*id).ok());
+    CHECK(ed.editing_graph().domain == graph::GraphDomain::Procedural);
+    CHECK(ed.graph_diagnostics().empty());
+    h.frames(2);
+    // Script nodes and variables do not belong here; procedural nodes do.
+    CHECK(ed.graph_add_node("debug.log") == 0);
+    CHECK_FALSE(ed.graph_add_variable({"speed", graph::PinType::Number, json::Value(1.0), true}));
+    const auto extra = ed.graph_add_node("pcg.random", 0, 300);
+    CHECK(extra != 0);
+    REQUIRE(ed.graph_remove_node(extra));
+    REQUIRE(ed.save_graph().ok());
+
+    Scene& s = ed.edit_scene();
+    auto n = ed.generate_procedural_graph();
+    REQUIRE_MESSAGE(n.ok(), n.error().message);
+    CHECK(*n > 0);
+    Entity root{};
+    std::size_t roots = 0;
+    s.world().each<scene::Name>([&](Entity e, scene::Name& name) {
+        if (name.value.starts_with("Procedural: world/ProceduralGraph.vpcg")) {
+            root = e;
+            ++roots;
+        }
+    });
+    REQUIRE(roots == 1);
+    CHECK(s.world().get<scene::TransientComponent>(root) != nullptr);
+    const auto kids = s.children(root);
+    CHECK(kids.size() == *n);
+    for (const Entity k : kids) {
+        const auto* t = s.world().get<scene::Transform>(k);
+        REQUIRE(t);
+        const auto ground = terrain::height_at(s, t->position.x, t->position.z);
+        REQUIRE(ground);
+        CHECK(t->position.y == doctest::Approx(*ground).epsilon(1e-3));
+        CHECK(s.world().get<MeshRendererComponent>(k)->primitive == "cube");
+    }
+    // Generating again replaces the previous points; Clear removes them; saving never keeps them.
+    REQUIRE(ed.generate_procedural_graph().ok());
+    roots = 0;
+    s.world().each<scene::Name>([&](Entity, scene::Name& name) { roots += name.value.starts_with("Procedural: ") ? 1 : 0; });
+    CHECK(roots == 1);
+    CHECK(json::stringify(s.save()).find("Procedural: ") == std::string::npos);
+    ed.clear_procedural_preview();
+    roots = 0;
+    s.world().each<scene::Name>([&](Entity, scene::Name& name) { roots += name.value.starts_with("Procedural: ") ? 1 : 0; });
+    CHECK(roots == 0);
     h.frames(2);
 }
 

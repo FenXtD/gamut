@@ -1152,6 +1152,10 @@ void Editor::draw_menu_bar() {
                 if (auto st = open_graph_editor(*id); !st.ok()) notify(st.error().message, true);
             }
         }
+        if (ImGui::MenuItem("New Procedural Graph", nullptr, false, db_ != nullptr)) {
+            if (auto id = create_procedural_graph(); !id) notify("cannot create procedural graph: " + id.error().message, true);
+            else if (auto st = open_graph_editor(*id); !st.ok()) notify(st.error().message, true);
+        }
         ImGui::MenuItem("Graph Editor", nullptr, &show_graph_editor_);
         if (ImGui::MenuItem("New Behaviour Tree", nullptr, false, db_ != nullptr)) {
             if (auto id = create_behavior_tree(); !id) notify("cannot create behaviour tree: " + id.error().message, true);
@@ -3398,7 +3402,7 @@ void Editor::draw_asset_item(const assets::AssetRecord& r) {
         if (r.kind == assets::AssetKind::Model) instantiate_asset(r.uuid);
         else if (r.kind == assets::AssetKind::Prefab) instantiate_prefab(r.uuid);
         else if ((r.kind == assets::AssetKind::Script && r.path.ends_with(".vgraph")) ||
-                 (r.kind == assets::AssetKind::Shader && r.path.ends_with(".vmatgraph"))) {
+                 (r.kind == assets::AssetKind::Shader && r.path.ends_with(".vmatgraph")) || r.path.ends_with(".vpcg")) {
             if (auto st = open_graph_editor(r.uuid); !st.ok()) notify(st.error().message, true);
         } else if (r.kind == assets::AssetKind::DataTable) {
             if (auto st = open_data_table(r.path); !st.ok()) notify(st.error().message, true);

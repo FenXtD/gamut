@@ -1533,6 +1533,15 @@ public:
     // .vmatgraph is a surface shader asset: materials use it like a .vshader. It opens in the
     // Graph Editor with the material node library.
     Result<Uuid> create_material_graph(std::string_view relative_path = {});
+    // Writes a starter procedural graph (ADR-2501; default "world/ProceduralGraph.vpcg"). It opens
+    // in the Graph Editor with the procedural node library.
+    Result<Uuid> create_procedural_graph(std::string_view relative_path = {});
+    // Evaluates the procedural graph open in the Graph Editor over the active scene's terrain and
+    // spawns its points under a transient "Procedural: <path>" root (not saved, not undoable),
+    // replacing the previous one. Returns the number of entities spawned.
+    Result<std::uint32_t> generate_procedural_graph(std::uint32_t seed = 0);
+    // Removes what generate_procedural_graph spawned.
+    void clear_procedural_preview();
     // Loads a graph asset into the Graph Editor and shows it (unsaved edits of the previous graph
     // are discarded).
     Status open_graph_editor(const Uuid& asset);
@@ -5181,6 +5190,7 @@ private:
     bool assets_focused_{false}; // Assets panel has focus with an asset clicked (owns F2, Delete)
     Uuid graph_asset_;
     std::string graph_path_;
+    Uuid procedural_preview_; // root entity of the last Generate (ADR-2501)
     std::uint64_t graph_disk_hash_{0};
     graph::ScriptGraph graph_;
     std::vector<graph::GraphDiagnostic> graph_diags_;

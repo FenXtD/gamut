@@ -10,6 +10,9 @@
 #include "widgets.hpp"
 #include "gamut/runtime/surface_shader.hpp"
 #include "gamut/graph/material_graph.hpp"
+#include "gamut/graph/procedural_graph.hpp"
+#include "gamut/procgen/pcg.hpp"
+#include "gamut/terrain/terrain.hpp"
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -250,11 +253,18 @@ Result<Uuid> Editor::create_material_graph(std::string_view relative_path) {
     return create_graph_file(relative_path, graph::GraphDomain::Material);
 }
 
+Result<Uuid> Editor::create_procedural_graph(std::string_view relative_path) {
+    return create_graph_file(relative_path, graph::GraphDomain::Procedural);
+}
+
 Result<Uuid> Editor::create_graph_file(std::string_view relative_path, graph::GraphDomain domain) {
     if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
     const bool material = domain == graph::GraphDomain::Material;
-    const std::string ext = material ? std::string(graph::kMaterialGraphExtension) : ".vgraph";
-    const std::string stem = material ? "shaders/MaterialGraph" : "scripts/Graph";
+    const bool procedural = domain == graph::GraphDomain::Procedural;
+    const std::string ext = material     ? std::string(graph::kMaterialGraphExtension)
+                            : procedural ? std::string(graph::kProceduralGraphExtension)
+                                         : std::string(".vgraph");
+    const std::string stem = material ? "shaders/MaterialGraph" : procedural ? "world/ProceduralGraph" : "scripts/Graph";
     std::string rel(relative_path);
     if (rel.empty()) {
         rel = stem + ext;
@@ -267,26 +277,31 @@ Result<Uuid> Editor::create_graph_file(std::string_view relative_path, graph::Gr
     if (sfs::exists(db_->assets_dir() / *clean)) return make_error(ErrorCode::AlreadyExists, *clean + " already exists");
     std::error_code ec;
     sfs::create_directories((db_->assets_dir() / *clean).parent_path(), ec);
-    GAMUT_TRY_STATUS(fs::write_text_atomic(db_->assets_dir() / *clean,
-                                            graph::serialize_graph(material ? graph::starter_material_graph() : starter_graph())));
+    const graph::ScriptGraph starter = material     ? graph::starter_material_graph()
+                                       : procedural ? graph::starter_procedural_graph()
+                                                    : starter_graph();
+    GAMUT_TRY_STATUS(fs::write_text_atomic(db_->assets_dir() / *clean, graph::serialize_graph(starter)));
     (void)db_->refresh();
     const assets::AssetRecord* rec = db_->find_path(*clean);
     if (!rec) return make_error(ErrorCode::IoError, "graph was written but not registered: " + *clean);
-    notify((material ? "Created material graph " : "Created visual script ") + *clean);
+    notify((material ? "Created material graph " : procedural ? "Created procedural graph " : "Created visual script ") + *clean);
     return rec->uuid;
 }
 
 Status Editor::open_graph_editor(const Uuid& asset) {
     if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
     const assets::AssetRecord* rec = db_->find(asset);
-    if (!rec || !(rec->path.ends_with(".vgraph") || rec->path.ends_with(graph::kMaterialGraphExtension)))
+    if (!rec || !(rec->path.ends_with(".vgraph") || rec->path.ends_with(graph::kMaterialGraphExtension) ||
+                  rec->path.ends_with(graph::kProceduralGraphExtension)))
         return make_error(ErrorCode::NotFound, "graph asset " + asset.to_string() + " not found");
     auto text = fs::read_text(db_->source_path(*rec));
     if (!text) return std::move(text).error();
     auto g = graph::parse_graph(*text);
     if (!g) return make_error(g.error().code, rec->path + ": " + g.error().message);
     // The extension decides what the graph compiles to.
-    g->domain = rec->path.ends_with(graph::kMaterialGraphExtension) ? graph::GraphDomain::Material : graph::GraphDomain::Script;
+    g->domain = rec->path.ends_with(graph::kMaterialGraphExtension)     ? graph::GraphDomain::Material
+                : rec->path.ends_with(graph::kProceduralGraphExtension) ? graph::GraphDomain::Procedural
+                                                                        : graph::GraphDomain::Script;
     graph_ = std::move(*g);
     graph_asset_ = asset;
     graph_show_code_ = false;
@@ -341,6 +356,8 @@ Status Editor::save_graph() {
             }
         }
         (void)check_asset_changes();
+    } else if (graph_.domain == graph::GraphDomain::Procedural) {
+        // Nothing runs a procedural graph on its own: Generate places its points (ADR-2501).
     } else {
         // The inspector's property discovery and a running play session pick up the new module.
         if (edit_scripts_) (void)edit_scripts_->reload_changed();
@@ -352,6 +369,47 @@ Status Editor::save_graph() {
     if (errors) notify(std::format("Saved {} ({} error{})", path, errors, errors == 1 ? "" : "s"), true);
     else notify("Saved " + path);
     return {};
+}
+
+Result<std::uint32_t> Editor::generate_procedural_graph(std::uint32_t seed) {
+    if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
+    if (graph_asset_.is_nil() || graph_.domain != graph::GraphDomain::Procedural)
+        return make_error(ErrorCode::InvalidArgument, "the Graph Editor has no procedural graph open");
+    scene::Scene& s = active_scene();
+    graph::ProceduralContext ctx;
+    ctx.seed = seed;
+    ctx.surface = [&s](float x, float z, graph::SurfaceHit& hit) {
+        const auto sample = terrain::sample_at(s, x, z);
+        if (!sample) return false;
+        hit.height = sample->height;
+        hit.normal = sample->normal;
+        return true;
+    };
+    const graph::ProceduralResult result = graph::evaluate_procedural_graph(graph_, ctx);
+    if (!result.ok()) return make_error(ErrorCode::InvalidArgument, result.error_text());
+    clear_procedural_preview();
+    const scene::Entity root = s.create("Procedural: " + graph_path_);
+    s.world().add<scene::TransientComponent>(root);
+    procedural_preview_ = s.uuid(root);
+    procgen::PcgSpawnOptions options;
+    options.resolve = [this](std::string_view path) {
+        const assets::AssetRecord* rec = db_->find_path(path);
+        return rec ? rec->uuid : Uuid{};
+    };
+    options.prefabs = prefab_loader();
+    const procgen::PcgSpawnStats stats = procgen::spawn_procedural_points(s, root, result, options);
+    if (stats.unresolved)
+        notify(std::format("{} point{} had an asset that was not found or did not load", stats.unresolved,
+                           stats.unresolved == 1 ? "" : "s"),
+               true);
+    return stats.spawned;
+}
+
+void Editor::clear_procedural_preview() {
+    if (procedural_preview_.is_nil()) return;
+    scene::Scene& s = active_scene();
+    if (const scene::Entity e = s.find(procedural_preview_); !e.is_null()) s.destroy(e);
+    procedural_preview_ = {};
 }
 
 void Editor::sync_graph_from_disk() {
@@ -495,7 +553,7 @@ bool Editor::graph_set_config(std::uint32_t node, std::string_view key, json::Va
 
 bool Editor::graph_add_variable(graph::GraphVariable variable) {
     if (graph_asset_.is_nil() || variable.name.empty() || graph_.variable(variable.name)) return false;
-    if (graph_.domain == graph::GraphDomain::Material) return false; // material graphs use Parameter nodes
+    if (graph_.domain != graph::GraphDomain::Script) return false; // material graphs use Parameter nodes
     if (variable.default_value.is_null()) variable.default_value = type_default(variable.type);
     graph_begin_edit();
     graph_.variables.push_back(std::move(variable));
@@ -1438,11 +1496,12 @@ void Editor::draw_graph_editor() {
             for (const auto& r : db_->records()) {
                 const bool vs = r.kind == assets::AssetKind::Script && r.path.ends_with(".vgraph");
                 const bool mg = r.kind == assets::AssetKind::Shader && r.path.ends_with(".vmatgraph");
-                if (!vs && !mg) continue;
+                const bool pg = r.path.ends_with(graph::kProceduralGraphExtension);
+                if (!vs && !mg && !pg) continue;
                 const auto slash = r.path.find_last_of('/');
-                items.push_back({vs ? kit::Icon::Graph : kit::Icon::Material,
+                items.push_back({vs || pg ? kit::Icon::Graph : kit::Icon::Material,
                                  slash == std::string::npos ? r.path : r.path.substr(slash + 1),
-                                 vs ? "Visual script" : "Material graph"});
+                                 vs ? "Visual script" : pg ? "Procedural graph" : "Material graph"});
                 ids.push_back(r.uuid);
             }
         (void)kit::empty_state(kit::Icon::Graph, ids.empty() ? "No graphs in this project yet" : "Open a graph",
@@ -1585,6 +1644,17 @@ void Editor::draw_graph_editor() {
         ImGui::SameLine();
         ImGui::Checkbox("GLSL", &graph_show_code_);
         ImGui::SetItemTooltip("Show the surface shader this graph compiles to");
+    } else if (graph_.domain == graph::GraphDomain::Procedural) {
+        if (ImGui::Button("Generate")) {
+            if (auto n = generate_procedural_graph(); !n) notify("cannot generate: " + n.error().message, true);
+            else notify(std::format("Generated {} point{} from {}", *n, *n == 1 ? "" : "s", graph_path_));
+        }
+        ImGui::SetItemTooltip("Places this graph's points in the open scene, on its terrain, under a generated entity "
+                              "that is not saved (generating again replaces it)");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(procedural_preview_.is_nil());
+        if (ImGui::Button("Clear")) clear_procedural_preview();
+        ImGui::EndDisabled();
     } else {
         ImGui::BeginDisabled(selected().is_null());
         if (ImGui::Button("Use on Selected")) (void)assign_graph_to(selected());
@@ -1674,6 +1744,17 @@ void Editor::draw_graph_editor() {
 }
 
 void Editor::draw_graph_side_panel() {
+    // Procedural graphs, like material graphs, have no variables, functions or debugger.
+    const bool procedural = graph_.domain == graph::GraphDomain::Procedural;
+    if (procedural) {
+        ImGui::SeparatorText("Procedural Graph");
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("Right-click the canvas to add nodes. Sources make points, filters keep or drop them, and the "
+                            "Output node's points are spawned by Generate: each as its Set Asset prefab, mesh or "
+                            "primitive (a cube without one).");
+        ImGui::PopTextWrapPos();
+        return;
+    }
     const bool material = graph_.domain == graph::GraphDomain::Material;
     if (material && graph_show_code_) {
         ImGui::SeparatorText("Generated GLSL");

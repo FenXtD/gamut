@@ -233,11 +233,21 @@ std::vector<EditorCommand> Editor::commands() {
         else if (auto st = open_graph_editor(*id); !st.ok())
             notify(st.error().message, true);
     });
+    add("Assets: New Procedural Graph", {}, has_db, [this] {
+        if (auto id = create_procedural_graph(); !id)
+            notify("cannot create procedural graph: " + id.error().message, true);
+        else if (auto st = open_graph_editor(*id); !st.ok())
+            notify(st.error().message, true);
+    });
     add("Assets: New Surface Shader", {}, has_db, [this] {
         if (auto id = create_surface_shader(); !id) notify("cannot create shader: " + id.error().message, true);
     });
     if (db_) {
         for (const auto& r : db_->records()) {
+            if (r.path.ends_with(".vpcg"))
+                add("Open Procedural Graph: " + r.path, {}, true, [this, id = r.uuid] {
+                    if (auto st = open_graph_editor(id); !st.ok()) notify(st.error().message, true);
+                });
             if (r.kind == assets::AssetKind::Script && r.path.ends_with(".vgraph"))
                 add("Open Visual Script: " + r.path, {}, true, [this, id = r.uuid] {
                     if (auto st = open_graph_editor(id); !st.ok()) notify(st.error().message, true);
