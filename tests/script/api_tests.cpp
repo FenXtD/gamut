@@ -193,7 +193,9 @@ TEST_CASE("script budget: time the thread is blocked or descheduled is not charg
     const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     REQUIRE_FALSE(spin.ok());
     CHECK(spin.error().message.find("time budget") != std::string::npos);
-    CHECK(took < 2.0);
+    // The budget counts CPU time, so a loaded runner (Windows Debug on a shared runner took 2.2 s)
+    // stretches the wall clock; an unbounded loop would never return at all.
+    CHECK(took < 6.0);
     // Blocking before a busy loop does not buy the loop extra time.
     auto both = (*host)->eval("plugins.call('block', '0') while true do end");
     REQUIRE_FALSE(both.ok());
