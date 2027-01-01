@@ -351,6 +351,12 @@ public:
 
     // Perception, then behaviour trees.
     void update(scene::Scene& scene, float dt);
+    // The two halves of update (ADR-2618). update_perception touches no component (it reads
+    // Transforms, Perception, Perceptible and physics rays and writes its own state), so the
+    // "ai.perceive" system runs it in a parallel batch; update_trees runs the behaviour trees,
+    // after perceiving first if update_perception did not run since the last update_trees.
+    void update_perception(scene::Scene& scene, float dt);
+    void update_trees(scene::Scene& scene, float dt);
 
     [[nodiscard]] std::optional<TreeDebug> debug(scene::Scene& scene, Entity e) const;
     // Sight cones and lines to targets.
@@ -368,7 +374,9 @@ void register_components();
 // The AI system bound to a scene (used by scripts); nullptr when none.
 [[nodiscard]] AiSystem* ai_of(scene::Scene& scene);
 void bind(scene::Scene& scene, AiSystem* ai);
-// Binds and updates the system in Phase::Update (after navigation was added).
+// Binds the system in Phase::PreUpdate and installs "ai.perceive" (parallel, ADR-2618) and
+// "ai.update" (the trees) in Phase::Update. Add it after navigation, and after animation so
+// perception joins the animation pose batch.
 void add_ai_systems(gameplay::Simulation& sim, AiSystem& ai);
 
 } // namespace gamut::ai

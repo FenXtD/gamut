@@ -617,6 +617,8 @@ struct AiSystem::Impl {
 
     // ---- perception -----------------------------------------------------------------------
 
+    Scene* perceived{nullptr}; // update_perception ran for this scene since the last update_trees (ADR-2618)
+
     void perceive(Scene& sc, float step, AiStats& stats) {
         auto& w = sc.world();
         struct Target {
@@ -798,6 +800,11 @@ void AiSystem::report_noise(math::Vec3 position, float loudness, Entity source) 
 }
 
 void AiSystem::update(Scene& scene, float dt) {
+    update_perception(scene, dt);
+    update_trees(scene, dt);
+}
+
+void AiSystem::update_perception(Scene& scene, float dt) {
     Impl& im = *impl_;
     if (!std::isfinite(dt) || dt < 0) dt = 0;
     if (im.scene != &scene) {
@@ -812,6 +819,15 @@ void AiSystem::update(Scene& scene, float dt) {
     im.clock += dt;
     for (auto& [be, b] : im.blackboards) b.set_clock(im.clock); // perception writes are stamped now too
     im.perceive(scene, dt, stats_);
+    im.perceived = &scene;
+}
+
+void AiSystem::update_trees(Scene& scene, float dt) {
+    Impl& im = *impl_;
+    if (!std::isfinite(dt) || dt < 0) dt = 0;
+    if (im.perceived != &scene) update_perception(scene, dt);
+    im.perceived = nullptr;
+    im.s = &scene;
 
     auto& w = scene.world();
     std::vector<std::pair<Entity, BehaviorTreeComponent>> trees;
@@ -1023,10 +1039,35 @@ void add_ai_systems(gameplay::Simulation& sim, AiSystem& ai) {
     sim.add_system("ai.bind", gameplay::Phase::PreUpdate, [a](Scene& scene, const gameplay::FrameTime&) {
         if (ai_of(scene) != a) bind(scene, a);
     });
-    sim.add_system("ai.update", gameplay::Phase::Update, [a](Scene& scene, const gameplay::FrameTime& t) {
-        if (ai_of(scene) != a) bind(scene, a);
-        a->update(scene, t.dt);
-    });
+    // Perception is a parallel system (ADR-2618): it reads Transforms, the Perception and
+    // Perceptible components and physics rays, and writes only the system's own perception state
+    // and blackboards. With animation installed it sits between "animation.begin" and
+    // "animation.update", so it shares a batch with "animation.evaluate".
+    gameplay::SystemOptions perceive;
+    perceive.parallel = true;
+    perceive.reads = {"Transform", "Hierarchy", "PerceptionComponent", "PerceptibleComponent", "physics"};
+    perceive.writes = {"ai"};
+    if (sim.find("animation.update") && sim.find("animation.begin")) {
+        perceive.after = {"animation.begin"};
+        perceive.before = {"animation.update"};
+    }
+    sim.add_system(
+        "ai.perceive", gameplay::Phase::Update,
+        [a](Scene& scene, const gameplay::FrameTime& t) {
+            if (ai_of(scene) != a) return; // bound by ai.bind in PreUpdate; trees bind late otherwise
+            a->update_perception(scene, t.dt);
+        },
+        perceive);
+    // Behaviour trees run alone: their leaves move agents, set navigation goals and call Luau tasks.
+    gameplay::SystemOptions trees;
+    trees.after = {"ai.perceive"};
+    sim.add_system(
+        "ai.update", gameplay::Phase::Update,
+        [a](Scene& scene, const gameplay::FrameTime& t) {
+            if (ai_of(scene) != a) bind(scene, a);
+            a->update_trees(scene, t.dt);
+        },
+        trees);
 }
 
 } // namespace gamut::ai

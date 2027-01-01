@@ -941,7 +941,7 @@ gamut_add_test(gamut_embody_tests
 
 gamut_add_test(gamut_ai_tests
     SOURCES ai/ai_tests.cpp
-    DEPS GAMUT::Ai GAMUT::Navigation GAMUT::Physics GAMUT::Core
+    DEPS GAMUT::Ai GAMUT::Animation GAMUT::Navigation GAMUT::Physics GAMUT::Core
     LABELS ai)
 
 gamut_add_test(gamut_net_tests

@@ -384,8 +384,20 @@ public:
     // Replaces the ground probe used by FootPlacement (e.g. once the physics world exists).
     void set_ground_probe(GroundProbe probe);
 
-    // Advances and applies every Animator by dt seconds.
+    // Advances and applies every Animator by dt seconds. The same as begin_update, evaluate and
+    // finish_update in turn.
     void update(scene::Scene& scene, float dt);
+    // The three stages of update, which add_animation_systems installs as separate systems so
+    // pose evaluation can run in a parallel batch (ADR-2618). begin_update makes the structural
+    // changes (animator state, morph weights, sprite state) and picks the due animators;
+    // evaluate samples and blends their poses and root motion without writing any Transform or
+    // MorphWeights (it reads Transform, BodyShape, HandPose and MotionMatching only);
+    // finish_update writes the poses and root motion, then runs IK, foot placement, the face
+    // layers and spring bones. evaluate does nothing unless begin_update ran since the last
+    // finish_update.
+    void begin_update(scene::Scene& scene, float dt);
+    void evaluate(scene::Scene& scene);
+    void finish_update(scene::Scene& scene, float dt);
     // Advances and applies only `e`'s Animator (editor previews of one character). False when the
     // entity has no Animator.
     bool update_entity(scene::Scene& scene, scene::Entity e, float dt);
@@ -460,8 +472,11 @@ private:
     AnimationStats stats_;
 };
 
-// Installs "animation.update" (Phase::Update; register after scripts so script clip changes
-// apply the same frame). Also binds the system to the scene for scripts (system_of).
+// Installs "animation.begin", "animation.evaluate" and "animation.update" (Phase::Update, in
+// that order; register after scripts so script clip changes apply the same frame).
+// "animation.evaluate" is a parallel system (ADR-2618) reading Transform, Hierarchy and the
+// Animator's inputs and writing only Animator state, so it shares a batch with other systems
+// that only read Transform, such as "ai.perceive". Also binds the system to the scene for scripts (system_of).
 void add_animation_systems(gameplay::Simulation& sim, AnimationSystem& system);
 [[nodiscard]] AnimationSystem* system_of(scene::Scene& scene);
 void bind(scene::Scene& scene, AnimationSystem* system);

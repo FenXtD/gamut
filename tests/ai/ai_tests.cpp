@@ -3,6 +3,8 @@
 // navigation-driven move_to, perception (sight cone, teams, occlusion, memory, hearing) and the
 // BehaviorTree component with a tree loader.
 #include "gamut/ai/ai.hpp"
+#include "gamut/animation/animation.hpp"
+#include "gamut/core/jobs.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/sim_lod.hpp"
 #include "gamut/navigation/navigation.hpp"
@@ -1436,4 +1438,84 @@ TEST_CASE("ai: attribute and tag considerations read another entity through a ke
     s.destroy(enemy);
     ai.update(s, 0.1f);
     CHECK(ai.debug(s, e)->nodes[1].score == 0.0f);
+}
+
+TEST_CASE("ai: perception shares a parallel batch with animation pose evaluation, with the serial result (L2, ADR-2618)") {
+    // Animated guards walk their hips along +X while perceiving each other through a wall.
+    // Pose evaluation reads Transforms and writes only animator state; perception reads
+    // Transforms and physics rays; both run in one batch, and the poses are written after it.
+    const auto make_set = [] {
+        auto set = std::make_shared<animation::AnimationSet>();
+        set->nodes.push_back({.name = "Hips", .parent = -1, .rest = {.translation = {0, 1, 0}}});
+        animation::Clip move{.name = "Move", .duration = 1.0f};
+        animation::Channel ch{.node = 0, .path = animation::Path::Translation,
+                              .interpolation = animation::Interpolation::Linear, .times = {0, 1}};
+        ch.values = {0, 1, 0, 3, 1, 0};
+        move.channels.push_back(ch);
+        set->clips.push_back(move);
+        return set;
+    };
+    struct Outcome {
+        std::vector<float> hips;
+        std::vector<std::uint64_t> targets;
+        std::vector<std::vector<std::string>> batches;
+        std::uint64_t parallel_batches{0};
+        std::vector<std::string> diagnostics;
+    };
+    const auto run = [&](jobs::JobSystem* js) {
+        auto world = physics::PhysicsWorld::create({});
+        REQUIRE(world.ok());
+        Scene s;
+        const Uuid model = Uuid::generate();
+        animation::AnimationSystem anim({.jobs = js});
+        anim.add_set(model, make_set());
+        AiSystem ai;
+        gameplay::Simulation sim;
+        sim.jobs = js;
+        physics::add_physics_systems(sim, *world.value());
+        animation::add_animation_systems(sim, anim);
+        add_ai_systems(sim, ai);
+        std::vector<Entity> guards, hips;
+        for (int i = 0; i < 24; ++i) {
+            const float z = static_cast<float>(i % 6) * 2.0f, x = static_cast<float>(i / 6) * 4.0f;
+            const Entity g = actor(s, {x, 0, z}, "Guard");
+            auto& a = s.world().add<animation::AnimatorComponent>(g);
+            a.model = model;
+            a.clip = "Move";
+            a.speed = 0.5f + 0.05f * static_cast<float>(i);
+            const Entity h = s.create("Hips", g);
+            PerceptionComponent pc;
+            pc.sight_range = 30;
+            pc.fov = 360;
+            pc.target_mask = 0b1;
+            s.world().add<PerceptionComponent>(g, pc);
+            s.world().add<PerceptibleComponent>(h, PerceptibleComponent{.team = 0b1});
+            guards.push_back(g);
+            hips.push_back(h);
+        }
+        box(s, {6, 1, 5}, {0.5f, 4, 20});
+        for (int f = 0; f < 90; ++f) sim.tick(s, 1.0f / 60.0f);
+        Outcome o;
+        for (const Entity h : hips) {
+            const math::Vec3 p = s.world().get<Transform>(h)->position;
+            o.hips.insert(o.hips.end(), {p.x, p.y, p.z});
+        }
+        for (const Entity g : guards) o.targets.push_back(ai.blackboard(s, g)->entity("target").bits());
+        o.batches = sim.schedule_batches(gameplay::Phase::Update);
+        o.parallel_batches = sim.parallel_batches();
+        o.diagnostics = sim.schedule_diagnostics();
+        return o;
+    };
+    const Outcome serial = run(nullptr);
+    jobs::JobSystem workers(2);
+    const Outcome parallel = run(&workers);
+    const std::vector<std::string> shared{"animation.evaluate", "ai.perceive"};
+    CHECK(std::find(parallel.batches.begin(), parallel.batches.end(), shared) != parallel.batches.end());
+    CHECK(parallel.parallel_batches >= 90);
+    for (const auto& d : parallel.diagnostics) FAIL_CHECK(d);
+    CHECK(parallel.hips == serial.hips);
+    CHECK(parallel.targets == serial.targets);
+    // The clips moved the hips and the guards saw someone.
+    CHECK(serial.hips[0] > 0.5f);
+    CHECK(std::count(serial.targets.begin(), serial.targets.end(), scene::Entity{}.bits()) == 0);
 }

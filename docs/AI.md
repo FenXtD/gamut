@@ -93,6 +93,12 @@ nearest visible one is chosen; a lost target is remembered for `memory` seconds.
 Blackboard keys written: `<target_key>` (entity, removed when forgotten),
 `<target_key>_position` (last seen position), `<target_key>_visible`, `heard`, `noise_position`.
 
+Perception is its own system, `ai.perceive`, which runs on a worker thread in the same batch as
+animation pose evaluation (ADR-2618). With animation installed it runs after `animation.begin`
+and before `animation.update`, so it sees positions before this frame's poses, root motion and
+navigation steps are applied (one frame earlier than the trees, which still run in `ai.update`).
+The trees run alone: their leaves set navigation goals, move entities and call Luau tasks.
+
 ## Editing trees in Studio
 
 Double-click a `.vbt` in Assets (or Assets > New Behaviour Tree) to open the Behaviour Tree Editor.

@@ -286,6 +286,10 @@ struct Work {
     bool mm{false}, mm_searched{false}, mm_switched{false}; // motion matching this update
     float dt{0}; // this animator's delta (simulation LOD may sum skipped frames)
     int tier{0}; // SimulationLod tier (0 without the component)
+    // Set by evaluation, applied by commit (ADR-2618): evaluation writes no Transform, so it can
+    // run beside systems that read them.
+    bool pose_ready{false}; // s->pose holds this update's pose
+    bool move_root{false};  // s->motion is to be applied to the entity's Transform
 };
 
 // ---- controller runtime ----
@@ -1434,6 +1438,21 @@ void write_pose(Scene& scene, Work& w) {
     }
 }
 
+// Applies what evaluation produced: root motion to the entity's Transform, then the pose to the
+// bound nodes' Transforms and morph weights (ADR-2618).
+void commit(Scene& scene, Work& w) {
+    if (w.move_root) {
+        w.move_root = false;
+        if (auto* t = scene.world().get<scene::Transform>(w.entity)) {
+            t->position = t->position + w.s->motion.position;
+            t->rotation = normalize(t->rotation * Quat::axis_angle({0, 1, 0}, w.s->motion.yaw));
+        }
+    }
+    if (!w.pose_ready) return;
+    w.pose_ready = false;
+    write_pose(scene, w);
+}
+
 // Additive delta of `pose` against `ref`, in place: translation difference, local rotation
 // ref^-1 * pose, scale ratio. Identity is {0, identity, 1}.
 void to_delta(std::vector<NodePose>& pose, const std::vector<NodePose>& ref) {
@@ -1596,8 +1615,7 @@ void evaluate_controller(Scene& scene, Work& w, float dt) {
             s.motion.position = rot.rotate(Vec3{delta.x * scl.x, delta.y * scl.y, delta.z * scl.z});
             s.motion.yaw = yaw;
             if (a.apply_root_motion && t) {
-                t->position = t->position + s.motion.position;
-                t->rotation = normalize(t->rotation * Quat::axis_angle({0, 1, 0}, yaw));
+                w.move_root = true;
                 s.motion.applied = true;
             }
         }
@@ -1638,7 +1656,7 @@ void evaluate_controller(Scene& scene, Work& w, float dt) {
     apply_hands(scene, w, dt);
     apply_body(scene, w);
     ease_detail(s);
-    write_pose(scene, w);
+    w.pose_ready = true;
 }
 
 // Motion matching (ADR-0366) replaces the clip or controller while its component is enabled.
@@ -1676,8 +1694,7 @@ bool evaluate_motion_matching(Scene& scene, Work& w, float dt) {
         s.motion.position = rot.rotate(Vec3{d.x * scl.x, d.y * scl.y, d.z * scl.z});
         s.motion.yaw = step.root_yaw;
         if (w.a->apply_root_motion && t) {
-            t->position = t->position + s.motion.position;
-            t->rotation = normalize(t->rotation * Quat::axis_angle({0, 1, 0}, step.root_yaw));
+            w.move_root = true;
             s.motion.applied = true;
         }
     }
@@ -1686,11 +1703,11 @@ bool evaluate_motion_matching(Scene& scene, Work& w, float dt) {
     apply_hands(scene, w, dt);
     apply_body(scene, w);
     ease_detail(s);
-    write_pose(scene, w);
+    w.pose_ready = true;
     return true;
 }
 
-void evaluate(Scene& scene, Work& w, float dt) {
+void evaluate_work(Scene& scene, Work& w, float dt) {
     AnimatorState& s = *w.s;
     AnimatorComponent& a = *w.a;
     s.events.clear();
@@ -1751,7 +1768,7 @@ void evaluate(Scene& scene, Work& w, float dt) {
     apply_hands(scene, w, dt);
     apply_body(scene, w);
     ease_detail(s);
-    write_pose(scene, w);
+    w.pose_ready = true;
 }
 
 // Publishes the BodyShape skin scales to the renderer (BodySkinComponent on the Animator
@@ -1824,6 +1841,8 @@ struct AnimationSystem::Impl {
     };
     std::vector<Retargeted> retargeted; // model + clip_source -> merged set (ADR-0075)
     std::vector<Work> work;
+    enum class Stage { Idle, Begun, Evaluated };
+    Stage stage{Stage::Idle}; // where update's stages are (ADR-2618)
     std::unordered_map<Uuid, std::shared_ptr<const SpriteSheet>, UuidHash> explicit_sheets;
     std::unordered_map<Uuid, std::shared_ptr<const SpriteSheet>, UuidHash> sheet_cache;
     struct CachedController {
@@ -2065,6 +2084,12 @@ std::optional<float> AnimationSystem::morph_weight(Scene& scene, Entity e, std::
 }
 
 void AnimationSystem::update(Scene& scene, float dt) {
+    begin_update(scene, dt);
+    evaluate(scene);
+    finish_update(scene, dt);
+}
+
+void AnimationSystem::begin_update(Scene& scene, float dt) {
     update_sprites(scene, dt);
     update_crowd(scene.world(), dt);
     ecs::World& world = scene.world();
@@ -2102,20 +2127,44 @@ void AnimationSystem::update(Scene& scene, float dt) {
         if (!w.s->set) ++stats_.missing_models;
     }
     // Mesh entities whose weights the clips animate need a MorphWeights component; adding it is
-    // a structural change, so pointers into the animator columns are refreshed afterwards.
-    if (add_morph_components(scene, work))
-        for (Work& w : work) {
-            w.a = world.get<AnimatorComponent>(w.entity);
-            w.s = world.get<AnimatorState>(w.entity);
-        }
+    // a structural change, so it happens here, before evaluation.
+    (void)add_morph_components(scene, work);
+    impl_->stage = Impl::Stage::Begun;
+}
+
+// Column pointers of the picked animators, fetched again: other systems may have made
+// structural changes between the stages. Animators that went away are dropped.
+static void refresh_work(Scene& scene, std::vector<Work>& work) {
+    ecs::World& world = scene.world();
+    std::erase_if(work, [&](Work& w) {
+        w.a = world.alive(w.entity) ? world.get<AnimatorComponent>(w.entity) : nullptr;
+        w.s = w.a ? world.get<AnimatorState>(w.entity) : nullptr;
+        return !w.a || !w.s;
+    });
+}
+
+void AnimationSystem::evaluate(Scene& scene) {
+    if (impl_->stage != Impl::Stage::Begun) return;
+    impl_->stage = Impl::Stage::Evaluated;
+    auto& work = impl_->work;
+    refresh_work(scene, work);
     jobs::JobSystem* js = impl_->settings.jobs;
     if (js && work.size() >= impl_->settings.parallel_threshold) {
         js->parallel_for(0, work.size(), 8, [&](std::size_t b, std::size_t end) {
-            for (std::size_t i = b; i < end; ++i) evaluate(scene, work[i], work[i].dt);
+            for (std::size_t i = b; i < end; ++i) evaluate_work(scene, work[i], work[i].dt);
         });
     } else {
-        for (Work& w : work) evaluate(scene, w, w.dt);
+        for (Work& w : work) evaluate_work(scene, w, w.dt);
     }
+}
+
+void AnimationSystem::finish_update(Scene& scene, float dt) {
+    if (impl_->stage == Impl::Stage::Idle) return;
+    if (impl_->stage == Impl::Stage::Begun) evaluate(scene);
+    impl_->stage = Impl::Stage::Idle;
+    auto& work = impl_->work;
+    refresh_work(scene, work);
+    for (Work& w : work) commit(scene, w);
     for (const Work& w : work) {
         stats_.channels_sampled += w.channels;
         stats_.nodes_written += w.written;
@@ -2146,8 +2195,6 @@ void AnimationSystem::update(Scene& scene, float dt) {
     finish_face_channels(scene.world(), face);
 }
 
-void AnimationSystem::set_ground_probe(GroundProbe probe) { impl_->settings.ground = std::move(probe); }
-
 bool AnimationSystem::update_entity(Scene& scene, Entity e, float dt) {
     AnimatorComponent* a = nullptr;
     AnimatorState* s = impl_->ensure(scene, e, a);
@@ -2157,7 +2204,8 @@ bool AnimationSystem::update_entity(Scene& scene, Entity e, float dt) {
         w.a = scene.world().get<AnimatorComponent>(e);
         w.s = scene.world().get<AnimatorState>(e);
     }
-    evaluate(scene, w, dt);
+    evaluate_work(scene, w, dt);
+    commit(scene, w);
     sync_body_skins(scene, std::span<const Work>(&w, 1));
     s = scene.world().get<AnimatorState>(e);
     a = scene.world().get<AnimatorComponent>(e);
@@ -2472,12 +2520,30 @@ AnimationSystem* system_of(Scene& scene) {
     return b ? b->system : nullptr;
 }
 
+static gameplay::SystemOptions animation_evaluate_options() {
+    gameplay::SystemOptions o;
+    o.parallel = true;
+    o.after = {"animation.begin"};
+    o.reads = {"Transform", "Hierarchy", "SimulationLodComponent", "BodyShapeComponent", "HandPoseComponent",
+               "MotionMatchingComponent"};
+    o.writes = {"AnimatorComponent", "AnimatorState", "animation"};
+    return o;
+}
+
 void add_animation_systems(gameplay::Simulation& sim, AnimationSystem& system) {
     AnimationSystem* sys = &system;
-    sim.add_system("animation.update", gameplay::Phase::Update, [sys](Scene& scene, const gameplay::FrameTime& t) {
+    sim.add_system("animation.begin", gameplay::Phase::Update, [sys](Scene& scene, const gameplay::FrameTime& t) {
         if (system_of(scene) != sys) bind(scene, sys);
-        sys->update(scene, static_cast<float>(t.dt));
+        sys->begin_update(scene, static_cast<float>(t.dt));
     });
+    sim.add_system(
+        "animation.evaluate", gameplay::Phase::Update, [sys](Scene& scene, const gameplay::FrameTime&) { sys->evaluate(scene); },
+        animation_evaluate_options());
+    gameplay::SystemOptions finish;
+    finish.after = {"animation.evaluate"};
+    sim.add_system(
+        "animation.update", gameplay::Phase::Update,
+        [sys](Scene& scene, const gameplay::FrameTime& t) { sys->finish_update(scene, static_cast<float>(t.dt)); }, finish);
 }
 
 void skeleton_lines(Scene& scene, const std::function<void(Vec3, Vec3)>& emit) {
