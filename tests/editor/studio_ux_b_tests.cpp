@@ -37,6 +37,7 @@
 #include <limits>
 #include <cstring>
 #include <optional>
+#include <random>
 #include <thread>
 #include <fstream>
 #include <filesystem>
@@ -2338,7 +2339,7 @@ TEST_CASE("studio texture import settings: re-import on the background queue, no
     h.frames(2);
 }
 
-TEST_CASE("studio imports: frames keep running while a batch of BC7 textures cooks (X3, ADR-2607)") {
+TEST_CASE("studio imports: frames keep running while a batch of BC7 textures cooks (X3, ADR-2608)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio h;
     REQUIRE(h.init());
@@ -2346,14 +2347,16 @@ TEST_CASE("studio imports: frames keep running while a batch of BC7 textures coo
     REQUIRE(h.ed->create_project(h.dir / "ImportFrames", "ImportFrames", "3d").ok());
     h.frames(2);
 
-    // Noise, so the block encoder cannot take a shortcut on flat or two-colour blocks.
+    // Noise, so the block encoder cannot take a shortcut on flat or two-colour blocks, seeded per
+    // run: the shared cooked cache (GAMUT_SHARED_CACHE) would otherwise hand back the previous
+    // run's encodes and the batch would finish before a second frame.
     constexpr int kTextures = 4;
     std::vector<sfs::path> srcs;
-    std::uint32_t seed = 0x9e3779b9u;
+    std::uint32_t seed = std::random_device{}();
     for (int i = 0; i < kTextures; ++i) {
         render::Image img;
-        img.width = img.height = 512;
-        img.pixels.resize(std::size_t{512} * 512 * 4);
+        img.width = img.height = 256;
+        img.pixels.resize(std::size_t{256} * 256 * 4);
         for (auto& p : img.pixels) {
             seed = seed * 1664525u + 1013904223u;
             p = static_cast<std::uint8_t>(seed >> 24);

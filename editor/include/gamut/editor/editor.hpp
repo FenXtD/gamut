@@ -1188,6 +1188,9 @@ public:
     Status queue_texture_import_settings(const Uuid& texture, const assets::TextureImportSettings& settings);
     // Whether a queued settings change of this asset (model or texture) is still importing.
     [[nodiscard]] bool import_settings_pending(const Uuid& asset) const { return pending_model_settings_.contains(asset); }
+    // True when the background import queue will import the asset: a queued settings change, or an
+    // item queued or running. The hot reloader leaves such assets to the queue (ADR-2608).
+    [[nodiscard]] bool import_pending_in_queue(const Uuid& asset) const;
     // Model import settings (ADR-0499): writes the model's .meta, re-imports it and swaps the
     // result into every scene instance, preview and play session (apply_asset_changes). On a
     // failed import the .meta keeps the previous settings and the previous cooked model stays.

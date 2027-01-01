@@ -94,6 +94,7 @@ HotReloadReport AssetHotReloader::check() {
         if (rec.importer != "texture" && rec.importer != "gltf") continue;
         auto fresh = db_.is_up_to_date(rec.uuid);
         if (fresh && *fresh) continue;
+        if (skip_import_ && skip_import_(rec)) continue;
         std::vector<std::string> messages;
         auto imported = db_.import(rec.uuid, &messages);
         if (!imported) {

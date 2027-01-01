@@ -195,6 +195,15 @@ Status Editor::queue_texture_import_settings(const Uuid& texture, const assets::
     return queue_settings_reimport(texture, path, current, next);
 }
 
+bool Editor::import_pending_in_queue(const Uuid& asset) const {
+    if (!imports_) return false;
+    if (pending_model_settings_.contains(asset)) return true;
+    for (const auto& item : imports_->items())
+        if (item.uuid == asset && (item.state == assets::ImportState::Queued || item.state == assets::ImportState::Running))
+            return true;
+    return false;
+}
+
 Status Editor::queue_settings_reimport(const Uuid& asset, const std::string& path, const json::Value& current,
                                        const json::Value& next) {
     GAMUT_TRY_STATUS(db_->set_settings(asset, next));

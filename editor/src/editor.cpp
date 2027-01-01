@@ -290,6 +290,9 @@ Status Editor::open_project(const fs::Path& path) {
         notify("asset thumbnails unavailable: " + thumbs.error().message, true);
     }
     hot_reload_ = std::make_unique<runtime::AssetHotReloader>(*db_);
+    // A settings change queued for the background import queue writes the .meta first; without
+    // this the scan would see it and cook the asset again on the main thread (ADR-2608).
+    hot_reload_->set_skip_import([this](const assets::AssetRecord& rec) { return import_pending_in_queue(rec.uuid); });
     edit_sprites_ = std::make_unique<animation::AnimationSystem>(
         animation::AnimationSettings{.sheets = assets::sprite_sheet_provider(*db_)});
     tilemaps_ = std::make_unique<tilemap::TilemapSystem>(assets::tileset_provider(*db_));

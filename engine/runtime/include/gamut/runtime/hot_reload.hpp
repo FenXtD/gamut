@@ -84,6 +84,10 @@ public:
     // Runs right before a detected change refreshes the database (e.g.
     // GpuAssetCache::wait_loads, so no background decode reads records while they change).
     void set_before_refresh(std::function<void()> fn) { before_refresh_ = std::move(fn); }
+    // Asked for each stale texture or model before check() imports it; returning true leaves the
+    // import to the caller (Studio's background import queue already has it, ADR-2608), so the
+    // asset is neither imported here nor reported as re-imported.
+    void set_skip_import(std::function<bool(const assets::AssetRecord&)> fn) { skip_import_ = std::move(fn); }
 
 private:
     struct Stamp {
@@ -99,6 +103,7 @@ private:
     std::uint64_t scans_{0};
     std::unordered_map<std::string, Stamp> stamps_;
     std::function<void()> before_refresh_;
+    std::function<bool(const assets::AssetRecord&)> skip_import_;
 };
 
 } // namespace gamut::runtime
