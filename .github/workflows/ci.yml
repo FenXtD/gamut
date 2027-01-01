@@ -7,6 +7,11 @@ on:
     # release for about two hours (v0.5.0).
   pull_request:
   workflow_dispatch:
+    inputs:
+      windows_gpu:
+        description: 'Also run the informational Windows GPU steps (D3D12 WARP, lavapipe; about 45 minutes, ADR-2517)'
+        type: boolean
+        default: false
   schedule:
     - cron: '17 3 * * 1' # weekly: new advisories against unchanged pins
 permissions:
@@ -259,7 +264,8 @@ jobs:
           # already run it.
           "$exe" --test-case='gpu: clear and readback' | grep '\[gamut\]' || true
       - name: GPU tests on Direct3D 12 (WARP)
-        if: runner.os == 'Windows'
+        # ADR-2517: informational and not yet passing, so it runs weekly or on request only.
+        if: runner.os == 'Windows' && (github.event_name == 'schedule' || inputs.windows_gpu)
         # ADR-0466: Windows runners have no GPU, but DXGI enumerates the WARP software adapter, so
         # the whole GPU suite runs on SDL_GPU's D3D12 backend with the embedded DXIL. Informational
         # until the first green runs are recorded in docs/PLATFORM_SUPPORT.md.
@@ -270,7 +276,7 @@ jobs:
           exe=build/bin/gamut_gpu_tests; [ -f "$exe" ] || exe=build/bin/${{ matrix.build_type }}/gamut_gpu_tests
           GAMUT_GPU_DRIVER=direct3d12 GAMUT_REQUIRE_GPU=1 "$exe"
       - name: Install Mesa lavapipe for Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.event_name == 'schedule' || inputs.windows_gpu)
         # Plan item 5: Windows runners have no Vulkan driver, so lavapipe from mesa-dist-win
         # (pinned release, MSVC build, SHA-256 checked) is installed as the only ICD, with the
         # LunarG Vulkan runtime loader next to the test binary. CI-only tools, never shipped.
@@ -302,7 +308,9 @@ jobs:
           fi
           echo "lavapipe: $devices Vulkan device(s)"
       - name: GPU tests on Vulkan (Mesa lavapipe for Windows)
-        if: runner.os == 'Windows'
+        # ADR-2517: the loader still finds no driver (docs/PLATFORM_SUPPORT.md), and this step ran
+        # into its 45-minute cap on the slowest lane of every run; weekly or on request only.
+        if: runner.os == 'Windows' && (github.event_name == 'schedule' || inputs.windows_gpu)
         # Informational until the first green runs are recorded in docs/PLATFORM_SUPPORT.md. The
         # step above already failed the job if there is no Vulkan device.
         continue-on-error: true

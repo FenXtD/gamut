@@ -20503,3 +20503,30 @@ The `gamut_export_tests` case "validate: canvases name style sheets that load…
 - Ordering patches by file name alone would depend on players keeping the names.
 
 **Consequences.** Players from before this change ignore `parent` and mount in file-name order, so ship chained patches with names that sort after their parents. There is still no update delivery service.
+
+### ADR-2517: Informational Windows GPU steps run weekly
+
+**Status.** Accepted.
+
+**Context.** Both Windows build-and-test lanes ran two informational GPU steps after their real tests:
+- D3D12 on WARP, whose first case crashes.
+- Vulkan on Mesa lavapipe, where the loader finds no driver, so most cases fail.
+
+Both were `continue-on-error`, so their result gated nothing. Yet the lavapipe step ran into its 45-minute cap on every run: 03:12 to 03:57 on Windows Release in CI run 53073739015. That made Windows Release the slowest lane at 109 minutes and set the length of every CI run.
+
+**Decision.**
+- The WARP step, the lavapipe install and the lavapipe tests run only on the weekly schedule, or when a manual run sets the new `windows_gpu` input.
+- Pushes and pull requests skip them.
+- Once a Windows software backend passes, it should move back into every run as a gating step.
+
+**Evidence.** Step timings of run 53073739015 (Windows Release):
+- Build: 43 minutes.
+- Test: 17 minutes.
+- Demo play-throughs: 1 minute.
+- lavapipe: 45 minutes.
+
+The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release rest at 60, so a run should now take about 75 minutes instead of 110.
+
+**Alternatives considered.** Keeping the step with a shorter cap would still cost minutes for no signal. Deleting it would lose the weekly check for when mesa-dist-win or the loader starts working.
+
+**Consequences.** Windows GPU regressions are still caught only through the weekly informational run. macOS Metal and Linux lavapipe and GLES still gate every run.

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- CI: the informational Windows GPU steps (D3D12 WARP and lavapipe, not passing yet) run weekly or on request instead of on every push, cutting about 45 minutes off the slowest lane (ADR-2517).
 - Deploy: patch-on-patch chains (ADR-2516). `gamut pack patch NEW --base game.vpak --after 1.1.vpak` makes a patch holding only what changed since patch 1.1. Players mount it after its parent whatever the file names, and skip it with a warning when the parent is missing.
 - Releases are faster (ADR-2515). Tags no longer get their own CI run, and the release's tests no longer wait for CI or fall back to the full suite after a flaky lane. Each platform runs the non-GPU suites once on its release build. Wait for CI on `main` to pass before tagging.
 - VFX: particle graphs gain a Spawn stage (ADR-2514). A Spawn node runs once per newborn particle on CPU emitters and may set its starting position, velocity, life, size and colour. The Particle node adds an `index` output (birth order), and a new Random node gives an independent 0..1 per seed. The starter graph now launches particles along a golden-angle ring, and `ParticleStats::graph_spawned` counts spawn runs.
