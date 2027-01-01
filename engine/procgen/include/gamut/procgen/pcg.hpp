@@ -84,6 +84,9 @@ struct ProceduralGraphSettings {
     scene::PrefabLoader prefabs;                        // see PcgSpawnOptions
     // The surface Project samples in `scene` (e.g. terrain::sample_at); none = points keep their height.
     std::function<graph::SurfaceSampler(scene::Scene& scene)> surface;
+    // Changes when that surface does (e.g. terrain::surface_revision); components with `project`
+    // rebuild when it changes (ADR-2504). None: they rebuild only when their settings change.
+    std::function<std::uint64_t(scene::Scene& scene)> surface_revision;
 };
 
 class ProceduralGraphSystem {

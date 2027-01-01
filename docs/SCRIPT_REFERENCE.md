@@ -3,7 +3,7 @@
 Every function a Luau script can call, with arguments and results. A lint check fails the build if
 this page and the engine disagree, so it is about as up to date as documentation gets.
 
-Every global, library function, `Entity` and `Bridge` member and engine callback that Gamut adds to Luau, with its arguments and results. This page covers script API **1.18** (`gamut script-api` prints the API of your build, version included). Versioning rules, autocomplete in VS Code and the frozen snapshots are in [Script API versioning](SCRIPT_API.md); worked examples are in the [User guide](USER_GUIDE.md#scripting).
+Every global, library function, `Entity` and `Bridge` member and engine callback that Gamut adds to Luau, with its arguments and results. This page covers script API **1.19** (`gamut script-api` prints the API of your build, version included). Versioning rules, autocomplete in VS Code and the frozen snapshots are in [Script API versioning](SCRIPT_API.md); worked examples are in the [User guide](USER_GUIDE.md#scripting).
 
 `tools/lint/check_docs.py` (CTest `gamut_docs_lint`) fails when a symbol of the newest snapshot in `engine/script/api/` is missing here or when this page names one that does not exist, so the list stays complete. Argument and result details come from the bindings in `engine/script/src/`; they are not machine-checked, so report anything that disagrees with the engine.
 
@@ -502,6 +502,10 @@ The navmesh is built on first use from static colliders and terrain.
 - `terrain.reset(terrain?) -> boolean`: drops run-time edits.
 - `terrain.paint_detail(terrain?) -> integer?`: paint samples per height cell (1, 2 or 4), or nil while the terrain is not loaded.
 - `terrain.set_paint_detail(scale, terrain?) -> boolean`: resamples the paint of the run-time copy to 1, 2 or 4 samples per height cell; `terrain.reset` restores the saved detail. Without `terrain` it needs exactly one loaded terrain.
+
+## procgen
+
+- `procgen.evaluate(path, {seed = 0, project = true, limit = 100000}?) -> {{position, normal, up, yaw, scale, density, seed, asset}}`: runs a procedural graph (`.vpcg`, ADR-2501) and returns its points in world space. Project to Surface lands on the scene's terrain; without a terrain, or with `project = false`, points keep their heights. `asset` is the point's Set Asset path or `""`. Errors when the graph does not load or evaluate, or makes more than `limit` points (at most 100000). To keep the points in the scene instead, give an entity the component with `entity:set("ProceduralGraph", {graph = path, seed = 1})`.
 
 ## water
 

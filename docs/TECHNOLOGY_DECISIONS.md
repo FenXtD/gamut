@@ -20203,12 +20203,46 @@ Cross-checks: Snyder et al. 1977, [Anthropometry of Infants, Children and Youths
 **Context.** ADR-2501 evaluated `.vpcg` graphs and spawned their points as transient entities, but only a C++ caller or Studio's Generate button did so. Neither is a scene format. A level that scatters rocks and trees over a terrain needs the scatter to come back when the level loads in the player, and to stay out of the saved file, like cities (ADR-0243) and trees do.
 
 **Decision.**
-- `procgen::ProceduralGraphComponent` ("Procedural Graph", World category) holds a project-relative `.vpcg` path, a seed, a default primitive, `project` and `enabled`. Only these are saved. A runtime `built` hash records what the current points came from.
+- `procgen::ProceduralGraphComponent` (`"ProceduralGraph"`, World category; scripts set it with `entity:set("ProceduralGraph", {...})`) holds a project-relative `.vpcg` path, a seed, a default primitive, `project` and `enabled`. Only these are saved. A runtime `built` hash records what the current points came from.
 - `procgen::ProceduralGraphSystem` rebuilds a component when its hash changes. The hash covers the settings and the system's revision, which `reload()` advances. A rebuild removes the owner's transient children, evaluates the graph in world space with the scene's surface (the caller's `surface` factory, `terrain::sample_at` in Studio and the player), moves the points into the owner's space and spawns them with `spawn_procedural_points`. Graph files are read once through a text loader (`procedural_graph_directory_loader` confines paths to the assets folder) and cached until `reload()`. Missing, unparsable or invalid graphs are logged, counted in `stats().failed` and leave no points.
 - `add_procedural_graph_systems` runs it in PreUpdate as "procgen.graphs". The player registers it after the terrain system, with the asset index as resolver and prefab loader. Studio runs it in edit mode every frame, in Play and in play-in-editor clients. Saving a procedural graph in the Graph Editor calls `reload()`, so components that use it rebuild.
 
 **Evidence.** `gamut_procgen_tests` "pcg: ProceduralGraphComponent regenerates its points on load and when it changes" places a 3x3 grid on a surface at height 2 under an owner at x = 10. It checks world heights, owner-space positions, that an unchanged component is neither rebuilt nor re-read, and that a saved and reloaded scene rebuilds the 9 points. It also checks that changing the primitive replaces them, that disabling removes them, that `reload()` picks up an edited 2x2 graph, and that missing and broken files count as failures. "pcg: procedural_graph_directory_loader reads inside the assets folder only" rejects `..` paths. `gamut_studio_tests` "editor: procedural graphs are created, opened with their own nodes and generate onto the terrain (ADR-2501)" adds the component in Studio and checks that edit mode builds the same number of points as Generate, that they are not saved, and that they survive a graph save.
 
-**Alternatives considered.** Baking the points into the scene file was rejected. It would make scenes large and would go stale when the graph or terrain changes. Evaluating on a worker thread was deferred: graphs under 100k points evaluate in milliseconds, and spawning must happen on the scene's thread anyway. Keying the rebuild on the terrain's revision was deferred too. A terrain edit in Studio rebuilds points only after a graph save or a settings change.
+**Alternatives considered.** Baking the points into the scene file was rejected. It would make scenes large and would go stale when the graph or terrain changes. Evaluating on a worker thread was deferred: graphs under 100k points evaluate in milliseconds, and spawning must happen on the scene's thread anyway. Keying the rebuild on the terrain's revision was deferred too. ADR-2504 does this with `terrain::surface_revision`.
 
-**Consequences.** A level can carry procedural scatter that rebuilds in the player. It stays Experimental: there is no Luau binding, `.vpcg` files have no asset kind (so the inspector field takes a typed path, not a dropped asset), terrain edits do not rebuild points on their own, and rebuilding replaces every point at once, with no incremental update and no streaming by cell.
+**Consequences.** A level can carry procedural scatter that rebuilds in the player. It stays Experimental: `.vpcg` files have no asset kind (so the inspector field takes a typed path, not a dropped asset), and rebuilding replaces every point at once, with no incremental update and no streaming by cell.
+
+### ADR-2503: Luau reads procedural graph points (script API 1.19)
+
+**Status.** Accepted.
+
+**Context.** Scripts could already add and change the ProceduralGraph component through `entity:set` (ADR-2502), because components are reflected. Gameplay that wants the points themselves had no way to get them. Examples are spawn points for pickups, patrol waypoints scattered over a terrain, or a check that a placement rule leaves enough room. Script API 1.18 shipped with v0.5.0, so a new library is a new minor version.
+
+**Decision.**
+- Script API 1.19 adds one library function, `procgen.evaluate(path, {seed = 0, project = true, limit = 100000}?)`. It reads the `.vpcg` file under the assets folder (`fs::resolve_under`, so `..` is refused), evaluates it with `graph::evaluate_procedural_graph` and returns an array of point tables: `position`, `normal`, `up` (vectors), `yaw`, `scale`, `density`, `seed` and `asset` (the Set Asset path or `""`).
+- Project to Surface uses `terrain::sample_at` over the script's scene when the scene has a terrain and `project` is true. Otherwise points keep their heights. Studio's Generate button and the ProceduralGraph component in Studio and the player now follow the same rule: a scene without a terrain no longer sends every projected point to `missed`.
+- Errors raise Luau errors that name the file: it does not load or parse, evaluation reports an error, or there are more than `limit` points. `limit` is at most 100,000, so a script cannot build a million tables by accident. The graph's own 1,000,000 cap still applies to components. The file is read on every call, with no cache, so edits show up at once. Callers that evaluate every frame should keep the result instead.
+- `gamut_script_api_1.19.json`, `gamut.d.luau`, the Luau reference and the versions table are updated.
+
+**Evidence.** `gamut_script_tests` "script: procgen.evaluate returns a graph's points" evaluates a 3x2 grid tagged with a prefab path, first without a scene and then with an empty scene. It checks the count, asset, height (1.5, kept without a terrain), up, scale, density and field types, and that the same seed gives the same points. "script: procgen.evaluate errors name the graph and respect the limit" covers the limit, an out-of-range limit and seed, broken and missing files, a `..` path and a non-table options argument. "script api: the bindings match the frozen snapshots" checks the 1.19 snapshot.
+
+**Alternatives considered.** Returning the points as flat number arrays would be faster but hard to read; 100,000 small tables are a few megabytes. A `procgen.spawn` was left out, because the component already spawns and rebuilds. Caching parsed graphs per host the way curves are (ADR-1203) was deferred until a game evaluates graphs in a hot loop.
+
+**Consequences.** Luau has the same view of a graph as C++. Scripts still cannot build or edit graphs node by node, and the points carry only the fixed fields (no custom attributes).
+
+### ADR-2504: Procedural points follow terrain edits
+
+**Status.** Accepted.
+
+**Context.** ADR-2502 rebuilt a ProceduralGraph component's points when its settings changed or its graph was saved. Sculpting the terrain under it, moving the terrain or pointing it at other data left rocks floating or buried until something else touched the component. Run-time `terrain.brush` edits had the same problem in the player.
+
+**Decision.**
+- `terrain::surface_revision(scene)` hashes every Terrain entity's identity, data UUID, size and world matrix, plus the resolved Heightfield (pointer and `revision`, which every edit bumps through `touch`). It returns 0 when the scene has no terrain. It is cheap: a few words per terrain, with no samples read.
+- `ProceduralGraphSettings::surface_revision` is mixed into the settings hash of components with `project` on. When it changes, those components rebuild and the others do not. Studio and the player pass `terrain::surface_revision`.
+
+**Evidence.** `gamut_terrain_tests` "terrain: surface_revision changes with edits, moves, resizes and other data (ADR-2504)" checks 0 without a terrain, a stable value across updates, and a new value after `touch_all`, a move, a height change, other data and destroying the terrain. `gamut_procgen_tests` "pcg: ProceduralGraphComponent follows its surface's revision (ADR-2504)" raises the ground and bumps the revision. It checks that only the projecting component rebuilds and that its points land at the new height.
+
+**Alternatives considered.** Rebuilding only the points over edited chunks would need per-point provenance and incremental spawning, and was deferred. Debouncing rebuilds while a brush stroke is held was also deferred. Sculpting under a graph of a few thousand points stays interactive. Larger graphs rebuild each frame of the stroke.
+
+**Consequences.** Scatter stays on the ground through edits in Studio and in games. A rebuild still replaces every point of a component.

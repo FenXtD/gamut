@@ -370,6 +370,7 @@ constexpr ApiSignature kSignatures[] = {
     {"physics.set_gravity2d", "(g: vector) -> ()"},
     {"plugins.call", "(name: string, args: any) -> any"},
     {"plugins.has", "(name: string) -> boolean"},
+    {"procgen.evaluate", "(path: string, options: {[string]: any}?) -> {{[string]: any}}"},
     {"profiler.add", "(name: string, delta: number?) -> boolean"},
     {"profiler.get", "(name: string) -> number?"},
     {"profiler.scope", "(name: string, fn: (...any) -> ...any, ...any) -> ...any"},

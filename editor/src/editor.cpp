@@ -1111,7 +1111,9 @@ procgen::ProceduralGraphSettings Editor::procedural_graph_settings() const {
         };
     }
     ps.prefabs = prefab_loader();
+    ps.surface_revision = [](scene::Scene& s) { return terrain::surface_revision(s); };
     ps.surface = [](scene::Scene& s) -> graph::SurfaceSampler {
+        if (s.world().count<terrain::TerrainComponent>() == 0) return {}; // no terrain: points keep their height
         return [&s](float x, float z, graph::SurfaceHit& hit) {
             const auto sample = terrain::sample_at(s, x, z);
             if (!sample) return false;

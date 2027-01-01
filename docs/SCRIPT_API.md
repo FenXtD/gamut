@@ -84,6 +84,7 @@ repository as `engine/script/api/gamut.d.luau`.
 | 1.14 | `entity:set_text_range`, `entity:set_text_choice`, `entity:set_text_params` for keyed text (ADR-1574) | `gamut_script_api_1.14.json` |
 | 1.15 | `data.peek` and `data.value` for reading data-table rows and cells without copying (ADR-1604) | `gamut_script_api_1.15.json` |
 | 1.18 | The `xr` library: `xr.active`, `xr.head`, `xr.hand` and `xr.vibrate` for headset and controller poses and haptics under `gamut run --xr` (ADR-2450) | `gamut_script_api_1.18.json` |
+| 1.19 | The `procgen` library: `procgen.evaluate` returns a procedural graph's points (ADR-2503) | `gamut_script_api_1.19.json` |
 | 1.17 | `Entity:set_look` and `Entity:look` (issue #28); `game.set_paused`, `game.paused`, `time.scale`, `time.set_scale`, `time.real_delta`, `time.real_now` and the `on_paused_update` callback (issue #29); an optional `{ recursive = true }` options table for `set_visible`, `visible` and `set_peripheral` (issue #34) | `gamut_script_api_1.17.json` |
 | 1.16 | No new symbols; the snapshot records the Luau signature of every function, method and `Entity` member (ADR-2400) | `gamut_script_api_1.16.json` |
 The repository has no release tag yet, so 1.1 was extended in place by four commits after it was first frozen (2c44a8b, 4d0b22b, f3194ce and the ADR-0205 cloth commit). That is allowed while no engine with 1.1 has been released. After the first release, every addition needs a new minor version.

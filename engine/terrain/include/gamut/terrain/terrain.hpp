@@ -470,6 +470,10 @@ struct TerrainSample {
 };
 [[nodiscard]] std::optional<TerrainSample> sample_at(scene::Scene& scene, scene::Entity entity, float x, float z);
 [[nodiscard]] std::optional<TerrainSample> sample_at(scene::Scene& scene, float x, float z);
+// Changes whenever a sample of sample_at could: a terrain is added, removed, resized, moved,
+// pointed at other data or edited (Heightfield::revision). 0 when the scene has no terrain. For
+// content placed on terrains that must follow it (ADR-2504).
+[[nodiscard]] std::uint64_t surface_revision(scene::Scene& scene);
 // Translation and rotation of a world matrix with the scale removed (how terrains are placed).
 [[nodiscard]] math::Mat4 rigid_matrix(const math::Mat4& world) noexcept;
 

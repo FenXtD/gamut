@@ -286,6 +286,34 @@ float preset_height(StampPreset preset, float x, float z, std::uint32_t seed) no
 
 } // namespace
 
+std::uint64_t surface_revision(scene::Scene& scene) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    const auto mix = [&h](std::uint64_t v) noexcept { h = (h ^ v) * 0x100000001b3ull; };
+    std::uint64_t terrains = 0;
+    auto& world = scene.world();
+    world.each<TerrainComponent>([&](scene::Entity e, TerrainComponent& c) {
+        ++terrains;
+        mix(e.bits());
+        mix(c.data.hi);
+        mix(c.data.lo);
+        mix(std::bit_cast<std::uint32_t>(c.size.x));
+        mix(std::bit_cast<std::uint32_t>(c.size.y));
+        mix(std::bit_cast<std::uint32_t>(c.size.z));
+        if (const auto* wt = world.get<scene::WorldTransform>(e))
+            for (int col = 0; col < 4; ++col)
+                for (int row = 0; row < 4; ++row) mix(std::bit_cast<std::uint32_t>(wt->matrix[col][row]));
+        const auto* rt = world.get<TerrainRuntime>(e);
+        if (rt && rt->data) {
+            mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rt->data.get())));
+            mix(rt->data->revision);
+        } else {
+            mix(0x7e11ull);
+        }
+    });
+    if (terrains == 0) return 0;
+    return h == 0 ? 1 : h;
+}
+
 math::Mat4 rigid_matrix(const math::Mat4& world) noexcept {
     math::Mat4 m = world;
     for (int c = 0; c < 3; ++c) {

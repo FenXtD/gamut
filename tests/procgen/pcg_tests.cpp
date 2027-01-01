@@ -257,3 +257,35 @@ TEST_CASE("pcg: procedural_graph_directory_loader reads inside the assets folder
     CHECK_FALSE(loader("../outside.vpcg").ok());
     CHECK_FALSE(loader("no_such_graph_here.vpcg").ok());
 }
+
+TEST_CASE("pcg: ProceduralGraphComponent follows its surface's revision (ADR-2504)") {
+    graph::ScriptGraph g = graph::starter_procedural_graph();
+    float ground = 0.0f;
+    std::uint64_t revision = 1;
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view) -> Result<std::string> { return graph::serialize_graph(g); };
+    settings.surface = [&](scene::Scene&) -> graph::SurfaceSampler {
+        return [&](float, float, graph::SurfaceHit& hit) {
+            hit.height = ground;
+            return true;
+        };
+    };
+    settings.surface_revision = [&](scene::Scene&) { return revision; };
+    procgen::ProceduralGraphSystem sys(settings);
+    scene::Scene s;
+    const Entity owner = s.create("Scatter");
+    s.world().add<procgen::ProceduralGraphComponent>(owner).graph = "world/g.vpcg";
+    const Entity flat = s.create("Flat");
+    auto& fc = s.world().add<procgen::ProceduralGraphComponent>(flat);
+    fc.graph = "world/g.vpcg";
+    fc.project = false;
+    CHECK(sys.update(s) == 2);
+    REQUIRE_FALSE(s.children(owner).empty());
+    CHECK(sys.update(s) == 0);
+    // The ground rises and its revision changes: only the projecting component rebuilds.
+    ground = 3.0f;
+    ++revision;
+    CHECK(sys.update(s) == 1);
+    CHECK(s.world_matrix(s.children(owner).front()).transform_point({}).y == doctest::Approx(3.0f));
+    CHECK(sys.update(s) == 0);
+}

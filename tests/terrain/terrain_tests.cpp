@@ -1801,3 +1801,40 @@ TEST_CASE("terrain: chunks with holes keep their LODs without cracks around the 
         CHECK(skirt == border * 2);
     }
 }
+
+TEST_CASE("terrain: surface_revision changes with edits, moves, resizes and other data (ADR-2504)") {
+    auto shared = std::make_shared<Heightfield>(hills(33, 3));
+    auto other = std::make_shared<Heightfield>(hills(33, 5));
+    const Uuid id = Uuid::generate(), id2 = Uuid::generate();
+    TerrainSystem system;
+    system.add_data(id, shared);
+    system.add_data(id2, other);
+    Scene scene;
+    CHECK(surface_revision(scene) == 0);
+    const Entity t = scene.create("Terrain");
+    TerrainComponent comp;
+    comp.data = id;
+    comp.size = {32, 8, 32};
+    scene.world().add<TerrainComponent>(t, comp);
+    scene.update_transforms();
+    system.update(scene);
+    const std::uint64_t r0 = surface_revision(scene);
+    CHECK(r0 != 0);
+    system.update(scene);
+    CHECK(surface_revision(scene) == r0);
+    shared->touch_all(); // an edit
+    const std::uint64_t r1 = surface_revision(scene);
+    CHECK(r1 != r0);
+    scene.world().get<Transform>(t)->position = {4, 0, 0};
+    scene.update_transforms();
+    const std::uint64_t r2 = surface_revision(scene);
+    CHECK(r2 != r1);
+    scene.world().get<TerrainComponent>(t)->size.y = 16;
+    const std::uint64_t r3 = surface_revision(scene);
+    CHECK(r3 != r2);
+    scene.world().get<TerrainComponent>(t)->data = id2;
+    system.update(scene);
+    CHECK(surface_revision(scene) != r3);
+    scene.destroy(t);
+    CHECK(surface_revision(scene) == 0);
+}

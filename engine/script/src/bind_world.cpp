@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Script bindings: terrain.*, nav.*, ai.*, sequencer.* and the matching entity methods.
+// Script bindings: terrain.*, procgen.*, nav.*, ai.*, sequencer.* and the matching entity methods.
 #include "script_internal.hpp"
+#include "gamut/graph/procedural_graph.hpp"
 #include <cctype>
 #include <memory>
 #include <optional>
@@ -57,6 +58,89 @@ int terrain_sample(lua_State* L) {
         lua_rawseti(L, -2, static_cast<int>(i) + 1);
     }
     lua_setfield(L, -2, "layers");
+    return 1;
+}
+
+// ---- procgen (procgen.*; ADR-2503) ----
+constexpr std::size_t kMaxScriptProceduralPoints = 100000;
+
+// procgen.evaluate(path, {seed = 0, project = true, limit = 100000}?) -> {{position, normal, up,
+// yaw, scale, density, seed, asset}}. Runs a .vpcg graph over the scene's terrain; errors when the
+// graph does not load or evaluate, or makes more than `limit` points. Without an active scene,
+// without a terrain in it or with project = false, Project to Surface keeps the points' heights.
+int procgen_evaluate(lua_State* L) {
+    auto& h = host_of(L);
+    scene::Scene* const s = h.scene; // none (e.g. eval without a scene): points keep their height
+    const std::string path = luaL_checkstring(L, 1);
+    if (!lua_isnoneornil(L, 2)) luaL_checktype(L, 2, LUA_TTABLE);
+    graph::ProceduralContext ctx;
+    bool project = true;
+    double limit = static_cast<double>(kMaxScriptProceduralPoints);
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "seed");
+        if (!lua_isnil(L, -1)) {
+            const double v = luaL_checknumber(L, -1);
+            if (!(v >= 0.0) || !(v <= 4294967295.0)) luaL_error(L, "procgen.evaluate: seed must be 0..4294967295");
+            ctx.seed = static_cast<std::uint32_t>(v);
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "project");
+        if (!lua_isnil(L, -1)) project = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "limit");
+        if (!lua_isnil(L, -1)) limit = luaL_checknumber(L, -1);
+        lua_pop(L, 1);
+        if (!(limit >= 0.0) || limit > static_cast<double>(kMaxScriptProceduralPoints))
+            luaL_error(L, "procgen.evaluate: limit must be 0..%d", static_cast<int>(kMaxScriptProceduralPoints));
+    }
+    std::string error;
+    graph::ProceduralResult result;
+    {
+        auto file = fs::resolve_under(h.options.assets_root, path);
+        auto text = file ? fs::read_text(*file, 16u << 20) : Result<std::string>(std::move(file).error());
+        auto parsed = text ? graph::parse_graph(*text) : Result<graph::ScriptGraph>(std::move(text).error());
+        if (!parsed) error = std::format("procgen.evaluate: '{}': {}", path, parsed.error().message);
+        else {
+            parsed->domain = graph::GraphDomain::Procedural;
+            if (project && s && s->world().count<terrain::TerrainComponent>() > 0)
+                ctx.surface = [s](float x, float z, graph::SurfaceHit& hit) {
+                    const auto sample = terrain::sample_at(*s, x, z);
+                    if (!sample) return false;
+                    hit.height = sample->height;
+                    hit.normal = sample->normal;
+                    return true;
+                };
+            result = graph::evaluate_procedural_graph(*parsed, ctx);
+            if (!result.ok()) error = std::format("procgen.evaluate: '{}': {}", path, result.error_text());
+            else if (static_cast<double>(result.points.size()) > limit)
+                error = std::format("procgen.evaluate: '{}' made {} points, over the limit of {}", path, result.points.size(),
+                                    static_cast<std::size_t>(limit));
+        }
+    }
+    if (!error.empty()) luaL_error(L, "%s", error.c_str());
+    lua_createtable(L, static_cast<int>(result.points.size()), 0);
+    int i = 0;
+    for (const graph::ProceduralPoint& p : result.points) {
+        lua_createtable(L, 0, 8);
+        push_vec3(L, p.position);
+        lua_setfield(L, -2, "position");
+        push_vec3(L, p.normal);
+        lua_setfield(L, -2, "normal");
+        push_vec3(L, p.up);
+        lua_setfield(L, -2, "up");
+        lua_pushnumber(L, p.yaw);
+        lua_setfield(L, -2, "yaw");
+        lua_pushnumber(L, p.scale);
+        lua_setfield(L, -2, "scale");
+        lua_pushnumber(L, p.density);
+        lua_setfield(L, -2, "density");
+        lua_pushnumber(L, static_cast<double>(p.seed));
+        lua_setfield(L, -2, "seed");
+        const std::string_view asset = result.asset_of(p);
+        lua_pushlstring(L, asset.data(), asset.size());
+        lua_setfield(L, -2, "asset");
+        lua_rawseti(L, -2, ++i);
+    }
     return 1;
 }
 

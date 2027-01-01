@@ -146,7 +146,7 @@ void register_procedural_graph_components() {
     static std::once_flag once;
     std::call_once(once, [] {
         using C = ProceduralGraphComponent;
-        scene::Schema<C>("Procedural Graph", "World")
+        scene::Schema<C>("ProceduralGraph", "World")
             .field(&C::graph, "graph", {.tooltip = "Procedural graph (.vpcg) whose points are placed under this entity",
                                         .hint = "procedural_graph"})
             .field(&C::seed, "seed", {.tooltip = "Mixed into every seed of the graph: same seed, same points"})
@@ -189,11 +189,12 @@ Result<std::shared_ptr<const graph::ScriptGraph>> ProceduralGraphSystem::graph(c
 }
 
 namespace {
-std::uint64_t settings_hash(const ProceduralGraphComponent& c, std::uint64_t revision) {
+std::uint64_t settings_hash(const ProceduralGraphComponent& c, std::uint64_t revision, std::uint64_t surface) {
     std::uint64_t h = fnv1a64(c.graph);
     h = fnv1a64(c.default_primitive, h ^ (static_cast<std::uint64_t>(c.seed) * 0x9e3779b97f4a7c15ull));
     h ^= (c.project ? 0x51ull : 0x17ull) + (c.enabled ? 0x2300ull : 0x4100ull);
     h = fnv1a64(std::to_string(revision), h);
+    if (c.project && c.enabled) h = fnv1a64(std::to_string(surface), h);
     return h == 0 ? 1 : h;
 }
 } // namespace
@@ -203,9 +204,10 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
     stats_ = {};
     stats_.graphs = static_cast<std::uint32_t>(w.count<ProceduralGraphComponent>());
     if (stats_.graphs == 0) return 0;
+    const std::uint64_t surface = settings_.surface_revision ? settings_.surface_revision(scene) : 0;
     std::vector<Entity> stale;
     w.each<ProceduralGraphComponent>([&](Entity e, ProceduralGraphComponent& c) {
-        if (c.built != settings_hash(c, revision_)) stale.push_back(e);
+        if (c.built != settings_hash(c, revision_, surface)) stale.push_back(e);
     });
     if (stale.empty()) return 0;
     GAMUT_PROFILE_SCOPE("procgen.graphs");
@@ -215,7 +217,7 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         auto* found = w.get<ProceduralGraphComponent>(owner);
         if (!found) continue;
         const ProceduralGraphComponent c = *found; // copy: spawning may move component storage
-        found->built = settings_hash(c, revision_);
+        found->built = settings_hash(c, revision_, surface);
         ++stats_.built;
         if (!c.enabled || c.graph.empty()) continue;
         auto g = graph(c.graph);

@@ -565,7 +565,9 @@ Result<PlayerReport> run(const PlayerOptions& o) {
             return make_error(ErrorCode::NotFound, "prefab asset " + asset.to_string() + " not found");
         return scene::load_prefab_file(assets->source_path(*rec));
     };
+    pcg_settings.surface_revision = [](scene::Scene& target) { return terrain::surface_revision(target); };
     pcg_settings.surface = [](scene::Scene& target) -> graph::SurfaceSampler {
+        if (target.world().count<terrain::TerrainComponent>() == 0) return {}; // no terrain: points keep their height
         return [&target](float x, float z, graph::SurfaceHit& hit) {
             const auto sample = terrain::sample_at(target, x, z);
             if (!sample) return false;
