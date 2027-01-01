@@ -15,6 +15,7 @@
 #include <format>
 #include <functional>
 #include <mutex>
+#include <ostream>
 #include <thread>
 
 using namespace gamut;

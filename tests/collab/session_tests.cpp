@@ -5,6 +5,7 @@
 #include "gamut/collab/session.hpp"
 
 #include <chrono>
+#include <ostream>
 #include <thread>
 #include <vector>
 

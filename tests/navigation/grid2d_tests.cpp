@@ -12,6 +12,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <ostream>
 #include <vector>
 
 // Sanitizer builds run this code several times slower, so timing budgets scale with them.

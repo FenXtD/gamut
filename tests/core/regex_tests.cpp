@@ -3,6 +3,7 @@
 #include "doctest.h"
 #include "gamut/core/regex.hpp"
 
+#include <ostream>
 #include <string>
 #include <vector>
 

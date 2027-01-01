@@ -10,6 +10,7 @@
 #include <cmath>
 #include <map>
 #include <numbers>
+#include <ostream>
 #include <string>
 
 using namespace gamut;

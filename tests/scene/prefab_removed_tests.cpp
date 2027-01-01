@@ -4,6 +4,7 @@
 #include "doctest.h"
 #include "gamut/scene/prefab.hpp"
 
+#include <ostream>
 #include <unordered_map>
 
 using namespace gamut;

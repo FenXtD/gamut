@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstdint>
+#include <ostream>
 #include <vector>
 
 // Sanitizer and Debug builds run far slower; their budget only guards against regressions in kind.

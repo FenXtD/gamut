@@ -7,6 +7,7 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <ostream>
 #include <set>
 #include <string_view>
 #include <vector>

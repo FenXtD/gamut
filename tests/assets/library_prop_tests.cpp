@@ -10,6 +10,7 @@
 #include "gamut/core/json.hpp"
 
 #include <cmath>
+#include <ostream>
 #include <set>
 #include <string>
 

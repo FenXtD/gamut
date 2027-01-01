@@ -2,6 +2,8 @@
 #include "doctest.h"
 #include "gamut/core/cli.hpp"
 
+#include <ostream> // doctest prints std::string_view through it (MSVC 14.52)
+
 using namespace gamut;
 
 TEST_CASE("cli: options, flags and positionals") {

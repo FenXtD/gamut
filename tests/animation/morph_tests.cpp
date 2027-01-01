@@ -7,6 +7,7 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::animation;

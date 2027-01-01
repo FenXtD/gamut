@@ -6,6 +6,7 @@
 #include "gamut/scene/scene.hpp"
 
 #include <algorithm>
+#include <ostream>
 #include <string>
 
 using namespace gamut;

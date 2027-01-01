@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <numeric>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::human;

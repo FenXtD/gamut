@@ -10,6 +10,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::tilemap;

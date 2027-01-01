@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::embody_test;

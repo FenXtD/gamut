@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <deque>
+#include <ostream>
 #include <set>
 #include <tuple>
 

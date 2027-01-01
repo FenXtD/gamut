@@ -13,6 +13,7 @@
 #include "stb_image.h"
 
 #include <filesystem>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::library;

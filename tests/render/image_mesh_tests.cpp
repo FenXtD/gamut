@@ -4,6 +4,7 @@
 #include "gamut/render/mesh.hpp"
 
 #include <cmath>
+#include <ostream>
 #include <string>
 #include <vector>
 

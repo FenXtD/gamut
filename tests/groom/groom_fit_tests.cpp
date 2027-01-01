@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <format>
+#include <ostream>
 #include <string>
 #include <vector>
 

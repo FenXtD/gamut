@@ -2,6 +2,7 @@
 #include "doctest.h"
 #include "gamut/core/log.hpp"
 
+#include <ostream>
 #include <thread>
 
 using namespace gamut;

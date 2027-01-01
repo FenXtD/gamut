@@ -7,6 +7,7 @@
 #include "gamut/core/fs.hpp"
 
 #include <filesystem>
+#include <ostream>
 
 #include <cmath>
 #include <span>

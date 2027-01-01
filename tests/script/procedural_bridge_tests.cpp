@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <ostream>
 
 using namespace gamut;
 using scene::Entity;

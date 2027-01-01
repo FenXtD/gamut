@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <ostream>
 #include <vector>
 
 using namespace gamut;

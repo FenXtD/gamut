@@ -9,6 +9,7 @@
 #include "gamut/render/virtual_geometry.hpp"
 
 #include <algorithm>
+#include <ostream>
 
 #include <filesystem>
 

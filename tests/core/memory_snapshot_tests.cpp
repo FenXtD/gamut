@@ -3,6 +3,8 @@
 #include "gamut/core/memory.hpp"
 #include "gamut/core/memory_snapshot.hpp"
 
+#include <ostream> // doctest prints std::string_view through it (MSVC 14.52)
+
 using namespace gamut;
 using namespace gamut::memory;
 

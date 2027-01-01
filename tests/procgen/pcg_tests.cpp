@@ -8,6 +8,7 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <ostream>
 
 using namespace gamut;
 using graph::GraphDomain;

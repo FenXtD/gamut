@@ -9,6 +9,7 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::animation;

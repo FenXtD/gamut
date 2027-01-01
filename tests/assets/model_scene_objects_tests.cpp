@@ -6,6 +6,7 @@
 #include "gamut/assets/instantiate.hpp"
 
 #include <cmath>
+#include <ostream>
 #include <span>
 
 using namespace gamut;

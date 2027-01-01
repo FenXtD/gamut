@@ -4,6 +4,7 @@
 #include <doctest.h>
 #include <algorithm>
 #include <cmath>
+#include <ostream>
 #include <string>
 #include <string_view>
 

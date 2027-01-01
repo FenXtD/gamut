@@ -10,6 +10,7 @@
 
 #include <cstdlib>
 #include <memory>
+#include <ostream>
 
 namespace gamut::test {
 

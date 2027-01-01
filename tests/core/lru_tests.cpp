@@ -4,6 +4,7 @@
 
 #include <doctest.h>
 
+#include <ostream>
 #include <unordered_map>
 
 using namespace gamut;

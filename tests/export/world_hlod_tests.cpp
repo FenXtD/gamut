@@ -9,6 +9,7 @@
 #include "gamut/world/world.hpp"
 
 #include <filesystem>
+#include <ostream>
 
 using namespace gamut;
 

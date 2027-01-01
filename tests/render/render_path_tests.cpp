@@ -4,6 +4,7 @@
 #include "gamut/render/scene_renderer.hpp"
 
 #include <limits>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::render;

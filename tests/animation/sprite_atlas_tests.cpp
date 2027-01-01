@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <format>
+#include <ostream>
 #include <random>
 
 using namespace gamut;

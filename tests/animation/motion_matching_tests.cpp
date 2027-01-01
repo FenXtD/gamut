@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <ostream>
 #include <random>
 #include <vector>
 

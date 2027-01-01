@@ -15,6 +15,7 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <ostream>
 #include <utility>
 #include <vector>
 

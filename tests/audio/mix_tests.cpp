@@ -3,6 +3,8 @@
 #include "doctest.h"
 #include "gamut/audio/mix.hpp"
 
+#include <ostream> // doctest prints std::string_view through it (MSVC 14.52)
+
 using namespace gamut;
 
 TEST_CASE("audio mix: default mix writes an empty object and reads back") {

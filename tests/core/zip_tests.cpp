@@ -3,6 +3,7 @@
 #include "doctest.h"
 #include "gamut/core/zip.hpp"
 
+#include <ostream>
 #include <string>
 
 using namespace gamut;

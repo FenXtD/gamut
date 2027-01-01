@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <ostream>
 #include <span>
 #include <string>
 #include <vector>

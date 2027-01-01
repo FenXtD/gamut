@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <ostream>
 
 using namespace gamut;
 

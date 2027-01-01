@@ -5,6 +5,7 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <ostream>
 #include <random>
 
 using namespace gamut::groom::fibre;

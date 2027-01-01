@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <ostream>
 
 using namespace gamut;
 namespace sfs = std::filesystem;

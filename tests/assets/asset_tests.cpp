@@ -6,6 +6,7 @@
 #include "gamut/render/environment_map.hpp"
 
 #include <cmath>
+#include <ostream>
 #include <thread>
 #include <filesystem>
 #include <format>

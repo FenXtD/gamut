@@ -7,6 +7,7 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <ostream>
 #include <stdexcept>
 #include <thread>
 

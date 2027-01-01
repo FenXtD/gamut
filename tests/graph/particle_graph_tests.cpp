@@ -5,6 +5,7 @@
 #include "doctest.h"
 
 #include <cmath>
+#include <ostream>
 #include <set>
 
 using namespace gamut;

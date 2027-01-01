@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::physics;

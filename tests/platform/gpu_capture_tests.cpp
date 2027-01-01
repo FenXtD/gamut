@@ -8,6 +8,7 @@
 #include "doctest.h"
 
 #include <filesystem>
+#include <ostream>
 #include <string>
 #include <vector>
 

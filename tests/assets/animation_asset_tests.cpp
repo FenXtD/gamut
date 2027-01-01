@@ -11,6 +11,7 @@
 #include <cmath>
 #include <filesystem>
 #include <numbers>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::assets;

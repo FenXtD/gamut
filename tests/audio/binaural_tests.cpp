@@ -12,6 +12,7 @@
 #include <cmath>
 #include <filesystem>
 #include <numbers>
+#include <ostream>
 #include <vector>
 
 using gamut::audio::detail::Binaural;

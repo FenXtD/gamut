@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <map>
 #include <numbers>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::ai;

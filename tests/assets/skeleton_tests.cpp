@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::assets;

@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <ostream>
 #include <vector>
 
 using namespace gamut;

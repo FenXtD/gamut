@@ -4,6 +4,7 @@
 
 #include "doctest.h"
 
+#include <ostream>
 #include <string>
 
 using namespace gamut;

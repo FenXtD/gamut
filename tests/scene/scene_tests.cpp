@@ -4,6 +4,7 @@
 #include "gamut/scene/scene.hpp"
 
 #include <filesystem>
+#include <ostream>
 #include <vector>
 
 using namespace gamut;

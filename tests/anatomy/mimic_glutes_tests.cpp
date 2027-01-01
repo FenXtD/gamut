@@ -7,6 +7,7 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <utility>

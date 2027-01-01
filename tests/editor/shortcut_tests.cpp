@@ -3,6 +3,8 @@
 #include "doctest.h"
 #include "gamut/editor/shortcuts.hpp"
 
+#include <ostream> // doctest prints std::string_view through it (MSVC 14.52)
+
 using namespace gamut;
 using namespace gamut::editor;
 

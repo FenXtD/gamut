@@ -56,6 +56,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <vector>

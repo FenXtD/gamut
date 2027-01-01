@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <ostream>
 
 namespace {
 constexpr std::size_t P = sizeof(void*);

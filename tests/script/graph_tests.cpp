@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <ostream>
 #include <set>
 #include <type_traits>
 #if !defined(_WIN32)

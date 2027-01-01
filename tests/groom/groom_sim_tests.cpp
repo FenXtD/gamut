@@ -6,6 +6,7 @@
 #include <doctest.h>
 
 #include <chrono>
+#include <ostream>
 #include <unordered_map>
 #include <cmath>
 #include <cstring>

@@ -5,6 +5,7 @@
 #include "gamut/render/light_clusters.hpp"
 
 #include <cmath>
+#include <ostream>
 #include <random>
 
 using namespace gamut;

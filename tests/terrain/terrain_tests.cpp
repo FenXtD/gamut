@@ -12,6 +12,7 @@
 #include <cmath>
 #include <memory>
 #include <filesystem>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::terrain;

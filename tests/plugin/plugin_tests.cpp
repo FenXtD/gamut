@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <ostream>
 
 using namespace gamut;
 namespace pl = gamut::plugin;

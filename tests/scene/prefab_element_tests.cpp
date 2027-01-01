@@ -4,6 +4,7 @@
 #include "gamut/scene/prefab.hpp"
 #include "gamut/scene/reflect.hpp"
 
+#include <ostream>
 #include <unordered_map>
 
 using namespace gamut;

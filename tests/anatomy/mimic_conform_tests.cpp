@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <ostream>
 #include <string>
 #include <vector>
 

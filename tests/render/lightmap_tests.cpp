@@ -3,6 +3,7 @@
 // direct-light tests against closed-form answers), contact darkening, colour bleeding, leak
 // rejection, thread-count independence and the .vlightmap file format.
 #include <algorithm>
+#include <ostream>
 #include "doctest.h"
 #include "gamut/core/jobs.hpp"
 #include "gamut/render/lightmap.hpp"

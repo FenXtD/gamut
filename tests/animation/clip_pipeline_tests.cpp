@@ -17,6 +17,7 @@
 #include <deque>
 #include <fstream>
 #include <map>
+#include <ostream>
 #include <set>
 #include <sstream>
 #include <string>

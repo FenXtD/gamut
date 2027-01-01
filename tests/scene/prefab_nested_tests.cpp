@@ -6,6 +6,7 @@
 #include "gamut/scene/prefab.hpp"
 
 #include <filesystem>
+#include <ostream>
 #include <unordered_map>
 
 using namespace gamut;

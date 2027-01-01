@@ -18,6 +18,7 @@
 #include <functional>
 #include <filesystem>
 #include <optional>
+#include <ostream>
 #include <set>
 
 using namespace gamut;

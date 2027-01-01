@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
+#include <ostream>
 #include <string_view>
 
 using namespace gamut;

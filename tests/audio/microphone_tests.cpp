@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <ostream>
 #include <thread>
 #include <numbers>
 #include <random>

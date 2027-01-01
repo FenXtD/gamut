@@ -3,6 +3,7 @@
 #include "gamut/core/fs.hpp"
 
 #include <filesystem>
+#include <ostream>
 #include <string>
 #include <vector>
 #if !defined(_WIN32)

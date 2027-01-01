@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <ostream>
 #include <string>
 
 using namespace gamut;

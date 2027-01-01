@@ -11,6 +11,7 @@
 #include <chrono>
 #include <filesystem>
 #include <limits>
+#include <ostream>
 #include <random>
 #include <thread>
 #include <set>

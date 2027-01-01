@@ -18,6 +18,7 @@
 #include <format>
 #include <memory>
 #include <numbers>
+#include <ostream>
 #include <span>
 #include <string>
 #include <vector>

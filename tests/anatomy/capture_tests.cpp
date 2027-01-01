@@ -15,6 +15,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <ostream>
 #include <span>
 #include <string>
 #include <vector>

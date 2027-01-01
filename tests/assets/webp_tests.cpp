@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <ostream>
 #include <string>
 #include <vector>
 

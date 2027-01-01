@@ -3,6 +3,7 @@
 #include "gamut/core/math.hpp"
 
 #include <limits>
+#include <ostream>
 
 using namespace gamut::math;
 

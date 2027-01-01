@@ -2,6 +2,7 @@
 // Pose edits (ADR-0772): a preset, then turns, then two-bone reaches.
 #include "gamut/anatomy/mimic.hpp"
 #include <doctest.h>
+#include <ostream>
 #include <string>
 
 using namespace gamut;

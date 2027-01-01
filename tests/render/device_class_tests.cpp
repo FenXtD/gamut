@@ -2,6 +2,8 @@
 #include "doctest.h"
 #include "gamut/render/device_class.hpp"
 
+#include <ostream> // doctest prints std::string_view through it (MSVC 14.52)
+
 using namespace gamut::render;
 
 namespace {

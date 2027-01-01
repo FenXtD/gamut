@@ -8,6 +8,7 @@
 
 #include <cstring>
 #include <format>
+#include <ostream>
 #include <string>
 #include <vector>
 

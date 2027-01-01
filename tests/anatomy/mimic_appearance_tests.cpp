@@ -3,6 +3,7 @@
 #include <doctest.h>
 #include <algorithm>
 #include <cmath>
+#include <ostream>
 #include <string>
 
 using namespace gamut::anatomy;

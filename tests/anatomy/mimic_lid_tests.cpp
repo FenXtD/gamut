@@ -9,6 +9,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstddef>
+#include <ostream>
 #include <vector>
 
 using namespace gamut;

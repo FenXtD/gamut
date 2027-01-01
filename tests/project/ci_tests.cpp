@@ -7,6 +7,7 @@
 #include "gamut/project/vcs.hpp"
 
 #include <filesystem>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::project;

@@ -8,6 +8,7 @@
 #include "gamut/assets/importers.hpp"
 #include "gamut/project/characters.hpp"
 
+#include <ostream>
 #include <string>
 #include <vector>
 

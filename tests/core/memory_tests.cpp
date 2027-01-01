@@ -3,6 +3,7 @@
 #include "gamut/core/memory.hpp"
 
 #include <cstdint>
+#include <ostream>
 #include <set>
 
 using namespace gamut::memory;

@@ -2,6 +2,7 @@
 #include "doctest.h"
 #include "gamut/render/temporal.hpp"
 #include <limits>
+#include <ostream>
 #include "gamut/render/scene_renderer.hpp"
 
 #include <cmath>

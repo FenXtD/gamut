@@ -5,6 +5,7 @@
 #include "gamut/render/environment_map.hpp"
 
 #include <chrono>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::render;

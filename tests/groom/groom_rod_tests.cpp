@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <ostream>
 #include <unordered_map>
 #include <cmath>
 #include <numbers>

@@ -18,6 +18,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <ostream>
 #include <tuple>
 #include <set>
 #include <string>

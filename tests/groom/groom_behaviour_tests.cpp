@@ -8,6 +8,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <ostream>
 #include <vector>
 
 using namespace gamut;

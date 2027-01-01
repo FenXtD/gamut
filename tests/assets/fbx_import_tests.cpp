@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::assets;

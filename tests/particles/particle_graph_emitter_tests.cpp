@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::particles;

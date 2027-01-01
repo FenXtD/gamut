@@ -2,6 +2,7 @@
 #include "doctest.h"
 #include "gamut/core/engine_clock.hpp"
 
+#include <ostream>
 #include <stdexcept>
 
 using gamut::core::EngineClock;

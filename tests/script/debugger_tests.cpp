@@ -10,6 +10,7 @@
 
 #include <deque>
 #include <filesystem>
+#include <ostream>
 #include <thread>
 #include <vector>
 

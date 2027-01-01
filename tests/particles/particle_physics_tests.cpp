@@ -8,6 +8,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <ostream>
 
 using namespace gamut;
 using math::Vec3;

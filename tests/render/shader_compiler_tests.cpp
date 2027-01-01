@@ -13,6 +13,7 @@
 #include <format>
 #include <map>
 #include <cstdint>
+#include <ostream>
 #include <span>
 #include <cstdlib>
 #include <filesystem>

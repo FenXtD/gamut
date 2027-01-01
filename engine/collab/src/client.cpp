@@ -268,14 +268,18 @@ struct Client::Impl {
             const UserId who = r.u16();
             Presence p;
             ok = read_presence(r, p) && r.done();
-            for (auto& u : users)
-                if (ok && u.id == who) u.presence = std::move(p);
+            if (ok)
+                for (auto& u : users)
+                    if (u.id == who) {
+                        u.presence = std::move(p);
+                        break; // user ids are unique
+                    }
             break;
         }
         case Msg::Refuse:
         case Msg::Bye: {
             std::string reason;
-            ok = decode_string(r, reason, 512);
+            (void)decode_string(r, reason, 512); // a malformed reason still closes
             close(reason.empty() ? std::string("the host closed the connection") : reason);
             return;
         }

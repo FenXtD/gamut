@@ -3,6 +3,8 @@
 #include "doctest.h"
 #include "gamut/core/migration.hpp"
 
+#include <ostream> // doctest prints std::string_view through it (MSVC 14.52)
+
 using namespace gamut;
 using json::Value;
 

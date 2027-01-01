@@ -8,6 +8,7 @@
 #include "gamut/library/library.hpp"
 
 #include <algorithm>
+#include <ostream>
 
 using namespace gamut;
 using namespace gamut::library;

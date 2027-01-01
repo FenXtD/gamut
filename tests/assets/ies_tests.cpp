@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <limits>
+#include <ostream>
 #include <string>
 
 using namespace gamut;

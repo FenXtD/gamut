@@ -2,6 +2,8 @@
 #include "doctest.h"
 #include "gamut/core/process.hpp"
 
+#include <ostream> // doctest prints std::string_view through it (MSVC 14.52)
+
 using namespace gamut;
 
 #if !defined(_WIN32)

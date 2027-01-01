@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <ostream>
 #include <string>
 
 using namespace gamut;
