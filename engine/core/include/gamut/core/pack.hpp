@@ -133,6 +133,11 @@ public:
     [[nodiscard]] const EntryInfo* find(std::string_view path) const;
     // Thread-safe: each read uses its own file handle, so readers do not serialize.
     [[nodiscard]] Result<std::vector<std::uint8_t>> read(std::string_view path, std::uint64_t max_bytes = 1ull << 32) const;
+    // As read(), but delta entries decode against `delta_base` instead of the pack given to
+    // set_delta_base(), for callers that hold the base by reference (write_layer reading an
+    // earlier patch in a chain, ADR-2516). The caller checks that it is the right pack.
+    [[nodiscard]] Result<std::vector<std::uint8_t>> read_over(std::string_view path, const Pack& delta_base,
+                                                              std::uint64_t max_bytes = 1ull << 32) const;
     // Sorted entry paths, optionally restricted to those under `prefix` ("dir" matches "dir/...").
     [[nodiscard]] std::vector<std::string> list(std::string_view prefix = {}) const;
     [[nodiscard]] const std::vector<EntryInfo>& entries() const noexcept { return entries_; }
@@ -151,6 +156,7 @@ public:
 
 private:
     Pack() = default;
+    [[nodiscard]] Result<std::vector<std::uint8_t>> read_impl(std::string_view path, const Pack* delta_base, std::uint64_t max_bytes) const;
     fs::Path path_;
     std::uint64_t file_size_{0};
     std::uint32_t version_{0};

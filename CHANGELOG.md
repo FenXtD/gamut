@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Export: building a patch over a chain that already holds a delta patch no longer fails with "is a delta against the game pack it was made from, which is not loaded". The new layer reads each earlier file through the pack it was a delta against (`Pack::read_over`) before comparing bytes (ADR-2516).
 - Studio: applying texture import settings (the Import Settings dialog and Assets > Apply Defaults to Assets Here) no longer freezes the window while the texture is compressed and its mipmaps are built. The re-import runs on the background import queue, where it can be cancelled, and a failed import puts the previous settings back (ADR-2523).
 - Scripting: `gamut.d.luau` declares `input.mouse_position()` and `input.mouse_delta()` as returning a vector, which is what they always returned, so `input.mouse_delta().x` no longer shows a type error in luau-lsp. A new `luau-types` CI job type-checks every demo project script against the definitions with a pinned luau-lsp (`tools/ci/luau_types.sh`). `docs/SCRIPT_API.md` now gives a command-line check that works: `luau-analyze` cannot load definition files (ADR-2522).
 - Groom: importing an Alembic file whose strands are rooted far from every guide no longer stalls. The nearest-guide search switches to testing every guide once that is cheaper, so a damaged 25 KB file that took 20 s imports in 4 ms, and a strand can no longer be bound to the same guide twice (ADR-2521).

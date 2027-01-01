@@ -488,6 +488,14 @@ const EntryInfo* Pack::find(std::string_view path) const {
 bool Pack::contains(std::string_view path) const { return find(path) != nullptr; }
 
 Result<std::vector<std::uint8_t>> Pack::read(std::string_view path, std::uint64_t max_bytes) const {
+    return read_impl(path, delta_base_.get(), max_bytes);
+}
+
+Result<std::vector<std::uint8_t>> Pack::read_over(std::string_view path, const Pack& delta_base, std::uint64_t max_bytes) const {
+    return read_impl(path, &delta_base, max_bytes);
+}
+
+Result<std::vector<std::uint8_t>> Pack::read_impl(std::string_view path, const Pack* delta_base, std::uint64_t max_bytes) const {
     GAMUT_PROFILE_SCOPE("pack.read");
     const EntryInfo* e = find(path);
     if (!e) return make_error(ErrorCode::NotFound, std::format("'{}' not in pack '{}'", path, path_.string()));
@@ -508,10 +516,10 @@ Result<std::vector<std::uint8_t>> Pack::read(std::string_view path, std::uint64_
     if (e->codec == Codec::Stored) return data;
     std::vector<std::uint8_t> prefix;
     if (e->codec == Codec::ZstdDelta) {
-        if (!delta_base_)
+        if (!delta_base)
             return make_error(ErrorCode::NotFound, std::format("'{}' in pack '{}' is a delta against the game pack it was made from, which is not loaded",
                                                                path, path_.string()));
-        auto old = delta_base_->read(path, max_bytes);
+        auto old = delta_base->read(path, max_bytes);
         if (!old) return make_error(old.error().code, std::format("'{}' in pack '{}' is a delta whose base entry cannot be read: {}", path, path_.string(), old.error().message));
         prefix = std::move(old).value();
     }
@@ -661,7 +669,8 @@ Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind k
         if (old) {
             bool same = old->size == e.size;
             if (same && !(old->codec == e.codec && old->digest == e.digest && old->hash == e.hash)) {
-                auto before = from->read(e.path);
+                // An earlier patch's changed entries may be deltas against the game pack (ADR-2507).
+                auto before = from == &base ? base.read(e.path) : from->read_over(e.path, base);
                 if (!before) return std::move(before).error();
                 same = *before == *bytes;
             }
