@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Curve assets (ADR-1158): JSON channels of keys, sampled with Hermite segments and wrapping.
 #include "gamut/gameplay/curve.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include "gamut/core/json.hpp"
 
@@ -304,7 +305,7 @@ std::string_view trim(std::string_view t) noexcept {
 std::optional<double> whole_number(std::string_view t) noexcept {
     if (!t.empty() && t.front() == '+') t.remove_prefix(1);
     double d = 0;
-    const auto [end, ec] = std::from_chars(t.data(), t.data() + t.size(), d);
+    const auto [end, ec] = gamut::from_chars_double(t.data(), t.data() + t.size(), d);
     if (ec != std::errc{} || end != t.data() + t.size() || !std::isfinite(d)) return std::nullopt;
     return d;
 }

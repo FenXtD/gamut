@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Expression: emotions, idle face motion and reactions (ADR-0364). See expression.hpp.
 #include "gamut/animation/expression.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include "gamut/animation/animation.hpp"
 #include "gamut/animation/eyes.hpp"
@@ -462,7 +463,7 @@ std::vector<EmotionWeight> parse_emotion(std::string_view text) {
             const char* b = text.data() + i;
             const char* e = text.data() + text.size();
             float v = 1.0f;
-            const auto [p, ec] = std::from_chars(b, e, v);
+            const auto [p, ec] = gamut::from_chars_float(b, e, v);
             if (ec == std::errc{}) {
                 w = std::isfinite(v) ? std::clamp(v, 0.0f, 2.0f) : 1.0f;
                 i = static_cast<std::size_t>(p - text.data());

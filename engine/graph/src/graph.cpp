@@ -2,6 +2,7 @@
 // Visual scripting graphs: node library, deterministic serialization, validation and the
 // compiler to Luau (ADR-0058).
 #include "gamut/graph/graph.hpp"
+#include "gamut/core/charconv.hpp"
 #include "gamut/graph/material_graph.hpp"
 #include "gamut/graph/procedural_graph.hpp"
 #include "gamut/graph/particle_graph.hpp"
@@ -772,7 +773,7 @@ std::vector<ExprToken> lex_expression(std::string_view t, std::string& error) {
                 while (j < t.size() && std::isdigit(static_cast<unsigned char>(t[j]))) ++j;
             }
             double v = 0;
-            const auto [ptr, ec] = std::from_chars(t.data() + i, t.data() + j, v);
+            const auto [ptr, ec] = gamut::from_chars_double(t.data() + i, t.data() + j, v);
             if (ec != std::errc{} || ptr != t.data() + j) {
                 error = std::format("'{}' is not a number", t.substr(i, j - i));
                 return {};

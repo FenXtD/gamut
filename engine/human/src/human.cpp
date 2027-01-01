@@ -4,6 +4,7 @@
 // each macro slider is split into weights over its breakpoints and the universal and race targets
 // are weighted by the product of their axes.
 #include "gamut/human/human.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include "gamut/core/json.hpp"
 
@@ -47,8 +48,7 @@ std::size_t split(std::string_view line, std::string_view* out, std::size_t n) {
 }
 
 bool parse_float(std::string_view s, float& out) {
-    // std::from_chars for float is available in GCC 11+, Clang 17+ (libc++) and MSVC.
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    const auto r = gamut::from_chars_float(s.data(), s.data() + s.size(), out);
     return r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(out);
 }
 

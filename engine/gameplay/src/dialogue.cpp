@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Dialogue screenplay compiler, expression evaluator and runner (ADR-0350).
 #include "gamut/gameplay/dialogue.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -230,7 +231,7 @@ struct ExprCompiler {
         }
         if ((c >= '0' && c <= '9') || c == '.') {
             double d = 0;
-            const auto r = std::from_chars(src.data() + pos, src.data() + src.size(), d);
+            const auto r = gamut::from_chars_double(src.data() + pos, src.data() + src.size(), d);
             if (r.ec != std::errc{}) {
                 fail("bad number");
                 return leaf({});
@@ -283,7 +284,7 @@ double num(const DialogueValue& v) {
     if (v.is_string()) {
         double d = 0;
         const std::string& s = v.as_string();
-        std::from_chars(s.data(), s.data() + s.size(), d);
+        (void)gamut::from_chars_double(s.data(), s.data() + s.size(), d);
         return d;
     }
     return 0.0;
@@ -476,7 +477,7 @@ struct Compiler {
             fail("only <<set>> and <<event>> can follow a choice");
         } else if (name == "wait") {
             double s = 0;
-            const auto r = std::from_chars(rest.data(), rest.data() + rest.size(), s);
+            const auto r = gamut::from_chars_double(rest.data(), rest.data() + rest.size(), s);
             if (r.ec != std::errc{} || s < 0) {
                 fail("<<wait>> needs seconds");
                 return;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // UI style sheets (ADR-2513): parsing, selector matching, cascade and the asset loader.
 #include "gamut/gameui/style.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include "gamut/core/fs.hpp"
 #include "gamut/scene/reflect.hpp"
@@ -67,7 +68,7 @@ bool parse_float(std::string_view s, float& out) {
     s = trim(s);
     if (s.size() > 2 && s.substr(s.size() - 2) == "px") s.remove_suffix(2);
     if (!s.empty() && s.front() == '+') s.remove_prefix(1);
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    const auto r = gamut::from_chars_float(s.data(), s.data() + s.size(), out);
     return r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(out);
 }
 

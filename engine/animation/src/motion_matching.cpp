@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Motion matching: pose database, search and the per-character runtime (ADR-0366).
 #include "gamut/animation/motion_matching.hpp"
+#include "gamut/core/charconv.hpp"
 #include "motion_matching_run.hpp"
 #include "gamut/animation/spring.hpp"
 #include "gamut/scene/reflect.hpp"
@@ -661,7 +662,7 @@ std::vector<std::uint8_t> motion_tag_filter(const MotionDatabase& db, const Anim
             const auto number = [](std::string_view v, float& out) {
                 v = trim_view(v);
                 if (v.empty()) return true;
-                const auto r = std::from_chars(v.data(), v.data() + v.size(), out);
+                const auto r = gamut::from_chars_float(v.data(), v.data() + v.size(), out);
                 return r.ec == std::errc{} && r.ptr == v.data() + v.size();
             };
             float lo = p.from, hi = p.to;

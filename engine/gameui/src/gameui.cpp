@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/gameui/gameui.hpp"
+#include "gamut/core/charconv.hpp"
 #include "gamut/gameui/accessibility.hpp"
 #include "gamut/gameui/localization.hpp"
 #include "gamut/gameui/style.hpp"
@@ -1386,7 +1387,7 @@ bool size_scale(std::string_view v, float base, float enclosing, float& out) {
     if (!percent && (v.front() == '+' || v.front() == '-')) relative = true;
     if (v.size() > 1 && v.front() == '+') v.remove_prefix(1); // from_chars takes no plus sign
     float n = 0;
-    const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), n, std::chars_format::fixed);
+    const auto [end, ec] = gamut::from_chars_float_fixed(v.data(), v.data() + v.size(), n);
     if (ec != std::errc{} || end != v.data() + v.size() || !std::isfinite(n)) return false;
     const float scale = percent ? n / 100.0f : relative ? enclosing + n / base : n / base;
     if (!(scale > 0)) return false;

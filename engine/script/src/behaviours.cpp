@@ -7,6 +7,7 @@
 #include "script_internal.hpp"
 
 #include "gamut/animation/animation.hpp"
+#include "gamut/core/charconv.hpp"
 #include "gamut/animation/body_shape.hpp"
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/gameplay/gameplay.hpp"
@@ -2923,7 +2924,7 @@ void conversations(ScriptHost::Impl& h, Scene& s, TagCache& tags, float dt, bool
                 float duration = 0;
                 if (const std::string_view d = line.tag("duration"); !d.empty()) {
                     double v = 0;
-                    if (std::from_chars(d.data(), d.data() + d.size(), v).ec == std::errc{}) duration = static_cast<float>(v);
+                    if (gamut::from_chars_double(d.data(), d.data() + d.size(), v).ec == std::errc{}) duration = static_cast<float>(v);
                 }
                 const std::string_view voice = line.tag("voice");
                 const animation::VoiceEnvelope* env =

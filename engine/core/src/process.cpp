@@ -22,6 +22,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #endif
 
 namespace gamut::process {
@@ -379,8 +382,8 @@ Result<std::unique_ptr<ChildProcess>> ChildProcess::spawn(const LaunchOptions& o
     posix_spawn_file_actions_addclose(&fa, out_pipe[1]);
 #if defined(__GLIBC__) && ((__GLIBC__ > 2) || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
     if (!o.working_directory.empty()) posix_spawn_file_actions_addchdir_np(&fa, o.working_directory.c_str());
-#elif defined(__APPLE__)
-    // Available since macOS 10.15; newer SDKs mark the _np name deprecated in favour of
+#elif defined(__APPLE__) && !TARGET_OS_IPHONE
+    // Available since macOS 10.15 (not on iOS, where apps cannot start programs anyway); newer SDKs mark the _np name deprecated in favour of
     // posix_spawn_file_actions_addchdir, which older deployment targets do not have.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -424,7 +427,7 @@ Status launch_detached(const LaunchOptions& o) {
     // never through shell parsing.
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-#if (defined(__GLIBC__) && ((__GLIBC__ > 2) || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))) || defined(__APPLE__)
+#if (defined(__GLIBC__) && ((__GLIBC__ > 2) || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))) || (defined(__APPLE__) && !TARGET_OS_IPHONE)
 #if defined(__APPLE__)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"

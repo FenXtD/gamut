@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/render/scene_renderer.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -80,7 +81,7 @@ bool parse_value(std::string_view text, std::size_t n, math::Vec4& out) {
         v = trim(v);
         if (!v.empty() && v.front() == '+') v.remove_prefix(1);
         if (!v.empty() && (v.back() == 'f' || v.back() == 'F')) v.remove_suffix(1);
-        const auto r = std::from_chars(v.data(), v.data() + v.size(), f);
+        const auto r = gamut::from_chars_float(v.data(), v.data() + v.size(), f);
         return !v.empty() && r.ec == std::errc{} && r.ptr == v.data() + v.size();
     };
     text = trim(text);

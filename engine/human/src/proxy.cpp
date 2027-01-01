@@ -3,6 +3,7 @@
 // (ADR-0425). The format is MakeHuman's: header keys, then a `verts 0` block of either
 // "i j k wi wj wk dx dy dz" (triangle binding) or a single base vertex index per line.
 #include "gamut/human/human.hpp"
+#include "gamut/core/charconv.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -28,11 +29,11 @@ std::vector<std::string_view> tokens(std::string_view line) {
 }
 
 bool to_u32(std::string_view s, std::uint32_t& v) {
-    return std::from_chars(s.data(), s.data() + s.size(), v).ec == std::errc{} && !s.empty();
+    return gamut::from_chars_float(s.data(), s.data() + s.size(), v).ec == std::errc{} && !s.empty();
 }
 
 bool to_f(std::string_view s, float& v) {
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    const auto r = gamut::from_chars_float(s.data(), s.data() + s.size(), v);
     return r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(v);
 }
 
