@@ -213,6 +213,7 @@ bool edit_literal(const char* label, PinType type, json::Value& v) {
         }
         return false;
     }
+    case PinType::Points: return false; // procedural point sets are only ever linked (ADR-2501)
     case PinType::Any: {
         // Numbers stay numbers, anything else is text.
         std::string s = v.is_number() ? std::format("{:g}", v.as_number()) : v.as_string_or(short_literal(v));

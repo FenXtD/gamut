@@ -887,15 +887,15 @@ Result<pack::LayerStats> write_game_layer(const pack::Pack& base, const pack::Pa
         };
         auto before = load(base);
         if (!before) return std::move(before).error();
-        auto after = load(target);
-        if (!after) return std::move(after).error();
+        auto after_index = load(target);
+        if (!after_index) return std::move(after_index).error();
         std::set<std::string> known;
         for (const json::Value& a : (*before)["assets"].as_array()) known.insert(a["uuid"].as_string_or(""));
         json::Value added = json::Value::array();
-        for (const json::Value& a : (*after)["assets"].as_array())
+        for (const json::Value& a : (*after_index)["assets"].as_array())
             if (!known.contains(a["uuid"].as_string_or(""))) added.push(a);
         std::set<std::string> still;
-        for (const json::Value& a : (*after)["assets"].as_array()) still.insert(a["uuid"].as_string_or(""));
+        for (const json::Value& a : (*after_index)["assets"].as_array()) still.insert(a["uuid"].as_string_or(""));
         for (const std::string& u : known)
             if (!still.contains(u)) return make_error(ErrorCode::InvalidArgument, std::format("DLC cannot remove asset {} from the game; make a patch", u));
         json::Value doc = json::Value::object();

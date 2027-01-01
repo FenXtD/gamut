@@ -446,7 +446,7 @@ Result<Project> Project::create(const fs::Path& directory, std::string_view name
     GAMUT_TRY_STATUS(starter.save_file(*scene_path));
     GAMUT_TRY_STATUS(fs::write_text_atomic(p.root_ / ".gitignore", kGitIgnore));
     if (auto attributes = ensure_gitattributes(p.root_); !attributes) return std::move(attributes).error(); // ADR-0578
-    GAMUT_TRY_STATUS(fs::write_text_atomic(p.root_ / "README.md", readme(name, it->display_name)));
+    GAMUT_TRY_STATUS(fs::write_text_atomic(p.root_ / "README.md", readme(name, find_template(template_id)->display_name)));
     GAMUT_TRY_STATUS(write_script_editor_support(p.root_));
     GAMUT_TRY_STATUS(p.save());
     return p;

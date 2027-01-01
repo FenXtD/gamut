@@ -560,8 +560,8 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     // ProceduralGraph components place their points on the scene's terrain (ADR-2501).
     procgen::ProceduralGraphSettings pcg_settings;
     pcg_settings.loader = procgen::procedural_graph_directory_loader((*db)->assets_dir());
-    pcg_settings.resolve = [assets = db->get()](std::string_view path) {
-        const assets::AssetRecord* rec = assets->find_path(path);
+    pcg_settings.resolve = [assets = db->get()](std::string_view asset_path) {
+        const assets::AssetRecord* rec = assets->find_path(asset_path);
         return rec ? rec->uuid : Uuid{};
     };
     pcg_settings.prefabs = [assets = db->get()](const Uuid& asset) -> Result<scene::Prefab> {

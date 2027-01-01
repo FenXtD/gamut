@@ -1029,7 +1029,7 @@ private:
                 b = sp->points[(seg + 1) % sp->points.size()];
                 seg_len = math::length(b - a);
             }
-            const float f = seg_len > 0.0 ? static_cast<float>(math::clamp((at - seg_start) / seg_len, 0.0, 1.0)) : 0.0f;
+            const float f = seg_len > 0.0 ? static_cast<float>(std::clamp((at - seg_start) / seg_len, 0.0, 1.0)) : 0.0f;
             const Vec3 pos = a + (b - a) * f;
             Vec3 dir{b.x - a.x, 0.0f, b.z - a.z};
             if (math::length(dir) < 1e-6f) dir = {0.0f, 0.0f, -1.0f};
