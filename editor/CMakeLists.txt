@@ -10,6 +10,7 @@ add_library(gamut_editor_core STATIC
     src/editor.cpp
     src/panels.cpp
     src/network_panel.cpp
+    src/collab_panel.cpp
     src/profiler_panel.cpp
     src/remote_inspector.cpp
     src/command_palette.cpp
@@ -169,7 +170,7 @@ target_link_libraries(gamut_text_edit PUBLIC gamut_imgui)
 set_target_properties(gamut_text_edit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(gamut_editor_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(gamut_editor_core PRIVATE gamut_text_edit)
-target_link_libraries(gamut_editor_core PUBLIC GAMUT::Scene GAMUT::Project GAMUT::Runtime GAMUT::Ui GAMUT::Gameplay GAMUT::Player GAMUT::Script GAMUT::Physics GAMUT::Audio GAMUT::Net GAMUT::Tilemap GAMUT::Library GAMUT::Anatomy)
+target_link_libraries(gamut_editor_core PUBLIC GAMUT::Scene GAMUT::Project GAMUT::Runtime GAMUT::Ui GAMUT::Gameplay GAMUT::Player GAMUT::Script GAMUT::Physics GAMUT::Audio GAMUT::Net GAMUT::Collab GAMUT::Tilemap GAMUT::Library GAMUT::Anatomy)
 gamut_configure_target(gamut_editor_core)
 # Nearly every Studio file includes editor.hpp, and parsing it (the Editor class instantiates
 # hundreds of member templates) is most of each file's compile time. Precompiling it once per

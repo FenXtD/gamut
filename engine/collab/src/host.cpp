@@ -70,6 +70,10 @@ struct Host::Impl {
     std::unordered_map<Uuid, std::unordered_map<std::string, UserId>, UuidHash> writers;
     std::unordered_map<Uuid, UserId, UuidHash> entity_writer;
     double now{0.0};
+    // The first update's time is this object's time zero, so callers can pass any clock (seconds
+    // since boot, since the program started, ...): work done before it, such as the join's
+    // connect, is stamped 0 and must not look seconds old.
+    double origin{-1.0};
     double last_presence{-1e9};
     UserId next_user{kHostUser + 1};
 
@@ -438,7 +442,8 @@ struct Host::Impl {
     }
 
     void update(double t) {
-        now = std::max(now, t);
+        if (origin < 0.0) origin = t;
+        now = std::max(now, t - origin);
         std::vector<net::TransportEvent> evs;
         transport->poll(now, evs);
         for (auto& ev : evs) {

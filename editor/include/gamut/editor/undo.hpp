@@ -37,7 +37,14 @@ struct SceneCommand {
 
 class UndoStack {
 public:
+    // Told about every change of the scene the stack makes or records: push (before -> after),
+    // amend_last_after (the previous after -> the new one), undo (after -> before) and redo
+    // (before -> after). Collaboration sessions send these to the other participants (ADR-2607).
+    using Observer = std::function<void(const std::string& label, const std::vector<EntityState>& from,
+                                        const std::vector<EntityState>& to)>;
+
     explicit UndoStack(std::size_t limit = 256) : limit_(limit) {}
+    void set_observer(Observer observer) { observer_ = std::move(observer); }
     // Records an already-applied command.
     void push(SceneCommand command);
     // Replaces the newest applied command's after-states (an edit adjusted right after it was
@@ -69,6 +76,7 @@ private:
     std::size_t limit_;
     std::uint64_t next_id_{1};
     std::int64_t saved_{0};
+    Observer observer_;
 };
 
 } // namespace gamut::editor

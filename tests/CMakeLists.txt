@@ -377,6 +377,7 @@ gamut_add_test(gamut_editor_tests
         editor/studio_ux_tests.cpp
         editor/studio_ux_b_tests.cpp
         editor/studio_ux_c_tests.cpp
+        editor/collab_studio_tests.cpp
         editor/studio2_tests.cpp
         editor/studio3_tests.cpp
         editor/asset_store_tests.cpp

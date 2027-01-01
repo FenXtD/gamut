@@ -31,6 +31,7 @@
 #include "gamut/gameplay/framework.hpp"
 #include "gamut/embody/embody.hpp"
 #include "gamut/navigation/navigation.hpp"
+#include "gamut/collab/session.hpp"
 #include "gamut/net/net.hpp"
 #include "gamut/net/profile_link.hpp"
 #include "gamut/particles/particles.hpp"
@@ -850,6 +851,28 @@ public:
     [[nodiscard]] bool open_scene_pending() const noexcept { return pending_action_ == Pending::OpenScene; }
     [[nodiscard]] Status open_scene(std::string_view relative_path);
     [[nodiscard]] Status save_scene();
+    // ---- collaboration (ADR-2607): edit this scene together with others, live ----
+    // Shares the open scene: the invite (collab_invite(), also copied to the clipboard) is all
+    // a teammate needs. Every edit anyone makes from then on reaches everyone.
+    [[nodiscard]] Status collab_share();
+    // Joins a shared scene from an invite; the open scene is replaced by the host's (save it
+    // first: joining refuses while it has unsaved changes unless `discard_unsaved`).
+    [[nodiscard]] Status collab_join(std::string_view invite, bool discard_unsaved = false);
+    // Stops sharing (everyone is told) or leaves; the scene stays open as it is.
+    void collab_leave();
+    [[nodiscard]] collab::Session* collab_session() noexcept { return collab_.get(); }
+    [[nodiscard]] bool in_collab_session() const noexcept { return collab_ != nullptr; }
+    [[nodiscard]] std::string collab_invite() const { return collab_ && collab_->is_host() ? collab_->invite() : std::string(); }
+    // The name others see (defaults to the computer's user name).
+    void set_collab_name(std::string name);
+    [[nodiscard]] const std::string& collab_name() const noexcept { return collab_name_; }
+    void set_show_collaboration(bool show) noexcept { show_collab_ = show; }
+    [[nodiscard]] bool show_collaboration() const noexcept { return show_collab_; }
+    // Sends and receives session traffic and applies others' edits; frame() calls it, headless
+    // tests may call it between frames.
+    void update_collab();
+    // Recent session activity, newest last ("Ana: Move Crate", "Ben joined").
+    [[nodiscard]] const std::vector<std::string>& collab_activity() const noexcept { return collab_log_; }
     [[nodiscard]] Status save_scene_as(std::string_view relative_path);
     void new_scene();
     [[nodiscard]] const std::string& scene_path() const noexcept { return scene_path_; }
@@ -4019,6 +4042,21 @@ private:
     std::unique_ptr<scene::Scene> play_scene_;
     std::string scene_path_;
     UndoStack undo_;
+    // Collaboration (ADR-2607). Declared after scene_ so the session goes first.
+    std::unique_ptr<collab::Session> collab_;
+    scene::Scene* collab_scene_{nullptr}; // the shared document (scene_ unless in prefab mode)
+    std::string collab_name_;
+    std::string collab_join_text_;
+    std::string collab_error_;
+    std::vector<std::string> collab_log_;
+    bool show_collab_{false};
+    bool collab_view_only_told_{false};
+    double collab_held_since_{-1.0};
+    std::chrono::steady_clock::time_point collab_epoch_{std::chrono::steady_clock::now()};
+    void collab_observe(const std::string& label, const std::vector<EntityState>& from, const std::vector<EntityState>& to);
+    void collab_note(std::string line);
+    void draw_collaboration();
+    void draw_collab_toolbar();
     // Prefab mode (ADR-0577): the scene set aside while a prefab is open on its own.
     struct PrefabStage {
         Uuid asset;

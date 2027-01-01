@@ -148,6 +148,7 @@ Editor::Editor(render::GpuContext& gpu, ui::UiContext& ui, platform::Platform* p
     : gpu_(gpu), ui_(ui), platform_(platform), window_(window) {}
 
 Editor::~Editor() {
+    collab_.reset(); // tells the others before the scene goes (ADR-2607)
     finish_startup(); // a normal quit is a finished start
     save_project_workspace(); // ADR-1211
     save_notification_history(); // ADR-1522
@@ -622,6 +623,7 @@ std::size_t Editor::apply_asset_changes(const runtime::HotReloadReport& changes)
 // ---- scenes ------------------------------------------------------------------------------------
 
 void Editor::set_scene(std::unique_ptr<Scene> s, std::string path) {
+    collab_leave(); // the shared scene is going away (ADR-2607)
     stop();
     prefab_stage_.reset(); // a scene replaced wholesale (recovery, project close) ends prefab mode
     prefab_close_prompt_ = false;

@@ -672,6 +672,7 @@ void Editor::frame(float dt) {
     // call (ADR-0106): draw the Studio, but advance nothing that the stopped game uses.
     const bool stopped = debug_stopped();
     run_pending_component_ops();
+    if (!stopped) update_collab(); // ADR-2607: others' edits and presence
     update_startup();
     update_profiler();
     if (play_state_ == PlayState::Editing && !stopped) update_autosave(dt);
@@ -829,6 +830,7 @@ void Editor::draw_workspace(float) {
     draw_problems();
     draw_input_actions();
     draw_network();
+    draw_collaboration();
     draw_profiler();
     draw_command_palette();
     draw_material_editor();
@@ -937,6 +939,12 @@ void Editor::draw_menu_bar() {
             if (auto st = project_->save(); !st.ok()) notify(st.error().message, true);
             else notify("Startup scene: " + scene_path_);
         }
+        ImGui::Separator();
+        // Collaboration (ADR-2607)
+        if (ImGui::MenuItem(collab_ ? "Collaboration..." : "Share Scene...", nullptr, false, project_.has_value())) show_collab_ = true;
+        kit::tooltip("Work on this scene together with others, live");
+        if (ImGui::MenuItem("Join Session...", nullptr, false, editing && project_.has_value() && !collab_)) show_collab_ = true;
+        if (collab_ && ImGui::MenuItem(collab_->is_host() ? "Stop Sharing" : "Leave Session")) collab_leave();
         ImGui::Separator();
         if (ImGui::MenuItem("Export Game...", nullptr, false, editing && project_.has_value() && !exporting()))
             open_export_dialog();
@@ -1419,6 +1427,8 @@ void Editor::draw_toolbar() {
             draw_create_entity_items(kNullEntity);
             ImGui::EndPopup();
         }
+        ImGui::SameLine(0, tk::kSpace4);
+        draw_collab_toolbar(); // ADR-2607
 
         // Centre: play, pause, stop, record.
         const float group_w = side * 5.0f + gap * 4.0f;

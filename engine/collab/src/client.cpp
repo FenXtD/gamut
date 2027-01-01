@@ -36,6 +36,10 @@ struct Client::Impl {
     bool joined_once{false};
     Reassembler reassembler;
     double now{0.0};
+    // The first update's time is this object's time zero, so callers can pass any clock (seconds
+    // since boot, since the program started, ...): work done before it, such as the join's
+    // connect, is stamped 0 and must not look seconds old.
+    double origin{-1.0};
     double connect_started{0.0};
     double next_retry{0.0};
     int retries{0};
@@ -291,7 +295,8 @@ struct Client::Impl {
     }
 
     void update(double t) {
-        now = std::max(now, t);
+        if (origin < 0.0) origin = t;
+        now = std::max(now, t - origin);
         if (state == State::Closed) {
             std::vector<net::TransportEvent> ignored;
             transport->poll(now, ignored);

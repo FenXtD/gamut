@@ -33,6 +33,11 @@ namespace {
 
 constexpr std::string_view kScheme = "gamut://collab/";
 constexpr int kPortAttempts = 16;
+// A Studio frame can take seconds (loading a large scene, a shader compile, a slow laptop), and
+// the secure handshake only advances once per frame on each side: 5 s (the game default) cut off
+// joins on busy machines. Joining waits for the handshake and then the host's welcome.
+constexpr double kHandshakeTimeout = 20.0;
+constexpr double kJoinTimeout = 30.0;
 
 // Letters and digits that cannot be mistaken for each other when read aloud or retyped.
 constexpr std::string_view kPasswordAlphabet = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -244,6 +249,7 @@ Result<std::unique_ptr<Session>> Session::share(scene::Scene& scene, ShareOption
     net::SecureOptions secure;
     secure.server_secret = keys->secret;
     secure.password = options.password;
+    secure.handshake_timeout = kHandshakeTimeout;
     transport = net::with_encryption(std::move(transport), std::move(secure));
 
     HostOptions host;
@@ -272,8 +278,10 @@ Result<std::unique_ptr<Session>> Session::join(scene::Scene& scene, std::string_
     net::SecureOptions secure;
     secure.expected_server_key = parsed->server_key;
     secure.password = parsed->password;
+    secure.handshake_timeout = kHandshakeTimeout;
     auto transport = net::with_encryption(std::move(t).value(), std::move(secure));
     ClientOptions client;
+    client.connect_timeout = kJoinTimeout;
     client.name = options.name.empty() ? "Guest" : options.name;
     client.color = options.color;
     client.password = parsed->password;

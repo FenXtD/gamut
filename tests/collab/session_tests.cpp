@@ -171,6 +171,29 @@ TEST_CASE("collab session: share, join with the invite, and edit together over U
     CHECK(c.status().starts_with("Session ended"));
 }
 
+TEST_CASE("collab session: any clock works, including seconds since boot") {
+    // Studio passes seconds since it started and a game might pass seconds since boot; a join made
+    // before the first update must not look that old and time out at once.
+    scene::Scene host_doc;
+    const Uuid crate = Uuid::generate();
+    REQUIRE(host_doc.restore_entity(crate_snapshot(crate, 3)));
+    collab::ShareOptions so;
+    so.name = "Ana";
+    so.port = 41950;
+    so.advertised_host = "127.0.0.1";
+    auto host = collab::Session::share(host_doc, so);
+    REQUIRE(host);
+    scene::Scene doc;
+    auto joined = collab::Session::join(doc, (*host)->invite(), {.name = "Ben"});
+    REQUIRE(joined);
+    Pump pump;
+    pump.now = 86400.0 * 3; // three days of uptime
+    REQUIRE(pump.until([&] { return (*joined)->live(); }, **host, **joined));
+    CHECK(hp(doc, crate) == 3);
+    REQUIRE(set_hp(doc, **joined, crate, 4));
+    REQUIRE(pump.until([&] { return hp(host_doc, crate) == 4; }, **host, **joined));
+}
+
 TEST_CASE("collab session: a wrong password or an impostor host never gets in") {
     scene::Scene host_doc;
     collab::ShareOptions so;

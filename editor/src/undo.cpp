@@ -82,10 +82,12 @@ void UndoStack::push(SceneCommand command) {
         ids_.erase(ids_.begin());
     }
     position_ = commands_.size();
+    if (observer_) observer_(commands_.back().label, commands_.back().before, commands_.back().after);
 }
 
 bool UndoStack::amend_last_after(std::vector<EntityState> after) {
     if (position_ == 0 || position_ != commands_.size()) return false;
+    if (observer_) observer_(commands_.back().label, commands_.back().after, after);
     commands_.back().after = std::move(after);
     return true;
 }
@@ -96,6 +98,7 @@ Status UndoStack::undo(scene::Scene& scene) {
     GAMUT_TRY_STATUS(apply_states(scene, c.before));
     if (c.external) GAMUT_TRY_STATUS(c.external(false));
     --position_;
+    if (observer_) observer_("Undo " + c.label, c.after, c.before);
     return {};
 }
 
@@ -105,6 +108,7 @@ Status UndoStack::redo(scene::Scene& scene) {
     GAMUT_TRY_STATUS(apply_states(scene, c.after));
     if (c.external) GAMUT_TRY_STATUS(c.external(true));
     ++position_;
+    if (observer_) observer_("Redo " + c.label, c.before, c.after);
     return {};
 }
 
