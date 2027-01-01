@@ -177,11 +177,19 @@ jobs:
       - name: Install ccache
         if: runner.os == 'macOS'
         run: brew install ccache
+      # ADR-2518: Windows builds with Ninja in the MSVC developer environment instead of the
+      # Visual Studio generator, which compiled each project's files one at a time (no /MP) and
+      # could not use ccache; the build took 43 minutes from scratch on every run.
+      - name: MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Ninja and ccache
+        if: runner.os == 'Windows'
+        run: choco install ninja ccache -y --no-progress
       # Restore and save are separate steps: actions/cache saves only when the whole job passes,
       # so a failing test kept these jobs on a days-old cache and every run rebuilt from scratch.
       # The cache is saved as soon as the build succeeds, whatever the tests do.
       - name: Compiler cache
-        if: runner.os != 'Windows'
         uses: actions/cache/restore@v6
         with:
           path: .ccache
@@ -190,8 +198,12 @@ jobs:
       - name: Configure
         shell: bash
         run: |
-          launcher=()
-          if [ "$RUNNER_OS" != "Windows" ]; then launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache); fi
+          launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # ADR-2518: Ninja + cl.exe; debug info embedded in the objects (/Z7), which ccache
+            # can cache (a shared /Zi PDB cannot be).
+            launcher+=(-G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded)
+          fi
           debug=()
           # Line tables only (-g1): stack traces keep file and line, objects and the cache shrink.
           if [ "${{ matrix.build_type }}" = "Debug" ]; then debug=(-DGAMUT_DEBUG_INFO=lines -DGAMUT_TEST_SKIP_SLOW_CASES=ON); fi
@@ -213,7 +225,6 @@ jobs:
           fi
           if command -v ccache > /dev/null; then ccache -s; fi
       - name: Save compiler cache
-        if: runner.os != 'Windows'
         uses: actions/cache/save@v6
         with:
           path: .ccache
