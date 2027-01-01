@@ -3648,11 +3648,12 @@ int cmd_pack(const std::vector<std::string>& a) {
     p.positional("action", "keygen, verify, list, patch or dlc", true)
         .positional("pack", "pack file (verify, list; patch, dlc: the new game.vpak)")
         .option("out", "keygen: key file to create (must not exist); patch, dlc: layer pack to write", "")
-        .option("base", "patch, dlc: the game.vpak players already have", "")
+        .option("base", "patch, dlc: the game.vpak players already have; verify: the game pack a delta patch applies to", "")
         .option("name", "patch, dlc: name shown when the player mounts it (default: the output file name)", "")
         .option("sign-key", "patch, dlc: sign the layer with this key file (a signed game needs signed layers)", "")
         .option("key", "verify: required signer public key (hex)", "")
-        .flag("require-signature", "verify: fail on unsigned packs");
+        .flag("require-signature", "verify: fail on unsigned packs")
+        .flag("no-delta", "patch: store changed files whole instead of as deltas against --base");
     if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
     if (auto st = p.parse(a); !st) return error(st.error().message);
     const std::string action = p.get("action");
@@ -3676,6 +3677,7 @@ int cmd_pack(const std::vector<std::string>& a) {
         if (!target) return error(target.error().message);
         if (auto layer = pack::read_layer(**base); !layer || *layer) return error("--base must be a game pack, not a patch or DLC");
         pack::WriteOptions wo;
+        wo.delta = !p.has("no-delta");
         std::optional<pack::SigningKey> key;
         if (!p.get("sign-key").empty()) {
             auto k = pack::load_signing_key(p.get("sign-key"));
@@ -3687,8 +3689,8 @@ int cmd_pack(const std::vector<std::string>& a) {
         const std::string name = p.get("name").empty() ? out.stem().string() : p.get("name");
         auto st = player::write_game_layer(**base, **target, action == "dlc" ? pack::LayerKind::Dlc : pack::LayerKind::Patch, name, out, wo);
         if (!st) return error(st.error().message);
-        std::printf("wrote %s %s: %zu added, %zu changed, %zu removed, %zu unchanged; %llu bytes stored%s\n", action.c_str(),
-                    out.string().c_str(), st->added, st->changed, st->removed, st->unchanged,
+        std::printf("wrote %s %s: %zu added, %zu changed (%zu as deltas), %zu removed, %zu unchanged; %llu bytes stored%s\n", action.c_str(),
+                    out.string().c_str(), st->added, st->changed, st->write.delta_entries, st->removed, st->unchanged,
                     static_cast<unsigned long long>(st->write.stored_bytes), key ? ", signed" : "");
         std::printf("ship it as game/%s/%s\n", action == "dlc" ? "dlc" : "patches", out.filename().string().c_str());
         return 0;
@@ -3710,12 +3712,21 @@ int cmd_pack(const std::vector<std::string>& a) {
     for (const auto& e : pack.entries()) {
         raw += e.size;
         stored += e.stored_size;
-        if (e.codec == pack::Codec::Zstd) ++compressed;
+        if (e.codec != pack::Codec::Stored) ++compressed;
         if (action == "list")
-            std::printf("%12llu %12llu %-6s %s\n", static_cast<unsigned long long>(e.size), static_cast<unsigned long long>(e.stored_size),
-                        e.codec == pack::Codec::Zstd ? "zstd" : "stored", e.path.c_str());
+            std::printf("%12llu %12llu %-10s %s\n", static_cast<unsigned long long>(e.size), static_cast<unsigned long long>(e.stored_size),
+                        std::string(pack::to_string(e.codec)).c_str(), e.path.c_str());
     }
     if (action == "verify") {
+        // A patch's delta entries decode against its game pack (ADR-2507): --base names it.
+        if (pack.has_delta_entries()) {
+            if (p.get("base").empty()) return error("this patch stores changed files as deltas; verify it with --base game.vpak");
+            auto base = pack::Pack::open(p.get("base"));
+            if (!base) return error(base.error().message);
+            auto info = pack::read_layer(pack);
+            if (!info || !*info || (*info)->base != pack::content_id(**base)) return error("--base is not the game pack this patch was made from");
+            pk.value()->set_delta_base(std::move(base).value());
+        }
         for (const auto& e : pack.entries())
             if (auto bytes = pack.read(e.path); !bytes) return error(e.path + ": " + bytes.error().message);
     }

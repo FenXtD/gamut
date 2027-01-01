@@ -472,6 +472,86 @@ TEST_CASE("pack layers: a patch replaces, adds and removes entries of the game p
     CHECK_FALSE(fs::is_mounted(game));
 }
 
+TEST_CASE("pack layers: a changed entry ships as a delta against the game pack (ADR-2507)") {
+    TempDir dir("gamut_pack_delta");
+    // 256 KiB of varied bytes that compress poorly alone, then the same file with a few edits.
+    std::vector<std::uint8_t> old_bytes(256 * 1024);
+    std::uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (auto& b : old_bytes) {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        b = static_cast<std::uint8_t>(x);
+    }
+    std::vector<std::uint8_t> new_bytes = old_bytes;
+    for (std::size_t i = 1000; i < 1100; ++i) new_bytes[i] ^= 0x5a;
+    new_bytes.insert(new_bytes.begin() + 100000, 512, 7);
+    const auto make = [&](const char* name, const std::vector<std::uint8_t>& level_bytes, std::string_view project) {
+        pack::PackWriter w;
+        REQUIRE(w.add("levels/one.bin", level_bytes));
+        REQUIRE(w.add_text("gamut.project", project));
+        REQUIRE(w.write(dir.path / name));
+        auto pk = pack::Pack::open(dir.path / name);
+        REQUIRE(pk.ok());
+        return std::move(pk).value();
+    };
+    auto base = make("game.vpak", old_bytes, "v1");
+    auto target = make("new.vpak", new_bytes, "v2");
+    CHECK(target->find("levels/one.bin")->codec == pack::Codec::Stored); // incompressible alone
+
+    auto st = pack::write_layer(*base, *target, pack::LayerKind::Patch, "1.0.1", dir.path / "patch.vpak");
+    REQUIRE(st.ok());
+    CHECK(st->changed == 2);
+    CHECK(st->write.delta_entries == 1); // the tiny gamut.project is not worth a delta
+    auto patch = pack::Pack::open(dir.path / "patch.vpak");
+    REQUIRE(patch.ok());
+    const pack::EntryInfo* e = (*patch)->find("levels/one.bin");
+    REQUIRE(e != nullptr);
+    CHECK(e->codec == pack::Codec::ZstdDelta);
+    CHECK(e->size == new_bytes.size());
+    CHECK(e->stored_size < new_bytes.size() / 20); // the delta is a few KiB, not 256 KiB
+    CHECK((*patch)->has_delta_entries());
+    CHECK(pack::to_string(e->codec) == "zstd-delta");
+
+    // Without its base a delta cannot be read; with it, it decodes to the new bytes.
+    auto orphan = (*patch)->read("levels/one.bin");
+    REQUIRE_FALSE(orphan.ok());
+    CHECK(orphan.error().message.find("delta") != std::string::npos);
+    (*patch)->set_delta_base(base);
+    auto read = (*patch)->read("levels/one.bin");
+    REQUIRE(read.ok());
+    CHECK(*read == new_bytes);
+
+    // Mounted over the game, the player sees the new file.
+    const fs::Path game = dir.path / "game";
+    fs::mount(game, base);
+    fs::mount_layer(game, *patch);
+    CHECK(*fs::read_binary(game / "levels/one.bin") == new_bytes);
+    CHECK(as_text(*fs::read_binary(game / "gamut.project")) == "v2");
+    fs::unmount(game);
+
+    // A wrong base of the same size fails the frame checksum instead of returning wrong bytes.
+    std::vector<std::uint8_t> other = old_bytes;
+    other[50] ^= 1;
+    (*patch)->set_delta_base(make("other.vpak", other, "v1"));
+    CHECK_FALSE((*patch)->read("levels/one.bin").ok());
+
+    // delta = false stores changed files whole, as before.
+    pack::WriteOptions whole;
+    whole.delta = false;
+    auto st2 = pack::write_layer(*base, *target, pack::LayerKind::Patch, "1.0.1", dir.path / "whole.vpak", whole);
+    REQUIRE(st2.ok());
+    CHECK(st2->write.delta_entries == 0);
+    auto w = pack::Pack::open(dir.path / "whole.vpak");
+    REQUIRE(w.ok());
+    CHECK_FALSE((*w)->has_delta_entries());
+    CHECK(*(*w)->read("levels/one.bin") == new_bytes);
+
+    // The delta patch is byte-identical when written again (reproducible layers).
+    REQUIRE(pack::write_layer(*base, *target, pack::LayerKind::Patch, "1.0.1", dir.path / "again.vpak").ok());
+    CHECK(*fs::read_binary(dir.path / "again.vpak") == *fs::read_binary(dir.path / "patch.vpak"));
+}
+
 TEST_CASE("pack layers: malformed layer manifests are rejected") {
     TempDir dir("gamut_pack_layer_bad");
     const auto manifest = [&](const char* text) {

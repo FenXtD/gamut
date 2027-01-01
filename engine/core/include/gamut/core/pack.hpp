@@ -6,7 +6,9 @@
 //                     u64 TOC offset, u64 TOC size, BLAKE2b-256 of the TOC bytes (32)
 //   data    entry payloads as stored (raw or one zstd frame), each aligned to 16 bytes
 //   TOC     per entry: u16 path length, path bytes ('/'-separated, sanitized relative path),
-//                      u64 offset, u64 stored size, u64 size, u32 codec (0 stored, 1 zstd),
+//                      u64 offset, u64 stored size, u64 size, u32 codec (0 stored, 1 zstd,
+//                      2 zstd delta: one zstd frame whose prefix is the same entry of the
+//                      delta base pack, see Pack::set_delta_base, ADR-2507),
 //                      BLAKE2b-256 of the stored bytes (32)
 //   signature (flag bit 0 only), directly after the TOC and ending the file: "VSIG", u32 0,
 //                      Ed25519 public key (32), Ed25519 signature (64) over
@@ -48,7 +50,8 @@ inline constexpr std::uint32_t kPackMinVersion = 1; // oldest version still read
 // they are the header plus the start of the first payload). Used to detect a changed bundled pack.
 inline constexpr std::size_t kPackIdentityBytes = 64;
 
-enum class Codec : std::uint32_t { Stored = 0, Zstd = 1 };
+enum class Codec : std::uint32_t { Stored = 0, Zstd = 1, ZstdDelta = 2 };
+[[nodiscard]] std::string_view to_string(Codec codec) noexcept; // "stored", "zstd", "zstd-delta"
 
 using Digest = std::array<std::uint8_t, 32>;    // BLAKE2b-256
 using PublicKey = std::array<std::uint8_t, 32>; // Ed25519
@@ -82,12 +85,16 @@ struct WriteOptions {
     // already-compressed data (Ogg, MP3, PNG, JPEG) costs no decode time.
     double min_saving{0.03};
     const SigningKey* signing_key{nullptr};
+    // Entries added with add_delta() are stored as zstd frames against their old bytes when
+    // that is smaller than compressing them alone (ADR-2507).
+    bool delta{true};
 };
 
 struct WriteStats {
     std::uint64_t payload_bytes{0}; // sum of entry sizes
     std::uint64_t stored_bytes{0};  // sum of stored sizes
-    std::size_t compressed_entries{0};
+    std::size_t compressed_entries{0}; // zstd or zstd delta
+    std::size_t delta_entries{0};
     std::size_t entries{0};
 };
 
@@ -97,6 +104,9 @@ public:
     [[nodiscard]] Status add(std::string_view path, std::span<const std::uint8_t> bytes);
     [[nodiscard]] Status add_text(std::string_view path, std::string_view text);
     [[nodiscard]] Status add_file(std::string_view path, const fs::Path& source);
+    // Adds a file that replaces `base` (the bytes of the same path in the delta base pack). The
+    // writer may store it as a delta against `base`; a reader then needs that pack (ADR-2507).
+    [[nodiscard]] Status add_delta(std::string_view path, std::span<const std::uint8_t> bytes, std::span<const std::uint8_t> base);
     [[nodiscard]] std::size_t size() const noexcept { return files_.size(); }
     [[nodiscard]] std::uint64_t payload_bytes() const noexcept;
     // Writes the archive atomically; entries are stored in sorted path order and compression is
@@ -105,6 +115,7 @@ public:
 
 private:
     std::unordered_map<std::string, std::vector<std::uint8_t>> files_;
+    std::unordered_map<std::string, std::vector<std::uint8_t>> delta_bases_;
 };
 
 struct OpenOptions {
@@ -129,6 +140,14 @@ public:
     [[nodiscard]] std::uint32_t version() const noexcept { return version_; }
     // The verified signer, or nothing for an unsigned pack.
     [[nodiscard]] const std::optional<PublicKey>& signer() const noexcept { return signer_; }
+    // True when some entry is a zstd delta, which reads only once set_delta_base() is given the
+    // pack it was made against (a patch's base game pack, ADR-2507).
+    [[nodiscard]] bool has_delta_entries() const noexcept;
+    // The pack whose entries delta entries decode against. The caller checks that it is the
+    // right pack (mount_game_layers compares the patch's base content_id). Delta frames also
+    // carry zstd's checksum of the decoded bytes, so decoding against a wrong base fails instead
+    // of returning wrong bytes.
+    void set_delta_base(std::shared_ptr<const Pack> base) { delta_base_ = std::move(base); }
 
 private:
     Pack() = default;
@@ -138,6 +157,7 @@ private:
     std::optional<PublicKey> signer_;
     std::vector<EntryInfo> entries_;
     std::unordered_map<std::string, std::size_t> index_;
+    std::shared_ptr<const Pack> delta_base_;
 };
 
 // --- Patches and DLC (ADR-2451) ------------------------------------------------------------------

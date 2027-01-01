@@ -910,8 +910,13 @@ Result<pack::LayerStats> write_game_layer(const pack::Pack& base, const pack::Pa
 
 Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, const pack::Pack& game,
                                                     const pack::OpenOptions& options) {
+    return mount_game_layers(game_dir, std::shared_ptr<const pack::Pack>(std::shared_ptr<const pack::Pack>{}, &game), options);
+}
+
+Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, std::shared_ptr<const pack::Pack> game,
+                                                    const pack::OpenOptions& options) {
     std::vector<MountedLayer> out;
-    const std::string game_id = pack::content_id(game);
+    const std::string game_id = pack::content_id(*game);
     for (const std::string_view folder : {kDlcFolder, kPatchFolder}) {
         const fs::Path dir = game_dir / std::string(folder);
         std::error_code ec;
@@ -936,6 +941,8 @@ Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, co
                 GAMUT_LOG_WARN("player", "skipping patch {}: it was made for a different game.vpak", f.filename().string());
                 m.skipped = true;
             } else {
+                // Changed entries may be deltas against the game pack (ADR-2507).
+                pk.value()->set_delta_base(game);
                 fs::mount_layer(game_dir, std::move(pk).value(), m.info.removed);
             }
             out.push_back(std::move(m));

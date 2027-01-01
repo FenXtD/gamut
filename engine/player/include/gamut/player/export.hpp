@@ -145,6 +145,10 @@ struct MountedLayer {
 [[nodiscard]] Result<pack::LayerStats> write_game_layer(const pack::Pack& base, const pack::Pack& target, pack::LayerKind kind,
                                                         std::string_view name, const fs::Path& out,
                                                         const pack::WriteOptions& options = {});
+// Patches hold `game` as the base their delta entries decode against (ADR-2507); the reference
+// overload does not own it, so the caller keeps it alive while the layers are mounted.
+[[nodiscard]] Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, std::shared_ptr<const pack::Pack> game,
+                                                                  const pack::OpenOptions& options);
 [[nodiscard]] Result<std::vector<MountedLayer>> mount_game_layers(const fs::Path& game_dir, const pack::Pack& game,
                                                                   const pack::OpenOptions& options);
 

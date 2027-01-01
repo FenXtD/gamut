@@ -141,7 +141,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         fs::mount(o.project, game_pack);
         mount.root = o.project;
         // DLC and patch packs beside it (ADR-2451).
-        auto layers = mount_game_layers(o.project, *game_pack, *po);
+        auto layers = mount_game_layers(o.project, std::shared_ptr<const pack::Pack>(game_pack), *po);
         if (!layers) return std::move(layers).error();
         for (const MountedLayer& l : *layers)
             if (!l.skipped) mounted_layers.push_back(std::format("{} {}", l.info.kind == pack::LayerKind::Dlc ? "dlc" : "patch", l.info.name.empty() ? l.file.stem().string() : l.info.name));

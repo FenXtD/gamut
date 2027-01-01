@@ -1638,8 +1638,8 @@
    "area": "Build and deploy",
    "group": "Shipping",
    "gamut": 2.0,
-   "gamut_evidence": ".vpak packs with zstd, digests and Ed25519 signatures, patch and DLC layer packs mounted over game.vpak (ADR-2451), game CI recipe",
-   "gap": "No per-target cooking, binary-delta patches, update delivery, OS code signing or notarisation",
+   "gamut_evidence": ".vpak packs with zstd, digests and Ed25519 signatures, patch and DLC layer packs mounted over game.vpak (ADR-2451) whose changed files ship as binary deltas (ADR-2507), per-target cooking (ADR-2499), game CI recipe",
+   "gap": "No update delivery service, OS code signing or notarisation; no patch-on-patch chains",
    "godot": 3,
    "godot_features": [
     {

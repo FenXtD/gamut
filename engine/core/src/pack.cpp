@@ -102,6 +102,10 @@ std::vector<std::uint8_t> signed_message(std::span<const std::uint8_t> header) {
     return msg;
 }
 
+// Largest window a delta frame uses or a reader accepts (1 GiB: an old entry plus its
+// replacement); a larger entry still gets a delta against its first part.
+constexpr int kMaxDeltaWindowLog = sizeof(std::size_t) >= 8 ? 30 : 27;
+
 struct ZstdDctxDeleter {
     void operator()(ZSTD_DCtx* c) const noexcept { ZSTD_freeDCtx(c); }
 };
@@ -115,9 +119,38 @@ struct Stored {
     Codec codec{Codec::Stored};
 };
 
-Stored compress_entry(ZSTD_CCtx* cctx, std::span<const std::uint8_t> raw, const WriteOptions& o) {
+// Window log that lets a frame reach back over `prefix` bytes of reference plus the entry itself.
+int delta_window_log(std::size_t total) {
+    int log = 10; // zstd's smallest window
+    while (log < kMaxDeltaWindowLog && (std::size_t{1} << log) < total) ++log;
+    return log;
+}
+
+Stored compress_entry(ZSTD_CCtx* cctx, std::span<const std::uint8_t> raw, const WriteOptions& o,
+                      const std::vector<std::uint8_t>* delta_base = nullptr) {
     Stored s;
     if (!o.compress || raw.size() < kMinCompressBytes) return s;
+    if (delta_base && o.delta && !delta_base->empty()) {
+        // A delta is one zstd frame that may copy from the old bytes, which both sides hold as
+        // the frame's prefix (zstd's --patch-from). The checksum catches a wrong prefix.
+        s = compress_entry(cctx, raw, o);
+        std::vector<std::uint8_t> out(ZSTD_compressBound(raw.size()));
+        ZSTD_CCtx_reset(cctx, ZSTD_reset_session_and_parameters);
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, std::clamp(o.level, 1, ZSTD_maxCLevel()));
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_contentSizeFlag, 1);
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_checksumFlag, 1);
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_windowLog, delta_window_log(delta_base->size() + raw.size()));
+        ZSTD_CCtx_setParameter(cctx, ZSTD_c_enableLongDistanceMatching, 1);
+        if (ZSTD_isError(ZSTD_CCtx_refPrefix(cctx, delta_base->data(), delta_base->size()))) return s;
+        const std::size_t n = ZSTD_compress2(cctx, out.data(), out.size(), raw.data(), raw.size());
+        const std::size_t best = s.codec == Codec::Stored ? raw.size() : s.compressed.size();
+        // Worth it only when it beats the plain encoding by the same margin compression must.
+        if (ZSTD_isError(n) || static_cast<double>(n) > static_cast<double>(best) * (1.0 - o.min_saving)) return s;
+        out.resize(n);
+        s.compressed = std::move(out);
+        s.codec = Codec::ZstdDelta;
+        return s;
+    }
     std::vector<std::uint8_t> out(ZSTD_compressBound(raw.size()));
     ZSTD_CCtx_reset(cctx, ZSTD_reset_session_and_parameters);
     ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, std::clamp(o.level, 1, ZSTD_maxCLevel()));
@@ -223,6 +256,13 @@ Status PackWriter::add(std::string_view path, std::span<const std::uint8_t> byte
     if (!clean) return std::move(clean).error();
     if (clean->size() > 0xffff) return make_error(ErrorCode::LimitExceeded, "pack path too long");
     files_[*clean] = std::vector<std::uint8_t>(bytes.begin(), bytes.end());
+    delta_bases_.erase(*clean);
+    return {};
+}
+
+Status PackWriter::add_delta(std::string_view path, std::span<const std::uint8_t> bytes, std::span<const std::uint8_t> base) {
+    if (auto a = add(path, bytes); !a) return a;
+    delta_bases_[*fs::sanitize_relative(path)] = std::vector<std::uint8_t>(base.begin(), base.end());
     return {};
 }
 
@@ -264,7 +304,10 @@ Status PackWriter::write(const fs::Path& path, const WriteOptions& options, Writ
             std::unique_ptr<ZSTD_CCtx, ZstdCctxDeleter> cctx(ZSTD_createCCtx());
             if (!cctx) return;
             for (std::size_t i = next++; i < names.size(); i = next++)
-                stored[i] = compress_entry(cctx.get(), files_.at(*names[i]), options);
+            {
+                const auto base = delta_bases_.find(*names[i]);
+                stored[i] = compress_entry(cctx.get(), files_.at(*names[i]), options, base == delta_bases_.end() ? nullptr : &base->second);
+            }
         };
         std::vector<std::jthread> pool;
         for (unsigned t = 1; t < workers; ++t) pool.emplace_back(work);
@@ -292,6 +335,7 @@ Status PackWriter::write(const fs::Path& path, const WriteOptions& options, Writ
         ws.payload_bytes += raw.size();
         ws.stored_bytes += bytes.size();
         ws.compressed_entries += packed ? 1 : 0;
+        ws.delta_entries += stored[i].codec == Codec::ZstdDelta ? 1 : 0;
     }
     ws.entries = names.size();
     while (out.size() % kAlign) out.push_back(0);
@@ -424,7 +468,7 @@ Result<std::shared_ptr<Pack>> Pack::open(const fs::Path& path, const OpenOptions
         if (!clean || *clean != e.path) return corrupt(path, std::format("invalid entry path '{}'", e.path));
         if (e.offset < header_size || e.offset > toc_offset || e.stored_size > toc_offset - e.offset)
             return corrupt(path, std::format("entry '{}' range", e.path));
-        const bool known = codec == static_cast<std::uint32_t>(Codec::Stored) || (version >= 2 && codec == static_cast<std::uint32_t>(Codec::Zstd));
+        const bool known = codec == static_cast<std::uint32_t>(Codec::Stored) || (version >= 2 && (codec == static_cast<std::uint32_t>(Codec::Zstd) || codec == static_cast<std::uint32_t>(Codec::ZstdDelta)));
         if (!known) return corrupt(path, std::format("entry '{}' uses unknown codec {}", e.path, codec));
         e.codec = static_cast<Codec>(codec);
         if (e.codec == Codec::Stored && e.size != e.stored_size) return corrupt(path, std::format("entry '{}' size", e.path));
@@ -461,6 +505,15 @@ Result<std::vector<std::uint8_t>> Pack::read(std::string_view path, std::uint64_
     }();
     if (!intact) return make_error(ErrorCode::ParseError, std::format("'{}' in pack '{}' failed its checksum", path, path_.string()));
     if (e->codec == Codec::Stored) return data;
+    std::vector<std::uint8_t> prefix;
+    if (e->codec == Codec::ZstdDelta) {
+        if (!delta_base_)
+            return make_error(ErrorCode::NotFound, std::format("'{}' in pack '{}' is a delta against the game pack it was made from, which is not loaded",
+                                                               path, path_.string()));
+        auto old = delta_base_->read(path, max_bytes);
+        if (!old) return make_error(old.error().code, std::format("'{}' in pack '{}' is a delta whose base entry cannot be read: {}", path, path_.string(), old.error().message));
+        prefix = std::move(old).value();
+    }
 
     // Only digest-verified frames reach the decoder; the frame must be one zstd frame that
     // declares and decodes to exactly the recorded size.
@@ -473,10 +526,36 @@ Result<std::vector<std::uint8_t>> Pack::read(std::string_view path, std::uint64_
     if (!dctx) return make_error(ErrorCode::OutOfMemory, "cannot create a zstd decoder");
     GAMUT_PROFILE_SCOPE("pack.decompress");
     std::vector<std::uint8_t> raw(static_cast<std::size_t>(e->size));
-    const std::size_t n = ZSTD_decompressDCtx(dctx.get(), raw.data(), raw.size(), data.data(), data.size());
+    std::size_t n = 0;
+    if (e->codec == Codec::ZstdDelta) {
+        // The checksum flag is required: it is what tells a wrong base from the right one.
+        // Frame header descriptor: the byte after the 4-byte magic, bit 2 = content checksum.
+        if (data.size() < 5 || (data[4] & 0x04) == 0) return bad("delta frame has no checksum");
+        ZSTD_DCtx_reset(dctx.get(), ZSTD_reset_session_and_parameters);
+        ZSTD_DCtx_setParameter(dctx.get(), ZSTD_d_windowLogMax, kMaxDeltaWindowLog);
+        if (ZSTD_isError(ZSTD_DCtx_refPrefix(dctx.get(), prefix.data(), prefix.size()))) return bad("cannot use the base entry");
+        n = ZSTD_decompressDCtx(dctx.get(), raw.data(), raw.size(), data.data(), data.size());
+        ZSTD_DCtx_reset(dctx.get(), ZSTD_reset_session_and_parameters);
+        if (ZSTD_isError(n)) return bad(std::format("delta does not apply to the base pack's entry: {}", ZSTD_getErrorName(n)));
+    } else {
+        n = ZSTD_decompressDCtx(dctx.get(), raw.data(), raw.size(), data.data(), data.size());
+    }
     if (ZSTD_isError(n)) return bad(std::format("decompression failed: {}", ZSTD_getErrorName(n)));
     if (n != raw.size()) return bad("decompressed size mismatch");
     return raw;
+}
+
+bool Pack::has_delta_entries() const noexcept {
+    return std::any_of(entries_.begin(), entries_.end(), [](const EntryInfo& e) { return e.codec == Codec::ZstdDelta; });
+}
+
+std::string_view to_string(Codec codec) noexcept {
+    switch (codec) {
+    case Codec::Stored: return "stored";
+    case Codec::Zstd: return "zstd";
+    case Codec::ZstdDelta: return "zstd-delta";
+    }
+    return "unknown";
 }
 
 std::vector<std::string> Pack::list(std::string_view prefix) const {
@@ -573,7 +652,13 @@ Result<LayerStats> write_layer(const Pack& base, const Pack& target, LayerKind k
         } else {
             ++st.added;
         }
-        if (auto a = w.add(e.path, *bytes); !a) return std::move(a).error();
+        if (old && options.delta) {
+            auto before = base.read(e.path);
+            if (!before) return std::move(before).error();
+            if (auto a = w.add_delta(e.path, *bytes, *before); !a) return std::move(a).error();
+        } else if (auto a = w.add(e.path, *bytes); !a) {
+            return std::move(a).error();
+        }
     }
     json::Value removed = json::Value::array();
     for (const EntryInfo& e : base.entries()) {
