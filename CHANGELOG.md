@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the workspace tabs and the command search moved into the menu bar, and the quality and experience controls to the right end of the toolbar, so three top bars became two. The dock space now reaches the status bar, panel tabs show their close button on hover, and the widget kit has frameless `kit::ghost_combo` and `kit::ghost_button` (ADR-2619).
 - Animation and AI: pose evaluation (`animation.evaluate`) and perception (`ai.perceive`) are parallel systems that share one batch on worker threads; structural changes, pose writes, IK and faces stay in `animation.begin` and `animation.update`, and behaviour trees in `ai.update` (`AnimationSystem::begin_update`/`evaluate`/`finish_update`, `AiSystem::update_perception`/`update_trees`; ADR-2618).
 - Networking: a 30-minute real-socket soak runs four encrypted clients through a UDP proxy that adds delay, jitter, loss, reordering and duplicates, and checks published bounds on corrections, prediction error, memory and server time (`tools/net/soak.py`, `gamut_net_soak`, ctest `gamut_net_soak_short`; ADR-2617).
 - Networking: snapshots carry the client's own movement velocity (protocol 13), and the client corrects its prediction's velocity as well as its position, so a launch or push only the server knows about is followed after one acknowledgement instead of chased every frame (`ClientOptions::reconcile_velocity`, `PhysicsWorld::add_character_velocity`; ADR-2615).

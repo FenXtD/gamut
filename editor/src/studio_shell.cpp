@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Studio 2 shell (ADR-0450, ADR-0451): workspace tabs and the experience level under the
-// toolbar, the Inspector header card, and the undo helpers the new panels share.
+// Studio 2 shell (ADR-0450, ADR-0451, ADR-2619): workspace tabs in the menu bar, quality and the
+// experience level at the right end of the toolbar, the Inspector header card, and the undo helpers the new panels share.
 #include "gamut/editor/editor.hpp"
 #include "studio_internal.hpp"
 #include "widgets.hpp"
@@ -72,75 +72,104 @@ void Editor::set_experience(Experience e) {
 }
 
 void Editor::draw_workspace_bar() {
+    // Inside the main menu bar, after the menus (Blender's top bar; ADR-2619): one tab per
+    // workspace, the active one on a raised pill with an amber underline, then the command search
+    // at the right edge. This replaced a third full-width row under the toolbar.
     namespace tk = ui::tokens;
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse;
-    const float h = ImGui::GetFrameHeight() + tk::kSpace1 * 2.0f;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(tk::kSpace3, tk::kSpace1));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(tk::kSpace1, tk::kSpace1));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, tk::kSurfaceBase);
-    if (ImGui::BeginViewportSideBar("##workspacebar", vp, ImGuiDir_Up, h, flags)) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const bool custom = !active_custom_layout_.empty();
-        // Left: one tab per workspace; the active one is underlined in the accent colour.
-        for (const WorkspaceTab& t : workspace_tabs()) {
-            const bool on = !custom && layout_ == t.layout;
-            ImGui::SameLine();
-            const ImVec2 p = ImGui::GetCursorScreenPos();
-            const ImVec2 ts = ImGui::CalcTextSize(t.name);
-            const ImVec2 sz(ts.x + tk::kSpace4 * 2.0f, ImGui::GetFrameHeight());
-            ImGui::PushID(t.name);
-            if (ImGui::InvisibleButton("##ws", sz)) apply_layout(t.layout);
-            const bool hov = ImGui::IsItemHovered();
-            ImGui::PopID();
-            kit::mark_anchor((std::string("workspace.") + t.name).c_str());
-            if (hov || on)
-                dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::GetColorU32(on ? tk::kSurfaceRaised : tk::kSurfacePanel), tk::kRadius);
-            if (on) dl->AddRectFilled(ImVec2(p.x + tk::kSpace3, p.y + sz.y - 2.0f), ImVec2(p.x + sz.x - tk::kSpace3, p.y + sz.y), ImGui::GetColorU32(tk::kAccent), 1.0f);
-            dl->AddText(ImVec2(p.x + tk::kSpace4, p.y + (sz.y - ts.y) * 0.5f), ImGui::GetColorU32(on ? tk::kText : tk::kTextMuted), t.name);
-            if (hov) ImGui::SetTooltip("%s workspace\n%s", t.name, t.hint);
-        }
-        if (custom) {
-            ImGui::SameLine(0, tk::kSpace4);
-            kit::pill(active_custom_layout_, ui::Tone::Info);
-            kit::tooltip("Your saved layout (Window > Layout)");
-        }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float bar_y = ImGui::GetWindowPos().y;
+    const float bar_h = ImGui::GetWindowHeight();
+    const float win_right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
+    const bool custom = !active_custom_layout_.empty();
 
-        // Right: graphics quality and the experience level.
-        static constexpr const char* kExperience[] = {"Guided", "Creator", "Expert"};
-        const float exp_w = std::max(210.0f, ImGui::CalcTextSize("GuidedCreatorExpert").x + tk::kSpace4 * 6);
-        const float q_w = std::max(118.0f, ImGui::CalcTextSize("Quality: Medium").x + ImGui::GetFrameHeight() + tk::kSpace4);
-        const float right = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
-        const float x0 = right - exp_w - q_w - tk::kSpace4;
-        ImGui::SameLine();
-        if (ImGui::GetCursorPosX() + tk::kSpace4 < x0) {
-            ImGui::SetCursorPosX(x0);
-            ImGui::SetNextItemWidth(q_w);
-            static constexpr render::QualityTier kTiers[] = {render::QualityTier::Low, render::QualityTier::Medium, render::QualityTier::High,
-                                                              render::QualityTier::Ultra};
-            const std::string preview = quality_label();
-            if (ImGui::BeginCombo("##quality", preview.c_str())) {
-                if (ImGui::Selectable("Auto", quality_auto_) && !quality_auto_)
-                    if (auto st = set_quality_auto(); !st.ok()) notify(st.error().message, true);
-                kit::tooltip("Pick the quality from the computer's graphics card and memory, here and in exported games");
-                for (render::QualityTier t : kTiers) {
-                    const std::string name(render::quality_tier_label(t));
-                    if (ImGui::Selectable(name.c_str(), !quality_auto_ && t == quality_) && (quality_auto_ || t != quality_))
-                        if (auto st = set_quality(t); !st.ok()) notify(st.error().message, true);
-                }
-                ImGui::EndCombo();
-            }
-            kit::tooltip("Graphics quality of the viewport and of exported games (Project Settings > Rendering)");
-            ImGui::SameLine(0, tk::kSpace4);
-            int exp = static_cast<int>(experience_);
-            if (kit::segmented("##experience", &exp, kExperience, 3, exp_w)) set_experience(static_cast<Experience>(exp));
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Guided: fewer settings, with tips.  Creator: the everyday set.  Expert: everything, denser.");
-        }
+    // A hairline between the menus and the workspaces, so the row reads as two groups.
+    float x = ImGui::GetCursorScreenPos().x + tk::kSpace3;
+    dl->AddLine(ImVec2(x, bar_y + bar_h * 0.25f), ImVec2(x, bar_y + bar_h * 0.75f), ImGui::GetColorU32(tk::kBorder));
+    x += tk::kSpace4;
+
+    // Search box width first, so the tabs know where to stop.
+    const char* hint = "Search commands";
+    const char* keys = "Ctrl+Shift+P";
+    const float search_w = std::clamp(ImGui::GetWindowWidth() * 0.16f, 150.0f, 280.0f);
+    const float pill_h = bar_h - tk::kSpace2 * 2.0f;
+    for (const WorkspaceTab& t : workspace_tabs()) {
+        const bool on = !custom && layout_ == t.layout;
+        const ImVec2 ts = ImGui::CalcTextSize(t.name);
+        const ImVec2 sz(ts.x + tk::kSpace4 * 2.0f, pill_h);
+        if (x + sz.x > win_right - search_w - tk::kSpace4) break; // narrow window: Window > Layout still has them all
+        const ImVec2 p(x, bar_y + tk::kSpace2);
+        ImGui::SetCursorScreenPos(p);
+        ImGui::PushID(t.name);
+        if (ImGui::InvisibleButton("##ws", sz)) apply_layout(t.layout);
+        const bool hov = ImGui::IsItemHovered();
+        ImGui::PopID();
+        kit::mark_anchor((std::string("workspace.") + t.name).c_str());
+        if (hov || on)
+            dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::GetColorU32(on ? tk::kSurfaceRaised : tk::kSurfacePanel), tk::kRadius);
+        if (on)
+            dl->AddRectFilled(ImVec2(p.x + tk::kSpace4, p.y + sz.y - 2.0f), ImVec2(p.x + sz.x - tk::kSpace4, p.y + sz.y),
+                              ImGui::GetColorU32(tk::kAccent), 1.0f);
+        dl->AddText(ImVec2(p.x + tk::kSpace4, p.y + (sz.y - ts.y) * 0.5f), ImGui::GetColorU32(on || hov ? tk::kText : tk::kTextMuted), t.name);
+        if (hov) ImGui::SetTooltip("%s workspace\n%s", t.name, t.hint);
+        x += sz.x + tk::kSpace1;
     }
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
+    if (custom) {
+        ImGui::SetCursorScreenPos(ImVec2(x + tk::kSpace3, bar_y + (bar_h - ImGui::GetFrameHeight()) * 0.5f));
+        kit::pill(active_custom_layout_, ui::Tone::Info);
+        kit::tooltip("Your saved layout (Window > Layout)");
+    }
+
+    // Right edge: the command search, so every action is one search away.
+    const ImVec2 p(win_right - search_w, bar_y + tk::kSpace2);
+    ImGui::SetCursorScreenPos(p);
+    if (ImGui::InvisibleButton("##cmdsearch", ImVec2(search_w, pill_h))) open_command_palette();
+    const bool hov = ImGui::IsItemHovered();
+    dl->AddRectFilled(p, ImVec2(p.x + search_w, p.y + pill_h), ImGui::GetColorU32(hov ? tk::kSurfaceHover : tk::kSurfaceRaised), tk::kRadius);
+    const float ih = ImGui::GetTextLineHeight();
+    const float ty = p.y + (pill_h - ih) * 0.5f;
+    kit::draw_icon(dl, kit::Icon::Search, ImVec2(p.x + tk::kSpace3, ty + 1), ih - 2, ImGui::GetColorU32(tk::kTextMuted));
+    dl->AddText(ImVec2(p.x + tk::kSpace3 + ih + tk::kSpace2, ty), ImGui::GetColorU32(tk::kTextMuted), hint);
+    const float kw = ImGui::CalcTextSize(keys).x;
+    if (ImGui::CalcTextSize(hint).x + kw + ih + tk::kSpace6 * 2 < search_w)
+        dl->AddText(ImVec2(p.x + search_w - kw - tk::kSpace3, ty), ImGui::GetColorU32(tk::kTextDisabled), keys);
+    kit::mark_anchor("toolbar.search");
+    kit::tooltip("Find and run any editor command by name");
+}
+
+void Editor::draw_session_controls(float right) {
+    // Right end of the toolbar: graphics quality and the experience level (ADR-2619).
+    namespace tk = ui::tokens;
+    static constexpr const char* kExperience[] = {"Guided", "Creator", "Expert"};
+    const float exp_w = std::max(186.0f, ImGui::CalcTextSize("GuidedCreatorExpert").x + tk::kSpace4 * 5);
+    const std::string preview = quality_label();
+    const float label_w = ImGui::CalcTextSize("Quality").x + tk::kSpace2;
+    const float q_w = kit::ghost_combo_width(preview.c_str());
+    const float x0 = right - exp_w - q_w - label_w - tk::kSpace5;
+    ImGui::SameLine();
+    if (ImGui::GetCursorPosX() + tk::kSpace4 >= x0) return; // too narrow: Preferences and Project Settings have both
+    ImGui::SetCursorPosX(x0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(tk::kTextHint, "Quality");
+    ImGui::SameLine(0, tk::kSpace2);
+    static constexpr render::QualityTier kTiers[] = {render::QualityTier::Low, render::QualityTier::Medium, render::QualityTier::High,
+                                                      render::QualityTier::Ultra};
+    if (kit::ghost_combo("##quality", preview.c_str())) {
+        if (ImGui::Selectable("Auto", quality_auto_) && !quality_auto_)
+            if (auto st = set_quality_auto(); !st.ok()) notify(st.error().message, true);
+        kit::tooltip("Pick the quality from the computer's graphics card and memory, here and in exported games");
+        for (render::QualityTier t : kTiers) {
+            const std::string name(render::quality_tier_label(t));
+            if (ImGui::Selectable(name.c_str(), !quality_auto_ && t == quality_) && (quality_auto_ || t != quality_))
+                if (auto st = set_quality(t); !st.ok()) notify(st.error().message, true);
+        }
+        ImGui::EndCombo();
+    }
+    kit::tooltip("Graphics quality of the viewport and of exported games (Project Settings > Rendering)");
+    ImGui::SameLine(0, tk::kSpace5);
+    int exp = static_cast<int>(experience_);
+    if (kit::segmented("##experience", &exp, kExperience, 3, exp_w)) set_experience(static_cast<Experience>(exp));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Guided: fewer settings, with tips.  Creator: the everyday set.  Expert: everything, denser.");
 }
 
 bool Editor::draw_inspector_header(Entity e) {

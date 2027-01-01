@@ -20951,3 +20951,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Making `ai.update` parallel: its Luau tasks cannot run on a worker and its MoveTo leaf writes Transforms. Leaving pose writes inside evaluation and declaring Transform as written: correct, but then nothing that reads Transforms could share the batch. Running perception after navigation as before: it would have to wait for the serial systems, so it could not share a batch with evaluation.
 
 **Consequences.** Perception now sees positions from before this frame's poses, root motion and navigation steps, one frame earlier than before relative to the trees. IK, foot placement, faces, springs and lip sync still run alone in `animation.update`, and behaviour trees in `ai.update`. On a 2-core machine the gain is small; no scaling measurement on 4 or 8 cores yet.
+
+### ADR-2619: One top bar for menus and workspaces
+
+**Status.** Accepted.
+
+**Context.** Studio stacked three full-width bars above the panels: the menu bar, the toolbar, and a workspace bar with the workspace tabs, the quality combo and the experience level, about 88 px at 1600x900. Godot puts its workspaces in the menu row, and Blender puts its workspaces beside its menus. The menu row was mostly empty after Help. The dock space also subtracted the status bar height from `WorkSize`, though the status bar is a viewport side bar that `WorkSize` already leaves out, so a dead 26 px strip sat above it. Selected panel tabs always showed a close button, which made the tab strips busy.
+
+**Decision.** `draw_workspace_bar` now draws inside the main menu bar, after Help and a hairline divider: the workspace tabs (raised pill and amber underline for the active one, dropped from the right when the window is narrow), then the command search at the right edge. The toolbar keeps the file actions and Add on the left and the play controls in the centre, and `draw_session_controls` puts the quality combo (a ghost combo with a muted "Quality" label) and the experience level at its right end. The dock space uses `WorkSize` as it is. Panel tabs show the close button on hover only. The widget kit gains `kit::ghost_combo` and `kit::ghost_button`: frameless until hovered, with a thin chevron instead of the filled arrow button.
+
+**Evidence.** A 1600x900 screenshot of the Monument demo shows the menus, the nine workspace tabs and the search in one row, and the panels reaching the status bar. The Studio 2 test checks that `##workspacebar` no longer exists while the toolbar and status bar do, and the Studio UX tests still check the toolbar and status bar geometry.
+
+**Alternatives considered.** Keeping the workspace bar but making it thinner still spends a row on nine short labels. Putting the workspaces in a combo hides which one is active, the thing that tells a new user where they are.
+
+**Consequences.** The panels gain about 56 px of height. At widths below about 1280 px the last workspace tabs drop out of the menu row; Window > Layout still lists them all.

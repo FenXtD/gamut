@@ -135,6 +135,58 @@ void section_label(std::string_view text) {
     ImGui::Dummy(ImVec2(0, 3.0f));
 }
 
+namespace {
+float chevron_size() { return std::round(ImGui::GetFontSize() * 0.42f); }
+
+void draw_chevron(ImDrawList* dl, ImVec2 frame_min, ImVec2 frame_max, ImU32 col) {
+    const float c = chevron_size();
+    const float x = frame_max.x - ImGui::GetStyle().FramePadding.x - c;
+    const float y = std::round((frame_min.y + frame_max.y) * 0.5f - c * 0.25f);
+    const ImVec2 pts[3] = {ImVec2(x, y), ImVec2(x + c * 0.5f, y + c * 0.5f), ImVec2(x + c, y)};
+    dl->AddPolyline(pts, 3, col, std::max(1.0f, ImGui::GetFontSize() / 11.0f));
+}
+
+void push_ghost_colors() {
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ui::with_alpha(tk::kSurfaceRaised, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, tk::kSurfaceHover);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, tk::kSurfaceActive);
+    ImGui::PushStyleColor(ImGuiCol_Button, ui::with_alpha(tk::kSurfaceRaised, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, tk::kSurfaceHover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, tk::kSurfaceActive);
+}
+} // namespace
+
+float ghost_combo_width(const char* preview) {
+    const char* end = ImGui::FindRenderedTextEnd(preview);
+    return std::round(ImGui::CalcTextSize(preview, end).x + ImGui::GetStyle().FramePadding.x * 2.0f + chevron_size() + tk::kSpace3);
+}
+
+bool ghost_combo(const char* id, const char* preview, ImGuiComboFlags flags, float width) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = width > 0.0f ? width : ghost_combo_width(preview);
+    ImGui::SetNextItemWidth(w);
+    push_ghost_colors();
+    ImDrawList* dl = ImGui::GetWindowDrawList(); // the bar's list: the popup draws into its own
+    const bool open = ImGui::BeginCombo(id, preview, flags | ImGuiComboFlags_NoArrowButton);
+    ImGui::PopStyleColor(6);
+    draw_chevron(dl, p, ImVec2(p.x + w, p.y + ImGui::GetFrameHeight()), ImGui::GetColorU32(tk::kTextMuted));
+    return open;
+}
+
+bool ghost_button(const char* label, bool chevron, float width) {
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const char* end = ImGui::FindRenderedTextEnd(label);
+    const float text_w = ImGui::CalcTextSize(label, end).x;
+    const float w = width > 0.0f ? width : std::round(text_w + ImGui::GetStyle().FramePadding.x * 2.0f + (chevron ? chevron_size() + tk::kSpace3 : 0.0f));
+    push_ghost_colors();
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    const bool clicked = ImGui::Button(label, ImVec2(w, 0.0f));
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(6);
+    if (chevron) draw_chevron(ImGui::GetWindowDrawList(), p, ImVec2(p.x + w, p.y + ImGui::GetFrameHeight()), ImGui::GetColorU32(tk::kTextMuted));
+    return clicked;
+}
+
 bool segmented(const char* id, int* value, const char* const* items, int count, float width) {
     if (count <= 0) return false;
     ImGui::PushID(id);

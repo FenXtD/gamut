@@ -3821,7 +3821,8 @@ private:
     void follow_moved_documents(const std::function<std::string(const std::string&)>& moved,
                                 const std::vector<std::string>& rewritten);
     // ---- Studio 2 shell and panels (ADR-0450..0455; studio_shell.cpp, studio_*.cpp) ----
-    void draw_workspace_bar();
+    void draw_workspace_bar(); // inside the main menu bar (ADR-2619)
+    void draw_session_controls(float right); // quality and experience level, right end of the toolbar
     bool draw_inspector_header(scene::Entity e);
     void draw_place_panel();
     void draw_systems_panel();

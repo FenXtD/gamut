@@ -222,6 +222,17 @@ bool component_card(const char* label, Icon icon, ImVec4 accent, bool* keep, std
 /// A small uppercase-free section caption with a hairline under it.
 void section_label(std::string_view text);
 
+/// Width of a ghost_combo() showing `preview` (text, padding and the chevron).
+[[nodiscard]] float ghost_combo_width(const char* preview);
+
+/// A flat dropdown for tool bars (Unreal's viewport menus, Godot's editor bar): the current value
+/// and a small chevron with no field behind them until hovered, sized to `preview` unless
+/// `width` > 0. Same contract as ImGui::BeginCombo: call ImGui::EndCombo() when it returns true.
+bool ghost_combo(const char* id, const char* preview, ImGuiComboFlags flags = 0, float width = 0.0f);
+
+/// A flat tool-bar button in the same style as ghost_combo() (text, optional chevron).
+bool ghost_button(const char* label, bool chevron = false, float width = 0.0f);
+
 /// A row of mutually exclusive buttons; `value` indexes `items`. Returns true when changed.
 bool segmented(const char* id, int* value, const char* const* items, int count, float width = 0.0f);
 

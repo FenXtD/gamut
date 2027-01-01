@@ -77,7 +77,7 @@ TEST_CASE("studio 2: the workspace bar, every new panel and every experience lev
     REQUIRE(h.ed->create_project(h.dir / "Proj", "Proj", "3d").ok());
     ImGui::SetCurrentContext(h.ui->imgui());
     h.frames(3);
-    CHECK(Studio2::active("##workspacebar"));
+    CHECK_FALSE(Studio2::active("##workspacebar")); // the tabs live in the menu bar now (ADR-2619)
     CHECK(Studio2::active("##toolbar"));
     CHECK(Studio2::active("##statusbar"));
 

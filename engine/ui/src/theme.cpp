@@ -32,6 +32,10 @@ void apply_gamut_theme(ImGuiStyle& style) {
     style.SeparatorTextPadding = ImVec2(kSpace3, kSpace1);
     style.DockingSeparatorSize = 2.0f;
     style.DockingNodeHasCloseButton = false; // each tab has its own x; one per node was redundant
+    // Tab close buttons appear on hover only (Unreal, VS Code): a permanent x on every selected
+    // tab made each panel header read "Name x" and drew the eye to the one destructive control.
+    style.TabCloseButtonMinWidthSelected = 0.0f;
+    style.TabCloseButtonMinWidthUnselected = 0.0f;
 
     ImVec4* c = style.Colors;
     c[ImGuiCol_Text] = kText;

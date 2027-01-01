@@ -789,14 +789,14 @@ void Editor::draw_workspace(float) {
     // A stopped script keeps the Studio read-only except for the Script Debugger (ADR-0106).
     const bool stopped = debug_stopped();
     ImGui::BeginDisabled(stopped);
-    draw_menu_bar();
+    draw_menu_bar(); // also the workspace tabs and the command search (ADR-2619)
     draw_toolbar();
-    draw_workspace_bar();
     ImGui::EndDisabled();
-    const float status_h = ImGui::GetFrameHeight();
+    // The menu bar, toolbar and status bar are viewport side bars, so WorkPos/WorkSize already
+    // leave room for them; subtracting the status bar again left a dead strip above it (ADR-2619).
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
-    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, vp->WorkSize.y - status_h));
+    ImGui::SetNextWindowSize(vp->WorkSize);
     ImGui::SetNextWindowViewport(vp->ID);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
@@ -1374,6 +1374,7 @@ void Editor::draw_menu_bar() {
         if (ImGui::MenuItem("About Gamut Studio")) open_about_dialog();
         ImGui::EndMenu();
     }
+    draw_workspace_bar();
     ImGui::EndMainMenuBar();
 }
 
@@ -1507,29 +1508,8 @@ void Editor::draw_toolbar() {
             if (ImGui::IsItemClicked()) (void)set_play_locale({});
         }
 
-        // Far right: the command search, so every action is one search away.
-        const char* hint = "Search commands";
-        const char* keys = "Ctrl+Shift+P";
-        const float sw = std::min(300.0f, std::max(170.0f, ImGui::GetWindowWidth() * 0.18f));
-        const float sx = ImGui::GetWindowWidth() - sw - ImGui::GetStyle().WindowPadding.x;
-        ImGui::SameLine();
-        if (ImGui::GetCursorPosX() + tk::kSpace4 < sx) {
-            ImGui::SetCursorPosX(sx);
-            const ImVec2 p = ImGui::GetCursorScreenPos();
-            if (ImGui::InvisibleButton("##cmdsearch", ImVec2(sw, side))) open_command_palette();
-            const bool hov = ImGui::IsItemHovered();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(p, ImVec2(p.x + sw, p.y + side), ImGui::GetColorU32(hov ? tk::kSurfaceHover : tk::kSurfaceRaised), tk::kRadius);
-            dl->AddRect(p, ImVec2(p.x + sw, p.y + side), ImGui::GetColorU32(tk::kBorder), tk::kRadius);
-            const float ih = ImGui::GetTextLineHeight();
-            const float ty = p.y + (side - ih) * 0.5f;
-            kit::draw_icon(dl, kit::Icon::Search, ImVec2(p.x + tk::kSpace3, ty + 1), ih - 2, ImGui::GetColorU32(tk::kTextMuted));
-            dl->AddText(ImVec2(p.x + tk::kSpace3 + ih + tk::kSpace2, ty), ImGui::GetColorU32(tk::kTextMuted), hint);
-            const float kw = ImGui::CalcTextSize(keys).x;
-            if (ImGui::CalcTextSize(hint).x + kw + ih + tk::kSpace6 * 2 < sw)
-                dl->AddText(ImVec2(p.x + sw - kw - tk::kSpace3, ty), ImGui::GetColorU32(tk::kTextDisabled), keys);
-            kit::tooltip("Find and run any editor command by name");
-        }
+        // Far right: quality and the experience level; the command search is in the menu bar.
+        draw_session_controls(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x);
     }
     ImGui::End();
     ImGui::PopStyleColor();
