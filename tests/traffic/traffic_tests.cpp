@@ -564,6 +564,36 @@ TEST_CASE("traffic: on a two-lane road cars change lanes around a stopped obstac
     CHECK(min_same_lane_gap(s) > 0.0f);
 }
 
+TEST_CASE("traffic: a car stopped by an obstacle just after a junction still pulls out (ADR-2621)") {
+    // Lane changes wait until a car is 10 m into a road (cars on the junction's connectors are
+    // not seen by the gap checks); an obstacle closer than that used to hold the car for ever.
+    RoadNetwork net;
+    net.add_node({0, 0, 0});
+    net.add_node({0, 0, 600});
+    net.add_road({0, 1, 2, 0, 3.5f, 15.0f});
+    const LaneGraph built = build_lane_graph(net);
+    std::uint32_t kerb = kNone;
+    for (std::uint32_t i = 0; i < built.lanes.size(); ++i)
+        if (!built.lanes[i].connector && built.lanes[i].index == 0) kerb = i;
+    REQUIRE(kerb != kNone);
+    scene::Scene s;
+    register_components();
+    set_traffic_graph(s, std::make_shared<LaneGraph>(built));
+    const scene::Entity car = s.create("Car");
+    TrafficAgentComponent c;
+    c.lane = kerb;
+    c.distance = 6.0f;
+    c.max_speed = 14;
+    c.speed = 0;
+    s.world().add<TrafficAgentComponent>(car, c);
+    const scene::Entity works = s.create("Roadworks");
+    s.world().get<scene::Transform>(works)->position = built.point_at(kerb, 11.0f);
+    s.world().add<TrafficObstacleComponent>(works).radius = 1.5f;
+    for (int f = 0; f < 30 * 30; ++f) update_traffic(s, kDt);
+    const auto* after = s.world().get<TrafficAgentComponent>(car);
+    CHECK(after->distance > 100.0f); // round it (and back into the kerb lane, past it)
+}
+
 TEST_CASE("traffic: routed cars drive the shortest way to a destination, stop there and say so") {
     scene::Scene s;
     register_components();

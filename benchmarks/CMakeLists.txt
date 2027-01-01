@@ -49,6 +49,12 @@ add_executable(gamut_bench_groom groom_bench.cpp bench_harness.cpp)
 target_link_libraries(gamut_bench_groom PRIVATE GAMUT::Groom)
 gamut_configure_target(gamut_bench_groom)
 
+if(TARGET GAMUT::Traffic)
+    add_executable(gamut_bench_traffic traffic_bench.cpp bench_harness.cpp)
+    target_link_libraries(gamut_bench_traffic PRIVATE GAMUT::Traffic)
+    gamut_configure_target(gamut_bench_traffic)
+endif()
+
 if(TARGET GAMUT::Embody)
     add_executable(gamut_bench_embody embody_bench.cpp bench_harness.cpp)
     target_link_libraries(gamut_bench_embody PRIVATE GAMUT::Embody GAMUT::Physics GAMUT::Gameplay)

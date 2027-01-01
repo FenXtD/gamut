@@ -43,6 +43,7 @@
 #include "gamut/animation/eyes.hpp"
 #include "gamut/animation/expression.hpp"
 #include "gamut/terrain/terrain.hpp"
+#include "gamut/traffic/traffic.hpp"
 #include "gamut/tilemap/tilemap.hpp"
 #include "gamut/ai/ai.hpp"
 #include "gamut/sequencer/sequencer.hpp"
@@ -2637,6 +2638,8 @@ struct Headless {
         ai::add_ai_systems(sim, *ai_system);
         sequencer_system = std::make_unique<sequencer::SequencerSystem>(db ? sequencer::directory_loader(db->assets_dir()) : sequencer::SequenceLoader{});
         sequencer::add_sequencer_systems(sim, *sequencer_system);
+        // Traffic runs headless as in the player, so traffic games simulate and test (ADR-2621).
+        traffic::add_traffic_systems(sim, db ? traffic::directory_loader(db->assets_dir()) : traffic::NetworkLoader{});
         plugins->attach(sim);
         audio::EngineOptions ao; // mixed without a device so audio calls behave as in the game
         ao.assets_root = proj->root() / "assets";

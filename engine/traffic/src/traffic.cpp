@@ -2047,8 +2047,9 @@ void update_traffic(scene::Scene& scene, float dt) {
         // Late changes only when the route needs them (5 m before the junction at the latest).
         if (lane.length - me.distance < (needed ? 5.0f : me.speed * kChangeTime + 10.0f)) return kNone;
         // Nor right after a junction: cars still on the connectors into the target lane are not
-        // visible to the gap checks below (ADR-1452).
-        if (me.distance - me.length < 10.0f) return kNone;
+        // visible to the gap checks below (ADR-1452). A car stopped by an obstacle there may
+        // still pull out once no car is on those connectors (ADR-2621); it would wait forever.
+        const bool early = me.distance - me.length < 10.0f;
         const float v0 = desired(c, me.lane);
         const Around own = around(me.lane, me.distance, self);
         const float rear = me.distance - me.length;
@@ -2061,6 +2062,13 @@ void update_traffic(scene::Scene& scene, float dt) {
         }
         // Cars waiting in a queue stay in it; only an obstacle makes a stopped car pull out.
         if (me.speed < 1.0f && !blocked && !needed) return kNone;
+        if (early && !(blocked && me.speed < 1.0f)) return kNone;
+        // Cars on a connector that ends in `target`, unseen by the gap checks.
+        const auto incoming = [&](std::uint32_t target) {
+            for (const Snap& o : snap)
+                if (o.next == target && o.lane < g.lanes.size() && g.lanes[o.lane].connector) return true;
+            return false;
+        };
         const float a_old = idm_accel(c, me.speed, v0, own_gap, own_speed);
         float old_follower_gain = 0;
         if (own.follow >= 0) {
@@ -2077,6 +2085,7 @@ void update_traffic(scene::Scene& scene, float dt) {
         float best_gain = kChangeThreshold;
         for (const std::uint32_t target : {lane.outer, lane.inner}) {
             if (target == kNone || target >= g.lanes.size()) continue;
+            if (early && incoming(target)) continue;
             const Around there = around(target, me.distance, self);
             float lead_gap = gap_ahead(me.distance, there.lead), lead_speed = speed_of(there.lead);
             if (!obstacles.empty()) {
