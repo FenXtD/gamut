@@ -9,6 +9,7 @@
 #include <format>
 #include <limits>
 #include <set>
+#include <ostream> // doctest prints std::string_view operands through operator<< (MSVC 14.52)
 
 using namespace gamut;
 using graph::GraphDomain;
