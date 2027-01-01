@@ -444,7 +444,7 @@ std::vector<std::vector<std::uint8_t>> card_albedo_mips(const CardAtlas& atlas, 
     const double target = share(alpha, 1.0f);
     for (std::uint32_t n = n0 / 2; n >= 1; n /= 2) {
         const std::uint32_t p = n * 2;
-        std::vector<float> g(std::size_t(n) * n), a(g.size());
+        std::vector<float> g(std::size_t(n) * n), a(std::size_t(n) * n);
         for (std::uint32_t y = 0; y < n; ++y)
             for (std::uint32_t x = 0; x < n; ++x) {
                 float sa = 0, sg = 0;
