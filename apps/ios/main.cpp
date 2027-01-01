@@ -31,6 +31,8 @@ std::string documents_dir() {
 int main(int argc, char* argv[]) {
     // Engine messages go to the unified log (ConsoleSink uses os_log on iOS).
     gamut::log::logger().add_sink(std::make_shared<gamut::log::ConsoleSink>(false));
+    // Games are landscape (Info.plist lists the same two orientations).
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     gamut::player::PlayerOptions o;
     const char* base = SDL_GetBasePath(); // the .app bundle folder, with a trailing slash
     o.project = gamut::fs::Path(std::string(base ? base : "") + "game");
