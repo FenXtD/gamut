@@ -1,5 +1,5 @@
 {
- "reviewed": "2026-12-31",
+ "reviewed": "2027-01-01",
  "scale": "0 none, 1 minimal, 2 basic, 3 solid indie production, 4 strong AA, 5 industry-leading AAA",
  "rows": [
   {
@@ -165,9 +165,9 @@
    "id": "raytracing",
    "area": "Ray and path tracing",
    "group": "Rendering",
-   "gamut": 1.0,
-   "gamut_evidence": "Reference path tracer over a BVH on the CPU and in SDL_GPU compute (Lambert + GGX, NEE, sky); no hardware RT",
-   "gap": "No hardware RT, no glass or refraction in the path tracer, no Studio reference mode or denoiser",
+   "gamut": 2.0,
+   "gamut_evidence": "Reference path tracer over a BVH on the CPU and in SDL_GPU compute: Lambert, GGX and Fresnel glass, NEE, HDRI importance sampling with MIS, a variance-guided denoiser, gamut pathtrace and Studio's Path Traced view (ADR-2420 to ADR-2444)",
+   "gap": "No hardware RT (ray queries, RT cores); no ray-traced shadows, reflections or GI in the real-time renderer; no caustics or volumes in the path tracer",
    "godot": 2,
    "godot_features": [
     {
@@ -740,9 +740,9 @@
    "id": "rigging",
    "area": "IK and rigging",
    "group": "Characters",
-   "gamut": 2.0,
-   "gamut_evidence": "One-step humanoid IK rig with poles and look-at",
-   "gap": "No full-body iterative solver, no Control Rig-class rig graph",
+   "gamut": 2.5,
+   "gamut_evidence": "Humanoid IK rig with poles and look-at; full-body IK solving hips, spine and balance over the planted feet in passes (ADR-2500)",
+   "gap": "No whole-skeleton solver with hand rotation pull or stepping, no Control Rig-class rig graph",
    "godot": 2,
    "godot_features": [
     {

@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Animation: full-body IK is iterative and can balance. `FullBodyIK.iterations` (default 4) solves the hips, balance and spine together, re-measuring the shoulders after each spine lean. With the hips held to 5 cm a far hand target ends 1.0 cm away instead of 6.5 cm. `FullBodyIK.balance` (off by default) and `balance_margin` move the hips back so the centre of mass stays over the planted feet, and the spine leans further instead. `animation::balance_offset` is the pure solver behind it (ADR-2500).
+
 ## [0.5.0] - 2027-01-01
 
 - Changed: an export that goes over `rendering.texture_budget_mb` now fails, naming the five largest cooked assets, instead of only warning. `gamut export --allow-over-budget` and Studio's Export Game > Advanced > "Export even over the texture budget" make it a warning for one export. The budget is editable in Project Settings > Performance. The 3D template was re-measured: its desktop pack is 20.1 MB (34.5 MB of cooked textures and models before zstd) and `--target all` is 56.4 MB (ADR-2499).

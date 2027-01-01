@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <string>
 #include <vector>
 #include <numbers>
@@ -678,6 +679,142 @@ TEST_CASE("ik: FullBodyIK moves the hips and leans the spine so a far hand targe
     const auto* body = copy.world().get<FullBodyIkComponent>(copy.find(saved.scene.uuid(saved.hips)));
     REQUIRE(body != nullptr);
     CHECK(body->max_hips_offset == doctest::Approx(0.2f));
+}
+
+// ---- iterative full-body IK and balance (ADR-2500) ----------------------------------------------
+
+TEST_CASE("ik: balance_offset moves a centre of mass back over the feet") {
+    const Vec3 left{-0.1f, 0, 0}, right{0.1f, 0, 0};
+    // Over the capsule between two feet (within the margin): balanced.
+    const Vec3 two[] = {left, right};
+    CHECK(near(balance_offset({0, 1, 0.05f}, two, 0.08f), Vec3{}));
+    CHECK(near(balance_offset({0.15f, 0.9f, 0}, two, 0.08f), Vec3{}));
+    // 0.3 m ahead of the feet: back to the margin, only along the ground.
+    Vec3 d = balance_offset({0, 1.2f, 0.3f}, two, 0.08f);
+    CHECK(near(d, Vec3{0, 0, -0.22f}, 1e-4f));
+    // One foot is a disc.
+    const Vec3 one[] = {right};
+    d = balance_offset({0.1f, 1, -0.5f}, one, 0.1f);
+    CHECK(near(d, Vec3{0, 0, 0.4f}, 1e-4f));
+    // Three feet (or a foot's heel and toe points) make a polygon: inside is balanced, past an
+    // edge comes back perpendicular to it.
+    const Vec3 tri[] = {{-0.2f, 0, 0}, {0.2f, 0, 0}, {0, 0, 0.4f}};
+    CHECK(near(balance_offset({0, 1, 0.1f}, tri, 0.0f), Vec3{}));
+    d = balance_offset({0, 1, -0.3f}, tri, 0.05f);
+    CHECK(near(d, Vec3{0, 0, 0.25f}, 1e-4f));
+    // Another up axis (a Z-up world) measures along it.
+    d = balance_offset({0, 0.5f, 1}, one, 0.0f, {0, 0, 1});
+    CHECK(near(d, Vec3{0.1f, -0.5f, 0}, 1e-4f));
+    // No feet, or non-finite input: nothing.
+    CHECK(near(balance_offset({0, 1, 3}, {}, 0.1f), Vec3{}));
+    const Vec3 bad[] = {{std::nanf(""), 0, 0}};
+    CHECK(near(balance_offset({0, 1, 3}, bad, 0.1f), Vec3{}));
+}
+
+namespace {
+struct BodyReach {
+    float hand_error{0};
+    Vec3 hips{};
+    float foot_error{0};
+    float spine_tilt{0}; // degrees
+    float com_overhang{0}; // metres the estimated mass is past the foot (horizontally)
+};
+BodyReach reach_with(float ahead, const std::function<void(FullBodyIkComponent&)>& set) {
+    Humanoid h;
+    Scene& s = h.scene;
+    IkRigOptions o;
+    o.head = false;
+    (void)make_humanoid_ik_rig(s, h.root, o);
+    set(*s.world().get<FullBodyIkComponent>(h.hips));
+    const Vec3 hips_before = world_pos(s, h.hips), foot_before = world_pos(s, h.foot);
+    const Entity target = s.find(s.world().get<IkConstraintComponent>(h.hand)->target);
+    const Vec3 goal = world_pos(s, h.upper_arm) + Vec3{0, 0, ahead};
+    s.world().get<Transform>(target)->position += goal - world_pos(s, target);
+    s.update_transforms();
+    for (int i = 0; i < 3; ++i) {
+        (void)apply_ik(s);
+        s.update_transforms();
+    }
+    BodyReach r;
+    r.hand_error = math::length(world_pos(s, h.hand) - goal);
+    r.hips = world_pos(s, h.hips) - hips_before;
+    r.foot_error = math::length(world_pos(s, h.foot) - foot_before);
+    r.spine_tilt = angle_between(world_dir(s, h.spine, {0, 1, 0}), {0, 1, 0}) * 180.0f / kPi;
+    // Length-weighted bone midpoints under the hips, as the solver estimates the mass.
+    Vec3 sum{};
+    float mass = 0;
+    std::vector<Entity> stack{h.hips};
+    while (!stack.empty()) {
+        const Entity e = stack.back();
+        stack.pop_back();
+        for (const Entity ch : s.children(e)) {
+            const Vec3 a = world_pos(s, e), b = world_pos(s, ch);
+            const float m = math::length(b - a);
+            sum = sum + (a + b) * (0.5f * m);
+            mass += m;
+            stack.push_back(ch);
+        }
+    }
+    const Vec3 com = sum * (1.0f / mass), foot = world_pos(s, h.foot);
+    r.com_overhang = std::hypot(com.x - foot.x, com.z - foot.z);
+    return r;
+}
+} // namespace
+
+TEST_CASE("ik: iterative FullBodyIK shares a far reach between the hips and the spine") {
+    register_components();
+    // Hips capped at 5 cm: one pass leans the spine for what that left; passes that re-measure
+    // the shoulders after each lean close more of it.
+    const auto capped = [](std::uint32_t passes) {
+        return reach_with(0.8f, [&](FullBodyIkComponent& c) {
+            c.max_hips_offset = 0.05f;
+            c.iterations = passes;
+        });
+    };
+    const BodyReach one = capped(1), four = capped(4);
+    MESSAGE("capped hips, 1 pass: hand error " << one.hand_error << " m, spine " << one.spine_tilt << " deg; 4 passes: "
+                                               << four.hand_error << " m, spine " << four.spine_tilt << " deg");
+    CHECK(four.hand_error < one.hand_error * 0.8f);
+    CHECK(four.spine_tilt > one.spine_tilt);
+    CHECK(four.spine_tilt < 35.5f); // the spine limit holds over the passes
+    CHECK(math::length(four.hips) <= 0.0501f);
+    CHECK(four.foot_error < 0.01f);
+    // Weight 0.5 stays between the animated pose and the solve.
+    const BodyReach half = reach_with(0.8f, [](FullBodyIkComponent& c) {
+        c.max_hips_offset = 0.05f;
+        c.weight = 0.5f;
+    });
+    CHECK(half.spine_tilt < four.spine_tilt * 0.75f);
+    CHECK(half.spine_tilt > 1.0f);
+}
+
+TEST_CASE("ik: FullBodyIK balance keeps the centre of mass over the planted foot") {
+    register_components();
+    const BodyReach free = reach_with(0.8f, [](FullBodyIkComponent& c) { c.balance = 0.0f; });
+    const BodyReach balanced = reach_with(0.8f, [](FullBodyIkComponent& c) {
+        c.balance = 1.0f;
+        c.balance_margin = 0.08f;
+    });
+    MESSAGE("free: hips z " << free.hips.z << ", mass past foot " << free.com_overhang << " m, spine " << free.spine_tilt
+                            << " deg, hand " << free.hand_error << " m; balanced: hips z " << balanced.hips.z << ", mass past foot "
+                            << balanced.com_overhang << " m, spine " << balanced.spine_tilt << " deg, hand " << balanced.hand_error << " m");
+    CHECK(free.com_overhang > 0.1f);            // without balance the mass hangs ahead of the foot
+    CHECK(balanced.com_overhang < free.com_overhang);
+    CHECK(balanced.hips.z < free.hips.z - 0.02f); // the hips stay back...
+    CHECK(balanced.spine_tilt > free.spine_tilt);  // ...and the spine leans further instead
+    CHECK(balanced.foot_error < 0.01f);
+    // It saves and loads.
+    Humanoid saved;
+    (void)make_humanoid_ik_rig(saved.scene, saved.root);
+    auto* body = saved.scene.world().get<FullBodyIkComponent>(saved.hips);
+    body->balance = 0.7f;
+    body->iterations = 6;
+    Scene copy;
+    REQUIRE(copy.load(saved.scene.save()).ok());
+    const auto* loaded = copy.world().get<FullBodyIkComponent>(copy.find(saved.scene.uuid(saved.hips)));
+    REQUIRE(loaded != nullptr);
+    CHECK(loaded->balance == doctest::Approx(0.7f));
+    CHECK(loaded->iterations == 6);
 }
 
 TEST_CASE("ik: two-bone twist is shared with the middle bone and limited") {

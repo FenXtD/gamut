@@ -104,6 +104,13 @@ struct BodyOffsetOptions {
 [[nodiscard]] math::Vec3 solve_body_offset(std::span<const BodyLimb> reach, std::span<const BodyLimb> support,
                                            const BodyOffsetOptions& options = {}) noexcept;
 
+// Balance (ADR-2500): the horizontal move that brings a centre of mass `com` back over its support,
+// the convex hull of the planted feet `support` seen along `up`, grown by `margin` metres (about
+// half a foot's length; one foot is a disc, two a capsule). Zero when the mass is already over the
+// support or there are no supports. The result is perpendicular to `up`.
+[[nodiscard]] math::Vec3 balance_offset(math::Vec3 com, std::span<const math::Vec3> support, float margin = 0.08f,
+                                        math::Vec3 up = {0, 1, 0}) noexcept;
+
 // On the pelvis (hips) joint of a character with TwoBone IKConstraints on its hands and feet. Before
 // the limbs solve, the pelvis moves (and the spine leans) so a hand target out of reach can be
 // reached, the way Unity's Final IK body effector and Unreal's full-body IK let the hips help.
@@ -118,6 +125,17 @@ struct FullBodyIkComponent {
     float spine_weight{0.6f};    // share of the remaining shortfall the spine lean closes
     float max_spine_angle{35.0f};// degrees, the whole spine
     bool pin_feet{true};
+    // ADR-2500: hips, spine and balance are solved together over this many passes. Each pass
+    // measures the shoulders where the last spine lean put them, so the hips and the spine share
+    // the reach instead of the spine only getting what one hips move left. 1 = the single pass of
+    // ADR-0975.
+    std::uint32_t iterations{4};
+    // Share (0..1) of the centre of mass's overhang past the planted feet that the hips move back:
+    // reaching far forward pushes the hips back and the spine leans further, as a person balances.
+    // The mass is estimated from the bone lengths under the pelvis, with reaching arms taken as
+    // pointing at their targets. Needs leg IK targets (pin_feet on). 0 = off.
+    float balance{0.0f};
+    float balance_margin{0.08f}; // metres the mass may pass the feet's outline
 };
 
 enum class IkSolver : std::uint8_t { TwoBone, Chain, LookAt };

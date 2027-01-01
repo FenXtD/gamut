@@ -376,7 +376,7 @@ Visual scripts: Set IK Target. Luau: `entity:set_ik_target(vector | entity | nil
 
 ### Full-body IK
 
-A `FullBodyIK` component on the hips lets the body help the limbs. Before the limbs solve, the hips move toward any hand target that is out of reach, by the distance the arm falls short (`hips_weight`, at most `max_hips_offset` metres). Leg constraints, limbs whose top joint is a direct child of the hips, keep their targets in reach when `pin_feet` is on, so the character crouches or leans instead of lifting a planted foot. Whatever the hips cannot close, the spine leans for (`spine_weight`, at most `max_spine_angle` degrees shared over the joints from the hips' child to the joint the arms hang from, skipping a clavicle). Add IK Rig puts one on the joint the hands and feet share. The motion is undone each frame before foot placement runs, so it never accumulates on rigs nothing re-animates.
+A `FullBodyIK` component on the hips lets the body help the limbs. Before the limbs solve, the hips move toward any hand target that is out of reach, by the distance the arm falls short (`hips_weight`, at most `max_hips_offset` metres). Leg constraints, limbs whose top joint is a direct child of the hips, keep their targets in reach when `pin_feet` is on, so the character crouches or leans instead of lifting a planted foot. Whatever the hips cannot close, the spine leans for (`spine_weight`, at most `max_spine_angle` degrees shared over the joints from the hips' child to the joint the arms hang from, skipping a clavicle). Hips, balance and spine are solved together over `iterations` passes (ADR-2500): each pass measures the shoulders where the last lean put them, so the two share a far reach instead of the spine only getting what one hips move left. With `balance` above 0 the hips also move back so the body's centre of mass (estimated from its bone lengths, with reaching arms pointing at their targets) stays within `balance_margin` of the planted feet: reaching far forward then pushes the hips back and leans the spine further, as a person balances, and a target too far to reach without falling stays out of reach. Add IK Rig puts one on the joint the hands and feet share. The motion is undone each frame before foot placement runs, so it never accumulates on rigs nothing re-animates.
 
 | Field | Meaning |
 | --- | --- |
@@ -384,6 +384,8 @@ A `FullBodyIK` component on the hips lets the body help the limbs. Before the li
 | `hips_weight`, `max_hips_offset` | Share of an arm's shortfall the hips close, and the most they move (m) |
 | `spine_weight`, `max_spine_angle` | Share of the remaining shortfall the spine lean closes, and its largest angle |
 | `pin_feet` | Planted feet limit the hips |
+| `iterations` | Passes that solve hips, balance and spine together (1 = one hips move, then the spine) |
+| `balance`, `balance_margin` | Share of the centre of mass's overhang past the planted feet the hips move back (0 = off), and how far past the feet's outline it may go (m) |
 
 ```lua
 -- Hand-made ground contact (for full foot placement use the FootPlacement component).

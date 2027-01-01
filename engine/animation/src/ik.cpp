@@ -274,6 +274,65 @@ Vec3 solve_body_offset(std::span<const BodyLimb> reach, std::span<const BodyLimb
     return d;
 }
 
+Vec3 balance_offset(Vec3 com, std::span<const Vec3> support, float margin, Vec3 up) noexcept {
+    if (support.empty() || length(up) < kEps) return {};
+    up = normalize(up);
+    margin = std::isfinite(margin) ? std::max(margin, 0.0f) : 0.0f;
+    // A basis of the ground plane; everything is measured in it.
+    const Vec3 side = std::abs(up.x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 0, 1};
+    const Vec3 u = normalize(cross(up, side)), v = cross(up, u);
+    struct P {
+        float x, y;
+    };
+    const auto flat = [&](Vec3 q) { return P{dot(q, u), dot(q, v)}; };
+    std::vector<P> pts;
+    pts.reserve(support.size());
+    for (const Vec3& q : support)
+        if (std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z)) pts.push_back(flat(q));
+    if (pts.empty()) return {};
+    const P c = flat(com);
+    if (!std::isfinite(c.x) || !std::isfinite(c.y)) return {};
+    // Convex hull (Andrew's monotone chain), counter-clockwise.
+    std::sort(pts.begin(), pts.end(), [](P a, P b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+    const auto turn = [](P o, P a, P b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+    std::vector<P> hull;
+    for (int pass = 0; pass < 2; ++pass) {
+        const std::size_t start = hull.size();
+        for (std::size_t k = 0; k < pts.size(); ++k) {
+            const P q = pass == 0 ? pts[k] : pts[pts.size() - 1 - k];
+            while (hull.size() >= start + 2 && turn(hull[hull.size() - 2], hull.back(), q) <= 1e-9f) hull.pop_back();
+            hull.push_back(q);
+        }
+        hull.pop_back();
+    }
+    if (hull.empty()) hull.push_back(pts.front());
+    // Inside a hull of three or more points: balanced.
+    if (hull.size() >= 3) {
+        bool inside = true;
+        for (std::size_t i = 0; i < hull.size() && inside; ++i) inside = turn(hull[i], hull[(i + 1) % hull.size()], c) >= 0.0f;
+        if (inside) return {};
+    }
+    // Closest point of the hull's outline (a point or segment for one or two feet).
+    P best = hull.front();
+    float best_d2 = (c.x - best.x) * (c.x - best.x) + (c.y - best.y) * (c.y - best.y);
+    const std::size_t edges = hull.size() == 1 ? 0 : (hull.size() == 2 ? 1 : hull.size());
+    for (std::size_t i = 0; i < edges; ++i) {
+        const P a = hull[i], b = hull[(i + 1) % hull.size()];
+        const float ex = b.x - a.x, ey = b.y - a.y, len2 = ex * ex + ey * ey;
+        const float t = len2 > 0.0f ? std::clamp(((c.x - a.x) * ex + (c.y - a.y) * ey) / len2, 0.0f, 1.0f) : 0.0f;
+        const P q{a.x + ex * t, a.y + ey * t};
+        const float d2 = (c.x - q.x) * (c.x - q.x) + (c.y - q.y) * (c.y - q.y);
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            best = q;
+        }
+    }
+    const float dist = std::sqrt(best_d2);
+    if (dist <= margin || dist < kEps) return {};
+    const float k = (dist - margin) / dist;
+    return u * ((best.x - c.x) * k) + v * ((best.y - c.y) * k);
+}
+
 // ---- component and scene application ---------------------------------------------------------
 
 namespace {
@@ -369,6 +428,12 @@ void register_ik_components() {
                    {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Share of the remaining shortfall the spine lean closes"})
             .field(&FullBodyIkComponent::max_spine_angle, "max_spine_angle", {.min = 0, .max = 90, .speed = 0.5f, .tooltip = "degrees"})
             .field(&FullBodyIkComponent::pin_feet, "pin_feet", {.tooltip = "Leg targets stay in reach: crouch or lean instead of lifting a foot"})
+            .field(&FullBodyIkComponent::iterations, "iterations",
+                   {.min = 1, .max = 16, .tooltip = "Passes that solve hips, spine and balance together (1 = one hips move, then the spine)"})
+            .field(&FullBodyIkComponent::balance, "balance",
+                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Share of the centre of mass's overhang past the planted feet the hips move back"})
+            .field(&FullBodyIkComponent::balance_margin, "balance_margin",
+                   {.min = 0, .max = 0.5f, .speed = 0.005f, .tooltip = "metres the centre of mass may pass the feet's outline"})
             .commit();
     });
 }
@@ -443,87 +508,174 @@ void apply_body_ik(Scene& scene, IkStats& stats) {
         rt.spine_input.clear();
         rt.spine_written.clear();
         const float w = std::clamp(c.weight, 0.0f, 1.0f);
+        const float hips_w = std::clamp(c.hips_weight, 0.0f, 1.0f);
+        const float spine_w = std::clamp(c.spine_weight, 0.0f, 1.0f);
+        const float balance_w = std::isfinite(c.balance) ? std::clamp(c.balance, 0.0f, 1.0f) : 0.0f;
+        const float max_offset = std::isfinite(c.max_hips_offset) ? std::max(c.max_hips_offset, 0.0f) : 0.0f;
+        const float max_angle = std::clamp(c.max_spine_angle, 0.0f, 90.0f) * std::numbers::pi_v<float> / 180.0f;
+        const std::uint32_t passes = std::clamp(c.iterations, 1u, 16u);
+        const Entity parent = scene.parent(pelvis);
+        const Mat4 parent_inv = parent.is_null() ? Mat4::identity() : inverse(scene.world_matrix(parent));
+        const Vec3 pelvis_input = pt->position;
+        rt.pelvis_input = pelvis_input;
         arm_limbs.clear();
         leg_limbs.clear();
         for (const Limb& l : arms) arm_limbs.push_back(l.limb);
         if (c.pin_feet)
             for (const Limb& l : legs) leg_limbs.push_back(l.limb);
-        // 1. Hips.
-        const Vec3 d = solve_body_offset(arm_limbs, leg_limbs, {.max_offset = c.max_hips_offset}) * (w * std::clamp(c.hips_weight, 0.0f, 1.0f));
-        rt.pelvis_input = pt->position;
-        if (length(d) > 1e-6f) {
-            const Entity parent = scene.parent(pelvis);
-            const Mat4 parent_inv = parent.is_null() ? Mat4::identity() : inverse(scene.world_matrix(parent));
-            pt->position = pt->position + parent_inv.transform_vector(d);
-        }
-        rt.pelvis_written = pt->position;
-        // 2. Spine: lean the branch that holds the arms toward what the hips could not close.
-        const float spine_w = w * std::clamp(c.spine_weight, 0.0f, 1.0f);
+
+        // Spine joints: the branch that holds the arms down to the joint they share (one arm: its
+        // parent, skipping a clavicle).
         const Entity branch = arms.front().branch;
-        if (spine_w > 0.0f && branch != pelvis) {
-            Vec3 mean{}, gap{};
-            float gap_w = 0;
-            std::size_t in_branch = 0;
+        std::size_t in_branch = 0;
+        for (const Limb& l : arms) in_branch += l.branch == branch;
+        std::vector<Entity> spine;
+        if (branch != pelvis) {
+            Entity shared = scene.parent(arms.front().top);
             for (const Limb& l : arms) {
                 if (l.branch != branch) continue;
-                const Vec3 root = l.limb.root + d;
-                mean = mean + root;
-                ++in_branch;
-                const Vec3 v = l.limb.target - root;
-                const float dl = length(v);
-                if (dl > l.limb.reach && dl > kEps) {
-                    gap = gap + v * ((dl - l.limb.reach) / dl * l.limb.weight);
-                    gap_w += l.limb.weight;
+                while (!shared.is_null() && shared != branch && l.top != shared && !scene.is_descendant(l.top, shared)) shared = scene.parent(shared);
+            }
+            if (in_branch == 1 && shared != branch) {
+                std::string n = world.get<scene::Name>(shared) ? world.get<scene::Name>(shared)->value : std::string{};
+                for (char& ch : n) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (n.find("shoulder") != std::string::npos || n.find("clavicle") != std::string::npos || n.find("collar") != std::string::npos)
+                    shared = scene.parent(shared);
+            }
+            for (Entity e = shared; !e.is_null() && e != pelvis; e = scene.parent(e)) {
+                spine.push_back(e);
+                if (e == branch) break;
+            }
+            std::reverse(spine.begin(), spine.end());
+            if (spine.empty() || spine.front() != branch) spine.clear();
+        }
+        std::vector<Quat> spine_local_input(spine.size());
+        for (std::size_t i = 0; i < spine.size(); ++i) spine_local_input[i] = world.get<scene::Transform>(spine[i])->rotation;
+
+        // Puts the pose at (hips offset, whole-spine turn) from the animated input, the turn shared
+        // evenly along the spine and taken about the animated joints.
+        std::vector<Quat> world_rot_input(spine.size());
+        const auto pose = [&](Vec3 offset, Quat turn) {
+            for (std::size_t i = 0; i < spine.size(); ++i) world.get<scene::Transform>(spine[i])->rotation = spine_local_input[i];
+            pt->position = pelvis_input + parent_inv.transform_vector(offset);
+            if (spine.empty()) return;
+            for (std::size_t i = 0; i < spine.size(); ++i) world_rot_input[i] = world_rotation(scene, spine[i]);
+            const Quat part = scale_rotation(turn, 1.0f / static_cast<float>(spine.size()));
+            Quat parent_rot = world_rotation(scene, pelvis);
+            Quat acc{};
+            for (std::size_t i = 0; i < spine.size(); ++i) {
+                acc = normalize(part * acc);
+                const Quat solved = normalize(acc * world_rot_input[i]);
+                world.get<scene::Transform>(spine[i])->rotation = normalize(parent_rot.conjugate() * solved);
+                parent_rot = solved;
+            }
+        };
+        const auto clamp_turn = [&](Quat q) {
+            const float angle = 2.0f * std::acos(std::clamp(std::abs(q.w), 0.0f, 1.0f));
+            return angle > max_angle && angle > kEps ? scale_rotation(q, max_angle / angle) : q;
+        };
+        const auto clamp_offset = [&](Vec3 v) {
+            const float l = length(v);
+            return l > max_offset ? v * (max_offset / l) : v;
+        };
+
+        // Centre of mass of everything under the pelvis, each bone weighted by its length at its
+        // middle; a reaching arm counts as pointing at its target (it will once the limbs solve).
+        std::vector<Entity> body_joints;
+        if (balance_w > 0.0f && c.pin_feet && !legs.empty()) {
+            std::vector<Entity> stack{pelvis};
+            while (!stack.empty()) {
+                const Entity e = stack.back();
+                stack.pop_back();
+                bool arm_part = false;
+                for (const Limb& l : arms) arm_part = arm_part || (e != l.top && (scene.parent(e) == l.top || scene.is_descendant(e, l.top)));
+                if (arm_part) continue;
+                body_joints.push_back(e);
+                for (const Entity ch : scene.children(e)) stack.push_back(ch);
+            }
+        }
+        const auto centre_of_mass = [&] {
+            Vec3 sum{};
+            float mass = 0.0f;
+            for (const Entity e : body_joints) {
+                const Entity p = scene.parent(e);
+                if (e == pelvis || p.is_null()) continue;
+                const Vec3 a = world_position(scene, p), b = world_position(scene, e);
+                const float m = length(b - a);
+                sum = sum + (a + b) * (0.5f * m);
+                mass += m;
+            }
+            for (const Limb& l : arms) {
+                const Vec3 root = world_position(scene, l.top);
+                Vec3 to = l.limb.target - root;
+                const float dl = length(to);
+                if (dl > l.limb.reach && dl > kEps) to = to * (l.limb.reach / dl);
+                sum = sum + (root + to * 0.5f) * l.limb.reach;
+                mass += l.limb.reach;
+            }
+            return mass > kEps ? sum * (1.0f / mass) : world_position(scene, pelvis);
+        };
+        std::vector<Vec3> feet;
+        for (const Limb& l : legs) feet.push_back(l.limb.target);
+
+        // Passes: hips toward what the arms fall short by (feet kept in reach), back under the mass,
+        // then the spine leans for what is left. Every pass measures the current pose.
+        Vec3 offset{};
+        Quat turn{};
+        for (std::uint32_t pass = 0; pass < passes; ++pass) {
+            pose(offset, turn);
+            for (std::size_t i = 0; i < arms.size(); ++i) arm_limbs[i].root = world_position(scene, arms[i].top);
+            if (c.pin_feet)
+                for (std::size_t i = 0; i < legs.size(); ++i) leg_limbs[i].root = world_position(scene, legs[i].top);
+            const Vec3 step = solve_body_offset(arm_limbs, leg_limbs, {.max_offset = max_offset}) * hips_w;
+            offset = clamp_offset(offset + step);
+            pose(offset, turn);
+            if (!body_joints.empty()) {
+                const Vec3 back = balance_offset(centre_of_mass(), feet, c.balance_margin) * balance_w;
+                if (length(back) > 1e-6f) {
+                    Vec3 next = clamp_offset(offset + back);
+                    // The feet still win: a step back the legs cannot reach is pulled in again.
+                    pose(next, turn);
+                    for (std::size_t i = 0; i < legs.size(); ++i) leg_limbs[i].root = world_position(scene, legs[i].top);
+                    next = clamp_offset(next + solve_body_offset({}, leg_limbs, {.max_offset = max_offset}));
+                    offset = next;
+                    pose(offset, turn);
                 }
             }
-            if (gap_w > 0.0f && in_branch > 0) {
-                mean = mean * (1.0f / static_cast<float>(in_branch));
-                gap = gap * (1.0f / gap_w);
-                // Spine joints: the branch down to the joint the arms share (one arm: its parent,
-                // skipping a clavicle).
-                Entity shared = scene.parent(arms.front().top);
+            if (spine_w > 0.0f && !spine.empty()) {
+                Vec3 mean{}, gap{};
+                float gap_w = 0.0f;
                 for (const Limb& l : arms) {
                     if (l.branch != branch) continue;
-                    while (!shared.is_null() && shared != branch && l.top != shared && !scene.is_descendant(l.top, shared)) shared = scene.parent(shared);
-                }
-                if (in_branch == 1 && shared != branch) {
-                    std::string n = world.get<scene::Name>(shared) ? world.get<scene::Name>(shared)->value : std::string{};
-                    for (char& ch : n) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                    if (n.find("shoulder") != std::string::npos || n.find("clavicle") != std::string::npos || n.find("collar") != std::string::npos)
-                        shared = scene.parent(shared);
-                }
-                std::vector<Entity> spine;
-                for (Entity e = shared; !e.is_null() && e != pelvis; e = scene.parent(e)) {
-                    spine.push_back(e);
-                    if (e == branch) break;
-                }
-                std::reverse(spine.begin(), spine.end());
-                if (!spine.empty() && spine.front() == branch) {
-                    const Vec3 pivot = world_position(scene, branch);
-                    Quat turn = rotation_between(mean - pivot, mean + gap * spine_w - pivot);
-                    const float max_angle = std::clamp(c.max_spine_angle, 0.0f, 90.0f) * std::numbers::pi_v<float> / 180.0f;
-                    const float angle = 2.0f * std::acos(std::clamp(std::abs(turn.w), 0.0f, 1.0f));
-                    if (angle > max_angle && angle > kEps) turn = scale_rotation(turn, max_angle / angle);
-                    const Quat part = scale_rotation(turn, 1.0f / static_cast<float>(spine.size()));
-                    Quat parent = world_rotation(scene, pelvis);
-                    Quat acc{};
-                    std::vector<Quat> world_rot(spine.size());
-                    for (std::size_t i = 0; i < spine.size(); ++i) world_rot[i] = world_rotation(scene, spine[i]);
-                    for (std::size_t i = 0; i < spine.size(); ++i) {
-                        acc = normalize(part * acc);
-                        const Quat solved = normalize(acc * world_rot[i]);
-                        auto* t = world.get<scene::Transform>(spine[i]);
-                        rt.spine.push_back(spine[i]);
-                        rt.spine_input.push_back(t->rotation);
-                        t->rotation = normalize(parent.conjugate() * solved);
-                        rt.spine_written.push_back(t->rotation);
-                        parent = solved;
+                    const Vec3 root = world_position(scene, l.top);
+                    mean = mean + root;
+                    const Vec3 v = l.limb.target - root;
+                    const float dl = length(v);
+                    if (dl > l.limb.reach && dl > kEps) {
+                        gap = gap + v * ((dl - l.limb.reach) / dl * l.limb.weight);
+                        gap_w += l.limb.weight;
                     }
+                }
+                if (gap_w > 0.0f && in_branch > 0) {
+                    mean = mean * (1.0f / static_cast<float>(in_branch));
+                    gap = gap * (1.0f / gap_w);
+                    const Vec3 pivot = world_position(scene, branch);
+                    turn = clamp_turn(normalize(rotation_between(mean - pivot, mean + gap * spine_w - pivot) * turn));
+                    pose(offset, turn);
                 }
             }
         }
+        // The weight blends the solved body with the animated one.
+        pose(offset * w, clamp_turn(scale_rotation(turn, w)));
+        rt.pelvis_written = pt->position;
+        for (std::size_t i = 0; i < spine.size(); ++i) {
+            rt.spine.push_back(spine[i]);
+            rt.spine_input.push_back(spine_local_input[i]);
+            rt.spine_written.push_back(world.get<scene::Transform>(spine[i])->rotation);
+        }
         rt.has_written = true;
-        if (length(d) > 1e-6f || !rt.spine.empty()) ++stats.bodies;
+        const bool turned = 2.0f * std::acos(std::clamp(std::abs(turn.w), 0.0f, 1.0f)) * w > 1e-5f;
+        if (length(offset * w) > 1e-6f || turned) ++stats.bodies;
     }
 }
 
