@@ -9,6 +9,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 - Changed: an export that goes over `rendering.texture_budget_mb` now fails, naming the five largest cooked assets, instead of only warning. `gamut export --allow-over-budget` and Studio's Export Game > Advanced > "Export even over the texture budget" make it a warning for one export. The budget is editable in Project Settings > Performance. The 3D template was re-measured: its desktop pack is 20.1 MB (34.5 MB of cooked textures and models before zstd) and `--target all` is 56.4 MB (ADR-2499).
 - Changed: `gamut.project` format version 2. The collision matrix is stored as `physics.ignore`, a list of the layer pairs that do not collide, named as in `physics.layers` (for example `[["Player", "Debris"]]`), instead of 16 strings of 16 zeros and ones. Version 1 projects upgrade on load and with `gamut migrate --write`; a one-sided matrix entry still means "do not collide". This is the first real migration step of ADR-0100. The demo projects were upgraded to version 2, and `gamut migrate --write` no longer leaves a blank line at the end of the files it writes (ADR-2498).
 - Fuzzing: coverage-guided libFuzzer targets for the glTF importer, the KTX2 reader and the `.vpak` reader (`tools/fuzz/libfuzzer.sh`), each with a stored corpus in `tools/fuzz/corpus`, run 60 s per target on every pull request and push and 600 s nightly by the fuzz workflow, failing with a reproducer on any report (ADR-2497).
@@ -1541,7 +1543,8 @@ No Gamut version has been released yet. The first tagged release will be 0.2.0 (
 - Monocypher 4.0.2 → 4.0.3, which fixes a timing leak in Ed25519 signatures (used to sign `.vpak` packs).
 - Untrusted-input hardening for glTF, archives, project files and network packets is described in SECURITY.md and docs/THIRD_PARTY_AND_LICENSES.md (cgltf advisories are mitigated, not fixed upstream).
 
-[Unreleased]: https://github.com/FenXtD/gamut/compare/v0.4.0...main
+[Unreleased]: https://github.com/FenXtD/gamut/compare/v0.5.0...main
+[0.5.0]: https://github.com/FenXtD/gamut/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/FenXtD/gamut/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/FenXtD/gamut/compare/v0.3.0-rc.1...v0.3.0
 [0.3.0-rc.1]: https://github.com/FenXtD/gamut/compare/v0.2.0-rc.3...v0.3.0-rc.1
