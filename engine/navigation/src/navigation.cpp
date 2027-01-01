@@ -12,6 +12,7 @@
 #include <DetourNavMeshBuilder.h>
 #include <DetourNavMeshQuery.h>
 #include <Recast.h>
+#include <RecastAlloc.h>
 
 #include <algorithm>
 #include <array>
@@ -113,6 +114,9 @@ struct Geometry {
         std::uint64_t hash{0};
     };
     std::vector<Area> areas;
+    // NavObstacle footprints (ADR-2604), grown by the agent radius, marked RC_NULL_AREA after the
+    // tile's cached heightfield, so moving one re-cooks its tiles without rasterising them again.
+    std::vector<Area> obstacles;
     // Travel cost per Detour area id; 1 everywhere except the ids NavArea volumes use.
     std::array<float, 64> area_costs = [] {
         std::array<float, 64> a{};
@@ -427,6 +431,13 @@ std::uint64_t geometry_signature(Scene& scene, const NavMeshSurfaceComponent& s)
         const math::Mat4 m = scene.world_matrix(e);
         hs.bytes(&m, sizeof(m));
     });
+    scene.world().each<NavObstacleComponent>([&](Entity e, NavObstacleComponent& o) {
+        if (!o.enabled) return;
+        hs.value(e.bits());
+        hs.value(o.size), hs.value(o.offset);
+        const math::Mat4 m = scene.world_matrix(e);
+        hs.bytes(&m, sizeof(m));
+    });
     scene.world().each<NavAreaComponent>([&](Entity e, NavAreaComponent& a) {
         if (!a.enabled) return;
         hs.value(e.bits());
@@ -555,13 +566,103 @@ void gather_areas(Scene& scene, Geometry& geo) {
     }
 }
 
+// Gathers the enabled NavObstacle boxes (ADR-2604): the outline of each footprint seen from above,
+// grown by the agent radius (the heightfield is already eroded when they are marked) and reaching
+// max_climb below the box, so the floor it stands on is cut.
+void gather_obstacles(Scene& scene, const NavMeshSurfaceComponent& s, Geometry& geo) {
+    const float grow = std::isfinite(s.agent_radius) ? std::max(s.agent_radius, 0.0f) : 0.0f;
+    const float below = std::isfinite(s.max_climb) ? std::max(s.max_climb, 0.0f) : 0.0f;
+    scene.world().each<NavObstacleComponent>([&](Entity e, NavObstacleComponent& c) {
+        if (!c.enabled) return;
+        const math::Mat4 m = scene.world_matrix(e);
+        const math::Vec3 h{std::fabs(c.size.x) * 0.5f, std::fabs(c.size.y) * 0.5f, std::fabs(c.size.z) * 0.5f};
+        std::vector<math::Vec2> foot;
+        Geometry::Area a;
+        a.id = RC_NULL_AREA;
+        a.hmin = FLT_MAX, a.hmax = -FLT_MAX;
+        for (int i = 0; i < 8; ++i) {
+            const math::Vec3 p = m.transform_point(c.offset + math::Vec3{(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z});
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return;
+            foot.push_back({p.x, p.z});
+            a.hmin = std::min(a.hmin, p.y), a.hmax = std::max(a.hmax, p.y);
+        }
+        const std::vector<math::Vec2> outline = hull_xz(std::move(foot));
+        if (outline.empty() || a.hmax <= a.hmin) return;
+        a.hmin -= below;
+        std::vector<float> hull;
+        for (const math::Vec2 q : outline) hull.insert(hull.end(), {q.x, 0.0f, q.y});
+        const int n = static_cast<int>(outline.size());
+        if (grow > 0.0f) {
+            std::vector<float> grown(static_cast<std::size_t>(n) * 2 * 3 * 4);
+            const int out = rcOffsetPoly(hull.data(), n, grow, grown.data(), static_cast<int>(grown.size() / 3));
+            if (out >= 3) {
+                grown.resize(static_cast<std::size_t>(out) * 3);
+                hull = std::move(grown);
+            }
+        }
+        a.bmin[0] = a.bmin[1] = FLT_MAX;
+        a.bmax[0] = a.bmax[1] = -FLT_MAX;
+        for (std::size_t k = 0; k + 2 < hull.size(); k += 3) {
+            a.bmin[0] = std::min(a.bmin[0], hull[k]), a.bmax[0] = std::max(a.bmax[0], hull[k]);
+            a.bmin[1] = std::min(a.bmin[1], hull[k + 2]), a.bmax[1] = std::max(a.bmax[1], hull[k + 2]);
+        }
+        a.verts = std::move(hull);
+        Hasher ha;
+        ha.value(a.hmin), ha.value(a.hmax);
+        ha.bytes(a.verts.data(), a.verts.size() * sizeof(float));
+        a.hash = ha.h ^ 0x0b57ac1eull;
+        geo.obstacles.push_back(std::move(a));
+    });
+}
+
 // Marks the NavArea volumes overlapping the compact heightfield (after erosion, before regions, as
 // the Recast sample does, so region and polygon borders follow the volumes).
 void mark_areas(rcContext& ctx, const Geometry& geo, rcCompactHeightfield& chf) {
-    for (const Geometry::Area& a : geo.areas) {
-        if (a.bmax[0] < chf.bmin[0] || a.bmin[0] > chf.bmax[0] || a.bmax[1] < chf.bmin[2] || a.bmin[1] > chf.bmax[2]) continue;
-        rcMarkConvexPolyArea(&ctx, a.verts.data(), static_cast<int>(a.verts.size() / 3), a.hmin, a.hmax, a.id, chf);
+    for (const auto* list : {&geo.areas, &geo.obstacles}) // obstacles last: a hole wins over every cost
+        for (const Geometry::Area& a : *list) {
+            if (a.bmax[0] < chf.bmin[0] || a.bmin[0] > chf.bmax[0] || a.bmax[1] < chf.bmin[2] || a.bmin[1] > chf.bmax[2]) continue;
+            rcMarkConvexPolyArea(&ctx, a.verts.data(), static_cast<int>(a.verts.size() / 3), a.hmin, a.hmax, a.id, chf);
+        }
+}
+
+// Heightfields kept for carving (ADR-2604): the eroded compact heightfield of a tile, before any
+// area marking, with the hash of the geometry it was voxelised from.
+struct CachedTile {
+    std::shared_ptr<const rcCompactHeightfield> chf;
+    std::uint64_t geo_hash{0};
+    std::uint64_t bytes{0};
+};
+
+std::uint64_t chf_bytes(const rcCompactHeightfield& c) {
+    return static_cast<std::uint64_t>(c.width) * static_cast<std::uint64_t>(c.height) * sizeof(rcCompactCell) +
+           static_cast<std::uint64_t>(c.spanCount) * (sizeof(rcCompactSpan) + 1);
+}
+
+// Deep copy of a compact heightfield before its distance field and regions are built (Recast has
+// no copy). Null when an allocation fails.
+rcCompactHeightfield* copy_chf(const rcCompactHeightfield& src) {
+    rcCompactHeightfield* c = rcAllocCompactHeightfield();
+    if (!c) return nullptr;
+    c->width = src.width, c->height = src.height, c->spanCount = src.spanCount;
+    c->walkableHeight = src.walkableHeight, c->walkableClimb = src.walkableClimb, c->borderSize = src.borderSize;
+    c->maxDistance = 0, c->maxRegions = 0;
+    rcVcopy(c->bmin, src.bmin), rcVcopy(c->bmax, src.bmax);
+    c->cs = src.cs, c->ch = src.ch;
+    const auto ncells = static_cast<std::size_t>(src.width) * static_cast<std::size_t>(src.height);
+    const auto nspans = static_cast<std::size_t>(src.spanCount);
+    c->cells = static_cast<rcCompactCell*>(rcAlloc(sizeof(rcCompactCell) * std::max<std::size_t>(ncells, 1), RC_ALLOC_PERM));
+    c->spans = static_cast<rcCompactSpan*>(rcAlloc(sizeof(rcCompactSpan) * std::max<std::size_t>(nspans, 1), RC_ALLOC_PERM));
+    c->areas = static_cast<unsigned char*>(rcAlloc(std::max<std::size_t>(nspans, 1), RC_ALLOC_PERM));
+    if (!c->cells || !c->spans || !c->areas) {
+        rcFreeCompactHeightfield(c);
+        return nullptr;
     }
+    if (ncells) std::memcpy(c->cells, src.cells, sizeof(rcCompactCell) * ncells);
+    if (nspans) {
+        std::memcpy(c->spans, src.spans, sizeof(rcCompactSpan) * nspans);
+        std::memcpy(c->areas, src.areas, nspans);
+    }
+    return c;
 }
 
 // Voxel columns above which the automatic mode switches to a tiled navmesh.
@@ -575,7 +676,7 @@ constexpr int kMaxTiles = 4096; // 12 tile bits; 10+ poly bits keep 32-bit poly 
 
 [[nodiscard]] bool wants_tiles(const Geometry& geo, const NavMeshSurfaceComponent& s) {
     if (geo.tris.empty()) return false;
-    if (s.tile_size > 0.0f) return true;
+    if (s.tile_size > 0.0f || !geo.obstacles.empty()) return true; // carving works per tile (ADR-2604)
     const double cs = std::max(s.cell_size, 0.01f);
     return (geo.bmax[0] - geo.bmin[0]) / cs * ((geo.bmax[2] - geo.bmin[2]) / cs) > kAutoTileCells;
 }
@@ -705,7 +806,12 @@ void tile_range(const TileLayout& L, float minx, float minz, float maxx, float m
     z1 = math::floor_to_int((maxz + pad - L.orig[2]) / L.tile_world, 0, L.th - 1);
 }
 
-std::vector<std::uint64_t> tile_hashes(const Geometry& geo, const TileLayout& L) {
+// Per-tile content hashes. `geo_hashes`, when given, receives the part that decides the voxelised
+// heightfield (settings and source geometry); areas, obstacles and links only change later stages,
+// so a tile whose geometry hash is unchanged can be re-cooked from its cached heightfield (ADR-2604).
+// `obstacle_tiles`, when given, flags the tiles a NavObstacle touches.
+std::vector<std::uint64_t> tile_hashes(const Geometry& geo, const TileLayout& L, std::vector<std::uint64_t>* geo_hashes = nullptr,
+                                       std::vector<std::uint8_t>* obstacle_tiles = nullptr) {
     std::vector<std::uint64_t> h(static_cast<std::size_t>(L.count()), L.settings_hash);
     for (const Geometry::Source& src : geo.sources) {
         int x0, z0, x1, z1;
@@ -716,15 +822,19 @@ std::vector<std::uint64_t> tile_hashes(const Geometry& geo, const TileLayout& L)
                 t = (t ^ src.hash) * 1099511628211ull + 0x9e3779b97f4a7c15ull;
             }
     }
-    for (const Geometry::Area& a : geo.areas) {
-        int x0, z0, x1, z1;
-        tile_range(L, a.bmin[0], a.bmin[1], a.bmax[0], a.bmax[1], x0, z0, x1, z1);
-        for (int z = z0; z <= z1; ++z)
-            for (int x = x0; x <= x1; ++x) {
-                std::uint64_t& t = h[static_cast<std::size_t>(z) * static_cast<std::size_t>(L.tw) + static_cast<std::size_t>(x)];
-                t = (t ^ a.hash) * 1099511628211ull + 0x9e3779b97f4a7c15ull;
-            }
-    }
+    if (geo_hashes) *geo_hashes = h;
+    if (obstacle_tiles) obstacle_tiles->assign(h.size(), 0);
+    for (const auto* list : {&geo.areas, &geo.obstacles})
+        for (const Geometry::Area& a : *list) {
+            int x0, z0, x1, z1;
+            tile_range(L, a.bmin[0], a.bmin[1], a.bmax[0], a.bmax[1], x0, z0, x1, z1);
+            for (int z = z0; z <= z1; ++z)
+                for (int x = x0; x <= x1; ++x) {
+                    const std::size_t i = static_cast<std::size_t>(z) * static_cast<std::size_t>(L.tw) + static_cast<std::size_t>(x);
+                    h[i] = (h[i] ^ a.hash) * 1099511628211ull + 0x9e3779b97f4a7c15ull;
+                    if (obstacle_tiles && list == &geo.obstacles) (*obstacle_tiles)[i] = 1;
+                }
+        }
     for (const Geometry::Link& l : geo.links) // a link lives in the tiles of its ends
         for (const float* p : {l.a, l.b}) {
             int x0, z0, x1, z1;
@@ -751,6 +861,11 @@ struct NavigationSystem::BuildJob {
     std::vector<int> build;             // tile indices to cook (all, or the changed ones)
     bool incremental{false};
     unsigned threads{1};
+    // Carving (ADR-2604): per-tile geometry hashes, the tiles under obstacles, and the cached
+    // heightfields of the live mesh's grid (empty when the grid changed).
+    std::vector<std::uint64_t> geo_hashes;
+    std::vector<std::uint8_t> obstacle_tiles;
+    std::vector<CachedTile> cache;
 };
 
 struct NavigationSystem::Cooked {
@@ -765,9 +880,13 @@ struct NavigationSystem::Cooked {
         int x{0}, z{0};
         unsigned char* data{nullptr}; // nullptr: the tile has nothing walkable (removes the old one)
         int size{0};
+        bool carved{false}; // cooked from a cached heightfield (ADR-2604)
+        std::shared_ptr<const rcCompactHeightfield> keep; // freshly voxelised heightfield to cache
     };
     TileLayout layout;
     std::vector<std::uint64_t> hashes;
+    std::vector<std::uint64_t> geo_hashes;
+    std::vector<std::uint8_t> obstacle_tiles;
     std::vector<Tile> tiles;
     bool incremental{false};
     Cooked() = default;
@@ -820,6 +939,8 @@ struct NavigationSystem::Impl {
     TileLayout layout;                  // of the live mesh when tiled
     std::vector<std::uint64_t> hashes;  // per tile of the live mesh
     std::array<float, 64> area_costs{}; // of the live mesh (ADR-1229)
+    std::vector<CachedTile> carve_cache; // per tile of `layout` (ADR-2604); empty entries = none
+    std::uint64_t carve_bytes{0};
     std::array<float, DT_CROWD_MAX_QUERY_FILTER_TYPE> filter_scales{1.0f}; // crowd filter k: area_cost_scale (ADR-1231)
     int filter_count{1};
     float check_timer{0};
@@ -1039,11 +1160,13 @@ NavigationSystem::BuildJob NavigationSystem::gather(Scene& scene) {
     stats_.links = static_cast<std::uint32_t>(geo.links.size());
     gather_areas(scene, geo);
     stats_.areas = static_cast<std::uint32_t>(geo.areas.size());
+    gather_obstacles(scene, s, geo);
+    stats_.obstacles = static_cast<std::uint32_t>(geo.obstacles.size());
     ++stats_.builds;
     if (wants_tiles(geo, s)) {
         const rcConfig cfg = make_grid_config(geo, s, true);
         job.layout = make_tile_layout(geo, s, cfg);
-        job.hashes = tile_hashes(geo, job.layout);
+        job.hashes = tile_hashes(geo, job.layout, &job.geo_hashes, &job.obstacle_tiles);
         // A changed cost table renumbers area ids, so tiles kept from the live mesh would mean
         // other costs: cook every tile then.
         job.incremental = im.mesh && job.layout.same_grid(im.layout) && im.hashes.size() == job.hashes.size() &&
@@ -1051,6 +1174,8 @@ NavigationSystem::BuildJob NavigationSystem::gather(Scene& scene) {
         for (int i = 0; i < job.layout.count(); ++i)
             if (!job.incremental || job.hashes[static_cast<std::size_t>(i)] != im.hashes[static_cast<std::size_t>(i)])
                 job.build.push_back(i);
+        // Cached heightfields stay valid for any build on the same grid, incremental or not.
+        if (im.mesh && job.layout.same_grid(im.layout) && im.carve_cache.size() == job.hashes.size()) job.cache = im.carve_cache;
         const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
         job.threads = im.settings.build_threads ? im.settings.build_threads : std::min(hw, 8u);
     }
@@ -1061,11 +1186,14 @@ namespace {
 
 // One tile of a tiled navmesh: the triangles overlapping it (with the border) through the Recast
 // pipeline into Detour tile data. Thread-safe (own context and buffers).
+// `cached`, when given, is the tile's heightfield from an earlier build of the same geometry: the
+// voxelisation is skipped (ADR-2604). With `keep`, the freshly eroded heightfield is copied into it.
 bool build_tile(const Geometry& geo, const std::vector<int>& tris, const NavMeshSurfaceComponent& s, const TileLayout& L,
-                int tx, int tz, unsigned char** data, int* size, std::string& error) {
+                int tx, int tz, unsigned char** data, int* size, std::string& error, const rcCompactHeightfield* cached = nullptr,
+                std::shared_ptr<const rcCompactHeightfield>* keep = nullptr) {
     *data = nullptr;
     *size = 0;
-    if (tris.empty()) return true;
+    if (tris.empty() && !cached) return true;
     rcConfig cfg = make_grid_config(geo, s, true);
     cfg.cs = L.cs;
     cfg.walkableRadius = math::ceil_to_int(std::max(s.agent_radius, 0.0f) / cfg.cs, 0, kMaxAgentCells);
@@ -1097,21 +1225,33 @@ bool build_tile(const Geometry& geo, const std::vector<int>& tris, const NavMesh
         error = std::string("navmesh tile ") + std::to_string(tx) + "," + std::to_string(tz) + " failed: " + what;
         return false;
     };
-    const int nverts = static_cast<int>(geo.verts.size() / 3), ntris = static_cast<int>(tris.size() / 3);
-    o.hf = rcAllocHeightfield();
-    if (!o.hf || !rcCreateHeightfield(&ctx, *o.hf, cfg.width, cfg.height, cfg.bmin, cfg.bmax, cfg.cs, cfg.ch)) return fail("heightfield");
-    std::vector<unsigned char> areas(static_cast<std::size_t>(ntris), 0);
-    rcMarkWalkableTriangles(&ctx, cfg.walkableSlopeAngle, geo.verts.data(), nverts, tris.data(), ntris, areas.data());
-    if (!rcRasterizeTriangles(&ctx, geo.verts.data(), nverts, tris.data(), areas.data(), ntris, *o.hf, cfg.walkableClimb))
-        return fail("rasterize");
-    rcFilterLowHangingWalkableObstacles(&ctx, cfg.walkableClimb, *o.hf);
-    rcFilterLedgeSpans(&ctx, cfg.walkableHeight, cfg.walkableClimb, *o.hf);
-    rcFilterWalkableLowHeightSpans(&ctx, cfg.walkableHeight, *o.hf);
-    o.chf = rcAllocCompactHeightfield();
-    if (!o.chf || !rcBuildCompactHeightfield(&ctx, cfg.walkableHeight, cfg.walkableClimb, *o.hf, *o.chf)) return fail("compact heightfield");
-    rcFreeHeightField(o.hf);
-    o.hf = nullptr;
-    if (!rcErodeWalkableArea(&ctx, cfg.walkableRadius, *o.chf)) return fail("erode");
+    if (cached) {
+        o.chf = copy_chf(*cached);
+        if (!o.chf) return fail("out of memory copying the cached heightfield");
+    } else {
+        const int nverts = static_cast<int>(geo.verts.size() / 3), ntris = static_cast<int>(tris.size() / 3);
+        o.hf = rcAllocHeightfield();
+        if (!o.hf || !rcCreateHeightfield(&ctx, *o.hf, cfg.width, cfg.height, cfg.bmin, cfg.bmax, cfg.cs, cfg.ch)) return fail("heightfield");
+        std::vector<unsigned char> areas(static_cast<std::size_t>(ntris), 0);
+        rcMarkWalkableTriangles(&ctx, cfg.walkableSlopeAngle, geo.verts.data(), nverts, tris.data(), ntris, areas.data());
+        if (!rcRasterizeTriangles(&ctx, geo.verts.data(), nverts, tris.data(), areas.data(), ntris, *o.hf, cfg.walkableClimb))
+            return fail("rasterize");
+        rcFilterLowHangingWalkableObstacles(&ctx, cfg.walkableClimb, *o.hf);
+        rcFilterLedgeSpans(&ctx, cfg.walkableHeight, cfg.walkableClimb, *o.hf);
+        rcFilterWalkableLowHeightSpans(&ctx, cfg.walkableHeight, *o.hf);
+        o.chf = rcAllocCompactHeightfield();
+        if (!o.chf || !rcBuildCompactHeightfield(&ctx, cfg.walkableHeight, cfg.walkableClimb, *o.hf, *o.chf))
+            return fail("compact heightfield");
+        rcFreeHeightField(o.hf);
+        o.hf = nullptr;
+        if (!rcErodeWalkableArea(&ctx, cfg.walkableRadius, *o.chf)) return fail("erode");
+        if (keep) {
+            if (rcCompactHeightfield* copy = copy_chf(*o.chf))
+                *keep = std::shared_ptr<const rcCompactHeightfield>(copy, [](const rcCompactHeightfield* p) {
+                    rcFreeCompactHeightfield(const_cast<rcCompactHeightfield*>(p));
+                });
+        }
+    }
     mark_areas(ctx, geo, *o.chf);
     if (!rcBuildDistanceField(&ctx, *o.chf)) return fail("distance field");
     if (!rcBuildRegions(&ctx, *o.chf, cfg.borderSize, cfg.minRegionArea, cfg.mergeRegionArea)) return fail("regions");
@@ -1166,9 +1306,19 @@ std::shared_ptr<NavigationSystem::Cooked> NavigationSystem::cook_tiles(BuildJob 
     const TileLayout& L = job.layout;
     out->layout = L;
     out->hashes = job.hashes;
+    out->geo_hashes = job.geo_hashes;
+    out->obstacle_tiles = job.obstacle_tiles;
     out->incremental = job.incremental;
+    // Tiles whose geometry is unchanged since their heightfield was cached skip voxelisation.
+    std::vector<const rcCompactHeightfield*> cached(job.build.size(), nullptr);
+    for (std::size_t i = 0; i < job.build.size(); ++i) {
+        const auto t = static_cast<std::size_t>(job.build[i]);
+        if (t < job.cache.size() && job.cache[t].chf && t < job.geo_hashes.size() && job.cache[t].geo_hash == job.geo_hashes[t])
+            cached[i] = job.cache[t].chf.get();
+    }
     std::vector<int> slot(static_cast<std::size_t>(L.count()), -1);
-    for (std::size_t i = 0; i < job.build.size(); ++i) slot[static_cast<std::size_t>(job.build[i])] = static_cast<int>(i);
+    for (std::size_t i = 0; i < job.build.size(); ++i)
+        if (!cached[i]) slot[static_cast<std::size_t>(job.build[i])] = static_cast<int>(i);
     std::vector<std::vector<int>> buckets(job.build.size());
     const int ntris = geo.triangle_count();
     for (int t = 0; t < ntris; ++t) {
@@ -1195,7 +1345,11 @@ std::shared_ptr<NavigationSystem::Cooked> NavigationSystem::cook_tiles(BuildJob 
             Cooked::Tile& t = out->tiles[i];
             t.x = job.build[i] % L.tw;
             t.z = job.build[i] / L.tw;
-            (void)build_tile(geo, buckets[i], job.surface, L, t.x, t.z, &t.data, &t.size, errors[i]);
+            const auto idx = static_cast<std::size_t>(job.build[i]);
+            const bool under_obstacle = idx < job.obstacle_tiles.size() && job.obstacle_tiles[idx];
+            t.carved = cached[i] != nullptr;
+            (void)build_tile(geo, buckets[i], job.surface, L, t.x, t.z, &t.data, &t.size, errors[i], cached[i],
+                             under_obstacle && !cached[i] ? &t.keep : nullptr);
         }
     };
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
@@ -1329,6 +1483,9 @@ Status NavigationSystem::install(Scene& scene, std::shared_ptr<Cooked> c) {
     if (!c->error.empty()) return fail(c->error);
     im.layout = {};
     im.hashes.clear();
+    im.carve_cache.clear(); // single-tile meshes have no obstacles (those force tiles) and no cache
+    im.carve_bytes = 0;
+    stats_.cached_tiles = 0, stats_.cache_bytes = 0, stats_.tiles_carved = 0;
     stats_.tiles = c->data ? 1 : 0;
     stats_.tiles_rebuilt = stats_.tiles;
     if (!c->data) {
@@ -1419,6 +1576,33 @@ Status NavigationSystem::install_tiles(Scene& scene, std::shared_ptr<Cooked> c) 
         return true;
     };
     stats_.tiles_rebuilt = static_cast<std::uint32_t>(c->tiles.size());
+    stats_.tiles_carved = static_cast<std::uint32_t>(std::count_if(c->tiles.begin(), c->tiles.end(), [](const Cooked::Tile& t) { return t.carved; }));
+    // Carve cache (ADR-2604): keep the new heightfields of tiles under obstacles within the budget,
+    // drop those no obstacle touches any more, and everything when the grid changed.
+    const auto update_cache = [&] {
+        if (im.carve_cache.size() != c->hashes.size()) {
+            im.carve_cache.assign(c->hashes.size(), {});
+            im.carve_bytes = 0;
+        }
+        for (std::size_t i = 0; i < im.carve_cache.size(); ++i)
+            if (im.carve_cache[i].chf && (i >= c->obstacle_tiles.size() || !c->obstacle_tiles[i] ||
+                                          im.carve_cache[i].geo_hash != c->geo_hashes[i])) {
+                im.carve_bytes -= im.carve_cache[i].bytes;
+                im.carve_cache[i] = {};
+            }
+        for (Cooked::Tile& t : c->tiles) {
+            if (!t.keep) continue;
+            const auto i = static_cast<std::size_t>(t.z) * static_cast<std::size_t>(L.tw) + static_cast<std::size_t>(t.x);
+            const std::uint64_t bytes = chf_bytes(*t.keep);
+            if (i >= im.carve_cache.size() || im.carve_bytes + bytes > im.settings.carve_cache_bytes) continue;
+            if (im.carve_cache[i].chf) im.carve_bytes -= im.carve_cache[i].bytes;
+            im.carve_cache[i] = {std::move(t.keep), c->geo_hashes[i], bytes};
+            im.carve_bytes += bytes;
+        }
+        stats_.cached_tiles = static_cast<std::uint32_t>(
+            std::count_if(im.carve_cache.begin(), im.carve_cache.end(), [](const CachedTile& e) { return e.chf != nullptr; }));
+        stats_.cache_bytes = im.carve_bytes;
+    };
     if (c->incremental && im.mesh && im.crowd && L.same_grid(im.layout)) {
         // Agents on swapped tiles hold stale polygon refs: re-register everyone on the patched mesh.
         for (auto& [e, a] : im.agents) im.remove_from_crowd(a);
@@ -1427,6 +1611,7 @@ Status NavigationSystem::install_tiles(Scene& scene, std::shared_ptr<Cooked> c) 
             return Error{ErrorCode::Unknown, "navmesh build failed: detour add tile"};
         }
         im.hashes = c->hashes;
+        update_cache();
         im.apply_area_costs(c->area_costs);
         count_mesh();
         stats_.valid = true;
@@ -1441,8 +1626,11 @@ Status NavigationSystem::install_tiles(Scene& scene, std::shared_ptr<Cooked> c) 
     im.release();
     stats_.valid = false;
     stats_.polygons = stats_.vertices = 0;
+    const bool same_cache_grid = L.same_grid(im.layout);
     im.layout = L;
     im.hashes = c->hashes;
+    if (!same_cache_grid) im.carve_cache.clear();
+    update_cache();
     im.mesh = dtAllocNavMesh();
     dtNavMeshParams params{};
     rcVcopy(params.orig, L.orig);
@@ -2036,6 +2224,11 @@ void register_components() {
             .field(&NavLinkComponent::tag, "tag", {.tooltip = "Reported to scripts and animation while crossing, e.g. jump or ladder"})
             .field(&NavLinkComponent::capacity, "capacity", {.min = 0, .max = 64,
                                                              .tooltip = "How many agents may cross at once; the rest wait at the start in turn. 0 = no limit"})
+            .commit();
+        scene::Schema<NavObstacleComponent>("NavObstacle", "Navigation")
+            .field(&NavObstacleComponent::size, "size", {.min = 0, .max = 10000, .speed = 0.05f, .tooltip = "Box size (local to the entity, m)"})
+            .field(&NavObstacleComponent::offset, "offset", {.speed = 0.01f, .tooltip = "Box centre relative to the entity (m)"})
+            .field(&NavObstacleComponent::enabled, "enabled", {.tooltip = "Off: the navmesh ignores the obstacle"})
             .commit();
         scene::Schema<NavAreaComponent>("NavArea", "Navigation")
             .field(&NavAreaComponent::size, "size", {.min = 0, .max = 10000, .speed = 0.05f, .tooltip = "Box size (local to the entity, m)"})

@@ -1215,7 +1215,7 @@
    "group": "Gameplay",
    "gamut": 3.0,
    "gamut_evidence": "Behaviour trees, utility AI, perception, Recast/Detour, nav links and areas",
-   "gap": "One agent size per scene; no TileCache carving",
+   "gap": "One agent size per scene; NavObstacle carving (ADR-2604) still re-runs region and detail building per tile",
    "godot": 3,
    "godot_features": [
     {

@@ -104,6 +104,21 @@ struct NavAreaComponent {
     friend bool operator==(const NavAreaComponent&, const NavAreaComponent&) = default;
 };
 
+// A moving obstacle that carves a hole in the navmesh (ADR-2604), like Unity's NavMesh Obstacle
+// with Carve and Recast's TileCache obstacles: a box (`size`, local to the entity, centred on
+// `offset`; turned boxes use the outline of their footprint seen from above) whose footprint,
+// grown by the agent radius, is cut out of the navmesh. It is not rasterised like a collider:
+// each tile it touches keeps its voxelised, eroded heightfield, so when the obstacle moves only
+// the later stages (areas, regions, contours, polygons) run again for those tiles. Use it for
+// doors, crates and vehicles that agents must path around; colliders (static or kinematic) remain
+// the walkable geometry. A scene with obstacles always builds a tiled navmesh.
+struct NavObstacleComponent {
+    math::Vec3 size{1, 2, 1};
+    math::Vec3 offset{0, 0, 0};
+    bool enabled{true};
+    friend bool operator==(const NavObstacleComponent&, const NavObstacleComponent&) = default;
+};
+
 struct NavStats {
     bool valid{false};               // a navmesh exists
     std::uint32_t source_triangles{0};
@@ -114,6 +129,10 @@ struct NavStats {
     std::uint32_t tiles_rebuilt{0};  // tiles cooked by the last build
     std::uint32_t links{0};          // enabled NavLink connections in the last build
     std::uint32_t areas{0};          // enabled NavArea volumes in the last build (ADR-1229)
+    std::uint32_t obstacles{0};      // enabled NavObstacle boxes in the last build (ADR-2604)
+    std::uint32_t tiles_carved{0};   // of tiles_rebuilt, those cooked from a cached heightfield
+    std::uint32_t cached_tiles{0};   // tile heightfields kept for carving
+    std::uint64_t cache_bytes{0};    // their memory
     double build_ms{0};
     bool building{false};            // a background build is in flight (ensure_built_async)
     std::uint32_t agents{0};
@@ -155,6 +174,9 @@ struct NavigationSettings {
     // (a square kilometre of terrain takes seconds); smaller ones build immediately.
     double async_min_cells{2.0e6};
     std::uint32_t build_threads{0};  // tiled builds: 0 = hardware threads (at most 8)
+    // Memory for the heightfields of tiles under NavObstacles (ADR-2604); tiles over the budget
+    // are rasterised again when an obstacle on them moves.
+    std::uint64_t carve_cache_bytes{256ull << 20};
 };
 
 class NavigationSystem {

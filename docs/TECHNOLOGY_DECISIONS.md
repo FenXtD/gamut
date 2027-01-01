@@ -20736,3 +20736,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Sampling `atmosphere_radiance` per ray (exact but hundreds of times slower for a bake that already has low-frequency sky light). Baking several times of day and blending (Unity's lighting scenarios; a larger change to the file format and renderer).
 
 **Consequences.** Physical-sky scenes bake with the light they are drawn with. A lightmap is still one time of day: a day-night cycle leaves baked surfaces at the time they were baked.
+
+### ADR-2604: NavObstacle carving from cached tile heightfields
+
+**Status.** Accepted.
+
+**Context.** The comparison doc listed "no TileCache carving" as the navigation gap, and KNOWN_LIMITATIONS noted that moving obstacles re-cooked whole tiles from the raw triangles. Recast's TileCache solves this by keeping compressed layers per tile and carving obstacles into them; rewiring the build around layers would change every tile path and the bake output.
+
+**Decision.** A `NavObstacle` component (box `size`, `offset`, `enabled`) marks a footprint that the navmesh cuts out, grown by the agent radius and reaching down by the max climb. Scenes with obstacles always build tiled. Tile hashes are split: a geometry hash (settings plus source triangles) and the full hash (plus areas, obstacles and links). Tiles under obstacles keep a copy of their eroded compact heightfield, taken before areas are marked, in a per-grid cache bounded by `NavigationSettings::carve_cache_bytes` (256 MiB). When only obstacles or areas change, a tile whose geometry hash matches its cache entry starts from the copy and skips rasterisation, filtering, compaction and erosion. Entries for tiles no obstacle touches are evicted; a grid change clears the cache. `NavStats` reports `obstacles`, `tiles_carved`, `cached_tiles` and `cache_bytes`.
+
+**Evidence.** `tests/navigation/navigation_tests.cpp`: a crate across a floor makes paths go around it and blocks raycasts; sliding it re-cooks only its tiles with `tiles_carved >= 1`, giving the same path length as a fresh build; disabling it restores the straight line. The component round-trips through scene save and load.
+
+**Alternatives considered.** Recast's DetourTileCache (layers, compression, cylinder and box obstacles): the closest to other engines but a second build path beside the existing tiled one. Caching every tile: memory grows with level size for no gain on tiles no obstacle reaches.
+
+**Consequences.** Moving crates and doors cost a region and detail re-build per touched tile instead of a full re-voxelisation. Kinematic colliders without a NavObstacle still go through the geometry path. Obstacles use the axis-aligned bounds of their rotated box.

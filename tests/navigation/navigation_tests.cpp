@@ -1283,3 +1283,81 @@ TEST_CASE("navigation: NavLink costs send agents to a cheaper crossing (ADR-1236
     CHECK(back->cost == 4.5f);
     CHECK(back->capacity == 2u); // ADR-1457
 }
+
+namespace {
+
+Entity obstacle(Scene& s, math::Vec3 center, math::Vec3 size) {
+    const Entity e = s.create("Obstacle");
+    s.world().get<Transform>(e)->position = center;
+    NavObstacleComponent o;
+    o.size = size;
+    s.world().add<NavObstacleComponent>(e, o);
+    return e;
+}
+
+} // namespace
+
+TEST_CASE("navigation: NavObstacles carve the navmesh from cached heightfields (ADR-2604)") {
+    Scene s;
+    arena(s, false);
+    // A crate across the straight line from x = -8 to x = 8, leaving the floor open at |z| > 3.
+    const Entity crate = obstacle(s, {0, 1, 0}, {2, 2, 6});
+    NavigationSystem nav;
+    REQUIRE(nav.ensure_built(s).ok());
+    CHECK(nav.stats().obstacles == 1);
+    const std::uint32_t tiles = nav.stats().tiles;
+    REQUIRE(tiles >= 1);
+    CHECK(nav.stats().cached_tiles >= 1);
+    CHECK(nav.stats().cache_bytes > 0);
+    CHECK(nav.stats().tiles_carved == 0); // nothing cached before the first build
+    std::vector<math::Vec3> path;
+    bool partial = true;
+    REQUIRE(nav.find_path({-8, 0, 0}, {8, 0, 0}, path, &partial));
+    CHECK_FALSE(partial);
+    CHECK(max_abs_z(path) > 3.0f); // around the crate and the agent radius
+    CHECK(nav.raycast({-8, 0, 0}, {8, 0, 0}).hit);
+    REQUIRE(nav.ensure_built(s).ok());
+    CHECK(nav.stats().builds == 1); // unchanged: no rebuild
+
+    // Sliding the crate a little re-cooks only its tiles, from the cached heightfields.
+    s.world().get<Transform>(crate)->position = {0.5f, 1, 0.5f};
+    REQUIRE(nav.ensure_built(s).ok());
+    CHECK(nav.stats().builds == 2);
+    CHECK(nav.stats().tiles_carved >= 1);
+    CHECK(nav.stats().tiles_carved <= nav.stats().tiles_rebuilt);
+    REQUIRE(nav.find_path({-8, 0, 0}, {8, 0, 0}, path, &partial));
+    CHECK(max_abs_z(path) > 3.0f);
+
+    // A carved mesh gives the same paths as a fresh build with the crate there.
+    NavigationSystem fresh;
+    REQUIRE(fresh.ensure_built(s).ok());
+    std::vector<math::Vec3> fresh_path;
+    REQUIRE(fresh.find_path({-8, 0, 0}, {8, 0, 0}, fresh_path));
+    CHECK(path_length(path) == doctest::Approx(path_length(fresh_path)).epsilon(0.02));
+
+    // Disabling it restores the straight line and empties the cache.
+    s.world().get<NavObstacleComponent>(crate)->enabled = false;
+    REQUIRE(nav.ensure_built(s).ok());
+    CHECK(nav.stats().obstacles == 0);
+    REQUIRE(nav.find_path({-8, 0, 0}, {8, 0, 0}, path, &partial));
+    CHECK_FALSE(partial);
+    CHECK(max_abs_z(path) < 0.5f);
+    CHECK_FALSE(nav.raycast({-8, 0, 0}, {8, 0, 0}).hit);
+}
+
+TEST_CASE("navigation: NavObstacle is reflected and serializes (ADR-2604)") {
+    register_components();
+    REQUIRE(scene::SerializerRegistry::instance().by_name("NavObstacle"));
+    Scene s;
+    const Entity e = s.create("Crate");
+    NavObstacleComponent o;
+    o.size = {3, 1, 7};
+    o.offset = {0, 0.5f, 1};
+    o.enabled = false;
+    s.world().add<NavObstacleComponent>(e, o);
+    Scene t;
+    REQUIRE(t.load(s.save()).ok());
+    const auto* back = t.world().get<NavObstacleComponent>(t.find_by_name("Crate"));
+    REQUIRE(back);
+    CHECK(*back == o);
+}
