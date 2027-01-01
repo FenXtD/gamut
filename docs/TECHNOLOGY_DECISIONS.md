@@ -20722,3 +20722,17 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Uv scale and offset fields on `LightmapInstance` (three tracers, one of them a compute shader, would each need them). Full-resolution images (memory without a visible gain at lightmap densities of 8 texels per metre).
 
 **Consequences.** Textured scenery bounces its real colours in bakes and reference renders. Sampling is nearest with wrap, as before in the tracers. Triplanar materials and the physical sky remain averaged or unbaked.
+
+### ADR-2603: Baking under the physical sky
+
+**Status.** Accepted.
+
+**Context.** A scene with `EnvironmentComponent::physical_sky` rendered under a Rayleigh and Mie atmosphere (render::render_atmosphere) but baked under the analytic gradient colours with a warning, so its lightmaps and probes disagreed with its dynamic objects in colour and brightness, worst at sunrise and sunset.
+
+**Decision.** `prepare_scene` notes the atmosphere settings while reading the Environment and evaluates them after the lights, because the sky follows the sun: the sun direction is the first directional light's, the illuminance its intensity (3 without one) times `atmosphere_intensity`, exactly as scene_rendering.cpp builds the runtime sky. The 128 x 64 equirect (a few milliseconds on one core) becomes `LightmapSky::radiance`, in world space, times `environment_intensity`. The image has no sun disc, so the sun is not counted twice; the directional light stays the baked sun and is multiplied by `atmosphere_sun_transmittance` when `atmosphere_tints_sun` is set, as the renderer tints it.
+
+**Evidence.** tests/export/bake_lighting_tests.cpp prepares the same scene at 60 and 3 degrees of sun elevation: no physical-sky warning, a blue zenith at noon, a sun that is redder and dimmer at dusk than at noon, an untinted sun when tinting is off, and the same sky on every preparation.
+
+**Alternatives considered.** Sampling `atmosphere_radiance` per ray (exact but hundreds of times slower for a bake that already has low-frequency sky light). Baking several times of day and blending (Unity's lighting scenarios; a larger change to the file format and renderer).
+
+**Consequences.** Physical-sky scenes bake with the light they are drawn with. A lightmap is still one time of day: a day-night cycle leaves baked surfaces at the time they were baked.

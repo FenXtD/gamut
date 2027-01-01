@@ -334,3 +334,51 @@ TEST_CASE("scene lightmap: .vmat albedo textures are sampled per texel with the 
     CHECK(runtime::scene_lightmap_fingerprint(*plain, prepared->items[0].model) ==
           runtime::scene_lightmap_fingerprint(prepared->items[0].mesh, prepared->items[0].model));
 }
+
+TEST_CASE("scene lightmap: the physical sky is baked, following the sun (ADR-2603)") {
+    project::register_components();
+    const auto prepare = [](float sun_elevation_degrees, bool tint) {
+        scene::Scene s;
+        const scene::Entity floor = s.create("Floor");
+        auto& mr = s.world().add<scene::MeshRendererComponent>(floor);
+        mr.primitive = "plane";
+        mr.lightmapped = true;
+        const scene::Entity env_e = s.create("Environment");
+        auto& env = s.world().add<gameplay::EnvironmentComponent>(env_e);
+        env.physical_sky = true;
+        env.atmosphere_tints_sun = tint;
+        const scene::Entity sun_e = s.create("Sun");
+        auto& sun = s.world().add<scene::LightComponent>(sun_e);
+        sun.type = scene::LightComponent::Type::Directional;
+        sun.color = {1, 1, 1, 1};
+        sun.intensity = 3.0f;
+        // The light travels along its -Z; pitch it down by the elevation.
+        s.world().get<scene::Transform>(sun_e)->rotation =
+            math::Quat::axis_angle({1, 0, 0}, -math::radians(sun_elevation_degrees));
+        s.update_transforms();
+        auto p = runtime::prepare_scene_lightmap(s, nullptr);
+        REQUIRE(p.ok());
+        return std::move(p).value();
+    };
+    const auto noon = prepare(60.0f, true);
+    for (const auto& w : noon.warnings) CHECK(w.find("physical sky") == std::string::npos);
+    REQUIRE(noon.sky.radiance);
+    const math::Vec3 zenith = noon.sky.radiance({0, 1, 0});
+    CHECK(zenith.z > zenith.x); // a blue sky overhead
+    CHECK(zenith.z > 0.0f);
+    REQUIRE(noon.lights.size() == 1);
+
+    // At sunset the sky and the sun redden; without tinting the sun keeps its colour.
+    const auto dusk = prepare(3.0f, true);
+    REQUIRE(dusk.lights.size() == 1);
+    const math::Vec3 d = dusk.lights[0].radiance;
+    CHECK(d.x > d.z);
+    CHECK(d.x < 3.0f);
+    const math::Vec3 n = noon.lights[0].radiance;
+    CHECK(n.z / n.x > d.z / d.x);
+    const auto plain = prepare(3.0f, false);
+    CHECK(plain.lights[0].radiance.x == doctest::Approx(3.0f));
+    CHECK(plain.lights[0].radiance.z == doctest::Approx(3.0f));
+    // Deterministic: the same scene gives the same sky.
+    CHECK(prepare(60.0f, true).sky.radiance({0.3f, 0.5f, 0.2f}).y == doctest::Approx(noon.sky.radiance({0.3f, 0.5f, 0.2f}).y));
+}

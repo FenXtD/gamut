@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/runtime/scene_lightmap.hpp"
 
+#include "gamut/render/atmosphere.hpp"
 #include "gamut/render/environment_map.hpp"
 
 #include "gamut/animation/animation.hpp"
@@ -306,6 +307,8 @@ Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDat
     bool has_env = false;
     render::ExtractedSun sky_sun; // the HDR sky's sun, removed from the bake sky (ADR-0236)
     float sky_rotation = 0.0f;
+    bool physical = false, tints_sun = false;
+    render::AtmosphereSettings atmosphere;
     w.each<gameplay::EnvironmentComponent>([&](const gameplay::EnvironmentComponent& e) {
         if (has_env) return;
         has_env = true;
@@ -338,7 +341,16 @@ Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDat
                 out.warnings.push_back("the Environment's environment map could not be loaded as an HDR; the analytic sky colours are used");
             }
         } else if (e.physical_sky) {
-            out.warnings.push_back("the Environment's physical sky is not baked yet; the analytic sky colours are used");
+            // ADR-2603: evaluated after the lights, because the sky follows the sun.
+            physical = true;
+            const float scale = std::isfinite(e.atmosphere_intensity) ? std::max(e.atmosphere_intensity, 0.0f) : 1.0f;
+            atmosphere.sun_illuminance = scale; // times the sun's intensity below
+            atmosphere.rayleigh_scale = e.atmosphere_density;
+            atmosphere.mie_scale = e.atmosphere_haze;
+            atmosphere.ground_albedo = {e.ground.r, e.ground.g, e.ground.b};
+            atmosphere.width = 128;
+            tints_sun = e.atmosphere_tints_sun;
+            out.sky.intensity = std::isfinite(e.environment_intensity) ? std::max(e.environment_intensity, 0.0f) : 1.0f;
         }
     });
     if (!has_env) {
@@ -350,6 +362,7 @@ Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDat
         out.sky.intensity = env.ambient_intensity;
     }
     bool has_sun = false;
+    float sun_intensity = 0.0f;
     w.each<scene::LightComponent, scene::WorldTransform>([&](const scene::LightComponent& l, const scene::WorldTransform& wt) {
         if (!l.enabled) return; // switched off: bakes no light
         render::LightmapLight light;
@@ -363,6 +376,7 @@ Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDat
         if (l.type == scene::LightComponent::Type::Directional) {
             if (has_sun) return; // the renderer uses the first directional light only
             has_sun = true;
+            sun_intensity = finite_nonneg(l.intensity, 0.0f);
             light.type = render::LightmapLight::Type::Directional;
         } else if (l.type == scene::LightComponent::Type::Spot) {
             light.type = render::LightmapLight::Type::Spot;
@@ -392,6 +406,31 @@ Result<PreparedLightmapBake> prepare_scene(scene::Scene& scene, assets::AssetDat
         }
         out.lights.push_back(light);
     });
+    if (physical) {
+        // The renderer's physical sky (scene_rendering.cpp): the atmosphere lit by the first
+        // directional light (3 units of sun without one), in world space, the sun itself baked as
+        // that light, tinted by the air it crosses when the Environment asks for it.
+        render::LightmapLight* sun = nullptr;
+        for (auto& l : out.lights)
+            if (l.type == render::LightmapLight::Type::Directional) {
+                sun = &l;
+                break;
+            }
+        atmosphere.sun_direction = sun ? -sun->direction : atmosphere.sun_direction;
+        atmosphere.sun_illuminance *= sun ? sun_intensity : 3.0f;
+        auto image = std::make_shared<const render::ImageF>(render::render_atmosphere(atmosphere));
+        out.sky.radiance = [image](math::Vec3 d) {
+            const math::Vec2 uv = render::equirect_uv(d);
+            const auto x = std::min(image->width - 1, static_cast<std::uint32_t>(std::max(uv.x, 0.0f) * static_cast<float>(image->width)));
+            const auto y = std::min(image->height - 1, static_cast<std::uint32_t>(std::max(uv.y, 0.0f) * static_cast<float>(image->height)));
+            const math::Vec4 v = image->at(x, y);
+            return math::Vec3{v.x, v.y, v.z};
+        };
+        if (sun && tints_sun) {
+            const math::Vec3 t = render::atmosphere_sun_transmittance(atmosphere);
+            sun->radiance = {sun->radiance.x * t.x, sun->radiance.y * t.y, sun->radiance.z * t.z};
+        }
+    }
     if (!has_sun && sky_sun.found) {
         // Matches the renderer: an HDR-only scene is lit by its sun as a directional light.
         const float c = std::cos(sky_rotation), sn = std::sin(sky_rotation);

@@ -80,8 +80,8 @@ struct PreparedLightmapBake {
 };
 
 // Gathers the scene (requires up-to-date WorldTransforms: call scene.update_transforms()). The
-// sky is the Environment's analytic sky times its ambient intensity (environment maps and the
-// physical sky are not sampled yet); lights are the LightComponents (radiance = colour x
+// sky is the Environment's HDR environment map (ADR-0236), its physical sky lit by the first
+// directional light (ADR-2603), else its analytic sky times its ambient intensity; lights are the LightComponents (radiance = colour x
 // intensity). Fails when no visible mesh renderer is lightmapped.
 [[nodiscard]] Result<PreparedLightmapBake> prepare_scene_lightmap(scene::Scene& scene, assets::AssetDatabase* db,
                                                                   const render::LightmapSettings& settings = {});
