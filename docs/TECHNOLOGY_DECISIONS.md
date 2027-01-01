@@ -20450,3 +20450,28 @@ The `gamut_export_tests` case "validate: canvases name style sheets that load…
 **Alternatives considered.** A separate `.vpfx` file for spawn would mean two assets per effect, and the two stages could not share nodes. Graph-set custom attributes need per-particle storage and type plumbing, so they are deferred. GPU compilation of both stages is still future work.
 
 **Consequences.** Graphs still run on CPU emitters only. Each newborn costs one extra VM pass. Graph-fired events, custom attributes and GPU emitters remain gaps.
+
+### ADR-2515: Releases no longer wait for or repeat CI
+
+**Status.** Accepted. Supersedes the waiting and full-suite fallback of ADR-1312 and ADR-1331.
+
+**Context.** v0.5.0 took about four hours from tag to draft, and most of that time was spent waiting rather than testing.
+- `ci.yml` ran on the tag as well as on `main`. That run took almost two hours: the Windows Release lane alone took 109 minutes, and the sanitizer lanes ran 55 to 73 minutes.
+- The release's Test step waited for the tag's run, which failed on two known flaky lanes: the SDL preview GPU check and a Windows Debug script timing test.
+- Because of that failure, all three release builds then reran the full suite, GPU and Studio included, for another hour.
+- The tag's 16-job CI run also competed with the release for runners.
+
+**Decision.**
+- `ci.yml` no longer runs on `v*` tags.
+- The release Test step always runs `ctest -LE gpu` on its own build, with no wait and no fallback. `RELEASE_FULL_TESTS=1` still forces the full suite.
+- The build job's timeout drops from 200 to 120 minutes.
+- The release process now says to wait for CI on `main` to pass before tagging, so the commit's GPU, editor and Studio suites have run exactly once.
+
+**Evidence.** Run timings for v0.5.0:
+- Tag CI run 53073739015: 02:08 to 03:57 UTC.
+- Release run 53073739044: the Test step started at 02:36 to 02:54, waited until 03:57, then ran the full suite.
+- v0.4.0's full-suite Test steps took 47 to 93 minutes per platform.
+
+**Alternatives considered.** Keeping the wait but ignoring known-flaky lanes would still cost up to two hours of waiting. Dropping tests from the release entirely would leave the packaged optimised build untested.
+
+**Consequences.** A release takes one build plus the suites without GPU, about an hour. The GPU suites run only on CI's builds of the commit, not on the packaged RelWithDebInfo binaries.

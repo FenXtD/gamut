@@ -2,10 +2,9 @@ name: Gamut CI
 on:
   push:
     branches: [main]
-    # Release tags get their own run (ADR-1331): on main a newer push replaces a pending run, so
-    # the release commit often never finished CI and every release fell back to the full suite.
-    # A tag's run cannot be superseded, and release.yml waits for it.
-    tags: ['v*']
+    # ADR-2515: tags no longer get a CI run of their own. The tagged commit already ran CI on
+    # main, and release.yml builds and tests it again; a third run only took runners from the
+    # release for about two hours (v0.5.0).
   pull_request:
   workflow_dispatch:
   schedule:
