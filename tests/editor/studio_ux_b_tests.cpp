@@ -2350,13 +2350,19 @@ TEST_CASE("studio imports: frames keep running while a batch of BC7 textures coo
     // Noise, so the block encoder cannot take a shortcut on flat or two-colour blocks, seeded per
     // run: the shared cooked cache (GAMUT_SHARED_CACHE) would otherwise hand back the previous
     // run's encodes and the batch would finish before a second frame.
-    constexpr int kTextures = 4;
+    // Optimised builds encode about 15 times faster; a larger batch keeps it long enough there to
+    // span many frames (4 x 256^2 took 2 s over 3 contended frames in Release CI).
+#ifdef NDEBUG
+    constexpr int kTextures = 8, kSide = 512;
+#else
+    constexpr int kTextures = 4, kSide = 256;
+#endif
     std::vector<sfs::path> srcs;
     std::uint32_t seed = std::random_device{}();
     for (int i = 0; i < kTextures; ++i) {
         render::Image img;
-        img.width = img.height = 256;
-        img.pixels.resize(std::size_t{256} * 256 * 4);
+        img.width = img.height = kSide;
+        img.pixels.resize(std::size_t{kSide} * kSide * 4);
         for (auto& p : img.pixels) {
             seed = seed * 1664525u + 1013904223u;
             p = static_cast<std::uint8_t>(seed >> 24);

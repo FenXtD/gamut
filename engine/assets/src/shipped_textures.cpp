@@ -45,9 +45,13 @@ void ShippedTextures::rescan(const AssetDatabase& db) {
         }
     }
     std::lock_guard lock(mutex_);
+    // Keep the memo when no texture changed compressibility: a rescan after an unrelated change
+    // then costs the viewport no new lookups (the memo still checks each cooked file's size and
+    // time, so re-imported textures are resolved again anyway).
+    if (material_textures == material_textures_ && exact_textures == exact_textures_) return;
     material_textures_ = std::move(material_textures);
     exact_textures_ = std::move(exact_textures);
-    memo_.clear(); // compressibility may have changed
+    memo_.clear(); // compressibility changed
 }
 
 bool ShippedTextures::compressible(const AssetRecord& r) const {
