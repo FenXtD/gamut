@@ -108,9 +108,11 @@ void Editor::apply_tile_brush(std::int32_t x, std::int32_t y) {
     switch (tile_brush_.mode) {
     case TileMode::Paint:
         if (const auto* c = tm->cell(x, y); c && c->tile == tile_brush_.tile && c->terrain < 0 &&
-                                              c->flip_x == tile_brush_.flip_x && c->flip_y == tile_brush_.flip_y)
+                                              c->flip_x == tile_brush_.flip_x && c->flip_y == tile_brush_.flip_y &&
+                                              c->rotation == tile_brush_.rotation)
             return;
-        (void)tilemap::set_tile(*tm, x, y, tile_brush_.tile, tile_brush_.flip_x, tile_brush_.flip_y);
+        (void)tilemap::set_tile(*tm, x, y, tile_brush_.tile, tile_brush_.flip_x, tile_brush_.flip_y,
+                                tile_brush_.rotation);
         break;
     case TileMode::Erase: {
         const auto* c = tm->cell(x, y);
@@ -142,6 +144,7 @@ bool Editor::begin_tile_stroke(Entity map, std::int32_t x, std::int32_t y) {
             tile_brush_.tile = c->tile;
             tile_brush_.flip_x = c->flip_x;
             tile_brush_.flip_y = c->flip_y;
+            tile_brush_.rotation = c->rotation;
             if (c->terrain >= 0) {
                 tile_brush_.terrain = c->terrain;
                 tile_brush_.mode = TileMode::Terrain;
@@ -199,7 +202,8 @@ void Editor::end_tile_stroke() {
     auto* tm = e.is_null() ? nullptr : s.world().get<tilemap::TilemapComponent>(e);
     if (!tm) return;
     if (tile_brush_.mode == TileMode::Rectangle)
-        (void)tilemap::fill_tiles(*tm, stroke.x0, stroke.y0, stroke.x, stroke.y, tile_brush_.tile);
+        (void)tilemap::fill_tiles(*tm, stroke.x0, stroke.y0, stroke.x, stroke.y, tile_brush_.tile, tile_brush_.flip_x,
+                                  tile_brush_.flip_y, tile_brush_.rotation);
     if (tm->revision == stroke.revision) return; // nothing changed: no undo entry
     record_edit(tile_brush_.mode == TileMode::Erase ? "Erase tiles" : "Paint tiles", std::move(stroke.before));
 }
@@ -235,6 +239,7 @@ void Editor::tile_viewport_input(math::Vec2 origin, math::Vec2 size, bool hovere
         if (ImGui::IsKeyPressed(ImGuiKey_I, false)) tile_brush_.mode = TileMode::Pick;
         if (ImGui::IsKeyPressed(ImGuiKey_X, false)) tile_brush_.flip_x = !tile_brush_.flip_x;
         if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) tile_brush_.flip_y = !tile_brush_.flip_y;
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) rotate_tile_brush(!io.KeyShift);
     }
 }
 
@@ -323,6 +328,14 @@ void Editor::draw_tile_palette() {
     ImGui::Checkbox("Flip X", &tile_brush_.flip_x);
     ImGui::SameLine();
     ImGui::Checkbox("Flip Y", &tile_brush_.flip_y);
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##rotate_ccw", ImGuiDir_Left)) rotate_tile_brush(false);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rotate 90 degrees counter-clockwise (Shift+Z)");
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##rotate_cw", ImGuiDir_Right)) rotate_tile_brush(true);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rotate 90 degrees clockwise (Z)");
+    ImGui::SameLine();
+    ImGui::Text("Rotation %d", (4 - tile_brush_.rotation) % 4 * 90); // degrees clockwise, as Z turns it
     const auto ts = tilemaps_ ? tilemaps_->tileset(tm->tileset) : nullptr;
     if (!ts) {
         ImGui::TextColored(ui::tokens::kDanger, "Tile set not assigned or not loaded.");

@@ -1862,6 +1862,8 @@ TEST_CASE("editor: tile sets are created from textures and painted in the viewpo
     ed.tile_brush().mode = editor::Editor::TileMode::Paint;
     ed.tile_brush().tile = 7;
     ed.tile_brush().flip_x = true;
+    ed.rotate_tile_brush(true); // Z: a clockwise quarter turn is three counter-clockwise (ADR-2685)
+    CHECK(ed.tile_brush().rotation == 3);
     REQUIRE(ed.begin_tile_stroke(s.find_by_name("TileLayer"), 6, 6));
     ed.end_tile_stroke();
     ed.tile_brush() = {};
@@ -1870,7 +1872,33 @@ TEST_CASE("editor: tile sets are created from textures and painted in the viewpo
     CHECK_FALSE(ed.tile_stroke_active());
     CHECK(ed.tile_brush().tile == 7);
     CHECK(ed.tile_brush().flip_x);
+    CHECK(ed.tile_brush().rotation == 3);
     CHECK(ed.tile_brush().mode == editor::Editor::TileMode::Paint);
+    // Shift+Z turns back; painting only a new turn over the same tile is an edit.
+    ed.rotate_tile_brush(false);
+    CHECK(ed.tile_brush().rotation == 0);
+    REQUIRE(ed.begin_tile_stroke(s.find_by_name("TileLayer"), 6, 6));
+    ed.end_tile_stroke();
+    CHECK(s.world().get<tilemap::TilemapComponent>(s.find_by_name("TileLayer"))->cell(6, 6)->rotation == 0);
+    CHECK(undo_label() == "Paint tiles");
+    // The rectangle fills with the brush's flips and turn.
+    ed.tile_brush().mode = editor::Editor::TileMode::Rectangle;
+    ed.tile_brush().flip_y = true;
+    ed.rotate_tile_brush(false);
+    REQUIRE(ed.begin_tile_stroke(s.find_by_name("TileLayer"), 10, 10));
+    ed.continue_tile_stroke(11, 11);
+    ed.end_tile_stroke();
+    for (int y = 10; y <= 11; ++y)
+        for (int x = 10; x <= 11; ++x) {
+            const auto* c = s.world().get<tilemap::TilemapComponent>(s.find_by_name("TileLayer"))->cell(x, y);
+            REQUIRE(c);
+            CHECK(c->tile == 7);
+            CHECK(c->flip_x);
+            CHECK(c->flip_y);
+            CHECK(c->rotation == 1);
+        }
+    h.frames(1); // the Tile Palette and the renderer draw turned tiles
+    ed.tile_brush() = {};
     ed.tile_brush().mode = editor::Editor::TileMode::Erase;
     REQUIRE(ed.begin_tile_stroke(s.find_by_name("TileLayer"), -2, -2));
     ed.continue_tile_stroke(0, -2);

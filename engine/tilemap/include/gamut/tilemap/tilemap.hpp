@@ -73,13 +73,32 @@ struct Tileset {
 [[nodiscard]] Result<Tileset> load_tileset_file(const std::filesystem::path& path);
 [[nodiscard]] Status save_tileset_file(const std::filesystem::path& path, const Tileset& tileset);
 
+// A cell's orientation is one of the eight symmetries of a square (ADR-2685): the tile image is
+// mirrored by flip_x and flip_y first, then turned `rotation` quarter turns counter-clockwise. A
+// quarter-turned tile of a non-square cell is stretched to fill the cell.
 struct Cell {
     std::int32_t tile{-1};     // tile index in the tileset; < 0 = empty
     std::int16_t terrain{-1};  // terrain the cell was painted with (autotiling), -1 = none
     bool flip_x{false};
     bool flip_y{false};
+    std::uint8_t rotation{0};  // quarter turns counter-clockwise, 0-3, applied after the flips
     friend bool operator==(const Cell&, const Cell&) = default;
 };
+
+// Tiled's per-tile flags (horizontal, vertical and anti-diagonal flip, applied diagonal first)
+// as Gamut's flips and rotation, and back. Both conventions take +Y as down in the tile image.
+struct TileOrientation {
+    bool flip_x{false}, flip_y{false};
+    std::uint8_t rotation{0};
+    friend bool operator==(const TileOrientation&, const TileOrientation&) = default;
+};
+[[nodiscard]] TileOrientation orientation_from_tiled(bool flip_h, bool flip_v, bool flip_d) noexcept;
+// Gamut's cells allow more than one spelling of some symmetries (flip_x and flip_y together equal
+// rotation 2); `canonical` returns the one with flip_y off, which is also what the editor shows.
+[[nodiscard]] TileOrientation canonical(TileOrientation o) noexcept;
+// Where texel (u, v) of a cell (0..1 each, v down) samples the tile image, as the renderer draws
+// it. Tests and tools use this to check orientations without a GPU.
+[[nodiscard]] math::Vec2 oriented_uv(TileOrientation o, math::Vec2 cell_uv) noexcept;
 
 [[nodiscard]] constexpr std::uint64_t cell_key(std::int32_t x, std::int32_t y) noexcept {
     return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(y);
@@ -114,12 +133,12 @@ void register_components();
 // ---- editing (all return false for coordinates beyond kMaxCoordinate) -----------------------
 // tile < 0 erases. Clears the cell's terrain.
 bool set_tile(TilemapComponent& map, std::int32_t x, std::int32_t y, std::int32_t tile, bool flip_x = false,
-              bool flip_y = false);
+              bool flip_y = false, std::uint8_t rotation = 0);
 // Fills the inclusive rectangle; returns the number of cells changed (0 when out of range or
 // larger than kMaxFillCells).
 inline constexpr std::uint64_t kMaxFillCells = 1u << 20;
 std::uint64_t fill_tiles(TilemapComponent& map, std::int32_t x0, std::int32_t y0, std::int32_t x1, std::int32_t y1,
-                         std::int32_t tile);
+                         std::int32_t tile, bool flip_x = false, bool flip_y = false, std::uint8_t rotation = 0);
 void clear_tiles(TilemapComponent& map);
 // Paints (terrain >= 0) or erases (terrain < 0) a terrain cell and re-picks the tiles of it and
 // its four neighbours from the tileset's 16-tile rule. False for an unknown terrain index.

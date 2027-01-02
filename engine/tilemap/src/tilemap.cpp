@@ -202,7 +202,8 @@ std::int32_t TilemapComponent::tile(std::int32_t x, std::int32_t y) const noexce
 namespace {
 
 // Cells are saved sorted (row by row from the bottom) so scene files diff and hash stably:
-// [x, y, tile] or [x, y, tile, flags] (bit 0 flip_x, bit 1 flip_y) or [x, y, tile, flags, terrain].
+// [x, y, tile] or [x, y, tile, flags] (bit 0 flip_x, bit 1 flip_y, bits 2-3 quarter turns, ADR-2685)
+// or [x, y, tile, flags, terrain]. Files written before ADR-2685 have no rotation bits.
 Value save_cells(const TilemapComponent& m) {
     std::vector<std::pair<std::int64_t, std::int64_t>> order;
     order.reserve(m.cells.size());
@@ -215,7 +216,7 @@ Value save_cells(const TilemapComponent& m) {
         e.push(x);
         e.push(y);
         e.push(c.tile);
-        const int flags = (c.flip_x ? 1 : 0) | (c.flip_y ? 2 : 0);
+        const int flags = (c.flip_x ? 1 : 0) | (c.flip_y ? 2 : 0) | ((c.rotation & 3) << 2);
         if (flags || c.terrain >= 0) e.push(flags);
         if (c.terrain >= 0) e.push(static_cast<std::int64_t>(c.terrain));
         list.push(std::move(e));
@@ -242,6 +243,7 @@ Status load_cells(TilemapComponent& m, const Value& list) {
             const std::int64_t flags = a[3].as_int();
             c.flip_x = (flags & 1) != 0;
             c.flip_y = (flags & 2) != 0;
+            c.rotation = static_cast<std::uint8_t>((flags >> 2) & 3);
         }
         if (a.size() >= 5) c.terrain = static_cast<std::int16_t>(std::clamp<std::int64_t>(a[4].as_int(), -1, 32767));
         if (c.tile < 0 && c.terrain < 0) continue;
@@ -286,16 +288,65 @@ void register_components() {
     });
 }
 
+// ---- orientation (ADR-2685) -------------------------------------------------------------------
+
+math::Vec2 oriented_uv(TileOrientation o, math::Vec2 p) noexcept {
+    // The renderer mirrors the image, then turns the quad counter-clockwise; pulling a cell point
+    // back through one counter-clockwise quarter turn (v down) gives (1 - v, u).
+    for (std::uint8_t i = 0; i < (o.rotation & 3u); ++i) p = {1.0f - p.y, p.x};
+    if (o.flip_x) p.x = 1.0f - p.x;
+    if (o.flip_y) p.y = 1.0f - p.y;
+    return p;
+}
+
+namespace {
+
+// Tiled draws the anti-diagonal flip (swapping the axes) first, then the horizontal and vertical
+// flips; pulling a cell point back undoes them in the opposite order.
+math::Vec2 tiled_uv(bool flip_h, bool flip_v, bool flip_d, math::Vec2 p) noexcept {
+    if (flip_v) p.y = 1.0f - p.y;
+    if (flip_h) p.x = 1.0f - p.x;
+    if (flip_d) std::swap(p.x, p.y);
+    return p;
+}
+
+// Two points no symmetry of the square maps onto themselves together: matching both fixes it.
+constexpr math::Vec2 kProbeA{0.125f, 0.25f}, kProbeB{0.75f, 0.375f};
+
+template <typename Map>
+TileOrientation find_orientation(const Map& target) noexcept {
+    const math::Vec2 a = target(kProbeA), b = target(kProbeB);
+    for (std::uint8_t r = 0; r < 4; ++r)
+        for (const bool fx : {false, true}) {
+            const TileOrientation o{fx, false, r};
+            const math::Vec2 oa = oriented_uv(o, kProbeA), ob = oriented_uv(o, kProbeB);
+            if (oa.x == a.x && oa.y == a.y && ob.x == b.x && ob.y == b.y) return o;
+        }
+    return {}; // unreachable: the eight candidates are the whole symmetry group
+}
+
+} // namespace
+
+TileOrientation orientation_from_tiled(bool flip_h, bool flip_v, bool flip_d) noexcept {
+    return find_orientation([&](math::Vec2 p) { return tiled_uv(flip_h, flip_v, flip_d, p); });
+}
+
+TileOrientation canonical(TileOrientation o) noexcept {
+    o.rotation &= 3u;
+    return find_orientation([&](math::Vec2 p) { return oriented_uv(o, p); });
+}
+
 // ---- editing --------------------------------------------------------------------------------
 
-bool set_tile(TilemapComponent& map, std::int32_t x, std::int32_t y, std::int32_t tile, bool flip_x, bool flip_y) {
+bool set_tile(TilemapComponent& map, std::int32_t x, std::int32_t y, std::int32_t tile, bool flip_x, bool flip_y,
+              std::uint8_t rotation) {
     if (!in_range(x, y)) return false;
     const std::uint64_t k = cell_key(x, y);
     if (tile < 0) {
         if (map.cells.erase(k)) touch(map);
         return true;
     }
-    Cell c{tile, -1, flip_x, flip_y};
+    Cell c{tile, -1, flip_x, flip_y, static_cast<std::uint8_t>(rotation & 3u)};
     auto [it, inserted] = map.cells.try_emplace(k, c);
     if (!inserted) {
         if (it->second == c) return true;
@@ -306,7 +357,7 @@ bool set_tile(TilemapComponent& map, std::int32_t x, std::int32_t y, std::int32_
 }
 
 std::uint64_t fill_tiles(TilemapComponent& map, std::int32_t x0, std::int32_t y0, std::int32_t x1, std::int32_t y1,
-                         std::int32_t tile) {
+                         std::int32_t tile, bool flip_x, bool flip_y, std::uint8_t rotation) {
     if (x1 < x0) std::swap(x0, x1);
     if (y1 < y0) std::swap(y0, y1);
     if (!in_range(x0, y0) || !in_range(x1, y1)) return 0;
@@ -316,7 +367,7 @@ std::uint64_t fill_tiles(TilemapComponent& map, std::int32_t x0, std::int32_t y0
     for (std::int32_t y = y0; y <= y1; ++y)
         for (std::int32_t x = x0; x <= x1; ++x) {
             const std::uint64_t before = map.revision;
-            set_tile(map, x, y, tile);
+            set_tile(map, x, y, tile, flip_x, flip_y, rotation);
             if (map.revision != before) ++changed;
         }
     return changed;

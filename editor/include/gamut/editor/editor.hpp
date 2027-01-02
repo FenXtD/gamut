@@ -1302,8 +1302,13 @@ public:
         std::int32_t tile{0};
         std::int32_t terrain{0};
         bool flip_x{false}, flip_y{false};
+        std::uint8_t rotation{0}; // quarter turns counter-clockwise after the flips (ADR-2685)
     };
     [[nodiscard]] TileBrush& tile_brush() noexcept { return tile_brush_; }
+    // Z in the viewport (Shift+Z counter-clockwise), as in Tiled.
+    void rotate_tile_brush(bool clockwise) noexcept {
+        tile_brush_.rotation = static_cast<std::uint8_t>((tile_brush_.rotation + (clockwise ? 3u : 1u)) & 3u);
+    }
     // While on (and the selected entity has a Tilemap in a 2D scene) left-dragging in the viewport
     // paints with the brush instead of selecting.
     void set_tile_tool(bool on) noexcept { tile_tool_ = on; }

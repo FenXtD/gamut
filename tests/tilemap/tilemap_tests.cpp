@@ -7,10 +7,13 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <ostream>
+#include <utility>
+#include <vector>
 
 using namespace gamut;
 using namespace gamut::tilemap;
@@ -251,6 +254,113 @@ TEST_CASE("tilemap: scene JSON keeps cells, flips and terrains") {
     REQUIRE(ser);
     TilemapComponent target;
     CHECK_FALSE(ser->load(&target, bad).ok());
+}
+
+TEST_CASE("tilemap: quarter turns save in the cell flags and older files load unturned (ADR-2685)") {
+    register_components();
+    Scene scene;
+    const Entity e = make_map(scene, Uuid::generate());
+    auto* m = scene.world().get<TilemapComponent>(e);
+    REQUIRE(set_tile(*m, 0, 0, 4, false, false, 1));
+    REQUIRE(set_tile(*m, 1, 0, 4, true, false, 3));
+    REQUIRE(set_tile(*m, 2, 0, 4, false, false, 6)); // only the low two bits count
+    CHECK(m->cell(0, 0)->rotation == 1);
+    CHECK(m->cell(1, 0)->rotation == 3);
+    CHECK(m->cell(2, 0)->rotation == 2);
+    // Turning a painted tile is an edit.
+    const std::uint64_t before = m->revision;
+    REQUIRE(set_tile(*m, 0, 0, 4, false, false, 2));
+    CHECK(m->revision > before);
+    const std::uint64_t same = m->revision;
+    REQUIRE(set_tile(*m, 0, 0, 4, false, false, 2));
+    CHECK(m->revision == same);
+    // fill_tiles paints the brush's orientation (the Rectangle tool used to drop it).
+    CHECK(fill_tiles(*m, 0, 2, 1, 3, 9, true, true, 1) == 4);
+    for (const auto& [x, y] : {std::pair{0, 2}, std::pair{1, 2}, std::pair{0, 3}, std::pair{1, 3}}) {
+        const Cell* c = m->cell(x, y);
+        REQUIRE(c);
+        CHECK(c->tile == 9);
+        CHECK(c->flip_x);
+        CHECK(c->flip_y);
+        CHECK(c->rotation == 1);
+    }
+
+    const json::Value saved = scene.save();
+    const std::string text = json::stringify(saved, false);
+    CHECK(text.find("[0,0,4,8]") != std::string::npos);  // rotation 2 in bits 2-3
+    CHECK(text.find("[1,0,4,13]") != std::string::npos); // flip_x + rotation 3
+    Scene copy;
+    REQUIRE(copy.load(saved).ok());
+    Entity c{};
+    copy.world().each<TilemapComponent>([&](Entity ce, TilemapComponent&) { c = ce; });
+    const auto* cm = copy.world().get<TilemapComponent>(c);
+    REQUIRE(cm);
+    CHECK(cm->cells == m->cells);
+
+    // A cell written before ADR-2685 ([x, y, tile, flags] with flags 0-3) keeps its flips and no turn.
+    auto old_cells = json::parse(R"({"cells": [[5, 6, 2, 3], [7, 8, 1]]})");
+    REQUIRE(old_cells.ok());
+    const auto* ser = scene::SerializerRegistry::instance().by_name("Tilemap");
+    REQUIRE(ser);
+    TilemapComponent loaded;
+    REQUIRE(ser->load(&loaded, *old_cells).ok());
+    REQUIRE(loaded.cell(5, 6));
+    CHECK(loaded.cell(5, 6)->flip_x);
+    CHECK(loaded.cell(5, 6)->flip_y);
+    CHECK(loaded.cell(5, 6)->rotation == 0);
+    CHECK(loaded.cell(7, 8)->rotation == 0);
+}
+
+TEST_CASE("tilemap: orientations are the eight symmetries of a tile and match Tiled's flip flags (ADR-2685)") {
+    const auto near = [](math::Vec2 a, math::Vec2 b) { return std::abs(a.x - b.x) < 1e-6f && std::abs(a.y - b.y) < 1e-6f; };
+    // Corners, by hand (cell and image coordinates have v down): a clockwise quarter turn shows
+    // the image's top-left corner at the cell's top-right, a counter-clockwise one at its bottom-left.
+    CHECK(near(oriented_uv({false, false, 3}, {1, 0}), {0, 0}));
+    CHECK(near(oriented_uv({false, false, 1}, {0, 1}), {0, 0}));
+    CHECK(near(oriented_uv({false, false, 2}, {1, 1}), {0, 0}));
+    CHECK(near(oriented_uv({true, false, 0}, {1, 0}), {0, 0}));
+    CHECK(near(oriented_uv({false, true, 0}, {0, 1}), {0, 0}));
+    // Flipped first, then turned: flip_x then a counter-clockwise turn puts the image's top-right
+    // corner (now at the top-left) at the bottom-left.
+    CHECK(near(oriented_uv({true, false, 1}, {0, 1}), {1, 0}));
+
+    // Tiled: "rotate 90 degrees clockwise" sets the horizontal and diagonal flags, the diagonal
+    // flag alone mirrors across the top-left to bottom-right diagonal.
+    CHECK(orientation_from_tiled(true, false, true) == TileOrientation{false, false, 3});
+    CHECK(orientation_from_tiled(false, true, true) == TileOrientation{false, false, 1});
+    CHECK(orientation_from_tiled(true, true, false) == TileOrientation{false, false, 2});
+    CHECK(orientation_from_tiled(false, false, false) == TileOrientation{});
+    const TileOrientation diag = orientation_from_tiled(false, false, true);
+    CHECK(near(oriented_uv(diag, {1, 0}), {0, 1}));
+    CHECK(near(oriented_uv(diag, {0.25f, 0.75f}), {0.75f, 0.25f}));
+
+    // Every Tiled combination maps to a distinct orientation that samples like Tiled everywhere.
+    std::vector<TileOrientation> seen;
+    for (int bits = 0; bits < 8; ++bits) {
+        const bool h = (bits & 1) != 0, v = (bits & 2) != 0, d = (bits & 4) != 0;
+        const TileOrientation o = orientation_from_tiled(h, v, d);
+        CHECK_FALSE(o.flip_y);
+        for (float y = 0.05f; y < 1.0f; y += 0.1f)
+            for (float x = 0.05f; x < 1.0f; x += 0.1f) {
+                math::Vec2 t{x, y};
+                if (v) t.y = 1.0f - t.y;
+                if (h) t.x = 1.0f - t.x;
+                if (d) std::swap(t.x, t.y);
+                CHECK(near(oriented_uv(o, {x, y}), t));
+            }
+        CHECK(std::find(seen.begin(), seen.end(), o) == seen.end());
+        seen.push_back(o);
+    }
+
+    // canonical() keeps the image and drops flip_y: both flips are a half turn.
+    CHECK(canonical({true, true, 0}) == TileOrientation{false, false, 2});
+    for (int bits = 0; bits < 16; ++bits) {
+        const TileOrientation o{(bits & 1) != 0, (bits & 2) != 0, static_cast<std::uint8_t>(bits >> 2)};
+        const TileOrientation k = canonical(o);
+        CHECK_FALSE(k.flip_y);
+        CHECK(near(oriented_uv(k, {0.125f, 0.25f}), oriented_uv(o, {0.125f, 0.25f})));
+        CHECK(near(oriented_uv(k, {0.75f, 0.375f}), oriented_uv(o, {0.75f, 0.375f})));
+    }
 }
 
 TEST_CASE("tilemap system: tile colliders follow edits and stop characters") {

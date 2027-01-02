@@ -4089,8 +4089,11 @@ std::uint32_t extract_sprites(Scene& scene, GpuAssetCache& assets, render::Sprit
                 sp.texture = texture;
                 sp.nearest = nearest;
                 sp.position = {p.x, p.y};
-                sp.size = size;
-                sp.rotation = rotation;
+                // Quarter turns (ADR-2685): the quad turns with the tile, so an odd turn swaps its
+                // sides and the turned quad still covers the cell.
+                const std::uint8_t quarter = cell.rotation & 3u;
+                sp.size = (quarter & 1u) != 0 ? math::Vec2{size.y, size.x} : size;
+                sp.rotation = rotation + static_cast<float>(quarter) * (0.5f * math::kPi);
                 sp.origin = {0.5f, 0.5f};
                 sp.color = map.tint;
                 sp.layer = map.layer;
