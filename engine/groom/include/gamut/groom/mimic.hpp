@@ -42,7 +42,10 @@ struct MimicGroom {
 // ADR-2629: a MIMIC character's scalp hair as strands, from its design and look in one call, for
 // the Character studio's "Strands" hair. The body is generated without scalp hair (the saved model
 // then carries no scalp cards), the look's hairstyle is grown on it as locks and turned into a
-// scalp layer as mimic_groom does, named after `name`. Errors when the look has no hairstyle.
+// scalp layer as mimic_groom does, named after `name`. ADR-2671: a look with a haircut
+// (Look::haircut, a hairstyle_preset name) grows that haircut with grow_hairstyle instead, under the
+// look's hairline and in the look's hair colour graded as the locks are (mimic_hair_style), and
+// needs no card style. Errors when the look has neither, or for an unknown haircut.
 struct MimicLookGroom {
     Groom groom;            // one Region::Scalp layer
     anatomy::Body body;     // the bald body the groom was grown on (save this model with it)

@@ -69,6 +69,11 @@ std::string join_names(std::span<const std::string_view> names) {
 
 } // namespace
 
+bool valid_haircut_name(std::string_view name) noexcept {
+    if (name.empty() || name.size() > kHaircutNameMax) return false;
+    return std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+
 std::string write_look(const Look& l) {
     const Look d;
     std::string out;
@@ -112,6 +117,7 @@ std::string write_look(const Look& l) {
     if (l.hair_seed != d.hair_seed) out += std::format("hair.seed {}\n", l.hair_seed);
     for (const HairControlInfo& c : hair_controls())
         if (l.hair.*c.field != d.hair.*c.field) out += std::format("hair.{} {}\n", c.name, number(l.hair.*c.field));
+    if (valid_haircut_name(l.haircut)) out += std::format("hair.cut {}\n", l.haircut); // ADR-2671
     if (l.beard_style != d.beard_style)
         out += std::format("beard.style {}\n", beard_style_names()[std::size_t(l.beard_style)]);
     for (const BeardControlInfo& c : beard_controls())
@@ -369,6 +375,11 @@ LookResult parse_look(std::string_view text) {
                 warn(std::format("'hair.style' needs one of {}", join_names(names)));
             else
                 l.hair_style = HairStyle(it - names.begin());
+        } else if (key == "hair.cut") { // ADR-2671
+            if (f.size() != 2 || !valid_haircut_name(f[1]))
+                warn("'hair.cut' needs a haircut name (lowercase letters, digits and underscores)");
+            else
+                l.haircut = std::string(f[1]);
         } else if (key == "hair.length")
             one(l.hair_length, 0.3f, 2.0f);
         else if (key == "hair.density")

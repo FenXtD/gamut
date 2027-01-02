@@ -10,6 +10,8 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 ## [Unreleased]
 
 - Crash reporting: a Windows crash the C runtime reports as SIGSEGV, SIGFPE, SIGILL or SIGABRT now also gets its out-of-process minidump (ADR-2669).
+- Character Creator (MIMIC): a Haircut choice in the Hair card offers the 24 procedural haircuts, saved as strand hair (`assets/hair/<name>.vgroom`) in the look's hair colour and hairline; `.gbody` looks take `hair.cut <name>` (`mimic::Look::haircut`, `mimic::valid_haircut_name`), and `groom::mimic_look_groom` grows it (ADR-2671).
+- Character Creator (MIMIC): the Body card's Adult checkbox and Age row (4 to 17 years) build a child with paediatric proportions; the Anatomical detail card is hidden for children. New `mimic::is_child_age` and `mimic::clamp_child_age` (ADR-2670).
 - Hair: the mohawk preset is a fan crest from forehead to crown that tapers toward the back, clipped hair grows as its own unclumped `scalp_clipped` layer (no more dotted stubble), and the undercut's top is swept back above its clipped sides (ADR-2668).
 - MIMIC: a `lid_crease` face shape (Eyelids) defines the upper-lid crease as a double lid or hoods it, in the mesh and the baked skin maps, so a crease reads at portrait distance (ADR-2666).
 - Hair: hairstyles have clean hairlines. Crown hair no longer falls forward across the temples, parted front hair sweeps back, and the graded hairline grows short, fine baby hairs (`Style::edge_length`, `Hairstyle::edge_length`) (ADR-2667).

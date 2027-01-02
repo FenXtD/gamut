@@ -22,6 +22,7 @@
 #include "gamut/assets/database.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/gameplay/gameplay.hpp"
+#include "gamut/groom/hairstyle.hpp"
 #include "gamut/groom/mimic.hpp"
 #include "gamut/core/json.hpp"
 #include "gamut/project/characters.hpp"
@@ -47,6 +48,7 @@
 #include <span>
 #include <random>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace gamut::editor {
@@ -332,6 +334,14 @@ anatomy::mimic::ConformResult run_conform(std::string path, anatomy::mimic::Conf
     }
     o.units_per_metre = anatomy::mimic::guess_units_per_metre(mesh, o.region);
     return anatomy::mimic::conform(mesh, start, o);
+}
+
+// "high_ponytail" -> "High ponytail" (ADR-2671).
+std::string haircut_label(std::string_view name) {
+    std::string out(name);
+    for (char& c : out) c = c == '_' ? ' ' : c;
+    if (!out.empty()) out[0] = char(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
 }
 
 bool conform_card(CreatorState& s, Editor& editor) {
@@ -876,6 +886,22 @@ bool mimic_controls(CreatorState& s) {
             }
             kit::tooltip("Keep the height the identity implies, or set it");
             if (!natural) committed |= float_row("Height", d.raw.height_cm, 140.0f, 210.0f, 170.0f, "%.0f cm");
+            // ADR-2670: child proportions (ADR-2490) from the Creator. Adult keeps age_years 0; a
+            // child is 4 .. 17, and Height above stays the adult the child grows into.
+            bool adult = !mimic::is_child_age(d.raw.age_years);
+            if (ImGui::Checkbox(kit::prop("Adult"), &adult)) {
+                d.raw.age_years = adult ? 0.0f : 9.0f;
+                s.history_label = adult ? "Adult" : "Child";
+                committed = true;
+            }
+            kit::tooltip("Untick for a child of 4 to 17 with paediatric head, leg and torso proportions; children are "
+                         "always clothed and have no anatomical detail or soft tissue");
+            if (!adult) {
+                committed |= float_row("Age", d.raw.age_years, mimic::kChildAgeMin, mimic::kChildAgeMax, 9.0f, "%.1f years",
+                                       "Stature, head and leg ratios follow CDC and Dutch growth references; Height "
+                                       "is the adult this child grows into");
+                d.raw.age_years = mimic::clamp_child_age(d.raw.age_years);
+            }
         }
         for (std::size_t i = 0; i < sl.size(); ++i) {
             if (sl[i].group != group) continue;
@@ -1090,7 +1116,9 @@ bool mimic_controls(CreatorState& s) {
         kit::tooltip("Draws a different left-right pattern at the same strength");
     }
     // Anatomical detail (ADR-0790, ADR-1363): off by default; adult bodies only.
-    if (s.filter.empty() || kit::contains_icase("anatomical detail genitals", s.filter)) {
+    // ADR-2670: never offered for a child; generate() forces it off below 18 in any case (ADR-2490).
+    if (!mimic::is_child_age(d.raw.age_years) &&
+        (s.filter.empty() || kit::contains_icase("anatomical detail genitals", s.filter))) {
         const mimic::Genitals& g = d.raw.genitals;
         if (kit::component_card("Anatomical detail", kit::Icon::Entity, tk::kAccent, nullptr,
                                 g.enabled() ? std::string("on") : std::string{}, false)) {
@@ -1159,8 +1187,9 @@ bool mimic_controls(CreatorState& s) {
         int edited = 0;
         for (const auto& c : hc)
             edited += l.hair.*c.field != c.neutral;
+        edited += !l.haircut.empty(); // ADR-2671
         const std::string badge = edited ? std::format("{} edited", edited) : std::string{};
-        if ((s.filter.empty() || kit::contains_icase("hair groom hairstyle fringe bangs", s.filter)) &&
+        if ((s.filter.empty() || kit::contains_icase("hair groom hairstyle haircut fringe bangs ponytail bun", s.filter)) &&
             kit::component_card("Hair", kit::Icon::Material, tk::kSuccess, nullptr, badge, !s.filter.empty())) {
             kit::begin_props();
             const auto labels = mimic::hair_style_labels();
@@ -1170,6 +1199,20 @@ bool mimic_controls(CreatorState& s) {
                     if (ImGui::Selectable(std::string(labels[i]).c_str(), int(i) == st))
                         l.hair_style = mimic::HairStyle(i), committed = true;
                 ImGui::EndCombo();
+            }
+            // ADR-2671: a barber's haircut (ADR-2663), grown as strands when the character is saved.
+            {
+                const std::string current = l.haircut.empty() ? std::string("None (card style)") : haircut_label(l.haircut);
+                if (ImGui::BeginCombo(kit::prop("Haircut"), current.c_str())) {
+                    if (ImGui::Selectable("None (card style)", l.haircut.empty())) l.haircut.clear(), committed = true;
+                    for (const std::string_view name : groom::hairstyle_names()) {
+                        const std::string label = haircut_label(name);
+                        if (ImGui::Selectable(label.c_str(), l.haircut == name)) l.haircut = std::string(name), committed = true;
+                    }
+                    ImGui::EndCombo();
+                }
+                kit::tooltip("A procedural haircut (cut, parting, fringe, gather and curl) grown strand by strand over this "
+                             "head; saving writes it as assets/hair/<name>.vgroom for the Hair panel");
             }
             if (l.hair_style != mimic::HairStyle::None) {
                 committed |= float_row("Overall length", l.hair_length, 0.3f, 2.0f, 1.0f);
@@ -1195,7 +1238,9 @@ bool mimic_controls(CreatorState& s) {
                              "assets/hair/<name>.vgroom; Save & Place gives the character a Groom that draws it, edited in the Hair panel");
             }
             kit::end_props();
-            ImGui::TextDisabled(s.strand_hair && l.hair_style != mimic::HairStyle::None
+            ImGui::TextDisabled(!l.haircut.empty() ? "The preview shows the card style; saving grows the haircut as strands "
+                                                     "on a bald model, in the hair colour and hairline set here."
+                                : s.strand_hair && l.hair_style != mimic::HairStyle::None
                                     ? "The preview shows cards; saving grows the hairstyle as strands on a bald model."
                                     : "Hair cards grow on this body's scalp; they follow on release.");
         }
@@ -1538,6 +1583,8 @@ void Editor::draw_character_creator() {
                 const std::string_view tok(part.begin(), part.end());
                 if (tok.starts_with("outfit:")) s.look.outfit = mimic::outfit_preset(tok.substr(7));
                 else if (tok.starts_with("filter:")) s.filter = std::string(tok.substr(7));
+                else if (tok.starts_with("age:")) // ADR-2670: ...,age:9 opens on a child
+                    s.design.raw.age_years = mimic::clamp_child_age(std::strtof(std::string(tok.substr(4)).c_str(), nullptr));
             }
         }
     }

@@ -706,7 +706,7 @@ std::string describe_change(const CharacterState& a, const CharacterState& b) {
     if (!(la.skin == lb.skin) || la.texture_size != lb.texture_size || la.wrinkles != lb.wrinkles || la.flat_color != lb.flat_color)
         what.push_back("Skin & eyes");
     if (la.hair_style != lb.hair_style || la.hair_length != lb.hair_length || la.hair_density != lb.hair_density ||
-        la.hair_seed != lb.hair_seed || !(la.hair == lb.hair))
+        la.hair_seed != lb.hair_seed || !(la.hair == lb.hair) || la.haircut != lb.haircut) // haircut: ADR-2671
         what.push_back("Hair");
     if (la.beard_style != lb.beard_style || !(la.beard == lb.beard)) what.push_back("Facial hair");
     if (!(la.outfit == lb.outfit)) what.push_back("Wardrobe");

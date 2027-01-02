@@ -244,3 +244,29 @@ TEST_CASE("MIMIC edit history: undo and redo walk whole character states (ADR-26
     CHECK(mimic::describe_change(a, b) == "Edit");
     CHECK(mimic::describe_change(a, a) == "Edit");
 }
+
+TEST_CASE("MIMIC look: hair.cut names a haircut, round-trips and rejects bad names (ADR-2671)") {
+    CHECK(mimic::valid_haircut_name("high_ponytail"));
+    CHECK(mimic::valid_haircut_name("a1"));
+    CHECK_FALSE(mimic::valid_haircut_name(""));
+    CHECK_FALSE(mimic::valid_haircut_name("Bob"));
+    CHECK_FALSE(mimic::valid_haircut_name("bob cut"));
+    CHECK_FALSE(mimic::valid_haircut_name("../bob"));
+    CHECK_FALSE(mimic::valid_haircut_name(std::string(mimic::kHaircutNameMax + 1, 'a')));
+    mimic::Look look;
+    CHECK(mimic::write_look(look).find("hair.cut") == std::string::npos);
+    look.haircut = "curtain_bangs";
+    const std::string text = mimic::write_look(look);
+    CHECK(text.find("hair.cut curtain_bangs\n") != std::string::npos);
+    const auto back = mimic::parse_look(text);
+    CHECK(back.warnings.empty());
+    CHECK(back.look.haircut == "curtain_bangs");
+    CHECK(back.look == look);
+    const auto bad = mimic::parse_look("hair.cut Bad/Name\n");
+    CHECK(bad.warnings.size() == 1);
+    CHECK(bad.look.haircut.empty());
+    // The Creator's undo history names the change.
+    mimic::CharacterState a, b;
+    b.look.haircut = "bob";
+    CHECK(mimic::describe_change(a, b) == "Hair");
+}

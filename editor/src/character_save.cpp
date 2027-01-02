@@ -50,7 +50,8 @@ CharacterSaveResult save_character_files(const CharacterSaveRequest& req, std::a
     std::error_code ec;
     std::filesystem::create_directories(req.assets_dir / "characters", ec);
     // ADR-2629: strand hair saves a bald model and the hairstyle as a groom file grown on it.
-    const bool strands = req.mimic && req.strand_hair && req.look.hair_style != mimic::HairStyle::None;
+    // ADR-2671: a haircut is strand hair only, so it is saved as strands whatever the toggle says.
+    const bool strands = req.mimic && ((req.strand_hair && req.look.hair_style != mimic::HairStyle::None) || !req.look.haircut.empty());
     std::optional<anatomy::Body> strand_body; // the bald model, baked with the hair's scalp tone
     if (strands) {
         at(CharacterSaveStage::Hair);

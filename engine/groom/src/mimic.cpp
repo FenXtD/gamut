@@ -4,11 +4,13 @@
 #include "gamut/groom/behaviour.hpp"
 #include "gamut/groom/curves.hpp"
 #include "gamut/groom/field.hpp"
+#include "gamut/groom/hairstyle.hpp"
 #include "mimic_scalp.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <optional>
 #include <vector>
 
 namespace gamut::groom {
@@ -197,8 +199,15 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
 Result<MimicLookGroom> mimic_look_groom(const anatomy::mimic::Design& design, const anatomy::mimic::Look& look, std::string_view name,
                                         const MimicGroomOptions& options, bool textures) {
     namespace mimic = anatomy::mimic;
-    if (look.hair_style == mimic::HairStyle::None)
+    const bool haircut = !look.haircut.empty(); // ADR-2671: a procedural haircut instead of the card style's locks
+    if (look.hair_style == mimic::HairStyle::None && !haircut)
         return make_error(ErrorCode::InvalidArgument, "the look has no hairstyle to grow as strands");
+    std::optional<Hairstyle> cut;
+    if (haircut) {
+        auto preset = hairstyle_preset(look.haircut);
+        if (!preset) return preset.error();
+        cut = std::move(preset).value();
+    }
     mimic::Look bald = look;
     bald.hair_style = mimic::HairStyle::None;
     MimicLookGroom out;
@@ -206,7 +215,21 @@ Result<MimicLookGroom> mimic_look_groom(const anatomy::mimic::Design& design, co
     const mimic::HairOptions hair = mimic::look_hair_options(out.body, look);
     MimicGroomOptions o = options;
     if (o.seed == MimicGroomOptions{}.seed) o.seed = look.hair_seed;
-    auto grown = mimic_groom(out.body, hair, o);
+    auto grown = [&]() -> Result<MimicGroom> {
+        if (!cut) return mimic_groom(out.body, hair, o);
+        HairstyleOptions ho;
+        ho.strands = o;
+        auto g = grow_hairstyle(out.body, *cut, hair, ho);
+        if (!g) return g;
+        // The look's hair colour, graded and dyed as the card and lock hair are (hair.roots,
+        // hair.tips, hair.grey, the ombre), so switching cards to a haircut keeps the colour.
+        const Style shade = mimic_hair_style(hair, 1.0f);
+        for (Layer& layer : g.value().groom.layers) {
+            layer.style.root_color = shade.root_color, layer.style.tip_color = shade.tip_color;
+            layer.style.color_variation = shade.color_variation;
+        }
+        return g;
+    }();
     if (!grown) return grown.error();
     out.groom = std::move(grown.value().groom);
     out.groom.name = name.empty() ? std::string("hair") : std::string(name);

@@ -279,3 +279,35 @@ TEST_CASE("ADR-2663: hairstyle gallery (look development renders)") {
             lookdev_view::lookdev(body, mask, layers, t + Vec3{-0.5f, 0.1f, -0.75f}, t + Vec3{0, -0.03f, -0.03f}, n, base + "_back.ppm");
     }
 }
+
+TEST_CASE("ADR-2671: a look's haircut grows as strands in the look's hair colour") {
+    mimic::Design design;
+    mimic::Look look;
+    look.accessories = {};
+    look.haircut = "bob";
+    look.skin.hair_color = {0.30f, 0.08f, 0.03f}; // auburn
+    MimicGroomOptions o;
+    o.strands_per_cm2 = 20.0f;
+    auto g = mimic_look_groom(design, look, "bob_hair", o, false);
+    REQUIRE(g.ok());
+    const Groom& groom = g.value().groom;
+    CHECK(groom.name == "bob_hair");
+    REQUIRE(!groom.layers.empty());
+    CHECK(!groom.layers[0].guides.empty());
+    // The body is bald: no scalp cards, since the haircut replaces them.
+    for (const anatomy::BodyPart& p : g.value().body.parts) CHECK(p.name != "hair_scalp");
+    // The colour is the look's, graded as the lock hair is: redder than it is blue at both ends.
+    const Style& st = groom.layers[0].style;
+    CHECK(st.root_color.x > st.root_color.z * 2.0f);
+    CHECK(st.tip_color.x > st.tip_color.z * 2.0f);
+    // Different from the same haircut's default melanin brown.
+    auto plain = grow_hairstyle(g.value().body, hairstyle_preset("bob").value());
+    REQUIRE(plain.ok());
+    CHECK(plain.value().groom.layers[0].style.root_color.x != doctest::Approx(st.root_color.x));
+
+    look.haircut = "no_such_cut";
+    CHECK_FALSE(mimic_look_groom(design, look, "x", o, false).ok());
+    look.haircut.clear();
+    look.hair_style = mimic::HairStyle::None;
+    CHECK_FALSE(mimic_look_groom(design, look, "x", o, false).ok());
+}

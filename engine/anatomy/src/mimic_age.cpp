@@ -239,6 +239,9 @@ namespace mimic {
 
 AgeProportions age_proportions(const Body& body) { return measure_age(body, body.positions); }
 
+bool is_child_age(float age) { return detail::mimic_is_child(age); }
+float clamp_child_age(float age) { return std::isfinite(age) ? std::clamp(age, kChildAgeMin, kChildAgeMax) : kChildAgeMin; }
+
 AgeReference age_reference(float age, float masculine) {
     const float a = clamp_age(age), m = std::clamp(std::isfinite(masculine) ? masculine : 0.5f, 0.0f, 1.0f);
     AgeReference r;

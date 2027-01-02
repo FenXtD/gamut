@@ -127,3 +127,23 @@ TEST_CASE("MIMIC child: age_years round-trips through the .gbody text (ADR-2490)
     CHECK(r.design.raw.age_years == doctest::Approx(7.5f));
     CHECK(mimic::write_text(mimic::Design{}).find("age_years") == std::string::npos);
 }
+
+TEST_CASE("MIMIC child: the Creator's age range stays a child and builds one (ADR-2670)") {
+    CHECK_FALSE(mimic::is_child_age(0.0f));
+    CHECK_FALSE(mimic::is_child_age(18.0f));
+    CHECK_FALSE(mimic::is_child_age(-3.0f));
+    CHECK_FALSE(mimic::is_child_age(std::nanf("")));
+    CHECK(mimic::is_child_age(mimic::kChildAgeMin));
+    CHECK(mimic::is_child_age(mimic::kChildAgeMax));
+    CHECK(mimic::clamp_child_age(1.0f) == mimic::kChildAgeMin);
+    CHECK(mimic::clamp_child_age(40.0f) == mimic::kChildAgeMax);
+    CHECK(mimic::clamp_child_age(std::nanf("")) == mimic::kChildAgeMin);
+    CHECK(mimic::clamp_child_age(9.5f) == doctest::Approx(9.5f));
+    // Every value the Age row can hold is a child for generate(), and is written to .gbody.
+    for (const float a : {mimic::kChildAgeMin, 9.0f, mimic::kChildAgeMax}) {
+        mimic::Design d;
+        d.raw.age_years = mimic::clamp_child_age(a);
+        CHECK(mimic::is_child_age(d.resolve().age_years));
+        CHECK(mimic::write_text(d).find("age_years") != std::string::npos);
+    }
+}

@@ -242,6 +242,12 @@ struct AgeReference {
     float stature_cm{0}, head{0}, head_sd{0}, leg{0}, leg_sd{0};
 };
 [[nodiscard]] AgeReference age_reference(float age, float masculine);
+// The child age range the Character Creator offers (ADR-2670): is_child_age is true for
+// 0 < age < 18, exactly when generate() builds a child; clamp_child_age keeps a child's age in
+// kChildAgeMin .. kChildAgeMax (NaN becomes kChildAgeMin) so an edit never turns it into an adult.
+inline constexpr float kChildAgeMin = 4.0f, kChildAgeMax = 17.0f;
+[[nodiscard]] bool is_child_age(float age);
+[[nodiscard]] float clamp_child_age(float age);
 struct Genitals {
     float vulva{0};         // 0 off .. 1 full anatomical vulva, perineum and anal verge
     float mons{0};          // mons pubis fullness, 0.4 .. 1.6 times
@@ -1336,6 +1342,12 @@ struct Look {
     float hair_length{1.0f}, hair_density{1.0f};
     std::uint32_t hair_seed{1};
     HairShape hair;                                       // groom (ADR-0638): "hair.<control>" lines
+    // A procedural haircut (ADR-2671): the name of a groom::hairstyle_preset (ADR-2663), "hair.cut
+    // <name>". Empty (the default) is none. It is strand hair only: groom::mimic_look_groom grows it
+    // instead of the card style's locks, while generate() still grows hair_style as cards. Names are
+    // 1 .. kHaircutNameMax lowercase letters, digits and underscores; the groom module rejects an
+    // unknown one when it grows the hair.
+    std::string haircut;
     BeardStyle beard_style{BeardStyle::None};             // "beard.style"
     BeardShape beard;                                     // "beard.<control>"
     Accessories accessories;                              // "accessory.<name>" (ADR-0673)
@@ -1354,6 +1366,9 @@ struct Look {
 // viewer can grow the same groom as fibres (grow_hair_fibres, ADR-0783).
 [[nodiscard]] HairOptions look_hair_options(const Body& body, const Look& look);
 // Only non-default lines (empty for Look{}).
+inline constexpr std::size_t kHaircutNameMax = 32;
+// True for a name hair.cut accepts (ADR-2671): 1 .. kHaircutNameMax of [a-z0-9_].
+[[nodiscard]] bool valid_haircut_name(std::string_view name) noexcept;
 [[nodiscard]] std::string write_look(const Look& look);
 // A plausible random appearance (ADR-0632), reproducible on every platform: skin tone and warmth,
 // with iris and hair colours drawn from palettes weighted by the tone (lighter skin is more likely
