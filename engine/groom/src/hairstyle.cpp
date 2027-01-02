@@ -330,9 +330,14 @@ void curl_guide(std::vector<Vec3>& pts, Vec3 n0, float radius, float pitch, floa
         for (std::size_t i = 1; i < pts.size(); ++i) {
             const Vec3 a = pts[i - 1], b = pts[i];
             const float seg = math::length(b - a);
-            float t = spacing - carry;
-            for (; t <= seg; t += spacing) axis.push_back(a + (b - a) * (t / std::max(seg, 1e-9f)));
-            carry = seg - (t - spacing);
+            // Samples at spacing - carry, 2 spacing - carry, ... along this segment.
+            const float first_t = spacing - carry;
+            const auto n = first_t <= seg ? static_cast<std::size_t>((seg - first_t) / spacing) + 1 : 0;
+            for (std::size_t k = 0; k < n; ++k) {
+                const float t = first_t + spacing * static_cast<float>(k);
+                axis.push_back(a + (b - a) * (t / std::max(seg, 1e-9f)));
+            }
+            carry = n > 0 ? seg - (first_t + spacing * static_cast<float>(n - 1)) : carry + seg;
         }
         if (math::length(pts.back() - axis.back()) > spacing * 0.25f) axis.push_back(pts.back());
     }

@@ -367,7 +367,8 @@ TEST_CASE("gpu mimic: the reference-sheet ponytail grows as strand hair on the M
         MESSAGE(std::format("{}: {}x{}, hash {:016x}, {} strands", v.name, W, H, fnv1a(px), es.groom_strands));
     }
     CHECK(es.grooms == 1);
-    CHECK(es.groom_strands > 5000);
+    // At 384 px the distance LOD (ADR-1924) draws about 3 100 of the groom's strands.
+    CHECK(es.groom_strands > 2500);
     std::error_code ec;
     std::filesystem::remove_all(project, ec);
 }
