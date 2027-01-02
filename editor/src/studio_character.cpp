@@ -15,6 +15,8 @@
 #include "gamut/anatomy/gnm_head.hpp"
 #include "gamut/anatomy/mimic.hpp"
 #include "gamut/anatomy/mimic_fit.hpp"
+#include "gamut/animation/expression.hpp"
+#include "gamut/animation/eyes.hpp"
 #include "gamut/assets/model_file.hpp"
 #include "gamut/assets/database.hpp"
 #include "gamut/core/fs.hpp"
@@ -29,6 +31,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cstdlib>
 #include <cctype>
@@ -85,6 +88,24 @@ struct CreatorState {
     // carried onto the reshaped body (mimic::carry_hair, about 30 ms) instead of being dropped.
     std::shared_ptr<const anatomy::Body> mimic_hair_from;
     std::optional<CreatorModel> built_model; // which model the cached preview body is
+    // MIMIC preview bodies are built on a worker (ADR-2634): a quick body takes about 80 ms and a
+    // dressed one 0.3-0.6 s on a 2-core machine, which must not stall the Studio. One build runs at
+    // a time; the newest request waits behind it and older waiting ones are dropped.
+    struct MimicBuild {
+        anatomy::mimic::Design design;
+        anatomy::mimic::Look look;
+        bool dressed{false}, textures{false};
+        std::shared_ptr<const anatomy::Body> hair_from; // quick builds: carry this body's hair
+        // Results.
+        anatomy::Body body;
+        std::vector<std::uint32_t> indices, colors;
+        std::shared_ptr<const anatomy::Body> dressed_hair; // dressed builds that wear hair
+        std::size_t issues{0};
+        anatomy::Measurements measurements;
+        double ms{0};
+    };
+    std::future<MimicBuild> mimic_job;
+    std::optional<MimicBuild> mimic_pending;
     anatomy::BodyParams params;
     std::string name{"Hero"};
     std::string filter;
@@ -1021,14 +1042,92 @@ struct Editor::CharacterPreview {
     float height{1.75f};
     int expression{0}; // index into anatomy::expression_presets()
     anatomy::Body cached;
+    std::uint64_t generation{0};            // bumped whenever `cached` is replaced
     anatomy::Body faced;                    // `cached` wearing the expression (when one is shown)
-    std::vector<anatomy::Expression> shapes; // made on demand for `cached`
-    bool shapes_stale{true};
+    // Expression shapes (about 160 ms for MIMIC) are made on a worker for `cached`; shapes made for an
+    // earlier body of the same vertex count stand in meanwhile (a drag keeps the topology).
+    std::vector<anatomy::Expression> shapes;
+    std::uint64_t shapes_generation{~0ull};
+    std::size_t shapes_vertices{0};
+    std::future<std::pair<std::uint64_t, std::pair<std::size_t, std::vector<anatomy::Expression>>>> shapes_job;
+    // Alive (ADR-2634): the Expression and Eyes layers' performers run on the preview, so the
+    // character blinks, glances about, breathes, follows the pointer and reacts to edits while it is
+    // being shaped. The pose is fitted once per body and pose; each step only turns the chest, neck
+    // and head (anatomy::add_turns) and re-applies the face weights.
+    bool alive{true};
+    animation::ExpressionPerformer performer{7};
+    animation::GazePerformer gaze{11};
+    animation::ExpressionPerformerFrame face;
+    animation::GazePerformerFrame look;
+    bool life_started{false};
+    float life_time{0}, life_accum{0}, mood_time{0}, idle_wait{6.0f};
+    std::uint32_t life_rng{0x9e3779b9u};
+    bool was_editing{false};
+    void step_life(std::optional<ImVec2> pointer, bool editing);
+    std::optional<anatomy::Pose> fitted;    // pose(cached, pose id)
+    std::uint64_t fitted_generation{~0ull};
+    int fitted_pose{-1};
     std::vector<math::Vec3> positions, normals;
     // MIMIC: opaque parts only, coloured per vertex from the parts' colours and maps.
     bool vertex_colored{false};
     std::vector<std::uint32_t> preview_indices, colors;
 };
+
+// One step of the preview's life (ADR-2634), at most 30 a second so an idle Creator stays cheap.
+// Where it looks: at the pointer over the preview, at the camera while an edit is being made, and
+// otherwise about the room (the Eyes layer's own glances). Finished edits get a reaction.
+void Editor::CharacterPreview::step_life(std::optional<ImVec2> pointer, bool editing) {
+    CharacterPreview& pv = *this;
+    const float dt = std::clamp(ImGui::GetIO().DeltaTime, 0.0f, 0.1f);
+    pv.life_accum += dt;
+    if (pv.life_started && pv.life_accum < 1.0f / 30.0f) return;
+    const float step = pv.life_started ? std::min(pv.life_accum, 0.1f) : 0.0f;
+    pv.life_accum = 0.0f;
+    pv.life_time += step;
+    const auto rnd = [&pv] {
+        pv.life_rng ^= pv.life_rng << 13, pv.life_rng ^= pv.life_rng >> 17, pv.life_rng ^= pv.life_rng << 5;
+        return float(pv.life_rng >> 8) * (1.0f / 16777216.0f);
+    };
+    // The camera's direction from the character: yaw + to its left, pitch + above.
+    const float cam_yaw = std::remainder(pv.yaw, 360.0f);
+    const bool camera_in_front = std::abs(cam_yaw) < 110.0f;
+    if (pointer && camera_in_front)
+        pv.gaze.look_at(std::clamp(cam_yaw - pointer->x * 30.0f, -70.0f, 70.0f), std::clamp(pointer->y * 22.0f - pv.pitch * 0.5f, -25.0f, 25.0f));
+    else if (editing && camera_in_front)
+        pv.gaze.look_at(std::clamp(cam_yaw, -70.0f, 70.0f), std::clamp(-pv.pitch * 0.5f, -20.0f, 20.0f));
+    else
+        pv.gaze.clear_target();
+    if (editing && !pv.was_editing) {
+        pv.performer.emotion = "listening";
+        pv.performer.intensity = 1.0f;
+        pv.mood_time = 0.0f;
+    } else if (!editing && pv.was_editing) {
+        // A finished edit: a brief, varied acknowledgement and a smile that fades.
+        static constexpr std::string_view kAck[] = {"brow_flash", "nod", "listen", "brow_flash"};
+        (void)pv.performer.react(kAck[std::min<std::size_t>(std::size_t(rnd() * 4.0f), 3)], 0.8f);
+        pv.performer.emotion = "happy";
+        pv.performer.intensity = 0.35f + 0.3f * rnd();
+        pv.mood_time = 2.5f;
+        pv.idle_wait = 6.0f + 8.0f * rnd();
+    }
+    pv.was_editing = editing;
+    if (!editing && pv.mood_time > 0.0f && (pv.mood_time -= step) <= 0.0f) pv.performer.emotion = "neutral";
+    if (!editing && !pointer && (pv.idle_wait -= step) <= 0.0f) {
+        static constexpr std::string_view kIdle[] = {"think", "listen", "brow_flash", "hesitate"};
+        (void)pv.performer.react(kIdle[std::min<std::size_t>(std::size_t(rnd() * 4.0f), 3)], 0.6f);
+        pv.idle_wait = 7.0f + 9.0f * rnd();
+    }
+    pv.face = pv.performer.step(step, anatomy::expression_names());
+    animation::EyeBias bias;
+    bias.pitch = pv.face.eye_pitch;
+    bias.yaw = pv.face.eye_yaw;
+    bias.lid = pv.face.lid;
+    bias.blink_rate = pv.face.blink_rate;
+    bias.wander = pv.face.wander;
+    pv.look = pv.gaze.step(step, bias);
+    pv.life_started = true;
+    pv.dirty = true;
+}
 
 void Editor::CharacterPreviewDeleter::operator()(CharacterPreview* p) const noexcept {
     if (!p) return;
@@ -1098,25 +1197,67 @@ Status Editor::render_character_preview(rhi::CommandBuffer& cmd) {
         pv->target = *t;
     }
     // Mesh (the body itself is regenerated by the panel when the sliders change).
+    if (pv->cached.positions.empty()) return {};
     const auto list = anatomy::poses();
-    const auto P = anatomy::pose(pv->cached, list[std::size_t(std::clamp(pv->pose, 0, int(list.size()) - 1))].id);
-    if (!P || pv->cached.positions.empty()) return {};
+    if (!pv->fitted || pv->fitted_generation != pv->generation || pv->fitted_pose != pv->pose) {
+        // Fitting the pose to the skin takes several milliseconds: once per body and pose.
+        pv->fitted = anatomy::pose(pv->cached, list[std::size_t(std::clamp(pv->pose, 0, int(list.size()) - 1))].id);
+        pv->fitted_generation = pv->generation;
+        pv->fitted_pose = pv->pose;
+    }
+    if (!pv->fitted) return {};
+    anatomy::Pose P = *pv->fitted;
     const anatomy::Body* shown = &pv->cached;
-    if (pv->expression > 0) {
-        // Expression shapes cost about 10 ms, so they are made only while one is shown.
-        if (pv->shapes_stale) {
-            pv->shapes = anatomy::expressions(pv->cached);
-            pv->shapes_stale = false;
-        }
+    const bool life = pv->alive && pv->life_started;
+    if (life) {
+        // Head and neck share the turn 40/60 as the runtime Eyes layer does; the chest breathes.
+        const auto joint = [&](std::string_view n) {
+            for (std::size_t j = 0; j < pv->cached.joints.size(); ++j)
+                if (pv->cached.joints[j].name == n) return int(j);
+            return -1;
+        };
+        const float yaw = pv->look.head_yaw + pv->face.head_yaw, pitch = pv->look.head_pitch + pv->face.head_pitch;
+        const float roll = pv->face.head_roll;
+        const auto turn = [](float y, float p, float r) {
+            // + yaw to the character's left (about +Y), + pitch up (about -X), + roll to the left shoulder (about -Z).
+            return math::Quat::axis_angle({0, 1, 0}, math::radians(y)) * math::Quat::axis_angle({1, 0, 0}, math::radians(-p)) *
+                   math::Quat::axis_angle({0, 0, 1}, math::radians(-r));
+        };
+        const float breath = std::sin(pv->life_time * 2.0f * math::kPi / 4.2f);
+        const anatomy::JointTurn turns[] = {
+            {joint("Chest"), math::Quat::axis_angle({1, 0, 0}, math::radians(-0.8f * breath))},
+            {joint("Neck"), turn(yaw * 0.4f, pitch * 0.4f, roll * 0.4f)},
+            {joint("Head"), turn(yaw * 0.6f, pitch * 0.6f, roll * 0.6f)},
+        };
+        anatomy::add_turns(pv->cached, P, turns);
+    }
+    const bool have_shapes = !pv->shapes.empty() && pv->shapes_vertices == pv->cached.positions.size();
+    if (have_shapes && (pv->expression > 0 || life)) {
         const auto presets = anatomy::expression_presets();
-        const auto w = anatomy::expression_weights(presets[std::size_t(std::clamp(pv->expression, 0, int(presets.size()) - 1))].id);
+        auto w = anatomy::expression_weights(presets[std::size_t(std::clamp(pv->expression, 0, int(presets.size()) - 1))].id);
+        if (life) {
+            // The performer's emotion adds to the chosen preset; the gaze owns blinks and eyeLook.
+            const auto names = anatomy::expression_names();
+            w.resize(names.size(), 0.0f);
+            const float lid = std::max(pv->look.blink, std::clamp(pv->look.lid + pv->face.lid, 0.0f, 1.0f));
+            static constexpr std::string_view kLook[8] = {"eyeLookDownLeft",  "eyeLookInLeft",  "eyeLookOutLeft",  "eyeLookUpLeft",
+                                                          "eyeLookDownRight", "eyeLookInRight", "eyeLookOutRight", "eyeLookUpRight"};
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                float v = w[i] + (i < pv->face.weights.size() ? pv->face.weights[i] : 0.0f);
+                if (names[i].starts_with("eyeBlink")) v = std::max(v, lid);
+                if (names[i].starts_with("eyeWide")) v += pv->look.wide * (1.0f - lid);
+                for (std::size_t k = 0; k < 8; ++k)
+                    if (names[i] == kLook[k]) v = pv->look.look[k];
+                w[i] = std::clamp(v, 0.0f, 1.0f);
+            }
+        }
         pv->faced.joints = pv->cached.joints;
         pv->faced.skin_joints = pv->cached.skin_joints;
         pv->faced.skin_weights = pv->cached.skin_weights;
         anatomy::apply_expressions(pv->cached, pv->shapes, w, pv->faced.positions, pv->faced.normals);
         shown = &pv->faced;
     }
-    anatomy::skin(*shown, *P, pv->positions, pv->normals);
+    anatomy::skin(*shown, P, pv->positions, pv->normals);
     ProceduralMesh mesh;
     mesh.positions = pv->positions;
     mesh.normals = pv->normals;
@@ -1174,6 +1315,12 @@ void Editor::draw_character_creator() {
     namespace tk = ui::tokens;
     CreatorState& s = state();
     anatomy::BodyParams& p = s.params;
+    if (static bool once = false; !once) {
+        // GAMUT_CREATOR_PREVIEW=mimic,... opens on MIMIC Human (screenshots, QA).
+        once = true;
+        if (const char* env = std::getenv("GAMUT_CREATOR_PREVIEW"); env && std::string_view(env).find("mimic") != std::string_view::npos)
+            s.model = CreatorModel::Mimic;
+    }
 
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(tk::kTextMuted,
@@ -1241,8 +1388,11 @@ void Editor::draw_character_creator() {
     kit::end_props();
 
     // Live preview: drag to turn, wheel to zoom; Clay shows the form without skin colour.
+    std::optional<ImVec2> pointer; // over the preview, -1..1 across and up
+    bool preview_open = false;
     if (CharacterPreview* pv = character_preview_.get();
         pv && kit::component_card("Preview", kit::Icon::Model, tk::kAccent, nullptr, {}, true)) {
+        preview_open = true;
         const float avail = ImGui::GetContentRegionAvail().x;
         const float w = std::min(avail, 300.0f), hgt = w * float(kPreviewH) / float(kPreviewW);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - w) * 0.5f);
@@ -1255,6 +1405,9 @@ void Editor::draw_character_creator() {
         }
         if (ImGui::IsItemHovered()) {
             const ImGuiIO& io = ImGui::GetIO();
+            const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+            pointer = ImVec2(2.0f * (io.MousePos.x - lo.x) / std::max(hi.x - lo.x, 1.0f) - 1.0f,
+                             1.0f - 2.0f * (io.MousePos.y - lo.y) / std::max(hi.y - lo.y, 1.0f));
             if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) && (io.MouseDelta.x != 0 || io.MouseDelta.y != 0)) {
                 pv->yaw -= io.MouseDelta.x * 0.5f;
                 pv->pitch = std::clamp(pv->pitch - io.MouseDelta.y * 0.3f, -60.0f, 30.0f);
@@ -1284,9 +1437,12 @@ void Editor::draw_character_creator() {
             ImGui::EndCombo();
         }
         kit::tooltip("Previews the face shapes saved with the body (ARKit names, so the Face, Eyes and lip-sync layers can drive them)");
-        ImGui::SameLine();
         if (ImGui::Checkbox("Clay", &pv->clay)) pv->dirty = true;
         kit::tooltip("Matte grey shading that shows the form without skin colour");
+        ImGui::SameLine();
+        if (ImGui::Checkbox("Alive", &pv->alive)) pv->dirty = true;
+        kit::tooltip("The character blinks, looks about, breathes, follows the pointer and reacts to your edits, "
+                     "driven by the same Expression and Eyes layers as the game (about 3 ms a step at 30 steps a second)");
     }
 
     bool committed = false; // an edit finished this frame (drives auto-update)
@@ -1413,75 +1569,131 @@ void Editor::draw_character_creator() {
         kit::end_props();
     }
 
-    // Measurements: regenerate when the parameters change (a body takes a few milliseconds).
+    // Measurements: regenerate when the parameters change (a mannequin takes a few milliseconds; a
+    // MIMIC body is built on a worker, see CreatorState::MimicBuild).
     bool body_changed = false;
     std::optional<anatomy::Body> built;
+    std::optional<CreatorState::MimicBuild> mimic_built;
     if (is_mimic) {
-        // While a slider is held the body follows without maps or facial hair (a MIMIC body takes
-        // about 10 ms), carrying the last dressed body's scalp hair along when only the shape
-        // changes (ADR-1385); on release it is dressed (hair 0.2-0.3 s, preview maps about 0.2 s more).
+        // While a slider is held the body follows without maps or facial hair, carrying the last
+        // dressed body's scalp hair along when only the shape changes (ADR-1385); on release it is
+        // dressed (hair 0.2-0.3 s, preview maps about 0.2 s more). Both run on a worker; the preview
+        // keeps showing (and animating) the last body until the new one is ready.
         const bool shape_changed = s.built_model != s.model || !s.mimic_for || !(*s.mimic_for == s.design);
         const bool look_changed = !s.mimic_look_for || !(*s.mimic_look_for == s.look);
         const bool holding = ImGui::IsAnyItemActive();
+        std::optional<CreatorState::MimicBuild> request;
         if (shape_changed || look_changed || !s.mimic_dressed) {
             if (holding && (shape_changed || look_changed)) {
-                mimic::Look quick = s.look;
-                quick.hair_style = mimic::HairStyle::None;
-                quick.beard_style = mimic::BeardStyle::None;
-                built = mimic::generate(s.design, quick, false);
-                if (!look_changed && s.mimic_hair_from) (void)mimic::carry_hair(*s.mimic_hair_from, *built);
+                CreatorState::MimicBuild r;
+                r.design = s.design;
+                r.look = s.look;
+                r.look.hair_style = mimic::HairStyle::None;
+                r.look.beard_style = mimic::BeardStyle::None;
+                if (!look_changed) r.hair_from = s.mimic_hair_from;
+                request = std::move(r);
                 s.mimic_dressed = false;
             } else if (!holding) {
-                mimic::Look shown = s.look;
-                shown.texture_size = s.preview_textures ? 256u : 0u;
-                shown.wrinkles = false; // baked on Save only
-                built = mimic::generate(s.design, shown, s.preview_textures);
+                CreatorState::MimicBuild r;
+                r.design = s.design;
+                r.look = s.look;
+                r.look.texture_size = s.preview_textures ? 256u : 0u;
+                r.look.wrinkles = false; // baked on Save only
+                r.dressed = true;
+                r.textures = s.preview_textures;
+                request = std::move(r);
                 s.mimic_dressed = true;
-                s.mimic_hair_from = s.look.hair_style != mimic::HairStyle::None ? std::make_shared<const anatomy::Body>(*built) : nullptr;
             }
-            if (built) {
+            if (request) {
+                s.built_model = s.model;
                 s.mimic_for = s.design;
                 s.mimic_look_for = s.look;
+                s.mimic_pending = std::move(request); // the newest request replaces a waiting one
             }
+        }
+        if (s.mimic_job.valid() && s.mimic_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            mimic_built = s.mimic_job.get();
+        if (!s.mimic_job.valid() && s.mimic_pending) {
+            s.mimic_job = std::async(std::launch::async, [r = std::move(*s.mimic_pending)]() mutable {
+                const auto t0 = std::chrono::steady_clock::now();
+                r.body = mimic::generate(r.design, r.look, r.textures);
+                if (!r.dressed && r.hair_from) (void)mimic::carry_hair(*r.hair_from, r.body);
+                if (r.dressed && r.look.hair_style != mimic::HairStyle::None)
+                    r.dressed_hair = std::make_shared<const anatomy::Body>(r.body);
+                r.hair_from.reset();
+                r.indices = mimic::preview_indices(r.body);
+                const auto lin = mimic::preview_colors(r.body);
+                r.colors.reserve(lin.size());
+                for (const auto& c : lin) r.colors.push_back(pack_srgb(c));
+                r.issues = anatomy::validate(r.body).size();
+                r.measurements = anatomy::measure(r.body);
+                r.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                return r;
+            });
+            s.mimic_pending.reset();
         }
     } else if (s.built_model != s.model || !s.measured_for || !(*s.measured_for == p)) {
         built = anatomy::generate(p);
     }
-    if (built) {
+    if (built || mimic_built) {
         body_changed = true;
         s.built_model = s.model;
-        anatomy::Body body = std::move(*built);
+        anatomy::Body body = mimic_built ? std::move(mimic_built->body) : std::move(*built);
         s.height_m = body.height_m;
-        s.generate_ms = body.stats.milliseconds;
-        s.issues = anatomy::validate(body).size();
-        s.measurements = anatomy::measure(body);
+        if (mimic_built) {
+            s.generate_ms = float(mimic_built->ms);
+            s.issues = mimic_built->issues;
+            s.measurements = std::move(mimic_built->measurements);
+            if (mimic_built->dressed) s.mimic_hair_from = std::move(mimic_built->dressed_hair);
+        } else {
+            s.generate_ms = body.stats.milliseconds;
+            s.issues = anatomy::validate(body).size();
+            s.measurements = anatomy::measure(body);
+        }
         s.measured_for = p;
         if (!character_preview_) {
             character_preview_.reset(new CharacterPreview());
             character_preview_->gpu = &gpu_;
-            // GAMUT_CREATOR_PREVIEW=face,smile opens on a view and an expression (screenshots, QA).
+            // GAMUT_CREATOR_PREVIEW=face,smile opens on a view and an expression (screenshots, QA);
+            // "still" turns Alive off.
             if (const char* env = std::getenv("GAMUT_CREATOR_PREVIEW")) {
                 CharacterPreview& pv0 = *character_preview_;
                 const std::string_view spec(env);
                 if (spec.find("face") != std::string_view::npos) pv0.yaw = 15.0f, pv0.pitch = -2.0f, pv0.zoom = 5.5f;
+                if (spec.find("still") != std::string_view::npos) pv0.alive = false;
                 const auto presets = anatomy::expression_presets();
                 for (int i = 1; i < int(presets.size()); ++i)
                     if (spec.find(presets[std::size_t(i)].id) != std::string_view::npos) pv0.expression = i;
             }
         }
         CharacterPreview& pvb = *character_preview_;
-        pvb.vertex_colored = is_mimic;
+        pvb.vertex_colored = mimic_built.has_value();
         pvb.preview_indices.clear();
         pvb.colors.clear();
-        if (is_mimic) {
-            pvb.preview_indices = mimic::preview_indices(body);
-            const auto lin = mimic::preview_colors(body);
-            pvb.colors.reserve(lin.size());
-            for (const auto& c : lin)
-                pvb.colors.push_back(pack_srgb(c));
+        if (mimic_built) {
+            pvb.preview_indices = std::move(mimic_built->indices);
+            pvb.colors = std::move(mimic_built->colors);
         }
         pvb.cached = std::move(body);
-        pvb.shapes_stale = true;
+        ++pvb.generation;
+    }
+    if (CharacterPreview* pv = character_preview_.get()) {
+        // Expression shapes for the shown body, on a worker, once no body build is waiting.
+        const bool want_shapes = pv->alive || pv->expression > 0;
+        if (pv->shapes_job.valid() && pv->shapes_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            auto [gen, shapes] = pv->shapes_job.get();
+            pv->shapes = std::move(shapes.second);
+            pv->shapes_generation = gen;
+            pv->shapes_vertices = shapes.first; // used while the shown body has this vertex count
+            pv->dirty = true;
+        }
+        const bool building = s.mimic_job.valid() || s.mimic_pending.has_value();
+        if (want_shapes && !pv->shapes_job.valid() && !building && pv->shapes_generation != pv->generation &&
+            !pv->cached.positions.empty()) {
+            pv->shapes_job = std::async(std::launch::async, [gen = pv->generation, body = pv->cached]() {
+                return std::pair{gen, std::pair{body.positions.size(), anatomy::expressions(body)}};
+            });
+        }
     }
     if (CharacterPreview* pv = character_preview_.get()) {
         // The card at the top shows it from the next frame on.
@@ -1490,6 +1702,7 @@ void Editor::draw_character_creator() {
         pv->pose = s.pose;
         pv->color = s.color;
         pv->height = s.height_m;
+        if (pv->alive && preview_open && !pv->cached.positions.empty()) pv->step_life(pointer, ImGui::IsAnyItemActive());
     }
 
     if (kit::component_card("Measure", kit::Icon::Model, tk::kWarning, nullptr, {}, false)) {

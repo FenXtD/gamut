@@ -387,6 +387,16 @@ struct GnmFit {
 };
 // Builds the correspondence on first use (about half a second, then cached).
 [[nodiscard]] const GnmFit& gnm_fit();
+// The nose of MIMIC's template is registered onto Google's GNM mean nose at load (ADR-2635): how
+// that went, for tests and diagnostics. `scale` is the GNM nose's size on MIMIC relative to the
+// eye-spacing scale; residuals are in millimetres (at a 63 mm eye spacing) where the fit holds.
+struct NoseReport {
+    bool grafted{false};
+    std::uint32_t zone_vertices{0}, moved_vertices{0};
+    float scale{1}, mean_residual_mm{0}, max_residual_mm{0};
+};
+[[nodiscard]] NoseReport nose_report(bool genitals = false);
+
 // GNM identity names (gnm::identity_names()) for the text format and UIs.
 [[nodiscard]] std::span<const std::string> gnm_identity_names();
 

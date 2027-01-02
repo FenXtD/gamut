@@ -245,7 +245,11 @@ TEST_CASE("MIMIC conform: the residual layer reaches a stylised head the spaces 
     MESSAGE("without residual " << plain.rms_mm << " mm, with " << r.rms_mm << " mm, " << r.milliseconds << " ms");
     REQUIRE(r.stages.back().name == "residual");
     CHECK(r.params.residual.size() == mimic::residual_size());
-    CHECK(r.rms_mm < 0.5f * plain.rms_mm); // measured 2.96 -> 0.90 mm
+    // Measured 2.96 -> 0.90 mm before ADR-2635; with MIMIC's nose registered onto GNM's the spaces
+    // alone reach 1.40 mm and the residual 0.74 mm. Both bounds are tighter than the old ratio's 1.48 mm.
+    CHECK(plain.rms_mm < 2.0f);
+    CHECK(r.rms_mm < 0.85f);
+    CHECK(r.rms_mm < 0.6f * plain.rms_mm);
 
     // The horn's tip: MIMIC's surface reaches it with the residual, not without.
     const auto tip_gap_mm = [&](const mimic::ConformResult& c) {

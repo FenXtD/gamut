@@ -401,6 +401,19 @@ struct PoseEdit {
 // largest distance left between an effector and its target (0 when every reach is in range).
 [[nodiscard]] std::optional<Pose> pose(const Body& body, const PoseEdit& edit, float* miss_m = nullptr);
 
+// Turns joints of an already posed body on top of `pose` (ADR-2634): each (joint, rotation) turns
+// that joint by `rotation` (an axis-angle in the character's world frame, Y up, +Z forward) about
+// its rest orientation relative to its parent, so a head turn stays a head turn whatever the
+// spine is doing. World positions are then recomputed by forward kinematics; the feet are not
+// re-grounded (these are small upper-body motions: gaze, breathing, reactions). Costs a few
+// microseconds, against milliseconds for pose(), so a living preview fits the pose once and
+// turns it every frame. Out-of-range joint indices are ignored.
+struct JointTurn {
+    int joint{-1};
+    math::Quat rotation;
+};
+void add_turns(const Body& body, Pose& pose, std::span<const JointTurn> turns);
+
 // The body's vertices and normals in `pose` (linear blend skinning on the CPU; about a
 // millisecond for the template). `positions`/`normals` are resized to the vertex count.
 void skin(const Body& body, const Pose& pose, std::vector<math::Vec3>& positions, std::vector<math::Vec3>& normals);

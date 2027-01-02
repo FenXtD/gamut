@@ -78,3 +78,37 @@ TEST_CASE("Pose edits: turns add to the preset and the look text round-trips the
     CHECK_FALSE(mimic::parse_look("pose.turn Head q 5\n").warnings.empty());
     CHECK_FALSE(mimic::parse_look("pose moonwalk\n").warnings.empty());
 }
+
+TEST_CASE("Pose edits: add_turns turns the head on a fitted pose like a preset turn does (ADR-2634)") {
+    const Body b = mimic::generate();
+    const std::optional<Pose> base = pose(b, "a_pose");
+    REQUIRE(base);
+    const int neck = jid(b, "Neck"), head = jid(b, "Head"), eye = jid(b, "Eye.L"), hips = jid(b, "Hips");
+    REQUIRE(neck >= 0);
+    REQUIRE(eye >= 0);
+    // No turns, or turns of unknown joints, change nothing.
+    Pose same = *base;
+    const JointTurn none[] = {{-1, math::Quat::axis_angle({0, 1, 0}, 1.0f)}, {9999, math::Quat::axis_angle({0, 1, 0}, 1.0f)}};
+    add_turns(b, same, none);
+    for (std::size_t j = 0; j < b.joints.size(); ++j) CHECK(math::length(same.world_position[j] - base->world_position[j]) < 1e-6f);
+    // A 30 degree head turn to the character's left (+Y) swings the eyes towards +X, keeps bone lengths
+    // and leaves the hips and neck where they were.
+    Pose turned = *base;
+    const JointTurn yaw[] = {{head, math::Quat::axis_angle({0, 1, 0}, math::radians(30.0f))}};
+    add_turns(b, turned, yaw);
+    CHECK(math::length(turned.world_position[std::size_t(hips)] - base->world_position[std::size_t(hips)]) < 1e-6f);
+    CHECK(math::length(turned.world_position[std::size_t(neck)] - base->world_position[std::size_t(neck)]) < 1e-6f);
+    const math::Vec3 h = base->world_position[std::size_t(head)];
+    const math::Vec3 e0 = base->world_position[std::size_t(eye)] - h, e1 = turned.world_position[std::size_t(eye)] - h;
+    CHECK(math::length(e1) == doctest::Approx(math::length(e0)).epsilon(1e-4));
+    CHECK(e1.x > e0.x + 0.01f);
+    const float a0 = std::atan2(e0.x, e0.z), a1 = std::atan2(e1.x, e1.z);
+    CHECK((a1 - a0) * 180.0f / math::kPi == doctest::Approx(30.0f).epsilon(0.01));
+    // In the A pose (rest-like orientations) it matches the same turn given to pose() as an edit.
+    PoseEdit edit;
+    edit.base = "a_pose";
+    edit.turns.push_back({"Head", {0, 1, 0}, 30});
+    const std::optional<Pose> ref = pose(b, edit);
+    REQUIRE(ref);
+    CHECK(math::length(ref->world_position[std::size_t(eye)] - ref->world_position[std::size_t(head)] - e1) < 1e-3f);
+}

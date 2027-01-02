@@ -26,6 +26,8 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -84,6 +86,46 @@ void register_expression_components();
 // Weight of blend shape `shape` (an ARKit name such as "mouthSmile_L") in `emotion` at full
 // intensity, before asymmetry; 0 when the emotion does not use it.
 [[nodiscard]] float emotion_shape(std::string_view emotion, std::string_view shape);
+
+// ---- performer (scene-free, ADR-2634) ----------------------------------------------------------
+
+// The Expression layer's motion on its own: the emotion eased over blend_time, breathing and micro
+// expressions, and reactions, stepped by the caller and read back as ARKit-named weights and a
+// head pose. The Expression component runs exactly this per character; tools (the Studio's
+// Creator preview) run it without a scene, so a preview moves as the game will.
+struct ExpressionPerformerFrame {
+    // Weights in the order of the names given to step() (0..1, asymmetry applied); names the layer
+    // does not drive stay 0. Accepts ARKit names ("mouthSmileLeft") and _L/_R forms.
+    std::vector<float> weights;
+    float head_pitch{0}, head_yaw{0}, head_roll{0}; // degrees (+ up, + character's left, + left shoulder)
+    float eye_pitch{0}, eye_yaw{0};                 // degrees added to the fixation
+    float lid{0};                                   // extra upper-lid closure 0..1
+    float blink_rate{1}, wander{1};                 // multipliers for the gaze layer
+};
+
+class ExpressionPerformer {
+public:
+    explicit ExpressionPerformer(std::uint32_t seed = 1);
+    ~ExpressionPerformer();
+    ExpressionPerformer(ExpressionPerformer&&) noexcept;
+    ExpressionPerformer& operator=(ExpressionPerformer&&) noexcept;
+
+    std::string emotion{"neutral"};
+    float intensity{1.0f};
+    float blend_time{0.35f};
+    float asymmetry{0.1f};
+    bool idle_motion{true};
+
+    // Plays a reaction over the emotion (reaction_names()); false when the name is unknown.
+    bool react(std::string_view reaction, float intensity = 1.0f, float duration = 0.0f);
+    [[nodiscard]] std::string_view reaction() const noexcept; // "" when none plays
+    // Advances by dt seconds and evaluates the face for `names` (e.g. anatomy::expression_names()).
+    ExpressionPerformerFrame step(float dt, std::span<const std::string_view> names);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 // ---- runtime -----------------------------------------------------------------------------------
 

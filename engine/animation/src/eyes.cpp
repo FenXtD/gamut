@@ -523,6 +523,123 @@ float step_blink(BlinkTimer& t, const EyesComponent& c, float dt, bool force, fl
     return t.phase >= 0 ? t.amount * blink_profile(t.phase / t.duration) : 0.0f;
 }
 
+
+// ---- gaze performer ----------------------------------------------------------------------------
+
+GazePerformer::GazePerformer(std::uint32_t seed) {
+    rng_ = seed ? seed : 1u;
+    blink_.rng = rng_ * 2654435761u + 1u;
+}
+
+void GazePerformer::look_at(float yaw_degrees, float pitch_degrees) noexcept {
+    const float y = finite_or(yaw_degrees, 0.0f), p = finite_or(pitch_degrees, 0.0f);
+    if (!has_target_ || std::abs(y - target_yaw_) > 2.0f || std::abs(p - target_pitch_) > 2.0f) force_saccade_ = true;
+    has_target_ = true;
+    target_yaw_ = y;
+    target_pitch_ = p;
+}
+
+void GazePerformer::clear_target() noexcept {
+    if (has_target_) force_saccade_ = true;
+    has_target_ = false;
+}
+
+GazePerformerFrame GazePerformer::step(float dt, const EyeBias& bias) {
+    if (!std::isfinite(dt) || dt < 0) dt = 0;
+    const EyesComponent& c = settings;
+    GazePerformerFrame out;
+    // Where the eyes want to be: the target or an idle glance, plus micro-saccades and the
+    // emotion's steer (as fixation() does, in degrees).
+    const float wander = finite_or(c.wander, 0.0f) * std::clamp(finite_or(bias.wander, 1.0f), 0.0f, 4.0f);
+    if (c.look && wander > 0 && !has_target_) {
+        glance_wait_ -= dt;
+        if (glance_wait_ <= 0) {
+            glance_wait_ = std::clamp(lognormal(rng_, 2.4f, 0.6f), 0.6f, 8.0f);
+            const float w = std::min(wander, 60.0f);
+            if (uniform(rng_) < 0.35f) glance_yaw_ = glance_pitch_ = 0;
+            else {
+                glance_yaw_ = (uniform(rng_) * 2 - 1) * w;
+                glance_pitch_ = (uniform(rng_) * 0.7f - 0.4f) * w;
+            }
+            force_saccade_ = true;
+        }
+    } else {
+        glance_yaw_ = glance_pitch_ = 0;
+    }
+    if (c.look && c.micro_saccades) {
+        micro_wait_ -= dt;
+        if (micro_wait_ <= 0) {
+            micro_wait_ = std::clamp(lognormal(rng_, 0.9f, 0.5f), 0.25f, 3.0f);
+            micro_yaw_ = (uniform(rng_) * 2 - 1) * 0.6f;
+            micro_pitch_ = (uniform(rng_) * 2 - 1) * 0.4f;
+            force_saccade_ = true;
+        }
+    } else {
+        micro_yaw_ = micro_pitch_ = 0;
+    }
+    const float hold = has_target_ ? 0.4f : 1.0f;
+    float want_yaw = (has_target_ ? target_yaw_ : glance_yaw_) + micro_yaw_ + finite_or(bias.yaw, 0.0f) * hold;
+    float want_pitch = (has_target_ ? target_pitch_ : glance_pitch_) + micro_pitch_ + finite_or(bias.pitch, 0.0f) * hold;
+    if (!c.look) want_yaw = want_pitch = 0;
+    if (!started_) {
+        yaw_ = want_yaw, pitch_ = want_pitch;
+        started_ = true;
+    }
+    if (in_saccade_) {
+        sac_time_ += dt;
+        const float u = sac_duration_ > 0 ? sac_time_ / sac_duration_ : 1.0f;
+        const float s = minimum_jerk(u);
+        yaw_ = sac_from_yaw_ + (sac_to_yaw_ - sac_from_yaw_) * s;
+        pitch_ = sac_from_pitch_ + (sac_to_pitch_ - sac_from_pitch_) * s;
+        if (u >= 1) in_saccade_ = false;
+    } else {
+        const float amp = std::hypot(want_yaw - yaw_, want_pitch - pitch_);
+        if (amp > 2.0f || (force_saccade_ && amp > 0.2f)) {
+            in_saccade_ = true;
+            sac_time_ = 0;
+            sac_duration_ = saccade_duration(amp);
+            sac_from_yaw_ = yaw_, sac_from_pitch_ = pitch_, sac_to_yaw_ = want_yaw, sac_to_pitch_ = want_pitch;
+            ++saccades_;
+            if (amp > 20.0f && uniform(rng_) < clamp01(c.gaze_blinks)) force_blink_ = true;
+        } else {
+            const float k = dt > 0 ? 1.0f - std::exp(-dt / 0.08f) : 1.0f; // smooth pursuit
+            yaw_ += (want_yaw - yaw_) * k;
+            pitch_ += (want_pitch - pitch_) * k;
+        }
+    }
+    force_saccade_ = false;
+
+    // The head takes head_follow of the fixation, more slowly; the eyes keep the rest.
+    const float k = clamp01(c.head_follow);
+    head_yaw_ = smooth(head_yaw_, std::clamp(want_yaw * k, -60.0f, 60.0f), c.head_speed, dt);
+    head_pitch_ = smooth(head_pitch_, std::clamp(want_pitch * k, -30.0f, 30.0f), c.head_speed, dt);
+    const float yl = std::clamp(finite_or(c.eye_yaw_limit, 32.0f), 0.0f, 60.0f);
+    const float pl = std::clamp(finite_or(c.eye_pitch_limit, 24.0f), 0.0f, 60.0f);
+    out.yaw = std::clamp(yaw_ - head_yaw_, -yl, yl);
+    out.pitch = std::clamp(pitch_ - head_pitch_, -pl, pl);
+    out.head_yaw = head_yaw_ + finite_or(bias.head_yaw, 0.0f);
+    out.head_pitch = head_pitch_ + finite_or(bias.head_pitch, 0.0f);
+    out.saccade = in_saccade_;
+
+    out.blink = step_blink(blink_, c, dt, force_blink_, bias.blink_rate);
+    force_blink_ = false;
+    const float down = std::max(0.0f, -out.pitch / std::max(1.0f, pl)), up = std::max(0.0f, out.pitch / std::max(1.0f, pl));
+    const float follow = c.look_shapes ? 0.0f : clamp01(c.lids_follow);
+    out.lid = clamp01(follow * down * 0.35f + std::max(0.0f, finite_or(bias.lid, 0.0f)));
+    out.wide = clamp01(follow * up * 0.4f * (1.0f - out.blink));
+    const float upd = std::max(1.0f, finite_or(c.look_up_degrees, 22.0f));
+    const float dnd = std::max(1.0f, finite_or(c.look_down_degrees, 25.0f));
+    const float sdd = std::max(1.0f, finite_or(c.look_side_degrees, 28.0f));
+    for (std::size_t e = 0; e < 2; ++e) {
+        const float left = clamp01(out.yaw / sdd), right = clamp01(-out.yaw / sdd);
+        out.look[e * 4 + 0] = clamp01(-out.pitch / dnd);  // Down
+        out.look[e * 4 + 1] = e == 0 ? right : left;       // In (left eye turns in to the right)
+        out.look[e * 4 + 2] = e == 0 ? left : right;       // Out
+        out.look[e * 4 + 3] = clamp01(out.pitch / upd);    // Up
+    }
+    return out;
+}
+
 void register_eyes_components() {
     static std::once_flag once;
     std::call_once(once, [] {

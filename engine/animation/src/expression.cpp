@@ -306,11 +306,11 @@ struct ExprMesh {
 
 } // namespace
 
-struct ExpressionState {
-    bool scanned{false}, seeded{false};
-    std::uint32_t rescan{0};
-    Uuid model;
-    std::vector<ExprMesh> meshes;
+// The performer: emotion easing, idle motion and reactions, independent of any scene (ADR-2634).
+// The Expression component and ExpressionPerformer both run it, so the Studio's Creator preview
+// and characters in a game move the same way.
+struct PerformerCore {
+    bool seeded{false};
     std::uint32_t rng{1};
     float side{0};               // this face's asymmetry direction, +-0.5..1
     // emotion
@@ -328,6 +328,14 @@ struct ExpressionState {
     Reaction reaction{Reaction::None};
     std::string reaction_name;
     float reaction_time{0}, reaction_duration{0}, reaction_intensity{1};
+};
+
+struct ExpressionState {
+    bool scanned{false};
+    std::uint32_t rescan{0};
+    Uuid model;
+    std::vector<ExprMesh> meshes;
+    PerformerCore core;
     float fade{0};
 };
 
@@ -399,12 +407,12 @@ void scan(Scene& scene, AnimationSystem& sys, Entity root, ExpressionState& st) 
     st.scanned = true;
 }
 
-void resolve_emotion(const ExpressionComponent& c, ExpressionState& st) {
-    const float intensity = std::clamp(finite_or(c.intensity, 1.0f), 0.0f, 2.0f);
-    if (st.initialized && st.parsed_text == c.emotion && st.parsed_intensity == intensity) return;
-    st.parsed_text = c.emotion;
+void resolve_emotion(std::string_view emotion, float intensity_in, PerformerCore& st) {
+    const float intensity = std::clamp(finite_or(intensity_in, 1.0f), 0.0f, 2.0f);
+    if (st.initialized && st.parsed_text == emotion && st.parsed_intensity == intensity) return;
+    st.parsed_text = std::string(emotion);
     st.parsed_intensity = intensity;
-    st.mix = parse_emotion(c.emotion);
+    st.mix = parse_emotion(emotion);
     st.target = {};
     for (const EmotionWeight& w : st.mix)
         if (const ProfileDef* p = profile(w.name)) st.target.add(to_pose(*p), w.weight * intensity);
@@ -423,6 +431,88 @@ Pose pick_micro(std::uint32_t& rng) {
     default: both(NoseSneer, 0.12f); both(BrowDown, 0.1f); break;
     }
     return p;
+}
+
+void seed_core(PerformerCore& st, std::uint32_t seed) {
+    if (st.seeded) return;
+    st.rng = seed;
+    st.rng = st.rng * 2246822519u + 3u;
+    // Half to full strength towards a random side: a direction near zero would make the
+    // Asymmetry slider do nothing on that face.
+    const float u = uniform(st.rng) * 2.0f - 1.0f;
+    st.side = (u < 0.0f ? -1.0f : 1.0f) * (0.5f + 0.5f * std::abs(u));
+    st.breath_period = 3.6f + uniform(st.rng) * 1.4f;
+    st.seeded = true;
+}
+
+// The clock and the playing reaction advance even while the layer is faded out.
+void advance_core(PerformerCore& st, float dt) {
+    st.time += dt;
+    if (st.reaction != Reaction::None) {
+        st.reaction_time += dt;
+        if (st.reaction_time >= st.reaction_duration) {
+            st.reaction = Reaction::None;
+            st.reaction_name.clear();
+        }
+    }
+}
+
+// The pose this frame: the emotion eased over blend_time, idle motion, then the reaction.
+Pose perform_core(PerformerCore& st, std::string_view emotion, float intensity, float blend_time, bool idle_motion, float dt) {
+    resolve_emotion(emotion, intensity, st);
+    st.blend_time = std::clamp(finite_or(blend_time, 0.35f), 0.0f, 5.0f);
+    if (!st.initialized) {
+        st.current = st.target;
+        st.since_change = st.blend_time;
+        st.initialized = true;
+    } else {
+        const float k = st.blend_time <= 0 || dt <= 0 ? (dt > 0 || st.blend_time <= 0 ? 1.0f : 0.0f)
+                                                      : 1.0f - std::exp(-dt * 3.0f / st.blend_time);
+        st.current.approach(st.target, k);
+        st.since_change += dt;
+    }
+    Pose pose = st.current;
+
+    // ---- idle: breathing and micro expressions ----
+    if (idle_motion) {
+        const float br = std::sin(2.0f * kPi * st.time / st.breath_period);
+        for (int s = 0; s < 2; ++s) {
+            pose.at(BrowInnerUp, s) += 0.025f * (0.5f + 0.5f * br);
+            pose.at(NoseSneer, s) += 0.02f * std::max(0.0f, br);
+        }
+        pose.head_pitch += 0.6f * br;
+        if (st.micro_wait < 0) st.micro_wait = 4.0f + uniform(st.rng) * 6.0f;
+        if (st.micro_time >= 0) {
+            st.micro_time += dt;
+            const float u = st.micro_time / st.micro_duration;
+            if (u >= 1) st.micro_time = -1;
+            else pose.add(st.micro, std::sin(kPi * u));
+        } else {
+            st.micro_wait -= dt;
+            if (st.micro_wait <= 0) {
+                st.micro = pick_micro(st.rng);
+                st.micro_duration = 0.35f + uniform(st.rng) * 0.3f;
+                st.micro_time = 0;
+                st.micro_wait = 4.0f + uniform(st.rng) * 6.0f;
+            }
+        }
+    }
+
+    // ---- reaction over the emotion ----
+    if (st.reaction != Reaction::None)
+        pose.add(reaction_pose(st.reaction, st.reaction_time, st.reaction_duration), st.reaction_intensity);
+    return pose;
+}
+
+bool start_reaction(PerformerCore& st, std::string_view reaction, float intensity, float duration) {
+    const ReactionDef* d = reaction_def(reaction);
+    if (!d) return false;
+    st.reaction = d->id;
+    st.reaction_name = std::string(d->name);
+    st.reaction_time = 0;
+    st.reaction_duration = duration > 0 && std::isfinite(duration) ? std::min(duration, 30.0f) : d->duration;
+    st.reaction_intensity = std::isfinite(intensity) ? std::clamp(intensity, 0.0f, 2.0f) : 1.0f;
+    return true;
 }
 
 } // namespace
@@ -565,82 +655,23 @@ ExpressionStats apply_expressions(Scene& scene, AnimationSystem& sys, float dt, 
     };
     std::vector<Bias> biases;
     world.each<ExpressionComponent, ExpressionState>([&](Entity e, ExpressionComponent& c, ExpressionState& st) {
-        if (!st.seeded) {
-            st.rng = c.seed ? c.seed : static_cast<std::uint32_t>(UuidHash{}(scene.uuid(e)) | 1u);
-            st.rng = st.rng * 2246822519u + 3u;
-            // Half to full strength towards a random side: a direction near zero would make the
-            // Asymmetry slider do nothing on that face.
-            const float u = uniform(st.rng) * 2.0f - 1.0f;
-            st.side = (u < 0.0f ? -1.0f : 1.0f) * (0.5f + 0.5f * std::abs(u));
-            st.breath_period = 3.6f + uniform(st.rng) * 1.4f;
-            st.seeded = true;
-        }
+        seed_core(st.core, c.seed ? c.seed : static_cast<std::uint32_t>(UuidHash{}(scene.uuid(e)) | 1u));
         const float target_fade = c.enabled ? std::clamp(sys.detail(scene, e), 0.0f, 1.0f) : 0.0f;
         st.fade = dt > 0 && target_fade < 1.0f && target_fade > 0.0f ? target_fade
                   : dt > 0                                           ? st.fade + (target_fade - st.fade) * (1.0f - std::exp(-dt / 0.1f))
                                                                      : target_fade;
-        st.time += dt;
-        if (st.reaction != Reaction::None) {
-            st.reaction_time += dt;
-            if (st.reaction_time >= st.reaction_duration) {
-                st.reaction = Reaction::None;
-                st.reaction_name.clear();
-            }
-        }
+        advance_core(st.core, dt);
         if (target_fade <= 0.0f && st.fade < 1e-3f) {
             st.fade = 0;
             return; // the face channels hand the weights back
         }
         ++stats.characters;
 
-        // ---- emotion, eased over blend_time ----
-        resolve_emotion(c, st);
-        st.blend_time = std::clamp(finite_or(c.blend_time, 0.35f), 0.0f, 5.0f);
-        if (!st.initialized) {
-            st.current = st.target;
-            st.since_change = st.blend_time;
-            st.initialized = true;
-        } else {
-            const float k = st.blend_time <= 0 || dt <= 0 ? (dt > 0 || st.blend_time <= 0 ? 1.0f : 0.0f)
-                                                          : 1.0f - std::exp(-dt * 3.0f / st.blend_time);
-            st.current.approach(st.target, k);
-            st.since_change += dt;
-        }
-        Pose pose = st.current;
-
-        // ---- idle: breathing and micro expressions ----
-        if (c.idle_motion) {
-            const float br = std::sin(2.0f * kPi * st.time / st.breath_period);
-            for (int s = 0; s < 2; ++s) {
-                pose.at(BrowInnerUp, s) += 0.025f * (0.5f + 0.5f * br);
-                pose.at(NoseSneer, s) += 0.02f * std::max(0.0f, br);
-            }
-            pose.head_pitch += 0.6f * br;
-            if (st.micro_wait < 0) st.micro_wait = 4.0f + uniform(st.rng) * 6.0f;
-            if (st.micro_time >= 0) {
-                st.micro_time += dt;
-                const float u = st.micro_time / st.micro_duration;
-                if (u >= 1) st.micro_time = -1;
-                else pose.add(st.micro, std::sin(kPi * u));
-            } else {
-                st.micro_wait -= dt;
-                if (st.micro_wait <= 0) {
-                    st.micro = pick_micro(st.rng);
-                    st.micro_duration = 0.35f + uniform(st.rng) * 0.3f;
-                    st.micro_time = 0;
-                    st.micro_wait = 4.0f + uniform(st.rng) * 6.0f;
-                }
-            }
-        }
-
-        // ---- reaction over the emotion ----
-        if (st.reaction != Reaction::None) {
-            ++stats.reactions;
-            pose.add(reaction_pose(st.reaction, st.reaction_time, st.reaction_duration), st.reaction_intensity);
-        }
+        if (st.core.reaction != Reaction::None) ++stats.reactions;
+        Pose pose = perform_core(st.core, c.emotion, c.intensity, c.blend_time, c.idle_motion, dt);
 
         const float blend = clamp01(c.weight) * st.fade;
-        const float asym = clamp01(c.asymmetry) * 0.5f * st.side;
+        const float asym = clamp01(c.asymmetry) * 0.5f * st.core.side;
         const float speech = clamp01(c.speech_mouth);
         for (const ExprMesh& m : st.meshes) {
             for (const FaceTarget& t : m.targets) {
@@ -678,6 +709,83 @@ ExpressionStats apply_expressions(Scene& scene, AnimationSystem& sys, float dt, 
     return stats;
 }
 
+
+// ---- performer ---------------------------------------------------------------------------------
+
+struct ExpressionPerformer::Impl {
+    PerformerCore core;
+    // Name -> (channel, side, share) targets, resolved once per names list.
+    std::vector<std::string> names;
+    std::vector<std::vector<std::pair<std::uint16_t, float>>> targets; // per name: face index, share
+};
+
+ExpressionPerformer::ExpressionPerformer(std::uint32_t seed) : impl_(std::make_unique<Impl>()) { seed_core(impl_->core, seed); }
+ExpressionPerformer::~ExpressionPerformer() = default;
+ExpressionPerformer::ExpressionPerformer(ExpressionPerformer&&) noexcept = default;
+ExpressionPerformer& ExpressionPerformer::operator=(ExpressionPerformer&&) noexcept = default;
+
+bool ExpressionPerformer::react(std::string_view r, float k, float duration) { return start_reaction(impl_->core, r, k, duration); }
+std::string_view ExpressionPerformer::reaction() const noexcept { return impl_->core.reaction_name; }
+
+ExpressionPerformerFrame ExpressionPerformer::step(float dt, std::span<const std::string_view> names) {
+    if (!std::isfinite(dt) || dt < 0) dt = 0;
+    Impl& m = *impl_;
+    // The same target resolution the component does on a mesh's morph names (fallbacks included).
+    bool same = m.names.size() == names.size();
+    for (std::size_t i = 0; same && i < names.size(); ++i) same = m.names[i] == names[i];
+    if (!same) {
+        m.names.assign(names.begin(), names.end());
+        m.targets.assign(names.size(), {});
+        const auto index_of = [&](Ch ch, int side) -> std::int64_t {
+            for (const std::string& want : target_names(ch, side))
+                for (std::size_t i = 0; i < names.size(); ++i)
+                    if (names[i] == want) return std::int64_t(i);
+            return -1;
+        };
+        std::vector<bool> taken(names.size(), false);
+        for (std::size_t c = 0; c < ChCount; ++c)
+            for (int sd = 0; sd < (kChannels[c].sided ? 2 : 1); ++sd) {
+                const auto face = std::uint16_t(c * 2 + std::size_t(sd));
+                if ((c == Nasolabial || c == MouthPlatysma) && index_of(static_cast<Ch>(c), sd) < 0) {
+                    for (const Fallback& f : kFallbacks)
+                        if (f.ch == c)
+                            if (const std::int64_t i = index_of(f.from, sd); i >= 0) m.targets[std::size_t(i)].push_back({face, f.scale});
+                    continue;
+                }
+                const std::int64_t i = index_of(static_cast<Ch>(c), sd);
+                if (i >= 0 && !taken[std::size_t(i)]) {
+                    taken[std::size_t(i)] = true;
+                    m.targets[std::size_t(i)].push_back({face, 1.0f});
+                }
+            }
+    }
+    advance_core(m.core, dt);
+    const Pose pose = perform_core(m.core, emotion, intensity, blend_time, idle_motion, dt);
+    ExpressionPerformerFrame f;
+    f.weights.assign(names.size(), 0.0f);
+    const float asym = clamp01(asymmetry) * 0.5f * m.core.side;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        float sum = 0;
+        for (const auto& [face, share] : m.targets[i]) {
+            const Ch ch = static_cast<Ch>(face / 2);
+            const int side = face % 2;
+            float v = pose.face[face] * share;
+            if (kChannels[ch].sided && ch != MouthSide) v *= side == 0 ? 1.0f + asym : 1.0f - asym;
+            sum += clamp01(v);
+        }
+        f.weights[i] = clamp01(sum);
+    }
+    f.head_pitch = pose.head_pitch;
+    f.head_yaw = pose.head_yaw;
+    f.head_roll = pose.head_roll;
+    f.eye_pitch = pose.eye_pitch;
+    f.eye_yaw = pose.eye_yaw;
+    f.lid = clamp01(pose.lid);
+    f.blink_rate = std::clamp(1.0f + pose.blink, 0.1f, 4.0f);
+    f.wander = std::clamp(1.0f + pose.wander, 0.0f, 4.0f);
+    return f;
+}
+
 bool set_emotion(Scene& scene, Entity e, std::string_view emotion, float intensity) {
     if (!scene.world().alive(e)) return false;
     auto* c = scene.world().get<ExpressionComponent>(e);
@@ -689,16 +797,9 @@ bool set_emotion(Scene& scene, Entity e, std::string_view emotion, float intensi
 
 bool react(Scene& scene, Entity e, std::string_view reaction, float intensity, float duration) {
     if (!scene.world().alive(e) || !scene.world().has<ExpressionComponent>(e)) return false;
-    const ReactionDef* d = reaction_def(reaction);
-    if (!d) return false;
+    if (!reaction_def(reaction)) return false;
     if (!scene.world().has<ExpressionState>(e)) scene.world().add<ExpressionState>(e);
-    auto* st = scene.world().get<ExpressionState>(e);
-    st->reaction = d->id;
-    st->reaction_name = std::string(d->name);
-    st->reaction_time = 0;
-    st->reaction_duration = duration > 0 && std::isfinite(duration) ? std::min(duration, 30.0f) : d->duration;
-    st->reaction_intensity = std::isfinite(intensity) ? std::clamp(intensity, 0.0f, 2.0f) : 1.0f;
-    return true;
+    return start_reaction(scene.world().get<ExpressionState>(e)->core, reaction, intensity, duration);
 }
 
 ExpressionStatus expression_status(Scene& scene, Entity e) {
@@ -718,8 +819,9 @@ ExpressionStatus expression_status(Scene& scene, Entity e) {
     const auto* st = scene.world().get<ExpressionState>(e);
     if (!st) return s;
     s.active = c->enabled && st->scanned && st->fade > 0;
-    s.settle = st->blend_time <= 0 ? 1.0f : clamp01(1.0f - std::exp(-st->since_change * 3.0f / st->blend_time));
-    s.reaction = st->reaction_name;
+    const PerformerCore& core = st->core;
+    s.settle = core.blend_time <= 0 ? 1.0f : clamp01(1.0f - std::exp(-core.since_change * 3.0f / core.blend_time));
+    s.reaction = core.reaction_name;
     s.meshes = static_cast<std::uint32_t>(st->meshes.size());
     return s;
 }

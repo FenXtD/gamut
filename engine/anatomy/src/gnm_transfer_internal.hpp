@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace gamut::anatomy::detail {
@@ -54,5 +55,20 @@ bool apply_gnm_identity(const GnmTransfer& T, std::span<const float> coeffs, std
 // MIMIC's template frame and at the template's eye spacing, faded by the head weight. Callers
 // scale by their face's eye spacing over GnmTransfer::eye_spacing. Empty when the transfer is not ok.
 [[nodiscard]] std::vector<std::vector<math::Vec3>> gnm_expression_offsets(const GnmTransfer& T);
+
+// MIMIC's nose registered onto GNM's mean nose (ADR-2635, mimic_nose.cpp): per moved template
+// position, its displacement. P: template positions; tri: skin triangles as position indices;
+// eye_l, eye_r: the template's eye joints; vestibule: per position how deep in a carved nostril
+// it lies (0 outside; those are left out of the rigid alignment).
+struct NoseGraft {
+    bool ok{false};
+    std::vector<std::pair<std::uint32_t, math::Vec3>> moved;
+    std::uint32_t zone_vertices{0};
+    float scale{1};              // GNM nose size on MIMIC relative to the eye-spacing scale
+    float mean_residual_mm{0};   // distance to GNM's skin where the fit was asked to hold
+    float max_residual_mm{0};
+};
+[[nodiscard]] NoseGraft graft_gnm_nose(std::span<const math::Vec3> P, std::span<const std::uint32_t> tri,
+                                       math::Vec3 eye_l, math::Vec3 eye_r, std::span<const float> vestibule);
 
 } // namespace gamut::anatomy::detail

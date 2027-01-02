@@ -678,12 +678,25 @@ same hairstyle, brows, lashes and beard as simulated strands. From the command l
 `gamut body out.glb --model mimic --hair afro --beard short --groom out.vgroom` writes them as one
 `.vgroom` (`--groom-density` sets the scalp strands per cm², 150 by default).
 
+### Nose
+
+The template's nose is registered onto GNM's mean nose when the asset is built (ADR-2635): a
+similarity fit on the outer nose, then a non-rigid fit over a 28 mm zone that fades into the
+cheeks and lip. The residual is 0.047 mm mean and 0.309 mm max; `mimic::nose_report()` returns it.
+Face shapes and identity still move the nose as before.
+
+![MIMIC's nose before (top) and after (middle) registration onto GNM's mean nose (bottom)](images/mimic/nose_gnm_graft.jpg)
+
 ## Live expressions
 
 `ExpressionEvaluator ev(body, shapes); ev.evaluate(weights);` is the per-frame path for
 captured faces, lip sync and previews. It evaluates all 52 ARKit channels in about 0.9 ms on one
 core, or 0.5 ms with `ev.evaluate(weights, &job_system)`. Results are within 2 µm of
 `apply_expressions`, and `ev.touched()` lists the vertices that can change.
+
+The Character Creator's preview uses the same path with `animation::ExpressionPerformer` and
+`GazePerformer` (Alive, ADR-2634): the eyes follow the pointer, look at the camera during a slider
+drag, and the head, neck and chest turn through `anatomy::add_turns`.
 
 ### Face rig contract
 

@@ -32,6 +32,7 @@
 #include "gamut/core/math.hpp"
 #include "gamut/scene/scene.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -137,6 +138,54 @@ struct EyeBias {
     // Head pose on top of the gaze follow, degrees: + pitch up, + yaw to the character's left,
     // + roll toward its left shoulder (nods, shakes, a curious tilt). Needs a head joint.
     float head_pitch{0}, head_yaw{0}, head_roll{0};
+};
+
+// ---- gaze performer (scene-free, ADR-2634) -----------------------------------------------------
+
+// The Eyes layer's timing on its own, in the head's angle space rather than the world: the same
+// blink schedule (step_blink), idle glances and fixation micro-saccades (same log-normal waits and
+// ranges), main-sequence saccades with a minimum-jerk profile, blinks with large gaze shifts,
+// smooth pursuit of slow targets and a head that follows the gaze more slowly than the eyes. It
+// has no world, so no convergence, vestibulo-ocular reflex or social gaze aversion: tools (the
+// Creator preview) use it to bring a character to life without a scene.
+struct GazePerformerFrame {
+    float yaw{0}, pitch{0};            // eye gaze relative to the head, degrees (+ character's left, + up)
+    float head_yaw{0}, head_pitch{0};  // the head's share of the turn, degrees
+    float blink{0};                    // lid closure from blinking, 0..1
+    float lid{0}, wide{0};             // lids with vertical gaze (upper-lid droop looking down, widen up)
+    // ARKit eyeLook weights for the gaze (eyeLookDownLeft, InLeft, OutLeft, UpLeft, then Right),
+    // over the look_*_degrees turns, for rigs whose look shapes turn the eyeball (MIMIC).
+    std::array<float, 8> look{};
+    bool saccade{false};               // a saccade is in flight
+};
+
+class GazePerformer {
+public:
+    explicit GazePerformer(std::uint32_t seed = 1);
+    EyesComponent settings;            // blink, wander, limits, head_follow, head_speed, lids_follow
+    // Fixates a direction (degrees relative to the body's forward) until clear_target(); idle
+    // glances pause while a target is held.
+    void look_at(float yaw_degrees, float pitch_degrees) noexcept;
+    void clear_target() noexcept;
+    [[nodiscard]] bool has_target() const noexcept { return has_target_; }
+    void blink_now() noexcept { force_blink_ = true; }
+    // Advances by dt; `bias` is the Expression layer's steer (ExpressionPerformerFrame maps onto it).
+    GazePerformerFrame step(float dt, const EyeBias& bias = {});
+    [[nodiscard]] std::uint32_t blinks() const noexcept { return blink_.count; }
+    [[nodiscard]] std::uint32_t saccades() const noexcept { return saccades_; }
+
+private:
+    std::uint32_t rng_{1};
+    BlinkTimer blink_;
+    bool force_blink_{false}, force_saccade_{false}, has_target_{false}, started_{false};
+    float target_yaw_{0}, target_pitch_{0};
+    float glance_wait_{0}, micro_wait_{0};
+    float glance_yaw_{0}, glance_pitch_{0}, micro_yaw_{0}, micro_pitch_{0};
+    float yaw_{0}, pitch_{0};          // current gaze (degrees, body frame)
+    bool in_saccade_{false};
+    float sac_time_{0}, sac_duration_{0}, sac_from_yaw_{0}, sac_from_pitch_{0}, sac_to_yaw_{0}, sac_to_pitch_{0};
+    float head_yaw_{0}, head_pitch_{0};
+    std::uint32_t saccades_{0};
 };
 
 // ---- runtime -----------------------------------------------------------------------------------

@@ -821,7 +821,7 @@ if(GAMUT_WITH_GRAPHICS)
 endif()
 gamut_add_test(gamut_animation_tests
     SOURCES animation/animation_tests.cpp animation/sprite_animation_tests.cpp animation/sprite_atlas_tests.cpp animation/controller_tests.cpp animation/ik_tests.cpp animation/layer_tests.cpp animation/retarget_tests.cpp animation/morph_tests.cpp animation/crowd_tests.cpp
-        animation/spring_tests.cpp animation/clip_pipeline_tests.cpp animation/event_tests.cpp animation/lipsync_tests.cpp animation/eyes_tests.cpp animation/expression_tests.cpp animation/face_performance_tests.cpp animation/motion_matching_tests.cpp animation/sync_marker_tests.cpp ${_gamut_anim_extra_sources}
+        animation/spring_tests.cpp animation/clip_pipeline_tests.cpp animation/event_tests.cpp animation/lipsync_tests.cpp animation/eyes_tests.cpp animation/expression_tests.cpp animation/performer_tests.cpp animation/face_performance_tests.cpp animation/motion_matching_tests.cpp animation/sync_marker_tests.cpp ${_gamut_anim_extra_sources}
     DEPS GAMUT::Animation GAMUT::Core gamut_cgltf ${_gamut_anim_extra_deps}
     LABELS animation)
 target_compile_definitions(gamut_animation_tests PRIVATE GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

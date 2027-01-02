@@ -109,6 +109,7 @@ struct Asset {
     // the opening, 1 at full depth), so the skin bake can darken the cavity.
     std::vector<float> nostril_depth;
     std::vector<float> nostril_rim; // ADR-1534: 1 on the naris rim, fading to 0 1.8 radii out
+    mimic::NoseReport nose;         // ADR-2635: the GNM nose graft
     // Micro-detail sites (ADR-0646): navel, nipple on +x, nipple on -x.
     std::array<detail::MicroSite, 3> micro;
     // MakeHuman forefoot transfer (ADR-0647).
@@ -869,6 +870,24 @@ void carve_nostrils(Asset& a) {
     }
     a.nostril_depth.assign(a.np, 0.0f);
     for (std::uint32_t p = 0; p < a.np; ++p) a.nostril_depth[p] = std::clamp(math::length(d[p]) / (kNostrilDepth * mm), 0.0f, 1.0f);
+    // ADR-2635: the nose registered onto GNM's mean nose (mimic_nose.cpp). It replaces ADR-1923's
+    // modelled alar lobule and groove; the carve above only gives the fit vestibules to start in.
+    bool grafted = false;
+    {
+        std::vector<Vec3> P(a.np);
+        for (std::uint32_t p = 0; p < a.np; ++p) P[p] = a.pos[p] + d[p];
+        const detail::NoseGraft g = detail::graft_gnm_nose(P, welded, joint(el), joint(er), a.nostril_depth);
+        if (g.ok) {
+            grafted = true;
+            std::vector<Vec3> gd(a.np, Vec3{0, 0, 0});
+            for (const auto& [p, u] : g.moved) gd[p] = u, d[p] = d[p] + u;
+            for (std::size_t j = 0; j < a.reg.size(); ++j) {
+                const Regressor& rg = a.reg[j];
+                for (std::size_t k = 0; k < rg.idx.size(); ++k) a.reg_offset[j] = a.reg_offset[j] + gd[rg.idx[k]] * rg.w[k];
+            }
+            a.nose = {true, g.zone_vertices, std::uint32_t(g.moved.size()), g.scale, g.mean_residual_mm, g.max_residual_mm};
+        }
+    }
     // ADR-1923: the alar lobule and the alar-facial groove. MHR's 3 mm nose carries the ala as a
     // smooth continuation of the sidewall and cheek, so from the side the nostril read as a slit
     // cut into a flat shell and the ala did not read as its own lobe. Each ala is an ellipse in the
@@ -877,8 +896,8 @@ void carve_nostrils(Asset& a) {
     // along its back a groove up to 1.1 mm deep, 1.4 mm wide, marks where the ala meets
     // the cheek and the sidewall, fading toward the tip (where the ala runs into the dome) and
     // below the base (where the groove runs out into the lip). Lateral skin only (9 mm or more
-    // from the midline), along the surface normal.
-    {
+    // from the midline), along the surface normal. Only when the GNM graft is unavailable (ADR-2635).
+    if (!grafted) {
         std::vector<Vec3> sc(a.np, Vec3{0, 0, 0});
         for (int side = 0; side < 2; ++side) {
             const Vec3 c = F.c[std::size_t(side)];
@@ -4606,6 +4625,7 @@ Body generate(const Params& design_params) {
 const mimic::GnmFit& mimic::gnm_fit() { return gnm_transfer(false).fit; }
 
 std::span<const std::string> mimic::gnm_identity_names() { return gnm::identity_names(); }
+mimic::NoseReport mimic::nose_report(bool genitals) { return asset(genitals).nose; }
 
 detail::MimicTopology detail::mimic_topology(bool genitals) {
     const Asset& a = asset(genitals);

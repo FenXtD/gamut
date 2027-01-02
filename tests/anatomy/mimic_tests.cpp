@@ -360,7 +360,9 @@ TEST_CASE("MIMIC: the C++ generator matches the float64 bake reference") {
     const Ref verts[] = {
         {0, {0.079998f, 1.582272f, 0.037062f}},
         {1234, {0.055534f, 1.653334f, 0.112773f}},
-        {5000, {-0.007976f, 1.612775f, 0.147258f}},
+        // Beside the nose: the bake reference plus the ADR-2635 GNM nose graft's displacement
+        // here, (0.015, -0.005, -0.026) mm.
+        {5000, {-0.007961f, 1.612770f, 0.147231f}},
         {9876, {0.571251f, 0.949483f, -0.045932f}},
         {12000, {0.147796f, 0.563330f, -0.024415f}},
         {15555, {-0.532351f, 0.967391f, -0.034461f}},
@@ -403,9 +405,10 @@ TEST_CASE("MIMIC: proportions match the float64 bake reference") {
     };
     const Ref verts[] = {
         {0, {0.079998f, 1.552346f, 0.037062f}},      {1234, {0.055534f, 1.623409f, 0.112773f}},
-        {5000, {-0.007976f, 1.58285f, 0.147258f}},   {9876, {0.613387f, 0.881266f, -0.045841f}},
+        {5000, {-0.007961f, 1.582845f, 0.147231f}},  {9876, {0.613387f, 0.881266f, -0.045841f}},
         {12000, {0.146935f, 0.56005f, -0.026092f}},  {15555, {-0.576414f, 0.892737f, -0.03435f}},
         {19000, {-0.138754f, 0.008231f, 0.156946f}}, // plus the ADR-0647 forefoot displacement
+        // 5000 includes the ADR-2635 nose graft displacement, as in the test above.
 
     };
     for (const Ref& r : verts) CHECK(dist(b.positions[r.i], r.p) < 3e-5f);
@@ -4989,4 +4992,39 @@ TEST_CASE("MIMIC: Head Sculpt handles move their landmark and round-trip (ADR-16
         CHECK(pos > 1.5f * mm);
         CHECK(neg > 1.5f * mm);
     }
+}
+
+TEST_CASE("MIMIC: the template's nose is registered onto GNM's mean nose without folds (ADR-2635)") {
+    const mimic::NoseReport r = mimic::nose_report();
+    REQUIRE(r.grafted);
+    MESSAGE("nose graft: zone ", r.zone_vertices, ", moved ", r.moved_vertices, ", scale ", r.scale, ", residual mean ",
+            r.mean_residual_mm, " mm, max ", r.max_residual_mm, " mm");
+    CHECK(r.moved_vertices > 500);
+    CHECK(r.mean_residual_mm < 0.5f);
+    CHECK(r.max_residual_mm < 3.0f);
+    CHECK(r.scale > 0.8f);
+    CHECK(r.scale < 1.25f);
+    // No skin triangle round the nose turns over or collapses.
+    const Body b = mimic::generate();
+    Vec3 el{}, er{};
+    for (const Joint& j : b.joints) {
+        if (j.name == "Eye.L") el = j.world_position;
+        if (j.name == "Eye.R") er = j.world_position;
+    }
+    const Vec3 mid = (el + er) * 0.5f;
+    int near = 0, bad = 0;
+    for (std::size_t t = 0; t + 2 < b.indices.size(); t += 3) {
+        const Vec3 a = b.positions[b.indices[t]], c1 = b.positions[b.indices[t + 1]], c2 = b.positions[b.indices[t + 2]];
+        const Vec3 c = (a + c1 + c2) * (1.0f / 3.0f);
+        if (std::abs(c.x - mid.x) > 0.025f || c.y > mid.y - 0.012f || c.y < mid.y - 0.058f || c.z < mid.z + 0.008f) continue;
+        ++near;
+        const Vec3 n = math::cross(c1 - a, c2 - a);
+        const Vec3 vn = b.normals[b.indices[t]] + b.normals[b.indices[t + 1]] + b.normals[b.indices[t + 2]];
+        if (math::length(n) < 1e-10f || math::dot(n, vn) <= 0) ++bad;
+    }
+    MESSAGE("nose triangles ", near, ", folded or degenerate ", bad);
+    CHECK(near > 3000);
+    // 12 of these (a strip on the midline 3-12 mm below the tip) are as many with the graft
+    // switched off: MHR's midline seam, not the graft. The bound leaves no room for new ones.
+    CHECK(bad <= near / 300);
 }

@@ -367,6 +367,36 @@ Pose pose_from_turns(std::span<const Joint> rest, std::span<const Quat> delta, s
     return out;
 }
 
+void add_turns(const Body& body, Pose& P, std::span<const JointTurn> turns) {
+    const std::span<const Joint> rest = body.joints;
+    const std::size_t n = rest.size();
+    if (P.rotation.size() != n || P.translation.size() != n) return;
+    bool any = false;
+    for (const JointTurn& t : turns) {
+        if (t.joint < 0 || std::size_t(t.joint) >= n) continue;
+        // As pose_from_turns: the turn is expressed in the parent's rest frame, then applied to the
+        // joint's current local rotation (local' = W_parent_rest^-1 * D * W_parent_rest * local).
+        const int parent = rest[std::size_t(t.joint)].parent;
+        const Quat wp = parent >= 0 ? rest[std::size_t(parent)].world_rotation : Quat{};
+        Quat& local = P.rotation[std::size_t(t.joint)];
+        local = normalized(wp.conjugate() * t.rotation * wp * local);
+        any = true;
+    }
+    if (!any) return;
+    std::vector<Quat> wr(n);
+    P.world_position.resize(n);
+    for (std::size_t j = 0; j < n; ++j) {
+        const int p = rest[j].parent;
+        if (p < 0) {
+            wr[j] = P.rotation[j];
+            P.world_position[j] = P.translation[j];
+        } else {
+            wr[j] = wr[std::size_t(p)] * P.rotation[j];
+            P.world_position[j] = P.world_position[std::size_t(p)] + wr[std::size_t(p)].rotate(P.translation[j]);
+        }
+    }
+}
+
 void skin(const Body& body, const Pose& P, std::vector<Vec3>& positions, std::vector<Vec3>& normals) {
     const std::size_t nj = body.joints.size(), nv = body.positions.size();
     // Per joint: posed world rotation * rest world rotation^-1, and the matching translation.
