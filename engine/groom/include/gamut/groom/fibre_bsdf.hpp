@@ -56,6 +56,16 @@ inline Rgb exp(Rgb a) { return {std::exp(a.r), std::exp(a.g), std::exp(a.b)}; }
     return {one(c.r), one(c.g), one(c.b)};
 }
 
+// The inverse of absorption_from_color: the multiple-scattered colour of a fibre with this
+// absorption at azimuthal roughness beta_n. With absorption_from_melanin it turns pigment into the
+// colour a groom is specified in, keeping the saturation melanin gives (ADR-2665).
+[[nodiscard]] inline Rgb color_from_absorption(Rgb sigma_a, float beta_n) {
+    const float b = beta_n;
+    const float d = 5.969f - 0.215f * b + 2.532f * b * b - 10.73f * b * b * b + 5.574f * b * b * b * b + 0.245f * b * b * b * b * b;
+    const auto one = [&](float s) { return std::exp(-d * std::sqrt(std::max(s, 0.0f))); };
+    return {one(sigma_a.r), one(sigma_a.g), one(sigma_a.b)};
+}
+
 struct Params {
     Rgb sigma_a{0.84f, 1.39f, 2.74f}; // absorption per unit radius (brown: eumelanin 2)
     float beta_m{0.3f};               // longitudinal roughness (0..1)

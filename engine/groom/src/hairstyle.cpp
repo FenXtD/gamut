@@ -6,6 +6,7 @@
 #include "gamut/groom/behaviour.hpp"
 #include "gamut/groom/binding.hpp"
 #include "gamut/groom/curves.hpp"
+#include "gamut/groom/fibre_bsdf.hpp"
 #include "gamut/groom/field.hpp"
 #include "gamut/groom/groom.hpp"
 #include "mimic_scalp.hpp"
@@ -229,8 +230,8 @@ struct Tracer {
                     if (fringe_hair) {
                         if (q.y < e.y + 0.24f && s > 0.01f) break;
                     } else {
-                        const float half = lerp(0.62f + 0.18f * smooth(e.y + 0.45f, e.y - 0.3f, q.y) - 0.12f * smooth(e.y + 0.45f, e.y + 0.9f, q.y),
-                                                0.74f, below);
+                        const float half = lerp(0.7f + 0.2f * smooth(e.y + 0.45f, e.y - 0.3f, q.y) - 0.04f * smooth(e.y + 0.45f, e.y + 0.9f, q.y),
+                                                0.86f, below);
                         if (std::abs(q.x) < half) {
                             const float side = q.x != 0 ? (q.x > 0 ? 1.0f : -1.0f) : (q0.x >= 0 ? 1.0f : -1.0f);
                             np = np + f.left * ((side * half - q.x) * f.r);
@@ -390,6 +391,7 @@ Hairstyle preset(std::string_view n) {
         h.length = 0.3f, h.cut_height = 1.15f, h.cut_angle = 0.55f, h.parting = Parting::Center, h.volume = 0.55f,
         h.length_variation = 0.03f, h.clump = 0.25f;
     } else if (n == "pixie") {
+        h.eumelanin = 0.6f, h.pheomelanin = 0.15f;
         h.length = 0.07f, h.fringe_length = 0.09f, h.side_length = 0.03f, h.nape_length = 0.02f, h.fringe = 0.6f, h.fringe_side = 0.7f,
         h.volume = 0.7f, h.lift = 0.35f, h.stiffness = 0.5f, h.tuck = 0.6f, h.clump = 0.55f;
     } else if (n == "buzz") {
@@ -419,18 +421,22 @@ Hairstyle preset(std::string_view n) {
         h.length = 0.28f, h.volume = 1.1f, h.lift = 0.4f, h.stiffness = 0.3f, h.curly = true, h.curl = CurlType::IV, h.clump = 0.7f,
         h.sub_clump = 0.6f, h.frizz = 0.04f, h.gravity = 0.7f;
     } else if (n == "coily") {
+        h.eumelanin = 4.0f, h.pheomelanin = 0.05f;
         h.length = 0.24f, h.volume = 1.5f, h.lift = 0.6f, h.stiffness = 0.55f, h.curly = true, h.curl = CurlType::VII, h.curl_scale = 2.5f,
         h.clump = 0.75f, h.sub_clump = 0.6f, h.frizz = 0.025f, h.gravity = 0.45f;
     } else if (n == "afro") {
+        h.eumelanin = 3.5f, h.pheomelanin = 0.05f;
         h.length = 0.3f, h.volume = 2.0f, h.lift = 0.85f, h.stiffness = 0.85f, h.curly = true, h.curl = CurlType::VIII,
         h.clump = 0.35f, h.sub_clump = 0.4f, h.frizz = 0.03f, h.gravity = 0.15f, h.swirl = 0, h.curl_scale = 3.0f;
     } else if (n == "ponytail") {
         h.length = 0.45f, h.gather = Gather::Ponytail, h.tie_height = 0.4f, h.tail_lift = 0.3f, h.volume = 0.4f, h.clump = 0.4f,
         h.frizz = 0.012f, h.loose = 0.0f;
     } else if (n == "high_ponytail") {
+        h.eumelanin = 2.2f, h.pheomelanin = 0.1f;
         h.length = 0.5f, h.gather = Gather::Ponytail, h.tie_height = 0.8f, h.tail_lift = 0.45f, h.tail_spread = 0.6f, h.volume = 0.4f,
         h.clump = 0.4f, h.frizz = 0.012f, h.loose = 0.6f, h.fringe_length = 0.2f;
     } else if (n == "pigtails") {
+        h.eumelanin = 0.35f, h.pheomelanin = 0.08f;
         h.length = 0.38f, h.gather = Gather::Pigtails, h.tie_height = 0.35f, h.tie_side = 0.75f, h.parting = Parting::Center,
         h.part_depth = 1.0f, h.tail_lift = 0.35f, h.volume = 0.35f, h.clump = 0.4f;
     } else if (n == "bun") {
@@ -443,6 +449,7 @@ Hairstyle preset(std::string_view n) {
         h.length = 0.12f, h.strip = 0.22f, h.undercut_length = 0.003f, h.stiffness = 0.95f, h.lift = 0.9f, h.gravity = 0.3f,
         h.clump = 0.7f, h.sub_clump = 0.5f, h.volume = 0.3f;
     } else if (n == "mullet") {
+        h.eumelanin = 0.9f, h.pheomelanin = 0.6f;
         h.length = 0.07f, h.fringe_length = 0.06f, h.side_length = 0.03f, h.nape_length = 0.26f, h.volume = 0.6f, h.lift = 0.3f,
         h.stiffness = 0.35f, h.curly = true, h.curl = CurlType::II, h.clump = 0.45f;
     }
@@ -623,6 +630,16 @@ Result<MimicGroom> grow_hairstyle(const anatomy::Body& body, const Hairstyle& hs
     st.sub_clump_size = 0.0035f;
     st.frizz = std::clamp(hs.frizz, 0.0f, 0.5f);
     st.root_color = hs.root_color, st.tip_color = hs.tip_color;
+    if (hs.eumelanin >= 0) {
+        // The look development shading's azimuthal roughness (LookdevSettings::beta_n).
+        const auto color = [](float eu, float ph) {
+            const fibre::Rgb c = fibre::color_from_absorption(fibre::absorption_from_melanin(eu, ph), 0.38f);
+            return Vec3{c.r, c.g, c.b};
+        };
+        const float ph = std::max(hs.pheomelanin, 0.0f);
+        st.root_color = color(hs.eumelanin, ph);
+        st.tip_color = color(hs.eumelanin * (1.0f - std::clamp(hs.tip_lighten, 0.0f, 0.9f)), ph);
+    }
     st.color_variation = 0.12f;
     st.curl_radius = 0, st.curl_frequency = 0;
     if (curl_r > 0) {

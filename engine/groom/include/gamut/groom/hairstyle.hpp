@@ -89,6 +89,14 @@ struct Hairstyle {
     float clump{0.35f};
     float sub_clump{0.3f};
     float frizz{0.02f};
+    // Pigment (ADR-2665): eumelanin (black 8, dark brown 2, brown 1.1, light brown 0.6, blond
+    // 0.25, platinum 0.05) and pheomelanin (auburn and red 0.5 .. 2). The fibre colours follow from
+    // the melanin absorption (d'Eon 2011, Chiang 2016), which keeps the depth and warmth real hair
+    // has; the ends carry `tip_lighten` less eumelanin (sun and wear). A negative eumelanin uses
+    // root_color and tip_color as they are (multiple-scattered fibre colours, linear).
+    float eumelanin{1.1f};
+    float pheomelanin{0.1f};
+    float tip_lighten{0.2f};
     math::Vec3 root_color{0.03f, 0.021f, 0.015f};
     math::Vec3 tip_color{0.055f, 0.038f, 0.026f};
 };

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Procedural hairstyles (ADR-2663) grown on the replica face design: every preset grows a groom,
+// Procedural hairstyles (ADR-2663) grown on the default MIMIC design: every preset grows a groom,
 // partings keep their sides apart, cuts and undercuts end hair where they should, and gathered
 // styles reach their band. GAMUT_HAIRSTYLE_LOOKDEV=<pixels> also renders each preset (or the
 // comma-separated GAMUT_HAIRSTYLE list) through the look development renderer to
@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -33,12 +34,17 @@ using math::Vec4;
 
 namespace {
 
-const anatomy::Body& bald_replica() {
+// The default MIMIC design, bald (GAMUT_HAIRSTYLE_BODY=<.gbody> picks another design instead).
+const anatomy::Body& bald_head() {
     static const anatomy::Body body = [] {
-        std::ifstream f(std::filesystem::path(GAMUT_SOURCE_DIR) / "tools/anatomy/fit/replica_face.gbody");
-        std::string text((std::istreambuf_iterator<char>(f)), {});
-        const mimic::Design design = mimic::parse_text(text).design;
-        mimic::Look look = mimic::parse_look(text).look;
+        mimic::Design design;
+        mimic::Look look;
+        if (const char* file = std::getenv("GAMUT_HAIRSTYLE_BODY")) {
+            std::ifstream f(std::filesystem::path(GAMUT_SOURCE_DIR) / file);
+            std::string text((std::istreambuf_iterator<char>(f)), {});
+            design = mimic::parse_text(text).design;
+            look = mimic::parse_look(text).look;
+        }
         look.accessories = {};
         look.texture_size = 0;
         look.hair_style = mimic::HairStyle::None;
@@ -55,7 +61,7 @@ struct Grown {
 Grown grow(const Hairstyle& hs, float strands_per_cm2 = 40.0f) {
     HairstyleOptions o;
     o.strands.strands_per_cm2 = strands_per_cm2;
-    auto g = grow_hairstyle(bald_replica(), hs, {}, o);
+    auto g = grow_hairstyle(bald_head(), hs, {}, o);
     REQUIRE_MESSAGE(g.ok(), hs.name);
     Grown out{std::move(g).value(), {}};
     const Layer& l = out.groom.groom.layers[0];
@@ -63,7 +69,7 @@ Grown grow(const Hairstyle& hs, float strands_per_cm2 = 40.0f) {
     return out;
 }
 
-float eye_y() { return bald_replica().height_m * 0.935f; }
+float eye_y() { return bald_head().height_m * 0.935f; }
 
 } // namespace
 
@@ -88,6 +94,49 @@ TEST_CASE("ADR-2663: every hairstyle preset grows a groom of guides and strands 
         for (const Vec4& p : g.sb.points) REQUIRE((std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)));
     }
     CHECK_FALSE(hairstyle_preset("not_a_style").ok());
+}
+
+// Strand points hanging in front of the face: between the outer eye corners, from the brows to
+// the chin, and in front of the eyes' plane.
+std::size_t over_face(const StrandBuffer& sb) {
+    const anatomy::Body& b = bald_head();
+    float ez = 0;
+    std::size_t nz = 0;
+    for (const anatomy::BodyPart& part : b.parts)
+        if (part.name.find("iris") != std::string::npos)
+            for (std::uint32_t i = 0; i < part.index_count; ++i) ez += b.positions[b.indices[part.first_index + i]].z, ++nz;
+    ez /= float(std::max<std::size_t>(nz, 1));
+    std::size_t n = 0;
+    for (const Vec4& p : sb.points)
+        n += p.w > 0 && std::abs(p.x) < 0.04f && p.y > eye_y() - 0.1f && p.y < eye_y() + 0.01f && p.z > ez - 0.015f;
+    return n;
+}
+
+TEST_CASE("hairstyles leave the face clear: no strands hang in front of the eyes, nose or mouth") {
+    for (const std::string_view name : {"long_straight", "bob", "center_part", "side_part", "curly", "wavy"}) {
+        const Grown g = grow(hairstyle_preset(name).value(), 20.0f);
+        const std::size_t n = over_face(g.sb);
+        MESSAGE(name << ": " << n << " strand points over the face of " << g.sb.points.size());
+        CHECK_MESSAGE(n < g.sb.points.size() / 20000 + 5, name);
+    }
+}
+
+TEST_CASE("ADR-2665: hairstyle colour follows melanin: warm brown, darker with eumelanin, redder with pheomelanin") {
+    Hairstyle hs = hairstyle_preset("bob").value();
+    const auto root = [&](float eu, float ph) {
+        hs.eumelanin = eu, hs.pheomelanin = ph;
+        const Grown g = grow(hs, 4.0f);
+        return g.groom.groom.layers[0].style.root_color;
+    };
+    const Vec3 brown = root(1.1f, 0.1f), black = root(8.0f, 0.0f), blond = root(0.25f, 0.05f), red = root(0.6f, 1.5f);
+    MESSAGE("brown " << brown.x << " " << brown.y << " " << brown.z << ", blond " << blond.x << " " << blond.y << " " << blond.z);
+    // Melanin absorbs blue several times more than red: brown hair is saturated, not grey.
+    CHECK(brown.x > 3.0f * brown.z);
+    CHECK(black.x < brown.x * 0.1f);
+    CHECK(blond.x > brown.x * 4.0f);
+    CHECK(red.x / red.y > brown.x / brown.y);
+    hs.eumelanin = -1, hs.root_color = {0.2f, 0.1f, 0.05f};
+    CHECK(grow(hs, 4.0f).groom.groom.layers[0].style.root_color.x == doctest::Approx(0.2f));
 }
 
 TEST_CASE("ADR-2663: a centre parting keeps its two sides in separate interpolation groups") {
@@ -150,7 +199,7 @@ TEST_CASE("ADR-2663: hairstyle gallery (look development renders)") {
         for (const std::string_view nm : hairstyle_names()) names.emplace_back(nm);
     }
     std::filesystem::create_directories("test_output");
-    const anatomy::Body& body = bald_replica();
+    const anatomy::Body& body = bald_head();
     const std::vector<float> mask = mimic::scalp_mask(body);
     const Vec3 t{0, eye_y() - 0.03f, 0.0f};
     std::vector<StrandBuffer> face;
@@ -160,6 +209,10 @@ TEST_CASE("ADR-2663: hairstyle gallery (look development renders)") {
     for (const std::string& nm : names) {
         auto hs = hairstyle_preset(nm);
         REQUIRE(hs.ok());
+        if (const char* m = std::getenv("GAMUT_HAIR_MELANIN")) { // "eumelanin,pheomelanin"
+            hs.value().eumelanin = float(std::atof(m));
+            if (const char* c = std::strchr(m, ',')) hs.value().pheomelanin = float(std::atof(c + 1));
+        }
         Grown g = grow(hs.value(), 150.0f);
         if (const char* k = std::getenv("GAMUT_HAIRSTYLE_ROOTS")) { // draw only the first K points of each strand
             const auto keep = std::uint32_t(std::atoi(k));

@@ -334,3 +334,8 @@ Dated comparisons against the MIMIC reference sheet (`tools/anatomy/benchmark/re
   All 24 presets, grown on the same bald replica head and rendered with the look development renderer:
   ![the 24 hairstyle presets](images/hair/2027-01-02_hairstyle_gallery.jpg)
   Partings, the bob and A-line cut lines, the buzz and crew cut, the bangs, the bun and the pigtails read as they should, and the afro is a full volume. Still wrong: curly hair leaves a few baby-hair squiggles on the forehead, coily hair reads more like a cap than springs, the mohawk is one spike rather than a fan, pigtails and wavy hair are too frizzy, and the undercut's top hangs over its clipped sides instead of being swept up.
+- 2027-01-02, ADR-2665: the gallery moves to the default MIMIC design (the replica face read as uncanny), hair colour comes from melanin, and the face shield is wider. Before (top) and after (bottom):
+  ![hairstyles before and after melanin colour](images/hair/2027-01-02_hairstyle_melanin_before_after.jpg)
+  All 24 presets after:
+  ![the 24 hairstyle presets, melanin colour](images/hair/2027-01-02_hairstyle_gallery_melanin.jpg)
+  The old brown (0.03, 0.021, 0.015) turns into an almost grey absorption in the fibre shader, so every style looked ashy and flat; melanin brown absorbs blue about three times more than red, and the hair now has a warm body colour and a gold primary highlight, with black, blond and auburn presets. Still wrong: thin see-through strands at the hairline edge (the graded hairline grows full-length hairs there instead of short baby hairs), the shapes listed above, and curls that read as fuzz more than ringlets.
