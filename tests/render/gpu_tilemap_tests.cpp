@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <string>
 
 using namespace gamut;
 using gamut::test::channel;
@@ -161,6 +162,97 @@ TEST_CASE("gpu: tilemap cells draw their tiles and the tile set hot-reloads") {
     auto bad = (*db)->load_tileset((*db)->find_path("tiles/broken.vtileset")->uuid);
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("broken.vtileset") != std::string::npos);
+    std::error_code ec;
+    sfs::remove_all(project, ec);
+}
+
+// ADR-2685 on the GPU: one tile whose quarters are red, green, blue and white is drawn in each of
+// the eight orientations, and every quarter of the screen shows the colour `oriented_uv` says the
+// renderer samples there. A few orientations are also spelled out by hand so the CPU reference
+// cannot drift together with the shader.
+TEST_CASE("gpu: flipped and quarter-turned tiles draw as oriented_uv describes (ADR-2685)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    const sfs::path project = sfs::temp_directory_path() / ("gamut_tileturn_" + Uuid::generate().to_string().substr(0, 8));
+    sfs::create_directories(project / "assets");
+    // Image quarters (y down): top-left red, top-right green, bottom-left blue, bottom-right white.
+    constexpr std::uint32_t kQuarterColours[4] = {0xff0000u, 0x00ff00u, 0x0000ffu, 0xffffffu};
+    const auto quarter = [](float u, float v) { return (u < 0.5f ? 0 : 1) + (v < 0.5f ? 0 : 2); };
+    render::Image img{.width = 16, .height = 16, .pixels = {}};
+    for (std::uint32_t y = 0; y < 16; ++y)
+        for (std::uint32_t x = 0; x < 16; ++x) {
+            const std::uint32_t c = kQuarterColours[quarter((float(x) + 0.5f) / 16, (float(y) + 0.5f) / 16)];
+            img.pixels.insert(img.pixels.end(), {std::uint8_t(c >> 16), std::uint8_t(c >> 8), std::uint8_t(c), 255});
+        }
+    REQUIRE(render::save_png(project / "assets" / "quarters.png", img).ok());
+    auto db = assets::AssetDatabase::open(project);
+    REQUIRE(db.ok());
+    REQUIRE((*db)->import_all().failed == 0);
+    const Uuid tex = (*db)->find_path("quarters.png")->uuid;
+    write_text(project / "assets" / "quarters.vtileset",
+               R"({"format":"gamut.tileset","version":1,"texture":")" + tex.to_string() +
+                   R"(","columns":1,"rows":1,"collision":"none"})",
+               0);
+    (void)(*db)->refresh();
+    const auto* rec = (*db)->find_path("quarters.vtileset");
+    REQUIRE(rec);
+
+    runtime::GpuAssetCache cache(*gpu().ctx, db->get());
+    tilemap::TilemapSystem tiles(assets::tileset_provider(**db));
+    tilemap::register_components();
+    scene::Scene s;
+    const scene::Entity e = s.create("Turned");
+    // One 2x2 cell at the origin fills the [-1, 1] view exactly.
+    s.world().get<scene::Transform>(e)->position = {-1, -1, 0};
+    {
+        auto& added = s.world().add<tilemap::TilemapComponent>(e);
+        added.tileset = rec->uuid;
+        added.cell_size = {2, 2};
+    }
+
+    // Screen quarters in reading order (top-left, top-right, bottom-left, bottom-right); the
+    // expected image quarter for each, derived by hand from "mirror, then turn counter-clockwise".
+    struct HandCase {
+        tilemap::TileOrientation o;
+        int expect[4];
+    };
+    const HandCase hand[] = {
+        {{false, false, 0}, {0, 1, 2, 3}}, // as painted
+        {{true, false, 0}, {1, 0, 3, 2}},  // mirrored left-right
+        {{false, true, 0}, {2, 3, 0, 1}},  // mirrored top-bottom
+        {{false, false, 1}, {1, 3, 0, 2}}, // a quarter turn counter-clockwise: top-right goes top-left
+        {{false, false, 2}, {3, 2, 1, 0}}, // half turn
+        {{false, false, 3}, {2, 0, 3, 1}}, // a quarter turn clockwise
+    };
+    const std::uint32_t probe_x[4] = {16, 48, 16, 48}, probe_y[4] = {16, 16, 48, 48};
+    const auto matches = [](std::uint32_t px, std::uint32_t rgb) {
+        for (int ch = 0; ch < 3; ++ch) {
+            const std::uint32_t want = (rgb >> (16 - 8 * ch)) & 0xffu;
+            const std::uint32_t got = channel(px, ch);
+            if (want ? got < 200 : got > 40) return false;
+        }
+        return true;
+    };
+    for (std::uint8_t rot = 0; rot < 4; ++rot)
+        for (int flips = 0; flips < 4; ++flips) {
+            const tilemap::TileOrientation o{(flips & 1) != 0, (flips & 2) != 0, rot};
+            // Looked up each time: the system adds components to the entity, which moves it.
+            auto* map = s.world().get<tilemap::TilemapComponent>(e);
+            REQUIRE(map);
+            tilemap::set_tile(*map, 0, 0, 0, o.flip_x, o.flip_y, o.rotation);
+            tiles.update(s);
+            const std::string name = "tilemap_turned_r" + std::to_string(rot) + "_f" + std::to_string(flips);
+            const Frame f = draw(s, cache, name.c_str());
+            REQUIRE(f.sprites == 1);
+            for (int q = 0; q < 4; ++q) {
+                const math::Vec2 src = tilemap::oriented_uv(o, {q % 2 ? 0.75f : 0.25f, q < 2 ? 0.25f : 0.75f});
+                const int want = quarter(src.x, src.y);
+                const std::uint32_t px = test::pixel(f.px, 64, probe_x[q], probe_y[q]);
+                INFO(name, " screen quarter ", q, " pixel ", px);
+                CHECK(matches(px, kQuarterColours[want]));
+                for (const HandCase& h : hand)
+                    if (tilemap::canonical(h.o) == tilemap::canonical(o)) CHECK(want == h.expect[q]);
+            }
+        }
     std::error_code ec;
     sfs::remove_all(project, ec);
 }
