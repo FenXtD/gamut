@@ -80,6 +80,10 @@ struct Style {
     // 0 a round helix .. 1 a flat S-wave (ADR-1124): the curl's second axis shrinks by this much, so
     // wavy hair (types II-IV) waves in one plane, as it does, while coils stay round.
     float curl_flatness{0.0f};
+    // ADR-2663: 0 every strand starts its curl at a random phase .. 1 the strands of a guide clump
+    // share their clump guide's phase (with a little jitter), so curly hair forms ringlets and
+    // waves move together instead of averaging into frizz.
+    float curl_coherence{0.0f};
     // Random displacement toward the tip, fraction of length. ADR-2627: it is spread over the
     // strands as real hair is, smooth and a few flyaways: 6% of strands (by seed) frizz 3x, the rest
     // 0.4x (kFrizz*), so the mean is about 0.56x and the outline is not uniformly fuzzy.
@@ -126,6 +130,10 @@ struct Guide {
     // its tie it keeps its rest offset in the leader's frame, so the fibres of a braid or a loc move
     // as one rope and the weave cannot come apart. Leaders do not follow others.
     std::uint32_t leader{0xFFFFFFFFu};
+    // ADR-2663: the interpolation group (a side of a parting, the undercut, one pigtail). Render
+    // strands blend only guides of their nearest guide's group, so hair combed apart at a parting
+    // or cut short under an undercut is not averaged across the boundary. 0 = the default group.
+    std::uint32_t group{0};
 };
 inline constexpr std::uint32_t kNoLeader = 0xFFFFFFFFu;
 

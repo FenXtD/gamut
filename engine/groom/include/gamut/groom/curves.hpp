@@ -35,6 +35,8 @@ struct CurveSet {
     // whose roots sit further in), each following its nearest lock. The fill has the locks'
     // average density. Off: only the lock discs grow strands.
     bool fill{false};
+    // Optional per-curve interpolation group (ADR-2663); sets Guide::group.
+    std::span<const std::uint32_t> groups;
 };
 
 // Builds the guides from `curves` on `surface` (roots are snapped onto their nearest triangle;

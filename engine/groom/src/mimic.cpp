@@ -4,6 +4,7 @@
 #include "gamut/groom/behaviour.hpp"
 #include "gamut/groom/curves.hpp"
 #include "gamut/groom/field.hpp"
+#include "mimic_scalp.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -52,15 +53,9 @@ Style mimic_hair_style(const anatomy::mimic::HairOptions& hair, float mm) {
     return st;
 }
 
-Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::HairOptions& hair, const MimicGroomOptions& o) {
-    const auto fail = [](std::string m) { return make_error(ErrorCode::InvalidArgument, "mimic_groom: " + m); };
-    if (hair.style == anatomy::mimic::HairStyle::None) return fail("the hairstyle is None");
-    anatomy::mimic::HairLocks locks;
-    if (!anatomy::mimic::grow_hair_locks(body, hair, locks) || locks.locks() == 0) return fail("no MIMIC hair locks (not a MIMIC body?)");
-    anatomy::mimic::HairScalp scalp;
-    const bool have_scalp = anatomy::mimic::hair_scalp(body, hair, scalp, 12.0f);
-    const float mm = have_scalp && scalp.mm > 0 ? scalp.mm : 0.001f;
+namespace detail {
 
+Result<MimicScalpSurface> mimic_scalp_surface(const anatomy::Body& body, float lowest, float hairline_mm) {
     // The head's skin: every skin triangle above the lowest root (less 2 cm), so the nape and the
     // temples, where the scalp mask fades, still have triangles under their roots.
     std::size_t skin = 0;
@@ -69,10 +64,9 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
             skin = p;
             break;
         }
+    if (body.parts.empty()) return make_error(ErrorCode::InvalidArgument, "the body has no skin");
     const anatomy::BodyPart& part = body.parts[skin];
     const std::span<const std::uint32_t> idx(body.indices.data() + part.first_index, part.index_count);
-    float lowest = 1e9f;
-    for (std::size_t c = 0; c < locks.locks(); ++c) lowest = std::min(lowest, locks.points[locks.first[c]].y);
     std::vector<float> weight(body.positions.size(), 0.0f);
     for (std::size_t v = 0; v < weight.size(); ++v) weight[v] = body.positions[v].y > lowest - 0.02f ? 1.0f : 0.0f;
     auto sel = select_surface(body.positions, body.normals, idx, weight, 0.5f);
@@ -88,7 +82,55 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
         if (m <= 0) continue;
         area += 0.5 * double(math::length(math::cross(body.positions[b] - body.positions[a], body.positions[c] - body.positions[a]))) * m;
     }
-    const double cm2 = area * 1e4;
+    MimicScalpSurface out;
+    out.cm2 = area * 1e4;
+    out.sel = std::move(sel).value();
+    // ADR-2660: strands root over the scalp mask, graded past its edge.
+    std::vector<float>& grow = out.mask;
+    const Surface& surf = out.sel.surface;
+    grow.assign(surf.positions.size(), 0.0f);
+    for (std::size_t v = 0; v < grow.size() && v < out.sel.source_vertices.size(); ++v) {
+        const std::uint32_t src = out.sel.source_vertices[v];
+        grow[v] = src < mask.size() ? mask[src] : 0.0f;
+    }
+    // A graded hairline: below the mask's edge the fill density falls off as (1 - d / reach)^2.
+    if (hairline_mm > 0) {
+        const float reach = hairline_mm * 1e-3f;
+        std::vector<Vec3> edge;
+        for (std::size_t v = 0; v < grow.size(); ++v)
+            if (grow[v] >= 0.5f) edge.push_back(surf.positions[v]);
+        const std::vector<float> base = grow;
+        for (std::size_t v = 0; v < base.size() && !edge.empty(); ++v) {
+            if (base[v] >= 0.5f) continue;
+            float d2 = reach * reach;
+            for (const Vec3& e : edge) {
+                const Vec3 dv = surf.positions[v] - e;
+                d2 = std::min(d2, math::dot(dv, dv));
+            }
+            const float f = 1.0f - std::sqrt(d2) / reach;
+            grow[v] = std::max(base[v], 0.5f * f * f);
+        }
+    }
+    return out;
+}
+
+} // namespace detail
+
+Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::HairOptions& hair, const MimicGroomOptions& o) {
+    const auto fail = [](std::string m) { return make_error(ErrorCode::InvalidArgument, "mimic_groom: " + m); };
+    if (hair.style == anatomy::mimic::HairStyle::None) return fail("the hairstyle is None");
+    anatomy::mimic::HairLocks locks;
+    if (!anatomy::mimic::grow_hair_locks(body, hair, locks) || locks.locks() == 0) return fail("no MIMIC hair locks (not a MIMIC body?)");
+    anatomy::mimic::HairScalp scalp;
+    const bool have_scalp = anatomy::mimic::hair_scalp(body, hair, scalp, 12.0f);
+    const float mm = have_scalp && scalp.mm > 0 ? scalp.mm : 0.001f;
+
+    float lowest = 1e9f;
+    for (std::size_t c = 0; c < locks.locks(); ++c) lowest = std::min(lowest, locks.points[locks.first[c]].y);
+    auto scalp_surf = detail::mimic_scalp_surface(body, lowest, o.hairline_mm);
+    if (!scalp_surf) return scalp_surf.error();
+    auto& sel_v = scalp_surf.value();
+    const double cm2 = sel_v.cm2;
 
     Style st = mimic_hair_style(hair, mm);
     // Guide resolution: enough points per lock curl turn to keep the locks' curl (up to 128).
@@ -122,7 +164,7 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
     {
         FieldSettings fs;
         fs.resolution = 112; // about 2.5 mm cells over a head and its hair's reach
-        const DistanceField field = build_distance_field(sel.value().surface, fs);
+        const DistanceField field = build_distance_field(sel_v.sel.surface, fs);
         constexpr float kClearance = 0.0015f;
         if (!field.empty())
             for (std::size_t c = 0; c < locks.locks(); ++c)
@@ -136,31 +178,8 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
                     }
                 }
     }
-    // ADR-2660: strands also root over the scalp mask the lock discs miss (hairline, temples, nape).
-    Surface& grow_on = sel.value().surface;
-    grow_on.mask.assign(grow_on.positions.size(), 0.0f);
-    for (std::size_t v = 0; v < grow_on.mask.size() && v < sel.value().source_vertices.size(); ++v) {
-        const std::uint32_t src = sel.value().source_vertices[v];
-        grow_on.mask[v] = src < mask.size() ? mask[src] : 0.0f;
-    }
-    // A graded hairline: below the mask's edge the fill density falls off as (1 - d / reach)^2.
-    if (o.hairline_mm > 0) {
-        const float reach = o.hairline_mm * 1e-3f;
-        std::vector<Vec3> edge;
-        for (std::size_t v = 0; v < grow_on.mask.size(); ++v)
-            if (grow_on.mask[v] >= 0.5f) edge.push_back(grow_on.positions[v]);
-        const std::vector<float> base = grow_on.mask;
-        for (std::size_t v = 0; v < base.size() && !edge.empty(); ++v) {
-            if (base[v] >= 0.5f) continue;
-            float d2 = reach * reach;
-            for (const Vec3& e : edge) {
-                const Vec3 dv = grow_on.positions[v] - e;
-                d2 = std::min(d2, math::dot(dv, dv));
-            }
-            const float f = 1.0f - std::sqrt(d2) / reach;
-            grow_on.mask[v] = std::max(base[v], 0.5f * f * f);
-        }
-    }
+    Surface& grow_on = sel_v.sel.surface;
+    grow_on.mask = sel_v.mask;
     CurveSet curves{locks.points, locks.first, locks.normals, locks.width};
     curves.fill = true;
     auto layer = layer_from_curves(grow_on, curves, st, o.seed, "scalp");
@@ -169,7 +188,7 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
     MimicGroom out;
     out.groom.name = "mimic_hair";
     out.groom.layers.push_back(std::move(layer).value());
-    out.scalp = std::move(sel).value();
+    out.scalp = std::move(sel_v.sel);
     out.locks = locks.locks();
     out.scalp_area_cm2 = static_cast<float>(cm2);
     return out;

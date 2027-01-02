@@ -474,6 +474,7 @@ Result<void> build_strands(Layer& layer, const Surface& surface) {
     Rng rng(layer.seed * 0x85EBCA77u + 0x27D4EB2Fu);
     layer.strands.reserve(wanted);
     std::vector<Vec3> roots; // for the sub-clumps (ADR-1125)
+    const bool grouped = std::any_of(layer.guides.begin(), layer.guides.end(), [](const Guide& g) { return g.group != 0; });
     std::size_t fails = 0;
     while (layer.strands.size() < wanted && fails < wanted * 4 + 64) {
         const auto smp = sample_surface(surface, p, rng);
@@ -481,20 +482,28 @@ Result<void> build_strands(Layer& layer, const Surface& surface) {
             ++fails;
             continue;
         }
-        // Three nearest guides (rings grow until three are found).
-        std::array<std::pair<float, std::uint32_t>, 3> best{};
-        best.fill({std::numeric_limits<float>::max(), 0});
+        // Three nearest guides (rings grow until three are found). ADR-2663: of the nearest guide's
+        // interpolation group only, so strands do not blend across a parting or an undercut.
+        constexpr std::size_t kCand = 8;
+        std::array<std::pair<float, std::uint32_t>, kCand> cand{};
+        cand.fill({std::numeric_limits<float>::max(), 0});
         for (int ring = 1; ring <= 64; ring *= 2) {
             grid.around(smp->position, ring, [&](std::uint32_t i) {
                 const Vec3 d = layer.guides[i].root - smp->position;
                 const float d2 = dot(d, d);
-                if (d2 < best[2].first) {
-                    best[2] = {d2, i};
-                    std::sort(best.begin(), best.end());
+                if (d2 < cand[kCand - 1].first) {
+                    cand[kCand - 1] = {d2, i};
+                    std::sort(cand.begin(), cand.end());
                 }
             });
-            if (best[2].first < std::numeric_limits<float>::max()) break;
+            if (cand[grouped ? kCand - 1 : 2].first < std::numeric_limits<float>::max()) break;
         }
+        std::array<std::pair<float, std::uint32_t>, 3> best{};
+        best.fill({std::numeric_limits<float>::max(), 0});
+        best[0] = cand[0];
+        for (std::size_t c = 1, n = 1; c < kCand && n < 3; ++c)
+            if (cand[c].first < std::numeric_limits<float>::max() && layer.guides[cand[c].second].group == layer.guides[cand[0].second].group)
+                best[n++] = cand[c];
         if (best[0].first == std::numeric_limits<float>::max()) { // isolated far from every guide
             ++fails;
             continue;
@@ -524,6 +533,13 @@ Result<void> build_strands(Layer& layer, const Surface& surface) {
         s.length = 1.0f - std::clamp(st.length_variation, 0.0f, 0.95f) * rng.uniform();
         s.width = 0.8f + 0.4f * rng.uniform();
         s.phase = rng.uniform() * 2.0f * kPi;
+        if (st.curl_coherence > 0) { // ADR-2663: the clump's phase, jittered
+            std::uint32_t h = s.clump * 0x9E3779B1u + layer.seed * 0x85EBCA77u;
+            h ^= h >> 15, h *= 0x2C1B3C6Du, h ^= h >> 12;
+            const float shared = float(h >> 8) / 16777216.0f * 2.0f * kPi;
+            const float c = std::clamp(st.curl_coherence, 0.0f, 1.0f);
+            s.phase = shared + (s.phase - kPi) * (1.0f - c);
+        }
         s.seed = static_cast<std::uint32_t>(rng.next());
         const float v = st.color_variation;
         s.color = {1.0f + v * (rng.uniform() * 2 - 1), 1.0f + v * (rng.uniform() * 2 - 1), 1.0f + v * (rng.uniform() * 2 - 1)};
@@ -1225,6 +1241,7 @@ Result<void> validate(const Groom& groom) {
         if (!(s.sub_clump_size >= 0) || !std::isfinite(s.sub_clump_size) || !std::isfinite(s.sub_clump_shape))
             return err(l.name, "sub_clump_size must be zero or positive");
         if (!(s.curl_flatness >= 0 && s.curl_flatness <= 1)) return err(l.name, "curl_flatness must be 0..1");
+        if (!(s.curl_coherence >= 0 && s.curl_coherence <= 1)) return err(l.name, "curl_coherence must be 0..1");
         for (std::size_t i = 0; i < l.guides.size(); ++i) {
             const Guide& g = l.guides[i];
             if (g.points.size() != s.segments + 1)
@@ -1456,6 +1473,7 @@ json::Value to_json(const Groom& groom) {
         st.set("curl_radius", s.curl_radius);
         st.set("curl_frequency", s.curl_frequency);
         if (s.curl_flatness != 0) st.set("curl_flatness", s.curl_flatness);
+        if (s.curl_coherence != 0) st.set("curl_coherence", s.curl_coherence); // ADR-2663
         st.set("frizz", s.frizz);
         st.set("root_color", vec(s.root_color));
         st.set("tip_color", vec(s.tip_color));
@@ -1472,6 +1490,7 @@ json::Value to_json(const Groom& groom) {
             go.set("points", std::move(pts));
             if (g.tie > 0) go.set("tie", g.tie);
             if (g.leader != kNoLeader) go.set("leader", g.leader);
+            if (g.group != 0) go.set("group", g.group); // ADR-2663
             guides.push(std::move(go));
         }
         o.set("guides", std::move(guides));
@@ -1557,6 +1576,7 @@ Result<Groom> from_json(const json::Value& doc) {
         s.curl_radius = st["curl_radius"].as_float(s.curl_radius);
         s.curl_frequency = st["curl_frequency"].as_float(s.curl_frequency);
         s.curl_flatness = st["curl_flatness"].as_float(0.0f);
+        s.curl_coherence = st["curl_coherence"].as_float(0.0f);
         s.frizz = st["frizz"].as_float(s.frizz);
         s.root_color = vec_of(st["root_color"], s.root_color);
         s.tip_color = vec_of(st["tip_color"], s.tip_color);
@@ -1576,6 +1596,7 @@ Result<Groom> from_json(const json::Value& doc) {
                 gd.tie = static_cast<std::uint32_t>(std::clamp<std::int64_t>(go["tie"].as_int(0), 0, 1 << 20));
                 if (go["leader"].is_number())
                     gd.leader = static_cast<std::uint32_t>(std::clamp<std::int64_t>(go["leader"].as_int(-1), -1, 1 << 24));
+                gd.group = static_cast<std::uint32_t>(std::clamp<std::int64_t>(go["group"].as_int(0), 0, 1 << 24));
                 l.guides.push_back(std::move(gd));
             }
         if (const json::Value& ro = lo["rig"]; ro.is_object()) { // ADR-1931

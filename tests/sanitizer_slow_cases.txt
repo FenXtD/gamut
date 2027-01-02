@@ -59,3 +59,4 @@ MIMIC child: adult-only detail is zeroed below 18*
 MIMIC child: a design with a look is always dressed*
 MIMIC child: no breast or buttock soft tissue*
 MIMIC child: each ARKit shape at weight 1*
+ADR-2663: *

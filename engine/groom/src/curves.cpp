@@ -353,6 +353,7 @@ Result<Layer> layer_from_curves(const Surface& surface, const CurveSet& curves, 
             }
         if (!curves.ties.empty() && std::isfinite(curves.ties[c]))
             g.tie = static_cast<std::uint32_t>(std::lround(std::clamp(curves.ties[c], 0.0f, 1.0f) * static_cast<float>(points - 1)));
+        if (c < curves.groups.size()) g.group = curves.groups[c];
         longest = std::max(longest, len);
         if (!curves.widths.empty()) kept_width.push_back(std::isfinite(curves.widths[c]) ? std::max(curves.widths[c], 0.0f) : 0.0f);
         guide_of[c] = static_cast<std::uint32_t>(layer.guides.size());
